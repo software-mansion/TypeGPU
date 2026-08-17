@@ -1073,7 +1073,7 @@ The generated shader will evaluate them in declaration order.`,
         }
 
         return snip(
-          stitch`select(${alt}, ${con}, ${convertedTest})`,
+          this.emitTernary(convertedTest, con, alt),
           con.dataType,
           'runtime',
           // this select has side-effects only if the condition has side-effects
@@ -1455,6 +1455,10 @@ The generated shader will evaluate them in declaration order.`,
         lhsExpr.possibleSideEffects ||
         rhsExpr.possibleSideEffects,
     );
+  }
+
+  public emitTernary(test: Snippet, consequent: Snippet, alternative: Snippet): string {
+    return stitch`select(${alternative}, ${consequent}, ${test})`;
   }
 
   public emitBinaryOp(lhs: Snippet, op: BinaryOperator, rhs: Snippet): string {
