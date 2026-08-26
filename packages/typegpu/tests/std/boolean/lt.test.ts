@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { d, tgpu } from 'typegpu';
 import {
   mat2x2f,
   vec2b,
@@ -42,6 +43,24 @@ describe('lt', () => {
     // @ts-expect-error
     expect(() => lt(mat2x2f(), mat2x2f())).toThrowErrorMatchingInlineSnapshot(
       `[Error: Unsupported signature. Expected one of 'number, vec2i, vec3i, vec4i, vec2f, vec3f, vec4f, vec2h, vec3h, vec4h, vec2u, vec3u, vec4u', got 'mat2x2f'.]`,
+    );
+  });
+
+  it('rejects mismatched vector schemas on CPU and GPU paths', () => {
+    // @ts-expect-error mismatched vector schemas are intentionally tested
+    expect(() => lt(d.vec3u(), d.vec3f())).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Unsupported signature. Expected the following kinds to be equal: 'vec3u, vec3f'.]`,
+    );
+
+    const f = () => {
+      'use gpu';
+      const x = d.vec3u();
+      // @ts-expect-error mismatched vector schemas are intentionally tested
+      return lt(x, d.vec3f());
+    };
+
+    expect(() => tgpu.resolve([f])).toThrowError(
+      /Unsupported signature\. Expected the following kinds to be equal: 'vec3u, vec3f'\./,
     );
   });
 });

@@ -62,6 +62,26 @@ function correspondingBooleanVectorSchema(dataType: BaseData) {
   return vec4b;
 }
 
+function assertMatchingKinds(lhs: string, rhs: string): void {
+  if (lhs !== rhs) {
+    throw new Error(
+      `Unsupported signature. Expected the following kinds to be equal: '${lhs}, ${rhs}'.`,
+    );
+  }
+}
+
+function matchingArgTypes(lhs: BaseData, rhs: BaseData): [BaseData, BaseData] {
+  assertMatchingKinds(lhs.type, rhs.type);
+  return [lhs, rhs];
+}
+
+function comparisonSignature(lhs: BaseData, rhs: BaseData) {
+  return {
+    argTypes: matchingArgTypes(lhs, rhs),
+    returnType: correspondingBooleanVectorSchema(lhs),
+  };
+}
+
 // comparison
 
 /**
@@ -73,7 +93,7 @@ function correspondingBooleanVectorSchema(dataType: BaseData) {
  */
 export const allEq = dualImpl({
   name: 'allEq',
-  signature: (...argTypes) => ({ argTypes, returnType: bool }),
+  signature: (lhs, rhs) => ({ argTypes: matchingArgTypes(lhs, rhs), returnType: bool }),
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuAll(cpuEq(lhs, rhs)),
   codegenImpl: (ctx, [lhs, rhs]) => stitch`all(${ctx.gen.emitBinaryOp(lhs, '==', rhs)})`,
   sideEffects: false,
@@ -96,10 +116,7 @@ const cpuEq = <T extends AnyVecInstance>(lhs: T, rhs: T) => {
  */
 export const eq = dualImpl({
   name: 'eq',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  signature: comparisonSignature,
   normalImpl: cpuEq,
   codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '==', rhs),
   sideEffects: false,
@@ -115,10 +132,7 @@ export const eq = dualImpl({
  */
 export const ne = dualImpl({
   name: 'ne',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  signature: comparisonSignature,
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuNot(cpuEq(lhs, rhs)),
   codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '!=', rhs),
   sideEffects: false,
@@ -140,10 +154,7 @@ const cpuLt = <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => {
  */
 export const lt = dualImpl({
   name: 'lt',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  signature: comparisonSignature,
   normalImpl: cpuLt,
   codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '<', rhs),
   sideEffects: false,
@@ -159,10 +170,7 @@ export const lt = dualImpl({
  */
 export const le = dualImpl({
   name: 'le',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuOr(cpuLt(lhs, rhs), cpuEq(lhs, rhs)),
   codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '<=', rhs),
@@ -179,10 +187,7 @@ export const le = dualImpl({
  */
 export const gt = dualImpl({
   name: 'gt',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuAnd(cpuNot(cpuLt(lhs, rhs)), cpuNot(cpuEq(lhs, rhs))),
   codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '>', rhs),
@@ -199,10 +204,7 @@ export const gt = dualImpl({
  */
 export const ge = dualImpl({
   name: 'ge',
-  signature: (...argTypes) => ({
-    argTypes: argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => cpuNot(cpuLt(lhs, rhs)),
   codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '>=', rhs),
   sideEffects: false,
