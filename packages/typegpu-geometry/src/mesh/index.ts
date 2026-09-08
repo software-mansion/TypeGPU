@@ -23,3 +23,6 @@ export type {
   TorusOptions,
   UvSphereOptions,
 } from './primitives.ts';
+export * from './patchPrimitives.ts';
+export * from './triangles.ts';
+export * as patches from './patches/index.ts';
