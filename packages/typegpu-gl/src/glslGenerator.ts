@@ -377,6 +377,14 @@ function getLocationFromDecorated(type: d.BaseData): number | undefined {
   return attr ? attr.params[0] : undefined;
 }
 
+/** The builtins that entry functions with auto IO can return, by their property name */
+const autoOutputBuiltins: Record<string, string | undefined> = {
+  $position: 'position',
+  $clipDistances: 'clip_distances',
+  $fragDepth: 'frag_depth',
+  $sampleMask: 'sample_mask',
+};
+
 function getBuiltinKindFromDecorated(type: d.BaseData): string | undefined {
   if (!d.isDecorated(type)) return undefined;
   const attr = (type.attribs as d.AnyAttribute[]).find((a) => a.type === '@builtin');
@@ -437,13 +445,13 @@ export class CrossShaderStageState {
    * represent, which is also the key of the matching attribute in the pipeline's `attribs`.
    */
   readonly vertexInputs: Map<string, VertexInputInfo>;
+  /**
+   * Locations of the fragment shader's outputs, keyed by their names. Empty when the
+   * fragment shader returns a single value, which is written to location 0.
+   */
+  readonly fragmentOutputs: Map<string, number>;
   /** Whether the vertex shader should write `gl_PointSize`, for drawing points */
   readonly writesPointSize: boolean;
-  /**
-   * Names of the fragment entry function's color outputs, if it returns a struct
-   * (builtins excluded). `undefined` if it returns a single value, or wasn't generated yet.
-   */
-  fragmentOutputNames: readonly string[] | undefined;
 
   constructor(options: { writesPointSize?: boolean } = {}) {
     this.writesPointSize = options.writesPointSize ?? false;
@@ -452,6 +460,7 @@ export class CrossShaderStageState {
     this.textureFlipIdentifiers = new Map();
     this.varyingQualifiers = new Map();
     this.vertexInputs = new Map();
+    this.fragmentOutputs = new Map();
   }
 }
 
@@ -1484,13 +1493,16 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
     for (const { prop, rhsStr, dataType, declaredType } of resolved) {
       let name: string | undefined = entryFnState.structPropToVarMap[prop];
       if (name === undefined) {
-        const isPosition =
-          prop === '$position' ||
-          (expectedReturnType &&
-            d.isWgslStruct(expectedReturnType) &&
-            expectedReturnType.propTypes[prop] === d.builtin.position);
-        if (isPosition) {
+        const builtinKind =
+          autoOutputBuiltins[prop] ??
+          (declaredType ? getBuiltinKindFromDecorated(declaredType) : undefined);
+        if (builtinKind === 'position') {
           name = 'gl_Position';
+        } else if (builtinKind === 'frag_depth') {
+          // Both are in [0, 1], and the depth range is never changed from its default
+          name = 'gl_FragDepth';
+        } else if (builtinKind !== undefined) {
+          throw new WebGLFallbackUnsupportedError(`the '${builtinKind}' output builtin`);
         } else {
           name = this.ctx.makeUniqueIdentifier(`vary_${prop}`, 'global');
           entryFnState.outVars.push({
@@ -1582,20 +1594,36 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
         }
 
         const entryFnState = this.#entryFnState as EntryFnState;
-        if (options.functionType === 'fragment') {
-          const outStruct = ioStructOf(returnType);
-          this.#crossShaderStageState.fragmentOutputNames = outStruct
-            ? Object.entries(outStruct.propTypes)
-                .filter(([, type]) => getBuiltinKindFromDecorated(type) === undefined)
-                .map(([key]) => key)
-            : undefined;
-        }
 
-        for (const { varName, dataType } of entryFnState.outVars) {
+        // TypeGPU's IO schemas assign a location to every output, but if one is ever
+        // missing, we take the lowest free one instead of colliding with another output.
+        const declaredLocations = new Map(
+          entryFnState.outVars.map(({ propName }) => {
+            const declared = d.isWgslStruct(returnType)
+              ? returnType.propTypes[propName]
+              : undefined;
+            return [propName, declared && getLocationFromDecorated(declared)] as const;
+          }),
+        );
+        const outputLocations = new Set(
+          [...declaredLocations.values()].filter((location) => location !== undefined),
+        );
+        for (const { varName, propName, dataType } of entryFnState.outVars) {
           const glslType = this.ctx.resolve(undecorateDataType(dataType)).value;
           if (options.functionType === 'fragment') {
-            // Fragment color outputs keep location=N since they target draw buffers.
-            this.ctx.addDeclaration(`layout(location=0) out ${glslType} ${varName};`, varName);
+            // Fragment outputs keep their locations, as they select the draw buffer
+            // (color attachment) they're written into.
+            let location = declaredLocations.get(propName);
+            if (location === undefined) {
+              location = 0;
+              while (outputLocations.has(location)) location++;
+              outputLocations.add(location);
+            }
+            this.#crossShaderStageState.fragmentOutputs.set(propName, location);
+            this.ctx.addDeclaration(
+              `layout(location=${location}) out ${glslType} ${varName};`,
+              varName,
+            );
           } else {
             // Varyings (vertex -> fragment) in GLSL ES 3.00 are matched by name,
             // so we don't emit layout(location=N) qualifiers here.
