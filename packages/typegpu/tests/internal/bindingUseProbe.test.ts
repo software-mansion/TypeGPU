@@ -11,9 +11,9 @@ import { $internal } from '../../src/shared/symbols.ts';
  * which is exactly what gets replayed when the item is a cache hit.
  */
 function cachedBindingUses(names: Namespace, item: object) {
-  const instances = names[$internal].memoizedResolves.get(item) ?? [];
+  const instances = names[$internal].resolvedInstances.get(item) ?? [];
   return instances.map((instance) =>
-    [...(instance.probes?.get(bindingUseProbe) ?? [])].map(
+    [...(instance.result.probes?.get(bindingUseProbe) ?? [])].map(
       (use) => `${getName(use.binding.resource)} @ ${use.entryStage}`,
     ),
   );

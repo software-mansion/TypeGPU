@@ -1,10 +1,15 @@
 import type { ResolvedSnippet } from '../../data/snippet.ts';
 import { $internal } from '../../shared/symbols.ts';
 import { ShelllessRepository } from '../../tgsl/shellless.ts';
-import type { TgpuLazy, TgpuSlot } from '../slot/slotTypes.ts';
+import type { InstanceMap } from '../slot/slotScope.ts';
+import type { TgpuLazy } from '../slot/slotTypes.ts';
 import type { ProbeSets } from './probe.ts';
 
-type SlotToValueMap = Map<TgpuSlot<unknown>, unknown>;
+/**
+ * A resolved item, along with the probes reached while resolving it,
+ * which get reported again whenever the instance is reused.
+ */
+export type ResolvedInstance = { snippet: ResolvedSnippet; probes?: ProbeSets | undefined };
 
 export interface NamespaceInternal {
   /**
@@ -15,19 +20,10 @@ export interface NamespaceInternal {
   readonly shelllessRepo: ShelllessRepository;
   readonly strategy: 'random' | 'strict';
 
-  memoizedResolves: WeakMap<
-    // WeakMap because if the item does not exist anymore,
-    // apart from this map, there is no way to access the cached value anyway.
-    object,
-    { slotToValueMap: SlotToValueMap; result: ResolvedSnippet; probes?: ProbeSets | undefined }[]
-  >;
-
-  memoizedLazy: WeakMap<
-    // WeakMap because if the "lazy" does not exist anymore,
-    // apart from this map, there is no way to access the cached value anyway.
-    TgpuLazy<unknown>,
-    { slotToValueMap: SlotToValueMap; result: unknown }[]
-  >;
+  // InstanceMap is a WeakMap, because if the item does not exist anymore,
+  // apart from this map, there is no way to access its instances anyway.
+  resolvedInstances: InstanceMap<object, ResolvedInstance>;
+  lazyInstances: InstanceMap<TgpuLazy<unknown>, unknown>;
 }
 
 export interface Namespace {
@@ -42,8 +38,8 @@ class NamespaceImpl implements Namespace {
       strategy,
       takenGlobalIdentifiers: new Set(),
       shelllessRepo: new ShelllessRepository(),
-      memoizedResolves: new WeakMap(),
-      memoizedLazy: new WeakMap(),
+      resolvedInstances: new WeakMap(),
+      lazyInstances: new WeakMap(),
     };
   }
 }
