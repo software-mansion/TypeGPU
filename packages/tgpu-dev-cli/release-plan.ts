@@ -67,7 +67,7 @@ export function bumpPatch(version: string): string | undefined {
   return `${major}.${minor}.${Number(patch) + 1}`;
 }
 
-async function readFileAtRef(ref: string, filePath: string): Promise<string | undefined> {
+export async function readFileAtRef(ref: string, filePath: string): Promise<string | undefined> {
   const { stdout, exitCode } = await $`git show ${`${ref}:${filePath}`}`.nothrow().quiet();
   return exitCode === 0 ? stdout.toString() : undefined;
 }
