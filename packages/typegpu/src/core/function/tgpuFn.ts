@@ -12,7 +12,6 @@ import type { InferGPU } from '../../shared/repr.ts';
 import { $getNameForward, $internal, $providing, $resolve } from '../../shared/symbols.ts';
 import type { Prettify } from '../../shared/utilityTypes.ts';
 import type { DualFn, ResolutionCtx, SelfResolvable } from '../../types.ts';
-import { stitch } from '../resolve/stitch.ts';
 import {
   isAccessor,
   isMutableAccessor,
@@ -271,7 +270,7 @@ function createFn<ImplSchema extends AnyFn>(
         }
       }),
     codegenImpl: (ctx, args) =>
-      ctx.withResetIndentLevel(() => stitch`${ctx.resolve(fn).value}(${args})`),
+      ctx.withResetIndentLevel(() => ctx.gen.emitCall(ctx.resolve(fn).value, [], args)),
     sideEffects: true,
   });
 
@@ -336,7 +335,7 @@ function createBoundFunction<ImplSchema extends AnyFn>(
     },
     normalImpl: innerFn,
     codegenImpl: (ctx, args) =>
-      ctx.withResetIndentLevel(() => stitch`${ctx.resolve(fn).value}(${args})`),
+      ctx.withResetIndentLevel(() => ctx.gen.emitCall(ctx.resolve(fn).value, [], args)),
     sideEffects: true,
   });
 
