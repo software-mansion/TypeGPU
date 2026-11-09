@@ -356,7 +356,11 @@ function resolveDepthTarget(view: WebGLDepthStencilAttachment['view']): DepthTar
       ? view.renderView
       : view instanceof WebGLTextureRenderView
         ? view
-        : undefined;
+        : view instanceof WebGLTextureView
+          ? // e.g. depthTexture.createView(), valid as an attachment in WebGPU. Throws when
+            // the texture lacks the 'render' usage, like WebGPU does.
+            view.texture.createView('render', view.descriptor)
+          : undefined;
   if (renderView?.texture.format.aspect === 'color') {
     throw new Error(
       `Texture of format '${renderView.texture.props.format}' cannot be used as a depth-stencil attachment.`,
@@ -374,13 +378,17 @@ function assertCanvasAspects(
   needsDepth: boolean,
   needsStencil: boolean,
 ) {
+  // Null when the context is lost, in which case nothing gets drawn anyway
   const attributes = gl.getContextAttributes();
-  if (needsDepth && attributes?.depth === false) {
+  if (attributes === null) {
+    return;
+  }
+  if (needsDepth && attributes.depth === false) {
     throw new Error(
       'Cannot use a depth attachment when rendering to a canvas, because the WebGL 2 context was created with { depth: false }.',
     );
   }
-  if (needsStencil && !attributes?.stencil) {
+  if (needsStencil && !attributes.stencil) {
     throw new Error(
       'Cannot use stencil operations when rendering to a canvas, because the WebGL 2 context was created without { stencil: true }.',
     );
@@ -473,7 +481,14 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
       (att.stencilLoadOp === 'clear' ||
         (hasStencil && att.stencilLoadOp === undefined && !att.stencilReadOnly));
 
-    if (target instanceof WebGLTextureRenderView) {
+    // A pass with only a depth texture attachment (e.g. a shadow map pass)
+    const depthOnly = target === undefined && depthTarget instanceof WebGLTextureRenderView;
+
+    if (depthOnly) {
+      depthTarget.texture.needsYFlipWhenSampling = true;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.#core.renderTargets.framebufferFor([], depthTarget));
+      gl.viewport(0, 0, depthTarget.size[0], depthTarget.size[1]);
+    } else if (target instanceof WebGLTextureRenderView) {
       target.texture.needsYFlipWhenSampling = true;
       if (depthTarget instanceof WebGLTextureRenderView) {
         depthTarget.texture.needsYFlipWhenSampling = true;
@@ -486,6 +501,10 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     } else {
       if (target) {
         presenter.beginDraw(target.canvas);
+      } else if (depthTarget === 'implicit') {
+        throw new Error(
+          'A render pass without a color attachment needs a depth texture created by the root as its depth-stencil attachment view, a placeholder has nothing to render into.',
+        );
       } else {
         // Drawing without an attachment still goes into the shared drawing buffer, which
         // would overwrite an image that is yet to be presented.
@@ -498,7 +517,12 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
           "the canvas' own depth buffer is used, pass a placeholder object as the view instead",
         );
       }
-      assertCanvasAspects(gl, depthStencilAttachment !== undefined, hasStencil);
+      // Only the stencil test needs a stencil buffer, clearing a missing one does nothing
+      assertCanvasAspects(
+        gl,
+        depthStencilAttachment !== undefined,
+        depthStencilAttachment !== undefined && depthStencil?.stencil !== undefined,
+      );
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, offscreen.width, offscreen.height);
     }
@@ -506,7 +530,9 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     // Unlike WebGPU's clears, GL's are affected by write masks and the scissor test
     gl.disable(gl.SCISSOR_TEST);
     let clearMask = 0;
-    if (colorAttachment?.loadOp !== 'load') {
+    // Without any color attachment, the default framebuffer is drawn into (and cleared),
+    // unless it's a depth-only pass, which has no color buffer to clear
+    if (colorAttachment ? colorAttachment.loadOp !== 'load' : !depthOnly) {
       // GL dithers clears too (it's on by default), WebGPU's clears are exact
       gl.disable(gl.DITHER);
       gl.colorMask(true, true, true, true);
