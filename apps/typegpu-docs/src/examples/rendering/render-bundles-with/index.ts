@@ -26,7 +26,7 @@ const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
 const presentationFormat = navigator.gpu.getPreferredCanvasFormat();
 
-const perlinCache = perlin2d.staticCache({ root, size: d.vec2u(16, 16) });
+const perlinCache = perlin2d.cache({ root, size: d.vec2u(16, 16) });
 
 const cubeVerts = createCubeGeometry();
 const VERTS_PER_CUBE = cubeVerts.length;

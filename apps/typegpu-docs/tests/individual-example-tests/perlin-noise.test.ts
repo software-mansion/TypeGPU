@@ -97,7 +97,7 @@ describe('perlin noise example', () => {
         return randOnUnitSphere();
       }
 
-      fn mainCompute_1(x: u32, y: u32, z: u32) {
+      fn fill(x: u32, y: u32, z: u32) {
         let size = (&size_1);
         let idx = ((x + (y * (*size).x)) + ((z * (*size).x) * (*size).y));
         memory[idx] = computeJunctionGradient(vec3i(i32(x), i32(y), i32(z)));
@@ -107,7 +107,7 @@ describe('perlin noise example', () => {
         if (any(id >= sizeUniform)) {
           return;
         }
-        mainCompute_1(id.x, id.y, id.z);
+        fill(id.x, id.y, id.z);
       }
 
       struct fullScreenTriangle_Output {
@@ -126,16 +126,16 @@ describe('perlin noise example', () => {
 
       @group(0) @binding(1) var<uniform> time: f32;
 
-      @group(1) @binding(0) var<uniform> perlin3dCache__size: vec4u;
+      @group(1) @binding(0) var<uniform> perlin3dCacheSize: vec4u;
 
-      @group(1) @binding(1) var<storage, read> perlin3dCache__memory: array<vec3f>;
+      @group(1) @binding(1) var<storage, read> perlin3dCacheMemory: array<vec3f>;
 
       fn getJunctionGradient(pos: vec3i) -> vec3f {
-        let size = vec3i(perlin3dCache__size.xyz);
+        let size = vec3i(perlin3dCacheSize.xyz);
         let x = (((pos.x % size.x) + size.x) % size.x);
         let y = (((pos.y % size.y) + size.y) % size.y);
         let z = (((pos.z % size.z) + size.z) % size.z);
-        return perlin3dCache__memory[((x + (y * size.x)) + ((z * size.x) * size.y))];
+        return perlin3dCacheMemory[((x + (y * size.x)) + ((z * size.x) * size.y))];
       }
 
       fn dotProdGrid(pos: vec3f, junction: vec3f) -> f32 {

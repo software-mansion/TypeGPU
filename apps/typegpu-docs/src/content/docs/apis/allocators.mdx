@@ -1,0 +1,298 @@
+---
+title: Allocators
+description: A guide on how libraries can share bindings with each other, by asking an allocator for memory.
+---
+
+WebGPU puts a limit on how many buffers a single shader stage can have bound (by default, 12 uniform buffers and 8 storage buffers).
+A shader that pulls in a few libraries, each creating its own uniforms and caches, can run out of them surprisingly fast.
+The way out is to group data together, but libraries that know nothing about each other have no way of doing that on their own.
+
+*Allocators* solve this by separating **asking for memory** from **deciding how that memory is backed and bound**.
+Libraries do the former, and the user of those libraries is in charge of the latter.
+
+```ts twoslash
+import { tgpu, d, common } from 'typegpu';
+
+const root = await tgpu.init();
+// ---cut---
+const allocator = common.packedAllocator(root);
+
+const time = allocator.allocateUniform(d.f32);
+const color = allocator.allocateUniform(d.vec3f, d.vec3f(1, 0, 0));
+
+const main = () => {
+  'use gpu';
+  return color.$ * time.$;
+};
+
+time.write(0.5);
+```
+
+Both `time` and `color` come from the same buffer, and take up a single binding.
+
+```wgsl
+struct PackedUniform {
+  time: f32,
+  color: vec3f,
+}
+
+@group(0) @binding(0) var<uniform> packedUniform: PackedUniform;
+
+fn main() -> vec3f {
+  return (packedUniform.color * packedUniform.time);
+}
+```
+
+## Allocations
+
+Allocators hand out the same three kinds of memory that roots do.
+
+| Method | Seen by shaders as | Equivalent to |
+| --- | --- | --- |
+| `allocator.allocateUniform(schema, initial?)` | `var<uniform>` | `root.createUniform` |
+| `allocator.allocateReadonly(schema, initial?)` | `var<storage, read>` | `root.createReadonly` |
+| `allocator.allocateMutable(schema, initial?)` | `var<storage, read_write>` | `root.createMutable` |
+
+An allocation can be used like its fixed-resource counterpart. It's accessible in shaders through `.$`, and
+can be interacted with from the CPU using `.write()`, `.patch()` and `.read()`. The one thing missing is `.buffer`,
+because there might not be a buffer that is dedicated to just this allocation.
+
+```ts twoslash
+import { tgpu, d, common } from 'typegpu';
+
+const root = await tgpu.init();
+const allocator = common.packedAllocator(root);
+// ---cut---
+const Light = d.struct({
+  color: d.vec3f,
+  intensity: d.f32,
+});
+
+const light = allocator.allocateUniform(Light, { color: d.vec3f(1), intensity: 2 });
+
+light.patch({ intensity: 4 });
+const value = await light.read(); // { color: d.v3f, intensity: number }
+
+// Returning the memory to the allocator
+light.free();
+```
+
+### Populating allocations on the GPU
+
+An allocation is bound with exactly one access mode in every shader that uses it, which is what allows allocators
+to group them freely. To fill a `readonly` (or `uniform`) allocation with values computed by a shader,
+compute them into a buffer of your own first, and then copy the result over with `.copyFrom()`.
+
+```ts twoslash
+import { tgpu, d, common } from 'typegpu';
+
+const root = await tgpu.init();
+const allocator = common.packedAllocator(root);
+// ---cut---
+const Squares = d.arrayOf(d.u32, 64);
+const squares = allocator.allocateReadonly(Squares);
+
+const scratch = root.createBuffer(Squares).$usage('storage');
+const scratchMutable = scratch.as('mutable');
+
+root
+  .createGuardedComputePipeline((x) => {
+    'use gpu';
+    scratchMutable.$[x] = x * x;
+  })
+  .dispatchThreads(64);
+
+squares.copyFrom(scratch);
+scratch.destroy();
+```
+
+### Resizable arrays
+
+Arrays allocated with `allocateReadonlyArray` and `allocateMutableArray` can change their element count
+after shaders that use them have already been compiled.
+
+```ts twoslash
+import { tgpu, d, common } from 'typegpu';
+
+const root = await tgpu.init();
+const allocator = common.packedAllocator(root);
+// ---cut---
+const points = allocator.allocateReadonlyArray(d.vec3f, { count: 16, capacity: 64 });
+
+points.resize(64);
+points.count; // 64
+```
+
+Resizing within the `capacity` (which defaults to `count`) works with every allocator, as the memory was reserved up front.
+Growing past it means moving to a bigger buffer, which is only possible when bindings can be swapped out. See [`common.layoutAllocator`](#commonlayoutallocator).
+
+:::caution
+The contents of an array are unspecified after it's resized, and should be written again.
+:::
+
+## Built-in allocators
+
+### *common.defaultAllocator*
+
+Returns the allocator that libraries fall back to when they are not given one explicitly. There is one per root (calling the function
+again returns the same allocator), so libraries end up sharing bindings by default. It's a [`common.packedAllocator`](#commonpackedallocator).
+
+### *common.packedAllocator*
+
+Packs allocations with the same access next to each other in a shared buffer (a *page*). No matter how many uniforms get allocated,
+they take up one binding, and the same goes for readonly and mutable allocations.
+
+- The memory for a whole page is reserved up front, which makes it possible to allocate at any time, even after shaders that use the page have been compiled.
+  Shaders compiled later see a longer struct, backed by the very same buffer.
+- Freed memory is picked up by the next allocation of the same schema.
+- When a page fills up, a new one is created (and takes up another binding).
+- Allocations that are too large to be worth packing get a buffer of their own.
+
+```ts twoslash
+import { tgpu, d, common } from 'typegpu';
+
+const root = await tgpu.init();
+// ---cut---
+const allocator = common.packedAllocator(root, {
+  uniformPageSize: 1024, // in bytes, 4096 by default
+  storagePageSize: 16384, // in bytes, 65536 by default
+});
+
+allocator.allocateUniform(d.mat4x4f);
+allocator.allocateUniform(d.mat4x4f);
+allocator.allocateReadonly(d.arrayOf(d.f32, 100_000));
+
+allocator.stats.bindings; // 2 - a page of uniforms, and the array that was too large to pack
+```
+
+### *common.dedicatedAllocator*
+
+The most straightforward allocator, every allocation gets its own buffer and its own fixed binding. Equivalent to using
+`root.createUniform`, `root.createReadonly` and `root.createMutable` directly. Useful for opting a library out of any kind of grouping.
+
+### *common.layoutAllocator*
+
+Instead of using fixed bindings, this allocator places every allocation in a bind group layout that you are in charge of binding.
+In return, resizable arrays can grow past their capacity, and the index of the group can be controlled (e.g. `allocator.layout.$idx(1)`).
+
+```ts twoslash
+import { tgpu, d, common } from 'typegpu';
+
+const root = await tgpu.init();
+// ---cut---
+const allocator = common.layoutAllocator(root);
+const count = allocator.allocateUniform(d.u32, 4);
+const values = allocator.allocateReadonlyArray(d.f32, { count: 4 });
+const sum = allocator.allocateMutable(d.f32);
+
+const pipeline = root.createGuardedComputePipeline(() => {
+  'use gpu';
+  let acc = d.f32(0);
+  for (let i = d.u32(0); i < count.$; i++) {
+    acc += values.$[i] as number;
+  }
+  sum.$ = acc;
+});
+
+pipeline.with(allocator.bindGroup).dispatchThreads();
+
+// No capacity had to be reserved
+values.resize(1000);
+count.write(1000);
+
+// The bind group changes whenever memory gets swapped out,
+// so retrieve it right before each draw/dispatch
+pipeline.with(allocator.bindGroup).dispatchThreads();
+```
+
+:::note
+The layout is created the first time it's needed (by a shader, or by accessing `allocator.layout`), after which
+no more allocations can be made.
+:::
+
+### *common.scopedAllocator*
+
+Works on top of any other allocator, and keeps track of everything allocated through it so that it can all be freed with a single call.
+
+## Writing a library
+
+Allocate every resource that is referenced by the shader code you export through an allocator, and let the user override it.
+Resources that never leave your own pipelines do not compete with anyone for bindings, so they can keep coming straight from the root.
+
+```ts twoslash
+import { tgpu, d, common, type TgpuRoot } from 'typegpu';
+// ---cut---
+interface WindOptions {
+  root: TgpuRoot;
+  allocator?: common.Allocator | undefined;
+}
+
+function createWind({ root, allocator = common.defaultAllocator(root) }: WindOptions) {
+  const scope = common.scopedAllocator(allocator);
+  const direction = scope.allocateUniform(d.vec2f, d.vec2f(1, 0));
+  const strength = scope.allocateUniform(d.f32, 1);
+
+  return {
+    sample: (pos: d.v2f) => {
+      'use gpu';
+      return direction.$ * strength.$;
+    },
+    setStrength: (value: number) => strength.write(value),
+    destroy: () => scope.destroy(),
+  };
+}
+```
+
+If your library runs pipelines that use allocations, pass them through `allocator.bind()` right before executing them.
+It provides the pipeline with whatever the allocator needs to have bound, which for allocators that use fixed bindings is nothing at all.
+
+```ts twoslash
+import { tgpu, d, common, type TgpuRoot } from 'typegpu';
+
+declare const root: TgpuRoot;
+declare const allocator: common.Allocator;
+// ---cut---
+const state = allocator.allocateMutable(d.f32);
+
+const stepPipeline = root.createGuardedComputePipeline(() => {
+  'use gpu';
+  state.$ += 1;
+});
+
+function step() {
+  allocator.bind(stepPipeline).dispatchThreads();
+}
+```
+
+## Custom allocators
+
+`common.Allocator` is an interface that can be implemented using nothing but the public API of TypeGPU,
+which makes it possible to wrap existing allocators, or to come up with completely new allocation strategies.
+
+```ts twoslash
+import { tgpu, d, common } from 'typegpu';
+// ---cut---
+/**
+ * Hands everything off to another allocator, while keeping count.
+ */
+function countingAllocator(inner: common.Allocator) {
+  let count = 0;
+  const track = <T>(allocation: T): T => {
+    count++;
+    return allocation;
+  };
+
+  const allocator: common.Allocator = {
+    allocateUniform: (schema, initial) => track(inner.allocateUniform(schema, initial)),
+    allocateReadonly: (schema, initial) => track(inner.allocateReadonly(schema, initial)),
+    allocateMutable: (schema, initial) => track(inner.allocateMutable(schema, initial)),
+    allocateReadonlyArray: (elementSchema, options) =>
+      track(inner.allocateReadonlyArray(elementSchema, options)),
+    allocateMutableArray: (elementSchema, options) =>
+      track(inner.allocateMutableArray(elementSchema, options)),
+    bind: (pipeline) => inner.bind(pipeline),
+  };
+
+  return { allocator, getCount: () => count };
+}
+```

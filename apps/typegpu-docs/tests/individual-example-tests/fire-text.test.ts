@@ -36,7 +36,9 @@ describe('fire-text example', () => {
     expect(shaderCodes).toMatchInlineSnapshot(`
       "@group(0) @binding(0) var<uniform> sizeUniform: vec3u;
 
-      @group(0) @binding(1) var<storage, read_write> memoryBuffer: array<vec3f, 32768>;
+      @group(1) @binding(0) var<uniform> size_1: vec4u;
+
+      @group(1) @binding(1) var<storage, read_write> memory: array<vec3f>;
 
       fn hash(value: u32) -> u32 {
         {
@@ -109,16 +111,17 @@ describe('fire-text example', () => {
         return randOnUnitSphere();
       }
 
-      fn wrappedCallback(x: u32, y: u32, z: u32) {
-        let idx = ((x + (y * 32u)) + ((z * 32u) * 32u));
-        memoryBuffer[idx] = computeJunctionGradient(vec3i(i32(x), i32(y), i32(z)));
+      fn fill(x: u32, y: u32, z: u32) {
+        let size = (&size_1);
+        let idx = ((x + (y * (*size).x)) + ((z * (*size).x) * (*size).y));
+        memory[idx] = computeJunctionGradient(vec3i(i32(x), i32(y), i32(z)));
       }
 
       @compute @workgroup_size(8, 8, 4) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
-        wrappedCallback(id.x, id.y, id.z);
+        fill(id.x, id.y, id.z);
       }
 
       struct SimParams {
@@ -246,14 +249,20 @@ describe('fire-text example', () => {
         return textureLoad(inTex, coord, 0).w;
       }
 
-      @group(0) @binding(1) var<storage, read> memoryBuffer: array<vec3f, 32768>;
+      struct PackedUniform {
+        perlin3dCacheSize: vec4u,
+      }
+
+      @group(0) @binding(1) var<uniform> packedUniform: PackedUniform;
+
+      @group(0) @binding(2) var<storage, read> perlin3dCacheMemory: array<vec3f, 32768>;
 
       fn getJunctionGradient(pos: vec3i) -> vec3f {
-        let size_i = vec3i(32);
-        let x = (((pos.x % size_i.x) + size_i.x) % size_i.x);
-        let y = (((pos.y % size_i.y) + size_i.y) % size_i.y);
-        let z = (((pos.z % size_i.z) + size_i.z) % size_i.z);
-        return memoryBuffer[((x + (y * size_i.x)) + ((z * size_i.x) * size_i.y))];
+        let size = vec3i(packedUniform.perlin3dCacheSize.xyz);
+        let x = (((pos.x % size.x) + size.x) % size.x);
+        let y = (((pos.y % size.y) + size.y) % size.y);
+        let z = (((pos.z % size.z) + size.z) % size.z);
+        return perlin3dCacheMemory[((x + (y * size.x)) + ((z * size.x) * size.y))];
       }
 
       fn dotProdGrid(pos: vec3f, junction: vec3f) -> f32 {

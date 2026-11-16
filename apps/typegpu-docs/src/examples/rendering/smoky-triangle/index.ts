@@ -101,7 +101,7 @@ const fragment = ({ uv }: TgpuFragmentFn.AutoIn<{ uv: d.v2f }>) => {
   return d.vec4f(grain(getGradientColor(factor), uv), 1);
 };
 
-const perlinCache = perlin3d.staticCache({ root, size: d.vec3u(32, 32, 32) });
+const perlinCache = perlin3d.cache({ root, size: d.vec3u(32, 32, 32) });
 
 const hdrPipeline = root.pipe(perlinCache.inject()).createRenderPipeline({
   vertex,

@@ -248,7 +248,7 @@ const sdfFragment = tgpu.fragmentFn({
 });
 
 export function createSdfRenderer(root: TgpuRoot, context: GPUCanvasContext) {
-  const perlinCache = perlin3d.staticCache({ root, size: d.vec3u(7) });
+  const perlinCache = perlin3d.cache({ root, size: d.vec3u(7) });
 
   const pipeline = root.pipe(perlinCache.inject()).createRenderPipeline({
     vertex: common.fullScreenTriangle,

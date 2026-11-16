@@ -244,6 +244,11 @@ export default defineConfig({
               slug: 'apis/accessors',
             },
             {
+              label: 'Allocators',
+              slug: 'apis/allocators',
+              badge: { text: 'new' },
+            },
+            {
               label: 'Utilities',
               slug: 'apis/utils',
               badge: { text: 'new' },

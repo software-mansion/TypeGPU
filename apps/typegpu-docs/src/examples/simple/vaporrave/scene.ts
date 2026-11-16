@@ -125,7 +125,7 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
   });
 
   // == PIPELINE ==
-  const perlinCache = perlin3d.staticCache({
+  const perlinCache = perlin3d.cache({
     root: root,
     size: d.vec3u(7),
   });

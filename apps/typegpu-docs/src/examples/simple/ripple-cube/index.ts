@@ -14,7 +14,7 @@ const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const root = await tgpu.init();
 const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
 
-const perlinCache = perlin3d.staticCache({
+const perlinCache = perlin3d.cache({
   root,
   size: d.vec3u(32, 32, 32),
 });

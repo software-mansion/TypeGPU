@@ -55,7 +55,7 @@ const simUniform = root.createUniform(SimParams);
 const brushUniform = root.createUniform(BrushParams);
 const shadingUniform = root.createUniform(ShadingParams);
 
-const noiseCache = perlin3d.staticCache({ root, size: d.vec3u(32) });
+const noiseCache = perlin3d.cache({ root, size: d.vec3u(32) });
 const configured = root
   .with(sim, simUniform)
   .with(brush, brushUniform)

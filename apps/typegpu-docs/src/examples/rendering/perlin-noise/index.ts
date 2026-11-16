@@ -16,27 +16,22 @@ const tanhSharpen = (n: number, sharpness: number): number => {
   return tanh(n * (1 + sharpness * 10));
 };
 
-// Configuring a dynamic (meaning it's size can change) cache
-// for perlin noise gradients.
-const perlinCacheConfig = perlin3d.dynamicCacheConfig();
-
-/** Contains all resources that the perlin cache needs access to */
-const dynamicLayout = tgpu.bindGroupLayout({ ...perlinCacheConfig.layout });
-
 const root = await tgpu.init();
 
 const gridSize = root.createUniform(d.f32);
 const time = root.createUniform(d.f32, 0);
 const sharpness = root.createUniform(d.f32, 0.1);
 
-// Instantiating the cache with an initial size.
-const perlinCache = perlinCacheConfig.instance(root, d.vec3u(4, 4, DEPTH));
+// Placing the cache in a bind group that we manage ourselves, which allows
+// it to grow as much as we want without having to recompile any shaders.
+const allocator = common.layoutAllocator(root);
+const perlinCache = perlin3d.cache({ root, allocator, size: d.vec3u(4, 4, DEPTH) });
 
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
 
 const createRenderPipeline = (sharpenFn: (n: number, sharpness: number) => number) =>
-  root.pipe(perlinCacheConfig.inject(dynamicLayout.$)).createRenderPipeline({
+  root.pipe(perlinCache.inject()).createRenderPipeline({
     vertex: common.fullScreenTriangle,
     fragment: ({ uv }) => {
       'use gpu';
@@ -64,10 +59,13 @@ const renderPipelines = {
 let activeSharpenFn: 'exponential' | 'tanh' = 'exponential';
 
 let isRunning = true;
-let bindGroup = root.createBindGroup(dynamicLayout, perlinCache.bindings);
 
 function render() {
-  renderPipelines[activeSharpenFn].with(bindGroup).withColorAttachment({ view: context }).draw(3);
+  renderPipelines[activeSharpenFn]
+    // Always up to date with the latest size of the cache
+    .with(allocator.bindGroup)
+    .withColorAttachment({ view: context })
+    .draw(3);
 }
 
 function frame(timestamp: number) {
@@ -103,7 +101,6 @@ export const controls = defineControls({
       const iSize = Number.parseInt(value, 10);
       perlinCache.size = d.vec3u(iSize, iSize, DEPTH);
       gridSize.write(iSize);
-      bindGroup = root.createBindGroup(dynamicLayout, perlinCache.bindings);
     },
   },
   sharpness: {

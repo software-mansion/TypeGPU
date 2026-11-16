@@ -337,6 +337,12 @@ const resourceConstructors: string[] = [
   'createTexture',
   'createSampler',
   'createComparisonSampler',
+  // allocator
+  'allocateUniform',
+  'allocateReadonly',
+  'allocateMutable',
+  'allocateReadonlyArray',
+  'allocateMutableArray',
   // d
   'struct',
   'unstruct',

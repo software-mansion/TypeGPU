@@ -8,3 +8,4 @@ export {
   type AttachAutoResizerOptions,
 } from './attachAutoResizer.ts';
 export { writeSoA } from './writeSoA.ts';
+export * from './allocator/index.ts';

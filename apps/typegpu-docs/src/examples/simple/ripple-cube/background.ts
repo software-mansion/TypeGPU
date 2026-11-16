@@ -105,7 +105,7 @@ export function createBackgroundCubemap(root: TgpuRoot): BackgroundCubemap {
     })
     .$usage('storage', 'sampled');
 
-  const perlinCache = perlin3d.staticCache({
+  const perlinCache = perlin3d.cache({
     root,
     size: d.vec3u(128, 128, 128),
   });
