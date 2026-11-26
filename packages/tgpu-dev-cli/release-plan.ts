@@ -58,13 +58,19 @@ export interface ReleasePlanOptions {
 }
 
 export function bumpPatch(version: string): string | undefined {
+  return bumpVersion(version, 'patch');
+}
+
+export function bumpVersion(version: string, kind: 'patch' | 'minor'): string | undefined {
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
   if (!match) {
     // Prereleases (and anything unusual) have to be bumped by hand.
     return undefined;
   }
   const [, major, minor, patch] = match;
-  return `${major}.${minor}.${Number(patch) + 1}`;
+  return kind === 'minor'
+    ? `${major}.${Number(minor) + 1}.0`
+    : `${major}.${minor}.${Number(patch) + 1}`;
 }
 
 export async function readFileAtRef(ref: string, filePath: string): Promise<string | undefined> {
