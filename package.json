@@ -41,7 +41,7 @@
   },
   "devDependencies": {
     "@typegpu/tgpu-dev-cli": "workspace:*",
-    "@types/bun": "^1.3.12",
+    "@types/bun": "catalog:types",
     "@vitest/browser": "catalog:test",
     "@vitest/coverage-v8": "catalog:test",
     "@webgpu/types": "catalog:types",
