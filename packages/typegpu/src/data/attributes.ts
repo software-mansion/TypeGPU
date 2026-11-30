@@ -33,7 +33,7 @@ import {
   undecorate,
   type Undecorate,
 } from './dataTypes.ts';
-import { sizeOf } from './sizeOf.ts';
+import { isRuntimeSized, sizeOf } from './sizeOf.ts';
 import {
   type Align,
   type AnyWgslData,
@@ -49,10 +49,8 @@ import {
   isBuiltinAttrib,
   isDecorated,
   isSizeAttrib,
-  isWgslArray,
   type IsWgslData,
   isWgslData,
-  isWgslStruct,
   type Location,
   type PerspectiveOrLinearInterpolatableData,
   type PerspectiveOrLinearInterpolationType,
@@ -222,8 +220,7 @@ export function size<TSize extends number, TData extends AnyData>(
   size: TSize,
   data: TData,
 ): Decorate<TData, Size<TSize>> {
-  const inner = undecorate(data);
-  if ((isWgslArray(inner) || isWgslStruct(inner)) && Number.isNaN(sizeOf(inner))) {
+  if (isRuntimeSized(data)) {
     throw new Error('Cannot apply @size to a runtime sized schemas.');
   }
 

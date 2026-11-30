@@ -4,7 +4,7 @@ import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../shared/
 import { tryConvertSnippet } from '../tgsl/conversion.ts';
 import { ArrayExpression } from '../tgsl/generationHelpers.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
-import { sizeOf } from './sizeOf.ts';
+import { isRuntimeSized } from './sizeOf.ts';
 import { fallthroughCopyOrigin, snip } from './snippet.ts';
 import type { AnyWgslData, Decorated, Location, WgslArray } from './wgslTypes.ts';
 import { isDecorated, isLocationAttrib } from './wgslTypes.ts';
@@ -97,7 +97,7 @@ function cpu_arrayOf<TElement extends AnyWgslData>(
   };
   Object.setPrototypeOf(arraySchema, WgslArrayImpl);
 
-  if (Number.isNaN(sizeOf(elementType))) {
+  if (isRuntimeSized(elementType)) {
     throw new Error('Cannot nest runtime sized arrays.');
   }
   arraySchema.elementType = elementType;

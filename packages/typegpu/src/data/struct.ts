@@ -5,10 +5,10 @@ import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../shared/
 import { tryConvertSnippet } from '../tgsl/conversion.ts';
 import { undecorate } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
-import { sizeOf } from './sizeOf.ts';
+import { isRuntimeSized } from './sizeOf.ts';
 import { fallthroughCopyOrigin, snip } from './snippet.ts';
 import type { AnyWgslData, BaseData, WgslStruct } from './wgslTypes.ts';
-import { isWgslArray, isWgslStruct } from './wgslTypes.ts';
+import { isWgslStruct } from './wgslTypes.ts';
 
 // ----------
 // Public API
@@ -58,13 +58,15 @@ export function INTERNAL_createStruct<TProps extends Record<string, BaseData>>(
       throw new Error(`Invalid property key '${key}'${result.error ? `: ${result.error}` : ''}`);
     }
 
-    const inner = undecorate(schema);
-    const last = index === length - 1;
-    if ((isWgslStruct(inner) || isWgslArray(inner)) && Number.isNaN(sizeOf(inner)) && !last) {
-      throw new Error(`Runtime sized property can only be the last property (property '${key}').`);
-    }
-    if (isWgslStruct(inner) && Number.isNaN(sizeOf(inner))) {
-      throw new Error(`Cannot nest runtime sized structs (property '${key}').`);
+    if (isRuntimeSized(schema)) {
+      if (isWgslStruct(undecorate(schema))) {
+        throw new Error(`Cannot nest runtime sized structs (property '${key}').`);
+      }
+      if (index !== length - 1) {
+        throw new Error(
+          `Runtime sized property can only be the last property (property '${key}').`,
+        );
+      }
     }
   });
 
