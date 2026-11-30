@@ -101,30 +101,6 @@ describe('struct', () => {
     });
 
     expect(sizeOf(Unbounded)).toBeNaN();
-
-    {
-      const Invalid = struct({
-        a: u32,
-        b: arrayOf(u32, 0),
-        c: vec3u,
-      });
-
-      expect(() => {
-        sizeOf(Invalid);
-      }).toThrow();
-    }
-
-    {
-      const Invalid = struct({
-        a: u32,
-        b: arrayOf(u32, 0),
-        c: arrayOf(u32, 0),
-      });
-
-      expect(() => {
-        sizeOf(Invalid);
-      }).toThrow();
-    }
   });
 
   it('supports f16', () => {
@@ -239,6 +215,12 @@ describe('struct', () => {
       d.struct({ a: d.u32, b: d.struct({ x: d.arrayOf(d.u32, 0) }) }),
     ).toThrowErrorMatchingInlineSnapshot(
       `[Error: Cannot nest runtime sized structs (property 'b').]`,
+    );
+  });
+
+  it('rejects a runtime-sized array that is not the last prop when resolving', () => {
+    expect(() => d.struct({ a: d.arrayOf(d.u32, 0), b: d.u32 })).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Runtime sized property can only be the last property (property 'a').]`,
     );
   });
 

@@ -93,10 +93,6 @@ function computeMLOfStruct(struct: WgslStruct): SchemaMemoryLayout {
   let prefixEnd = false;
 
   for (const property of Object.values(struct.propTypes)) {
-    if (Number.isNaN(size)) {
-      throw new Error('Only the last property of a struct can be unbounded');
-    }
-
     const prevSize = size;
     size = roundUp(size, alignmentOf(property));
 

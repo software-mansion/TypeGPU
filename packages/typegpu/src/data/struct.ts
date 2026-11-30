@@ -51,13 +51,18 @@ export function INTERNAL_createStruct<TProps extends Record<string, BaseData>>(
   props: TProps,
   isAbstruct: boolean,
 ): WgslStruct<TProps> {
-  Object.entries(props).forEach(([key, schema]) => {
+  const length = Object.entries(props).length;
+  Object.entries(props).forEach(([key, schema], index) => {
     const result = validateProp(key);
     if (!result.success) {
       throw new Error(`Invalid property key '${key}'${result.error ? `: ${result.error}` : ''}`);
     }
 
     const inner = undecorate(schema);
+    const last = index === length - 1;
+    if ((isWgslStruct(inner) || isWgslArray(inner)) && Number.isNaN(sizeOf(inner)) && !last) {
+      throw new Error(`Runtime sized property can only be the last property (property '${key}').`);
+    }
     if (isWgslStruct(inner) && Number.isNaN(sizeOf(inner))) {
       throw new Error(`Cannot nest runtime sized structs (property '${key}').`);
     }
