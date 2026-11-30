@@ -589,6 +589,61 @@ describe('TgpuCommandEncoder', () => {
     );
   });
 
+  it('wraps a GPURenderPassEncoder and re-applies state per draw', ({
+    root,
+    renderPassEncoder,
+  }) => {
+    const group = root.createBindGroup(layout, {
+      foo: root.createBuffer(d.f32).$usage('uniform'),
+    });
+    const pipeline = root.createRenderPipeline({ vertex: mainVertex, fragment: mainFragment });
+
+    const pass = root.createRenderPass(renderPassEncoder);
+    pass.setViewport(0, 0, 100, 100, 0, 1);
+    pass.setBindGroup(group);
+    pass.setPipeline(pipeline);
+    pass.draw(3);
+    pass.draw(6);
+
+    expect(pass.resourceType).toBe('render-pass');
+    expect(root.unwrap(pass)).toBe(renderPassEncoder);
+    expect(renderPassEncoder.setViewport).toHaveBeenCalledWith(0, 0, 100, 100, 0, 1);
+    expect(renderPassEncoder.setPipeline).toHaveBeenCalledTimes(2);
+    expect(renderPassEncoder.setBindGroup).toHaveBeenCalledTimes(2);
+    expect(renderPassEncoder.draw).toHaveBeenNthCalledWith(1, 3, undefined, undefined, undefined);
+    expect(renderPassEncoder.draw).toHaveBeenNthCalledWith(2, 6, undefined, undefined, undefined);
+  });
+
+  it('wraps a GPUComputePassEncoder and re-applies state per dispatch', ({
+    root,
+    computePassEncoder,
+  }) => {
+    const pipeline = root.createComputePipeline({
+      compute: tgpu.computeFn({ workgroupSize: [1] })(() => {}),
+    });
+
+    const pass = root.createComputePass(computePassEncoder);
+    pass.setPipeline(pipeline);
+    pass.dispatchWorkgroups(1);
+    pipeline.with(pass).dispatchWorkgroups(2);
+
+    expect(pass.resourceType).toBe('compute-pass');
+    expect(root.unwrap(pass)).toBe(computePassEncoder);
+    expect(computePassEncoder.setPipeline).toHaveBeenCalledTimes(2);
+    expect(computePassEncoder.dispatchWorkgroups).toHaveBeenNthCalledWith(
+      1,
+      1,
+      undefined,
+      undefined,
+    );
+    expect(computePassEncoder.dispatchWorkgroups).toHaveBeenNthCalledWith(
+      2,
+      2,
+      undefined,
+      undefined,
+    );
+  });
+
   it('unwraps to raw WebGPU objects', ({ root, commandEncoder, renderPassEncoder }) => {
     const encoder = root.createCommandEncoder();
     const renderPass = encoder.beginRenderPass({ colorAttachments: [] });
