@@ -30,6 +30,7 @@ import {
   isLooseData,
   isLooseDecorated,
   type LooseDecorated,
+  undecorate,
   type Undecorate,
 } from './dataTypes.ts';
 import { sizeOf } from './sizeOf.ts';
@@ -221,7 +222,8 @@ export function size<TSize extends number, TData extends AnyData>(
   size: TSize,
   data: TData,
 ): Decorate<TData, Size<TSize>> {
-  if ((isWgslArray(data) || isWgslStruct(data)) && Number.isNaN(sizeOf(data))) {
+  const inner = undecorate(data);
+  if ((isWgslArray(inner) || isWgslStruct(inner)) && Number.isNaN(sizeOf(inner))) {
     throw new Error(`Cannot apply @size to a runtime sized schemas.`);
   }
 
