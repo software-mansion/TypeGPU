@@ -100,7 +100,7 @@ WGSL-template functions reference it through `.$uses({ declaration })` instead.
 
 ## Minification and warnings
 
-- `tgpu.init({ unstable_minify: true })` strips comments and redundant whitespace from the WGSL of that root's pipelines; `tgpu.resolve(objs, { unstable_minify: true })` does the same for standalone resolves. The build plugin also offers `unstable_obfuscate: true` (renames identifiers in emitted metadata; requires `autoNamingEnabled: false`).
+- `tgpu.init({ unstable_minify: true })` strips comments and redundant whitespace from the WGSL of that root's pipelines; `tgpu.resolve(objs, { unstable_minify: true })` does the same for standalone resolves. The build plugin also offers `unstable_obfuscate: true` (renames identifiers in emitted metadata; requires `autoNamingEnabled: false`). It also obfuscates code already built by the plugin, including prebuilt TypeGPU libraries in `node_modules` unless `exclude`d, but names added by the original build's auto-naming stay.
 - `import { warn } from 'typegpu'`; `warn.disable('implicit-conversion')` silences one warning type, `warn.reset()` restores defaults. Prefer fixing the cause.
 - `tgpu['~unstable'].namespace()` passed as `{ names }` to several `tgpu.resolve` calls shares one naming/declaration scope (no duplicate declarations across chunks). It is stateful: later chunks may omit declarations emitted earlier, so no single result is self-contained.
 
