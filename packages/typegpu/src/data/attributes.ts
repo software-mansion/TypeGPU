@@ -224,7 +224,7 @@ export function size<TSize extends number, TData extends AnyData>(
 ): Decorate<TData, Size<TSize>> {
   const inner = undecorate(data);
   if ((isWgslArray(inner) || isWgslStruct(inner)) && Number.isNaN(sizeOf(inner))) {
-    throw new Error(`Cannot apply @size to a runtime sized schemas.`);
+    throw new Error('Cannot apply @size to a runtime sized schemas.');
   }
 
   return attribute(data, {

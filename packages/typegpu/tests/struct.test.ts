@@ -218,7 +218,7 @@ describe('struct', () => {
     );
   });
 
-  it('rejects a runtime-sized array that is not the last prop when resolving', () => {
+  it('rejects a runtime-sized array that is not the last prop', () => {
     expect(() => d.struct({ a: d.arrayOf(d.u32, 0), b: d.u32 })).toThrowErrorMatchingInlineSnapshot(
       `[Error: Runtime sized property can only be the last property (property 'a').]`,
     );
