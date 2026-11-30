@@ -180,7 +180,7 @@ function handleTouchStart(event: TouchEvent) {
 }
 
 window.addEventListener('mousemove', handleMouseMove);
-canvas.addEventListener('touchmove', handleTouchMove, { passive: true });
+canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
 canvas.addEventListener('touchstart', handleTouchStart, { passive: true });
 canvas.addEventListener('click', handleClick);
 
