@@ -62,3 +62,32 @@ it('warns once and preserves unsupported metadata when obfuscating', async () =>
     `"[unplugin-typegpu] Cannot obfuscate already transformed functions in /test.ts: unsupported metadata version 1 (expected 2)."`,
   );
 });
+
+it('skips files matching exclude', async () => {
+  const code = 'const myStruct = d.struct({ value: d.f32 });';
+  vi.stubGlobal('Bun', { file: () => ({ text: async () => code }) });
+  const onLoad = vi.fn<Bun.PluginBuilder['onLoad']>();
+  await bunPlugin({
+    include: /\.ts$/,
+    exclude: /excluded\.ts$/,
+    earlyPruning: false,
+    autoNamingEnabled: true,
+  }).setup({
+    onLoad,
+  } as unknown as Bun.PluginBuilder);
+
+  const call = onLoad.mock.calls[0];
+  assert(call);
+
+  const load = async (path: string) => {
+    const result = await call[1]({ path, loader: 'ts', namespace: 'file', async defer() {} });
+    assert(result && 'contents' in result);
+    return result.contents;
+  };
+
+  expect(await load('/src/excluded.ts')).toBe(code);
+
+  const transformed = await load('/src/transforms.ts');
+  expect(transformed).toContain('__TYPEGPU_AUTONAME__');
+  expect(transformed).toContain('"myStruct"');
+});
