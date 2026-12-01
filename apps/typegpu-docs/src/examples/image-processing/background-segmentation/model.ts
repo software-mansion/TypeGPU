@@ -88,7 +88,7 @@ async function fetchWithCache(url: string): Promise<ArrayBuffer> {
 
 async function loadModelData(modelConfig: ModelConfig): Promise<{
   modelData: ArrayBuffer;
-  externalData?: { data: ArrayBuffer; path: string }[];
+  externalData?: { data: ArrayBuffer; path: string }[] | undefined;
 }> {
   const modelPromise = fetchWithCache(modelConfig.path);
 
@@ -134,7 +134,7 @@ export async function prepareSession(
   const session = await ort.InferenceSession.create(modelData, {
     executionProviders: ['webgpu'],
     graphOptimizationLevel: 'all',
-    externalData,
+    ...(externalData && { externalData }),
   });
 
   const myPreAllocatedInputTensor = ort.Tensor.fromGpuBuffer(input, {
