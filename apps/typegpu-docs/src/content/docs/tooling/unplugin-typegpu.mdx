@@ -198,6 +198,21 @@ interface Options {
    * @default true
    */
   earlyPruning?: boolean | undefined;
+
+  /**
+   * Parts of TypeGPU that the app doesn't use, and that should be pruned from the bundle.
+   *
+   * @default {}
+   */
+  capabilities?:
+    | {
+        codegen?: boolean | undefined;
+        consoleLog?: boolean | undefined;
+        render?: boolean | undefined;
+        compute?: boolean | undefined;
+        textures?: boolean | undefined;
+      }
+    | undefined;
 }
 ```
 
@@ -213,6 +228,34 @@ It is only useful in a handful of custom scenarios, when the name cannot be retr
 
 The _unstable_obfuscate_ option shortens identifiers in the generated WGSL, see [Minifying & Obfuscating Shaders](/TypeGPU/advanced/minifying-shaders) for details.
 It requires `autoNamingEnabled: false`.
+
+## Disabling capabilities
+
+Some parts of TypeGPU are reachable from objects that every app uses, like the root, so bundlers can't
+prune them on their own, even if the app never calls them. The _capabilities_ option lets you tell the
+plugin which parts your app doesn't need. Each capability set to `false` is replaced with a constant
+that minifiers use to remove the code behind it.
+
+```ts
+typegpu({
+  capabilities: {
+    // Shaders are written by hand, TypeGPU only manages buffers and textures
+    codegen: false,
+    // Strips shader `console.log` support from production builds
+    consoleLog: process.env.NODE_ENV !== 'production',
+  },
+});
+```
+
+| Capability   | What it covers                                                                  | When disabled                                   |
+| ------------ | ------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `codegen`    | Generating shader code: `tgpu.resolve`, `tgpu.simulate`, and creating pipelines | Using it throws a `MissingCapabilityError`      |
+| `consoleLog` | Calling `console` methods in TypeGPU functions, and printing what they logged   | `console` calls in shaders generate no code     |
+| `render`     | Render pipelines, render passes and render bundles                              | Using them throws a `MissingCapabilityError`    |
+| `compute`    | Compute pipelines (including guarded ones) and compute passes                   | Using them throws a `MissingCapabilityError`    |
+| `textures`   | Creating textures with `root.createTexture`                                     | Calling it throws a `MissingCapabilityError`    |
+
+For this to work, the plugin has to transform `typegpu` itself, so make sure that `include` and `exclude` don't filter it out.
 
 ## Further reading
 

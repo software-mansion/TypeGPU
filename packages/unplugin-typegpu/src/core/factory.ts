@@ -147,6 +147,10 @@ function replaceWithBinaryOverload(
   this.overwrite(path.node, `${runtimeFn}(${lhs}, ${rhs})`);
 }
 
+function disableCapability(this: UnpluginPluginState, path: NodePath<t.BooleanLiteral>): void {
+  this.overwrite(path.node, 'false');
+}
+
 const NodeUtils = {
   slice(this: UnpluginPluginState, node: NodeLocation): string {
     return this.magicString.slice(node.start ?? 0, node.end ?? 0);
@@ -244,6 +248,7 @@ export const unpluginFactory = ((rawOptions, _meta) => {
           wrapInAutoName,
           replaceWithAssignmentOverload,
           replaceWithBinaryOverload,
+          disableCapability,
         });
 
         traverse(ast, functionVisitor, undefined, state);

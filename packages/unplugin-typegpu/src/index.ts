@@ -3,7 +3,7 @@ import { unpluginFactory } from './core/factory.ts';
 
 const typegpu = /*#__PURE__*/ createUnplugin(unpluginFactory);
 
-export type { Options } from './core/common.ts';
+export type { Capabilities, CapabilityKey, Options } from './core/common.ts';
 
 export default typegpu;
 

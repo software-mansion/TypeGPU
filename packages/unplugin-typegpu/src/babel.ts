@@ -168,6 +168,10 @@ function replaceWithBinaryOverload(path: NodePath<t.BinaryExpression>, runtimeFn
   );
 }
 
+function disableCapability(path: NodePath<t.BooleanLiteral>): void {
+  path.replaceWith(t.booleanLiteral(false));
+}
+
 interface BabelFile {
   inputMap: { toObject(): EncodedSourceMap } | null;
 }
@@ -189,6 +193,7 @@ export default function TypeGPUPlugin() {
         wrapInAutoName,
         replaceWithAssignmentOverload,
         replaceWithBinaryOverload,
+        disableCapability,
       });
     },
     visitor: {

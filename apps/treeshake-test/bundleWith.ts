@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { build as tsdown } from 'tsdown';
 import esbuildPlugin from 'unplugin-typegpu/esbuild';
 import rolldownPlugin from 'unplugin-typegpu/rolldown';
+import type { Options as TypegpuPluginOptions } from 'unplugin-typegpu';
 import webpackPlugin from 'unplugin-typegpu/webpack';
 import webpack, { type WebpackPluginInstance } from 'webpack';
 
@@ -122,13 +123,18 @@ export async function bundleWithWebpack(entryPath: URL, outDir: URL): Promise<UR
   });
 }
 
-export async function bundleWithTsdown(entryUrl: URL, outDir: URL): Promise<URL> {
-  const entryFileName = path.basename(entryUrl.pathname, '.js');
+export async function bundleWithTsdown(
+  entryUrl: URL,
+  outDir: URL,
+  options: { pluginOptions?: TypegpuPluginOptions; outName?: string; silent?: boolean } = {},
+): Promise<URL> {
+  const entryFileName = options.outName ?? path.basename(entryUrl.pathname, '.js');
   const outPath = new URL(`./${entryFileName}.tsdown.js`, outDir);
 
   try {
     await tsdown({
-      plugins: [rolldownPlugin(), rolldownWorkspaceSourceGuard],
+      plugins: [rolldownPlugin(options.pluginOptions), rolldownWorkspaceSourceGuard],
+      ...(options.silent ? { logLevel: 'silent' as const } : {}),
       outputOptions: {
         name: path.basename(outPath.pathname),
         dir: path.dirname(outPath.pathname),

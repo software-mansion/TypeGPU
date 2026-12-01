@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "generate-tests": "tsx generateTests.ts",
-    "test": "pnpm run --filter tinyest --filter typegpu build && node runTests.ts"
+    "test": "pnpm run --filter tinyest --filter typegpu build && node runTests.ts",
+    "test:capabilities": "pnpm run --filter tinyest --filter typegpu build && node measureCapabilities.ts"
   },
   "dependencies": {
     "typegpu": "workspace:*",

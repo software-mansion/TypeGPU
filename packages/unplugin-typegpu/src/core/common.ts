@@ -57,7 +57,71 @@ export interface Options {
    * @default true
    */
   earlyPruning?: boolean | undefined;
+
+  /**
+   * Parts of TypeGPU that the app doesn't use, and that should be pruned from the bundle.
+   * Setting a capability to `false` makes TypeGPU throw when that capability is used.
+   *
+   * For this to work, TypeGPU itself has to be transformed by the plugin, so make sure
+   * that `include` and `exclude` don't filter it out.
+   *
+   * @example
+   * // Only using TypeGPU to manage buffers, and writing shaders in WGSL by hand
+   * typegpu({ capabilities: { codegen: false } })
+   *
+   * @default {}
+   */
+  capabilities?: Capabilities | undefined;
 }
+
+/**
+ * Mirrors the capabilities declared in `typegpu/src/shared/capabilities.ts`.
+ */
+export interface Capabilities {
+  /**
+   * Generating shader code at runtime: `tgpu.resolve`, and creating pipelines.
+   * Without it, TypeGPU can still manage buffers, textures, samplers, bind groups and command
+   * encoders, but shaders and pipelines have to be created through raw WebGPU.
+   * @default true
+   */
+  codegen?: boolean | undefined;
+
+  /**
+   * Calling `console.log` (and other `console` methods) in TypeGPU functions, and printing what they
+   * logged on the CPU. Without it, `console` calls in shaders generate no code.
+   * @default true
+   */
+  consoleLog?: boolean | undefined;
+
+  /**
+   * Render pipelines, render passes and render bundles.
+   * @default true
+   */
+  render?: boolean | undefined;
+
+  /**
+   * Compute pipelines (including guarded ones) and compute passes.
+   * @default true
+   */
+  compute?: boolean | undefined;
+
+  /**
+   * Creating textures with `root.createTexture`.
+   * @default true
+   */
+  textures?: boolean | undefined;
+}
+
+export type CapabilityKey = keyof Capabilities;
+
+// `satisfies` makes sure every capability is listed
+const capabilityKeys = Object.keys({
+  codegen: true,
+  consoleLog: true,
+  render: true,
+  compute: true,
+  textures: true,
+} satisfies Record<CapabilityKey, true>);
 
 export function checkOpts<T extends Options>(opts: T): T {
   if (opts.unstable_obfuscate && opts.autoNamingEnabled) {
@@ -69,6 +133,13 @@ export function checkOpts<T extends Options>(opts: T): T {
     throw new Error(
       `Options 'unstable_obfuscate' and 'unstable_sourceMaps' cannot be enabled at the same time.`,
     );
+  }
+  for (const key of Object.keys(opts.capabilities ?? {})) {
+    if (!capabilityKeys.includes(key)) {
+      throw new Error(
+        `Unknown capability '${key}'. Available capabilities: ${capabilityKeys.join(', ')}.`,
+      );
+    }
   }
   return opts;
 }
@@ -126,6 +197,11 @@ export interface TransformMethods {
   replaceWithAssignmentOverload(path: NodePath<t.AssignmentExpression>, runtimeFn: string): void;
 
   replaceWithBinaryOverload(path: NodePath<t.BinaryExpression>, runtimeFn: string): void;
+
+  /**
+   * Replaces the `true` initializer of a capability constant with `false`.
+   */
+  disableCapability(path: NodePath<t.BooleanLiteral>): void;
 }
 
 export interface PluginState extends TransformMethods {
@@ -180,7 +256,22 @@ export function initPluginState(state: PluginState, methods: TransformMethods): 
 }
 
 /** Regular expressions used for early pruning (to avoid unnecessary parsing, which is expensive) */
-export const earlyPruneRegex = [/["']use gpu["']/, /t(ype)?gpu/];
+export const earlyPruneRegex = [/["']use gpu["']/, /t(ype)?gpu/, /__TYPEGPU_CAPABILITY_/];
+
+/**
+ * Matches the names of constants that TypeGPU uses to declare its capabilities.
+ * @see {@link https://github.com/software-mansion/TypeGPU/blob/main/packages/typegpu/src/shared/capabilities.ts}
+ */
+const capabilityConstRegex = /^__TYPEGPU_CAPABILITY_(\w+)__$/;
+
+function isDisabledCapability(state: PluginState, path: NodePath<t.VariableDeclarator>): boolean {
+  const id = path.node.id;
+  if (id.type !== 'Identifier' || path.node.init?.type !== 'BooleanLiteral') {
+    return false;
+  }
+  const key = capabilityConstRegex.exec(id.name)?.[1];
+  return key !== undefined && state.opts.capabilities?.[key as CapabilityKey] === false;
+}
 
 export const defaultOptions = {
   include: /\.m?[jt]sx?(?:\?.*)?$/,
@@ -561,6 +652,11 @@ export const functionVisitor: TraverseOptions<PluginState> = {
   },
 
   VariableDeclarator(path, state) {
+    if (isDisabledCapability(state, path)) {
+      state.disableCapability(path.get('init') as NodePath<t.BooleanLiteral>);
+      return;
+    }
+
     performExpressionNaming(state, path, (pathToName, name) => {
       state.wrapInAutoName(pathToName, name);
     });
