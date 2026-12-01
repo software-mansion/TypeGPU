@@ -17,40 +17,6 @@ export interface WriteInstruction {
   uploadSize: number;
 }
 
-/**
- * Converts `{idx, value}[]` sparse arrays into `Record<number, T>` format.
- */
-export function convertPartialToPatch(schema: wgsl.BaseData, data: unknown): unknown {
-  if (data === undefined || data === null) {
-    return data;
-  }
-
-  const inner = undecorate(schema);
-
-  if (isWgslStruct(inner) || isUnstruct(inner)) {
-    const result: Record<string, unknown> = {};
-    const record = data as Record<string, unknown>;
-    for (const key of Object.keys(inner.propTypes)) {
-      const subSchema = inner.propTypes[key];
-      const value = record[key];
-      if (value !== undefined && subSchema) {
-        result[key] = convertPartialToPatch(subSchema, value);
-      }
-    }
-    return result;
-  }
-
-  if (isWgslArray(inner) || isDisarray(inner)) {
-    const result: Record<number, unknown> = {};
-    for (const { idx, value } of data as { idx: number; value: unknown }[]) {
-      result[idx] = convertPartialToPatch(inner.elementType, value);
-    }
-    return result;
-  }
-
-  return data;
-}
-
 const isLittleEndian = getSystemEndianness() === 'little';
 
 interface Segment {

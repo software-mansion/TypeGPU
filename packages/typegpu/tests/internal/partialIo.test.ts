@@ -1,11 +1,7 @@
 import { describe, expect } from 'vitest';
 import { d } from 'typegpu';
 import { offsetsForProps } from '../../src/data/offsets.ts';
-import {
-  convertPartialToPatch,
-  getPatchInstructions,
-  type WriteInstruction,
-} from '../../src/data/partialIO.ts';
+import { getPatchInstructions, type WriteInstruction } from '../../src/data/partialIO.ts';
 import type { TypedArray } from '../../src/shared/utilityTypes.ts';
 import { it } from 'typegpu-testing-utility';
 
@@ -114,53 +110,6 @@ describe('offsetsForProps', () => {
     expect(offsetsForProps(unstruct)).toStrictEqual({
       x: { offset: 0, size: 4, padding: 0 },
     });
-  });
-});
-
-describe('convertPartialToPatch', () => {
-  it('should convert sparse {idx, value}[] to Record<number, T>', () => {
-    const schema = d.arrayOf(d.vec3f, 4);
-    const partial = [
-      { idx: 1, value: d.vec3f(1, 2, 3) },
-      { idx: 3, value: d.vec3f(4, 5, 6) },
-    ];
-
-    const result = convertPartialToPatch(schema, partial) as Record<number, unknown>;
-    expect(result[1]).toEqual(d.vec3f(1, 2, 3));
-    expect(result[3]).toEqual(d.vec3f(4, 5, 6));
-    expect(Object.keys(result)).toHaveLength(2);
-  });
-
-  it('should recurse into struct fields', () => {
-    const schema = d.struct({
-      a: d.u32,
-      b: d.arrayOf(d.f32, 3),
-    });
-    const partial = {
-      b: [
-        { idx: 0, value: 1.0 },
-        { idx: 2, value: 3.0 },
-      ],
-    };
-
-    const result = convertPartialToPatch(schema, partial) as Record<string, unknown>;
-    expect(result.b).toEqual({ 0: 1.0, 2: 3.0 });
-  });
-
-  it('should look through decorated schemas', () => {
-    const schema = d.struct({
-      a: d.size(8, d.u32),
-      b: d.align(16, d.arrayOf(d.f32, 3)),
-    });
-    const partial = { b: [{ idx: 2, value: 3.0 }] };
-
-    const result = convertPartialToPatch(schema, partial) as Record<string, unknown>;
-    expect(result.b).toEqual({ 2: 3.0 });
-  });
-
-  it('should pass through leaves unchanged', () => {
-    expect(convertPartialToPatch(d.u32, 42)).toBe(42);
-    expect(convertPartialToPatch(d.f32, undefined)).toBeUndefined();
   });
 });
 
