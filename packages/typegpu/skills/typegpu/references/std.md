@@ -68,11 +68,11 @@ std.range(end)  std.range(start, end)  std.range(start, end, step)
                       // compile-time integer range for for...of (references/shaders.md)
 ```
 
-**Buffer views** — raw bytes of a `d.buffer`, needs the `buffer_view` language extension, not portable yet: check support first (`references/buffers.md`)
+**Buffer views** — needs the `buffer_view` extension, not portable yet (`references/buffers.md`)
 ```ts
-std.bufferView(schema, buf.$, byteOffset)                    // reference to `schema` at byteOffset
-std.bufferArrayView(d.arrayOf(E), buf.$, byteOffset, byteSize) // runtime-sized array ending after byteSize bytes
-std.bufferLength(buf.$)                                      // buffer size in bytes
+std.bufferView(schema, buf.$, byteOffset)                      // reference to `schema` at byteOffset
+std.bufferArrayView(d.arrayOf(E), buf.$, byteOffset, byteSize) // runtime-sized array of byteSize bytes
+std.bufferLength(buf.$)                                        // buffer size in bytes
 ```
 
 **Texture** — stage and uniformity rules per sampling function: `references/textures.md`

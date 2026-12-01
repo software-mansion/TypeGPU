@@ -14,9 +14,9 @@ One buffer can then hold differently typed data, arrays of varying length, or se
 
 ## Creating buffers
 
-`d.buffer(n)` works wherever a schema does, in storage and uniform buffers, workgroup variables and bind group layouts.
-Bind group layouts also take the runtime-sized `d.buffer()`, for storage buffers of any size.
-A `d.buffer` entry accepts buffers of any schema, so the CPU can write typed data that shaders view as bytes.
+`d.buffer(n)` works in storage and uniform buffers, workgroup variables and bind group layouts.
+Storage layout entries also take the runtime-sized `d.buffer()`, for buffers of any size.
+A `d.buffer` layout entry accepts buffers of any schema, so the CPU can write typed data that shaders view as bytes.
 
 ```ts twoslash
 import { tgpu, d } from 'typegpu';
@@ -50,9 +50,8 @@ const values = new Uint32Array(bytes);
 ## Viewing bytes
 
 `std.bufferView(schema, buffer, byteOffset)` views the bytes at `byteOffset` as `schema` and returns a reference.
-Read or write the viewed value through `.$`.
-Members and elements can also be reached directly, without `.$`, as `header.scale` below.
-The view can be written if the buffer can.
+Access the whole value through `.$`, or reach struct members and array elements directly, as `header.scale` below.
+The view is writable if the buffer is.
 
 ```ts twoslash
 import { tgpu, d, std } from 'typegpu';
@@ -69,12 +68,10 @@ const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
 });
 ```
 
-A view of a runtime-sized array, such as `d.arrayOf(d.f32)`, runs to the end of the buffer, and its length is however many elements fit.
-When more data follows the array, `std.bufferArrayView(schema, buffer, byteOffset, byteSize)` ends it after `byteSize` bytes.
-`byteSize` has to cover whole elements, so it must be a multiple of the array stride (the element size rounded up to its alignment, so 16 for `d.vec3f`).
-TypeGPU rejects a `byteSize` known at resolution time that isn't, and WGSL rounds a runtime `byteSize` down to whole elements.
-This gives shaders arrays whose length is only known at runtime, such as a count stored in the buffer itself. A fixed-size `d.arrayOf(d.f32, n)` needs `n` when the shader is created.
-`std.bufferLength(buffer)` returns the size of the whole buffer.
+A view of a runtime-sized array, such as `d.arrayOf(d.f32)`, runs to the end of the buffer.
+When more data follows, `std.bufferArrayView(schema, buffer, byteOffset, byteSize)` ends the array after `byteSize` bytes, so its length can come from the buffer itself, unlike a fixed-size `d.arrayOf(d.f32, n)`.
+`byteSize` must be a multiple of the array stride (the element size rounded up to its alignment, so 16 for `d.vec3f`): TypeGPU rejects a non-multiple known at resolution time, and WGSL rounds a runtime one down to whole elements.
+`std.bufferLength(buffer)` returns the buffer's size in bytes.
 
 Each view must start at a multiple of its schema's alignment and fit in the buffer.
 TypeGPU checks both when the offset is known at resolution time.
