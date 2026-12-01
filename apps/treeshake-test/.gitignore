@@ -6,3 +6,4 @@ results_namespace.json
 tests/**
 !tests/**/
 !tests/**/STATIC_*
+results_scenarios.*.json
