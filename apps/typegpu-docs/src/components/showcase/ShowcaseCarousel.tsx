@@ -65,6 +65,8 @@ export default function ShowcaseCarousel({ categoryKey, projects, intervalMs = 7
   const [stopped, setStopped] = useState(false);
   const [inView, setInView] = useState(false);
   const [transition, setTransition] = useState<DitherTransitionState | null>(null);
+  // Until the transition has drawn the outgoing cover, its slide is kept on top
+  const [transitionReady, setTransitionReady] = useState(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const thumbRowRef = useRef<HTMLDivElement>(null);
@@ -110,6 +112,7 @@ export default function ShowcaseCarousel({ categoryKey, projects, intervalMs = 7
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     // The version the browser already picked from the srcset, so it's drawn without loading
     const src = bannerImgRefs.current[activeIndex]?.currentSrc || outgoing.bannerSrc;
+    setTransitionReady(false);
     setTransition({
       id: ++transitionCount.current,
       src,
@@ -183,15 +186,22 @@ export default function ShowcaseCarousel({ categoryKey, projects, intervalMs = 7
           {projects.map((project, i) => {
             const isActive = i === activeIndex;
             const loaded = isActive || i === previousIndex || i === nextIndex;
+            const held = i === previousIndex && transition !== null && !transitionReady;
             return (
               <div
                 key={project.key}
                 // The hidden slides stay stacked over the active one, so they're kept out of the
                 // way of the pointer. Otherwise, dragging the banner grabs another project's image.
-                // Switching is instant, the dither transition covers it up.
+                // Switching is instant, the dither transition covers it up. Until the transition
+                // draws the outgoing cover, that slide is held on top, opaque even around a
+                // contained cover.
                 className={cs(
-                  'absolute inset-0',
-                  isActive ? 'z-10 opacity-100' : 'pointer-events-none opacity-0',
+                  'absolute inset-0 bg-[#0b0d14]',
+                  held
+                    ? 'pointer-events-none z-10 opacity-100'
+                    : isActive
+                      ? 'z-[5] opacity-100'
+                      : 'pointer-events-none opacity-0',
                 )}
               >
                 {!loaded ? null : project.video && isActive ? (
@@ -224,7 +234,12 @@ export default function ShowcaseCarousel({ categoryKey, projects, intervalMs = 7
             );
           })}
           {transition && (
-            <DitherTransition transition={transition} onDone={() => setTransition(null)} />
+            <DitherTransition
+              key={transition.id}
+              transition={transition}
+              onReady={() => setTransitionReady(true)}
+              onDone={() => setTransition(null)}
+            />
           )}
         </a>
 
