@@ -482,7 +482,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   constructor(opts: ResolutionCtxImplOptions) {
     this.enableExtensions = opts.enableExtensions;
-    this.#logGenerator = opts.root ? opts.root[$internal].createLogGenerator() : new LogGeneratorNullImpl();
+    this.#logGenerator = opts.root
+      ? opts.root[$internal].createLogGenerator()
+      : new LogGeneratorNullImpl();
     this.#namespaceInternal = opts.namespace[$internal];
     this.gen = opts.shaderGenerator ?? new WgslGenerator();
     this.gen.initGenerator(this);

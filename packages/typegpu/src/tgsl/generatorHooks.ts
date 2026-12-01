@@ -37,4 +37,3 @@ export interface UnrollHost {
   unrollingChain: number[];
   blockStatement(block: tinyest.Block, externalMap?: ExternalMap): ResolvedStatement;
 }
-

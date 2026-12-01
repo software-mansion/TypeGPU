@@ -209,7 +209,9 @@ function createSerializerState() {
       return existing;
     }
     const serializer = fn([dataType as AnyWgslData])`(m) {${body}\n}`
-      .$name(`serialize${(dataType.type[0] as string).toLocaleUpperCase()}${dataType.type.slice(1)}`)
+      .$name(
+        `serialize${(dataType.type[0] as string).toLocaleUpperCase()}${dataType.type.slice(1)}`,
+      )
       .$uses({ dataBlockIndex, nextByteIndex, dataBuffer: dataBufferSlot });
     (serializerMap as Record<string, unknown>)[dataType.type] = serializer;
     return serializer;
