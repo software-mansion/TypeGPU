@@ -14,6 +14,7 @@ import type {
 } from '../../tgpuBindGroupLayout.ts';
 import { isBindGroup, isBindGroupLayout, TgpuBindGroupImpl } from '../../tgpuBindGroupLayout.ts';
 import type { LogGeneratorOptions } from '../../tgsl/consoleLog/types.ts';
+import { LogGeneratorImpl } from '../../tgsl/consoleLog/logGenerator.ts';
 import type { WgslGeneratorClass } from '../../tgsl/shaderGenerator.ts';
 import { INTERNAL_createBuffer, type TgpuBuffer } from '../buffer/buffer.ts';
 import {
@@ -359,9 +360,7 @@ class TgpuRootImpl extends WithBindingImpl implements TgpuRoot, ExperimentalTgpu
   #unwrappedBindGroups = new WeakMemo((key: TgpuBindGroup) => key.unwrap(this));
   #ownDevice: boolean;
 
-  [$internal]: {
-    logOptions: LogGeneratorOptions;
-  };
+  [$internal]: TgpuRoot[typeof $internal];
 
   constructor(
     device: GPUDevice,
@@ -390,6 +389,7 @@ class TgpuRootImpl extends WithBindingImpl implements TgpuRoot, ExperimentalTgpu
     };
     this[$internal] = {
       logOptions,
+      createLogGenerator: () => new LogGeneratorImpl(this),
     };
   }
 

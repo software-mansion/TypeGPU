@@ -22,7 +22,7 @@ import type {
   TgpuBindGroupLayout,
   TgpuLayoutEntry,
 } from '../../tgpuBindGroupLayout.ts';
-import type { LogGeneratorOptions } from '../../tgsl/consoleLog/types.ts';
+import type { LogGenerator, LogGeneratorOptions } from '../../tgsl/consoleLog/types.ts';
 import type { ShaderGeneratorClass } from '../../tgsl/shaderGenerator.ts';
 import type { Unwrapper } from '../../unwrapper.ts';
 import type { TgpuBuffer } from '../buffer/buffer.ts';
@@ -503,6 +503,11 @@ export interface TgpuRoot extends Unwrapper, WithBinding {
   readonly [$soul]: TgpuRootSoul;
   [$internal]: {
     logOptions: LogGeneratorOptions;
+    /**
+     * The root brings `console.log` support with it, instead of the resolution context importing it.
+     * That way, apps that only call `tgpu.resolve()` (no root) don't bundle the log serializers.
+     */
+    createLogGenerator(): LogGenerator;
   };
 
   /**
