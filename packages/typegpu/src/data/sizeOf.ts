@@ -1,5 +1,5 @@
 import { comptime } from '../core/function/comptime.ts';
-import { isDisarray, isUnstruct, undecorate, type AnyData } from './dataTypes.ts';
+import { isUnstruct, undecorate, type AnyData } from './dataTypes.ts';
 import { isWgslArray, isWgslStruct, type BaseData } from './wgslTypes.ts';
 import { getLayoutInfo } from './schemaMemoryLayout.ts';
 
@@ -12,7 +12,7 @@ export function sizeOf(schema: BaseData): number {
  */
 export function isRuntimeSized(schema: BaseData): boolean {
   const inner = undecorate(schema);
-  if (isWgslArray(inner) || isDisarray(inner)) {
+  if (isWgslArray(inner)) {
     return inner.elementCount === 0;
   }
   if (isWgslStruct(inner) || isUnstruct(inner)) {
