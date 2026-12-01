@@ -15,7 +15,7 @@ One buffer can then hold differently typed data, arrays of varying length, or se
 ## Creating buffers
 
 `d.buffer(n)` works wherever a schema does, in storage and uniform buffers, workgroup variables and bind group layouts.
-Bind group layouts also take `d.buffer` itself, for storage buffers of any size.
+Bind group layouts also take the runtime-sized `d.buffer()`, for storage buffers of any size.
 A `d.buffer` entry accepts buffers of any schema, so the CPU can write typed data that shaders view as bytes.
 
 ```ts twoslash
@@ -28,7 +28,7 @@ const lights = root.createUniform(d.buffer(512));
 const scratch = tgpu.workgroupVar(d.buffer(4096));
 
 const layout = tgpu.bindGroupLayout({
-  mesh: { storage: d.buffer },
+  mesh: { storage: d.buffer() },
 });
 ```
 
@@ -50,7 +50,8 @@ const values = new Uint32Array(bytes);
 ## Viewing bytes
 
 `std.bufferView(schema, buffer, byteOffset)` views the bytes at `byteOffset` as `schema` and returns a reference.
-Access its members and elements directly, and read or write the whole value through `.$`.
+Read or write the viewed value through `.$`.
+Members and elements can also be reached directly, without `.$`, as `header.scale` below.
 The view can be written if the buffer can.
 
 ```ts twoslash
@@ -63,13 +64,15 @@ const Header = d.struct({ count: d.u32, scale: d.f32 });
 
 const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
   const header = std.bufferView(Header, packet.$, 0);
-  header.count += 1;
+  header.$.count += 1;
   std.bufferView(d.vec4f, packet.$, 16).$ = d.vec4f(header.scale);
 });
 ```
 
 A view of a runtime-sized array, such as `d.arrayOf(d.f32)`, runs to the end of the buffer, and its length is however many elements fit.
-When more data follows the array, `std.bufferArrayView(schema, buffer, byteOffset, byteSize)` ends it after `byteSize` bytes, so its length is `byteSize` divided by the array stride (the element size rounded up to its alignment, so 16 for `d.vec3f`) rounded down.
+When more data follows the array, `std.bufferArrayView(schema, buffer, byteOffset, byteSize)` ends it after `byteSize` bytes.
+`byteSize` has to cover whole elements, so it must be a multiple of the array stride (the element size rounded up to its alignment, so 16 for `d.vec3f`).
+TypeGPU rejects a `byteSize` known at resolution time that isn't, and WGSL rounds a runtime `byteSize` down to whole elements.
 This gives shaders arrays whose length is only known at runtime, such as a count stored in the buffer itself. A fixed-size `d.arrayOf(d.f32, n)` needs `n` when the shader is created.
 `std.bufferLength(buffer)` returns the size of the whole buffer.
 
@@ -89,7 +92,7 @@ const root = await tgpu.init();
 const Header = d.struct({ indexCount: d.u32, vertexCount: d.u32 });
 
 const layout = tgpu.bindGroupLayout({
-  mesh: { storage: d.buffer },
+  mesh: { storage: d.buffer() },
   extent: { storage: d.vec2f, access: 'mutable' },
 });
 

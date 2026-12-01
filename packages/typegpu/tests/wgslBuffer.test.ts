@@ -7,7 +7,7 @@ describe('d.buffer', () => {
     const packet = root.createMutable(d.buffer(256));
     const page = root.createUniform(d.buffer(64));
     const scratch = tgpu.workgroupVar(d.buffer(1024));
-    const layout = tgpu.bindGroupLayout({ mesh: { storage: d.buffer } });
+    const layout = tgpu.bindGroupLayout({ mesh: { storage: d.buffer() } });
 
     const fill = tgpu.fn([d.ptrStorage(d.buffer(), 'read-write')])(() => {});
 
@@ -39,7 +39,7 @@ describe('d.buffer', () => {
     `);
   });
 
-  it('allows buffers only as whole storage, uniform and workgroup variables', () => {
+  it('allows buffers only in storage, uniform and workgroup variables', () => {
     const local = tgpu.privateVar(d.buffer(16));
     const layout = tgpu.bindGroupLayout({ page: { uniform: d.buffer() } });
     const readLocal = tgpu.fn([])(() => {
@@ -65,20 +65,51 @@ describe('d.buffer', () => {
       - uniform:page.$
       - uniform:page: d.buffer needs a size in the 'uniform' address space, only storage allows runtime-sized buffers. Give it a size, e.g. d.buffer(256).]
     `);
+  });
+
+  it('rejects buffers nested in other schemas', () => {
     expect(() => d.struct({ data: d.buffer(16) })).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Cannot use d.buffer(16) as struct property 'data', buffers can only be whole variables.]`,
+    );
+    expect(() => d.struct({ data: d.align(16, d.buffer(16)) })).toThrowErrorMatchingInlineSnapshot(
       `[Error: Cannot use d.buffer(16) as struct property 'data', buffers can only be whole variables.]`,
     );
     expect(() => d.arrayOf(d.buffer(16), 4)).toThrowErrorMatchingInlineSnapshot(
       `[Error: Cannot create an array of d.buffer(16), buffers can only be whole variables.]`,
     );
-    expect(() => d.buffer(6)).not.toThrow();
+  });
+
+  it('needs f16 for sizes that are not a multiple of 4', () => {
+    const scratch = tgpu.workgroupVar(d.buffer(6));
+    const main = tgpu.fn([])(() => {
+      const bytes = scratch.$;
+    });
+
     expect(() => d.buffer(3)).toThrowErrorMatchingInlineSnapshot(
       `[Error: Cannot create a buffer schema of 3 bytes, the size has to be a multiple of 2.]`,
     );
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main
+      - d.ref(scratch.$)
+      - var:scratch.$
+      - var:scratch
+      - buffer(6): d.buffer(6) needs the 'f16' extension, without it buffer sizes have to be a multiple of 4.]
+    `);
+    expect(tgpu.resolve([main], { enableExtensions: ['f16'] })).toMatchInlineSnapshot(`
+      "enable f16;
+
+      var<workgroup> scratch: buffer<6>;
+
+      fn main() {
+        let bytes = (&scratch);
+      }"
+    `);
   });
 
   it('needs a size outside storage bind group layouts', ({ root }) => {
-    const layout = tgpu.bindGroupLayout({ mesh: { storage: d.buffer } });
+    const layout = tgpu.bindGroupLayout({ mesh: { storage: d.buffer() } });
     root.createBindGroup(layout, { mesh: root.createBuffer(d.buffer(512)).$usage('storage') });
 
     if (false) {
@@ -91,8 +122,8 @@ describe('d.buffer', () => {
 
   it('takes buffers of any schema in bind group layouts', ({ root }) => {
     const layout = tgpu.bindGroupLayout({
-      mesh: { storage: d.buffer },
-      counts: { storage: d.buffer, access: 'mutable' },
+      mesh: { storage: d.buffer() },
+      counts: { storage: d.buffer(), access: 'mutable' },
       params: { uniform: d.buffer(16) },
     });
 

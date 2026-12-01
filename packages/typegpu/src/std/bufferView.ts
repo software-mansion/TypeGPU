@@ -31,7 +31,7 @@ import { asComptime, type DualFn } from '../types.ts';
 // Public API
 // ----------
 
-type ViewSchema = BaseData | ((count: number) => BaseData);
+type ViewSchema = StorableData | ((count: number) => StorableData);
 
 type UnwrapViewSchema<T> = T extends BaseData
   ? T
@@ -41,23 +41,13 @@ type UnwrapViewSchema<T> = T extends BaseData
       : never
     : never;
 
-type BufferViewFn = {
-  /**
-   * @deprecated Error: Buffers cannot be viewed as buffers.
-   */
-  (
-    schema: WgslBuffer,
-    buffer: buffer,
-    byteOffset: number,
-  ): '(Error) Buffers cannot be viewed as buffers';
-  <TSchema extends ViewSchema>(
-    schema: TSchema,
-    buffer: buffer,
-    byteOffset: number,
-  ): ref<InferGPU<UnwrapViewSchema<TSchema>>>;
-};
+type BufferViewFn = <TSchema extends ViewSchema>(
+  schema: TSchema,
+  buffer: buffer,
+  byteOffset: number,
+) => ref<InferGPU<UnwrapViewSchema<TSchema>>>;
 
-type BufferArrayViewFn = <TSchema extends (count: number) => BaseData>(
+type BufferArrayViewFn = <TSchema extends (count: number) => StorableData>(
   schema: TSchema,
   buffer: buffer,
   byteOffset: number,
@@ -112,6 +102,8 @@ export const bufferLength = dualImpl<(buffer: buffer) => number>({
 // --------------
 
 type ViewFnName = 'bufferView' | 'bufferArrayView';
+
+const viewableScalars = new Set(['f32', 'f16', 'i32', 'u32']);
 
 function createBufferViewFn(name: ViewFnName) {
   const impl = (() => {
@@ -188,23 +180,11 @@ function assertViewable(name: ViewFnName, typeName: string, schema: BaseData): v
     assertViewable(name, typeName, inner.elementType);
     return;
   }
-  if (inner.type === 'atomic') {
+  const viewable =
+    viewableScalars.has(inner.type) || (isVec(inner) && !isVecBool(inner)) || isMat(inner);
+  if (!viewable) {
     throw new Error(
-      `std.${name} cannot view '${typeName}', because WGSL buffer views cannot hold atomics.`,
-    );
-  }
-  if (isWgslBuffer(inner)) {
-    throw new Error(
-      `std.${name} cannot view '${typeName}', because buffers cannot be viewed as buffers.`,
-    );
-  }
-  const hostShareable =
-    ['f32', 'f16', 'i32', 'u32'].includes(inner.type) ||
-    (isVec(inner) && !isVecBool(inner)) ||
-    isMat(inner);
-  if (!hostShareable) {
-    throw new Error(
-      `std.${name} cannot view '${typeName}', because '${inner.type}' is not host-shareable.`,
+      `std.${name} cannot view '${typeName}', because it contains '${inner.type}', and views can only hold host-shareable types without atomics.`,
     );
   }
 }

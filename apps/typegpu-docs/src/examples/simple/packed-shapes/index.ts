@@ -22,7 +22,7 @@ const Scene = (counts: d.Infer<typeof Counts>) =>
     segments: d.arrayOf(Segment, counts.segments),
   });
 
-const layout = tgpu.bindGroupLayout({ scene: { storage: d.buffer } });
+const layout = tgpu.bindGroupLayout({ scene: { storage: d.buffer() } });
 const counts = root.createUniform(Counts);
 const time = root.createUniform(d.f32);
 const smoothness = root.createUniform(d.f32, 0.12);

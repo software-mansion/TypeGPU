@@ -6,7 +6,7 @@ describe('buffer views', () => {
   it('packs differently typed data at runtime offsets', () => {
     const Header = d.struct({ indexCount: d.u32, vertexCount: d.u32 });
     const layout = tgpu.bindGroupLayout({
-      mesh: { storage: d.buffer },
+      mesh: { storage: d.buffer() },
       sum: { storage: d.f32, access: 'mutable' },
     });
 
@@ -218,7 +218,7 @@ describe('buffer views', () => {
       - <root>
       - fn*:undefined
       - fn*:<unnamed>()
-      - fn:bufferView: std.bufferView cannot view 'Counter', because WGSL buffer views cannot hold atomics.]
+      - fn:bufferView: std.bufferView cannot view 'Counter', because it contains 'atomic', and views can only hold host-shareable types without atomics.]
     `);
     expect(() =>
       tgpu.resolve([
@@ -232,7 +232,7 @@ describe('buffer views', () => {
       - <root>
       - fn*:undefined
       - fn*:<unnamed>()
-      - fn:bufferView: std.bufferView cannot view 'vec2<bool>', because 'vec2<bool>' is not host-shareable.]
+      - fn:bufferView: std.bufferView cannot view 'vec2<bool>', because it contains 'vec2<bool>', and views can only hold host-shareable types without atomics.]
     `);
     expect(() =>
       tgpu.resolve([
@@ -266,7 +266,7 @@ describe('buffer views', () => {
     `);
   });
 
-  it('rejects misaligned and out-of-bounds constant offsets', ({ root }) => {
+  it('rejects misaligned and out-of-bounds constant offsets and sizes', ({ root }) => {
     const packet = root.createMutable(d.buffer(64));
 
     expect(() =>
@@ -310,6 +310,34 @@ describe('buffer views', () => {
       - fn*:undefined
       - fn*:<unnamed>()
       - fn:bufferArrayView: std.bufferArrayView cannot view 'array<u32>' at byte 32 of d.buffer(64), because the view needs 40 bytes and only 32 are left.]
+    `);
+    expect(() =>
+      tgpu.resolve([
+        () => {
+          'use gpu';
+          std.bufferArrayView(d.arrayOf(d.vec4f), packet.$, 0, 8);
+        },
+      ]),
+    ).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:undefined
+      - fn*:<unnamed>()
+      - fn:bufferArrayView: std.bufferArrayView cannot view 'array<vec4f>' in 8 bytes, because it needs at least 16.]
+    `);
+    expect(() =>
+      tgpu.resolve([
+        () => {
+          'use gpu';
+          std.bufferArrayView(d.arrayOf(d.vec4f), packet.$, 0, 40);
+        },
+      ]),
+    ).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:undefined
+      - fn*:<unnamed>()
+      - fn:bufferArrayView: std.bufferArrayView cannot view 'array<vec4f>' in 40 bytes, because its array does not end on a whole element (stride 16).]
     `);
   });
 

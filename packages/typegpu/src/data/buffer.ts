@@ -33,7 +33,7 @@ export interface WgslBuffer<TSize extends number = number> extends BaseData {
   readonly [$validStorageSchema]: TSize extends 0 ? false : true;
   readonly [$validUniformSchema]: TSize extends 0 ? false : true;
   readonly [$validVertexSchema]: false;
-  readonly [$invalidSchemaReason]: 'Buffers need a size, e.g. d.buffer(256), unless declared in a bind group layout with { storage: d.buffer }';
+  readonly [$invalidSchemaReason]: 'Buffers need a size, e.g. d.buffer(256), unless declared in a bind group layout with { storage: d.buffer() }';
   // ---
 }
 
@@ -49,7 +49,7 @@ export interface buffer {
 /**
  * Creates a schema for `byteSize` raw bytes, the WGSL `buffer<byteSize>` type, viewed in shaders
  * with `std.bufferView` and `std.bufferArrayView`. Without a size it is runtime-sized, which only
- * storage bindings allow, e.g. `{ storage: d.buffer }` in a bind group layout.
+ * storage bindings allow, e.g. `{ storage: d.buffer() }` in a bind group layout.
  *
  * Requires the `buffer_view` WGSL language extension, see `root.enabledWgslLanguageFeatures`.
  *

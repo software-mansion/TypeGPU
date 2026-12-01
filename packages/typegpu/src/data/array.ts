@@ -3,7 +3,7 @@ import { WgslTypeError } from '../errors.ts';
 import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../shared/symbols.ts';
 import { tryConvertSnippet } from '../tgsl/conversion.ts';
 import { ArrayExpression } from '../tgsl/generationHelpers.ts';
-import { isWgslBuffer, type WgslBuffer } from './buffer.ts';
+import { isWgslBuffer } from './buffer.ts';
 import { undecorate } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
 import { sizeOf } from './sizeOf.ts';
@@ -61,7 +61,7 @@ interface WgslArrayConstructor {
  * @throws If `elementType` is decorated with anything other than `d.location`.
  */
 export const arrayOf: TgpuComptime<WgslArrayConstructor> = comptime(((
-  elementType: Exclude<AnyWgslData, WgslBuffer>,
+  elementType: AnyWgslData,
   elementCount?: number,
 ) => {
   const inner = undecorate(elementType);

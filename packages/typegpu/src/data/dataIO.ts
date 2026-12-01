@@ -273,6 +273,9 @@ const dataWriters = {
   },
 
   buffer(output, schema, value) {
+    if (schema.byteSize === 0) {
+      throw new Error('Cannot write using a runtime-sized schema.');
+    }
     const beginning = output.currentByteOffset;
     output.writeSlice(bytesOf(value).subarray(0, schema.byteSize));
     output.seekTo(beginning + schema.byteSize);
@@ -684,6 +687,9 @@ const dataReaders = {
   },
 
   buffer(input, schema) {
+    if (schema.byteSize === 0) {
+      throw new Error('Cannot read using a runtime-sized schema.');
+    }
     const bytes = new Uint8Array(schema.byteSize);
     input.readSlice(bytes, 0, schema.byteSize);
     return bytes.buffer;
