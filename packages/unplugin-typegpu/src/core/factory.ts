@@ -48,6 +48,36 @@ function externalsToString(externals: Externals): string {
   return `{${entries.join(',')}}`;
 }
 
+/**
+ * Removes the TypeScript overload signatures that precede a function declaration. Once the
+ * implementation becomes a `let`, they would redeclare it, which bundlers that strip types after
+ * this plugin runs (e.g. rolldown) reject. They only carry types, so nothing is lost at runtime.
+ */
+function removeOverloadSignatures(
+  this: UnpluginPluginState,
+  path: NodePath<t.FunctionDeclaration>,
+): void {
+  const name = path.node.id?.name;
+  const statement =
+    t.isExportNamedDeclaration(path.parent) || t.isExportDefaultDeclaration(path.parent)
+      ? path.parentPath
+      : path;
+
+  // Nearest sibling first
+  for (const sibling of statement.getAllPrevSiblings()) {
+    const declaration =
+      t.isExportNamedDeclaration(sibling.node) || t.isExportDefaultDeclaration(sibling.node)
+        ? sibling.node.declaration
+        : sibling.node;
+
+    if (!t.isTSDeclareFunction(declaration) || declaration.id?.name !== name) {
+      // Overload signatures have to be right before the implementation
+      break;
+    }
+    this.remove(sibling.node);
+  }
+}
+
 function assignMetadata(
   this: UnpluginPluginState,
   path: NodePath<MetadatableFunction>,
@@ -80,6 +110,7 @@ function assignMetadata(
 
   if (t.isFunctionDeclaration(path.node) && path.node.id) {
     code = `let ${path.node.id.name} = ${code};\n\n`;
+    removeOverloadSignatures.call(this, path as NodePath<t.FunctionDeclaration>);
   }
 
   if (visibility) {
