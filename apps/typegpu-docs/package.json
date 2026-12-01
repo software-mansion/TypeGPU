@@ -8,6 +8,7 @@
     "dev": "rm -rf ./src/content/docs/api && astro dev",
     "build": "pnpm run transform-overloads && astro check && astro build",
     "test:types": "astro check",
+    "test:editor-types": "pnpm run transform-overloads && vitest run --config vitest.editor-types.config.mts",
     "preview": "astro preview",
     "astro": "astro"
   },

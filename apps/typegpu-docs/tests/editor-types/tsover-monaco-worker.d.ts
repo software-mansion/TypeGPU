@@ -1,4 +1,4 @@
-// The TypeScript worker that the example code editor runs, used by `example-editor-types.test.ts`
+// The TypeScript worker that the example code editor runs, used by `editor-types.check.ts`
 // to type-check examples in Node. `tsover-monaco-editor` doesn't ship types for this entry point.
 declare module 'tsover-monaco-editor/esm/vs/language/typescript/tsWorker.js' {
   import type { LanguageService } from 'typescript';

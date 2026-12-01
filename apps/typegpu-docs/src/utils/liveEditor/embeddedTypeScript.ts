@@ -3,8 +3,8 @@ import type { typescript } from 'tsover-monaco-editor/esm/vs/editor/editor.main.
 import type { JsxEmit, ModuleKind, ModuleResolutionKind, ScriptTarget } from 'typescript';
 import type { SandboxFiles } from '../examples/sandboxFiles.ts';
 
-// This module is imported by `tests/example-editor-types.test.ts`, which runs in Node, so it must
-// not import Monaco at runtime (Monaco touches the DOM on import). That's why the enum values
+// This module is imported by `tests/editor-types/editor-types.check.ts`, which runs in Node, so it
+// must not import Monaco at runtime (Monaco touches the DOM on import). That's why the enum values
 // below are spelled out, and checked against TypeScript's own enums with `satisfies`.
 type CompilerOptions = typescript.CompilerOptions;
 

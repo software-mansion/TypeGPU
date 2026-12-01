@@ -1,10 +1,15 @@
 /**
- * Type-checks the examples (and the translator's default program) the way the code editors on the
- * docs site do, to catch modules that have no types in the editor (they would silently become `any`).
+ * Type-checks the code shown in the docs' code editors (every example, in both tsover modes, and
+ * the translator's default program) and fails on any error. The editors are read-only and Monaco
+ * doesn't render diagnostics there, so without this check, errors (and types that silently became
+ * `any`) go unnoticed.
  *
- * Nothing about the editor's setup is copied here: the sandbox files and compiler options come from
+ * Nothing about the editors' setup is copied here: the sandbox files and compiler options come from
  * the same functions that `CodeEditor.tsx` uses, and type-checking runs in the same TypeScript
  * worker (and TypeScript build) that Monaco runs in the browser.
+ *
+ * Run with `pnpm --filter typegpu-docs test:editor-types`, which generates the `.tsnotover.ts`
+ * files first.
  */
 import { createStore } from 'jotai';
 import {
@@ -12,20 +17,15 @@ import {
   TypeScriptWorker,
 } from 'tsover-monaco-editor/esm/vs/language/typescript/tsWorker.js';
 import type { Diagnostic, LanguageService } from 'typescript';
-import { isTestingBuiltTypegpu } from 'typegpu-testing-utility/config';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { DEFAULT_TGSL, TRANSLATOR_TGSL_PATH } from '../src/components/translator/lib/constants.ts';
-import { tsContentLazy } from '../src/examples/importers.ts';
-import { type SandboxFiles, sandboxFilesAtom } from '../src/utils/examples/sandboxFiles.ts';
-import { createEditorTypeEnvironment } from '../src/utils/liveEditor/embeddedTypeScript.ts';
+import {
+  DEFAULT_TGSL,
+  TRANSLATOR_TGSL_PATH,
+} from '../../src/components/translator/lib/constants.ts';
+import { tsContentLazy, tsnotoverContentLazy } from '../../src/examples/importers.ts';
+import { type SandboxFiles, sandboxFilesAtom } from '../../src/utils/examples/sandboxFiles.ts';
+import { createEditorTypeEnvironment } from '../../src/utils/liveEditor/embeddedTypeScript.ts';
 
-/**
- * Modules that examples may import even though the editor has no types for them.
- * A trailing `/*` matches every subpath. Entries that no example needs anymore fail the test.
- */
-const MODULES_WITHOUT_EDITOR_TYPES: Record<string, string> = {};
-
-/** Diagnostics that the editor shows when it can't find (the types of) an imported module. */
 const MODULE_NOT_FOUND_CODES = new Set([
   2307, // Cannot find module 'x' or its corresponding type declarations.
   2792, // Cannot find module 'x'. Did you mean to set the 'moduleResolution' option to 'nodenext'...
@@ -33,15 +33,8 @@ const MODULE_NOT_FOUND_CODES = new Set([
 ]);
 
 const MISSING_TYPES_HINT =
-  'Expose the package to the editor by adding it to the globs in src/utils/examples/sandboxFiles.ts';
-
-interface FileDiagnostic {
-  file: string;
-  code: number;
-  message: string;
-  /** The source code that the diagnostic points at */
-  snippet: string;
-}
+  'If a module has no types in the editor, expose its package by adding it to the globs in ' +
+  'src/utils/examples/sandboxFiles.ts.';
 
 function createModel(path: string, content: string): MirrorModel {
   // Monaco turns the relative `path` given to `<Editor>` into a 'file:///' URI
@@ -70,7 +63,8 @@ function createLanguageService(
   ).getLanguageService();
 }
 
-function collectErrors(languageService: LanguageService, models: MirrorModel[]): FileDiagnostic[] {
+/** One line per error: `<file>:<line>:<column> TS<code> <message>` */
+function formatErrors(languageService: LanguageService, models: MirrorModel[]): string[] {
   return models.flatMap((model) => {
     const content = model.getValue();
     return [
@@ -78,90 +72,82 @@ function collectErrors(languageService: LanguageService, models: MirrorModel[]):
       ...languageService.getSemanticDiagnostics(model.uri.toString()),
     ]
       .filter((d) => d.category === 1 /* Error */)
-      .map((d) => ({
-        file: model.uri.path.slice(1),
-        code: d.code,
-        message: topLevelMessage(d),
-        snippet: content.slice(d.start ?? 0, (d.start ?? 0) + (d.length ?? 0)),
-      }));
+      .map((d) => {
+        const before = content.slice(0, d.start ?? 0).split('\n');
+        const position = `${before.length}:${(before.at(-1)?.length ?? 0) + 1}`;
+        return `${model.uri.path.slice(1)}:${position} TS${d.code} ${topLevelMessage(d)}`;
+      });
   });
 }
 
-let exampleErrors: FileDiagnostic[];
-let translatorErrors: FileDiagnostic[];
+function errorMessage(errors: string[]): string {
+  const hint = errors.some((e) => MODULE_NOT_FOUND_CODES.has(Number(/ TS(\d+) /.exec(e)?.[1])))
+    ? ` ${MISSING_TYPES_HINT}`
+    : '';
+  return `The code editor shows type errors.${hint}`;
+}
 
-// The test reads the sources of the packages, so testing against the built packages adds nothing
-describe.skipIf(isTestingBuiltTypegpu())('code editor types', () => {
+/** Example files, keyed by the `path` that `CodeEditor.tsx` gives Monaco */
+let exampleFiles: { path: string; content: string; tsnotoverContent: string | undefined }[];
+let sandboxFiles: SandboxFiles;
+
+describe('code editor types', () => {
   beforeAll(async () => {
-    const files = await createStore().get(sandboxFilesAtom);
+    sandboxFiles = await createStore().get(sandboxFilesAtom);
 
-    const exampleModels = await Promise.all(
+    const tsnotover = new Map(
+      await Promise.all(
+        Object.entries(tsnotoverContentLazy).map(
+          async ([key, load]) => [key.replace('.tsnotover.', '.'), await load()] as const,
+        ),
+      ),
+    );
+
+    exampleFiles = await Promise.all(
       Object.entries(tsContentLazy)
         .filter(([key]) => !key.includes('.tsnotover.'))
-        // Same as the `path` that `CodeEditor.tsx` gives Monaco ('<category>/<example>/<file>',
-        // or 'common/<file>')
-        .map(async ([key, getContent]) => createModel(key.slice('./'.length), await getContent())),
-    );
-    // `tsover` is on by default in the examples
-    exampleErrors = collectErrors(
-      createLanguageService(files, exampleModels, { tsover: true }),
-      exampleModels,
+        .map(async ([key, load]) => ({
+          // '<category>/<example>/<file>', or 'common/<file>'
+          path: key.slice('./'.length),
+          content: await load(),
+          tsnotoverContent: tsnotover.get(key),
+        })),
     );
 
-    const translatorModels = [createModel(TRANSLATOR_TGSL_PATH, DEFAULT_TGSL)];
-    translatorErrors = collectErrors(
-      createLanguageService(files, translatorModels, { tsover: false }),
-      translatorModels,
-    );
-  }, 120_000);
-
-  it('has types for every module that the examples import', () => {
-    const importersBySpecifier = new Map<string, Set<string>>();
-    for (const d of exampleErrors) {
-      if (!MODULE_NOT_FOUND_CODES.has(d.code)) {
-        continue;
-      }
-      const specifier = d.snippet.slice(1, -1); // stripping the quotes
-      importersBySpecifier.set(
-        specifier,
-        (importersBySpecifier.get(specifier) ?? new Set()).add(d.file),
+    if (tsnotover.size === 0) {
+      throw new Error(
+        'No .tsnotover.ts files found. Run `pnpm --filter typegpu-docs test:editor-types`, ' +
+          'which generates them first.',
       );
     }
+  }, 120_000);
 
-    const isAllowed = (specifier: string, pattern: string) =>
-      pattern.endsWith('/*') ? specifier.startsWith(pattern.slice(0, -1)) : specifier === pattern;
-
-    const missing = [...importersBySpecifier]
-      .filter(([specifier]) =>
-        Object.keys(MODULES_WITHOUT_EDITOR_TYPES).every(
-          (pattern) => !isAllowed(specifier, pattern),
-        ),
-      )
-      .map(([specifier, files]) => `'${specifier}', imported by: ${[...files].join(', ')}`)
-      .toSorted();
-
-    expect(
-      missing,
-      `The code editor has no types for these modules. ${MISSING_TYPES_HINT}, or, if that is ` +
-        'not possible, to MODULES_WITHOUT_EDITOR_TYPES in this test',
-    ).toEqual([]);
-
-    const stale = Object.keys(MODULES_WITHOUT_EDITOR_TYPES).filter((pattern) =>
-      [...importersBySpecifier.keys()].every((specifier) => !isAllowed(specifier, pattern)),
+  it('shows no errors in the examples, with tsover enabled', () => {
+    const models = exampleFiles.map((f) => createModel(f.path, f.content));
+    const errors = formatErrors(
+      createLanguageService(sandboxFiles, models, { tsover: true }),
+      models,
     );
-
-    expect(
-      stale,
-      'These modules now have types in the code editor (or no example imports them anymore). ' +
-        'Remove them from MODULES_WITHOUT_EDITOR_TYPES',
-    ).toEqual([]);
+    expect(errors, errorMessage(errors)).toEqual([]);
   });
 
-  it("type-checks the translator's default program", () => {
-    expect(
-      translatorErrors.map((d) => `TS${d.code} ${d.message}`),
-      `The translator's editor shows errors in its default program. ${MISSING_TYPES_HINT}`,
-    ).toEqual([]);
+  it('shows no errors in the examples, with tsover disabled', () => {
+    // `CodeEditor.tsx` shows the tsnotover variant of a file (if there is one) under the original path
+    const models = exampleFiles.map((f) => createModel(f.path, f.tsnotoverContent ?? f.content));
+    const errors = formatErrors(
+      createLanguageService(sandboxFiles, models, { tsover: false }),
+      models,
+    );
+    expect(errors, errorMessage(errors)).toEqual([]);
+  });
+
+  it("shows no errors in the translator's default program", () => {
+    const models = [createModel(TRANSLATOR_TGSL_PATH, DEFAULT_TGSL)];
+    const errors = formatErrors(
+      createLanguageService(sandboxFiles, models, { tsover: false }),
+      models,
+    );
+    expect(errors, errorMessage(errors)).toEqual([]);
   });
 });
 
