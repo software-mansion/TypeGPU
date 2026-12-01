@@ -30,7 +30,6 @@ import {
   isLooseData,
   isLooseDecorated,
   type LooseDecorated,
-  undecorate,
   type Undecorate,
 } from './dataTypes.ts';
 import { isRuntimeSized, sizeOf } from './sizeOf.ts';
