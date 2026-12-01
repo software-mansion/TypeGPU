@@ -7,6 +7,7 @@ import {
   $comptimeValueOf,
   $gpuCallable,
   $internal,
+  $modifiesFirstArg,
   $ownSnippet,
   $resolve,
 } from '../shared/symbols.ts';
@@ -61,6 +62,7 @@ export const _ref = (() => {
   setName(impl, 'ref');
   impl.toString = () => 'ref';
   impl[$internal] = true;
+  (impl as { [$modifiesFirstArg]?: true })[$modifiesFirstArg] = true;
   impl[$gpuCallable] = (ctx, [value]) => {
     if (value.origin === 'argument') {
       throw new WgslTypeError(

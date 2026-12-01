@@ -26,6 +26,7 @@ import {
   $gpuCallableStrictSignature,
   $internal,
   $providing,
+  isMarkedAsModifyingFirstArg,
   isMarkedInternal,
 } from '../shared/symbols.ts';
 import { safeStringify } from '../shared/stringify.ts';
@@ -61,9 +62,8 @@ import type {
 } from './shaderGenerator.ts';
 import { resolveData } from '../core/resolve/resolveData.ts';
 import { createPtrFromOrigin, implicitFrom, ptrFn } from '../data/ptr.ts';
-import { _ref, RefOperator } from '../data/ref.ts';
+import { RefOperator } from '../data/ref.ts';
 import { constant } from '../core/constant/tgpuConstant.ts';
-import { unroll, UnrollableIterable } from '../core/unroll/tgpuUnroll.ts';
 import { isGenericFn } from '../core/function/tgpuFn.ts';
 import type { AnyFn } from '../core/function/fnTypes.ts';
 import { AutoStruct } from '../data/autoStruct.ts';
@@ -267,11 +267,58 @@ function isHandleData(dataType: unknown): boolean {
   );
 }
 
+/**
+ * Unrolling `for...of` loops is only possible with `tgpu.unroll`, so that's where its logic lives.
+ * `tgpu.unroll` fills this slot when the app uses it (see docs/treeshaking.md).
+ */
+let unrollForOf: UnrollForOf | undefined;
+
+export function INTERNAL_setUnrollForOf(fn: UnrollForOf) {
+  unrollForOf = fn;
+}
+
+export type UnrollForOf = (
+  host: UnrollHost,
+  loop: {
+    iterableNode: tinyest.Expression;
+    iterableExpr: Snippet;
+    loopVarName: string;
+    body: tinyest.Block;
+    prevUnrollingChain: number[];
+  },
+) => ResolvedStatement | undefined;
+
+/**
+ * The parts of the generator that unrolling needs access to.
+ */
+export interface UnrollHost {
+  readonly ctx: ResolutionCtx;
+  unrollingChain: number[];
+  blockStatement(block: tinyest.Block, externalMap?: ExternalMap): ResolvedStatement;
+}
+
 export class WgslGenerator implements ShaderGenerator {
   #ctx: ResolutionCtx | undefined = undefined;
   // used to detect `continue` and `break` nodes in loop body, as well as label
   // unrolled blocks with comments
   #unrollingChain: number[] = [];
+
+  readonly #unrollHost: UnrollHost = (() => {
+    // oxlint-disable-next-line typescript/no-this-alias -- the host needs to forward to private members
+    const gen = this;
+    return {
+      get ctx() {
+        return gen.ctx;
+      },
+      get unrollingChain() {
+        return gen.#unrollingChain;
+      },
+      set unrollingChain(value) {
+        gen.#unrollingChain = value;
+      },
+      blockStatement: (block, externalMap) => gen._blockStatement(block, externalMap),
+    };
+  })();
 
   // prototype properties
   declare languageKey: string;
@@ -833,7 +880,7 @@ export class WgslGenerator implements ShaderGenerator {
       const _callee = this._expression(calleeNode);
       const callee = mathToStd.get(_callee.value as AnyFn) ?? (_callee.value as AnyFn);
 
-      if ((callee === _ref || callee === unroll) && argNodes[0]) {
+      if (isMarkedAsModifyingFirstArg(callee) && argNodes[0]) {
         this.tryMarkModified(argNodes[0]);
       }
 
@@ -1947,70 +1994,23 @@ ${this.ctx.pre}else ${alternate}`,
       try {
         this.ctx.pushBlockScope();
         const iterableExpr = this._expression(iterable);
-        const shouldUnroll = iterableExpr.value instanceof UnrollableIterable;
-        const iterableSnippet = shouldUnroll ? iterableExpr.value.snippet : iterableExpr;
-        const range = forOfUtils.getRangeSnippets(this.ctx, iterableSnippet, shouldUnroll);
         const originalLoopVarName = extractId(loopVar[1]);
         const blockified = blockifySingleStatement(body);
 
-        if (shouldUnroll) {
-          const knownEnd = asComptime(range.end);
-          if (!knownEnd) {
-            throw new Error('Cannot unroll loop. Length of iterable is unknown at comptime.');
-          }
-          const { value } = iterableSnippet;
-
-          const elements = isTgpuRange(value)
-            ? value.map((i) => coerceToSnippet(i))
-            : value instanceof ArrayExpression
-              ? value.elements
-              : Array.from({ length: knownEnd.value as number }, (_, i) =>
-                  forOfUtils.getElementSnippet(iterableSnippet, snip(i, u32, 'constant', false)),
-                );
-
-          if (elements.length === 0) {
-            return { code: '', definesInNearestScope: false };
-          }
-
-          const constructedInPlace = (e: Snippet) =>
-            !isStoredInMemory(e) &&
-            asComptime(e) === undefined &&
-            !wgsl.isNaturallyEphemeral(e.dataType);
-          if (elements.some(constructedInPlace)) {
-            throw new WgslTypeError(
-              `Cannot unroll '${stringifyNode(iterable)}'. The elements of iterable are constructed in place but are not value types.`,
-            );
-          }
-
-          let blocksCode = '';
-          let endsWithControlFlow: ResolvedStatement['endsWithControlFlow'];
-          let definesInNearestScope = false;
-          for (let i = 0; i < elements.length; i++) {
-            const e = elements[i];
-            this.#unrollingChain = [...prevUnrollingChain, i];
-
-            const resolvedBlock = this._blockStatement(blockified, {
-              [originalLoopVarName]: e,
-            });
-
-            definesInNearestScope ||= resolvedBlock.definesInNearestScope;
-
-            blocksCode += `${this.ctx.pre}// unrolled iteration ${this.#unrollingChain.map((idx) => `#${idx}`).join(' / ')}\n${
-              resolvedBlock.code
-            }\n`;
-
-            if (resolvedBlock.endsWithControlFlow !== undefined) {
-              endsWithControlFlow = resolvedBlock.endsWithControlFlow;
-              break;
-            }
-          }
-
-          return {
-            code: `${blocksCode}${this.ctx.pre}// ---`,
-            endsWithControlFlow,
-            definesInNearestScope,
-          };
+        // Only installed if the app uses `tgpu.unroll`.
+        const unrolled = unrollForOf?.(this.#unrollHost, {
+          iterableNode: iterable,
+          iterableExpr,
+          loopVarName: originalLoopVarName,
+          body: blockified,
+          prevUnrollingChain,
+        });
+        if (unrolled) {
+          return unrolled;
         }
+
+        const iterableSnippet = iterableExpr;
+        const range = forOfUtils.getRangeSnippets(this.ctx, iterableSnippet, false);
 
         this.#unrollingChain = [];
 

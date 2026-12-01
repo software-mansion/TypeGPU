@@ -99,3 +99,16 @@ export function isMarkedInternal(
 ): value is { [$internal]: Record<string, unknown> | true } {
   return !!(value as { [$internal]: Record<string, unknown> })?.[$internal];
 }
+
+/**
+ * Marks GPU-callable functions (like `d.ref` and `tgpu.unroll`) whose first argument should be
+ * treated as possibly modified by mutability tracking.
+ *
+ * Checked by the shader generator instead of comparing against the functions themselves, so
+ * that the generator doesn't have to import them (and every app doesn't have to bundle them).
+ */
+export const $modifiesFirstArg = Symbol(`typegpu:${version}:$modifiesFirstArg`);
+
+export function isMarkedAsModifyingFirstArg(value: unknown): boolean {
+  return !!(value as { [$modifiesFirstArg]?: true } | undefined)?.[$modifiesFirstArg];
+}
