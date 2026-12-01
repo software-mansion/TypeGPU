@@ -1,4 +1,3 @@
-import { mat2x2f, mat3x3f, mat4x4f } from '../../data/matrix.ts';
 import { f32, i32, u32 } from '../../data/numeric.ts';
 import { sizeOf } from '../../data/sizeOf.ts';
 import {
@@ -41,7 +40,12 @@ const unpack = (n: number | undefined) => unpack2x16float(n ?? 0);
 // ----------------
 
 type DeserializerMap = {
-  [K in AnyWgslData['type']]?: (data: Uint32Array) => Infer<Extract<AnyWgslData, { type: K }>>;
+  [K in AnyWgslData['type']]?: (
+    data: Uint32Array,
+    // Matrices are created with the schema being deserialized, instead of importing the matrix
+    // schemas here. That way, apps that log but don't use matrices don't bundle them.
+    schema: Extract<AnyWgslData, { type: K }>,
+  ) => Infer<Extract<AnyWgslData, { type: K }>>;
 };
 
 const deserializerMap: DeserializerMap = {
@@ -76,15 +80,15 @@ const deserializerMap: DeserializerMap = {
   'vec2<bool>': (d: Uint32Array) => vec2b(!!d[0], !!d[1]),
   'vec3<bool>': (d: Uint32Array) => vec3b(!!d[0], !!d[1], !!d[2]),
   'vec4<bool>': (d: Uint32Array) => vec4b(!!d[0], !!d[1], !!d[2], !!d[3]),
-  mat2x2f: (d: Uint32Array) => mat2x2f(toF(d[0]), toF(d[1]), toF(d[2]), toF(d[3])),
-  mat3x3f: (d: Uint32Array) =>
+  mat2x2f: (d, mat2x2f) => mat2x2f(toF(d[0]), toF(d[1]), toF(d[2]), toF(d[3])),
+  mat3x3f: (d, mat3x3f) =>
     // oxfmt-ignore
     mat3x3f(
       toF(d[0]), toF(d[1]), toF(d[2]),
       toF(d[4]), toF(d[5]), toF(d[6]),
       toF(d[8]), toF(d[9]), toF(d[10]),
     ),
-  mat4x4f: (d: Uint32Array) =>
+  mat4x4f: (d, mat4x4f) =>
     // oxfmt-ignore
     mat4x4f(
       toF(d[0]),  toF(d[1]),  toF(d[2]),  toF(d[3]),
@@ -107,7 +111,7 @@ const deserializerMap: DeserializerMap = {
 function deserialize(data: Uint32Array, dataType: BaseData): unknown {
   const maybeDeserializer = deserializerMap[dataType.type as AnyWgslData['type']];
   if (maybeDeserializer) {
-    return maybeDeserializer(data);
+    return (maybeDeserializer as (d: Uint32Array, s: BaseData) => unknown)(data, dataType);
   }
   if (isWgslStruct(dataType)) {
     const props = Object.keys(dataType.propTypes);

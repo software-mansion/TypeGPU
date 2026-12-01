@@ -7,7 +7,6 @@ import {
 } from 'typed-binary';
 import type { Infer, InferInput, InferRecord } from '../shared/repr.ts';
 import type { AnyConcreteData, AnyData, Disarray, LooseDecorated, Unstruct } from './dataTypes.ts';
-import { mat2x2f, mat3x3f, mat4x4f } from './matrix.ts';
 import { offsetsForProps } from './offsets.ts';
 import { sizeOf } from './sizeOf.ts';
 import { strideOf } from './schemaMemoryLayout.ts';
@@ -604,8 +603,9 @@ const dataReaders = {
     throw new Error('Booleans are not host-shareable');
   },
 
-  mat2x2f(input: ISerialInput): wgsl.m2x2f {
-    return mat2x2f(
+  // Using the schema we're given instead of importing it, so that apps without matrices don't bundle them.
+  mat2x2f(input: ISerialInput, schema: wgsl.Mat2x2f): wgsl.m2x2f {
+    return schema(
       input.readFloat32(),
       input.readFloat32(),
       input.readFloat32(),
@@ -613,14 +613,15 @@ const dataReaders = {
     );
   },
 
-  mat3x3f(input: ISerialInput): wgsl.m3x3f {
+  // Using the schema we're given instead of importing it, so that apps without matrices don't bundle them.
+  mat3x3f(input: ISerialInput, schema: wgsl.Mat3x3f): wgsl.m3x3f {
     const skipOneAfter = () => {
       const value = input.readFloat32();
       input.readFloat32(); // skipping;
       return value;
     };
 
-    return mat3x3f(
+    return schema(
       input.readFloat32(),
       input.readFloat32(),
       skipOneAfter(),
@@ -635,8 +636,9 @@ const dataReaders = {
     );
   },
 
-  mat4x4f(input: ISerialInput): wgsl.m4x4f {
-    return mat4x4f(
+  // Using the schema we're given instead of importing it, so that apps without matrices don't bundle them.
+  mat4x4f(input: ISerialInput, schema: wgsl.Mat4x4f): wgsl.m4x4f {
+    return schema(
       input.readFloat32(),
       input.readFloat32(),
       input.readFloat32(),

@@ -3,7 +3,6 @@ import { fn, type TgpuFn } from '../../core/function/tgpuFn.ts';
 import { slot } from '../../core/slot/slot.ts';
 import { privateVar } from '../../core/variable/tgpuVariable.ts';
 import type { AnyData } from '../../data/dataTypes.ts';
-import { mat2x2f, mat3x3f, mat4x4f } from '../../data/matrix.ts';
 import { bool, f16, f32, i32, u32 } from '../../data/numeric.ts';
 import { sizeOf } from '../../data/sizeOf.ts';
 import {
@@ -149,13 +148,26 @@ function createSerializerState() {
   ${nextU32} = u32(v.z);
   ${nextU32} = u32(v.w);
 }`,
-    mat2x2f: fn([mat2x2f])`(m) {
+  };
+
+  // rename the functions and add externals
+  for (const [name, serializer] of Object.entries(serializerMap)) {
+    serializer
+      .$name(`serialize${(name[0] as string).toLocaleUpperCase()}${name.slice(1)}`)
+      .$uses({ dataBlockIndex, nextByteIndex, dataBuffer: dataBufferSlot });
+  }
+
+  /**
+   * Matrix serializers are created from the schema being logged, instead of importing the
+   * matrix schemas here. That way, apps that log but don't use matrices don't bundle them.
+   */
+  const matSerializerBodies: Record<string, string> = {
+    mat2x2f: `
   ${nextU32} = bitcast<u32>(m[0][0]);
   ${nextU32} = bitcast<u32>(m[0][1]);
   ${nextU32} = bitcast<u32>(m[1][0]);
-  ${nextU32} = bitcast<u32>(m[1][1]);
-}`,
-    mat3x3f: fn([mat3x3f])`(m) {
+  ${nextU32} = bitcast<u32>(m[1][1]);`,
+    mat3x3f: `
   ${nextU32} = bitcast<u32>(m[0][0]);
   ${nextU32} = bitcast<u32>(m[0][1]);
   ${nextU32} = bitcast<u32>(m[0][2]);
@@ -167,9 +179,8 @@ function createSerializerState() {
   ${nextU32} = bitcast<u32>(m[2][0]);
   ${nextU32} = bitcast<u32>(m[2][1]);
   ${nextU32} = bitcast<u32>(m[2][2]);
-  ${nextU32} = 0u;
-}`,
-    mat4x4f: fn([mat4x4f])`(m) {
+  ${nextU32} = 0u;`,
+    mat4x4f: `
   ${nextU32} = bitcast<u32>(m[0][0]);
   ${nextU32} = bitcast<u32>(m[0][1]);
   ${nextU32} = bitcast<u32>(m[0][2]);
@@ -185,18 +196,26 @@ function createSerializerState() {
   ${nextU32} = bitcast<u32>(m[3][0]);
   ${nextU32} = bitcast<u32>(m[3][1]);
   ${nextU32} = bitcast<u32>(m[3][2]);
-  ${nextU32} = bitcast<u32>(m[3][3]);
-}`,
+  ${nextU32} = bitcast<u32>(m[3][3]);`,
   };
 
-  // rename the functions and add externals
-  for (const [name, serializer] of Object.entries(serializerMap)) {
-    serializer
-      .$name(`serialize${(name[0] as string).toLocaleUpperCase()}${name.slice(1)}`)
+  function getMatSerializer(dataType: BaseData) {
+    const body = matSerializerBodies[dataType.type];
+    if (!body) {
+      return undefined;
+    }
+    const existing = serializerMap[dataType.type as AnyWgslData['type']];
+    if (existing) {
+      return existing;
+    }
+    const serializer = fn([dataType as AnyWgslData])`(m) {${body}\n}`
+      .$name(`serialize${(dataType.type[0] as string).toLocaleUpperCase()}${dataType.type.slice(1)}`)
       .$uses({ dataBlockIndex, nextByteIndex, dataBuffer: dataBufferSlot });
+    (serializerMap as Record<string, unknown>)[dataType.type] = serializer;
+    return serializer;
   }
 
-  return { dataBlockIndex, dataByteIndex, dataBufferSlot, serializerMap };
+  return { dataBlockIndex, dataByteIndex, dataBufferSlot, serializerMap, getMatSerializer };
 }
 
 let serializerState: ReturnType<typeof createSerializerState> | undefined;
@@ -228,8 +247,9 @@ function getSerializer<T extends BaseData>(
   dataType: T,
   dataBuffer: TgpuMutable<WgslArray<SerializedLogCallData>>,
 ): TgpuFn<(args_0: T) => Void> {
-  const { serializerMap, dataBufferSlot } = getSerializerState();
-  const maybeSerializer = serializerMap[dataType.type as AnyWgslData['type']];
+  const { serializerMap, dataBufferSlot, getMatSerializer } = getSerializerState();
+  const maybeSerializer =
+    serializerMap[dataType.type as AnyWgslData['type']] ?? getMatSerializer(dataType);
   if (maybeSerializer) {
     return (maybeSerializer as TgpuFn<(args_0: T) => Void>).with(dataBufferSlot, dataBuffer);
   }

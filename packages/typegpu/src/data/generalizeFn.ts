@@ -1,6 +1,6 @@
 import { vec2b, vec3b, vec4b, vecTypeToConstructor } from './vector.ts';
-import { mat2x2f, mat3x3f, mat4x4f } from './matrix.ts';
 import {
+  isMatInstance,
   isVecInstance,
   type AnyBooleanVecInstance,
   type AnyMatInstance,
@@ -48,14 +48,14 @@ const booleanFor = {
   'vec4<bool>': vec4b,
 } as const;
 
-const constructorFor = {
-  ...vecTypeToConstructor,
-  mat2x2f,
-  mat3x3f,
-  mat4x4f,
-} as const;
+const constructorFor = vecTypeToConstructor;
 
-function getConstructorFor(mode: Mode, kind: Kind) {
+function getConstructorFor(mode: Mode, kind: Kind, item: unknown) {
+  if (mode !== 'boolean' && isMatInstance(item)) {
+    // Matrices know their own schema. Not importing the matrix schemas here means that apps
+    // that never create a matrix don't bundle them.
+    return (item as unknown as { schema: (...args: unknown[]) => Algebraic }).schema;
+  }
   const map = mode === 'boolean' ? booleanFor : constructorFor;
   if (kind in map) {
     return map[kind as keyof typeof map];
@@ -83,7 +83,7 @@ function applyArgs(
 
   const kind = kinds[0];
   invariant(kind, `Expected kind of the first argument to be present.`);
-  const constructor = getConstructorFor(mode, kind);
+  const constructor = getConstructorFor(mode, kind, args[0]);
 
   const iterableArgs = (args as (Vec | Mat)[]).map(makeIterable);
   const length = iterableArgs[0]?.length;

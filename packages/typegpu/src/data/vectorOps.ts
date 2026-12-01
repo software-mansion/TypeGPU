@@ -1,4 +1,3 @@
-import { mat2x2f, mat3x3f, mat4x4f } from './matrix.ts';
 import { bitcastF32toU32Impl, bitcastU32toF32Impl, bitcastU32toI32Impl } from './numberOps.ts';
 import { vec2f, vec2i, vec2u, vec3f, vec3h, vec3i, vec3u, vec4f, vec4i, vec4u } from './vector.ts';
 import type * as wgsl from './wgslTypes.ts';
@@ -8,6 +7,14 @@ type vBase = { kind: VecKind };
 type v2 = wgsl.v2f | wgsl.v2h | wgsl.v2i | wgsl.v2u;
 type v3 = wgsl.v3f | wgsl.v3h | wgsl.v3i | wgsl.v3u;
 type v4 = wgsl.v4f | wgsl.v4h | wgsl.v4i | wgsl.v4u;
+
+/**
+ * Matrices know their own schema, so we use it instead of importing the matrix schemas.
+ * That way, apps that never create a matrix don't bundle them.
+ */
+function schemaOf<T extends wgsl.AnyMatInstance>(mat: T): (...elements: number[]) => T {
+  return (mat as unknown as { schema: (...elements: number[]) => T }).schema;
+}
 
 type MatKind = 'mat2x2f' | 'mat3x3f' | 'mat4x4f';
 
@@ -66,7 +73,7 @@ export const VectorOps = {
       const a_ = a.columns;
       const b_ = b.columns;
 
-      return mat2x2f(
+      return schemaOf(a)(
         a_[0].x * b_[0].x + a_[1].x * b_[0].y,
         a_[0].y * b_[0].x + a_[1].y * b_[0].y,
         a_[0].x * b_[1].x + a_[1].x * b_[1].y,
@@ -78,7 +85,7 @@ export const VectorOps = {
       const a_ = a.columns;
       const b_ = b.columns;
 
-      return mat3x3f(
+      return schemaOf(a)(
         a_[0].x * b_[0].x + a_[1].x * b_[0].y + a_[2].x * b_[0].z,
         a_[0].y * b_[0].x + a_[1].y * b_[0].y + a_[2].y * b_[0].z,
         a_[0].z * b_[0].x + a_[1].z * b_[0].y + a_[2].z * b_[0].z,
@@ -95,7 +102,7 @@ export const VectorOps = {
       const a_ = a.columns;
       const b_ = b.columns;
 
-      return mat4x4f(
+      return schemaOf(a)(
         a_[0].x * b_[0].x + a_[1].x * b_[0].y + a_[2].x * b_[0].z + a_[3].x * b_[0].w,
         a_[0].y * b_[0].x + a_[1].y * b_[0].y + a_[2].y * b_[0].z + a_[3].y * b_[0].w,
         a_[0].z * b_[0].x + a_[1].z * b_[0].y + a_[2].z * b_[0].z + a_[3].z * b_[0].w,
