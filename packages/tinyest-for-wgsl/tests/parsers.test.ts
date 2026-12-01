@@ -524,7 +524,7 @@ describe('transpileBabelFn and transpileAcornFn', () => {
     dualTest((parse, transpileFn) => {
       for (const pattern of ['{ nested: { value } }', '{ value = 1 }', '{ ...rest }']) {
         expect(() => transpileFn(parse(`(${pattern}) => {}`))).toThrow(
-          'Only simple object destructuring is currently supported.',
+          'Only basic object destructuring is currently supported.',
         );
       }
       expect(() => transpileFn(parse(`([value]) => {}`))).toThrow(
@@ -551,7 +551,7 @@ describe('transpileBabelFn and transpileAcornFn', () => {
               const ${pattern} = source;
             }`),
           ),
-        ).toThrow('Only simple object destructuring is currently supported.');
+        ).toThrow('Only basic object destructuring is currently supported.');
       }
     }),
   );

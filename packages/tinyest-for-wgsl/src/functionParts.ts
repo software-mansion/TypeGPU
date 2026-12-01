@@ -2,7 +2,7 @@ import type * as babel from '@babel/types';
 import type * as acorn from 'acorn';
 import * as tinyest from 'tinyest';
 import type { JsNode } from './types.ts';
-import { parsePattern } from './bindingPatterns.ts';
+import { parsePattern } from './patterns.ts';
 
 type FunctionNode =
   | acorn.ArrowFunctionExpression

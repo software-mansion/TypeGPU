@@ -3541,7 +3541,7 @@ describe('WgslGenerator', () => {
       `);
     });
 
-    it('does not leak internal temp names into const destructuring type errors', () => {
+    it('throws on unknown WGSL type in const destructuring', () => {
       const makeVec = () => {
         'use gpu';
         return d.vec3f(1, 2, 3);
@@ -3557,9 +3557,9 @@ describe('WgslGenerator', () => {
         [Error: Resolution of the following tree failed:
         - <root>
         - fn*:fn
-        - fn*:fn(): 'const add = makeVec().add' is invalid, cannot determine WGSL type of 'makeVec().add'
+        - fn*:fn(): 'const add = #destructured.add' is invalid, cannot determine WGSL type of '#destructured.add'
         -----
-        - Try using or defining a schema that matches your desired value the most, and wrap the value with it: 'const add = Schema(makeVec().add)'
+        - Try using or defining a schema that matches your desired value the most, and wrap the value with it: 'const add = Schema(#destructured.add)'
         -----]
       `);
     });

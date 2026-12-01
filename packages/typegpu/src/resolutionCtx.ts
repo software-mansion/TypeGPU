@@ -719,7 +719,30 @@ export class ResolutionCtxImpl implements ResolutionCtx {
               : argType.addressSpace
             : 'argument';
 
-          if (astParam === undefined) {
+          if (astParam !== undefined && !isObjectPattern(astParam)) {
+            const paramName = unwrapId(astParam);
+            const arg = createArgument(
+              this.makeUniqueIdentifier(paramName, 'block'),
+              argType,
+              origin,
+            );
+            args.push(arg);
+            scope.argAccess[paramName] = arg.access;
+          } else if (astParam !== undefined) {
+            const objArg = createArgument(
+              this.makeUniqueIdentifier(`_arg_${i}`, 'block'),
+              argType,
+              origin,
+            );
+            args.push(objArg);
+            for (const [name, alias] of astParam[1]) {
+              if (isObjectPattern(alias)) {
+                throw new Error('Nested destructuring is not supported yet.');
+              }
+              const aliasName = unwrapId(alias);
+              scope.argAccess[aliasName] = createArgumentPropAccess(objArg.access, name);
+            }
+          } else {
             // Only push the argument if it's not an auto-struct.
             // If we're not using an auto-struct, it's not going to
             // have any properties anyway.
@@ -735,29 +758,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
                 used: false,
               });
             }
-          } else if (isObjectPattern(astParam)) {
-            const objArg = createArgument(
-              this.makeUniqueIdentifier(`_arg_${i}`, 'block'),
-              argType,
-              origin,
-            );
-            args.push(objArg);
-            for (const [name, alias] of astParam[1]) {
-              if (isObjectPattern(alias)) {
-                throw new Error('Nested destructuring is not supported yet.');
-              }
-              const aliasName = unwrapId(alias);
-              scope.argAccess[aliasName] = createArgumentPropAccess(objArg.access, name);
-            }
-          } else {
-            const paramName = unwrapId(astParam);
-            const arg = createArgument(
-              this.makeUniqueIdentifier(paramName, 'block'),
-              argType,
-              origin,
-            );
-            args.push(arg);
-            scope.argAccess[paramName] = arg.access;
           }
         }
       }

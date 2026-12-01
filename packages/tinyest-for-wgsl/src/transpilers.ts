@@ -2,7 +2,7 @@ import type * as acorn from 'acorn';
 import type * as babel from '@babel/types';
 import * as tinyest from 'tinyest';
 import type { Context, JsNode, Transpile, Transpilers } from './types.ts';
-import { extractBoundNames, parseObjectPattern } from './bindingPatterns.ts';
+import { extractBoundNames, parseObjectPattern } from './patterns.ts';
 
 const { NodeTypeCatalog: NODE } = tinyest;
 

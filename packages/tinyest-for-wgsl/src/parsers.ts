@@ -17,7 +17,7 @@ import {
   transpileBabelObjectProperty,
 } from './transpilers.ts';
 import { extractFunctionParts } from './functionParts.ts';
-import { extractBoundNames } from './bindingPatterns.ts';
+import { extractBoundNames } from './patterns.ts';
 
 const { NodeTypeCatalog: NODE } = tinyest;
 

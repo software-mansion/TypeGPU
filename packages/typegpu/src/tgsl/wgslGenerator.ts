@@ -1485,7 +1485,7 @@ Try 'return ${typeStr}(${str});' instead.
 
     // Inline `d.ref(x)` carries `x` on `refOp.snippet`,
     // while a `d.ref` variable has no inner source node
-    // and needs `.$` appended so diagnostics reference `refVar.$`.
+    // and needs `.$` appended so errors reference `refVar.$`.
     const sourceNode: tinyest.Expression = refOp
       ? (getSourceNode(refOp.snippet) ?? [NODE.memberAccess, eqNode, '$'])
       : extractObject(eqNode) !== undefined
@@ -1498,7 +1498,7 @@ Try 'return ${typeStr}(${str});' instead.
     let tempOwnsFields = false;
     const comptimeSource = asComptime(source);
 
-    // Decide whether destructuring needs a temporary binding.
+    // This if-else block decides whether destructuring needs a temporary binding
     if (comptimeSource !== undefined) {
       // Comptime values (plain JS objects, comptime structs/vectors): read properties directly.
 
@@ -1519,8 +1519,8 @@ Try 'return ${typeStr}(${str});' instead.
       (isStoredInMemory(source) ||
         (source.origin === 'constant' && wgsl.isNaturallyEphemeral(source.dataType)))
     ) {
-      // Already in memory or a pure constant scalar with no side effects: read fields directly
-      // so we never copy large structs, add redundant temps, or downgrade WGSL `const` scalars to `let`.
+      // Read fields directly to avoid copying large structs,
+      // creating unnecessary temporaries, or turning WGSL `const` bindings into `let` bindings.
     } else if (props.length === 0 && !source.possibleSideEffects) {
       // Example: `const {} = a`
       // Empty pattern with no side effects needs no generated code.
@@ -1553,19 +1553,17 @@ Try 'return ${typeStr}(${str});' instead.
         throw new Error(`Property '${name}' not found on '${stringifyNode(eqNode)}'`);
       }
 
-      const displayNode: tinyest.Expression = isDirectDeref
-        ? sourceNode
-        : [NODE.memberAccess, sourceNode, name];
-
       if (kind === 'const') {
         const fieldNode: tinyest.Expression = isDirectDeref
           ? targetNode
           : [NODE.memberAccess, targetNode, name];
-        declarations.push(
-          this._constStatement([NODE.const, binding, fieldNode], fieldSnippet, displayNode),
-        );
+        declarations.push(this._constStatement([NODE.const, binding, fieldNode], fieldSnippet));
         continue;
       }
+
+      const displayNode: tinyest.Expression = isDirectDeref
+        ? sourceNode
+        : [NODE.memberAccess, sourceNode, name];
 
       // A `let` binding can take ownership of each non-ephemeral field from a fresh rvalue once
       let letValue = fieldSnippet;
@@ -1702,11 +1700,7 @@ Try 'return ${typeStr}(${str});' instead.
     };
   }
 
-  protected _constStatement(
-    statement: tinyest.Const,
-    evaluatedEq?: Snippet,
-    displayEqNode?: tinyest.Expression,
-  ): ResolvedStatement {
+  protected _constStatement(statement: tinyest.Const, evaluatedEq?: Snippet): ResolvedStatement {
     const [_, binding, eqNode] = statement;
 
     if (eqNode === undefined) {
@@ -1725,7 +1719,7 @@ Try 'return ${typeStr}(${str});' instead.
     if (eq.value instanceof RefOperator) {
       // We're assigning a newly created `d.ref()`
       if (eq.value.addressable) {
-        const refStr = stringifyNode(displayEqNode ?? eqNode);
+        const refStr = stringifyNode(eqNode);
         throw new WgslTypeError(
           `'const ${rawId} = ${refStr}' is invalid, cannot store ${refStr} in a variable if it references another value. Copy the value passed into d.ref() instead, or inline ${refStr}.`,
         );
@@ -1753,7 +1747,7 @@ Try 'return ${typeStr}(${str});' instead.
     let definitionDataType = eq.dataType;
 
     if (definitionDataType === UnknownData || wgsl.isVoid(definitionDataType)) {
-      const rhsStr = stringifyNode(displayEqNode ?? eqNode);
+      const rhsStr = stringifyNode(eqNode);
       const declaration = `const ${rawId}`;
       throw new WgslTypeError(
         `'${declaration} = ${rhsStr}' is invalid, cannot determine WGSL type of '${rhsStr}'${schemaWrappingSuggestion(declaration, rhsStr, eq.value)}`,

@@ -44,7 +44,8 @@ export const noUnsupportedSyntax = createRule({
           parameter.type !== 'Identifier' &&
           parameter.type !== 'ObjectPattern' &&
           parameter.type !== 'ArrayPattern' && // Unsupported, reported by ArrayPattern visitor
-          parameter.type !== 'AssignmentPattern' // Unsupported, reported by AssignmentPattern visitor
+          parameter.type !== 'AssignmentPattern' && // Unsupported, reported by AssignmentPattern visitor
+          parameter.type !== 'RestElement' // Unsupported, reported by RestElement visitor
         ) {
           report(parameter, 'unsupported function parameter binding pattern');
         }
@@ -58,7 +59,7 @@ export const noUnsupportedSyntax = createRule({
         }
 
         // The outer pattern reports unsupported nested destructuring
-        if (isNestedInDestructuringPattern(node)) {
+        if (hasEnclosingArrayOrRestPattern(node)) {
           return;
         }
 
@@ -82,10 +83,16 @@ export const noUnsupportedSyntax = createRule({
       },
 
       AssignmentPattern(node) {
-        if (!directives.getEnclosingTypegpuFunction()) {
+        const gpuFunction = directives.getEnclosingTypegpuFunction();
+        if (!gpuFunction) {
           return;
         }
-        report(node, 'assignment pattern (default parameter)');
+        report(
+          node,
+          node.parent === gpuFunction
+            ? 'assignment pattern (default parameter)'
+            : 'default value in destructuring',
+        );
       },
 
       AwaitExpression(node) {
@@ -184,32 +191,104 @@ export const noUnsupportedSyntax = createRule({
           return;
         }
 
-        // The outer pattern reports unsupported nested destructuring
-        if (isNestedInDestructuringPattern(node)) {
+        if (hasEnclosingArrayOrRestPattern(node)) {
           return;
         }
 
-        const parent = node.parent;
-        const isVariableDeclaration =
-          parent.type === 'VariableDeclarator' &&
-          parent.parent.type === 'VariableDeclaration' &&
-          (parent.parent.parent.type === 'BlockStatement' ||
-            parent.parent.parent.type === 'SwitchCase');
-        const isFunctionParameter =
-          parent === gpuFunction ||
-          // Unwrap default parameters so AssignmentPattern reports them instead of object destructuring.
-          (parent.type === 'AssignmentPattern' &&
-            parent.left === node &&
-            parent.parent === gpuFunction);
+        const enclosingObjectPattern = getEnclosingObjectPattern(node);
+        if (enclosingObjectPattern) {
+          if (!getEnclosingObjectPattern(enclosingObjectPattern)) {
+            report(node, 'nested object destructuring');
+          }
+        } else {
+          // Unwrap default parameters (e.g. `({ a } = fallback) => {}`) so AssignmentPattern reports the default value.
+          const target =
+            node.parent.type === 'AssignmentPattern' && node.parent.left === node
+              ? node.parent
+              : node;
+          const parent = target.parent;
 
-        if (
-          (isVariableDeclaration || isFunctionParameter) &&
-          isSupportedObjectBindingPattern(node)
-        ) {
+          if (parent === gpuFunction) {
+            // Supported function parameter
+          } else if (
+            parent.type === 'VariableDeclarator' &&
+            parent.parent.type === 'VariableDeclaration'
+          ) {
+            const declaration = parent.parent;
+            const declarationParent = declaration.parent;
+
+            if (
+              declarationParent.type === 'BlockStatement' ||
+              declarationParent.type === 'SwitchCase'
+            ) {
+              // Supported variable declaration
+            } else if (
+              declarationParent.type === 'ForStatement' &&
+              declarationParent.init === declaration
+            ) {
+              report(node, 'object destructuring in for loop initializer');
+            } else if (
+              declarationParent.type === 'ForOfStatement' &&
+              declarationParent.left === declaration
+            ) {
+              report(node, 'object destructuring in for...of loop');
+            } else if (declarationParent.type === 'ForInStatement' || declaration.kind === 'var') {
+              // Already reported by ForInStatement / VariableDeclaration
+            } else {
+              report(node, 'unsupported object destructuring');
+            }
+          } else if (parent.type === 'AssignmentExpression' && parent.left === target) {
+            report(node, 'destructuring assignment');
+          } else if (parent.type === 'ForOfStatement' && parent.left === target) {
+            report(node, 'object destructuring in for...of loop');
+          } else if (parent.type === 'ForInStatement' || parent.type === 'CatchClause') {
+            // Already reported by ForInStatement / TryStatement
+          } else {
+            report(node, 'unsupported object destructuring');
+          }
+        }
+
+        for (const prop of node.properties) {
+          if (prop.type === 'RestElement') {
+            // Reported by RestElement visitor
+            continue;
+          }
+
+          if (prop.computed) {
+            report(prop, 'computed property in object destructuring');
+          } else if (prop.key.type !== 'Identifier') {
+            report(prop, 'non-identifier property key in object destructuring');
+          }
+
+          const bindingTarget =
+            prop.value.type === 'AssignmentPattern' ? prop.value.left : prop.value;
+          if (
+            bindingTarget.type !== 'Identifier' &&
+            bindingTarget.type !== 'ObjectPattern' && // Reported as nested object destructuring
+            bindingTarget.type !== 'ArrayPattern' && // Reported by ArrayPattern visitor
+            bindingTarget.type !== 'MemberExpression' // Only valid in destructuring assignment, already reported on the pattern
+          ) {
+            report(prop, 'unsupported object destructuring property');
+          }
+        }
+      },
+
+      RestElement(node) {
+        const gpuFunction = directives.getEnclosingTypegpuFunction();
+        if (!gpuFunction) {
           return;
         }
 
-        report(node, 'object destructuring');
+        if (hasEnclosingArrayOrRestPattern(node)) {
+          return;
+        }
+
+        if (node.parent === gpuFunction) {
+          report(node, 'rest parameter');
+          return;
+        }
+
+        report(node, 'rest element');
       },
 
       SequenceExpression(node) {
@@ -291,27 +370,39 @@ const unsupportedAssignmentOps = ['&&=', '**=', '||=', '??='];
 const unsupportedBinaryOps = ['==', '!=', 'in', 'instanceof', '|>'];
 const unsupportedUnaryOps = ['+', 'typeof', 'void', 'delete'];
 
-function isNestedInDestructuringPattern(
-  node: TSESTree.ArrayPattern | TSESTree.ObjectPattern,
-): boolean {
-  let parent = node.parent;
-  // Unwrap default values (e.g. `{ a: { b } = {} }`) so only the outer pattern reports nesting.
-  if (parent.type === 'AssignmentPattern' && parent.left === node) {
-    parent = parent.parent;
+function hasEnclosingArrayOrRestPattern(node: TSESTree.Node): boolean {
+  let current: TSESTree.Node = node;
+  while (current.parent) {
+    const parent = current.parent;
+    if (parent.type === 'ArrayPattern' || parent.type === 'RestElement') {
+      return true;
+    }
+    if (
+      (parent.type === 'AssignmentPattern' && parent.left === current) ||
+      (parent.type === 'Property' &&
+        parent.value === current &&
+        parent.parent.type === 'ObjectPattern') ||
+      parent.type === 'ObjectPattern'
+    ) {
+      current = parent;
+      continue;
+    }
+    break;
   }
-  return (
-    parent.type === 'ArrayPattern' ||
-    parent.type === 'RestElement' ||
-    (parent.type === 'Property' && parent.parent.type === 'ObjectPattern')
-  );
+  return false;
 }
 
-function isSupportedObjectBindingPattern(pattern: TSESTree.ObjectPattern): boolean {
-  return pattern.properties.every(
-    (prop) =>
-      prop.type === 'Property' &&
-      !prop.computed &&
-      prop.key.type === 'Identifier' &&
-      prop.value.type === 'Identifier',
-  );
+function getEnclosingObjectPattern(
+  node: TSESTree.ObjectPattern,
+): TSESTree.ObjectPattern | undefined {
+  const target =
+    node.parent.type === 'AssignmentPattern' && node.parent.left === node ? node.parent : node;
+  if (
+    target.parent.type === 'Property' &&
+    target.parent.value === target &&
+    target.parent.parent.type === 'ObjectPattern'
+  ) {
+    return target.parent.parent;
+  }
+  return undefined;
 }
