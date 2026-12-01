@@ -19,7 +19,7 @@ import {
   wgslCodeAtom,
 } from './lib/translatorStore.ts';
 import { useAutoCompile } from './lib/useAutoCompile.ts';
-import { sandboxModulesAtom } from '../../utils/examples/sandboxModules.ts';
+import { sandboxFilesAtom } from '../../utils/examples/sandboxFiles.ts';
 
 interface EditorSectionProps {
   id: string;
@@ -40,7 +40,7 @@ function EditorSection({
   readOnly,
   onMount,
 }: EditorSectionProps) {
-  const sandboxModules = useAtomValue(sandboxModulesAtom);
+  const sandboxFiles = useAtomValue(sandboxFilesAtom);
 
   return (
     <section className="flex min-h-[24rem] flex-col lg:min-h-0">
@@ -52,7 +52,7 @@ function EditorSection({
         value={value}
         onChange={onChange ? (v) => onChange(v || '') : undefined}
         theme="vs-dark"
-        beforeMount={language === 'typescript' ? setupMonacoEditor(sandboxModules) : undefined}
+        beforeMount={language === 'typescript' ? setupMonacoEditor(sandboxFiles) : undefined}
         onMount={onMount}
         loading={
           <div className="flex items-center justify-center text-gray-400">Loading editor...</div>
