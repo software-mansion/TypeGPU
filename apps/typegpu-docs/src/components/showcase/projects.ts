@@ -10,7 +10,6 @@ import PurrkourImage from '../../assets/showcase/purrkour.webp';
 import ReactNativeShineImage from '../../assets/showcase/react-native-shine.webp';
 import RedrawImage from '../../assets/showcase/redraw.webp';
 import RunntimeImage from '../../assets/showcase/runntime.webp';
-import ScreenStudioImage from '../../assets/showcase/screen-studio.webp';
 import ShadercnImage from '../../assets/showcase/shadercn.webp';
 import ShadersImage from '../../assets/showcase/shaders.webp';
 import TypegpuConfettiImage from '../../assets/showcase/typegpu-confetti.webp';
@@ -54,16 +53,6 @@ export const showcaseCategories: ShowcaseCategory[] = [
     description:
       'Products and creative apps that bring TypeGPU into their interfaces and GPU-driven features.',
     projects: [
-      {
-        key: 'screen-studio',
-        name: 'Screen Studio',
-        author: 'Screen Studio',
-        description:
-          'A macOS screen recorder with automatic zoom and smooth animations, for product demos, tutorials and social media videos.',
-        image: ScreenStudioImage,
-        bannerFit: 'contain',
-        links: [{ label: 'Visit website', href: 'https://screen.studio/' }],
-      },
       {
         key: 'lumen-apeiron',
         name: 'Lumen Apeiron',
