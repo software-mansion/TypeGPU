@@ -1712,7 +1712,7 @@ Try 'return ${typeStr}(${str});' instead.
       varType = '<deferred>';
       varOrigin = 'local-def';
     } else {
-      return this._aliasConstStatement(rawId, eqNode, eq);
+      return this._aliasConstStatement(rawId, eqNode, eq, originOverride);
     }
 
     const concreteType = concretize(definitionDataType);
@@ -1767,6 +1767,7 @@ Try 'return ${typeStr}(${str});' instead.
     rawId: string,
     eqNode: tinyest.Expression,
     eq: Snippet,
+    originOverride?: Origin,
   ): ResolvedStatement {
     // Assigning a reference to a `const` variable means we store the pointer
     // of the rhs.
@@ -1789,8 +1790,8 @@ Try 'return ${typeStr}(${str});' instead.
     const snippet = snip(
       this.ctx.makeUniqueIdentifier(rawId, 'block'),
       concreteType,
-      // we pass on the origin
-      /* origin */ eq.origin,
+      // we pass on the origin, unless overridden (e.g. omitted parameters behave like arguments)
+      /* origin */ originOverride ?? eq.origin,
       false,
     );
     this.ctx.defineVariable(rawId, snippet);

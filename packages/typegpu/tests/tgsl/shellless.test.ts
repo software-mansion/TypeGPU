@@ -1007,7 +1007,7 @@ describe('shellless', () => {
     `);
   });
 
-  it('carries over `private` origin from default param value', () => {
+  it('binds a memory-backed default param value with `argument` origin', () => {
     const state = tgpu.privateVar(d.vec2f);
 
     function f(v = state.$) {
@@ -1016,7 +1016,7 @@ describe('shellless', () => {
     }
 
     const snippets = captureSnippets(f);
-    expect(snippets[0]?.origin).toMatchInlineSnapshot(`"private"`);
+    expect(snippets[0]?.origin).toMatchInlineSnapshot(`"argument"`);
   });
 
   it('allows default parameters capturing', () => {
@@ -1039,6 +1039,42 @@ describe('shellless', () => {
           "value": "a",
         },
       ]
+    `);
+  });
+
+  it('forbids mutating a memory-backed default param value, just like a passed argument', () => {
+    const state = tgpu.privateVar(d.vec2f);
+
+    function f(v = state.$) {
+      'use gpu';
+      // oxlint-disable-next-line typegpu/no-invalid-assignment -- this is a test
+      v.x = 2;
+      return v.x;
+    }
+
+    function passed() {
+      'use gpu';
+      return f(state.$);
+    }
+
+    function omitted() {
+      'use gpu';
+      return f();
+    }
+
+    expect(() => tgpu.resolve([passed])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:passed
+      - fn*:passed()
+      - fn*:f(vec2f): 'v.x = 2' is invalid, because non-pointer arguments cannot be mutated.]
+    `);
+    expect(() => tgpu.resolve([omitted])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:omitted
+      - fn*:omitted()
+      - fn*:f(): 'v.x = 2' is invalid, because non-pointer arguments cannot be mutated.]
     `);
   });
 
