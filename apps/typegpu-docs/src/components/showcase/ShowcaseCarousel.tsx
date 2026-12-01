@@ -1,6 +1,7 @@
 import cs from 'classnames';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { SLIDE_CHANGE_EVENT } from '../plums/events.ts';
+import { DitherTransition, type DitherTransitionState } from './DitherTransition.tsx';
 import type { ShowcaseProject } from './projects.ts';
 
 /** A project with its image already processed into the banner and thumbnail sizes */
@@ -63,10 +64,14 @@ export default function ShowcaseCarousel({ categoryKey, projects, intervalMs = 7
   const [focused, setFocused] = useState(false);
   const [stopped, setStopped] = useState(false);
   const [inView, setInView] = useState(false);
+  const [transition, setTransition] = useState<DitherTransitionState | null>(null);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const thumbRowRef = useRef<HTMLDivElement>(null);
   const thumbRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const bannerRef = useRef<HTMLAnchorElement>(null);
+  const bannerImgRefs = useRef<(HTMLImageElement | null)[]>([]);
+  const transitionCount = useRef(0);
 
   const autoplay = projects.length > 1 && !stopped;
   const paused = hovered || focused || !inView;
@@ -97,8 +102,26 @@ export default function ShowcaseCarousel({ categoryKey, projects, intervalMs = 7
     grid.scrollTo({ top, behavior: 'smooth' });
   }, [activeIndex]);
 
+  /** Dissolves the current cover into the next one, unless motion is reduced */
+  const startTransition = () => {
+    const outgoing = projects[activeIndex];
+    const banner = bannerRef.current;
+    if (!outgoing?.bannerSrc || !banner) return;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // The version the browser already picked from the srcset, so it's drawn without loading
+    const src = bannerImgRefs.current[activeIndex]?.currentSrc || outgoing.bannerSrc;
+    setTransition({
+      id: ++transitionCount.current,
+      src,
+      fit: outgoing.bannerFit ?? 'cover',
+      width: banner.clientWidth,
+      height: banner.clientHeight,
+    });
+  };
+
   const select = (index: number) => {
     if (index === activeIndex) return;
+    startTransition();
     setPreviousIndex(activeIndex);
     setActiveIndex(index);
     // Letting the mascots know, so they can react to the new project
@@ -143,10 +166,12 @@ export default function ShowcaseCarousel({ categoryKey, projects, intervalMs = 7
         data-plums-card
         className="dark:bg-off-navy flex flex-col overflow-hidden border border-[#2a0a6629] bg-white md:flex-row dark:border-white/8"
       >
-        {/* Banner, all slides are stacked so they can cross-fade. Only the current one, the one
-          fading out and the next one (to preload it) have their media loaded. It keeps its
-          aspect ratio, unless the details are taller, then it stretches to match them. */}
+        {/* Banner, all slides are stacked, and a dither transition dissolves one into the next.
+          Only the current one, the previous one and the next one (to preload it) have their
+          media loaded. It keeps its aspect ratio, unless the details are taller, then it
+          stretches to match them. */}
         <a
+          ref={bannerRef}
           data-plums-banner
           href={active.links[0]?.href}
           target="_blank"
@@ -163,8 +188,9 @@ export default function ShowcaseCarousel({ categoryKey, projects, intervalMs = 7
                 key={project.key}
                 // The hidden slides stay stacked over the active one, so they're kept out of the
                 // way of the pointer. Otherwise, dragging the banner grabs another project's image.
+                // Switching is instant, the dither transition covers it up.
                 className={cs(
-                  'absolute inset-0 transition-opacity duration-700 ease-out',
+                  'absolute inset-0',
                   isActive ? 'z-10 opacity-100' : 'pointer-events-none opacity-0',
                 )}
               >
@@ -180,6 +206,9 @@ export default function ShowcaseCarousel({ categoryKey, projects, intervalMs = 7
                   />
                 ) : project.bannerSrc ? (
                   <img
+                    ref={(el) => {
+                      bannerImgRefs.current[i] = el;
+                    }}
                     src={project.bannerSrc}
                     srcSet={project.bannerSrcSet}
                     sizes={BANNER_SIZES}
@@ -194,6 +223,9 @@ export default function ShowcaseCarousel({ categoryKey, projects, intervalMs = 7
               </div>
             );
           })}
+          {transition && (
+            <DitherTransition transition={transition} onDone={() => setTransition(null)} />
+          )}
         </a>
 
         {/* All slides share one grid cell, so the card keeps the height of the longest one */}
