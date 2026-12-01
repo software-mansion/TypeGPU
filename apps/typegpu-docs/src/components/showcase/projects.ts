@@ -1,11 +1,15 @@
 import type { ImageMetadata } from 'astro';
+import BiliupImage from '../../assets/showcase/biliup.webp';
 import BoneTideImage from '../../assets/showcase/bone-tide.webp';
+import ComfyUIImage from '../../assets/showcase/comfyui.webp';
 import DStanceImage from '../../assets/showcase/d-stance.webp';
 import DiffusionStudioImage from '../../assets/showcase/diffusion-studio.webp';
 import AppJsConfImage from '../../assets/showcase/appjs-conf-app.webp';
 import LittleGiantImage from '../../assets/showcase/little-giant.webp';
 import LumenApeironImage from '../../assets/showcase/lumen-apeiron.webp';
 import LuxscuraImage from '../../assets/showcase/luxscura.webp';
+import MatrixRainImage from '../../assets/showcase/matrix-rain-webgpu.webp';
+import PrivateMindImage from '../../assets/showcase/private-mind.webp';
 import PurrkourImage from '../../assets/showcase/purrkour.webp';
 import ReactNativeShineImage from '../../assets/showcase/react-native-shine.webp';
 import RedrawImage from '../../assets/showcase/redraw.webp';
@@ -97,6 +101,51 @@ export const showcaseCategories: ShowcaseCategory[] = [
             label: 'View on GitHub',
             href: 'https://github.com/NorbertKlockiewicz/on-device-3d-scanner',
           },
+        ],
+      },
+      {
+        key: 'private-mind',
+        name: 'Private Mind',
+        author: 'Software Mansion',
+        description:
+          'A free AI chat app that runs entirely on your phone, so your conversations never leave it. Its animated swarm and voice visuals are TypeGPU shaders.',
+        image: PrivateMindImage,
+        links: [
+          { label: 'Visit website', href: 'https://privatemind.swmansion.com/' },
+          {
+            label: 'App Store',
+            href: 'https://apps.apple.com/us/app/private-mind-local-ai/id6746713439',
+          },
+          {
+            label: 'Google Play',
+            href: 'https://play.google.com/store/apps/details?id=com.swmansion.privatemind',
+          },
+          { label: 'GitHub', href: 'https://github.com/software-mansion-labs/private-mind' },
+        ],
+      },
+      {
+        key: 'comfyui',
+        name: 'ComfyUI',
+        author: 'Comfy Org',
+        description:
+          'An open-source, node-based tool for building generative AI workflows for images, video and audio. The brushes in its mask editor are drawn with TypeGPU.',
+        image: ComfyUIImage,
+        links: [
+          { label: 'Visit website', href: 'https://www.comfy.org/' },
+          { label: 'GitHub', href: 'https://github.com/Comfy-Org/ComfyUI_frontend' },
+        ],
+      },
+      {
+        key: 'biliup',
+        name: 'biliup',
+        author: 'biliup',
+        description:
+          'An open-source tool for recording live streams and uploading them to Bilibili, with a built-in video editor. Effects for the editor can be written as TypeGPU functions.',
+        image: BiliupImage,
+        bannerFit: 'contain',
+        links: [
+          { label: 'GitHub', href: 'https://github.com/biliup/biliup' },
+          { label: 'Docs', href: 'https://biliup.github.io/biliup/' },
         ],
       },
     ],
@@ -295,6 +344,22 @@ export const showcaseCategories: ShowcaseCategory[] = [
         links: [
           { label: 'Visit website', href: 'https://vivarium.orangenote.dev/' },
           { label: 'See the demos', href: 'https://vivarium-demo.netlify.app/' },
+        ],
+      },
+      {
+        key: 'matrix-rain-webgpu',
+        name: 'matrix-rain-webgpu',
+        author: 'Fabrizio Duroni',
+        description:
+          'A Matrix-style digital rain background for React, rendered with WebGPU and written in TypeGPU.',
+        image: MatrixRainImage,
+        links: [
+          { label: 'Visit website', href: 'https://labs.fabrizioduroni.it/matrix-rain/' },
+          { label: 'Playground', href: 'https://labs.fabrizioduroni.it/matrix-rain/playground' },
+          {
+            label: 'GitHub',
+            href: 'https://github.com/chicio/chicio-labs/tree/main/packages/matrix-rain-webgpu',
+          },
         ],
       },
     ],
