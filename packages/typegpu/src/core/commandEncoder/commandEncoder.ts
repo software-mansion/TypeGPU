@@ -13,6 +13,8 @@ import {
   type TgpuRenderPass,
   type TgpuRenderPassDescriptor,
 } from './renderPass.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
+import { MissingCapabilityError } from '../../errors.ts';
 
 // ----------
 // Public API
@@ -104,10 +106,16 @@ class TgpuCommandEncoderImpl implements TgpuCommandEncoder {
   }
 
   beginRenderPass(descriptor: TgpuRenderPassDescriptor): TgpuRenderPass {
+    if (!CAPABILITY.render) {
+      throw new MissingCapabilityError('render');
+    }
     return INTERNAL_beginRenderPass(this, descriptor);
   }
 
   beginComputePass(descriptor?: TgpuComputePassDescriptor): TgpuComputePass {
+    if (!CAPABILITY.compute) {
+      throw new MissingCapabilityError('compute');
+    }
     return INTERNAL_beginComputePass(this, descriptor);
   }
 

@@ -8,6 +8,7 @@ import { getName, setName } from '../../shared/meta.ts';
 import type { InferGPU } from '../../shared/repr.ts';
 import type { TgpuSoul } from '../../shared/soul.ts';
 import { $gpuValueOf, $internal, $soul } from '../../shared/symbols.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
 
 // ----------
 // Public API
@@ -98,42 +99,44 @@ class TgpuConstImpl<TDataType extends BaseData> implements TgpuConst<TDataType> 
   declare readonly $: DeepReadonly<InferGPU<TDataType>>;
 
   static {
-    TgpuConstImpl.prototype[$internal] = {};
-    TgpuConstImpl.prototype.resourceType = 'const';
+    if (CAPABILITY.codegen) {
+      TgpuConstImpl.prototype[$internal] = {};
+      TgpuConstImpl.prototype.resourceType = 'const';
 
-    makeDereferenceable(
-      makeResolvable(TgpuConstImpl.prototype, {
-        asString() {
-          return `const:${getName(this) ?? '<unnamed>'}`;
-        },
-        resolve(ctx) {
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
+      makeDereferenceable(
+        makeResolvable(TgpuConstImpl.prototype, {
+          asString() {
+            return `const:${getName(this) ?? '<unnamed>'}`;
+          },
+          resolve(ctx) {
+            const id = ctx.makeUniqueIdentifier(getName(this), 'global');
 
-          return ctx.gen.declareGlobalConst({
-            id,
-            dataType: this.dataType,
-            init: snip(this[$soul].value, this.dataType, 'constant'),
-          });
-        },
-      }),
-      {
-        codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(
-              trackingProxy,
-              this.dataType,
-              'constant-immutable-def',
-              /* possibleSideEffects */ false,
-            );
+            return ctx.gen.declareGlobalConst({
+              id,
+              dataType: this.dataType,
+              init: snip(this[$soul].value, this.dataType, 'constant'),
+            });
+          },
+        }),
+        {
+          codegenMode: {
+            getBaseSnippet(trackingProxy) {
+              return snip(
+                trackingProxy,
+                this.dataType,
+                'constant-immutable-def',
+                /* possibleSideEffects */ false,
+              );
+            },
+          },
+          normalMode: {
+            get() {
+              return this[$soul].value;
+            },
           },
         },
-        normalMode: {
-          get() {
-            return this[$soul].value;
-          },
-        },
-      },
-    );
+      );
+    }
   }
 
   constructor(dataType: TDataType, value: InferGPU<TDataType>) {

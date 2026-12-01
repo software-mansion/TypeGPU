@@ -10,6 +10,7 @@ import { getName, setName } from '../../shared/meta.ts';
 import type { InferGPU } from '../../shared/repr.ts';
 import type { TgpuSoul } from '../../shared/soul.ts';
 import { $gpuValueOf, $internal, $soul } from '../../shared/symbols.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
 
 // ----------
 // Public API
@@ -89,71 +90,73 @@ class TgpuVarImpl<TScope extends VariableScope, TDataType extends BaseData> impl
   declare readonly [$gpuValueOf]: InferGPU<TDataType>;
 
   static {
-    const prototype = TgpuVarImpl.prototype as TgpuVarImpl<VariableScope, BaseData>;
+    if (CAPABILITY.codegen) {
+      const prototype = TgpuVarImpl.prototype as TgpuVarImpl<VariableScope, BaseData>;
 
-    prototype.resourceType = 'var';
-    prototype[$internal] = {};
+      prototype.resourceType = 'var';
+      prototype[$internal] = {};
 
-    makeDereferenceable(
-      makeResolvable(prototype, {
-        asString() {
-          return `var:${getName(this) ?? '<unnamed>'}`;
-        },
-        resolve(ctx) {
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-          const init = this[$soul].initialValue
-            ? snip(this[$soul].initialValue, this[$soul].dataType, 'constant')
-            : undefined;
+      makeDereferenceable(
+        makeResolvable(prototype, {
+          asString() {
+            return `var:${getName(this) ?? '<unnamed>'}`;
+          },
+          resolve(ctx) {
+            const id = ctx.makeUniqueIdentifier(getName(this), 'global');
+            const init = this[$soul].initialValue
+              ? snip(this[$soul].initialValue, this[$soul].dataType, 'constant')
+              : undefined;
 
-          return ctx.gen.declareGlobalVar({
-            scope: this[$soul].scope,
-            id,
-            dataType: this[$soul].dataType,
-            init,
-          });
-        },
-      }),
-      {
-        codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(
-              trackingProxy,
-              this[$soul].dataType,
-              this[$soul].scope,
-              /* possibleSideEffects */ false,
-            );
+            return ctx.gen.declareGlobalVar({
+              scope: this[$soul].scope,
+              id,
+              dataType: this[$soul].dataType,
+              init,
+            });
+          },
+        }),
+        {
+          codegenMode: {
+            getBaseSnippet(trackingProxy) {
+              return snip(
+                trackingProxy,
+                this[$soul].dataType,
+                this[$soul].scope,
+                /* possibleSideEffects */ false,
+              );
+            },
+          },
+          simulateMode: {
+            get(state) {
+              if (!state.vars[this[$soul].scope].has(this)) {
+                // Not initialized yet
+                state.vars[this[$soul].scope].set(this, this[$soul].initialValue);
+              }
+              return state.vars[this[$soul].scope].get(this);
+            },
+            set(state, value) {
+              state.vars[this[$soul].scope].set(this, value);
+            },
+          },
+          normalMode: {
+            get() {
+              throw new IllegalVarAccessError(
+                isInsideTgpuFn()
+                  ? `Cannot access variable '${getName(this) ?? '<unnamed>'}'. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation`
+                  : 'TypeGPU variables are inaccessible during normal JS execution. If you wanted to simulate GPU behavior, try `tgpu.simulate()`',
+              );
+            },
+            set(_value) {
+              throw new IllegalVarAccessError(
+                isInsideTgpuFn()
+                  ? `Cannot access variable ${getName(this) ?? '<unnamed>'}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation`
+                  : 'TypeGPU variables are inaccessible during normal JS execution. If you wanted to simulate GPU behavior, try `tgpu.simulate()`',
+              );
+            },
           },
         },
-        simulateMode: {
-          get(state) {
-            if (!state.vars[this[$soul].scope].has(this)) {
-              // Not initialized yet
-              state.vars[this[$soul].scope].set(this, this[$soul].initialValue);
-            }
-            return state.vars[this[$soul].scope].get(this);
-          },
-          set(state, value) {
-            state.vars[this[$soul].scope].set(this, value);
-          },
-        },
-        normalMode: {
-          get() {
-            throw new IllegalVarAccessError(
-              isInsideTgpuFn()
-                ? `Cannot access variable '${getName(this) ?? '<unnamed>'}'. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation`
-                : 'TypeGPU variables are inaccessible during normal JS execution. If you wanted to simulate GPU behavior, try `tgpu.simulate()`',
-            );
-          },
-          set(_value) {
-            throw new IllegalVarAccessError(
-              isInsideTgpuFn()
-                ? `Cannot access variable ${getName(this) ?? '<unnamed>'}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation`
-                : 'TypeGPU variables are inaccessible during normal JS execution. If you wanted to simulate GPU behavior, try `tgpu.simulate()`',
-            );
-          },
-        },
-      },
-    );
+      );
+    }
   }
 
   constructor(scope: TScope, dataType: TDataType, initialValue?: InferGPU<TDataType>) {

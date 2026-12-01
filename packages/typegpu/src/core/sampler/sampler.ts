@@ -16,6 +16,7 @@ import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
 import type { SelfResolvable } from '../../types.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
 
 interface SamplerInternals {
   readonly root?: ExperimentalTgpuRoot;
@@ -110,40 +111,42 @@ export class TgpuLaidOutSamplerImpl<
   declare readonly [$gpuValueOf]: InferGPU<WgslSampler>;
 
   static {
-    makeDereferenceable(
-      makeResolvable(TgpuLaidOutSamplerImpl.prototype, {
-        asString() {
-          return `${this.resourceType}:${getName(this) ?? '<unnamed>'}`;
-        },
-        resolve(ctx) {
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-          const group = ctx.allocateLayoutEntry(this.#membership.layout);
+    if (CAPABILITY.codegen) {
+      makeDereferenceable(
+        makeResolvable(TgpuLaidOutSamplerImpl.prototype, {
+          asString() {
+            return `${this.resourceType}:${getName(this) ?? '<unnamed>'}`;
+          },
+          resolve(ctx) {
+            const id = ctx.makeUniqueIdentifier(getName(this), 'global');
+            const group = ctx.allocateLayoutEntry(this.#membership.layout);
 
-          return ctx.gen.declareGlobalVar({
-            group,
-            binding: this.#membership.idx,
-            scope: 'handle',
-            id,
-            dataType: this.schema,
-            init: undefined,
-          });
-        },
-      }),
-      {
-        codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(trackingProxy, this.schema, /* origin */ 'handle', false);
+            return ctx.gen.declareGlobalVar({
+              group,
+              binding: this.#membership.idx,
+              scope: 'handle',
+              id,
+              dataType: this.schema,
+              init: undefined,
+            });
+          },
+        }),
+        {
+          codegenMode: {
+            getBaseSnippet(trackingProxy) {
+              return snip(trackingProxy, this.schema, /* origin */ 'handle', false);
+            },
+          },
+          normalMode: {
+            get() {
+              throw new Error(
+                'Direct access to sampler values is possible only as part of a compute dispatch or draw call.',
+              );
+            },
           },
         },
-        normalMode: {
-          get() {
-            throw new Error(
-              'Direct access to sampler values is possible only as part of a compute dispatch or draw call.',
-            );
-          },
-        },
-      },
-    );
+      );
+    }
   }
 
   constructor(schema: T, membership: LayoutMembership) {
@@ -170,46 +173,48 @@ class TgpuFixedSamplerImpl<T extends WgslSampler | WgslComparisonSampler> implem
   declare readonly $: InferGPU<T>;
 
   static {
-    makeDereferenceable(
-      makeResolvable(TgpuFixedSamplerImpl.prototype, {
-        asString() {
-          return `${this.resourceType}:${getName(this) ?? '<unnamed>'}`;
-        },
-        resolve(ctx) {
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-
-          const { group, binding } = ctx.allocateFixedEntry(
-            this.schema.type === 'sampler_comparison'
-              ? { sampler: 'comparison' }
-              : { sampler: this.#filtering ? 'filtering' : 'non-filtering' },
-            this,
-          );
-
-          return ctx.gen.declareGlobalVar({
-            group,
-            binding,
-            scope: 'handle',
-            id,
-            dataType: this.schema,
-            init: undefined,
-          });
-        },
-      }),
-      {
-        codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(trackingProxy, this.schema, /* origin */ 'handle', false);
+    if (CAPABILITY.codegen) {
+      makeDereferenceable(
+        makeResolvable(TgpuFixedSamplerImpl.prototype, {
+          asString() {
+            return `${this.resourceType}:${getName(this) ?? '<unnamed>'}`;
           },
-        },
-        normalMode: {
-          get() {
-            throw new Error(
-              'Direct access to sampler values is possible only as part of a compute dispatch or draw call.',
+          resolve(ctx) {
+            const id = ctx.makeUniqueIdentifier(getName(this), 'global');
+
+            const { group, binding } = ctx.allocateFixedEntry(
+              this.schema.type === 'sampler_comparison'
+                ? { sampler: 'comparison' }
+                : { sampler: this.#filtering ? 'filtering' : 'non-filtering' },
+              this,
             );
+
+            return ctx.gen.declareGlobalVar({
+              group,
+              binding,
+              scope: 'handle',
+              id,
+              dataType: this.schema,
+              init: undefined,
+            });
+          },
+        }),
+        {
+          codegenMode: {
+            getBaseSnippet(trackingProxy) {
+              return snip(trackingProxy, this.schema, /* origin */ 'handle', false);
+            },
+          },
+          normalMode: {
+            get() {
+              throw new Error(
+                'Direct access to sampler values is possible only as part of a compute dispatch or draw call.',
+              );
+            },
           },
         },
-      },
-    );
+      );
+    }
   }
 
   constructor(

@@ -11,6 +11,8 @@ import { $gpuCallable } from '../../shared/symbols.ts';
 import { tryConvertSnippet } from '../../tgsl/conversion.ts';
 import { asComptime, type DualFn, NormalState, type ResolutionCtx } from '../../types.ts';
 import type { AnyFn } from './fnTypes.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
+import { MissingCapabilityError } from '../../errors.ts';
 
 type MapValueToDataType<T> = { [K in keyof T]: BaseData };
 
@@ -35,6 +37,9 @@ export function callableSchema<T extends AnyFn>(options: CallableSchemaOptions<T
   setName(impl, options.name);
   impl.toString = () => options.name;
   impl[$gpuCallable] = (ctx, args) => {
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
     const argTypes = options.argTypes(
       ...(args.map((s) => {
         // Dereference implicit pointers

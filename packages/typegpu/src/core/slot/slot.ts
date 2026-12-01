@@ -9,6 +9,7 @@ import type { TgpuSlot, TgpuSlotSoul } from './slotTypes.ts';
 // Public API
 // ----------
 
+/*#__NO_SIDE_EFFECTS__*/
 export function slot<T>(defaultValue?: T): TgpuSlot<T> {
   return new TgpuSlotImpl(defaultValue);
 }

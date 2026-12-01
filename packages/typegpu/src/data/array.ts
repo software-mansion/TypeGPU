@@ -1,5 +1,5 @@
 import { comptime, type TgpuComptime } from '../core/function/comptime.ts';
-import { WgslTypeError } from '../errors.ts';
+import { WgslTypeError, MissingCapabilityError } from '../errors.ts';
 import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../shared/symbols.ts';
 import { tryConvertSnippet } from '../tgsl/conversion.ts';
 import { ArrayExpression } from '../tgsl/generationHelpers.ts';
@@ -8,6 +8,7 @@ import { sizeOf } from './sizeOf.ts';
 import { fallthroughCopyOrigin, snip } from './snippet.ts';
 import type { AnyWgslData, Decorated, Location, WgslArray } from './wgslTypes.ts';
 import { isDecorated, isLocationAttrib } from './wgslTypes.ts';
+import * as CAPABILITY from '../shared/capabilities.ts';
 
 // ----------
 // Public API
@@ -123,6 +124,9 @@ const WgslArrayImpl = {
   },
 
   [$gpuCallable](ctx, args) {
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
     // Array schema call.
     if (args.length > 1) {
       throw new WgslTypeError('Array schemas should always be called with at most 1 argument');

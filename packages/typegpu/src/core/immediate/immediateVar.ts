@@ -25,6 +25,7 @@ import type { TgpuSoul } from '../../shared/soul.ts';
 import { $gpuValueOf, $internal, $soul, isMarkedInternal } from '../../shared/symbols.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
 
 // ----------
 // Public API
@@ -180,49 +181,51 @@ class TgpuImmediateVarImpl<TDataType extends BaseData> implements TgpuImmediateV
   declare readonly [$gpuValueOf]: InferGPU<TDataType>;
 
   static {
-    const prototype = TgpuImmediateVarImpl.prototype as TgpuImmediateVarImpl<BaseData>;
+    if (CAPABILITY.codegen) {
+      const prototype = TgpuImmediateVarImpl.prototype as TgpuImmediateVarImpl<BaseData>;
 
-    prototype.resourceType = 'immediate-var';
+      prototype.resourceType = 'immediate-var';
 
-    makeDereferenceable(
-      makeResolvable(prototype, {
-        asString() {
-          return `immediateVar:${getName(this) ?? '<unnamed>'}`;
-        },
-        resolve(ctx) {
-          ctx.registerImmediate(this);
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
+      makeDereferenceable(
+        makeResolvable(prototype, {
+          asString() {
+            return `immediateVar:${getName(this) ?? '<unnamed>'}`;
+          },
+          resolve(ctx) {
+            ctx.registerImmediate(this);
+            const id = ctx.makeUniqueIdentifier(getName(this), 'global');
 
-          return ctx.gen.declareGlobalVar({
-            scope: 'immediate',
-            id,
-            dataType: this[$soul].dataType,
-            init: undefined,
-          });
-        },
-      }),
-      {
-        codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(
-              trackingProxy,
-              this[$soul].dataType,
-              'immediate',
-              /* possibleSideEffects */ false,
-            );
+            return ctx.gen.declareGlobalVar({
+              scope: 'immediate',
+              id,
+              dataType: this[$soul].dataType,
+              init: undefined,
+            });
+          },
+        }),
+        {
+          codegenMode: {
+            getBaseSnippet(trackingProxy) {
+              return snip(
+                trackingProxy,
+                this[$soul].dataType,
+                'immediate',
+                /* possibleSideEffects */ false,
+              );
+            },
+          },
+          normalMode: {
+            get() {
+              throw new IllegalVarAccessError(
+                isInsideTgpuFn()
+                  ? `Cannot access immediate variable '${getName(this) ?? '<unnamed>'}'. TypeGPU functions that depend on GPU resources need to be part of a compute dispatch or draw call`
+                  : 'Immediate variables are inaccessible during normal JS execution',
+              );
+            },
           },
         },
-        normalMode: {
-          get() {
-            throw new IllegalVarAccessError(
-              isInsideTgpuFn()
-                ? `Cannot access immediate variable '${getName(this) ?? '<unnamed>'}'. TypeGPU functions that depend on GPU resources need to be part of a compute dispatch or draw call`
-                : 'Immediate variables are inaccessible during normal JS execution',
-            );
-          },
-        },
-      },
-    );
+      );
+    }
   }
 
   constructor(dataType: TDataType, defaultValue?: InferInput<TDataType>) {

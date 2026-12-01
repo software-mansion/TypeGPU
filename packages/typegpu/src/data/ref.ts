@@ -1,7 +1,7 @@
 import { stitch } from '../core/resolve/stitch.ts';
 import { concretize } from '../tgsl/generationHelpers.ts';
 import { stringifySnippet } from '../tgsl/stringifySnippet.ts';
-import { WgslTypeError } from '../errors.ts';
+import { WgslTypeError, MissingCapabilityError } from '../errors.ts';
 import { setName } from '../shared/meta.ts';
 import {
   $comptimeValueOf,
@@ -22,6 +22,7 @@ import {
   withDataType,
 } from './snippet.ts';
 import { isNaturallyEphemeral, isPtr, isVoid, type Ptr, type StorableData } from './wgslTypes.ts';
+import * as CAPABILITY from '../shared/capabilities.ts';
 
 // ----------
 // Public API
@@ -55,13 +56,16 @@ export type _ref<T> = T extends object ? T & ref<T> : ref<T>;
 
 type RefFn = DualFn<<T>(value: T) => _ref<T>> & { [$internal]: true };
 
-export const _ref = (() => {
+export const _ref = /* @__PURE__ */ (() => {
   const impl = (<T>(value: T) => INTERNAL_createRef(value)) as unknown as RefFn;
 
   setName(impl, 'ref');
   impl.toString = () => 'ref';
   impl[$internal] = true;
   impl[$gpuCallable] = (ctx, [value]) => {
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
     if (value.origin === 'argument') {
       throw new WgslTypeError(
         `d.ref(${stringifySnippet(value)}) is illegal, cannot take a reference of an argument. Copy the value first, and take a reference of the copy.`,

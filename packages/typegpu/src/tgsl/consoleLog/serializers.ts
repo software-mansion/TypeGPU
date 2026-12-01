@@ -35,6 +35,8 @@ import {
 } from '../../data/wgslTypes.ts';
 import { getName } from '../../shared/meta.ts';
 import type { LogGeneratorOptions, SerializedLogCallData } from './types.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
+import { MissingCapabilityError } from '../../errors.ts';
 
 // --------------
 // Serializer map
@@ -228,6 +230,11 @@ function getSerializer<T extends BaseData>(
   dataType: T,
   dataBuffer: TgpuMutable<WgslArray<SerializedLogCallData>>,
 ): TgpuFn<(args_0: T) => Void> {
+  if (!CAPABILITY.codegen || !CAPABILITY.consoleLog) {
+    // Unreachable without these capabilities. The check lets minifiers drop this recursive
+    // function, which some bundlers fail to tree-shake as it references itself.
+    throw new MissingCapabilityError('consoleLog');
+  }
   const { serializerMap, dataBufferSlot } = getSerializerState();
   const maybeSerializer = serializerMap[dataType.type as AnyWgslData['type']];
   if (maybeSerializer) {

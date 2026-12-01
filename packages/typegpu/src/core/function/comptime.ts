@@ -1,9 +1,10 @@
-import { WgslTypeError } from '../../errors.ts';
+import { WgslTypeError, MissingCapabilityError } from '../../errors.ts';
 import { setName, type TgpuNamable } from '../../shared/meta.ts';
 import { $getNameForward, $gpuCallable, $internal } from '../../shared/symbols.ts';
 import { coerceToSnippet } from '../../tgsl/generationHelpers.ts';
 import { stringifySnippet } from '../../tgsl/stringifySnippet.ts';
 import { asComptime, type DualFn, NormalState } from '../../types.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
 
 type AnyFn = (...args: never[]) => unknown;
 
@@ -42,6 +43,7 @@ export function isComptimeFn(value: unknown): value is TgpuComptime {
  * };
  * ```
  */
+/*#__NO_SIDE_EFFECTS__*/
 export function comptime<T extends (...args: never[]) => unknown>(func: T): TgpuComptime<T> {
   const impl = ((...args: Parameters<T>) => {
     return func(...args);
@@ -68,6 +70,9 @@ const ComptimePrototype = {
   },
 
   [$gpuCallable](ctx, args) {
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
     const comptimeArgs = args.map((s) => asComptime(s));
     if (!comptimeArgs.every((s) => s !== undefined)) {
       throw new WgslTypeError(

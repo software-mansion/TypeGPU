@@ -13,7 +13,7 @@ export interface BindingUse {
   readonly entryStage: ShaderStage | 'none';
 }
 
-export const bindingUseProbe = new Probe<BindingUse>();
+export const bindingUseProbe = /* @__PURE__ */ new Probe<BindingUse>();
 
 export function layoutEntryForUses(
   binding: FixedBindingConfig,

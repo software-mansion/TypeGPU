@@ -31,6 +31,7 @@ import {
   type SerializedLogCallData,
   type SupportedLogOp,
 } from './types.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
 
 const defaultOptions: Required<LogGeneratorOptions> = {
   logCountLimit: 64,
@@ -38,7 +39,7 @@ const defaultOptions: Required<LogGeneratorOptions> = {
   messagePrefix: ' GPU ',
 };
 
-const fallbackSnippet = snip('/* console.log() */', Void, /* origin */ 'runtime');
+const fallbackSnippet = /* @__PURE__ */ snip('/* console.log() */', Void, /* origin */ 'runtime');
 
 export class LogGeneratorNullImpl implements LogGenerator {
   get logResources(): undefined {
@@ -46,7 +47,12 @@ export class LogGeneratorNullImpl implements LogGenerator {
   }
   generateLog(): Snippet {
     if (DEV) {
-      logger.warn('fallback', "'console.log' is only supported when resolving pipelines.");
+      logger.warn(
+        'fallback',
+        CAPABILITY.consoleLog
+          ? "'console.log' is only supported when resolving pipelines."
+          : "'console.log' is ignored, since the 'consoleLog' capability was disabled at build time.",
+      );
     }
     return fallbackSnippet;
   }

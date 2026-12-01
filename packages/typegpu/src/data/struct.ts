@@ -1,4 +1,4 @@
-import { WgslTypeError } from '../errors.ts';
+import { WgslTypeError, MissingCapabilityError } from '../errors.ts';
 import { validateProp } from '../nameUtils.ts';
 import { getName, setName } from '../shared/meta.ts';
 import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../shared/symbols.ts';
@@ -6,6 +6,7 @@ import { tryConvertSnippet } from '../tgsl/conversion.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
 import { fallthroughCopyOrigin, snip } from './snippet.ts';
 import type { AnyWgslData, BaseData, WgslStruct } from './wgslTypes.ts';
+import * as CAPABILITY from '../shared/capabilities.ts';
 
 // ----------
 // Public API
@@ -93,6 +94,9 @@ const WgslStructImpl = {
   },
 
   [$gpuCallable](ctx, args) {
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
     if (args.length > 1) {
       throw new WgslTypeError('Struct schemas should always be called with at most 1 argument');
     }

@@ -5,6 +5,8 @@ import { SimulationState } from '../../types.ts';
 import type { TgpuBuffer } from '../buffer/buffer.ts';
 import { namespace } from '../resolve/namespace.ts';
 import type { TgpuVar } from '../variable/tgpuVariable.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
+import { MissingCapabilityError } from '../../errors.ts';
 
 interface SimulationResult<T> {
   value: T;
@@ -37,6 +39,9 @@ interface SimulationResult<T> {
  * console.log(result.value); // 3
  */
 export function simulate<T>(callback: () => T): SimulationResult<T> {
+  if (!CAPABILITY.codegen) {
+    throw new MissingCapabilityError('codegen');
+  }
   // We could already be inside a resolution context, for example
   // during lazy computation, where users would like to precompute
   // something that happens to require simulation.

@@ -30,7 +30,7 @@ import {
 } from '../std/numeric.ts';
 import type { DualFn } from '../types.ts';
 
-export const mathToStd = new Map<AnyFn, DualFn<AnyFn>>([
+export const mathToStd = /* @__PURE__ */ new Map<AnyFn, DualFn<AnyFn>>([
   // -- one to one Math to WGSL correlation --
   [Math.abs, abs],
   [Math.acos, acos],

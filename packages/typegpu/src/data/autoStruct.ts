@@ -5,6 +5,7 @@ import { $internal, $repr, $resolve } from '../shared/symbols.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
 import type { ResolvedSnippet } from './snippet.ts';
 import type { BaseData, WgslStruct } from './wgslTypes.ts';
+import * as CAPABILITY from '../shared/capabilities.ts';
 
 /**
  * A requirement for the generated struct is that non-builtin properties need to
@@ -37,8 +38,10 @@ export class AutoStruct implements BaseData, SelfResolvable {
   readonly #autoInterpolateIntegers: boolean;
 
   static {
-    AutoStruct.prototype[$internal] = {};
-    AutoStruct.prototype.type = 'auto-struct';
+    if (CAPABILITY.codegen) {
+      AutoStruct.prototype[$internal] = {};
+      AutoStruct.prototype.type = 'auto-struct';
+    }
   }
 
   constructor(

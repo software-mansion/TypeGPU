@@ -16,7 +16,7 @@ import { isComparisonSampler, isSampler } from '../sampler/sampler.ts';
 import { isTexture, isTextureView, type TgpuTextureViewSoul } from '../texture/texture.ts';
 import { replaceExternalsInWgsl } from './externals.ts';
 import { type Namespace, namespace } from './namespace.ts';
-import { CAPABILITY } from '../../shared/capabilities.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
 import { MissingCapabilityError } from '../../errors.ts';
 
 export interface TgpuResolveOptions {

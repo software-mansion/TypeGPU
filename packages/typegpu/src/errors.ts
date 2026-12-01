@@ -251,12 +251,11 @@ export class FiniteMathAssumptionError extends Error {
 }
 
 export class MissingCapabilityError extends Error {
-  constructor(capabilityKey: CapabilityKey) {
+  constructor(capability: CapabilityKey) {
     super(
       DEV
-        ? `Capability '${capabilityKey}' is missing, must have been removed by the build process.\
-If you wish to have this capability at runtime, make sure to tweak your unplugin-typegpu settings.`
-        : '',
+        ? `The '${capability}' capability was disabled at build time. To use it, enable it in the 'capabilities' option of unplugin-typegpu.`
+        : `Missing capability: '${capability}'`,
     );
 
     Object.setPrototypeOf(this, MissingCapabilityError.prototype);

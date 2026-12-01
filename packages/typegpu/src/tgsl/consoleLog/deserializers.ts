@@ -31,6 +31,8 @@ import { bitcast } from '../../std/bitcast.ts';
 import { unpack2x16float } from '../../std/packing.ts';
 import { logger } from '../../tgpuLogger.ts';
 import type { LogMeta, LogResources } from './types.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
+import { MissingCapabilityError } from '../../errors.ts';
 
 const toF = (n: number | undefined) => bitcast(u32, f32)(n ?? 0);
 const toI = (n: number | undefined) => bitcast(u32, i32)(n ?? 0);
@@ -105,6 +107,11 @@ const deserializerMap: DeserializerMap = {
  * @param dataType - The WGSL data type specification that determines how to interpret the binary data
  */
 function deserialize(data: Uint32Array, dataType: BaseData): unknown {
+  if (!CAPABILITY.codegen || !CAPABILITY.consoleLog) {
+    // Unreachable without these capabilities. The check lets minifiers drop this recursive
+    // function, which some bundlers fail to tree-shake as it references itself.
+    throw new MissingCapabilityError('consoleLog');
+  }
   const maybeDeserializer = deserializerMap[dataType.type as AnyWgslData['type']];
   if (maybeDeserializer) {
     return maybeDeserializer(data);

@@ -274,6 +274,7 @@ const getCpuBitcast = <In extends BitcastAllowedTypes, Out extends BitcastAllowe
   };
 };
 
+/*#__NO_SIDE_EFFECTS__*/
 function bitcastFor<In extends BitcastAllowedTypes, Out extends BitcastAllowedTypes>(
   inType: In,
   outType: Out,

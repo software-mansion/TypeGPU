@@ -10,11 +10,16 @@ import {
   type WithComptimeValue,
   type WithOwnSnippet,
 } from '../types.ts';
+import * as CAPABILITY from '../shared/capabilities.ts';
+import { MissingCapabilityError } from '../errors.ts';
 
 type ValueProxyTarget = SelfResolvable & WithOwnSnippet & WithComptimeValue;
 
 export const valueProxyHandler: ProxyHandler<ValueProxyTarget> = {
   get(target, prop) {
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
     if (prop in target) {
       return Reflect.get(target, prop);
     }

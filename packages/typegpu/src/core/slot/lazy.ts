@@ -14,6 +14,7 @@ import {
   type TgpuMutableAccessor,
   type TgpuSlot,
 } from './slotTypes.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
 
 // ----------
 // Public API
@@ -39,28 +40,30 @@ class TgpuLazyImpl<out T> implements TgpuLazy<T> {
   declare resourceType: 'lazy';
 
   static {
-    TgpuLazyImpl.prototype.resourceType = 'lazy';
+    if (CAPABILITY.codegen) {
+      TgpuLazyImpl.prototype.resourceType = 'lazy';
 
-    makeDereferenceable(
-      makeResolvable(TgpuLazyImpl.prototype, {
-        asString: () => 'lazy',
-        resolve(_ctx) {
-          throw new Error(`Unreachable, is never resolved directly`);
-        },
-      }),
-      {
-        codegenMode: {
-          get() {
-            return this.#getValue();
+      makeDereferenceable(
+        makeResolvable(TgpuLazyImpl.prototype, {
+          asString: () => 'lazy',
+          resolve(_ctx) {
+            throw new Error(`Unreachable, is never resolved directly`);
+          },
+        }),
+        {
+          codegenMode: {
+            get() {
+              return this.#getValue();
+            },
+          },
+          normalMode: {
+            get() {
+              return this.#getValue();
+            },
           },
         },
-        normalMode: {
-          get() {
-            return this.#getValue();
-          },
-        },
-      },
-    );
+      );
+    }
   }
 
   constructor(compute: () => T, providing: Providing | undefined) {

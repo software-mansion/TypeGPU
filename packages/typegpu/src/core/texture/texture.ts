@@ -55,6 +55,8 @@ import {
 } from './textureWrite.ts';
 import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
+import { MissingCapabilityError } from '../../errors.ts';
 
 export type TextureInternals = {
   root: ExperimentalTgpuRoot;
@@ -787,6 +789,9 @@ class TgpuFixedTextureViewImpl<T extends WgslTexture | WgslStorageTexture>
   #valueProxy: Infer<T> | undefined;
 
   get [$gpuValueOf](): Infer<T> {
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
     if (this.#valueProxy) {
       return this.#valueProxy;
     }
@@ -825,6 +830,9 @@ class TgpuFixedTextureViewImpl<T extends WgslTexture | WgslStorageTexture>
   }
 
   [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
     const id = ctx.makeUniqueIdentifier(getName(this), 'global');
     const { group, binding } = ctx.allocateFixedEntry(
       isWgslStorageTexture(this.schema)
@@ -870,6 +878,9 @@ export class TgpuLaidOutTextureViewImpl<T extends WgslTexture | WgslStorageTextu
   }
 
   [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
     const id = ctx.makeUniqueIdentifier(getName(this), 'global');
     const group = ctx.allocateLayoutEntry(this.#membership.layout);
 
@@ -887,6 +898,9 @@ export class TgpuLaidOutTextureViewImpl<T extends WgslTexture | WgslStorageTextu
   #valueProxy: Infer<T> | undefined;
 
   get [$gpuValueOf](): Infer<T> {
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
     if (this.#valueProxy) {
       return this.#valueProxy;
     }

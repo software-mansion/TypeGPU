@@ -5,6 +5,8 @@ import { tryConvertSnippet } from '../../tgsl/conversion.ts';
 import { concretize } from '../../tgsl/generationHelpers.ts';
 import { asComptime, type DualFn, NormalState, type ResolutionCtx } from '../../types.ts';
 import { type BaseData, isPtr } from '../../data/wgslTypes.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
+import { MissingCapabilityError } from '../../errors.ts';
 
 type MapValueToDataType<T> = { [K in keyof T]: BaseData };
 type AnyFn = (...args: never[]) => unknown;
@@ -74,6 +76,9 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
     },
   });
   impl[$gpuCallable] = (ctx, args) => {
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
     const { argTypes, returnType } =
       typeof options.signature === 'function'
         ? options.signature(

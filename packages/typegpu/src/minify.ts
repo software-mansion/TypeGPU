@@ -4,7 +4,7 @@ import { invariant } from './errors.ts';
 /**
  * We don't separate every WGSL token, for example `main()` already has no spaces, no need to further split it.
  */
-const splitRegex = new RegExp(`[${[...blankSpaces].join('')}]+`, 'ug');
+const splitRegex = /* @__PURE__ */ new RegExp(`[${[...blankSpaces].join('')}]+`, 'ug');
 
 /**
  * Regex for detecting boundary characters that indicate whitespace may be needed between tokens.

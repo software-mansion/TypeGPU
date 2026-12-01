@@ -5,6 +5,7 @@ import { type ExternalMap, replaceExternalsInWgsl } from '../resolve/externals.t
 import type { InferGPU } from '../../data/index.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
 
 // ----------
 // Public API
@@ -50,38 +51,40 @@ export class TgpuDeclareImpl implements TgpuDeclare {
   declare readonly [$gpuValueOf]: InferGPU<Void>;
 
   static {
-    TgpuDeclareImpl.prototype[$internal] = true;
+    if (CAPABILITY.codegen) {
+      TgpuDeclareImpl.prototype[$internal] = true;
 
-    makeDereferenceable(
-      makeResolvable(TgpuDeclareImpl.prototype, {
-        asString() {
-          return `declare: ${this.#declaration}`;
-        },
-        resolve(ctx) {
-          const replacedDeclaration = replaceExternalsInWgsl(
-            ctx,
-            this.#externals ?? {},
-            this.#declaration,
-          );
-
-          ctx.addDeclaration(replacedDeclaration);
-          return snip('', Void, /* origin */ 'constant');
-        },
-      }),
-      {
-        codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(
-              trackingProxy,
-              Void,
-              /* origin */ 'constant',
-              /* possibleSideEffects */ false,
-            );
+      makeDereferenceable(
+        makeResolvable(TgpuDeclareImpl.prototype, {
+          asString() {
+            return `declare: ${this.#declaration}`;
           },
+          resolve(ctx) {
+            const replacedDeclaration = replaceExternalsInWgsl(
+              ctx,
+              this.#externals ?? {},
+              this.#declaration,
+            );
+
+            ctx.addDeclaration(replacedDeclaration);
+            return snip('', Void, /* origin */ 'constant');
+          },
+        }),
+        {
+          codegenMode: {
+            getBaseSnippet(trackingProxy) {
+              return snip(
+                trackingProxy,
+                Void,
+                /* origin */ 'constant',
+                /* possibleSideEffects */ false,
+              );
+            },
+          },
+          normalMode: { get() {} },
         },
-        normalMode: { get() {} },
-      },
-    );
+      );
+    }
   }
 
   $uses(dependencyMap: Record<string, unknown>): this {

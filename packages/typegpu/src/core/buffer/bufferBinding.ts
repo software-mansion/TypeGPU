@@ -12,6 +12,7 @@ import { isUsableAsStorage, isUsableAsUniform } from '../../types.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
 import { type BufferWriteOptions, type TgpuBuffer, type UniformFlag } from './buffer.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
 
 // ----------
 // Public API
@@ -135,79 +136,81 @@ export class TgpuBufferBindingImpl<
   static {
     TgpuBufferBindingImpl.prototype[$internal] = true;
 
-    makeDereferenceable(
-      makeResolvable(TgpuBufferBindingImpl.prototype, {
-        asString() {
-          return `${this.resourceType}BufferBinding:${getName(this) ?? '<unnamed>'}`;
-        },
-        resolve(ctx) {
-          const dataType = this.buffer.dataType;
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-          const { group, binding } = ctx.allocateFixedEntry(
-            this.resourceType === 'uniform'
-              ? { uniform: dataType }
-              : { storage: dataType, access: this.resourceType },
-            this.buffer,
-          );
+    if (CAPABILITY.codegen) {
+      makeDereferenceable(
+        makeResolvable(TgpuBufferBindingImpl.prototype, {
+          asString() {
+            return `${this.resourceType}BufferBinding:${getName(this) ?? '<unnamed>'}`;
+          },
+          resolve(ctx) {
+            const dataType = this.buffer.dataType;
+            const id = ctx.makeUniqueIdentifier(getName(this), 'global');
+            const { group, binding } = ctx.allocateFixedEntry(
+              this.resourceType === 'uniform'
+                ? { uniform: dataType }
+                : { storage: dataType, access: this.resourceType },
+              this.buffer,
+            );
 
-          return ctx.gen.declareGlobalVar({
-            group,
-            binding,
-            scope: this.resourceType,
-            id,
-            dataType,
-            init: undefined,
-          });
-        },
-      }),
-      {
-        codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(
-              trackingProxy,
-              this.buffer.dataType,
-              /* origin */ this.resourceType,
-              /* possibleSideEffects */ false,
-            );
+            return ctx.gen.declareGlobalVar({
+              group,
+              binding,
+              scope: this.resourceType,
+              id,
+              dataType,
+              init: undefined,
+            });
           },
-        },
-        simulateMode: {
-          get(state) {
-            if (!state.buffers.has(this.buffer)) {
-              // Not initialized yet
-              state.buffers.set(
-                this.buffer,
-                schemaCallWrapper(this.buffer.dataType, this.buffer.initial),
+        }),
+        {
+          codegenMode: {
+            getBaseSnippet(trackingProxy) {
+              return snip(
+                trackingProxy,
+                this.buffer.dataType,
+                /* origin */ this.resourceType,
+                /* possibleSideEffects */ false,
               );
-            }
-            return state.buffers.get(this.buffer);
+            },
           },
-          set(state, value) {
-            state.buffers.set(this.buffer, value);
+          simulateMode: {
+            get(state) {
+              if (!state.buffers.has(this.buffer)) {
+                // Not initialized yet
+                state.buffers.set(
+                  this.buffer,
+                  schemaCallWrapper(this.buffer.dataType, this.buffer.initial),
+                );
+              }
+              return state.buffers.get(this.buffer);
+            },
+            set(state, value) {
+              state.buffers.set(this.buffer, value);
+            },
+          },
+          normalMode: {
+            get() {
+              throw new IllegalBufferAccessError(
+                isInsideTgpuFn()
+                  ? `Cannot access ${String(
+                      this.buffer,
+                    )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation`
+                  : '.$ is inaccessible during normal JS execution. Try `.read()`',
+              );
+            },
+            set() {
+              throw new IllegalBufferAccessError(
+                isInsideTgpuFn()
+                  ? `Cannot access ${String(
+                      this.buffer,
+                    )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation`
+                  : '.$ is inaccessible during normal JS execution. Try `.write()`',
+              );
+            },
           },
         },
-        normalMode: {
-          get() {
-            throw new IllegalBufferAccessError(
-              isInsideTgpuFn()
-                ? `Cannot access ${String(
-                    this.buffer,
-                  )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation`
-                : '.$ is inaccessible during normal JS execution. Try `.read()`',
-            );
-          },
-          set() {
-            throw new IllegalBufferAccessError(
-              isInsideTgpuFn()
-                ? `Cannot access ${String(
-                    this.buffer,
-                  )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation`
-                : '.$ is inaccessible during normal JS execution. Try `.write()`',
-            );
-          },
-        },
-      },
-    );
+      );
+    }
   }
 
   constructor(usage: TType, buffer: BoundBuffer<TType, TData>) {

@@ -30,8 +30,9 @@ import {
   isInteger32VecInstance,
   isUint32VecInstance,
 } from '../data/wgslTypes.ts';
-import { SignatureNotSupportedError, WgslTypeError } from '../errors.ts';
+import { SignatureNotSupportedError, WgslTypeError, MissingCapabilityError } from '../errors.ts';
 import { unify } from '../tgsl/conversion.ts';
+import * as CAPABILITY from '../shared/capabilities.ts';
 
 type NumVec = AnyNumericVecInstance;
 type Mat = AnyMatInstance;
@@ -41,6 +42,9 @@ const getPrimitive = (t: BaseData): BaseData => ('primitive' in t ? (t.primitive
 const makeBinarySignature =
   (opts?: { matVecProduct?: boolean; noMat?: boolean; restrict?: BaseData[] }) =>
   (lhs: BaseData, rhs: BaseData) => {
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
     const { restrict } = opts ?? {};
     const fail = (msg: string): never => {
       if (restrict) {
@@ -301,6 +305,9 @@ const intVecToUnsignedVec = {
 } as const;
 
 const bitShiftSignature = (lhs: BaseData, rhs: BaseData) => {
+  if (!CAPABILITY.codegen) {
+    throw new MissingCapabilityError('codegen');
+  }
   const lhsUnified = unify([lhs], [vec2i, vec3i, vec4i, vec2u, vec3u, vec4u])?.[0];
   if (!lhsUnified || !isVec(lhsUnified)) {
     throw new SignatureNotSupportedError([lhs], [vec2i, vec3i, vec4i, vec2u, vec3u, vec4u]);

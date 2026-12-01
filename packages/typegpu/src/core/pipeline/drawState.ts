@@ -21,6 +21,7 @@ import type { TgpuVertexLayout } from '../vertexLayout/vertexLayout.ts';
 import type { TgpuComputePipeline } from './computePipeline.ts';
 import type { TgpuRenderPipeline } from './renderPipeline.ts';
 import { queueTimestampResolve, type TimestampWritesPriors } from './timeable.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
 
 export interface VertexBufferEntry {
   buffer: (TgpuBuffer<BaseData> & VertexFlag) | GPUBuffer;
@@ -234,6 +235,11 @@ function queueLogDrain(
   encoder: TgpuCommandEncoder | undefined,
   logResources: LogResources,
 ): boolean {
+  if (!CAPABILITY.codegen || !CAPABILITY.consoleLog) {
+    // Without these capabilities, shaders never log anything, so there is nothing to drain
+    return true;
+  }
+
   if (!encoder || encoder[$internal].adopted) {
     return false;
   }

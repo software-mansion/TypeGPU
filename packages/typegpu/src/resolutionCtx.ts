@@ -82,6 +82,7 @@ import {
   templateEnumerants,
 } from './nameUtils.ts';
 import { minify } from './minify.ts';
+import * as CAPABILITY from './shared/capabilities.ts';
 
 /**
  * Inserted into bind group entry definitions that belong
@@ -482,7 +483,10 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   constructor(opts: ResolutionCtxImplOptions) {
     this.enableExtensions = opts.enableExtensions;
-    this.#logGenerator = opts.root ? new LogGeneratorImpl(opts.root) : new LogGeneratorNullImpl();
+    this.#logGenerator =
+      CAPABILITY.consoleLog && opts.root
+        ? new LogGeneratorImpl(opts.root)
+        : new LogGeneratorNullImpl();
     this.#namespaceInternal = opts.namespace[$internal];
     this.gen = opts.shaderGenerator ?? new WgslGenerator();
     this.gen.initGenerator(this);

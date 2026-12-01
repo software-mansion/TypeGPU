@@ -99,6 +99,8 @@ import { getName, setName } from '../../shared/meta.ts';
 import { logger } from '../../tgpuLogger.ts';
 import { safeStringify } from '../../shared/stringify.ts';
 import type { RestoreContext } from '../../serial/types.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
+import { MissingCapabilityError } from '../../errors.ts';
 
 /**
  * Changes the given array to a vec of 3 numbers, filling missing values with 1.
@@ -110,12 +112,9 @@ function toVec3(arr: readonly (number | undefined)[]): v3u {
   return vec3u(arr[0] ?? 1, arr[1] ?? 1, arr[2] ?? 1);
 }
 
-const workgroupSizeConfigs = [
-  vec3u(1, 1, 1),
-  vec3u(256, 1, 1),
-  vec3u(16, 16, 1),
-  vec3u(8, 8, 4),
-] as const;
+// A function instead of a top-level array, so that creating the vectors isn't a side effect of importing this module
+const getWorkgroupSizeConfigs = () =>
+  [vec3u(1, 1, 1), vec3u(256, 1, 1), vec3u(16, 16, 1), vec3u(8, 8, 4)] as const;
 
 export class TgpuGuardedComputePipelineImpl<
   TArgs extends number[],
@@ -258,6 +257,12 @@ class WithBindingImpl implements WithBinding {
   createComputePipeline<ComputeIn extends Record<string, AnyComputeBuiltin>>(
     descriptor: TgpuComputePipeline.Descriptor<ComputeIn>,
   ): TgpuComputePipeline {
+    if (!CAPABILITY.compute) {
+      throw new MissingCapabilityError('compute');
+    }
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
     return INTERNAL_createComputePipeline(
       this.#getRoot(),
       this.#slotBindings,
@@ -269,6 +274,12 @@ class WithBindingImpl implements WithBinding {
     descriptor: TgpuRenderPipeline.Descriptor,
     // oxlint-disable-next-line typescript/no-explicit-any -- required to be compatible with overloads
   ): TgpuRenderPipeline<any> {
+    if (!CAPABILITY.render) {
+      throw new MissingCapabilityError('render');
+    }
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
     return INTERNAL_createRenderPipeline({
       root: this.#getRoot(),
       slotBindings: this.#slotBindings,
@@ -279,13 +290,19 @@ class WithBindingImpl implements WithBinding {
   createGuardedComputePipeline<TArgs extends number[]>(
     callback: (...args: TArgs) => undefined,
   ): TgpuGuardedComputePipeline<TArgs> {
+    if (!CAPABILITY.codegen) {
+      throw new MissingCapabilityError('codegen');
+    }
+    if (!CAPABILITY.compute) {
+      throw new MissingCapabilityError('compute');
+    }
     const root = this.#getRoot();
 
     if (callback.length >= 4) {
       throw new Error('Guarded compute callback only supports up to three dimensions.');
     }
 
-    const workgroupSize = workgroupSizeConfigs[callback.length] as v3u;
+    const workgroupSize = getWorkgroupSizeConfigs()[callback.length] as v3u;
     const wrappedCallback = fn([u32, u32, u32])(callback as (...args: number[]) => void);
     if (getName(wrappedCallback) === undefined) {
       wrappedCallback.$name('wrappedCallback');
@@ -509,6 +526,9 @@ class TgpuRootImpl extends WithBindingImpl implements TgpuRoot, ExperimentalTgpu
   ): TgpuTexture<
     CreateTextureResult<TSize, TFormat, TMipLevelCount, TSampleCount, TViewFormats, TDimension>
   > {
+    if (!CAPABILITY.textures) {
+      throw new MissingCapabilityError('textures');
+    }
     const texture = INTERNAL_createTexture(props, this, gpuTexture);
     // oxlint-disable-next-line typescript/no-explicit-any -- too much type wrangling
     return texture as any;
@@ -612,14 +632,23 @@ class TgpuRootImpl extends WithBindingImpl implements TgpuRoot, ExperimentalTgpu
   }
 
   createRenderPass(gpuPass: GPURenderPassEncoder): TgpuRenderPass {
+    if (!CAPABILITY.render) {
+      throw new MissingCapabilityError('render');
+    }
     return INTERNAL_adoptRenderPass(this, gpuPass);
   }
 
   createComputePass(gpuPass: GPUComputePassEncoder): TgpuComputePass {
+    if (!CAPABILITY.compute) {
+      throw new MissingCapabilityError('compute');
+    }
     return INTERNAL_adoptComputePass(this, gpuPass);
   }
 
   createRenderBundleEncoder(descriptor: GPURenderBundleEncoderDescriptor): TgpuRenderBundleEncoder {
+    if (!CAPABILITY.render) {
+      throw new MissingCapabilityError('render');
+    }
     return INTERNAL_createRenderBundleEncoder(this, descriptor);
   }
 }

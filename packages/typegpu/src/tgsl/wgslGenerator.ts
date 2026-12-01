@@ -78,6 +78,7 @@ import { isInfixDispatch } from './infixDispatch.ts';
 import type { VariableScope } from '../core/variable/tgpuVariable.ts';
 import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
+import * as CAPABILITY from '../shared/capabilities.ts';
 import { TgpuDeclareImpl } from '../core/declare/tgpuDeclare.ts';
 import { isWgslComparisonSampler, isWgslSampler } from '../data/sampler.ts';
 import { isWgslExternalTexture, isWgslStorageTexture, isWgslTexture } from '../data/texture.ts';
@@ -107,13 +108,27 @@ const parenthesizedOps = [
 ];
 
 const binaryLogicalOps = ['&&', '||', '==', '!=', '===', '!==', '<', '<=', '>', '>='];
+// Getters and arrow functions instead of eagerly computed values, so that these
+// objects are free of side effects, and can be pruned when nothing generates code.
 const binaryRelationalOpToStdMap: Record<string, string> = {
-  '===': eq.toString(),
-  '!==': ne.toString(),
-  '<': lt.toString(),
-  '<=': le.toString(),
-  '>': gt.toString(),
-  '>=': ge.toString(),
+  get '==='() {
+    return eq.toString();
+  },
+  get '!=='() {
+    return ne.toString();
+  },
+  get '<'() {
+    return lt.toString();
+  },
+  get '<='() {
+    return le.toString();
+  },
+  get '>'() {
+    return gt.toString();
+  },
+  get '>='() {
+    return ge.toString();
+  },
 };
 
 const bitShiftOps: string[] = ['<<', '>>', '<<=', '>>=', '>>>', '>>>='];
@@ -188,7 +203,7 @@ function operatorToType<
 }
 
 const unaryOpCodeToCodegen = {
-  '-': neg[$gpuCallable].bind(neg),
+  '-': (ctx: ResolutionCtx, args: Snippet[]) => neg[$gpuCallable](ctx, args as [Snippet]),
   void: () => snip(undefined, wgsl.Void, 'constant', false),
   '!': (ctx: ResolutionCtx, [argExpr]: Snippet[]) => {
     if (argExpr === undefined) {
@@ -217,11 +232,11 @@ const unaryOpCodeToCodegen = {
 } satisfies Partial<Record<tinyest.UnaryOperator, (...args: never[]) => unknown>>;
 
 const binaryOpCodeToCodegen = {
-  '+': add[$gpuCallable].bind(add),
-  '-': sub[$gpuCallable].bind(sub),
-  '*': mul[$gpuCallable].bind(mul),
-  '/': div[$gpuCallable].bind(div),
-  '**': powOperator[$gpuCallable].bind(powOperator),
+  '+': (ctx: ResolutionCtx, args: [Snippet, Snippet]) => add[$gpuCallable](ctx, args),
+  '-': (ctx: ResolutionCtx, args: [Snippet, Snippet]) => sub[$gpuCallable](ctx, args),
+  '*': (ctx: ResolutionCtx, args: [Snippet, Snippet]) => mul[$gpuCallable](ctx, args),
+  '/': (ctx: ResolutionCtx, args: [Snippet, Snippet]) => div[$gpuCallable](ctx, args),
+  '**': (ctx: ResolutionCtx, args: [Snippet, Snippet]) => powOperator[$gpuCallable](ctx, args),
 } satisfies Partial<Record<tinyest.BinaryOperator, (...args: never[]) => unknown>>;
 
 const usageToVarTemplateMap: Record<VariableScope | BindableBufferUsage | 'immediate', string> = {
@@ -239,7 +254,7 @@ const usageToVarTemplateMap: Record<VariableScope | BindableBufferUsage | 'immed
 const functionInitialBlockDepth = 2;
 
 // Used for switch case.
-const switchDefault = snip('default', UnknownData, 'constant');
+const switchDefault = /* @__PURE__ */ snip('default', UnknownData, 'constant');
 
 function schemaWrappingSuggestion(declaration: string, rhs: string, value: unknown): string {
   if (value === null || value === undefined || typeof value === 'string') {
@@ -276,7 +291,11 @@ export class WgslGenerator implements ShaderGenerator {
   declare languageKey: string;
 
   static {
-    WgslGenerator.prototype.languageKey = 'wgsl';
+    // Without the guard, this static block would be a side effect that keeps the whole
+    // class in the bundle, even when nothing generates code.
+    if (CAPABILITY.codegen) {
+      WgslGenerator.prototype.languageKey = 'wgsl';
+    }
   }
 
   public initGenerator(ctx: ResolutionCtx) {

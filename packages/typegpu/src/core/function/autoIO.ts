@@ -12,6 +12,7 @@ import type { TgpuVertexAttrib } from '../../shared/vertexFormat.ts';
 import type { ResolutionCtx, SelfResolvable } from '../../types.ts';
 import { createFnCore, type FnCore } from './fnCore.ts';
 import type { BaseIOData } from './fnTypes.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
 
 export type AnyAutoCustoms = Record<string, InferGPU<BaseIOData>>;
 
@@ -107,8 +108,11 @@ export class AutoFragmentFn implements SelfResolvable {
   }
 }
 
-AutoFragmentFn.prototype[$internal] = true;
-AutoFragmentFn.prototype.resourceType = 'auto-fragment-fn';
+// Only ever created while generating render pipelines, so without these capabilities nothing can reference this class
+if (CAPABILITY.codegen && CAPABILITY.render) {
+  AutoFragmentFn.prototype[$internal] = true;
+  AutoFragmentFn.prototype.resourceType = 'auto-fragment-fn';
+}
 
 type AutoVertexFnImpl = (
   input: AutoVertexIn<Record<string, never>>,
@@ -158,5 +162,8 @@ export class AutoVertexFn implements SelfResolvable {
   }
 }
 
-AutoVertexFn.prototype[$internal] = true;
-AutoVertexFn.prototype.resourceType = 'auto-vertex-fn';
+// Only ever created while generating render pipelines, so without these capabilities nothing can reference this class
+if (CAPABILITY.codegen && CAPABILITY.render) {
+  AutoVertexFn.prototype[$internal] = true;
+  AutoVertexFn.prototype.resourceType = 'auto-vertex-fn';
+}

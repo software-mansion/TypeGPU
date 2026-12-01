@@ -24,6 +24,7 @@ import { isTgpuFn } from '../function/tgpuFn.ts';
 import { getGpuValueRecursively } from '../valueProxyUtils.ts';
 import { slot } from './slot.ts';
 import type { TgpuAccessor, TgpuAccessorSoul, TgpuMutableAccessor, TgpuSlot } from './slotTypes.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
 
 // ----------
 // Public API
@@ -211,16 +212,18 @@ abstract class AccessorBase<
   abstract readonly $: InferGPU<T>;
 
   static {
-    AccessorBase.prototype[$internal] = true;
+    if (CAPABILITY.codegen) {
+      AccessorBase.prototype[$internal] = true;
 
-    makeResolvable(AccessorBase.prototype, {
-      asString() {
-        return `${this.resourceType}:${getName(this) ?? '<unnamed>'}`;
-      },
-      resolve(ctx) {
-        return ctx.resolveSnippet(createAccessorSnippet(this));
-      },
-    });
+      makeResolvable(AccessorBase.prototype, {
+        asString() {
+          return `${this.resourceType}:${getName(this) ?? '<unnamed>'}`;
+        },
+        resolve(ctx) {
+          return ctx.resolveSnippet(createAccessorSnippet(this));
+        },
+      });
+    }
   }
 
   constructor(
@@ -275,22 +278,24 @@ export class TgpuAccessorImpl<T extends BaseData>
   declare readonly $: InferGPU<T>;
 
   static {
-    TgpuAccessorImpl.prototype.resourceType = 'accessor';
+    if (CAPABILITY.codegen) {
+      TgpuAccessorImpl.prototype.resourceType = 'accessor';
 
-    makeDereferenceable(TgpuAccessorImpl.prototype, {
-      codegenMode: {
-        get() {
-          return createAccessorSnippet(this);
+      makeDereferenceable(TgpuAccessorImpl.prototype, {
+        codegenMode: {
+          get() {
+            return createAccessorSnippet(this);
+          },
         },
-      },
-      normalMode: {
-        get() {
-          throw new Error(
-            '`tgpu.accessor` relies on GPU resources and cannot be accessed outside of a compute dispatch or draw call. Use `tgpu.slot` for non-WGSL values instead.',
-          );
+        normalMode: {
+          get() {
+            throw new Error(
+              '`tgpu.accessor` relies on GPU resources and cannot be accessed outside of a compute dispatch or draw call. Use `tgpu.slot` for non-WGSL values instead.',
+            );
+          },
         },
-      },
-    });
+      });
+    }
   }
 
   constructor(
@@ -310,22 +315,24 @@ export class TgpuMutableAccessorImpl<T extends BaseData>
   declare $: InferGPU<T>;
 
   static {
-    TgpuMutableAccessorImpl.prototype.resourceType = 'mutable-accessor';
+    if (CAPABILITY.codegen) {
+      TgpuMutableAccessorImpl.prototype.resourceType = 'mutable-accessor';
 
-    makeDereferenceable(TgpuMutableAccessorImpl.prototype, {
-      codegenMode: {
-        get() {
-          return createAccessorSnippet(this);
+      makeDereferenceable(TgpuMutableAccessorImpl.prototype, {
+        codegenMode: {
+          get() {
+            return createAccessorSnippet(this);
+          },
         },
-      },
-      normalMode: {
-        get() {
-          throw new Error(
-            '`tgpu.mutableAccessor` relies on GPU resources and cannot be accessed outside of a compute dispatch or draw call. Use `tgpu.slot` for non-WGSL values instead.',
-          );
+        normalMode: {
+          get() {
+            throw new Error(
+              '`tgpu.mutableAccessor` relies on GPU resources and cannot be accessed outside of a compute dispatch or draw call. Use `tgpu.slot` for non-WGSL values instead.',
+            );
+          },
         },
-      },
-    });
+      });
+    }
   }
 
   constructor(

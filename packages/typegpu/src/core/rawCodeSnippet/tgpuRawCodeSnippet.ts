@@ -6,6 +6,7 @@ import { makeResolvable } from '../../tgsl/makeResolvable.ts';
 import type { InferGPU } from '../../shared/repr.ts';
 import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
 import { type ExternalMap, replaceExternalsInWgsl } from '../resolve/externals.ts';
+import * as CAPABILITY from '../../shared/capabilities.ts';
 
 // ----------
 // Public API
@@ -98,36 +99,38 @@ class TgpuRawCodeSnippetImpl<TDataType extends BaseData> implements TgpuRawCodeS
   declare $: InferGPU<TDataType>;
 
   static {
-    TgpuRawCodeSnippetImpl.prototype[$internal] = true;
+    if (CAPABILITY.codegen) {
+      TgpuRawCodeSnippetImpl.prototype[$internal] = true;
 
-    makeDereferenceable(
-      makeResolvable(TgpuRawCodeSnippetImpl.prototype, {
-        asString() {
-          return `raw(${String(this.dataType)}): "${this.#expression}"`;
-        },
-        resolve(ctx) {
-          const replacedExpression = replaceExternalsInWgsl(
-            ctx,
-            this.#externals ?? {},
-            this.#expression,
-          );
+      makeDereferenceable(
+        makeResolvable(TgpuRawCodeSnippetImpl.prototype, {
+          asString() {
+            return `raw(${String(this.dataType)}): "${this.#expression}"`;
+          },
+          resolve(ctx) {
+            const replacedExpression = replaceExternalsInWgsl(
+              ctx,
+              this.#externals ?? {},
+              this.#expression,
+            );
 
-          return snip(replacedExpression, this.dataType, this.origin, this.possibleSideEffects);
-        },
-      }),
-      {
-        codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(trackingProxy, this.dataType, this.origin, this.possibleSideEffects);
+            return snip(replacedExpression, this.dataType, this.origin, this.possibleSideEffects);
+          },
+        }),
+        {
+          codegenMode: {
+            getBaseSnippet(trackingProxy) {
+              return snip(trackingProxy, this.dataType, this.origin, this.possibleSideEffects);
+            },
+          },
+          normalMode: {
+            get() {
+              throw new Error('Raw code snippets can only be used on the GPU.');
+            },
           },
         },
-        normalMode: {
-          get() {
-            throw new Error('Raw code snippets can only be used on the GPU.');
-          },
-        },
-      },
-    );
+      );
+    }
   }
 
   constructor(
