@@ -58,16 +58,6 @@ export const showcaseCategories: ShowcaseCategory[] = [
       'Products and creative apps that bring TypeGPU into their interfaces and GPU-driven features.',
     projects: [
       {
-        key: 'lumen-apeiron',
-        name: 'Lumen Apeiron',
-        author: 'deluksic & Komediruzecki',
-        description:
-          'A free, GPU-accelerated editor for creating, exploring and animating IFS fractal flames in real time, running entirely in the browser.',
-        image: LumenApeironImage,
-        bannerFit: 'contain',
-        links: [{ label: 'Open the editor', href: 'https://lumenapeiron.com/' }],
-      },
-      {
         key: 'diffusion-studio',
         name: 'Diffusion Studio',
         author: 'Diffusion Studio',
@@ -79,28 +69,6 @@ export const showcaseCategories: ShowcaseCategory[] = [
           { label: 'Open the editor', href: 'https://app.diffusion.studio/' },
           { label: 'Visit website', href: 'https://diffusion.studio/' },
           { label: 'GitHub', href: 'https://github.com/diffusionstudio/editor' },
-        ],
-      },
-      {
-        key: 'appjs-conf',
-        name: 'App.js Conf',
-        author: 'Software Mansion',
-        image: AppJsConfImage,
-        description:
-          'The official app of the App.js Conference, with an interactive 3D map of the venue rendered with TypeGPU.',
-        links: [{ label: 'App Store', href: 'https://apps.apple.com/app/id6447059416' }],
-      },
-      {
-        key: '3d-scanner',
-        name: 'On-device 3D Scanner',
-        author: 'Norbert Klockiewicz',
-        description:
-          'Take 8 photos with your phone and get a 3D scan in about 3 seconds, without leaving the device. Depth Anything 3 does the reconstruction, and TypeGPU renders the result as Gaussian splats.',
-        links: [
-          {
-            label: 'View on GitHub',
-            href: 'https://github.com/NorbertKlockiewicz/on-device-3d-scanner',
-          },
         ],
       },
       {
@@ -147,6 +115,38 @@ export const showcaseCategories: ShowcaseCategory[] = [
           { label: 'GitHub', href: 'https://github.com/biliup/biliup' },
           { label: 'Docs', href: 'https://biliup.github.io/biliup/' },
         ],
+      },
+      {
+        key: 'lumen-apeiron',
+        name: 'Lumen Apeiron',
+        author: 'deluksic & Komediruzecki',
+        description:
+          'A free, GPU-accelerated editor for creating, exploring and animating IFS fractal flames in real time, running entirely in the browser.',
+        image: LumenApeironImage,
+        bannerFit: 'contain',
+        links: [{ label: 'Open the editor', href: 'https://lumenapeiron.com/' }],
+      },
+      {
+        key: '3d-scanner',
+        name: 'On-device 3D Scanner',
+        author: 'Norbert Klockiewicz',
+        description:
+          'Take 8 photos with your phone and get a 3D scan in about 3 seconds, without leaving the device. Depth Anything 3 does the reconstruction, and TypeGPU renders the result as Gaussian splats.',
+        links: [
+          {
+            label: 'View on GitHub',
+            href: 'https://github.com/NorbertKlockiewicz/on-device-3d-scanner',
+          },
+        ],
+      },
+      {
+        key: 'appjs-conf',
+        name: 'App.js Conf',
+        author: 'Software Mansion',
+        image: AppJsConfImage,
+        description:
+          'The official app of the App.js Conference, with an interactive 3D map of the venue rendered with TypeGPU.',
+        links: [{ label: 'App Store', href: 'https://apps.apple.com/app/id6447059416' }],
       },
     ],
   },
@@ -250,16 +250,34 @@ export const showcaseCategories: ShowcaseCategory[] = [
         ],
       },
       {
-        key: 'shadercn',
-        name: 'shadercn',
-        author: 'shadcn-labs',
+        key: 'shallot',
+        name: 'Shallot',
+        author: 'Dylan Ebert',
         description:
-          'Shader components you copy and paste into your project, in the spirit of shadcn/ui. Their props are typed with TypeGPU.',
-        image: ShadercnImage,
-        bannerFit: 'contain',
+          'A WebGPU game engine built around an entity component system and declarative scenes. Its shaders are written in TypeScript with TypeGPU.',
         links: [
-          { label: 'Visit website', href: 'https://shadercn.run/' },
-          { label: 'GitHub', href: 'https://github.com/shadcn-labs/shadercn' },
+          { label: 'See the demos', href: 'https://dylanebert.com/shallot/' },
+          { label: 'GitHub', href: 'https://github.com/dylanebert/shallot' },
+        ],
+      },
+      {
+        key: 'glyph',
+        name: 'Glyph',
+        author: 'Poimandres',
+        description:
+          'A typography engine for web graphics, handling font baking, Unicode shaping and paragraph layout, with experimental TypeGPU renderers.',
+        links: [{ label: 'View on GitHub', href: 'https://github.com/pmndrs/glyph' }],
+      },
+      {
+        key: 'd-stance',
+        name: 'd-stance',
+        author: 'collectioneur',
+        description:
+          'A browser-based 3D editor for modeling with signed distance functions, which exports your shapes as ready-to-use TypeGPU, WGSL or GLSL code.',
+        image: DStanceImage,
+        links: [
+          { label: 'Open the editor', href: 'https://collectioneur.github.io/d-stance/' },
+          { label: 'GitHub', href: 'https://github.com/collectioneur/d-stance' },
         ],
       },
       {
@@ -276,34 +294,28 @@ export const showcaseCategories: ShowcaseCategory[] = [
         ],
       },
       {
-        key: 'd-stance',
-        name: 'd-stance',
-        author: 'collectioneur',
+        key: 'vivarium',
+        name: 'Vivarium',
+        author: 'WonderYard',
         description:
-          'A browser-based 3D editor for modeling with signed distance functions, which exports your shapes as ready-to-use TypeGPU, WGSL or GLSL code.',
-        image: DStanceImage,
+          'A WebGPU toolkit for creating your own cellular automata, with rules that read almost like plain English.',
+        image: VivariumImage,
         links: [
-          { label: 'Open the editor', href: 'https://collectioneur.github.io/d-stance/' },
-          { label: 'GitHub', href: 'https://github.com/collectioneur/d-stance' },
+          { label: 'Visit website', href: 'https://vivarium.orangenote.dev/' },
+          { label: 'See the demos', href: 'https://vivarium-demo.netlify.app/' },
         ],
       },
       {
-        key: 'glyph',
-        name: 'Glyph',
-        author: 'Poimandres',
+        key: 'shadercn',
+        name: 'shadercn',
+        author: 'shadcn-labs',
         description:
-          'A typography engine for web graphics, handling font baking, Unicode shaping and paragraph layout, with experimental TypeGPU renderers.',
-        links: [{ label: 'View on GitHub', href: 'https://github.com/pmndrs/glyph' }],
-      },
-      {
-        key: 'shallot',
-        name: 'Shallot',
-        author: 'Dylan Ebert',
-        description:
-          'A WebGPU game engine built around an entity component system and declarative scenes. Its shaders are written in TypeScript with TypeGPU.',
+          'Shader components you copy and paste into your project, in the spirit of shadcn/ui. Their props are typed with TypeGPU.',
+        image: ShadercnImage,
+        bannerFit: 'contain',
         links: [
-          { label: 'See the demos', href: 'https://dylanebert.com/shallot/' },
-          { label: 'GitHub', href: 'https://github.com/dylanebert/shallot' },
+          { label: 'Visit website', href: 'https://shadercn.run/' },
+          { label: 'GitHub', href: 'https://github.com/shadcn-labs/shadercn' },
         ],
       },
       {
@@ -332,18 +344,6 @@ export const showcaseCategories: ShowcaseCategory[] = [
             label: 'View on GitHub',
             href: 'https://github.com/software-mansion-labs/react-native-shine',
           },
-        ],
-      },
-      {
-        key: 'vivarium',
-        name: 'Vivarium',
-        author: 'WonderYard',
-        description:
-          'A WebGPU toolkit for creating your own cellular automata, with rules that read almost like plain English.',
-        image: VivariumImage,
-        links: [
-          { label: 'Visit website', href: 'https://vivarium.orangenote.dev/' },
-          { label: 'See the demos', href: 'https://vivarium-demo.netlify.app/' },
         ],
       },
       {
