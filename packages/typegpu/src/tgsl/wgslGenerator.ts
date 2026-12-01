@@ -1483,9 +1483,9 @@ Try 'return ${typeStr}(${str});' instead.
     const isRef = refOp !== undefined;
     const source = isRef ? derefSnippet(eq) : eq;
 
-    // User-facing AST node used for mutation tracking (`tryMarkModified`) and error messages.
-    // Inline `d.ref(x)` carries `x` on `refOp.snippet`, while a `d.ref` variable has no
-    // inner source node and needs `.$` appended so diagnostics reference `refVar.$`.
+    // Inline `d.ref(x)` carries `x` on `refOp.snippet`,
+    // while a `d.ref` variable has no inner source node
+    // and needs `.$` appended so diagnostics reference `refVar.$`.
     const sourceNode: tinyest.Expression = refOp
       ? (getSourceNode(refOp.snippet) ?? [NODE.memberAccess, eqNode, '$'])
       : extractObject(eqNode) !== undefined
@@ -1495,36 +1495,49 @@ Try 'return ${typeStr}(${str});' instead.
     const declarations: ResolvedStatement[] = [];
     let target = source;
     let targetNode = sourceNode;
-    let ownsFreshFields = false;
-
+    let tempOwnsFields = false;
     const comptimeSource = asComptime(source);
+
+    // Decide whether destructuring needs a temporary binding.
     if (comptimeSource !== undefined) {
       // Comptime values (plain JS objects, comptime structs/vectors): read properties directly.
+
       if (comptimeSource.value === null || comptimeSource.value === undefined) {
+        // Without this check, `const {} = null` would be silently accepted
+        // because an empty pattern never reads any properties.
         throw new WgslTypeError(
           `'${kind} ${stringifyNode(pattern)} = ${stringifyNode(eqNode)}' is invalid, cannot destructure '${String(comptimeSource.value)}'`,
         );
       }
-    } else if (isStoredInMemory(source) && !source.possibleSideEffects) {
-      // Already in memory with no GPU side effects (locals, buffers, args, pure member/index
-      // accesses): read fields directly so we never copy large structs or add redundant temps.
+    } else if (source.dataType === UnknownData || wgsl.isVoid(source.dataType)) {
+      // Example: `const { a } = func()` when func returns nothing
+      throw new WgslTypeError(
+        `'${kind} ${stringifyNode(pattern)} = ${stringifyNode(eqNode)}' is invalid, cannot determine WGSL type of '${stringifyNode(eqNode)}'`,
+      );
+    } else if (
+      !source.possibleSideEffects &&
+      (isStoredInMemory(source) ||
+        (source.origin === 'constant' && wgsl.isNaturallyEphemeral(source.dataType)))
+    ) {
+      // Already in memory or a pure constant scalar with no side effects: read fields directly
+      // so we never copy large structs, add redundant temps, or downgrade WGSL `const` scalars to `let`.
     } else if (props.length === 0 && !source.possibleSideEffects) {
+      // Example: `const {} = a`
       // Empty pattern with no side effects needs no generated code.
     } else {
       // Ephemeral or side-effecting source: evaluate once into a temporary `const` binding
       // (a pointer for addressable memory with side effects, or a local value for rvalues).
-      if (source.dataType === UnknownData || wgsl.isVoid(source.dataType)) {
-        throw new WgslTypeError(
-          `'${kind} ${stringifyNode(pattern)} = ${stringifyNode(eqNode)}' is invalid, cannot determine WGSL type of '${stringifyNode(eqNode)}'`,
-        );
-      }
-
       declarations.push(this._constStatement([NODE.const, destructuringTemp, sourceNode], source));
       target = this._identifier(destructuringTemp);
       targetNode = destructuringTemp;
-      ownsFreshFields = !isStoredInMemory(source);
+
+      // The temporary owns its fields only if it holds a fresh value.
+      // `makePair()` gives it a fresh value; `items[nextIndex()]` aliases an existing element.
+      tempOwnsFields = !isStoredInMemory(source);
     }
 
+    // Example of claiming whole:
+    // let { $: whole, pos } = d.ref(makePair());
     let claimedWhole = false;
     const claimedNonEphemeralFields = new Set<string>();
 
@@ -1555,10 +1568,9 @@ Try 'return ${typeStr}(${str});' instead.
       }
 
       // A `let` binding can take ownership of each non-ephemeral field from a fresh rvalue once
-      // (matching `let a = makeStruct().a`), unless another binding in the same pattern aliases it.
       let letValue = fieldSnippet;
       if (
-        ownsFreshFields &&
+        tempOwnsFields &&
         isStoredInMemory(fieldSnippet) &&
         !wgsl.isNaturallyEphemeral(fieldSnippet.dataType)
       ) {
@@ -1586,7 +1598,7 @@ Try 'return ${typeStr}(${str});' instead.
         letValue = snip(
           fieldSnippet.value,
           fieldSnippet.dataType,
-          'runtime',
+          /* origin */ 'runtime',
           fieldSnippet.possibleSideEffects,
         );
       }
@@ -1612,7 +1624,7 @@ Try 'return ${typeStr}(${str});' instead.
       );
     }
 
-    if (!isId(binding)) {
+    if (tinyest.isObjectPattern(binding)) {
       return this._objectDestructuringStatement('let', binding, eqNode);
     }
     const rawId = tinyest.unwrapId(binding);
@@ -1703,7 +1715,7 @@ Try 'return ${typeStr}(${str});' instead.
       );
     }
 
-    if (!isId(binding)) {
+    if (tinyest.isObjectPattern(binding)) {
       return this._objectDestructuringStatement('const', binding, eqNode);
     }
     const rawId = tinyest.unwrapId(binding);

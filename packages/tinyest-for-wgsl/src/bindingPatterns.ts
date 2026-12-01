@@ -16,7 +16,7 @@ export function parseObjectPattern(
         prop.key.type !== 'Identifier' ||
         prop.value.type !== 'Identifier'
       ) {
-        throw new Error('Only simple object destructuring is currently supported.');
+        throw new Error('Only basic object destructuring is currently supported.');
       }
 
       return [prop.key.name, parseIdentifier(prop.value)];

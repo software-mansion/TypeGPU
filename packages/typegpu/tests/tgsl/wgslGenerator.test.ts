@@ -3372,8 +3372,7 @@ describe('WgslGenerator', () => {
           let pos = (&pointRef.pos);
           var scalarRef = 40;
           var val = scalarRef;
-          const destructured = 2;
-          let bonus = destructured;
+          const bonus = 2;
           (*pos).x += (val + bonus);
           val += 1i;
           return (((*whole).pos.x + val) - scalarRef);
@@ -3675,6 +3674,71 @@ describe('WgslGenerator', () => {
         - <root>
         - fn*:emptyUndefined
         - fn*:emptyUndefined(): 'const {} = getUndef()' is invalid, cannot destructure 'undefined']
+      `);
+    });
+
+    it('preserves const when destructuring a pure constant scalar d.ref', () => {
+      const fn = () => {
+        'use gpu';
+        const { $: big } = d.ref(3000000000);
+        return d.u32(big);
+      };
+
+      expect(fn()).toBe(3000000000);
+      expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+        "fn fn_1() -> u32 {
+          const big = 3000000000;
+          return u32(big);
+        }"
+      `);
+    });
+
+    it('keeps duplicate non-ephemeral const bindings aliased when destructuring a comptime object', () => {
+      const Point = d.struct({ pos: d.vec2i, id: d.i32 });
+      const comptimePoint = tgpu.comptime(() => Point({ pos: d.vec2i(1, 2), id: 3 }));
+
+      const fn = () => {
+        'use gpu';
+        const { pos: a, pos: b } = comptimePoint();
+        a.x = 99;
+        return b.x;
+      };
+
+      expect(fn()).toBe(99);
+      const wgsl = tgpu.resolve([fn]);
+      expect(wgsl).not.toContain('var a = vec2i(1, 2);\n  let b = vec2i(1, 2);');
+    });
+
+    it('rejects aliasing in let destructuring of a comptime object', () => {
+      const Point = d.struct({ pos: d.vec2i, id: d.i32 });
+      const comptimePoint = tgpu.comptime(() => Point({ pos: d.vec2i(1, 2), id: 3 }));
+
+      const fn = () => {
+        'use gpu';
+        let { pos: a, pos: b } = comptimePoint();
+        a.x = 99;
+        return b.x;
+      };
+
+      expect(fn()).toBe(99);
+      expect(() => tgpu.resolve([fn])).toThrow(/alias/i);
+    });
+
+    it('throws when empty-destructuring a pure void expression', () => {
+      const pureVoid = tgpu['~unstable'].rawCodeSnippet('/* noop */', d.Void, 'runtime', false);
+
+      const fn = () => {
+        'use gpu';
+        // @ts-expect-error -- testing runtime error for destructuring void
+        // oxlint-disable-next-line no-empty-pattern -- Regression for empty destructuring of pure void.
+        const {} = pureVoid.$;
+      };
+
+      expect(() => tgpu.resolve([fn])).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn*:fn
+        - fn*:fn(): 'const {} = pureVoid.$' is invalid, cannot determine WGSL type of 'pureVoid.$']
       `);
     });
   });
