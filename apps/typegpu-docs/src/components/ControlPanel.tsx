@@ -358,7 +358,8 @@ export function ControlPanel({
           </div>
         </>
       )}
-      <div className="px-4 pb-4">
+      {/* On narrow layouts the counter is overlaid on the example preview instead (see ExampleView) */}
+      <div className="hidden px-4 pb-4 @3xl/example-preview:block">
         <FPSCounter />
       </div>
     </div>
