@@ -23,6 +23,8 @@ Caveats:
 - Accessing `.buffer` materializes the `GPUBuffer` with its flags baked, so the original must carry every needed raw flag (via `$usage`/`$addFlags`) before the alias is created. `$addFlags()` on the alias throws.
 - `$usage()` on the alias is still required for each intended use: it never touches the GPU flags, but it satisfies TypeScript (`StorageFlag` etc.) and TypeGPU's runtime bind checks (`.as(...)`, bind group creation).
 
+To read one buffer's bytes as different types inside a shader, use `d.buffer` and `std.bufferView` instead (`references/buffers.md`).
+
 ## Indirect drawing and dispatching
 
 | Call | Buffer contents |

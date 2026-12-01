@@ -149,7 +149,7 @@ Setup and shader code:
 
 Resources:
 
-- [buffers.md](references/buffers.md): define, write and read data. Schemas, runtime-sized arrays, usages, `.write` / `.patch` / `await .read()`, `d.memoryLayoutOf`, `common.writeSoA`, bind group layouts and bind groups.
+- [buffers.md](references/buffers.md): define, write and read data. Schemas, runtime-sized arrays, raw-byte `d.buffer` with `std.bufferView`, usages, `.write` / `.patch` / `await .read()`, `d.memoryLayoutOf`, `common.writeSoA`, bind group layouts and bind groups.
 - [textures.md](references/textures.md): sample images, render to a texture, store to a texture. Creating and writing textures, `common.writeChannels`, mipmaps, views, samplers, storage, depth and external textures.
 - [matrices.md](references/matrices.md): 3D cameras and transforms. `wgpu-matrix` writing into TypeGPU matrices, column-major layout, camera uniforms, allocation-free writes.
 
