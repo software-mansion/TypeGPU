@@ -16,6 +16,7 @@ import { normalizeMetadata, type Metadata, type RawMetadata } from './normalizeM
  */
 export type INTERNAL_GlobalExt = typeof globalThis & {
   __TYPEGPU_VERSION__?: string;
+  __TYPEGPU_FEATURES__?: Partial<{ codegen: boolean }>;
   __TYPEGPU_META__?: WeakMap<object, RawMetadata>;
   __TYPEGPU_AUTONAME__?: <T>(exp: T, label: string) => T;
   __TYPEGPU_MEASURE_PERF__?: boolean | undefined;

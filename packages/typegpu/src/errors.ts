@@ -7,6 +7,7 @@ import { DEV } from './shared/env.ts';
 import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
 import type * as tinyest from 'tinyest';
 import { stringifyNode } from './shared/tseynit.ts';
+import type { CapabilityKey } from './shared/capabilities.ts';
 
 const prefix = 'Invariant failed';
 
@@ -246,5 +247,18 @@ export class FiniteMathAssumptionError extends Error {
     );
 
     Object.setPrototypeOf(this, FiniteMathAssumptionError.prototype);
+  }
+}
+
+export class MissingCapabilityError extends Error {
+  constructor(capabilityKey: CapabilityKey) {
+    super(
+      DEV
+        ? `Capability '${capabilityKey}' is missing, must have been removed by the build process.\
+If you wish to have this capability at runtime, make sure to tweak your unplugin-typegpu settings.`
+        : '',
+    );
+
+    Object.setPrototypeOf(this, MissingCapabilityError.prototype);
   }
 }

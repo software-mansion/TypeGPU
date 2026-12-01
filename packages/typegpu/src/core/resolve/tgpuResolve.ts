@@ -16,6 +16,8 @@ import { isComparisonSampler, isSampler } from '../sampler/sampler.ts';
 import { isTexture, isTextureView, type TgpuTextureViewSoul } from '../texture/texture.ts';
 import { replaceExternalsInWgsl } from './externals.ts';
 import { type Namespace, namespace } from './namespace.ts';
+import { CAPABILITY } from '../../shared/capabilities.ts';
+import { MissingCapabilityError } from '../../errors.ts';
 
 export interface TgpuResolveOptions {
   /**
@@ -132,6 +134,10 @@ export function resolveWithContext(
   arg0: TgpuExtendedResolveOptions | ResolvableObject[],
   options?: TgpuResolveOptions,
 ): ResolutionResult {
+  if (!CAPABILITY.codegen) {
+    throw new MissingCapabilityError('codegen');
+  }
+
   if (Array.isArray(arg0)) {
     return resolveFromArray(arg0, options);
   }
@@ -185,6 +191,10 @@ export function resolve(
   arg: TgpuExtendedResolveOptions | ResolvableObject[],
   options?: TgpuResolveOptions,
 ): string {
+  if (!CAPABILITY.codegen) {
+    throw new MissingCapabilityError('codegen');
+  }
+
   if (Array.isArray(arg)) {
     return resolveWithContext(arg, options).code;
   }
