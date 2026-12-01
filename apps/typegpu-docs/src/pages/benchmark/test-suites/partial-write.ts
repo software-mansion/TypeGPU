@@ -4,6 +4,13 @@ import type { v3f } from 'typegpu/data';
 import { stringifyLocator } from '../parameter-set.ts';
 import { createSuite } from '../suites.ts';
 
+type BoidValue = { pos: v3f; vel: v3f };
+
+/** `buffer.writePartial` from typegpu versions before `buffer.patch` replaced it */
+type LegacyPartialWriter = {
+  writePartial(data: { idx: number; value: BoidValue }[]): void;
+};
+
 export const partialWriteSuite = createSuite(
   ({ params, tgpuModule, d }) => {
     const { tgpu } = tgpuModule;
@@ -22,6 +29,11 @@ export const partialWriteSuite = createSuite(
       d,
       root: null as unknown as TgpuRoot,
       buffer: null as unknown as TgpuBuffer<typeof BoidArray>,
+      /**
+       * Writes the same boid at each index, with `patch` when the benchmarked
+       * version has it and with the legacy `writePartial` otherwise.
+       */
+      writeBoids: null as unknown as (indices: number[]) => void,
     };
 
     ctx.bench = new Bench({
@@ -30,6 +42,27 @@ export const partialWriteSuite = createSuite(
       async setup() {
         ctx.root = await tgpu.init();
         ctx.buffer = ctx.root.createBuffer(BoidArray);
+
+        const buffer = ctx.buffer;
+        if (typeof (buffer as { patch?: unknown }).patch === 'function') {
+          ctx.writeBoids = (indices) => {
+            const writes: Record<number, BoidValue> = {};
+            for (const idx of indices) {
+              writes[idx] = { pos: d.vec3f(1, 2, 3), vel: d.vec3f(4, 5, 6) };
+            }
+            buffer.patch(writes);
+          };
+        } else {
+          const legacy = buffer as unknown as LegacyPartialWriter;
+          ctx.writeBoids = (indices) => {
+            legacy.writePartial(
+              indices.map((idx) => ({
+                idx,
+                value: { pos: d.vec3f(1, 2, 3), vel: d.vec3f(4, 5, 6) },
+              })),
+            );
+          };
+        }
       },
       teardown() {
         ctx.root.destroy();
@@ -77,51 +110,45 @@ export const partialWriteSuite = createSuite(
     },
 
     'one struct write': (getCtx) => async () => {
-      const { amountOfBoids, d, root, buffer } = getCtx();
+      const { amountOfBoids, root, writeBoids } = getCtx();
 
-      const randomBoid = Math.floor(Math.random() * amountOfBoids);
-
-      buffer.patch({
-        [randomBoid]: { pos: d.vec3f(1, 2, 3), vel: d.vec3f(4, 5, 6) },
-      });
-
+      writeBoids([Math.floor(Math.random() * amountOfBoids)]);
       await root.device.queue.onSubmittedWorkDone();
     },
 
     '20% of the buffer - not contiguous': (getCtx) => async () => {
-      const { amountOfBoids, d, root, buffer } = getCtx();
+      const { amountOfBoids, root, writeBoids } = getCtx();
 
-      const writes: Record<number, { pos: v3f; vel: v3f }> = {};
+      const indices: number[] = [];
       for (let i = 0; i < amountOfBoids; i += 5) {
-        writes[i] = { pos: d.vec3f(1, 2, 3), vel: d.vec3f(4, 5, 6) };
+        indices.push(i);
       }
 
-      buffer.patch(writes);
-
+      writeBoids(indices);
       await root.device.queue.onSubmittedWorkDone();
     },
 
     '20% of the buffer - contiguous': (getCtx) => async () => {
-      const { amountOfBoids, d, root, buffer } = getCtx();
+      const { amountOfBoids, root, writeBoids } = getCtx();
 
-      const writes: Record<number, { pos: v3f; vel: v3f }> = {};
+      const indices: number[] = [];
       for (let i = 0; i < amountOfBoids / 5; ++i) {
-        writes[i] = { pos: d.vec3f(1, 2, 3), vel: d.vec3f(4, 5, 6) };
+        indices.push(i);
       }
 
-      buffer.patch(writes);
+      writeBoids(indices);
       await root.device.queue.onSubmittedWorkDone();
     },
 
     '100% of the buffer - contiguous': (getCtx) => async () => {
-      const { amountOfBoids, d, root, buffer } = getCtx();
+      const { amountOfBoids, root, writeBoids } = getCtx();
 
-      const writes: Record<number, { pos: v3f; vel: v3f }> = {};
+      const indices: number[] = [];
       for (let i = 0; i < amountOfBoids; ++i) {
-        writes[i] = { pos: d.vec3f(1, 2, 3), vel: d.vec3f(4, 5, 6) };
+        indices.push(i);
       }
 
-      buffer.patch(writes);
+      writeBoids(indices);
       await root.device.queue.onSubmittedWorkDone();
     },
   },
