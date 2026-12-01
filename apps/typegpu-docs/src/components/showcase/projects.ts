@@ -5,10 +5,12 @@ import ComfyUIImage from '../../assets/showcase/comfyui.webp';
 import DStanceImage from '../../assets/showcase/d-stance.webp';
 import DiffusionStudioImage from '../../assets/showcase/diffusion-studio.webp';
 import AppJsConfImage from '../../assets/showcase/appjs-conf-app.webp';
+import GlyphImage from '../../assets/showcase/glyph.webp';
 import LittleGiantImage from '../../assets/showcase/little-giant.webp';
 import LumenApeironImage from '../../assets/showcase/lumen-apeiron.webp';
 import LuxscuraImage from '../../assets/showcase/luxscura.webp';
 import MatrixRainImage from '../../assets/showcase/matrix-rain-webgpu.webp';
+import OnDevice3DScannerImage from '../../assets/showcase/on-device-3d-scanner.webp';
 import PrivateMindImage from '../../assets/showcase/private-mind.webp';
 import PurrkourImage from '../../assets/showcase/purrkour.webp';
 import ReactNativeShineImage from '../../assets/showcase/react-native-shine.webp';
@@ -16,6 +18,7 @@ import RedrawImage from '../../assets/showcase/redraw.webp';
 import RunntimeImage from '../../assets/showcase/runntime.webp';
 import ShadercnImage from '../../assets/showcase/shadercn.webp';
 import ShadersImage from '../../assets/showcase/shaders.webp';
+import ShallotImage from '../../assets/showcase/shallot.webp';
 import TypegpuConfettiImage from '../../assets/showcase/typegpu-confetti.webp';
 import VivariumImage from '../../assets/showcase/vivarium.webp';
 
@@ -132,6 +135,7 @@ export const showcaseCategories: ShowcaseCategory[] = [
         author: 'Norbert Klockiewicz',
         description:
           'Take 8 photos with your phone and get a 3D scan in about 3 seconds, without leaving the device. Depth Anything 3 does the reconstruction, and TypeGPU renders the result as Gaussian splats.',
+        image: OnDevice3DScannerImage,
         links: [
           {
             label: 'View on GitHub',
@@ -255,6 +259,7 @@ export const showcaseCategories: ShowcaseCategory[] = [
         author: 'Dylan Ebert',
         description:
           'A WebGPU game engine built around an entity component system and declarative scenes. Its shaders are written in TypeScript with TypeGPU.',
+        image: ShallotImage,
         links: [
           { label: 'See the demos', href: 'https://dylanebert.com/shallot/' },
           { label: 'GitHub', href: 'https://github.com/dylanebert/shallot' },
@@ -266,6 +271,7 @@ export const showcaseCategories: ShowcaseCategory[] = [
         author: 'Poimandres',
         description:
           'A typography engine for web graphics, handling font baking, Unicode shaping and paragraph layout, with experimental TypeGPU renderers.',
+        image: GlyphImage,
         links: [{ label: 'View on GitHub', href: 'https://github.com/pmndrs/glyph' }],
       },
       {
