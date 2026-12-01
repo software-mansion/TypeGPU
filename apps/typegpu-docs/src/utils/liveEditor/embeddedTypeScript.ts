@@ -1,27 +1,29 @@
 // The main entry point only has types for the deprecated `languages.typescript`
 import type { typescript } from 'tsover-monaco-editor/esm/vs/editor/editor.main.js';
+import type { JsxEmit, ModuleKind, ModuleResolutionKind, ScriptTarget } from 'typescript';
 import type { SandboxFiles } from '../examples/sandboxFiles.ts';
 
 // This module is imported by `tests/example-editor-types.test.ts`, which runs in Node, so it must
 // not import Monaco at runtime (Monaco touches the DOM on import). That's why the enum values
-// below are spelled out.
+// below are spelled out, and checked against TypeScript's own enums with `satisfies`.
 type CompilerOptions = typescript.CompilerOptions;
 
 export const tsnotoverCompilerOptions: CompilerOptions = {
-  target: 99, // ScriptTarget.ESNext
+  target: 99 satisfies ScriptTarget.ESNext,
   allowNonTsExtensions: true,
   strict: true,
   esModuleInterop: true,
-  module: 99, // ModuleKind.ESNext
+  module: 99 satisfies ModuleKind.ESNext,
   // Bundler resolution follows each package's `exports` and falls back to `@types/*`, so the
-  // sandbox files resolve like they would on disk. Monaco's `ModuleResolutionKind` enum predates it.
-  moduleResolution: 100 as typescript.ModuleResolutionKind, // ModuleResolutionKind.Bundler
+  // sandbox files resolve like they would on disk. Monaco's `ModuleResolutionKind` enum predates
+  // it, hence the cast.
+  moduleResolution: 100 satisfies ModuleResolutionKind.Bundler as typescript.ModuleResolutionKind,
   // The examples import their local files as `./file.ts`
   allowImportingTsExtensions: true,
   noEmit: true,
   skipLibCheck: true,
   exactOptionalPropertyTypes: true,
-  jsx: 2, // JsxEmit.React
+  jsx: 2 satisfies JsxEmit.React,
   // Same as the docs app's own tsconfig
   lib: ['esnext', 'dom', 'dom.iterable'],
 };
