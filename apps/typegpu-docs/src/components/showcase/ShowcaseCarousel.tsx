@@ -153,7 +153,7 @@ export default function ShowcaseCarousel({ categoryKey, projects, intervalMs = 7
           rel="noreferrer"
           tabIndex={-1}
           aria-hidden="true"
-          className="relative block aspect-video shrink-0 overflow-hidden bg-[#0b0d14] md:w-3/5"
+          className="relative isolate block aspect-video shrink-0 overflow-hidden bg-[#0b0d14] md:w-3/5"
         >
           {projects.map((project, i) => {
             const isActive = i === activeIndex;
@@ -161,9 +161,11 @@ export default function ShowcaseCarousel({ categoryKey, projects, intervalMs = 7
             return (
               <div
                 key={project.key}
+                // The hidden slides stay stacked over the active one, so they're kept out of the
+                // way of the pointer. Otherwise, dragging the banner grabs another project's image.
                 className={cs(
                   'absolute inset-0 transition-opacity duration-700 ease-out',
-                  isActive ? 'opacity-100' : 'opacity-0',
+                  isActive ? 'z-10 opacity-100' : 'pointer-events-none opacity-0',
                 )}
               >
                 {!loaded ? null : project.video && isActive ? (
