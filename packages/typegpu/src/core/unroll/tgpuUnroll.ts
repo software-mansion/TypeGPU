@@ -30,7 +30,7 @@ import { isTgpuRange } from '../../std/range.ts';
 import { ArrayExpression, coerceToSnippet } from '../../tgsl/generationHelpers.ts';
 import * as forOfUtils from '../../tgsl/forOfUtils.ts';
 import type { ResolvedStatement } from '../../tgsl/shaderGenerator.ts';
-import { INTERNAL_setUnrollForOf, type UnrollForOf } from '../../tgsl/wgslGenerator.ts';
+import { INTERNAL_setUnrollForOf, type UnrollForOf } from '../../tgsl/generatorHooks.ts';
 
 /**
  * The result of calling `tgpu.unroll(...)`. The code responsible for

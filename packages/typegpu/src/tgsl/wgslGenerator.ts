@@ -78,6 +78,7 @@ import { validSelectBranchTypes } from '../std/boolean.ts';
 import { isInfixDispatch } from './infixDispatch.ts';
 import type { VariableScope } from '../core/variable/tgpuVariable.ts';
 import { DEV } from '../shared/env.ts';
+import { unrollForOf, type UnrollHost } from './generatorHooks.ts';
 import { logger } from '../tgpuLogger.ts';
 import { TgpuDeclareImpl } from '../core/declare/tgpuDeclare.ts';
 import { isWgslComparisonSampler, isWgslSampler } from '../data/sampler.ts';
@@ -265,36 +266,6 @@ function isHandleData(dataType: unknown): boolean {
     isWgslSampler(dataType) ||
     isWgslComparisonSampler(dataType)
   );
-}
-
-/**
- * Unrolling `for...of` loops is only possible with `tgpu.unroll`, so that's where its logic lives.
- * `tgpu.unroll` fills this slot when the app uses it (see docs/treeshaking.md).
- */
-let unrollForOf: UnrollForOf | undefined;
-
-export function INTERNAL_setUnrollForOf(fn: UnrollForOf) {
-  unrollForOf = fn;
-}
-
-export type UnrollForOf = (
-  host: UnrollHost,
-  loop: {
-    iterableNode: tinyest.Expression;
-    iterableExpr: Snippet;
-    loopVarName: string;
-    body: tinyest.Block;
-    prevUnrollingChain: number[];
-  },
-) => ResolvedStatement | undefined;
-
-/**
- * The parts of the generator that unrolling needs access to.
- */
-export interface UnrollHost {
-  readonly ctx: ResolutionCtx;
-  unrollingChain: number[];
-  blockStatement(block: tinyest.Block, externalMap?: ExternalMap): ResolvedStatement;
 }
 
 export class WgslGenerator implements ShaderGenerator {
