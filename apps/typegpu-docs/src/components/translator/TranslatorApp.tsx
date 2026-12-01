@@ -2,7 +2,7 @@ import { Editor } from '@monaco-editor/react';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useEffect, useId } from 'react';
 import { TranslatorHeader } from './components/TranslatorHeader.tsx';
-import { TRANSLATOR_MODES } from './lib/constants.ts';
+import { TRANSLATOR_MODES, TRANSLATOR_TGSL_PATH } from './lib/constants.ts';
 import {
   editableEditorOptions,
   LANGUAGE_MAP,
@@ -49,6 +49,8 @@ function EditorSection({
       </h2>
       <Editor
         language={language}
+        // A file path puts the model next to the virtual `node_modules`, so imports resolve
+        path={language === 'typescript' ? TRANSLATOR_TGSL_PATH : undefined}
         value={value}
         onChange={onChange ? (v) => onChange(v || '') : undefined}
         theme="vs-dark"
