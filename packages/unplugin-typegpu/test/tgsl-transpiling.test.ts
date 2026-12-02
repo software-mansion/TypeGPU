@@ -397,8 +397,9 @@ describe('object destructuring transpilation', () => {
   `;
 
   it('[BABEL] emits object pattern AST for params and declarations', () => {
-    expect(babelTransform(code)).toContain('params: [[108, [["a", "a"], ["b", "c"]]]]');
-    expect(babelTransform(code)).toContain('[13, [108, [["x", "x"], ["y", "z"]]], "a"]');
+    const transformed = babelTransform(code);
+    expect(transformed).toContain('params: [[108, [["a", "a"], ["b", "c"]]]]');
+    expect(transformed).toContain('[13, [108, [["x", "x"], ["y", "z"]]], "a"]');
   });
 
   it('[ROLLUP] emits object pattern AST for params and declarations', async () => {

@@ -57,12 +57,9 @@ export const noUnsupportedSyntax = createRule({
         if (!directives.getEnclosingTypegpuFunction()) {
           return;
         }
-
-        // The outer pattern reports unsupported nested destructuring
-        if (hasEnclosingArrayOrRestPattern(node)) {
+        if (getEnclosingPattern(node, 'ArrayPattern')) {
           return;
         }
-
         report(node, 'array destructuring');
       },
 
@@ -191,13 +188,9 @@ export const noUnsupportedSyntax = createRule({
           return;
         }
 
-        if (hasEnclosingArrayOrRestPattern(node)) {
-          return;
-        }
-
-        const enclosingObjectPattern = getEnclosingObjectPattern(node);
-        if (enclosingObjectPattern) {
-          if (!getEnclosingObjectPattern(enclosingObjectPattern)) {
+        if (getEnclosingPattern(node)) {
+          const enclosingObject = getEnclosingPattern(node, 'ObjectPattern');
+          if (!enclosingObject || !getEnclosingPattern(enclosingObject)) {
             report(node, 'nested object destructuring');
           }
         } else {
@@ -278,17 +271,10 @@ export const noUnsupportedSyntax = createRule({
         if (!gpuFunction) {
           return;
         }
-
-        if (hasEnclosingArrayOrRestPattern(node)) {
+        if (getEnclosingPattern(node, 'RestElement')) {
           return;
         }
-
-        if (node.parent === gpuFunction) {
-          report(node, 'rest parameter');
-          return;
-        }
-
-        report(node, 'rest element');
+        report(node, node.parent === gpuFunction ? 'rest parameter' : 'rest element');
       },
 
       SequenceExpression(node) {
@@ -370,39 +356,36 @@ const unsupportedAssignmentOps = ['&&=', '**=', '||=', '??='];
 const unsupportedBinaryOps = ['==', '!=', 'in', 'instanceof', '|>'];
 const unsupportedUnaryOps = ['+', 'typeof', 'void', 'delete'];
 
-function hasEnclosingArrayOrRestPattern(node: TSESTree.Node): boolean {
+type EnclosingPattern = TSESTree.ArrayPattern | TSESTree.ObjectPattern | TSESTree.RestElement;
+
+function getEnclosingPattern(
+  node: TSESTree.Node,
+  type?: `${EnclosingPattern['type']}`,
+): EnclosingPattern | undefined {
   let current: TSESTree.Node = node;
   while (current.parent) {
     const parent = current.parent;
-    if (parent.type === 'ArrayPattern' || parent.type === 'RestElement') {
-      return true;
+    if (
+      parent.type === 'ArrayPattern' ||
+      parent.type === 'ObjectPattern' ||
+      parent.type === 'RestElement'
+    ) {
+      if (!type || parent.type === type) {
+        return parent;
+      }
+      current = parent;
+      continue;
     }
     if (
       (parent.type === 'AssignmentPattern' && parent.left === current) ||
       (parent.type === 'Property' &&
         parent.value === current &&
-        parent.parent.type === 'ObjectPattern') ||
-      parent.type === 'ObjectPattern'
+        parent.parent.type === 'ObjectPattern')
     ) {
       current = parent;
       continue;
     }
     break;
-  }
-  return false;
-}
-
-function getEnclosingObjectPattern(
-  node: TSESTree.ObjectPattern,
-): TSESTree.ObjectPattern | undefined {
-  const target =
-    node.parent.type === 'AssignmentPattern' && node.parent.left === node ? node.parent : node;
-  if (
-    target.parent.type === 'Property' &&
-    target.parent.value === target &&
-    target.parent.parent.type === 'ObjectPattern'
-  ) {
-    return target.parent.parent;
   }
   return undefined;
 }

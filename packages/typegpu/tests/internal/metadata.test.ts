@@ -112,84 +112,43 @@ describe('meta', () => {
       `);
     });
 
-    describe.each([1, 2] as const)('legacy v%i parameters', (version) => {
-      function legacyMetadata(
-        params: tinyest.LegacyFuncParameter[],
-        body: tinyest.Block,
-      ): RawMetadata {
-        return version === 1
-          ? { v: 1, name: 'fn', externals: {}, ast: { params, body, externalNames: [] } }
-          : { v: 2, name: 'fn', externals: {}, ast: { params, body } };
-      }
-
-      it('normalizes parameters without changing the input metadata or body', () => {
-        const params: tinyest.LegacyFuncParameter[] = [
-          { type: 'i', name: 'offset' },
-          {
-            type: 'd',
-            props: [
-              { name: 'x', alias: 'first' },
-              { name: 'y', alias: 'y' },
-            ],
-          },
-          { type: 'd', props: [] },
-        ];
-        const body: tinyest.Block = [NODE.block, [[NODE.return, 'offset']]];
-        const meta = legacyMetadata(params, body);
-        const original = structuredClone(meta);
-
-        const normalized = normalizeMetadata(meta);
-
-        expect(normalized.ast.params).toStrictEqual([
-          'offset',
-          [
-            NODE.objectPattern,
-            [
-              ['x', 'first'],
-              ['y', 'y'],
-            ],
+    it('normalizes legacy v1 parameters without changing the input metadata or body', () => {
+      const params: tinyest.LegacyFuncParameter[] = [
+        { type: 'i', name: 'offset' },
+        {
+          type: 'd',
+          props: [
+            { name: 'x', alias: 'first' },
+            { name: 'y', alias: 'y' },
           ],
-          [NODE.objectPattern, []],
-        ]);
-        expect(normalized.ast.body).toBe(body);
-        expect(meta).toStrictEqual(original);
-        expect(meta.ast.params).toBe(params);
-      });
+        },
+        { type: 'd', props: [] },
+      ];
+      const body: tinyest.Block = [NODE.block, [[NODE.return, 'offset']]];
+      const meta: RawMetadataV1 = {
+        v: 1,
+        name: 'fn',
+        externals: {},
+        ast: { params, body, externalNames: [] },
+      };
+      const original = structuredClone(meta);
 
-      it('resolves named parameters and destructuring aliases to WGSL', () => {
-        const implementation = (offset: number, { x: first, y }: d.v2f) => offset + first + y;
-        assignMetadata(
-          implementation,
-          legacyMetadata(
-            [
-              { type: 'i', name: 'offset' },
-              {
-                type: 'd',
-                props: [
-                  { name: 'x', alias: 'first' },
-                  { name: 'y', alias: 'y' },
-                ],
-              },
-            ],
-            [
-              NODE.block,
-              [
-                [
-                  NODE.return,
-                  [NODE.binaryExpr, [NODE.binaryExpr, 'offset', '+', 'first'], '+', 'y'],
-                ],
-              ],
-            ],
-          ),
-        );
-        const fn = tgpu.fn([d.f32, d.vec2f], d.f32)(implementation).$name('sum');
+      const normalized = normalizeMetadata(meta);
 
-        expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-          "fn sum(offset: f32, _arg_1: vec2f) -> f32 {
-            return ((offset + _arg_1.x) + _arg_1.y);
-          }"
-        `);
-      });
+      expect(normalized.ast.params).toStrictEqual([
+        'offset',
+        [
+          NODE.objectPattern,
+          [
+            ['x', 'first'],
+            ['y', 'y'],
+          ],
+        ],
+        [NODE.objectPattern, []],
+      ]);
+      expect(normalized.ast.body).toBe(body);
+      expect(meta).toStrictEqual(original);
+      expect(meta.ast.params).toBe(params);
     });
 
     it('preserves current v2 parameters while normalizing legacy parameters in the same list', () => {
@@ -233,6 +192,39 @@ describe('meta', () => {
       expect(normalized.ast.params[5]).toBe(emptyPattern);
       expect(normalized.ast.body).toBe(body);
       expect(meta).toStrictEqual(original);
+    });
+
+    it('resolves legacy named parameters and destructuring aliases to WGSL', () => {
+      const implementation = (offset: number, { x: first, y }: d.v2f) => offset + first + y;
+      assignMetadata(implementation, {
+        v: 1,
+        name: 'fn',
+        externals: {},
+        ast: {
+          params: [
+            { type: 'i', name: 'offset' },
+            {
+              type: 'd',
+              props: [
+                { name: 'x', alias: 'first' },
+                { name: 'y', alias: 'y' },
+              ],
+            },
+          ],
+          body: [
+            NODE.block,
+            [[NODE.return, [NODE.binaryExpr, [NODE.binaryExpr, 'offset', '+', 'first'], '+', 'y']]],
+          ],
+          externalNames: [],
+        },
+      });
+      const fn = tgpu.fn([d.f32, d.vec2f], d.f32)(implementation).$name('sum');
+
+      expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+        "fn sum(offset: f32, _arg_1: vec2f) -> f32 {
+          return ((offset + _arg_1.x) + _arg_1.y);
+        }"
+      `);
     });
 
     it('throws a readable error when metadata version is not recognized', () => {
@@ -503,9 +495,7 @@ describe('meta', () => {
     const declFn = tgpu.fn([Pair], d.i32)(declImpl);
 
     expect(() => tgpu.resolve([declFn])).toThrow('Nested destructuring is not supported yet.');
-  });
 
-  it('rejects nested object destructuring in entry function parameters', () => {
     const entryImpl = (_input: { gid: d.v3u }) => undefined;
     assignMetadata(entryImpl, {
       v: 2,

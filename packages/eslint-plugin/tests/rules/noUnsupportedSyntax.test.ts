@@ -11,18 +11,13 @@ describe('noUnsupportedSyntax', () => {
       "const cls = new (class { #priv = 1; fn = () => { 'use gpu'; const a = this.#priv; } } )()",
       "const fn = () => { 'use gpu'; switch (x) { case 1: break; } }",
       "const fn = () => { 'use gpu'; const obj = { [key]: 1 }; }",
-      "const fn = () => { 'use gpu'; const { a } = obj; }",
       "const fn = () => { 'use gpu'; const { a, b: renamed } = obj; }",
       "const fn = () => { 'use gpu'; let { a } = obj; }",
-      "const fn = () => { 'use gpu'; { const { a } = obj; } }",
-      "const fn = () => { 'use gpu'; switch (x) { case 1: const { a, b: renamed } = obj; return a + renamed; } }",
-      "const fn = () => { 'use gpu'; switch (x) { default: let { a } = obj; a += 1; return a; } }",
+      "const fn = () => { 'use gpu'; switch (x) { case 1: const { a, b: renamed } = obj; return a + renamed; default: let { c } = obj; return c; } }",
       "const fn = ({ a, b: renamed }) => { 'use gpu'; }",
       "const fn = function({ a, b: renamed }) { 'use gpu'; }",
       "function fn({ a, b: renamed }) { 'use gpu'; }",
-      'const fn = () => { const { nested: { a } } = obj; }',
-      'const fn = () => { let a = 0; for ({ a } of source) {} }',
-      'const fn = () => { const [a] = arr; for ([a] of source) {} }',
+      'const fn = () => { const { nested: { a = 1, ...rest } } = obj; const [b] = arr; }',
     ],
     invalid: [
       {
@@ -314,8 +309,34 @@ describe('noUnsupportedSyntax', () => {
         ],
       },
       {
-        code: "const fn = () => { 'use gpu'; const { a: { b: { c } } } = obj; }",
+        code: "const fn = () => { 'use gpu'; const { a: { b: { c } = {} } } = obj; }",
         errors: [
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '{ b: { c } = {} }',
+              syntax: 'nested object destructuring',
+            },
+          },
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '{ c } = {}',
+              syntax: 'default value in destructuring',
+            },
+          },
+        ],
+      },
+      {
+        code: "const fn = () => { 'use gpu'; const { a: { b: { c } } = {} } = obj; }",
+        errors: [
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '{ b: { c } } = {}',
+              syntax: 'default value in destructuring',
+            },
+          },
           {
             messageId: 'unexpected',
             data: {
@@ -326,8 +347,93 @@ describe('noUnsupportedSyntax', () => {
         ],
       },
       {
-        code: "const fn = () => { 'use gpu'; const { nested: [a] } = obj; }",
+        code: "const fn = () => { 'use gpu'; const { a: { [key]: b, c = 1, d: [e], ...rest } } = obj; }",
         errors: [
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '{ [key]: b, c = 1, d: [e], ...rest }',
+              syntax: 'nested object destructuring',
+            },
+          },
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '[key]: b',
+              syntax: 'computed property in object destructuring',
+            },
+          },
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: 'c = 1',
+              syntax: 'default value in destructuring',
+            },
+          },
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '[e]',
+              syntax: 'array destructuring',
+            },
+          },
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '...rest',
+              syntax: 'rest element',
+            },
+          },
+        ],
+      },
+      {
+        code: "const fn = () => { 'use gpu'; const { a: [{ b: { c }, d: [e] }] } = obj; }",
+        errors: [
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '[{ b: { c }, d: [e] }]',
+              syntax: 'array destructuring',
+            },
+          },
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '{ b: { c }, d: [e] }',
+              syntax: 'nested object destructuring',
+            },
+          },
+        ],
+      },
+      {
+        code: "const fn = () => { 'use gpu'; const { nested: [a = 1] } = obj; }",
+        errors: [
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '[a = 1]',
+              syntax: 'array destructuring',
+            },
+          },
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: 'a = 1',
+              syntax: 'default value in destructuring',
+            },
+          },
+        ],
+      },
+      {
+        code: "const fn = () => { 'use gpu'; const { nested: [a] = [] } = obj; }",
+        errors: [
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '[a] = []',
+              syntax: 'default value in destructuring',
+            },
+          },
           {
             messageId: 'unexpected',
             data: {
@@ -345,37 +451,6 @@ describe('noUnsupportedSyntax', () => {
             data: {
               snippet: 'a = 1',
               syntax: 'default value in destructuring',
-            },
-          },
-        ],
-      },
-      {
-        code: "const fn = ({ a = 1 }) => { 'use gpu'; }",
-        errors: [
-          {
-            messageId: 'unexpected',
-            data: {
-              snippet: 'a = 1',
-              syntax: 'default value in destructuring',
-            },
-          },
-        ],
-      },
-      {
-        code: "const fn = () => { 'use gpu'; const { a: { b } = {} } = obj; }",
-        errors: [
-          {
-            messageId: 'unexpected',
-            data: {
-              snippet: '{ b } = {}',
-              syntax: 'default value in destructuring',
-            },
-          },
-          {
-            messageId: 'unexpected',
-            data: {
-              snippet: '{ b }',
-              syntax: 'nested object destructuring',
             },
           },
         ],
@@ -412,19 +487,26 @@ describe('noUnsupportedSyntax', () => {
         ],
       },
       {
-        code: "const fn = () => { 'use gpu'; const { ...rest } = obj; }",
+        code: "const fn = ([a] = []) => { 'use gpu'; }",
         errors: [
           {
             messageId: 'unexpected',
             data: {
-              snippet: '...rest',
-              syntax: 'rest element',
+              snippet: '[a] = []',
+              syntax: 'assignment pattern (default parameter)',
+            },
+          },
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '[a]',
+              syntax: 'array destructuring',
             },
           },
         ],
       },
       {
-        code: "const fn = ({ a, ...rest }) => { 'use gpu'; }",
+        code: "const fn = () => { 'use gpu'; const { ...rest } = obj; }",
         errors: [
           {
             messageId: 'unexpected',
@@ -539,36 +621,12 @@ describe('noUnsupportedSyntax', () => {
         ],
       },
       {
-        code: "function fn({ nested: { a } }) { 'use gpu'; }",
+        code: "const fn = () => { 'use gpu'; let a = 0; ({ a, b: target.x } = obj); }",
         errors: [
           {
             messageId: 'unexpected',
             data: {
-              snippet: '{ a }',
-              syntax: 'nested object destructuring',
-            },
-          },
-        ],
-      },
-      {
-        code: "const fn = () => { 'use gpu'; let a = 0; ({ a } = obj); }",
-        errors: [
-          {
-            messageId: 'unexpected',
-            data: {
-              snippet: '{ a }',
-              syntax: 'destructuring assignment',
-            },
-          },
-        ],
-      },
-      {
-        code: "const fn = () => { 'use gpu'; ({ a: target.x } = obj); }",
-        errors: [
-          {
-            messageId: 'unexpected',
-            data: {
-              snippet: '{ a: target.x }',
+              snippet: '{ a, b: target.x }',
               syntax: 'destructuring assignment',
             },
           },
@@ -606,23 +664,54 @@ describe('noUnsupportedSyntax', () => {
         ],
       },
       {
-        code: "const fn = (...{ a }) => { 'use gpu'; }",
+        code: "const fn = (...{ a: { b }, ...rest }) => { 'use gpu'; }",
         errors: [
           {
             messageId: 'unexpected',
             data: {
-              snippet: '...{ a }',
+              snippet: '...{ a: { b }, ...rest }',
               syntax: 'rest parameter',
+            },
+          },
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '{ a: { b }, ...rest }',
+              syntax: 'nested object destructuring',
             },
           },
         ],
       },
       {
-        code: "const fn = () => { 'use gpu'; let a = 0; [a] = arr; }",
+        code: "const fn = (...[a, { b = 1 }]) => { 'use gpu'; }",
         errors: [
           {
             messageId: 'unexpected',
-            data: { snippet: '[a]', syntax: 'array destructuring' },
+            data: {
+              snippet: '...[a, { b = 1 }]',
+              syntax: 'rest parameter',
+            },
+          },
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '[a, { b = 1 }]',
+              syntax: 'array destructuring',
+            },
+          },
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: '{ b = 1 }',
+              syntax: 'nested object destructuring',
+            },
+          },
+          {
+            messageId: 'unexpected',
+            data: {
+              snippet: 'b = 1',
+              syntax: 'default value in destructuring',
+            },
           },
         ],
       },
@@ -636,60 +725,54 @@ describe('noUnsupportedSyntax', () => {
         ],
       },
       {
-        code: "const fn = () => { 'use gpu'; const [a, ...rest] = arr; }",
+        code: "const fn = () => { 'use gpu'; const [a = 1, [b] = [], ...rest] = arr; }",
         errors: [
           {
             messageId: 'unexpected',
-            data: { snippet: '[a, ...rest]', syntax: 'array destructuring' },
+            data: { snippet: '[a = 1, [b] = [], ...rest]', syntax: 'array destructuring' },
+          },
+          {
+            messageId: 'unexpected',
+            data: { snippet: 'a = 1', syntax: 'default value in destructuring' },
+          },
+          {
+            messageId: 'unexpected',
+            data: { snippet: '[b] = []', syntax: 'default value in destructuring' },
+          },
+          {
+            messageId: 'unexpected',
+            data: { snippet: '...rest', syntax: 'rest element' },
           },
         ],
       },
       {
-        code: "const fn = () => { 'use gpu'; const [[a], { b }] = arr; }",
+        code: "const fn = () => { 'use gpu'; const [{ a: { b }, c = 1, [key]: d, ...rest }] = arr; }",
         errors: [
           {
             messageId: 'unexpected',
-            data: { snippet: '[[a], { b }]', syntax: 'array destructuring' },
-          },
-        ],
-      },
-      {
-        code: "const fn = () => { 'use gpu'; const [{ a: { b }, ...rest }] = arr; }",
-        errors: [
-          {
-            messageId: 'unexpected',
-            data: { snippet: '[{ a: { b }, ...rest }]', syntax: 'array destructuring' },
-          },
-        ],
-      },
-      {
-        code: "const fn = () => { 'use gpu'; const [[a] = []] = arr; }",
-        errors: [
-          {
-            messageId: 'unexpected',
-            data: { snippet: '[[a] = []]', syntax: 'array destructuring' },
+            data: {
+              snippet: '[{ a: { b }, c = 1, [key]: d, ...rest }]',
+              syntax: 'array destructuring',
+            },
           },
           {
             messageId: 'unexpected',
-            data: { snippet: '[a] = []', syntax: 'default value in destructuring' },
+            data: {
+              snippet: '{ a: { b }, c = 1, [key]: d, ...rest }',
+              syntax: 'nested object destructuring',
+            },
           },
-        ],
-      },
-      {
-        code: "const fn = () => { 'use gpu'; for (const [value] of source) {} }",
-        errors: [
           {
             messageId: 'unexpected',
-            data: { snippet: '[value]', syntax: 'array destructuring' },
+            data: { snippet: 'c = 1', syntax: 'default value in destructuring' },
           },
-        ],
-      },
-      {
-        code: "const fn = () => { 'use gpu'; let a = 0; for ([a] of source) {} }",
-        errors: [
           {
             messageId: 'unexpected',
-            data: { snippet: '[a]', syntax: 'array destructuring' },
+            data: { snippet: '[key]: d', syntax: 'computed property in object destructuring' },
+          },
+          {
+            messageId: 'unexpected',
+            data: { snippet: '...rest', syntax: 'rest element' },
           },
         ],
       },

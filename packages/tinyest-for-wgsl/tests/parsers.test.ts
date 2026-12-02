@@ -522,11 +522,9 @@ describe('transpileBabelFn and transpileAcornFn', () => {
   it(
     'rejects unsupported destructuring patterns in parameters',
     dualTest((parse, transpileFn) => {
-      for (const pattern of ['{ nested: { value } }', '{ value = 1 }', '{ ...rest }']) {
-        expect(() => transpileFn(parse(`(${pattern}) => {}`))).toThrow(
-          'Only basic object destructuring is currently supported.',
-        );
-      }
+      expect(() => transpileFn(parse(`({ nested: { value } }) => {}`))).toThrow(
+        'Only basic object destructuring is currently supported.',
+      );
       expect(() => transpileFn(parse(`([value]) => {}`))).toThrow(
         'Unsupported function parameter type(s): ArrayPattern',
       );

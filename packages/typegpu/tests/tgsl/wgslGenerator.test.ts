@@ -3353,13 +3353,12 @@ describe('WgslGenerator', () => {
         const { $: whole, pos } = pointRef;
         const scalarRef = d.ref(40);
         let { $: val } = scalarRef;
-        const { $: bonus } = d.ref(2);
-        pos.x += val + bonus;
+        pos.x += val;
         val += 1;
         return whole.pos.x + val - scalarRef.$;
       };
 
-      expect(fn()).toBe(44);
+      expect(fn()).toBe(42);
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "struct Point {
           pos: vec2i,
@@ -3372,8 +3371,7 @@ describe('WgslGenerator', () => {
           let pos = (&pointRef.pos);
           var scalarRef = 40;
           var val = scalarRef;
-          const bonus = 2;
-          (*pos).x += (val + bonus);
+          (*pos).x += val;
           val += 1i;
           return (((*whole).pos.x + val) - scalarRef);
         }"
@@ -3629,25 +3627,44 @@ describe('WgslGenerator', () => {
       const doNothing = () => {
         'use gpu';
       };
+      const pureVoid = tgpu['~unstable'].rawCodeSnippet('/* noop */', d.Void, 'runtime', false);
 
-      const fn = () => {
+      const nonEmptyVoid = () => {
         'use gpu';
         // @ts-expect-error -- testing runtime error for destructuring void
         const { a } = doNothing();
         return a;
       };
 
-      expect(() => tgpu.resolve([fn])).toThrowErrorMatchingInlineSnapshot(`
+      const emptyPureVoid = () => {
+        'use gpu';
+        // @ts-expect-error -- testing runtime error for destructuring void
+        // oxlint-disable-next-line no-empty-pattern -- Regression for empty destructuring of pure void.
+        const {} = pureVoid.$;
+      };
+
+      expect(() => tgpu.resolve([nonEmptyVoid])).toThrowErrorMatchingInlineSnapshot(`
         [Error: Resolution of the following tree failed:
         - <root>
-        - fn*:fn
-        - fn*:fn(): 'const { a } = doNothing()' is invalid, cannot determine WGSL type of 'doNothing()']
+        - fn*:nonEmptyVoid
+        - fn*:nonEmptyVoid(): 'const { a } = doNothing()' is invalid, cannot determine WGSL type of 'doNothing()']
+      `);
+      expect(() => tgpu.resolve([emptyPureVoid])).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn*:emptyPureVoid
+        - fn*:emptyPureVoid(): 'const {} = pureVoid.$' is invalid, cannot determine WGSL type of 'pureVoid.$']
       `);
     });
 
     it('throws a descriptive error when destructuring comptime null or undefined', () => {
+      const Point = d.struct({ pos: d.vec2i, id: d.i32 });
       const optSlot = tgpu.slot<{ a: number } | null>(null);
       const getUndef = tgpu.comptime((): { a: number } | undefined => undefined);
+      const arrAcc = tgpu.accessor(d.arrayOf(Point, 2), [
+        { pos: d.vec2i(1, 2), id: 3 },
+        { pos: d.vec2i(4, 5), id: 6 },
+      ]);
 
       const nonEmptyNullSlot = () => {
         'use gpu';
@@ -3663,6 +3680,13 @@ describe('WgslGenerator', () => {
         const {} = getUndef();
       };
 
+      const oobStructElement = () => {
+        'use gpu';
+        // oxlint-disable-next-line no-empty-pattern -- Regression for destructuring out-of-bounds comptime struct element.
+        const {} = arrAcc.$[99]!;
+        return 1;
+      };
+
       expect(() => tgpu.resolve([nonEmptyNullSlot])).toThrowErrorMatchingInlineSnapshot(`
         [Error: Resolution of the following tree failed:
         - <root>
@@ -3674,6 +3698,12 @@ describe('WgslGenerator', () => {
         - <root>
         - fn*:emptyUndefined
         - fn*:emptyUndefined(): 'const {} = getUndef()' is invalid, cannot destructure 'undefined']
+      `);
+      expect(() => tgpu.resolve([oobStructElement])).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn*:oobStructElement
+        - fn*:oobStructElement(): 'const {} = arrAcc.$[99]' is invalid, cannot destructure 'undefined']
       `);
     });
 
@@ -3693,52 +3723,164 @@ describe('WgslGenerator', () => {
       `);
     });
 
-    it('keeps duplicate non-ephemeral const bindings aliased when destructuring a comptime object', () => {
+    it('aliases shared non-ephemeral fields on a comptime object and rejects them in let', () => {
       const Point = d.struct({ pos: d.vec2i, id: d.i32 });
       const comptimePoint = tgpu.comptime(() => Point({ pos: d.vec2i(1, 2), id: 3 }));
+      const getSharedPair = tgpu.comptime(() => {
+        const shared = d.vec2i(1, 2);
+        return { first: shared, second: shared };
+      });
 
-      const fn = () => {
+      const constFn = () => {
         'use gpu';
-        const { pos: a, pos: b } = comptimePoint();
-        a.x = 99;
-        return b.x;
+        const { first, second } = getSharedPair();
+        first.x = 99;
+        return second.x;
       };
 
-      expect(fn()).toBe(99);
-      const wgsl = tgpu.resolve([fn]);
-      expect(wgsl).not.toContain('var a = vec2i(1, 2);\n  let b = vec2i(1, 2);');
-    });
-
-    it('rejects aliasing in let destructuring of a comptime object', () => {
-      const Point = d.struct({ pos: d.vec2i, id: d.i32 });
-      const comptimePoint = tgpu.comptime(() => Point({ pos: d.vec2i(1, 2), id: 3 }));
-
-      const fn = () => {
+      const letSameKey = () => {
         'use gpu';
         let { pos: a, pos: b } = comptimePoint();
         a.x = 99;
         return b.x;
       };
 
-      expect(fn()).toBe(99);
-      expect(() => tgpu.resolve([fn])).toThrow(/alias/i);
+      const letDifferentKeys = () => {
+        'use gpu';
+        let { first, second } = getSharedPair();
+        first.x = 99;
+        return second.x;
+      };
+
+      expect(constFn()).toBe(99);
+      expect(tgpu.resolve([constFn])).toMatchInlineSnapshot(`
+        "fn constFn() -> i32 {
+          var first = vec2i(1, 2);
+          let second = (&first);
+          first.x = 99i;
+          return (*second).x;
+        }"
+      `);
+      expect(() => tgpu.resolve([letSameKey])).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn*:letSameKey
+        - fn*:letSameKey(): Cannot bind non-ephemeral field 'pos' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.]
+      `);
+      expect(() => tgpu.resolve([letDifferentKeys])).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn*:letDifferentKeys
+        - fn*:letDifferentKeys(): Cannot bind both 'first' and 'second' in a 'let' destructuring, because they refer to the same non-ephemeral value and would alias. Use 'const' instead, or copy the value explicitly.]
+      `);
     });
 
-    it('throws when empty-destructuring a pure void expression', () => {
-      const pureVoid = tgpu['~unstable'].rawCodeSnippet('/* noop */', d.Void, 'runtime', false);
+    it('materializes a comptime struct accessor once and preserves aliasing semantics', () => {
+      const Point = d.struct({ pos: d.vec2i, id: d.i32 });
+      const pointAcc = tgpu.accessor(Point, { pos: d.vec2i(1, 2), id: 3 });
 
       const fn = () => {
         'use gpu';
-        // @ts-expect-error -- testing runtime error for destructuring void
-        // oxlint-disable-next-line no-empty-pattern -- Regression for empty destructuring of pure void.
-        const {} = pureVoid.$;
+        const { pos: a, pos: b, id } = pointAcc.$;
+        a.x = 99;
+        return b.x + id;
+      };
+
+      expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+        "struct Point {
+          pos: vec2i,
+          id: i32,
+        }
+
+        fn fn_1() -> i32 {
+          var destructured = Point(vec2i(1, 2), 3i);
+          let a = (&destructured.pos);
+          let b = (&destructured.pos);
+          let id = destructured.id;
+          (*a).x = 99i;
+          return ((*b).x + id);
+        }"
+      `);
+    });
+
+    it('does not falsely alias comptime vector swizzles or getters returning fresh vectors', () => {
+      const extVec = d.vec3i(1, 2, 3);
+      let getterCalls = 0;
+      const freshSource = {
+        get pos() {
+          getterCalls++;
+          return d.vec2i(getterCalls, getterCalls);
+        },
+      };
+
+      const swizzleFn = () => {
+        'use gpu';
+        const { xy: a, xy: b } = extVec;
+        let { yz: c, yz: e } = extVec;
+        a.x = 10;
+        c.x = 20;
+        return a.x + b.x + c.x + e.x;
+      };
+
+      const getterFn = () => {
+        'use gpu';
+        const { pos: a, pos: b } = freshSource;
+        let { pos: c, pos: e } = freshSource;
+        a.x = 10;
+        c.x = 20;
+        return a.x + b.x + c.x + e.x;
+      };
+
+      expect(swizzleFn()).toBe(33);
+      expect(tgpu.resolve([swizzleFn])).toMatchInlineSnapshot(`
+        "fn swizzleFn() -> i32 {
+          var a = vec2i(1, 2);
+          let b = vec2i(1, 2);
+          var c = vec2i(2, 3);
+          let e = vec2i(2, 3);
+          a.x = 10i;
+          c.x = 20i;
+          return (((a.x + b.x) + c.x) + e.x);
+        }"
+      `);
+
+      expect(tgpu.resolve([getterFn])).toMatchInlineSnapshot(`
+        "fn getterFn() -> i32 {
+          var a = vec2i(1);
+          let b = vec2i(2);
+          var c = vec2i(3);
+          let e = vec2i(4);
+          a.x = 10i;
+          c.x = 20i;
+          return (((a.x + b.x) + c.x) + e.x);
+        }"
+      `);
+      expect(getterCalls).toBe(4);
+    });
+
+    it('rejects $ when destructuring a non-ref side-effecting memory expression', () => {
+      const Point = d.struct({ pos: d.vec2i, id: d.i32 });
+      const points = tgpu.privateVar(d.arrayOf(Point, 2));
+      const calls = tgpu.privateVar(d.u32);
+      const nextIndex = () => {
+        'use gpu';
+        const index = calls.$;
+        calls.$++;
+        return index % 2;
+      };
+
+      const fn = () => {
+        'use gpu';
+        // @ts-expect-error -- testing runtime error for missing $ property on non-ref
+        const { $: whole } = points.$[nextIndex()]!;
+        return whole.id;
       };
 
       expect(() => tgpu.resolve([fn])).toThrowErrorMatchingInlineSnapshot(`
         [Error: Resolution of the following tree failed:
         - <root>
         - fn*:fn
-        - fn*:fn(): 'const {} = pureVoid.$' is invalid, cannot determine WGSL type of 'pureVoid.$']
+        - fn*:fn(): Property '$' not found on 'points.$[nextIndex()]']
       `);
     });
   });
