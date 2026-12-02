@@ -165,6 +165,8 @@ The schema has to match the value the accessor reaches. When that value is an ar
 
 A region takes the usage flags of its buffer that its schema supports, and binds only its bytes: as a bind group entry, or through `region.as('uniform' | 'readonly' | 'mutable')`. Binding needs the region's offset to be a multiple of `minUniformBufferOffsetAlignment` or `minStorageBufferOffsetAlignment` (at most 256 bytes), otherwise it throws, so place bound regions with `d.align(256, ...)`. WebGPU tracks usage per whole buffer, so within one dispatch or render pass a region bound as writable storage can't share its buffer with read-only uses (a read-only storage or uniform binding of the buffer or of another region). Several writable regions of one buffer are fine as long as they don't overlap. `root.unwrap(region)` returns its exact `{ buffer, offset, size }` as a `GPUBufferBinding`, without the alignment check or rounding `size` up to a multiple of 4.
 
+Regions of buffers with the matching usage also work as vertex buffers, index buffers (`.withIndexBuffer()`) and indirect buffers. Offsets passed alongside a region count from its start.
+
 ### Shorthand "fixed" resources
 
 A fixed resource is bound wherever a shader references it, with no bind group:
