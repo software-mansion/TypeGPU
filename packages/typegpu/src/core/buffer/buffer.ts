@@ -31,6 +31,7 @@ import {
   mutable,
   readonly,
   uniform,
+  type BindableBuffer,
   type TgpuMutable,
   type TgpuReadonly,
   type TgpuUniform,
@@ -96,14 +97,19 @@ type LiteralToUsageType<T extends UsageLiteral> = T extends 'uniform'
           ? IndirectFlag
           : never;
 
-type ViewUsages<TBuffer extends TgpuBuffer<BaseData>> =
+export type ViewUsages<
+  TBuffer extends { readonly usableAsUniform: boolean; readonly usableAsStorage: boolean },
+> =
   | (boolean extends TBuffer['usableAsUniform'] ? never : 'uniform')
   | (boolean extends TBuffer['usableAsStorage'] ? never : 'readonly' | 'mutable');
 
-type UsageTypeToBufferBinding<TData extends BaseData> = {
-  uniform: TgpuUniform<TData>;
-  mutable: TgpuMutable<TData>;
-  readonly: TgpuReadonly<TData>;
+export type UsageTypeToBufferBinding<
+  TData extends BaseData,
+  TBuffer extends BindableBuffer<TData> = TgpuBuffer<TData>,
+> = {
+  uniform: TgpuUniform<TData, TBuffer & UniformFlag>;
+  mutable: TgpuMutable<TData, TBuffer & StorageFlag>;
+  readonly: TgpuReadonly<TData, TBuffer & StorageFlag>;
 };
 
 const usageToUsageConstructor = { uniform, mutable, readonly };
