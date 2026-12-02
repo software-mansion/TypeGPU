@@ -40,7 +40,7 @@ const COI_PATHS = ['/TypeGPU/translator', '/TypeGPU/benchmark', '/TypeGPU/exampl
  *
  * Documents outside of `COI_PATHS` are left alone, since Safari doesn't support
  * `COEP: credentialless`, and `require-corp` blocks third-party embeds (e.g. YouTube).
- * @returns {import('vite').Plugin}
+ * @returns {Extract<NonNullable<import('astro').ViteUserConfig['plugins']>[number], { name: string }>}
  */
 const crossOriginIsolationHeaders = () => ({
   name: 'cross-origin-isolation-headers',

@@ -109,7 +109,9 @@ if (typeof window === 'undefined') {
             once: true,
           },
         );
-        navigator.serviceWorker.getRegistration().then((registration) => registration?.update());
+        void navigator.serviceWorker
+          .getRegistration()
+          .then((registration) => registration?.update());
       }
       return;
     }
