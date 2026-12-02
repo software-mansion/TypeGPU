@@ -1,5 +1,6 @@
-import { describe, expect } from 'vitest';
+import { describe, expect, expectTypeOf } from 'vitest';
 import { d, tgpu } from 'typegpu';
+import type { StorageFlag, TgpuBufferRegion, UniformFlag } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
 const Boid = d.struct({
@@ -74,6 +75,27 @@ describe('tgpu.bufferRegion', () => {
       `[Error: Cannot navigate the loose schema of buffer 'colors' with an accessor. Pass { offsetBytes } instead.]`,
     );
   });
+
+  it('takes its usage flags from the buffer', ({ root }) => {
+    const storage = root.createBuffer(Scene).$usage('storage');
+    const uniform = root.createBuffer(Scene).$usage('uniform');
+
+    const storageRegion = tgpu.bufferRegion(storage, Boid, (scene) => scene.boids[0]);
+    const uniformRegion = tgpu.bufferRegion(uniform, Boid, (scene) => scene.boids[0]);
+
+    expectTypeOf(storageRegion).toEqualTypeOf<TgpuBufferRegion<typeof Boid> & StorageFlag>();
+    expectTypeOf(uniformRegion).toEqualTypeOf<TgpuBufferRegion<typeof Boid> & UniformFlag>();
+    const pool = root.createBuffer(d.arrayOf(d.u32, 16)).$usage('storage');
+    const positions = d.disarrayOf(d.float32x3, 4);
+    expectTypeOf(tgpu.bufferRegion(pool, positions, { offsetBytes: 0 })).toEqualTypeOf<
+      TgpuBufferRegion<typeof positions>
+    >();
+    expectTypeOf(tgpu.bufferRegion(pool, d.vec2u, { offsetBytes: 0 })).toEqualTypeOf<
+      TgpuBufferRegion<d.Vec2u> & StorageFlag
+    >();
+    // @ts-expect-error: the buffer is not usable as a uniform
+    expect(() => storageRegion.as('uniform')).toThrow();
+  });
 });
 
 describe('buffer region IO', () => {
@@ -147,6 +169,92 @@ describe('buffer region IO', () => {
       words.copyFrom(tgpu.bufferRegion(source, d.arrayOf(d.u32, 2), { offsetBytes: 0 })),
     ).toThrowErrorMatchingInlineSnapshot(
       `[Error: Cannot copy 12 bytes into buffer 'words' from a region of 8 bytes.]`,
+    );
+  });
+});
+
+describe('binding buffer regions', () => {
+  const Frame = d.struct({
+    time: d.f32,
+    boids: d.align(256, d.arrayOf(Boid, 10)),
+  });
+
+  it('binds only its bytes in bind groups and as a fixed resource', ({ root, device }) => {
+    const buffer = root.createBuffer(Frame).$usage('storage');
+    const nextBuffer = root.createBuffer(Frame).$usage('storage');
+    const boids = tgpu.bufferRegion(buffer, d.arrayOf(Boid, 10), (frame) => frame.boids);
+    const nextBoids = tgpu
+      .bufferRegion(nextBuffer, d.arrayOf(Boid, 10), (frame) => frame.boids)
+      .$name('nextBoids');
+    const mutableBoids = nextBoids.as('mutable');
+    const layout = tgpu.bindGroupLayout({
+      boids: { storage: d.arrayOf(Boid, 10) },
+      mutableBoids: { storage: d.arrayOf(Boid, 10), access: 'mutable' },
+    });
+
+    root.unwrap(root.createBindGroup(layout, { boids, mutableBoids }));
+    () =>
+      root.createBindGroup(layout, {
+        // @ts-expect-error: the layout expects an array of boids
+        boids: tgpu.bufferRegion(buffer, Boid, { offsetBytes: 256 }),
+      });
+
+    const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      mutableBoids.$[0]!.velocity *= 0.5;
+    });
+    const pipeline = root.createComputePipeline({ compute: main });
+    pipeline.dispatchWorkgroups(1);
+
+    expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
+      "struct Boid {
+        position: vec2f,
+        velocity: vec2f,
+      }
+
+      @group(0) @binding(0) var<storage, read_write> nextBoids: array<Boid, 10>;
+
+      @compute @workgroup_size(1) fn main() {
+        nextBoids[0i].velocity *= 0.5;
+      }"
+    `);
+    const region = { buffer: root.unwrap(buffer), offset: 256, size: 160 };
+    const nextRegion = { buffer: root.unwrap(nextBuffer), offset: 256, size: 160 };
+    expect(device.mock.createBindGroup.mock.calls.map(([desc]) => desc.entries)).toStrictEqual([
+      [
+        { binding: 0, resource: region },
+        { binding: 1, resource: nextRegion },
+      ],
+      [{ binding: 0, resource: nextRegion }],
+    ]);
+  });
+
+  it("binds only at offsets the device's alignment allows", ({ root, device }) => {
+    const buffer = root.createBuffer(Scene).$usage('uniform').$name('scene');
+    const third = tgpu.bufferRegion(buffer, Boid, (scene) => scene.boids[2]).$name('third');
+    const layout = tgpu.bindGroupLayout({ boid: { uniform: Boid } });
+
+    expect(() =>
+      root.unwrap(root.createBindGroup(layout, { boid: third })),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Cannot bind region 'third' of buffer 'scene' as a uniform buffer: its offset (40 bytes) is not a multiple of minUniformBufferOffsetAlignment (256 bytes on this device). Place the region at a multiple of 256 bytes (e.g. wrap its struct member in d.align(256, ...)), or bind the whole buffer and read the region through it.]`,
+    );
+
+    Object.assign(device.mock.limits, { minUniformBufferOffsetAlignment: 8 });
+    root.unwrap(root.createBindGroup(layout, { boid: third }));
+    expect(device.mock.createBindGroup.mock.lastCall?.[0].entries).toStrictEqual([
+      { binding: 0, resource: { buffer: root.unwrap(buffer), offset: 40, size: 16 } },
+    ]);
+  });
+
+  it('unwraps to a GPUBufferBinding', ({ root }) => {
+    const buffer = root.createBuffer(Scene).$usage('storage');
+    const third = tgpu.bufferRegion(buffer, Boid, (scene) => scene.boids[2]).$name('third');
+
+    expect(root.unwrap(third)).toStrictEqual({ buffer: root.unwrap(buffer), offset: 40, size: 16 });
+    // @ts-expect-error: region bindings do not unwrap to a GPUBuffer
+    expect(() => root.unwrap(third.as('readonly'))).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Cannot unwrap the readonly binding of region 'third' into a GPUBuffer. Unwrap the region to get its GPUBufferBinding.]`,
     );
   });
 });

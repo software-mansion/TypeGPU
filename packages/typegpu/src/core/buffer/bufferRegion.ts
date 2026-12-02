@@ -3,16 +3,23 @@ import { isDisarray, isUnstruct, undecorate, type AnyData } from '../../data/dat
 import { navigateSchema } from '../../data/offsetUtils.ts';
 import { schemasEqualStructurally } from '../../data/schemasEqual.ts';
 import { sizeOf } from '../../data/sizeOf.ts';
-import { isWgslArray, type AnyWgslData, type BaseData } from '../../data/wgslTypes.ts';
+import { isWgslArray, isWgslData, type AnyWgslData, type BaseData } from '../../data/wgslTypes.ts';
 import { roundUp } from '../../mathUtils.ts';
 import { getName, setName } from '../../shared/meta.ts';
 import type { Infer, InferInput, InferPatch, MemIdentity } from '../../shared/repr.ts';
 import { $internal, $soul } from '../../shared/symbols.ts';
 import type { TgpuCommandEncoder } from '../commandEncoder/commandEncoder.ts';
-import type { BufferWriteOptions, TgpuBuffer } from './buffer.ts';
+import type {
+  BufferWriteOptions,
+  TgpuBuffer,
+  UsageTypeToBufferBinding,
+  ViewUsages,
+} from './buffer.ts';
+import { mutable, readonly, uniform } from './bufferBinding.ts';
 import {
   isBufferRegion,
   type BufferRegionOptions,
+  type InheritedUsageFlags,
   type RegionAccessorResult,
   type TgpuBufferRegion,
   type TgpuBufferRegionSoul,
@@ -24,7 +31,8 @@ import {
 
 /**
  * Creates a typed region of `buffer` at the value the accessor navigates to. The region
- * reads, writes, clears and copies only its own bytes.
+ * reads, writes, clears, copies and binds only its own bytes, and takes the usage flags of
+ * `buffer` that its schema supports.
  *
  * The schema has to match that value. When the value is an array, an array schema can also
  * cover a prefix of it. When it is an item of an array, an array schema can cover a run of
@@ -42,14 +50,14 @@ export function bufferRegion<TBuffer extends TgpuBuffer<BaseData>, TRegion exten
   buffer: TBuffer,
   schema: TRegion,
   accessor: (data: Infer<TBuffer['dataType']>) => NoInfer<RegionAccessorResult<TRegion>>,
-): TgpuBufferRegion<TRegion>;
+): TgpuBufferRegion<TRegion> & InheritedUsageFlags<TBuffer, TRegion>;
 /**
  * Creates a typed region that starts `offsetBytes` bytes into `buffer` (0 by default).
  * The caller is responsible for the bytes there holding data laid out as the schema.
  *
  * @example
  * ```ts
- * const pool = root.createBuffer(d.arrayOf(d.u32, 1024));
+ * const pool = root.createBuffer(d.arrayOf(d.u32, 1024)).$usage('vertex', 'index');
  * const vertices = tgpu.bufferRegion(pool, d.arrayOf(Vertex, 24), { offsetBytes: 256 });
  * ```
  */
@@ -57,7 +65,7 @@ export function bufferRegion<TBuffer extends TgpuBuffer<BaseData>, TRegion exten
   buffer: TBuffer,
   schema: TRegion,
   options?: BufferRegionOptions,
-): TgpuBufferRegion<TRegion>;
+): TgpuBufferRegion<TRegion> & InheritedUsageFlags<TBuffer, TRegion>;
 export function bufferRegion(
   buffer: TgpuBuffer<BaseData>,
   schema: AnyData,
@@ -170,6 +178,38 @@ function copySource(
   return [sourceBuffer, sourceOffset];
 }
 
+/** Validates region offsets here, since WebGPU reports misaligned ones asynchronously and unnamed */
+export function bufferBindingOf(
+  target: TgpuBuffer<BaseData> | TgpuBufferRegion<BaseData>,
+  usage: 'uniform' | 'storage',
+): GPUBufferBinding {
+  if (!isBufferRegion(target)) {
+    return { buffer: target.buffer };
+  }
+
+  const parent = target.buffer;
+  const limits = parent[$soul].device.limits;
+  const [limitName, alignment] =
+    usage === 'uniform'
+      ? (['minUniformBufferOffsetAlignment', limits?.minUniformBufferOffsetAlignment] as const)
+      : (['minStorageBufferOffsetAlignment', limits?.minStorageBufferOffsetAlignment] as const);
+  const required = alignment ?? 256;
+
+  if (target.offset % required !== 0) {
+    throw new Error(
+      `Cannot bind region '${getName(target) ?? '<unnamed>'}' of buffer '${getName(parent) ?? '<unnamed>'}' as a ${usage} buffer: its offset (${target.offset} bytes) is not a multiple of ${limitName} (${required} bytes on this device). Place the region at a multiple of ${required} bytes (e.g. wrap its struct member in d.align(${required}, ...)), or bind the whole buffer and read the region through it.`,
+    );
+  }
+
+  const size = Math.min(
+    roundUp(target.size, 4),
+    roundUp(sizeOf(parent.dataType), 4) - target.offset,
+  );
+  return { buffer: parent.buffer, offset: target.offset, size };
+}
+
+const usageToBindingConstructor = { uniform, mutable, readonly };
+
 class TgpuBufferRegionImpl<TData extends BaseData> implements TgpuBufferRegion<TData> {
   readonly [$internal]: TgpuBufferRegion<TData>[typeof $internal] = {
     copySource: (destination, size) => copySource(this, destination, size),
@@ -207,9 +247,26 @@ class TgpuBufferRegionImpl<TData extends BaseData> implements TgpuBufferRegion<T
     return this.buffer.destroyed;
   }
 
+  get usableAsUniform(): boolean {
+    return this.buffer.usableAsUniform && isWgslData(this.dataType);
+  }
+
+  get usableAsStorage(): boolean {
+    return this.buffer.usableAsStorage && isWgslData(this.dataType);
+  }
+
   $name(label: string): this {
     setName(this, label);
     return this;
+  }
+
+  as<T extends ViewUsages<this>>(
+    usage: T,
+  ): UsageTypeToBufferBinding<TData, TgpuBufferRegion<TData>>[T] {
+    return usageToBindingConstructor[usage](this as never) as UsageTypeToBufferBinding<
+      TData,
+      TgpuBufferRegion<TData>
+    >[T];
   }
 
   write(data: InferInput<TData>, options?: BufferWriteOptions): void;

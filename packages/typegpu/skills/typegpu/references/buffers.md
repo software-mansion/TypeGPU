@@ -163,6 +163,8 @@ const boid = await thirdBoid.read();
 
 The schema has to match the value the accessor reaches. When that value is an array, an array schema can also cover a prefix of it. When it is an item of an array, an array schema can cover a run of items starting there. To reinterpret bytes, or to reach into a loose schema (`d.unstruct`, `d.disarrayOf`), pass `{ offsetBytes }` instead of an accessor, and the bytes there have to hold data laid out as the schema. A region needs a fixed-size schema. Copies within one buffer throw, including between a buffer and one of its regions (WebGPU forbids one buffer as both copy source and destination).
 
+A region takes the usage flags of its buffer that its schema supports, and binds only its bytes: as a bind group entry, or through `region.as('uniform' | 'readonly' | 'mutable')`. Binding needs the region's offset to be a multiple of `minUniformBufferOffsetAlignment` or `minStorageBufferOffsetAlignment` (at most 256 bytes), otherwise it throws, so place bound regions with `d.align(256, ...)`. WebGPU tracks usage per whole buffer, so within one pass a region bound as writable storage can't share its buffer with read-only bindings. Several writable regions of one buffer are fine as long as they don't overlap. `root.unwrap(region)` returns its exact `{ buffer, offset, size }` as a `GPUBufferBinding`, without the alignment check or rounding `size` up to 4.
+
 ### Shorthand "fixed" resources
 
 A fixed resource is bound wherever a shader references it, with no bind group:
@@ -173,7 +175,7 @@ const configUniform    = root.createUniform(Config);                     // var<
 const bufReadonly      = root.createReadonly(d.arrayOf(d.f32, N));       // var<storage, read>
 ```
 
-Each takes the same optional second argument as `createBuffer` (initial value, initializer callback or an existing `GPUBuffer`). On the CPU a binding has `.write`, `.patch` and `.read`; `.buffer` is its `TgpuBuffer`, for `copyFrom`, `clear` and `destroy`.
+Each takes the same optional second argument as `createBuffer` (initial value, initializer callback or an existing `GPUBuffer`). On the CPU a binding has `.write`, `.patch` and `.read`; `.buffer` is the `TgpuBuffer` it binds (a `TgpuBufferRegion` for a binding of a region), for `copyFrom`, `clear` and `destroy`.
 
 Shaders read them through `particlesMutable.$`, `configUniform.$`. TypeGPU puts them in an automatic catch-all bind group, and each entry is visible only to the shader stages that use it, so it counts only towards those stages' limits (`maxStorageBuffersPerShaderStage`, ...). Prefer fixed resources by default; switch to manual bind groups to swap resources per frame, manage `@group` indices, or share layouts across pipelines.
 

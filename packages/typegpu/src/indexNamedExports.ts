@@ -107,6 +107,7 @@ export type {
   TgpuBufferUniform,
 } from './core/buffer/bufferUsage.ts';
 export type {
+  BindableBuffer,
   TgpuBufferBinding,
   TgpuMutable,
   TgpuReadonly,

@@ -539,10 +539,8 @@ export function isUsableAsIndex<T extends TgpuBuffer<BaseData>>(
   return !!buffer.usableAsIndex;
 }
 
-export function isUsableAsUniform<T extends TgpuBuffer<BaseData>>(
-  buffer: T,
-): buffer is T & UniformFlag {
-  return !!buffer.usableAsUniform;
+export function isUsableAsUniform<T>(value: T): value is T & UniformFlag {
+  return !!(value as UniformFlag | undefined)?.usableAsUniform;
 }
 
 export function isUsableAsStorage<T>(value: T): value is T & StorageFlag {
