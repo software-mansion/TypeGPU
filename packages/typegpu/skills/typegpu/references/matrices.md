@@ -75,11 +75,11 @@ function updateCamera(eye: Float32Array, target: Float32Array, up: Float32Array,
   mat4.invert(view, viewInv);
   mat4.perspective(Math.PI / 4, aspect, 0.1, 1000, proj);
   mat4.invert(proj, projInv);
-  cameraBuffer.write(raw.buffer);
+  cameraBuffer.write(raw);
 }
 ```
 
-- For struct schemas, `.write()` accepts a record or an `ArrayBuffer`: pass `raw.buffer`, not the `Float32Array` view (vector/matrix/array schemas accept TypedArrays directly).
+- `.write()` copies a TypedArray's bytes verbatim for any schema, so `raw` has to follow the WGSL layout of the struct.
 - To update one field, recompute into its array and `cameraBuffer.patch({ view })`.
 - `mat4x4f` subarrays `(0,16)`, `(16,32)`, ... align cleanly. Around `vec3f` and `mat3x3f` fields follow the WGSL layout: a `vec3f` takes 3 floats but aligns to 4, so a following `f32` fills its fourth slot, and each `mat3x3f` column takes 4 floats.
 - Take byte sizes and offsets from `d.sizeOf(Schema)` and `d.memoryLayoutOf(Schema, (s) => s.field).offset` rather than hardcoding them.
