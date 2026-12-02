@@ -10,6 +10,7 @@ import { sizeOf } from './sizeOf.ts';
 import { fallthroughCopyOrigin, snip } from './snippet.ts';
 import type { AnyWgslData, Decorated, Location, WgslArray } from './wgslTypes.ts';
 import { isDecorated, isLocationAttrib } from './wgslTypes.ts';
+import { arrayNodeOf, defineLazyWgsirNode } from './wgsirNode.ts';
 
 // ----------
 // Public API
@@ -163,3 +164,7 @@ const WgslArrayImpl = {
 
 // Schemas are still functions, so they should keep `call`, `apply`, `bind`, etc.
 Object.setPrototypeOf(WgslArrayImpl, Function.prototype);
+
+defineLazyWgsirNode(WgslArrayImpl as unknown as WgslArray, (array) =>
+  arrayNodeOf(array.elementType, array.elementCount),
+);

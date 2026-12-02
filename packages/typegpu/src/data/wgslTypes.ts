@@ -2,6 +2,7 @@
 // type no matter what. Seems like a bug in tsdown.
 // oxlint-disable-next-line no-unassigned-import
 import 'tsover-runtime';
+import * as wgsir from '#wgsir';
 import type { TgpuNamable } from '../shared/meta.ts';
 import type {
   ExtractInvalidSchemaError,
@@ -163,11 +164,12 @@ export interface Void extends BaseData {
 }
 export const Void = {
   [$internal]: {},
+  '~wgsir': wgsir.voidType,
   type: 'void',
   toString() {
     return 'void';
   },
-} as Void;
+} as unknown as Void;
 
 // #region Instance Types
 

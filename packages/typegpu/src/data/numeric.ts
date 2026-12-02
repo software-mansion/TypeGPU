@@ -1,3 +1,4 @@
+import * as wgsir from '#wgsir';
 import { $internal } from '../shared/symbols.ts';
 import {
   isBool,
@@ -69,6 +70,7 @@ const boolCast = callableSchema({
  */
 export const bool: Bool = Object.assign(boolCast, {
   [$internal]: {},
+  '~wgsir': wgsir.bool,
   type: 'bool',
 }) as unknown as Bool;
 
@@ -120,6 +122,7 @@ const u32Cast = callableSchema({
  */
 export const u32: U32 = Object.assign(u32Cast, {
   [$internal]: {},
+  '~wgsir': wgsir.u32,
   type: 'u32',
 }) as unknown as U32;
 
@@ -163,6 +166,7 @@ export const u16: U16 = {
  */
 export const i32: I32 = Object.assign(i32Cast, {
   [$internal]: {},
+  '~wgsir': wgsir.i32,
   type: 'i32',
 }) as unknown as I32;
 
@@ -199,6 +203,7 @@ const f32Cast = callableSchema({
  */
 export const f32: F32 = Object.assign(f32Cast, {
   [$internal]: {},
+  '~wgsir': wgsir.f32,
   type: 'f32',
 }) as unknown as F32;
 
@@ -343,23 +348,26 @@ const f16Cast = callableSchema({
  */
 export const f16: F16 = Object.assign(f16Cast, {
   [$internal]: {},
+  '~wgsir': wgsir.f16,
   type: 'f16',
 }) as unknown as F16;
 
 export const abstractInt = {
   [$internal]: {},
+  '~wgsir': wgsir.abstractInt,
   type: 'abstractInt',
   toString() {
     return 'abstractInt';
   },
   concretized: i32,
-} as AbstractInt;
+} as unknown as AbstractInt;
 
 export const abstractFloat = {
   [$internal]: {},
+  '~wgsir': wgsir.abstractFloat,
   type: 'abstractFloat',
   toString() {
     return 'abstractFloat';
   },
   concretized: f32,
-} as AbstractFloat;
+} as unknown as AbstractFloat;
