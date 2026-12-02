@@ -28,10 +28,10 @@ const stripFalsy = (items) =>
 const DEV = import.meta.env.DEV;
 
 /**
- * Pages that need cross-origin isolation, for SharedArrayBuffer (required by '@rolldown/browser').
- * Keep in sync with `COI_PATHS` in `public/coi-serviceworker.js`.
+ * Pages that need cross-origin isolation. See `COI_PATHS` in `public/coi-serviceworker.js` for why each is here.
+ * Keep the two in sync.
  */
-const COI_PATHS = ['/TypeGPU/translator'];
+const COI_PATHS = ['/TypeGPU/translator', '/TypeGPU/benchmark', '/TypeGPU/examples'];
 
 /**
  * Required for '@rolldown/browser' to work in dev mode.
