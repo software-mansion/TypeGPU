@@ -27,6 +27,42 @@ const stripFalsy = (items) =>
 
 const DEV = import.meta.env.DEV;
 
+/**
+ * Pages that need cross-origin isolation, for SharedArrayBuffer (required by '@rolldown/browser').
+ * Keep in sync with `COI_PATHS` in `public/coi-serviceworker.js`.
+ */
+const COI_PATHS = ['/TypeGPU/translator'];
+
+/**
+ * Required for '@rolldown/browser' to work in dev mode.
+ * Since the service worker is hosted on the /TypeGPU path,
+ * fetches from /@fs/ fail due to CORS. This fixes that.
+ *
+ * Documents outside of `COI_PATHS` are left alone, since Safari doesn't support
+ * `COEP: credentialless`, and `require-corp` blocks third-party embeds (e.g. YouTube).
+ * @returns {import('vite').Plugin}
+ */
+const crossOriginIsolationHeaders = () => ({
+  name: 'cross-origin-isolation-headers',
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      // `req.url` has the base stripped by Astro, `originalUrl` doesn't.
+      const pathname = (req.originalUrl ?? req.url ?? '').split('?')[0];
+      const dest = req.headers['sec-fetch-dest'];
+      const isDocument = dest === 'document' || dest === 'iframe';
+      const needsIsolation = COI_PATHS.some(
+        (path) => pathname === path || pathname.startsWith(`${path}/`),
+      );
+
+      if (!isDocument || needsIsolation) {
+        res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+        res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+      }
+      next();
+    });
+  },
+});
+
 const sidebar = stripFalsy([
   {
     label: 'Why TypeGPU?',
@@ -276,15 +312,6 @@ In 'use gpu' functions:
 export default defineConfig({
   site: 'https://docs.swmansion.com',
   base: 'TypeGPU',
-  server: {
-    // Required for '@rolldown/browser' to work in dev mode.
-    // Since the service worker is hosted on the /TypeGPU path,
-    // fetches from /@fs/ fail due to CORS. This fixes that.
-    headers: {
-      'Cross-Origin-Embedder-Policy': 'require-corp',
-      'Cross-Origin-Opener-Policy': 'same-origin',
-    },
-  },
   markdown: {
     remarkPlugins: [remarkMath],
     rehypePlugins: [rehypeMathJax],
@@ -303,6 +330,7 @@ export default defineConfig({
     },
     // Allowing query params, for invalidation
     plugins: [
+      crossOriginIsolationHeaders(),
       wasm(),
       tailwindVite(),
       typegpu({ include: [/\.m?[jt]sx?/] }),

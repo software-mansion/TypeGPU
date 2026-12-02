@@ -3,6 +3,17 @@
 // This service worker is responsible for intercepting fetch requests to
 // assets hosted on the same origin, and attaching CORS headers that
 // allow SharedArrayBuffer to function (required by @rolldown/browser).
+//
+// Modified: cross-origin isolation is only applied to pages that need it (see
+// `COI_PATHS`, keep in sync with `astro.config.mjs`). Safari supports neither `COEP: credentialless` nor
+// `<iframe credentialless>`, so isolating every page falls back to `require-corp`,
+// which blocks third-party embeds like the YouTube videos on the landing page.
+
+const COI_PATHS = ['/TypeGPU/translator'];
+
+function requiresCrossOriginIsolation(pathname) {
+  return COI_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
+}
 
 let coepCredentialless = false;
 if (typeof window === 'undefined') {
@@ -33,6 +44,11 @@ if (typeof window === 'undefined') {
   self.addEventListener('fetch', (event) => {
     const r = event.request;
     if (r.cache === 'only-if-cached' && r.mode !== 'same-origin') {
+      return;
+    }
+
+    // Pages that don't need cross-origin isolation are served untouched.
+    if (r.mode === 'navigate' && !requiresCrossOriginIsolation(new URL(r.url).pathname)) {
       return;
     }
 
@@ -70,6 +86,10 @@ if (typeof window === 'undefined') {
   });
 } else {
   (() => {
+    if (!requiresCrossOriginIsolation(window.location.pathname)) {
+      return;
+    }
+
     const reloadedBySelf = window.sessionStorage.getItem('coiReloadedBySelf');
     window.sessionStorage.removeItem('coiReloadedBySelf');
     const coepDegrading = reloadedBySelf === 'coepdegrade';
