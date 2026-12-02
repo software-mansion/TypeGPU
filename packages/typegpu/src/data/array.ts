@@ -3,6 +3,8 @@ import { WgslTypeError } from '../errors.ts';
 import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../shared/symbols.ts';
 import { tryConvertSnippet } from '../tgsl/conversion.ts';
 import { ArrayExpression } from '../tgsl/generationHelpers.ts';
+import { isWgslBuffer } from './buffer.ts';
+import { undecorate } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
 import { sizeOf } from './sizeOf.ts';
 import { fallthroughCopyOrigin, snip } from './snippet.ts';
@@ -62,6 +64,10 @@ export const arrayOf: TgpuComptime<WgslArrayConstructor> = comptime(((
   elementType: AnyWgslData,
   elementCount?: number,
 ) => {
+  const inner = undecorate(elementType);
+  if (isWgslBuffer(inner)) {
+    throw new Error(`Cannot create an array of d.${inner}, buffers can only be whole variables.`);
+  }
   if (isDecorated(elementType) && !elementType.attribs.every(isLocationAttrib)) {
     throw new Error(
       'Arrays cannot hold decorated types other than @location. Wrap it in a struct instead, e.g. d.arrayOf(d.struct({ value: d.align(16, d.u32) }), n).',
