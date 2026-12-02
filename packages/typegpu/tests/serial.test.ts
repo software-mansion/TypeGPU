@@ -84,15 +84,12 @@ describe('resource snapshot protocol', () => {
     expect(restored.usableAsIndirect).toBe(true);
     expect(root.unwrap(restored)).toBe(rawBuffer);
 
-    const region = roundTrip(
-      tgpu.bufferRegion(buffer, d.u32, (values) => values[1]),
-      root,
-    );
-    expect([root.unwrap(region.buffer), region.offset, region.size]).toStrictEqual([
-      rawBuffer,
-      4,
-      4,
-    ]);
+    const region = tgpu.bufferRegion(buffer, d.u32, (values) => values[1]);
+    expect(root.unwrap(roundTrip(region, root))).toStrictEqual({
+      buffer: rawBuffer,
+      offset: 4,
+      size: 4,
+    });
 
     const uniform = root.createUniform(d.vec2f, d.vec2f(1, 2));
     const restoredUniform = roundTrip(uniform, root);
