@@ -1,7 +1,11 @@
 import cs from 'classnames';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { SLIDE_CHANGE_EVENT } from '../plums/events.ts';
-import { DitherTransition, type DitherTransitionState } from './DitherTransition.tsx';
+import {
+  DitherTransition,
+  type DitherTransitionState,
+  prepareDitherTransition,
+} from './DitherTransition.tsx';
 import type { ShowcaseProject } from './projects.ts';
 
 /** A project with its image already processed into the banner and thumbnail sizes */
@@ -94,6 +98,14 @@ export default function ShowcaseCarousel({ categoryKey, projects, intervalMs = 7
     observer.observe(root);
     return () => observer.disconnect();
   }, []);
+
+  // Getting the GPU ready once the carousel shows up, so the first transition doesn't wait for it
+  useEffect(() => {
+    if (!inView || stopped) return;
+    prepareDitherTransition().catch(() => {
+      // Transitions fall back to swapping the covers
+    });
+  }, [inView, stopped]);
 
   // Keeping the active thumbnail visible in the grid when it scrolls, without scrolling the page
   useEffect(() => {
