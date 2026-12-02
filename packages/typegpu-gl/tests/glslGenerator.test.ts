@@ -1458,7 +1458,7 @@ describe('GlslGenerator - GL syntax', () => {
   });
 });
 
-describe('GlslGenerator - object destructuring', () => {
+describe('object destructuring', () => {
   it('destructures local structs and d.ref without copying', () => {
     const Point = d.struct({ pos: d.vec2i, id: d.i32 });
 

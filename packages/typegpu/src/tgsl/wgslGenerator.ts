@@ -1531,9 +1531,6 @@ Try 'return ${typeStr}(${str});' instead.
     ) {
       // Read fields directly to avoid copying large structs, creating unnecessary temporaries,
       // or turning WGSL `const` bindings into `let` bindings.
-    } else if (props.length === 0 && !source.possibleSideEffects) {
-      // Example: `const {} = a`
-      // Empty pattern with no side effects needs no generated code.
     } else {
       // Ephemeral or side-effecting source: evaluate once into a temporary `const` binding
       // (a pointer for addressable memory with side effects, or a local value for rvalues).

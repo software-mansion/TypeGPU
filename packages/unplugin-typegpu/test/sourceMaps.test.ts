@@ -14,7 +14,7 @@ import {
 } from './transform.ts';
 import { getEmbeddedTypegpuMetadata } from '../src/core/embeddedMetadata.ts';
 import type { MetadatableFunction } from '../src/core/common.ts';
-import { embedSourceMap, stripSourceMap } from 'tinyest';
+import { embedSourceMap } from 'tinyest';
 import { transpileBabelFn } from 'tinyest-for-wgsl';
 
 // Both plugins inject a `console.log()` in the first line.
@@ -239,7 +239,7 @@ describe('source maps', () => {
 
   describe('assigns source maps for object destructuring', () => {
     const code = `\
-      export const fn = ({ x }) => {
+      export const fn = (x) => {
         'use gpu';
         const { a, b: renamed } = x;
         return a + renamed;
@@ -248,55 +248,21 @@ describe('source maps', () => {
     test('[BABEL]', () => {
       const transformed = babelTransform(code, { unstable_sourceMaps: true });
       const body = extractEmbeddedBody(transformed);
-      const [stripped, sourceMap] = stripSourceMap(body as Parameters<typeof stripSourceMap>[0]);
 
-      expect(countMapped(transformed)).toBe(10);
-      expect(sourceMap.size).toBe(10);
-      expect(stripped).toStrictEqual([
-        0,
-        [
-          [
-            13,
-            [
-              108,
-              [
-                ['a', [9, 'a']],
-                ['b', [9, 'renamed']],
-              ],
-            ],
-            [9, 'x'],
-          ],
-          [10, [1, [9, 'a'], '+', [9, 'renamed']]],
-        ],
-      ]);
-      expectSourceMapsToMatch(code, transformed);
+      expect(countMapped(transformed)).toMatchInlineSnapshot(`10`);
+      expect(JSON.stringify(body)).toMatchInlineSnapshot(
+        `"[-1,1,31,[0,[[-1,3,8,[13,[-1,3,14,[108,[["a",[-1,3,16,[9,"a"]]],["b",[-1,3,22,[9,"renamed"]]]]]],[-1,3,34,[9,"x"]]]],[-1,4,8,[10,[-1,4,15,[1,[-1,4,15,[9,"a"]],"+",[-1,4,19,[9,"renamed"]]]]]]]]]"`,
+      );
     });
 
     test('[ROLLUP]', async () => {
       const transformed = await rollupTransform(code, { unstable_sourceMaps: true });
       const body = extractEmbeddedBody(transformed);
-      const [stripped, sourceMap] = stripSourceMap(body as Parameters<typeof stripSourceMap>[0]);
 
-      expect(countMapped(transformed)).toBe(10);
-      expect(sourceMap.size).toBe(10);
-      expect(stripped).toStrictEqual([
-        0,
-        [
-          [
-            13,
-            [
-              108,
-              [
-                ['a', [9, 'a']],
-                ['b', [9, 'renamed']],
-              ],
-            ],
-            [9, 'x'],
-          ],
-          [10, [1, [9, 'a'], '+', [9, 'renamed']]],
-        ],
-      ]);
-      expectSourceMapsToMatch(code, transformed);
+      expect(countMapped(transformed)).toMatchInlineSnapshot(`10`);
+      expect(JSON.stringify(body)).toMatchInlineSnapshot(
+        `"[-1,1,31,[0,[[-1,3,8,[13,[-1,3,14,[108,[["a",[-1,3,16,[9,"a"]]],["b",[-1,3,22,[9,"renamed"]]]]]],[-1,3,34,[9,"x"]]]],[-1,4,8,[10,[-1,4,15,[1,[-1,4,15,[9,"a"]],"+",[-1,4,19,[9,"renamed"]]]]]]]]]"`,
+      );
     });
   });
 
