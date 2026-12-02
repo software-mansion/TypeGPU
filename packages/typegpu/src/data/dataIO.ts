@@ -29,6 +29,7 @@ import * as wgsl from './wgslTypes.ts';
 import type { BufferWriteOptions } from '../core/buffer/buffer.ts';
 import { getCompiledWriter } from './compiledIO.ts';
 import { getName } from '../shared/meta.ts';
+import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
 import { readFloat16, writeFloat16 } from './float16Conversion.ts';
 
@@ -452,10 +453,10 @@ const dataWriters = {
   },
   'unorm10-10-10-2'(output, _, value) {
     let packed = 0;
-    packed |= (Math.round(value.x * 1023) & 1023) << 22; // r (10 bits)
-    packed |= (Math.round(value.y * 1023) & 1023) << 12; // g (10 bits)
-    packed |= (Math.round(value.z * 1023) & 1023) << 2; // b (10 bits)
-    packed |= Math.round(value.w * 3) & 3; // a (2 bits)
+    packed |= Math.round(Math.max(0, Math.min(1, value.x)) * 1023) & 1023; // r (10 bits)
+    packed |= (Math.round(Math.max(0, Math.min(1, value.y)) * 1023) & 1023) << 10; // g (10 bits)
+    packed |= (Math.round(Math.max(0, Math.min(1, value.z)) * 1023) & 1023) << 20; // b (10 bits)
+    packed |= (Math.round(Math.max(0, Math.min(1, value.w)) * 3) & 3) << 30; // a (2 bits)
     output.writeUint32(packed);
   },
   'unorm8x4-bgra'(output, _, value) {
@@ -490,7 +491,7 @@ export function writeData<TData extends wgsl.BaseData>(
   if (ArrayBuffer.isView(value)) {
     const src = value as ArrayBufferView;
     const expected = sizeOf(schema);
-    if (src.byteLength !== expected) {
+    if (DEV && src.byteLength !== expected) {
       logger.warn(
         'suspicious',
         `TypedArray size mismatch: schema expects ${expected} bytes, got ${src.byteLength}. ` +
@@ -738,10 +739,10 @@ const dataReaders = {
   sint32x4: (i) => vec4i(i.readInt32(), i.readInt32(), i.readInt32(), i.readInt32()),
   'unorm10-10-10-2'(i) {
     const packed = i.readUint32();
-    const r = (packed >>> 22) / 1023;
-    const g = ((packed >> 12) & 1023) / 1023;
-    const b = ((packed >> 2) & 1023) / 1023;
-    const a = (packed & 3) / 3;
+    const r = (packed & 1023) / 1023;
+    const g = ((packed >>> 10) & 1023) / 1023;
+    const b = ((packed >>> 20) & 1023) / 1023;
+    const a = (packed >>> 30) / 3;
     return vec4f(r, g, b, a);
   },
   'unorm8x4-bgra'(i) {
@@ -821,7 +822,7 @@ export function writeToArrayBuffer<T extends wgsl.BaseData>(
         ? new Uint8Array(data)
         : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     const regionSize = endOffset - startOffset;
-    if (src.byteLength !== regionSize) {
+    if (DEV && src.byteLength !== regionSize) {
       logger.warn(
         'suspicious',
         `Buffer size mismatch: expected ${regionSize} bytes, got ${src.byteLength}. ` +
@@ -843,13 +844,15 @@ export function writeToArrayBuffer<T extends wgsl.BaseData>(
       compiledWriter(dataView, startOffset, data, isLittleEndian, endOffset);
       return;
     } catch (error) {
-      logger.warn(
-        'fallback',
-        `Error when using compiled writer for data type '${
-          schema.type
-        }' (${getName(schema) ?? 'unnamed'}) - this is likely a bug, please submit an issue at https://github.com/software-mansion/TypeGPU/issues\nUsing fallback writer instead.`,
-        error,
-      );
+      if (DEV) {
+        logger.warn(
+          'fallback',
+          `Error when using compiled writer for data type '${
+            schema.type
+          }' (${getName(schema) ?? 'unnamed'}) - this is likely a bug, please submit an issue at https://github.com/software-mansion/TypeGPU/issues\nUsing fallback writer instead.`,
+          error,
+        );
+      }
     }
   }
 
