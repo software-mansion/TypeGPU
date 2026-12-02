@@ -3,6 +3,24 @@
 // This service worker is responsible for intercepting fetch requests to
 // assets hosted on the same origin, and attaching CORS headers that
 // allow SharedArrayBuffer to function (required by @rolldown/browser).
+//
+// Modified: cross-origin isolation is only applied to pages that need it (see
+// `COI_PATHS`, keep in sync with `astro.config.mjs`). Safari supports neither `COEP: credentialless` nor
+// `<iframe credentialless>`, so isolating every page falls back to `require-corp`,
+// which blocks third-party embeds like the YouTube videos on the landing page.
+
+const COI_PATHS = [
+  // SharedArrayBuffer for @rolldown/browser
+  '/TypeGPU/translator',
+  // High-resolution timers for more precise measurements
+  '/TypeGPU/benchmark',
+  // Multithreaded WASM in onnxruntime-web (e.g. "Background Segmentation")
+  '/TypeGPU/examples',
+];
+
+function requiresCrossOriginIsolation(pathname) {
+  return COI_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
+}
 
 let coepCredentialless = false;
 if (typeof window === 'undefined') {
@@ -33,6 +51,11 @@ if (typeof window === 'undefined') {
   self.addEventListener('fetch', (event) => {
     const r = event.request;
     if (r.cache === 'only-if-cached' && r.mode !== 'same-origin') {
+      return;
+    }
+
+    // Pages that don't need cross-origin isolation are served untouched.
+    if (r.mode === 'navigate' && !requiresCrossOriginIsolation(new URL(r.url).pathname)) {
       return;
     }
 
@@ -70,6 +93,29 @@ if (typeof window === 'undefined') {
   });
 } else {
   (() => {
+    if (!requiresCrossOriginIsolation(window.location.pathname)) {
+      // This page was served by an outdated version of this service worker, which isolated every page.
+      // Reload once the updated worker takes over, so that embeds work right away. Runs at most once per session.
+      if (
+        window.crossOriginIsolated &&
+        navigator.serviceWorker?.controller &&
+        !window.sessionStorage.getItem('coiOutdatedReload')
+      ) {
+        window.sessionStorage.setItem('coiOutdatedReload', 'true');
+        navigator.serviceWorker.addEventListener(
+          'controllerchange',
+          () => window.location.reload(),
+          {
+            once: true,
+          },
+        );
+        void navigator.serviceWorker
+          .getRegistration()
+          .then((registration) => registration?.update());
+      }
+      return;
+    }
+
     const reloadedBySelf = window.sessionStorage.getItem('coiReloadedBySelf');
     window.sessionStorage.removeItem('coiReloadedBySelf');
     const coepDegrading = reloadedBySelf === 'coepdegrade';
