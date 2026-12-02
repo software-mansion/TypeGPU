@@ -1,7 +1,9 @@
+import * as wgsir from '#wgsir';
 import { $internal } from '../shared/symbols.ts';
 import { type Origin, type OriginToPtrParams, originToPtrParams } from './snippet.ts';
 import type { WgslBuffer } from './buffer.ts';
 import type { Access, AddressSpace, BaseData, Ptr, StorableData } from './wgslTypes.ts';
+import { defineLazyWgsirNode } from './wgsirNode.ts';
 
 export function ptrFn<T extends StorableData>(inner: T): Ptr<'function', T, 'read-write'> {
   return INTERNAL_createPtr('function', inner, 'read-write');
@@ -44,7 +46,7 @@ export function INTERNAL_createPtr<
   access: TAccess,
   implicit: boolean = false,
 ): Ptr<TAddressSpace, TInner, TAccess> {
-  return {
+  const ptr = {
     [$internal]: {},
     type: 'ptr',
     addressSpace,
@@ -53,6 +55,21 @@ export function INTERNAL_createPtr<
     implicit,
     toString: () => `ptr<${addressSpace}, ${inner}, ${access}>`,
   } as Ptr<TAddressSpace, TInner, TAccess>;
+
+  // `implicit` is a TypeGPU codegen concept, the WGSL type is the same either way
+  defineLazyWgsirNode(ptr, ({ inner }) => {
+    const innerNode = wgsir.nodeOf(inner);
+    return innerNode === undefined
+      ? undefined
+      : [
+          wgsir.ptrKind,
+          addressSpace,
+          innerNode,
+          (access === 'read-write' ? 'read_write' : access) as wgsir.AccessMode,
+        ];
+  });
+
+  return ptr;
 }
 
 export function createPtrFromOrigin(origin: Origin, innerDataType: StorableData): Ptr | undefined {

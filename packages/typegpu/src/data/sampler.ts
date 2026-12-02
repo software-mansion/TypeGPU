@@ -1,3 +1,4 @@
+import * as wgsir from '#wgsir';
 import { $internal, $repr } from '../shared/symbols.ts';
 import type { BaseData } from './wgslTypes.ts';
 
@@ -94,9 +95,10 @@ export interface sampler {
 export function sampler(): WgslSampler {
   return {
     [$internal]: {},
+    '~wgsir': wgsir.sampler,
     type: 'sampler',
     [$repr]: undefined as unknown as sampler,
-  };
+  } as WgslSampler;
 }
 
 export interface comparisonSampler {
@@ -107,9 +109,10 @@ export interface comparisonSampler {
 export function comparisonSampler(): WgslComparisonSampler {
   return {
     [$internal]: {},
+    '~wgsir': wgsir.samplerComparison,
     type: 'sampler_comparison',
     [$repr]: undefined as unknown as comparisonSampler,
-  };
+  } as WgslComparisonSampler;
 }
 
 export interface WgslSampler extends BaseData {

@@ -51,7 +51,7 @@ async function transformPackageJSON() {
   const packageJson = JSON.parse(await fs.readFile(packageJsonUrl, 'utf-8'));
   let distPackageJson = structuredClone(packageJson);
 
-  // Replacing `exports`, `main`, and `types` with `publishConfig.*`
+  // Replacing `exports`, `imports`, `main`, and `types` with `publishConfig.*`
   if (distPackageJson.publishConfig?.main) {
     distPackageJson.main = distPackageJson.publishConfig.main;
   }
@@ -60,6 +60,9 @@ async function transformPackageJSON() {
   }
   if (distPackageJson.publishConfig?.exports) {
     distPackageJson.exports = distPackageJson.publishConfig.exports;
+  }
+  if (distPackageJson.publishConfig?.imports) {
+    distPackageJson.imports = distPackageJson.publishConfig.imports;
   }
   distPackageJson.publishConfig = undefined;
 

@@ -1,3 +1,4 @@
+import * as wgsir from '#wgsir';
 import type { StorageTextureFormats } from '../core/texture/textureFormats.ts';
 import { $internal, $repr } from '../shared/symbols.ts';
 import type { Default, WithDefaults } from '../shared/utilityTypes.ts';
@@ -346,13 +347,20 @@ function createTexture<TProps extends WgslTextureProps>(
         ? ['uint']
         : ['float', 'unfilterable-float'];
 
+  const kind = textureKinds[type];
+  const node: wgsir.TextureTypeNode =
+    typeof kind === 'number'
+      ? kind
+      : [kind[0], wgsir.nodeOf(props.sampleType) as wgsir.SampledTextureTypeNode[1]];
+
   return {
     [$internal]: {},
+    '~wgsir': node,
     [$repr]: undefined as unknown as WgslTexture<TProps>,
     type,
     bindingSampleType: sampleTypes,
     ...props,
-  };
+  } as WgslTexture<TProps>;
 }
 
 function createStorageTexture<TProps extends WgslStorageTextureProps>(
@@ -361,11 +369,42 @@ function createStorageTexture<TProps extends WgslStorageTextureProps>(
 ): WgslStorageTexture<TProps> {
   return {
     [$internal]: {},
+    '~wgsir': [
+      storageTextureKinds[type],
+      props.format,
+      accessModeMap[props.access] as wgsir.AccessMode,
+    ] satisfies wgsir.StorageTextureTypeNode,
     [$repr]: undefined as unknown as WgslStorageTexture<TProps>,
     type,
     ...props,
-  };
+  } as WgslStorageTexture<TProps>;
 }
+
+// Depth textures have no sample type parameter, so their nodes are bare kinds
+const textureKinds = {
+  texture_1d: [wgsir.texture1dKind],
+  texture_2d: [wgsir.texture2dKind],
+  texture_2d_array: [wgsir.texture2dArrayKind],
+  texture_3d: [wgsir.texture3dKind],
+  texture_cube: [wgsir.textureCubeKind],
+  texture_cube_array: [wgsir.textureCubeArrayKind],
+  texture_multisampled_2d: [wgsir.textureMultisampled2dKind],
+  texture_depth_2d: wgsir.textureDepth2d,
+  texture_depth_2d_array: wgsir.textureDepth2dArray,
+  texture_depth_cube: wgsir.textureDepthCube,
+  texture_depth_cube_array: wgsir.textureDepthCubeArray,
+  texture_depth_multisampled_2d: wgsir.textureDepthMultisampled2d,
+} satisfies Record<
+  SampledTextureLiteral,
+  [wgsir.SampledTextureTypeNode[0]] | wgsir.DepthTextureTypeNode
+>;
+
+const storageTextureKinds = {
+  texture_storage_1d: wgsir.textureStorage1dKind,
+  texture_storage_2d: wgsir.textureStorage2dKind,
+  texture_storage_2d_array: wgsir.textureStorage2dArrayKind,
+  texture_storage_3d: wgsir.textureStorage3dKind,
+} satisfies Record<StorageTextureLiteral, wgsir.StorageTextureTypeNode[0]>;
 
 const textureCache = new Map<string, WgslTexture | WgslStorageTexture | WgslExternalTexture>();
 
@@ -733,6 +772,7 @@ export function textureExternal() {
   const key = 'texture_external';
   return getOrCreate(key, () => ({
     [$internal]: {},
+    '~wgsir': wgsir.textureExternal,
     [$repr]: undefined as unknown as textureExternal,
     type: 'texture_external',
     dimension: '2d',

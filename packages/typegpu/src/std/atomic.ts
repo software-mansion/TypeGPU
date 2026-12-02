@@ -163,8 +163,8 @@ export const atomicExchange = dualImpl<<T extends AnyAtomic>(a: T, value: number
 });
 
 const AtomicCompareExchangeResults = {
-  i32: abstruct({ old_value: i32, exchanged: bool }),
-  u32: abstruct({ old_value: u32, exchanged: bool }),
+  i32: abstruct('__atomic_compare_exchange_result<i32>', { old_value: i32, exchanged: bool }),
+  u32: abstruct('__atomic_compare_exchange_result<u32>', { old_value: u32, exchanged: bool }),
 } as const;
 
 type AtomicCompareExchangeResult = {
