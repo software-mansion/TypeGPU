@@ -677,8 +677,8 @@ You can also use [`resolveWithContext`](/TypeGPU/apis/resolve/#resolvewithcontex
 ## Buffer regions
 
 A **buffer region** is a typed range of bytes in a buffer.
-It reads, writes, clears, copies and binds only that range. Like a buffer, it can be bound in bind groups and as a fixed resource.
-This lets a single buffer hold data for many consumers, each of which only sees its own part.
+It reads, writes, clears, copies and binds only that range. Like a buffer, it can be bound in bind groups and as a fixed resource,
+and used as a vertex, index or indirect buffer. This lets a single buffer hold data for many consumers, each of which only sees its own part.
 
 ### Creating a region
 
@@ -793,12 +793,15 @@ or `minStorageBufferOffsetAlignment` (for storage). Both limits are at most 256 
 The flocks above start at bytes 0 and 2048, both multiples of 256. Binding a region at a different offset throws an error naming the limit.
 To bind it, place it at a multiple of the limit, for example by wrapping its struct member in `d.align(256, ...)`.
 
-Regions that are only read, written, cleared or copied carry no such restriction.
+Regions that are only read, written, cleared, copied, or used as vertex, index or indirect buffers carry no such restriction.
 :::
 
-WebGPU tracks buffer usage per whole buffer, not per range. Within one dispatch or render pass, binding a region as writable storage conflicts with any read-only use of the same parent buffer: another region bound read-only or as a uniform. Regions that are used together like that need separate buffers. Several regions of one buffer can be bound as writable storage together, as long as they do not overlap.
+WebGPU tracks buffer usage per whole buffer, not per range. Within one dispatch or render pass, binding a region as writable storage conflicts with any read-only use of the same parent buffer: another region bound read-only or as a uniform, or use as a vertex, index or indirect buffer. Regions that are used together like that need separate buffers. Several regions of one buffer can be bound as writable storage together, as long as they do not overlap.
 
 ### Other uses
+
+Regions of buffers with the matching usage can be passed as vertex buffers, as index buffers to `.withIndexBuffer()`, and as indirect buffers
+to `.dispatchWorkgroupsIndirect()`, `.drawIndirect()` and `.drawIndexedIndirect()`. Offsets passed alongside a region count from its start.
 
 `root.unwrap(region)` returns the region's exact byte range (`buffer`, `offset` and `size`) as a `GPUBufferBinding` without checking offset alignment or rounding `size` up. A size such as 6 bytes for three `f16` values is therefore not directly usable as a storage binding, whose size must be a multiple of 4. Round it up yourself only when the padding belongs to the region.
 Bind groups and fixed resources created from a region check its offset alignment and round `size` up to a multiple of 4 on their own.

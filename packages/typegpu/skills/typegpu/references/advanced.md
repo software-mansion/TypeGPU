@@ -33,7 +33,7 @@ Shader-side views of one buffer as several types use `d.buffer` and `std.bufferV
 | `drawIndirect` | 4x `u32`: vertexCount, instanceCount, firstVertex, firstInstance |
 | `drawIndexedIndirect` | indexCount(`u32`), instanceCount(`u32`), firstIndex(`u32`), baseVertex(`i32`), firstInstance(`u32`) |
 
-Each method takes the buffer (a `TgpuBuffer` with `'indirect'` usage, or a raw `GPUBuffer`) and an optional start: the result of `d.memoryLayoutOf`, or a byte offset. Omit it when the params start at byte 0. The methods exist on pipelines and on `pipeline.with(pass)`. Keep `firstInstance` at `0` unless the device has the `'indirect-first-instance'` feature: otherwise WebGPU silently skips the draw.
+Each method takes the buffer (a `TgpuBuffer` or buffer region with `'indirect'` usage, or a raw `GPUBuffer`) and an optional start: the result of `d.memoryLayoutOf`, or a byte offset. Omit it when the params start at byte 0. The methods exist on pipelines and on `pipeline.with(pass)`. Keep `firstInstance` at `0` unless the device has the `'indirect-first-instance'` feature: otherwise WebGPU silently skips the draw.
 
 ```ts
 const IndirectParams = d.struct({
