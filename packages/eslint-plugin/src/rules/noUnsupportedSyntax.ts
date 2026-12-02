@@ -29,29 +29,6 @@ export const noUnsupportedSyntax = createRule({
       });
     }
 
-    function validateFunctionParameters(
-      node:
-        | TSESTree.ArrowFunctionExpression
-        | TSESTree.FunctionExpression
-        | TSESTree.FunctionDeclaration,
-    ) {
-      if (directives.getEnclosingTypegpuFunction() !== node) {
-        return;
-      }
-
-      for (const parameter of node.params) {
-        if (
-          parameter.type !== 'Identifier' &&
-          parameter.type !== 'ObjectPattern' &&
-          parameter.type !== 'ArrayPattern' && // Unsupported, reported by ArrayPattern visitor
-          parameter.type !== 'AssignmentPattern' && // Unsupported, reported by AssignmentPattern visitor
-          parameter.type !== 'RestElement' // Unsupported, reported by RestElement visitor
-        ) {
-          report(parameter, 'unsupported function parameter binding pattern');
-        }
-      }
-    }
-
     return {
       ArrayPattern(node) {
         if (!directives.getEnclosingTypegpuFunction()) {
@@ -64,7 +41,6 @@ export const noUnsupportedSyntax = createRule({
       },
 
       ArrowFunctionExpression(node) {
-        validateFunctionParameters(node);
         if (directives.getDirectiveStack().at(-2)?.directives.includes('use gpu')) {
           report(node, 'arrow function');
         }
@@ -144,14 +120,12 @@ export const noUnsupportedSyntax = createRule({
       },
 
       FunctionDeclaration(node) {
-        validateFunctionParameters(node);
         if (directives.getDirectiveStack().at(-2)?.directives.includes('use gpu')) {
           report(node, 'function declaration');
         }
       },
 
       FunctionExpression(node) {
-        validateFunctionParameters(node);
         if (directives.getDirectiveStack().at(-2)?.directives.includes('use gpu')) {
           report(node, 'function expression');
         }
@@ -189,6 +163,7 @@ export const noUnsupportedSyntax = createRule({
         }
 
         if (getEnclosingPattern(node)) {
+          // Report only the outermost nested ObjectPattern to avoid duplicate errors on deeper nesting.
           const enclosingObject = getEnclosingPattern(node, 'ObjectPattern');
           if (!enclosingObject || !getEnclosingPattern(enclosingObject)) {
             report(node, 'nested object destructuring');

@@ -1488,9 +1488,7 @@ Try 'return ${typeStr}(${str});' instead.
     // and needs `.$` appended so errors reference `refVar.$`.
     const sourceNode: tinyest.Expression = refOp
       ? (getSourceNode(refOp.snippet) ?? [NODE.memberAccess, eqNode, '$'])
-      : extractObject(eqNode) !== undefined
-        ? eqNode
-        : (getSourceNode(source) ?? eqNode);
+      : eqNode;
 
     const declarations: ResolvedStatement[] = [];
     let target = source;
@@ -1561,8 +1559,7 @@ Try 'return ${typeStr}(${str});' instead.
       }
 
       const isDirectDeref = isRef && name === '$';
-      // `derefSnippet` unwraps a WGSL pointer temp (`*destructured`) and is a no-op otherwise.
-      const fieldSnippet = isDirectDeref ? derefSnippet(target) : accessProp(target, name);
+      const fieldSnippet = isDirectDeref ? target : accessProp(target, name);
       if (!fieldSnippet) {
         throw new Error(`Property '${name}' not found on '${stringifyNode(eqNode)}'`);
       }

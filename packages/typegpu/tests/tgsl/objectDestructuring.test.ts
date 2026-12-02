@@ -125,34 +125,6 @@ describe('object destructuring', () => {
       `);
     });
 
-    it('destructures a local selected by a comptime condition and tracks mutation', () => {
-      const Point = d.struct({ pos: d.vec2i });
-      const useFirst = tgpu.slot(true);
-
-      const fn = () => {
-        'use gpu';
-        const first = Point({ pos: d.vec2i(1, 2) });
-        const second = Point({ pos: d.vec2i(3, 4) });
-        const { pos } = useFirst.$ ? first : second;
-        pos.x = 9;
-        return first.pos.x;
-      };
-
-      expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-        "struct Point {
-          pos: vec2i,
-        }
-
-        fn fn_1() -> i32 {
-          var first = Point(vec2i(1, 2));
-          let second = Point(vec2i(3, 4));
-          let pos = (&first.pos);
-          (*pos).x = 9i;
-          return first.pos.x;
-        }"
-      `);
-    });
-
     it('destructures vector swizzles with const and let', () => {
       const fn = () => {
         'use gpu';
@@ -227,6 +199,28 @@ describe('object destructuring', () => {
           let gx = points[0i].x;
           let gy = points[0i].y;
           return (((((x + y) + ix) + iy) + gx) + gy);
+        }"
+      `);
+    });
+
+    it('destructures entry function input in the body', () => {
+      const fn = tgpu.fragmentFn({
+        in: { pos: d.builtin.position, uv: d.vec2f },
+        out: d.vec4f,
+      })((input) => {
+        const { pos, uv } = input;
+        return d.vec4f(uv, pos.x, 1);
+      });
+
+      expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+        "struct fn_Input {
+          @location(0) uv: vec2f,
+        }
+
+        @fragment fn fn_1(_arg_0: fn_Input, @builtin(position) pos: vec4f) -> @location(0) vec4f {
+          let pos_1 = pos;
+          let uv = _arg_0.uv;
+          return vec4f(uv, pos_1.x, 1f);
         }"
       `);
     });
@@ -336,6 +330,52 @@ describe('object destructuring', () => {
           let id = (*destructured).id;
           let data = (&(*destructured).data);
           return (f32(id) + (*data)[0i].x);
+        }"
+      `);
+    });
+
+    it('evaluates side-effecting indices into local and argument arrays once', () => {
+      const Pair = d.struct({ x: d.i32, y: d.i32 });
+      const Pairs = d.arrayOf(Pair, 2);
+      const calls = tgpu.privateVar(d.u32);
+      const nextIndex = () => {
+        'use gpu';
+        calls.$++;
+        return 0;
+      };
+
+      const fn = tgpu.fn(
+        [Pairs],
+        d.i32,
+      )((source) => {
+        const local = Pairs([Pair({ x: 1, y: 2 }), Pair({ x: 3, y: 4 })]);
+        const { x: lx, y: ly } = local[nextIndex()]!;
+        const { x: ax, y: ay } = source[nextIndex()]!;
+        return lx + ly + ax + ay;
+      });
+
+      expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+        "struct Pair {
+          x: i32,
+          y: i32,
+        }
+
+        var<private> calls: u32;
+
+        fn nextIndex() -> i32 {
+          calls++;
+          return 0;
+        }
+
+        fn fn_1(source: array<Pair, 2>) -> i32 {
+          var local = array<Pair, 2>(Pair(1i, 2i), Pair(3i, 4i));
+          let destructured = (&local[nextIndex()]);
+          let lx = (*destructured).x;
+          let ly = (*destructured).y;
+          let destructured_1 = source[nextIndex()];
+          let ax = destructured_1.x;
+          let ay = destructured_1.y;
+          return (((lx + ly) + ax) + ay);
         }"
       `);
     });
