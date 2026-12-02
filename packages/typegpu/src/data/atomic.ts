@@ -8,7 +8,9 @@ import {
   $validUniformSchema,
   $validVertexSchema,
 } from '../shared/symbols.ts';
-import type { Atomic, I32, U32, Vec2u } from './wgslTypes.ts';
+import * as wgsir from '#wgsir';
+import type { Atomic, atomicI32, atomicU32, I32, U32, Vec2u } from './wgslTypes.ts';
+import { defineLazyWgsirNode } from './wgsirNode.ts';
 
 // ----------
 // Public API
@@ -53,3 +55,8 @@ class AtomicImpl<TSchema extends U32 | I32 | Vec2u> implements Atomic<TSchema> {
     this.inner = inner;
   }
 }
+
+defineLazyWgsirNode(AtomicImpl.prototype, (atomic) => {
+  const innerNode = wgsir.nodeOf(atomic.inner) as wgsir.AtomicTypeNode[1] | undefined;
+  return innerNode === undefined ? undefined : [wgsir.atomicKind, innerNode];
+});
