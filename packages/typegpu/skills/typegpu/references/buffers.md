@@ -45,6 +45,34 @@ const layout2 = tgpu.bindGroupLayout({
 const buf2 = root.createBuffer(RuntimeStruct(1024)).$usage('storage');
 ```
 
+### Raw bytes (`d.buffer`) and buffer views
+
+Docs: https://docs.swmansion.com/TypeGPU/apis/buffer-views.md
+
+`d.buffer(n)` is `n` untyped bytes (WGSL `buffer<n>`) that shaders view as any host-shareable type at runtime offsets: a header followed by arrays, records of varying length, one workgroup scratch reused as different types.
+
+- **Portability:** needs the `buffer_view` WGSL language extension, which not every browser ships yet. It is not a device feature, so there is nothing to request in `tgpu.init`: check `root.enabledWgslLanguageFeatures.has('buffer_view')`. Use `d.buffer` only when typed schemas cannot express the layout, and keep a typed-schema fallback (`d.struct`, `d.arrayOf`).
+- **Size and placement:** `n` is a multiple of 4 (of 2 when the shader enables `f16`). The runtime-sized `d.buffer()` is storage-only (`{ storage: d.buffer() }` layout entries, pointer parameters); uniform buffers and workgroup variables need a size. Buffers are whole variables, never struct members or array elements.
+- **Binding and CPU IO:** a `d.buffer` layout entry accepts buffers of any schema. `.write` takes an `ArrayBuffer` or typed array; `.read()` returns an `ArrayBuffer`.
+- **Pointer parameters:** `d.ptrStorage(d.buffer(), 'read-write')` (also `ptrUniform`, `ptrWorkgroup`), called with `d.ref(buf.$)`. A sized parameter accepts buffers of that size or larger.
+
+```ts
+const Header = d.struct({ indexCount: d.u32, vertexCount: d.u32 });
+const layout = tgpu.bindGroupLayout({ mesh: { storage: d.buffer() } });
+
+const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
+  const header = std.bufferView(Header, layout.$.mesh, 0);
+  const verticesSize = header.vertexCount * d.sizeOf(d.vec2f);
+  const vertices = std.bufferArrayView(d.arrayOf(d.vec2f), layout.$.mesh, d.sizeOf(Header), verticesSize);
+  const indices = std.bufferView(d.arrayOf(d.u32), layout.$.mesh, d.sizeOf(Header) + verticesSize);
+});
+```
+
+- **`std.bufferView(schema, buffer, byteOffset)`** returns a reference: `.$` for the whole value, members and elements directly. Writable iff the buffer is (`createMutable`, `access: 'mutable'`, workgroup). A runtime-sized schema runs to the end of the buffer.
+- **`std.bufferArrayView(schema, buffer, byteOffset, byteSize)`** ends a runtime-sized array after `byteSize` bytes, a multiple of the array stride (16 for `d.vec3f`). A non-multiple known at resolution time throws; WGSL rounds a runtime one down.
+- **`std.bufferLength(buffer)`** is the size in bytes.
+- **Constraints:** `byteOffset` is a multiple of the schema's alignment (checked when known). Views hold host-shareable types, without atomics or bools.
+
 ---
 
 ## Buffers
