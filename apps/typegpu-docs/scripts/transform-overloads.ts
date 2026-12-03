@@ -18,6 +18,8 @@ const operatorToMethod: Record<string, string> = {
   [ts.SyntaxKind.AsteriskEqualsToken]: 'mul',
   [ts.SyntaxKind.SlashToken]: 'div',
   [ts.SyntaxKind.SlashEqualsToken]: 'div',
+  [ts.SyntaxKind.PercentToken]: 'mod',
+  [ts.SyntaxKind.PercentEqualsToken]: 'mod',
   [ts.SyntaxKind.AsteriskAsteriskToken]: 'pow',
   [ts.SyntaxKind.AsteriskAsteriskEqualsToken]: 'pow',
 };
@@ -27,6 +29,7 @@ const assignmentOperators = [
   ts.SyntaxKind.MinusEqualsToken,
   ts.SyntaxKind.AsteriskEqualsToken,
   ts.SyntaxKind.SlashEqualsToken,
+  ts.SyntaxKind.PercentEqualsToken,
 ];
 
 const commutativeMethods = ['add', 'mul'];
