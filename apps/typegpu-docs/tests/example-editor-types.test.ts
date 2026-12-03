@@ -23,16 +23,7 @@ import { createEditorTypeEnvironment } from '../src/utils/liveEditor/embeddedTyp
  * Modules that examples may import even though the editor has no types for them.
  * A trailing `/*` matches every subpath. Entries that no example needs anymore fail the test.
  */
-const MODULES_WITHOUT_EDITOR_TYPES: Record<string, string> = {
-  // These ship types, but they import types from other packages that pnpm doesn't hoist into the
-  // docs app's node_modules, so the globs in sandboxFiles.ts can't reach them
-  '@loaders.gl/*':
-    'its types import @loaders.gl/loader-utils, @loaders.gl/schema and @probe.gl/log',
-  'onnxruntime-web/webgpu': 'its types import onnxruntime-common',
-  // Not loaded yet
-  '@dimforge/rapier2d-compat': 'not loaded yet',
-  morphcharts: 'not loaded yet',
-};
+const MODULES_WITHOUT_EDITOR_TYPES: Record<string, string> = {};
 
 /** Diagnostics that the editor shows when it can't find (the types of) an imported module. */
 const MODULE_NOT_FOUND_CODES = new Set([
