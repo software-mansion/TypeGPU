@@ -7,7 +7,7 @@ WGSIR is an intermediate representation that the shader generator outputs, and t
 - introspection from the user's side (once the IR stops being internal and is user-facing),
 - optimizations implemented as passes over the IR.
 
-The IR lives in `src/wgsir/index.ts`, and is imported internally through the `#wgsir` subpath import.
+The IR lives in `src/wgsir/index.ts`.
 
 ## Decisions so far
 
@@ -19,7 +19,7 @@ Kinds are plain numbers rather than string literals. This was benchmarked on a s
 
 - `switch` dispatch over node kinds was ~20% faster with numbers in V8.
 - Number kinds can be checked with ranges. `isMatrixType` as a range check was ~3x faster than a 9-way `===` chain, which is why related kinds are kept contiguous and in order (there are comments next to each such group).
-- Minified + brotli'd output was 20-25% smaller with rolldown and rollup+terser, which inline the constants. esbuild only inlines them when the module defining them is imported directly, not through an `export * as` re-export, so internal code should import `#wgsir` directly.
+- Minified + brotli'd output was 20-25% smaller with rolldown and rollup+terser, which inline the constants. esbuild only inlines them when the module defining them is imported directly, not through an `export * as` re-export, so internal code should import `src/wgsir/index.ts` directly. A `#wgsir` subpath import was considered and dropped: it would require bundlers and test runners to support `imports`, and inside the monorepo the built `dist` would resolve it to the source.
 - Allocating nodes cost the same either way.
 
 Kinds are grouped into blocks of 32 under a tag: types live in `TAG_TYPE` (256-511), attributes in `TAG_ATTRIBUTE` (512-767).

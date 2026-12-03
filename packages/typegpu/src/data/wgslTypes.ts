@@ -2,7 +2,7 @@
 // type no matter what. Seems like a bug in tsdown.
 // oxlint-disable-next-line no-unassigned-import
 import 'tsover-runtime';
-import * as wgsir from '#wgsir';
+import * as wgsir from '../wgsir/index.ts';
 import type { TgpuNamable } from '../shared/meta.ts';
 import type {
   ExtractInvalidSchemaError,

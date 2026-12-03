@@ -1,4 +1,4 @@
-import * as wgsir from '#wgsir';
+import * as wgsir from '../wgsir/index.ts';
 import { comptime } from '../core/function/comptime.ts';
 import { callableSchema } from '../core/function/createCallableSchema.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';

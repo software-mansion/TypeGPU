@@ -32,7 +32,7 @@ import {
 } from './dataTypes.ts';
 import { isRuntimeSized, sizeOf } from './sizeOf.ts';
 import { defineLazyWgsirNode } from './wgsirNode.ts';
-import * as wgsir from '#wgsir';
+import * as wgsir from '../wgsir/index.ts';
 import {
   type Align,
   type AnyWgslData,

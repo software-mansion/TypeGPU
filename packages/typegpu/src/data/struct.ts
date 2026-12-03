@@ -1,4 +1,4 @@
-import * as wgsir from '#wgsir';
+import * as wgsir from '../wgsir/index.ts';
 import { WgslTypeError } from '../errors.ts';
 import { validateProp } from '../nameUtils.ts';
 import { getName, setName } from '../shared/meta.ts';

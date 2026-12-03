@@ -1,4 +1,4 @@
-import * as wgsir from '#wgsir';
+import * as wgsir from '../wgsir/index.ts';
 import { $internal, $repr } from '../shared/symbols.ts';
 import type { BaseData } from './wgslTypes.ts';
 

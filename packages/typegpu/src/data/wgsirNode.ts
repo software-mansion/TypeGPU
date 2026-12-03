@@ -1,4 +1,4 @@
-import * as wgsir from '#wgsir';
+import * as wgsir from '../wgsir/index.ts';
 import { assertExhaustive } from '../shared/utilityTypes.ts';
 import type { AnyAttribute } from './attributes.ts';
 import { isLooseDecorated } from './dataTypes.ts';

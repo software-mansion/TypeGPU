@@ -16,9 +16,6 @@ import webpack, { type WebpackPluginInstance } from 'webpack';
  */
 const builtWorkspaceDeps: Record<string, string> = {
   tinyest: fileURLToPath(new URL('../../packages/tinyest/dist/index.js', import.meta.url)),
-  // A subpath import of `typegpu`, which points to its source in the workspace, and to its
-  // built files once published (through `publishConfig.imports`)
-  '#wgsir': fileURLToPath(new URL('../../packages/typegpu/dist/wgsir/index.js', import.meta.url)),
 };
 
 for (const [name, builtPath] of Object.entries(builtWorkspaceDeps)) {
