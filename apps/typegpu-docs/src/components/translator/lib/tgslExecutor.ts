@@ -1,6 +1,6 @@
 import { mapKeys } from 'remeda';
 import rolldownPlugin from 'unplugin-typegpu/rolldown-browser';
-import { bundle, stripTypesPlugin } from './rolldown.ts';
+import { bundle } from './rolldown.ts';
 import type { SandboxFiles } from '../../../utils/examples/sandboxFiles.ts';
 
 const moduleImports = {
@@ -28,7 +28,7 @@ async function executeTgslModule(
     },
     ['./index.ts'],
     {
-      plugins: [stripTypesPlugin(), rolldownPlugin({})],
+      plugins: [rolldownPlugin({})],
       external: ['typed-binary', 'tsover-runtime'],
     },
   );
