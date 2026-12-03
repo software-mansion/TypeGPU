@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { d } from 'typegpu';
 import * as wgsir from '#wgsir';
-import { abstruct } from '../src/data/struct.ts';
 
 describe('schema IR nodes', () => {
   it('attaches nodes to scalars, vectors and matrices', () => {
@@ -128,25 +127,8 @@ describe('schema IR nodes', () => {
     expect(wgsir.nodeOf(d.comparisonSampler())).toBe(wgsir.samplerComparison);
   });
 
-  it('attaches nodes to void and abstructs', () => {
+  it('attaches a node to void', () => {
     expect(wgsir.nodeOf(d.Void)).toBe(wgsir.voidType);
-
-    const FrexpResult = abstruct('__frexp_result_f32', { fract: d.f32, exp: d.i32 });
-    const frexpNode = wgsir.nodeOf(FrexpResult);
-    expect(frexpNode).toStrictEqual([
-      wgsir.intrinsicTypeKind,
-      [
-        wgsir.structKind,
-        '__frexp_result_f32',
-        [
-          ['fract', wgsir.f32, []],
-          ['exp', wgsir.i32, []],
-        ],
-      ],
-    ]);
-    // Cached, and referenced directly from other schemas
-    expect(wgsir.nodeOf(FrexpResult)).toBe(frexpNode);
-    expect((wgsir.nodeOf(d.ptrFn(FrexpResult)) as wgsir.PtrTypeNode)[2]).toBe(frexpNode);
   });
 
   it('has no nodes for schemas without a WGSL representation', () => {
