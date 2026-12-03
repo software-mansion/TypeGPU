@@ -1,6 +1,6 @@
 import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
-import tgpu from 'typegpu';
+import { tgpu } from 'typegpu';
 import { Root, useConfigureContext } from '@typegpu/react';
 import {
   type CanvasRef,
