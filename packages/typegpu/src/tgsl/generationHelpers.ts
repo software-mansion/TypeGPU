@@ -1,7 +1,7 @@
 import { UnknownData } from '../data/dataTypes.ts';
 import { abstractFloat, abstractInt, bool, f32, i32 } from '../data/numeric.ts';
 import { isRef } from '../data/ref.ts';
-import { isStoredInMemory, isSnippet, snip, withDataType } from '../data/snippet.ts';
+import { isSnippet, isStoredInMemory, snip, withDataType } from '../data/snippet.ts';
 import type { ResolvedSnippet, Snippet } from '../data/snippet.ts';
 import {
   type AnyWgslData,
@@ -11,6 +11,7 @@ import {
   isMatInstance,
   isNaturallyEphemeral,
   isVecInstance,
+  Void,
   type WgslArray,
   WORKAROUND_getSchema,
 } from '../data/wgslTypes.ts';
@@ -24,6 +25,7 @@ import {
 } from '../types.ts';
 import { WgslTypeError } from '../errors.ts';
 import { $comptimeValueOf, $internal, $resolve } from '../shared/symbols.ts';
+import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
 import { stringifySnippet } from './stringifySnippet.ts';
 
@@ -34,7 +36,7 @@ export function numericLiteralToSnippet(value: number): Snippet {
   // WGSL AbstractInt uses 64-bit precision, but JS numbers are only safe up to 2^53 - 1.
   // Warn when values exceed this range to prevent precision loss.
   if (Number.isInteger(value)) {
-    if (!Number.isSafeInteger(value)) {
+    if (DEV && !Number.isSafeInteger(value)) {
       logger.warn(
         'precision-loss',
         `The integer ${value} exceeds the safe integer range and may have lost precision.`,
@@ -59,10 +61,6 @@ export function concretize<T extends BaseData>(type: T): T | F32 | I32 {
 
 export function concretizeSnippet(snippet: Snippet): Snippet {
   return withDataType(concretize(snippet.dataType as AnyWgslData), snippet);
-}
-
-export function concretizeSnippets(args: Snippet[]): Snippet[] {
-  return args.map(concretizeSnippet);
 }
 
 export function coerceToSnippet(value: unknown): Snippet {
@@ -96,6 +94,10 @@ export function coerceToSnippet(value: unknown): Snippet {
 
   if (typeof value === 'boolean') {
     return snip(value, bool, /* origin */ 'constant', /* possibleSideEffects */ false);
+  }
+
+  if (value === undefined) {
+    return snip(undefined, Void, /* origin */ 'constant', /* possibleSideEffects */ false);
   }
 
   return snip(value, UnknownData, /* origin */ 'constant', /* possibleSideEffects */ false);

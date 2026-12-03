@@ -1,5 +1,6 @@
 ---
 title: Data Schemas
+description: How TypeGPU data schemas such as d.u32, d.vec3f, d.struct and d.arrayOf describe GPU types, memory layout and TypeScript types at once.
 ---
 
 GPU programs usually involve sharing data between the host (CPU) and the device (GPU).
@@ -339,6 +340,8 @@ d.sizeOf(Circle) // 16
 d.alignmentOf(Circle) // 16
 ```
 
+Both also work in shader functions, where they resolve to constants.
+
 Struct schemas adjust the padding and alignment automatically, so that they comply with WebGPU's memory alignment rules.
 It is also possible to override default byte alignment and size for particular fields via the `d.align` and `d.size` functions.
 
@@ -674,3 +677,28 @@ const buffer = new ArrayBuffer(64);
 // read
 const mat = readFromArrayBuffer(buffer, d.mat4x4f);
 ```
+
+## Strict Content Security Policy
+
+To speed up writes, TypeGPU generates specialized writer functions at runtime using `new Function`.
+This is used by `writeToArrayBuffer`, `patchArrayBuffer`, as well as `buffer.write` and `buffer.patch`.
+Before the first write, TypeGPU checks whether the environment allows this, and falls back
+to a slower, generic writer if it doesn't.
+
+In environments with a strict Content Security Policy (one without `'unsafe-eval'` in `script-src`),
+even that check reports a `securitypolicyviolation`. To skip it entirely, disable JIT compilation
+before the first write (or `buffer.compileWriter()` call):
+
+```ts twoslash
+import { d, writeToArrayBuffer } from 'typegpu';
+const buffer = new ArrayBuffer(64);
+// ---cut---
+import { setGlobalJITPreference } from 'typegpu';
+
+setGlobalJITPreference('disabled');
+
+// Doesn't use JIT
+writeToArrayBuffer(buffer, d.f32, 42);
+```
+
+The default preference is `'auto'`, which uses `new Function` whenever the environment allows it.

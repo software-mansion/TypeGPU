@@ -1,4 +1,4 @@
-import { UnknownData } from '../data/dataTypes.ts';
+import { UnknownData, unptr } from '../data/dataTypes.ts';
 import { isAddressableOrigin, isStoredInMemory, snip, type Snippet } from '../data/snippet.ts';
 import * as wgsl from '../data/wgslTypes.ts';
 import { i32, u32 } from '../data/numeric.ts';
@@ -63,7 +63,8 @@ export function getRangeSnippets(
   iterableSnippet: Snippet,
   unroll: boolean = false,
 ): { start: Snippet; end: Snippet; step: Snippet; comparison: '<' | '>' } {
-  const { value, dataType } = iterableSnippet;
+  const { value } = iterableSnippet;
+  const dataType = unptr(iterableSnippet.dataType);
 
   if (isTgpuRange(value)) {
     const { start, end, step } = value;
@@ -104,7 +105,7 @@ You can wrap iterable with \`tgpu.unroll(...)\`. If iterable is known at comptim
       end:
         dataType.elementCount > 0
           ? snip(dataType.elementCount, u32, 'constant', false)
-          : arrayLength[$gpuCallable].call(ctx, [iterableSnippet]),
+          : arrayLength[$gpuCallable](ctx, [iterableSnippet]),
     };
   }
 
