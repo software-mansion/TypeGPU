@@ -1111,6 +1111,7 @@ export class GlslGenerator extends WgslGenerator {
     rawId: string,
     eqNode: Expression,
     eq: Snippet,
+    originOverride?: Origin,
   ): ResolvedStatement {
     if (rawId.startsWith('gl_')) {
       throw new Error(`User-defined variables cannot start with 'gl_'`);
@@ -1119,7 +1120,10 @@ export class GlslGenerator extends WgslGenerator {
     if (immutableOrigins.includes(eq.origin)) {
       const dataType = eq.dataType as d.BaseData;
       const name = this.ctx.makeUniqueIdentifier(rawId, 'block');
-      this.ctx.defineVariable(rawId, snip(name, dataType, 'runtime-immutable-def', false));
+      this.ctx.defineVariable(
+        rawId,
+        snip(name, dataType, originOverride ?? 'runtime-immutable-def', false),
+      );
       return {
         code: this._emitVarDecl('let', name, dataType, this.ctx.resolveSnippet(eq).value),
         definesInNearestScope: true,
@@ -1135,7 +1139,7 @@ export class GlslGenerator extends WgslGenerator {
       snip(
         this.ctx.resolveSnippet(aliased).value,
         aliased.dataType as d.BaseData,
-        aliased.origin,
+        originOverride ?? aliased.origin,
         false,
       ),
     );
@@ -1394,7 +1398,12 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
     }
 
     try {
-      const body = this._block(options.body, /* allowInlining */ false).code;
+      const body = this._block(
+        options.body,
+        /* allowInlining */ false,
+        /* externalMap */ undefined,
+        options.omittedParams,
+      ).code;
       const returnType = options.determineReturnType();
 
       if (options.functionType !== 'normal') {

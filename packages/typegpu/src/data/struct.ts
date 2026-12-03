@@ -3,6 +3,7 @@ import { validateProp } from '../nameUtils.ts';
 import { getName, setName } from '../shared/meta.ts';
 import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../shared/symbols.ts';
 import { tryConvertSnippet } from '../tgsl/conversion.ts';
+import { isWgslBuffer } from './buffer.ts';
 import { undecorate } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
 import { isRuntimeSized } from './sizeOf.ts';
@@ -31,6 +32,14 @@ export function struct<TProps extends Record<string, AnyWgslData>>(
 ): WgslStruct<TProps> {
   if (Object.keys(props).length === 0) {
     throw new Error('Cannot create struct schema with no properties.');
+  }
+  for (const [key, prop] of Object.entries(props)) {
+    const inner = undecorate(prop);
+    if (isWgslBuffer(inner)) {
+      throw new Error(
+        `Cannot use d.${inner} as struct property '${key}', buffers can only be whole variables.`,
+      );
+    }
   }
 
   return INTERNAL_createStruct(props, false);
