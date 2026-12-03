@@ -166,10 +166,12 @@ describe('d.size', () => {
   });
 
   it('allows @size on empty disarrays and unstructs', () => {
-    const EmptyDisarray = d.size(16, d.disarrayOf(d.u32, 0));
-    const Unstruct = d.size(16, d.unstruct({ a: d.u32, b: d.disarrayOf(d.u32, 0) }));
+    const Schema = d.unstruct({
+      a: d.size(16, d.disarrayOf(d.u32, 0)),
+      b: d.size(16, d.unstruct({ x: d.u32, y: d.disarrayOf(d.u32, 0) })),
+    });
 
-    expect(d.sizeOf(EmptyDisarray)).toBe(16);
-    expect(d.sizeOf(Unstruct)).toBe(16);
+    expect(d.sizeOf(Schema)).toBe(32);
+    expect(d.memoryLayoutOf(Schema, (s) => s.b).offset).toBe(16);
   });
 });
