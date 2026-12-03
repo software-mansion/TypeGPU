@@ -139,7 +139,7 @@ Wrap a schema in the pointer constructor for the target address space to declare
 
 ## Layout attribute schemas
 
-`d.align(n, schema)` and `d.size(n, schema)` override alignment/size to match an externally defined WGSL layout. WGSL `@align`/`@size` attributes are emitted only on struct fields; `d.sizeOf`, `d.alignmentOf` and buffer sizes honour them on standalone schemas too, and `d.arrayOf` rejects a decorated element. `d.location(n, schema)` pins an IO location; `d.interpolate('flat', schema)` sets interpolation (`'flat, either'` when any vertex's value will do; integer varyings: `references/shaders.md`); `d.invariant(schema)` marks the position builtin invariant.
+`d.align(n, schema)` and `d.size(n, schema)` override alignment/size to match an externally defined WGSL layout. WGSL `@align`/`@size` attributes are emitted only on struct fields; `d.alignmentOf` and buffer sizes honour them on standalone schemas too, while `d.sizeOf` ignores `@size` outside a struct member, and `d.arrayOf` rejects a decorated element. `d.location(n, schema)` pins an IO location; `d.interpolate('flat', schema)` sets interpolation (`'flat, either'` when any vertex's value will do; integer varyings: `references/shaders.md`); `d.invariant(schema)` marks the position builtin invariant.
 
 ## Schema introspection
 
