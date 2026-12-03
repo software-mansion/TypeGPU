@@ -1,7 +1,8 @@
 import { BufferWriter, getSystemEndianness } from 'typed-binary';
+import { isWgslBuffer } from './buffer.ts';
 import { getCompiledWriter } from './compiledIO.ts';
-import { writeData } from './dataIO.ts';
-import { isDisarray, isUnstruct } from './dataTypes.ts';
+import { bytesOf, writeData } from './dataIO.ts';
+import { isDisarray, isUnstruct, undecorate } from './dataTypes.ts';
 import { offsetsForProps } from './offsets.ts';
 import { sizeOf } from './sizeOf.ts';
 import { strideOf } from './schemaMemoryLayout.ts';
@@ -24,11 +25,13 @@ export function convertPartialToPatch(schema: wgsl.BaseData, data: unknown): unk
     return data;
   }
 
-  if (isWgslStruct(schema) || isUnstruct(schema)) {
+  const inner = undecorate(schema);
+
+  if (isWgslStruct(inner) || isUnstruct(inner)) {
     const result: Record<string, unknown> = {};
     const record = data as Record<string, unknown>;
-    for (const key of Object.keys(schema.propTypes)) {
-      const subSchema = schema.propTypes[key];
+    for (const key of Object.keys(inner.propTypes)) {
+      const subSchema = inner.propTypes[key];
       const value = record[key];
       if (value !== undefined && subSchema) {
         result[key] = convertPartialToPatch(subSchema, value);
@@ -37,11 +40,10 @@ export function convertPartialToPatch(schema: wgsl.BaseData, data: unknown): unk
     return result;
   }
 
-  if (isWgslArray(schema) || isDisarray(schema)) {
-    const arrSchema = schema as wgsl.WgslArray;
+  if (isWgslArray(inner) || isDisarray(inner)) {
     const result: Record<number, unknown> = {};
     for (const { idx, value } of data as { idx: number; value: unknown }[]) {
-      result[idx] = convertPartialToPatch(arrSchema.elementType, value);
+      result[idx] = convertPartialToPatch(inner.elementType, value);
     }
     return result;
   }
@@ -81,16 +83,32 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
   // Deferred until every range is validated
   const pendingWrites: (() => void)[] = [];
 
+  function collectRaw(
+    value: ArrayBuffer | ArrayBufferView,
+    offset: number,
+    maxSize: number,
+    padding?: number,
+  ) {
+    const bytes = bytesOf(value);
+    const copyLen = Math.min(bytes.byteLength, maxSize);
+    pendingWrites.push(() => {
+      new Uint8Array(buf, offset, copyLen).set(bytes.subarray(0, copyLen));
+    });
+    segments.push({ start: offset, end: offset + copyLen, padding });
+  }
+
   function collect(node: wgsl.BaseData, value: unknown, offset: number, padding?: number) {
     if (value === undefined || value === null) {
       return;
     }
 
-    if (isWgslStruct(node) || isUnstruct(node)) {
-      const propOffsets = offsetsForProps(node);
+    const inner = undecorate(node);
+
+    if (isWgslStruct(inner) || isUnstruct(inner)) {
+      const propOffsets = offsetsForProps(inner);
       for (const [key, propOffset] of Object.entries(propOffsets)) {
         const childValue = (value as Record<string, unknown>)[key];
-        const subSchema = node.propTypes[key];
+        const subSchema = inner.propTypes[key];
         if (childValue !== undefined && subSchema) {
           collect(subSchema, childValue, offset + propOffset.offset, propOffset.padding ?? padding);
         }
@@ -98,25 +116,31 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
       return;
     }
 
-    if (isWgslArray(node) || isDisarray(node)) {
-      const arrSchema = node as wgsl.WgslArray;
-      const elementSize = strideOf(arrSchema);
-      const elementPadding = elementSize - sizeOf(arrSchema.elementType);
+    if (isWgslArray(inner) || isDisarray(inner)) {
+      const elementStride = strideOf(inner);
+      const elementPadding = elementStride - sizeOf(inner.elementType);
+
+      const elementCount =
+        isWgslArray(inner) && inner.elementCount === 0
+          ? Math.max(
+              0,
+              Math.floor((buf.byteLength - offset - sizeOf(inner.elementType)) / elementStride) + 1,
+            )
+          : inner.elementCount;
 
       if (ArrayBuffer.isView(value)) {
-        const copyLen = Math.min(value.byteLength, arrSchema.elementCount * elementSize);
-        pendingWrites.push(() => {
-          new Uint8Array(buf, offset, copyLen).set(
-            new Uint8Array(value.buffer, value.byteOffset, copyLen),
-          );
-        });
-        segments.push({ start: offset, end: offset + copyLen, padding });
+        collectRaw(
+          value,
+          offset,
+          Math.min(elementCount * elementStride, buf.byteLength - offset),
+          padding,
+        );
         return;
       }
 
       if (Array.isArray(value)) {
-        for (let i = 0; i < Math.min(arrSchema.elementCount, value.length); i++) {
-          collect(arrSchema.elementType, value[i], offset + i * elementSize, elementPadding);
+        for (let i = 0; i < Math.min(elementCount, value.length); i++) {
+          collect(inner.elementType, value[i], offset + i * elementStride, elementPadding);
         }
         return;
       }
@@ -124,10 +148,22 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
       const sparse = value as Record<string, unknown>;
       for (const key of Object.keys(sparse)) {
         const idx = Number(key);
-        if (!Number.isNaN(idx)) {
-          collect(arrSchema.elementType, sparse[key], offset + idx * elementSize, elementPadding);
+        // Only keys that are written like an index count as one ('' or '0x1' do not)
+        if (Number.isNaN(idx) || String(idx) !== key) {
+          throw new Error(`'${key}' is not a valid array index.`);
         }
+        if (!Number.isInteger(idx) || idx < 0 || idx >= elementCount) {
+          throw new Error(
+            `Index ${key} is out of bounds for an array of ${elementCount} elements.`,
+          );
+        }
+        collect(inner.elementType, sparse[key], offset + idx * elementStride, elementPadding);
       }
+      return;
+    }
+
+    if (isWgslBuffer(node)) {
+      collectRaw(value as ArrayBuffer | ArrayBufferView, offset, node.byteSize, padding);
       return;
     }
 
