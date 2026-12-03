@@ -176,7 +176,20 @@ importers:
         version: 1.4.5
 
   apps/infra-benchmarks:
+    dependencies:
+      typegpu:
+        specifier: workspace:*
+        version: link:../../packages/typegpu
+      unplugin-typegpu:
+        specifier: workspace:*
+        version: link:../../packages/unplugin-typegpu
     devDependencies:
+      bun:
+        specifier: 'catalog:'
+        version: 1.3.10
+      esbuild:
+        specifier: ^0.25.11
+        version: 0.25.12
       tinybench:
         specifier: ^3.1.0
         version: 3.1.1
