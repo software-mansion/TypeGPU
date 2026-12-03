@@ -9,7 +9,7 @@
     "unplugin-typegpu": "workspace:"
   },
   "devDependencies": {
-    "@types/bun": "latest"
+    "@types/bun": "catalog:types"
   },
   "peerDependencies": {
     "typescript": "^5"
