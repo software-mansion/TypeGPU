@@ -65,9 +65,6 @@ describe('overload signatures', () => {
 
     expect(await rolldownTransform(code)).toMatchInlineSnapshot(`
       "//#region code.ts
-      /**
-      * Doubles the input
-      */
       let half = /*#__PURE__*/ (($) => (globalThis.__TYPEGPU_META__ ??= /* @__PURE__ */ new WeakMap()).set($.f = (function half(t) {
       	"use gpu";
       	return __tsover_div(t, 2);
@@ -88,6 +85,9 @@ describe('overload signatures', () => {
       	},
       	externals: {}
       }) && $.f)({});
+      /**
+      * Doubles the input
+      */
       let double = /*#__PURE__*/ (($) => (globalThis.__TYPEGPU_META__ ??= /* @__PURE__ */ new WeakMap()).set($.f = (function double(t) {
       	"use gpu";
       	return __tsover_mul(t, 2);
@@ -113,6 +113,65 @@ describe('overload signatures', () => {
       }
       //#endregion
       export { double, untouched };
+      "
+    `);
+  });
+
+  test('carry their docs over to the hoisted declaration', async () => {
+    const code = `
+      const scale = 2;
+
+      /**
+       * Scales a 2D vector
+       */
+      export function scaled(t: d.v2f): d.v2f;
+      /**
+       * Scales a 3D vector
+       */
+      export function scaled(t: d.v3f): d.v3f;
+      // Implementation
+      export function scaled(t: d.vecBase): d.vecBase {
+        'use gpu';
+        return t * scale;
+      }
+
+      /** Not a doc of \`scaled\` */
+      console.log(scaled);
+    `;
+
+    expect(await rolldownTransform(code)).toMatchInlineSnapshot(`
+      "//#region code.ts
+      /**
+      * Scales a 2D vector
+      */
+      /**
+      * Scales a 3D vector
+      */
+      let scaled = /*#__PURE__*/ (($) => (globalThis.__TYPEGPU_META__ ??= /* @__PURE__ */ new WeakMap()).set($.f = (function scaled(t) {
+      	"use gpu";
+      	return __tsover_mul(t, scale);
+      }), {
+      	v: 2,
+      	name: "scaled",
+      	ast: {
+      		"params": [{
+      			"type": "i",
+      			"name": "t"
+      		}],
+      		"body": [0, [[10, [
+      			1,
+      			"t",
+      			"*",
+      			"scale"
+      		]]]]
+      	},
+      	externals: { "scale": () => scale }
+      }) && $.f)({});
+      const scale = 2;
+      /** Not a doc of \`scaled\` */
+      console.log(scaled);
+      //#endregion
+      export { scaled };
       "
     `);
   });
