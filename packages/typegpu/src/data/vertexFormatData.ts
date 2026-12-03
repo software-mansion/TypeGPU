@@ -8,7 +8,7 @@ import type { ResolutionCtx, WithCast } from '../types.ts';
 import { schemaCallWrapper, schemaCallWrapperGPU } from './schemaCallWrapper.ts';
 import type { Snippet } from './snippet.ts';
 import { defineLazyWgsirNode } from './wgsirNode.ts';
-import * as wgsir from '#wgsir';
+import * as wgsir from '../wgsir/index.ts';
 import type {
   BaseData,
   F16,

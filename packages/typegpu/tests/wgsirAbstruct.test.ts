@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { d } from 'typegpu';
-import * as wgsir from '#wgsir';
+import * as wgsir from '../src/wgsir/index.ts';
 // `abstruct` isn't exported, so it's imported from source. That loads a second copy of
 // `shared/meta.ts` when testing built packages, which takes over auto-naming, so this test lives
 // in a separate file to keep struct names intact in `wgsir.test.ts`.

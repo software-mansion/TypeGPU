@@ -1,4 +1,4 @@
-import * as wgsir from '#wgsir';
+import * as wgsir from '../wgsir/index.ts';
 import type { StorageTextureFormats } from '../core/texture/textureFormats.ts';
 import { $internal, $repr } from '../shared/symbols.ts';
 import type { Default, WithDefaults } from '../shared/utilityTypes.ts';

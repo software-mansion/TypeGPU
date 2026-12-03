@@ -26,9 +26,6 @@
   "bin": "./bin.mjs",
   "type": "module",
   "sideEffects": false,
-  "imports": {
-    "#wgsir": "./src/wgsir/index.ts"
-  },
   "exports": {
     "./package.json": "./package.json",
     ".": {
@@ -84,12 +81,6 @@
       "./~internal": {
         "types": "./dist/internal.d.ts",
         "default": "./dist/internal.js"
-      }
-    },
-    "imports": {
-      "#wgsir": {
-        "types": "./dist/wgsir/index.d.ts",
-        "default": "./dist/wgsir/index.js"
       }
     },
     "linkDirectory": false,

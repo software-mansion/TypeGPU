@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { d } from 'typegpu';
-import * as wgsir from '#wgsir';
+import * as wgsir from '../src/wgsir/index.ts';
 
 describe('schema IR nodes', () => {
   it('attaches nodes to scalars, vectors and matrices', () => {

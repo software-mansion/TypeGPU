@@ -8,7 +8,7 @@ import {
   $validUniformSchema,
   $validVertexSchema,
 } from '../shared/symbols.ts';
-import * as wgsir from '#wgsir';
+import * as wgsir from '../wgsir/index.ts';
 import type { Atomic, atomicI32, atomicU32, I32, U32 } from './wgslTypes.ts';
 import { defineLazyWgsirNode } from './wgsirNode.ts';
 
