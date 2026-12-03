@@ -46,8 +46,6 @@ export const thing = /*#__PURE__*/ (() => {
 
 Use the `/*#__PURE__*/` spelling. Bundlers also accept `/* @__PURE__ */`, but we stick to one form.
 
-Put the annotation **directly** before the call. Rolldown silently ignores it inside extra parentheses.
-
 ### `/*#__NO_SIDE_EFFECTS__*/` on factories
 
 Instead of annotating every call site, annotate the function once. Every call to it is then treated as pure:
@@ -74,8 +72,8 @@ So the plugin marks both wrappers `/*#__PURE__*/`. If the user never uses the de
 ## Measuring: `apps/treeshake-test`
 
 - `generate-tests` creates one tiny entry file per export of `tgpu`, `d`, `std` and `common`. Each file imports and uses that one thing (plus a few hand-written `STATIC_*` files).
-- `test` bundles every file and records the size.
-- On PRs, CI runs it on both the PR and the target branch, and comments the difference. It uses tsdown (Rolldown) by default. Webpack runs only when the workflow is triggered manually. esbuild is disabled ([#2026](https://github.com/software-mansion/TypeGPU/issues/2026)).
+- `test <named|namespace> --tsdown [--webpack]` bundles every file with the bundlers you pass and records the size. There's no default bundler, so without a flag it bundles nothing.
+- On PRs, CI runs it on both the PR and the target branch with `--tsdown`, and comments the difference. Webpack is added only when the workflow is triggered manually. esbuild is disabled ([#2026](https://github.com/software-mansion/TypeGPU/issues/2026)).
 
 If your change makes some unrelated export bigger, something is pulling in more than it should.
 
@@ -141,11 +139,14 @@ export const getLogs = /*#__PURE__*/ install();
 
 | App uses... | Result |
 | --- | --- |
-| only `add` | `add`, plus a one-line `onAdd?.()` and an empty variable. No logging code. |
-| only `getLogs` | Rolldown/Rollup drop `setOnAdd` and the hook too. esbuild and webpack keep them (small, never runs). |
+| only `add` | `add`, plus a one-line `onAdd?.()` and an empty variable. No logging code. Rollup and Rolldown >= 1.0.2 drop those too, since nothing ever writes to `onAdd`. |
+| only `getLogs` | `getLogs`, `setOnAdd` and the hook (small, never runs). Rollup and Rolldown >= 1.0.0-rc.18 drop `setOnAdd` and the hook. |
 | both | Everything, and it works. |
 
-Why the difference in the second row: once `add` is gone, nothing reads `onAdd`, so writing to it is pointless. Rolldown and Rollup notice that and remove the write. esbuild and webpack (terser) don't.
+Why Rollup and newer Rolldown do better: once `add` is gone, nothing reads `onAdd`, so writing to it is pointless, and they remove the write. The same goes the other way: if nothing writes to `onAdd`, it's always `undefined`, so calling it is pointless. esbuild, webpack (terser) and older Rolldown don't notice either.
+
+> [!NOTE]
+> `apps/treeshake-test` currently goes through tsdown 0.15, which uses Rolldown 1.0.0-beta.45, so its numbers match the plain rows above, not the Rollup/newer Rolldown notes. Rollup was checked on 3.29.5, 4.0.0 and 4.69.3.
 
 ### Rules for using it
 
