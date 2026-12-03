@@ -355,7 +355,7 @@
     "@types/babel__traverse": "^7.20.7",
     "@types/bun": "catalog:types",
     "@types/picomatch": "^4.0.1",
-    "rolldown": "1.2.14",
+    "rolldown": "catalog:build",
     "rollup": "catalog:build",
     "tsdown": "catalog:build",
     "typescript": "catalog:types",

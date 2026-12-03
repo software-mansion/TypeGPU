@@ -9,6 +9,9 @@ catalogs:
     jiti:
       specifier: ^2.6.0
       version: 2.6.1
+    rolldown:
+      specifier: ^1.2.14
+      version: 1.2.14
     tsdown:
       specifier: 0.15.12
       version: 0.15.12
@@ -1157,7 +1160,7 @@ importers:
         specifier: ^4.0.1
         version: 4.0.1
       rolldown:
-        specifier: 1.2.14
+        specifier: catalog:build
         version: 1.2.14
       rollup:
         specifier: ^4.64.0
