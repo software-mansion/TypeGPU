@@ -52,30 +52,37 @@ function externalsToString(externals: Externals): string {
  * Removes the TypeScript overload signatures that precede a function declaration. Once the
  * implementation becomes a `let`, they would redeclare it, which bundlers that strip types after
  * this plugin runs (e.g. rolldown) reject. They only carry types, so nothing is lost at runtime.
+ *
+ * @returns The removed statements, in source order, so their comments can be carried over.
  */
 function removeOverloadSignatures(
   this: UnpluginPluginState,
   path: NodePath<t.FunctionDeclaration>,
-): void {
-  const name = path.node.id?.name;
+  name: string,
+): t.Statement[] {
   const statement =
     t.isExportNamedDeclaration(path.parent) || t.isExportDefaultDeclaration(path.parent)
       ? path.parentPath
       : path;
 
-  // Nearest sibling first
-  for (const sibling of statement.getAllPrevSiblings()) {
+  const removed: t.Statement[] = [];
+  // Overload signatures have to be right before the implementation, so we walk back from it and
+  // stop at the first statement that isn't one
+  for (let sibling = statement.getPrevSibling(); sibling.node; sibling = sibling.getPrevSibling()) {
+    const node = sibling.node as t.Statement;
     const declaration =
-      t.isExportNamedDeclaration(sibling.node) || t.isExportDefaultDeclaration(sibling.node)
-        ? sibling.node.declaration
-        : sibling.node;
+      t.isExportNamedDeclaration(node) || t.isExportDefaultDeclaration(node)
+        ? node.declaration
+        : node;
 
     if (!t.isTSDeclareFunction(declaration) || declaration.id?.name !== name) {
-      // Overload signatures have to be right before the implementation
       break;
     }
-    this.remove(sibling.node);
+    this.remove(node);
+    removed.unshift(node);
   }
+
+  return removed;
 }
 
 function assignMetadata(
@@ -107,10 +114,15 @@ function assignMetadata(
   let nodeToOverride: t.Node = path.node;
   let code = fnWrapperTemplate(fnCode, metadata);
   let insertPos = path.node.start ?? 0;
+  let overloads: t.Statement[] = [];
 
   if (t.isFunctionDeclaration(path.node) && path.node.id) {
     code = `let ${path.node.id.name} = ${code};\n\n`;
-    removeOverloadSignatures.call(this, path as NodePath<t.FunctionDeclaration>);
+    overloads = removeOverloadSignatures.call(
+      this,
+      path as NodePath<t.FunctionDeclaration>,
+      path.node.id.name,
+    );
   }
 
   if (visibility) {
@@ -132,11 +144,17 @@ function assignMetadata(
   }
 
   if (insertPos < (path.node.start ?? 0)) {
-    for (const comment of nodeToOverride.leadingComments?.toReversed() ?? []) {
-      if (comment) {
-        code = `${this.slice(comment)}\n${code}`;
-        this.remove(comment);
+    // Carrying the docs of the overloads and the implementation over to the hoisted declaration.
+    // A comment between two of them is attached to both, hence the deduplication.
+    const comments = new Map<number, t.Comment>();
+    for (const node of [...overloads, nodeToOverride]) {
+      for (const comment of node.leadingComments ?? []) {
+        comments.set(comment.start ?? 0, comment);
       }
+    }
+    for (const comment of [...comments.values()].toReversed()) {
+      code = `${this.slice(comment)}\n${code}`;
+      this.remove(comment);
     }
     this.remove(nodeToOverride);
     this.magicString.prependLeft(insertPos, code);
