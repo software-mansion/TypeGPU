@@ -163,9 +163,10 @@ await Bun.build({
 });
 ```
 
-The Bun plugin accepts a single regular expression for `include`; arrays, glob
-patterns, and `exclude` are unsupported. By default, it skips files without `typegpu`,
-`tgpu`, or a `'use gpu'` directive. Set `earlyPruning: false` to disable this optimization.
+The Bun plugin accepts a single regular expression for `include`; arrays and glob
+patterns are unsupported there. `exclude` accepts any pattern and takes precedence over `include`.
+By default, it skips files without `typegpu`, `tgpu`, or a `'use gpu'` directive.
+Set `earlyPruning: false` to disable this optimization.
 
 ## Plugin options
 
