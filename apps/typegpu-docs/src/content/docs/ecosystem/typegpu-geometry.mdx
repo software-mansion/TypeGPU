@@ -21,7 +21,7 @@ Primitives fit in a unit cube around the origin by default and use counter-clock
 ```ts twoslash
 import { meshes } from '@typegpu/geometry';
 
-const ball = meshes.sphere({ radius: 0.5, radialSegments: 32, heightSegments: 16 });
+const ball = meshes.uvSphere({ radius: 0.5, radialSegments: 32, heightSegments: 16 });
 const ground = meshes.plane({ width: 4, depth: 4 });
 const crate = meshes.box({ width: 1, height: 1, depth: 1 });
 const can = meshes.cylinder({ radius: 0.5, height: 1, radialSegments: 32, caps: true });
@@ -44,7 +44,7 @@ Primitives can also be evaluated on the CPU. Geometry that reads uniforms or sto
 ```ts twoslash
 import { meshes } from '@typegpu/geometry';
 // ---cut---
-const ball = meshes.sphere();
+const ball = meshes.uvSphere();
 const pole = ball.vertexAt(0);
 
 console.log(pole.position, pole.normal, pole.uv);
@@ -269,7 +269,7 @@ Use `map` to change the vertex schema, for example to keep only positions.
 import { d, std } from 'typegpu';
 import { meshes } from '@typegpu/geometry';
 // ---cut---
-const points = meshes.map(meshes.sphere(), d.vec3f, (s) => {
+const points = meshes.map(meshes.uvSphere(), d.vec3f, (s) => {
   'use gpu';
   return std.copy(s.position);
 });
@@ -544,7 +544,7 @@ Mesh utilities live under the `meshes` namespace:
 
 | Group | Exports |
 | --- | --- |
-| Primitives | `sphere`, `plane`, `box`, `cylinder`, `torus`, `icosphere`, `capsule`, `roundedBox` |
+| Primitives | `uvSphere`, `plane`, `box`, `cylinder`, `torus`, `icosphere`, `capsule`, `roundedBox` |
 | Surfaces | `parametric`, `surfaces`, `patches.icosphere`, `patches.capsule`, `patches.roundedBox` |
 | Tessellation | `tessellate`, `triangleBarycentrics`, `triangleIndexAt`, `triangleIndices`, `triangleVertexCount`, `triangleIndexCount` |
 | Spherical interpolation | `patches.linear`, `patches.uniformArea` |
