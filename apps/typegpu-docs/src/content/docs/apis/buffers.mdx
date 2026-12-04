@@ -800,7 +800,7 @@ WebGPU tracks buffer usage per whole buffer, not per range. Within one dispatch 
 
 ### Other uses
 
-Regions of buffers with the matching usage can be passed as vertex buffers, as index buffers to `.withIndexBuffer()`, and as indirect buffers
+Regions with the matching usage can be passed as vertex buffers, as index buffers to `.withIndexBuffer()`, and as indirect buffers
 to `.dispatchWorkgroupsIndirect()`, `.drawIndirect()` and `.drawIndexedIndirect()`. Offsets passed alongside a region count from its start.
 
 `root.unwrap(region)` returns the region's exact byte range (`buffer`, `offset` and `size`) as a `GPUBufferBinding` without checking offset alignment or rounding `size` up. A size such as 6 bytes for three `f16` values is therefore not directly usable as a storage binding, whose size must be a multiple of 4. Round it up yourself only when the padding belongs to the region.
