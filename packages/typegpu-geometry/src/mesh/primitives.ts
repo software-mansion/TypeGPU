@@ -52,7 +52,7 @@ export const surfaces = {
   }),
 };
 
-export interface SphereOptions {
+export interface UvSphereOptions {
   radius?: number | undefined;
   /** Segments around the vertical axis, as in `cylinder` */
   radialSegments?: number | undefined;
@@ -60,11 +60,11 @@ export interface SphereOptions {
   heightSegments?: number | undefined;
 }
 
-export function sphere({
+export function uvSphere({
   radius = 0.5,
   radialSegments = 32,
   heightSegments = 16,
-}: SphereOptions = {}): IndexedGeometry {
+}: UvSphereOptions = {}): IndexedGeometry {
   const grid = sampleGrid(
     (u, v) => {
       'use gpu';
