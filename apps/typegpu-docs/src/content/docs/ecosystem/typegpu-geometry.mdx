@@ -33,7 +33,7 @@ const rounded = meshes.roundedBox({ radius: 0.1 });
 
 Every option has a default, so `meshes.box()` is a unit cube and `meshes.torus()` a ring that fits the same space.
 Options ending in `Segments` count the subdivisions along one direction: `radialSegments` around the vertical axis of a sphere or cylinder, `heightSegments` from top to bottom. The `segments` option of `icosphere`, `capsule` and `roundedBox` subdivides each edge of their [triangular patches](#triangular-patches).
-Switch the previews to **Wireframe** to inspect their triangles. **Pause animation** freezes both rotation and deformation.
+Switch the previews to **Wireframe** to inspect their triangles.
 
 <MeshPreview client:visible demo="primitives" />
 
@@ -405,6 +405,8 @@ const sway = tgpu.computeFn({
 const pipeline = root.createComputePipeline({ compute: sway });
 pipeline.dispatchWorkgroups(Math.ceil(mesh.vertexCount / 64));
 ```
+
+**Pause animation** freezes both rotation and deformation.
 
 <MeshPreview client:visible demo="deformation" />
 
