@@ -32,7 +32,7 @@ const rounded = meshes.roundedBox({ radius: 0.1 });
 ```
 
 Every option has a default, so `meshes.box()` is a unit cube and `meshes.torus()` a ring that fits the same space.
-Options ending in `Segments` count the subdivisions along one direction: `radialSegments` around the vertical axis of a sphere or cylinder, `heightSegments` from top to bottom. The `segments` option of `icosphere`, `capsule` and `roundedBox` subdivides each edge of their [triangular patches](#triangular-patches).
+Options ending in `Segments` count the subdivisions along one direction: `radialSegments` around the vertical axis of `uvSphere` or `cylinder`, `heightSegments` from top to bottom. The `segments` option of `icosphere`, `capsule` and `roundedBox` subdivides each edge of their [triangular patches](#triangular-patches).
 Switch the previews to **Wireframe** to inspect their triangles.
 
 <MeshPreview client:visible demo="primitives" />
@@ -130,7 +130,7 @@ const ripple = meshes.parametric(
 <MeshPreview client:visible demo="ripple" />
 
 Unless `normalAt` is provided, normals are approximated by sampling four nearby points.
-At the boundaries, derivatives are estimated slightly inside the surface to handle pinched ends such as sphere poles.
+At the `v` boundaries, derivatives are estimated slightly inside the surface to handle pinched ends such as sphere poles.
 If these samples still cannot determine a normal, the result is a zero vector.
 
 Supply `normalAt` to use an analytic normal instead. For the ripple above:
@@ -157,7 +157,7 @@ The primitive surface functions are also available under `meshes.surfaces`, for 
 
 ## Triangular patches
 
-Some meshes (e.g. `icosphere`, `capsule` and `roundedBox`) are built from triangular patches. Their `segments` option splits each edge of every patch, so a patch has `segments * segments` triangles.
+Some primitives (e.g. `icosphere`, `capsule` and `roundedBox`) are built from triangular patches. Their `segments` option splits each edge of every patch, so a patch has `segments * segments` triangles.
 The `meshes.patches` namespace exposes the surfaces before subdivision:
 
 ```ts twoslash
@@ -370,7 +370,7 @@ Without options, an update submits its own compute work. Use `{ encoder }` to re
 
 If the source accesses resources through a [bind group layout](/TypeGPU/apis/bind-groups/), pass the bind groups to `bake` through `{ bindGroups }`.
 Updates keep using them, and `{ bindGroups }` on an update swaps them for that one call.
-For [slots](/TypeGPU/apis/slots/) and [accessors](/TypeGPU/apis/accessors/), pass a `config` function, for example `{ config: (cfg) => cfg.with(heightAccess, heightUniform) }`.
+For [slots](/TypeGPU/apis/slots/) and [accessors](/TypeGPU/apis/accessors/), pass a `config` function to `bake`, for example `{ config: (cfg) => cfg.with(heightAccess, heightUniform) }`.
 
 ### Deforming in place
 
