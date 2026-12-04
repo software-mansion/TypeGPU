@@ -326,7 +326,7 @@ export default defineConfig({
       'process.env.NODE_DEBUG_NATIVE': '""',
     },
     optimizeDeps: {
-      exclude: ['@rolldown/browser', 'onnxruntime-web'],
+      exclude: ['@rolldown/browser'],
     },
     // Allowing query params, for invalidation
     plugins: [
@@ -347,7 +347,7 @@ export default defineConfig({
       },
     ],
     ssr: {
-      noExternal: ['wgsl-wasm-transpiler-bundler', '@rolldown/browser', 'onnxruntime-web'],
+      noExternal: ['wgsl-wasm-transpiler-bundler', '@rolldown/browser'],
     },
   },
   integrations: [
