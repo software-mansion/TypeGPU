@@ -4,7 +4,7 @@ import { Paint, type VertexSchema, type Scene } from './shaders.ts';
 
 const TAU = Math.PI * 2;
 const SHAPES = [
-  'sphere',
+  'uv sphere',
   'box',
   'cylinder',
   'torus',
@@ -58,7 +58,7 @@ export const demos: Record<DemoName, Demo> = {
         case 'plane':
           return meshes.plane({ widthSegments: detail, depthSegments: detail });
         default:
-          return meshes.sphere({ radialSegments: detail * 2, heightSegments: detail });
+          return meshes.uvSphere({ radialSegments: detail * 2, heightSegments: detail });
       }
     },
   },
