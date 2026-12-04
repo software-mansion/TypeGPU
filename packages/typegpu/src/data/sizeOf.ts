@@ -25,4 +25,8 @@ export function isRuntimeSized(schema: BaseData): boolean {
 /**
  * Returns the size (in bytes) of data represented by the `schema`.
  */
-export const PUBLIC_sizeOf = comptime((schema: AnyData): number => sizeOf(schema));
+export const PUBLIC_sizeOf = comptime((schema: AnyData): number =>
+  // `@size` applies only to struct (and unstruct) members, so a decorated schema
+  // on its own takes up as much space as the type it wraps.
+  sizeOf(undecorate(schema)),
+);
