@@ -171,6 +171,31 @@ describe('radix sorter on a real device', () => {
     expect(await keys.read()).toStrictEqual(input.toSorted(ascending));
   });
 
+  gpuIt('records into a TypeGPU compute pass, with the copy back', async ({ root }) => {
+    const size = 3000;
+    const next = lcg(13);
+    const input = Array.from({ length: size }, () => next() % (1 << 24));
+    const keys = root.createBuffer(d.arrayOf(d.u32, size), input).$usage('storage');
+    const indices = root
+      .createBuffer(
+        d.arrayOf(d.u32, size),
+        input.map((_, i) => i),
+      )
+      .$usage('storage');
+    // Three passes over 24 bits leave the result in the scratch buffers, so a copy back follows.
+    const sorter = createRadixSorter(root, keys, { values: indices, keyBits: 24 });
+
+    const encoder = root.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    sorter.run({ pass });
+    pass.end();
+    encoder.submit();
+
+    const order = input.map((key, index) => ({ key, index })).toSorted((a, b) => a.key - b.key);
+    expect(await keys.read()).toStrictEqual(order.map((e) => e.key));
+    expect(await indices.read()).toStrictEqual(order.map((e) => e.index));
+  });
+
   gpuIt('can run repeatedly on refreshed data', async ({ root }) => {
     const size = 2500;
     const keys = root.createBuffer(d.arrayOf(d.u32, size)).$usage('storage');
