@@ -19,8 +19,6 @@ import {
   layoutOf,
 } from './geometry.ts';
 
-export type { RecordOptions, UpdateOptions } from './fill.ts';
-
 type HasIndexBuffer = Pick<
   ReturnType<TgpuRenderPipeline['withIndexBuffer']>,
   'hasIndexBuffer' | 'drawIndexed'
