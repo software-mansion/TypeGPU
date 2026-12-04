@@ -5,8 +5,10 @@ import type {
   Infer,
   InferInput,
   InferPatch,
+  IsValidIndexSchema,
   IsValidStorageSchema,
   IsValidUniformSchema,
+  IsValidVertexSchema,
   MemIdentity,
 } from '../../shared/repr.ts';
 import type { TgpuSoul } from '../../shared/soul.ts';
@@ -14,8 +16,11 @@ import type { $internal, $soul } from '../../shared/symbols.ts';
 import type { TgpuCommandEncoder } from '../commandEncoder/commandEncoder.ts';
 import type {
   BufferWriteOptions,
+  IndexFlag,
+  IndirectFlag,
   TgpuBuffer,
   UniformFlag,
+  VertexFlag,
   UsageTypeToBufferBinding,
   ViewUsages,
 } from './buffer.ts';
@@ -35,6 +40,9 @@ export interface TgpuBufferRegionSoul<
 interface UsageFlagCarrier {
   readonly usableAsUniform: boolean;
   readonly usableAsStorage: boolean;
+  readonly usableAsVertex: boolean;
+  readonly usableAsIndex: boolean;
+  readonly usableAsIndirect: boolean;
 }
 
 export type InheritedUsageFlags<
@@ -49,7 +57,18 @@ export type InheritedUsageFlags<
     ? unknown
     : IsValidStorageSchema<TData> extends true
       ? StorageFlag
-      : unknown);
+      : unknown) &
+  (boolean extends TBuffer['usableAsVertex']
+    ? unknown
+    : IsValidVertexSchema<TData> extends true
+      ? VertexFlag
+      : unknown) &
+  (boolean extends TBuffer['usableAsIndex']
+    ? unknown
+    : IsValidIndexSchema<TData> extends true
+      ? IndexFlag
+      : unknown) &
+  (boolean extends TBuffer['usableAsIndirect'] ? unknown : IndirectFlag);
 
 /** An array region's accessor may also return the first element it runs over */
 export type RegionAccessorResult<TRegion extends BaseData> =
@@ -73,9 +92,9 @@ export interface BufferRegionOptions {
  * A typed range of bytes in a {@link TgpuBuffer}, created with `tgpu.bufferRegion(...)`.
  *
  * A region reads, writes, clears, copies and binds only its own bytes. Like a buffer, it can
- * be bound in bind groups, and as a fixed resource through
- * `.as('uniform' | 'readonly' | 'mutable')`. A region takes the usage flags of its buffer
- * that its schema supports.
+ * be bound in bind groups, bound as a fixed resource through
+ * `.as('uniform' | 'readonly' | 'mutable')`, and used as a vertex, index or indirect buffer.
+ * A region takes the usage flags of its buffer that its schema supports.
  *
  * Reading, writing, clearing and copying put no requirement on the region's offset beyond the
  * 4-byte granularity of WebGPU copies. Binding a region as a uniform or storage buffer
