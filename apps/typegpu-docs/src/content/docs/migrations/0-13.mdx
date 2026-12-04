@@ -1,0 +1,38 @@
+---
+title: Migrating to 0.13
+description: Changes required when upgrading to TypeGPU 0.13, including removed APIs.
+---
+
+TypeGPU 0.13 removes APIs that were deprecated in previous releases. This guide covers the required changes.
+
+## Replace `buffer.writePartial` with `buffer.patch`
+
+The deprecated `writePartial` method has been removed from buffers and buffer usages (`createUniform`, `createReadonly`, `createMutable`). Use `patch` instead.
+Partial writes of arrays in the form of `[{ idx: 2, value: foo }, /* ... */]` become records in the form of `{ 2: foo, /* ... */ }`.
+
+```diff lang=ts
+const buffer = root.createBuffer(d.arrayOf(d.vec3f, 5)).$usage('storage');
+
+- buffer.writePartial([{ idx: 2, value: d.vec3f(1, 2, 3) }]);
++ buffer.patch({ 2: d.vec3f(1, 2, 3) });
+```
+
+The same applies to arrays nested inside structs:
+
+```diff lang=ts
+const Boids = d.struct({
+  count: d.u32,
+  positions: d.arrayOf(d.vec2f, 100),
+});
+const buffer = root.createBuffer(Boids).$usage('storage');
+
+- buffer.writePartial({ positions: [{ idx: 0, value: d.vec2f(1, 2) }] });
++ buffer.patch({ positions: { 0: d.vec2f(1, 2) } });
+```
+
+The `InferPartial` type has been removed as well. Use `InferPatch` to type the values passed into `patch`.
+
+```diff lang=ts
+- import type { InferPartial } from 'typegpu/data';
++ import type { InferPatch } from 'typegpu/data';
+```
