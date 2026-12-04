@@ -1,4 +1,5 @@
 import {
+  type Configurable,
   d,
   std,
   type IndexFlag,
@@ -8,7 +9,6 @@ import {
   type TgpuRoot,
   type TgpuVertexLayout,
   type VertexFlag,
-  type WithBinding,
 } from 'typegpu';
 import { createFill, type Fill, recordFills, type UpdateOptions } from './fill.ts';
 import {
@@ -58,8 +58,8 @@ export type BakeOptions<V extends ConstructibleSchema> = UpdateOptions & {
   baseVertex?: number | undefined;
   /** Writes the first index at this index of `indices`. Default 0 */
   firstIndex?: number | undefined;
-  /** Creates the fill pipelines from this configured root, for slots and accessors */
-  with?: WithBinding | undefined;
+  /** Configures the fill pipelines, for slots and accessors */
+  config?: ((cfg: Configurable) => Configurable) | undefined;
 };
 
 interface Prepared<T> {
@@ -143,7 +143,7 @@ function prepareBake<V extends ConstructibleSchema>(
 
   const output = vertices.as('mutable');
   const fillVertices = createFill(
-    options.with ?? root,
+    options.config ? root.pipe(options.config) : root,
     vertexCount,
     (i) => {
       'use gpu';
@@ -206,8 +206,8 @@ export type BakeIndicesOptions = UpdateOptions & {
   indices?: IndexBuffer | undefined;
   /** Writes the first index at this index of `indices`. Default 0 */
   firstIndex?: number | undefined;
-  /** Creates the fill pipeline from this configured root, for slots and accessors */
-  with?: WithBinding | undefined;
+  /** Configures the fill pipeline, for slots and accessors */
+  config?: ((cfg: Configurable) => Configurable) | undefined;
 };
 
 export interface BakedIndices<V extends ConstructibleSchema> extends IndexedGeometry<V> {
@@ -247,7 +247,7 @@ function prepareIndices<V extends ConstructibleSchema>(
 
   const output = indices.as('mutable');
   const fill = createFill(
-    options.with ?? root,
+    options.config ? root.pipe(options.config) : root,
     g.indexCount,
     (i) => {
       'use gpu';
