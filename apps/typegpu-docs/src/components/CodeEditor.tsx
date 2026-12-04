@@ -3,16 +3,9 @@ import { useEffect, useState } from 'react';
 import Editor, { type Monaco, type OnMount } from '@monaco-editor/react';
 import catppuccinMocha from '@shikijs/themes/catppuccin-mocha';
 import type { editor } from 'tsover-monaco-editor';
-import { entries, filter, fromEntries, isTruthy, map, pipe } from 'remeda';
-import {
-  sandboxModulesAtom,
-  type SandboxModuleDefinition,
-} from '../utils/examples/sandboxModules.ts';
+import { sandboxFilesAtom } from '../utils/examples/sandboxFiles.ts';
 import type { ExampleCommonFile, ExampleSrcFile } from '../utils/examples/types.ts';
-import {
-  tsnotoverCompilerOptions,
-  tsoverCompilerOptions,
-} from '../utils/liveEditor/embeddedTypeScript.ts';
+import { setupEmbeddedTypeScript } from '../utils/liveEditor/setupEmbeddedTypeScript.ts';
 
 // This setup is required for tsover to work, because monaco-react won't use custom monaco without `loader.config()`
 // Config docs: https://www.npmjs.com/package/@monaco-editor/react?activeTab=readme#loader-config
@@ -69,43 +62,6 @@ function defineCatppuccinMochaTheme(monaco: Monaco) {
   });
 }
 
-const handleEditorWillMount =
-  (tsover: boolean, sandboxModules: Record<string, SandboxModuleDefinition>) =>
-  (monaco: Monaco) => {
-    const tsDefaults = monaco?.languages.typescript.typescriptDefaults;
-
-    const sandboxModulesEntries = entries(sandboxModules);
-    const reroutes = pipe(
-      sandboxModulesEntries,
-      map(([key, moduleDef]) => {
-        if ('reroute' in moduleDef.typeDef) {
-          return [key, [moduleDef.typeDef.reroute]] as [string, string[]];
-        }
-        return null;
-      }),
-      filter(isTruthy),
-      fromEntries(),
-    );
-
-    for (const [moduleKey, moduleDef] of sandboxModulesEntries) {
-      if ('content' in moduleDef.typeDef) {
-        tsDefaults.addExtraLib(moduleDef.typeDef.content, moduleDef.typeDef.filename);
-
-        if (
-          moduleDef.typeDef.filename &&
-          moduleDef.typeDef.filename !== moduleKey // the redirect is not a no-op
-        ) {
-          reroutes[moduleKey] = [...(reroutes[moduleKey] ?? []), moduleDef.typeDef.filename];
-        }
-      }
-    }
-
-    tsDefaults.setCompilerOptions({
-      ...(tsover ? tsoverCompilerOptions : tsnotoverCompilerOptions),
-      paths: reroutes,
-    });
-  };
-
 function handleEditorOnMount(editor: editor.IStandaloneCodeEditor) {
   // Folding regions in code automatically. Useful for code not strictly
   // related to TypeGPU, like UI code.
@@ -121,7 +77,7 @@ type Props = {
 
 export default function CodeEditor(props: Props) {
   const { language, tsoverEnabled, file, shown } = props;
-  const sandboxModules = useAtomValue(sandboxModulesAtom);
+  const sandboxFiles = useAtomValue(sandboxFilesAtom);
   const [theme, setTheme] = useState<'vs' | typeof CATPPUCCIN_MOCHA_THEME>('vs');
 
   useEffect(() => {
@@ -151,7 +107,7 @@ export default function CodeEditor(props: Props) {
         beforeMount={(monaco) => {
           defineCatppuccinMochaTheme(monaco);
           if (language === 'typescript') {
-            handleEditorWillMount(tsoverEnabled, sandboxModules)(monaco);
+            setupEmbeddedTypeScript(monaco, sandboxFiles, { tsover: tsoverEnabled });
           }
         }}
         onMount={language === 'typescript' ? (handleEditorOnMount as OnMount) : undefined}
