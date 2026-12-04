@@ -16,7 +16,6 @@ export const FEATURED_EXAMPLE_KEYS = [
 ] as const;
 
 export const INTEGRATION_EXAMPLE_KEYS = [
-  'image-processing--background-segmentation',
   'algorithms--probability',
   'react--spinning-triangle',
   'react--shifting-gradient',
