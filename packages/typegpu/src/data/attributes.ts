@@ -33,6 +33,8 @@ import {
   type Undecorate,
 } from './dataTypes.ts';
 import { isRuntimeSized, sizeOf } from './sizeOf.ts';
+import { defineLazyWgsirNode } from './wgsirNode.ts';
+import * as wgsir from '../wgsir/index.ts';
 import {
   type Align,
   type AnyWgslData,
@@ -434,6 +436,11 @@ class BaseDecoratedImpl<TInner extends BaseData, TAttribs extends unknown[]> {
     }
   }
 }
+
+// Shared by `Decorated` and `LooseDecorated`. Attributes aren't part of a type in the IR, so a
+// decorated schema has the node of its inner type. The attributes are attached to whatever
+// holds the schema instead, like a struct member (see `structNodeOf`).
+defineLazyWgsirNode(BaseDecoratedImpl.prototype, (decorated) => wgsir.nodeOf(decorated.inner));
 
 class DecoratedImpl<TInner extends BaseData, TAttribs extends unknown[]>
   extends BaseDecoratedImpl<TInner, TAttribs>

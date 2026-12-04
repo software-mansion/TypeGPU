@@ -1,3 +1,4 @@
+import * as wgsir from '../wgsir/index.ts';
 import { callableSchema } from '../core/function/createCallableSchema.ts';
 import { $internal, $repr } from '../shared/symbols.ts';
 import { bool, f16, f32, i32, u32 } from './numeric.ts';
@@ -317,6 +318,11 @@ function makeVecSchema<TValue, S extends number | boolean>(
   const schema: BaseData & VecSchemaBase<TValue> & ((...args: (S | AnyVecInstance)[]) => TValue) =
     Object.assign(construct, {
       [$internal]: {},
+      // vec2Kind..vec4Kind are contiguous
+      '~wgsir': [
+        wgsir.vec2Kind + componentCount - 2,
+        wgsir.nodeOf(primitive),
+      ] as wgsir.VectorTypeNode,
       type,
       primitive,
       componentCount,

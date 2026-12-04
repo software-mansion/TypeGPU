@@ -7,6 +7,8 @@ import { vec2f, vec2i, vec2u, vec3f, vec3i, vec3u, vec4f, vec4i, vec4u } from '.
 import type { ResolutionCtx, WithCast } from '../types.ts';
 import { schemaCallWrapper, schemaCallWrapperGPU } from './schemaCallWrapper.ts';
 import type { Snippet } from './snippet.ts';
+import { defineLazyWgsirNode } from './wgsirNode.ts';
+import * as wgsir from '../wgsir/index.ts';
 import type {
   BaseData,
   F16,
@@ -114,6 +116,12 @@ export const formatToWGSLType = {
 } as const;
 
 export const packedFormats = new Set(Object.keys(formatToWGSLType));
+
+// Vertex formats are seen by shaders as their corresponding WGSL types
+defineLazyWgsirNode(
+  TgpuVertexFormatDataImpl.prototype as TgpuVertexFormatDataImpl<VertexFormat>,
+  (format) => wgsir.nodeOf(formatToWGSLType[format.type]),
+);
 
 export type uint8 = TgpuVertexFormatData<'uint8'>;
 export const uint8 = new TgpuVertexFormatDataImpl('uint8') as uint8;
