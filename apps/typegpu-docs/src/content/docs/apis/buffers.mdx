@@ -677,7 +677,7 @@ You can also use [`resolveWithContext`](/TypeGPU/apis/resolve/#resolvewithcontex
 ## Buffer regions
 
 A **buffer region** is a typed range of bytes in a buffer.
-It reads, writes and binds only that range, and it can be used wherever a buffer can: in bind groups and as a fixed resource.
+It reads, writes and binds only that range. Like a buffer, it can be bound in bind groups and used as a fixed resource.
 This lets a single buffer hold data for many consumers, each of which only sees its own part.
 
 ### Creating a region

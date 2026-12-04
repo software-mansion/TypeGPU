@@ -178,16 +178,12 @@ function copySource(
   return [sourceBuffer, sourceOffset];
 }
 
-/** Validates region offsets here, since WebGPU reports misaligned ones asynchronously and unnamed */
-export function bufferBindingOf(
-  target: TgpuBuffer<BaseData> | TgpuBufferRegion<BaseData>,
+/** Validates the offset here, since WebGPU reports a misaligned one asynchronously and unnamed */
+function bindingOf(
+  region: TgpuBufferRegion<BaseData>,
   usage: 'uniform' | 'storage',
 ): GPUBufferBinding {
-  if (!isBufferRegion(target)) {
-    return { buffer: target.buffer };
-  }
-
-  const parent = target.buffer;
+  const parent = region.buffer;
   const limits = parent[$soul].device.limits;
   const [limitName, alignment] =
     usage === 'uniform'
@@ -195,17 +191,17 @@ export function bufferBindingOf(
       : (['minStorageBufferOffsetAlignment', limits?.minStorageBufferOffsetAlignment] as const);
   const required = alignment ?? 256;
 
-  if (target.offset % required !== 0) {
+  if (region.offset % required !== 0) {
     throw new Error(
-      `Cannot bind region '${getName(target) ?? '<unnamed>'}' of buffer '${getName(parent) ?? '<unnamed>'}' as a ${usage} buffer: its offset (${target.offset} bytes) is not a multiple of ${limitName} (${required} bytes on this device). Place the region at a multiple of ${required} bytes (e.g. wrap its struct member in d.align(${required}, ...)), or bind the whole buffer and read the region through it.`,
+      `Cannot bind region '${getName(region) ?? '<unnamed>'}' of buffer '${getName(parent) ?? '<unnamed>'}' as a ${usage} buffer: its offset (${region.offset} bytes) is not a multiple of ${limitName} (${required} bytes on this device). Place the region at a multiple of ${required} bytes (e.g. wrap its struct member in d.align(${required}, ...)), or bind the whole buffer and read the region through it.`,
     );
   }
 
   const size = Math.min(
-    roundUp(target.size, 4),
-    roundUp(sizeOf(parent.dataType), 4) - target.offset,
+    roundUp(region.size, 4),
+    roundUp(sizeOf(parent.dataType), 4) - region.offset,
   );
-  return { buffer: parent.buffer, offset: target.offset, size };
+  return { buffer: parent.buffer, offset: region.offset, size };
 }
 
 const usageToBindingConstructor = { uniform, mutable, readonly };
@@ -213,6 +209,7 @@ const usageToBindingConstructor = { uniform, mutable, readonly };
 class TgpuBufferRegionImpl<TData extends BaseData> implements TgpuBufferRegion<TData> {
   readonly [$internal]: TgpuBufferRegion<TData>[typeof $internal] = {
     copySource: (destination, size) => copySource(this, destination, size),
+    binding: (usage) => bindingOf(this, usage),
   };
   readonly [$soul]: TgpuBufferRegionSoul<TData>;
   readonly resourceType = 'buffer-region';
