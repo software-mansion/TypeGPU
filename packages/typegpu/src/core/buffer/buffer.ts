@@ -3,7 +3,7 @@ import type { AnyData } from '../../data/dataTypes.ts';
 import { convertPartialToPatch, getPatchInstructions } from '../../data/partialIO.ts';
 import { sizeOf } from '../../data/sizeOf.ts';
 import { roundUp } from '../../mathUtils.ts';
-import type { AnyWgslData, BaseData } from '../../data/wgslTypes.ts';
+import type { BaseData } from '../../data/wgslTypes.ts';
 import { isWgslData } from '../../data/wgslTypes.ts';
 import type { StorageFlag } from '../../extension.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
@@ -36,13 +36,7 @@ import {
   type TgpuUniform,
 } from './bufferBinding.ts';
 import { warnIfNotUniformAligned } from '../pipeline/webgpuLimitations.ts';
-import {
-  INTERNAL_createBufferRegion,
-  isBufferRegion,
-  type BufferRegionOptions,
-  type RegionAccessorResult,
-  type TgpuBufferRegion,
-} from './bufferRegion.ts';
+import { isBufferRegion, type TgpuBufferRegion } from './bufferRegionTypes.ts';
 
 // ----------
 // Public API
@@ -145,7 +139,8 @@ export interface BufferRegionIO {
   copy(
     offset: number,
     size: number,
-    source: TgpuBuffer<BaseData> | TgpuBufferRegion<BaseData>,
+    source: GPUBuffer,
+    sourceOffset: number,
     encoder?: TgpuCommandEncoder,
   ): void;
   read(offset: number, schema: BaseData): Promise<unknown>;
@@ -183,40 +178,6 @@ export interface TgpuBuffer<TData extends BaseData> extends TgpuNamable {
   $addFlags(flags: GPUBufferUsageFlags): this;
 
   as<T extends ViewUsages<this>>(usage: T): UsageTypeToBufferBinding<TData>[T];
-
-  /**
-   * Creates a typed region of the element the accessor navigates to. The region reads
-   * and writes only that element's bytes.
-   *
-   * The schema has to match the element. An array schema can also cover a prefix of an
-   * array element, or run over the elements of an array starting at the element.
-   *
-   * @example
-   * ```ts
-   * const Scene = d.struct({ boids: d.arrayOf(Boid, 100) });
-   * const sceneBuffer = root.createBuffer(Scene).$usage('storage');
-   * const thirdBoid = sceneBuffer.region(Boid, (scene) => scene.boids[2]);
-   * const lastTen = sceneBuffer.region(d.arrayOf(Boid, 10), (scene) => scene.boids[90]);
-   * ```
-   */
-  region<TRegion extends AnyWgslData>(
-    schema: TRegion,
-    accessor: (data: Infer<TData>) => NoInfer<RegionAccessorResult<TRegion>>,
-  ): TgpuBufferRegion<TRegion>;
-  /**
-   * Creates a typed region that starts `offsetBytes` into this buffer (0 by default).
-   * The caller is responsible for the bytes there holding data laid out as the schema.
-   *
-   * @example
-   * ```ts
-   * const pool = root.createBuffer(d.arrayOf(d.u32, 1024));
-   * const vertices = pool.region(d.arrayOf(Vertex, 24), { offsetBytes: 256 });
-   * ```
-   */
-  region<TRegion extends AnyData>(
-    schema: TRegion,
-    options?: BufferRegionOptions,
-  ): TgpuBufferRegion<TRegion>;
 
   compileWriter(): void;
   write(data: InferInput<TData>, options?: BufferWriteOptions): void;
@@ -349,7 +310,8 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
       region: {
         patch: (offset, schema, data) => this.#patch(offset, schema, data),
         clear: (offset, size, encoder) => this.#clear(encoder, offset, size),
-        copy: (offset, size, source, encoder) => this.#copy(offset, size, source, encoder),
+        copy: (offset, size, source, sourceOffset, encoder) =>
+          this.#copy(offset, size, source, sourceOffset, encoder),
         read: (offset, schema) => this.#read(offset, schema),
       },
     };
@@ -585,37 +547,23 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
     srcBuffer: TgpuBuffer<MemIdentity<TData>> | TgpuBufferRegion<MemIdentity<TData>>,
     encoder?: TgpuCommandEncoder,
   ): void {
-    this.#copy(0, sizeOf(this.dataType), srcBuffer, encoder);
+    const size = sizeOf(this.dataType);
+    const [source, sourceOffset] = isBufferRegion(srcBuffer)
+      ? srcBuffer[$internal].copySource(this, size)
+      : [srcBuffer.buffer, 0];
+    this.#copy(0, size, source, sourceOffset, encoder);
   }
 
   #copy(
     offset: number,
     size: number,
-    source: TgpuBuffer<BaseData> | TgpuBufferRegion<BaseData>,
+    sourceBuffer: GPUBuffer,
+    sourceOffset: number,
     encoder: TgpuCommandEncoder | undefined,
   ): void {
     const gpuBuffer = this.buffer;
     if (gpuBuffer.mapState === 'mapped') {
       throw new Error('Cannot copy to a mapped buffer.');
-    }
-
-    const [sourceBuffer, sourceOffset] = isBufferRegion(source)
-      ? [source.buffer.buffer, source.offset]
-      : [source.buffer, 0];
-    if (isBufferRegion(source) && source.size < size) {
-      throw new Error(
-        `Cannot copy ${size} bytes into buffer '${getName(this) ?? '<unnamed>'}' from a region of ${source.size} bytes.`,
-      );
-    }
-    if (sourceOffset % 4 !== 0) {
-      throw new Error(
-        `Cannot copy from byte ${sourceOffset} of a buffer. WebGPU requires copies to start at a multiple of 4 bytes.`,
-      );
-    }
-    if (sourceBuffer === gpuBuffer) {
-      throw new Error(
-        `Cannot copy between two regions of buffer '${getName(this) ?? '<unnamed>'}'. WebGPU does not allow a buffer to be both the source and the destination of a copy; copy through a second buffer or a compute shader instead.`,
-      );
     }
 
     const copySize = this.#alignedWriteSize(offset, offset + size);
@@ -668,17 +616,6 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
 
   as<T extends ViewUsages<this>>(usage: T): UsageTypeToBufferBinding<TData>[T] {
     return usageToUsageConstructor[usage](this as never) as UsageTypeToBufferBinding<TData>[T];
-  }
-
-  region<TRegion extends AnyData>(
-    schema: TRegion,
-    accessorOrOptions?: ((data: Infer<TData>) => unknown) | BufferRegionOptions,
-  ): TgpuBufferRegion<TRegion> {
-    return INTERNAL_createBufferRegion(
-      this,
-      schema,
-      accessorOrOptions as ((data: never) => unknown) | BufferRegionOptions | undefined,
-    );
   }
 
   destroy() {
