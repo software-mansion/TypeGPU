@@ -26,7 +26,7 @@ function windingAgreesWithNormals(g: meshes.IndexedGeometry) {
 describe('meshes on the CPU', () => {
   it.each([
     ['plane', meshes.plane()],
-    ['sphere', meshes.sphere({ radialSegments: 8, heightSegments: 4 })],
+    ['uvSphere', meshes.uvSphere({ radialSegments: 8, heightSegments: 4 })],
     ['box', meshes.box()],
     ['cylinder', meshes.cylinder({ radialSegments: 6 })],
     ['torus', meshes.torus({ ringSegments: 6, tubeSegments: 4 })],
@@ -108,7 +108,7 @@ describe('meshes on the CPU', () => {
         return Paint({ color: d.vec3f(s.uv, 0), id });
       });
     const a = paint(meshes.plane(), 1);
-    const b = paint(meshes.sphere({ radialSegments: 4, heightSegments: 2 }), 2);
+    const b = paint(meshes.uvSphere({ radialSegments: 4, heightSegments: 2 }), 2);
     const v = a.vertexAt(3);
     const scene = meshes.concat(a, b);
 
@@ -149,7 +149,7 @@ describe('meshes on the CPU', () => {
     const decal = meshes.transform(meshes.plane(), std.scaling4(d.vec3f(2, 0, 1)));
     expect(decal.vertexAt(0).normal).toEqual(d.vec3f(0, 1, 0));
 
-    const coin = meshes.transform(meshes.sphere(), std.scaling4(d.vec3f(1, 0, -1)));
+    const coin = meshes.transform(meshes.uvSphere(), std.scaling4(d.vec3f(1, 0, -1)));
     for (let i = 0; i < coin.vertexCount; i++) {
       const { position, normal } = coin.vertexAt(i);
       expect(position.y).toBe(0);
@@ -197,7 +197,7 @@ describe('meshes on the CPU', () => {
     expect(vertex.position.y).toBe(0);
   });
 
-  it.each([meshes.sphere(), meshes.cylinder()])(
+  it.each([meshes.uvSphere(), meshes.cylinder()])(
     'omits collapsed pole and cap triangles',
     (shape) => {
       for (let i = 0; i < shape.indexCount; i += 3) {

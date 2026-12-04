@@ -10,5 +10,5 @@ export const gallery = meshes.concat(
   place(meshes.box(), [-1.5, 0, 1], [0.9, 0.35, 0.3]),
   place(meshes.cylinder(), [1.5, 0, 1], [0.3, 0.6, 0.9]),
   place(meshes.torus(), [1.5, -0.35, -1], [0.95, 0.75, 0.2]),
-  place(meshes.sphere(), [-1.5, 0, -1], [0.4, 0.85, 0.5]),
+  place(meshes.uvSphere(), [-1.5, 0, -1], [0.4, 0.85, 0.5]),
 );
