@@ -676,12 +676,15 @@ You can also use [`resolveWithContext`](/TypeGPU/apis/resolve/#resolvewithcontex
 
 ## Buffer regions
 
-A buffer region is a typed range of bytes in a buffer, which reads and writes only that range.
+A **buffer region** is a typed range of bytes in a buffer.
+It reads, writes, clears and copies only that range.
 
 ### Creating a region
 
-Pass `tgpu.bufferRegion` the buffer, the region's schema and an accessor that navigates to the element the region covers.
-The schema has to match that element. An array schema can also cover a prefix of an array element, or run over the elements of an array starting at the element.
+Pass `tgpu.bufferRegion` the buffer, the region's schema and an accessor that navigates to the value the region covers.
+The schema has to match that value.
+When the accessor reaches an array, an array schema can also cover a prefix of it.
+When it reaches an item of an array, an array schema can cover a run of items starting there.
 
 ```ts twoslash
 import { tgpu, d } from 'typegpu';
@@ -704,7 +707,11 @@ const thirdBoid = tgpu.bufferRegion(sceneBuffer, Boid, (scene) => scene.boids[2]
 const lastTen = tgpu.bufferRegion(sceneBuffer, d.arrayOf(Boid, 10), (scene) => scene.boids[90]);
 ```
 
-To read bytes as a different type, pass their offset instead of an accessor. You are then responsible for those bytes holding data laid out as the schema.
+`thirdBoid` covers `boids[2]`, and `lastTen` covers `boids[90]` through `boids[99]`.
+
+To reinterpret bytes as a different type, pass `{ offsetBytes }` instead of an accessor.
+This is also the only way into loose schemas (`d.unstruct`, `d.disarrayOf`), which accessors cannot navigate.
+You are then responsible for those bytes holding data laid out as the schema.
 
 ```ts twoslash
 import { tgpu, d } from 'typegpu';
@@ -717,8 +724,7 @@ const boids = tgpu.bufferRegion(pool, d.arrayOf(Boid, 16), { offsetBytes: 256 })
 
 ### Reading and writing a region
 
-`.write()`, `.patch()`, `.read()`, `.clear()` and `.copyFrom()` work on regions just like on buffers, touching only the region's bytes.
-Writes go through the same CPU copy as writes to the whole buffer.
+`.write()`, `.patch()`, `.read()`, `.clear()` and `.copyFrom()` work on regions the same way as on buffers, touching only the region's bytes.
 
 ```ts twoslash
 import { tgpu, d } from 'typegpu';
@@ -734,4 +740,4 @@ thirdBoid.patch({ velocity: d.vec2f(1, 0) });
 const boid = await thirdBoid.read();
 ```
 
-WebGPU does not allow copies between two regions of the same buffer.
+WebGPU does not allow a buffer to be both the source and the destination of a copy, so copies within one buffer throw, including copies between a buffer and one of its regions.
