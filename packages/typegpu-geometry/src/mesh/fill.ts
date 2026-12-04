@@ -11,18 +11,18 @@ import {
 interface EncoderOptions {
   /** Records the work as one compute pass on this encoder. Nothing is submitted */
   encoder: GPUCommandEncoder | TgpuCommandEncoder;
-  pass?: never;
+  pass?: undefined;
 }
 
 interface PassOptions {
-  encoder?: never;
+  encoder?: undefined;
   /** Records the work into this pass. Nothing is submitted and the pass is not ended */
   pass: GPUComputePassEncoder | TgpuComputePass;
 }
 
 interface SubmitOptions {
-  encoder?: never;
-  pass?: never;
+  encoder?: undefined;
+  pass?: undefined;
 }
 
 /** Controls where the work is recorded. Defaults to a standalone submit */
@@ -30,7 +30,7 @@ export type RecordOptions = EncoderOptions | PassOptions | SubmitOptions;
 
 export type UpdateOptions = RecordOptions & {
   /** Bind groups for this call, applied over the ones given when baking */
-  bindGroups?: readonly TgpuBindGroup[];
+  bindGroups?: readonly TgpuBindGroup[] | undefined;
 };
 
 export interface Fill {

@@ -53,11 +53,11 @@ export const surfaces = {
 };
 
 export interface SphereOptions {
-  radius?: number;
+  radius?: number | undefined;
   /** Segments around the vertical axis, as in `cylinder` */
-  radialSegments?: number;
+  radialSegments?: number | undefined;
   /** Segments from pole to pole, at least 2 */
-  heightSegments?: number;
+  heightSegments?: number | undefined;
 }
 
 export function sphere({
@@ -97,10 +97,10 @@ export function sphere({
 }
 
 export interface PlaneOptions {
-  width?: number;
-  depth?: number;
-  widthSegments?: number;
-  depthSegments?: number;
+  width?: number | undefined;
+  depth?: number | undefined;
+  widthSegments?: number | undefined;
+  depthSegments?: number | undefined;
 }
 
 export function plane({
@@ -125,12 +125,12 @@ export function plane({
 }
 
 export interface BoxOptions {
-  width?: number;
-  height?: number;
-  depth?: number;
-  widthSegments?: number;
-  heightSegments?: number;
-  depthSegments?: number;
+  width?: number | undefined;
+  height?: number | undefined;
+  depth?: number | undefined;
+  widthSegments?: number | undefined;
+  heightSegments?: number | undefined;
+  depthSegments?: number | undefined;
 }
 
 export function box({
@@ -165,11 +165,11 @@ export function box({
 }
 
 export interface CylinderOptions {
-  radius?: number;
-  height?: number;
-  radialSegments?: number;
-  heightSegments?: number;
-  caps?: boolean;
+  radius?: number | undefined;
+  height?: number | undefined;
+  radialSegments?: number | undefined;
+  heightSegments?: number | undefined;
+  caps?: boolean | undefined;
 }
 
 export function cylinder({
@@ -234,10 +234,10 @@ export function cylinder({
 }
 
 export interface TorusOptions {
-  radius?: number;
-  tube?: number;
-  ringSegments?: number;
-  tubeSegments?: number;
+  radius?: number | undefined;
+  tube?: number | undefined;
+  ringSegments?: number | undefined;
+  tubeSegments?: number | undefined;
 }
 
 export function torus({
