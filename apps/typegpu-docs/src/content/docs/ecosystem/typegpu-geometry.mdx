@@ -223,8 +223,8 @@ const ring = meshes.torus({ radius: 0.45, tube: 0.04 });
 
 const gyroscope = meshes.concat(
   meshes.transform(ring, std.rotationX4(0.6)),
-  meshes.transform(ring, std.mul(std.rotationY4(Math.PI / 3), std.rotationX4(0.6))),
-  meshes.transform(ring, std.mul(std.rotationY4((2 * Math.PI) / 3), std.rotationX4(0.6))),
+  meshes.transform(ring, std.rotationY4(Math.PI / 3).mul(std.rotationX4(0.6))),
+  meshes.transform(ring, std.rotationY4((2 * Math.PI) / 3).mul(std.rotationX4(0.6))),
 );
 ```
 
