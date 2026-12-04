@@ -20,6 +20,9 @@ import {
 } from './lib/translatorStore.ts';
 import { useAutoCompile } from './lib/useAutoCompile.ts';
 import { sandboxFilesAtom } from '../../utils/examples/sandboxFiles.ts';
+import { configureMonacoLoader } from '../../utils/liveEditor/monacoLoader.ts';
+
+configureMonacoLoader();
 
 interface EditorSectionProps {
   id: string;
