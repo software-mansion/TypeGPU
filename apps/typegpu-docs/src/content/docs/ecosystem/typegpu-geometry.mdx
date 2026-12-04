@@ -366,7 +366,7 @@ function frame(now: number) {
 Vertex updates leave indices unchanged. They reuse the pipeline and bindings prepared by `bake`, including on the first update.
 Counts and schemas are fixed at bake time. To change the number of subdivisions, create and bake a new geometry.
 
-Without options, an update submits its own compute work. Use `{ encoder }` to record it as one compute pass alongside draws before submitting, or `{ pass }` for an open compute pass. Updates leave the encoder or pass open. `bake` and `bakeIndices` accept these options for the initial fill too, as `@typegpu/sort` does for its `run()`.
+Without options, an update submits its own compute work. Use `{ encoder }` to record it as one compute pass alongside draws before submitting, or `{ pass }` for an open compute pass. Updates leave the encoder or pass open. `bake` and `bakeIndices` accept these options for the initial fill too.
 
 If the source accesses resources through a [bind group layout](/TypeGPU/apis/bind-groups/), pass the bind groups to `bake` through `{ bindGroups }`.
 Updates keep using them, and `{ bindGroups }` on an update swaps them for that one call.
