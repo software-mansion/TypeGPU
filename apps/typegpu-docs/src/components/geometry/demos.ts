@@ -170,7 +170,9 @@ export const demos: Record<DemoName, Demo> = {
         in: { gid: d.builtin.globalInvocationId },
       })(({ gid }) => {
         'use gpu';
-        if (gid.x >= mesh.vertexCount) return;
+        if (gid.x >= mesh.vertexCount) {
+          return;
+        }
 
         const amplitude = uniforms.$.params.amplitude;
         const frequency = uniforms.$.params.frequency;

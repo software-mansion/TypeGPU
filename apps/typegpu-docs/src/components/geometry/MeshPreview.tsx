@@ -17,7 +17,9 @@ function Preview({ demo }: { demo: DemoName }) {
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas) {
+      return;
+    }
     let disposed = false;
     let visible = false;
     let instance: MeshViewer | undefined;
@@ -31,7 +33,9 @@ function Preview({ demo }: { demo: DemoName }) {
     setPaused(window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
     createMeshViewer(canvas, (value) => {
-      if (!disposed) setState(value);
+      if (!disposed) {
+        setState(value);
+      }
     })
       .then((value) => {
         if (disposed) {
@@ -43,11 +47,12 @@ function Preview({ demo }: { demo: DemoName }) {
         setViewer(value);
       })
       .catch((error: unknown) => {
-        if (!disposed)
+        if (!disposed) {
           setState({
             status: 'error',
             message: error instanceof Error ? error.message : String(error),
           });
+        }
       });
 
     return () => {

@@ -52,8 +52,11 @@ export function createRenderer(
           .with(encoder)
           .withColorAttachment({ view: context, clearValue: [0.09, 0.082, 0.149, 1] })
           .withDepthStencilAttachment({ view: depth, depthStoreOp: 'discard' });
-        if (wireframe) draw.draw(mesh.indexCount);
-        else draw.drawIndexed(mesh.indexCount);
+        if (wireframe) {
+          draw.draw(mesh.indexCount);
+        } else {
+          draw.drawIndexed(mesh.indexCount);
+        }
       };
     },
     updateCamera(seconds: number) {

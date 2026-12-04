@@ -61,7 +61,9 @@ export function vertexShader(schema: VertexSchema) {
   })(({ vid }) => {
     'use gpu';
     let index = vid;
-    if (sceneAccess.$.wireframe === 1) index = layout.$.indices[vid];
+    if (sceneAccess.$.wireframe === 1) {
+      index = layout.$.indices[vid];
+    }
     const v = layout.$.vertices[index];
     const color = painted ? (v as d.InferGPU<Painted>).color : d.vec3f(0.55, 0.7, 0.95);
     const corner = vid % 3;
