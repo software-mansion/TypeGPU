@@ -1,4 +1,5 @@
 export const TAG_TYPE = 256;
+export const TAG_ATTRIBUTE = 512;
 
 export const abstractInt = 256; // TAG_TYPE | 0 (and so on)
 export const abstractFloat = 257;
@@ -10,12 +11,12 @@ export const bool = 262;
 // The return type of functions that don't return anything. Not a WGSL type,
 // the flattener omits it from function signatures.
 export const voidType = 263;
-// e.g. [type.vec2, [type.f32]]
+// e.g. [vec2Kind, f32]
 // Keep vec2Kind..vec4Kind contiguous and in order, `isVectorType` relies on a range check.
 export const vec2Kind = 288; // TAG_TYPE | 32 (and so on)
 export const vec3Kind = 289;
 export const vec4Kind = 290;
-// e.g. [type.mat2x2, [type.f32]]
+// e.g. [mat2x2Kind, f32]
 // Keep mat2x2Kind..mat4x4Kind contiguous and in order, `isMatrixType` relies on a range check.
 export const mat2x2Kind = 320; // TAG_TYPE | 64 (and so on)
 export const mat2x3Kind = 321;
@@ -26,13 +27,13 @@ export const mat3x4Kind = 325;
 export const mat4x2Kind = 326;
 export const mat4x3Kind = 327;
 export const mat4x4Kind = 328;
-// e.g. [type.structKind, 'Boid', [['pos', [type.vec3Kind, type.f32], []], ['vel', [type.vec3Kind, type.f32], [[attr.alignKind, 16]]]]]
+// e.g. [structKind, 'Boid', [['pos', [vec3Kind, f32], []], ['vel', [vec3Kind, f32], [[alignKind, 16]]]]]
 export const structKind = 352; // TAG_TYPE | 96 (and so on)
-// e.g. [type.arrayKind, type.f32, 16], an element count of 0 means a runtime-sized array
+// e.g. [arrayKind, f32, 16], an element count of 0 means a runtime-sized array
 export const arrayKind = 353;
-// e.g. [type.atomicKind, type.u32]
+// e.g. [atomicKind, u32]
 export const atomicKind = 354;
-// e.g. [type.ptrKind, 'storage', type.f32, 'read_write']
+// e.g. [ptrKind, 'storage', f32, 'read_write']
 export const ptrKind = 355;
 // References a definition outside of the IR by its identifier, e.g. a struct or a function
 // declared in raw WGSL brought in by the user. Valid in type positions, and (down the road)
@@ -41,10 +42,14 @@ export const ptrKind = 355;
 export const externalNameKind = 356;
 // Wraps a type that's part of the language, signaling that its declaration must not be emitted,
 // e.g. the result struct of `frexp`. The wrapped node carries the full type information.
-// e.g. [type.intrinsicTypeKind, [type.structKind, '__frexp_result_f32', [...]]]
+// e.g. [intrinsicTypeKind, [structKind, '__frexp_result_f32', [...]]]
 export const intrinsicTypeKind = 357;
-// e.g. [type.texture2dKind, type.f32]
-// Keep texture1dKind..textureMultisampled2dKind contiguous, `isSampledTextureType` relies on a range check.
+// Untyped bytes, viewed through `std.bufferView` and `std.bufferArrayView`.
+// e.g. [bufferKind, 1024], a byte size of 0 means a runtime-sized buffer
+export const bufferKind = 358;
+// e.g. [texture2dKind, f32]
+// Keep texture1dKind..textureMultisampled2dKind contiguous, so sampled textures can be told apart
+// with a range check.
 export const texture1dKind = 384; // TAG_TYPE | 128 (and so on)
 export const texture2dKind = 385;
 export const texture2dArrayKind = 386;
@@ -53,15 +58,17 @@ export const textureCubeKind = 388;
 export const textureCubeArrayKind = 389;
 export const textureMultisampled2dKind = 390;
 // Depth textures have no parameters, so they're bare numbers (like scalars)
-// Keep textureDepth2d..textureDepthMultisampled2d contiguous, `isDepthTextureType` relies on a range check.
+// Keep textureDepth2d..textureDepthMultisampled2d contiguous, so depth textures can be told apart
+// with a range check.
 export const textureDepth2d = 391;
 export const textureDepth2dArray = 392;
 export const textureDepthCube = 393;
 export const textureDepthCubeArray = 394;
 export const textureDepthMultisampled2d = 395;
 export const textureExternal = 396;
-// e.g. [type.textureStorage2dKind, 'rgba8unorm', 'write']
-// Keep textureStorage1dKind..textureStorage3dKind contiguous, `isStorageTextureType` relies on a range check.
+// e.g. [textureStorage2dKind, 'rgba8unorm', 'write']
+// Keep textureStorage1dKind..textureStorage3dKind contiguous, so storage textures can be told apart
+// with a range check.
 export const textureStorage1dKind = 416; // TAG_TYPE | 160 (and so on)
 export const textureStorage2dKind = 417;
 export const textureStorage2dArrayKind = 418;
@@ -69,13 +76,13 @@ export const textureStorage3dKind = 419;
 export const sampler = 448; // TAG_TYPE | 192 (and so on)
 export const samplerComparison = 449;
 
-// e.g. [attr.alignKind, 16]
+// e.g. [alignKind, 16]
 export const alignKind = 512; // TAG_ATTRIBUTE | 0 (and so on)
 export const sizeKind = 513;
 export const locationKind = 514;
-// e.g. [attr.interpolateKind, 'flat', 'either']
+// e.g. [interpolateKind, 'flat', 'either']
 export const interpolateKind = 515;
-// e.g. [attr.builtinKind, 'position']
+// e.g. [builtinKind, 'position']
 export const builtinKind = 516;
 export const invariant = 517;
 
@@ -106,7 +113,7 @@ export type MatrixTypeNode = readonly [
 export type AbstractTypeNode =
   | typeof abstractInt
   | typeof abstractFloat
-  | [typeof vec2Kind | typeof vec3Kind | typeof vec4Kind];
+  | readonly [typeof vec2Kind | typeof vec3Kind | typeof vec4Kind];
 
 export type StructMemberNode = readonly [
   name: string,
@@ -130,6 +137,12 @@ export type ArrayTypeNode = readonly [
   elementType: TypeNode,
   /** 0 means runtime-sized */
   elementCount: number,
+];
+
+export type BufferTypeNode = readonly [
+  typeof bufferKind,
+  /** 0 means runtime-sized */
+  byteSize: number,
 ];
 
 export type AtomicTypeNode = readonly [typeof atomicKind, typeof i32 | typeof u32];
@@ -215,6 +228,7 @@ export type TypeNode =
   | StructTypeNode
   | ArrayTypeNode
   | AtomicTypeNode
+  | BufferTypeNode
   | PtrTypeNode
   | ExternalNameNode
   | IntrinsicTypeNode

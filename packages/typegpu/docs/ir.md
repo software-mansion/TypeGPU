@@ -30,7 +30,7 @@ Operands that are WGSL tokens (address spaces, access modes, texel formats, buil
 
 Every TypeGPU schema with a WGSL representation carries its type node under the `'~wgsir'` key, readable through `wgsir.nodeOf(schema)`. The key is intentionally left out of the public schema types.
 
-Schemas that only depend on scalars (scalars, vectors, matrices, textures, samplers) get a plain property. Schemas that depend on other schemas (structs, arrays, atomics, pointers, decorated schemas, loose schemas) get a non-enumerable getter that computes the node on first access and caches it. Computing it lazily means struct names have been assigned by then, and caching it means each struct has exactly one node.
+Schemas that only depend on scalars (scalars, vectors, matrices, textures, samplers, buffers) get a plain property. Schemas that depend on other schemas (structs, arrays, atomics, pointers, decorated schemas, loose schemas) get a non-enumerable getter that computes the node on first access and caches it. Computing it lazily means struct names have usually been assigned by then, and caching it means each struct has exactly one node.
 
 Loose schemas get the node of the WGSL type they resolve to (an `unstruct` is a struct, a `disarray` is an array, `unorm8x4` is `vec4<f32>`).
 
@@ -41,6 +41,17 @@ There is no "decorated" type in the IR. Attributes aren't part of a type in WGSL
 ### Struct names are hints
 
 Struct nodes are `[structKind, nameHint, members]`. Just like for TypeGPU structs, the name is only a suggestion. Members typed as a struct reference that struct's node directly, and the flattening process replaces each distinct struct node with a unique name of its choosing (ideally based on `nameHint`).
+
+The name hint is read once, when the struct's node is first computed, and the node is cached from then on. Naming a struct after anything has read its node (directly, or through a schema that contains it) doesn't update the hint, including in the nodes of schemas that contain it:
+
+```ts
+// An inline struct isn't auto-named
+const Particles = d.arrayOf(d.struct({ pos: d.vec3f }), 16);
+wgsir.nodeOf(Particles); // also computes, and caches, the node of the struct
+Particles.elementType.$name('Particle'); // too late, the hint stays `undefined`
+```
+
+Likewise, the members are read once from the props object passed to `d.struct`, so mutating that object afterwards doesn't update the node. Auto-naming happens right where a struct is defined, so in practice only structs named manually after their node was read are affected.
 
 ### External names
 
@@ -58,7 +69,7 @@ External names are compared by identifier, while struct nodes are compared by no
 ### Intrinsic types
 
 ```ts
-// e.g. [type.intrinsicTypeKind, [type.structKind, '__frexp_result_f32', [...]]]
+// e.g. [intrinsicTypeKind, [structKind, '__frexp_result_f32', [...]]]
 export type IntrinsicTypeNode = readonly [typeof intrinsicTypeKind, inner: TypeNode];
 ```
 

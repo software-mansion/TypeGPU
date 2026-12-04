@@ -608,7 +608,7 @@ export const fract = dualImpl({
   sideEffects: false,
 });
 
-const FrexpResults = {
+export const FrexpResults = {
   f32: abstruct('__frexp_result_f32', { fract: f32, exp: i32 }),
   f16: abstruct('__frexp_result_f16', { fract: f16, exp: i32 }),
   abstractFloat: abstruct('__frexp_result_abstract', { fract: abstractFloat, exp: abstractInt }),
@@ -866,7 +866,7 @@ export const mix = dualImpl({
   sideEffects: false,
 });
 
-const ModfResult = {
+export const ModfResult = {
   f32: abstruct('__modf_result_f32', { fract: f32, whole: f32 }),
   f16: abstruct('__modf_result_f16', { fract: f16, whole: f16 }),
   abstractFloat: abstruct('__modf_result_abstract', { fract: abstractFloat, whole: abstractFloat }),
