@@ -11,8 +11,6 @@ import {
   type TgpuSlot,
 } from './slotTypes.ts';
 
-const NOT_BOUND = Symbol('NOT_BOUND');
-
 export type SlotToValueMap = Map<TgpuSlot<unknown>, unknown>;
 
 /**
@@ -71,45 +69,36 @@ export class SlotScope {
     return this.#itemDepth;
   }
 
-  /**
-   * Returns the value bound to `slot` (which can be `undefined` if bound explicitly),
-   * or `NOT_BOUND` if there is no binding for it.
-   */
-  #lookupBinding<T>(slot: TgpuSlot<T>): T | typeof NOT_BOUND {
+  #lookupSlot<T>(slot: TgpuSlot<T>): T | undefined {
     for (let i = this.#stack.length - 1; i >= 0; --i) {
       const layer = this.#stack[i] as ItemLayer | SlotBindingLayer;
       if (layer.type === 'item') {
         // Binding not available yet, so this layer is dependent on the slot's value.
         layer.usedSlots.add(slot);
-      } else if (layer.bindingMap.has(slot)) {
-        return layer.bindingMap.get(slot) as T;
+      } else {
+        const boundValue = layer.bindingMap.get(slot);
+
+        // Binding a slot to `undefined` is the same as not binding it at all
+        if (boundValue !== undefined) {
+          return boundValue as T;
+        }
       }
     }
 
-    return NOT_BOUND;
-  }
-
-  #lookupSlot<T>(slot: TgpuSlot<T>): T | undefined {
-    const value = this.#lookupBinding(slot);
-    return value === NOT_BOUND ? slot.defaultValue : value;
+    return slot.defaultValue;
   }
 
   /**
-   * @throws {MissingSlotValueError} if the slot is neither bound, nor has a default value.
+   * @throws {MissingSlotValueError}
    */
   readSlot<T>(slot: TgpuSlot<T>): T {
-    const value = this.#lookupBinding(slot);
+    const value = this.#lookupSlot(slot);
 
-    if (value !== NOT_BOUND) {
-      // Explicitly bound, even if to `undefined`
-      return value;
-    }
-
-    if (slot.defaultValue === undefined) {
+    if (value === undefined) {
       throw new MissingSlotValueError(slot);
     }
 
-    return slot.defaultValue;
+    return value;
   }
 
   withSlots<T>(pairs: SlotValuePair[], callback: () => T): T {
@@ -135,14 +124,14 @@ export class SlotScope {
     key: TKey,
     compute: () => T,
   ): T {
-    // All instances of `key`
-    const keyInstances = instances.get(key) ?? [];
+    // All instances of `key` that exist so far
+    const existingInstances = instances.get(key) ?? [];
 
     this.#stack.push({ type: 'item', usedSlots: new Set() });
     this.#itemDepth++;
 
     try {
-      for (const instance of keyInstances) {
+      for (const instance of existingInstances) {
         const slotValuePairs = [...instance.slotToValueMap.entries()];
 
         if (
@@ -163,6 +152,9 @@ export class SlotScope {
         slotToValueMap.set(usedSlot, this.#lookupSlot(usedSlot));
       }
 
+      // Not reusing `existingInstances`, as `compute()` could have added instances of `key`
+      // with different slot values (e.g. a lazy reading `self.with(slot, value).$`).
+      const keyInstances = instances.get(key) ?? [];
       keyInstances.push({ slotToValueMap, result });
       instances.set(key, keyInstances);
       return result;

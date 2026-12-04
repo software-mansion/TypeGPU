@@ -162,15 +162,23 @@ describe('slots on the CPU', () => {
     `);
   });
 
-  it('reads a slot explicitly bound to undefined, instead of its default value', () => {
+  it('ignores bindings to undefined, like on the GPU', () => {
     const maybeSlot = tgpu.slot<number | undefined>(7);
 
     const read = tgpu.fn([], d.f32)(() => (maybeSlot.$ === undefined ? -1 : maybeSlot.$));
+    const readUnbound = read.with(maybeSlot, undefined);
+    const outer = tgpu.fn([], d.f32)(() => readUnbound());
 
-    expect(read()).toBe(7);
-    expect(read.with(maybeSlot, undefined)()).toBe(-1);
-    expect(read.with(maybeSlot, 3).with(maybeSlot, undefined)()).toBe(-1);
-    expect(tgpu.resolve([read.with(maybeSlot, undefined)])).toContain('return -1f;');
+    expect(readUnbound()).toBe(7);
+    expect(tgpu.resolve([readUnbound])).toContain('return 7f;');
+    // Within a single chain of .with() calls, the latest binding replaces earlier ones
+    expect(read.with(maybeSlot, 3).with(maybeSlot, undefined)()).toBe(7);
+    expect(tgpu.resolve([read.with(maybeSlot, 3).with(maybeSlot, undefined)])).toContain(
+      'return 7f;',
+    );
+    // Bindings made by outer calls are still visible
+    expect(outer.with(maybeSlot, 3)()).toBe(3);
+    expect(tgpu.resolve([outer.with(maybeSlot, 3)])).toContain('return 3f;');
   });
 
   it('cleans up slot bindings after a CPU call throws', () => {
