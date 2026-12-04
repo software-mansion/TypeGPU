@@ -271,7 +271,7 @@ export class TgpuBufferBindingImpl<
 function simulatedBuffer(buffer: BindableBuffer): TgpuBuffer<BaseData> {
   if (buffer.resourceType === 'buffer-region') {
     throw new Error(
-      `Cannot simulate ${String(buffer)}. Bindings of buffer regions are not supported in simulation.`,
+      `Cannot simulate ${String(buffer)}. Bindings of buffer regions are not supported in simulation. Bind a whole buffer instead.`,
     );
   }
   return buffer;

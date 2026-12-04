@@ -57,7 +57,7 @@ export function bufferRegion<TBuffer extends TgpuBuffer<BaseData>, TRegion exten
  *
  * @example
  * ```ts
- * const pool = root.createBuffer(d.arrayOf(d.u32, 1024)).$usage('vertex', 'index');
+ * const pool = root.createBuffer(d.arrayOf(d.u32, 1024));
  * const vertices = tgpu.bufferRegion(pool, d.arrayOf(Vertex, 24), { offsetBytes: 256 });
  * ```
  */
@@ -198,7 +198,7 @@ function bindingOf(
 
   if (region.offset % required !== 0) {
     throw new Error(
-      `Cannot bind region '${getName(region) ?? '<unnamed>'}' of buffer '${getName(parent) ?? '<unnamed>'}' as a ${usage} buffer: its offset (${region.offset} bytes) is not a multiple of ${limitName} (${required} bytes on this device). Place the region at a multiple of ${required} bytes (e.g. wrap its struct member in d.align(${required}, ...)), or bind the whole buffer and read the region through it.`,
+      `Cannot bind region '${getName(region) ?? '<unnamed>'}' of buffer '${getName(parent) ?? '<unnamed>'}' as a ${usage} buffer: its offset (${region.offset} bytes) is not a multiple of ${limitName} (${required} bytes on this device). Place the region at a multiple of ${required} bytes (e.g. wrap its struct member in d.align(${required}, ...)), or bind the whole buffer and access the region through it.`,
     );
   }
 

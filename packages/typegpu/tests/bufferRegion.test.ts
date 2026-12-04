@@ -237,7 +237,7 @@ describe('binding buffer regions', () => {
     expect(() =>
       root.unwrap(root.createBindGroup(layout, { boid: third })),
     ).toThrowErrorMatchingInlineSnapshot(
-      `[Error: Cannot bind region 'third' of buffer 'scene' as a uniform buffer: its offset (40 bytes) is not a multiple of minUniformBufferOffsetAlignment (256 bytes on this device). Place the region at a multiple of 256 bytes (e.g. wrap its struct member in d.align(256, ...)), or bind the whole buffer and read the region through it.]`,
+      `[Error: Cannot bind region 'third' of buffer 'scene' as a uniform buffer: its offset (40 bytes) is not a multiple of minUniformBufferOffsetAlignment (256 bytes on this device). Place the region at a multiple of 256 bytes (e.g. wrap its struct member in d.align(256, ...)), or bind the whole buffer and access the region through it.]`,
     );
 
     Object.assign(device.mock.limits, { minUniformBufferOffsetAlignment: 8 });
