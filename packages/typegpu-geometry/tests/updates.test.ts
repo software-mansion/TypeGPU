@@ -24,7 +24,7 @@ it('specializes the vertex evaluator through a configured pipeline builder', ({ 
       return height.$;
     },
   };
-  const mesh = meshes.bake(root, source, { with: root.with(height, 2) });
+  const mesh = meshes.bake(root, source, { config: (cfg) => cfg.with(height, 2) });
   expect(mesh.vertexCount).toBe(4);
 });
 
