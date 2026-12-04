@@ -370,7 +370,7 @@ Without options, an update submits its own compute work. Use `{ encoder }` to re
 
 If the source accesses resources through a [bind group layout](/TypeGPU/apis/bind-groups/), pass the bind groups to `bake` through `{ bindGroups }`.
 Updates keep using them, and `{ bindGroups }` on an update swaps them for that one call.
-For [slots](/TypeGPU/apis/slots/) and [accessors](/TypeGPU/apis/accessors/), pass a configured pipeline builder, for example `{ with: root.with(heightAccess, heightUniform) }`.
+For [slots](/TypeGPU/apis/slots/) and [accessors](/TypeGPU/apis/accessors/), pass a `config` function, for example `{ config: (cfg) => cfg.with(heightAccess, heightUniform) }`.
 
 ### Deforming in place
 
