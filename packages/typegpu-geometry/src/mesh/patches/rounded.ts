@@ -48,7 +48,7 @@ const edgeSurface = tgpu.fn(
 
 export interface CapsuleOptions {
   radius?: number | undefined;
-  /** Length of the cylindrical section */
+  /** Length of the straight section, excluding the caps */
   height?: number | undefined;
 }
 
