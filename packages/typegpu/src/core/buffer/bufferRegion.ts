@@ -57,7 +57,7 @@ export function bufferRegion<TBuffer extends TgpuBuffer<BaseData>, TRegion exten
  *
  * @example
  * ```ts
- * const pool = root.createBuffer(d.arrayOf(d.u32, 1024));
+ * const pool = root.createBuffer(d.arrayOf(d.u32, 1024)).$usage('vertex', 'index');
  * const vertices = tgpu.bufferRegion(pool, d.arrayOf(Vertex, 24), { offsetBytes: 256 });
  * ```
  */
