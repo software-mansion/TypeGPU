@@ -33,6 +33,7 @@
     "@typegpu/color": "workspace:*",
     "@typegpu/geometry": "workspace:*",
     "@typegpu/gl": "workspace:*",
+    "@typegpu/kit": "^0.1.3",
     "@typegpu/noise": "workspace:*",
     "@typegpu/radiance-cascades": "workspace:*",
     "@typegpu/react": "workspace:*",

@@ -2,7 +2,11 @@ import cs from 'classnames';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, lazy } from 'react';
 import { currentSnackbarAtom } from '../utils/examples/currentSnackbarAtom.ts';
-import { tsoverUsedAtom, exampleFullscreenAtom } from '../utils/examples/exampleViewStateAtoms.ts';
+import {
+  exampleFullscreenAtom,
+  gpuProfilerAtom,
+  tsoverUsedAtom,
+} from '../utils/examples/exampleViewStateAtoms.ts';
 import { ExecutionCancelledError } from '../utils/examples/errors.ts';
 import { exampleControlsAtom } from '../utils/examples/exampleControlAtom.ts';
 import { executeExample } from '../utils/examples/exampleRunner.ts';
@@ -37,6 +41,7 @@ function useExample(
   const exampleRef = useRef<ExampleState | null>(null);
   const setExampleControlParams = useSetAtom(exampleControlsAtom);
   const [isLoading, setIsLoading] = useState(true);
+  const profile = useAtomValue(gpuProfilerAtom);
 
   useLayoutEffect(() => {
     let cancelled = false;
@@ -44,7 +49,7 @@ function useExample(
     setSnackbarText(undefined);
     setExampleControlParams([]);
 
-    executeExample(tsImport)
+    executeExample(tsImport, { profile })
       .then((example) => {
         if (cancelled) {
           // Another instance was started in the meantime.
@@ -75,7 +80,7 @@ function useExample(
       exampleRef.current?.dispose();
       cancelled = true;
     };
-  }, [setSnackbarText, setExampleControlParams]);
+  }, [setSnackbarText, setExampleControlParams, profile]);
 
   return isLoading;
 }
