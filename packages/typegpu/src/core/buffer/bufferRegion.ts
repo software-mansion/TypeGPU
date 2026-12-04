@@ -23,11 +23,12 @@ import {
 // ----------
 
 /**
- * Creates a typed region of the element the accessor navigates to in `buffer`. The region
- * reads and writes only that element's bytes.
+ * Creates a typed region of `buffer` at the value the accessor navigates to. The region
+ * reads, writes, clears and copies only its own bytes.
  *
- * The schema has to match the element. An array schema can also cover a prefix of an
- * array element, or run over the elements of an array starting at the element.
+ * The schema has to match that value. When the value is an array, an array schema can also
+ * cover a prefix of it. When it is an item of an array, an array schema can cover a run of
+ * items starting there.
  *
  * @example
  * ```ts
@@ -43,7 +44,7 @@ export function bufferRegion<TBuffer extends TgpuBuffer<BaseData>, TRegion exten
   accessor: (data: Infer<TBuffer['dataType']>) => NoInfer<RegionAccessorResult<TRegion>>,
 ): TgpuBufferRegion<TRegion>;
 /**
- * Creates a typed region that starts `offsetBytes` into `buffer` (0 by default).
+ * Creates a typed region that starts `offsetBytes` bytes into `buffer` (0 by default).
  * The caller is responsible for the bytes there holding data laid out as the schema.
  *
  * @example
@@ -83,17 +84,19 @@ export function bufferRegion(
     if (!fitsElement(schema, element.schema, element.elements)) {
       const run =
         element.elements !== undefined && isWgslArray(undecorate(schema))
-          ? ` (${element.elements} elements of its array start at it)`
+          ? ` (its array has ${element.elements} ${element.elements === 1 ? 'item' : 'items'} from there on)`
           : '';
       throw new Error(
-        `Cannot create a region of type '${schema}' over an element of type '${element.schema}'${run}. To reinterpret the memory, pass { offsetBytes: ${element.offset} } instead of an accessor.`,
+        `Cannot create a region of type '${schema}' over a value of type '${element.schema}'${run}. To reinterpret the memory, pass { offsetBytes: ${element.offset} } instead of an accessor.`,
       );
     }
     offset = element.offset;
   } else {
     offset = accessorOrOptions?.offsetBytes ?? 0;
     if (!Number.isSafeInteger(offset) || offset < 0) {
-      throw new Error(`A buffer region's offset must be a non-negative integer, got ${offset}.`);
+      throw new Error(
+        `Cannot create a buffer region at offsetBytes ${offset}. Pass a non-negative integer.`,
+      );
     }
   }
 
@@ -101,7 +104,7 @@ export function bufferRegion(
   const bufferSize = sizeOf(buffer.dataType);
   if (offset + regionSize > bufferSize) {
     throw new Error(
-      `A region of type '${schema}' (${regionSize} bytes) at offset ${offset} does not fit in buffer '${getName(buffer) ?? '<unnamed>'}' (${bufferSize} bytes).`,
+      `Cannot create a region of type '${schema}' (${regionSize} bytes) at offset ${offset} of buffer '${getName(buffer) ?? '<unnamed>'}' (${bufferSize} bytes), as it would end past the buffer. Use a smaller schema or a lower offset.`,
     );
   }
 
@@ -161,12 +164,12 @@ function copySource(
   }
   if (sourceOffset % 4 !== 0) {
     throw new Error(
-      `Cannot copy from byte ${sourceOffset} of a buffer. WebGPU requires copies to start at a multiple of 4 bytes.`,
+      `Cannot copy from byte ${sourceOffset} of buffer '${getName(isBufferRegion(source) ? source.buffer : source) ?? '<unnamed>'}'. WebGPU requires copies to start at a multiple of 4 bytes, so start the region at one.`,
     );
   }
   if (sourceBuffer === destination.buffer) {
     throw new Error(
-      `Cannot copy between two regions of buffer '${getName(destination) ?? '<unnamed>'}'. WebGPU does not allow a buffer to be both the source and the destination of a copy; copy through a second buffer or a compute shader instead.`,
+      `Cannot copy within buffer '${getName(destination) ?? '<unnamed>'}'. WebGPU does not allow a buffer to be both the source and the destination of a copy; copy through a second buffer or a compute shader instead.`,
     );
   }
   return [sourceBuffer, sourceOffset];

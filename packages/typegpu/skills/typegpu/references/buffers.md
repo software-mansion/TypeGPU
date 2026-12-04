@@ -161,7 +161,7 @@ thirdBoid.patch({ velocity: d.vec2f(1, 0) });
 const boid = await thirdBoid.read();
 ```
 
-The schema has to match the element the accessor reaches. An array schema can also cover a prefix of an array element, or a run of elements starting at it. To reinterpret bytes, or to reach into a loose schema (`d.unstruct`, `d.disarrayOf`), pass `{ offsetBytes }` instead of an accessor, and the bytes there have to hold data laid out as the schema. A region needs a fixed-size schema. WebGPU does not allow copies between two regions of the same buffer.
+The schema has to match the value the accessor reaches. When that value is an array, an array schema can also cover a prefix of it. When it is an item of an array, an array schema can cover a run of items starting there. To reinterpret bytes, or to reach into a loose schema (`d.unstruct`, `d.disarrayOf`), pass `{ offsetBytes }` instead of an accessor, and the bytes there have to hold data laid out as the schema. A region needs a fixed-size schema. Copies within one buffer throw, including between a buffer and one of its regions (WebGPU forbids one buffer as both copy source and destination).
 
 ### Shorthand "fixed" resources
 
