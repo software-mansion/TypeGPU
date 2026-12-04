@@ -17,6 +17,7 @@ import { ControlPanel } from './ControlPanel.tsx';
 import { Button } from './design/Button.tsx';
 import { Snackbar } from './design/Snackbar.tsx';
 import { ExamplePreviewLoading } from './ExamplePreviewLoading.tsx';
+import { FPSCounter } from './FpsCounter.tsx';
 import { StackBlitzButton } from './ExampleStaticButtons.tsx';
 import { openInStackBlitz } from './stackblitz/openInStackBlitz.ts';
 import { TsoverSwitch } from './design/TsoverSwitch.tsx';
@@ -153,6 +154,13 @@ export function ExampleView({ example, common }: Props) {
               <div ref={exampleHtmlRef} className="contents" />
             ) : (
               <GPUUnsupportedPanel />
+            )}
+            {isGPUSupported && (
+              // On narrow layouts the control panel sits below the preview, so its FPS counter
+              // would be off-screen while interacting with the example.
+              <div className="pointer-events-none absolute top-2 left-2 z-10 bg-white/80 px-2 py-1 dark:bg-[#171a25]/80 @3xl/example-preview:hidden">
+                <FPSCounter />
+              </div>
             )}
             {isLoading && <ExamplePreviewLoading />}
           </div>
