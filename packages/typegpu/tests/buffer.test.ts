@@ -552,19 +552,19 @@ describe('TgpuBuffer', () => {
     const rawBuffer = root.unwrap(buffer);
     expect(rawBuffer).toBeDefined();
 
-    buffer.writePartial({ a: 3 });
+    buffer.patch({ a: 3 });
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 0, toUint8Array(new Uint32Array([3]))],
     ]);
     device.mock.queue.writeBuffer.mockClear();
 
-    buffer.writePartial({ b: 4 });
+    buffer.patch({ b: 4 });
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 4, toUint8Array(new Uint32Array([4]))],
     ]);
     device.mock.queue.writeBuffer.mockClear();
 
-    buffer.writePartial({ a: 5, b: 6 }); // should merge the writes
+    buffer.patch({ a: 5, b: 6 }); // should merge the writes
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 0, toUint8Array(new Uint32Array([5, 6]))],
     ]);
@@ -581,36 +581,28 @@ describe('TgpuBuffer', () => {
     const rawBuffer = root.unwrap(buffer);
     expect(rawBuffer).toBeDefined();
 
-    buffer.writePartial({ a: 3 });
+    buffer.patch({ a: 3 });
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 0, toUint8Array(new Uint32Array([3]))],
     ]);
     device.mock.queue.writeBuffer.mockClear();
 
-    buffer.writePartial({ b: { c: d.vec2f(1, 2) } });
+    buffer.patch({ b: { c: d.vec2f(1, 2) } });
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 8, toUint8Array(new Float32Array([1, 2]))],
     ]);
     device.mock.queue.writeBuffer.mockClear();
 
-    buffer.writePartial({
-      d: [
-        { idx: 0, value: 1 },
-        { idx: 2, value: 3 },
-      ],
-    });
+    buffer.patch({ d: { 0: 1, 2: 3 } });
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 16, toUint8Array(new Uint32Array([1]))],
       [rawBuffer, 24, toUint8Array(new Uint32Array([3]))],
     ]);
     device.mock.queue.writeBuffer.mockClear();
 
-    buffer.writePartial({
+    buffer.patch({
       b: { c: d.vec2f(3, 4) },
-      d: [
-        { idx: 0, value: 2 },
-        { idx: 1, value: 3 },
-      ],
+      d: { 0: 2, 1: 3 },
     }); // should merge the writes
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 8, toUint8Array(new Float32Array([3, 4]), new Uint32Array([2, 3]))],
@@ -626,7 +618,7 @@ describe('TgpuBuffer', () => {
       }),
     );
 
-    buffer.writePartial({ a: [{ idx: 2, value: d.vec2f(0.5, 0.5) }] });
+    buffer.patch({ a: { 2: d.vec2f(0.5, 0.5) } });
 
     const rawBuffer = root.unwrap(buffer);
     expect(rawBuffer).toBeDefined();
@@ -636,15 +628,15 @@ describe('TgpuBuffer', () => {
     ]);
 
     // `b` is 2 bytes long and `c` starts at byte 18, which WebGPU cannot write to on their own
-    expect(() => buffer.writePartial({ b: d.vec2f(-0.5, 0.5) })).toThrowErrorMatchingInlineSnapshot(
+    expect(() => buffer.patch({ b: d.vec2f(-0.5, 0.5) })).toThrowErrorMatchingInlineSnapshot(
       `[Error: Cannot write to bytes 16-18 of buffer 'buffer'. WebGPU requires writes to start and end at a multiple of 4 bytes. Align the range to 4 bytes, write the whole buffer, or use 4-byte elements (e.g. d.u32 instead of d.u16).]`,
     );
-    expect(() => buffer.writePartial({ c: { d: 3 } })).toThrowErrorMatchingInlineSnapshot(
+    expect(() => buffer.patch({ c: { d: 3 } })).toThrowErrorMatchingInlineSnapshot(
       `[Error: Cannot write to bytes 18-22 of buffer 'buffer'. WebGPU requires writes to start and end at a multiple of 4 bytes. Align the range to 4 bytes, write the whole buffer, or use 4-byte elements (e.g. d.u32 instead of d.u16).]`,
     );
 
     // Patching `b` and `c` together covers bytes 16-22, which reaches the end of the schema
-    buffer.writePartial({ b: d.vec2f(-0.5, 0.5), c: { d: 3 } });
+    buffer.patch({ b: d.vec2f(-0.5, 0.5), c: { d: 3 } });
 
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 8, new Uint8Array([0, 128, 0, 128])],

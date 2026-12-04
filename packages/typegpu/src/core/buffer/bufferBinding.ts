@@ -5,7 +5,7 @@ import { IllegalBufferAccessError } from '../../errors.ts';
 import { isInsideTgpuFn } from '../../execMode.ts';
 import { type StorageFlag } from '../../extension.ts';
 import { getName, setName, type TgpuNamable } from '../../shared/meta.ts';
-import type { Infer, InferGPU, InferInput, InferPatch, InferPartial } from '../../shared/repr.ts';
+import type { Infer, InferGPU, InferInput, InferPatch } from '../../shared/repr.ts';
 import type { TgpuSoul } from '../../shared/soul.ts';
 import { $getNameForward, $gpuValueOf, $internal, $repr, $soul } from '../../shared/symbols.ts';
 import { isUsableAsStorage, isUsableAsUniform } from '../../types.ts';
@@ -29,8 +29,6 @@ interface TgpuBufferBindingBase<TData extends BaseData> extends TgpuNamable {
 
   // Accessible on the CPU
   write(data: InferInput<TData>, options?: BufferWriteOptions): void;
-  /** @deprecated Use {@link patch} instead. */
-  writePartial(data: InferPartial<TData>): void;
   patch(data: InferPatch<TData>): void;
   read(): Promise<Infer<TData>>;
   // ---
@@ -231,11 +229,6 @@ export class TgpuBufferBindingImpl<
 
   write(data: InferInput<TData>, options?: BufferWriteOptions): void {
     this.buffer.write(data, options);
-  }
-
-  /** @deprecated Use {@link patch} instead. */
-  writePartial(data: InferPartial<TData>): void {
-    this.buffer.writePartial(data);
   }
 
   patch(data: InferPatch<TData>): void {
