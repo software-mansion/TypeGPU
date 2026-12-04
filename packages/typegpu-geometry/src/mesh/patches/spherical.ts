@@ -1,5 +1,9 @@
 import { d, std, tgpu } from 'typegpu';
 
+/**
+ * Blends three unit vectors by barycentric weights and normalizes the result, projecting the flat
+ * triangle onto the sphere
+ */
 export const linear = tgpu.fn(
   [d.vec3f, d.vec3f, d.vec3f, d.vec3f],
   d.vec3f,
@@ -19,6 +23,10 @@ const warp = tgpu.fn(
   return (u * (1 - b) * 0.5) / (1 - b * u * u) + 0.5;
 });
 
+/**
+ * Like `linear`, but first warps each weight by the angle of its opposite edge, so subdivided
+ * triangles cover more even areas of the sphere
+ */
 export const uniformArea = tgpu.fn(
   [d.vec3f, d.vec3f, d.vec3f, d.vec3f],
   d.vec3f,
