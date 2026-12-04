@@ -14,6 +14,13 @@ const EPS = 1e-3;
 
 export interface Parametric {
   at(this: void, u: number, v: number): d.v3f;
+  /**
+   * Returns the normal at `(u, v)`. When omitted, normals are approximated as
+   * `cross(∂at/∂u, ∂at/∂v)` by sampling four nearby points, so the orientation of the
+   * parametrization decides their direction. At the `v` boundaries, derivatives are estimated
+   * slightly inside the surface to handle pinched ends such as sphere poles. If the samples still
+   * cannot determine a normal, the result is a zero vector.
+   */
   normalAt?: ((this: void, u: number, v: number) => d.v3f) | undefined;
 }
 
