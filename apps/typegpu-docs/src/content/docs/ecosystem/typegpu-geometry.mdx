@@ -38,7 +38,6 @@ Switch the previews to **Wireframe** to inspect their triangles. **Pause animati
 <MeshPreview client:visible demo="primitives" />
 
 Primitives use the `Surface` schema: `position: d.vec3f`, `normal: d.vec3f` and `uv: d.vec2f`. Normals point outwards. UVs follow each surface's parametrization.
-`capsule.height` is the length of its straight section, excluding the caps.
 Primitives can also be evaluated on the CPU. Geometry that reads uniforms or storage buffers requires GPU execution.
 
 ```ts twoslash
