@@ -30,7 +30,7 @@ export {
   isReadonlyBinding,
   isUniformBinding,
 } from './core/buffer/bufferBinding.ts';
-export { isBufferRegion } from './core/buffer/bufferRegion.ts';
+export { isBufferRegion } from './core/buffer/bufferRegionTypes.ts';
 export { isBindGroup, isBindGroupLayout } from './tgpuBindGroupLayout.ts';
 export { isTgpuFn } from './core/function/tgpuFn.ts';
 export { isTgpuFragmentFn } from './core/function/tgpuFragmentFn.ts';
@@ -112,7 +112,7 @@ export type {
   TgpuReadonly,
   TgpuUniform,
 } from './core/buffer/bufferBinding.ts';
-export type { BufferRegionOptions, TgpuBufferRegion } from './core/buffer/bufferRegion.ts';
+export type { BufferRegionOptions, TgpuBufferRegion } from './core/buffer/bufferRegionTypes.ts';
 export type {
   Eventual,
   TgpuAccessor,

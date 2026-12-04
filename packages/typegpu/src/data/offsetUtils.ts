@@ -68,19 +68,7 @@ function scalarNode(
 }
 
 function getMarker(target: OffsetProxy, prop: PropertyKey): number | BaseData | undefined {
-  if (prop === OFFSET_MARKER) {
-    return target[OFFSET_MARKER];
-  }
-  if (prop === CONTIGUOUS_MARKER) {
-    return target[CONTIGUOUS_MARKER];
-  }
-  if (prop === SCHEMA_MARKER) {
-    return target[SCHEMA_MARKER];
-  }
-  if (prop === ELEMENTS_MARKER) {
-    return target[ELEMENTS_MARKER];
-  }
-  return undefined;
+  return typeof prop === 'symbol' ? target[prop as keyof OffsetProxy] : undefined;
 }
 
 function makeProxy(

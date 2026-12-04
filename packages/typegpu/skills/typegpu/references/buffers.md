@@ -148,14 +148,14 @@ An array field takes a sparse `{ index: value }` object, a plain array (writes e
 
 ### Regions
 
-`buffer.region(schema, accessor)` is a typed range of a buffer. It has the buffer's `write`, `patch`, `read`, `clear` and `copyFrom`, and they touch only its bytes:
+`tgpu.bufferRegion(buffer, schema, accessor)` creates a typed range of a buffer. It has the buffer's `write`, `patch`, `read`, `clear` and `copyFrom`, and they touch only its bytes:
 
 ```ts
 const Scene = d.struct({ time: d.f32, boids: d.arrayOf(Boid, 100) });
 const sceneBuffer = root.createBuffer(Scene).$usage('storage');
 
-const thirdBoid = sceneBuffer.region(Boid, (scene) => scene.boids[2]);
-const lastTen = sceneBuffer.region(d.arrayOf(Boid, 10), (scene) => scene.boids[90]);
+const thirdBoid = tgpu.bufferRegion(sceneBuffer, Boid, (scene) => scene.boids[2]);
+const lastTen = tgpu.bufferRegion(sceneBuffer, d.arrayOf(Boid, 10), (scene) => scene.boids[90]);
 
 thirdBoid.patch({ velocity: d.vec2f(1, 0) });
 const boid = await thirdBoid.read();

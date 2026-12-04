@@ -8,10 +8,8 @@ import type { StorageFlag } from '../extension.ts';
 import type { BaseData } from '../data/wgslTypes.ts';
 import type { ExperimentalTgpuRoot } from '../core/root/rootTypes.ts';
 import { TgpuBufferBindingImpl, type TgpuBufferBindingSoul } from '../core/buffer/bufferBinding.ts';
-import {
-  INTERNAL_restoreBufferRegion,
-  type TgpuBufferRegionSoul,
-} from '../core/buffer/bufferRegion.ts';
+import { INTERNAL_restoreBufferRegion } from '../core/buffer/bufferRegion.ts';
+import type { TgpuBufferRegionSoul } from '../core/buffer/bufferRegionTypes.ts';
 import { constant, type TgpuConstSoul } from '../core/constant/tgpuConstant.ts';
 import {
   type ImmediateData,
