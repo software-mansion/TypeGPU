@@ -130,7 +130,7 @@ export const demos: Record<DemoName, Demo> = {
     description: 'A torus with vertex colors forming a twisting striped pattern',
     params: [
       { key: 'stripes', label: 'Stripes', kind: 'range', min: 1, max: 24, step: 1, value: 8 },
-      { key: 'twist', label: 'Twist', kind: 'range', min: 0, max: 6, step: 0.25, value: 2 },
+      { key: 'twist', label: 'Twist', kind: 'range', min: 0, max: 6, step: 1, value: 2 },
       { key: 'hue', label: 'Hue', kind: 'range', min: 0, max: 1, step: 0.01, value: 0 },
     ],
     rebuild: [],
