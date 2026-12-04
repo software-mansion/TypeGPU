@@ -4,7 +4,7 @@ import { tessellate } from './triangles.ts';
 
 export interface TessellationOptions {
   /** Segments along each edge of every triangular patch. Default 4 */
-  segments?: number;
+  segments?: number | undefined;
 }
 
 export function icosphere({

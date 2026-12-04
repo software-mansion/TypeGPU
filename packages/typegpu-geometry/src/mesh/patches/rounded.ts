@@ -47,9 +47,9 @@ const edgeSurface = tgpu.fn(
 });
 
 export interface CapsuleOptions {
-  radius?: number;
+  radius?: number | undefined;
   /** Length of the cylindrical section */
-  height?: number;
+  height?: number | undefined;
 }
 
 /** Cap UVs are patch-local, side UVs span each quarter cylinder */
@@ -74,11 +74,11 @@ export function capsule({ radius = 0.25, height = 0.5 }: CapsuleOptions = {}): P
 }
 
 export interface RoundedBoxOptions {
-  width?: number;
-  height?: number;
-  depth?: number;
+  width?: number | undefined;
+  height?: number | undefined;
+  depth?: number | undefined;
   /** Clamped to half of the smallest dimension */
-  radius?: number;
+  radius?: number | undefined;
 }
 
 /** Corner UVs are patch-local, face and edge UVs span their respective quads */
