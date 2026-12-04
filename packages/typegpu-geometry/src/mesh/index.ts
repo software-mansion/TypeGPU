@@ -23,3 +23,15 @@ export type {
   TorusOptions,
   UvSphereOptions,
 } from './primitives.ts';
+export { capsule, icosphere, roundedBox } from './patchPrimitives.ts';
+export type { TessellationOptions } from './patchPrimitives.ts';
+export {
+  tessellate,
+  triangleBarycentrics,
+  triangleIndexAt,
+  triangleIndexCount,
+  triangleIndices,
+  triangleVertexCount,
+} from './triangles.ts';
+export type { PatchSurface } from './triangles.ts';
+export * as patches from './patches/index.ts';
