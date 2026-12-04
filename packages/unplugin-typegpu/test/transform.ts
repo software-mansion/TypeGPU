@@ -2,10 +2,12 @@ import Babel from '@babel/standalone';
 import virtual from '@rollup/plugin-virtual';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { type Plugin as RolldownPlugin, rolldown } from 'rolldown';
 import { type Plugin, rollup } from 'rollup';
 import { type Configuration, webpack } from 'webpack';
 import babelPlugin from '../src/babel.ts';
 import type { Options } from '../src/core/common.ts';
+import rolldownPlugin from '../src/rolldown.ts';
 import rollupPlugin from '../src/rollup.ts';
 import webpackPlugin from '../src/webpack.ts';
 import fs from 'node:fs/promises';
@@ -45,6 +47,32 @@ export const rollupTransform = (
       virtual({ code }),
       ...prePlugins,
       rollupPlugin({ ...defaultOptions, ...options }),
+      ...postPlugins,
+    ],
+    external: ['typegpu', /^typegpu\/.*$/],
+  })
+    .then((build) => build.generate({}))
+    .then((generated) => generated.output[0].code);
+
+/**
+ * Unlike rollup and Vite, rolldown runs plugins before stripping types, so the plugin sees TS syntax.
+ */
+export const rolldownTransform = (
+  code: string,
+  options?: Options,
+  prePlugins: RolldownPlugin[] = [],
+  postPlugins: RolldownPlugin[] = [],
+) =>
+  rolldown({
+    input: 'code.ts',
+    plugins: [
+      {
+        name: 'virtual-code',
+        resolveId: (id) => (id === 'code.ts' ? id : undefined),
+        load: (id) => (id === 'code.ts' ? code : undefined),
+      },
+      ...prePlugins,
+      rolldownPlugin({ ...defaultOptions, ...options }) as RolldownPlugin,
       ...postPlugins,
     ],
     external: ['typegpu', /^typegpu\/.*$/],
