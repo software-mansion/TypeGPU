@@ -1,8 +1,25 @@
-export * from './bake.ts';
+export { bake, bakeAsync, bakeIndices, bakeIndicesAsync } from './bake.ts';
+export type {
+  Baked,
+  BakedIndexed,
+  BakedIndices,
+  BakeIndicesOptions,
+  BakeOptions,
+  IndexBuffer,
+  VertexBuffer,
+} from './bake.ts';
 export { attach, concat, map, transform, unindexed } from './combinators.ts';
 export type { Attached, Placed } from './combinators.ts';
+export type { RecordOptions, UpdateOptions } from './fill.ts';
 export { isIndexed, Surface } from './geometry.ts';
 export type { ConstructibleSchema, Geometry, IndexedGeometry, Topology } from './geometry.ts';
 export { parametric } from './parametric.ts';
 export type { Parametric, ParametricOptions } from './parametric.ts';
-export * from './primitives.ts';
+export { box, cylinder, plane, sphere, surfaces, torus } from './primitives.ts';
+export type {
+  BoxOptions,
+  CylinderOptions,
+  PlaneOptions,
+  SphereOptions,
+  TorusOptions,
+} from './primitives.ts';
