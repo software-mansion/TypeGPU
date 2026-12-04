@@ -62,16 +62,18 @@ export function getResolutionCtx(): ResolutionCtx | undefined {
 let cpuSlotScope: SlotScope | undefined;
 
 /**
- * The scope of the CPU call currently being executed outside of any resolution, if any.
+ * Whether TypeGPU code is currently being executed on the CPU (a TypeGPU function called
+ * directly, or `tgpu.simulate`), as opposed to plain JS running as part of shader resolution
+ * (e.g. the body of `tgpu.lazy` or `tgpu.comptime`), where GPU resources are referenced instead of read.
  */
-export function getCpuSlotScope(): SlotScope | undefined {
-  return cpuSlotScope;
+export function isExecutingOnCpu(): boolean {
+  return !resolutionCtx || insideTgpuFn || resolutionCtx.mode.type === 'simulate';
 }
 
 /**
  * Runs the callback with a scope that slot bindings can be read from and pushed onto.
  * If we're in the middle of a resolution (e.g. during lazy computation or a simulation),
- * that's the resolution's scope, otherwise it's a scope dedicated to the current CPU call,
+ * that's the resolution's scope (bindings made by CPU calls outside of it are not visible), otherwise it's a scope dedicated to the current CPU call,
  * created if we're not already inside one.
  */
 export function provideSlotScope<T>(callback: (scope: SlotScope) => T): T {

@@ -162,6 +162,31 @@ describe('slots on the CPU', () => {
     `);
   });
 
+  it('reads a slot explicitly bound to undefined, instead of its default value', () => {
+    const maybeSlot = tgpu.slot<number | undefined>(7);
+
+    const read = tgpu.fn([], d.f32)(() => (maybeSlot.$ === undefined ? -1 : maybeSlot.$));
+
+    expect(read()).toBe(7);
+    expect(read.with(maybeSlot, undefined)()).toBe(-1);
+    expect(read.with(maybeSlot, 3).with(maybeSlot, undefined)()).toBe(-1);
+    expect(tgpu.resolve([read.with(maybeSlot, undefined)])).toContain('return -1f;');
+  });
+
+  it('cleans up slot bindings after a CPU call throws', () => {
+    const factorSlot = tgpu.slot<number>().$name('factor');
+
+    const getFactor = tgpu.fn([], d.f32)(() => factorSlot.$);
+    const explode = (value: number): number => {
+      throw new Error(`Oops (${value})`);
+    };
+    const failing = tgpu.fn([], d.f32)(() => explode(getFactor()));
+
+    expect(() => failing.with(factorSlot, 5)()).toThrow('Oops');
+    expect(() => getFactor()).toThrow("Missing value for 'slot:factor'");
+    expect(getFactor.with(factorSlot, 3)()).toBe(3);
+  });
+
   it('allows reading slots outside of functions, within a bound scope', () => {
     const factorSlot = tgpu.slot(2);
     expect(factorSlot.$).toBe(2);
@@ -310,6 +335,13 @@ describe('accessors on the CPU', () => {
     const result = tgpu['~unstable'].simulate(() => read.with(readAccess, counter)());
 
     expect(result.value).toBe(10);
+  });
+
+  it('keeps the bindings of a lazy that returns an accessor in tgpu.simulate', () => {
+    const valueAccess = tgpu.accessor(d.u32, 1);
+    const bound = tgpu.lazy(() => valueAccess).with(valueAccess, 9);
+
+    expect(tgpu['~unstable'].simulate(() => bound.$).value).toBe(9);
   });
 
   it('throws when using a mutable accessor in tgpu.simulate', () => {
@@ -474,7 +506,7 @@ describe('slots, accessors and lazy values on the CPU within a resolution', () =
     expect(computeCount).toBe(1);
   });
 
-  it('computes lazy values in tgpu.simulate, with inherited slot bindings', () => {
+  it('computes lazy values in tgpu.simulate, without inheriting slot bindings of the CPU call', () => {
     const factorSlot = tgpu.slot(2);
     const scaled = tgpu.lazy(() => factorSlot.$ * 10);
 
@@ -482,7 +514,8 @@ describe('slots, accessors and lazy values on the CPU within a resolution', () =
     const getSimulated = tgpu.fn([], d.f32)(() => runSimulation());
 
     expect(getSimulated()).toBe(20);
-    expect(getSimulated.with(factorSlot, 5)()).toBe(50);
+    // tgpu.simulate is a separate top-level resolution
+    expect(getSimulated.with(factorSlot, 5)()).toBe(20);
   });
 
   it('computes a lazy at most once per simulation and slot-value combination', () => {
@@ -505,16 +538,16 @@ describe('slots, accessors and lazy values on the CPU within a resolution', () =
     expect(computeCount).toBe(2);
   });
 
-  it('inherits slot bindings without defaults when tgpu.simulate is called from a bound function', () => {
-    const factorSlot = tgpu.slot<number>();
+  it('does not inherit slot bindings without defaults when tgpu.simulate is called from a bound function', () => {
+    const factorSlot = tgpu.slot<number>().$name('factor');
     const runSimulation = () => tgpu['~unstable'].simulate(() => factorSlot.$).value;
 
     const getSimulated = tgpu.fn([], d.f32)(() => runSimulation());
 
-    expect(getSimulated.with(factorSlot, 5)()).toBe(5);
+    expect(() => getSimulated.with(factorSlot, 5)()).toThrow("Missing value for 'slot:factor'");
   });
 
-  it('lets bindings inside tgpu.simulate override inherited slot bindings', () => {
+  it('applies bindings made inside tgpu.simulate called from a bound function', () => {
     const factorSlot = tgpu.slot(2);
 
     const getFactor = tgpu.fn([], d.f32)(() => factorSlot.$);
@@ -523,7 +556,25 @@ describe('slots, accessors and lazy values on the CPU within a resolution', () =
 
     const getSimulated = tgpu.fn([], d.vec2f)(() => runSimulation());
 
-    expect(getSimulated.with(factorSlot, 5)()).toStrictEqual(d.vec2f(5, 7));
+    expect(getSimulated.with(factorSlot, 5)()).toStrictEqual(d.vec2f(2, 7));
+  });
+
+  it('does not inherit slot bindings when tgpu.resolve is called from a bound function', () => {
+    const factorSlot = tgpu.slot(2);
+
+    const getFactor = tgpu.fn([], d.f32)(() => factorSlot.$);
+    let wgsl = '';
+    const outer = tgpu.fn(
+      [],
+      d.f32,
+    )(() => {
+      wgsl = tgpu.resolve([getFactor]);
+      return getFactor();
+    });
+
+    expect(outer.with(factorSlot, 5)()).toBe(5);
+    // tgpu.resolve is a separate top-level resolution
+    expect(wgsl).toContain('return 2f;');
   });
 
   it('matches the GPU when re-binding an already bound slot', () => {
@@ -545,6 +596,110 @@ describe('slots, accessors and lazy values on the CPU within a resolution', () =
 
     expect(tgpu.resolve([getValue.with(valueSlot, scaled.with(factorSlot, 5))])).toContain(
       'return 50f;',
+    );
+  });
+});
+
+describe('slots, accessors and lazy values holding GPU resources, read during resolution', () => {
+  it('references a uniform read from a slot in a lazy', ({ root }) => {
+    const uniform = root.createUniform(d.f32).$name('scale');
+    const uniformSlot = tgpu.slot(uniform);
+    const value = tgpu.lazy(() => uniformSlot.$);
+
+    const main = tgpu.fn([], d.f32)(() => value.$ * 2);
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> scale: f32;
+
+      fn main() -> f32 {
+        return (scale * 2f);
+      }"
+    `);
+  });
+
+  it('references a uniform read from a slot in a comptime function', ({ root }) => {
+    const uniform = root.createUniform(d.f32).$name('scale');
+    const uniformSlot = tgpu.slot(uniform);
+    const getValue = tgpu.comptime(() => uniformSlot.$);
+
+    const main = tgpu.fn([], d.f32)(() => getValue());
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> scale: f32;
+
+      fn main() -> f32 {
+        return scale;
+      }"
+    `);
+  });
+
+  it('references a uniform read from a lazy in another lazy', ({ root }) => {
+    const uniform = root.createUniform(d.f32).$name('scale');
+    const inner = tgpu.lazy(() => uniform);
+    const outer = tgpu.lazy(() => inner.$);
+
+    const main = tgpu.fn([], d.f32)(() => outer.$);
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> scale: f32;
+
+      fn main() -> f32 {
+        return scale;
+      }"
+    `);
+  });
+
+  it('references a private variable read from a slot in a lazy', () => {
+    const counter = tgpu.privateVar(d.f32, 1).$name('counter');
+    const counterSlot = tgpu.slot(counter);
+    const value = tgpu.lazy(() => counterSlot.$);
+
+    const main = tgpu.fn([], d.f32)(() => value.$);
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "var<private> counter: f32 = 1f;
+
+      fn main() -> f32 {
+        return counter;
+      }"
+    `);
+  });
+
+  it('references a constant read from a slot in a lazy, instead of inlining it', () => {
+    const color = tgpu.const(d.vec3f, d.vec3f(1, 2, 3)).$name('color');
+    const colorSlot = tgpu.slot(color);
+    const value = tgpu.lazy(() => colorSlot.$);
+
+    const main = tgpu.fn([], d.vec3f)(() => value.$);
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "const color: vec3f = vec3f(1, 2, 3);
+
+      fn main() -> vec3f {
+        return color;
+      }"
+    `);
+  });
+
+  it('reads a plain JS value from an accessor in a lazy', () => {
+    const factorAccess = tgpu.accessor(d.f32, 3);
+    const doubled = tgpu.lazy(() => factorAccess.$ * 2);
+
+    const main = tgpu.fn([], d.f32)(() => doubled.$);
+
+    expect(tgpu.resolve([main])).toContain('return 6f;');
+    expect(tgpu.resolve([main.with(factorAccess, 5)])).toContain('return 10f;');
+  });
+
+  it('throws when reading a uniform from an accessor in a lazy', ({ root }) => {
+    const uniform = root.createUniform(d.f32).$name('scale');
+    const valueAccess = tgpu.accessor(d.f32);
+    const value = tgpu.lazy(() => valueAccess.$);
+
+    const main = tgpu.fn([], d.f32)(() => value.$);
+
+    expect(() => tgpu.resolve([main.with(valueAccess, uniform)])).toThrow(
+      '.$ is inaccessible during normal JS execution',
     );
   });
 });

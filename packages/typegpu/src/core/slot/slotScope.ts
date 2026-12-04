@@ -11,6 +11,8 @@ import {
   type TgpuSlot,
 } from './slotTypes.ts';
 
+const NOT_BOUND = Symbol('NOT_BOUND');
+
 export type SlotToValueMap = Map<TgpuSlot<unknown>, unknown>;
 
 /**
@@ -39,11 +41,6 @@ export interface SlotScopeOptions {
    * cannot be computed in this scope (e.g. when executing on the CPU outside of any resolution).
    */
   readonly lazyInstances?: InstanceMap<TgpuLazy<unknown>, unknown> | undefined;
-  /**
-   * Bindings of slots that are not bound in this scope are looked up in the parent scope,
-   * before falling back to their default values.
-   */
-  readonly parent?: SlotScope | undefined;
   /**
    * Called when a lazy value has to be (re)computed. Defaults to computing it directly.
    */
@@ -74,35 +71,45 @@ export class SlotScope {
     return this.#itemDepth;
   }
 
-  #lookupSlot<T>(slot: TgpuSlot<T>): T | undefined {
+  /**
+   * Returns the value bound to `slot` (which can be `undefined` if bound explicitly),
+   * or `NOT_BOUND` if there is no binding for it.
+   */
+  #lookupBinding<T>(slot: TgpuSlot<T>): T | typeof NOT_BOUND {
     for (let i = this.#stack.length - 1; i >= 0; --i) {
       const layer = this.#stack[i] as ItemLayer | SlotBindingLayer;
       if (layer.type === 'item') {
         // Binding not available yet, so this layer is dependent on the slot's value.
         layer.usedSlots.add(slot);
-      } else {
-        const boundValue = layer.bindingMap.get(slot);
-
-        if (boundValue !== undefined) {
-          return boundValue as T;
-        }
+      } else if (layer.bindingMap.has(slot)) {
+        return layer.bindingMap.get(slot) as T;
       }
     }
 
-    return this.#options.parent ? this.#options.parent.#lookupSlot(slot) : slot.defaultValue;
+    return NOT_BOUND;
+  }
+
+  #lookupSlot<T>(slot: TgpuSlot<T>): T | undefined {
+    const value = this.#lookupBinding(slot);
+    return value === NOT_BOUND ? slot.defaultValue : value;
   }
 
   /**
-   * @throws {MissingSlotValueError}
+   * @throws {MissingSlotValueError} if the slot is neither bound, nor has a default value.
    */
   readSlot<T>(slot: TgpuSlot<T>): T {
-    const value = this.#lookupSlot(slot);
+    const value = this.#lookupBinding(slot);
 
-    if (value === undefined) {
+    if (value !== NOT_BOUND) {
+      // Explicitly bound, even if to `undefined`
+      return value;
+    }
+
+    if (slot.defaultValue === undefined) {
       throw new MissingSlotValueError(slot);
     }
 
-    return value;
+    return slot.defaultValue;
   }
 
   withSlots<T>(pairs: SlotValuePair[], callback: () => T): T {
@@ -160,8 +167,8 @@ export class SlotScope {
       instances.set(key, keyInstances);
       return result;
     } finally {
-      this.#pop('item');
       this.#itemDepth--;
+      this.#pop('item');
     }
   }
 
@@ -215,6 +222,12 @@ export class SlotScope {
     let unwrapped = value;
 
     while (true) {
+      if (isLazy(unwrapped) && isProviding(unwrapped)) {
+        // Keeping the bindings of `lazy.with(slot, value)` while the result is dereferenced,
+        // as it might be another slot-dependent resource (e.g. an accessor).
+        const { inner, pairs } = unwrapped[$providing];
+        return this.withSlots(pairs, () => this.getValue(inner));
+      }
       if (isSlot(unwrapped) || isLazy(unwrapped)) {
         unwrapped = this.unwrap(unwrapped);
       } else if (isDereferenceable(unwrapped)) {
