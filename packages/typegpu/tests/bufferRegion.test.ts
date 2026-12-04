@@ -47,12 +47,12 @@ describe('tgpu.bufferRegion', () => {
       // @ts-expect-error: the accessor reaches a boid, not a vec4f
       tgpu.bufferRegion(buffer, d.vec4f, (scene) => scene.boids[1]),
     ).toThrowErrorMatchingInlineSnapshot(
-      `[Error: Cannot create a region of type 'vec4f' over an element of type 'struct:Boid'. To reinterpret the memory, pass { offsetBytes: 24 } instead of an accessor.]`,
+      `[Error: Cannot create a region of type 'vec4f' over a value of type 'struct:Boid'. To reinterpret the memory, pass { offsetBytes: 24 } instead of an accessor.]`,
     );
     expect(() =>
       tgpu.bufferRegion(buffer, d.arrayOf(Boid, 11), (scene) => scene.boids[90]),
     ).toThrowErrorMatchingInlineSnapshot(
-      `[Error: Cannot create a region of type 'arrayOf(struct:Boid, 11)' over an element of type 'struct:Boid' (10 elements of its array start at it). To reinterpret the memory, pass { offsetBytes: 1448 } instead of an accessor.]`,
+      `[Error: Cannot create a region of type 'arrayOf(struct:Boid, 11)' over a value of type 'struct:Boid' (its array has 10 items from there on). To reinterpret the memory, pass { offsetBytes: 1448 } instead of an accessor.]`,
     );
   });
 
@@ -66,7 +66,7 @@ describe('tgpu.bufferRegion', () => {
     expect(() =>
       tgpu.bufferRegion(words, d.arrayOf(Boid, 2), { offsetBytes: 240 }),
     ).toThrowErrorMatchingInlineSnapshot(
-      `[Error: A region of type 'arrayOf(struct:Boid, 2)' (32 bytes) at offset 240 does not fit in buffer 'words' (256 bytes).]`,
+      `[Error: Cannot create a region of type 'arrayOf(struct:Boid, 2)' (32 bytes) at offset 240 of buffer 'words' (256 bytes), as it would end past the buffer. Use a smaller schema or a lower offset.]`,
     );
     expect(() =>
       tgpu.bufferRegion(colors, d.vec4f, (colors) => colors[1]),
@@ -139,7 +139,7 @@ describe('buffer region IO', () => {
     expect(() =>
       third.copyFrom(tgpu.bufferRegion(target, Boid, (boids) => boids[0])),
     ).toThrowErrorMatchingInlineSnapshot(
-      `[Error: Cannot copy between two regions of buffer 'boids'. WebGPU does not allow a buffer to be both the source and the destination of a copy; copy through a second buffer or a compute shader instead.]`,
+      `[Error: Cannot copy within buffer 'boids'. WebGPU does not allow a buffer to be both the source and the destination of a copy; copy through a second buffer or a compute shader instead.]`,
     );
 
     const words = root.createBuffer(d.arrayOf(d.u32, 3)).$name('words');
