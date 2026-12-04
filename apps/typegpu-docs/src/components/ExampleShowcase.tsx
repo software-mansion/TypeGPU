@@ -119,7 +119,7 @@ const SHOWCASE_SECTIONS = [
   {
     id: 'integrations',
     title: 'Integrations',
-    description: 'TypeGPU working alongside tools like Three.js, React, ONNX Runtime, and more.',
+    description: 'TypeGPU working alongside tools like Three.js, React, and more.',
     keys: INTEGRATION_EXAMPLE_KEYS,
   },
   {

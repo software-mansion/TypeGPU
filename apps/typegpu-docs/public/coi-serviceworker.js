@@ -14,8 +14,6 @@ const COI_PATHS = [
   '/TypeGPU/translator',
   // High-resolution timers for more precise measurements
   '/TypeGPU/benchmark',
-  // Multithreaded WASM in onnxruntime-web (e.g. "Background Segmentation")
-  '/TypeGPU/examples',
 ];
 
 function requiresCrossOriginIsolation(pathname) {

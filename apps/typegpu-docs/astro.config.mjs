@@ -31,7 +31,7 @@ const DEV = import.meta.env.DEV;
  * Pages that need cross-origin isolation. See `COI_PATHS` in `public/coi-serviceworker.js` for why each is here.
  * Keep the two in sync.
  */
-const COI_PATHS = ['/TypeGPU/translator', '/TypeGPU/benchmark', '/TypeGPU/examples'];
+const COI_PATHS = ['/TypeGPU/translator', '/TypeGPU/benchmark'];
 
 /**
  * Required for '@rolldown/browser' to work in dev mode.
@@ -326,7 +326,7 @@ export default defineConfig({
       'process.env.NODE_DEBUG_NATIVE': '""',
     },
     optimizeDeps: {
-      exclude: ['@rolldown/browser', 'onnxruntime-web'],
+      exclude: ['@rolldown/browser'],
     },
     // Allowing query params, for invalidation
     plugins: [
@@ -347,7 +347,7 @@ export default defineConfig({
       },
     ],
     ssr: {
-      noExternal: ['wgsl-wasm-transpiler-bundler', '@rolldown/browser', 'onnxruntime-web'],
+      noExternal: ['wgsl-wasm-transpiler-bundler', '@rolldown/browser'],
     },
   },
   integrations: [
