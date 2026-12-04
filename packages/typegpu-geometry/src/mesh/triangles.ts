@@ -21,8 +21,11 @@ export const triangleBarycentrics = tgpu.fn(
 )((vertex, segments) => {
   'use gpu';
   let row = d.u32((std.sqrt(8 * d.f32(vertex) + 1) - 1) / 2);
-  if (std.intdiv(row * (row + 1), 2) > vertex) row -= 1;
-  else if (std.intdiv((row + 1) * (row + 2), 2) <= vertex) row += 1;
+  if (std.intdiv(row * (row + 1), 2) > vertex) {
+    row -= 1;
+  } else if (std.intdiv((row + 1) * (row + 2), 2) <= vertex) {
+    row += 1;
+  }
   const start = std.intdiv(row * (row + 1), 2);
   const col = vertex - start;
   return d.vec3f(1 - row / segments, (row - col) / segments, col / segments);
@@ -35,18 +38,27 @@ export const triangleIndexAt = tgpu.fn(
   'use gpu';
   const triangle = std.intdiv(index, 3);
   let row = d.u32(std.sqrt(d.f32(triangle)));
-  if (row * row > triangle) row -= 1;
-  else if ((row + 1) * (row + 1) <= triangle) row += 1;
+  if (row * row > triangle) {
+    row -= 1;
+  } else if ((row + 1) * (row + 1) <= triangle) {
+    row += 1;
+  }
   const col = triangle - row * row;
   const start = std.intdiv(row * (row + 1), 2);
   const corner = index % 3;
   if (col <= row) {
-    if (corner === 0) return start + col;
+    if (corner === 0) {
+      return start + col;
+    }
     return start + col + row + corner;
   }
   const vertex = start + col - row - 1;
-  if (corner === 0) return vertex;
-  if (corner === 1) return vertex + row + 2;
+  if (corner === 0) {
+    return vertex;
+  }
+  if (corner === 1) {
+    return vertex + row + 2;
+  }
   return vertex + 1;
 });
 
