@@ -25,7 +25,10 @@ function initializeParam(param: ExampleControlParam) {
   }
 }
 
-export async function executeExample(tsImport: () => unknown): Promise<ExampleState> {
+export async function executeExample(
+  tsImport: () => unknown,
+  { profile }: { profile: boolean },
+): Promise<ExampleState> {
   const cleanupCallbacks: (() => unknown)[] = [];
   let disposed = false;
   const controlParams: ExampleControlParam[] = [];
@@ -56,6 +59,13 @@ export async function executeExample(tsImport: () => unknown): Promise<ExampleSt
       // Eager run to initialize the values.
       initializeParam(param);
     }
+  }
+
+  if (profile) {
+    const { gpuDebug } = await import('@typegpu/kit/debug');
+    const debug = gpuDebug.install();
+    debug.start();
+    cleanupCallbacks.push(() => debug.destroy());
   }
 
   const entryExampleFile = await tsImport();

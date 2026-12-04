@@ -336,6 +336,9 @@ importers:
       '@typegpu/gl':
         specifier: workspace:*
         version: link:../../packages/typegpu-gl
+      '@typegpu/kit':
+        specifier: ^0.1.2
+        version: 0.1.2(@typegpu/color@packages+typegpu-color)(@typegpu/noise@packages+typegpu-noise)(react@19.3.1)(typegpu@packages+typegpu)(vitest@4.1.12)(webgpu@0.6.2)
       '@typegpu/noise':
         specifier: workspace:*
         version: link:../../packages/typegpu-noise
@@ -4476,6 +4479,36 @@ packages:
 
   '@tybys/wasm-util@0.10.4':
     resolution: {integrity: sha512-W3c4gRigFS0T/Ma4qIYF3GDAc5AQdHb1yL5znJT1Zv1YaD9Kitx656wBjvr19qbiosmZT8lWDM5BEMynUqX65A==}
+
+  '@typegpu/kit@0.1.2':
+    resolution: {integrity: sha512-Vlp1hSW5ipKMi6mzMNFXeXnu73enBUqSwT7mcS3ZO7LDgRRz2BwIed4iWImx2oNYXOCG3jYfpOsNNm4HORXjzg==}
+    hasBin: true
+    peerDependencies:
+      '@pmndrs/glyph': ^0.1.0
+      '@typegpu/color': ^0.12.2
+      '@typegpu/noise': ^0.12.1
+      react: '*'
+      react-native: '>=0.88.1'
+      react-native-webgpu: '>=0.21.1'
+      react-native-worklets: '>=0.13.1'
+      typegpu: ^0.12.11
+      vitest: ^5.1.1
+      webgpu: ^0.6.2
+    peerDependenciesMeta:
+      '@pmndrs/glyph':
+        optional: true
+      react:
+        optional: true
+      react-native:
+        optional: true
+      react-native-webgpu:
+        optional: true
+      react-native-worklets:
+        optional: true
+      vitest:
+        optional: true
+      webgpu:
+        optional: true
 
   '@types/acorn@4.0.6':
     resolution: {integrity: sha512-veQTnWP+1D/xbxVrPC3zHnCZRjSrKfhbMUlEA43iMZLu7EsnTtkJklIuwrCPbOi8YkvDQAiW05VQQFvvz9oieQ==}
@@ -9623,6 +9656,9 @@ packages:
   wgpu-matrix@3.4.0:
     resolution: {integrity: sha512-kXHrbAPKEn9A32Wf4wVldyx9MmnzwhuB5p8GCqoJP3ItU5+iDT4J3aTQwPZWkfb153hwGtqZtUwR2M+ipJKadg==}
 
+  wgpu-matrix@3.4.2:
+    resolution: {integrity: sha512-IfZFbG7olEYBD76VCZy2TzqM57GKy3LT++AZh37tMHPPByO6R2h61zXGBZFNPi2IzxNivNi8y5dvze5PjaczjA==}
+
   wgsl-wasm-transpiler-bundler@0.0.1:
     resolution: {integrity: sha512-xYys/sgYuqk1CmIGfsIBCI9gG9Or48qk5TFtlGby5qx+hn+FvCMC8SBC0EkQ/wCDxjTORDb8d/6B27U/BX7qMQ==}
 
@@ -12749,6 +12785,17 @@ snapshots:
   '@tybys/wasm-util@0.10.4':
     dependencies:
       tslib: 2.8.1
+
+  '@typegpu/kit@0.1.2(@typegpu/color@packages+typegpu-color)(@typegpu/noise@packages+typegpu-noise)(react@19.3.1)(typegpu@packages+typegpu)(vitest@4.1.12)(webgpu@0.6.2)':
+    dependencies:
+      '@typegpu/color': link:packages/typegpu-color
+      '@typegpu/noise': link:packages/typegpu-noise
+      typegpu: link:packages/typegpu
+      wgpu-matrix: 3.4.2
+    optionalDependencies:
+      react: 19.3.1
+      vitest: 4.1.12(@types/node@24.10.0)(@vitest/browser-preview@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@27.0.0(postcss@8.5.32))(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))
+      webgpu: 0.6.2
 
   '@types/acorn@4.0.6':
     dependencies:
@@ -19058,6 +19105,8 @@ snapshots:
       - uglify-js
 
   wgpu-matrix@3.4.0: {}
+
+  wgpu-matrix@3.4.2: {}
 
   wgsl-wasm-transpiler-bundler@0.0.1: {}
 
