@@ -4,7 +4,7 @@ import { Paint, type VertexSchema, type Scene } from './shaders.ts';
 
 const TAU = Math.PI * 2;
 const SHAPES = [
-  'uv sphere',
+  'UV sphere',
   'box',
   'cylinder',
   'torus',
