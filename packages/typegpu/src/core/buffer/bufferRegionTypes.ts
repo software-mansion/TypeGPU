@@ -72,12 +72,12 @@ export interface BufferRegionOptions {
 /**
  * A typed range of bytes in a {@link TgpuBuffer}, created with `tgpu.bufferRegion(...)`.
  *
- * A region reads, writes, clears and copies only its own bytes. Like a buffer, it can be
- * bound in bind groups and through `.as('uniform' | 'readonly' | 'mutable')`, which also
- * makes it usable as a fixed resource. A region takes the usage flags of its buffer that
- * its schema supports.
+ * A region reads, writes, clears, copies and binds only its own bytes. Like a buffer, it can
+ * be bound in bind groups, and as a fixed resource through
+ * `.as('uniform' | 'readonly' | 'mutable')`. A region takes the usage flags of its buffer
+ * that its schema supports.
  *
- * Reading, writing and copying put no requirement on the region's offset beyond the
+ * Reading, writing, clearing and copying put no requirement on the region's offset beyond the
  * 4-byte granularity of WebGPU copies. Binding a region as a uniform or storage buffer
  * requires its offset to be a multiple of the device's `minUniformBufferOffsetAlignment`
  * or `minStorageBufferOffsetAlignment` (at most 256 bytes).
