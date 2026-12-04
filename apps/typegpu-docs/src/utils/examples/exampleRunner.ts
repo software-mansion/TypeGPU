@@ -68,7 +68,14 @@ export async function executeExample(
     cleanupCallbacks.push(() => debug.destroy());
   }
 
-  const entryExampleFile = await tsImport();
+  let entryExampleFile: unknown;
+  try {
+    entryExampleFile = await tsImport();
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+
   const { controls, onCleanup } = entryExampleFile as {
     controls?: Record<string, Labelless<ExampleControlParam> | false> | undefined;
     onCleanup?: () => void;
