@@ -53,15 +53,15 @@ export interface BakedIndexed<V extends ConstructibleSchema> extends Baked<V>, I
 
 export type BakeOptions<V extends ConstructibleSchema> = UpdateOptions & {
   /** Writes into this buffer instead of creating one. `destroy()` leaves it alive */
-  vertices?: VertexBuffer<V>;
+  vertices?: VertexBuffer<V> | undefined;
   /** Writes into this buffer instead of creating one. `destroy()` leaves it alive */
-  indices?: IndexBuffer;
+  indices?: IndexBuffer | undefined;
   /** Writes the first vertex at this index of `vertices`. Indices stay relative to it. Default 0 */
-  baseVertex?: number;
+  baseVertex?: number | undefined;
   /** Writes the first index at this index of `indices`. Default 0 */
-  firstIndex?: number;
+  firstIndex?: number | undefined;
   /** Creates the fill pipelines from this configured root, for slots and accessors */
-  with?: WithBinding;
+  with?: WithBinding | undefined;
 };
 
 interface Prepared<T> {
@@ -205,11 +205,11 @@ function prepareBake<V extends ConstructibleSchema>(
 
 export type BakeIndicesOptions = UpdateOptions & {
   /** Writes into this buffer instead of creating one. `destroy()` leaves it alive */
-  indices?: IndexBuffer;
+  indices?: IndexBuffer | undefined;
   /** Writes the first index at this index of `indices`. Default 0 */
-  firstIndex?: number;
+  firstIndex?: number | undefined;
   /** Creates the fill pipeline from this configured root, for slots and accessors */
-  with?: WithBinding;
+  with?: WithBinding | undefined;
 };
 
 export interface BakedIndices<V extends ConstructibleSchema> extends IndexedGeometry<V> {

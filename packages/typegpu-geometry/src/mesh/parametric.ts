@@ -14,7 +14,7 @@ const EPS = 1e-3;
 
 export interface Parametric {
   at(this: void, u: number, v: number): d.v3f;
-  normalAt?(this: void, u: number, v: number): d.v3f;
+  normalAt?: ((this: void, u: number, v: number) => d.v3f) | undefined;
 }
 
 export interface ParametricOptions {
