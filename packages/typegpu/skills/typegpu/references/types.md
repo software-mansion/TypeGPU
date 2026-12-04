@@ -107,7 +107,7 @@ const lut: TgpuReadonly<typeof LutArray> = root.createReadonly(LutArray);
 
 The generic argument is `typeof Schema`. These bindings are accepted directly as `root.createBindGroup` entries for a `uniform`/`storage` layout entry with the matching access.
 
-`buffer.as('uniform' | 'readonly' | 'mutable')` turns a `TgpuBuffer` or `TgpuBufferRegion` with the matching `$usage` into a `TgpuUniform`/`TgpuReadonly`/`TgpuMutable`. A function that also takes bindings of regions types its parameter as `TgpuMutable<T, BindableBuffer<T> & StorageFlag>`. Runtime type guards: `isBufferBinding`, `isUniformBinding`, `isReadonlyBinding`, `isMutableBinding`, `isBufferRegion`.
+`buffer.as('uniform' | 'readonly' | 'mutable')` turns a `TgpuBuffer` or `TgpuBufferRegion` with the matching usage (a region inherits it from its buffer) into a `TgpuUniform`/`TgpuReadonly`/`TgpuMutable`. These types default to bindings of whole buffers. A function that also takes bindings of regions passes `BindableBuffer<T>` with the matching flag as the second type argument: `TgpuMutable<T, BindableBuffer<T> & StorageFlag>`, `TgpuReadonly<T, BindableBuffer<T> & StorageFlag>`, `TgpuUniform<T, BindableBuffer<T> & UniformFlag>`. Runtime type guards: `isBufferBinding`, `isUniformBinding`, `isReadonlyBinding`, `isMutableBinding`, `isBufferRegion`.
 
 ### Function parameters
 
