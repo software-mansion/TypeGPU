@@ -1,5 +1,5 @@
 import type { BaseData } from '../../data/wgslTypes.ts';
-import { getCpuSlotScope, getResolutionCtx, provideCtx } from '../../execMode.ts';
+import { getResolutionCtx, provideCtx } from '../../execMode.ts';
 import { ResolutionCtxImpl } from '../../resolutionCtx.ts';
 import { SimulationState } from '../../types.ts';
 import type { TgpuBuffer } from '../buffer/buffer.ts';
@@ -45,9 +45,9 @@ export function simulate<T>(callback: () => T): SimulationResult<T> {
     new ResolutionCtxImpl({
       // Not relevant
       minify: false,
+      // A separate top-level resolution, so it does not inherit slot bindings
+      // made by CPU calls it's nested in.
       namespace: namespace(),
-      // Inheriting slot bindings when simulating from within a CPU call
-      parentSlotScope: getCpuSlotScope(),
     });
 
   // Statically locked to one "thread" for now

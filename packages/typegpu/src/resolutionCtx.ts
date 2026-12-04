@@ -99,10 +99,6 @@ export type ResolutionCtxImplOptions = {
   readonly root?: ExperimentalTgpuRoot | undefined;
   readonly namespace: Namespace;
   readonly minify: boolean;
-  /**
-   * Slot bindings that are not made during this resolution are looked up in this scope.
-   */
-  readonly parentSlotScope?: SlotScope | undefined;
 };
 
 class ItemStateStackImpl implements ItemStateStack {
@@ -433,7 +429,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     this.#namespaceInternal = opts.namespace[$internal];
     this.#slotScope = new SlotScope({
       lazyInstances: this.#namespaceInternal.lazyInstances,
-      parent: opts.parentSlotScope,
       computeLazy: (lazy) => {
         try {
           // Getting out of codegen or simulation mode so we can execute JS normally.
