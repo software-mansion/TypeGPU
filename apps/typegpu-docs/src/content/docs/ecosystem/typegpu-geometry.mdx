@@ -130,8 +130,9 @@ const ripple = meshes.parametric(
 
 <MeshPreview client:visible demo="ripple" />
 
-Normals are computed as `cross(d/du, d/dv)` by default. The order of the cross product determines the normal's direction.
-This uses four extra surface samples per vertex, all within the unit square. At the `v` boundaries, derivatives are estimated slightly inside the surface to handle pinched ends such as sphere poles. If these samples still cannot determine a normal, the result is a zero vector.
+Unless `normalAt` is provided, normals are approximated by sampling four nearby points.
+At the boundaries, derivatives are estimated slightly inside the surface to handle pinched ends such as sphere poles.
+If these samples still cannot determine a normal, the result is a zero vector.
 
 Supply `normalAt` to use an analytic normal instead. For the ripple above:
 
