@@ -531,28 +531,6 @@ A custom join or cap is a `'use gpu'` function with the same signature, `(join: 
 
 The [Lines Combinations](/TypeGPU/examples#example=geometry--lines-combinations) example shows every join and cap.
 
-## Available utilities
-
-Line utilities are exported from the package root:
-
-| Group | Exports |
-| --- | --- |
-| Drawing | `polylineVariableWidth`, `lineVariableWidth`, `LineControlPoint`, `LineSegmentOutput` |
-| Indices | `lineSegmentIndices`, `lineSegmentWireframeIndices`, `lineSegmentLeftIndices` |
-| Joins and caps | `joins`, `caps`, `joinSlot`, `startCapSlot`, `endCapSlot`, `miterJoinLimitSlot`, `arrowCapParamsSlot`, `JoinInput` |
-
-Mesh utilities live under the `meshes` namespace:
-
-| Group | Exports |
-| --- | --- |
-| Primitives | `uvSphere`, `plane`, `box`, `cylinder`, `torus`, `icosphere`, `capsule`, `roundedBox` |
-| Surfaces | `parametric`, `surfaces`, `patches.icosphere`, `patches.capsule`, `patches.roundedBox` |
-| Tessellation | `tessellate`, `triangleBarycentrics`, `triangleIndexAt`, `triangleIndices`, `triangleVertexCount`, `triangleIndexCount` |
-| Spherical interpolation | `patches.linear`, `patches.uniformArea` |
-| Combinators | `transform`, `map`, `attach`, `concat`, `unindexed` |
-| Buffers | `bake`, `bakeAsync`, `bakeIndices`, `bakeIndicesAsync`, `UpdateOptions`, `RecordOptions` |
-| Schema and type guard | `Surface`, `isIndexed` |
-
 ## Examples
 
 - [Mesh Primitives](/TypeGPU/examples#example=rendering--mesh-primitives) combines primitives with a parametric spring and an animated surface, using procedural vertices for lighting and shadows.
