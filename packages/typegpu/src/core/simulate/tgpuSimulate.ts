@@ -45,6 +45,8 @@ export function simulate<T>(callback: () => T): SimulationResult<T> {
     new ResolutionCtxImpl({
       // Not relevant
       minify: false,
+      // A separate top-level resolution, so it does not inherit slot bindings
+      // made by CPU calls it's nested in.
       namespace: namespace(),
     });
 

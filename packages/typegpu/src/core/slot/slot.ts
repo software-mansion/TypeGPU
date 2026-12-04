@@ -1,4 +1,9 @@
-import { getResolutionCtx } from '../../execMode.ts';
+import {
+  getResolutionCtx,
+  inCodegenMode,
+  isExecutingOnCpu,
+  provideSlotScope,
+} from '../../execMode.ts';
 import { getName, setName } from '../../shared/meta.ts';
 import type { GPUValueOf } from '../../shared/repr.ts';
 import { $gpuValueOf, $internal, $soul } from '../../shared/symbols.ts';
@@ -57,6 +62,11 @@ class TgpuSlotImpl<T> implements TgpuSlot<T> {
   }
 
   get $(): GPUValueOf<T> {
-    return this[$gpuValueOf];
+    if (inCodegenMode() || !isExecutingOnCpu()) {
+      // Either generating shader code, or running JS as part of it (e.g. a lazy or comptime body),
+      // where resources held by the slot are referenced instead of read.
+      return this[$gpuValueOf];
+    }
+    return provideSlotScope((scope) => scope.getValue(this));
   }
 }

@@ -4,7 +4,7 @@ import { schemaCallWrapper } from '../../data/schemaCallWrapper.ts';
 import { schemasEqualNominally } from '../../data/schemasEqual.ts';
 import { type BaseData, Void } from '../../data/wgslTypes.ts';
 import { ExecutionError } from '../../errors.ts';
-import { provideInsideTgpuFn } from '../../execMode.ts';
+import { provideInsideTgpuFn, provideSlotScope } from '../../execMode.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
 import { getName, setName } from '../../shared/meta.ts';
 import { isMarkedInternal } from '../../shared/symbols.ts';
@@ -339,7 +339,8 @@ function createBoundFunction<ImplSchema extends AnyFn>(
       argTypes: innerFn.shell.argTypes,
       returnType: innerFn.shell.returnType,
     },
-    normalImpl: innerFn,
+    normalImpl: (...args) =>
+      provideSlotScope((scope) => scope.withSlots(pairs, () => innerFn(...args))),
     codegenImpl: (ctx, args) =>
       ctx.withResetIndentLevel(() => stitch`${ctx.resolve(fn).value}(${args})`),
     sideEffects: true,
@@ -399,7 +400,9 @@ function createGenericFn<T extends AnyFn>(inner: T, pairs: SlotValuePair[]): Tgp
   };
 
   const call = (...args: Parameters<T>): ReturnType<T> => {
-    return inner(...args) as ReturnType<T>;
+    return provideSlotScope((scope) =>
+      scope.withSlots(pairs, () => inner(...args)),
+    ) as ReturnType<T>;
   };
 
   const genericFn = Object.assign(call, fnBase) as unknown as TgpuGenericFn<T>;
