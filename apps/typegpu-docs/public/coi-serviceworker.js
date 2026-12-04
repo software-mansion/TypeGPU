@@ -14,6 +14,8 @@ const COI_PATHS = [
   '/TypeGPU/translator',
   // High-resolution timers for more precise measurements
   '/TypeGPU/benchmark',
+  // In case examples use e.g. multithreaded WASM
+  '/TypeGPU/examples',
 ];
 
 function requiresCrossOriginIsolation(pathname) {
