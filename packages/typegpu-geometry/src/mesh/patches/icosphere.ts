@@ -30,8 +30,8 @@ const vertices = tgpu.const(
 );
 
 export interface IcosphereOptions {
-  radius?: number;
-  interpolate?: (a: d.v3f, b: d.v3f, c: d.v3f, weights: d.v3f) => d.v3f;
+  radius?: number | undefined;
+  interpolate?: ((a: d.v3f, b: d.v3f, c: d.v3f, weights: d.v3f) => d.v3f) | undefined;
 }
 
 /** UVs are local barycentric coordinates within each patch */
