@@ -59,7 +59,9 @@ export async function createMeshViewer(
 
   async function build(demo: Demo, params: Record<string, number>) {
     building = true;
-    if (!current) onState({ status: 'loading' });
+    if (!current) {
+      onState({ status: 'loading' });
+    }
     let allocated: PreviewMesh | undefined;
     try {
       const mesh = await meshes.bakeAsync(root, demo.build(params, ctx));
@@ -80,17 +82,25 @@ export async function createMeshViewer(
       onState({ status: 'ready' });
     } catch (error) {
       allocated?.destroy();
-      if (!disposed) fail(error);
+      if (!disposed) {
+        fail(error);
+      }
     } finally {
       building = false;
-      if (disposed) releaseResources();
+      if (disposed) {
+        releaseResources();
+      }
     }
   }
 
   function render(now: number) {
-    if (!active || disposed) return;
+    if (!active || disposed) {
+      return;
+    }
     try {
-      if (!paused && previous !== undefined) seconds += Math.min((now - previous) * 0.001, 0.1);
+      if (!paused && previous !== undefined) {
+        seconds += Math.min((now - previous) * 0.001, 0.1);
+      }
       previous = now;
       uniforms.patch({ time: seconds });
       if (pending && !building) {
@@ -115,12 +125,16 @@ export async function createMeshViewer(
       renderer.updateCamera(seconds);
       if (current) {
         const encoder = root.createCommandEncoder();
-        if (dirty || (current.demo.animated && !paused)) current.update(encoder);
+        if (dirty || (current.demo.animated && !paused)) {
+          current.update(encoder);
+        }
         current.draw(encoder, shading === 'wireframe');
         encoder.submit();
         dirty = false;
       }
-      if (active) frame = requestAnimationFrame(render);
+      if (active) {
+        frame = requestAnimationFrame(render);
+      }
     } catch (error) {
       fail(error);
     }
@@ -139,21 +153,30 @@ export async function createMeshViewer(
       });
     },
     setActive(value) {
-      if (disposed || failed || active === value) return;
+      if (disposed || failed || active === value) {
+        return;
+      }
       active = value;
       previous = undefined;
-      if (active) frame = requestAnimationFrame(render);
-      else cancelAnimationFrame(frame);
+      if (active) {
+        frame = requestAnimationFrame(render);
+      } else {
+        cancelAnimationFrame(frame);
+      }
     },
     setPaused(value) {
       paused = value;
     },
     destroy() {
-      if (disposed) return;
+      if (disposed) {
+        return;
+      }
       disposed = true;
       cancelAnimationFrame(frame);
       // A pending bake still needs the uniforms after its pipelines finish compiling
-      if (!building) releaseResources();
+      if (!building) {
+        releaseResources();
+      }
     },
   };
 }
