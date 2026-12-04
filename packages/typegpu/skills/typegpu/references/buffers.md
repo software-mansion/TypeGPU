@@ -175,7 +175,7 @@ const configUniform    = root.createUniform(Config);                     // var<
 const bufReadonly      = root.createReadonly(d.arrayOf(d.f32, N));       // var<storage, read>
 ```
 
-Each takes the same optional second argument as `createBuffer` (initial value, initializer callback or an existing `GPUBuffer`). On the CPU a binding has `.write`, `.patch` and `.read`; `.buffer` is the `TgpuBuffer` it binds (a `TgpuBufferRegion` for a binding of a region), for `copyFrom`, `clear` and `destroy`.
+Each takes the same optional second argument as `createBuffer` (initial value, initializer callback or an existing `GPUBuffer`). On the CPU a binding has `.write`, `.patch` and `.read`; `.buffer` is the `TgpuBuffer` it binds (a `TgpuBufferRegion` for a binding of a region), for `copyFrom` and `clear`. `destroy` exists only on whole buffers.
 
 Shaders read them through `particlesMutable.$`, `configUniform.$`. TypeGPU puts them in an automatic catch-all bind group, and each entry is visible only to the shader stages that use it, so it counts only towards those stages' limits (`maxStorageBuffersPerShaderStage`, ...). Prefer fixed resources by default; switch to manual bind groups to swap resources per frame, manage `@group` indices, or share layouts across pipelines.
 

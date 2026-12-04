@@ -1,5 +1,4 @@
 import { type TgpuBuffer, type UniformFlag } from './core/buffer/buffer.ts';
-import { bufferBindingOf } from './core/buffer/bufferRegion.ts';
 import { isBufferRegion, type TgpuBufferRegion } from './core/buffer/bufferRegionTypes.ts';
 import { isBuffer, isUsableAsStorage, isUsableAsUniform } from './types.ts';
 import {
@@ -514,6 +513,16 @@ class TgpuBindGroupLayoutImpl<
   }
 }
 
+function bufferBindingOf(
+  target: BindableBuffer,
+  usage: 'uniform' | 'storage',
+  unwrapper: Unwrapper,
+): GPUBufferBinding {
+  return isBufferRegion(target)
+    ? target[$internal].binding(usage)
+    : { buffer: unwrapper.unwrap(target) };
+}
+
 export class TgpuBindGroupImpl<
   Entries extends Record<string, TgpuLayoutEntry | null> = Record<string, TgpuLayoutEntry | null>,
 > implements TgpuBindGroup<Entries> {
@@ -599,9 +608,9 @@ export class TgpuBindGroupImpl<
               if (!isUsableAsUniform(value)) {
                 throw new NotUniformError(value);
               }
-              resource = bufferBindingOf(value, 'uniform');
+              resource = bufferBindingOf(value, 'uniform', unwrapper);
             } else if (isUniformBinding(value)) {
-              resource = bufferBindingOf(value.buffer, 'uniform');
+              resource = bufferBindingOf(value.buffer, 'uniform', unwrapper);
             } else {
               resource = { buffer: value as GPUBuffer };
             }
@@ -619,14 +628,14 @@ export class TgpuBindGroupImpl<
               if (!isUsableAsStorage(value)) {
                 throw new NotStorageError(value);
               }
-              resource = bufferBindingOf(value, 'storage');
+              resource = bufferBindingOf(value, 'storage', unwrapper);
             } else if (isMutableBinding(value) || isReadonlyBinding(value)) {
               // Types should guarantee that access is mutable if and only if the binding is mutable.
               invariant(
                 (entry.access === 'mutable') === (value.resourceType === 'mutable'),
                 'Invalid buffer access mode.',
               );
-              resource = bufferBindingOf(value.buffer, 'storage');
+              resource = bufferBindingOf(value.buffer, 'storage', unwrapper);
             } else {
               resource = { buffer: value as GPUBuffer };
             }

@@ -72,10 +72,10 @@ export interface BufferRegionOptions {
 /**
  * A typed range of bytes in a {@link TgpuBuffer}, created with `tgpu.bufferRegion(...)`.
  *
- * A region reads, writes, clears and copies only its own bytes, and can be used
- * wherever a buffer can: in bind groups and as `.as('uniform' | 'readonly' | 'mutable')`
- * bindings. A region takes the usage
- * flags of its buffer that its schema supports.
+ * A region reads, writes, clears and copies only its own bytes. Like a buffer, it can be
+ * bound in bind groups and through `.as('uniform' | 'readonly' | 'mutable')`, which also
+ * makes it usable as a fixed resource. A region takes the usage flags of its buffer that
+ * its schema supports.
  *
  * Reading, writing and copying put no requirement on the region's offset beyond the
  * 4-byte granularity of WebGPU copies. Binding a region as a uniform or storage buffer
@@ -89,6 +89,11 @@ export interface TgpuBufferRegion<TData extends BaseData> extends TgpuNamable, U
      * Throws if WebGPU can't make that copy.
      */
     readonly copySource: (destination: TgpuBuffer<BaseData>, size: number) => [GPUBuffer, number];
+    /**
+     * The bytes a bind group entry of this region binds. Throws if the region's offset
+     * is not aligned for `usage`.
+     */
+    readonly binding: (usage: 'uniform' | 'storage') => GPUBufferBinding;
   };
   readonly [$soul]: TgpuBufferRegionSoul<TData>;
   readonly resourceType: 'buffer-region';
