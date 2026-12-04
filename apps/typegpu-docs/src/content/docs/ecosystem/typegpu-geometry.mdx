@@ -47,7 +47,8 @@ import { meshes } from '@typegpu/geometry';
 const ball = meshes.uvSphere();
 const pole = ball.vertexAt(0);
 
-console.log(pole.position, pole.normal, pole.uv);
+console.log(`${pole.position} ${pole.normal} ${pole.uv}`);
+// vec3f(0, 0.5, 0) vec3f(0, 1, 0) vec2f(0, 0)
 ```
 
 ## Basic usage
