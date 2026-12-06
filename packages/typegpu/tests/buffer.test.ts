@@ -1484,6 +1484,207 @@ describe('TgpuBuffer (.patch() with flexible inputs)', () => {
   });
 });
 
+describe('TgpuBuffer (wrapped runtime-sized buffers)', () => {
+  it('patches a wrapped runtime-sized array from a plain array', ({ root, device }) => {
+    const rawBuffer = root.device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const buffer = root.createBuffer(d.arrayOf(d.u32, 0), rawBuffer);
+
+    buffer.patch([1, 2, 3]);
+
+    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
+      [rawBuffer, 0, toUint8Array(new Uint32Array([1, 2, 3]))],
+    ]);
+  });
+
+  it('patches a wrapped runtime-sized array from a TypedArray, clamping to buffer size', ({
+    root,
+    device,
+  }) => {
+    const rawBuffer = root.device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const buffer = root.createBuffer(d.arrayOf(d.u32, 0), rawBuffer);
+
+    buffer.patch(new Uint32Array([10, 20, 30, 40, 50, 60]));
+
+    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
+      [rawBuffer, 0, toUint8Array(new Uint32Array([10, 20, 30, 40]))],
+    ]);
+  });
+
+  it('does not call writeBuffer when patching with an empty TypedArray', ({ root, device }) => {
+    const rawBuffer = root.device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const buffer = root.createBuffer(d.arrayOf(d.u32, 0), rawBuffer);
+
+    buffer.patch(new Uint32Array(0));
+
+    expect(device.mock.queue.writeBuffer).not.toHaveBeenCalled();
+  });
+
+  it('supports sparse indexed patches and rejects out-of-bounds indices', ({ root, device }) => {
+    const rawBuffer = root.device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const buffer = root.createBuffer(d.arrayOf(d.u32, 0), rawBuffer);
+
+    buffer.patch({ 1: 42, 3: 99 });
+
+    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
+      [rawBuffer, 4, toUint8Array(new Uint32Array([42]))],
+      [rawBuffer, 12, toUint8Array(new Uint32Array([99]))],
+    ]);
+    device.mock.queue.writeBuffer.mockClear();
+
+    expect(() => buffer.patch({ 0: 7, 4: 1 })).toThrow(
+      'Index 4 is out of bounds for an array of 4 elements.',
+    );
+    expect(device.mock.queue.writeBuffer).not.toHaveBeenCalled();
+    expect([...new Uint32Array(buffer.arrayBuffer)]).toStrictEqual([0, 42, 0, 99]);
+  });
+
+  it('patches structs with a trailing runtime-sized array', ({ root, device }) => {
+    const Schema = d.struct({
+      count: d.u32,
+      items: d.arrayOf(d.u32, 0),
+    });
+    const rawBuffer = root.device.createBuffer({
+      size: 20,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const buffer = root.createBuffer(Schema, rawBuffer);
+
+    buffer.patch({ count: 3 });
+    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
+      [rawBuffer, 0, toUint8Array(new Uint32Array([3]))],
+    ]);
+    device.mock.queue.writeBuffer.mockClear();
+
+    buffer.patch({ items: { 1: 20, 3: 40 } });
+    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
+      [rawBuffer, 8, toUint8Array(new Uint32Array([20]))],
+      [rawBuffer, 16, toUint8Array(new Uint32Array([40]))],
+    ]);
+    device.mock.queue.writeBuffer.mockClear();
+
+    buffer.patch({ count: 2, items: [10, 20] });
+    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
+      [rawBuffer, 0, toUint8Array(new Uint32Array([2, 10, 20]))],
+    ]);
+  });
+
+  it('patches structs with a d.align-decorated trailing runtime-sized array', ({
+    root,
+    device,
+  }) => {
+    const Schema = d.struct({
+      count: d.u32,
+      items: d.align(16, d.arrayOf(d.u32, 0)),
+    });
+    const rawBuffer = root.device.createBuffer({
+      size: 32,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const buffer = root.createBuffer(Schema, rawBuffer);
+
+    buffer.patch({ count: 5 });
+    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
+      [rawBuffer, 0, toUint8Array(new Uint32Array([5]))],
+    ]);
+    device.mock.queue.writeBuffer.mockClear();
+
+    buffer.patch({ items: [100, 200] });
+    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
+      [rawBuffer, 16, toUint8Array(new Uint32Array([100, 200]))],
+    ]);
+    device.mock.queue.writeBuffer.mockClear();
+
+    buffer.patch({ count: 7, items: [300, 400] });
+    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
+      [rawBuffer, 0, toUint8Array(new Uint32Array([7, 0, 0, 0, 300, 400]))],
+    ]);
+  });
+
+  it('extends writes into element alignment padding for d.arrayOf(d.vec3h, 0)', ({
+    root,
+    device,
+  }) => {
+    const rawBuffer = root.device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const buffer = root.createBuffer(d.arrayOf(d.vec3h, 0), rawBuffer);
+
+    buffer.patch({ 0: d.vec3h(1, 2, 3) });
+
+    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
+      [rawBuffer, 0, toUint8Array(new Float16Array([1, 2, 3, 0]))],
+    ]);
+    device.mock.queue.writeBuffer.mockClear();
+
+    buffer.patch([d.vec3h(1, 2, 3), d.vec3h(4, 5, 6)]);
+
+    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
+      [rawBuffer, 0, toUint8Array(new Float16Array([1, 2, 3, 0, 4, 5, 6, 0]))],
+    ]);
+  });
+
+  it('still throws on unaligned partial writes for d.arrayOf(d.u16, 0)', ({ root, device }) => {
+    const rawBuffer = root.device.createBuffer({
+      size: 12,
+      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+    });
+    const buffer = root.createBuffer(d.arrayOf(d.u16, 0), rawBuffer).$name('indices');
+
+    expect(() => buffer.patch({ 0: 1 })).toThrow("Cannot write to bytes 0-2 of buffer 'indices'.");
+    expect(device.mock.queue.writeBuffer).not.toHaveBeenCalled();
+
+    buffer.patch({ 0: 1, 1: 2 });
+    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
+      [rawBuffer, 0, toUint8Array(new Uint16Array([1, 2]))],
+    ]);
+  });
+
+  it('patches a mapped wrapped runtime-sized buffer', ({ root, device }) => {
+    const mappedBuffer = root.device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      mappedAtCreation: true,
+    });
+    const buffer = root.createBuffer(d.arrayOf(d.u32, 0), mappedBuffer);
+
+    buffer.patch([1, 2, 3]);
+
+    expect(device.mock.queue.writeBuffer).not.toHaveBeenCalled();
+    expect(mappedBuffer.getMappedRange).toHaveBeenCalledExactlyOnceWith();
+    expect(mappedBuffer.unmap).not.toHaveBeenCalled();
+    const writtenBuffer = vi.mocked(mappedBuffer.getMappedRange).mock.results[0]
+      ?.value as ArrayBuffer;
+    expect([...new Uint32Array(writtenBuffer)]).toStrictEqual([1, 2, 3, 0]);
+  });
+
+  it('throws when materializing a runtime-sized buffer without wrapping an existing GPUBuffer', ({
+    root,
+    device,
+  }) => {
+    const buffer = root.createBuffer(d.arrayOf(d.u32, 0)).$name('runtimeBuf');
+
+    expect(device.mock.createBuffer).not.toHaveBeenCalled();
+
+    expect(() => root.unwrap(buffer)).toThrow(
+      "Cannot create buffer 'runtimeBuf' with a runtime-sized schema without wrapping an existing GPUBuffer.",
+    );
+    expect(device.mock.createBuffer).not.toHaveBeenCalled();
+  });
+});
+
 describe('ValidateBufferSchema', () => {
   it('is strict for exact types', () => {
     expectTypeOf<ValidateBufferSchema<d.U32>>().toEqualTypeOf<d.U32>();
