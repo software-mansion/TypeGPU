@@ -234,8 +234,13 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
   #destroyed = false;
   #internalBuffer: ArrayBuffer | undefined;
 
+  get #byteSize(): number {
+    const size = physicalSizeOf(this.dataType);
+    return Number.isNaN(size) ? this.buffer.size : size;
+  }
+
   get #hostBuffer(): ArrayBuffer {
-    return (this.#internalBuffer ??= new ArrayBuffer(physicalSizeOf(this.dataType)));
+    return (this.#internalBuffer ??= new ArrayBuffer(this.#byteSize));
   }
   #mappedRange: ArrayBuffer | undefined;
   #initialCallback: BufferInitCallback<TData> | undefined;
@@ -285,8 +290,15 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
 
         const soul = this[$soul];
         if (!soul.raw) {
+          const byteSize = physicalSizeOf(soul.dataType);
+          if (Number.isNaN(byteSize)) {
+            throw new Error(
+              `Cannot create buffer '${getName(this) ?? '<unnamed>'}' with a runtime-sized schema without wrapping an existing GPUBuffer.`,
+            );
+          }
+
           soul.raw = soul.device.createBuffer({
-            size: physicalSizeOf(soul.dataType),
+            size: byteSize,
             usage: soul.flags,
             mappedAtCreation: !!this.initial || !!this.#initialCallback,
             label: getName(this) ?? '<unnamed>',
@@ -463,13 +475,20 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
 
   /**
    * Returns the number of bytes to upload when writing to `[startOffset, endOffset)`.
-   * Writes that reach the end of the schema also cover the trailing padding (see {@link physicalSizeOf}).
+   * Writes that reach the end of the schema also cover the trailing padding (see {@link physicalSizeOf}),
+   * and writes followed by unused alignment `padding` may extend into it to meet 4-byte alignment.
    * Other writes have to be 4-byte aligned already, since filling in the neighboring bytes
    * from the host could overwrite data that was changed on the GPU.
    */
-  #alignedWriteSize(startOffset: number, endOffset: number): number {
-    const paddedEndOffset =
+  #alignedWriteSize(startOffset: number, endOffset: number, padding = 0): number {
+    let paddedEndOffset =
       endOffset === sizeOf(this.dataType) ? physicalSizeOf(this.dataType) : endOffset;
+    if (paddedEndOffset % 4 !== 0 && padding > 0) {
+      const aligned = roundUp(paddedEndOffset, 4);
+      if (aligned <= paddedEndOffset + padding && aligned <= this.#byteSize) {
+        paddedEndOffset = aligned;
+      }
+    }
     const size = paddedEndOffset - startOffset;
 
     if (startOffset % 4 !== 0 || size % 4 !== 0) {
@@ -499,7 +518,7 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
         schema,
         data,
         this.#hostBuffer,
-        (start, end) => this.#alignedWriteSize(start, end),
+        (start, end, padding) => this.#alignedWriteSize(start, end, padding),
         offset,
       );
       for (const { data, gpuOffset, uploadSize } of instructions) {
@@ -539,7 +558,8 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
     srcBuffer: TgpuBuffer<MemIdentity<TData>> | TgpuBufferRegion<MemIdentity<TData>>,
     encoder?: TgpuCommandEncoder,
   ): void {
-    const size = sizeOf(this.dataType);
+    const schemaSize = sizeOf(this.dataType);
+    const size = Number.isNaN(schemaSize) ? this.#byteSize : schemaSize;
     const [source, sourceOffset] = isBufferRegion(srcBuffer)
       ? srcBuffer[$internal].copySource(this, size)
       : [srcBuffer.buffer, 0];
@@ -590,8 +610,7 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
     }
 
     const start = offset - (offset % 4);
-    const size =
-      Math.min(roundUp(offset + sizeOf(schema), 4), physicalSizeOf(this.dataType)) - start;
+    const size = Math.min(roundUp(offset + sizeOf(schema), 4), this.#byteSize) - start;
     const stagingBuffer = this[$soul].device.createBuffer({
       size,
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
