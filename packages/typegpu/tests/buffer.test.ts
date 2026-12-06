@@ -1636,6 +1636,25 @@ describe('TgpuBuffer (wrapped runtime-sized buffers)', () => {
     ]);
   });
 
+  it('does not extend a truncated typed array patch into the next element', ({ root, device }) => {
+    const Schema = d.struct({ a: d.arrayOf(d.f16, 3), b: d.u32 });
+    const rawBuffer = root.device.createBuffer({
+      size: 12,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const buffer = root.createBuffer(Schema, rawBuffer).$name('truncated');
+
+    expect(() => buffer.patch({ a: new Float16Array([1]) })).toThrow(
+      "Cannot write to bytes 0-2 of buffer 'truncated'.",
+    );
+    expect(device.mock.queue.writeBuffer).not.toHaveBeenCalled();
+
+    buffer.patch({ a: new Float16Array([1, 2, 3]) });
+    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
+      [rawBuffer, 0, toUint8Array(new Float16Array([1, 2, 3, 0]))],
+    ]);
+  });
+
   it('still throws on unaligned partial writes for d.arrayOf(d.u16, 0)', ({ root, device }) => {
     const rawBuffer = root.device.createBuffer({
       size: 12,

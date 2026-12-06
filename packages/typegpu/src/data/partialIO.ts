@@ -101,7 +101,12 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
     pendingWrites.push(() => {
       new Uint8Array(buf, offset, copyLen).set(bytes.subarray(0, copyLen));
     });
-    segments.push({ start: offset, end: offset + copyLen, padding });
+    // The padding follows the declared end of the region, so a shorter write must not use it
+    segments.push({
+      start: offset,
+      end: offset + copyLen,
+      padding: copyLen === maxSize ? padding : undefined,
+    });
   }
 
   function collect(node: wgsl.BaseData, value: unknown, offset: number, padding?: number) {
