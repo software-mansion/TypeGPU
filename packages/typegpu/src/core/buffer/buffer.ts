@@ -596,6 +596,11 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
   }
 
   async #read(offset: number, schema: BaseData): Promise<unknown> {
+    if (Number.isNaN(physicalSizeOf(schema))) {
+      // Checked up front so no staging buffer is allocated or mapped for a read that cannot succeed.
+      throw new Error('Cannot read using a runtime-sized schema.');
+    }
+
     const gpuBuffer = this.buffer;
 
     if (gpuBuffer.mapState === 'mapped') {
