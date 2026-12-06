@@ -1485,6 +1485,18 @@ describe('TgpuBuffer (.patch() with flexible inputs)', () => {
 });
 
 describe('TgpuBuffer (wrapped runtime-sized buffers)', () => {
+  it('rejects reads before allocating a staging buffer', async ({ root, device }) => {
+    const rawBuffer = root.device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+    });
+    const buffer = root.createBuffer(d.arrayOf(d.u32, 0), rawBuffer);
+    device.mock.createBuffer.mockClear();
+
+    await expect(buffer.read()).rejects.toThrow('Cannot read using a runtime-sized schema.');
+    expect(device.mock.createBuffer).not.toHaveBeenCalled();
+  });
+
   it('patches a wrapped runtime-sized array from a plain array', ({ root, device }) => {
     const rawBuffer = root.device.createBuffer({
       size: 16,
