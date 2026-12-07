@@ -44,6 +44,9 @@ function roundedPath(points: [number, number][]) {
   return `${path} L ${lx} ${ly}`;
 }
 
+const FRAME_EASING = 'cubic-bezier(0.2, 0.7, 0.2, 1)';
+const FRAME_DURATION = 420;
+
 const isComptime = (node: TraceNode) =>
   node.kind === 'expression' && COMPTIME_OUTPUT.test(node.output);
 
@@ -135,6 +138,10 @@ export default function CodeTrace({
   onOpenStruct,
   onJump,
   onDismiss,
+  variant = 'focus',
+  callers = [],
+  callSite,
+  callee,
 }: {
   fn: TraceFunction;
   functions: TraceFunction[];
@@ -150,8 +157,20 @@ export default function CodeTrace({
   onJump: (fn: TraceFunction) => void;
   /** Clicking empty space in the code closes the details. */
   onDismiss: () => void;
+  /**
+   * The focused function is shown in full. Its callers are stacked below it, greyed out and
+   * waiting on the call that led here, so it's clear how deep down the call stack we are.
+   */
+  variant?: 'focus' | 'caller';
+  /** Functions waiting on this one, nearest first. Only used when focused. */
+  callers?: TraceFunction[];
+  /** In a caller: the node that's waiting on the function above it. */
+  callSite?: number;
+  /** In a caller: the function it's waiting on. */
+  callee?: TraceFunction;
 }) {
   const wrapper = useRef<HTMLDivElement>(null);
+  const stack = useRef<HTMLDivElement>(null);
   const [links, setLinks] = useState<Link[]>([]);
   const [hover, setHover] = useState<Hover>();
   const [activeExternal, setActiveExternal] = useState<string>();
@@ -290,6 +309,7 @@ export default function CodeTrace({
     const classes = ['code-node'];
     // The function itself is shown by the picker; underlining all of it would only add noise.
     if (node.id === selected && node.id !== fn.id) classes.push('selected');
+    if (node.id === callSite) classes.push('calling');
     if (node.external) classes.push('external');
     if (activeExternal && node.external === activeExternal) classes.push('linked');
 
@@ -319,7 +339,7 @@ export default function CodeTrace({
       // Same-range nodes nest, so a sibling can't start before the previous one ends.
       if (childStart < cursor) continue;
       parts.push(source.slice(cursor, childStart));
-      if (loops.has(node.id) && child.iterations?.at(-1)?.loop === node.id) {
+      if (variant === 'focus' && loops.has(node.id) && child.iterations?.at(-1)?.loop === node.id) {
         parts.push(iterationPicker(node.id), ' ');
       }
       parts.push(render(child));
@@ -424,6 +444,83 @@ export default function CodeTrace({
     return () => observer.disconnect();
   }, [uses, selected, externals]);
 
+  // Moving between a function and the ones it calls animates the stack: on a call, the caller
+  // slides down into the stack as the callee fades in on top. On return, the callee fades out
+  // as its caller slides back up. Positions from the previous render drive the movement.
+  const previous = useRef<{
+    focus: number;
+    callers: number[];
+    tops: Map<number, number>;
+    snapshot: { element: HTMLElement; top: number; width: number };
+  }>(undefined);
+  const callersKey = callers.map((entry) => entry.id).join(',');
+  useLayoutEffect(() => {
+    const container = stack.current;
+    if (!container) return;
+    const frames = new Map<number, HTMLElement>();
+    for (const element of container.querySelectorAll<HTMLElement>(':scope > [data-frame]')) {
+      frames.set(Number(element.dataset.frame), element);
+    }
+    const ids = callersKey ? callersKey.split(',').map(Number) : [];
+    const before = previous.current;
+    const pushed = before !== undefined && before.focus !== fn.id && ids.includes(before.focus);
+    const popped = before !== undefined && before.focus !== fn.id && before.callers.includes(fn.id);
+    const animate = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (before && (pushed || popped)) {
+      container.parentElement?.scrollTo({ top: 0 });
+      for (const ghost of container.querySelectorAll('.frame-ghost')) ghost.remove();
+    }
+    const box = container.getBoundingClientRect();
+    const topOf = (element: Element) => element.getBoundingClientRect().top - box.top;
+    if (before && (pushed || popped) && animate) {
+      const timing = { duration: FRAME_DURATION, easing: FRAME_EASING };
+      for (const [id, element] of frames) {
+        const from = before.tops.get(id);
+        const offset = from === undefined ? 0 : from - topOf(element);
+        if (offset) {
+          element.animate(
+            [{ transform: `translateY(${offset}px)` }, { transform: 'none' }],
+            timing,
+          );
+        }
+      }
+      if (pushed) {
+        frames.get(fn.id)?.animate(
+          [
+            { opacity: 0, transform: 'translateY(-16px)' },
+            { opacity: 1, transform: 'none' },
+          ],
+          timing,
+        );
+      } else {
+        const { element: ghost, top, width } = before.snapshot;
+        ghost.classList.add('frame-ghost');
+        ghost.removeAttribute('data-frame');
+        Object.assign(ghost.style, { top: `${top}px`, width: `${width}px` });
+        container.append(ghost);
+        ghost.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(-16px)' }], {
+          ...timing,
+          duration: FRAME_DURATION * 0.7,
+          fill: 'forwards',
+        }).onfinish = () => ghost.remove();
+      }
+    }
+    const focused = frames.get(fn.id);
+    const tops = new Map([...frames].map(([id, element]) => [id, topOf(element)]));
+    if (focused) {
+      previous.current = {
+        focus: fn.id,
+        callers: ids,
+        tops,
+        snapshot: {
+          element: focused.cloneNode(true) as HTMLElement,
+          top: topOf(focused),
+          width: focused.offsetWidth,
+        },
+      };
+    }
+  }, [fn.id, callersKey, step, selected]);
+
   const nodeById = (target: EventTarget) => {
     // The iteration picker sits inside the loop, but isn't part of its code.
     if ((target as Element).closest?.('.iteration-picker')) return undefined;
@@ -432,9 +529,51 @@ export default function CodeTrace({
     return element ? { node: nodes[id], element } : undefined;
   };
 
+  const gutter = {
+    paddingLeft: externals.length ? externals.length * LANE_GAP + GUTTER_PAD : undefined,
+  };
+
+  if (variant === 'caller') {
+    if (!root) return null;
+    const site = callSite === undefined ? undefined : nodes[callSite];
+    const back = () => site && onSelect(site);
+    return (
+      <div
+        className="call-frame"
+        data-frame={fn.id}
+        role="button"
+        tabIndex={0}
+        title={`Back to ${fn.name}`}
+        onClick={back}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            back();
+          }
+        }}
+      >
+        <div className="call-frame-label">
+          <code>{fn.name}</code>
+          {callee && <span>waiting on {callee.name}</span>}
+        </div>
+        <pre className="code-trace-source" style={gutter}>
+          <code>{render(root)}</code>
+        </pre>
+      </div>
+    );
+  }
+
   if (!root) {
     return <div className="panel-empty">The source of this function couldn’t be located.</div>;
   }
+
+  /** The node in `caller` that led to `target` being generated. */
+  const callSiteIn = (caller: TraceFunction, target: TraceFunction) => {
+    for (let id = nodes[target.id]?.parent ?? null; id !== null; id = nodes[id].parent) {
+      if (nodes[id].fn === caller.id && nodes[id].range) return id;
+    }
+    return undefined;
+  };
 
   return (
     <div className="code-trace">
@@ -470,127 +609,152 @@ export default function CodeTrace({
           const target = event.target as Element;
           // Code between nodes belongs to the function itself, which reads as empty space too.
           const hit = nodeById(target);
-          if (target.closest('button, select, .iteration-picker') || (hit && hit.node.id !== fn.id))
+          if (
+            target.closest('button, select, .iteration-picker, .call-frame') ||
+            (hit && hit.node.id !== fn.id)
+          ) {
             return;
+          }
           onDismiss();
         }}
       >
-        <div
-          ref={wrapper}
-          className="code-trace-content"
-          onClick={(event) => {
-            const hit = nodeById(event.target);
-            if (hit && hit.node.id !== fn.id) onSelect(hit.node);
-          }}
-          onMouseOver={(event) => {
-            const hit = nodeById(event.target);
-            const box = wrapper.current?.getBoundingClientRect();
-            if (!hit || !box) return setHover(undefined);
-            const rect = hit.element.getClientRects()[0] ?? hit.element.getBoundingClientRect();
-            setHover({ node: hit.node, x: rect.left - box.left, y: rect.bottom - box.top + 6 });
-          }}
-          onMouseLeave={() => setHover(undefined)}
-        >
-          {externals.length + usedStructs.length > 0 && (
-            <div className="resources" aria-label="External resources">
-              {externals.map((name) => {
-                const target = resolvedAt.get(name);
-                const struct = externalStructs.get(name);
-                const live = liveExternals.has(name);
-                const props = {
-                  className: [
-                    'resource',
-                    (target || struct !== undefined) && 'jumpable',
-                    (activeExternal === name || (struct !== undefined && struct === openStruct)) &&
-                      'linked',
-                    !live && 'gone',
-                  ]
-                    .filter(Boolean)
-                    .join(' '),
-                  'aria-hidden': !live,
-                  'data-external': name,
-                  onMouseEnter: () => setActiveExternal(name),
-                  onMouseLeave: () => setActiveExternal(undefined),
-                };
-                return target ? (
+        <div ref={stack} className="code-trace-stack">
+          <div
+            ref={wrapper}
+            data-frame={fn.id}
+            className="code-trace-content"
+            onClick={(event) => {
+              const hit = nodeById(event.target);
+              if (hit && hit.node.id !== fn.id) onSelect(hit.node);
+            }}
+            onMouseOver={(event) => {
+              const hit = nodeById(event.target);
+              const box = wrapper.current?.getBoundingClientRect();
+              if (!hit || !box) return setHover(undefined);
+              const rect = hit.element.getClientRects()[0] ?? hit.element.getBoundingClientRect();
+              setHover({ node: hit.node, x: rect.left - box.left, y: rect.bottom - box.top + 6 });
+            }}
+            onMouseLeave={() => setHover(undefined)}
+          >
+            {externals.length + usedStructs.length > 0 && (
+              <div className="resources" aria-label="External resources">
+                {externals.map((name) => {
+                  const target = resolvedAt.get(name);
+                  const struct = externalStructs.get(name);
+                  const live = liveExternals.has(name);
+                  const props = {
+                    className: [
+                      'resource',
+                      (target || struct !== undefined) && 'jumpable',
+                      (activeExternal === name ||
+                        (struct !== undefined && struct === openStruct)) &&
+                        'linked',
+                      !live && 'gone',
+                    ]
+                      .filter(Boolean)
+                      .join(' '),
+                    'aria-hidden': !live,
+                    'data-external': name,
+                    onMouseEnter: () => setActiveExternal(name),
+                    onMouseLeave: () => setActiveExternal(undefined),
+                  };
+                  return target ? (
+                    <button
+                      key={name}
+                      type="button"
+                      {...props}
+                      disabled={!live}
+                      title={`Jump to where ${target.name} is resolved`}
+                      onClick={() => onJump(target)}
+                    >
+                      {name}
+                      <ArrowRight size={12} aria-hidden="true" />
+                    </button>
+                  ) : struct !== undefined ? (
+                    <button
+                      key={name}
+                      type="button"
+                      {...props}
+                      disabled={!live}
+                      title={`Show the layout of ${name}`}
+                      onClick={() => onOpenStruct(struct)}
+                    >
+                      <span className="resource-kind">struct</span>
+                      {name}
+                    </button>
+                  ) : (
+                    <span key={name} {...props}>
+                      {name}
+                    </span>
+                  );
+                })}
+                {usedStructs.map((id) => (
                   <button
-                    key={name}
+                    key={`struct:${id}`}
                     type="button"
-                    {...props}
-                    disabled={!live}
-                    title={`Jump to where ${target.name} is resolved`}
-                    onClick={() => onJump(target)}
-                  >
-                    {name}
-                    <ArrowRight size={12} aria-hidden="true" />
-                  </button>
-                ) : struct !== undefined ? (
-                  <button
-                    key={name}
-                    type="button"
-                    {...props}
-                    disabled={!live}
-                    title={`Show the layout of ${name}`}
-                    onClick={() => onOpenStruct(struct)}
+                    className={`resource jumpable ${openStruct === id ? 'linked' : ''}`}
+                    title={`Show the layout of ${structs[id]?.name}`}
+                    onClick={() => onOpenStruct(id)}
                   >
                     <span className="resource-kind">struct</span>
-                    {name}
+                    {structs[id]?.name}
                   </button>
-                ) : (
-                  <span key={name} {...props}>
-                    {name}
-                  </span>
-                );
-              })}
-              {usedStructs.map((id) => (
-                <button
-                  key={`struct:${id}`}
-                  type="button"
-                  className={`resource jumpable ${openStruct === id ? 'linked' : ''}`}
-                  title={`Show the layout of ${structs[id]?.name}`}
-                  onClick={() => onOpenStruct(id)}
-                >
-                  <span className="resource-kind">struct</span>
-                  {structs[id]?.name}
-                </button>
+                ))}
+              </div>
+            )}
+            <pre className="code-trace-source" style={gutter}>
+              <code>{render(root)}</code>
+            </pre>
+            <svg className="resource-links" aria-hidden="true">
+              {links.map((link) => (
+                <path
+                  key={link.key}
+                  d={link.path}
+                  className={[activeExternal === link.external && 'linked', !link.live && 'gone']
+                    .filter(Boolean)
+                    .join(' ')}
+                />
               ))}
-            </div>
-          )}
-          <pre
-            className="code-trace-source"
-            style={{
-              paddingLeft: externals.length ? externals.length * LANE_GAP + GUTTER_PAD : undefined,
-            }}
-          >
-            <code>{render(root)}</code>
-          </pre>
-          <svg className="resource-links" aria-hidden="true">
-            {links.map((link) => (
-              <path
-                key={link.key}
-                d={link.path}
-                className={[activeExternal === link.external && 'linked', !link.live && 'gone']
-                  .filter(Boolean)
-                  .join(' ')}
+            </svg>
+            {hover && (
+              <div className="code-tooltip" style={{ left: hover.x, top: hover.y }} role="tooltip">
+                <strong>{hover.node.label}</strong>
+                {hover.node.step > step ? (
+                  <span>not resolved yet · {hover.node.kind}</span>
+                ) : hover.node.kind === 'expression' ? (
+                  <>
+                    <span>type: {hover.node.dataType ?? 'unknown'}</span>
+                    <span>origin: {hover.node.origin ?? 'unknown'}</span>
+                  </>
+                ) : (
+                  <span>{hover.node.kind}</span>
+                )}
+                {hover.node.external && <span>external: {hover.node.external}</span>}
+              </div>
+            )}
+          </div>
+          {callers.map((caller, index) => {
+            const waitingOn = index === 0 ? fn : callers[index - 1];
+            return (
+              <CodeTrace
+                key={caller.id}
+                variant="caller"
+                fn={caller}
+                callee={waitingOn}
+                callSite={callSiteIn(caller, waitingOn)}
+                functions={functions}
+                nodes={nodes}
+                step={step}
+                selected={selected}
+                onSelect={onSelect}
+                structs={structs}
+                openStruct={openStruct}
+                onOpenStruct={onOpenStruct}
+                onJump={onJump}
+                onDismiss={onDismiss}
               />
-            ))}
-          </svg>
-          {hover && (
-            <div className="code-tooltip" style={{ left: hover.x, top: hover.y }} role="tooltip">
-              <strong>{hover.node.label}</strong>
-              {hover.node.step > step ? (
-                <span>not resolved yet · {hover.node.kind}</span>
-              ) : hover.node.kind === 'expression' ? (
-                <>
-                  <span>type: {hover.node.dataType ?? 'unknown'}</span>
-                  <span>origin: {hover.node.origin ?? 'unknown'}</span>
-                </>
-              ) : (
-                <span>{hover.node.kind}</span>
-              )}
-              {hover.node.external && <span>external: {hover.node.external}</span>}
-            </div>
-          )}
+            );
+          })}
         </div>
       </div>
     </div>

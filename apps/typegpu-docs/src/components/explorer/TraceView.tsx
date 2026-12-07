@@ -43,6 +43,17 @@ export default function TraceView({
     functions.find((fn) => fn.id === selected?.fn) ??
     functions.find((fn) => fn.id === current?.fn) ??
     functions[0];
+  // The functions waiting on the shown one, nearest first: each was generating a call when it
+  // started generating the next.
+  const callers = useMemo(() => {
+    const result: TraceFunction[] = [];
+    if (!shownFunction) return result;
+    for (let id = nodes[shownFunction.id]?.parent ?? null; id !== null; id = nodes[id].parent) {
+      const caller = nodes[id].kind === 'function' && functions.find((fn) => fn.id === id);
+      if (caller) result.push(caller);
+    }
+    return result;
+  }, [nodes, functions, shownFunction]);
   const select = (node: TraceNode) => {
     setPlaying(false);
     setSelectedId(node.id);
@@ -148,6 +159,7 @@ export default function TraceView({
             structs={structs}
             openStruct={structId}
             onOpenStruct={navigateToStruct}
+            callers={callers}
             onDismiss={() => setDetailsOpen(false)}
             onJump={(target) => {
               // Stop just before the function's first node, with the function itself selected.
