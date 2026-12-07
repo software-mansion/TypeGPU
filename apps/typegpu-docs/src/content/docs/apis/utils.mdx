@@ -204,7 +204,6 @@ The first two can be harder to understand. Their behavior in each environment is
 | Direct `'use gpu'` callee being transpiled | `true` | name of the shader language, e.g. `'wgsl'` |
 | Inside `tgpu.comptime` | `false` | during resolution, name of the shader language, e.g. `'wgsl'`; otherwise `undefined` |
 | Inside `tgpu.lazy` | `false` | name of the shader language, e.g. `'wgsl'` |
-| Inside `tgpu['~unstable'].simulate` | `false` | `undefined` |
 
 These probes are intended for environment-specific implementation choices.
 They do not report whether a function might eventually run on a GPU.
