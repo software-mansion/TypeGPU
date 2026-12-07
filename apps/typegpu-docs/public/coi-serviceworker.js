@@ -14,7 +14,7 @@ const COI_PATHS = [
   '/TypeGPU/translator',
   // High-resolution timers for more precise measurements
   '/TypeGPU/benchmark',
-  // Multithreaded WASM in onnxruntime-web (e.g. "Background Segmentation")
+  // In case examples use e.g. multithreaded WASM
   '/TypeGPU/examples',
 ];
 
