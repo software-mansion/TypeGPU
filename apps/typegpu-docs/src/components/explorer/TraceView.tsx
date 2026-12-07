@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play, RotateCcw, X } from 'lucide-react';
-import CodeTrace from './CodeTrace.tsx';
+import CodeTrace, { CALL_ANIMATION, prefersReducedMotion } from './CodeTrace.tsx';
 import { StructInspector, TypeView } from './StructView.tsx';
 import type { TraceFunction, TraceNode } from './trace.ts';
 import type { TraceStruct } from './types.ts';
@@ -80,13 +80,24 @@ export default function TraceView({
       setPlaying(false);
       return;
     }
+    // Going into a call takes a while to animate, so give it time before moving on.
+    const entered = current?.fn !== undefined && current.fn !== timeline[step - 2]?.fn;
+    const calledFrom = (fnId: number, callerId: number | undefined) => {
+      for (let id = nodes[fnId]?.parent ?? null; id !== null; id = nodes[id].parent) {
+        if (nodes[id].kind === 'function') return nodes[id].id === callerId;
+      }
+      return false;
+    };
+    const pushed =
+      entered && current?.fn !== undefined && calledFrom(current.fn, timeline[step - 2]?.fn);
+    const delay = 650 + (pushed && !prefersReducedMotion() ? CALL_ANIMATION : 0);
     const timer = window.setTimeout(() => {
       setStep((value) => value + 1);
       setSelectedId(undefined);
       setDetailsOpen(false);
-    }, 650);
+    }, delay);
     return () => window.clearTimeout(timer);
-  }, [playing, step, total]);
+  }, [playing, step, total, current, timeline, nodes]);
 
   const seek = (value: number) => {
     setPlaying(false);

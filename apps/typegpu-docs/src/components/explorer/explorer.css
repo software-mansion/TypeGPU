@@ -1,3 +1,39 @@
+/* Registered so callers can fade their colours smoothly, see `.call-frame`. */
+@property --ink {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --muted {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --line {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --accent {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --tint {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --green {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --green-tint {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
 .explorer {
   --surface: #fff;
   --canvas: #f8f9ff;
@@ -334,6 +370,14 @@
 }
 .code-trace-stack {
   position: relative;
+  /* The theme's colours at full strength, for callers to fade from. */
+  --ink-full: var(--ink);
+  --muted-full: var(--muted);
+  --line-full: var(--line);
+  --accent-full: var(--accent);
+  --tint-full: var(--tint);
+  --green-full: var(--green);
+  --green-tint-full: var(--green-tint);
   display: inline-block;
   min-width: 100%;
 }
@@ -348,18 +392,47 @@
 .call-frame {
   padding: 12px 24px 16px;
   border-top: 1px dashed var(--line);
-  opacity: 0.45;
-  filter: saturate(0.15);
   cursor: pointer;
+  /*
+   * Callers are dimmed by mixing their colours into the background rather than with opacity,
+   * which would also dim the call site. That one stays at full strength, see `.calling`.
+   */
+  --ink: color-mix(in srgb, var(--ink-full) 40%, var(--surface));
+  --muted: color-mix(in srgb, var(--muted-full) 40%, var(--surface));
+  --line: color-mix(in srgb, var(--line-full) 40%, var(--surface));
+  --accent: color-mix(in srgb, var(--accent-full) 40%, var(--surface));
+  --tint: color-mix(in srgb, var(--tint-full) 40%, var(--surface));
+  --green: color-mix(in srgb, var(--green-full) 40%, var(--surface));
+  --green-tint: color-mix(in srgb, var(--green-tint-full) 40%, var(--surface));
   transition:
-    opacity 200ms,
-    filter 200ms;
+    --ink 420ms ease-in-out,
+    --muted 420ms ease-in-out,
+    --line 420ms ease-in-out,
+    --accent 420ms ease-in-out,
+    --tint 420ms ease-in-out,
+    --green 420ms ease-in-out,
+    --green-tint 420ms ease-in-out;
 }
+.call-frame .code-trace-source {
+  color: var(--ink);
+}
+/* Full strength while the call site pulses, on hover, and for the call being waited on. */
+.call-frame.holding,
 .call-frame:hover,
-.call-frame:focus-visible {
-  opacity: 0.8;
-  filter: none;
+.call-frame:focus-visible,
+.call-frame .code-node.calling {
+  --ink: var(--ink-full);
+  --muted: var(--muted-full);
+  --line: var(--line-full);
+  --accent: var(--accent-full);
+  --tint: var(--tint-full);
+  --green: var(--green-full);
+  --green-tint: var(--green-tint-full);
   outline: none;
+}
+.call-frame .code-node.calling {
+  color: var(--ink);
+  outline: 1px solid var(--accent);
 }
 .call-frame .code-node {
   cursor: inherit;
@@ -387,17 +460,24 @@
   z-index: 0;
   pointer-events: none;
 }
+/*
+ * Clouds stay on one row and widen the view instead of wrapping. Wrapping would make them
+ * reflow whenever the code's width changes between steps, which is hard to follow.
+ */
 .resources {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 10px 14px;
+  gap: 14px;
+  width: max-content;
   margin-bottom: 40px;
 }
 /* Resources resolve on their own, so they're drawn as a soft cloud rather than code. */
 .explorer .resource {
   position: relative;
   z-index: 1;
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 6px 16px;
   border: 1px dashed var(--muted);
   border-radius: 999px;

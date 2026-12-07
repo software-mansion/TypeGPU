@@ -47,6 +47,14 @@ function roundedPath(points: [number, number][]) {
 // Ease in and out, so frames start moving gently instead of jumping into motion.
 const FRAME_EASING = 'cubic-bezier(0.65, 0, 0.35, 1)';
 const FRAME_DURATION = 420;
+/** How long a call site pulses before its caller moves down into the stack. */
+const CALL_HOLD = 1000;
+const PULSES = 4;
+/** How long going into a call takes, from the first pulse until the callee is in place. */
+export const CALL_ANIMATION = CALL_HOLD + FRAME_DURATION;
+
+export const prefersReducedMotion = () =>
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const isComptime = (node: TraceNode) =>
   node.kind === 'expression' && COMPTIME_OUTPUT.test(node.output);
@@ -445,15 +453,17 @@ export default function CodeTrace({
     return () => observer.disconnect();
   }, [uses, selected, externals]);
 
-  // Moving between a function and the ones it calls animates the stack: on a call, the caller
-  // slides down into the stack as the callee fades in on top. On return, the callee fades out
-  // as its caller slides back up. Positions from the previous render drive the movement.
+  // Moving between a function and the ones it calls animates the stack. On a call, the call
+  // site is ringed and pulses while everything holds still, then the caller slides down into
+  // the stack as the callee fades in on top. On return, the callee fades out as its caller
+  // slides back up. Positions from the previous render drive the movement.
   const previous = useRef<{
     focus: number;
     callers: number[];
     tops: Map<number, number>;
     snapshot: { element: HTMLElement; top: number; width: number };
   }>(undefined);
+  const holdTimer = useRef<number>(undefined);
   const callersKey = callers.map((entry) => entry.id).join(',');
   useLayoutEffect(() => {
     const container = stack.current;
@@ -462,22 +472,43 @@ export default function CodeTrace({
     for (const element of container.querySelectorAll<HTMLElement>(':scope > [data-frame]')) {
       frames.set(Number(element.dataset.frame), element);
     }
+    // Layout positions, unaffected by any transform an animation is applying right now.
+    const topOf = (element: HTMLElement) => {
+      let top = 0;
+      for (
+        let current: HTMLElement | null = element;
+        current && current !== container;
+        current = current.offsetParent as HTMLElement | null
+      ) {
+        top += current.offsetTop;
+      }
+      return top;
+    };
+    // Frames line up by their code rather than their edges. A focused function has its clouds
+    // above the code while a caller only has a label, so matching edges would make code jump.
+    const codeTopOf = (frame: HTMLElement) =>
+      topOf(frame.querySelector<HTMLElement>('.code-trace-source') ?? frame);
+
     const ids = callersKey ? callersKey.split(',').map(Number) : [];
     const before = previous.current;
     const pushed = before !== undefined && before.focus !== fn.id && ids.includes(before.focus);
     const popped = before !== undefined && before.focus !== fn.id && before.callers.includes(fn.id);
-    const animate = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (before && (pushed || popped)) {
-      container.parentElement?.scrollTo({ top: 0 });
+      // Start from a clean slate, so movements don't stack up when stepping quickly.
+      for (const running of container.getAnimations({ subtree: true })) running.cancel();
       for (const ghost of container.querySelectorAll('.frame-ghost')) ghost.remove();
+      for (const held of container.querySelectorAll('.holding')) held.classList.remove('holding');
+      window.clearTimeout(holdTimer.current);
+      container.parentElement?.scrollTo({ top: 0 });
     }
-    const box = container.getBoundingClientRect();
-    const topOf = (element: Element) => element.getBoundingClientRect().top - box.top;
-    // Frames line up by their code rather than their edges. A focused function has its clouds
-    // above the code while a caller only has a label, so matching edges would make code jump.
-    const codeTopOf = (frame: Element) => topOf(frame.querySelector('.code-trace-source') ?? frame);
-    if (before && (pushed || popped) && animate) {
-      const timing = { duration: FRAME_DURATION, easing: FRAME_EASING };
+    if (before && (pushed || popped) && !prefersReducedMotion()) {
+      const hold = pushed ? CALL_HOLD : 0;
+      const timing = {
+        duration: FRAME_DURATION,
+        easing: FRAME_EASING,
+        delay: hold,
+        fill: 'backwards',
+      } as const;
       for (const [id, element] of frames) {
         const from = before.tops.get(id);
         if (from === undefined) continue;
@@ -503,6 +534,23 @@ export default function CodeTrace({
           ],
           timing,
         );
+        // The caller stays at full strength while its call site pulses, then dims as it moves.
+        const caller = frames.get(before.focus);
+        const site = caller?.querySelector<HTMLElement>('.code-node.calling');
+        if (caller && site) {
+          caller.classList.add('holding');
+          holdTimer.current = window.setTimeout(() => caller.classList.remove('holding'), hold);
+          const ink = getComputedStyle(container).getPropertyValue('--ink').trim();
+          const flash = `color-mix(in srgb, ${ink} 28%, transparent)`;
+          site.animate(
+            [
+              { backgroundColor: 'transparent' },
+              { backgroundColor: flash },
+              { backgroundColor: 'transparent' },
+            ],
+            { duration: CALL_HOLD / PULSES, iterations: PULSES, easing: 'ease-in-out' },
+          );
+        }
       } else {
         const { element: ghost, top, width } = before.snapshot;
         ghost.classList.add('frame-ghost');
@@ -510,19 +558,18 @@ export default function CodeTrace({
         Object.assign(ghost.style, { top: `${top}px`, width: `${width}px` });
         container.append(ghost);
         ghost.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(-16px)' }], {
-          ...timing,
           duration: FRAME_DURATION * 0.7,
+          easing: FRAME_EASING,
           fill: 'forwards',
         }).onfinish = () => ghost.remove();
       }
     }
     const focused = frames.get(fn.id);
-    const tops = new Map([...frames].map(([id, element]) => [id, codeTopOf(element)]));
     if (focused) {
       previous.current = {
         focus: fn.id,
         callers: ids,
-        tops,
+        tops: new Map([...frames].map(([id, element]) => [id, codeTopOf(element)])),
         snapshot: {
           element: focused.cloneNode(true) as HTMLElement,
           top: topOf(focused),
@@ -531,6 +578,7 @@ export default function CodeTrace({
       };
     }
   }, [fn.id, callersKey, step, selected]);
+  useEffect(() => () => window.clearTimeout(holdTimer.current), []);
 
   const nodeById = (target: EventTarget) => {
     // The iteration picker sits inside the loop, but isn't part of its code.
