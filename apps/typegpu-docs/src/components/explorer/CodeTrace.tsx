@@ -17,6 +17,33 @@ interface Link {
   live: boolean;
 }
 
+/** Horizontal space between the gutter lanes that links run down. */
+const LANE_GAP = 7;
+/** Space between the innermost lane and the code. */
+const GUTTER_PAD = 12;
+const CORNER = 5;
+
+/** A path through `points`, with corners rounded off so turns read as deliberate. */
+function roundedPath(points: [number, number][]) {
+  let path = `M ${points[0][0]} ${points[0][1]}`;
+  for (let index = 1; index < points.length - 1; index++) {
+    const [px, py] = points[index - 1];
+    const [x, y] = points[index];
+    const [nx, ny] = points[index + 1];
+    const into = Math.hypot(x - px, y - py);
+    const out = Math.hypot(nx - x, ny - y);
+    const r = Math.min(CORNER, into / 2, out / 2);
+    if (!r) {
+      path += ` L ${x} ${y}`;
+      continue;
+    }
+    path += ` L ${x - ((x - px) / into) * r} ${y - ((y - py) / into) * r}`;
+    path += ` Q ${x} ${y} ${x + ((nx - x) / out) * r} ${y + ((ny - y) / out) * r}`;
+  }
+  const [lx, ly] = points[points.length - 1];
+  return `${path} L ${lx} ${ly}`;
+}
+
 const isComptime = (node: TraceNode) =>
   node.kind === 'expression' && COMPTIME_OUTPUT.test(node.output);
 
@@ -107,6 +134,7 @@ export default function CodeTrace({
   openStruct,
   onOpenStruct,
   onJump,
+  onDismiss,
 }: {
   fn: TraceFunction;
   functions: TraceFunction[];
@@ -120,6 +148,8 @@ export default function CodeTrace({
   onOpenStruct: (id: number) => void;
   /** Moves the timeline to where a resource's own resolution happens. */
   onJump: (fn: TraceFunction) => void;
+  /** Clicking empty space in the code closes the details. */
+  onDismiss: () => void;
 }) {
   const wrapper = useRef<HTMLDivElement>(null);
   const [links, setLinks] = useState<Link[]>([]);
@@ -343,8 +373,17 @@ export default function CodeTrace({
   useLayoutEffect(() => {
     const element = wrapper.current;
     if (!element) return;
+    // Links are routed like wires: down from the cloud, left along a bus between the clouds
+    // and the code, down a lane in the gutter, then right just under the line they point at.
+    // Lanes follow the clouds' order, so links from different clouds never cross on the way.
     const measure = () => {
       const box = element.getBoundingClientRect();
+      const code = element.querySelector('.code-trace-source')?.getBoundingClientRect();
+      const resources = element.querySelector('.resources')?.getBoundingClientRect();
+      if (!code || !resources) return setLinks([]);
+      const gapTop = resources.bottom - box.top;
+      const gapBottom = code.top - box.top;
+      const step = Math.min(6, (gapBottom - gapTop) / (externals.length + 1));
       const next: Link[] = [];
       const seen = new Set<string>();
       for (const use of uses) {
@@ -354,18 +393,27 @@ export default function CodeTrace({
         const key = `${use.external}:${use.target}`;
         if (seen.has(key)) continue;
         seen.add(key);
+        const lane = externals.indexOf(use.external);
         const from = chip.getBoundingClientRect();
         const to = target.getClientRects()[0] ?? target.getBoundingClientRect();
         const x1 = from.left + from.width / 2 - box.left;
         const y1 = from.bottom - box.top;
-        const x2 = to.left + Math.min(14, to.width / 2) - box.left;
-        const y2 = to.top - box.top;
-        const bend = Math.max(24, (y2 - y1) / 2);
+        // Leftmost clouds take the highest bus and the outermost lane.
+        const bus = gapTop + step * (lane + 1);
+        const laneX = code.left - box.left + 2 + lane * LANE_GAP;
+        const x2 = to.left - box.left;
+        const y2 = to.bottom - box.top + 1;
         next.push({
           key,
           live: use.live,
           external: use.external,
-          path: `M ${x1} ${y1} C ${x1} ${y1 + bend}, ${x2} ${y2 - bend}, ${x2} ${y2}`,
+          path: roundedPath([
+            [x1, y1],
+            [x1, bus],
+            [laneX, bus],
+            [laneX, y2],
+            [x2, y2],
+          ]),
         });
       }
       setLinks(next);
@@ -374,7 +422,7 @@ export default function CodeTrace({
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [uses, selected]);
+  }, [uses, selected, externals]);
 
   const nodeById = (target: EventTarget) => {
     // The iteration picker sits inside the loop, but isn't part of its code.
@@ -416,13 +464,23 @@ export default function CodeTrace({
           <span className="comptime">compile-time value</span>
         </span>
       </div>
-      <div className="code-trace-scroll">
+      <div
+        className="code-trace-scroll"
+        onClick={(event) => {
+          const target = event.target as Element;
+          // Code between nodes belongs to the function itself, which reads as empty space too.
+          const hit = nodeById(target);
+          if (target.closest('button, select, .iteration-picker') || (hit && hit.node.id !== fn.id))
+            return;
+          onDismiss();
+        }}
+      >
         <div
           ref={wrapper}
           className="code-trace-content"
           onClick={(event) => {
             const hit = nodeById(event.target);
-            if (hit) onSelect(hit.node);
+            if (hit && hit.node.id !== fn.id) onSelect(hit.node);
           }}
           onMouseOver={(event) => {
             const hit = nodeById(event.target);
@@ -498,7 +556,12 @@ export default function CodeTrace({
               ))}
             </div>
           )}
-          <pre className="code-trace-source">
+          <pre
+            className="code-trace-source"
+            style={{
+              paddingLeft: externals.length ? externals.length * LANE_GAP + GUTTER_PAD : undefined,
+            }}
+          >
             <code>{render(root)}</code>
           </pre>
           <svg className="resource-links" aria-hidden="true">

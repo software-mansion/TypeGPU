@@ -543,6 +543,7 @@
   flex-direction: column;
 }
 .node-inspector {
+  position: relative;
   border-top: 1px solid var(--line);
   padding: 14px 17px;
   overflow: auto;
@@ -586,6 +587,24 @@
   margin-left: auto;
   font-size: 11px;
   padding: 5px 7px;
+}
+.explorer .inspector-heading button + .inspector-close {
+  margin-left: 0;
+}
+.explorer .inspector-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+}
+/* The struct view has no heading row, so the close button floats in its corner. */
+.explorer .node-inspector > .inspector-close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+}
+.inspector-close + .struct-details {
+  padding-right: 28px;
 }
 .explorer .struct-details .inspector-back {
   display: inline-flex;

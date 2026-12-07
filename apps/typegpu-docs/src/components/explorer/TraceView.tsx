@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play, RotateCcw } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play, RotateCcw, X } from 'lucide-react';
 import CodeTrace from './CodeTrace.tsx';
 import { StructInspector, TypeView } from './StructView.tsx';
 import type { TraceFunction, TraceNode } from './trace.ts';
@@ -31,6 +31,8 @@ export default function TraceView({
   const structId = structHistory.at(-1);
   const previousStruct = structHistory.at(-2);
   const [nodeJson, setNodeJson] = useState<{ x: number; y: number }>();
+  /** Details open on picking a node or struct, and close again once the timeline moves. */
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   const timeline = useMemo(() => nodes.toSorted((a, b) => a.step - b.step), [nodes]);
   const total = timeline.length;
@@ -45,15 +47,18 @@ export default function TraceView({
     setPlaying(false);
     setSelectedId(node.id);
     setStructHistory([]);
+    setDetailsOpen(true);
   };
   /** Opens a struct referenced by what's currently shown, which can be gone back to. */
   const openStruct = (id: number) => {
     if (!structHistory.length) setFromNode(true);
+    setDetailsOpen(true);
     setStructHistory((history) => (history.at(-1) === id ? history : [...history, id]));
   };
   /** Opens a struct from its cloud, starting a fresh history. */
   const navigateToStruct = (id: number) => {
     setFromNode(false);
+    setDetailsOpen(true);
     setStructHistory([id]);
   };
   const openedStruct = structId === undefined ? undefined : structs[structId];
@@ -67,6 +72,7 @@ export default function TraceView({
     const timer = window.setTimeout(() => {
       setStep((value) => value + 1);
       setSelectedId(undefined);
+      setDetailsOpen(false);
     }, 650);
     return () => window.clearTimeout(timer);
   }, [playing, step, total]);
@@ -75,7 +81,18 @@ export default function TraceView({
     setPlaying(false);
     setSelectedId(undefined);
     setStep(value);
+    setDetailsOpen(false);
   };
+  const closeButton = (
+    <button
+      className="inspector-close"
+      aria-label="Close details"
+      title="Close details"
+      onClick={() => setDetailsOpen(false)}
+    >
+      <X size={14} />
+    </button>
+  );
 
   if (!total) {
     return (
@@ -131,6 +148,7 @@ export default function TraceView({
             structs={structs}
             openStruct={structId}
             onOpenStruct={navigateToStruct}
+            onDismiss={() => setDetailsOpen(false)}
             onJump={(target) => {
               // Stop just before the function's first node, with the function itself selected.
               const first = Math.min(
@@ -139,6 +157,8 @@ export default function TraceView({
               setPlaying(false);
               setStep(first - 1);
               setSelectedId(target.id);
+              setStructHistory([]);
+              setDetailsOpen(true);
             }}
           />
         ) : (
@@ -147,8 +167,9 @@ export default function TraceView({
           </div>
         )}
       </div>
-      {openedStruct ? (
+      {!detailsOpen ? null : openedStruct ? (
         <aside className="node-inspector" aria-label="Selected struct">
+          {closeButton}
           <StructInspector
             struct={openedStruct}
             structs={structs}
@@ -195,10 +216,17 @@ export default function TraceView({
                 </code>
               )}
               {step !== selected.step && (
-                <button onClick={() => seek(selected.step)}>
+                <button
+                  onClick={() => {
+                    // Seeking closes details, but here they're about the step being jumped to.
+                    seek(selected.step);
+                    setDetailsOpen(true);
+                  }}
+                >
                   Jump to this step <ArrowRight size={13} />
                 </button>
               )}
+              {closeButton}
             </div>
             {selected.kind === 'expression' ? (
               <table className="inspector-table">
