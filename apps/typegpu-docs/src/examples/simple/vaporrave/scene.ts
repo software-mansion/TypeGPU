@@ -16,7 +16,7 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
   const floorRotationUniform = root.createUniform(d.mat2x2f);
   const sphereParamsUniform = root.createUniform(SphereParams);
   const glowIntensityUniform = root.createUniform(d.f32, c.INITIAL_GLOW_INTENSITY);
-  const resolutionUniform = root.createUniform(d.vec2f);
+  const resolutionUniform = root.createUniform(d.vec2f, [canvas.clientWidth, canvas.clientHeight]);
   // NOTE: Padded to vec4f on purpose. A bare vec3f uniform triggers a WebKit
   // WGSL->Metal codegen bug on iOS/Safari (missing `__unpack` overload for a
   // `packed_float3` uniform), which fails shader compilation.
@@ -228,7 +228,7 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
     },
     onResize() {
       recreateSceneTarget();
-      resolutionUniform.write(d.vec2f(sceneTarget.width, sceneTarget.height));
+      resolutionUniform.write([canvas.clientWidth, canvas.clientHeight]);
       render();
     },
     onCleanup() {
