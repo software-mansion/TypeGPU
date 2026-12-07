@@ -295,6 +295,34 @@ export default function TraceView({
                   </tr>
                 </tbody>
               </table>
+            ) : selected.kind === 'parameter' ? (
+              <table className="inspector-table">
+                <thead>
+                  <tr>
+                    <th>Parameter</th>
+                    <th>Type</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      {/* Attributes and name, without the type that the next column shows. */}
+                      <pre className="inspector-result">
+                        {selected.output.slice(0, selected.output.indexOf(': '))}
+                      </pre>
+                    </td>
+                    <td>
+                      <code className="inspector-type">
+                        <TypeView
+                          tokens={selected.type}
+                          structs={structs}
+                          onOpenStruct={openStruct}
+                        />
+                      </code>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             ) : (
               <>
                 <div className="inspector-label">Generated code</div>
