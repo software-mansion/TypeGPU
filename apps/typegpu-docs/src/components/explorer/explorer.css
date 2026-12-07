@@ -429,6 +429,44 @@
 .code-node {
   cursor: pointer;
 }
+/* Steps through an unrolled loop's iterations, which all come from the same source. */
+.iteration-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  vertical-align: 1px;
+  padding: 0 2px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 10px;
+  line-height: 16px;
+  cursor: default;
+}
+.iteration-picker > span {
+  padding: 0 3px;
+}
+.explorer .iteration-picker button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.explorer .iteration-picker button:hover:not(:disabled) {
+  background: var(--surface);
+}
+.explorer .iteration-picker button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
 .code-node.external.pending {
   text-decoration: underline dashed var(--muted);
   text-underline-offset: 4px;

@@ -1,5 +1,5 @@
-import { ArrowRight } from 'lucide-react';
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { TraceFunction, TraceNode } from './trace.ts';
 import type { Range } from './sourcePositions.ts';
 import type { TraceStruct } from './types.ts';
@@ -126,55 +126,134 @@ export default function CodeTrace({
   const [hover, setHover] = useState<Hover>();
   const [activeExternal, setActiveExternal] = useState<string>();
 
-  const { source, root, children, parentOf, externals, externalStructs, usedStructs } =
-    useMemo(() => {
-      const { text, map } = dedent(fn.source);
-      const own = nodes
-        .filter((node): node is RangedNode => node.fn === fn.id && hasRange(node))
-        .map((node) => ({ ...node, range: [map(node.range[0]), map(node.range[1])] as const }))
-        // Outer nodes first. Nodes covering the same characters nest by resolution order.
-        .toSorted((a, b) => a.range[0] - b.range[0] || b.range[1] - a.range[1] || b.step - a.step);
-      const childMap = new Map<number, RangedNode[]>();
-      const parents = new Map<number, number>();
-      const stack: RangedNode[] = [];
-      const contains = (outer: RangedNode | undefined, [start, end]: Range) =>
-        outer !== undefined && start >= outer.range[0] && end <= outer.range[1];
-      for (const node of own) {
-        while (stack.length && !contains(stack.at(-1), node.range)) {
-          stack.pop();
-        }
-        const parent = stack.at(-1);
-        if (parent) {
-          parents.set(node.id, parent.id);
-          childMap.set(parent.id, [...(childMap.get(parent.id) ?? []), node]);
-        }
-        stack.push(node);
+  // Unrolled loops generate their body once per iteration, all from the same source. Only one
+  // iteration is shown at a time, so they don't pile up on top of each other.
+  const loops = useMemo(() => {
+    const result = new Map<number, TraceNode[]>();
+    for (const node of nodes) {
+      const last = node.iterations?.at(-1);
+      if (node.fn !== fn.id || node.kind !== 'block' || !last || last.loop !== node.parent) {
+        continue;
       }
-      const names = [...new Set(own.flatMap((node) => (node.external ? [node.external] : [])))];
-      // Externals that are struct schemas open the struct, as do the structs any snippet is typed
-      // with. Those already shown as an external don't get a second cloud.
-      const structOf = new Map<string, number>();
-      for (const node of own) {
-        if (node.external && node.structRef !== undefined)
-          structOf.set(node.external, node.structRef);
+      const bodies = result.get(last.loop) ?? [];
+      bodies[last.index] = node;
+      result.set(last.loop, bodies);
+    }
+    for (const [loop, bodies] of result) {
+      if (bodies.length < 2) result.delete(loop);
+    }
+    return result;
+  }, [nodes, fn]);
+  /** Iterations picked by hand, which hold until the timeline or the selection moves. */
+  const [picked, setPicked] = useState<ReadonlyMap<number, number>>(new Map());
+  useEffect(() => setPicked(new Map()), [step, selected]);
+  const selectedIterations = selected === undefined ? [] : (nodes[selected]?.iterations ?? []);
+  const shownIteration = (loop: number) => {
+    const pick = picked.get(loop);
+    if (pick !== undefined) return pick;
+    const own = selectedIterations.find((entry) => entry.loop === loop);
+    if (own) return own.index;
+    // Otherwise follow playback: an iteration shows from the step after the previous one is done.
+    const bodies = loops.get(loop) ?? [];
+    let index = 0;
+    while (index + 1 < bodies.length && bodies[index].step < step) index++;
+    return index;
+  };
+  const shownKey = [...loops.keys()].map((loop) => `${loop}:${shownIteration(loop)}`).join(',');
+
+  const { externals, externalStructs, usedStructs } = useMemo(() => {
+    const own = nodes.filter((node) => node.fn === fn.id && hasRange(node));
+    const names = [...new Set(own.flatMap((node) => (node.external ? [node.external] : [])))];
+    // Externals that are struct schemas open the struct, as do the structs any snippet is typed
+    // with. Those already shown as an external don't get a second cloud.
+    const structOf = new Map<string, number>();
+    for (const node of own) {
+      if (node.external && node.structRef !== undefined)
+        structOf.set(node.external, node.structRef);
+    }
+    const covered = new Set(structOf.values());
+    const used = new Set<number>();
+    for (const node of own) {
+      for (const token of node.type ?? []) {
+        if (typeof token !== 'string' && !covered.has(token.struct)) used.add(token.struct);
       }
-      const covered = new Set(structOf.values());
-      const used = new Set<number>();
-      for (const node of own) {
-        for (const token of node.type ?? []) {
-          if (typeof token !== 'string' && !covered.has(token.struct)) used.add(token.struct);
-        }
+    }
+    return { externals: names, externalStructs: structOf, usedStructs: [...used] };
+  }, [nodes, fn]);
+
+  const { source, root, children, parentOf, visible } = useMemo(() => {
+    const shown = new Map(
+      shownKey
+        .split(',')
+        .filter(Boolean)
+        .map((entry) => entry.split(':').map(Number) as [number, number]),
+    );
+    const { text, map } = dedent(fn.source);
+    const own = nodes
+      .filter(
+        (node): node is RangedNode =>
+          node.fn === fn.id &&
+          hasRange(node) &&
+          (node.iterations ?? []).every(
+            ({ loop, index }) => !shown.has(loop) || shown.get(loop) === index,
+          ),
+      )
+      .map((node) => ({ ...node, range: [map(node.range[0]), map(node.range[1])] as const }))
+      // Outer nodes first. Nodes covering the same characters nest by resolution order.
+      .toSorted((a, b) => a.range[0] - b.range[0] || b.range[1] - a.range[1] || b.step - a.step);
+    const childMap = new Map<number, RangedNode[]>();
+    const parents = new Map<number, number>();
+    const stack: RangedNode[] = [];
+    const contains = (outer: RangedNode | undefined, [start, end]: Range) =>
+      outer !== undefined && start >= outer.range[0] && end <= outer.range[1];
+    for (const node of own) {
+      while (stack.length && !contains(stack.at(-1), node.range)) {
+        stack.pop();
       }
-      return {
-        externalStructs: structOf,
-        usedStructs: [...used],
-        source: text,
-        root: own.find((node) => node.id === fn.id),
-        children: childMap,
-        parentOf: parents,
-        externals: names,
-      };
-    }, [nodes, fn]);
+      const parent = stack.at(-1);
+      if (parent) {
+        parents.set(node.id, parent.id);
+        childMap.set(parent.id, [...(childMap.get(parent.id) ?? []), node]);
+      }
+      stack.push(node);
+    }
+    return {
+      source: text,
+      root: own.find((node) => node.id === fn.id),
+      children: childMap,
+      parentOf: parents,
+      visible: new Set(own.map((node) => node.id)),
+    };
+  }, [nodes, fn, shownKey]);
+
+  const iterationPicker = (loop: number) => {
+    const count = loops.get(loop)?.length ?? 0;
+    const index = shownIteration(loop);
+    const pick = (next: number) => setPicked(new Map(picked).set(loop, next));
+    return (
+      <span key={`iterations:${loop}`} className="iteration-picker">
+        <button
+          type="button"
+          aria-label="Previous iteration"
+          disabled={index === 0}
+          onClick={() => pick(index - 1)}
+        >
+          <ChevronLeft size={12} />
+        </button>
+        <span>
+          iteration {index + 1}/{count}
+        </span>
+        <button
+          type="button"
+          aria-label="Next iteration"
+          disabled={index + 1 >= count}
+          onClick={() => pick(index + 1)}
+        >
+          <ChevronRight size={12} />
+        </button>
+      </span>
+    );
+  };
 
   const render = (node: RangedNode): ReactNode => {
     const [start, end] = node.range;
@@ -209,7 +288,11 @@ export default function CodeTrace({
       const [childStart, childEnd] = child.range;
       // Same-range nodes nest, so a sibling can't start before the previous one ends.
       if (childStart < cursor) continue;
-      parts.push(source.slice(cursor, childStart), render(child));
+      parts.push(source.slice(cursor, childStart));
+      if (loops.has(node.id) && child.iterations?.at(-1)?.loop === node.id) {
+        parts.push(iterationPicker(node.id), ' ');
+      }
+      parts.push(render(child));
       cursor = childEnd;
     }
     parts.push(source.slice(cursor, end));
@@ -228,7 +311,7 @@ export default function CodeTrace({
   // code names something the resource declared, unlike e.g. `std.sin` becoming `sin(...)`.
   const uses = useMemo(() => {
     const result = nodes.flatMap((use) => {
-      if (use.fn !== fn.id || !use.external || !hasRange(use)) return [];
+      if (use.fn !== fn.id || !use.external || !visible.has(use.id)) return [];
       let shown: TraceNode = use;
       for (let id: number | undefined = use.id; id !== undefined; id = parentOf.get(id)) {
         if (nodes[id].step <= step) shown = nodes[id];
@@ -241,7 +324,7 @@ export default function CodeTrace({
     });
     // Live uses first, so they win when several uses share a snippet.
     return result.toSorted((a, b) => Number(b.live) - Number(a.live));
-  }, [nodes, fn, step, parentOf]);
+  }, [nodes, fn, step, parentOf, visible]);
   // Resources that went through the generator themselves, like other 'use gpu' functions,
   // have their own resolution in the trace to jump to. Structs and bindings don't.
   const resolvedAt = useMemo(() => {
@@ -294,6 +377,8 @@ export default function CodeTrace({
   }, [uses, selected]);
 
   const nodeById = (target: EventTarget) => {
+    // The iteration picker sits inside the loop, but isn't part of its code.
+    if ((target as Element).closest?.('.iteration-picker')) return undefined;
     const element = (target as Element).closest?.('[data-node]');
     const id = Number(element?.getAttribute('data-node'));
     return element ? { node: nodes[id], element } : undefined;

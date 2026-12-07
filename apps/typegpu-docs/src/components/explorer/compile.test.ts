@@ -146,4 +146,27 @@ describe('shader explorer', () => {
     expect(result.nodes.some((node) => node.structRef === particle?.id)).toBe(true);
     expect(result.nodes.some((node) => node.possibleSideEffects === true)).toBe(true);
   });
+  it('tells the iterations of unrolled loops apart', () => {
+    const result = compile(samples['Draw commands'], 'wgsl');
+    const loops = result.nodes.filter((node) => node.label === 'forOf');
+    const bodies = (loop: (typeof loops)[number]) =>
+      result.nodes.filter((node) => node.parent === loop.id && node.kind === 'block');
+    const unrolled = loops.filter((loop) => bodies(loop).length > 1);
+    // `coverage` and `shade` each unroll over three functions; the draw loop stays a loop.
+    expect(unrolled).toHaveLength(2);
+    expect(loops.some((loop) => bodies(loop).length === 1)).toBe(true);
+    for (const loop of unrolled) {
+      expect(bodies(loop).map((body) => body.iterations?.at(-1))).toEqual([
+        { loop: loop.id, index: 0 },
+        { loop: loop.id, index: 1 },
+        { loop: loop.id, index: 2 },
+      ]);
+    }
+    // Functions called from an iteration are traced on their own, outside the loop.
+    for (const node of result.nodes) {
+      if (node.kind === 'function') expect(node.iterations).toBeUndefined();
+      const parent = node.parent === null ? undefined : result.nodes[node.parent];
+      if (parent?.kind === 'function') expect(node.iterations).toBeUndefined();
+    }
+  });
 });

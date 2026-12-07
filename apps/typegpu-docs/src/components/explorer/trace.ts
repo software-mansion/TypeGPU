@@ -34,6 +34,11 @@ export interface TraceNode {
   possibleSideEffects?: boolean;
   /** Set when the snippet's value is a struct schema itself, e.g. a constructor reference. */
   structRef?: number;
+  /**
+   * The loop iterations this node was generated in, outermost first. Unrolled loops generate
+   * their body once per iteration, so the same source is visited several times.
+   */
+  iterations?: Iteration[];
   step: number;
   /** The function this node was generated within, if its source could be located. */
   fn?: number;
@@ -47,6 +52,13 @@ export interface TraceNode {
    */
   references?: string[];
 }
+export interface Iteration {
+  /** The `for...of` statement node. */
+  loop: number;
+  /** Which of the loop body's generations this is, starting at 0. */
+  index: number;
+}
+
 /** A user-authored function, with source positions for the nodes generated within it. */
 export interface TraceFunction {
   id: number;
@@ -114,6 +126,8 @@ function inspectable(Base: typeof WgslGenerator) {
     #producers = new Map<unknown, number[]>();
     #references = new Map<number, Set<string>>();
     #declared = new Set<string>();
+    /** How many times each `for...of` statement has generated its body so far. */
+    #loopBodies = new Map<number, number>();
     #instrumented = new WeakSet<ResolutionCtx>();
 
     override initGenerator(ctx: ResolutionCtx) {
@@ -224,6 +238,17 @@ function inspectable(Base: typeof WgslGenerator) {
         output: '',
         step: 0,
       };
+      const parent = entry.parent === null ? undefined : this.nodes[entry.parent];
+      // Iterations don't carry over into called functions, which are traced on their own.
+      if (kind !== 'function' && parent) {
+        if (kind === 'block' && parent.kind === 'statement' && parent.label === 'forOf') {
+          const index = this.#loopBodies.get(parent.id) ?? 0;
+          this.#loopBodies.set(parent.id, index + 1);
+          entry.iterations = [...(parent.iterations ?? []), { loop: parent.id, index }];
+        } else if (parent.iterations) {
+          entry.iterations = parent.iterations;
+        }
+      }
       const frame = this.#frames.at(-1);
       const range = frame?.located?.ranges.get(node);
       if (frame?.located && range) {
