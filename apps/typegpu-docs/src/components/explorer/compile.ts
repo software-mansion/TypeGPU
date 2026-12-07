@@ -1,3 +1,5 @@
+// oxlint-disable-next-line import/no-unassigned-import -- Must evaluate before Babel loads.
+import './processShim.ts';
 import { transform } from '@babel/standalone';
 import typegpuPlugin from 'unplugin-typegpu/babel';
 import * as typegpu from 'typegpu';
@@ -5,6 +7,7 @@ import * as gl from '@typegpu/gl';
 import * as noise from '@typegpu/noise';
 import * as sdf from '@typegpu/sdf';
 import * as color from '@typegpu/color';
+import { locateFunctions } from './sourcePositions.ts';
 import {
   InspectableGlslGenerator,
   InspectableWgslGenerator,
@@ -57,8 +60,15 @@ export function compile(source: string, target: Target): TraceResult {
   const exports = evaluateSource(source);
   const generator =
     target === 'wgsl' ? new InspectableWgslGenerator() : new InspectableGlslGenerator();
+  generator.useSource(source, locateFunctions(source));
   const code = typegpu.tgpu.resolve(Object.values(exports), {
     unstable_shaderGenerator: generator,
   });
-  return { code, nodes: generator.nodes, exports: Object.keys(exports) };
+  generator.finish();
+  return {
+    code,
+    nodes: generator.nodes,
+    functions: generator.functions,
+    exports: Object.keys(exports),
+  };
 }

@@ -1,49 +1,98 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ChevronLeft,
-  ChevronRight,
-  Play,
-  Pause,
-  RotateCcw,
-  ArrowRight,
-  Copy,
-  Check,
-} from 'lucide-react';
-import TraceTree from './TraceTree.tsx';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { Check, Copy, Play } from 'lucide-react';
 import ExplorerEditor from './ExplorerEditor.tsx';
+import TraceView, { type TraceMode } from './TraceView.tsx';
 import type { CompileResponse } from './compiler.worker.ts';
-import type { Target, TraceResult } from './trace.ts';
-import { samples } from './samples.ts';
+import type { Target, TraceFunction, TraceNode } from './trace.ts';
+import { typescriptSamples, wgslSamples } from './samples.ts';
+import { transpileFormats, transpileWgsl, type TranspileFormat } from './transpile.ts';
 // oxlint-disable-next-line import/no-unassigned-import -- Page-scoped styles.
 import './explorer.css';
 
+type Input = 'typescript' | 'wgsl';
+type View = 'source' | 'compiled' | 'trace';
+
+const inputs = [
+  { id: 'typescript', label: 'TypeScript', samples: typescriptSamples },
+  { id: 'wgsl', label: 'WGSL', samples: wgslSamples },
+] as const satisfies { id: Input; label: string; samples: Record<string, string> }[];
+
+const viewLabels: Record<View, string> = {
+  source: 'Source',
+  compiled: 'Compiled',
+  trace: 'Resolution trace',
+};
+
+interface Result {
+  input: Input;
+  target: Target;
+  /** The input the result was produced from, used to flag stale output. */
+  source: string;
+  code: string;
+  nodes: TraceNode[];
+  functions: TraceFunction[];
+  exports: string[];
+}
+
+function availableViews(input: Input, target: Target): View[] {
+  if (input === 'wgsl') {
+    // Hand-written WGSL has no resolution step, so naga's output is all there is to show.
+    return ['compiled'];
+  }
+  // naga only accepts WGSL, so further compilation is limited to the WGSL target.
+  return target === 'wgsl' ? ['source', 'compiled', 'trace'] : ['source', 'trace'];
+}
+
 export default function ExplorerApp() {
-  const [source, setSource] = useState(samples['Vector math']);
+  const [input, setInput] = useState<Input>('typescript');
+  const [sources, setSources] = useState<Record<Input, string>>({
+    typescript: typescriptSamples['Vector math'],
+    wgsl: wgslSamples.Triangle,
+  });
   const [target, setTarget] = useState<Target>('wgsl');
-  const [result, setResult] = useState<TraceResult>();
+  const [view, setView] = useState<View>('source');
+  const [format, setFormat] = useState<TranspileFormat>('hlsl');
+  const [result, setResult] = useState<Result>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [step, setStep] = useState(0);
-  const [selectedId, setSelectedId] = useState<number>();
-  const [playing, setPlaying] = useState(false);
+  const [transpiled, setTranspiled] = useState<{ output?: string; error?: string }>();
   const [dark, setDark] = useState(false);
-  const [compiledSource, setCompiledSource] = useState('');
   const [copied, setCopied] = useState(false);
+  const [traceMode, setTraceMode] = useState<TraceMode>('code');
   const cancelRef = useRef<() => void>(() => {});
-  const sourceRef = useRef(source);
-  sourceRef.current = source;
 
-  const compileSource = (code: string, language: Target) => {
+  const source = sources[input];
+  const effectiveTarget: Target = input === 'wgsl' ? 'wgsl' : target;
+  const views = availableViews(input, effectiveTarget);
+  const effectiveView = views.includes(view) ? view : views[0];
+  const formatLabel = transpileFormats.find((entry) => entry.id === format)?.label ?? format;
+  const latest = useRef({ input, source, target: effectiveTarget });
+  latest.current = { input, source, target: effectiveTarget };
+
+  const run = () => {
+    const { input: language, source: code, target: shaderTarget } = latest.current;
     cancelRef.current();
-    setBusy(true);
     setError('');
-    setPlaying(false);
     setResult(undefined);
-    setStep(0);
-    setSelectedId(undefined);
+
+    if (language === 'wgsl') {
+      setBusy(false);
+      setResult({
+        input: language,
+        target: 'wgsl',
+        source: code,
+        code,
+        nodes: [],
+        functions: [],
+        exports: [],
+      });
+      return;
+    }
+
+    setBusy(true);
     const worker = new Worker(new URL('./compiler.worker.ts', import.meta.url), { type: 'module' });
     const timeout = window.setTimeout(
-      () => finish('Compilation timed out after 15 seconds. Try a smaller snippet.'),
+      () => finish({ error: 'Compilation timed out after 15 seconds. Try a smaller snippet.' }),
       15000,
     );
     const cleanup = () => {
@@ -53,25 +102,39 @@ export default function ExplorerApp() {
       worker.terminate();
     };
     cancelRef.current = cleanup;
-    const finish = (message?: string, next?: TraceResult) => {
+    const finish = (response: CompileResponse) => {
       cleanup();
       setBusy(false);
-      if (message) setError(message);
-      if (next) {
-        setResult(next);
-        setCompiledSource(code);
+      if (response.error !== undefined) {
+        setError(response.error);
+        return;
       }
+      setResult({ input: language, target: shaderTarget, source: code, ...response.result });
     };
-    worker.onmessage = (event: MessageEvent<CompileResponse>) =>
-      finish(event.data.error, event.data.result);
-    worker.onerror = (event) => finish(event.message || 'Could not start the compiler.');
-    worker.postMessage({ source: code, target: language }, []);
+    worker.onmessage = (event: MessageEvent<CompileResponse>) => finish(event.data);
+    worker.onerror = (event) => finish({ error: event.message || 'Could not start the compiler.' });
+    worker.postMessage({ source: code, target: shaderTarget }, []);
   };
 
   useEffect(() => {
-    compileSource(sourceRef.current, target);
+    run();
     return () => cancelRef.current();
-  }, [target]);
+  }, [input, effectiveTarget]);
+
+  // Further compilation runs on demand, since naga's wasm module only loads when it's first needed.
+  const transpileSource = effectiveView === 'compiled' && result?.target === 'wgsl' && result.code;
+  useEffect(() => {
+    setTranspiled(undefined);
+    if (!transpileSource) return;
+    let cancelled = false;
+    transpileWgsl(transpileSource, format).then(
+      (output) => !cancelled && setTranspiled({ output }),
+      (reason: Error) => !cancelled && setTranspiled({ error: reason.message }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [transpileSource, format]);
 
   useEffect(() => {
     const update = () => setDark(document.documentElement.dataset.theme === 'dark');
@@ -84,31 +147,70 @@ export default function ExplorerApp() {
     return () => observer.disconnect();
   }, []);
 
-  const timeline = useMemo(
-    () => (result?.nodes ?? []).toSorted((a, b) => a.step - b.step),
-    [result],
-  );
-  const current = timeline[step - 1];
-  const selected = result?.nodes.find((node) => node.id === selectedId) ?? current ?? timeline[0];
-  const total = timeline.length;
+  const copyText =
+    effectiveView === 'source'
+      ? result?.code
+      : effectiveView === 'compiled'
+        ? transpiled?.output
+        : undefined;
+  const samples = inputs.find((entry) => entry.id === input)?.samples ?? {};
+  const stale = result && result.source !== source;
 
-  useEffect(() => {
-    if (!playing) return;
-    if (step >= total) {
-      setPlaying(false);
-      return;
+  const renderOutput = () => {
+    if (busy) {
+      return (
+        <div className="panel-empty" role="status">
+          Resolving {effectiveTarget.toUpperCase()}…
+        </div>
+      );
     }
-    const timer = window.setTimeout(() => {
-      setStep((value) => value + 1);
-      setSelectedId(undefined);
-    }, 650);
-    return () => window.clearTimeout(timer);
-  }, [playing, step, total]);
-
-  const seek = (value: number) => {
-    setPlaying(false);
-    setSelectedId(undefined);
-    setStep(value);
+    if (error) {
+      return (
+        <pre className="compile-error" role="alert">
+          {error}
+        </pre>
+      );
+    }
+    if (!result) {
+      return <div className="panel-empty">Run the input to see its output.</div>;
+    }
+    if (effectiveView === 'trace') {
+      return (
+        <TraceView
+          key={`${result.target}:${result.source}`}
+          nodes={result.nodes}
+          functions={result.functions}
+          mode={traceMode}
+          onModeChange={setTraceMode}
+        />
+      );
+    }
+    if (effectiveView === 'compiled') {
+      if (!transpiled) {
+        return (
+          <div className="panel-empty" role="status">
+            Compiling to {formatLabel}…
+          </div>
+        );
+      }
+      if (transpiled.error !== undefined) {
+        return (
+          <pre className="compile-error" role="alert">
+            {transpiled.error}
+          </pre>
+        );
+      }
+      return (
+        <pre className="shader-output">
+          <code>{transpiled.output}</code>
+        </pre>
+      );
+    }
+    return (
+      <pre className="shader-output">
+        <code>{result.code || '// No shader declarations were emitted.'}</code>
+      </pre>
+    );
   };
 
   return (
@@ -117,25 +219,46 @@ export default function ExplorerApp() {
       onKeyDown={(event) => {
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
           event.preventDefault();
-          compileSource(source, target);
+          run();
         }
       }}
     >
       <div className="explorer-heading">
         <div>
           <h1>Shader explorer</h1>
-          <p>TypeScript to shader code, one node at a time.</p>
+          <p>Evaluate TypeScript shaders into WGSL or GLSL, and compile WGSL further.</p>
         </div>
-        <div className="explorer-actions">
-          <label className="sample-picker">
-            Example
+        <button className="run-button" onClick={run}>
+          <Play size={15} />
+          {busy ? 'Restart' : 'Run'}
+          <kbd>⌘ ↵</kbd>
+        </button>
+      </div>
+
+      <div className="explorer-workspace">
+        <section className="explorer-panel" aria-labelledby="explorer-input-heading">
+          <div className="panel-heading">
+            <h2 id="explorer-input-heading">Input</h2>
+            <div className="segmented" role="group" aria-label="Input language">
+              {inputs.map((entry) => (
+                <button
+                  key={entry.id}
+                  aria-pressed={input === entry.id}
+                  onClick={() => setInput(entry.id)}
+                >
+                  {entry.label}
+                </button>
+              ))}
+            </div>
             <select
+              className="heading-select"
               aria-label="Load example"
               value={Object.entries(samples).find(([, code]) => code === source)?.[0] ?? ''}
               onChange={(event) => {
                 const code = samples[event.target.value as keyof typeof samples];
-                setSource(code);
-                compileSource(code, target);
+                setSources((previous) => ({ ...previous, [input]: code }));
+                latest.current = { ...latest.current, source: code };
+                run();
               }}
             >
               <option value="" disabled>
@@ -145,193 +268,117 @@ export default function ExplorerApp() {
                 <option key={name}>{name}</option>
               ))}
             </select>
-          </label>
-          <button className="run-button" onClick={() => compileSource(source, target)}>
-            <Play size={15} />
-            {busy ? 'Restart' : 'Resolve'}
-            <kbd>⌘ ↵</kbd>
-          </button>
-        </div>
-      </div>
-
-      <div className="explorer-workspace">
-        <section className="explorer-panel source-panel" aria-label="Source editor">
-          <div className="panel-heading">
-            <span>TypeScript</span>
-            <span className="muted">explorer.ts</span>
           </div>
-          <div className="source-editor">
+          <div className="panel-body source-editor">
             <Suspense fallback={<div className="panel-empty">Loading editor…</div>}>
               <ExplorerEditor
+                key={input}
                 tsoverEnabled
+                language={input}
+                path={input === 'typescript' ? 'explorer.ts' : 'explorer.wgsl'}
                 value={source}
-                onChange={setSource}
-                onResolve={() => compileSource(source, target)}
+                onChange={(code) => setSources((previous) => ({ ...previous, [input]: code }))}
+                onResolve={run}
                 dark={dark}
               />
             </Suspense>
           </div>
           <div className="panel-footnote">
-            Export values to include them in <code>tgpu.resolve([...])</code>.
+            {input === 'typescript' ? (
+              <>
+                Export values to include them in <code>tgpu.resolve([...])</code>.
+              </>
+            ) : (
+              'WGSL input is passed straight to naga.'
+            )}
           </div>
         </section>
-        <section className="explorer-panel output-panel" aria-label="Generated shader">
+
+        <section className="explorer-panel" aria-labelledby="explorer-output-heading">
           <div className="panel-heading">
-            <span>Shader code</span>
-            <div className="target-switch" aria-label="Shader language">
+            <h2 id="explorer-output-heading">Output</h2>
+            <div className="segmented" role="group" aria-label="Target language">
               {(['wgsl', 'glsl'] as const).map((language) => (
                 <button
                   key={language}
-                  aria-pressed={target === language}
+                  aria-pressed={effectiveTarget === language}
+                  disabled={input === 'wgsl' && language !== 'wgsl'}
+                  title={
+                    input === 'wgsl' && language !== 'wgsl'
+                      ? 'GLSL is generated from TypeScript input only'
+                      : undefined
+                  }
                   onClick={() => setTarget(language)}
                 >
                   {language.toUpperCase()}
                 </button>
               ))}
-              <button
-                title="Copy shader code"
-                aria-label="Copy shader code"
-                disabled={!result?.code}
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(result?.code ?? '');
-                    setCopied(true);
-                    window.setTimeout(() => setCopied(false), 1500);
-                  } catch {
-                    setError('Could not copy. Select the shader text and copy it manually.');
-                  }
-                }}
-              >
-                {copied ? <Check size={14} /> : <Copy size={14} />}
-              </button>
             </div>
           </div>
-          {busy ? (
-            <div className="panel-empty" role="status">
-              Resolving {target.toUpperCase()}…
+          <div className="view-bar">
+            <div className="view-tabs" role="tablist" aria-label="Output view">
+              {views.map((entry) => (
+                <button
+                  key={entry}
+                  role="tab"
+                  aria-selected={effectiveView === entry}
+                  onClick={() => setView(entry)}
+                >
+                  {viewLabels[entry]}
+                </button>
+              ))}
             </div>
-          ) : error ? (
-            <pre className="compile-error" role="alert">
-              {error}
-            </pre>
-          ) : (
-            <pre className="shader-output">
-              <code>{result?.code || '// No shader declarations were emitted.'}</code>
-            </pre>
-          )}
+            <div className="view-actions">
+              {effectiveView === 'compiled' && (
+                <select
+                  className="heading-select"
+                  aria-label="Compile to"
+                  value={format}
+                  onChange={(event) => setFormat(event.target.value as TranspileFormat)}
+                >
+                  {transpileFormats.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {effectiveView !== 'trace' && (
+                <button
+                  className="icon-button"
+                  title="Copy output"
+                  aria-label="Copy output"
+                  disabled={!copyText}
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(copyText ?? '');
+                      setCopied(true);
+                      window.setTimeout(() => setCopied(false), 1500);
+                    } catch {
+                      setError('Could not copy. Select the output text and copy it manually.');
+                    }
+                  }}
+                >
+                  {copied ? <Check size={14} /> : <Copy size={14} />}
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="panel-body" role="tabpanel" aria-label={viewLabels[effectiveView]}>
+            {renderOutput()}
+          </div>
           <div className="panel-footnote" role="status">
-            {source !== compiledSource && result
-              ? 'Source changed · resolve to update'
-              : result
-                ? `${result.exports.join(', ')} · ${total} generation steps`
-                : 'Runs locally in your browser'}
-            {target === 'glsl' && ' · GLSL neutral stage'}
+            {stale
+              ? 'Input changed · run to update'
+              : result?.input === 'typescript'
+                ? `${result.exports.join(', ')} · ${result.nodes.length} generation steps`
+                : result
+                  ? 'Compiled by naga'
+                  : 'Runs locally in your browser'}
+            {effectiveTarget === 'glsl' && ' · GLSL neutral stage'}
           </div>
         </section>
       </div>
-
-      <section className="explorer-panel trace-panel" aria-label="Generation timeline">
-        <div className="panel-heading trace-heading">
-          <span>Resolution trace</span>
-          <span className="muted">
-            tinyest <ArrowRight size={13} /> {target.toUpperCase()}
-          </span>
-        </div>
-        <div className="timeline-controls">
-          <button aria-label="Reset timeline" disabled={!total} onClick={() => seek(0)}>
-            <RotateCcw size={16} />
-          </button>
-          <button aria-label="Previous step" disabled={step === 0} onClick={() => seek(step - 1)}>
-            <ChevronLeft size={18} />
-          </button>
-          <button
-            aria-label={playing ? 'Pause timeline' : 'Play timeline'}
-            disabled={!total}
-            onClick={() => {
-              if (step === total) setStep(0);
-              setPlaying(!playing);
-            }}
-          >
-            {playing ? <Pause size={16} /> : <Play size={16} />}
-          </button>
-          <button aria-label="Next step" disabled={step === total} onClick={() => seek(step + 1)}>
-            <ChevronRight size={18} />
-          </button>
-          <input
-            type="range"
-            aria-label="Generation step"
-            min={0}
-            max={total}
-            value={step}
-            disabled={!total}
-            onChange={(event) => seek(Number(event.target.value))}
-          />
-          <span className="step-count">
-            {step} / {total}
-          </span>
-        </div>
-        <div className="trace-content">
-          <div className="trace-tree">
-            {total ? (
-              <>
-                <div className="trace-caption">
-                  {step === total
-                    ? 'All nodes resolved'
-                    : step === 0
-                      ? 'Select a node or step through generation'
-                      : `${current?.label} resolved`}
-                  <span>Select a node to inspect its result.</span>
-                </div>
-                <TraceTree
-                  nodes={result?.nodes ?? []}
-                  step={step}
-                  selected={selected?.id}
-                  onSelect={(node) => {
-                    setPlaying(false);
-                    setSelectedId(node.id);
-                  }}
-                />
-              </>
-            ) : (
-              <div className="panel-empty">
-                {busy
-                  ? 'Capturing node transformations…'
-                  : result
-                    ? 'These exports resolve without visiting tinyest nodes. Try exporting a function with a “use gpu” body.'
-                    : 'Resolve a snippet to inspect its nodes.'}
-              </div>
-            )}
-          </div>
-          <aside className="node-inspector" aria-label="Selected node">
-            {selected ? (
-              <>
-                <div className="inspector-heading">
-                  <strong>{selected.label}</strong>
-                  <button onClick={() => seek(selected.step)}>
-                    Step {selected.step} <ArrowRight size={13} />
-                  </button>
-                </div>
-                <div className="inspector-label">tinyest node</div>
-                <pre>{selected.node}</pre>
-                <div className="inspector-label">
-                  {selected.kind === 'expression' ? 'Snippet value' : 'Generated code'}{' '}
-                  <span>{selected.dataType}</span>
-                </div>
-                <pre className="inspector-result">
-                  {selected.output || '(empty — no code emitted)'}
-                </pre>
-                {selected.origin && (
-                  <div className="inspector-label">
-                    Origin <span>{selected.origin}</span>
-                  </div>
-                )}
-              </>
-            ) : (
-              <span className="muted">Node details appear here.</span>
-            )}
-          </aside>
-        </div>
-      </section>
     </main>
   );
 }

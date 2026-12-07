@@ -10,8 +10,12 @@
   --green-tint: #eff9f5;
   color: var(--ink);
   background: var(--canvas);
-  min-height: calc(100vh - 80px);
-  padding: 34px clamp(16px, 3vw, 50px) 50px;
+  height: calc(100dvh - 80px);
+  min-height: 560px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 24px clamp(16px, 3vw, 50px) 28px;
   font-family: Aeonik, sans-serif;
 }
 [data-theme='dark'] .explorer {
@@ -30,7 +34,7 @@
   justify-content: space-between;
   align-items: center;
   gap: 24px;
-  margin-bottom: 26px;
+  margin-bottom: 20px;
 }
 .explorer h1 {
   font-size: 30px;
@@ -72,44 +76,32 @@
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
-.explorer-actions {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-.sample-picker {
-  font-size: 12px;
-  color: var(--muted);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.sample-picker select {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 0;
-  padding: 9px;
-  color: var(--ink);
-  font-size: 13px;
-}
 .explorer .run-button {
   background: var(--ink);
   color: var(--surface);
   padding: 10px 14px;
   border-color: var(--ink);
+  flex-shrink: 0;
 }
 .run-button kbd {
   font-size: 11px;
   margin-left: 8px;
   opacity: 0.6;
 }
+
+/* Two columns that fill the viewport: input on the left, output on the right. */
 .explorer-workspace {
+  flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 18px;
 }
 .explorer-panel {
   min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--line);
   border-radius: 0;
   background: var(--surface);
@@ -118,28 +110,100 @@
 .panel-heading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   min-height: 50px;
-  padding: 0 17px;
+  padding: 0 12px 0 17px;
   border-bottom: 1px solid var(--line);
   font-size: 13px;
+  flex-shrink: 0;
+}
+.explorer .panel-heading h2 {
+  margin: 0 auto 0 0;
+  font-size: 14px;
   font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1;
 }
-.panel-heading > span,
-.panel-heading .muted {
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
 }
-
+.panel-body > * {
+  flex: 1;
+  min-height: 0;
+}
 .muted {
   color: var(--muted);
   font-size: 12px;
   font-weight: 400;
 }
-.source-editor {
-  height: 350px;
+.segmented {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.explorer .segmented button {
+  font:
+    11px 'JetBrains Mono',
+    monospace;
+  border-color: transparent;
+  background: transparent;
+  padding: 5px 8px;
+}
+.explorer .segmented button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.heading-select {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 6px 8px;
+  color: var(--ink);
+  font-size: 12px;
+  max-width: 160px;
+}
+.view-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px 0 6px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.view-tabs {
+  display: flex;
+  align-self: stretch;
+  overflow-x: auto;
+}
+.explorer .view-tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 0 11px;
+  white-space: nowrap;
+}
+.explorer .view-tabs button:hover {
+  color: var(--ink);
+}
+.explorer .view-tabs button[aria-selected='true'] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+.view-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.explorer .icon-button {
+  padding: 6px;
 }
 .explorer .monaco-editor,
 .explorer .overflow-guard {
@@ -160,7 +224,6 @@
 }
 .shader-output,
 .compile-error {
-  height: 350px;
   overflow: auto;
   padding: 20px;
   box-sizing: border-box;
@@ -177,43 +240,36 @@
   min-height: 37px;
   box-sizing: border-box;
   color: var(--muted);
-}
-.target-switch {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-}
-.target-switch button {
-  font:
-    10px 'JetBrains Mono',
-    monospace;
-  border-color: transparent;
-  background: transparent;
-  padding: 5px 8px;
-}
-.target-switch button[aria-pressed='true'] {
-  background: var(--tint);
-  color: var(--accent);
+  flex-shrink: 0;
 }
 .panel-empty {
   display: grid;
   place-content: center;
-  height: 350px;
   padding: 28px;
   box-sizing: border-box;
   color: var(--muted);
   font-size: 14px;
   text-align: center;
 }
-.trace-panel {
-  margin-top: 20px;
+
+/* Resolution trace: timeline on top, tree in the middle, inspector docked at the bottom. */
+.trace-view {
+  display: flex;
+  flex-direction: column;
 }
 .timeline-controls {
   display: flex;
   align-items: center;
   gap: 6px;
   border-bottom: 1px solid var(--line);
-  padding: 12px 17px;
+  padding: 10px 12px;
+  flex-shrink: 0;
+}
+.explorer .timeline-controls button {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  flex-shrink: 0;
 }
 .timeline-controls input {
   flex: 1;
@@ -230,21 +286,258 @@
   min-width: 65px;
   text-align: right;
 }
-.trace-content {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-}
-.trace-tree {
-  min-width: 0;
-}
 .trace-caption {
-  padding: 14px 17px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 17px 6px 8px;
   font-size: 12px;
   color: var(--muted);
-  display: flex;
-  gap: 10px;
-  justify-content: space-between;
   border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.trace-modes {
+  display: flex;
+  gap: 3px;
+}
+.explorer .trace-modes button {
+  border-color: transparent;
+  background: transparent;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+.explorer .trace-modes button[aria-selected='true'] {
+  background: var(--tint);
+  color: var(--accent);
+}
+
+/* Code trace: the TypeScript source, rewritten into shader code as resolution goes on. */
+.code-trace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.code-trace-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 17px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.code-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.code-legend > span::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  vertical-align: -1px;
+  border: 1px solid var(--line);
+}
+.code-legend .resolved::before {
+  background: var(--green-tint);
+  border-color: var(--green);
+}
+.code-legend .comptime::before {
+  border: 1px dotted var(--accent);
+}
+.code-trace-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.code-trace-content {
+  position: relative;
+  display: inline-block;
+  min-width: 100%;
+  box-sizing: border-box;
+  padding: 20px 24px 28px;
+}
+.resources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 40px;
+}
+/* Resources resolve on their own, so they're drawn as a soft cloud rather than code. */
+.explorer .resource {
+  position: relative;
+  z-index: 1;
+  padding: 6px 16px;
+  border: 1px dashed var(--muted);
+  border-radius: 999px;
+  background: radial-gradient(ellipse at center, var(--tint) 0%, var(--surface) 100%);
+  box-shadow: 0 0 22px 2px var(--tint);
+  font:
+    12px 'JetBrains Mono',
+    monospace;
+  cursor: default;
+  transition:
+    border-color 120ms,
+    color 120ms,
+    opacity 500ms ease,
+    filter 500ms ease,
+    transform 500ms ease;
+}
+/* Nothing points at the resource anymore, so it dissolves away. */
+.explorer .resource.gone {
+  opacity: 0;
+  filter: blur(6px);
+  transform: scale(0.85) translateY(-6px);
+  pointer-events: none;
+}
+.explorer .resource.linked {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.explorer .resource.jumpable {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.explorer .resource.jumpable:hover:not(:disabled) {
+  border-style: solid;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.explorer .resource.jumpable:disabled {
+  opacity: 0;
+}
+.resources-note {
+  font-size: 11px;
+  color: var(--muted);
+  transition: opacity 500ms ease;
+}
+.resources-note.gone {
+  opacity: 0;
+}
+.resource-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.resource-links path {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.25;
+  stroke-dasharray: 4 4;
+  opacity: 0.55;
+  transition: opacity 400ms ease;
+}
+.resource-links path.gone {
+  opacity: 0;
+}
+.resource-links path.linked {
+  stroke: var(--accent);
+  opacity: 1;
+}
+.explorer .code-trace-source {
+  position: relative;
+  font-size: 13px;
+  line-height: 1.85;
+  white-space: pre;
+}
+.code-node {
+  cursor: pointer;
+}
+.code-node.external.pending {
+  text-decoration: underline dashed var(--muted);
+  text-underline-offset: 4px;
+}
+.code-node.resolved {
+  color: var(--green);
+  background: var(--green-tint);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.code-node.resolved:hover {
+  outline: 1px solid var(--green);
+}
+.code-node.comptime {
+  color: var(--accent);
+  background: transparent;
+  text-decoration: underline dotted var(--accent);
+  text-underline-offset: 4px;
+}
+.code-node.fresh {
+  animation: code-fresh 900ms ease-out;
+}
+@keyframes code-fresh {
+  from {
+    background: var(--tint);
+  }
+}
+/* An underline bar rather than an outline, which would box every line of a long snippet. */
+.code-node.selected {
+  box-shadow: inset 0 -2px var(--accent);
+}
+.code-node.linked {
+  background: var(--tint);
+}
+.code-placeholder {
+  font-style: italic;
+  color: var(--muted);
+  border-bottom: 1px dashed var(--muted);
+}
+.code-tooltip {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+  font:
+    11px 'JetBrains Mono',
+    monospace;
+  color: var(--muted);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.code-tooltip strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-node.fresh {
+    animation: none;
+  }
+  .resource,
+  .resources-note,
+  .resource-links path {
+    transition: none;
+  }
+}
+.trace-tree {
+  flex: 1;
+  min-height: 160px;
+  display: flex;
+  flex-direction: column;
+}
+.tree-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 .tree-toolbar {
   display: flex;
@@ -268,7 +561,8 @@
   font-family: 'JetBrains Mono', monospace;
 }
 .tree-viewport {
-  height: 560px;
+  flex: 1;
+  min-height: 0;
   position: relative;
   overflow: hidden;
   cursor: grab;
@@ -346,33 +640,47 @@
   outline-offset: 3px;
 }
 .node-inspector {
-  border-left: 1px solid var(--line);
-  padding: 20px;
+  border-top: 1px solid var(--line);
+  padding: 14px 17px;
   overflow: auto;
-  max-height: 680px;
+  max-height: 38%;
+  flex-shrink: 0;
+  box-sizing: border-box;
   background: var(--canvas);
 }
 .inspector-heading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 24px;
+  gap: 10px;
   font-size: 14px;
 }
-.inspector-heading button {
+.inspector-heading > :is(strong, .muted) {
+  flex-shrink: 0;
+}
+.explorer .inspector-node {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+.explorer .inspector-heading button {
+  flex-shrink: 0;
   font-size: 11px;
   padding: 5px 7px;
 }
 .inspector-label {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
   font-size: 11px;
   color: var(--muted);
-  margin: 16px 0 8px;
+  margin: 12px 0 6px;
 }
 .node-inspector pre {
-  max-height: 175px;
+  max-height: 150px;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -381,15 +689,12 @@
 .node-inspector .inspector-result {
   color: var(--green);
 }
-@media (min-width: 1600px) {
-  .source-editor,
-  .shader-output,
-  .compile-error,
-  .output-panel > .panel-empty {
-    height: 400px;
-  }
-}
+
+/* Narrow screens stack the columns and let the page scroll instead. */
 @media (max-width: 900px) {
+  .explorer {
+    height: auto;
+  }
   .explorer-heading {
     align-items: flex-start;
     flex-direction: column;
@@ -397,30 +702,18 @@
   .explorer-workspace {
     grid-template-columns: 1fr;
   }
-  .trace-content {
-    grid-template-columns: 1fr;
-  }
-  .node-inspector {
-    border-left: 0;
-    border-top: 1px solid var(--line);
-    max-height: 350px;
-  }
-  .trace-caption {
-    flex-direction: column;
+  .explorer-panel {
+    height: 75dvh;
+    min-height: 420px;
   }
 }
 @media (max-width: 480px) {
-  .explorer-actions {
-    gap: 10px;
-    width: 100%;
-    justify-content: space-between;
-  }
-  .sample-picker {
-    font-size: 0;
-    gap: 0;
-  }
   .run-button kbd {
     display: none;
+  }
+  .panel-heading {
+    flex-wrap: wrap;
+    padding: 8px 12px;
   }
   .timeline-controls {
     padding: 10px;
@@ -429,14 +722,8 @@
   .timeline-controls input {
     margin: 0 6px;
   }
-  .node-kind {
-    width: auto;
-  }
   .tree-toolbar {
     flex-wrap: wrap;
-  }
-  .tree-viewport {
-    height: 480px;
   }
 }
 

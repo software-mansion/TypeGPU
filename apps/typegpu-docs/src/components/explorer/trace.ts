@@ -5,6 +5,7 @@ import {
 } from '../../../../../packages/typegpu-gl/src/glslGenerator.ts';
 
 import { NodeTypeCatalog } from '../../../../../packages/tinyest/src/index.ts';
+import type { LocatedFunction, Range } from './sourcePositions.ts';
 
 const nodeNames = Object.fromEntries(
   Object.entries(NodeTypeCatalog).map(([name, id]) => [id, name]),
@@ -21,11 +22,61 @@ export interface TraceNode {
   dataType?: string;
   origin?: string;
   step: number;
+  /** The function this node was generated within, if its source could be located. */
+  fn?: number;
+  /** Characters of the function's source that this node was transpiled from. */
+  range?: Range;
+  /** Set on identifiers that refer to something outside the function, e.g. `std.sin`. */
+  external?: string;
+  /**
+   * On externals: names of global declarations (functions, structs, bindings...) this use
+   * resolved to. Lets the UI tell whether generated code still refers to the resource.
+   */
+  references?: string[];
+}
+/** A user-authored function, with source positions for the nodes generated within it. */
+export interface TraceFunction {
+  id: number;
+  name: string;
+  source: string;
 }
 export interface TraceResult {
   code: string;
   nodes: TraceNode[];
+  functions: TraceFunction[];
   exports: string[];
+}
+
+const { identifier, booleanLiteral } = NodeTypeCatalog;
+const isVerbose = (node: unknown): node is readonly [number, string | boolean] =>
+  Array.isArray(node) &&
+  node.length === 2 &&
+  (node[0] === identifier || node[0] === booleanLiteral);
+
+/** Shows verbose identifier and boolean nodes the way the plugin emits them. */
+const plainJson = (node: unknown) =>
+  JSON.stringify(node, (_, value: unknown) => (isVerbose(value) ? value[1] : value));
+
+/** The name a declaration introduces, when `addDeclaration` isn't given one. */
+function declaredName(code: string): string | undefined {
+  const stripped = code
+    .replace(/@\w+(\([^)]*\))?\s*/g, '')
+    .replace(/layout\([^)]*\)\s*/g, '')
+    .trimStart();
+  return (
+    /^(?:struct|fn|var(?:<[^>]*>)?|const|override|alias)\s+(\w+)/.exec(stripped)?.[1] ??
+    // GLSL declarations put the type first: `uniform vec4 name;`, `vec3 name(...) {`.
+    /^(?:(?:uniform|in|out|const|flat|smooth|highp|mediump|lowp)\s+)*\w+\s+(\w+)\s*[;=([{]/.exec(
+      stripped,
+    )?.[1]
+  );
+}
+
+type ResolutionCtx = Parameters<WgslGenerator['initGenerator']>[0];
+
+interface FunctionFrame {
+  id: number;
+  located: LocatedFunction | undefined;
 }
 
 // Use a zero-argument adapter so both backends share exactly the same instrumentation.
@@ -38,8 +89,94 @@ class NeutralGlslGenerator extends GlslGenerator {
 function inspectable(Base: typeof WgslGenerator) {
   return class extends Base {
     readonly nodes: TraceNode[] = [];
+    readonly functions: TraceFunction[] = [];
     #stack: number[] = [];
+    #frames: FunctionFrame[] = [];
     #step = 0;
+    #source = '';
+    #located = new Map<string, LocatedFunction>();
+    /** Trace nodes whose snippet held a given object, so resolving it can be attributed. */
+    #producers = new Map<unknown, number[]>();
+    #references = new Map<number, Set<string>>();
+    #declared = new Set<string>();
+    #instrumented = new WeakSet<ResolutionCtx>();
+
+    override initGenerator(ctx: ResolutionCtx) {
+      super.initGenerator(ctx);
+      if (this.#instrumented.has(ctx)) return;
+      this.#instrumented.add(ctx);
+      // Observe, without changing, what the context resolves and declares.
+      const resolve = ctx.resolve.bind(ctx);
+      const addDeclaration = ctx.addDeclaration.bind(ctx);
+      ctx.resolve = (item, schema) => {
+        const result = resolve(item, schema);
+        if (/^\w+$/.test(result.value)) {
+          // Attribute the name to nodes whose value was this item, and to the node being
+          // generated, since some values (e.g. 'use gpu' functions) get wrapped before resolving.
+          const current = this.#stack.at(-1);
+          const ids = [
+            ...(this.#producers.get(item) ?? []),
+            ...(current === undefined ? [] : [current]),
+          ];
+          for (const id of ids) {
+            const names = this.#references.get(id) ?? new Set();
+            names.add(result.value);
+            this.#references.set(id, names);
+          }
+        }
+        return result;
+      };
+      ctx.addDeclaration = (code, name) => {
+        const declared = name ?? declaredName(code);
+        if (declared) this.#declared.add(declared);
+        addDeclaration(code, name);
+      };
+    }
+
+    /** Fills in data that's only known once resolution is complete. */
+    finish() {
+      const parentOf = (node: TraceNode) =>
+        node.parent === null ? undefined : this.nodes[node.parent];
+      const firstChild = new Map<number, number>();
+      for (const node of this.nodes) {
+        if (node.parent !== null && !firstChild.has(node.parent))
+          firstChild.set(node.parent, node.id);
+      }
+      for (const node of this.nodes) {
+        if (!node.external) continue;
+        // An external like `layout` is used through accesses (`layout.$.data`) and calls
+        // (`square(x)`), which is where the resource actually gets resolved.
+        const sources = [node];
+        let top = node;
+        for (
+          let parent = parentOf(top);
+          parent?.kind === 'expression' &&
+          (parent.label === 'memberAccess' || parent.label === 'indexAccess');
+          parent = parentOf(top)
+        ) {
+          sources.push(parent);
+          top = parent;
+        }
+        const call = parentOf(top);
+        if (call?.label === 'call' && firstChild.get(call.id) === top.id) sources.push(call);
+        const references = new Set(
+          sources.flatMap((source) => [...(this.#references.get(source.id) ?? [])]),
+        );
+        const declared = [...references].filter((name) => this.#declared.has(name));
+        if (declared.length) node.references = declared;
+      }
+    }
+
+    /**
+     * Swaps the plugin's function bodies for equivalent ones that carry source positions,
+     * so that generated nodes can be traced back to the characters they came from.
+     */
+    useSource(source: string, functions: LocatedFunction[]) {
+      this.#source = source;
+      for (const fn of functions) {
+        if (!this.#located.has(fn.key)) this.#located.set(fn.key, fn);
+      }
+    }
 
     #capture<T>(
       kind: TraceNode['kind'],
@@ -55,11 +192,30 @@ function inspectable(Base: typeof WgslGenerator) {
         parent: this.#stack.at(-1) ?? null,
         kind,
         label:
-          label ?? (Array.isArray(node) ? (nodeNames[node[0]] ?? String(node[0])) : String(node)),
-        node: JSON.stringify(node, null, 2),
+          label ??
+          (isVerbose(node)
+            ? String(node[1])
+            : Array.isArray(node)
+              ? (nodeNames[node[0]] ?? String(node[0]))
+              : String(node)),
+        node: plainJson(node),
         output: '',
         step: 0,
       };
+      const frame = this.#frames.at(-1);
+      const range = frame?.located?.ranges.get(node);
+      if (frame?.located && range) {
+        const offset = frame.located.range[0];
+        entry.fn = frame.id;
+        entry.range = [range[0] - offset, range[1] - offset];
+        if (
+          isVerbose(node) &&
+          node[0] === identifier &&
+          frame.located.externalNames.has(String(node[1]))
+        ) {
+          entry.external = String(node[1]);
+        }
+      }
       this.nodes.push(entry);
       this.#stack.push(entry.id);
       try {
@@ -73,10 +229,25 @@ function inspectable(Base: typeof WgslGenerator) {
     }
 
     override functionDefinition(options: FunctionDefinitionOptions): string {
+      const located = this.#located.get(JSON.stringify(options.body));
       return this.#capture(
         'function',
         options.body,
-        () => super.functionDefinition(options),
+        () => {
+          // oxlint-disable-next-line typescript/no-non-null-assertion -- #capture pushed this node.
+          const id = this.#stack.at(-1)!;
+          if (located) {
+            const [start, end] = located.range;
+            Object.assign(this.nodes[id], { fn: id, range: [0, end - start] });
+            this.functions.push({ id, name: options.name, source: this.#source.slice(start, end) });
+          }
+          this.#frames.push({ id, located });
+          try {
+            return super.functionDefinition(located ? { ...options, body: located.body } : options);
+          } finally {
+            this.#frames.pop();
+          }
+        },
         (output) => ({ output }),
         options.name,
       );
@@ -104,7 +275,16 @@ function inspectable(Base: typeof WgslGenerator) {
       return this.#capture(
         'expression',
         args[0],
-        () => super._expression(...args),
+        () => {
+          // oxlint-disable-next-line typescript/no-non-null-assertion -- #capture pushed this node.
+          const id = this.#stack.at(-1)!;
+          const snippet = super._expression(...args);
+          const value: unknown = snippet.value;
+          if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
+            this.#producers.set(value, [...(this.#producers.get(value) ?? []), id]);
+          }
+          return snippet;
+        },
         (value) => ({
           // Do not resolve values for inspection: doing so would alter the trace and
           // can register dependencies that the generator would otherwise prune.

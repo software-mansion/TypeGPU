@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { compile, evaluateSource } from './compile.ts';
-import { samples } from './samples.ts';
+import { typescriptSamples as samples } from './samples.ts';
 import { tgpu } from 'typegpu';
 import { WgslGenerator } from 'typegpu/~internal';
 import { glOptions } from '@typegpu/gl';
 
+// Mutable storage bindings have no counterpart in the GLSL backend.
+const wgslOnlySamples = new Set(['Particle update']);
+
 describe('shader explorer', () => {
   for (const target of ['wgsl', 'glsl'] as const) {
     for (const [name, source] of Object.entries(samples)) {
+      if (target === 'glsl' && wgslOnlySamples.has(name)) continue;
       it(`traces ${name} in ${target}`, () => {
         const result = compile(source, target);
         const plain =
@@ -54,6 +58,68 @@ describe('shader explorer', () => {
     );
     expect(result.code).toContain('length');
     expect(result.nodes.filter((node) => node.kind === 'function').length).toBeGreaterThan(1);
+  });
+
+  for (const target of ['wgsl', 'glsl'] as const) {
+    for (const [name, source] of Object.entries(samples)) {
+      if (target === 'glsl' && wgslOnlySamples.has(name)) continue;
+      it(`maps every node of ${name} back to its source in ${target}`, () => {
+        const result = compile(source, target);
+        const functions = result.nodes.filter((node) => node.kind === 'function');
+        expect(result.functions.map((fn) => fn.id)).toEqual(functions.map((fn) => fn.id));
+        for (const node of result.nodes) {
+          expect(node.range, `${node.kind} ${node.label}`).toBeDefined();
+        }
+      });
+    }
+  }
+
+  it('slices source ranges and finds externals', () => {
+    const result = compile(samples['Vector math'], 'wgsl');
+    const [fn] = result.functions;
+    const text = (label: string) => {
+      const node = result.nodes.find((entry) => entry.label === label && entry.range);
+      return node?.range && fn.source.slice(...node.range);
+    };
+    expect(fn.source.startsWith('(uv) => {')).toBe(true);
+    expect(text('std.sin')).toBe('std.sin');
+    expect(text('call')).toBe('std.sin(uv.x * 6.28)');
+    expect(new Set(result.nodes.flatMap((node) => node.external ?? []))).toEqual(
+      new Set(['std.sin', 'd.vec3f']),
+    );
+  });
+
+  it('records which externals still refer to a declaration', () => {
+    const references = (name: keyof typeof samples) =>
+      Object.fromEntries(
+        compile(samples[name], 'wgsl')
+          .nodes.filter((node) => node.external)
+          .map((node) => [node.external, node.references ?? []]),
+      );
+    // Builtins and inlined constants leave nothing behind in the generated code.
+    expect(references('Vector math')).toEqual({ 'std.sin': [], 'd.vec3f': [] });
+    expect(references('Branch pruning')).toEqual({ inverted: [] });
+    expect(references('Function calls')).toEqual({ square: ['square'] });
+    expect(references('Particle update')).toEqual({
+      layout: ['systemData'],
+      updateParticle: ['updateParticle'],
+      Particle: ['Particle'],
+    });
+  });
+
+  it('keeps library functions out of the code trace', () => {
+    const result = compile(
+      `import { tgpu, d } from 'typegpu';
+      import { sdDisk } from '@typegpu/sdf';
+      export const disk = tgpu.fn([d.vec2f], d.f32)((p) => { 'use gpu'; return sdDisk(p, 1); });`,
+      'wgsl',
+    );
+    expect(result.functions.map((fn) => fn.name)).toEqual(['disk']);
+    expect(result.nodes.find((node) => node.external === 'sdDisk')).toBeDefined();
+  });
+
+  it('rejects mutable storage when targeting GLSL', () => {
+    expect(() => compile(samples['Particle update'], 'glsl')).toThrow('mutable');
   });
 
   it('reports invalid source, missing exports, and unsupported imports', () => {

@@ -1,0 +1,401 @@
+import { ArrowRight } from 'lucide-react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { TraceFunction, TraceNode } from './trace.ts';
+import type { Range } from './sourcePositions.ts';
+
+type RangedNode = TraceNode & { range: Range };
+const hasRange = (node: TraceNode): node is RangedNode => node.range !== undefined;
+
+const COMPTIME_OUTPUT = /^\[(function .*|compile-time object)\]$/;
+const PLACEHOLDER = /(#VAR_\d+#)/;
+
+interface Link {
+  key: string;
+  path: string;
+  external: string;
+  live: boolean;
+}
+
+const isComptime = (node: TraceNode) =>
+  node.kind === 'expression' && COMPTIME_OUTPUT.test(node.output);
+
+interface Hover {
+  node: TraceNode;
+  x: number;
+  y: number;
+}
+
+/**
+ * Functions are often nested in a call, so their first line starts mid-line while the rest
+ * keeps the file's indentation. Removes the closing line's indentation from every line,
+ * returning the new text and a way to move offsets along with it.
+ */
+function dedent(source: string) {
+  const indent = /^[ \t]*/.exec(source.slice(source.lastIndexOf('\n') + 1))?.[0].length ?? 0;
+  const offsets = new Int32Array(source.length + 1);
+  let text = '';
+  let strip = 0;
+  for (let index = 0; index < source.length; index++) {
+    offsets[index] = text.length;
+    const char = source[index];
+    if (strip > 0 && (char === ' ' || char === '\t')) {
+      strip--;
+      continue;
+    }
+    strip = char === '\n' ? indent : 0;
+    text += char;
+  }
+  offsets[source.length] = text.length;
+  return { text, map: (offset: number) => offsets[offset] ?? text.length };
+}
+
+/** Generated statements end in a semicolon even where the source has none, as in `for` headers. */
+function matchSemicolon(code: string, source: string) {
+  return code.endsWith(';') && !source.trimEnd().endsWith(';') ? code.slice(0, -1) : code;
+}
+
+/** Indentation of the line that `offset` sits on. */
+function indentAt(text: string, offset: number) {
+  const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
+  return /^[ \t]*/.exec(text.slice(lineStart))?.[0] ?? '';
+}
+
+/**
+ * Re-indents generated code so it sits naturally where the source it replaces used to be.
+ * The generator indents by nesting depth, which rarely matches the source.
+ */
+function reindent(code: string, indent: string) {
+  const lines = code.split('\n');
+  const base = /^[ \t]*/.exec(lines.length > 1 ? (lines.at(-1) ?? '') : lines[0])?.[0] ?? '';
+  return lines
+    .map((line, index) => {
+      const stripped = line.startsWith(base) ? line.slice(base.length) : line.trimStart();
+      return index === 0 ? stripped.trimStart() : indent + stripped;
+    })
+    .join('\n');
+}
+
+function withPlaceholders(code: string) {
+  return code.split(PLACEHOLDER).map((part, index) =>
+    PLACEHOLDER.test(part) ? (
+      <span
+        key={index}
+        className="code-placeholder"
+        title="let or var, chosen once the function is done"
+      >
+        let
+      </span>
+    ) : (
+      part
+    ),
+  );
+}
+
+/**
+ * Shows a function's TypeScript source, with each node swapped for the code generated from it
+ * as resolution reaches it. Externals are linked to the resources they refer to.
+ */
+export default function CodeTrace({
+  fn,
+  functions,
+  nodes,
+  step,
+  selected,
+  onSelect,
+  onJump,
+}: {
+  fn: TraceFunction;
+  functions: TraceFunction[];
+  nodes: TraceNode[];
+  step: number;
+  selected: number | undefined;
+  onSelect: (node: TraceNode) => void;
+  /** Moves the timeline to where a resource's own resolution happens. */
+  onJump: (fn: TraceFunction) => void;
+}) {
+  const wrapper = useRef<HTMLDivElement>(null);
+  const [links, setLinks] = useState<Link[]>([]);
+  const [hover, setHover] = useState<Hover>();
+  const [activeExternal, setActiveExternal] = useState<string>();
+
+  const { source, root, children, parentOf, externals } = useMemo(() => {
+    const { text, map } = dedent(fn.source);
+    const own = nodes
+      .filter((node): node is RangedNode => node.fn === fn.id && hasRange(node))
+      .map((node) => ({ ...node, range: [map(node.range[0]), map(node.range[1])] as const }))
+      // Outer nodes first. Nodes covering the same characters nest by resolution order.
+      .toSorted((a, b) => a.range[0] - b.range[0] || b.range[1] - a.range[1] || b.step - a.step);
+    const childMap = new Map<number, RangedNode[]>();
+    const parents = new Map<number, number>();
+    const stack: RangedNode[] = [];
+    const contains = (outer: RangedNode | undefined, [start, end]: Range) =>
+      outer !== undefined && start >= outer.range[0] && end <= outer.range[1];
+    for (const node of own) {
+      while (stack.length && !contains(stack.at(-1), node.range)) {
+        stack.pop();
+      }
+      const parent = stack.at(-1);
+      if (parent) {
+        parents.set(node.id, parent.id);
+        childMap.set(parent.id, [...(childMap.get(parent.id) ?? []), node]);
+      }
+      stack.push(node);
+    }
+    const names = [...new Set(own.flatMap((node) => (node.external ? [node.external] : [])))];
+    return {
+      source: text,
+      root: own.find((node) => node.id === fn.id),
+      children: childMap,
+      parentOf: parents,
+      externals: names,
+    };
+  }, [nodes, fn]);
+
+  const render = (node: RangedNode): ReactNode => {
+    const [start, end] = node.range;
+    const classes = ['code-node'];
+    if (node.id === selected) classes.push('selected');
+    if (node.external) classes.push('external');
+    if (activeExternal && node.external === activeExternal) classes.push('linked');
+
+    if (node.step <= step) {
+      classes.push('resolved');
+      if (node.step === step) classes.push('fresh');
+      const comptime = node.kind === 'expression' && COMPTIME_OUTPUT.test(node.output);
+      if (comptime) classes.push('comptime');
+      return (
+        <span key={node.id} data-node={node.id} className={classes.join(' ')}>
+          {comptime
+            ? source.slice(start, end)
+            : withPlaceholders(
+                reindent(
+                  matchSemicolon(node.output, source.slice(start, end)),
+                  indentAt(source, start),
+                ),
+              )}
+        </span>
+      );
+    }
+
+    const parts: ReactNode[] = [];
+    let cursor = start;
+    for (const child of children.get(node.id) ?? []) {
+      const [childStart, childEnd] = child.range;
+      // Same-range nodes nest, so a sibling can't start before the previous one ends.
+      if (childStart < cursor) continue;
+      parts.push(source.slice(cursor, childStart), render(child));
+      cursor = childEnd;
+    }
+    parts.push(source.slice(cursor, end));
+    classes.push('pending');
+    return (
+      <span key={node.id} data-node={node.id} className={classes.join(' ')}>
+        {parts}
+      </span>
+    );
+  };
+
+  // Lines are drawn between rendered elements, so they're measured after every render that
+  // could move them. An external merged into a resolved snippet links to that snippet instead.
+  // Each use of an external is shown either as itself, or merged into the outermost resolved
+  // snippet around it. Merged into generated code, it only still points at the resource if that
+  // code names something the resource declared, unlike e.g. `std.sin` becoming `sin(...)`.
+  const uses = useMemo(() => {
+    const result = nodes.flatMap((use) => {
+      if (use.fn !== fn.id || !use.external || !hasRange(use)) return [];
+      let shown: TraceNode = use;
+      for (let id: number | undefined = use.id; id !== undefined; id = parentOf.get(id)) {
+        if (nodes[id].step <= step) shown = nodes[id];
+      }
+      const generated = shown.step <= step && !isComptime(shown);
+      const live =
+        !generated ||
+        (use.references ?? []).some((name) => new RegExp(`\\b${name}\\b`).test(shown.output));
+      return [{ external: use.external, target: shown.id, live }];
+    });
+    // Live uses first, so they win when several uses share a snippet.
+    return result.toSorted((a, b) => Number(b.live) - Number(a.live));
+  }, [nodes, fn, step, parentOf]);
+  // Resources that went through the generator themselves, like other 'use gpu' functions,
+  // have their own resolution in the trace to jump to. Structs and bindings don't.
+  const resolvedAt = useMemo(() => {
+    const result = new Map<string, TraceFunction>();
+    for (const use of nodes) {
+      if (use.fn !== fn.id || !use.external || result.has(use.external)) continue;
+      const target = functions.find(
+        (entry) => entry.id !== fn.id && use.references?.includes(entry.name),
+      );
+      if (target) result.set(use.external, target);
+    }
+    return result;
+  }, [nodes, fn, functions]);
+  const liveExternals = new Set(uses.filter((use) => use.live).map((use) => use.external));
+
+  useLayoutEffect(() => {
+    const element = wrapper.current;
+    if (!element) return;
+    const measure = () => {
+      const box = element.getBoundingClientRect();
+      const next: Link[] = [];
+      const seen = new Set<string>();
+      for (const use of uses) {
+        const target = element.querySelector(`[data-node="${use.target}"]`);
+        const chip = element.querySelector(`[data-external="${CSS.escape(use.external)}"]`);
+        if (!target || !chip) continue;
+        const key = `${use.external}:${use.target}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const from = chip.getBoundingClientRect();
+        const to = target.getClientRects()[0] ?? target.getBoundingClientRect();
+        const x1 = from.left + from.width / 2 - box.left;
+        const y1 = from.bottom - box.top;
+        const x2 = to.left + Math.min(14, to.width / 2) - box.left;
+        const y2 = to.top - box.top;
+        const bend = Math.max(24, (y2 - y1) / 2);
+        next.push({
+          key,
+          live: use.live,
+          external: use.external,
+          path: `M ${x1} ${y1} C ${x1} ${y1 + bend}, ${x2} ${y2 - bend}, ${x2} ${y2}`,
+        });
+      }
+      setLinks(next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [uses, selected]);
+
+  const nodeById = (target: EventTarget) => {
+    const element = (target as Element).closest?.('[data-node]');
+    const id = Number(element?.getAttribute('data-node'));
+    return element ? { node: nodes[id], element } : undefined;
+  };
+
+  if (!root) {
+    return <div className="panel-empty">The source of this function couldn’t be located.</div>;
+  }
+
+  return (
+    <div className="code-trace">
+      <div className="code-trace-toolbar">
+        {functions.length > 1 ? (
+          <select
+            className="heading-select"
+            aria-label="Function"
+            value={fn.id}
+            onChange={(event) => {
+              const next = nodes[Number(event.target.value)];
+              if (next) onSelect(next);
+            }}
+          >
+            {functions.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <code>{fn.name}</code>
+        )}
+        <span className="code-legend">
+          <span className="pending">TypeScript</span>
+          <span className="resolved">generated</span>
+          <span className="comptime">compile-time value</span>
+        </span>
+      </div>
+      <div className="code-trace-scroll">
+        <div
+          ref={wrapper}
+          className="code-trace-content"
+          onClick={(event) => {
+            const hit = nodeById(event.target);
+            if (hit) onSelect(hit.node);
+          }}
+          onMouseOver={(event) => {
+            const hit = nodeById(event.target);
+            const box = wrapper.current?.getBoundingClientRect();
+            if (!hit || !box) return setHover(undefined);
+            const rect = hit.element.getClientRects()[0] ?? hit.element.getBoundingClientRect();
+            setHover({ node: hit.node, x: rect.left - box.left, y: rect.bottom - box.top + 6 });
+          }}
+          onMouseLeave={() => setHover(undefined)}
+        >
+          {externals.length > 0 && (
+            <div className="resources" aria-label="External resources">
+              {externals.map((name) => {
+                const target = resolvedAt.get(name);
+                const live = liveExternals.has(name);
+                const props = {
+                  className: [
+                    'resource',
+                    target && 'jumpable',
+                    activeExternal === name && 'linked',
+                    !live && 'gone',
+                  ]
+                    .filter(Boolean)
+                    .join(' '),
+                  'aria-hidden': !live,
+                  'data-external': name,
+                  onMouseEnter: () => setActiveExternal(name),
+                  onMouseLeave: () => setActiveExternal(undefined),
+                };
+                return target ? (
+                  <button
+                    key={name}
+                    type="button"
+                    {...props}
+                    disabled={!live}
+                    title={`Jump to where ${target.name} is resolved`}
+                    onClick={() => onJump(target)}
+                  >
+                    {name}
+                    <ArrowRight size={12} aria-hidden="true" />
+                  </button>
+                ) : (
+                  <span key={name} {...props}>
+                    {name}
+                  </span>
+                );
+              })}
+              <span className={`resources-note ${liveExternals.size ? '' : 'gone'}`}>
+                resolved separately
+              </span>
+            </div>
+          )}
+          <pre className="code-trace-source">
+            <code>{render(root)}</code>
+          </pre>
+          <svg className="resource-links" aria-hidden="true">
+            {links.map((link) => (
+              <path
+                key={link.key}
+                d={link.path}
+                className={[activeExternal === link.external && 'linked', !link.live && 'gone']
+                  .filter(Boolean)
+                  .join(' ')}
+              />
+            ))}
+          </svg>
+          {hover && (
+            <div className="code-tooltip" style={{ left: hover.x, top: hover.y }} role="tooltip">
+              <strong>{hover.node.label}</strong>
+              {hover.node.step > step ? (
+                <span>not resolved yet · {hover.node.kind}</span>
+              ) : hover.node.kind === 'expression' ? (
+                <>
+                  <span>type: {hover.node.dataType ?? 'unknown'}</span>
+                  <span>origin: {hover.node.origin ?? 'unknown'}</span>
+                </>
+              ) : (
+                <span>{hover.node.kind}</span>
+              )}
+              {hover.node.external && <span>external: {hover.node.external}</span>}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

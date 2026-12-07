@@ -4,7 +4,7 @@ import { useAtomValue } from 'jotai';
 import { configureMonaco } from '../../utils/liveEditor/monaco.ts';
 
 import { sandboxModulesAtom } from '../../utils/examples/sandboxModules.ts';
-import { editableEditorOptions, setupMonacoEditor } from '../translator/lib/editorConfig.ts';
+import { editableEditorOptions, setupMonacoEditor } from './editorConfig.ts';
 
 configureMonaco();
 
@@ -14,8 +14,10 @@ export default function ExplorerEditor({
   onResolve,
   dark,
   path = 'explorer.ts',
+  language = 'typescript',
   tsoverEnabled = false,
 }: {
+  language?: 'typescript' | 'wgsl';
   tsoverEnabled?: boolean;
   path?: string;
   value: string;
@@ -28,12 +30,14 @@ export default function ExplorerEditor({
   const modules = useAtomValue(sandboxModulesAtom);
   return (
     <Editor
-      language="typescript"
+      language={language}
       path={path}
       value={value}
       onChange={(code) => onChange(code ?? '')}
       theme={dark ? 'vs-dark' : 'vs'}
-      beforeMount={setupMonacoEditor(modules, tsoverEnabled)}
+      beforeMount={
+        language === 'typescript' ? setupMonacoEditor(modules, tsoverEnabled) : undefined
+      }
       onMount={(editor, monaco) => {
         editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () =>
           onResolveRef.current(),
@@ -41,7 +45,7 @@ export default function ExplorerEditor({
       }}
       options={{
         ...editableEditorOptions,
-        ariaLabel: 'TypeScript source',
+        ariaLabel: language === 'typescript' ? 'TypeScript source' : 'WGSL source',
         padding: { top: 20 },
         fontSize: 13,
       }}

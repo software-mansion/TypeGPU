@@ -1,19 +1,10 @@
 import { entries, filter, fromEntries, isTruthy, map, pipe } from 'remeda';
 import type { Monaco } from '@monaco-editor/react';
-import type { SandboxModuleDefinition } from '../../../utils/examples/sandboxModules.ts';
+import type { SandboxModuleDefinition } from '../../utils/examples/sandboxModules.ts';
 import {
   tsnotoverCompilerOptions,
   tsoverCompilerOptions,
-} from '../../../utils/liveEditor/embeddedTypeScript.ts';
-
-export const LANGUAGE_MAP: Record<string, string> = {
-  wgsl: 'wgsl',
-  glsl: 'cpp',
-  hlsl: 'cpp',
-  metal: 'cpp',
-  spirv: 'plaintext',
-  'spirv-asm': 'plaintext',
-};
+} from '../../utils/liveEditor/embeddedTypeScript.ts';
 
 const baseEditorOptions = {
   minimap: { enabled: false },
@@ -33,11 +24,6 @@ const baseEditorOptions = {
 export const editableEditorOptions = {
   ...baseEditorOptions,
   readOnly: false,
-};
-
-export const readOnlyEditorOptions = {
-  ...baseEditorOptions,
-  readOnly: true,
 };
 
 export const setupMonacoEditor =
