@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play, RotateCcw } from 'lucide-react';
 import CodeTrace from './CodeTrace.tsx';
-import TraceTree from './TraceTree.tsx';
 import { StructInspector, TypeView } from './StructView.tsx';
 import type { TraceFunction, TraceNode } from './trace.ts';
 import type { TraceStruct } from './types.ts';
-
-export type TraceMode = 'tree' | 'code';
 
 /**
  * Steps through the nodes visited while generating shader code.
@@ -16,14 +13,10 @@ export default function TraceView({
   nodes,
   functions,
   structs,
-  mode,
-  onModeChange,
 }: {
   nodes: TraceNode[];
   functions: TraceFunction[];
   structs: TraceStruct[];
-  mode: TraceMode;
-  onModeChange: (mode: TraceMode) => void;
 }) {
   const [step, setStep] = useState(0);
   const [selectedId, setSelectedId] = useState<number>();
@@ -127,18 +120,6 @@ export default function TraceView({
         </span>
       </div>
       <div className="trace-caption">
-        <div className="trace-modes" role="tablist" aria-label="Trace view">
-          {(['tree', 'code'] as const).map((entry) => (
-            <button
-              key={entry}
-              role="tab"
-              aria-selected={mode === entry}
-              onClick={() => onModeChange(entry)}
-            >
-              {entry === 'tree' ? 'Tree' : 'Code'}
-            </button>
-          ))}
-        </div>
         <span role="status">
           {step === total
             ? 'All nodes resolved'
@@ -147,10 +128,8 @@ export default function TraceView({
               : `${current?.label} resolved`}
         </span>
       </div>
-      <div className="trace-tree">
-        {mode === 'tree' ? (
-          <TraceTree nodes={nodes} step={step} selected={selected?.id} onSelect={select} />
-        ) : shownFunction ? (
+      <div className="trace-body">
+        {shownFunction ? (
           <CodeTrace
             fn={shownFunction}
             functions={functions}

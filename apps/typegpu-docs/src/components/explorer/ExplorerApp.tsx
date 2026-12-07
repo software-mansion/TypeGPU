@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { Check, Copy, Play } from 'lucide-react';
 import ExplorerEditor from './ExplorerEditor.tsx';
-import TraceView, { type TraceMode } from './TraceView.tsx';
+import TraceView from './TraceView.tsx';
 import type { CompileResponse } from './compiler.worker.ts';
 import type { Target, TraceFunction, TraceNode } from './trace.ts';
 import type { TraceStruct } from './types.ts';
@@ -60,7 +60,6 @@ export default function ExplorerApp() {
   const [transpiled, setTranspiled] = useState<{ output?: string; error?: string }>();
   const [dark, setDark] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [traceMode, setTraceMode] = useState<TraceMode>('code');
   const cancelRef = useRef<() => void>(() => {});
 
   const source = sources[input];
@@ -184,8 +183,6 @@ export default function ExplorerApp() {
           nodes={result.nodes}
           functions={result.functions}
           structs={result.structs}
-          mode={traceMode}
-          onModeChange={setTraceMode}
         />
       );
     }
