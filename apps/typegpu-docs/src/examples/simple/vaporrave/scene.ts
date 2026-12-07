@@ -69,25 +69,13 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
     return LightRay({ ray: result, glow });
   };
 
-  const vertexMain = tgpu.vertexFn({
-    in: { idx: d.builtin.vertexIndex },
-    out: { pos: d.builtin.position, uv: d.vec2f },
-  })(({ idx }) => {
-    const pos = [d.vec2f(-1, -1), d.vec2f(3, -1), d.vec2f(-1, 3)];
-    const uv = [d.vec2f(0, 0), d.vec2f(2, 0), d.vec2f(0, 2)];
-
-    return {
-      pos: d.vec4f(pos[idx], 0.0, 1.0),
-      uv: uv[idx],
-    };
-  });
-
   const fragmentMain = tgpu.fragmentFn({
     in: { uv: d.vec2f },
     out: d.vec4f,
   })((input) => {
     'use gpu';
     const uv = input.uv * 2 - 1;
+    uv.y = -uv.y;
     uv.x *= resolutionUniform.$.x / resolutionUniform.$.y;
 
     // ray origin and direction
@@ -161,7 +149,7 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
     .with(floorRotationAccess, floorRotationUniform)
     .pipe(perlinCache.inject())
     .createRenderPipeline({
-      vertex: vertexMain,
+      vertex: common.fullScreenTriangle,
       fragment: fragmentMain,
       targets: { format: 'rgba8unorm' },
     });
@@ -216,7 +204,7 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
         .with(floorRotationAccess, floorRotationUniform)
         .pipe(perlinCache.inject())
         .createRenderPipeline({
-          vertex: vertexMain,
+          vertex: common.fullScreenTriangle,
           fragment: fragmentMain,
           targets: { format: 'rgba8unorm' },
         });

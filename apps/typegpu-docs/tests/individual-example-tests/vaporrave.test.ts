@@ -107,15 +107,16 @@ describe('vaporrave example', () => {
         wrappedCallback(id.x, id.y, id.z);
       }
 
-      struct vertexMain_Output {
+      struct fullScreenTriangle_Output {
         @builtin(position) pos: vec4f,
         @location(0) uv: vec2f,
       }
 
-      @vertex fn vertexMain(@builtin(vertex_index) idx: u32) -> vertexMain_Output {
-        let pos = array<vec2f, 3>(vec2f(-1), vec2f(3, -1), vec2f(-1, 3));
-        let uv = array<vec2f, 3>(vec2f(), vec2f(2, 0), vec2f(0, 2));
-        return vertexMain_Output(vec4f(pos[idx], 0f, 1f), uv[idx]);
+      @vertex fn fullScreenTriangle(@builtin(vertex_index) vertexIndex: u32) -> fullScreenTriangle_Output {
+        const pos = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
+        const uv = array<vec2f, 3>(vec2f(0, 1), vec2f(2, 1), vec2f(0, -1));
+
+        return fullScreenTriangle_Output(vec4f(pos[vertexIndex], 0, 1), uv[vertexIndex]);
       }
 
       @group(0) @binding(0) var<uniform> resolutionUniform: vec2f;
@@ -247,6 +248,7 @@ describe('vaporrave example', () => {
 
       @fragment fn fragmentMain(_arg_0: fragmentMain_Input) -> @location(0) vec4f {
         var uv = ((_arg_0.uv * 2f) - 1f);
+        uv.y = -(uv.y);
         uv.x *= (resolutionUniform.x / resolutionUniform.y);
         let ro = vec3f(0, 2, -1);
         let rd = normalize(vec3f(uv.x, uv.y, 1f));
