@@ -64,7 +64,7 @@ export const patchSuite = createSuite(
       await root.device.queue.onSubmittedWorkDone();
     },
 
-    'full write - TGPU reference': (getCtx) => async () => {
+    'full write - TypeGPU reference': (getCtx) => async () => {
       const { amountOfBoids, d, root, buffer } = getCtx();
 
       buffer.write(
