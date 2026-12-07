@@ -770,6 +770,60 @@ const rawPipeline = root.unwrap(pipeline);
 //    ^?
 ```
 
+### Render bundles
+
+When the same sequence of draw calls is executed every frame, it can be recorded once into a render bundle and replayed in any compatible render pass, which saves the CPU cost of encoding those commands again.
+A bundle encoder can be created with the `createRenderBundleEncoder` method on the root object.
+It accepts a `GPURenderBundleEncoderDescriptor`, and mirrors `GPURenderBundleEncoder`, while accepting TypeGPU resources directly.
+Just like with passes, pipelines can be recorded either via `pipeline.with(bundleEncoder)`, or by calling `setPipeline`, `setBindGroup`, `setVertexBuffer`, `setIndexBuffer` and the `draw*` methods on the bundle encoder itself.
+
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+const canvas = {} as HTMLCanvasElement;
+const context = canvas.getContext('webgpu') as GPUCanvasContext;
+const depthTexture = root
+  .createTexture({ size: [256, 256], format: 'depth24plus' })
+  .$usage('render');
+const createPipeline = () =>
+  root.createRenderPipeline({
+    vertex: tgpu.vertexFn({ out: { pos: d.builtin.position } })(() => ({ pos: d.vec4f() })),
+    fragment: tgpu.fragmentFn({ out: d.vec4f })(() => d.vec4f()),
+    targets: { format: 'rgba8unorm' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+  });
+const scenePipeline = createPipeline();
+const skyPipeline = createPipeline();
+const mesh = { vertexCount: 36 };
+// ---cut---
+// Recorded once
+const bundleEncoder = root.createRenderBundleEncoder({
+  colorFormats: ['rgba8unorm'],
+  depthStencilFormat: 'depth24plus',
+});
+
+scenePipeline.with(bundleEncoder).draw(mesh.vertexCount);
+skyPipeline.with(bundleEncoder).draw(3);
+
+const bundle = bundleEncoder.finish();
+
+// Replayed every frame
+const encoder = root.createCommandEncoder();
+const pass = encoder.beginRenderPass({
+  colorAttachments: { view: context },
+  depthStencilAttachment: { view: depthTexture },
+});
+pass.executeBundles([bundle]);
+pass.end();
+encoder.submit();
+```
+
+The formats and sample count in the bundle encoder's descriptor have to match those of the render pass in which the bundle is executed.
+Since a bundle captures the resources bound at the time of recording, the contents of buffers and textures used by it can still be updated between frames, but swapping a bind group or vertex buffer requires recording a new bundle.
+
+Per the WebGPU spec, calling `pass.executeBundles(...)` resets the pipeline, bind groups, vertex and index buffers of the pass.
+TypeGPU keeps track of this, so state set on the typed pass (including [immediates](#immediates)) is applied again on the next draw call recorded after the bundles.
+
 ## Immediates
 
 :::caution[Experimental]
