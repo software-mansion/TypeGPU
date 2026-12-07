@@ -1,4 +1,9 @@
-import { WgslGenerator, type Snippet, type FunctionDefinitionOptions } from 'typegpu/~internal';
+import {
+  getName,
+  WgslGenerator,
+  type Snippet,
+  type FunctionDefinitionOptions,
+} from 'typegpu/~internal';
 import {
   CrossShaderStageState,
   GlslGenerator,
@@ -62,8 +67,11 @@ export interface Iteration {
 /** A user-authored function, with source positions for the nodes generated within it. */
 export interface TraceFunction {
   id: number;
+  /** The function's identifier in the generated code. */
   name: string;
   source: string;
+  /** Set when the source has no name for the function, but the build plugin gave it one. */
+  assignedName?: string;
 }
 export interface TraceResult {
   code: string;
@@ -129,6 +137,8 @@ function inspectable(Base: typeof WgslGenerator) {
     /** How many times each `for...of` statement has generated its body so far. */
     #loopBodies = new Map<number, number>();
     #instrumented = new WeakSet<ResolutionCtx>();
+    /** Items being resolved, innermost last. A function's definition happens within its own. */
+    #resolving: unknown[] = [];
 
     override initGenerator(ctx: ResolutionCtx) {
       super.initGenerator(ctx);
@@ -138,7 +148,13 @@ function inspectable(Base: typeof WgslGenerator) {
       const resolve = ctx.resolve.bind(ctx);
       const addDeclaration = ctx.addDeclaration.bind(ctx);
       ctx.resolve = (item, schema) => {
-        const result = resolve(item, schema);
+        this.#resolving.push(item);
+        let result: ReturnType<typeof resolve>;
+        try {
+          result = resolve(item, schema);
+        } finally {
+          this.#resolving.pop();
+        }
         this.types.noteDeclaredName(item, result.value);
         if (/^\w+$/.test(result.value)) {
           // Attribute the name to nodes whose value was this item, and to the node being
@@ -210,6 +226,18 @@ function inspectable(Base: typeof WgslGenerator) {
       for (const fn of functions) {
         if (!this.#located.has(fn.key)) this.#located.set(fn.key, fn);
       }
+    }
+
+    /** The name the build plugin gave whatever is being resolved, found from the inside out. */
+    #assignedName() {
+      for (let index = this.#resolving.length - 1; index >= 0; index--) {
+        const item = this.#resolving[index];
+        if (item !== null && (typeof item === 'object' || typeof item === 'function')) {
+          const name = getName(item);
+          if (name) return name;
+        }
+      }
+      return undefined;
     }
 
     #capture<T>(
@@ -286,7 +314,13 @@ function inspectable(Base: typeof WgslGenerator) {
           if (located) {
             const [start, end] = located.range;
             Object.assign(this.nodes[id], { fn: id, range: [0, end - start] });
-            this.functions.push({ id, name: options.name, source: this.#source.slice(start, end) });
+            const assignedName = located.anonymous ? this.#assignedName() : undefined;
+            this.functions.push({
+              id,
+              name: options.name,
+              source: this.#source.slice(start, end),
+              ...(assignedName && { assignedName }),
+            });
           }
           this.#frames.push({ id, located });
           try {

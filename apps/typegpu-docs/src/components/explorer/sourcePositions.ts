@@ -20,6 +20,8 @@ export interface LocatedFunction {
   /** Source ranges of the nodes in `body`, keyed by node identity. */
   ranges: Map<unknown, Range>;
   externalNames: Set<string>;
+  /** Whether the source gives the function no name of its own, as with arrow functions. */
+  anonymous: boolean;
 }
 
 const isFunction = (node: BabelNode) =>
@@ -70,6 +72,9 @@ export function locateFunctions(source: string): LocatedFunction[] {
         body: verbose.body,
         ranges: verbose.sourceMap as Map<unknown, Range>,
         externalNames: new Set(verbose.externalNames.keys()),
+        anonymous:
+          node.type === 'ArrowFunctionExpression' ||
+          (node.type === 'FunctionExpression' && !node.id),
       });
     } catch {
       // Plain JavaScript functions may use syntax that has no shader equivalent.

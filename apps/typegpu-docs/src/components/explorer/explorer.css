@@ -557,6 +557,10 @@
 .code-node {
   cursor: pointer;
 }
+.code-binding {
+  color: var(--muted);
+  user-select: none;
+}
 /* Steps through an unrolled loop's iterations, which all come from the same source. */
 .iteration-picker {
   display: inline-flex;

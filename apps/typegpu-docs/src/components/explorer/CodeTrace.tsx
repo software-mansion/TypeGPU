@@ -588,6 +588,12 @@ export default function CodeTrace({
     return element ? { node: nodes[id], element } : undefined;
   };
 
+  // Arrow functions have no name in their source. When the build plugin named one after what
+  // it was assigned to, that assignment is shown before it, greyed out as context. Once the
+  // function is generated, its WGSL declaration names it instead.
+  const binding = fn.assignedName && root && root.step > step && (
+    <span className="code-binding">const {fn.assignedName} = </span>
+  );
   const gutter = {
     paddingLeft: externals.length ? externals.length * LANE_GAP + GUTTER_PAD : undefined,
   };
@@ -616,7 +622,10 @@ export default function CodeTrace({
           {callee && <span>waiting on {callee.name}</span>}
         </div>
         <pre className="code-trace-source" style={gutter}>
-          <code>{render(root)}</code>
+          <code>
+            {binding}
+            {render(root)}
+          </code>
         </pre>
       </div>
     );
@@ -762,7 +771,10 @@ export default function CodeTrace({
               </div>
             )}
             <pre className="code-trace-source" style={gutter}>
-              <code>{render(root)}</code>
+              <code>
+                {binding}
+                {render(root)}
+              </code>
             </pre>
             <svg className="resource-links" aria-hidden="true">
               {links.map((link) => (
