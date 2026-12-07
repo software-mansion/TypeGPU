@@ -50,8 +50,6 @@ export function StructInspector({
   onBack: () => void;
   onOpenStruct: (id: number) => void;
 }) {
-  const keyword = struct.loose ? 'unstruct' : 'struct';
-  const padding = struct.fields.reduce((sum, field) => sum + field.padding, 0);
   const segments = struct.fields.flatMap((field) => [
     { key: field.name, label: field.name, bytes: field.size, padding: false },
     ...(field.padding
@@ -61,26 +59,17 @@ export function StructInspector({
 
   return (
     <>
-      <div className="inspector-heading">
-        {backLabel !== undefined && (
-          <button className="inspector-back" onClick={onBack} title="Back to the selected node">
-            <ArrowLeft size={13} /> {backLabel}
-          </button>
-        )}
-        <strong>
-          <span className="muted">{keyword}</span> {struct.name}
-        </strong>
-        <span className="muted">
-          {plural(struct.size, 'byte')} · align {struct.align}
-          {padding > 0 && ` · ${plural(padding, 'byte')} of padding`}
-        </span>
-      </div>
       <div className="struct-details">
         <section>
-          <div className="inspector-label">Definition</div>
+          {backLabel !== undefined && (
+            <button className="inspector-back" onClick={onBack} title={`Back to ${backLabel}`}>
+              <ArrowLeft size={13} /> {backLabel}
+            </button>
+          )}
           <pre className="struct-definition">
             <code>
-              {`struct ${struct.name} {\n`}
+              struct <strong>{struct.name}</strong>
+              {' {\n'}
               {struct.fields.map((field) => (
                 <Fragment key={field.name}>
                   {'  '}
@@ -96,7 +85,10 @@ export function StructInspector({
         </section>
         <section>
           <div className="inspector-label">
-            Memory layout{struct.loose && <span>tightly packed</span>}
+            <span>
+              Memory layout ({plural(struct.size, 'byte')}, align {struct.align})
+            </span>
+            {struct.loose && <span>tightly packed</span>}
           </div>
           {struct.size > 0 && (
             <div className="layout-bar" aria-hidden="true">

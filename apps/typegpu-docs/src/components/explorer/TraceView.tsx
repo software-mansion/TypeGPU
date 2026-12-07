@@ -28,8 +28,15 @@ export default function TraceView({
   const [step, setStep] = useState(0);
   const [selectedId, setSelectedId] = useState<number>();
   const [playing, setPlaying] = useState(false);
-  /** A struct opened from a type or a cloud, shown in place of the selected node. */
-  const [structId, setStructId] = useState<number>();
+  /**
+   * Structs opened from types or clouds, shown in place of the selected node.
+   * Kept as a history, so going back from a nested struct returns to the one it was opened from.
+   */
+  const [structHistory, setStructHistory] = useState<number[]>([]);
+  /** Clouds are top-level navigation, so a struct opened from one has no node to go back to. */
+  const [fromNode, setFromNode] = useState(false);
+  const structId = structHistory.at(-1);
+  const previousStruct = structHistory.at(-2);
   const [nodeJson, setNodeJson] = useState<{ x: number; y: number }>();
 
   const timeline = useMemo(() => nodes.toSorted((a, b) => a.step - b.step), [nodes]);
@@ -44,9 +51,18 @@ export default function TraceView({
   const select = (node: TraceNode) => {
     setPlaying(false);
     setSelectedId(node.id);
-    setStructId(undefined);
+    setStructHistory([]);
   };
-  const openStruct = (id: number) => setStructId(id);
+  /** Opens a struct referenced by what's currently shown, which can be gone back to. */
+  const openStruct = (id: number) => {
+    if (!structHistory.length) setFromNode(true);
+    setStructHistory((history) => (history.at(-1) === id ? history : [...history, id]));
+  };
+  /** Opens a struct from its cloud, starting a fresh history. */
+  const navigateToStruct = (id: number) => {
+    setFromNode(false);
+    setStructHistory([id]);
+  };
   const openedStruct = structId === undefined ? undefined : structs[structId];
 
   useEffect(() => {
@@ -144,7 +160,7 @@ export default function TraceView({
             onSelect={select}
             structs={structs}
             openStruct={structId}
-            onOpenStruct={openStruct}
+            onOpenStruct={navigateToStruct}
             onJump={(target) => {
               // Stop just before the function's first node, with the function itself selected.
               const first = Math.min(
@@ -166,8 +182,14 @@ export default function TraceView({
           <StructInspector
             struct={openedStruct}
             structs={structs}
-            backLabel={selected?.label}
-            onBack={() => setStructId(undefined)}
+            backLabel={
+              previousStruct !== undefined
+                ? structs[previousStruct]?.name
+                : fromNode
+                  ? selected?.label
+                  : undefined
+            }
+            onBack={() => setStructHistory((history) => history.slice(0, -1))}
             onOpenStruct={openStruct}
           />
         </aside>

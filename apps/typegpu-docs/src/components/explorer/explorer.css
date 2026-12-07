@@ -680,11 +680,13 @@
   font-size: 11px;
   padding: 5px 7px;
 }
-.explorer .inspector-heading .inspector-back {
-  margin-left: 0;
+.explorer .struct-details .inspector-back {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  margin-bottom: 10px;
+  font-size: 11px;
+  padding: 5px 7px;
 }
 .inspector-table {
   width: 100%;
@@ -754,6 +756,10 @@
 }
 .explorer .struct-definition {
   margin: 0;
+}
+/* Lines the layout label up with the definition's first line. */
+.struct-details .inspector-label {
+  margin-top: 0;
 }
 .layout-bar {
   display: flex;
