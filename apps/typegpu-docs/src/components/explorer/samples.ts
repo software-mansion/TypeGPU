@@ -18,6 +18,32 @@ export const distanceSquared = tgpu.fn([d.vec2f], d.f32)((p) => {
   'use gpu';
   return square(p.x) + square(p.y);
 });`,
+  'Function factories': `import tgpu, { d, std } from 'typegpu';
+
+// A CPU function that makes GPU functions. Its arguments are baked into each one it returns
+function makeWave(frequency: number, amplitude: number) {
+  return function wave(x: number) {
+    'use gpu';
+    return std.sin(x * frequency) * amplitude;
+  };
+}
+
+// GPU functions can be passed in too, and are called directly in the generated code
+function makeSum(a: (x: number) => number, b: (x: number) => number) {
+  return function sum(x: number) {
+    'use gpu';
+    return a(x) + b(x);
+  };
+}
+
+const swell = makeWave(2, 0.5);
+const ripple = makeWave(30, 0.05);
+const water = makeSum(swell, ripple);
+
+export const height = tgpu.fn([d.f32], d.f32)((x) => {
+  'use gpu';
+  return water(x);
+});`,
   'Branch pruning': `import tgpu, { d } from 'typegpu';
 
 const inverted = true;
