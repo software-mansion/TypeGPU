@@ -1,4 +1,3 @@
-import { schemaCallWrapper } from '../../data/schemaCallWrapper.ts';
 import { snip } from '../../data/snippet.ts';
 import type { AnyWgslData, BaseData } from '../../data/wgslTypes.ts';
 import { IllegalBufferAccessError } from '../../errors.ts';
@@ -169,28 +168,13 @@ export class TgpuBufferBindingImpl<
             );
           },
         },
-        simulateMode: {
-          get(state) {
-            if (!state.buffers.has(this.buffer)) {
-              // Not initialized yet
-              state.buffers.set(
-                this.buffer,
-                schemaCallWrapper(this.buffer.dataType, this.buffer.initial),
-              );
-            }
-            return state.buffers.get(this.buffer);
-          },
-          set(state, value) {
-            state.buffers.set(this.buffer, value);
-          },
-        },
         normalMode: {
           get() {
             throw new IllegalBufferAccessError(
               isInsideTgpuFn()
                 ? `Cannot access ${String(
                     this.buffer,
-                  )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation`
+                  )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call`
                 : '.$ is inaccessible during normal JS execution. Try `.read()`',
             );
           },
@@ -199,7 +183,7 @@ export class TgpuBufferBindingImpl<
               isInsideTgpuFn()
                 ? `Cannot access ${String(
                     this.buffer,
-                  )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation`
+                  )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call`
                 : '.$ is inaccessible during normal JS execution. Try `.write()`',
             );
           },
