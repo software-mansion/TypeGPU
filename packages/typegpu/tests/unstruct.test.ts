@@ -335,4 +335,16 @@ describe('d.unstruct', () => {
 
     expect(defaultStruct).toStrictEqual({ arr: [0] });
   });
+
+  it('throws when unstruct prop has whitespace in name', () => {
+    expect(() => d.unstruct({ 'my key': d.f32 })).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Invalid property key 'my key': Identifiers cannot contain whitespace.]`,
+    );
+  });
+
+  it('throws when unstruct prop uses a reserved word', () => {
+    expect(() => d.unstruct({ struct: d.f32 })).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Invalid property key 'struct': Identifiers cannot start with reserved keywords.]`,
+    );
+  });
 });
