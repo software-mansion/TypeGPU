@@ -152,14 +152,13 @@ describe('shader explorer', () => {
     const bodies = (loop: (typeof loops)[number]) =>
       result.nodes.filter((node) => node.parent === loop.id && node.kind === 'block');
     const unrolled = loops.filter((loop) => bodies(loop).length > 1);
-    // `coverage` and `shade` each unroll over three functions; the draw loop stays a loop.
-    expect(unrolled).toHaveLength(2);
+    // `shapeDistance` unrolls over both shapes; the draw loop stays a loop.
+    expect(unrolled).toHaveLength(1);
     expect(loops.some((loop) => bodies(loop).length === 1)).toBe(true);
     for (const loop of unrolled) {
       expect(bodies(loop).map((body) => body.iterations?.at(-1))).toEqual([
         { loop: loop.id, index: 0 },
         { loop: loop.id, index: 1 },
-        { loop: loop.id, index: 2 },
       ]);
     }
     // Functions called from an iteration are traced on their own, outside the loop.
