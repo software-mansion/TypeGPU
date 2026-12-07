@@ -1,15 +1,6 @@
 import { MissingSlotValueError } from '../../errors.ts';
-import { $gpuValueOf, $internal, $providing } from '../../shared/symbols.ts';
-import {
-  type Eventual,
-  isLazy,
-  isProviding,
-  isSlot,
-  type Providing,
-  type SlotValuePair,
-  type TgpuLazy,
-  type TgpuSlot,
-} from './slotTypes.ts';
+import { $gpuValueOf } from '../../shared/symbols.ts';
+import { isSlot, type SlotValuePair, type TgpuSlot } from './slotTypes.ts';
 
 export type SlotToValueMap = Map<TgpuSlot<unknown>, unknown>;
 
@@ -33,37 +24,13 @@ type SlotBindingLayer = {
   bindingMap: WeakMap<TgpuSlot<unknown>, unknown>;
 };
 
-export interface SlotScopeOptions {
-  /**
-   * Where instances of computed lazy values are stored. When omitted, lazy values
-   * cannot be computed in this scope (e.g. when executing on the CPU outside of any resolution).
-   */
-  readonly lazyInstances?: InstanceMap<TgpuLazy<unknown>, unknown> | undefined;
-  /**
-   * Called when a lazy value has to be (re)computed. Defaults to computing it directly.
-   */
-  readonly computeLazy?: (<T>(lazy: TgpuLazy<T>) => T) | undefined;
-  /**
-   * Called when unwrapping an item with bound slot values (e.g. `lazy.with(slot, value)`).
-   * The bindings are already pushed by the time `callback` runs.
-   */
-  readonly withProviding?:
-    | (<T>(item: { [$providing]: Providing }, callback: () => T) => T)
-    | undefined;
-}
-
 /**
- * Tracks slot bindings, and keeps instances of items (e.g. lazy values) keyed by the slot values
+ * Tracks slot bindings, and keeps instances of items (e.g. resolved items, lazy values) keyed by the slot values
  * they depend on. Used both during resolution, and when executing TypeGPU functions on the CPU.
  */
 export class SlotScope {
   readonly #stack: (ItemLayer | SlotBindingLayer)[] = [];
-  readonly #options: SlotScopeOptions;
   #itemDepth = 0;
-
-  constructor(options: SlotScopeOptions) {
-    this.#options = options;
-  }
 
   get itemDepth(): number {
     return this.#itemDepth;
@@ -165,63 +132,15 @@ export class SlotScope {
   }
 
   /**
-   * Unwraps all layers of slot/lazy indirection and returns the concrete value if available.
-   * @throws {MissingSlotValueError}
-   */
-  unwrap<T>(eventual: Eventual<T>): T {
-    if (isProviding(eventual)) {
-      const withProviding = this.#options.withProviding ?? ((_, callback) => callback());
-      return withProviding(eventual, () =>
-        this.withSlots(eventual[$providing].pairs, () =>
-          this.unwrap(eventual[$providing].inner as Eventual<T>),
-        ),
-      );
-    }
-
-    let maybeEventual = eventual;
-
-    // Unwrapping all layers of slots.
-    while (true) {
-      if (isSlot(maybeEventual)) {
-        maybeEventual = this.readSlot(maybeEventual);
-      } else if (isLazy(maybeEventual)) {
-        const lazy = maybeEventual;
-        const lazyInstances = this.#options.lazyInstances;
-        if (!lazyInstances) {
-          throw new Error(`Cannot access tgpu.lazy's value outside of resolution.`);
-        }
-        maybeEventual = isProviding(lazy)
-          ? // Lazy values with bound slot values (e.g. `lazy.with(slot, value)`)
-            (this.unwrap(lazy) as typeof maybeEventual)
-          : this.getOrInstantiate(lazyInstances as InstanceMap<TgpuLazy<T>, T>, lazy, () =>
-              this.#options.computeLazy
-                ? this.#options.computeLazy(lazy)
-                : lazy[$internal].compute(),
-            );
-      } else {
-        break;
-      }
-    }
-
-    return maybeEventual;
-  }
-
-  /**
-   * Unwraps slots and lazy values, and dereferences resources (constants, variables, ...)
+   * Reads slots, and dereferences resources (constants, accessors, lazy values, ...)
    * to the values they represent. Used when executing on the CPU.
    */
   getValue<T>(value: unknown): T {
     let unwrapped = value;
 
     while (true) {
-      if (isLazy(unwrapped) && isProviding(unwrapped)) {
-        // Keeping the bindings of `lazy.with(slot, value)` while the result is dereferenced,
-        // as it might be another slot-dependent resource (e.g. an accessor).
-        const { inner, pairs } = unwrapped[$providing];
-        return this.withSlots(pairs, () => this.getValue(inner));
-      }
-      if (isSlot(unwrapped) || isLazy(unwrapped)) {
-        unwrapped = this.unwrap(unwrapped);
+      if (isSlot(unwrapped)) {
+        unwrapped = this.readSlot(unwrapped);
       } else if (isDereferenceable(unwrapped)) {
         unwrapped = unwrapped.$;
       } else {

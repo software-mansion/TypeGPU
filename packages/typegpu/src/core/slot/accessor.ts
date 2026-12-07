@@ -211,7 +211,7 @@ function getAccessorValueOnCpu(accessor: AccessorBase<BaseData, unknown>): unkno
 }
 
 function mutableAccessorOnCpuMessage(accessor: AccessorBase<BaseData, unknown>): string {
-  return `Cannot use 'mutable-accessor:${getName(accessor) ?? '<unnamed>'}' when executing on the CPU (including tgpu.simulate). Mutable accessors can only be used in shader code. Use tgpu.accessor for read-only access, or pass the value as an argument instead.`;
+  return `Cannot use 'mutable-accessor:${getName(accessor) ?? '<unnamed>'}' when executing on the CPU. Mutable accessors can only be used in shader code. Use tgpu.accessor for read-only access, or pass the value as an argument instead.`;
 }
 
 abstract class AccessorBase<

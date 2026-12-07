@@ -536,7 +536,7 @@ describe('tgpu.accessor', () => {
   it('throws when mutable $ is accessed outside of codegen mode', () => {
     const counterAccess = tgpu.mutableAccessor(d.u32).$name('counter');
     expect(() => counterAccess.$).toThrowErrorMatchingInlineSnapshot(
-      `[Error: Cannot use 'mutable-accessor:counter' when executing on the CPU (including tgpu.simulate). Mutable accessors can only be used in shader code. Use tgpu.accessor for read-only access, or pass the value as an argument instead.]`,
+      `[Error: Cannot use 'mutable-accessor:counter' when executing on the CPU. Mutable accessors can only be used in shader code. Use tgpu.accessor for read-only access, or pass the value as an argument instead.]`,
     );
   });
 
@@ -550,7 +550,7 @@ describe('tgpu.accessor', () => {
 
     expect(() => getColor.with(colorAccess, colorUniform)()).toThrowErrorMatchingInlineSnapshot(`
       [Error: Execution of the following tree failed:
-      - fn:getColor: Cannot access buffer:colorUniform. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation]
+      - fn:getColor: Cannot access buffer:colorUniform. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call]
     `);
   });
 

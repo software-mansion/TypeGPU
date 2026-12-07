@@ -316,7 +316,7 @@ describe('accessors on the CPU', () => {
 
     expect(() => getCounter.with(counterAccess, () => 5)()).toThrowErrorMatchingInlineSnapshot(`
       [Error: Execution of the following tree failed:
-      - fn:getCounter: Cannot use 'mutable-accessor:counter' when executing on the CPU (including tgpu.simulate). Mutable accessors can only be used in shader code. Use tgpu.accessor for read-only access, or pass the value as an argument instead.]
+      - fn:getCounter: Cannot use 'mutable-accessor:counter' when executing on the CPU. Mutable accessors can only be used in shader code. Use tgpu.accessor for read-only access, or pass the value as an argument instead.]
     `);
   });
 
@@ -330,40 +330,7 @@ describe('accessors on the CPU', () => {
 
     expect(() => resetCounter.with(counterAccess, counter)()).toThrowErrorMatchingInlineSnapshot(`
       [Error: Execution of the following tree failed:
-      - fn:resetCounter: Cannot use 'mutable-accessor:counter' when executing on the CPU (including tgpu.simulate). Mutable accessors can only be used in shader code. Use tgpu.accessor for read-only access, or pass the value as an argument instead.]
-    `);
-  });
-
-  it('reads variables through accessors in tgpu.simulate', () => {
-    const counter = tgpu.privateVar(d.u32, 10);
-    const readAccess = tgpu.accessor(d.u32);
-
-    const read = tgpu.fn([], d.u32)(() => readAccess.$);
-
-    const result = tgpu['~unstable'].simulate(() => read.with(readAccess, counter)());
-
-    expect(result.value).toBe(10);
-  });
-
-  it('keeps the bindings of a lazy that returns an accessor in tgpu.simulate', () => {
-    const valueAccess = tgpu.accessor(d.u32, 1);
-    const bound = tgpu.lazy(() => valueAccess).with(valueAccess, 9);
-
-    expect(tgpu['~unstable'].simulate(() => bound.$).value).toBe(9);
-  });
-
-  it('throws when using a mutable accessor in tgpu.simulate', () => {
-    const counter = tgpu.privateVar(d.u32, 10);
-    const counterAccess = tgpu.mutableAccessor(d.u32).$name('counter');
-
-    const increment = tgpu.fn([])(() => {
-      counterAccess.$ += 1;
-    });
-
-    expect(() => tgpu['~unstable'].simulate(() => increment.with(counterAccess, counter)()))
-      .toThrowErrorMatchingInlineSnapshot(`
-      [Error: Execution of the following tree failed:
-      - fn:increment: Cannot use 'mutable-accessor:counter' when executing on the CPU (including tgpu.simulate). Mutable accessors can only be used in shader code. Use tgpu.accessor for read-only access, or pass the value as an argument instead.]
+      - fn:resetCounter: Cannot use 'mutable-accessor:counter' when executing on the CPU. Mutable accessors can only be used in shader code. Use tgpu.accessor for read-only access, or pass the value as an argument instead.]
     `);
   });
 });
@@ -475,30 +442,6 @@ describe('slots, accessors and lazy values on the CPU within a resolution', () =
     `);
   });
 
-  it('dereferences variables provided to slots in tgpu.simulate', () => {
-    const counter = tgpu.privateVar(d.u32, 10);
-    const counterSlot = tgpu.slot(counter);
-
-    const read = tgpu.fn([], d.u32)(() => counterSlot.$);
-
-    const result = tgpu['~unstable'].simulate(() => {
-      counter.$ += 5;
-      return read();
-    });
-
-    expect(result.value).toBe(15);
-  });
-
-  it('reads slot values bound to functions called in tgpu.simulate', () => {
-    const factorSlot = tgpu.slot(2);
-
-    const scale = tgpu.fn([d.f32], d.f32)((v) => v * factorSlot.$);
-
-    const result = tgpu['~unstable'].simulate(() => scale.with(factorSlot, 3)(2));
-
-    expect(result.value).toBe(6);
-  });
-
   it('computes lazy values in comptime during resolution', () => {
     const factorSlot = tgpu.slot(2);
     let computeCount = 0;
@@ -514,19 +457,7 @@ describe('slots, accessors and lazy values on the CPU within a resolution', () =
     expect(computeCount).toBe(1);
   });
 
-  it('computes lazy values in tgpu.simulate, without inheriting slot bindings of the CPU call', () => {
-    const factorSlot = tgpu.slot(2);
-    const scaled = tgpu.lazy(() => factorSlot.$ * 10);
-
-    const runSimulation = () => tgpu['~unstable'].simulate(() => scaled.$).value;
-    const getSimulated = tgpu.fn([], d.f32)(() => runSimulation());
-
-    expect(getSimulated()).toBe(20);
-    // tgpu.simulate is a separate top-level resolution
-    expect(getSimulated.with(factorSlot, 5)()).toBe(20);
-  });
-
-  it('computes a lazy at most once per simulation and slot-value combination', () => {
+  it('computes a lazy at most once per resolution and slot-value combination', () => {
     const factorSlot = tgpu.slot(2);
     let computeCount = 0;
     const scaled = tgpu.lazy(() => {
@@ -537,34 +468,23 @@ describe('slots, accessors and lazy values on the CPU within a resolution', () =
     const getScaled = tgpu.fn([], d.f32)(() => scaled.$);
     const getScaled3 = getScaled.with(factorSlot, 3);
 
-    const result = tgpu['~unstable'].simulate(
-      () => getScaled() + scaled.$ + getScaled3() + getScaled3(),
-    );
+    const main = tgpu.fn([], d.f32)(() => getScaled() + scaled.$ + getScaled3() + getScaled3());
 
-    expect(result.value).toBe(100);
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn getScaled() -> f32 {
+        return 20f;
+      }
+
+      fn getScaled_1() -> f32 {
+        return 30f;
+      }
+
+      fn main() -> f32 {
+        return (((getScaled() + 20f) + getScaled_1()) + getScaled_1());
+      }"
+    `);
     // Once for the default value, once for the bound value
     expect(computeCount).toBe(2);
-  });
-
-  it('does not inherit slot bindings without defaults when tgpu.simulate is called from a bound function', () => {
-    const factorSlot = tgpu.slot<number>().$name('factor');
-    const runSimulation = () => tgpu['~unstable'].simulate(() => factorSlot.$).value;
-
-    const getSimulated = tgpu.fn([], d.f32)(() => runSimulation());
-
-    expect(() => getSimulated.with(factorSlot, 5)()).toThrow("Missing value for 'slot:factor'");
-  });
-
-  it('applies bindings made inside tgpu.simulate called from a bound function', () => {
-    const factorSlot = tgpu.slot(2);
-
-    const getFactor = tgpu.fn([], d.f32)(() => factorSlot.$);
-    const runSimulation = () =>
-      tgpu['~unstable'].simulate(() => d.vec2f(getFactor(), getFactor.with(factorSlot, 7)())).value;
-
-    const getSimulated = tgpu.fn([], d.vec2f)(() => runSimulation());
-
-    expect(getSimulated.with(factorSlot, 5)()).toStrictEqual(d.vec2f(2, 7));
   });
 
   it('does not inherit slot bindings when tgpu.resolve is called from a bound function', () => {
@@ -687,6 +607,27 @@ describe('slots, accessors and lazy values holding GPU resources, read during re
         return color;
       }"
     `);
+  });
+
+  it('references a uniform read from a slot in a lazy, when resolving from a function called on the CPU', ({
+    root,
+  }) => {
+    const uniform = root.createUniform(d.f32).$name('scale');
+    const uniformSlot = tgpu.slot(uniform);
+    const value = tgpu.lazy(() => uniformSlot.$);
+
+    const main = tgpu.fn([], d.f32)(() => value.$);
+    let wgsl = '';
+    const resolveOnCpu = tgpu.fn(
+      [],
+      d.f32,
+    )(() => {
+      wgsl = tgpu.resolve([main]);
+      return 0;
+    });
+
+    resolveOnCpu();
+    expect(wgsl).toContain('return scale;');
   });
 
   it('reads a plain JS value from an accessor in a lazy', () => {

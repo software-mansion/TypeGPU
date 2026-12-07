@@ -7,7 +7,7 @@ import {
   layoutEntryForUses,
 } from './core/resolve/bindingUse.ts';
 import { type Probe, ProbeFrame, type ProbeSets } from './core/resolve/probe.ts';
-import { SlotScope } from './core/slot/slotScope.ts';
+import { type InstanceMap, SlotScope } from './core/slot/slotScope.ts';
 import { ConfigurableImpl } from './core/root/configurableImpl.ts';
 import type { Configurable, ExperimentalTgpuRoot } from './core/root/rootTypes.ts';
 import {
@@ -16,6 +16,7 @@ import {
   isProviding,
   isSlot,
   type SlotValuePair,
+  type TgpuLazy,
 } from './core/slot/slotTypes.ts';
 import { shaderStageSlot } from './core/slot/internalSlots.ts';
 import { isData, UnknownData } from './data/dataTypes.ts';
@@ -427,27 +428,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     this.enableExtensions = opts.enableExtensions;
     this.#logGenerator = opts.root ? new LogGeneratorImpl(opts.root) : new LogGeneratorNullImpl();
     this.#namespaceInternal = opts.namespace[$internal];
-    this.#slotScope = new SlotScope({
-      lazyInstances: this.#namespaceInternal.lazyInstances,
-      computeLazy: (lazy) => {
-        try {
-          // Getting out of codegen mode so we can execute JS normally.
-          this.pushMode(new NormalState());
-          try {
-            return lazy[$internal].compute();
-          } finally {
-            this.popMode('normal');
-          }
-        } catch (err) {
-          if (err instanceof ResolutionError) {
-            throw err.appendToTrace(lazy);
-          }
-          throw new ResolutionError(err, [lazy]);
-        }
-      },
-      withProviding: (item, callback) =>
-        this.withRenamed(item[$providing].inner, getName(item), callback),
-    });
+    this.#slotScope = new SlotScope();
     this[$internal] = {
       itemStateStack: this._itemStateStack,
       slotScope: this.#slotScope,
@@ -921,7 +902,56 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   unwrap<T>(eventual: Eventual<T>): T {
-    return this.#slotScope.unwrap(eventual);
+    if (isProviding(eventual)) {
+      return this.withRenamed(eventual[$providing].inner, getName(eventual), () =>
+        this.withSlots(
+          eventual[$providing].pairs,
+          () => this.unwrap(eventual[$providing].inner) as T,
+        ),
+      );
+    }
+
+    let maybeEventual = eventual;
+
+    // Unwrapping all layers of slots and lazy values.
+    while (true) {
+      if (isSlot(maybeEventual)) {
+        maybeEventual = this.#slotScope.readSlot(maybeEventual);
+      } else if (isLazy(maybeEventual)) {
+        maybeEventual = isProviding(maybeEventual)
+          ? // Lazy values with bound slot values (e.g. `lazy.with(slot, value)`)
+            this.unwrap(maybeEventual)
+          : this.#getOrCompute(maybeEventual);
+      } else {
+        break;
+      }
+    }
+
+    return maybeEventual;
+  }
+
+  #getOrCompute<T>(lazy: TgpuLazy<T>): T {
+    try {
+      return this.#slotScope.getOrInstantiate(
+        this.#namespaceInternal.lazyInstances as InstanceMap<TgpuLazy<T>, T>,
+        lazy,
+        () => {
+          // Getting out of codegen mode so we can execute JS normally.
+          this.pushMode(new NormalState());
+          try {
+            return lazy[$internal].compute();
+          } finally {
+            this.popMode('normal');
+          }
+        },
+      );
+    } catch (err) {
+      if (err instanceof ResolutionError) {
+        throw err.appendToTrace(lazy);
+      }
+
+      throw new ResolutionError(err, [lazy]);
+    }
   }
 
   #instantiate(item: object): ResolvedSnippet {
