@@ -168,4 +168,22 @@ describe('shader explorer', () => {
       if (parent?.kind === 'function') expect(node.iterations).toBeUndefined();
     }
   });
+  it('turns parameters into WGSL ones before generating the body', () => {
+    const result = compile(samples['Draw commands'], 'wgsl');
+    const fnSource = (node: (typeof result.nodes)[number]) =>
+      result.functions.find((fn) => fn.id === node.fn)?.source.slice(...(node.range ?? [0, 0]));
+    const params = result.nodes.filter((node) => node.kind === 'parameter');
+    expect(params.map((node) => [fnSource(node), node.output]).slice(0, 3)).toEqual([
+      ['{ uv }', '_arg_0: fragment_Input'],
+      ['p: d.v2f', 'p: vec2f'],
+      ['shape: Shape', 'shape: Shape'],
+    ]);
+    // Parameters settle before anything in the function's body.
+    for (const param of params) {
+      const body = result.nodes.filter(
+        (node) => node.fn === param.fn && node.kind !== 'parameter' && node.id !== param.fn,
+      );
+      expect(body.every((node) => node.step > param.step)).toBe(true);
+    }
+  });
 });

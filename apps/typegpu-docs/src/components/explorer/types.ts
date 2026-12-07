@@ -190,7 +190,9 @@ const attribsOf = (schema: Schema): Attribute[] =>
     ? (schema.attribs as Attribute[])
     : [];
 
-function attributesOf(schema: Schema) {
+/** Attributes in WGSL syntax, e.g. `@builtin(position)`, or an empty string. */
+export function attributesOf(schema: unknown): string {
+  if (!isSchema(schema)) return '';
   return attribsOf(schema)
     .map(({ type, params }) => (params.length ? `${type}(${params.join(', ')})` : type))
     .join(' ');

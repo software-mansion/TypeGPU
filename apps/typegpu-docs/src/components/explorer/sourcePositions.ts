@@ -22,6 +22,8 @@ export interface LocatedFunction {
   externalNames: Set<string>;
   /** Whether the source gives the function no name of its own, as with arrow functions. */
   anonymous: boolean;
+  /** Character ranges of the parameters in the source, type annotations included. */
+  params: Range[];
 }
 
 const isFunction = (node: BabelNode) =>
@@ -75,6 +77,9 @@ export function locateFunctions(source: string): LocatedFunction[] {
         anonymous:
           node.type === 'ArrowFunctionExpression' ||
           (node.type === 'FunctionExpression' && !node.id),
+        params: (node as { params: BabelNode[] }).params.flatMap((param) =>
+          param.start != null && param.end != null ? [[param.start, param.end] as const] : [],
+        ),
       });
     } catch {
       // Plain JavaScript functions may use syntax that has no shader equivalent.

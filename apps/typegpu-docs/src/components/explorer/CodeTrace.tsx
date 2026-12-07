@@ -792,6 +792,8 @@ export default function CodeTrace({
                 <strong>{hover.node.label}</strong>
                 {hover.node.step > step ? (
                   <span>not resolved yet · {hover.node.kind}</span>
+                ) : hover.node.kind === 'parameter' ? (
+                  <span>type: {hover.node.dataType ?? 'unknown'}</span>
                 ) : hover.node.kind === 'expression' ? (
                   <>
                     <span>type: {hover.node.dataType ?? 'unknown'}</span>

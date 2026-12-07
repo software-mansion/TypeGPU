@@ -12,6 +12,7 @@ import {
 import { NodeTypeCatalog } from '../../../../../packages/tinyest/src/index.ts';
 import type { LocatedFunction, Range } from './sourcePositions.ts';
 import {
+  attributesOf,
   isStructSchema,
   TypeCatalog,
   typeText,
@@ -27,7 +28,7 @@ export type Target = 'wgsl' | 'glsl';
 export interface TraceNode {
   id: number;
   parent: number | null;
-  kind: 'function' | 'block' | 'statement' | 'expression';
+  kind: 'function' | 'parameter' | 'block' | 'statement' | 'expression';
   label: string;
   node: string;
   output: string;
@@ -228,6 +229,32 @@ function inspectable(Base: typeof WgslGenerator) {
       }
     }
 
+    /**
+     * Arguments are settled before the body is generated, so each parameter gets a step of its
+     * own up front, turning its TypeScript into the WGSL parameter it became.
+     */
+    #parameters(fnId: number, located: LocatedFunction, options: FunctionDefinitionOptions) {
+      const offset = located.range[0];
+      located.params.forEach(([start, end], index) => {
+        const arg = options.args[index];
+        if (!arg) return;
+        const type = this.types.describe(arg.decoratedType);
+        const attributes = attributesOf(arg.decoratedType);
+        this.nodes.push({
+          id: this.nodes.length,
+          parent: fnId,
+          kind: 'parameter',
+          label: arg.name,
+          node: this.#source.slice(start, end),
+          output: `${attributes ? `${attributes} ` : ''}${arg.name}: ${typeText(type, this.types.structs)}`,
+          type,
+          step: ++this.#step,
+          fn: fnId,
+          range: [start - offset, end - offset],
+        });
+      });
+    }
+
     /** The name the build plugin gave whatever is being resolved, found from the inside out. */
     #assignedName() {
       for (let index = this.#resolving.length - 1; index >= 0; index--) {
@@ -322,6 +349,7 @@ function inspectable(Base: typeof WgslGenerator) {
               ...(assignedName && { assignedName }),
             });
           }
+          if (located) this.#parameters(id, located, options);
           this.#frames.push({ id, located });
           try {
             return super.functionDefinition(located ? { ...options, body: located.body } : options);
