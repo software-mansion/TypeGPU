@@ -6,6 +6,13 @@ import {
 
 import { NodeTypeCatalog } from '../../../../../packages/tinyest/src/index.ts';
 import type { LocatedFunction, Range } from './sourcePositions.ts';
+import {
+  isStructSchema,
+  TypeCatalog,
+  typeText,
+  type TraceStruct,
+  type TypeToken,
+} from './types.ts';
 
 const nodeNames = Object.fromEntries(
   Object.entries(NodeTypeCatalog).map(([name, id]) => [id, name]),
@@ -19,8 +26,14 @@ export interface TraceNode {
   label: string;
   node: string;
   output: string;
+  /** The snippet's type in WGSL syntax, with struct names inline. */
   dataType?: string;
+  /** The same type, with structs as references into `TraceResult.structs`. */
+  type?: TypeToken[];
   origin?: string;
+  possibleSideEffects?: boolean;
+  /** Set when the snippet's value is a struct schema itself, e.g. a constructor reference. */
+  structRef?: number;
   step: number;
   /** The function this node was generated within, if its source could be located. */
   fn?: number;
@@ -44,6 +57,7 @@ export interface TraceResult {
   code: string;
   nodes: TraceNode[];
   functions: TraceFunction[];
+  structs: TraceStruct[];
   exports: string[];
 }
 
@@ -90,6 +104,7 @@ function inspectable(Base: typeof WgslGenerator) {
   return class extends Base {
     readonly nodes: TraceNode[] = [];
     readonly functions: TraceFunction[] = [];
+    readonly types = new TypeCatalog();
     #stack: number[] = [];
     #frames: FunctionFrame[] = [];
     #step = 0;
@@ -110,6 +125,7 @@ function inspectable(Base: typeof WgslGenerator) {
       const addDeclaration = ctx.addDeclaration.bind(ctx);
       ctx.resolve = (item, schema) => {
         const result = resolve(item, schema);
+        this.types.noteDeclaredName(item, result.value);
         if (/^\w+$/.test(result.value)) {
           // Attribute the name to nodes whose value was this item, and to the node being
           // generated, since some values (e.g. 'use gpu' functions) get wrapped before resolving.
@@ -135,6 +151,10 @@ function inspectable(Base: typeof WgslGenerator) {
 
     /** Fills in data that's only known once resolution is complete. */
     finish() {
+      // Struct names are only final once they're declared.
+      for (const node of this.nodes) {
+        if (node.type) node.dataType = typeText(node.type, this.types.structs);
+      }
       const parentOf = (node: TraceNode) =>
         node.parent === null ? undefined : this.nodes[node.parent];
       const firstChild = new Map<number, number>();
@@ -182,7 +202,9 @@ function inspectable(Base: typeof WgslGenerator) {
       kind: TraceNode['kind'],
       node: unknown,
       run: () => T,
-      describe: (value: T) => Pick<TraceNode, 'output' | 'dataType' | 'origin'>,
+      describe: (
+        value: T,
+      ) => Pick<TraceNode, 'output' | 'type' | 'origin' | 'possibleSideEffects' | 'structRef'>,
       label?: string,
     ): T {
       if (this.nodes.length >= 5000)
@@ -289,8 +311,10 @@ function inspectable(Base: typeof WgslGenerator) {
           // Do not resolve values for inspection: doing so would alter the trace and
           // can register dependencies that the generator would otherwise prune.
           output: displayValue(value.value),
-          dataType: typeof value.dataType === 'symbol' ? 'unknown' : value.dataType.type,
+          type: this.types.describe(value.dataType),
           origin: value.origin,
+          possibleSideEffects: value.possibleSideEffects,
+          structRef: isStructSchema(value.value) ? this.types.structId(value.value) : undefined,
         }),
       );
     }

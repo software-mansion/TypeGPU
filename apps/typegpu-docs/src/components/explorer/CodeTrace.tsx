@@ -2,6 +2,7 @@ import { ArrowRight } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { TraceFunction, TraceNode } from './trace.ts';
 import type { Range } from './sourcePositions.ts';
+import type { TraceStruct } from './types.ts';
 
 type RangedNode = TraceNode & { range: Range };
 const hasRange = (node: TraceNode): node is RangedNode => node.range !== undefined;
@@ -102,6 +103,9 @@ export default function CodeTrace({
   step,
   selected,
   onSelect,
+  structs,
+  openStruct,
+  onOpenStruct,
   onJump,
 }: {
   fn: TraceFunction;
@@ -110,6 +114,10 @@ export default function CodeTrace({
   step: number;
   selected: number | undefined;
   onSelect: (node: TraceNode) => void;
+  structs: TraceStruct[];
+  /** The struct whose details are open, if any. */
+  openStruct: number | undefined;
+  onOpenStruct: (id: number) => void;
   /** Moves the timeline to where a resource's own resolution happens. */
   onJump: (fn: TraceFunction) => void;
 }) {
@@ -118,38 +126,55 @@ export default function CodeTrace({
   const [hover, setHover] = useState<Hover>();
   const [activeExternal, setActiveExternal] = useState<string>();
 
-  const { source, root, children, parentOf, externals } = useMemo(() => {
-    const { text, map } = dedent(fn.source);
-    const own = nodes
-      .filter((node): node is RangedNode => node.fn === fn.id && hasRange(node))
-      .map((node) => ({ ...node, range: [map(node.range[0]), map(node.range[1])] as const }))
-      // Outer nodes first. Nodes covering the same characters nest by resolution order.
-      .toSorted((a, b) => a.range[0] - b.range[0] || b.range[1] - a.range[1] || b.step - a.step);
-    const childMap = new Map<number, RangedNode[]>();
-    const parents = new Map<number, number>();
-    const stack: RangedNode[] = [];
-    const contains = (outer: RangedNode | undefined, [start, end]: Range) =>
-      outer !== undefined && start >= outer.range[0] && end <= outer.range[1];
-    for (const node of own) {
-      while (stack.length && !contains(stack.at(-1), node.range)) {
-        stack.pop();
+  const { source, root, children, parentOf, externals, externalStructs, usedStructs } =
+    useMemo(() => {
+      const { text, map } = dedent(fn.source);
+      const own = nodes
+        .filter((node): node is RangedNode => node.fn === fn.id && hasRange(node))
+        .map((node) => ({ ...node, range: [map(node.range[0]), map(node.range[1])] as const }))
+        // Outer nodes first. Nodes covering the same characters nest by resolution order.
+        .toSorted((a, b) => a.range[0] - b.range[0] || b.range[1] - a.range[1] || b.step - a.step);
+      const childMap = new Map<number, RangedNode[]>();
+      const parents = new Map<number, number>();
+      const stack: RangedNode[] = [];
+      const contains = (outer: RangedNode | undefined, [start, end]: Range) =>
+        outer !== undefined && start >= outer.range[0] && end <= outer.range[1];
+      for (const node of own) {
+        while (stack.length && !contains(stack.at(-1), node.range)) {
+          stack.pop();
+        }
+        const parent = stack.at(-1);
+        if (parent) {
+          parents.set(node.id, parent.id);
+          childMap.set(parent.id, [...(childMap.get(parent.id) ?? []), node]);
+        }
+        stack.push(node);
       }
-      const parent = stack.at(-1);
-      if (parent) {
-        parents.set(node.id, parent.id);
-        childMap.set(parent.id, [...(childMap.get(parent.id) ?? []), node]);
+      const names = [...new Set(own.flatMap((node) => (node.external ? [node.external] : [])))];
+      // Externals that are struct schemas open the struct, as do the structs any snippet is typed
+      // with. Those already shown as an external don't get a second cloud.
+      const structOf = new Map<string, number>();
+      for (const node of own) {
+        if (node.external && node.structRef !== undefined)
+          structOf.set(node.external, node.structRef);
       }
-      stack.push(node);
-    }
-    const names = [...new Set(own.flatMap((node) => (node.external ? [node.external] : [])))];
-    return {
-      source: text,
-      root: own.find((node) => node.id === fn.id),
-      children: childMap,
-      parentOf: parents,
-      externals: names,
-    };
-  }, [nodes, fn]);
+      const covered = new Set(structOf.values());
+      const used = new Set<number>();
+      for (const node of own) {
+        for (const token of node.type ?? []) {
+          if (typeof token !== 'string' && !covered.has(token.struct)) used.add(token.struct);
+        }
+      }
+      return {
+        externalStructs: structOf,
+        usedStructs: [...used],
+        source: text,
+        root: own.find((node) => node.id === fn.id),
+        children: childMap,
+        parentOf: parents,
+        externals: names,
+      };
+    }, [nodes, fn]);
 
   const render = (node: RangedNode): ReactNode => {
     const [start, end] = node.range;
@@ -323,16 +348,18 @@ export default function CodeTrace({
           }}
           onMouseLeave={() => setHover(undefined)}
         >
-          {externals.length > 0 && (
+          {externals.length + usedStructs.length > 0 && (
             <div className="resources" aria-label="External resources">
               {externals.map((name) => {
                 const target = resolvedAt.get(name);
+                const struct = externalStructs.get(name);
                 const live = liveExternals.has(name);
                 const props = {
                   className: [
                     'resource',
-                    target && 'jumpable',
-                    activeExternal === name && 'linked',
+                    (target || struct !== undefined) && 'jumpable',
+                    (activeExternal === name || (struct !== undefined && struct === openStruct)) &&
+                      'linked',
                     !live && 'gone',
                   ]
                     .filter(Boolean)
@@ -354,15 +381,36 @@ export default function CodeTrace({
                     {name}
                     <ArrowRight size={12} aria-hidden="true" />
                   </button>
+                ) : struct !== undefined ? (
+                  <button
+                    key={name}
+                    type="button"
+                    {...props}
+                    disabled={!live}
+                    title={`Show the layout of ${name}`}
+                    onClick={() => onOpenStruct(struct)}
+                  >
+                    <span className="resource-kind">struct</span>
+                    {name}
+                  </button>
                 ) : (
                   <span key={name} {...props}>
                     {name}
                   </span>
                 );
               })}
-              <span className={`resources-note ${liveExternals.size ? '' : 'gone'}`}>
-                resolved separately
-              </span>
+              {usedStructs.map((id) => (
+                <button
+                  key={`struct:${id}`}
+                  type="button"
+                  className={`resource jumpable ${openStruct === id ? 'linked' : ''}`}
+                  title={`Show the layout of ${structs[id]?.name}`}
+                  onClick={() => onOpenStruct(id)}
+                >
+                  <span className="resource-kind">struct</span>
+                  {structs[id]?.name}
+                </button>
+              ))}
             </div>
           )}
           <pre className="code-trace-source">

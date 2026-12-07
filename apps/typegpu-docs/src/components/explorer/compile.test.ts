@@ -129,4 +129,21 @@ describe('shader explorer', () => {
       'Unsupported import',
     );
   });
+  it('describes structs used by snippets, with their memory layout', () => {
+    const result = compile(samples['Particle update'], 'wgsl');
+    const particle = result.structs.find((struct) => struct.name === 'Particle');
+    const system = result.structs.find((struct) => struct.name === 'SystemData');
+    expect(particle).toMatchObject({ size: 32, align: 16 });
+    expect(
+      particle?.fields.map(({ name, offset, size, padding }) => [name, offset, size, padding]),
+    ).toEqual([
+      ['position', 0, 12, 4],
+      ['velocity', 16, 12, 4],
+    ]);
+    expect(system?.fields[0].type).toEqual(['array<', { struct: particle?.id }, ', 100>']);
+    const data = result.nodes.find((node) => node.label === 'data' && node.type?.length);
+    expect(data?.dataType).toMatch(/SystemData/);
+    expect(result.nodes.some((node) => node.structRef === particle?.id)).toBe(true);
+    expect(result.nodes.some((node) => node.possibleSideEffects === true)).toBe(true);
+  });
 });

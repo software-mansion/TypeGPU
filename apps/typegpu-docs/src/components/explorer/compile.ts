@@ -69,6 +69,7 @@ export function compile(source: string, target: Target): TraceResult {
     code,
     nodes: generator.nodes,
     functions: generator.functions,
+    structs: generator.types.structs,
     exports: Object.keys(exports),
   };
 }

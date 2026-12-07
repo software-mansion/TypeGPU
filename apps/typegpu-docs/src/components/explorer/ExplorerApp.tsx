@@ -4,6 +4,7 @@ import ExplorerEditor from './ExplorerEditor.tsx';
 import TraceView, { type TraceMode } from './TraceView.tsx';
 import type { CompileResponse } from './compiler.worker.ts';
 import type { Target, TraceFunction, TraceNode } from './trace.ts';
+import type { TraceStruct } from './types.ts';
 import { typescriptSamples, wgslSamples } from './samples.ts';
 import { transpileFormats, transpileWgsl, type TranspileFormat } from './transpile.ts';
 // oxlint-disable-next-line import/no-unassigned-import -- Page-scoped styles.
@@ -31,6 +32,7 @@ interface Result {
   code: string;
   nodes: TraceNode[];
   functions: TraceFunction[];
+  structs: TraceStruct[];
   exports: string[];
 }
 
@@ -84,6 +86,7 @@ export default function ExplorerApp() {
         code,
         nodes: [],
         functions: [],
+        structs: [],
         exports: [],
       });
       return;
@@ -180,6 +183,7 @@ export default function ExplorerApp() {
           key={`${result.target}:${result.source}`}
           nodes={result.nodes}
           functions={result.functions}
+          structs={result.structs}
           mode={traceMode}
           onModeChange={setTraceMode}
         />

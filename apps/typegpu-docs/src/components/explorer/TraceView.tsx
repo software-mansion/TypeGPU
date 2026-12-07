@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play, RotateCcw } from 'lucide-react';
 import CodeTrace from './CodeTrace.tsx';
 import TraceTree from './TraceTree.tsx';
+import { StructInspector, TypeView } from './StructView.tsx';
 import type { TraceFunction, TraceNode } from './trace.ts';
+import type { TraceStruct } from './types.ts';
 
 export type TraceMode = 'tree' | 'code';
 
@@ -13,17 +15,22 @@ export type TraceMode = 'tree' | 'code';
 export default function TraceView({
   nodes,
   functions,
+  structs,
   mode,
   onModeChange,
 }: {
   nodes: TraceNode[];
   functions: TraceFunction[];
+  structs: TraceStruct[];
   mode: TraceMode;
   onModeChange: (mode: TraceMode) => void;
 }) {
   const [step, setStep] = useState(0);
   const [selectedId, setSelectedId] = useState<number>();
   const [playing, setPlaying] = useState(false);
+  /** A struct opened from a type or a cloud, shown in place of the selected node. */
+  const [structId, setStructId] = useState<number>();
+  const [nodeJson, setNodeJson] = useState<{ x: number; y: number }>();
 
   const timeline = useMemo(() => nodes.toSorted((a, b) => a.step - b.step), [nodes]);
   const total = timeline.length;
@@ -37,7 +44,10 @@ export default function TraceView({
   const select = (node: TraceNode) => {
     setPlaying(false);
     setSelectedId(node.id);
+    setStructId(undefined);
   };
+  const openStruct = (id: number) => setStructId(id);
+  const openedStruct = structId === undefined ? undefined : structs[structId];
 
   useEffect(() => {
     if (!playing) return;
@@ -132,6 +142,9 @@ export default function TraceView({
             step={step}
             selected={selected?.id}
             onSelect={select}
+            structs={structs}
+            openStruct={structId}
+            onOpenStruct={openStruct}
             onJump={(target) => {
               // Stop just before the function's first node, with the function itself selected.
               const first = Math.min(
@@ -148,30 +161,107 @@ export default function TraceView({
           </div>
         )}
       </div>
-      {selected && (
-        <aside className="node-inspector" aria-label="Selected node">
-          <div className="inspector-heading">
-            <strong>{selected.label}</strong>
-            <span className="muted">{selected.kind}</span>
-            <code className="inspector-node" title={selected.node}>
-              {selected.node}
-            </code>
-            {step !== selected.step && (
-              <button onClick={() => seek(selected.step)}>
-                Jump to this step <ArrowRight size={13} />
-              </button>
-            )}
-          </div>
-          <div className="inspector-label">
-            {selected.kind === 'expression' ? 'Snippet value' : 'Generated code'}
-            <span>
-              {[selected.dataType, selected.origin && `origin: ${selected.origin}`]
-                .filter(Boolean)
-                .join(' · ')}
-            </span>
-          </div>
-          <pre className="inspector-result">{selected.output || '(empty, no code emitted)'}</pre>
+      {openedStruct ? (
+        <aside className="node-inspector" aria-label="Selected struct">
+          <StructInspector
+            struct={openedStruct}
+            structs={structs}
+            backLabel={selected?.label}
+            onBack={() => setStructId(undefined)}
+            onOpenStruct={openStruct}
+          />
         </aside>
+      ) : (
+        selected && (
+          <aside className="node-inspector" aria-label="Selected node">
+            <div className="inspector-heading">
+              <strong
+                className="inspector-name"
+                tabIndex={0}
+                aria-describedby="inspector-node-json"
+                onMouseEnter={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setNodeJson({ x: rect.left, y: rect.bottom + 6 });
+                }}
+                onFocus={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setNodeJson({ x: rect.left, y: rect.bottom + 6 });
+                }}
+                onMouseLeave={() => setNodeJson(undefined)}
+                onBlur={() => setNodeJson(undefined)}
+              >
+                {selected.label}
+              </strong>
+              {nodeJson && (
+                <code
+                  id="inspector-node-json"
+                  className="inspector-node"
+                  role="tooltip"
+                  style={{ left: nodeJson.x, top: nodeJson.y }}
+                >
+                  {selected.node}
+                </code>
+              )}
+              {step !== selected.step && (
+                <button onClick={() => seek(selected.step)}>
+                  Jump to this step <ArrowRight size={13} />
+                </button>
+              )}
+            </div>
+            {selected.kind === 'expression' ? (
+              <table className="inspector-table">
+                <thead>
+                  <tr>
+                    <th>Value</th>
+                    <th>Type</th>
+                    <th>Extra</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      <pre className="inspector-result">{selected.output || '(empty)'}</pre>
+                    </td>
+                    <td>
+                      <code className="inspector-type">
+                        <TypeView
+                          tokens={selected.type}
+                          structs={structs}
+                          onOpenStruct={openStruct}
+                        />
+                      </code>
+                    </td>
+                    <td>
+                      <dl className="inspector-extra">
+                        <div>
+                          <dt>origin</dt>
+                          <dd>{selected.origin ?? 'unknown'}</dd>
+                        </div>
+                        <div>
+                          <dt>side effects</dt>
+                          <dd>
+                            {selected.possibleSideEffects === undefined
+                              ? 'unknown'
+                              : selected.possibleSideEffects
+                                ? 'possible'
+                                : 'none'}
+                          </dd>
+                        </div>
+                      </dl>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            ) : (
+              <>
+                <div className="inspector-label">Generated code</div>
+                <pre className="inspector-result">
+                  {selected.output || '(empty, no code emitted)'}
+                </pre>
+              </>
+            )}
+          </aside>
+        )
       )}
     </div>
   );

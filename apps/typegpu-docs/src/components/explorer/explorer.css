@@ -417,13 +417,10 @@
 .explorer .resource.jumpable:disabled {
   opacity: 0;
 }
-.resources-note {
-  font-size: 11px;
+.resource-kind {
+  margin-right: 6px;
+  font-size: 10px;
   color: var(--muted);
-  transition: opacity 500ms ease;
-}
-.resources-note.gone {
-  opacity: 0;
 }
 .resource-links {
   position: absolute;
@@ -522,7 +519,6 @@
     animation: none;
   }
   .resource,
-  .resources-note,
   .resource-links path {
     transition: none;
   }
@@ -657,19 +653,166 @@
 .inspector-heading > :is(strong, .muted) {
   flex-shrink: 0;
 }
+.inspector-name {
+  cursor: help;
+  text-decoration: underline dotted var(--muted);
+  text-underline-offset: 3px;
+}
+/* The raw tinyest node, shown only while hovering the node's name. */
 .explorer .inspector-node {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  position: fixed;
+  z-index: 20;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 12%);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-size: 11px;
   color: var(--muted);
+  pointer-events: none;
 }
 .explorer .inspector-heading button {
   flex-shrink: 0;
+  margin-left: auto;
   font-size: 11px;
   padding: 5px 7px;
+}
+.explorer .inspector-heading .inspector-back {
+  margin-left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.inspector-table {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 11px;
+}
+.inspector-table th {
+  padding: 0 10px 6px 0;
+  text-align: left;
+  font-weight: normal;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.inspector-table td {
+  padding: 8px 10px 0 0;
+  vertical-align: top;
+}
+.inspector-table th:first-child {
+  width: 45%;
+}
+.explorer .inspector-table pre {
+  margin: 0;
+}
+.explorer .inspector-type {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.inspector-extra {
+  margin: 0;
+}
+.inspector-extra > div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  padding: 2px 0;
+}
+.inspector-extra > div + div {
+  border-top: 1px dashed var(--line);
+}
+.inspector-extra dt {
+  color: var(--muted);
+}
+.inspector-extra dd {
+  margin: 0;
+  font-family: 'JetBrains Mono', monospace;
+}
+.explorer button.type-struct {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.explorer button.type-struct:hover {
+  text-decoration-style: solid;
+}
+.struct-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 18px;
+}
+.explorer .struct-definition {
+  margin: 0;
+}
+.layout-bar {
+  display: flex;
+  height: 22px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+  font:
+    10px 'JetBrains Mono',
+    monospace;
+}
+.layout-bar > span {
+  flex-basis: 0;
+  min-width: 2px;
+  padding: 0 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+  line-height: 20px;
+  background: var(--tint);
+  color: var(--accent);
+}
+.layout-bar > span + span {
+  border-left: 1px solid var(--surface);
+}
+.layout-bar > span.padding {
+  padding: 0;
+  background: repeating-linear-gradient(-45deg, transparent 0 3px, var(--line) 3px 5px);
+}
+.layout-table {
+  width: 100%;
+  border-collapse: collapse;
+  font:
+    11px 'JetBrains Mono',
+    monospace;
+}
+.layout-table th {
+  text-align: left;
+  font:
+    11px Aeonik,
+    sans-serif;
+  color: var(--muted);
+  padding: 0 10px 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.layout-table td {
+  padding: 3px 10px 3px 0;
+  vertical-align: top;
+}
+.layout-table th:not(:nth-child(2)),
+.layout-table td:not(:nth-child(2)) {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+.layout-table tr.padding td {
+  color: var(--muted);
+  font-style: italic;
 }
 .inspector-label {
   display: flex;
@@ -700,6 +843,9 @@
     flex-direction: column;
   }
   .explorer-workspace {
+    grid-template-columns: 1fr;
+  }
+  .struct-details {
     grid-template-columns: 1fr;
   }
   .explorer-panel {
