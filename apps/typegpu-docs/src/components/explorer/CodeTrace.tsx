@@ -472,16 +472,26 @@ export default function CodeTrace({
     }
     const box = container.getBoundingClientRect();
     const topOf = (element: Element) => element.getBoundingClientRect().top - box.top;
+    // Frames line up by their code rather than their edges. A focused function has its clouds
+    // above the code while a caller only has a label, so matching edges would make code jump.
+    const codeTopOf = (frame: Element) => topOf(frame.querySelector('.code-trace-source') ?? frame);
     if (before && (pushed || popped) && animate) {
       const timing = { duration: FRAME_DURATION, easing: FRAME_EASING };
       for (const [id, element] of frames) {
         const from = before.tops.get(id);
-        const offset = from === undefined ? 0 : from - topOf(element);
+        if (from === undefined) continue;
+        const offset = from - codeTopOf(element);
         if (offset) {
           element.animate(
             [{ transform: `translateY(${offset}px)` }, { transform: 'none' }],
             timing,
           );
+        }
+        // What surrounds the code changes along with the frame's role, so it fades in.
+        for (const extra of element.querySelectorAll(
+          ':scope > .resources, :scope > .resource-links, :scope > .call-frame-label',
+        )) {
+          extra.animate([{ opacity: 0 }, { opacity: 1 }], timing);
         }
       }
       if (pushed) {
@@ -506,7 +516,7 @@ export default function CodeTrace({
       }
     }
     const focused = frames.get(fn.id);
-    const tops = new Map([...frames].map(([id, element]) => [id, topOf(element)]));
+    const tops = new Map([...frames].map(([id, element]) => [id, codeTopOf(element)]));
     if (focused) {
       previous.current = {
         focus: fn.id,
