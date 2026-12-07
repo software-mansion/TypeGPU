@@ -119,15 +119,6 @@ export default function TraceView({
           {step} / {total}
         </span>
       </div>
-      <div className="trace-caption">
-        <span role="status">
-          {step === total
-            ? 'All nodes resolved'
-            : step === 0
-              ? 'Step through generation, or select a node to inspect it'
-              : `${current?.label} resolved`}
-        </span>
-      </div>
       <div className="trace-body">
         {shownFunction ? (
           <CodeTrace

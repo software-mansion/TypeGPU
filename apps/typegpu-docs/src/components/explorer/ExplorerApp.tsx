@@ -27,7 +27,7 @@ const viewLabels: Record<View, string> = {
 interface Result {
   input: Input;
   target: Target;
-  /** The input the result was produced from, used to flag stale output. */
+  /** The input the result was produced from, used to reset the trace when it changes. */
   source: string;
   code: string;
   nodes: TraceNode[];
@@ -156,7 +156,6 @@ export default function ExplorerApp() {
         ? transpiled?.output
         : undefined;
   const samples = inputs.find((entry) => entry.id === input)?.samples ?? {};
-  const stale = result && result.source !== source;
 
   const renderOutput = () => {
     if (busy) {
@@ -367,16 +366,6 @@ export default function ExplorerApp() {
           </div>
           <div className="panel-body" role="tabpanel" aria-label={viewLabels[effectiveView]}>
             {renderOutput()}
-          </div>
-          <div className="panel-footnote" role="status">
-            {stale
-              ? 'Input changed · run to update'
-              : result?.input === 'typescript'
-                ? `${result.exports.join(', ')} · ${result.nodes.length} generation steps`
-                : result
-                  ? 'Compiled by naga'
-                  : 'Runs locally in your browser'}
-            {effectiveTarget === 'glsl' && ' · GLSL neutral stage'}
           </div>
         </section>
       </div>

@@ -286,16 +286,6 @@
   min-width: 65px;
   text-align: right;
 }
-.trace-caption {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 17px;
-  font-size: 12px;
-  color: var(--muted);
-  border-bottom: 1px solid var(--line);
-  flex-shrink: 0;
-}
 
 /* Code trace: the TypeScript source, rewritten into shader code as resolution goes on. */
 .code-trace {
