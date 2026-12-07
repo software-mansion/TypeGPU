@@ -1,3 +1,4 @@
+import { validateProp } from '../nameUtils.ts';
 import { getName, setName } from '../shared/meta.ts';
 import { $internal } from '../shared/symbols.ts';
 import type { AnyData, Unstruct } from './dataTypes.ts';
@@ -28,6 +29,13 @@ import { schemaCallWrapper } from './schemaCallWrapper.ts';
 export function unstruct<TProps extends Record<string, AnyData>>(
   properties: TProps,
 ): Unstruct<TProps> {
+  for (const key of Object.keys(properties)) {
+    const result = validateProp(key);
+    if (!result.success) {
+      throw new Error(`Invalid property key '${key}'${result.error ? `: ${result.error}` : ''}`);
+    }
+  }
+
   // In the schema call, create and return a deep copy
   // by wrapping all the values in corresponding schema calls.
   const unstructSchema = (instanceProps?: TProps) =>
