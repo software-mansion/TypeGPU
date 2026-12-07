@@ -339,6 +339,7 @@
 }
 .code-trace-content {
   position: relative;
+  z-index: 1;
   box-sizing: border-box;
   padding: 20px 24px 28px;
   background: var(--surface);
@@ -376,11 +377,14 @@
   outline-offset: 2px;
   border-radius: 2px;
 }
-/* A function that just returned, fading out over its caller as it slides back up. */
+/*
+ * A function that just returned, fading out as its caller slides back up. It stays behind the
+ * caller, so the caller is seen arriving rather than appearing once the function has faded.
+ */
 .frame-ghost {
   position: absolute;
   left: 0;
-  z-index: 2;
+  z-index: 0;
   pointer-events: none;
 }
 .resources {

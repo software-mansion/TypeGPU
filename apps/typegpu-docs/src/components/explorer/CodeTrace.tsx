@@ -44,7 +44,8 @@ function roundedPath(points: [number, number][]) {
   return `${path} L ${lx} ${ly}`;
 }
 
-const FRAME_EASING = 'cubic-bezier(0.2, 0.7, 0.2, 1)';
+// Ease in and out, so frames start moving gently instead of jumping into motion.
+const FRAME_EASING = 'cubic-bezier(0.65, 0, 0.35, 1)';
 const FRAME_DURATION = 420;
 
 const isComptime = (node: TraceNode) =>
