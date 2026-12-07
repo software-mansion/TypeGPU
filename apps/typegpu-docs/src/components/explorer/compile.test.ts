@@ -5,8 +5,8 @@ import { tgpu } from 'typegpu';
 import { WgslGenerator } from 'typegpu/~internal';
 import { glOptions } from '@typegpu/gl';
 
-// Mutable storage bindings have no counterpart in the GLSL backend.
-const wgslOnlySamples = new Set(['Particle update']);
+// Storage bindings have no counterpart in the GLSL backend.
+const wgslOnlySamples = new Set(['Particle update', 'Draw commands']);
 
 describe('shader explorer', () => {
   for (const target of ['wgsl', 'glsl'] as const) {
