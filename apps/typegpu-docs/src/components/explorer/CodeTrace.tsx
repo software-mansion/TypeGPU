@@ -464,6 +464,9 @@ export default function CodeTrace({
     snapshot: { element: HTMLElement; top: number; width: number };
   }>(undefined);
   const holdTimer = useRef<number>(undefined);
+  /** Animations started for moving along the stack, so they can be cut short. */
+  const running = useRef<Animation[]>([]);
+  const lastStep = useRef(step);
   const callersKey = callers.map((entry) => entry.id).join(',');
   useLayoutEffect(() => {
     const container = stack.current;
@@ -493,14 +496,21 @@ export default function CodeTrace({
     const before = previous.current;
     const pushed = before !== undefined && before.focus !== fn.id && ids.includes(before.focus);
     const popped = before !== undefined && before.focus !== fn.id && before.callers.includes(fn.id);
-    if (before && (pushed || popped)) {
-      // Start from a clean slate, so movements don't stack up when stepping quickly.
-      for (const running of container.getAnimations({ subtree: true })) running.cancel();
+    // Any change of step cuts a movement short, jumping to where it was headed. Scrubbing
+    // would otherwise be held up by the pulse before every call.
+    if (step !== lastStep.current) {
+      lastStep.current = step;
+      for (const animation of running.current) animation.finish();
+      running.current = [];
       for (const ghost of container.querySelectorAll('.frame-ghost')) ghost.remove();
       for (const held of container.querySelectorAll('.holding')) held.classList.remove('holding');
       window.clearTimeout(holdTimer.current);
-      container.parentElement?.scrollTo({ top: 0 });
     }
+    if (before && (pushed || popped)) container.parentElement?.scrollTo({ top: 0 });
+    const track = (animation: Animation | undefined) => {
+      if (animation) running.current.push(animation);
+      return animation;
+    };
     if (before && (pushed || popped) && !prefersReducedMotion()) {
       const hold = pushed ? CALL_HOLD : 0;
       const timing = {
@@ -514,25 +524,29 @@ export default function CodeTrace({
         if (from === undefined) continue;
         const offset = from - codeTopOf(element);
         if (offset) {
-          element.animate(
-            [{ transform: `translateY(${offset}px)` }, { transform: 'none' }],
-            timing,
+          track(
+            element.animate(
+              [{ transform: `translateY(${offset}px)` }, { transform: 'none' }],
+              timing,
+            ),
           );
         }
         // What surrounds the code changes along with the frame's role, so it fades in.
         for (const extra of element.querySelectorAll(
           ':scope > .resources, :scope > .resource-links, :scope > .call-frame-label',
         )) {
-          extra.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+          track(extra.animate([{ opacity: 0 }, { opacity: 1 }], timing));
         }
       }
       if (pushed) {
-        frames.get(fn.id)?.animate(
-          [
-            { opacity: 0, transform: 'translateY(-16px)' },
-            { opacity: 1, transform: 'none' },
-          ],
-          timing,
+        track(
+          frames.get(fn.id)?.animate(
+            [
+              { opacity: 0, transform: 'translateY(-16px)' },
+              { opacity: 1, transform: 'none' },
+            ],
+            timing,
+          ),
         );
         // The caller stays at full strength while its call site pulses, then dims as it moves.
         const caller = frames.get(before.focus);
@@ -542,13 +556,15 @@ export default function CodeTrace({
           holdTimer.current = window.setTimeout(() => caller.classList.remove('holding'), hold);
           const ink = getComputedStyle(container).getPropertyValue('--ink').trim();
           const flash = `color-mix(in srgb, ${ink} 28%, transparent)`;
-          site.animate(
-            [
-              { backgroundColor: 'transparent' },
-              { backgroundColor: flash },
-              { backgroundColor: 'transparent' },
-            ],
-            { duration: CALL_HOLD / PULSES, iterations: PULSES, easing: 'ease-in-out' },
+          track(
+            site.animate(
+              [
+                { backgroundColor: 'transparent' },
+                { backgroundColor: flash },
+                { backgroundColor: 'transparent' },
+              ],
+              { duration: CALL_HOLD / PULSES, iterations: PULSES, easing: 'ease-in-out' },
+            ),
           );
         }
       } else {
@@ -557,11 +573,12 @@ export default function CodeTrace({
         ghost.removeAttribute('data-frame');
         Object.assign(ghost.style, { top: `${top}px`, width: `${width}px` });
         container.append(ghost);
-        ghost.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(-16px)' }], {
-          duration: FRAME_DURATION * 0.7,
-          easing: FRAME_EASING,
-          fill: 'forwards',
-        }).onfinish = () => ghost.remove();
+        const fade = ghost.animate(
+          [{ opacity: 1 }, { opacity: 0, transform: 'translateY(-16px)' }],
+          { duration: FRAME_DURATION * 0.7, easing: FRAME_EASING, fill: 'forwards' },
+        );
+        fade.onfinish = () => ghost.remove();
+        track(fade);
       }
     }
     const focused = frames.get(fn.id);
