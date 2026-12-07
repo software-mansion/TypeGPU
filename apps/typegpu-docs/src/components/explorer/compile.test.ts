@@ -186,4 +186,21 @@ describe('shader explorer', () => {
       expect(body.every((node) => node.step > param.step)).toBe(true);
     }
   });
+  it('quotes string constants, unlike generated code', () => {
+    const result = compile(
+      `import tgpu, { d } from 'typegpu';
+      const target: string = 'wgsl';
+      export const pick = tgpu.fn([d.f32], d.f32)((value) => {
+        'use gpu';
+        if (target === 'glsl') {
+          return 1 - value;
+        }
+        return value;
+      });`,
+      'wgsl',
+    );
+    expect(result.nodes.find((node) => node.label === 'target')?.output).toBe('"wgsl"');
+    const value = result.nodes.find((node) => node.kind === 'expression' && node.label === 'value');
+    expect(value?.output).toBe('value');
+  });
 });

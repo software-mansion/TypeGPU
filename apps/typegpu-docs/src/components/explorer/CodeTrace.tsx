@@ -48,8 +48,8 @@ function roundedPath(points: [number, number][]) {
 const FRAME_EASING = 'cubic-bezier(0.65, 0, 0.35, 1)';
 const FRAME_DURATION = 420;
 /** How long a call site pulses before its caller moves down into the stack. */
-const CALL_HOLD = 1000;
-const PULSES = 4;
+export const CALL_HOLD = 1000;
+export const PULSES = 4;
 /** How long going into a call takes, from the first pulse until the callee is in place. */
 export const CALL_ANIMATION = CALL_HOLD + FRAME_DURATION;
 

@@ -397,7 +397,12 @@ function inspectable(Base: typeof WgslGenerator) {
         (value) => ({
           // Do not resolve values for inspection: doing so would alter the trace and
           // can register dependencies that the generator would otherwise prune.
-          output: displayValue(value.value),
+          // Generated code always has a WGSL type. A string without one is a JS string
+          // constant, so it's quoted to tell it apart from code.
+          output:
+            typeof value.value === 'string' && typeof value.dataType === 'symbol'
+              ? JSON.stringify(value.value)
+              : displayValue(value.value),
           type: this.types.describe(value.dataType),
           origin: value.origin,
           possibleSideEffects: value.possibleSideEffects,

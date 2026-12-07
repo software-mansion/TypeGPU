@@ -1,6 +1,22 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play, RotateCcw, X } from 'lucide-react';
-import CodeTrace, { CALL_ANIMATION, prefersReducedMotion } from './CodeTrace.tsx';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Pause,
+  Play,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import CodeTrace, {
+  CALL_ANIMATION,
+  CALL_HOLD,
+  PULSES,
+  prefersReducedMotion,
+} from './CodeTrace.tsx';
+import { synth } from './sound.ts';
 import { StructInspector, TypeView } from './StructView.tsx';
 import type { TraceFunction, TraceNode } from './trace.ts';
 import type { TraceStruct } from './types.ts';
@@ -54,7 +70,23 @@ export default function TraceView({
     }
     return result;
   }, [nodes, functions, shownFunction]);
+  /** Whether `fnId` was called directly from `callerId`. */
+  const calledFrom = (fnId: number, callerId: number | undefined) => {
+    for (let id = nodes[fnId]?.parent ?? null; id !== null; id = nodes[id].parent) {
+      if (nodes[id].kind === 'function') return nodes[id].id === callerId;
+    }
+    return false;
+  };
+  /** How many functions a node is nested in, beyond its own. */
+  const callDepth = (node: TraceNode) => {
+    let depth = 0;
+    for (let id = node.parent; id !== null; id = nodes[id].parent) {
+      if (nodes[id].kind === 'function') depth++;
+    }
+    return depth;
+  };
   const select = (node: TraceNode) => {
+    synth().click({ pitch: 1800, gain: 0.3, decay: 0.012 });
     setPlaying(false);
     setSelectedId(node.id);
     setStructHistory([]);
@@ -62,12 +94,14 @@ export default function TraceView({
   };
   /** Opens a struct referenced by what's currently shown, which can be gone back to. */
   const openStruct = (id: number) => {
+    synth().thump({ pitch: 160, gain: 0.3 });
     if (!structHistory.length) setFromNode(true);
     setDetailsOpen(true);
     setStructHistory((history) => (history.at(-1) === id ? history : [...history, id]));
   };
   /** Opens a struct from its cloud, starting a fresh history. */
   const navigateToStruct = (id: number) => {
+    synth().thump({ pitch: 160, gain: 0.3 });
     setFromNode(false);
     setDetailsOpen(true);
     setStructHistory([id]);
@@ -82,12 +116,6 @@ export default function TraceView({
     }
     // Going into a call takes a while to animate, so give it time before moving on.
     const entered = current?.fn !== undefined && current.fn !== timeline[step - 2]?.fn;
-    const calledFrom = (fnId: number, callerId: number | undefined) => {
-      for (let id = nodes[fnId]?.parent ?? null; id !== null; id = nodes[id].parent) {
-        if (nodes[id].kind === 'function') return nodes[id].id === callerId;
-      }
-      return false;
-    };
     const pushed =
       entered && current?.fn !== undefined && calledFrom(current.fn, timeline[step - 2]?.fn);
     const delay = 650 + (pushed && !prefersReducedMotion() ? CALL_ANIMATION : 0);
@@ -98,6 +126,86 @@ export default function TraceView({
     }, delay);
     return () => window.clearTimeout(timer);
   }, [playing, step, total, current, timeline, nodes]);
+
+  // Each step is accentuated with a sound: clicks for nodes, knocks for statements and blocks,
+  // a pulse and a slide for going into a call, a slide back up on return, and a ding when a
+  // function is done. Finishing the whole trace plays a run up the scale.
+  const [muted, setMuted] = useState(() => synth().muted);
+  const soundStep = useRef(step);
+  useEffect(() => {
+    const from = soundStep.current;
+    soundStep.current = step;
+    if (from === step) return;
+    const sound = synth();
+    // Whatever was queued for the previous step, like the rest of a pulse, is cut short.
+    sound.interrupt();
+    if (sound.muted) return;
+    if (step === 0) {
+      sound.run([4, 2, 0], { gap: 0.04 });
+      return;
+    }
+    if (Math.abs(step - from) > 1) {
+      // Scrubbing patters along, rising when going forward.
+      sound.click({ pitch: step > from ? 3000 : 1900, gain: 0.3, decay: 0.012 });
+      return;
+    }
+    if (step < from) {
+      sound.click({ pitch: 1500, gain: 0.3, decay: 0.014 });
+      return;
+    }
+    const node = timeline[step - 1];
+    const before = timeline[step - 2];
+    if (!node) return;
+    if (node.fn !== undefined && before?.fn !== undefined && node.fn !== before.fn) {
+      if (calledFrom(node.fn, before.fn)) {
+        const reduced = prefersReducedMotion();
+        if (!reduced) {
+          for (let pulse = 0; pulse < PULSES; pulse++) {
+            sound.click({
+              pitch: 3400,
+              gain: 0.4,
+              decay: 0.03,
+              delay: (pulse * CALL_HOLD) / PULSES / 1000,
+              force: true,
+            });
+          }
+        }
+        sound.slide({ direction: 'down', delay: reduced ? 0 : CALL_HOLD / 1000 });
+        return;
+      }
+      if (calledFrom(before.fn, node.fn)) sound.slide({ direction: 'up', duration: 0.3 });
+    }
+    switch (node.kind) {
+      case 'function':
+        // Deeper functions ring higher, so returning to the top settles back down.
+        sound.ding(5 + callDepth(node) * 2);
+        break;
+      case 'parameter':
+        sound.click({ pitch: 4200, gain: 0.35, decay: 0.012 });
+        break;
+      case 'block':
+        sound.thump({ pitch: 90, gain: 0.45 });
+        break;
+      case 'statement':
+        sound.thump({ pitch: 140, gain: 0.3 });
+        break;
+      default: {
+        if (/^\[(function .*|compile-time object)\]$/.test(node.output)) {
+          // Compile-time values glint rather than click.
+          sound.click({ pitch: 6500, gain: 0.22, decay: 0.01 });
+          break;
+        }
+        // Nested expressions click a little higher than the ones around them.
+        let nesting = 0;
+        for (let id = node.parent; id !== null && nodes[id].kind === 'expression'; ) {
+          nesting++;
+          id = nodes[id].parent;
+        }
+        sound.click({ pitch: 2000 + Math.min(nesting, 6) * 350, gain: 0.4 });
+      }
+    }
+    if (step === total) sound.run([0, 1, 2, 3, 4, 5, 7], { delay: 0.3 });
+  }, [step]);
 
   const seek = (value: number) => {
     setPlaying(false);
@@ -157,6 +265,17 @@ export default function TraceView({
         <span className="step-count">
           {step} / {total}
         </span>
+        <button
+          aria-label={muted ? 'Turn sounds on' : 'Turn sounds off'}
+          aria-pressed={!muted}
+          title={muted ? 'Turn sounds on' : 'Turn sounds off'}
+          onClick={() => {
+            synth().setMuted(!muted);
+            setMuted(!muted);
+          }}
+        >
+          {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+        </button>
       </div>
       <div className="trace-body">
         {shownFunction ? (
