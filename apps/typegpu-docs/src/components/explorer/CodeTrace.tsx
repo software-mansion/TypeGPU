@@ -154,7 +154,8 @@ export default function CodeTrace({
   const render = (node: RangedNode): ReactNode => {
     const [start, end] = node.range;
     const classes = ['code-node'];
-    if (node.id === selected) classes.push('selected');
+    // The function itself is shown by the picker; underlining all of it would only add noise.
+    if (node.id === selected && node.id !== fn.id) classes.push('selected');
     if (node.external) classes.push('external');
     if (activeExternal && node.external === activeExternal) classes.push('linked');
 
