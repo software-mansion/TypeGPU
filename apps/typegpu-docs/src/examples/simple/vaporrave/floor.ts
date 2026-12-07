@@ -2,13 +2,27 @@ import { tgpu, d, std } from 'typegpu';
 
 import * as c from './constants.ts';
 
+export const floorAngleAccess = tgpu.accessor(d.f32);
+export const floorRotationAccess = tgpu.accessor(d.mat2x2f);
+
+/**
+ * Returns a transformation matrix that represents an `angle` rotation
+ * in the XY plane (around the imaginary Z axis)
+ */
+export function rotateXY(angle: number) {
+  return d.mat2x2f(
+    /* right */ d.vec2f(Math.cos(angle), Math.sin(angle)),
+    /* up    */ d.vec2f(-Math.sin(angle), Math.cos(angle)),
+  );
+}
+
 export const grid = tgpu.fn(
-  [d.vec2f, d.f32],
+  [d.vec2f],
   d.vec3f,
-)((uv, time) => {
+)((uv) => {
   'use gpu';
-  // time is really an angle, but we are fine as long as it keeps increasing
-  const uvNormalized = std.fract(d.vec2f(uv.x, uv.y + time).div(c.GRID_SEP));
+  // the floor angle is used as time, but we are fine as long as it keeps increasing
+  const uvNormalized = std.fract(d.vec2f(uv.x, uv.y + floorAngleAccess.$).div(c.GRID_SEP));
 
   // x^4 + y^4 = 0.5^4
   const diff4 = std.pow(d.vec2f(0.5, 0.5) - uvNormalized, d.vec2f(4, 4));
@@ -21,26 +35,12 @@ export const grid = tgpu.fn(
   );
 });
 
-/**
- * Returns a transformation matrix that represents an `angle` rotation
- * in the XY plane (around the imaginary Z axis)
- */
-const rotateXY = tgpu.fn(
-  [d.f32],
-  d.mat2x2f,
-)((angle) =>
-  d.mat2x2f(
-    /* right */ d.vec2f(std.cos(angle), std.sin(angle)),
-    /* up    */ d.vec2f(-std.sin(angle), std.cos(angle)),
-  ),
-);
-
 export const circles = tgpu.fn(
-  [d.vec2f, d.f32],
+  [d.vec2f],
   d.vec3f,
-)((uv, angle) => {
+)((uv) => {
   'use gpu';
-  const uvRotated = rotateXY(angle) * d.vec2f(uv.x, uv.y - c.sphereCenter.z);
+  const uvRotated = floorRotationAccess.$ * d.vec2f(uv.x, uv.y - c.sphereCenter.z);
 
   const uvNormalized = std.fract(d.vec2f(uvRotated.x, uvRotated.y) / c.GRID_SEP);
 

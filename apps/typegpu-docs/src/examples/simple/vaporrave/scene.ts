@@ -1,12 +1,11 @@
 import { perlin3d } from '@typegpu/noise';
 import { sdPlane } from '@typegpu/sdf';
-import { tgpu, d, std, type TgpuRoot } from 'typegpu';
+import { tgpu, common, d, std, type TgpuRoot } from 'typegpu';
 
 import * as c from './constants.ts';
-import { circles, grid } from './floor.ts';
-import { rayUnion } from './helpers.ts';
-import { getSphere } from './sphere.ts';
-import { LightRay, Ray } from './types.ts';
+import { circles, floorAngleAccess, floorRotationAccess, grid, rotateXY } from './floor.ts';
+import { computeSphereParams, getSphere } from './sphere.ts';
+import { LightRay, Ray, SphereParams } from './types.ts';
 
 // == INIT ==
 export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
@@ -14,7 +13,8 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
 
   // == BUFFERS ==
   const floorAngleUniform = root.createUniform(d.f32);
-  const sphereAngleUniform = root.createUniform(d.f32);
+  const floorRotationUniform = root.createUniform(d.mat2x2f);
+  const sphereParamsUniform = root.createUniform(SphereParams);
   const glowIntensityUniform = root.createUniform(d.f32, c.INITIAL_GLOW_INTENSITY);
   const resolutionUniform = root.createUniform(d.vec2f);
   // NOTE: Padded to vec4f on purpose. A bare vec3f uniform triggers a WebKit
@@ -29,20 +29,6 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
 
   // == RAYMARCHING ==
 
-  // returns smallest distance to some object in the scene
-  const getSceneRay = tgpu.fn(
-    [d.vec3f],
-    Ray,
-  )((p) => {
-    const floor = Ray({
-      color: floorPatternSlot.$(p.xz, floorAngleUniform.$),
-      dist: sdPlane(p, c.planeOrthonormal, c.PLANE_OFFSET),
-    });
-    const sphere = getSphere(p, sphereColorUniform.$.rgb, c.sphereCenter, sphereAngleUniform.$);
-
-    return rayUnion(floor, sphere);
-  });
-
   const rayMarch = (ro: d.v3f, rd: d.v3f) => {
     'use gpu';
     let distOrigin = d.f32();
@@ -55,26 +41,27 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
 
     for (let i = 0; i < c.MAX_STEPS; i++) {
       const p = rd * distOrigin + ro;
-      const scene = getSceneRay(p);
-      const sphereDist = getSphere(
-        p,
-        sphereColorUniform.$.rgb,
-        c.sphereCenter,
-        sphereAngleUniform.$,
-      );
 
-      glow += sphereColorUniform.$.rgb * std.exp(-sphereDist.dist);
+      const floorDist = sdPlane(p, c.planeOrthonormal, c.PLANE_OFFSET);
+      const sphereDist = getSphere(p, c.sphereCenter, sphereParamsUniform.$);
+      const sceneDist = std.min(floorDist, sphereDist);
 
-      distOrigin += scene.dist;
+      glow += sphereColorUniform.$.rgb * std.exp(-sphereDist);
+
+      distOrigin += sceneDist;
 
       if (distOrigin > c.MAX_DIST) {
         result.dist = c.MAX_DIST;
         break;
       }
 
-      if (scene.dist < c.SURF_DIST) {
+      if (sceneDist < c.SURF_DIST) {
         result.dist = distOrigin;
-        result.color = d.vec3f(scene.color);
+        if (sphereDist < floorDist) {
+          result.color = d.vec3f(sphereColorUniform.$.rgb);
+        } else {
+          result.color = floorPatternSlot.$(p.xz);
+        }
         break;
       }
     }
@@ -124,7 +111,45 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
     );
   });
 
+  // == UPSCALING ==
+  const upscaleLayout = tgpu.bindGroupLayout({
+    sceneTexture: { texture: d.texture2d() },
+  });
+  const linearSampler = root.createSampler({
+    magFilter: 'linear',
+    minFilter: 'linear',
+  });
+
+  let resolutionScale = c.INITIAL_RESOLUTION_SCALE;
+
+  function createSceneTarget() {
+    const width = Math.max(1, Math.round(canvas.width * resolutionScale));
+    const height = Math.max(1, Math.round(canvas.height * resolutionScale));
+    const texture = root
+      .createTexture({ size: [width, height], format: 'rgba8unorm' })
+      .$usage('sampled', 'render');
+    const view = texture.createView();
+    const bindGroup = root.createBindGroup(upscaleLayout, { sceneTexture: view });
+    return { texture, view, bindGroup, width, height };
+  }
+
+  let sceneTarget = createSceneTarget();
+
+  function recreateSceneTarget() {
+    sceneTarget.texture.destroy();
+    sceneTarget = createSceneTarget();
+  }
+
+  const upscalePipeline = root.createRenderPipeline({
+    vertex: common.fullScreenTriangle,
+    fragment: ({ uv }) => {
+      'use gpu';
+      return std.textureSample(upscaleLayout.$.sceneTexture, linearSampler.$, uv);
+    },
+  });
+
   // == PIPELINE ==
+
   const perlinCache = perlin3d.staticCache({
     root: root,
     size: d.vec3u(7),
@@ -132,18 +157,22 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
 
   let renderPipeline = root
     .with(floorPatternSlot, circles)
+    .with(floorAngleAccess, floorAngleUniform)
+    .with(floorRotationAccess, floorRotationUniform)
     .pipe(perlinCache.inject())
     .createRenderPipeline({
       vertex: vertexMain,
       fragment: fragmentMain,
+      targets: { format: 'rgba8unorm' },
     });
 
   function render() {
     floorAngleUniform.write(floorAngle);
-    sphereAngleUniform.write(sphereAngle);
-    resolutionUniform.write(d.vec2f(canvas.width, canvas.height));
+    floorRotationUniform.write(rotateXY(floorAngle));
+    sphereParamsUniform.write(computeSphereParams(sphereAngle));
 
-    renderPipeline.withColorAttachment({ view: context }).draw(3);
+    renderPipeline.withColorAttachment({ view: sceneTarget.view }).draw(3);
+    upscalePipeline.withColorAttachment({ view: context }).with(sceneTarget.bindGroup).draw(3);
   }
 
   let animationFrame: number;
@@ -183,17 +212,28 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
     set floorPattern(value: 'grid' | 'circles') {
       renderPipeline = root
         .with(floorPatternSlot, value === 'grid' ? grid : circles)
+        .with(floorAngleAccess, floorAngleUniform)
+        .with(floorRotationAccess, floorRotationUniform)
         .pipe(perlinCache.inject())
         .createRenderPipeline({
           vertex: vertexMain,
           fragment: fragmentMain,
+          targets: { format: 'rgba8unorm' },
         });
     },
+    set resolutionScale(value: number) {
+      resolutionScale = value;
+      recreateSceneTarget();
+      render();
+    },
     onResize() {
+      recreateSceneTarget();
+      resolutionUniform.write(d.vec2f(sceneTarget.width, sceneTarget.height));
       render();
     },
     onCleanup() {
       cancelAnimationFrame(animationFrame);
+      sceneTarget.texture.destroy();
     },
   };
 }
