@@ -164,6 +164,7 @@ export default function CodeTrace({
   target,
   step,
   selected,
+  inspected,
   onSelect,
   structs,
   openStruct,
@@ -182,6 +183,8 @@ export default function CodeTrace({
   target: Target;
   step: number;
   selected: number | undefined;
+  /** The node whose details are showing, if they are. */
+  inspected?: number;
   onSelect: (node: TraceNode) => void;
   structs: TraceStruct[];
   /** The struct whose details are open, if any. */
@@ -717,7 +720,7 @@ export default function CodeTrace({
           if (!piece) continue;
           const hint = hintOf(piece, offset);
           const active = hint && hover?.name === hint.name;
-          const chosen = hint && selected === hint.id;
+          const chosen = hint && inspected === hint.id;
           parts.push(
             <span
               key={offset}

@@ -278,6 +278,7 @@ export default function TraceView({
             target={target}
             step={step}
             selected={selected?.id}
+            inspected={detailsOpen && !openedStruct ? selected?.id : undefined}
             onSelect={select}
             structs={structs}
             openStruct={structId}
