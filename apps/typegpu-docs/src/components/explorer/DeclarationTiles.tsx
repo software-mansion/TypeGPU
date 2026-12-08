@@ -69,8 +69,9 @@ export function DeclarationTiles({
   const host = row.current?.closest<HTMLElement>('.explorer');
   const kind = open && kindOf(open.code);
 
+  // Takes no space until there's something to show.
+  if (!shown.length) return null;
   return (
-    // Always takes its space, so the code below doesn't jump when the first tile arrives.
     <div ref={row} className="declarations" aria-label="Shader declarations">
       {shown.map((declaration, index) => {
         const label = declaration.name ?? kindOf(declaration.code) ?? 'declaration';

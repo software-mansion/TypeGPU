@@ -901,7 +901,8 @@ export default function CodeTrace({
             <GlassLayer host={wrapper} complete={root.step <= step} />
             {declarations.length > 0 && (
               <DeclarationTiles
-                declarations={declarations}
+                // The function being looked at is already shown in full below.
+                declarations={declarations.filter((declaration) => declaration.name !== fn.name)}
                 step={step}
                 highlighter={highlighter}
                 target={target}
