@@ -44,6 +44,7 @@
   --tint: #f0ecff;
   --green: #247b68;
   --green-tint: #eff9f5;
+  --caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2369728a' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   /* Finished code is highlighted in these (see `highlight.ts`), staying close to its green. */
   --code-number: #a4532a;
   --code-foreground: var(--green);
@@ -77,6 +78,7 @@
   --green: #83d7bb;
   --green-tint: #243c39;
   --code-number: #f0b08a;
+  --caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23a5aec5' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 .explorer-heading {
   display: flex;
@@ -207,13 +209,16 @@
   color: var(--accent);
 }
 .heading-select {
-  background: var(--surface);
+  appearance: none;
+  /* Our own caret, so it sits a comfortable distance from the edge in every browser. */
+  background: var(--caret) no-repeat right 10px center / 10px 6px var(--surface);
   border: 1px solid var(--line);
   border-radius: 0;
-  padding: 6px 8px;
+  padding: 6px 30px 6px 10px;
   color: var(--ink);
   font-size: 12px;
-  max-width: 160px;
+  max-width: 180px;
+  text-overflow: ellipsis;
 }
 .view-bar {
   display: flex;
