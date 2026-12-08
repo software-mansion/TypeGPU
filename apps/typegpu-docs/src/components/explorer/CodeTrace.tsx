@@ -648,6 +648,7 @@ export default function CodeTrace({
       const snapshot = focused.cloneNode(true) as HTMLElement;
       snapshot.classList.remove('glass');
       snapshot.querySelector('.glass-layer')?.remove();
+      for (const ghost of snapshot.querySelectorAll('.flip-ghost')) ghost.remove();
       previous.current = {
         focus: fn.id,
         callers: ids,

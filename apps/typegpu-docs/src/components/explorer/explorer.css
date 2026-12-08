@@ -969,6 +969,11 @@
 .code-trace-content.glass .code-node.resolved:not(.comptime) {
   background: transparent;
 }
+/* Code that was just replaced, turning away. Only the replaced nodes show (see `GlassLayer`). */
+.flip-ghost {
+  visibility: hidden;
+  pointer-events: none;
+}
 /* Turned over along with the glass behind it (see `GlassLayer`). */
 .flip-line {
   display: inline-block;

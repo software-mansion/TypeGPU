@@ -65,13 +65,13 @@ const smoothstep = (edge0: number, edge1: number, x: number) => {
 const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
 
 /**
- * New glass arrives face down, with its code on the far side, and flips over half a turn about
- * its horizontal axis, slowing down as it comes to rest face up.
+ * New glass arrives edge-on and turns a quarter turn about its horizontal axis, slowing down as
+ * it comes to rest face up, while the code that was there before turns away (see `GHOST`).
  */
 /** How long the flip takes, in seconds. */
 const FLIP = 0.6;
 /** How far it's turned over, in radians, `age` seconds after it was born. */
-const flipAngle = (age: number) => Math.PI * (1 - easeOutCubic(Math.min(age / FLIP, 1)));
+const flipAngle = (age: number) => (Math.PI / 2) * (1 - easeOutCubic(Math.min(age / FLIP, 1)));
 /** How thick the glass is, in CSS pixels, which shows as its side while it turns. */
 const THICKNESS = 12;
 /**
@@ -86,17 +86,24 @@ const flipPose = (angle: number) => {
   return { turn, side: UNDERSIDE * turn + edge, lift: edge / 2 };
 };
 /**
- * The same flip for the code on the glass, which starts out on the far side. Each line turns
- * about its own middle, just like the line of glass behind it.
+ * The same flip for the code on the glass. Each line turns about its own middle, just like the
+ * line of glass behind it.
  */
 const FLIP_KEYFRAMES: Keyframe[] = Array.from({ length: 61 }, (_, index) => {
   const angle = flipAngle((index / 60) * FLIP);
   return {
     offset: index / 60,
     transform: `translateY(${-flipPose(angle).lift}px) rotateX(${(angle * 180) / Math.PI}deg)`,
-    opacity: Math.abs(angle) > Math.PI / 2 ? 0 : 1,
   };
 });
+/** The code a flip replaces sinks and fades out, as if turning away below the new face. */
+const GHOST: Keyframe[] = [
+  { transform: 'translateY(0)', opacity: 1 },
+  { transform: 'translateY(12px)', opacity: 0 },
+];
+const GHOST_DURATION = FLIP * 0.5;
+/** The code itself, without copies of it that are on their way out. */
+const SOURCE = '.code-trace-source:not(.flip-ghost)';
 
 const probe = typeof document !== 'undefined' ? document.createElement('canvas') : undefined;
 /** Any CSS colour, as linear-ish 0..1 RGB. */
@@ -306,6 +313,47 @@ class GlassScene {
 }
 
 /**
+ * Lays a copy of the code as it was, `before`, over the code as it is, showing only the `nodes`
+ * that were just generated, and has them turn away.
+ */
+function turnAway(
+  host: HTMLElement,
+  box: DOMRect,
+  source: HTMLElement,
+  before: HTMLElement,
+  nodes: Set<string>,
+) {
+  let found = false;
+  for (const id of nodes) {
+    const node = before.querySelector<HTMLElement>(`[data-node="${id}"]`);
+    if (!node) continue;
+    node.style.visibility = 'visible';
+    found = true;
+  }
+  if (!found) return;
+  // The copy shouldn't be mistaken for the code by anything looking for nodes in it.
+  for (const node of before.querySelectorAll('[data-node]')) node.removeAttribute('data-node');
+  const rect = source.getBoundingClientRect();
+  before.classList.add('flip-ghost');
+  before.setAttribute('aria-hidden', 'true');
+  Object.assign(before.style, {
+    position: 'absolute',
+    left: `${rect.left - box.left}px`,
+    top: `${rect.top - box.top}px`,
+    width: `${rect.width}px`,
+    boxSizing: 'border-box',
+    margin: '0',
+  });
+  host.append(before);
+  const animation = before.animate(GHOST, {
+    duration: GHOST_DURATION * 1000,
+    easing: 'ease-in',
+    fill: 'forwards',
+  });
+  animation.onfinish = () => before.remove();
+}
+
+/**
  * Renders generated code in `host` as glass, by measuring its generated spans after every
  * render. Toggles the `glass` class on `host` once it's running, so the flat highlight can
  * step aside; without WebGPU nothing changes.
@@ -321,6 +369,8 @@ export function GlassLayer({
   const canvas = useRef<HTMLCanvasElement>(null);
   const scene = useRef<GlassScene>(undefined);
   const measure = useRef<() => void>(() => {});
+  /** The code as of the last measure, to show what a flip replaces. */
+  const before = useRef<HTMLElement>(undefined);
 
   measure.current = () => {
     const element = host.current;
@@ -332,7 +382,7 @@ export function GlassLayer({
     const styles = getComputedStyle(element);
     const surface = parseColor(styles.getPropertyValue('--surface').trim());
     if (surface) glass.dark = surface[0] + surface[1] + surface[2] < 1.5;
-    const source = element.querySelector('.code-trace-source');
+    const source = element.querySelector<HTMLElement>(SOURCE);
     if (source) {
       const rect = source.getBoundingClientRect();
       glass.origin = {
@@ -345,7 +395,7 @@ export function GlassLayer({
     let hull: { left: number; top: number; right: number; bottom: number } | undefined;
     let hullLayer = '';
     for (const node of element.querySelectorAll<HTMLElement>(
-      '.code-trace-source .code-node.resolved:not(.comptime)',
+      `${SOURCE} .code-node.resolved:not(.comptime)`,
     )) {
       // Only the outermost generated code; whatever it contains is already covered.
       if (node.parentElement?.closest('.code-node.resolved')) continue;
@@ -389,15 +439,18 @@ export function GlassLayer({
     if (flipping.size && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const nodes = new Set(Array.from(flipping, (key) => key.slice(0, key.lastIndexOf(':'))));
       for (const id of nodes) {
-        const node = element.querySelector(`.code-trace-source [data-node="${id}"]`);
+        const node = element.querySelector(`${SOURCE} [data-node="${id}"]`);
         for (const line of node?.querySelectorAll<HTMLElement>(':scope > .flip-line') ?? []) {
           line.animate(FLIP_KEYFRAMES, { duration: FLIP * 1000 });
         }
       }
+      if (source && before.current) turnAway(element, box, source, before.current, nodes);
     }
+    // Only the code itself is copied, which is cheap next to everything else a render does.
+    before.current = source ? (source.cloneNode(true) as HTMLElement) : undefined;
 
     const selected = element.querySelector<HTMLElement>(
-      '.code-trace-source .code-node.selected.resolved:not(.comptime)',
+      `${SOURCE} .code-node.selected.resolved:not(.comptime)`,
     );
     glass.highlight(
       Array.from(selected?.getClientRects() ?? [])
@@ -435,6 +488,8 @@ export function GlassLayer({
       disposed = true;
       observer.disconnect();
       element.classList.remove('glass');
+      for (const ghost of element.querySelectorAll('.flip-ghost')) ghost.remove();
+      before.current = undefined;
       scene.current?.dispose();
       scene.current = undefined;
     };
