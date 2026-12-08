@@ -120,6 +120,7 @@
   }
 
   .prompt-box {
+    position: relative;
     display: flex;
     align-items: flex-end;
     gap: 0.5rem;
@@ -143,6 +144,90 @@
       0 14px 44px -12px rgb(70 20 120 / 0.45),
       0 0 0 3px rgb(120 60 255 / 0.18),
       inset 0 1px 0 rgb(255 255 255 / 0.9);
+  }
+
+  /*
+   * While the voice is being synthesized, a wave of color runs around the box's edge
+   * (::before), with a soft glow trailing it (::after), both pulsing as they go.
+   */
+  @property --wave-angle {
+    syntax: '<angle>';
+    initial-value: 0turn;
+    inherits: false;
+  }
+
+  .prompt-box::before,
+  .prompt-box::after {
+    content: '';
+    position: absolute;
+    inset: -1.5px;
+    border-radius: inherit;
+    padding: 2px;
+    background: conic-gradient(
+      from var(--wave-angle),
+      transparent 0turn,
+      #1511ff 0.12turn,
+      #ff1155 0.3turn,
+      transparent 0.42turn,
+      transparent 0.5turn,
+      #1511ff 0.62turn,
+      #ff1155 0.8turn,
+      transparent 0.92turn
+    );
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 400ms ease;
+    animation:
+      prompt-wave 1.8s linear infinite,
+      prompt-wave-pulse 0.9s ease-in-out infinite alternate;
+    animation-play-state: paused;
+  }
+
+  .prompt-box::after {
+    inset: -4px;
+    padding: 5px;
+    filter: blur(8px);
+  }
+
+  .prompt.thinking .prompt-box::before,
+  .prompt.thinking .prompt-box::after {
+    opacity: 1;
+    animation-play-state: running;
+  }
+
+  @keyframes prompt-wave {
+    to {
+      --wave-angle: 1turn;
+    }
+  }
+
+  @keyframes prompt-wave-pulse {
+    from {
+      scale: 1;
+      filter: brightness(1);
+    }
+    to {
+      scale: 1.012 1.04;
+      filter: brightness(1.35);
+    }
+  }
+
+  .prompt-box::after {
+    animation-name: prompt-wave, prompt-wave-glow;
+  }
+
+  @keyframes prompt-wave-glow {
+    from {
+      scale: 1;
+      filter: blur(6px) brightness(0.8);
+    }
+    to {
+      scale: 1.02 1.08;
+      filter: blur(12px) brightness(1.3);
+    }
   }
 
   .prompt-input {

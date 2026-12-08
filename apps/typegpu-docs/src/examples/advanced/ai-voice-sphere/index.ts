@@ -226,6 +226,7 @@ let tts: TextToSpeech | undefined;
 function setPromptState(state: PromptState) {
   promptState = state;
   form.dataset.state = state;
+  form.classList.remove('thinking');
   sendButton.setAttribute('aria-label', state === 'idle' ? 'Speak' : 'Stop');
   sendButton.disabled = state === 'idle' && input.value.trim() === '';
 }
@@ -386,7 +387,7 @@ async function speak(text: string) {
     if (cancelled()) {
       return;
     }
-    setStatus('Thinking…');
+    form.classList.add('thinking');
 
     let lastClip: Promise<void> = Promise.resolve();
     for (const chunk of splitIntoChunks(text)) {
