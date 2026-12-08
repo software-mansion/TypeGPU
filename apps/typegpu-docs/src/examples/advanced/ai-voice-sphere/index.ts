@@ -3,7 +3,7 @@ import type { TextToSpeech } from 'runntime/zoo';
 import { defineControls } from '../../common/defineControls.ts';
 import { AudioPlayer } from './audio.ts';
 import { createOrb, MAX_RIPPLES } from './orb.ts';
-import { Sfx } from './sfx.ts';
+import { Sfx, type KeyKind } from './sfx.ts';
 import {
   loadTextToSpeech,
   loadVoice,
@@ -452,6 +452,28 @@ function onInput() {
   }
 }
 
+/** Which key sound an event makes, if any. Shortcuts and composed input are silent. */
+function keyKindOf(event: KeyboardEvent): KeyKind | undefined {
+  if (event.isComposing || event.metaKey || event.ctrlKey) {
+    return undefined;
+  }
+  if (event.key === ' ') {
+    return 'space';
+  }
+  if (['Backspace', 'Delete', 'Enter', 'Tab'].includes(event.key)) {
+    return 'wide';
+  }
+  return event.key.length === 1 ? 'key' : undefined;
+}
+
+function onKeyUp(event: KeyboardEvent) {
+  const kind = keyKindOf(event);
+  // Enter sends the message, which has its own sound.
+  if (kind && !(event.key === 'Enter' && !event.shiftKey)) {
+    sfx.release(event.key, kind);
+  }
+}
+
 function onKeyDown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     stopSpeaking();
@@ -459,14 +481,10 @@ function onKeyDown(event: KeyboardEvent) {
   }
   // Typing is a user gesture, so it's a good moment to make sure audio can play.
   audio.resume();
-  if (!event.isComposing && !event.metaKey && !event.ctrlKey) {
-    if (event.key === ' ' || (event.key === 'Enter' && event.shiftKey)) {
-      sfx.click('space');
-    } else if (event.key === 'Backspace' || event.key === 'Delete') {
-      sfx.click('delete');
-    } else if (event.key.length === 1) {
-      sfx.click('key');
-    }
+  const kind = keyKindOf(event);
+  // Held keys don't click again, and a plain Enter makes the send sound instead.
+  if (kind && !event.repeat && !(event.key === 'Enter' && !event.shiftKey)) {
+    sfx.press(event.key, kind);
   }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
@@ -489,6 +507,7 @@ function onFocus() {
 form.addEventListener('submit', onSubmit);
 input.addEventListener('input', onInput);
 input.addEventListener('keydown', onKeyDown);
+input.addEventListener('keyup', onKeyUp);
 input.addEventListener('focus', onFocus, { once: true });
 setPromptState('idle');
 

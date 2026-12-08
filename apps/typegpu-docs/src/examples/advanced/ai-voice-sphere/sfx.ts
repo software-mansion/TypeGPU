@@ -1,9 +1,59 @@
 /**
- * Interface sounds, synthesized from filtered noise: a soft click for every key
- * typed, and a lower "whoosh" when a message is sent.
+ * Interface sounds, synthesized with the Web Audio API: a mechanical keyboard
+ * for typing, and a heavier key with a soft whoosh for sending a message.
+ *
+ * A key press is a few short, dry layers, each excited by noise:
+ * - a tick: a few milliseconds of high-passed noise, the switch's contact,
+ * - a body: a short impulse ringing through two narrow resonances, the keycap and case,
+ * - a thud: a tiny low sine dropping in pitch, the key bottoming out.
+ * The release, on key up, is a quieter and higher tick.
  */
 
 const NOISE_SECONDS = 1;
+const SILENT = 0.0001;
+
+export type KeyKind = 'key' | 'space' | 'wide';
+
+/** The QWERTY rows, used to pan each key to where it sits on the keyboard. */
+const ROWS = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+
+function panOf(key: string): number {
+  const lower = key.toLowerCase();
+  for (const row of ROWS) {
+    const col = row.indexOf(lower);
+    if (col >= 0) {
+      return ((col / (row.length - 1)) * 2 - 1) * 0.45;
+    }
+  }
+  return 0;
+}
+
+/** A stable 0..1 value per key, so each key keeps its own slightly different sound. */
+function characterOf(key: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+  }
+  return ((h >>> 0) % 1000) / 1000;
+}
+
+const jitter = (amount: number) => 1 + (Math.random() * 2 - 1) * amount;
+
+interface KeyVoice {
+  /** The two resonances of the body, in Hz. */
+  body: readonly [number, number];
+  bodyGain: number;
+  thud: number;
+  tickGain: number;
+  /** Seconds between the clicks of a stabilized key's rattle, or 0 for none. */
+  rattle: number;
+}
+
+const VOICES: Record<KeyKind, KeyVoice> = {
+  key: { body: [2100, 820], bodyGain: 1, thud: 230, tickGain: 0.5, rattle: 0 },
+  wide: { body: [1500, 600], bodyGain: 1.1, thud: 180, tickGain: 0.45, rattle: 0.006 },
+  space: { body: [1100, 430], bodyGain: 1.2, thud: 140, tickGain: 0.4, rattle: 0.009 },
+};
 
 export class Sfx {
   readonly #ctx: AudioContext;
@@ -15,6 +65,7 @@ export class Sfx {
   constructor(ctx: AudioContext, destination: AudioNode = ctx.destination) {
     this.#ctx = ctx;
     this.#output = ctx.createGain();
+    this.#output.gain.value = 0.6;
     this.#output.connect(destination);
 
     const length = Math.round(NOISE_SECONDS * ctx.sampleRate);
@@ -25,59 +76,138 @@ export class Sfx {
     }
   }
 
-  /** Noise through a band-pass filter, with a fast attack and an exponential decay. */
-  #burst(opts: {
-    frequency: number;
-    frequencyEnd?: number;
-    q: number;
-    gain: number;
-    duration: number;
-  }) {
-    if (!this.enabled || this.#ctx.state !== 'running') {
-      return;
-    }
-    const now = this.#ctx.currentTime;
-    const end = now + opts.duration;
+  get #ready(): boolean {
+    return this.enabled && this.#ctx.state === 'running';
+  }
 
+  /** A gain envelope: near-instant attack, then an exponential decay to silence. */
+  #envelope(at: number, peak: number, decay: number, attack = 0.0008): GainNode {
+    const env = this.#ctx.createGain();
+    env.gain.setValueAtTime(0, at);
+    env.gain.linearRampToValueAtTime(peak, at + attack);
+    env.gain.exponentialRampToValueAtTime(SILENT, at + attack + decay);
+    return env;
+  }
+
+  /** Plays a slice of the noise, from a random spot, through `chain`, then cleans up. */
+  #noiseInto(at: number, duration: number, chain: AudioNode) {
     const source = this.#ctx.createBufferSource();
     source.buffer = this.#noise;
-
-    const filter = this.#ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.Q.value = opts.q;
-    filter.frequency.setValueAtTime(opts.frequency, now);
-    if (opts.frequencyEnd !== undefined) {
-      filter.frequency.exponentialRampToValueAtTime(opts.frequencyEnd, end);
-    }
-
-    const envelope = this.#ctx.createGain();
-    envelope.gain.setValueAtTime(0, now);
-    envelope.gain.linearRampToValueAtTime(opts.gain, now + 0.002);
-    envelope.gain.exponentialRampToValueAtTime(0.0001, end);
-
-    source.connect(filter).connect(envelope).connect(this.#output);
-    // A random spot in the noise, so no two clicks sound exactly alike.
-    source.start(now, Math.random() * (NOISE_SECONDS - opts.duration));
-    source.stop(end + 0.01);
+    source.connect(chain);
+    source.start(at, Math.random() * (NOISE_SECONDS - duration));
+    source.stop(at + duration);
     source.onended = () => source.disconnect();
   }
 
-  /** A short, bright tick for a typed key. Whitespace and deletions are a bit duller. */
-  click(kind: 'key' | 'space' | 'delete' = 'key') {
-    const base = kind === 'key' ? 4200 : kind === 'space' ? 2600 : 3200;
-    this.#burst({
-      frequency: base * (0.85 + Math.random() * 0.3),
-      q: 3,
-      gain: 0.35 + Math.random() * 0.1,
-      duration: 0.03,
-    });
+  #filter(type: BiquadFilterType, frequency: number, q: number): BiquadFilterNode {
+    const filter = this.#ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = frequency;
+    filter.Q.value = q;
+    return filter;
   }
 
-  /** A lower, longer sweep, for sending a message. */
+  #panner(pan: number): StereoPannerNode {
+    const panner = this.#ctx.createStereoPanner();
+    panner.pan.value = pan;
+    panner.connect(this.#output);
+    return panner;
+  }
+
+  /** The switch's contact: a few milliseconds of bright noise. */
+  #tick(at: number, out: AudioNode, gain: number, cutoff: number, decay: number) {
+    const highpass = this.#filter('highpass', cutoff, 0.7);
+    highpass.connect(this.#envelope(at, gain, decay)).connect(out);
+    this.#noiseInto(at, decay + 0.005, highpass);
+  }
+
+  /** The keycap and case: a short impulse ringing through two narrow resonances. */
+  #body(at: number, out: AudioNode, frequencies: readonly [number, number], gain: number) {
+    const impulse = this.#envelope(at, gain, 0.004);
+    for (const [i, frequency] of frequencies.entries()) {
+      const resonance = this.#filter('bandpass', frequency, i === 0 ? 14 : 9);
+      const level = this.#ctx.createGain();
+      level.gain.value = i === 0 ? 1.6 : 2.2;
+      impulse.connect(resonance).connect(level).connect(out);
+    }
+    this.#noiseInto(at, 0.008, impulse);
+  }
+
+  /** The key bottoming out: a tiny sine, dropping in pitch. */
+  #thud(at: number, out: AudioNode, frequency: number, gain: number, decay: number) {
+    const osc = this.#ctx.createOscillator();
+    osc.frequency.setValueAtTime(frequency, at);
+    osc.frequency.exponentialRampToValueAtTime(frequency * 0.6, at + decay);
+    const env = this.#envelope(at, gain, decay, 0.002);
+    osc.connect(env).connect(out);
+    osc.start(at);
+    osc.stop(at + decay + 0.01);
+    osc.onended = () => osc.disconnect();
+  }
+
+  /** A key going down. */
+  press(key: string, kind: KeyKind = 'key') {
+    if (!this.#ready) {
+      return;
+    }
+    const at = this.#ctx.currentTime + 0.001;
+    const voice = VOICES[kind];
+    const out = this.#panner(kind === 'key' ? panOf(key) : 0);
+    // Each key is tuned a little differently, and every press varies a bit more.
+    const tune = (0.92 + characterOf(key) * 0.16) * jitter(0.03);
+    const force = jitter(0.15);
+
+    this.#tick(at, out, voice.tickGain * force, 5500 * tune, 0.003);
+    // The bottom-out lands a few milliseconds after the contact.
+    const bottom = at + 0.006 + Math.random() * 0.004;
+    this.#body(bottom, out, [voice.body[0] * tune, voice.body[1] * tune], voice.bodyGain * force);
+    this.#thud(bottom, out, voice.thud * tune, 0.5 * force, 0.018);
+    if (voice.rattle > 0) {
+      // The stabilizer bar of a wide key rattles right after.
+      this.#tick(bottom + voice.rattle, out, voice.tickGain * 0.5 * force, 3500 * tune, 0.004);
+      this.#body(bottom + voice.rattle * 1.7, out, voice.body, voice.bodyGain * 0.35 * force);
+    }
+  }
+
+  /** A key coming back up: a quieter, higher click. */
+  release(key: string, kind: KeyKind = 'key') {
+    if (!this.#ready) {
+      return;
+    }
+    const at = this.#ctx.currentTime + 0.001;
+    const voice = VOICES[kind];
+    const out = this.#panner(kind === 'key' ? panOf(key) : 0);
+    const tune = (0.92 + characterOf(key) * 0.16) * jitter(0.03) * 1.25;
+    const force = jitter(0.2) * 0.35;
+
+    this.#tick(at, out, voice.tickGain * force, 7000 * tune, 0.002);
+    this.#body(
+      at + 0.002,
+      out,
+      [voice.body[0] * tune, voice.body[1] * tune],
+      voice.bodyGain * force,
+    );
+  }
+
+  /** Sending a message: a heavy key going down, and a soft, low whoosh trailing off. */
   send() {
-    this.#burst({ frequency: 900, frequencyEnd: 180, q: 5, gain: 1.4, duration: 0.28 });
-    // A soft, low thump underneath.
-    this.#burst({ frequency: 140, frequencyEnd: 70, q: 2, gain: 1.2, duration: 0.12 });
+    if (!this.#ready) {
+      return;
+    }
+    this.press('Enter', 'space');
+
+    const at = this.#ctx.currentTime + 0.015;
+    const duration = 0.32;
+    const sweep = this.#filter('bandpass', 700, 2.5);
+    sweep.frequency.setValueAtTime(700, at);
+    sweep.frequency.exponentialRampToValueAtTime(160, at + duration);
+    // Eases in, unlike a key, so it reads as air rather than a hit.
+    const env = this.#ctx.createGain();
+    env.gain.setValueAtTime(0, at);
+    env.gain.linearRampToValueAtTime(0.5, at + 0.06);
+    env.gain.exponentialRampToValueAtTime(SILENT, at + duration);
+    sweep.connect(env).connect(this.#output);
+    this.#noiseInto(at, duration + 0.01, sweep);
   }
 
   destroy() {

@@ -24,7 +24,7 @@ function mockVoiceSphereDependencies() {
         currentTime: 0,
         state: 'running',
         destination: {},
-        createGain: vi.fn(node),
+        createGain: vi.fn(() => ({ ...node(), gain: { value: 1 } })),
         createAnalyser: vi.fn(() => ({
           ...node(),
           fftSize: 1024,
