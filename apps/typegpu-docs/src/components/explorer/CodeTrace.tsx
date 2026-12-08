@@ -14,7 +14,8 @@ const PLACEHOLDER = /(#VAR_\d+#)/;
 interface Link {
   key: string;
   path: string;
-  external: string;
+  /** The externals it belongs to; more than one for a line shared by several links. */
+  externals: string[];
   live: boolean;
 }
 
@@ -25,7 +26,8 @@ const GUTTER_PAD = 12;
 const CORNER = 5;
 
 /** A path through `points`, with corners rounded off so turns read as deliberate. */
-function roundedPath(points: [number, number][]) {
+/** A polyline with rounded corners. `trim` ends it where its last corner's curve does. */
+function roundedPath(points: [number, number][], trim = false) {
   let path = `M ${points[0][0]} ${points[0][1]}`;
   for (let index = 1; index < points.length - 1; index++) {
     const [px, py] = points[index - 1];
@@ -41,6 +43,7 @@ function roundedPath(points: [number, number][]) {
     path += ` L ${x - ((x - px) / into) * r} ${y - ((y - py) / into) * r}`;
     path += ` Q ${x} ${y} ${x + ((nx - x) / out) * r} ${y + ((ny - y) / out) * r}`;
   }
+  if (trim) return path;
   const [lx, ly] = points[points.length - 1];
   return `${path} L ${lx} ${ly}`;
 }
@@ -414,7 +417,16 @@ export default function CodeTrace({
       const gapTop = resources.bottom - box.top;
       const gapBottom = code.top - box.top;
       const step = Math.min(6, (gapBottom - gapTop) / (externals.length + 1));
-      const next: Link[] = [];
+      const routes: {
+        key: string;
+        live: boolean;
+        external: string;
+        start: [number, number];
+        bus: number;
+        laneX: number;
+        x2: number;
+        y2: number;
+      }[] = [];
       const seen = new Set<string>();
       for (const use of uses) {
         const target = element.querySelector(`[data-node="${use.target}"]`);
@@ -426,25 +438,59 @@ export default function CodeTrace({
         const lane = externals.indexOf(use.external);
         const from = chip.getBoundingClientRect();
         const to = target.getClientRects()[0] ?? target.getBoundingClientRect();
-        const x1 = from.left + from.width / 2 - box.left;
-        const y1 = from.bottom - box.top;
-        // Leftmost clouds take the highest bus and the outermost lane.
-        const bus = gapTop + step * (lane + 1);
-        const laneX = code.left - box.left + 2 + lane * LANE_GAP;
-        const x2 = to.left - box.left;
-        const y2 = to.bottom - box.top + 1;
-        next.push({
+        routes.push({
           key,
           live: use.live,
           external: use.external,
-          path: roundedPath([
-            [x1, y1],
-            [x1, bus],
-            [laneX, bus],
-            [laneX, y2],
-            [x2, y2],
-          ]),
+          start: [from.left + from.width / 2 - box.left, from.bottom - box.top],
+          // Leftmost clouds take the highest bus and the outermost lane.
+          bus: gapTop + step * (lane + 1),
+          laneX: code.left - box.left + 2 + lane * LANE_GAP,
+          x2: to.left - box.left,
+          y2: to.bottom - box.top + 3,
         });
+      }
+
+      // Links that end on the same line share a single line under it, instead of each drawing
+      // their own on top of one another.
+      const next: Link[] = [];
+      const lines: (typeof routes)[] = [];
+      for (const route of routes.toSorted((a, b) => a.y2 - b.y2)) {
+        const line = lines.at(-1);
+        if (line && route.y2 - line[0].y2 <= 4) line.push(route);
+        else lines.push([route]);
+      }
+      for (const line of lines) {
+        const y = Math.max(...line.map((route) => route.y2));
+        const shared = line.length > 1;
+        for (const route of line) {
+          const [x1, y1] = route.start;
+          next.push({
+            key: route.key,
+            live: route.live,
+            externals: [route.external],
+            path: roundedPath(
+              [
+                [x1, y1],
+                [x1, route.bus],
+                [route.laneX, route.bus],
+                [route.laneX, y],
+                shared ? [route.laneX + CORNER * 2, y] : [route.x2, y],
+              ],
+              shared,
+            ),
+          });
+        }
+        if (shared) {
+          const from = Math.min(...line.map((route) => route.laneX)) + CORNER;
+          const to = Math.max(...line.map((route) => route.x2));
+          next.push({
+            key: `line:${line.map((route) => route.key).join(',')}`,
+            live: line.some((route) => route.live),
+            externals: line.map((route) => route.external),
+            path: `M ${from} ${y} L ${to} ${y}`,
+          });
+        }
       }
       setLinks(next);
     };
@@ -804,7 +850,12 @@ export default function CodeTrace({
                 <path
                   key={link.key}
                   d={link.path}
-                  className={[activeExternal === link.external && 'linked', !link.live && 'gone']
+                  className={[
+                    activeExternal !== undefined &&
+                      link.externals.includes(activeExternal) &&
+                      'linked',
+                    !link.live && 'gone',
+                  ]
                     .filter(Boolean)
                     .join(' ')}
                 />
