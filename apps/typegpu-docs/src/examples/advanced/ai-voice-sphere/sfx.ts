@@ -62,7 +62,7 @@ interface KeyVoice {
 const VOICES: Record<KeyKind, KeyVoice> = {
   key: { body: [2100, 820], bodyGain: 1, thud: 380, tickGain: 0.5, rattle: 0 },
   wide: { body: [1500, 600], bodyGain: 1.1, thud: 300, tickGain: 0.45, rattle: 0.006 },
-  space: { body: [1100, 430], bodyGain: 1.2, thud: 230, tickGain: 0.4, rattle: 0.009 },
+  space: { body: [1100, 430], bodyGain: 1.2, thud: 300, tickGain: 0.4, rattle: 0.009 },
 };
 
 export class Sfx {
