@@ -33,6 +33,9 @@ function mockVoiceSphereDependencies() {
           getFloatTimeDomainData: vi.fn(),
           getFloatFrequencyData: vi.fn(),
         })),
+        createBuffer: vi.fn((_channels: number, length: number) => ({
+          getChannelData: () => new Float32Array(length),
+        })),
         resume: vi.fn(async () => {}),
         close: vi.fn(async () => {}),
       };

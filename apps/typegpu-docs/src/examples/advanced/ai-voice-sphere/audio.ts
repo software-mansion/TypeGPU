@@ -40,6 +40,11 @@ export class AudioPlayer {
     this.#freqData = new Float32Array(this.#analyser.frequencyBinCount);
   }
 
+  /** The audio context everything plays through, shared with the interface sounds. */
+  get context(): AudioContext {
+    return this.#ctx;
+  }
+
   /** Has to be called from a user gesture, at least once, for audio to play. */
   resume() {
     if (this.#ctx.state === 'suspended') {

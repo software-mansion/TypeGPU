@@ -3,6 +3,7 @@ import type { TextToSpeech } from 'runntime/zoo';
 import { defineControls } from '../../common/defineControls.ts';
 import { AudioPlayer } from './audio.ts';
 import { createOrb, MAX_RIPPLES } from './orb.ts';
+import { Sfx } from './sfx.ts';
 import {
   loadTextToSpeech,
   loadVoice,
@@ -30,6 +31,7 @@ const statusText = form.querySelector('.prompt-status-text') as HTMLSpanElement;
 
 const orb = createOrb(root);
 const audio = new AudioPlayer();
+const sfx = new Sfx(audio.context);
 
 // #endregion
 
@@ -424,6 +426,9 @@ function onSubmit(event: SubmitEvent) {
     return;
   }
   if (wordByWord) {
+    if (input.value.trim() !== '') {
+      sfx.send();
+    }
     flushWords();
     return;
   }
@@ -431,6 +436,7 @@ function onSubmit(event: SubmitEvent) {
   if (text === '') {
     return;
   }
+  sfx.send();
   input.value = '';
   resizeInput();
   void speak(text);
@@ -450,6 +456,17 @@ function onKeyDown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     stopSpeaking();
     return;
+  }
+  // Typing is a user gesture, so it's a good moment to make sure audio can play.
+  audio.resume();
+  if (!event.isComposing && !event.metaKey && !event.ctrlKey) {
+    if (event.key === ' ' || (event.key === 'Enter' && event.shiftKey)) {
+      sfx.click('space');
+    } else if (event.key === 'Backspace' || event.key === 'Delete') {
+      sfx.click('delete');
+    } else if (event.key.length === 1) {
+      sfx.click('key');
+    }
   }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
@@ -489,6 +506,12 @@ export const controls = defineControls({
       loadVoice(value).catch((error: unknown) => console.error(error));
     },
   },
+  'Typing sounds': {
+    initial: true,
+    onToggleChange: (value) => {
+      sfx.enabled = value;
+    },
+  },
   'Speak as you type': {
     initial: wordByWord,
     onToggleChange: (value) => {
@@ -516,6 +539,7 @@ export function onCleanup() {
   canvas.removeEventListener('pointerup', onPointerUp);
   canvas.removeEventListener('pointercancel', onPointerUp);
   canvas.removeEventListener('pointerleave', onPointerLeave);
+  sfx.destroy();
   audio.destroy();
   tts?.dispose();
   root.destroy();
