@@ -22,6 +22,8 @@ interface Target extends Box {
   layer: string;
   /** Grows in over this many seconds, instead of flipping over. */
   grow?: number;
+  /** The code on it, so a block whose code only moved can move along with it. */
+  text?: string;
 }
 
 interface Block {
@@ -33,6 +35,7 @@ interface Block {
   dying?: number;
   /** How long it takes to grow in, in seconds; flips over instead when unset. */
   grow?: number;
+  text?: string;
 }
 
 const SHRINK = 0.12;
@@ -105,6 +108,8 @@ const GHOST: Keyframe[] = [
   { transform: 'translateY(12px) scaleY(0.2)', opacity: 0 },
 ];
 const GHOST_DURATION = 0.2;
+/** The node a block's key belongs to. */
+const nodeOf = (key: string) => key.slice(0, key.lastIndexOf(':'));
 /** The code itself, without copies of it that are on their way out. */
 const SOURCE = '.code-trace-source:not(.flip-ghost)';
 
@@ -143,32 +148,59 @@ class GlassScene {
 
   /**
    * Replaces what should be covered in glass; blocks that are no longer wanted shrink away.
-   * Returns the keys of the blocks that just started to flip in.
+   * Code that only moved, now under another key, takes its block along with it instead.
+   * Returns the keys of the blocks that just started to flip in, and the old keys of the blocks
+   * that moved.
    */
   update(targets: Map<string, Target>) {
     const now = performance.now() / 1000;
     const flipping = new Set<string>();
+    const moved = new Set<string>();
+    // Blocks about to go, by the code on them, which new blocks with the same code take over.
+    const leaving = new Map<string, [string, Block][]>();
+    for (const [key, block] of this.blocks) {
+      if (targets.has(key) || block.dying !== undefined || !block.text) continue;
+      leaving.set(block.text, [...(leaving.get(block.text) ?? []), [key, block]]);
+    }
     for (const [key, target] of targets) {
       const block = this.blocks.get(key);
       if (block && block.dying === undefined) {
         block.target = target;
         block.layer = target.layer;
-      } else {
-        this.blocks.set(key, {
-          current: block?.current ?? target,
-          target,
-          layer: target.layer,
-          born: now,
-          grow: target.grow,
-        });
-        if (target.grow === undefined) flipping.add(key);
+        block.text = target.text;
+        continue;
       }
+      // The nearest block that had the same code on it.
+      const candidates = (target.text && leaving.get(target.text)) || [];
+      const distance = ([, other]: [string, Block]) =>
+        Math.hypot(other.current.cx - target.cx, other.current.cy - target.cy);
+      const nearest = candidates.reduce<[string, Block] | undefined>(
+        (best, candidate) => (!best || distance(candidate) < distance(best) ? candidate : best),
+        undefined,
+      );
+      if (nearest) {
+        candidates.splice(candidates.indexOf(nearest), 1);
+        const [oldKey, old] = nearest;
+        this.blocks.delete(oldKey);
+        moved.add(oldKey);
+        this.blocks.set(key, { ...old, target, layer: target.layer, text: target.text });
+        continue;
+      }
+      this.blocks.set(key, {
+        current: block?.current ?? target,
+        target,
+        layer: target.layer,
+        born: now,
+        grow: target.grow,
+        text: target.text,
+      });
+      if (target.grow === undefined) flipping.add(key);
     }
     for (const [key, block] of this.blocks) {
       if (!targets.has(key) && block.dying === undefined) block.dying = now;
     }
     this.wake();
-    return flipping;
+    return { flipping, moved };
   }
 
   /** Glows around these boxes, or fades the glow out when there are none. */
@@ -317,7 +349,8 @@ class GlassScene {
 
 /**
  * Lays a copy of the code as it was, `before`, over the code as it is, showing only the `nodes`
- * that were just generated, and has them turn away.
+ * that were just generated, and has them turn away. Code in them that only `moved` stays hidden,
+ * since it's still there.
  */
 function turnAway(
   host: HTMLElement,
@@ -325,6 +358,7 @@ function turnAway(
   source: HTMLElement,
   before: HTMLElement,
   nodes: Set<string>,
+  moved: Set<string>,
 ) {
   const shown: HTMLElement[] = [];
   for (const id of nodes) {
@@ -334,6 +368,10 @@ function turnAway(
     shown.push(node);
   }
   if (!shown.length) return;
+  for (const id of moved) {
+    const node = before.querySelector<HTMLElement>(`[data-node="${id}"]`);
+    if (node) node.style.visibility = 'hidden';
+  }
   // The copy shouldn't be mistaken for the code by anything looking for nodes in it.
   for (const node of before.querySelectorAll('[data-node]')) node.removeAttribute('data-node');
   const rect = source.getBoundingClientRect();
@@ -398,6 +436,8 @@ export function GlassLayer({
     }
 
     const targets = new Map<string, Target>();
+    /** The line of code on each block, to turn over along with it. */
+    const lines = new Map<string, HTMLElement>();
     let hull: { left: number; top: number; right: number; bottom: number } | undefined;
     let hullLayer = '';
     for (const node of element.querySelectorAll<HTMLElement>(
@@ -412,16 +452,29 @@ export function GlassLayer({
       const sort = node.dataset.kind === 'expression' || node.dataset.kind === 'parameter';
       const layer = `${parent ?? 'top'}:${sort ? 'expression' : 'statement'}`;
       hullLayer = layer;
+      const flipLines = Array.from(
+        node.querySelectorAll<HTMLElement>(':scope > .flip-line'),
+        (el) => {
+          const rect = el.getBoundingClientRect();
+          return { el, middle: rect.top + rect.height / 2 };
+        },
+      );
       Array.from(node.getClientRects()).forEach((rect, line) => {
         if (rect.width < 1) return;
         const left = rect.left - box.left;
         const top = rect.top - box.top;
-        targets.set(`${id}:${line}`, {
+        const key = `${id}:${line}`;
+        const flipLine = flipLines.find(
+          ({ middle }) => middle >= rect.top && middle <= rect.bottom,
+        )?.el;
+        if (flipLine) lines.set(key, flipLine);
+        targets.set(key, {
           cx: left + rect.width / 2,
           cy: top + rect.height / 2,
           hw: rect.width / 2,
           hh: rect.height / 2,
           layer,
+          text: flipLine?.textContent?.trim() || undefined,
         });
         hull = {
           left: Math.min(hull?.left ?? left, left),
@@ -441,16 +494,21 @@ export function GlassLayer({
         grow: 0.3,
       });
     }
-    const flipping = glass.update(targets);
+    const { flipping, moved } = glass.update(targets);
     if (flipping.size && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      const nodes = new Set(Array.from(flipping, (key) => key.slice(0, key.lastIndexOf(':'))));
-      for (const id of nodes) {
-        const node = element.querySelector(`${SOURCE} [data-node="${id}"]`);
-        for (const line of node?.querySelectorAll<HTMLElement>(':scope > .flip-line') ?? []) {
-          line.animate(FLIP_KEYFRAMES, { duration: FLIP * 1000 });
-        }
+      for (const key of flipping) {
+        lines.get(key)?.animate(FLIP_KEYFRAMES, { duration: FLIP * 1000 });
       }
-      if (source && before.current) turnAway(element, box, source, before.current, nodes);
+      if (source && before.current) {
+        turnAway(
+          element,
+          box,
+          source,
+          before.current,
+          new Set(Array.from(flipping, nodeOf)),
+          new Set(Array.from(moved, nodeOf)),
+        );
+      }
     }
     // Only the code itself is copied, which is cheap next to everything else a render does.
     before.current = source ? (source.cloneNode(true) as HTMLElement) : undefined;
