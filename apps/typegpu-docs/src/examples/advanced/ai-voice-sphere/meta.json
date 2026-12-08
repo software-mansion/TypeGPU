@@ -1,0 +1,7 @@
+{
+  "title": "AI Voice Sphere",
+  "description": "A shimmering orb that speaks whatever you type, with Reverb text-to-speech running locally on the GPU through ruNNtime. It pulses with the voice, leans towards the pointer and ripples when clicked.",
+  "category": "advanced",
+  "tags": ["ai", "audio", "interactive", "procedural"],
+  "coolFactor": 9
+}
