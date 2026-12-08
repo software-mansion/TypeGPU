@@ -65,25 +65,13 @@ const smoothstep = (edge0: number, edge1: number, x: number) => {
 const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
 
 /**
- * New glass arrives face down, with its code on the far side, and flips over about its
- * horizontal axis. It swings like a damped spring let go from upside down: slow to start, past
- * flat, and back until it settles.
+ * New glass arrives face down, with its code on the far side, and flips over half a turn about
+ * its horizontal axis, slowing down as it comes to rest face up.
  */
-const FLIP_FREQUENCY = 8;
-const FLIP_DAMPING = 0.45;
-/** How long the flip takes to settle, in seconds. */
-const FLIP = 1;
+/** How long the flip takes, in seconds. */
+const FLIP = 0.6;
 /** How far it's turned over, in radians, `age` seconds after it was born. */
-const flipAngle = (age: number) => {
-  if (age >= FLIP) return 0;
-  const decay = FLIP_DAMPING * FLIP_FREQUENCY;
-  const damped = FLIP_FREQUENCY * Math.sqrt(1 - FLIP_DAMPING ** 2);
-  return (
-    Math.PI *
-    Math.exp(-decay * age) *
-    (Math.cos(damped * age) + (decay / damped) * Math.sin(damped * age))
-  );
-};
+const flipAngle = (age: number) => Math.PI * (1 - easeOutCubic(Math.min(age / FLIP, 1)));
 /**
  * The same flip for the code on the glass, which starts out on the far side. Each line turns
  * about its own middle, just like the line of glass behind it.
