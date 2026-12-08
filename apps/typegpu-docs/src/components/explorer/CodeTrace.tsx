@@ -2,7 +2,7 @@ import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { GlassLayer } from './GlassLayer.tsx';
 import { tokenize, useHighlighter } from './highlight.ts';
-import { innermost, locate, symbols } from './locate.ts';
+import { symbols } from './symbols.ts';
 import type { Target, TraceFunction, TraceNode } from './trace.ts';
 import type { Range } from './sourcePositions.ts';
 import type { TraceStruct } from './types.ts';
@@ -376,13 +376,15 @@ export default function CodeTrace({
         matchSemicolon(node.output, source.slice(start, end)),
         indentAt(source, start),
       );
+      const highlighted = !comptime && node.id === fn.id && finished?.code === shown;
+      if (highlighted) classes.push('finished-code');
       return (
         <span key={node.id} data-node={node.id} data-kind={node.kind} className={classes.join(' ')}>
           {comptime
             ? // Compile-time values have no code of their own, so they keep showing their source,
               // along with whatever their children resolved to, e.g. `std.range(2)`.
               renderChildren(node)
-            : node.id === fn.id && finished?.code === shown
+            : highlighted
               ? renderFinished(finished)
               : inFlipLines(shown)}
         </span>
@@ -686,25 +688,17 @@ export default function CodeTrace({
   const finished = useMemo(() => {
     if (!highlighter || !done) return undefined;
     const code = nodes[fn.id].output;
-    const owners = innermost(locate(nodes, fn.id), code.length);
-    const names = symbols(nodes, fn.id);
-    return { code, owners, names, lines: tokenize(highlighter, code, target) };
+    return { code, names: symbols(nodes, fn.id), lines: tokenize(highlighter, code, target) };
   }, [highlighter, done, nodes, fn.id, target]);
 
   /**
    * The finished function's code, a token at a time. Parameters and variables tell their type
-   * wherever they're named; anything else tells the type of the expression it came from.
+   * wherever they're named, and nothing else reacts to the pointer.
    */
-  const renderFinished = ({ code, owners, names, lines }: NonNullable<typeof finished>) => {
-    const hintOf = (text: string, offset: number) => {
+  const renderFinished = ({ code, names, lines }: NonNullable<typeof finished>) => {
+    const hintOf = (text: string, offset: number) =>
       // Field and swizzle names, as in `uv.x`, aren't the variables they share a name with.
-      const named = /^\w+$/.test(text) && code[offset - 1] !== '.' ? names.get(text) : undefined;
-      if (named) return { id: named.id, name: named.name };
-      const first = offset + text.search(/\S|$/);
-      const owner = owners[Math.min(first, code.length - 1)];
-      const kind = owner >= 0 ? nodes[owner].kind : undefined;
-      return kind === 'expression' || kind === 'parameter' ? { id: owner } : undefined;
-    };
+      /^\w+$/.test(text) && code[offset - 1] !== '.' ? names.get(text) : undefined;
     let lineStart = 0;
     return code.split('\n').flatMap((line, index) => {
       const start = lineStart;
@@ -722,9 +716,7 @@ export default function CodeTrace({
         for (const piece of token.content.split(/(\w+)/)) {
           if (!piece) continue;
           const hint = hintOf(piece, offset);
-          const active =
-            hint &&
-            (hint.name ? hover?.name === hint.name : !hover?.name && hover?.node.id === hint.id);
+          const active = hint && hover?.name === hint.name;
           parts.push(
             <span
               key={offset}
@@ -878,8 +870,10 @@ export default function CodeTrace({
               if (hit && hit.node.id !== fn.id) onSelect(hit.node);
             }}
             onMouseOver={(event) => {
+              // Finished code only tells about the parameters and variables in it.
+              const finishedCode = (event.target as Element).closest?.('.finished-code');
               const hit: { node: TraceNode; element: Element; name?: string } | undefined =
-                hintAt(event.target) ?? nodeById(event.target);
+                hintAt(event.target) ?? (finishedCode ? undefined : nodeById(event.target));
               const box = wrapper.current?.getBoundingClientRect();
               if (!hit || !box) return setHover(undefined);
               const rect = hit.element.getClientRects()[0] ?? hit.element.getBoundingClientRect();
