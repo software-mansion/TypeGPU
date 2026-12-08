@@ -15,9 +15,15 @@ import {
 } from './parameter-set.ts';
 import { getFilteredSuites, selectedTestsAtom, type Suite, unfilteredSuites } from './suites.ts';
 
+export interface SkippedSuite {
+  suiteName: string;
+  reason: string;
+}
+
 export interface InstanceResults {
   parameterSet: BenchParameterSet;
   benches: Bench[];
+  skippedSuites: SkippedSuite[];
 }
 
 async function runSuitesForTgpu(
@@ -27,9 +33,17 @@ async function runSuitesForTgpu(
   const tgpu = await importTypeGPU(params.typegpu);
   const d = await importTypeGPUData(params.typegpu);
   const results = [];
+  const skippedSuites: SkippedSuite[] = [];
 
   for (const [suiteName, suite] of Object.entries(filteredSuites)) {
-    const ctx = suite.setup({ params, tgpuModule: tgpu, d });
+    const options = { params, tgpuModule: tgpu, d };
+    const skipReason = await suite.getSkipReason?.(options);
+    if (skipReason !== undefined) {
+      skippedSuites.push({ suiteName, reason: skipReason });
+      continue;
+    }
+
+    const ctx = suite.setup(options);
     for (const testName in suite.tests) {
       ctx.bench.add(
         `${suiteName}: ${testName}`,
@@ -39,7 +53,7 @@ async function runSuitesForTgpu(
     await ctx.bench.run();
     results.push(ctx.bench);
   }
-  return { parameterSet: params, benches: results };
+  return { parameterSet: params, benches: results, skippedSuites };
 }
 
 export const benchResultsAtom = atom<Promise<InstanceResults[]> | null>(null);

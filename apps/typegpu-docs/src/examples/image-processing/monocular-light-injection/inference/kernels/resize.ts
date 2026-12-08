@@ -46,7 +46,6 @@ const sampleBilinear = (sourceX: number, sourceY: number, channelBlock: number) 
   return std.mix(top, bottom, fraction.y);
 };
 
-/** ONNX `coordinate_transformation_mode=asymmetric`, `nearest_mode=floor` */
 export const nearestAsymmetricResizeKernel = tgpu.computeFn({
   in: { gid: d.builtin.globalInvocationId },
   workgroupSize: [DEPTH_KERNEL_WORKGROUP_SIZE],

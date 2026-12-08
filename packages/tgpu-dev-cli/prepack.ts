@@ -1,0 +1,226 @@
+/*
+ * Used as a pre-publishing step.
+ */
+
+import arg from 'arg';
+import { $ } from 'bun';
+import { consola } from 'consola';
+import * as fs from 'node:fs/promises';
+import process from 'node:process';
+import color from './colors.ts';
+import { FAIL, IN_PROGRESS, SUCCESS } from './icons.ts';
+import { Frog } from './log.ts';
+import { progress } from './progress.ts';
+import { verifyPublishTag } from './verify-publish-tag.ts';
+
+const cwd = new URL(`file:${process.cwd()}/`);
+
+function deepMapStrings(
+  value: unknown,
+  transform: (path: string, value: string) => string,
+  path = '',
+): unknown {
+  if (value === undefined || value === null) {
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    return value;
+  }
+
+  if (typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, val]) => [
+        key,
+        deepMapStrings(val, transform, `${path}.${key}`),
+      ]),
+    );
+  }
+
+  if (typeof value === 'string') {
+    return transform(path, value);
+  }
+
+  return value;
+}
+
+async function transformPackageJSON() {
+  const packageJsonUrl = new URL('./package.json', cwd);
+  const distPackageJsonUrl = new URL('./dist/package.json', cwd);
+
+  const packageJson = JSON.parse(await fs.readFile(packageJsonUrl, 'utf-8'));
+  let distPackageJson = structuredClone(packageJson);
+
+  // Replacing `exports`, `main`, and `types` with `publishConfig.*`
+  if (distPackageJson.publishConfig?.main) {
+    distPackageJson.main = distPackageJson.publishConfig.main;
+  }
+  if (distPackageJson.publishConfig?.types) {
+    distPackageJson.types = distPackageJson.publishConfig.types;
+  }
+  if (distPackageJson.publishConfig?.exports) {
+    distPackageJson.exports = distPackageJson.publishConfig.exports;
+  }
+  distPackageJson.publishConfig = undefined;
+
+  // Altering paths in the package.json
+  distPackageJson = deepMapStrings(distPackageJson, (_path, value) => {
+    if (value.startsWith('./dist/')) {
+      return value.replace(/^\.\/dist/, '.');
+    }
+    if (value.startsWith('./src/')) {
+      return value.replace(/^\.\/src/, '.');
+    }
+    return value;
+  });
+
+  // Erroring out on any wildcard dependencies
+  for (const [moduleKey, versionSpec] of Object.entries(distPackageJson.dependencies ?? {})) {
+    if (versionSpec === '*' || versionSpec === 'workspace:*') {
+      throw new Error(
+        `Cannot depend on a module with a wildcard version. (${moduleKey}: ${versionSpec})`,
+      );
+    }
+  }
+
+  distPackageJson.private = false;
+  distPackageJson.scripts = {};
+  // Removing dev dependencies.
+  distPackageJson.devDependencies = undefined;
+
+  await fs.writeFile(distPackageJsonUrl, JSON.stringify(distPackageJson, undefined, 2), 'utf-8');
+}
+
+async function transformReadme() {
+  const readmeUrl = new URL('./README.md', cwd);
+  const distReadmeUrl = new URL('./dist/README.md', cwd);
+
+  let readme = await fs.readFile(readmeUrl, 'utf-8');
+
+  // npmjs.com does not handle multiple logos well, remove the dark mode only one.
+  readme = readme.replace(/!.*#gh-dark-mode-only\)/, '');
+
+  await fs.writeFile(distReadmeUrl, readme, 'utf-8');
+}
+
+type TaskStatus = 'in_progress' | 'success' | 'fail';
+type TaskName = 'style' | 'build' | 'unit' | 'types' | 'circular-deps';
+
+class TaskError extends Error {
+  readonly taskName: TaskName;
+  readonly stderr: string;
+
+  constructor(taskName: TaskName, cause: unknown) {
+    super(`Task '${taskName}' failed`, { cause });
+    this.taskName = taskName;
+    this.stderr = cause instanceof $.ShellError ? cause.stderr.toString() : String(cause);
+  }
+}
+
+const ICON: Record<TaskStatus, string> = {
+  in_progress: IN_PROGRESS,
+  success: SUCCESS,
+  fail: FAIL,
+};
+
+async function main() {
+  consola.start('Preparing the package for publishing');
+  console.log('');
+
+  const args = arg({
+    '--skip-publish-tag-check': Boolean,
+  });
+
+  const skipTests = process.env.SKIP_TESTS === 'true';
+
+  if (!args['--skip-publish-tag-check']) {
+    verifyPublishTag();
+  }
+
+  const results = await progress('', async (update) => {
+    const status: Record<TaskName, TaskStatus> = {
+      build: 'in_progress',
+      style: 'in_progress',
+      unit: 'in_progress',
+      types: 'in_progress',
+      'circular-deps': 'in_progress',
+    };
+
+    const taskString = (name: TaskName) =>
+      `${
+        {
+          in_progress: color.Magenta,
+          success: color.Green,
+          fail: color.Red,
+        }[status[name]]
+      }${ICON[status[name]]}${color.Reset} ${name}`;
+
+    const updateMsg = () =>
+      update(
+        `${color.BgBrightMagenta}${color.Black}${Frog}📋 working on tasks...${color.Reset}  ${taskString(
+          'build',
+        )}, ${taskString('style')}, ${taskString('unit')}, ${taskString(
+          'types',
+        )}, ${taskString('circular-deps')}`,
+      );
+
+    const withStatusUpdate = <T>(name: TaskName, promise: Promise<T>): Promise<T> =>
+      promise
+        .then((result) => {
+          status[name] = 'success';
+          updateMsg();
+          return result;
+        })
+        .catch((err) => {
+          status[name] = 'fail';
+          updateMsg();
+          throw new TaskError(name, err);
+        });
+
+    const results = [
+      // First build
+      ...(await Promise.allSettled([withStatusUpdate('build', $`pnpm build`.quiet())])),
+      // Then the rest
+      ...(skipTests
+        ? []
+        : await Promise.allSettled([
+            withStatusUpdate('style', $`pnpm -w test:style`.quiet()),
+            withStatusUpdate('unit', $`pnpm -w test:unit`.quiet()),
+            withStatusUpdate('types', $`pnpm -w test:types`.quiet()),
+            withStatusUpdate('circular-deps', $`pnpm -w test:circular-deps`.quiet()),
+          ])),
+    ];
+
+    update(
+      `${color.BgBrightMagenta}${color.Black}${Frog}${
+        Object.values(status).includes('fail') ? '👎' : '👍'
+      } finished!${color.Reset}  ${taskString('build')}, ${taskString(
+        'style',
+      )}, ${taskString('unit')}, ${taskString('types')}, ${taskString('circular-deps')}`,
+    );
+
+    return results;
+  });
+
+  console.log('');
+
+  const rejected = results.filter(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  );
+
+  for (const rej of rejected) {
+    const reason = rej.reason as TaskError;
+    consola.error(`Task '${reason.taskName}' failed\n`, reason.stderr);
+  }
+  if (rejected.length > 0) {
+    process.exit(1);
+  }
+
+  consola.start('Transforming miscellaneous files...');
+
+  await Promise.all([transformPackageJSON(), transformReadme()]);
+
+  consola.success('Package prepared!');
+}
+
+export default main;

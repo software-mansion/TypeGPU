@@ -614,10 +614,10 @@ describe('TGSL tgpu.fn function', () => {
     });
 
     expect(tgpu.resolve([addOnes])).toMatchInlineSnapshot(`
-      "fn addOnes(ptr: ptr<storage, vec3f, read_write>) {
-        (*ptr).x += 1f;
-        (*ptr).y += 1f;
-        (*ptr).z += 1f;
+      "fn addOnes(ptr_1: ptr<storage, vec3f, read_write>) {
+        (*ptr_1).x += 1f;
+        (*ptr_1).y += 1f;
+        (*ptr_1).z += 1f;
       }"
     `);
 
@@ -628,10 +628,10 @@ describe('TGSL tgpu.fn function', () => {
     };
 
     expect(tgpu.resolve([callAddOnes])).toMatchInlineSnapshot(`
-      "fn addOnes(ptr: ptr<storage, vec3f, read_write>) {
-        (*ptr).x += 1f;
-        (*ptr).y += 1f;
-        (*ptr).z += 1f;
+      "fn addOnes(ptr_1: ptr<storage, vec3f, read_write>) {
+        (*ptr_1).x += 1f;
+        (*ptr_1).y += 1f;
+        (*ptr_1).z += 1f;
       }
 
       fn callAddOnes() {
@@ -854,7 +854,7 @@ describe('tgpu.fn called top-level', () => {
 
     expect(() => foo()).toThrowErrorMatchingInlineSnapshot(`
       [Error: Execution of the following tree failed:
-      - fn:foo: Cannot access buffer:uniform. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation]
+      - fn:foo: Cannot access buffer:uniform. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call]
     `);
   });
 });

@@ -23,6 +23,8 @@ Caveats:
 - Accessing `.buffer` materializes the `GPUBuffer` with its flags baked, so the original must carry every needed raw flag (via `$usage`/`$addFlags`) before the alias is created. `$addFlags()` on the alias throws.
 - `$usage()` on the alias is still required for each intended use: it never touches the GPU flags, but it satisfies TypeScript (`StorageFlag` etc.) and TypeGPU's runtime bind checks (`.as(...)`, bind group creation).
 
+Shader-side views of one buffer as several types use `d.buffer` and `std.bufferView`, behind the non-portable `buffer_view` extension (`references/buffers.md`).
+
 ## Indirect drawing and dispatching
 
 | Call | Buffer contents |
@@ -116,4 +118,4 @@ root.unwrap(particleBuffer); // initial data written here instead of on first di
 
 ## What is still `~unstable`
 
-`tgpu['~unstable']` holds `declare`, `rawCodeSnippet`, `namespace` (above), `immediateVar` (see `references/encoders.md`) and `simulate(callback)`, which runs a callback synchronously on the CPU as one simulated GPU thread (so `.$` on private/workgroup variables and buffers works) and returns `{ value, buffers, privateVars, workgroupVars }` without touching GPU state. Its other members (`fn`, `computeFn`, `slot`, `derived` for `tgpu.lazy`, ...) are deprecated aliases of stable `tgpu.*` APIs. The methods on `root['~unstable']` are deprecated aliases too: use `root.createTexture`, `root.createSampler`, `root.createComparisonSampler`, `root.createCommandEncoder`, `root.createRenderBundleEncoder`, `root.createGuardedComputePipeline`, `root.pipe` and `root.with`.
+`tgpu['~unstable']` holds `declare`, `rawCodeSnippet`, `namespace` (above) and `immediateVar` (see `references/encoders.md`). Its other members (`fn`, `computeFn`, `slot`, `derived` for `tgpu.lazy`, ...) are deprecated aliases of stable `tgpu.*` APIs. The methods on `root['~unstable']` are deprecated aliases too: use `root.createTexture`, `root.createSampler`, `root.createComparisonSampler`, `root.createCommandEncoder`, `root.createRenderBundleEncoder`, `root.createGuardedComputePipeline`, `root.pipe` and `root.with`.

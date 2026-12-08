@@ -1,11 +1,10 @@
-import { schemaCallWrapper } from '../../data/schemaCallWrapper.ts';
 import { snip } from '../../data/snippet.ts';
 import type { AnyWgslData, BaseData } from '../../data/wgslTypes.ts';
 import { IllegalBufferAccessError } from '../../errors.ts';
 import { isInsideTgpuFn } from '../../execMode.ts';
 import { type StorageFlag } from '../../extension.ts';
 import { getName, setName, type TgpuNamable } from '../../shared/meta.ts';
-import type { Infer, InferGPU, InferInput, InferPatch, InferPartial } from '../../shared/repr.ts';
+import type { Infer, InferGPU, InferInput, InferPatch } from '../../shared/repr.ts';
 import type { TgpuSoul } from '../../shared/soul.ts';
 import { $getNameForward, $gpuValueOf, $internal, $repr, $soul } from '../../shared/symbols.ts';
 import { isUsableAsStorage, isUsableAsUniform } from '../../types.ts';
@@ -29,8 +28,6 @@ interface TgpuBufferBindingBase<TData extends BaseData> extends TgpuNamable {
 
   // Accessible on the CPU
   write(data: InferInput<TData>, options?: BufferWriteOptions): void;
-  /** @deprecated Use {@link patch} instead. */
-  writePartial(data: InferPartial<TData>): void;
   patch(data: InferPatch<TData>): void;
   read(): Promise<Infer<TData>>;
   // ---
@@ -171,28 +168,13 @@ export class TgpuBufferBindingImpl<
             );
           },
         },
-        simulateMode: {
-          get(state) {
-            if (!state.buffers.has(this.buffer)) {
-              // Not initialized yet
-              state.buffers.set(
-                this.buffer,
-                schemaCallWrapper(this.buffer.dataType, this.buffer.initial),
-              );
-            }
-            return state.buffers.get(this.buffer);
-          },
-          set(state, value) {
-            state.buffers.set(this.buffer, value);
-          },
-        },
         normalMode: {
           get() {
             throw new IllegalBufferAccessError(
               isInsideTgpuFn()
                 ? `Cannot access ${String(
                     this.buffer,
-                  )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation`
+                  )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call`
                 : '.$ is inaccessible during normal JS execution. Try `.read()`',
             );
           },
@@ -201,7 +183,7 @@ export class TgpuBufferBindingImpl<
               isInsideTgpuFn()
                 ? `Cannot access ${String(
                     this.buffer,
-                  )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation`
+                  )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call`
                 : '.$ is inaccessible during normal JS execution. Try `.write()`',
             );
           },
@@ -231,11 +213,6 @@ export class TgpuBufferBindingImpl<
 
   write(data: InferInput<TData>, options?: BufferWriteOptions): void {
     this.buffer.write(data, options);
-  }
-
-  /** @deprecated Use {@link patch} instead. */
-  writePartial(data: InferPartial<TData>): void {
-    this.buffer.writePartial(data);
   }
 
   patch(data: InferPatch<TData>): void {
