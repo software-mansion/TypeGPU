@@ -139,8 +139,9 @@ export class TypeCatalog {
         const element = isSchema(schema.elementType)
           ? this.#tokens(schema.elementType)
           : ['unknown'];
-        const count = schema.elementCount;
-        return ['array<', ...element, count ? `, ${String(count)}>` : '>'];
+        // Runtime-sized arrays have no count.
+        const count = typeof schema.elementCount === 'number' ? schema.elementCount : 0;
+        return ['array<', ...element, count ? `, ${count}>` : '>'];
       }
       case 'atomic':
         return ['atomic<', ...inner(), '>'];

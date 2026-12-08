@@ -11,6 +11,7 @@ import { locateFunctions } from './sourcePositions.ts';
 import {
   InspectableGlslGenerator,
   InspectableWgslGenerator,
+  settleDeclarations,
   type Target,
   type TraceResult,
 } from './trace.ts';
@@ -65,11 +66,13 @@ export function compile(source: string, target: Target): TraceResult {
     unstable_shaderGenerator: generator,
   });
   generator.finish();
+  settleDeclarations(generator.declarations, code);
   return {
     code,
     nodes: generator.nodes,
     functions: generator.functions,
     structs: generator.types.structs,
+    declarations: generator.declarations,
     exports: Object.keys(exports),
   };
 }

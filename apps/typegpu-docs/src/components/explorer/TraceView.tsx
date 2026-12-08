@@ -18,7 +18,7 @@ import CodeTrace, {
 } from './CodeTrace.tsx';
 import { synth } from './sound.ts';
 import { StructInspector, TypeView } from './StructView.tsx';
-import type { Target, TraceFunction, TraceNode } from './trace.ts';
+import type { Target, TraceDeclaration, TraceFunction, TraceNode } from './trace.ts';
 import type { TraceStruct } from './types.ts';
 
 /**
@@ -32,11 +32,13 @@ export default function TraceView({
   nodes,
   functions,
   structs,
+  declarations,
   target,
 }: {
   nodes: TraceNode[];
   functions: TraceFunction[];
   structs: TraceStruct[];
+  declarations: TraceDeclaration[];
   /** The language the code is generated in. */
   target: Target;
 }) {
@@ -275,6 +277,7 @@ export default function TraceView({
             fn={shownFunction}
             functions={functions}
             nodes={nodes}
+            declarations={declarations}
             target={target}
             step={step}
             selected={selected?.id}

@@ -186,6 +186,19 @@ describe('shader explorer trace', () => {
           }
         });
 
+        it('records each declaration, in the order and at the step it was added', () => {
+          expect(result.declarations.length).toBeGreaterThan(0);
+          const last = Math.max(...result.nodes.map((node) => node.step));
+          let previous = 0;
+          for (const declaration of result.declarations) {
+            expect(result.code).toContain(declaration.code.trim());
+            expect(declaration.code).not.toMatch(/#\w+#/);
+            expect(declaration.step).toBeGreaterThanOrEqual(previous);
+            expect(declaration.step).toBeLessThanOrEqual(last);
+            previous = declaration.step;
+          }
+        });
+
         it('describes the type of everything that became code', () => {
           for (const node of result.nodes) {
             if (node.kind !== 'expression' || isComptime(node.output)) continue;
@@ -213,6 +226,25 @@ describe('shader explorer trace', () => {
     const loop = result.nodes.find((node) => node.label === 'forOf');
     const bodies = result.nodes.filter((node) => node.parent === loop?.id && node.kind === 'block');
     expect(bodies.map((body) => body.iterations?.at(-1)?.index)).toEqual([0, 1, 2]);
+  });
+
+  it('declares functions once they have resolved, and before their callers', () => {
+    const result = compile(samples['Function calls'], 'wgsl');
+    const square = result.declarations.find((declaration) => declaration.name === 'square');
+    const caller = result.declarations.find(
+      (declaration) => declaration.name === 'distanceSquared',
+    );
+    const squareFn = result.nodes.find(
+      (node) => node.kind === 'function' && node.label === 'square',
+    );
+    expect(square?.code).toMatch(/^fn square/);
+    expect(square?.step).toBeGreaterThan(squareFn?.step ?? Infinity);
+    expect(caller?.step).toBeGreaterThanOrEqual(square?.step ?? Infinity);
+    expect(
+      compile(samples['Particle update'], 'wgsl').declarations.map(
+        (declaration) => declaration.name,
+      ),
+    ).toEqual(expect.arrayContaining(['Particle', 'SystemData', 'updateParticle', 'main']));
   });
 
   it('gives every step something to show', () => {

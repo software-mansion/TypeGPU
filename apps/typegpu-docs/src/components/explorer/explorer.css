@@ -485,6 +485,169 @@
   width: max-content;
   margin-bottom: 40px;
 }
+/*
+ * The shader's declarations so far, as a stack of small tiles of code over the clouds. Each is
+ * a page of real code, too small to read, which opens in full when clicked.
+ */
+.declarations {
+  display: flex;
+  align-items: flex-end;
+  height: 46px;
+  margin-bottom: 14px;
+  padding-top: 8px;
+}
+.explorer .declaration-tile {
+  position: relative;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  padding: 3px;
+  overflow: visible;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    box-shadow 160ms ease,
+    border-color 160ms ease;
+}
+.explorer .declaration-tile + .declaration-tile {
+  margin-left: -20px;
+}
+.declaration-tile pre {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  font:
+    2.6px/1.35 'JetBrains Mono',
+    monospace;
+  color: var(--muted);
+  white-space: pre;
+  text-align: left;
+  pointer-events: none;
+}
+.explorer .declaration-tile:hover,
+.explorer .declaration-tile:focus-visible {
+  z-index: 1000 !important;
+  transform: translateY(-5px) scale(1.12);
+  border-color: var(--accent);
+  box-shadow: 0 6px 14px rgb(0 0 0 / 0.14);
+  outline: none;
+}
+/* Its name, once hovered. */
+.declaration-tile::after {
+  content: attr(data-label);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 4px);
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--ink);
+  color: var(--surface);
+  font:
+    10px 'JetBrains Mono',
+    monospace;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, 2px);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
+  pointer-events: none;
+}
+.declaration-tile:hover::after,
+.declaration-tile:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+/* New declarations drop onto the stack. */
+.declaration-tile.fresh {
+  animation: declaration-arrive 320ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+@keyframes declaration-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) rotate(-6deg) scale(0.85);
+  }
+}
+.declaration-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--canvas) 70%, transparent);
+  backdrop-filter: blur(2px);
+  animation: declaration-fade 160ms ease-out;
+}
+.declaration-viewer {
+  display: flex;
+  flex-direction: column;
+  max-width: min(760px, 100%);
+  max-height: min(640px, 100%);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 0.2);
+  animation: declaration-open 200ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.declaration-viewer-header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--line);
+  font:
+    12px 'JetBrains Mono',
+    monospace;
+}
+.explorer .declaration-close {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  padding: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.explorer .declaration-close:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+.declaration-code {
+  margin: 0;
+  padding: 14px 18px;
+  overflow: auto;
+  font:
+    13px/1.7 'JetBrains Mono',
+    monospace;
+  color: var(--code-foreground);
+  white-space: pre;
+}
+@keyframes declaration-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes declaration-open {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .declaration-tile.fresh,
+  .declaration-backdrop,
+  .declaration-viewer {
+    animation: none;
+  }
+}
 /* Resources resolve on their own, so they're drawn as a soft cloud rather than code. */
 .explorer .resource {
   position: relative;

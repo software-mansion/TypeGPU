@@ -79,7 +79,18 @@ export interface TraceResult {
   nodes: TraceNode[];
   functions: TraceFunction[];
   structs: TraceStruct[];
+  /** Everything declared in the shader, in the order it was added. */
+  declarations: TraceDeclaration[];
   exports: string[];
+}
+
+/** A piece of the shader's global scope: a struct, function, binding, constant... */
+export interface TraceDeclaration {
+  id: number;
+  name?: string;
+  code: string;
+  /** The step during which it was declared. */
+  step: number;
 }
 
 const { identifier, booleanLiteral } = NodeTypeCatalog;
@@ -135,6 +146,7 @@ function inspectable(Base: typeof WgslGenerator) {
     #producers = new Map<unknown, number[]>();
     #references = new Map<number, Set<string>>();
     #declared = new Set<string>();
+    readonly declarations: TraceDeclaration[] = [];
     /** How many times each `for...of` statement has generated its body so far. */
     #loopBodies = new Map<number, number>();
     #instrumented = new WeakSet<ResolutionCtx>();
@@ -176,12 +188,24 @@ function inspectable(Base: typeof WgslGenerator) {
       ctx.addDeclaration = (code, name) => {
         const declared = name ?? declaredName(code);
         if (declared) this.#declared.add(declared);
+        this.declarations.push({
+          id: this.declarations.length,
+          ...(declared && { name: declared }),
+          code,
+          // Declared while working towards the next step, e.g. a function once a call to it
+          // has resolved it.
+          step: this.#step + 1,
+        });
         addDeclaration(code, name);
       };
     }
 
     /** Fills in data that's only known once resolution is complete. */
     finish() {
+      // What's declared after the last step, like the entry point, shows with that step.
+      for (const declaration of this.declarations) {
+        declaration.step = Math.min(declaration.step, this.#step);
+      }
       // Struct names are only final once they're declared.
       for (const node of this.nodes) {
         if (node.type) node.dataType = typeText(node.type, this.types.structs);
@@ -462,6 +486,23 @@ function parametersOf(code: string, name: string): string[] | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * Swaps placeholders that are only settled once the whole shader is done, like the group of a
+ * binding (`@group(#BIND_GROUP_LAYOUT_0#)`), for what they became in the final `code`.
+ */
+export function settleDeclarations(declarations: TraceDeclaration[], code: string) {
+  for (const declaration of declarations) {
+    if (!/#\w+#/.test(declaration.code)) continue;
+    const pattern = declaration.code
+      .trim()
+      .split(/(#\w+#)/)
+      .map((part, index) => (index % 2 ? '\\w+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+      .join('');
+    const settled = new RegExp(pattern).exec(code)?.[0];
+    if (settled) declaration.code = settled;
+  }
 }
 
 function displayValue(value: unknown): string {

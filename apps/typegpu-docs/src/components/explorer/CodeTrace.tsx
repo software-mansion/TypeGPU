@@ -3,7 +3,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { GlassLayer } from './GlassLayer.tsx';
 import { tokenize, useHighlighter } from './highlight.ts';
 import { symbols } from './symbols.ts';
-import type { Target, TraceFunction, TraceNode } from './trace.ts';
+import type { Target, TraceDeclaration, TraceFunction, TraceNode } from './trace.ts';
+import { DeclarationTiles } from './DeclarationTiles.tsx';
 import type { Range } from './sourcePositions.ts';
 import type { TraceStruct } from './types.ts';
 
@@ -161,6 +162,7 @@ export default function CodeTrace({
   fn,
   functions,
   nodes,
+  declarations = [],
   target,
   step,
   selected,
@@ -179,6 +181,8 @@ export default function CodeTrace({
   fn: TraceFunction;
   functions: TraceFunction[];
   nodes: TraceNode[];
+  /** What the shader has declared, shown above the clouds as it grows. Only used when focused. */
+  declarations?: TraceDeclaration[];
   /** The language the code is generated in, to highlight it once the function is done. */
   target: Target;
   step: number;
@@ -895,6 +899,14 @@ export default function CodeTrace({
             onMouseLeave={() => setHover(undefined)}
           >
             <GlassLayer host={wrapper} complete={root.step <= step} />
+            {declarations.length > 0 && (
+              <DeclarationTiles
+                declarations={declarations}
+                step={step}
+                highlighter={highlighter}
+                target={target}
+              />
+            )}
             {externals.length + usedStructs.length > 0 && (
               <div className="resources" aria-label="External resources">
                 {externals.map((name) => {

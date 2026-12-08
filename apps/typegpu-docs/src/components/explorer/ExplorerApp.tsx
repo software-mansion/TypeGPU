@@ -3,7 +3,7 @@ import { Check, Copy, Play } from 'lucide-react';
 import ExplorerEditor from './ExplorerEditor.tsx';
 import TraceView from './TraceView.tsx';
 import type { CompileResponse } from './compiler.worker.ts';
-import type { Target, TraceFunction, TraceNode } from './trace.ts';
+import type { Target, TraceDeclaration, TraceFunction, TraceNode } from './trace.ts';
 import type { TraceStruct } from './types.ts';
 import { typescriptSamples, wgslSamples } from './samples.ts';
 import { transpileFormats, transpileWgsl, type TranspileFormat } from './transpile.ts';
@@ -33,6 +33,7 @@ interface Result {
   nodes: TraceNode[];
   functions: TraceFunction[];
   structs: TraceStruct[];
+  declarations: TraceDeclaration[];
   exports: string[];
 }
 
@@ -86,6 +87,7 @@ export default function ExplorerApp() {
         nodes: [],
         functions: [],
         structs: [],
+        declarations: [],
         exports: [],
       });
       return;
@@ -182,6 +184,7 @@ export default function ExplorerApp() {
           nodes={result.nodes}
           functions={result.functions}
           structs={result.structs}
+          declarations={result.declarations}
           target={result.target}
         />
       );
