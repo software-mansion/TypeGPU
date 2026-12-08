@@ -157,14 +157,14 @@ export class Sfx {
     const tune = (0.92 + characterOf(key) * 0.16) * jitter(0.03);
     const force = jitter(0.15);
 
-    this.#tick(at, out, voice.tickGain * force, 3200 * tune, 0.003);
+    this.#tick(at, out, voice.tickGain * force, 2600 * tune, 0.003);
     // The bottom-out lands a few milliseconds after the contact.
     const bottom = at + 0.006 + Math.random() * 0.004;
     this.#body(bottom, out, [voice.body[0] * tune, voice.body[1] * tune], voice.bodyGain * force);
     this.#thud(bottom, out, voice.thud * tune, 0.5 * force, 0.018);
     if (voice.rattle > 0) {
       // The stabilizer bar of a wide key rattles right after.
-      this.#tick(bottom + voice.rattle, out, voice.tickGain * 0.5 * force, 2400 * tune, 0.004);
+      this.#tick(bottom + voice.rattle, out, voice.tickGain * 0.5 * force, 2000 * tune, 0.004);
       this.#body(bottom + voice.rattle * 1.7, out, voice.body, voice.bodyGain * 0.35 * force);
     }
   }
