@@ -19,6 +19,7 @@ interface Box {
 /** A box to cover, and the layer it melts within. */
 interface Target extends Box {
   layer: string;
+  /** Grows in over this many seconds, instead of flipping over. */
   grow?: number;
 }
 
@@ -29,11 +30,10 @@ interface Block {
   born: number;
   /** When it started shrinking away, once its code is no longer generated. */
   dying?: number;
-  /** How long it takes to grow in, in seconds. */
-  grow: number;
+  /** How long it takes to grow in, in seconds; flips over instead when unset. */
+  grow?: number;
 }
 
-const GROW = 0.14;
 const SHRINK = 0.12;
 /** How long fresh glass stays frosted, in seconds. */
 const FROST = 0.35;
@@ -62,6 +62,38 @@ const smoothstep = (edge0: number, edge1: number, x: number) => {
 };
 /** Settles without overshooting, so the glass reads as rigid rather than springy. */
 const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
+
+/**
+ * New glass arrives face down, with its code on the far side, and flips over about its
+ * horizontal axis. It swings like a damped spring let go from upside down: slow to start, past
+ * flat, and back until it settles.
+ */
+const FLIP_FREQUENCY = 8;
+const FLIP_DAMPING = 0.45;
+/** How long the flip takes to settle, in seconds. */
+const FLIP = 1;
+/** How far it's turned over, in radians, `age` seconds after it was born. */
+const flipAngle = (age: number) => {
+  if (age >= FLIP) return 0;
+  const decay = FLIP_DAMPING * FLIP_FREQUENCY;
+  const damped = FLIP_FREQUENCY * Math.sqrt(1 - FLIP_DAMPING ** 2);
+  return (
+    Math.PI *
+    Math.exp(-decay * age) *
+    (Math.cos(damped * age) + (decay / damped) * Math.sin(damped * age))
+  );
+};
+/** When the flip turns edge-on, and the code comes round to the front. */
+const FLIP_REVEAL = (() => {
+  let low = 0;
+  let high = FLIP;
+  for (let i = 0; i < 30; i++) {
+    const mid = (low + high) / 2;
+    if (flipAngle(mid) > Math.PI / 2) low = mid;
+    else high = mid;
+  }
+  return high;
+})();
 
 const probe = typeof document !== 'undefined' ? document.createElement('canvas') : undefined;
 /** Any CSS colour, as linear-ish 0..1 RGB. */
@@ -110,7 +142,7 @@ class GlassScene {
           target,
           layer: target.layer,
           born: now,
-          grow: target.grow ?? GROW,
+          grow: target.grow,
         });
       }
     }
@@ -173,7 +205,10 @@ class GlassScene {
     const values: (BlockValue & { order: number })[] = [];
     for (const [key, block] of this.blocks) {
       const age = reduced ? Infinity : now - block.born;
-      let scale = 0.7 + 0.3 * easeOutCubic(Math.min(age / block.grow, 1));
+      let scale =
+        block.grow === undefined ? 1 : 0.7 + 0.3 * easeOutCubic(Math.min(age / block.grow, 1));
+      // Seen side-on, a turning block is only as tall as its face's shadow on the screen.
+      const turn = block.grow === undefined ? Math.abs(Math.cos(flipAngle(age))) : 1;
       if (block.dying !== undefined) {
         const gone = reduced ? 1 : (now - block.dying) / SHRINK;
         if (gone >= 1) {
@@ -190,12 +225,12 @@ class GlassScene {
         current[prop] += delta * follow;
         if (Math.abs(delta) > 0.05) moving = true;
       }
-      if (moving || age < Math.max(block.grow, FROST)) busy = true;
+      if (moving || age < Math.max(block.grow ?? FLIP, FROST)) busy = true;
       if (values.length >= MAX_BLOCKS) continue;
 
       // Blocks reach across to the lines around them right away, and fuse with them.
       const hw = Math.max(current.hw + 4, 0) * scale;
-      const hh = Math.max(current.hh + 6, 0) * scale;
+      const hh = Math.max(current.hh + 6, 0) * scale * turn;
       let layer = this.#layers.get(block.layer);
       if (layer === undefined) {
         layer = this.#layers.size;
@@ -365,6 +400,7 @@ export function GlassLayer({
       }
       scene.current = new GlassScene(glass, target);
       element.classList.add('glass');
+      element.style.setProperty('--glass-reveal', `${FLIP_REVEAL}s`);
       observer.observe(element);
       measure.current();
     });
@@ -372,6 +408,7 @@ export function GlassLayer({
       disposed = true;
       observer.disconnect();
       element.classList.remove('glass');
+      element.style.removeProperty('--glass-reveal');
       scene.current?.dispose();
       scene.current = undefined;
     };
