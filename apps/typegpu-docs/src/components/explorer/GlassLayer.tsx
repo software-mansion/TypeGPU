@@ -84,17 +84,18 @@ const flipAngle = (age: number) => {
     (Math.cos(damped * age) + (decay / damped) * Math.sin(damped * age))
   );
 };
-/** When the flip turns edge-on, and the code comes round to the front. */
-const FLIP_REVEAL = (() => {
-  let low = 0;
-  let high = FLIP;
-  for (let i = 0; i < 30; i++) {
-    const mid = (low + high) / 2;
-    if (flipAngle(mid) > Math.PI / 2) low = mid;
-    else high = mid;
-  }
-  return high;
-})();
+/**
+ * The same flip for the code on the glass, which starts out on the far side. Each line turns
+ * about its own middle, just like the line of glass behind it.
+ */
+const FLIP_KEYFRAMES: Keyframe[] = Array.from({ length: 61 }, (_, index) => {
+  const angle = flipAngle((index / 60) * FLIP);
+  return {
+    offset: index / 60,
+    transform: `rotateX(${(angle * 180) / Math.PI}deg)`,
+    opacity: Math.abs(angle) > Math.PI / 2 ? 0 : 1,
+  };
+});
 
 const probe = typeof document !== 'undefined' ? document.createElement('canvas') : undefined;
 /** Any CSS colour, as linear-ish 0..1 RGB. */
@@ -129,9 +130,13 @@ class GlassScene {
     readonly canvas: HTMLCanvasElement,
   ) {}
 
-  /** Replaces what should be covered in glass; blocks that are no longer wanted shrink away. */
+  /**
+   * Replaces what should be covered in glass; blocks that are no longer wanted shrink away.
+   * Returns the keys of the blocks that just started to flip in.
+   */
   update(targets: Map<string, Target>) {
     const now = performance.now() / 1000;
+    const flipping = new Set<string>();
     for (const [key, target] of targets) {
       const block = this.blocks.get(key);
       if (block && block.dying === undefined) {
@@ -145,12 +150,14 @@ class GlassScene {
           born: now,
           grow: target.grow,
         });
+        if (target.grow === undefined) flipping.add(key);
       }
     }
     for (const [key, block] of this.blocks) {
       if (!targets.has(key) && block.dying === undefined) block.dying = now;
     }
     this.wake();
+    return flipping;
   }
 
   /** Glows around these boxes, or fades the glow out when there are none. */
@@ -378,7 +385,16 @@ export function GlassLayer({
         grow: 0.3,
       });
     }
-    glass.update(targets);
+    const flipping = glass.update(targets);
+    if (flipping.size && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const nodes = new Set(Array.from(flipping, (key) => key.slice(0, key.lastIndexOf(':'))));
+      for (const id of nodes) {
+        const node = element.querySelector(`.code-trace-source [data-node="${id}"]`);
+        for (const line of node?.querySelectorAll<HTMLElement>(':scope > .flip-line') ?? []) {
+          line.animate(FLIP_KEYFRAMES, { duration: FLIP * 1000 });
+        }
+      }
+    }
 
     const selected = element.querySelector<HTMLElement>(
       '.code-trace-source .code-node.selected.resolved:not(.comptime)',
@@ -412,7 +428,6 @@ export function GlassLayer({
       }
       scene.current = new GlassScene(glass, target);
       element.classList.add('glass');
-      element.style.setProperty('--glass-reveal', `${FLIP_REVEAL}s`);
       observer.observe(element);
       measure.current();
     });
@@ -420,7 +435,6 @@ export function GlassLayer({
       disposed = true;
       observer.disconnect();
       element.classList.remove('glass');
-      element.style.removeProperty('--glass-reveal');
       scene.current?.dispose();
       scene.current = undefined;
     };

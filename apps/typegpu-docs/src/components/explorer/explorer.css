@@ -969,22 +969,10 @@
 .code-trace-content.glass .code-node.resolved:not(.comptime) {
   background: transparent;
 }
-/* Fresh code starts out on the far side of its glass, and shows once the glass flips it round. */
-.code-trace-content.glass .code-node.fresh:not(.comptime) {
-  animation: glass-reveal var(--glass-reveal, 0s) step-end;
-}
-.code-trace-content.glass .code-node.fresh.comptime {
-  animation: none;
-}
-@keyframes glass-reveal {
-  from {
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .code-trace-content.glass .code-node.fresh:not(.comptime) {
-    animation: none;
-  }
+/* Turned over along with the glass behind it (see `GlassLayer`). */
+.flip-line {
+  display: inline-block;
+  backface-visibility: hidden;
 }
 /* The glass glows around selected generated code instead. */
 .code-trace-content.glass .code-node.selected.resolved:not(.comptime) {

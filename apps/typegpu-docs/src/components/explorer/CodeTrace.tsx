@@ -119,6 +119,20 @@ function reindent(code: string, indent: string) {
     .join('\n');
 }
 
+/**
+ * Generated code, a line per span, so each line can turn over along with the glass behind it.
+ * Inline spans can't be transformed, while a single line of code in an inline block lays out
+ * just as it would without one.
+ */
+function inFlipLines(code: string) {
+  return code.split('\n').flatMap((line, index) => [
+    index > 0 && '\n',
+    <span key={index} className="flip-line">
+      {withPlaceholders(line)}
+    </span>,
+  ]);
+}
+
 function withPlaceholders(code: string) {
   return code.split(PLACEHOLDER).map((part, index) =>
     PLACEHOLDER.test(part) ? (
@@ -335,7 +349,7 @@ export default function CodeTrace({
         <span key={node.id} data-node={node.id} data-kind={node.kind} className={classes.join(' ')}>
           {comptime
             ? source.slice(start, end)
-            : withPlaceholders(
+            : inFlipLines(
                 reindent(
                   matchSemicolon(node.output, source.slice(start, end)),
                   indentAt(source, start),
