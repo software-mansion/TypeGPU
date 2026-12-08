@@ -94,14 +94,14 @@ export default function TraceView({
   };
   /** Opens a struct referenced by what's currently shown, which can be gone back to. */
   const openStruct = (id: number) => {
-    synth().thump({ pitch: 160, gain: 0.3 });
+    synth().thump({ pitch: 320, gain: 0.3 });
     if (!structHistory.length) setFromNode(true);
     setDetailsOpen(true);
     setStructHistory((history) => (history.at(-1) === id ? history : [...history, id]));
   };
   /** Opens a struct from its cloud, starting a fresh history. */
   const navigateToStruct = (id: number) => {
-    synth().thump({ pitch: 160, gain: 0.3 });
+    synth().thump({ pitch: 320, gain: 0.3 });
     setFromNode(false);
     setDetailsOpen(true);
     setStructHistory([id]);
@@ -184,10 +184,10 @@ export default function TraceView({
         sound.click({ pitch: 4200, gain: 0.35, decay: 0.012 });
         break;
       case 'block':
-        sound.thump({ pitch: 90, gain: 0.45 });
+        sound.thump({ pitch: 150, gain: 0.5 });
         break;
       case 'statement':
-        sound.thump({ pitch: 140, gain: 0.3 });
+        sound.thump({ pitch: 230, gain: 0.35 });
         break;
       default: {
         if (/^\[(function .*|compile-time object)\]$/.test(node.output)) {

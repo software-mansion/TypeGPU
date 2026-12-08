@@ -22,6 +22,36 @@ export const scaleNote = (degree: number) => {
 
 const jitter = (amount: number) => 1 + (Math.random() * 2 - 1) * amount;
 
+/**
+ * The impulse response of a small, softly furnished room: a handful of early reflections and
+ * a quick, darkening tail, slightly different per ear.
+ */
+function smallRoom(ctx: BaseAudioContext) {
+  const length = Math.floor(ctx.sampleRate * 0.3);
+  const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+  for (let channel = 0; channel < 2; channel++) {
+    const data = impulse.getChannelData(channel);
+    let smoothed = 0;
+    for (let index = 0; index < length; index++) {
+      const t = index / ctx.sampleRate;
+      // Higher frequencies die out first, so the tail is low-passed more as it goes.
+      const damping = 0.35 + 0.6 * (t / 0.3);
+      smoothed += (Math.random() * 2 - 1 - smoothed) * (1 - damping);
+      data[index] = smoothed * Math.exp(-t / 0.055);
+    }
+    for (const [ms, level] of [
+      [6, 0.5],
+      [11, 0.35],
+      [17, 0.28],
+      [26, 0.18],
+    ]) {
+      const index = Math.floor(((ms + channel * 1.3) / 1000) * ctx.sampleRate);
+      data[index] += channel ? -level : level;
+    }
+  }
+  return impulse;
+}
+
 class TraceSynth {
   #ctx: AudioContext | undefined;
   #master: GainNode | undefined;
@@ -66,6 +96,13 @@ class TraceSynth {
       const master = ctx.createGain();
       master.gain.value = 0.32;
       master.connect(compressor);
+
+      // A very small room that everything passes through, so the sounds share a space.
+      const space = ctx.createConvolver();
+      space.buffer = smallRoom(ctx);
+      const spaceLevel = ctx.createGain();
+      spaceLevel.gain.value = 0.14;
+      master.connect(space).connect(spaceLevel).connect(compressor);
 
       // A short, dark room for the tonal sounds to sit in.
       const reverb = ctx.createConvolver();
@@ -158,27 +195,88 @@ class TraceSynth {
     this.#schedule(source, time, time + decay + 0.02, Math.random() * 0.9);
   }
 
-  /** A small, soft knock: a sine that drops in pitch, with a little noise on top. */
+  /**
+   * A small knock on something wooden, built the way struck objects actually sound: a handful
+   * of inharmonic modes, each ringing out at its own rate, set off by a short burst of noise.
+   * Every hit varies a little in pitch, decay, brightness and placement, so none repeat.
+   */
   thump({
-    pitch = 120,
-    gain = 0.6,
+    pitch = 200,
+    gain = 0.5,
     delay = 0,
   }: { pitch?: number; gain?: number; delay?: number } = {}) {
     const audio = this.#ready();
     if (!audio) return;
-    const { ctx, master } = audio;
+    const { ctx, noise } = audio;
     const time = ctx.currentTime + delay;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(pitch * 1.9, time);
-    osc.frequency.exponentialRampToValueAtTime(pitch, time + 0.05);
-    const envelope = ctx.createGain();
-    envelope.gain.setValueAtTime(0, time);
-    envelope.gain.linearRampToValueAtTime(gain, time + 0.004);
-    envelope.gain.exponentialRampToValueAtTime(0.0001, time + 0.14);
-    osc.connect(envelope).connect(master);
-    this.#schedule(osc, time, time + 0.16);
-    this.click({ pitch: 700, gain: gain * 0.35, decay: 0.03, delay, force: true });
+    const velocity = gain * jitter(0.12);
+    const base = pitch * jitter(0.03);
+
+    // Each hit gets its own spot in the stereo field and a touch of saturation on the way out.
+    const out = ctx.createGain();
+    out.gain.value = 0.38;
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = (Math.random() * 2 - 1) * 0.18;
+    out.connect(pan).connect(this.#warmth(ctx));
+
+    // Modes of a small wooden block: ratios, relative levels and how long each one rings.
+    // Harder hits bring out the upper modes more.
+    const modes = [
+      [1, 1, 0.13],
+      [2.57, 0.5 + velocity * 0.3, 0.07],
+      [4.21, 0.22 + velocity * 0.25, 0.04],
+      [6.83, 0.08 + velocity * 0.2, 0.022],
+    ] as const;
+    for (const [ratio, level, decay] of modes) {
+      const frequency = base * ratio * jitter(0.012);
+      const ring = decay * jitter(0.15);
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      // Struck wood settles down onto its pitch over the first few milliseconds.
+      osc.frequency.setValueAtTime(frequency * 1.025, time);
+      osc.frequency.exponentialRampToValueAtTime(frequency, time + 0.018);
+      const envelope = ctx.createGain();
+      envelope.gain.setValueAtTime(0, time);
+      envelope.gain.linearRampToValueAtTime(level * velocity, time + 0.0015);
+      envelope.gain.exponentialRampToValueAtTime(0.0001, time + ring);
+      osc.connect(envelope).connect(out);
+      this.#schedule(osc, time, time + ring + 0.02);
+    }
+
+    // The strike: a few milliseconds of noise, brighter for harder hits, with a resonant body.
+    const strike = ctx.createBufferSource();
+    strike.buffer = noise;
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.frequency.value = 1400 + velocity * 4000;
+    const body = ctx.createBiquadFilter();
+    body.type = 'peaking';
+    body.frequency.value = base * 2.57;
+    body.Q.value = 4;
+    body.gain.value = 9;
+    const strikeLevel = ctx.createGain();
+    strikeLevel.gain.setValueAtTime(0, time);
+    strikeLevel.gain.linearRampToValueAtTime(velocity * 0.9, time + 0.0008);
+    strikeLevel.gain.exponentialRampToValueAtTime(0.0001, time + 0.012 * jitter(0.2));
+    strike.connect(tone).connect(body).connect(strikeLevel).connect(out);
+    this.#schedule(strike, time, time + 0.03, Math.random() * 0.9);
+  }
+
+  #shaper: WaveShaperNode | undefined;
+  /** Soft saturation shared by the knocks, rounding off their peaks like a real surface does. */
+  #warmth(ctx: AudioContext) {
+    if (!this.#shaper) {
+      const curve = new Float32Array(1024);
+      for (let index = 0; index < curve.length; index++) {
+        const x = (index / (curve.length - 1)) * 2 - 1;
+        curve[index] = Math.tanh(x * 1.8) / Math.tanh(1.8);
+      }
+      this.#shaper = ctx.createWaveShaper();
+      this.#shaper.curve = curve;
+      this.#shaper.oversample = '2x';
+      this.#shaper.connect(this.#master as GainNode);
+    }
+    return this.#shaper;
   }
 
   /** A soft glide with a breath of air, for frames moving along the call stack. */
