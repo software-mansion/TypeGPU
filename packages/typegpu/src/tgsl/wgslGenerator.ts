@@ -275,6 +275,13 @@ export class WgslGenerator implements ShaderGenerator {
   // used to detect `continue` and `break` nodes in loop body, as well as label
   // unrolled blocks with comments
   #unrollingChain: number[] = [];
+  /**
+   * Names suggested for adhoc structs created from specific object literal nodes,
+   * based on where they are first used (e.g. the variable they're assigned to).
+   */
+  #adhocStructNameHints = new WeakMap<object, string>();
+  /** The name of the function currently being generated */
+  #currentFunctionName: string | undefined;
 
   // prototype properties
   declare languageKey: string;
@@ -1153,12 +1160,19 @@ The generated shader will evaluate them in declaration order.`,
       this.ctx.blockDepth === functionInitialBlockDepth - 1,
       `Expecting exactly ${functionInitialBlockDepth - 1} block(s) before going into the first function block scope`,
     );
-    let body = this._block(
-      options.body,
-      /* allowInlining */ false,
-      /* externalMap */ undefined,
-      options.omittedParams,
-    );
+    const prevFunctionName = this.#currentFunctionName;
+    this.#currentFunctionName = options.name;
+    let body: ReturnType<typeof this._block>;
+    try {
+      body = this._block(
+        options.body,
+        /* allowInlining */ false,
+        /* externalMap */ undefined,
+        options.omittedParams,
+      );
+    } finally {
+      this.#currentFunctionName = prevFunctionName;
+    }
     const scope = this.ctx.topFunctionScope;
     invariant(scope, 'Expected function scope to be present');
     if (scope.placeholderForVariable.size > 0) {
@@ -1472,6 +1486,17 @@ The generated shader will evaluate them in declaration order.`,
   }
 
   /**
+   * Suggests a name for the adhoc struct that might be created for `node`,
+   * which is only used if `node` is an object literal, and it's the first
+   * time a struct of that shape is created.
+   */
+  protected _hintAdhocStructName(node: tinyest.Expression, name: string): void {
+    if (typeof node === 'object' && node !== null) {
+      this.#adhocStructNameHints.set(node, name);
+    }
+  }
+
+  /**
    * Generates an object literal that has no expected type, by inferring the type
    * of each property and creating (or reusing) a struct of matching shape.
    */
@@ -1488,9 +1513,12 @@ The generated shader will evaluate them in declaration order.`,
 
     const entries: Record<string, Snippet> = {};
     const propTypes: Record<string, wgsl.AnyWgslData> = {};
+    const nameHint =
+      typeof expression === 'object' ? this.#adhocStructNameHints.get(expression) : undefined;
 
     for (const prop of properties) {
       const key = resolveUniqueKey(prop);
+      this._hintAdhocStructName(prop[1], nameHint ? `${nameHint}_${key}` : key);
       const expr = this._expression(prop[1]);
       if (expr.dataType === UnknownData) {
         throw new WgslTypeError(
@@ -1509,7 +1537,7 @@ The generated shader will evaluate them in declaration order.`,
       propTypes[key] = dataType;
     }
 
-    const structType = adhocStruct(propTypes);
+    const structType = adhocStruct(propTypes, nameHint);
     const convertedSnippets = convertStructValues(this.ctx, structType, entries);
 
     return snip(
@@ -1524,6 +1552,9 @@ The generated shader will evaluate them in declaration order.`,
     const returnNode = statement[1];
 
     if (returnNode !== undefined) {
+      if (this.#currentFunctionName) {
+        this._hintAdhocStructName(returnNode, `${this.#currentFunctionName}Return`);
+      }
       const expectedReturnType = this.ctx.topFunctionReturnType;
       let returnSnippet = expectedReturnType
         ? this._expressionWithTypeConversion(returnNode, expectedReturnType)
@@ -1608,6 +1639,7 @@ Try 'return ${typeStr}(${str});' instead.
       );
     }
 
+    this._hintAdhocStructName(eqNode, rawId);
     const eq = this._expression(eqNode);
 
     if (eq.value instanceof RefOperator) {
@@ -1691,6 +1723,7 @@ Try 'return ${typeStr}(${str});' instead.
       );
     }
 
+    this._hintAdhocStructName(eqNode, rawId);
     return this._constDeclaration(rawId, eqNode, this._expression(eqNode));
   }
 

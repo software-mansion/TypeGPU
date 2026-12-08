@@ -29,17 +29,17 @@ describe('adhoc structs', () => {
 
     expect(tgpu.resolve([foo], { config: (cfg) => cfg.with(adhocStructsSlot, true) }))
       .toMatchInlineSnapshot(`
-      "struct AdhocStruct {
-        a: i32,
-        b: vec2f,
-        c: f32,
-      }
+        "struct Obj {
+          a: i32,
+          b: vec2f,
+          c: f32,
+        }
 
-      fn foo() -> f32 {
-        let obj = AdhocStruct(1i, vec2f(), 2.5f);
-        return ((obj.b.x + f32(obj.a)) + obj.c);
-      }"
-    `);
+        fn foo() -> f32 {
+          let obj = Obj(1i, vec2f(), 2.5f);
+          return ((obj.b.x + f32(obj.a)) + obj.c);
+        }"
+      `);
   });
 
   it('infers struct for parameters and return values of shellless functions', () => {
@@ -66,27 +66,27 @@ describe('adhoc structs', () => {
 
     expect(tgpu.resolve([main], { config: (cfg) => cfg.with(adhocStructsSlot, true) }))
       .toMatchInlineSnapshot(`
-      "struct AdhocStruct {
-        pos: vec2f,
-        id: i32,
-      }
-
-      fn make(x: i32) -> AdhocStruct {
-        if ((x > 0i)) {
-          return AdhocStruct(vec2f(f32(x)), 1i);
+        "struct MakeReturn {
+          pos: vec2f,
+          id: i32,
         }
-        return AdhocStruct(vec2f(), 0i);
-      }
 
-      fn consume(obj: AdhocStruct) -> f32 {
-        return (obj.pos.x * f32(obj.id));
-      }
+        fn make(x: i32) -> MakeReturn {
+          if ((x > 0i)) {
+            return MakeReturn(vec2f(f32(x)), 1i);
+          }
+          return MakeReturn(vec2f(), 0i);
+        }
 
-      fn main() -> f32 {
-        let a = make(2i);
-        return (consume(a) + consume(AdhocStruct(vec2f(1), 3i)));
-      }"
-    `);
+        fn consume(obj: MakeReturn) -> f32 {
+          return (obj.pos.x * f32(obj.id));
+        }
+
+        fn main() -> f32 {
+          let a = make(2i);
+          return (consume(a) + consume(MakeReturn(vec2f(1), 3i)));
+        }"
+      `);
   });
 
   it('supports nested objects', () => {
@@ -98,18 +98,47 @@ describe('adhoc structs', () => {
 
     expect(tgpu.resolve([foo], { config: (cfg) => cfg.with(adhocStructsSlot, true) }))
       .toMatchInlineSnapshot(`
+        "struct ObjInner {
+          a: u32,
+        }
+
+        struct Obj {
+          inner: ObjInner,
+          arr: array<i32, 3>,
+        }
+
+        fn foo() -> u32 {
+          let obj = Obj(ObjInner(1u), array<i32, 3>(1, 2, 3));
+          return (obj.inner.a + u32(obj.arr[1i]));
+        }"
+      `);
+  });
+
+  it('only names structs after variables they are directly assigned to', () => {
+    const length2 = (v: { dir: d.v3f }) => {
+      'use gpu';
+      return v.dir.x * v.dir.x;
+    };
+
+    const foo = () => {
+      'use gpu';
+      const len = length2({ dir: d.vec3f(1) });
+      return len;
+    };
+
+    expect(tgpu.resolve([foo], { config: (cfg) => cfg.with(adhocStructsSlot, true) }))
+      .toMatchInlineSnapshot(`
       "struct AdhocStruct {
-        a: u32,
+        dir: vec3f,
       }
 
-      struct AdhocStruct_1 {
-        inner: AdhocStruct,
-        arr: array<i32, 3>,
+      fn length2(v: AdhocStruct) -> f32 {
+        return (v.dir.x * v.dir.x);
       }
 
-      fn foo() -> u32 {
-        let obj = AdhocStruct_1(AdhocStruct(1u), array<i32, 3>(1, 2, 3));
-        return (obj.inner.a + u32(obj.arr[1i]));
+      fn foo() -> f32 {
+        let len = length2(AdhocStruct(vec3f(1)));
+        return len;
       }"
     `);
   });
@@ -124,12 +153,12 @@ describe('adhoc structs', () => {
     });
 
     expect(tgpu.resolve([foo.with(adhocStructsSlot, true)])).toMatchInlineSnapshot(`
-      "struct AdhocStruct {
+      "struct Obj {
         a: f32,
       }
 
       fn foo() -> f32 {
-        let obj = AdhocStruct(1f);
+        let obj = Obj(1f);
         return obj.a;
       }"
     `);
@@ -207,16 +236,16 @@ describe('adhoc structs', () => {
     };
     const first = tgpu.resolve([main], opts);
     expect(first).toMatchInlineSnapshot(`
-      "struct AdhocStruct {
+      "struct AReturn {
         x: f32,
       }
 
-      fn a() -> AdhocStruct {
-        return AdhocStruct(1f);
+      fn a() -> AReturn {
+        return AReturn(1f);
       }
 
-      fn b() -> AdhocStruct {
-        return AdhocStruct(2f);
+      fn b() -> AReturn {
+        return AReturn(2f);
       }
 
       fn main() -> f32 {

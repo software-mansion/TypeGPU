@@ -63,12 +63,16 @@ function keyOf(props: Record<string, BaseData>): string {
  * (in the same order) and the same property schemas (by identity) return the same struct,
  * as long as the first one is still reachable.
  *
+ * The `nameHint` is only used when a new struct gets created, so the struct is named
+ * after the place it's first used in.
+ *
  * Unlike `d.struct`, the returned schema is shared, so it should never be mutated (e.g. renamed)
  * by user code. This is why the cache is not used for user-defined structs: WGSL structs are
  * nominal, and two `d.struct` calls are expected to produce two distinct types.
  */
 export function adhocStruct<TProps extends Record<string, BaseData>>(
   props: TProps,
+  nameHint?: string,
 ): WgslStruct<TProps> {
   const key = keyOf(props);
   const cached = cache.get(key)?.deref();
@@ -77,7 +81,8 @@ export function adhocStruct<TProps extends Record<string, BaseData>>(
   }
 
   const created = INTERNAL_createStruct(props, false);
-  setName(created, 'AdhocStruct');
+  // Named after the place it's first used in, since the struct is shared from then on.
+  setName(created, (nameHint && toPascalCase(nameHint)) || 'AdhocStruct');
   if (cache.size >= sweepThreshold) {
     sweep();
   }
@@ -111,4 +116,12 @@ export function isAdhocStructMember(dataType: unknown): dataType is AnyWgslData 
     (isWgslArray(dataType) && dataType.elementCount > 0) ||
     isWgslStruct(dataType)
   );
+}
+
+function toPascalCase(name: string): string {
+  return name
+    .split(/[_$]+/)
+    .filter((part) => part.length > 0)
+    .map((part) => part[0]?.toUpperCase() + part.slice(1))
+    .join('');
 }
