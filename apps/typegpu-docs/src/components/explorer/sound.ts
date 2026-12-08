@@ -419,10 +419,10 @@ class TraceSynth {
 
     // Modes of a small bowl: ratios, levels, and how long each rings, in seconds.
     const modes = [
-      [1, 0.09, 1.9],
-      [2.32, 0.03 + velocity * 0.01, 0.8],
-      [4.25, 0.01 + velocity * 0.008, 0.32],
-      [6.63, 0.004, 0.14],
+      [1, 0.09, 0.75],
+      [2.32, 0.03 + velocity * 0.01, 0.4],
+      [4.25, 0.01 + velocity * 0.008, 0.18],
+      [6.63, 0.004, 0.09],
     ] as const;
     const strike = (at: number, force: number) => {
       for (const [ratio, level, decay] of modes) {
@@ -474,9 +474,9 @@ class TraceSynth {
     grainLevel.gain.setValueAtTime(0, time);
     // So narrow a band lets only a sliver of the noise through, hence the large gain.
     grainLevel.gain.linearRampToValueAtTime(1.5 * velocity, time + 0.04);
-    grainLevel.gain.setTargetAtTime(0, time + 0.04, 0.22);
+    grainLevel.gain.setTargetAtTime(0, time + 0.04, 0.1);
     grain.connect(band).connect(grainLevel).connect(out);
-    this.#schedule(grain, time, time + 1.2, Math.random() * 0.2);
+    this.#schedule(grain, time, time + 0.6, Math.random() * 0.2);
   }
 }
 
