@@ -134,8 +134,7 @@ describe('shader explorer trace', () => {
           expect(missing.map((node) => `${node.kind} ${node.label}: ${node.output}`)).toEqual([]);
         });
 
-        it('shows WGSL parameters as they were declared', () => {
-          if (target !== 'wgsl') return;
+        it('shows parameters as the generated function declares them', () => {
           const params = result.nodes.filter((node) => node.kind === 'parameter');
           for (const param of params) expect(code).toContain(normalize(param.output));
         });
@@ -178,9 +177,6 @@ describe('shader explorer trace', () => {
 
         it('gives every node a single, non-empty piece of source', () => {
           for (const node of result.nodes) {
-            // The generator wraps an `else if` in a block of its own, with no source to point
-            // at. The explorer nests by source position, so it simply skips over it.
-            if (node.kind === 'block' && !node.range) continue;
             const fn = result.functions.find((entry) => entry.id === node.fn);
             expect(fn, `${node.kind} ${node.label}`).toBeDefined();
             const text = fn?.source.slice(...(node.range ?? [0, 0])) ?? '';
@@ -215,6 +211,24 @@ describe('shader explorer trace', () => {
     const loop = result.nodes.find((node) => node.label === 'forOf');
     const bodies = result.nodes.filter((node) => node.parent === loop?.id && node.kind === 'block');
     expect(bodies.map((body) => body.iterations?.at(-1)?.index)).toEqual([0, 1, 2]);
+  });
+
+  it('gives every step something to show', () => {
+    // E.g. the generator wraps an `else if` in a block of its own, with no source to point at.
+    for (const [name, source] of cases) {
+      const result = compile(source, 'wgsl');
+      const unlocated = result.nodes.filter((node) => !node.range);
+      expect(unlocated.map((node) => `${name}: ${node.kind} ${node.label}`)).toEqual([]);
+    }
+  });
+
+  it('spells parameters the way each language does', () => {
+    const params = (target: Target) =>
+      compile(samples['Function calls'], target)
+        .nodes.filter((node) => node.kind === 'parameter')
+        .map((node) => node.output);
+    expect(params('wgsl')).toEqual(['p: vec2f', 'x: f32']);
+    expect(params('glsl')).toEqual(['vec2 p', 'float x']);
   });
 
   it('prunes compile-time branches, keeping their conditions as constants', () => {

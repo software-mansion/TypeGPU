@@ -235,9 +235,11 @@ function inspectable(Base: typeof WgslGenerator) {
      */
     #parameters(fnId: number, located: LocatedFunction, options: FunctionDefinitionOptions) {
       const offset = located.range[0];
+      const ids: number[] = [];
       located.params.forEach(([start, end], index) => {
         const arg = options.args[index];
         if (!arg) return;
+        ids.push(this.nodes.length);
         const type = this.types.describe(arg.decoratedType);
         const attributes = attributesOf(arg.decoratedType);
         this.nodes.push({
@@ -252,6 +254,19 @@ function inspectable(Base: typeof WgslGenerator) {
           fn: fnId,
           range: [start - offset, end - offset],
         });
+      });
+      return ids;
+    }
+
+    /**
+     * Swaps the parameters' provisional text for how the generated function actually declares
+     * them, which is only known once it's done, and is spelled differently in each language.
+     */
+    #settleParameters(ids: number[], code: string, name: string) {
+      const declared = parametersOf(code, name);
+      if (declared?.length !== ids.length) return;
+      ids.forEach((id, index) => {
+        this.nodes[id].output = declared[index];
       });
     }
 
@@ -349,10 +364,14 @@ function inspectable(Base: typeof WgslGenerator) {
               ...(assignedName && { assignedName }),
             });
           }
-          if (located) this.#parameters(id, located, options);
+          const params = located ? this.#parameters(id, located, options) : [];
           this.#frames.push({ id, located });
           try {
-            return super.functionDefinition(located ? { ...options, body: located.body } : options);
+            const code = super.functionDefinition(
+              located ? { ...options, body: located.body } : options,
+            );
+            this.#settleParameters(params, code, options.name);
+            return code;
           } finally {
             this.#frames.pop();
           }
@@ -363,6 +382,10 @@ function inspectable(Base: typeof WgslGenerator) {
     }
 
     protected override _block(...args: Parameters<WgslGenerator['_block']>) {
+      // Blocks the generator makes up, e.g. around an `else if`, have no source to show, and
+      // would only add a step where nothing visibly happens.
+      const located = this.#frames.at(-1)?.located;
+      if (located && !located.ranges.has(args[0])) return super._block(...args);
       return this.#capture(
         'block',
         args[0],
@@ -411,6 +434,34 @@ function inspectable(Base: typeof WgslGenerator) {
       );
     }
   };
+}
+
+/**
+ * The parameters in a generated function's header, as declared, e.g. `p: vec2f` in WGSL or
+ * `vec2 p` in GLSL. Undefined when the header can't be found.
+ */
+function parametersOf(code: string, name: string): string[] | undefined {
+  const open = code.search(new RegExp(`\\b${name.replace(/[$]/g, '\\$&')}\\s*\\(`));
+  if (open === -1) return undefined;
+  const params: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (let index = code.indexOf('(', open); index < code.length; index++) {
+    const char = code[index];
+    if (char === '(') depth++;
+    if (char === ')') depth--;
+    if (depth === 0) {
+      if (current.trim()) params.push(current.trim());
+      return params;
+    }
+    if (depth === 1 && (char === ',' || char === '(')) {
+      if (char === ',') params.push(current.trim());
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+  return undefined;
 }
 
 function displayValue(value: unknown): string {
