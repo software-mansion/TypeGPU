@@ -16,6 +16,8 @@ const BAND_EDGES_HZ = [80, 400, 2000, 8000] as const;
 const FADE_SECONDS = 0.006;
 /** Gap between consecutive sentences. */
 const SENTENCE_GAP_SECONDS = 0.12;
+/** How far ahead a clip is scheduled when nothing is playing, so it starts cleanly. */
+const START_DELAY_SECONDS = 0.03;
 
 export class AudioPlayer {
   readonly #ctx = new AudioContext();
@@ -55,8 +57,11 @@ export class AudioPlayer {
     return Math.max(0, this.#queuedUntil - this.#ctx.currentTime);
   }
 
-  /** Queues a mono clip right after whatever is playing. Resolves when it ends. */
-  enqueue(samples: Float32Array, sampleRate: number): Promise<void> {
+  /**
+   * Queues a mono clip right after whatever is playing, `gap` seconds after it.
+   * Resolves when the clip ends.
+   */
+  enqueue(samples: Float32Array, sampleRate: number, gap = SENTENCE_GAP_SECONDS): Promise<void> {
     const fade = Math.min(Math.floor(FADE_SECONDS * sampleRate), samples.length >> 1);
     for (let i = 0; i < fade; i++) {
       const g = i / fade;
@@ -72,7 +77,7 @@ export class AudioPlayer {
     source.connect(this.#output);
 
     const now = this.#ctx.currentTime;
-    const start = this.#queuedUntil > now ? this.#queuedUntil + SENTENCE_GAP_SECONDS : now + 0.05;
+    const start = Math.max(this.#queuedUntil + gap, now + START_DELAY_SECONDS);
     source.start(start);
     this.#queuedUntil = start + buffer.duration;
     this.#sources.add(source);

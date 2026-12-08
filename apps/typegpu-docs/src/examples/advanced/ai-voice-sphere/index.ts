@@ -210,6 +210,8 @@ updateViewScale();
 type PromptState = 'idle' | 'busy' | 'speaking';
 
 let voicePreset: VoicePreset = 'en_female_narrator';
+/** Whether each word is spoken as soon as it's typed, instead of the whole message on Enter. */
+let wordByWord = false;
 let promptState: PromptState = 'idle';
 /** Bumped to cancel whatever is being spoken. */
 let runId = 0;
@@ -272,8 +274,99 @@ function ensureTextToSpeech(): Promise<TextToSpeech> {
   return ttsPromise;
 }
 
+function reportError(prefix: string, error: unknown) {
+  console.error(error);
+  const message = error instanceof Error ? error.message : String(error);
+  setStatus(`${prefix}: ${message}`, { error: true });
+}
+
+// #region Word by word
+
+/** Gap between words spoken one at a time, shorter than between sentences. */
+const WORD_GAP_SECONDS = 0.04;
+
+/** The part of the text box that was already handed off to be spoken. */
+let wordsConsumed = '';
+/** Words typed, but not yet synthesized. */
+const wordQueue: string[] = [];
+let wordWorker: Promise<void> | undefined;
+
+function queueWords(words: string) {
+  if (words.trim() === '' || !/[\p{L}\p{N}]/u.test(words)) {
+    return;
+  }
+  wordQueue.push(words.trim());
+  if (!wordWorker) {
+    wordWorker = speakQueuedWords().finally(() => {
+      wordWorker = undefined;
+      // Words queued while a cancelled run was winding down still get spoken.
+      if (wordQueue.length > 0 && !disposed) {
+        queueWords(wordQueue.splice(0).join(' '));
+      }
+    });
+  }
+}
+
+async function speakQueuedWords() {
+  const run = runId;
+  const cancelled = () => disposed || run !== runId;
+  audio.resume();
+
+  try {
+    const [model, voice] = await Promise.all([ensureTextToSpeech(), loadVoice(voicePreset)]);
+    while (wordQueue.length > 0 && !cancelled()) {
+      // Everything typed while the previous word was being synthesized goes in
+      // one pass, so fast typing doesn't pile up a backlog.
+      const text = wordQueue.splice(0).join(' ');
+      const samples = await model.synthesize(text, voice);
+      if (cancelled()) {
+        return;
+      }
+      void audio.enqueue(samples, model.sampleRate, WORD_GAP_SECONDS);
+    }
+  } catch (error) {
+    if (!cancelled()) {
+      wordQueue.length = 0;
+      reportError('Could not speak', error);
+    }
+  }
+}
+
+/** Hands off every word that was finished with a space (or newline). */
+function consumeFinishedWords() {
+  const text = input.value;
+  if (!text.startsWith(wordsConsumed)) {
+    // Something already spoken was edited: pick up from the start of the edited word.
+    let common = 0;
+    while (common < text.length && text[common] === wordsConsumed[common]) {
+      common++;
+    }
+    wordsConsumed = text.slice(0, text.slice(0, common).search(/\S*$/));
+  }
+
+  const pending = text.slice(wordsConsumed.length);
+  // Everything up to the word still being typed (the trailing run of non-whitespace).
+  const finished = pending.slice(0, pending.search(/\S*$/));
+  if (/\S/.test(finished)) {
+    wordsConsumed += finished;
+    queueWords(finished);
+  }
+}
+
+/** Speaks whatever is left in the text box, and clears it. */
+function flushWords() {
+  queueWords(input.value.slice(wordsConsumed.length));
+  input.value = '';
+  wordsConsumed = '';
+  resizeInput();
+  sendButton.disabled = true;
+}
+
+// #endregion
+
 function stopSpeaking() {
   runId++;
+  wordQueue.length = 0;
   audio.stop();
   setPromptState('idle');
   setStatus('');
@@ -314,10 +407,8 @@ async function speak(text: string) {
     if (cancelled()) {
       return;
     }
-    console.error(error);
     setPromptState('idle');
-    const message = error instanceof Error ? error.message : String(error);
-    setStatus(`Could not speak: ${message}`, { error: true });
+    reportError('Could not speak', error);
   }
 }
 
@@ -332,6 +423,10 @@ function onSubmit(event: SubmitEvent) {
     stopSpeaking();
     return;
   }
+  if (wordByWord) {
+    flushWords();
+    return;
+  }
   const text = input.value.trim();
   if (text === '') {
     return;
@@ -343,12 +438,19 @@ function onSubmit(event: SubmitEvent) {
 
 function onInput() {
   resizeInput();
+  if (wordByWord) {
+    consumeFinishedWords();
+  }
   if (promptState === 'idle') {
     sendButton.disabled = input.value.trim() === '';
   }
 }
 
 function onKeyDown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    stopSpeaking();
+    return;
+  }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     if (promptState === 'idle') {
@@ -361,12 +463,9 @@ function onKeyDown(event: KeyboardEvent) {
 // shows the intent to type something.
 function onFocus() {
   ensureTextToSpeech().catch((error: unknown) => {
-    if (disposed) {
-      return;
+    if (!disposed) {
+      reportError('Could not load the voice model', error);
     }
-    console.error(error);
-    const message = error instanceof Error ? error.message : String(error);
-    setStatus(`Could not load the voice model: ${message}`, { error: true });
   });
 }
 
@@ -388,6 +487,15 @@ export const controls = defineControls({
       voicePreset = value;
       // Fetches the voice ahead of time, it's only a few kB.
       loadVoice(value).catch((error: unknown) => console.error(error));
+    },
+  },
+  'Speak as you type': {
+    initial: wordByWord,
+    onToggleChange: (value) => {
+      wordByWord = value;
+      // What's already in the text box isn't spoken retroactively.
+      wordsConsumed = input.value;
+      input.placeholder = value ? 'Type, each word is spoken…' : 'Say something…';
     },
   },
   'Say hello': {
