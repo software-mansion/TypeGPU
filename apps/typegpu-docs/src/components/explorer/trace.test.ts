@@ -1,0 +1,228 @@
+/**
+ * Guards the shader explorer against changes in how the package generates code. The explorer
+ * hooks into the generators' internals (`_expression`, `_statement`, `_block`,
+ * `functionDefinition`) and reads their output to show each step, so these tests check that the
+ * trace still tells the same story as the code that comes out the other end, for every sample
+ * and for fixtures that cover more of the language.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { compile } from './compile.ts';
+import { typescriptSamples as samples } from './samples.ts';
+import type { Target, TraceNode, TraceResult } from './trace.ts';
+
+/** Snippets that exercise more of the language than the samples do. */
+const fixtures: Record<string, string> = {
+  'Control flow': `import tgpu, { d, std } from 'typegpu';
+export const steps = tgpu.fn([d.f32], d.f32)((value) => {
+  'use gpu';
+  let total = d.f32(0);
+  let count = d.i32(0);
+  while (count < 4) {
+    count += 1;
+    if (total > 10) {
+      break;
+    } else if (total < -10) {
+      continue;
+    } else {
+      total += value * d.f32(count);
+    }
+  }
+  for (let i = 0; i < 3; i++) {
+    total -= std.abs(value);
+  }
+  return std.select(total, -total, total < 0);
+});`,
+
+  'Vectors and structs': `import tgpu, { d, std } from 'typegpu';
+const Light = d.struct({ direction: d.vec3f, color: d.vec3f, power: d.f32 });
+export const shade = tgpu.fn([d.vec3f, Light], d.vec4f)((normal, light) => {
+  'use gpu';
+  const facing = std.max(std.dot(normal, light.direction), 0);
+  const lit = light.color.mul(facing * light.power);
+  const mixed = d.vec3f(lit.x, lit.zy);
+  const copy = Light({ direction: normal, color: mixed, power: 1 });
+  return d.vec4f(copy.color.xyz, 1);
+});`,
+
+  'Mutable locals': `import tgpu, { d } from 'typegpu';
+export const accumulate = tgpu.fn([d.u32], d.u32)((n) => {
+  'use gpu';
+  let kept = n * 2;
+  let changed = n;
+  changed += kept;
+  const fixed = changed + 1;
+  return fixed;
+});`,
+
+  'Arrays and unrolling': `import tgpu, { d, std } from 'typegpu';
+const weights = [0.25, 0.5, 0.25];
+export const blur = tgpu.fn([d.arrayOf(d.f32, 3)], d.f32)((samples) => {
+  'use gpu';
+  let sum = d.f32(0);
+  for (const i of tgpu.unroll(std.range(weights.length))) {
+    sum += samples[i] * weights[i];
+  }
+  const local = [d.f32(1), d.f32(2), d.f32(3)];
+  return sum + local[1];
+});`,
+
+  'Comptime branches': `import tgpu, { d } from 'typegpu';
+const quality = 'high' as 'high' | 'low';
+const helper = tgpu.fn([d.f32], d.f32)((x) => {
+  'use gpu';
+  return x * x;
+});
+export const pick = tgpu.fn([d.f32], d.f32)((x) => {
+  'use gpu';
+  if (quality === 'high') {
+    return helper(x) + helper(x * 0.5);
+  }
+  return x;
+});`,
+};
+
+const cases = Object.entries({ ...samples, ...fixtures });
+// Storage bindings have no counterpart in the GLSL backend.
+const wgslOnly = new Set(['Particle update', 'Draw commands']);
+
+/**
+ * Code with whitespace collapsed and every way of declaring a variable spelled the same, since
+ * the trace sees `let`/`var` as a placeholder that's only settled once the function is done.
+ */
+const normalize = (code: string) =>
+  code
+    .replace(/#VAR_\d+#/g, 'VAR')
+    .replace(/\b(?:let|var|const)\b/g, 'VAR')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** What the explorer shows as compile-time values rather than code (see `CodeTrace`). */
+const isComptime = (output: string) => /^\[(function .*|compile-time object)\]$/.test(output);
+/** JS constants, which the generator inlines, folds, or prunes along with dead branches. */
+const isConstant = (output: string) =>
+  output.startsWith('"') || /^(?:true|false|-?\d[\d.e+-]*[fiuh]?)$/.test(output);
+
+function trace(name: string, source: string, target: Target): TraceResult {
+  try {
+    return compile(source, target);
+  } catch (error) {
+    throw new Error(`Couldn't trace ${name} in ${target}`, { cause: error });
+  }
+}
+
+describe('shader explorer trace', () => {
+  for (const target of ['wgsl', 'glsl'] as const) {
+    for (const [name, source] of cases) {
+      if (target === 'glsl' && wgslOnly.has(name)) continue;
+
+      describe(`${name} in ${target}`, () => {
+        const result = trace(name, source, target);
+        const code = normalize(result.code);
+        const parentOf = (node: TraceNode) =>
+          node.parent === null ? undefined : result.nodes[node.parent];
+
+        it('only shows code that ends up in the shader', () => {
+          const missing = result.nodes.filter((node) => {
+            if (node.kind === 'parameter') return false;
+            if (node.kind === 'expression' && (isComptime(node.output) || isConstant(node.output)))
+              return false;
+            // `for` headers drop the semicolon a statement would otherwise end with.
+            const output = normalize(node.output).replace(/;$/, '');
+            return !code.includes(output);
+          });
+          expect(missing.map((node) => `${node.kind} ${node.label}: ${node.output}`)).toEqual([]);
+        });
+
+        it('shows WGSL parameters as they were declared', () => {
+          if (target !== 'wgsl') return;
+          const params = result.nodes.filter((node) => node.kind === 'parameter');
+          for (const param of params) expect(code).toContain(normalize(param.output));
+        });
+
+        it('only uses placeholders the explorer knows how to show', () => {
+          expect(result.code).not.toMatch(/#VAR_/);
+          for (const node of result.nodes) {
+            for (const [token] of node.output.matchAll(/#[^#\s]*#/g)) {
+              expect(token).toMatch(/^#VAR_\d+#$/);
+            }
+          }
+        });
+
+        it('traces every user function, statement, and expression', () => {
+          const kinds = new Set(result.nodes.map((node) => node.kind));
+          expect(kinds).toEqual(
+            new Set(['function', 'parameter', 'block', 'statement', 'expression']),
+          );
+          for (const fn of result.functions) {
+            const within = result.nodes.filter((node) => node.fn === fn.id && node.id !== fn.id);
+            expect(
+              within.some((node) => node.kind === 'statement'),
+              fn.name,
+            ).toBe(true);
+            expect(
+              within.some((node) => node.kind === 'expression'),
+              fn.name,
+            ).toBe(true);
+          }
+        });
+
+        it('nests nodes inside the source of their parents', () => {
+          for (const node of result.nodes) {
+            const parent = parentOf(node);
+            if (!parent?.range || !node.range || parent.fn !== node.fn) continue;
+            expect(node.range[0]).toBeGreaterThanOrEqual(parent.range[0]);
+            expect(node.range[1]).toBeLessThanOrEqual(parent.range[1]);
+          }
+        });
+
+        it('gives every node a single, non-empty piece of source', () => {
+          for (const node of result.nodes) {
+            // The generator wraps an `else if` in a block of its own, with no source to point
+            // at. The explorer nests by source position, so it simply skips over it.
+            if (node.kind === 'block' && !node.range) continue;
+            const fn = result.functions.find((entry) => entry.id === node.fn);
+            expect(fn, `${node.kind} ${node.label}`).toBeDefined();
+            const text = fn?.source.slice(...(node.range ?? [0, 0])) ?? '';
+            expect(text.trim().length, `${node.kind} ${node.label}`).toBeGreaterThan(0);
+          }
+        });
+
+        it('describes the type of everything that became code', () => {
+          for (const node of result.nodes) {
+            if (node.kind !== 'expression' || isComptime(node.output)) continue;
+            if (isConstant(node.output)) continue;
+            expect(node.dataType, `${node.label}: ${node.output}`).toBeTruthy();
+          }
+        });
+      });
+    }
+  }
+
+  it('settles variable declarations into let or var', () => {
+    const result = compile(fixtures['Mutable locals'], 'wgsl');
+    const declarations = result.nodes.filter(
+      (node) => node.kind === 'statement' && /#VAR_\d+#/.test(node.output),
+    );
+    // Only known once the function is done: `kept` is never written to, `changed` is.
+    expect(declarations.length).toBeGreaterThan(0);
+    expect(result.code).toMatch(/let kept/);
+    expect(result.code).toMatch(/var changed/);
+  });
+
+  it('unrolls loops over compile-time ranges, one body per iteration', () => {
+    const result = compile(fixtures['Arrays and unrolling'], 'wgsl');
+    const loop = result.nodes.find((node) => node.label === 'forOf');
+    const bodies = result.nodes.filter((node) => node.parent === loop?.id && node.kind === 'block');
+    expect(bodies.map((body) => body.iterations?.at(-1)?.index)).toEqual([0, 1, 2]);
+  });
+
+  it('prunes compile-time branches, keeping their conditions as constants', () => {
+    const result = compile(fixtures['Comptime branches'], 'wgsl');
+    const condition = result.nodes.find(
+      (node) => node.kind === 'expression' && node.label === 'binaryExpr' && node.output === 'true',
+    );
+    expect(condition).toBeDefined();
+    expect(result.functions.map((fn) => fn.name).toSorted()).toEqual(['helper', 'pick']);
+  });
+});
