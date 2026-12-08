@@ -102,12 +102,6 @@ export async function loadTextToSpeech(
   });
 }
 
-/**
- * Seeds Reverb's sampling. Fixed, so the same words always come out the same, which
- * is what lets "speak as you type" re-take a sentence and only play the new part.
- */
-export const SPEECH_SEED = 42;
-
 const MAX_CHUNK_LENGTH = 180;
 
 /**

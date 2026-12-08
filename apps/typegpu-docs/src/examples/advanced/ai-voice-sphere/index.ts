@@ -1,14 +1,12 @@
 import { common, d, tgpu } from 'typegpu';
 import type { TextToSpeech } from 'runntime/zoo';
 import { defineControls } from '../../common/defineControls.ts';
-import { Alignment } from './align.ts';
 import { AudioPlayer } from './audio.ts';
 import { createOrb, MAX_RIPPLES } from './orb.ts';
 import {
   loadTextToSpeech,
   loadVoice,
   splitIntoChunks,
-  SPEECH_SEED,
   VOICE_PRESETS,
   type LoadProgress,
   type VoicePreset,
@@ -285,117 +283,50 @@ function reportError(prefix: string, error: unknown) {
 // #region Word by word
 
 /** Gap between words spoken one at a time, shorter than between sentences. */
-const WORD_GAP_SECONDS = 0.02;
-/** How far a cut may move from its estimate, to land in the gap between two words. */
-const CUT_SNAP_SECONDS = 0.1;
-/** The sentence that is re-taken for each new word is capped at about this many characters. */
-const MAX_CONTEXT_LENGTH = 160;
-
-interface PendingWords {
-  readonly words: string;
-  /** Whether the words finish what was being said, so the next ones start afresh. */
-  readonly endsSentence: boolean;
-}
+const WORD_GAP_SECONDS = 0.04;
 
 /** The part of the text box that was already handed off to be spoken. */
 let wordsConsumed = '';
-/** Words typed, but not yet spoken. */
-const pendingWords: PendingWords[] = [];
+/** Words typed, but not yet synthesized. */
+const wordQueue: string[] = [];
 let wordWorker: Promise<void> | undefined;
 
-/**
- * The sentence spoken so far, and the take it was last spoken in. Each new word
- * re-takes the whole sentence (with a fixed seed, so it comes out much the same),
- * which lets the model read it in context, and only the new part is played.
- */
-let spoken: { text: string; take: Alignment } | undefined;
-
-function resetWords() {
-  pendingWords.length = 0;
-  spoken = undefined;
-}
-
-function queueWords(words: string, endsSentence = false) {
-  const trimmed = words.trim();
-  if (/[\p{L}\p{N}]/u.test(trimmed) || endsSentence) {
-    // A sentence end goes through the queue too, so it applies after the words before it.
-    pendingWords.push({ words: /[\p{L}\p{N}]/u.test(trimmed) ? trimmed : '', endsSentence });
+function queueWords(words: string) {
+  if (words.trim() === '' || !/[\p{L}\p{N}]/u.test(words)) {
+    return;
   }
-
-  if (!wordWorker && pendingWords.length > 0) {
-    wordWorker = speakPendingWords().finally(() => {
+  wordQueue.push(words.trim());
+  if (!wordWorker) {
+    wordWorker = speakQueuedWords().finally(() => {
       wordWorker = undefined;
       // Words queued while a cancelled run was winding down still get spoken.
-      if (pendingWords.length > 0 && !disposed) {
-        queueWords('');
+      if (wordQueue.length > 0 && !disposed) {
+        queueWords(wordQueue.splice(0).join(' '));
       }
     });
   }
 }
 
-/** Drops words from the start of the sentence, so re-taking it stays quick. */
-function trimContext(text: string): string {
-  if (text.length <= MAX_CONTEXT_LENGTH) {
-    return text;
-  }
-  const cut = text.indexOf(' ', text.length - MAX_CONTEXT_LENGTH);
-  return cut < 0 ? '' : text.slice(cut + 1);
-}
-
-/** Where in `take` the words starting at character `index` begin, in seconds. */
-function findCut(take: Alignment, index: number, previous: Alignment | undefined): number {
-  let estimate = take.timeOf(index);
-  if (previous) {
-    // The previous take spoke the same words up to here, with the same seed, so how
-    // long they took there is a second opinion on where the new words start.
-    const measured = take.speechStart + (previous.speechEnd - previous.speechStart);
-    estimate = (estimate + measured) / 2;
-  }
-  return take.quietNear(estimate, CUT_SNAP_SECONDS);
-}
-
-async function speakPendingWords() {
+async function speakQueuedWords() {
   const run = runId;
   const cancelled = () => disposed || run !== runId;
   audio.resume();
 
   try {
     const [model, voice] = await Promise.all([ensureTextToSpeech(), loadVoice(voicePreset)]);
-    while (pendingWords.length > 0 && !cancelled()) {
-      // Everything typed while the previous take was being made goes in at once,
-      // so fast typing doesn't pile up a backlog. A sentence ends the batch.
-      const sentenceEnd = pendingWords.findIndex((p) => p.endsSentence);
-      const batch = pendingWords.splice(0, sentenceEnd < 0 ? pendingWords.length : sentenceEnd + 1);
-      const newWords = batch
-        .map((p) => p.words)
-        .filter((w) => w !== '')
-        .join(' ');
-      const endsSentence = batch.some((p) => p.endsSentence);
-
-      if (newWords !== '') {
-        const previous = spoken && trimContext(spoken.text) === spoken.text ? spoken : undefined;
-        const before = spoken ? trimContext(spoken.text) : '';
-        const text = before === '' ? newWords : `${before} ${newWords}`;
-        const newWordsAt = text.length - newWords.length;
-
-        const samples = await model.synthesize(text, voice, { seed: SPEECH_SEED });
-        if (cancelled()) {
-          return;
-        }
-        const take = new Alignment(samples, model.sampleRate, text);
-        const cut = newWordsAt === 0 ? 0 : findCut(take, newWordsAt, previous?.take);
-        const fresh = samples.slice(Math.round(cut * model.sampleRate));
-        void audio.enqueue(fresh, model.sampleRate, WORD_GAP_SECONDS);
-        spoken = { text, take };
+    while (wordQueue.length > 0 && !cancelled()) {
+      // Everything typed while the previous word was being synthesized goes in
+      // one pass, so fast typing doesn't pile up a backlog.
+      const text = wordQueue.splice(0).join(' ');
+      const samples = await model.synthesize(text, voice);
+      if (cancelled()) {
+        return;
       }
-
-      if (endsSentence || (spoken && /[.!?…]$/.test(spoken.text))) {
-        spoken = undefined;
-      }
+      void audio.enqueue(samples, model.sampleRate, WORD_GAP_SECONDS);
     }
   } catch (error) {
     if (!cancelled()) {
-      resetWords();
+      wordQueue.length = 0;
       reportError('Could not speak', error);
     }
   }
@@ -405,14 +336,12 @@ async function speakPendingWords() {
 function consumeFinishedWords() {
   const text = input.value;
   if (!text.startsWith(wordsConsumed)) {
-    // Something already spoken was edited: pick up from the start of the edited
-    // word, as a new sentence.
+    // Something already spoken was edited: pick up from the start of the edited word.
     let common = 0;
     while (common < text.length && text[common] === wordsConsumed[common]) {
       common++;
     }
     wordsConsumed = text.slice(0, text.slice(0, common).search(/\S*$/));
-    queueWords('', true);
   }
 
   const pending = text.slice(wordsConsumed.length);
@@ -420,13 +349,13 @@ function consumeFinishedWords() {
   const finished = pending.slice(0, pending.search(/\S*$/));
   if (/\S/.test(finished)) {
     wordsConsumed += finished;
-    queueWords(finished, /\n/.test(finished));
+    queueWords(finished);
   }
 }
 
 /** Speaks whatever is left in the text box, and clears it. */
 function flushWords() {
-  queueWords(input.value.slice(wordsConsumed.length), true);
+  queueWords(input.value.slice(wordsConsumed.length));
   input.value = '';
   wordsConsumed = '';
   resizeInput();
@@ -437,7 +366,7 @@ function flushWords() {
 
 function stopSpeaking() {
   runId++;
-  resetWords();
+  wordQueue.length = 0;
   audio.stop();
   setPromptState('idle');
   setStatus('');
@@ -459,7 +388,7 @@ async function speak(text: string) {
 
     let lastClip: Promise<void> = Promise.resolve();
     for (const chunk of splitIntoChunks(text)) {
-      const samples = await model.synthesize(chunk, voice, { seed: SPEECH_SEED });
+      const samples = await model.synthesize(chunk, voice);
       if (cancelled()) {
         return;
       }
