@@ -55,6 +55,7 @@ function smallRoom(ctx: BaseAudioContext) {
 class TraceSynth {
   #ctx: AudioContext | undefined;
   #master: GainNode | undefined;
+  #dry: GainNode | undefined;
   #room: GainNode | undefined;
   #noise: AudioBuffer | undefined;
   #lastClick = 0;
@@ -104,6 +105,11 @@ class TraceSynth {
       spaceLevel.gain.value = 0.14;
       master.connect(space).connect(spaceLevel).connect(compressor);
 
+      // Clicks sit right up close, outside the room, so they stay crisp against the knocks.
+      const dry = ctx.createGain();
+      dry.gain.value = master.gain.value;
+      dry.connect(compressor);
+
       // A short, dark room for the tonal sounds to sit in.
       const reverb = ctx.createConvolver();
       const length = Math.floor(ctx.sampleRate * 0.9);
@@ -125,6 +131,7 @@ class TraceSynth {
 
       this.#ctx = ctx;
       this.#master = master;
+      this.#dry = dry;
       this.#room = room;
       this.#noise = noise;
     }
@@ -135,8 +142,15 @@ class TraceSynth {
   #ready() {
     if (this.muted) return undefined;
     const ctx = this.#context();
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- Created along with the context.
-    return { ctx, master: this.#master!, room: this.#room!, noise: this.#noise! };
+    /* oxlint-disable typescript/no-non-null-assertion -- Created along with the context. */
+    return {
+      ctx,
+      master: this.#master!,
+      dry: this.#dry!,
+      room: this.#room!,
+      noise: this.#noise!,
+    };
+    /* oxlint-enable typescript/no-non-null-assertion */
   }
 
   #schedule(source: AudioScheduledSourceNode, start: number, stop: number, offset?: number) {
@@ -164,7 +178,11 @@ class TraceSynth {
     this.#scheduled = [];
   }
 
-  /** A short burst of filtered noise, the basic unit of everything tactile. */
+  /**
+   * A dry, tactile tick, like a small switch or a ratchet catching: a couple of micro-bursts of
+   * noise in quick succession (the contact bouncing), each through a tight resonance that gives
+   * it a pitch, with a bright edge on the very first one. Kept out of the room on purpose.
+   */
   click({
     pitch = 2600,
     gain = 0.5,
@@ -174,25 +192,70 @@ class TraceSynth {
   }: { pitch?: number; gain?: number; decay?: number; delay?: number; force?: boolean } = {}) {
     const audio = this.#ready();
     if (!audio) return;
-    const { ctx, master, noise } = audio;
+    const { ctx, dry, noise } = audio;
     const time = ctx.currentTime + delay;
     if (!force && delay === 0) {
       if (time - this.#lastClick < MIN_CLICK_GAP) return;
       this.#lastClick = time;
     }
+    const level = gain * jitter(0.15);
+    const center = pitch * jitter(0.06);
+
+    // The contact, then one or two smaller bounces a few milliseconds apart.
+    const grains: [at: number, level: number][] = [[0, 1]];
+    let at = 0;
+    for (let bounce = 0; bounce < (Math.random() < 0.4 ? 2 : 1); bounce++) {
+      at += 0.0018 + Math.random() * 0.0035;
+      grains.push([at, 0.45 / (bounce + 1) + Math.random() * 0.15]);
+    }
+    const length = at + decay;
+
     const source = ctx.createBufferSource();
     source.buffer = noise;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = pitch * jitter(0.08);
-    filter.Q.value = 2.2;
     const envelope = ctx.createGain();
     envelope.gain.setValueAtTime(0, time);
-    envelope.gain.linearRampToValueAtTime(gain * jitter(0.15), time + 0.002);
-    envelope.gain.exponentialRampToValueAtTime(0.0001, time + decay);
-    source.connect(filter).connect(envelope).connect(master);
+    for (const [offset, strength] of grains) {
+      envelope.gain.setValueAtTime(level * strength, time + offset);
+      envelope.gain.setTargetAtTime(0, time + offset, decay / (offset ? 9 : 5));
+    }
+    source.connect(envelope);
+
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = (Math.random() * 2 - 1) * 0.25;
+    pan.connect(dry);
+
+    // The body: a tight resonance that rings for a moment and gives the tick its pitch.
+    const body = ctx.createBiquadFilter();
+    body.type = 'bandpass';
+    body.frequency.value = center;
+    body.Q.value = 7 + Math.random() * 3;
+    const bodyLevel = ctx.createGain();
+    bodyLevel.gain.value = 2.2;
+    envelope.connect(body).connect(bodyLevel).connect(pan);
+
+    // A second, inharmonic resonance, so it reads as an object rather than a filter sweep.
+    const overtone = ctx.createBiquadFilter();
+    overtone.type = 'bandpass';
+    overtone.frequency.value = center * (1.71 + Math.random() * 0.08);
+    overtone.Q.value = 9;
+    const overtoneLevel = ctx.createGain();
+    overtoneLevel.gain.value = 0.9;
+    envelope.connect(overtone).connect(overtoneLevel).connect(pan);
+
+    // The edge: a sliver of unfiltered high end on the first contact only.
+    const edgeSource = ctx.createBufferSource();
+    edgeSource.buffer = noise;
+    const edge = ctx.createBiquadFilter();
+    edge.type = 'highpass';
+    edge.frequency.value = Math.max(5000, center * 2);
+    const edgeEnvelope = ctx.createGain();
+    edgeEnvelope.gain.setValueAtTime(level * 0.35, time);
+    edgeEnvelope.gain.setTargetAtTime(0, time, 0.0004);
+    edgeSource.connect(edge).connect(edgeEnvelope).connect(pan);
+
     // Read from a different part of the noise each time, so clicks don't sound identical.
-    this.#schedule(source, time, time + decay + 0.02, Math.random() * 0.9);
+    this.#schedule(source, time, time + length + 0.02, Math.random() * 0.9);
+    this.#schedule(edgeSource, time, time + 0.006, Math.random() * 0.9);
   }
 
   /**

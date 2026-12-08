@@ -25,6 +25,9 @@ import type { TraceStruct } from './types.ts';
  * Steps through the nodes visited while generating shader code.
  * Remount it (via `key`) whenever the trace changes to reset playback.
  */
+/** The click of a single step, the same whichever way it goes. */
+const STEP_CLICK = { pitch: 1500, gain: 0.3, decay: 0.014 };
+
 export default function TraceView({
   nodes,
   functions,
@@ -86,7 +89,7 @@ export default function TraceView({
     return depth;
   };
   const select = (node: TraceNode) => {
-    synth().click({ pitch: 1800, gain: 0.3, decay: 0.012 });
+    synth().click(STEP_CLICK);
     setPlaying(false);
     setSelectedId(node.id);
     setStructHistory([]);
@@ -144,13 +147,9 @@ export default function TraceView({
       sound.run([4, 2, 0], { gap: 0.04 });
       return;
     }
-    if (Math.abs(step - from) > 1) {
-      // Scrubbing patters along, rising when going forward.
-      sound.click({ pitch: step > from ? 3000 : 1900, gain: 0.3, decay: 0.012 });
-      return;
-    }
-    if (step < from) {
-      sound.click({ pitch: 1500, gain: 0.3, decay: 0.014 });
+    if (Math.abs(step - from) > 1 || step < from) {
+      // Scrubbing and stepping back sound just like stepping forward over an expression.
+      sound.click(STEP_CLICK);
       return;
     }
     const node = timeline[step - 1];
@@ -162,7 +161,7 @@ export default function TraceView({
         if (!reduced) {
           for (let pulse = 0; pulse < PULSES; pulse++) {
             sound.click({
-              pitch: 3400,
+              pitch: STEP_CLICK.pitch,
               gain: 0.4,
               decay: 0.03,
               delay: (pulse * CALL_HOLD) / PULSES / 1000,
@@ -181,7 +180,7 @@ export default function TraceView({
         sound.ding(5 + callDepth(node) * 2);
         break;
       case 'parameter':
-        sound.click({ pitch: 4200, gain: 0.35, decay: 0.012 });
+        sound.click(STEP_CLICK);
         break;
       case 'block':
         sound.thump({ pitch: 150, gain: 0.5 });
@@ -190,18 +189,13 @@ export default function TraceView({
         sound.thump({ pitch: 230, gain: 0.35 });
         break;
       default: {
-        if (/^\[(function .*|compile-time object)\]$/.test(node.output)) {
-          // Compile-time values glint rather than click.
-          sound.click({ pitch: 6500, gain: 0.22, decay: 0.01 });
-          break;
-        }
-        // Nested expressions click a little higher than the ones around them.
+        // Nested expressions click a touch higher than the ones around them.
         let nesting = 0;
         for (let id = node.parent; id !== null && nodes[id].kind === 'expression'; ) {
           nesting++;
           id = nodes[id].parent;
         }
-        sound.click({ pitch: 2000 + Math.min(nesting, 6) * 350, gain: 0.4 });
+        sound.click({ ...STEP_CLICK, pitch: STEP_CLICK.pitch * 1.06 ** Math.min(nesting, 6) });
       }
     }
     if (step === total) sound.run([0, 1, 2, 3, 4, 5, 7], { delay: 0.3 });
