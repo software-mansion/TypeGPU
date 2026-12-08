@@ -717,10 +717,13 @@ export default function CodeTrace({
           if (!piece) continue;
           const hint = hintOf(piece, offset);
           const active = hint && hover?.name === hint.name;
+          const chosen = hint && selected === hint.id;
           parts.push(
             <span
               key={offset}
-              className={active ? 'hinted' : undefined}
+              className={
+                [active && 'hinted', chosen && 'chosen'].filter(Boolean).join(' ') || undefined
+              }
               data-hint={hint?.id}
               data-name={hint?.name}
               style={style}
@@ -853,6 +856,7 @@ export default function CodeTrace({
           const hit = nodeById(target);
           if (
             target.closest('button, select, .iteration-picker, .call-frame') ||
+            hintAt(target) ||
             (hit && hit.node.id !== fn.id)
           ) {
             return;
@@ -866,7 +870,8 @@ export default function CodeTrace({
             data-frame={fn.id}
             className="code-trace-content"
             onClick={(event) => {
-              const hit = nodeById(event.target);
+              // In finished code, parameters and variables open their details.
+              const hit = hintAt(event.target) ?? nodeById(event.target);
               if (hit && hit.node.id !== fn.id) onSelect(hit.node);
             }}
             onMouseOver={(event) => {

@@ -420,7 +420,9 @@ export default function TraceView({
                     <td>
                       {/* Attributes and name, without the type that the next column shows. */}
                       <pre className="inspector-result">
-                        {selected.output.slice(0, selected.output.indexOf(': '))}
+                        {selected.output.includes(': ')
+                          ? selected.output.slice(0, selected.output.indexOf(': '))
+                          : selected.label}
                       </pre>
                     </td>
                     <td>
