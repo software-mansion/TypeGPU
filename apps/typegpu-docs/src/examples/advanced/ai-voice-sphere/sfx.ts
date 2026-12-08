@@ -71,12 +71,12 @@ export class Sfx {
   readonly #output: GainNode;
   enabled = true;
 
-  /** Sounds go straight to `destination`, so the orb doesn't react to them. */
-  constructor(ctx: AudioContext, destination: AudioNode = ctx.destination) {
+  /** Sounds go straight to the speakers, bypassing the analyser, so the orb doesn't react to them. */
+  constructor(ctx: AudioContext) {
     this.#ctx = ctx;
     this.#output = ctx.createGain();
     this.#output.gain.value = 0.6;
-    this.#output.connect(destination);
+    this.#output.connect(ctx.destination);
 
     const length = Math.round(NOISE_SECONDS * ctx.sampleRate);
     this.#noise = ctx.createBuffer(1, length, ctx.sampleRate);

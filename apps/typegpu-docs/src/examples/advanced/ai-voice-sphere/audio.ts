@@ -47,26 +47,20 @@ export class AudioPlayer {
 
   /** Has to be called from a user gesture, at least once, for audio to play. */
   resume() {
-    if (this.#ctx.state === 'suspended') {
+    // Also covers Safari's 'interrupted' state.
+    if (this.#ctx.state !== 'running' && this.#ctx.state !== 'closed') {
       void this.#ctx.resume();
     }
   }
 
-  /** True while there is still audio queued to play. */
-  get playing(): boolean {
-    return this.#queuedUntil > this.#ctx.currentTime;
-  }
-
-  /** Seconds of audio queued but not yet played. */
-  get secondsQueued(): number {
-    return Math.max(0, this.#queuedUntil - this.#ctx.currentTime);
-  }
-
   /**
-   * Queues a mono clip right after whatever is playing, `gap` seconds after it.
+   * Queues a mono clip to play after whatever is queued, with a short pause between them.
    * Resolves when the clip ends.
    */
-  enqueue(samples: Float32Array, sampleRate: number, gap = SENTENCE_GAP_SECONDS): Promise<void> {
+  enqueue(samples: Float32Array, sampleRate: number): Promise<void> {
+    if (samples.length === 0) {
+      return Promise.resolve();
+    }
     const fade = Math.min(Math.floor(FADE_SECONDS * sampleRate), samples.length >> 1);
     for (let i = 0; i < fade; i++) {
       const g = i / fade;
@@ -82,7 +76,7 @@ export class AudioPlayer {
     source.connect(this.#output);
 
     const now = this.#ctx.currentTime;
-    const start = Math.max(this.#queuedUntil + gap, now + START_DELAY_SECONDS);
+    const start = Math.max(this.#queuedUntil + SENTENCE_GAP_SECONDS, now + START_DELAY_SECONDS);
     source.start(start);
     this.#queuedUntil = start + buffer.duration;
     this.#sources.add(source);

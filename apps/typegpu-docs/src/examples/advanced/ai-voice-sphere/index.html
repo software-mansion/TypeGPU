@@ -7,6 +7,7 @@
       <span class="prompt-progress"><span class="prompt-progress-fill"></span></span>
     </div>
     <div class="prompt-box">
+      <span class="prompt-wave-glow" aria-hidden="true"></span>
       <textarea
         class="prompt-input"
         rows="1"
@@ -33,7 +34,6 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    touch-action: none;
   }
 
   .voice-sphere canvas {
@@ -41,6 +41,7 @@
     width: 100%;
     height: 100%;
     cursor: pointer;
+    touch-action: none;
   }
 
   .prompt {
@@ -148,7 +149,8 @@
 
   /*
    * While the voice is being synthesized, a wave of color runs around the box's edge
-   * (::before), with a soft glow trailing it (::after), both pulsing as they go.
+   * (::before), with a blurred copy of it glowing underneath (.prompt-wave-glow),
+   * both pulsing as they go. The blur sits on a wrapper, so the ring's mask doesn't clip it.
    */
   @property --wave-angle {
     syntax: '<angle>';
@@ -157,7 +159,7 @@
   }
 
   .prompt-box::before,
-  .prompt-box::after {
+  .prompt-wave-glow::before {
     content: '';
     position: absolute;
     inset: -1.5px;
@@ -177,25 +179,45 @@
     mask:
       linear-gradient(#000 0 0) content-box exclude,
       linear-gradient(#000 0 0);
-    opacity: 0;
+    animation: prompt-wave 1.8s linear infinite;
+  }
+
+  .prompt-box::before {
     pointer-events: none;
-    transition: opacity 400ms ease;
     animation:
       prompt-wave 1.8s linear infinite,
       prompt-wave-pulse 0.9s ease-in-out infinite alternate;
-    animation-play-state: paused;
   }
 
-  .prompt-box::after {
-    inset: -4px;
-    padding: 5px;
-    filter: blur(8px);
+  .prompt-wave-glow {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    animation: prompt-wave-glow 0.9s ease-in-out infinite alternate;
+  }
+
+  .prompt-wave-glow::before {
+    inset: -3px;
+    padding: 4px;
+  }
+
+  /* Hidden only once faded out, so the wave keeps moving while it fades. */
+  .prompt-box::before,
+  .prompt-wave-glow {
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 400ms ease,
+      visibility 0s 400ms;
   }
 
   .prompt.thinking .prompt-box::before,
-  .prompt.thinking .prompt-box::after {
+  .prompt.thinking .prompt-wave-glow {
     opacity: 1;
-    animation-play-state: running;
+    visibility: visible;
+    transition: opacity 400ms ease;
   }
 
   @keyframes prompt-wave {
@@ -215,10 +237,6 @@
     }
   }
 
-  .prompt-box::after {
-    animation-name: prompt-wave, prompt-wave-glow;
-  }
-
   @keyframes prompt-wave-glow {
     from {
       scale: 1;
@@ -227,6 +245,14 @@
     to {
       scale: 1.02 1.08;
       filter: blur(12px) brightness(1.3);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .prompt-box::before,
+    .prompt-wave-glow,
+    .prompt-wave-glow::before {
+      animation-duration: 6s;
     }
   }
 

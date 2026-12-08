@@ -21,7 +21,7 @@ const root = await tgpu.init({
 });
 
 const canvas = document.querySelector('.voice-sphere canvas') as HTMLCanvasElement;
-const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
+const context = root.configureContext({ canvas });
 
 const form = document.querySelector('.prompt') as HTMLFormElement;
 const input = form.querySelector('.prompt-input') as HTMLTextAreaElement;
@@ -285,7 +285,6 @@ function stopSpeaking() {
   runId++;
   audio.stop();
   setPromptState('idle');
-  setStatus('');
 }
 
 async function speak(text: string) {
@@ -294,12 +293,17 @@ async function speak(text: string) {
   audio.stop();
   audio.resume();
   setPromptState('busy');
+  if (tts) {
+    // Clears a previous error. While the model is still loading, its progress stays.
+    setStatus('');
+  }
 
   try {
     const [model, voice] = await Promise.all([ensureTextToSpeech(), loadVoice(voicePreset)]);
     if (cancelled()) {
       return;
     }
+    setStatus('');
     form.classList.add('thinking');
 
     let lastClip: Promise<void> = Promise.resolve();
@@ -323,6 +327,8 @@ async function speak(text: string) {
     if (cancelled()) {
       return;
     }
+    // Whatever was already queued would keep playing with no way to stop it.
+    audio.stop();
     setPromptState('idle');
     reportError('Could not speak', error);
   }
@@ -380,7 +386,11 @@ function onKeyUp(event: KeyboardEvent) {
 
 function onKeyDown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
-    stopSpeaking();
+    if (promptState !== 'idle') {
+      // Would otherwise also leave fullscreen.
+      event.stopPropagation();
+      stopSpeaking();
+    }
     return;
   }
   // Typing is a user gesture, so it's a good moment to make sure audio can play.
@@ -401,6 +411,8 @@ function onKeyDown(event: KeyboardEvent) {
 // The model is a sizable download, so it only starts loading once someone
 // shows the intent to type something.
 function onFocus() {
+  // Lets the very first key click play.
+  audio.resume();
   ensureTextToSpeech().catch((error: unknown) => {
     if (!disposed) {
       reportError('Could not load the voice model', error);

@@ -161,7 +161,7 @@ export function createOrb(root: TgpuRoot) {
       const edge = std.saturate(1 - std.fwidth(prongs) * 10);
 
       // Anti-aliased over about one pixel, measured on the outline itself.
-      const aa = std.fwidth(radial);
+      const aa = std.max(std.fwidth(radial), 0.00001);
       const mask = 1 - std.smoothstep(-aa, aa, radial - 1);
       const fresnel = std.saturate(radial ** 6);
       const fresnelSoft = std.saturate(radial ** 3);

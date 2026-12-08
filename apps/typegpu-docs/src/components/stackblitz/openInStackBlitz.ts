@@ -112,6 +112,7 @@ ${exampleSource.htmlFile.content}
       '@typegpu/sdf': typegpuSdfPackageJson.version,
       '@typegpu/radiance-cascades': typegpuRadiancePackageJson.version,
       '@typegpu/three': typegpuThreePackageJson.version,
+      runntime: typegpuDocsPackageJson.dependencies.runntime,
       ...(example.usedApis.includes('@typegpu/react')
         ? {
             '@typegpu/react': typegpuReactPackageJson.version,
