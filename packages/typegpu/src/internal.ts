@@ -40,3 +40,7 @@ export type {
   ConstantDefinitionOptions,
   VariableDefinitionOptions,
 } from './tgsl/shaderGenerator.ts';
+
+// adhoc structs (experimental)
+export { adhocStructsSlot } from './core/slot/internalSlots.ts';
+export { adhocStruct } from './data/adhocStruct.ts';

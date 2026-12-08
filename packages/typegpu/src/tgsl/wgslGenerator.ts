@@ -68,6 +68,8 @@ import { unroll, UnrollableIterable } from '../core/unroll/tgpuUnroll.ts';
 import { isGenericFn } from '../core/function/tgpuFn.ts';
 import type { AnyFn } from '../core/function/fnTypes.ts';
 import { AutoStruct } from '../data/autoStruct.ts';
+import { adhocStruct, isAdhocStructMember } from '../data/adhocStruct.ts';
+import { adhocStructsSlot } from '../core/slot/internalSlots.ts';
 import { mathToStd, supportedLogOps } from './jsPolyfills.ts';
 import type { ExternalMap } from '../core/resolve/externals.ts';
 import * as forOfUtils from './forOfUtils.ts';
@@ -989,6 +991,10 @@ The generated shader will evaluate them in declaration order.`,
         );
       }
 
+      if (this.ctx.unwrap(adhocStructsSlot)) {
+        return this._adhocStructExpression(expression, properties, resolveUniqueKey);
+      }
+
       throw new WgslTypeError(
         `No target type could be inferred for object '${stringifyNode(expression)}', please wrap the object in the corresponding schema.`,
       );
@@ -1463,6 +1469,55 @@ The generated shader will evaluate them in declaration order.`,
     return parenthesizedOps.includes(op)
       ? `(${lhsStr} ${op} ${rhsStr})`
       : `${lhsStr} ${op} ${rhsStr}`;
+  }
+
+  /**
+   * Generates an object literal that has no expected type, by inferring the type
+   * of each property and creating (or reusing) a struct of matching shape.
+   */
+  protected _adhocStructExpression(
+    expression: tinyest.Expression,
+    properties: tinyest.ObjectProperty[],
+    resolveUniqueKey: (prop: tinyest.ObjectProperty) => string,
+  ): Snippet {
+    if (properties.length === 0) {
+      throw new WgslTypeError(
+        `Cannot infer a struct type for the empty object '${stringifyNode(expression)}'.`,
+      );
+    }
+
+    const entries: Record<string, Snippet> = {};
+    const propTypes: Record<string, wgsl.AnyWgslData> = {};
+
+    for (const prop of properties) {
+      const key = resolveUniqueKey(prop);
+      const expr = this._expression(prop[1]);
+      if (expr.dataType === UnknownData) {
+        throw new WgslTypeError(
+          `Value '${stringifySnippet(expr)}' of property '${key}' in object literal is of unknown type.`,
+        );
+      }
+      // Taking care of abstract numerics and implicit pointers
+      const dataType = unptr(concretize(expr.dataType));
+      if (!isAdhocStructMember(dataType)) {
+        throw new WgslTypeError(
+          `Value '${stringifySnippet(expr)}' of property '${key}' in object literal '${stringifyNode(expression)}' cannot be a struct member (type: ${String(dataType)}).`,
+        );
+      }
+
+      entries[key] = expr;
+      propTypes[key] = dataType;
+    }
+
+    const structType = adhocStruct(propTypes);
+    const convertedSnippets = convertStructValues(this.ctx, structType, entries);
+
+    return snip(
+      stitch`${this.ctx.resolve(structType).value}(${convertedSnippets})`,
+      structType,
+      /* origin */ 'runtime',
+      convertedSnippets.some((s) => s.possibleSideEffects),
+    );
   }
 
   protected _return(statement: tinyest.Return): string {
