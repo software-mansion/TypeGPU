@@ -4,6 +4,14 @@ import { hexToRgb, linearRgbToOklab, oklabToLinearRgb } from '@typegpu/color';
 
 export const MAX_RIPPLES = 4;
 
+/** How far apart (in radians) the hills are sampled to measure how fast they change. */
+const RIDGE_EPSILON = 0.002;
+/**
+ * The pixel size (in orb space) the ridges are tuned for: the orb's original
+ * 680px canvas. Fixed, so the ridges look the same at every resolution.
+ */
+const RIDGE_PIXEL_SIZE = 4 / 680;
+
 export const OrbParams = d.struct({
   /** Seconds since start. */
   time: d.f32,
@@ -123,12 +131,24 @@ export function createOrb(root: TgpuRoot) {
       const density = 50 + P.bands.y * 30;
       const hillHeight = 0.015 + P.level * 0.05;
 
-      // The outline: a unit circle with hills along its rim. It only depends on the
-      // direction from the center, so it's continuous everywhere, and dividing by it
-      // maps the bumpy blob back onto a perfect unit disk to be shaded as a sphere.
+      // The ridges: the orb shrinks a little wherever the hills around it change slowly,
+      // and keeps its full size where they change quickly. Measured as how fast the
+      // hills change between neighboring directions (in sizes of a reference pixel),
+      // so it's smooth everywhere, and looks the same at every resolution.
       const dir = p / std.max(std.length(p), 0.0001);
+      const side = d.vec2f(-dir.y, dir.x) * RIDGE_EPSILON;
+      const angularSlope =
+        std.abs(hills(dir + side, t, density) - hills(dir - side, t, density)) /
+        (2 * RIDGE_EPSILON);
+      const slopePerPixel = (angularSlope * RIDGE_PIXEL_SIZE) / std.max(std.length(p), 0.001);
+      const smoothness = std.saturate(1 - slopePerPixel * 12);
+      const modelRadius = 1 - smoothness * (0.04 + P.level * 0.04);
+
+      // The outline: hills along the rim, also depending only on the direction from
+      // the center. Dividing by it maps the bumpy blob back onto a perfect unit disk,
+      // to be shaded as a sphere.
       const rimHills = hills(dir * 0.5, t, density);
-      const outline = 1 + rimHills * hillHeight;
+      const outline = modelRadius * (1 + rimHills * hillHeight);
       const s = p / outline;
       const radial = std.length(s);
 
