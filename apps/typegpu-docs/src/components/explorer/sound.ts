@@ -1,7 +1,8 @@
 /**
  * A tiny foley synth that accentuates the resolution trace: clicks for nodes, thumps for
- * statements, slides for moving along the call stack, and dings on a D major pentatonic scale
- * for finished functions. Everything is synthesized on the fly, kept quiet and short.
+ * statements, slides for moving along the call stack, and soft bowl tones on a D major
+ * pentatonic scale for finished functions. Everything is synthesized on the fly, kept quiet and
+ * short.
  */
 
 const STORAGE_KEY = 'shader-explorer:sound';
@@ -388,30 +389,94 @@ class TraceSynth {
     this.#schedule(air, time, time + duration + 0.05);
   }
 
-  /** A small bell on the `degree`th note of the scale. */
+  /**
+   * A soft mallet on a small glass bowl, on the `degree`th note of the scale. Each of the bowl's
+   * modes is a pair of slightly mistuned tones that slowly beat against each other, the way a
+   * real bowl's imperfections make it shimmer. A felt thud starts it off, a thread of resonant
+   * noise gives the tone some grain, and now and then the mallet bounces once. Kept low and dark,
+   * so it rounds a function off rather than announcing it.
+   */
   ding(degree: number, { delay = 0, gain = 1 }: { delay?: number; gain?: number } = {}) {
     const audio = this.#ready();
     if (!audio) return;
-    const { ctx, master, room } = audio;
+    const { ctx, master, room, noise } = audio;
     const time = ctx.currentTime + delay;
-    const base = scaleNote(degree);
-    // Inharmonic partials, each fading faster than the last, give it a struck-metal sound.
-    for (const [ratio, level, decay] of [
-      [1, 0.16, 1.3],
-      [2.76, 0.05, 0.45],
-      [5.4, 0.025, 0.2],
-    ] as const) {
-      const osc = ctx.createOscillator();
-      osc.frequency.value = base * ratio;
-      const envelope = ctx.createGain();
-      envelope.gain.setValueAtTime(0, time);
-      envelope.gain.linearRampToValueAtTime(level * gain, time + 0.004);
-      envelope.gain.exponentialRampToValueAtTime(0.0001, time + decay);
-      osc.connect(envelope);
-      envelope.connect(master);
-      envelope.connect(room);
-      this.#schedule(osc, time, time + decay + 0.05);
-    }
+    const base = scaleNote(degree) * jitter(0.004);
+    const velocity = gain * jitter(0.12);
+
+    // Softer hits are darker, like felt barely touching the glass.
+    const out = ctx.createGain();
+    out.gain.value = 0.7;
+    const soften = ctx.createBiquadFilter();
+    soften.type = 'lowpass';
+    soften.frequency.value = 2200 + velocity * 1800;
+    soften.Q.value = 0.5;
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = (Math.random() * 2 - 1) * 0.2;
+    out.connect(soften).connect(pan);
+    pan.connect(master);
+    pan.connect(room);
+
+    // Modes of a small bowl: ratios, levels, and how long each rings, in seconds.
+    const modes = [
+      [1, 0.09, 1.9],
+      [2.32, 0.03 + velocity * 0.01, 0.8],
+      [4.25, 0.01 + velocity * 0.008, 0.32],
+      [6.63, 0.004, 0.14],
+    ] as const;
+    const strike = (at: number, force: number) => {
+      for (const [ratio, level, decay] of modes) {
+        const frequency = base * ratio * jitter(0.002);
+        const ring = decay * jitter(0.15) * (0.6 + 0.4 * force);
+        // The pair beats a few times a second, at its own rate.
+        for (const [detune, share] of [
+          [1, 1],
+          [1 + (0.0012 + Math.random() * 0.003) * (Math.random() < 0.5 ? -1 : 1), 0.55],
+        ] as const) {
+          const osc = ctx.createOscillator();
+          osc.frequency.value = frequency * detune;
+          const envelope = ctx.createGain();
+          envelope.gain.setValueAtTime(0, at);
+          // Felt takes a few milliseconds to give, so the onset is rounded rather than sharp.
+          envelope.gain.linearRampToValueAtTime(level * share * force, at + 0.007);
+          envelope.gain.setTargetAtTime(0, at + 0.007, ring / 4.5);
+          osc.connect(envelope).connect(out);
+          this.#schedule(osc, at, at + ring + 0.1);
+        }
+      }
+
+      // The felt itself: a short, low, muffled thud.
+      const thud = ctx.createBufferSource();
+      thud.buffer = noise;
+      const felt = ctx.createBiquadFilter();
+      felt.type = 'lowpass';
+      felt.frequency.value = 500 + force * 500;
+      const thudLevel = ctx.createGain();
+      thudLevel.gain.setValueAtTime(0, at);
+      thudLevel.gain.linearRampToValueAtTime(0.05 * force, at + 0.003);
+      thudLevel.gain.setTargetAtTime(0, at + 0.003, 0.008);
+      thud.connect(felt).connect(thudLevel).connect(out);
+      this.#schedule(thud, at, at + 0.06, Math.random() * 0.9);
+    };
+    strike(time, velocity);
+    // Sometimes the mallet comes back down once, lightly, a moment later.
+    if (Math.random() < 0.45) strike(time + 0.05 + Math.random() * 0.035, velocity * 0.18);
+
+    // Grain: noise through a very narrow band around the fundamental, swelling in just after
+    // the strike and thinning out, like the hush of glass still moving.
+    const grain = ctx.createBufferSource();
+    grain.buffer = noise;
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = base;
+    band.Q.value = 30;
+    const grainLevel = ctx.createGain();
+    grainLevel.gain.setValueAtTime(0, time);
+    // So narrow a band lets only a sliver of the noise through, hence the large gain.
+    grainLevel.gain.linearRampToValueAtTime(1.5 * velocity, time + 0.04);
+    grainLevel.gain.setTargetAtTime(0, time + 0.04, 0.22);
+    grain.connect(band).connect(grainLevel).connect(out);
+    this.#schedule(grain, time, time + 1.2, Math.random() * 0.2);
   }
 }
 
