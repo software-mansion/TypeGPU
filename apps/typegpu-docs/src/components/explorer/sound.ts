@@ -343,7 +343,12 @@ class TraceSynth {
     return this.#shaper;
   }
 
-  /** A soft glide with a breath of air, for frames moving along the call stack. */
+  /**
+   * Frames moving along the call stack: a gust of air that sweeps across the stereo field,
+   * fluttering as it goes, with a few small glass chimes brushed along the scale in the
+   * direction of travel, and a faint, wavering glide underneath holding it together. Down the
+   * stack it falls in pitch, back up it rises. No two are quite the same.
+   */
   slide({
     direction,
     delay = 0,
@@ -355,38 +360,104 @@ class TraceSynth {
   }) {
     const audio = this.#ready();
     if (!audio) return;
-    const { ctx, master, noise } = audio;
+    const { ctx, master, room, noise } = audio;
     const time = ctx.currentTime + delay;
-    const [from, to] =
-      direction === 'down' ? [scaleNote(7), scaleNote(2)] : [scaleNote(2), scaleNote(7)];
+    const end = time + duration;
+    const down = direction === 'down';
+    const [fromDegree, toDegree] = down ? [7, 2] : [2, 7];
 
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(from, time);
-    osc.frequency.exponentialRampToValueAtTime(to, time + duration);
-    const tone = ctx.createGain();
-    tone.gain.setValueAtTime(0, time);
-    tone.gain.linearRampToValueAtTime(0.07, time + duration * 0.4);
-    tone.gain.exponentialRampToValueAtTime(0.0001, time + duration);
-    const soften = ctx.createBiquadFilter();
-    soften.type = 'lowpass';
-    soften.frequency.value = 1400;
-    osc.connect(soften).connect(tone).connect(master);
-    this.#schedule(osc, time, time + duration + 0.05);
+    // Everything travels across the stereo field together, the way something passing by does.
+    const out = ctx.createGain();
+    out.gain.value = 0.8;
+    const pan = ctx.createStereoPanner();
+    const sweep = (down ? 1 : -1) * (0.2 + Math.random() * 0.15);
+    pan.pan.setValueAtTime(-sweep, time);
+    pan.pan.linearRampToValueAtTime(sweep, end);
+    out.connect(pan);
+    pan.connect(master);
+    pan.connect(room);
 
+    // The gust: noise through two bands moving together, like air through a narrow gap, with a
+    // flutter that wavers their pitch.
     const air = ctx.createBufferSource();
     air.buffer = noise;
-    const band = ctx.createBiquadFilter();
-    band.type = 'bandpass';
-    band.Q.value = 1.4;
-    band.frequency.setValueAtTime(direction === 'down' ? 2400 : 900, time);
-    band.frequency.exponentialRampToValueAtTime(direction === 'down' ? 900 : 2400, time + duration);
+    const [low, high] = down ? [2600, 700] : [700, 2600];
+    const flutter = ctx.createOscillator();
+    flutter.frequency.value = 5 + Math.random() * 5;
+    const flutterDepth = ctx.createGain();
+    flutterDepth.gain.value = 0.08;
+    flutter.connect(flutterDepth);
     const breath = ctx.createGain();
     breath.gain.setValueAtTime(0, time);
-    breath.gain.linearRampToValueAtTime(0.09, time + duration * 0.5);
-    breath.gain.linearRampToValueAtTime(0, time + duration);
-    air.connect(band).connect(breath).connect(master);
-    this.#schedule(air, time, time + duration + 0.05);
+    breath.gain.linearRampToValueAtTime(
+      0.06 * jitter(0.15),
+      time + duration * (0.3 + Math.random() * 0.2),
+    );
+    breath.gain.linearRampToValueAtTime(0, end);
+    for (const [ratio, q, level] of [
+      [1, 1.6, 1],
+      [1.9 * jitter(0.05), 7, 0.6],
+    ] as const) {
+      const band = ctx.createBiquadFilter();
+      band.type = 'bandpass';
+      band.Q.value = q;
+      band.frequency.setValueAtTime(low * ratio, time);
+      band.frequency.exponentialRampToValueAtTime(high * ratio, end);
+      // Detune is in cents, so the flutter scales along with the sweep.
+      const cents = ctx.createGain();
+      cents.gain.value = 1200;
+      flutterDepth.connect(cents).connect(band.detune);
+      const bandLevel = ctx.createGain();
+      bandLevel.gain.value = level;
+      air.connect(band).connect(bandLevel).connect(breath);
+    }
+    breath.connect(out);
+    this.#schedule(air, time, end + 0.05, Math.random() * 0.5);
+    this.#schedule(flutter, time, end + 0.05);
+
+    // The glide: a soft sine between the two notes, with a slow, uneven waver.
+    const osc = ctx.createOscillator();
+    osc.frequency.setValueAtTime(scaleNote(fromDegree), time);
+    osc.frequency.exponentialRampToValueAtTime(scaleNote(toDegree), end);
+    const waver = ctx.createOscillator();
+    waver.frequency.value = 3 + Math.random() * 2;
+    const waverDepth = ctx.createGain();
+    waverDepth.gain.value = 12;
+    waver.connect(waverDepth).connect(osc.detune);
+    const tone = ctx.createGain();
+    tone.gain.setValueAtTime(0, time);
+    tone.gain.linearRampToValueAtTime(0.03, time + duration * 0.4);
+    tone.gain.exponentialRampToValueAtTime(0.0001, end);
+    osc.connect(tone).connect(out);
+    this.#schedule(osc, time, end + 0.05);
+    this.#schedule(waver, time, end + 0.05);
+
+    // The chimes: a few notes brushed along the scale, unevenly spaced, loudest mid-way.
+    const step = Math.sign(toDegree - fromDegree);
+    const notes: number[] = [];
+    for (let degree = fromDegree; degree !== toDegree + step; degree += step) {
+      if (Math.random() < 0.75) notes.push(degree);
+    }
+    notes.forEach((degree, index) => {
+      const progress = (index + 0.5 * Math.random()) / notes.length;
+      const at = time + duration * (0.08 + 0.8 * progress);
+      const level = 0.022 * Math.sin(Math.PI * (0.15 + 0.7 * progress)) * jitter(0.3);
+      const ring = 0.1 + Math.random() * 0.08;
+      const frequency = scaleNote(degree + 5) * jitter(0.003);
+      for (const [ratio, share] of [
+        [1, 1],
+        [2.76, 0.25],
+      ] as const) {
+        const chime = ctx.createOscillator();
+        chime.frequency.value = frequency * ratio;
+        const envelope = ctx.createGain();
+        envelope.gain.setValueAtTime(0, at);
+        envelope.gain.linearRampToValueAtTime(level * share, at + 0.003);
+        envelope.gain.setTargetAtTime(0, at + 0.003, ring / ratio / 4);
+        chime.connect(envelope).connect(out);
+        this.#schedule(chime, at, at + ring + 0.05);
+      }
+    });
   }
 
   /**
