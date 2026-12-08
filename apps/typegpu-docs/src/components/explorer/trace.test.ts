@@ -8,6 +8,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { compile } from './compile.ts';
+import { innermost, locate } from './locate.ts';
+import { loadHighlighter, tokenize } from './highlight.ts';
 import { typescriptSamples as samples } from './samples.ts';
 import type { Target, TraceNode, TraceResult } from './trace.ts';
 
@@ -238,5 +240,72 @@ describe('shader explorer trace', () => {
     );
     expect(condition).toBeDefined();
     expect(result.functions.map((fn) => fn.name).toSorted()).toEqual(['helper', 'pick']);
+  });
+
+  describe('finished code', () => {
+    for (const target of ['wgsl', 'glsl'] as const) {
+      for (const [name, source] of cases) {
+        if (target === 'glsl' && wgslOnly.has(name)) continue;
+
+        it(`lays the trace of ${name} over its ${target} code`, () => {
+          const result = trace(name, source, target);
+          for (const fn of result.functions) {
+            const code = result.nodes[fn.id].output;
+            const spans = locate(result.nodes, fn.id);
+            const placed = new Map(spans.map((span) => [span.id, span]));
+            for (const span of spans) {
+              const node = result.nodes[span.id];
+              const text = code.slice(span.start, span.end);
+              const bare = (code: string) => normalize(code).replace(/;$/, '');
+              expect(bare(text), node.label).toBe(bare(node.output));
+              const parent = node.parent === null ? undefined : placed.get(node.parent);
+              if (parent) {
+                expect(span.start).toBeGreaterThanOrEqual(parent.start);
+                expect(span.end).toBeLessThanOrEqual(parent.end);
+              }
+            }
+            // Parameters are always declared as they were traced.
+            for (const node of result.nodes) {
+              if (node.kind === 'parameter' && node.parent === fn.id) {
+                expect(placed.has(node.id), node.output).toBe(true);
+              }
+            }
+          }
+        });
+      }
+    }
+
+    /** The type shown when hovering `text`, the `nth` time it appears in the function's code. */
+    const typeAt = (name: string, fnName: string, text: string, nth = 0) => {
+      const result = compile(cases.find(([key]) => key === name)?.[1] ?? '', 'wgsl');
+      const fn = result.functions.find((entry) => entry.name === fnName);
+      if (!fn) throw new Error(`No function ${fnName}`);
+      const code = result.nodes[fn.id].output;
+      let index = -1;
+      for (let count = 0; count <= nth; count++) index = code.indexOf(text, index + 1);
+      const owner = innermost(locate(result.nodes, fn.id), code.length)[index];
+      return result.nodes[owner]?.dataType;
+    };
+
+    it('tells the types of what was generated', () => {
+      expect(typeAt('Function calls', 'distanceSquared', 'p.x')).toBe('vec2f');
+      expect(typeAt('Function calls', 'distanceSquared', 'square(')).toBe('f32');
+      expect(typeAt('Vector math', 'shade', 'uv.x')).toBe('vec2f');
+      expect(typeAt('Vector math', 'shade', '(wave * 0.5f)')).toBe('f32');
+      expect(typeAt('Vectors and structs', 'shade', 'light.direction')).toBe('Light');
+    });
+
+    it('highlights both languages, keeping every character', async () => {
+      const highlighter = await loadHighlighter();
+      for (const target of ['wgsl', 'glsl'] as const) {
+        const result = compile(samples['Function calls'], target);
+        const code = result.nodes[result.functions[0].id].output;
+        const lines = tokenize(highlighter, code, target);
+        expect(lines.map((line) => line.map((token) => token.content).join(''))).toEqual(
+          code.split('\n'),
+        );
+        expect(lines.flat().some((token) => token.color?.includes('keyword'))).toBe(true);
+      }
+    });
   });
 });

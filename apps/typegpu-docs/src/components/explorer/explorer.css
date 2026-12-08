@@ -44,6 +44,18 @@
   --tint: #f0ecff;
   --green: #247b68;
   --green-tint: #eff9f5;
+  /* Finished code is highlighted in these (see `highlight.ts`), staying close to its green. */
+  --code-number: #a4532a;
+  --code-foreground: var(--green);
+  --code-token-keyword: var(--accent);
+  --code-token-function: color-mix(in srgb, var(--green) 60%, var(--ink));
+  --code-token-parameter: var(--ink);
+  --code-token-constant: var(--code-number);
+  --code-token-string: var(--code-number);
+  --code-token-string-expression: var(--code-number);
+  --code-token-comment: var(--muted);
+  --code-token-punctuation: color-mix(in srgb, var(--green) 55%, var(--muted));
+  --code-token-link: var(--accent);
   color: var(--ink);
   background: var(--canvas);
   height: calc(100dvh - 80px);
@@ -64,6 +76,7 @@
   --tint: #39304f;
   --green: #83d7bb;
   --green-tint: #243c39;
+  --code-number: #f0b08a;
 }
 .explorer-heading {
   display: flex;
@@ -973,6 +986,13 @@
 .flip-ghost {
   visibility: hidden;
   pointer-events: none;
+}
+/* Hovering finished code marks out the whole expression it came from. */
+.code-node [data-hint] {
+  border-radius: 2px;
+}
+.code-node .hinted {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 /* Turned over along with the glass behind it (see `GlassLayer`). */
 .flip-line {

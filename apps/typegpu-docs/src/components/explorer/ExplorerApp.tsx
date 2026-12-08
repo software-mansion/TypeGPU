@@ -182,6 +182,7 @@ export default function ExplorerApp() {
           nodes={result.nodes}
           functions={result.functions}
           structs={result.structs}
+          target={result.target}
         />
       );
     }

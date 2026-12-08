@@ -1,7 +1,9 @@
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { GlassLayer } from './GlassLayer.tsx';
-import type { TraceFunction, TraceNode } from './trace.ts';
+import { tokenize, useHighlighter, type Token } from './highlight.ts';
+import { innermost, locate } from './locate.ts';
+import type { Target, TraceFunction, TraceNode } from './trace.ts';
 import type { Range } from './sourcePositions.ts';
 import type { TraceStruct } from './types.ts';
 
@@ -157,6 +159,7 @@ export default function CodeTrace({
   fn,
   functions,
   nodes,
+  target,
   step,
   selected,
   onSelect,
@@ -173,6 +176,8 @@ export default function CodeTrace({
   fn: TraceFunction;
   functions: TraceFunction[];
   nodes: TraceNode[];
+  /** The language the code is generated in, to highlight it once the function is done. */
+  target: Target;
   step: number;
   selected: number | undefined;
   onSelect: (node: TraceNode) => void;
@@ -365,18 +370,19 @@ export default function CodeTrace({
       if (node.step === step) classes.push('fresh');
       const comptime = node.kind === 'expression' && COMPTIME_OUTPUT.test(node.output);
       if (comptime) classes.push('comptime');
+      const shown = reindent(
+        matchSemicolon(node.output, source.slice(start, end)),
+        indentAt(source, start),
+      );
       return (
         <span key={node.id} data-node={node.id} data-kind={node.kind} className={classes.join(' ')}>
           {comptime
             ? // Compile-time values have no code of their own, so they keep showing their source,
               // along with whatever their children resolved to, e.g. `std.range(2)`.
               renderChildren(node)
-            : inFlipLines(
-                reindent(
-                  matchSemicolon(node.output, source.slice(start, end)),
-                  indentAt(source, start),
-                ),
-              )}
+            : node.id === fn.id && finished?.code === shown
+              ? renderFinished(finished)
+              : inFlipLines(shown)}
         </span>
       );
     }
@@ -671,6 +677,67 @@ export default function CodeTrace({
   }, [fn.id, callersKey, step, selected]);
   useEffect(() => () => window.clearTimeout(holdTimer.current), []);
 
+  // Once the function is done, its code is highlighted, and each piece of it tells which
+  // expression it came from, so hovering shows that expression's type.
+  const highlighter = useHighlighter();
+  const done = nodes[fn.id].step <= step;
+  const finished = useMemo(() => {
+    if (!highlighter || !done) return undefined;
+    const code = nodes[fn.id].output;
+    const owners = innermost(locate(nodes, fn.id), code.length);
+    return { code, owners, lines: tokenize(highlighter, code, target) };
+  }, [highlighter, done, nodes, fn.id, target]);
+
+  /** The finished function's code, a token at a time. */
+  const renderFinished = ({ code, owners, lines }: NonNullable<typeof finished>) => {
+    const hinted = (token: Token) => {
+      const first = token.offset + token.content.search(/\S|$/);
+      const owner = owners[Math.min(first, code.length - 1)];
+      const kind = owner >= 0 ? nodes[owner].kind : undefined;
+      return kind === 'expression' || kind === 'parameter' ? owner : undefined;
+    };
+    let lineStart = 0;
+    return code.split('\n').flatMap((line, index) => {
+      const start = lineStart;
+      lineStart += line.length + 1;
+      const parts: ReactNode[] = [];
+      let cursor = start;
+      for (const token of lines[index] ?? []) {
+        if (token.offset > cursor) parts.push(code.slice(cursor, token.offset));
+        const hint = hinted(token);
+        parts.push(
+          <span
+            key={token.offset}
+            className={hint !== undefined && hover?.node.id === hint ? 'hinted' : undefined}
+            data-hint={hint}
+            style={{
+              color: token.color,
+              fontStyle: token.fontStyle && token.fontStyle & 1 ? 'italic' : undefined,
+            }}
+          >
+            {token.content}
+          </span>,
+        );
+        cursor = token.offset + token.content.length;
+      }
+      if (cursor < start + line.length) parts.push(code.slice(cursor, start + line.length));
+      return [
+        index > 0 && '\n',
+        <span key={index} className="flip-line">
+          {parts}
+        </span>,
+      ];
+    });
+  };
+
+  /** The expression a piece of the finished code came from, if it's under the pointer. */
+  const hintAt = (target: EventTarget) => {
+    const element = (target as Element).closest?.('[data-hint]');
+    return element
+      ? { node: nodes[Number(element.getAttribute('data-hint'))], element }
+      : undefined;
+  };
+
   const nodeById = (target: EventTarget) => {
     // The iteration picker sits inside the loop, but isn't part of its code.
     if ((target as Element).closest?.('.iteration-picker')) return undefined;
@@ -787,7 +854,7 @@ export default function CodeTrace({
               if (hit && hit.node.id !== fn.id) onSelect(hit.node);
             }}
             onMouseOver={(event) => {
-              const hit = nodeById(event.target);
+              const hit = hintAt(event.target) ?? nodeById(event.target);
               const box = wrapper.current?.getBoundingClientRect();
               if (!hit || !box) return setHover(undefined);
               const rect = hit.element.getClientRects()[0] ?? hit.element.getBoundingClientRect();
@@ -910,6 +977,7 @@ export default function CodeTrace({
                 key={caller.id}
                 variant="caller"
                 fn={caller}
+                target={target}
                 callee={waitingOn}
                 callSite={callSiteIn(caller, waitingOn)}
                 functions={functions}
