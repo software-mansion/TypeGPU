@@ -68,7 +68,7 @@ import { unroll, UnrollableIterable } from '../core/unroll/tgpuUnroll.ts';
 import { isGenericFn } from '../core/function/tgpuFn.ts';
 import type { AnyFn } from '../core/function/fnTypes.ts';
 import { AutoStruct } from '../data/autoStruct.ts';
-import { adhocStruct, isAdhocStructMember } from '../data/adhocStruct.ts';
+import { isAdhocStructMember } from '../data/adhocStruct.ts';
 import { adhocStructsSlot } from '../core/slot/internalSlots.ts';
 import { mathToStd, supportedLogOps } from './jsPolyfills.ts';
 import type { ExternalMap } from '../core/resolve/externals.ts';
@@ -1537,7 +1537,7 @@ The generated shader will evaluate them in declaration order.`,
       propTypes[key] = dataType;
     }
 
-    const structType = adhocStruct(propTypes, nameHint);
+    const structType = this.ctx.adhocStructRepo.get(propTypes, nameHint);
     const convertedSnippets = convertStructValues(this.ctx, structType, entries);
 
     return snip(

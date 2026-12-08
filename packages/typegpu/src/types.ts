@@ -51,6 +51,7 @@ import type { ShaderGenerator } from './tgsl/shaderGenerator.ts';
 import type { StorageFlag } from './extension.ts';
 import type { TgpuBufferBinding } from './core/buffer/bufferBinding.ts';
 import type { ShelllessRepository } from './tgsl/shellless.ts';
+import type { AdhocStructRepository } from './data/adhocStruct.ts';
 import type { SupportedLogOp } from './tgsl/consoleLog/types.ts';
 
 export type ResolvableObject =
@@ -264,6 +265,7 @@ export interface ResolutionCtx {
   readonly topFunctionReturnType: BaseData | undefined;
   readonly blockDepth: number;
   readonly shelllessRepo: ShelllessRepository;
+  readonly adhocStructRepo: AdhocStructRepository;
 
   /**
    * Adds a module-scope declaration to the resolution output.

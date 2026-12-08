@@ -572,6 +572,10 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     return this.#namespaceInternal.shelllessRepo;
   }
 
+  get adhocStructRepo() {
+    return this.#namespaceInternal.adhocStructRepo;
+  }
+
   get blockDepth(): number {
     return this._itemStateStack.blockDepth;
   }

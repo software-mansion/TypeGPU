@@ -1,6 +1,7 @@
 import type { ResolvedSnippet } from '../../data/snippet.ts';
 import { $internal } from '../../shared/symbols.ts';
 import { ShelllessRepository } from '../../tgsl/shellless.ts';
+import { AdhocStructRepository } from '../../data/adhocStruct.ts';
 import type { TgpuLazy, TgpuSlot } from '../slot/slotTypes.ts';
 import type { ProbeSets } from './probe.ts';
 
@@ -13,6 +14,7 @@ export interface NamespaceInternal {
    */
   readonly takenGlobalIdentifiers: Set<string>;
   readonly shelllessRepo: ShelllessRepository;
+  readonly adhocStructRepo: AdhocStructRepository;
   readonly strategy: 'random' | 'strict';
 
   memoizedResolves: WeakMap<
@@ -42,6 +44,7 @@ class NamespaceImpl implements Namespace {
       strategy,
       takenGlobalIdentifiers: new Set(),
       shelllessRepo: new ShelllessRepository(),
+      adhocStructRepo: new AdhocStructRepository(),
       memoizedResolves: new WeakMap(),
       memoizedLazy: new WeakMap(),
     };

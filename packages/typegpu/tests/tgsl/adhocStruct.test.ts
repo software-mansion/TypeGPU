@@ -1,8 +1,10 @@
 // oxlint-disable typegpu/no-unwrapped-objects -- testing the adhoc struct inference
 import { describe, expect } from 'vitest';
-import { tgpu, d } from 'typegpu';
-import { adhocStruct, adhocStructsSlot } from 'typegpu/~internal';
+import { tgpu, d, type Configurable } from 'typegpu';
+import { AdhocStructRepository, adhocStructsSlot } from 'typegpu/~internal';
 import { it } from 'typegpu-testing-utility';
+
+const enableAdhocStructs = (cfg: Configurable) => cfg.with(adhocStructsSlot, true);
 
 describe('adhoc structs', () => {
   it('is disabled by default', () => {
@@ -27,7 +29,7 @@ describe('adhoc structs', () => {
       return obj.b.x + d.f32(obj.a) + obj.c;
     };
 
-    expect(tgpu.resolve([foo], { config: (cfg) => cfg.with(adhocStructsSlot, true) }))
+    expect(tgpu.resolve([foo], { config: (cfg) => cfg.pipe(enableAdhocStructs) }))
       .toMatchInlineSnapshot(`
         "struct Obj {
           a: i32,
@@ -64,7 +66,7 @@ describe('adhoc structs', () => {
       return consume(a) + consume({ pos: d.vec2f(1), id: 3 });
     });
 
-    expect(tgpu.resolve([main], { config: (cfg) => cfg.with(adhocStructsSlot, true) }))
+    expect(tgpu.resolve([main], { config: (cfg) => cfg.pipe(enableAdhocStructs) }))
       .toMatchInlineSnapshot(`
         "struct MakeReturn {
           pos: vec2f,
@@ -96,7 +98,7 @@ describe('adhoc structs', () => {
       return obj.inner.a + d.u32(obj.arr[1]);
     };
 
-    expect(tgpu.resolve([foo], { config: (cfg) => cfg.with(adhocStructsSlot, true) }))
+    expect(tgpu.resolve([foo], { config: (cfg) => cfg.pipe(enableAdhocStructs) }))
       .toMatchInlineSnapshot(`
         "struct ObjInner {
           a: u32,
@@ -126,7 +128,7 @@ describe('adhoc structs', () => {
       return len;
     };
 
-    expect(tgpu.resolve([foo], { config: (cfg) => cfg.with(adhocStructsSlot, true) }))
+    expect(tgpu.resolve([foo], { config: (cfg) => cfg.pipe(enableAdhocStructs) }))
       .toMatchInlineSnapshot(`
       "struct AdhocStruct {
         dir: vec3f,
@@ -173,7 +175,7 @@ describe('adhoc structs', () => {
       return { pos: d.vec2f() };
     });
 
-    expect(tgpu.resolve([foo], { config: (cfg) => cfg.with(adhocStructsSlot, true) }))
+    expect(tgpu.resolve([foo], { config: (cfg) => cfg.pipe(enableAdhocStructs) }))
       .toMatchInlineSnapshot(`
       "struct Boid {
         pos: vec2f,
@@ -192,7 +194,7 @@ describe('adhoc structs', () => {
       return obj;
     };
 
-    expect(() => tgpu.resolve([foo], { config: (cfg) => cfg.with(adhocStructsSlot, true) }))
+    expect(() => tgpu.resolve([foo], { config: (cfg) => cfg.pipe(enableAdhocStructs) }))
       .toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
@@ -208,7 +210,7 @@ describe('adhoc structs', () => {
       return obj;
     };
 
-    expect(() => tgpu.resolve([foo], { config: (cfg) => cfg.with(adhocStructsSlot, true) }))
+    expect(() => tgpu.resolve([foo], { config: (cfg) => cfg.pipe(enableAdhocStructs) }))
       .toThrowErrorMatchingInlineSnapshot(`
         [Error: Resolution of the following tree failed:
         - <root>
@@ -217,7 +219,7 @@ describe('adhoc structs', () => {
       `);
   });
 
-  it('reuses the same struct across functions and resolutions', () => {
+  it('reuses the same struct across functions within a resolution', () => {
     const a = () => {
       'use gpu';
       return { x: d.f32(1) };
@@ -231,11 +233,8 @@ describe('adhoc structs', () => {
       return a().x + b().x;
     };
 
-    const opts: Parameters<typeof tgpu.resolve>[1] = {
-      config: (cfg) => cfg.with(adhocStructsSlot, true),
-    };
-    const first = tgpu.resolve([main], opts);
-    expect(first).toMatchInlineSnapshot(`
+    expect(tgpu.resolve([main], { config: (cfg) => cfg.pipe(enableAdhocStructs) }))
+      .toMatchInlineSnapshot(`
       "struct AReturn {
         x: f32,
       }
@@ -252,28 +251,55 @@ describe('adhoc structs', () => {
         return (a().x + b().x);
       }"
     `);
-    expect(tgpu.resolve([main], opts)).toBe(first);
+  });
+
+  it('names structs based on their first use in each resolution', () => {
+    const a = () => {
+      'use gpu';
+      return { x: d.f32(1) };
+    };
+    const b = () => {
+      'use gpu';
+      return { x: d.f32(2) };
+    };
+
+    expect(tgpu.resolve([a], { config: (cfg) => cfg.pipe(enableAdhocStructs) })).toContain(
+      'struct AReturn',
+    );
+    expect(tgpu.resolve([b], { config: (cfg) => cfg.pipe(enableAdhocStructs) })).toContain(
+      'struct BReturn',
+    );
   });
 });
 
-describe('adhocStruct cache', () => {
+describe('AdhocStructRepository', () => {
   it('returns the same struct for the same shape', () => {
-    const A = adhocStruct({ a: d.f32, b: d.vec3f });
-    const B = adhocStruct({ a: d.f32, b: d.vec3f });
+    const repo = new AdhocStructRepository();
+    const A = repo.get({ a: d.f32, b: d.vec3f });
+    const B = repo.get({ a: d.f32, b: d.vec3f });
     expect(A).toBe(B);
   });
 
   it('distinguishes property order, names and types', () => {
-    const A = adhocStruct({ a: d.f32, b: d.vec3f });
-    expect(adhocStruct({ b: d.vec3f, a: d.f32 })).not.toBe(A);
-    expect(adhocStruct({ a: d.f32, c: d.vec3f })).not.toBe(A);
-    expect(adhocStruct({ a: d.u32, b: d.vec3f })).not.toBe(A);
+    const repo = new AdhocStructRepository();
+    const A = repo.get({ a: d.f32, b: d.vec3f });
+    expect(repo.get({ b: d.vec3f, a: d.f32 })).not.toBe(A);
+    expect(repo.get({ a: d.f32, c: d.vec3f })).not.toBe(A);
+    expect(repo.get({ a: d.u32, b: d.vec3f })).not.toBe(A);
   });
 
   it('compares nested schemas by identity', () => {
+    const repo = new AdhocStructRepository();
     const Inner1 = d.struct({ x: d.f32 });
     const Inner2 = d.struct({ x: d.f32 });
-    expect(adhocStruct({ inner: Inner1 })).toBe(adhocStruct({ inner: Inner1 }));
-    expect(adhocStruct({ inner: Inner1 })).not.toBe(adhocStruct({ inner: Inner2 }));
+    expect(repo.get({ inner: Inner1 })).toBe(repo.get({ inner: Inner1 }));
+    expect(repo.get({ inner: Inner1 })).not.toBe(repo.get({ inner: Inner2 }));
+  });
+
+  it('names structs after the first hint', () => {
+    const repo = new AdhocStructRepository();
+    const A = repo.get({ a: d.f32 }, 'first_use');
+    expect(repo.get({ a: d.f32 }, 'second')).toBe(A);
+    expect(String(A)).toBe('struct:FirstUse');
   });
 });

@@ -43,4 +43,4 @@ export type {
 
 // adhoc structs (experimental)
 export { adhocStructsSlot } from './core/slot/internalSlots.ts';
-export { adhocStruct } from './data/adhocStruct.ts';
+export { AdhocStructRepository } from './data/adhocStruct.ts';
