@@ -526,6 +526,35 @@ describe('slots, accessors and lazy values on the CPU within a resolution', () =
       'return 50f;',
     );
   });
+
+  it('reads an accessor returned from a lazy with the values bound to the lazy', () => {
+    const factorAccess = tgpu.accessor(d.f32, 1);
+    const factor = tgpu.lazy(() => factorAccess).with(factorAccess, 2);
+    const doubled = tgpu.lazy(() => factor.$ * 2);
+
+    const main = tgpu.fn([], d.f32)(() => doubled.$);
+
+    expect(tgpu.resolve([main])).toContain('return 4f;');
+  });
+
+  it('reads an accessor with no default value returned from a lazy with the values bound to the lazy', () => {
+    const factorAccess = tgpu.accessor(d.f32);
+    const factor = tgpu.lazy(() => factorAccess).with(factorAccess, 2);
+    const doubled = tgpu.lazy(() => factor.$ * 2);
+
+    const main = tgpu.fn([], d.f32)(() => doubled.$);
+
+    expect(tgpu.resolve([main])).toContain('return 4f;');
+  });
+
+  it('resolves an accessor returned from a lazy with the values bound to the lazy (GPU)', () => {
+    const factorAccess = tgpu.accessor(d.f32, 1);
+    const factor = tgpu.lazy(() => factorAccess).with(factorAccess, 2);
+
+    const main = tgpu.fn([], d.f32)(() => factor.$);
+
+    expect(tgpu.resolve([main])).toContain('return 2f;');
+  });
 });
 
 describe('slots, accessors and lazy values holding GPU resources, referenced during resolution', () => {
@@ -986,6 +1015,220 @@ describe('GPU resources read during resolution', () => {
       - fn:main
       - lazy: Cannot use 'mutable-accessor:counterAccess' when executing on the CPU. Mutable accessors can only be used in shader code. Use tgpu.accessor for read-only access, or pass the value as an argument instead.]
     `);
+  });
+
+  it('throws when reading a uniform directly in a comptime function', ({ root }) => {
+    const uniform = root.createUniform(d.f32).$name('scale');
+    const getValue = tgpu.comptime(() => uniform.$);
+
+    const main = tgpu.fn([], d.f32)(() => getValue());
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main
+      - fn:getValue: Cannot read 'uniformBufferBinding:scale.$' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it is only accessible on the GPU. To reference it in shader code, return 'uniformBufferBinding:scale' itself instead of accessing '.$'.]
+    `);
+  });
+
+  it('throws when reading an immediate from a slot in a lazy', () => {
+    const tint = tgpu['~unstable'].immediateVar(d.f32).$name('tint');
+    const tintSlot = tgpu.slot(tint);
+    const value = tgpu.lazy(() => tintSlot.$);
+
+    const main = tgpu.fn([], d.f32)(() => value.$);
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main
+      - lazy: Cannot read the value of 'slot:tintSlot' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it comes from 'immediateVar:tint', which is only accessible on the GPU. To reference it in shader code, return 'slot:tintSlot' itself instead of accessing '.$'.]
+    `);
+  });
+
+  it('throws when reading a raw code snippet from a slot in a lazy', () => {
+    const snippet = tgpu['~unstable'].rawCodeSnippet('1u + 2u', d.u32, 'constant', false);
+    const snippetSlot = tgpu.slot(snippet);
+    const value = tgpu.lazy(() => snippetSlot.$);
+
+    const main = tgpu.fn([], d.u32)(() => value.$);
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main
+      - lazy: Cannot read the value of 'slot:snippetSlot' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it comes from 'raw(u32): "1u + 2u"', which is only accessible on the GPU. To reference it in shader code, return 'slot:snippetSlot' itself instead of accessing '.$'.]
+    `);
+  });
+
+  it('throws when reading an external texture from a layout in a lazy', () => {
+    const layout = tgpu
+      .bindGroupLayout({ video: { externalTexture: d.textureExternal() } })
+      .$name('layout');
+    const value = tgpu.lazy(() => layout.$.video);
+
+    const main = () => {
+      'use gpu';
+      const _texture = value.$;
+    };
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:main
+      - fn*:main()
+      - lazy: Cannot read 'textureExternal:video.$' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it is only accessible on the GPU. To reference it in shader code, return 'textureExternal:video' itself instead of accessing '.$'.]
+    `);
+  });
+
+  it('does not repeat the error as its own cause when reading a resource directly', ({ root }) => {
+    const uniform = root.createUniform(d.f32).$name('scale');
+    const value = tgpu.lazy(() => uniform.$);
+
+    const main = tgpu.fn([], d.f32)(() => value.$);
+
+    let error: unknown;
+    try {
+      tgpu.resolve([main]);
+    } catch (err) {
+      error = err;
+    }
+    // The resolution error is caused by the comptime error, which is not caused by a copy of itself
+    const comptimeError = (error as Error).cause as Error;
+    expect(comptimeError.message).toContain("Cannot read 'uniformBufferBinding:scale.$'");
+    expect(comptimeError.cause).toBeUndefined();
+  });
+
+  it('gives the lazy advice for a lazy computed by a TypeGPU function executed at comptime', ({
+    root,
+  }) => {
+    const uniform = root.createUniform(d.f32).$name('scale');
+    const doubled = tgpu.lazy(() => uniform.$ * 2);
+    const getDoubled = tgpu.fn(
+      [],
+      d.f32,
+    )(() => {
+      'use gpu';
+      return doubled.$;
+    });
+    const value = tgpu.lazy(() => getDoubled());
+
+    const main = tgpu.fn([], d.f32)(() => value.$);
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main
+      - lazy: Execution of the following tree failed:
+      - fn:getDoubled: Resolution of the following tree failed:
+      - lazy: Cannot read 'uniformBufferBinding:scale.$' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it is only accessible on the GPU. To reference it in shader code, return 'uniformBufferBinding:scale' itself instead of accessing '.$'.]
+    `);
+  });
+
+  it('gives the comptime advice for a comptime function called by a TypeGPU function executed at comptime', ({
+    root,
+  }) => {
+    const uniform = root.createUniform(d.f32).$name('scale');
+    const uniformSlot = tgpu.slot(uniform);
+    const getScale = tgpu.comptime(() => uniformSlot.$);
+    const getDoubled = tgpu.fn(
+      [],
+      d.f32,
+    )(() => {
+      'use gpu';
+      return getScale() * 2;
+    });
+    const value = tgpu.lazy(() => getDoubled());
+
+    const main = tgpu.fn([], d.f32)(() => value.$);
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main
+      - lazy: Execution of the following tree failed:
+      - fn:getDoubled: Cannot read the value of 'slot:uniformSlot' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it comes from 'uniformBufferBinding:scale', which is only accessible on the GPU. To reference it in shader code, return 'slot:uniformSlot' itself instead of accessing '.$'.]
+    `);
+  });
+
+  it('gives the lazy advice when resolving from a TypeGPU function executed on the CPU', ({
+    root,
+  }) => {
+    const uniform = root.createUniform(d.f32).$name('scale');
+    const uniformSlot = tgpu.slot(uniform);
+    const value = tgpu.lazy(() => uniformSlot.$);
+
+    const main = tgpu.fn([], d.f32)(() => value.$);
+    let resolutionError: unknown;
+    // A plain function, since TypeGPU functions cannot contain try statements
+    const tryResolving = () => {
+      try {
+        tgpu.resolve([main]);
+      } catch (err) {
+        resolutionError = err;
+      }
+    };
+    const resolveOnCpu = tgpu.fn(
+      [],
+      d.f32,
+    )(() => {
+      tryResolving();
+      return 0;
+    });
+
+    resolveOnCpu();
+    expect(resolutionError).toMatchInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main
+      - lazy: Cannot read the value of 'slot:uniformSlot' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it comes from 'uniformBufferBinding:scale', which is only accessible on the GPU. To reference it in shader code, return 'slot:uniformSlot' itself instead of accessing '.$'.]
+    `);
+  });
+});
+
+describe('GPU resources written to during resolution', () => {
+  it('throws when writing to a mutable buffer in a lazy', ({ root }) => {
+    const counter = root.createMutable(d.f32).$name('counter');
+    const value = tgpu.lazy(() => {
+      counter.$ = 2;
+      return 1;
+    });
+
+    const main = tgpu.fn([], d.f32)(() => value.$);
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main
+      - lazy: Cannot write to 'mutableBufferBinding:counter.$' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it is only accessible on the GPU. GPU resources can only be written to in shader code.]
+    `);
+  });
+
+  it('throws when writing to a private variable in a comptime function', () => {
+    const counter = tgpu.privateVar(d.f32, 1).$name('counter');
+    const reset = tgpu.comptime(() => {
+      counter.$ = 0;
+      return 1;
+    });
+
+    const main = tgpu.fn([], d.f32)(() => reset());
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main
+      - fn:reset: Cannot write to 'var:counter.$' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it is only accessible on the GPU. GPU resources can only be written to in shader code.]
+    `);
+  });
+
+  it('throws when assigning to a slot', () => {
+    const factorSlot = tgpu.slot(2);
+
+    expect(() => {
+      (factorSlot as { $: number }).$ = 3;
+    }).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Cannot assign to 'slot:factorSlot.$', as slots are read-only. To provide a value for the slot, use '.with(factorSlot, value)' instead.]`,
+    );
   });
 });
 

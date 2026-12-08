@@ -1,4 +1,5 @@
 import { WgslTypeError } from '../../errors.ts';
+import { provideOutsideTgpuFn } from '../../execMode.ts';
 import { setName, type TgpuNamable } from '../../shared/meta.ts';
 import { $getNameForward, $gpuCallable, $internal } from '../../shared/symbols.ts';
 import { coerceToSnippet } from '../../tgsl/generationHelpers.ts';
@@ -44,7 +45,8 @@ export function isComptimeFn(value: unknown): value is TgpuComptime {
  */
 export function comptime<T extends (...args: never[]) => unknown>(func: T): TgpuComptime<T> {
   const impl = ((...args: Parameters<T>) => {
-    return func(...args);
+    // The body is comptime, even when called by a TypeGPU function executing on the CPU
+    return provideOutsideTgpuFn(() => func(...args));
   }) as TgpuComptime<T>;
 
   Object.setPrototypeOf(impl, ComptimePrototype);
@@ -81,7 +83,9 @@ const ComptimePrototype = {
     ctx.pushMode(new NormalState());
     try {
       return coerceToSnippet(
-        this[$internal].func.apply(undefined, comptimeArgs.map((s) => s.value) as never[]),
+        provideOutsideTgpuFn(() =>
+          this[$internal].func.apply(undefined, comptimeArgs.map((s) => s.value) as never[]),
+        ),
       );
     } finally {
       ctx.popMode();

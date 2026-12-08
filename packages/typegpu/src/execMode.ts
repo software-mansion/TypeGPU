@@ -26,6 +26,22 @@ export function isInsideTgpuFn(): boolean {
   return insideTgpuFn;
 }
 
+/**
+ * Runs code that is not part of the TypeGPU function currently executing on the CPU (if any),
+ * e.g. a lazy or comptime body that the function triggered.
+ */
+export function provideOutsideTgpuFn<T>(callback: () => T): T {
+  if (!insideTgpuFn) {
+    return callback();
+  }
+  try {
+    insideTgpuFn = false;
+    return callback();
+  } finally {
+    insideTgpuFn = true;
+  }
+}
+
 let resolutionCtx: ResolutionCtx | undefined;
 
 /**
@@ -41,15 +57,12 @@ export function provideCtx<T>(ctx: ResolutionCtx, callback: () => T): T {
   }
 
   const prevCtx = resolutionCtx;
-  const prevInsideTgpuFn = insideTgpuFn;
   resolutionCtx = ctx;
-  // A resolution started from a TypeGPU function executing on the CPU is not part of that function
-  insideTgpuFn = false;
   try {
-    return callback();
+    // A resolution started from a TypeGPU function executing on the CPU is not part of that function
+    return provideOutsideTgpuFn(callback);
   } finally {
     resolutionCtx = prevCtx;
-    insideTgpuFn = prevInsideTgpuFn;
   }
 }
 

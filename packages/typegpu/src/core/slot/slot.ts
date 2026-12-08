@@ -68,4 +68,10 @@ class TgpuSlotImpl<T> implements TgpuSlot<T> {
     const read = () => provideSlotScope((scope) => scope.getValue<GPUValueOf<T>>(this));
     return getResolutionCtx() ? readAtComptime(this, read) : read();
   }
+
+  set $(_value: GPUValueOf<T>) {
+    throw new Error(
+      `Cannot assign to '${this.toString()}.$', as slots are read-only. To provide a value for the slot, use '.with(${getName(this) ?? 'slot'}, value)' instead.`,
+    );
+  }
 }

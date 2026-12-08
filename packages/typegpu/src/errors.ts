@@ -159,19 +159,27 @@ export class ComptimeResourceAccessError extends Error {
     holder: Describable;
     resource: Describable;
     /**
-     * Whether the read happened inside a TypeGPU function executed at comptime.
+     * Whether the access happened inside a TypeGPU function executed at comptime.
      */
     insideTgpuFn: boolean;
+    /**
+     * Writes are only ever made to the resource itself.
+     */
+    access?: 'read' | 'write';
     cause?: unknown;
   }) {
-    const { holder, resource, insideTgpuFn, cause } = options;
+    const { holder, resource, insideTgpuFn, access = 'read', cause } = options;
     const reason =
-      holder === resource
-        ? `Cannot read '${String(holder)}.$' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it is only accessible on the GPU.`
-        : `Cannot read the value of '${String(holder)}' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it comes from '${String(resource)}', which is only accessible on the GPU.`;
+      access === 'write'
+        ? `Cannot write to '${String(resource)}.$' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it is only accessible on the GPU.`
+        : holder === resource
+          ? `Cannot read '${String(holder)}.$' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it is only accessible on the GPU.`
+          : `Cannot read the value of '${String(holder)}' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it comes from '${String(resource)}', which is only accessible on the GPU.`;
     const advice = insideTgpuFn
       ? 'TypeGPU functions executed at comptime cannot access GPU resources. Call the function from shader code instead.'
-      : `To reference it in shader code, return '${String(holder)}' itself instead of accessing '.$'.`;
+      : access === 'write'
+        ? 'GPU resources can only be written to in shader code.'
+        : `To reference it in shader code, return '${String(holder)}' itself instead of accessing '.$'.`;
 
     super(`${reason} ${advice}`, { cause });
     this.holder = holder;

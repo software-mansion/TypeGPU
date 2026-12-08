@@ -1,5 +1,7 @@
 import type { AnyData } from '../../data/dataTypes.ts';
 import { getResolutionCtx, provideSlotScope } from '../../execMode.ts';
+import { getName } from '../../shared/meta.ts';
+import type { ResolutionCtx } from '../../types.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
 import type { GPUValueOf } from '../../shared/repr.ts';
@@ -8,6 +10,7 @@ import { getGpuValueRecursively } from '../valueProxyUtils.ts';
 import {
   isAccessor,
   isMutableAccessor,
+  isProviding,
   type Providing,
   type TgpuAccessor,
   type TgpuLazy,
@@ -53,7 +56,7 @@ class TgpuLazyImpl<out T> implements TgpuLazy<T> {
       {
         codegenMode: {
           get() {
-            return this.#getValue();
+            return this.#read((value) => getGpuValueRecursively(value));
           },
         },
         normalMode: {
@@ -61,11 +64,7 @@ class TgpuLazyImpl<out T> implements TgpuLazy<T> {
             // Lazy values can only be computed during resolution (e.g. in a comptime body). Reading
             // one there is comptime, so the value it holds is read like any other CPU value, and
             // GPU-only resources throw. To reference such a resource instead, return the lazy itself.
-            const ctx = getResolutionCtx();
-            if (!ctx) {
-              throw new Error(`Cannot access tgpu.lazy's value outside of resolution.`);
-            }
-            return provideSlotScope((scope) => scope.getValue(ctx.unwrap(this)));
+            return this.#read((value) => provideSlotScope((scope) => scope.getValue(value)));
           },
         },
       },
@@ -79,12 +78,15 @@ class TgpuLazyImpl<out T> implements TgpuLazy<T> {
     this[$providing] = providing;
   }
 
-  #getValue() {
+  /**
+   * Computes the lazy value, and reads it with `read`.
+   */
+  #read<R>(read: (value: unknown) => R): R {
     const ctx = getResolutionCtx();
     if (!ctx) {
       throw new Error(`Cannot access tgpu.lazy's value outside of resolution.`);
     }
-    return getGpuValueRecursively(ctx.unwrap(this));
+    return readWithBindings(ctx, this, read);
   }
 
   with<TData extends AnyData>(
@@ -99,4 +101,20 @@ class TgpuLazyImpl<out T> implements TgpuLazy<T> {
       ],
     });
   }
+}
+
+/**
+ * Unwraps the value of `lazy`, and reads it with `read` while the slot values bound to the lazy
+ * (`lazy.with(slot, value)`) are still in effect, since reading the value can depend on them
+ * (e.g. the lazy returns an accessor).
+ */
+function readWithBindings<R>(ctx: ResolutionCtx, lazy: object, read: (value: unknown) => R): R {
+  const providing = isProviding(lazy) ? lazy[$providing] : undefined;
+  if (!providing) {
+    return read(ctx.unwrap(lazy));
+  }
+
+  return ctx.withRenamed(providing.inner, getName(lazy), () =>
+    ctx.withSlots(providing.pairs, () => readWithBindings(ctx, providing.inner, read)),
+  );
 }

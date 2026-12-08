@@ -30,7 +30,7 @@ import {
 } from './data/snippet.ts';
 import { type BaseData, isPtr, isVoid, isWgslArray, isWgslStruct, Void } from './data/wgslTypes.ts';
 import { invariant, ResolutionError, WgslTypeError } from './errors.ts';
-import { provideCtx, topLevelState } from './execMode.ts';
+import { provideCtx, provideOutsideTgpuFn, topLevelState } from './execMode.ts';
 import { naturalsExcept } from './shared/generators.ts';
 import { isMarkedInternal } from './shared/symbols.ts';
 import type { Infer } from './shared/repr.ts';
@@ -939,7 +939,8 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           // Getting out of codegen mode so we can execute JS normally.
           this.pushMode(new NormalState());
           try {
-            return lazy[$internal].compute();
+            // The body is comptime, even when computed for a TypeGPU function executing on the CPU
+            return provideOutsideTgpuFn(() => lazy[$internal].compute());
           } finally {
             this.popMode('normal');
           }

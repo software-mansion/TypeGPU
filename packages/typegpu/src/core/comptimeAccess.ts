@@ -1,4 +1,4 @@
-import { ComptimeResourceAccessError, ExecutionError, type GpuOnlyAccessError } from '../errors.ts';
+import { ComptimeResourceAccessError, ExecutionError, GpuOnlyAccessError } from '../errors.ts';
 import { getResolutionCtx, inCodegenMode, isInsideTgpuFn } from '../execMode.ts';
 
 /**
@@ -38,10 +38,35 @@ export function readAtComptime<T>(holder: object, read: () => T): T {
     return read();
   } catch (error) {
     const comptimeError = findComptimeAccessError(error);
+    if (comptimeError && comptimeError === error && comptimeError.holder === holder) {
+      // Already points at `holder` (e.g. a resource read directly)
+      throw error;
+    }
     if (comptimeError) {
       throw new ComptimeResourceAccessError({
         holder,
         resource: comptimeError.resource,
+        insideTgpuFn: isInsideTgpuFn(),
+        cause: error,
+      });
+    }
+    throw error;
+  }
+}
+
+/**
+ * Writes to `resource.$` at comptime. If it fails because the resource is GPU-only, the error
+ * says that it can only be written to in shader code. Other errors are passed through.
+ */
+export function writeAtComptime(resource: object, write: () => void): void {
+  try {
+    write();
+  } catch (error) {
+    if (error instanceof GpuOnlyAccessError) {
+      throw new ComptimeResourceAccessError({
+        holder: resource,
+        resource,
+        access: 'write',
         insideTgpuFn: isInsideTgpuFn(),
         cause: error,
       });

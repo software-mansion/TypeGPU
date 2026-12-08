@@ -9,7 +9,7 @@ import {
 import { valueProxyHandler } from '../core/valueProxyUtils.ts';
 import { runtimeOnly } from '../types.ts';
 import { getExecMode, getResolutionCtx } from '../execMode.ts';
-import { readAtComptime } from '../core/comptimeAccess.ts';
+import { readAtComptime, writeAtComptime } from '../core/comptimeAccess.ts';
 import { assertExhaustive } from '../shared/utilityTypes.ts';
 import type { makeResolvable } from './makeResolvable.ts';
 
@@ -80,7 +80,13 @@ export function makeDereferenceable<T extends makeResolvable.Resolvable, TValue>
         if (!options.normalMode.set) {
           throw new Error(`'${this.toString()}' cannot be set in normal mode`);
         }
-        options.normalMode.set.apply(this, [value]);
+        const { set } = options.normalMode;
+        if (getResolutionCtx()) {
+          // Executing JS as part of a resolution (e.g. a lazy or comptime body)
+          writeAtComptime(this, () => set.apply(this, [value]));
+          return;
+        }
+        set.apply(this, [value]);
         return;
       }
 
