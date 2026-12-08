@@ -96,12 +96,15 @@ const FLIP_KEYFRAMES: Keyframe[] = Array.from({ length: 61 }, (_, index) => {
     transform: `translateY(${-flipPose(angle).lift}px) rotateX(${(angle * 180) / Math.PI}deg)`,
   };
 });
-/** The code a flip replaces sinks and fades out, as if turning away below the new face. */
+/**
+ * The code a flip replaces sinks, squashes and fades out, as if turning away below the new
+ * face. It squashes towards its own middle.
+ */
 const GHOST: Keyframe[] = [
-  { transform: 'translateY(0)', opacity: 1 },
-  { transform: 'translateY(12px)', opacity: 0 },
+  { transform: 'translateY(0) scaleY(1)', opacity: 1 },
+  { transform: 'translateY(12px) scaleY(0.2)', opacity: 0 },
 ];
-const GHOST_DURATION = FLIP * 0.5;
+const GHOST_DURATION = 0.2;
 /** The code itself, without copies of it that are on their way out. */
 const SOURCE = '.code-trace-source:not(.flip-ghost)';
 
@@ -323,14 +326,14 @@ function turnAway(
   before: HTMLElement,
   nodes: Set<string>,
 ) {
-  let found = false;
+  const shown: HTMLElement[] = [];
   for (const id of nodes) {
     const node = before.querySelector<HTMLElement>(`[data-node="${id}"]`);
     if (!node) continue;
     node.style.visibility = 'visible';
-    found = true;
+    shown.push(node);
   }
-  if (!found) return;
+  if (!shown.length) return;
   // The copy shouldn't be mistaken for the code by anything looking for nodes in it.
   for (const node of before.querySelectorAll('[data-node]')) node.removeAttribute('data-node');
   const rect = source.getBoundingClientRect();
@@ -345,9 +348,12 @@ function turnAway(
     margin: '0',
   });
   host.append(before);
+  const top = Math.min(...shown.map((node) => node.getBoundingClientRect().top));
+  const bottom = Math.max(...shown.map((node) => node.getBoundingClientRect().bottom));
+  before.style.transformOrigin = `center ${(top + bottom) / 2 - rect.top}px`;
   const animation = before.animate(GHOST, {
     duration: GHOST_DURATION * 1000,
-    easing: 'ease-in',
+    easing: 'ease-out',
     fill: 'forwards',
   });
   animation.onfinish = () => before.remove();
