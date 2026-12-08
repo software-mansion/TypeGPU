@@ -13,11 +13,16 @@ const Vertex = d.struct({
 
 const vertexLayout = tgpu.vertexLayout(d.arrayOf(Vertex));
 
-// 8 lattice corner world positions (xyz = displaced position)
-const LatticeSchema = d.arrayOf(d.vec3f, 8);
+// Pre-allocate for the maximum N=5 grid: (5+1)³=216 control points, 1080 wire verts
+const MAX_LATTICE_CP = 6 ** 3; // 216
+const MAX_WIRE_VERTS = 1080; // 3 axes × 5 × 6² edges × 2 endpoints
 
-// ── Cube Mesh (N subdivisions per face) ───────────────────────────────────────
-const N = 20;
+const LatticeSchema = d.arrayOf(d.vec3f, MAX_LATTICE_CP);
+const LatticeConfig = d.struct({ n: d.u32 });
+const WireEdgesSchema = d.arrayOf(d.u32, MAX_WIRE_VERTS);
+
+// ── Cube Mesh (SUBDIV subdivisions per face) ───────────────────────────────────
+const SUBDIV = 20;
 
 function buildCubeMesh() {
   type VertData = d.Infer<typeof Vertex>;
@@ -37,10 +42,10 @@ function buildCubeMesh() {
 
   for (const [normal, uAxis, vAxis] of faces) {
     const base = verts.length;
-    for (let j = 0; j <= N; j++) {
-      for (let i = 0; i <= N; i++) {
-        const u = (i / N) * 2 - 1;
-        const v = (j / N) * 2 - 1;
+    for (let j = 0; j <= SUBDIV; j++) {
+      for (let i = 0; i <= SUBDIV; i++) {
+        const u = (i / SUBDIV) * 2 - 1;
+        const v = (j / SUBDIV) * 2 - 1;
         verts.push({
           position: d.vec3f(
             normal.x + uAxis.x * u + vAxis.x * v,
@@ -51,11 +56,11 @@ function buildCubeMesh() {
         });
       }
     }
-    for (let j = 0; j < N; j++) {
-      for (let i = 0; i < N; i++) {
-        const a = base + j * (N + 1) + i;
+    for (let j = 0; j < SUBDIV; j++) {
+      for (let i = 0; i < SUBDIV; i++) {
+        const a = base + j * (SUBDIV + 1) + i;
         const b = a + 1;
-        const c = a + (N + 1);
+        const c = a + (SUBDIV + 1);
         const e = c + 1;
         idxs.push(a, b, c, b, e, c);
       }
@@ -76,40 +81,150 @@ const indexBuffer = root
   .$usage('index');
 
 // ── Lattice ───────────────────────────────────────────────────────────────────
-// Corner index encoding: i = xBit | (yBit << 1) | (zBit << 2), bit=0 → -1, bit=1 → +1
-// c[0]=(-1,-1,-1) c[1]=(+1,-1,-1) c[2]=(-1,+1,-1) c[3]=(+1,+1,-1)
-// c[4]=(-1,-1,+1) c[5]=(+1,-1,+1) c[6]=(-1,+1,+1) c[7]=(+1,+1,+1)
+// Grid layout: index = xi + (N+1)*yi + (N+1)²*zi,  xi,yi,zi ∈ {0…N}
+// Rest position: maps grid coords to [-1,+1]³
 
-const cornerFreqs = [0.7, 0.51, 0.89, 0.63, 0.77, 1.1, 0.42, 0.75];
-const cornerPhases = [0.0, 1.2, 2.4, 0.8, 1.6, 3.0, 0.4, 2.0];
-const cornerDirs = [
-  d.vec3f(0.6, 0.8, 0.0),
-  d.vec3f(-0.5, 0.7, 0.5),
-  d.vec3f(0.7, -0.5, 0.5),
-  d.vec3f(-0.6, -0.8, 0.0),
-  d.vec3f(0.0, 0.6, 0.8),
-  d.vec3f(0.5, -0.5, 0.7),
-  d.vec3f(-0.7, 0.0, 0.7),
-  d.vec3f(0.6, 0.6, -0.5),
-];
+function pseudoRand(seed: number) {
+  return ((seed * 1664525 + 1013904223) >>> 0) / 0x100000000;
+}
+
+// Pre-generate animation params for all possible control points (max 216)
+const cpFreqs = Array.from({ length: MAX_LATTICE_CP }, (_, i) => 0.3 + pseudoRand(i * 5 + 0) * 0.8);
+const cpPhases = Array.from({ length: MAX_LATTICE_CP }, (_, i) => pseudoRand(i * 5 + 1) * 6.28);
+const cpDirs = Array.from({ length: MAX_LATTICE_CP }, (_, i) => {
+  const dx = pseudoRand(i * 5 + 2) * 2 - 1;
+  const dy = pseudoRand(i * 5 + 3) * 2 - 1;
+  const dz = pseudoRand(i * 5 + 4) * 2 - 1;
+  const len = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+  return d.vec3f(dx / len, dy / len, dz / len);
+});
 
 const latticeBuffer = root.createReadonly(LatticeSchema);
+const latticeConfig = root.createUniform(LatticeConfig, { n: 2 });
+const wireEdgesBuffer = root.createReadonly(WireEdgesSchema);
 
 let deformStrength = 0.4;
+let latticeN = 2;
+let wireVertexCount = 0;
+
+// Build the list of endpoint indices for every edge in an (N+1)³ grid.
+// Returns a flat array of [start0, end0, start1, end1, ...] indices.
+function buildLatticeEdges(n: number): { edges: number[]; vertexCount: number } {
+  const M = n + 1; // grid size per axis
+  const edges: number[] = [];
+  const idx = (xi: number, yi: number, zi: number) => xi + M * yi + M * M * zi;
+  for (let zi = 0; zi < M; zi++)
+    for (let yi = 0; yi < M; yi++)
+      for (let xi = 0; xi < n; xi++) edges.push(idx(xi, yi, zi), idx(xi + 1, yi, zi)); // X-edges
+  for (let zi = 0; zi < M; zi++)
+    for (let xi = 0; xi < M; xi++)
+      for (let yi = 0; yi < n; yi++) edges.push(idx(xi, yi, zi), idx(xi, yi + 1, zi)); // Y-edges
+  for (let yi = 0; yi < M; yi++)
+    for (let xi = 0; xi < M; xi++)
+      for (let zi = 0; zi < n; zi++) edges.push(idx(xi, yi, zi), idx(xi, yi, zi + 1)); // Z-edges
+  return { edges, vertexCount: edges.length };
+}
+
+function applyLatticeN(n: number) {
+  latticeN = n;
+  latticeConfig.write({ n });
+  const { edges, vertexCount } = buildLatticeEdges(n);
+  // Pad to MAX_WIRE_VERTS so the pre-allocated buffer is fully written
+  const padded = [...edges, ...new Array(MAX_WIRE_VERTS - edges.length).fill(0)];
+  wireEdgesBuffer.write(padded as number[]);
+  wireVertexCount = vertexCount;
+}
+
+applyLatticeN(2); // initial setup
 
 function updateLattice(time: number) {
-  const corners: d.v3f[] = [];
-  for (let i = 0; i < 8; i++) {
-    const ox = i & 1 ? 1 : -1;
-    const oy = i & 2 ? 1 : -1;
-    const oz = i & 4 ? 1 : -1;
-    const amp = Math.sin(time * cornerFreqs[i] + cornerPhases[i]) * deformStrength;
-    corners.push(
-      d.vec3f(ox + cornerDirs[i].x * amp, oy + cornerDirs[i].y * amp, oz + cornerDirs[i].z * amp),
-    );
+  const M = latticeN + 1;
+  const totalCP = M ** 3;
+  const points: d.v3f[] = [];
+  for (let i = 0; i < totalCP; i++) {
+    const xi = i % M;
+    const yi = Math.floor(i / M) % M;
+    const zi = Math.floor(i / (M * M));
+    // Rest positions span [-1, +1]³ uniformly
+    const ox = (xi / latticeN) * 2 - 1;
+    const oy = (yi / latticeN) * 2 - 1;
+    const oz = (zi / latticeN) * 2 - 1;
+    const amp = Math.sin(time * cpFreqs[i] + cpPhases[i]) * deformStrength;
+    points.push(d.vec3f(ox + cpDirs[i].x * amp, oy + cpDirs[i].y * amp, oz + cpDirs[i].z * amp));
   }
-  latticeBuffer.write(corners);
+  // Pad to MAX_LATTICE_CP so the pre-allocated buffer is fully written
+  while (points.length < MAX_LATTICE_CP) points.push(d.vec3f(0, 0, 0));
+  latticeBuffer.write(points);
 }
+
+// ── Bernstein basis helpers ───────────────────────────────────────────────────
+// Flat binomial coefficient table: BINOM_TABLE[N*6 + i] = C(N,i), 0 for i>N
+const BINOM_TABLE = [
+  1,
+  0,
+  0,
+  0,
+  0,
+  0, // n=0
+  1,
+  1,
+  0,
+  0,
+  0,
+  0, // n=1
+  1,
+  2,
+  1,
+  0,
+  0,
+  0, // n=2
+  1,
+  3,
+  3,
+  1,
+  0,
+  0, // n=3
+  1,
+  4,
+  6,
+  4,
+  1,
+  0, // n=4
+  1,
+  5,
+  10,
+  10,
+  5,
+  1, // n=5
+];
+
+// B_i^N(t) = C(N,i) · (1−t)^(N−i) · t^i
+// Returns 0 for i>N (the binomial coefficient in the table is 0).
+const bernsteinBasis = tgpu.fn(
+  [d.i32, d.i32, d.f32],
+  d.f32,
+)((N, i, t) => {
+  const coeff = d.f32(BINOM_TABLE[N * 6 + i]);
+  const ni = std.max(d.i32(0), N - i); // clamp N-i ≥ 0 to avoid negative exponents
+  return coeff * std.pow(d.f32(1) - t, d.f32(ni)) * std.pow(t, d.f32(i));
+});
+
+// dB_i^N(t)/dt = C(N,i) · [i·(1−t)^(N−i)·t^(i−1) − (N−i)·(1−t)^(N−i−1)·t^i]
+// Edge cases: factor i=0 zeroes first term; factor (N−i)=0 zeroes second term.
+// Exponents are clamped to ≥0 to avoid pow(x, negative).
+const bernsteinDeriv = tgpu.fn(
+  [d.i32, d.i32, d.f32],
+  d.f32,
+)((N, i, t) => {
+  const coeff = d.f32(BINOM_TABLE[N * 6 + i]);
+  const iF = d.f32(i);
+  const niF = d.f32(N - i);
+  const pow1t_ni = std.pow(d.f32(1) - t, d.f32(std.max(d.i32(0), N - i)));
+  const pow1t_ni1 = std.pow(d.f32(1) - t, d.f32(std.max(d.i32(0), N - i - 1)));
+  const powt_i = std.pow(t, d.f32(i));
+  const powt_im1 = std.pow(t, d.f32(std.max(d.i32(0), i - 1)));
+  return coeff * (iF * pow1t_ni * powt_im1 - niF * pow1t_ni1 * powt_i);
+});
 
 // ── Camera ────────────────────────────────────────────────────────────────────
 const cameraUniform = root.createUniform(Camera);
@@ -127,96 +242,110 @@ const VertexOut = {
 } as const;
 
 // ── Cube vertex shader ────────────────────────────────────────────────────────
-// Applies smooth-step trilinear Free-Form Deformation (FFD).
-// Parametric coords s,t,u map the original [-1,1]³ cube to [0,1]³.
-// Each corner's contribution is weighted by a smooth-step Hermite curve
-// (3p²−2p³) instead of a linear weight, giving an organic "squashy" feel.
-// Normals are transformed using the analytic Jacobian of the FFD map.
+// Implements Sederberg-Parry (1986) Free-Form Deformation exactly.
+//
+// The FFD volume is the parallelepiped X₀=(−1,−1,−1), S=T=U=(2,0,0)/(0,2,0)/(0,0,2).
+// Parametric coords (Eq. 1):  s=(x+1)/2, t=(y+1)/2, u=(z+1)/2  ∈ [0,1]³
+// Deformed position (Eq. 2):  X_ffd = Σᵢ Σⱼ Σₖ B_i^N(s)·B_j^N(t)·B_k^N(u)·P_ijk
+//
+// A single degree-N Bernstein polynomial over ALL (N+1)³ control points gives C∞
+// continuity — no cell boundaries, no seams of any kind.
+//
+// The Jacobian columns are: J_s = ∂X/∂s, J_t = ∂X/∂t, J_u = ∂X/∂u, each computed
+// by replacing one basis row with its derivative.  World-space scale: ds/dx = 0.5.
+//
+// Iterates a fixed 6×6×6 = 216 term triple sum (JS unrolls at compile time).
+// Out-of-range basis values are zero due to the binomial coefficient in the table.
 const cubeVertex = tgpu.vertexFn({
   in: { ...Vertex.propTypes },
   out: VertexOut,
 })((input) => {
   'use gpu';
-  // Map original position [-1,1]³ → parametric coords [0,1]³
-  const linear = (input.position + 1) * 0.5;
+  const n = d.i32(latticeConfig.$.n);
+  const stride = n + 1; // P_ijk = latticeBuffer[i + stride*j + stride²*k]
 
-  // Smooth-step: ss = 3s²−2s³  (Hermite interpolant)
-  const hermite = std.smoothstep(d.vec3f(0), d.vec3f(1), linear);
+  // Sederberg-Parry Eq.(1): parametric coords for an axis-aligned parallelepiped
+  const s = (input.position.x + d.f32(1)) * d.f32(0.5);
+  const t = (input.position.y + d.f32(1)) * d.f32(0.5);
+  const u = (input.position.z + d.f32(1)) * d.f32(0.5);
 
-  // Read 8 lattice corner positions from GPU storage buffer
-  const c0 = latticeBuffer.$[0];
-  const c1 = latticeBuffer.$[1];
-  const c2 = latticeBuffer.$[2];
-  const c3 = latticeBuffer.$[3];
-  const c4 = latticeBuffer.$[4];
-  const c5 = latticeBuffer.$[5];
-  const c6 = latticeBuffer.$[6];
-  const c7 = latticeBuffer.$[7];
+  // Precompute the 6 basis and 6 derivative values for each axis.
+  // bernsteinBasis(n, i, ·) returns 0 for i > n, so the 6-wide arrays
+  // are safe for any n ∈ [1,5].
+  const Bs = [
+    bernsteinBasis(n, 0, s),
+    bernsteinBasis(n, 1, s),
+    bernsteinBasis(n, 2, s),
+    bernsteinBasis(n, 3, s),
+    bernsteinBasis(n, 4, s),
+    bernsteinBasis(n, 5, s),
+  ];
+  const Bt = [
+    bernsteinBasis(n, 0, t),
+    bernsteinBasis(n, 1, t),
+    bernsteinBasis(n, 2, t),
+    bernsteinBasis(n, 3, t),
+    bernsteinBasis(n, 4, t),
+    bernsteinBasis(n, 5, t),
+  ];
+  const Bu = [
+    bernsteinBasis(n, 0, u),
+    bernsteinBasis(n, 1, u),
+    bernsteinBasis(n, 2, u),
+    bernsteinBasis(n, 3, u),
+    bernsteinBasis(n, 4, u),
+    bernsteinBasis(n, 5, u),
+  ];
+  const dBs = [
+    bernsteinDeriv(n, 0, s),
+    bernsteinDeriv(n, 1, s),
+    bernsteinDeriv(n, 2, s),
+    bernsteinDeriv(n, 3, s),
+    bernsteinDeriv(n, 4, s),
+    bernsteinDeriv(n, 5, s),
+  ];
+  const dBt = [
+    bernsteinDeriv(n, 0, t),
+    bernsteinDeriv(n, 1, t),
+    bernsteinDeriv(n, 2, t),
+    bernsteinDeriv(n, 3, t),
+    bernsteinDeriv(n, 4, t),
+    bernsteinDeriv(n, 5, t),
+  ];
+  const dBu = [
+    bernsteinDeriv(n, 0, u),
+    bernsteinDeriv(n, 1, u),
+    bernsteinDeriv(n, 2, u),
+    bernsteinDeriv(n, 3, u),
+    bernsteinDeriv(n, 4, u),
+    bernsteinDeriv(n, 5, u),
+  ];
 
-  // ── Smooth-step trilinear FFD ─────────────────────────────────────────────
-  // Blend along X (ss), for each combination of Y (st) and Z (hermite.z) face
-  const b00 = c0 * (1 - hermite.x) + c1 * hermite.x; // st=0, su=0
-  const b10 = c2 * (1 - hermite.x) + c3 * hermite.x; // st=1, su=0
-  const b01 = c4 * (1 - hermite.x) + c5 * hermite.x; // st=0, su=1
-  const b11 = c6 * (1 - hermite.x) + c7 * hermite.x; // st=1, su=1
-  // Blend along Y (st)
-  const b0 = b00 * (1 - hermite.y) + b10 * hermite.y; // su=0
-  const b1 = b01 * (1 - hermite.y) + b11 * hermite.y; // su=1
-  // Blend along Z (hermite.z) → deformed world position
-  const worldPos = b0 * (1 - hermite.z) + b1 * hermite.z;
+  // Sederberg-Parry Eq.(2) — accumulate position and three Jacobian columns.
+  // for...of iterates compile-time arrays of literals so TypeGPU can unroll them.
+  let worldPos = d.vec3f(0, 0, 0);
+  let dF_ds = d.vec3f(0, 0, 0);
+  let dF_dt = d.vec3f(0, 0, 0);
+  let dF_du = d.vec3f(0, 0, 0);
+  for (const ii of [0, 1, 2, 3, 4, 5]) {
+    for (const jj of [0, 1, 2, 3, 4, 5]) {
+      for (const kk of [0, 1, 2, 3, 4, 5]) {
+        const P = latticeBuffer.$[d.i32(ii) + stride * d.i32(jj) + stride * stride * d.i32(kk)];
+        worldPos = worldPos + Bs[ii] * Bt[jj] * Bu[kk] * P;
+        dF_ds = dF_ds + dBs[ii] * Bt[jj] * Bu[kk] * P;
+        dF_dt = dF_dt + Bs[ii] * dBt[jj] * Bu[kk] * P;
+        dF_du = dF_du + Bs[ii] * Bt[jj] * dBu[kk] * P;
+      }
+    }
+  }
 
-  // ── Analytic Jacobian for correct normal transformation ───────────────────
-  // dF/dSS, dF/dST, dF/dSU: trilinear partial derivatives (each a vec3f)
-  const dF_dss =
-    (c1 - c0) * (1 - hermite.y) * (1 - hermite.z) +
-    (c3 - c2) * hermite.y * (1 - hermite.z) +
-    (c5 - c4) * (1 - hermite.y) * hermite.z +
-    (c7 - c6) * hermite.y * hermite.z;
+  // World-space Jacobian: ds/dx = dt/dy = du/dz = 0.5 (constant; no chain-rule correction)
+  const J0 = dF_ds * d.f32(0.5);
+  const J1 = dF_dt * d.f32(0.5);
+  const J2 = dF_du * d.f32(0.5);
 
-  const dF_dst = c2
-    .sub(c0)
-    .mul(d.f32(1) - hermite.x)
-    .mul(d.f32(1) - hermite.z)
-    .add(
-      c3
-        .sub(c1)
-        .mul(hermite.x)
-        .mul(d.f32(1) - hermite.z),
-    )
-    .add(
-      c6
-        .sub(c4)
-        .mul(d.f32(1) - hermite.x)
-        .mul(hermite.z),
-    )
-    .add(c7.sub(c5).mul(hermite.x).mul(hermite.z));
-
-  const dF_dsu = c4
-    .sub(c0)
-    .mul(d.f32(1) - hermite.x)
-    .mul(d.f32(1) - hermite.y)
-    .add(
-      c5
-        .sub(c1)
-        .mul(hermite.x)
-        .mul(d.f32(1) - hermite.y),
-    )
-    .add(
-      c6
-        .sub(c2)
-        .mul(d.f32(1) - hermite.x)
-        .mul(hermite.y),
-    )
-    .add(c7.sub(c3).mul(hermite.x).mul(hermite.y));
-
-  // Chain rule: dF/dx = dF/dSS * d(smoothstep)/ds * ds/dx = dF/dSS * 6s(1-s) * 0.5
-  //                   = dF/dSS * 3s(1-s)
-  const J0 = dF_dss * (3 * linear.x * (1 - linear.x));
-  const J1 = dF_dst * (3 * linear.y * (1 - linear.y));
-  const J2 = dF_dsu * (3 * linear.z * (1 - linear.z));
-
-  // Transform normal via cofactor matrix of J (= adj(J)^T, det-invariant under normalize):
-  // n' = normalize( cross(J1,J2)*n.x + cross(J2,J0)*n.y + cross(J0,J1)*n.z )
+  // Normal transform via cofactor matrix of J (det-invariant under normalize):
+  // n' = normalize( cross(J1,J2)·n.x + cross(J2,J0)·n.y + cross(J0,J1)·n.z )
   const worldNormal = std.normalize(
     std.cross(J1, J2) * input.normal.x +
       std.cross(J2, J0) * input.normal.y +
@@ -224,7 +353,7 @@ const cubeVertex = tgpu.vertexFn({
   );
 
   const cam = cameraUniform.$;
-  const pos = cam.projection.mul(cam.view).mul(d.vec4f(worldPos, d.f32(1)));
+  const pos = cam.projection * cam.view * d.vec4f(worldPos, d.f32(1));
   return { worldPos, worldNormal, pos };
 });
 
@@ -235,7 +364,7 @@ const cubeFragment = tgpu.fragmentFn({
 })((input) => {
   'use gpu';
   const lightDir = std.normalize(d.vec3f(1, 1.5, 1));
-  const viewDir = std.normalize(cameraUniform.$.position.xyz.sub(input.worldPos));
+  const viewDir = std.normalize(cameraUniform.$.position.xyz - input.worldPos);
   const objColor = d.vec3f(0.4, 0.6, 0.9);
   const lightColor = d.vec3f(0.9, 0.85, 0.8);
   const ambient = d.vec3f(0.15, 0.15, 0.25);
@@ -252,43 +381,16 @@ const cubeFragment = tgpu.fragmentFn({
 });
 
 // ── Wireframe shaders (lattice cage) ──────────────────────────────────────────
-// Uses vertexIndex to look up corner positions from the lattice storage buffer.
+// wireEdgesBuffer holds [start0, end0, start1, end1, …] lattice point indices.
+// Updated on CPU whenever N changes; the shader just indexes into it.
 const wireframeVertex = tgpu.vertexFn({
   in: { vertexIndex: d.builtin.vertexIndex },
   out: { pos: d.builtin.position, uv: d.f32 },
 })((input) => {
   'use gpu';
-  // 12 edges × 2 endpoints = 24 vertices, indexing into lattice corners [0..7]
-  const edges = [
-    0,
-    1,
-    2,
-    3,
-    4,
-    5,
-    6,
-    7, // 4 edges along X
-    0,
-    2,
-    1,
-    3,
-    4,
-    6,
-    5,
-    7, // 4 edges along Y
-    0,
-    4,
-    1,
-    5,
-    2,
-    6,
-    3,
-    7, // 4 edges along Z
-  ];
-  const cornerIdx = edges[input.vertexIndex];
-  const corner = latticeBuffer.$[cornerIdx].xyz;
+  const cornerIdx = wireEdgesBuffer.$[input.vertexIndex];
+  const corner = latticeBuffer.$[cornerIdx];
   const cam = cameraUniform.$;
-
   return {
     pos: cam.projection * cam.view * d.vec4f(corner, 1),
     uv: d.f32(0),
@@ -374,7 +476,7 @@ function frame(timestamp: number) {
       depthLoadOp: 'load',
       depthStoreOp: 'store',
     })
-    .draw(24);
+    .draw(wireVertexCount);
 
   frameId = requestAnimationFrame(frame);
 }
@@ -382,6 +484,15 @@ frameId = requestAnimationFrame(frame);
 
 // ── Controls & Cleanup ────────────────────────────────────────────────────────
 export const controls = defineControls({
+  lattice: {
+    initial: 2,
+    min: 1,
+    max: 5,
+    step: 1,
+    onSliderChange(v) {
+      applyLatticeN(Math.round(v));
+    },
+  },
   strength: {
     initial: 0.4,
     min: 0,
