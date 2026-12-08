@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { compile } from './compile.ts';
-import { innermost, locate } from './locate.ts';
+import { innermost, locate, symbols } from './locate.ts';
 import { loadHighlighter, tokenize } from './highlight.ts';
 import { typescriptSamples as samples } from './samples.ts';
 import type { Target, TraceNode, TraceResult } from './trace.ts';
@@ -293,6 +293,66 @@ describe('shader explorer trace', () => {
       expect(typeAt('Vector math', 'shade', 'uv.x')).toBe('vec2f');
       expect(typeAt('Vector math', 'shade', '(wave * 0.5f)')).toBe('f32');
       expect(typeAt('Vectors and structs', 'shade', 'light.direction')).toBe('Light');
+    });
+
+    /** The types hovering each parameter and variable shows, by name. */
+    const typesIn = (name: string, fnName: string, target: Target = 'wgsl') => {
+      const result = compile(cases.find(([key]) => key === name)?.[1] ?? '', target);
+      const fn = result.functions.find((entry) => entry.name === fnName);
+      if (!fn) throw new Error(`No function ${fnName}`);
+      return Object.fromEntries(
+        [...symbols(result.nodes, fn.id).values()].map(({ name: symbol, id }) => [
+          symbol,
+          result.nodes[id].dataType,
+        ]),
+      );
+    };
+
+    it('knows the types of parameters and variables', () => {
+      expect(typesIn('Vector math', 'shade')).toEqual({
+        uv: 'vec2f',
+        wave: 'f32',
+        intensity: 'f32',
+      });
+      expect(typesIn('Loop', 'accumulate')).toMatchObject({ value: 'f32', total: 'f32', i: 'i32' });
+      expect(typesIn('Particle update', 'updateParticle')).toMatchObject({
+        particle: 'Particle',
+        newVelocity: 'vec3f',
+      });
+      expect(typesIn('Control flow', 'steps')).toMatchObject({
+        value: 'f32',
+        total: 'f32',
+        count: 'i32',
+      });
+      expect(typesIn('Mutable locals', 'accumulate')).toMatchObject({
+        n: 'u32',
+        kept: 'u32',
+        changed: 'u32',
+        fixed: 'u32',
+      });
+      expect(typesIn('Vector math', 'shade', 'glsl')).toMatchObject({ uv: 'vec2f', wave: 'f32' });
+    });
+
+    it('finds every parameter and variable it names in the code', () => {
+      for (const target of ['wgsl', 'glsl'] as const) {
+        for (const [name, source] of cases) {
+          if (target === 'glsl' && wgslOnly.has(name)) continue;
+          const result = trace(name, source, target);
+          for (const fn of result.functions) {
+            const code = result.nodes[fn.id].output;
+            const known = symbols(result.nodes, fn.id);
+            for (const param of result.nodes) {
+              if (param.kind === 'parameter' && param.parent === fn.id) {
+                expect(known.get(param.label)?.id, `${name} ${param.label}`).toBe(param.id);
+              }
+            }
+            for (const { name: symbol, id } of known.values()) {
+              expect(code, `${name} ${symbol}`).toMatch(new RegExp(`(?<![\\w.])${symbol}\\b`));
+              expect(result.nodes[id].dataType, `${name} ${symbol}`).toBeTruthy();
+            }
+          }
+        }
+      }
     });
 
     it('highlights both languages, keeping every character', async () => {
