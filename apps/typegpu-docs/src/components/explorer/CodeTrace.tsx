@@ -331,6 +331,26 @@ export default function CodeTrace({
     );
   };
 
+  /** A node's source, with its children rendered in place as far as they've resolved. */
+  const renderChildren = (node: RangedNode) => {
+    const [start, end] = node.range;
+    const parts: ReactNode[] = [];
+    let cursor = start;
+    for (const child of children.get(node.id) ?? []) {
+      const [childStart, childEnd] = child.range;
+      // Same-range nodes nest, so a sibling can't start before the previous one ends.
+      if (childStart < cursor) continue;
+      parts.push(source.slice(cursor, childStart));
+      if (variant === 'focus' && loops.has(node.id) && child.iterations?.at(-1)?.loop === node.id) {
+        parts.push(iterationPicker(node.id), ' ');
+      }
+      parts.push(render(child));
+      cursor = childEnd;
+    }
+    parts.push(source.slice(cursor, end));
+    return parts;
+  };
+
   const render = (node: RangedNode): ReactNode => {
     const [start, end] = node.range;
     const classes = ['code-node'];
@@ -348,7 +368,9 @@ export default function CodeTrace({
       return (
         <span key={node.id} data-node={node.id} data-kind={node.kind} className={classes.join(' ')}>
           {comptime
-            ? source.slice(start, end)
+            ? // Compile-time values have no code of their own, so they keep showing their source,
+              // along with whatever their children resolved to, e.g. `std.range(2)`.
+              renderChildren(node)
             : inFlipLines(
                 reindent(
                   matchSemicolon(node.output, source.slice(start, end)),
@@ -359,24 +381,10 @@ export default function CodeTrace({
       );
     }
 
-    const parts: ReactNode[] = [];
-    let cursor = start;
-    for (const child of children.get(node.id) ?? []) {
-      const [childStart, childEnd] = child.range;
-      // Same-range nodes nest, so a sibling can't start before the previous one ends.
-      if (childStart < cursor) continue;
-      parts.push(source.slice(cursor, childStart));
-      if (variant === 'focus' && loops.has(node.id) && child.iterations?.at(-1)?.loop === node.id) {
-        parts.push(iterationPicker(node.id), ' ');
-      }
-      parts.push(render(child));
-      cursor = childEnd;
-    }
-    parts.push(source.slice(cursor, end));
     classes.push('pending');
     return (
       <span key={node.id} data-node={node.id} data-kind={node.kind} className={classes.join(' ')}>
-        {parts}
+        {renderChildren(node)}
       </span>
     );
   };

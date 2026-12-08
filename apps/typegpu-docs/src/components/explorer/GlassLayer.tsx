@@ -443,8 +443,9 @@ export function GlassLayer({
     for (const node of element.querySelectorAll<HTMLElement>(
       `${SOURCE} .code-node.resolved:not(.comptime)`,
     )) {
-      // Only the outermost generated code; whatever it contains is already covered.
-      if (node.parentElement?.closest('.code-node.resolved')) continue;
+      // Only the outermost generated code; whatever it contains is already covered. Code inside
+      // a compile-time value still gets its own glass, since the value shows no code over it.
+      if (node.parentElement?.closest('.code-node.resolved:not(.comptime)')) continue;
       const id = node.getAttribute('data-node');
       // Siblings melt together, but only when they're the same sort of thing: expressions with
       // expressions, statements with statements.
