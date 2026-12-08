@@ -147,7 +147,7 @@ export function createOrb(root: TgpuRoot) {
 
       // While speaking, the palette drifts around the color wheel, and the gradient
       // over the surface spans a wider range of it.
-      const hueAngle = P.talk * (1.6 + std.sin(P.time * 0.7) * 0.8) + P.bands.y * P.talk * 0.9;
+      const hueAngle = -P.talk * (1.6 + std.sin(P.time * 0.7) * 0.8 + P.bands.y * 0.9);
       const gradientSpread = 1 + P.talk * 0.7;
       const gradientT =
         perlin3d.sample(d.vec3f(projected * 2, t * 0.1)) * 0.5 * gradientSpread +
@@ -155,7 +155,7 @@ export function createOrb(root: TgpuRoot) {
         P.bands.z * 0.4;
       const gradient = shiftHue(
         std.mix(hexToRgb('#ff1155'), hexToRgb('#1511ff'), std.saturate(gradientT)),
-        hueAngle + (gradientT - 0.5) * P.talk * 1.2,
+        hueAngle - (gradientT - 0.5) * P.talk * 1.2,
       );
 
       const att = std.max(0, std.dot(normal, d.vec3f(-0.5, -1, 0.8)));
