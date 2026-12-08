@@ -5,6 +5,7 @@ import {
   createGlass,
   MAX_BLOCKS,
   MAX_GLOWS,
+  UNDERSIDE,
   type BlockValue,
   type Glass,
 } from './glass.ts';
@@ -203,6 +204,8 @@ class GlassScene {
 
     let busy = false;
     const values: (BlockValue & { order: number })[] = [];
+    /** Blocks partway through a flip, which the glow inside them turns along with. */
+    const turning: (Box & { turn: number })[] = [];
     for (const [key, block] of this.blocks) {
       const age = reduced ? Infinity : now - block.born;
       let scale =
@@ -231,6 +234,7 @@ class GlassScene {
       // Blocks reach across to the lines around them right away, and fuse with them.
       const hw = Math.max(current.hw + 4, 0) * scale;
       const hh = Math.max(current.hh + 6, 0) * scale * turn;
+      if (turn < 1) turning.push({ ...current, turn });
       let layer = this.#layers.get(block.layer);
       if (layer === undefined) {
         layer = this.#layers.size;
@@ -240,6 +244,7 @@ class GlassScene {
         order: layer,
         box: d.vec4f(current.cx, current.cy, hw, hh),
         shape: d.vec4f(Math.min(3, hh, hw), 8, 1 - smoothstep(0, FROST, age), layer),
+        underside: UNDERSIDE * turn,
       });
     }
     const glowStep = reduced ? 1 : dt / 0.18;
@@ -248,19 +253,26 @@ class GlassScene {
       Math.min(glowStep, this.#glowTarget - this.#glowAmount),
     );
     if (this.#glowAmount !== this.#glowTarget) busy = true;
-    const glows = this.#glows
-      .slice(0, MAX_GLOWS)
-      .map((box) => d.vec4f(box.cx, box.cy, box.hw + 4, box.hh + 6));
+    const glows = this.#glows.slice(0, MAX_GLOWS).map((box) => {
+      // Rotating about its block's middle, the glow squashes towards it as the block turns.
+      const block = turning.find(
+        (b) => Math.abs(box.cx - b.cx) <= b.hw && Math.abs(box.cy - b.cy) <= b.hh,
+      );
+      const turn = block?.turn ?? 1;
+      const cy = block ? block.cy + (box.cy - block.cy) * turn : box.cy;
+      return d.vec4f(box.cx, cy, box.hw + 4, (box.hh + 6) * turn);
+    });
 
     // The shader melts consecutive blocks of the same layer together.
     values.sort((a, b) => a.order - b.order);
 
     const padded = values
-      .map(({ box, shape }) => ({ box, shape }))
+      .map(({ box, shape, underside }) => ({ box, shape, underside }))
       .concat(
         Array.from({ length: MAX_BLOCKS - values.length }, () => ({
           box: d.vec4f(-1e4, -1e4, 0, 0),
           shape: d.vec4f(0, 1, 0, -1),
+          underside: 0,
         })),
       );
     this.glass.blocks.write(padded);

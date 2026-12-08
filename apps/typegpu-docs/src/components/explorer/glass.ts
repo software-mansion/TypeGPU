@@ -18,6 +18,8 @@ const Block = d.struct({
    * into others on the same layer, and arrive sorted by it.
    */
   shape: d.vec4f,
+  /** How far its underside shows beneath its face, which shrinks as it turns. */
+  underside: d.f32,
 });
 
 const Params = d.struct({
@@ -41,7 +43,7 @@ const BEVEL = 7;
  * The glass is seen orthographically from slightly below, so each block shows a sliver of its
  * underside: this many CSS pixels beneath its face.
  */
-const UNDERSIDE = 2.5;
+export const UNDERSIDE = 2.5;
 /** The direction we look in: into the screen, and a little upwards. */
 const VIEW = d.vec3f(0, -0.14, -1);
 
@@ -96,7 +98,7 @@ export async function createGlass(root: TgpuRoot, canvas: HTMLCanvasElement) {
   /**
    * The distance to the nearest layer, and to the one after it. Blocks melt together within a
    * layer, while layers only meet at a hard crease. `solid` also covers each block's underside,
-   * which is the block stretched down by `UNDERSIDE`.
+   * which is the block stretched down by its `underside`, at most `UNDERSIDE`.
    */
   const field = (p: d.v2f) => {
     'use gpu';
@@ -119,7 +121,7 @@ export async function createGlass(root: TgpuRoot, canvas: HTMLCanvasElement) {
       }
       const di = roundedBox(p.sub(block.box.xy), block.box.zw, block.shape.x);
       current = smoothMin(current, di, block.shape.y);
-      const drop = d.vec2f(0, UNDERSIDE / 2);
+      const drop = d.vec2f(0, block.underside / 2);
       const below = roundedBox(
         p.sub(block.box.xy).sub(drop),
         block.box.zw.add(drop),
