@@ -37,6 +37,9 @@ function characterOf(key: string): number {
   return ((h >>> 0) % 1000) / 1000;
 }
 
+/** Scales the pitch of every layer of a key press (not the release). */
+const PRESS_PITCH = 0.82;
+
 const jitter = (amount: number) => 1 + (Math.random() * 2 - 1) * amount;
 
 interface KeyVoice {
@@ -154,7 +157,7 @@ export class Sfx {
     const voice = VOICES[kind];
     const out = this.#panner(kind === 'key' ? panOf(key) : 0);
     // Each key is tuned a little differently, and every press varies a bit more.
-    const tune = (0.92 + characterOf(key) * 0.16) * jitter(0.03);
+    const tune = PRESS_PITCH * (0.92 + characterOf(key) * 0.16) * jitter(0.03);
     const force = jitter(0.15);
 
     this.#tick(at, out, voice.tickGain * force, 3200 * tune, 0.003);
@@ -165,7 +168,12 @@ export class Sfx {
     if (voice.rattle > 0) {
       // The stabilizer bar of a wide key rattles right after.
       this.#tick(bottom + voice.rattle, out, voice.tickGain * 0.5 * force, 2400 * tune, 0.004);
-      this.#body(bottom + voice.rattle * 1.7, out, voice.body, voice.bodyGain * 0.35 * force);
+      this.#body(
+        bottom + voice.rattle * 1.7,
+        out,
+        [voice.body[0] * PRESS_PITCH, voice.body[1] * PRESS_PITCH],
+        voice.bodyGain * 0.35 * force,
+      );
     }
   }
 
