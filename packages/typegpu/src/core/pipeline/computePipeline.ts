@@ -3,7 +3,14 @@ import type { TgpuQuerySet } from '../querySet/querySet.ts';
 import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
 import type { AnyWgslData } from '../../data/wgslTypes.ts';
 import { Void } from '../../data/wgslTypes.ts';
-import { resolve } from '../../resolutionCtx.ts';
+import { resolve as resolveImpl } from '../../resolutionCtx.ts';
+const resolve: typeof resolveImpl = (...args) => {
+  if (typeof __TGPU_CODEGEN__ === 'boolean' && !__TGPU_CODEGEN__) {
+    throw new Error('codegen disabled');
+  } else {
+    return resolveImpl(...args);
+  }
+};
 import type { TgpuNamable } from '../../shared/meta.ts';
 import { getName, PERF, setName } from '../../shared/meta.ts';
 import type { InferInput } from '../../shared/repr.ts';

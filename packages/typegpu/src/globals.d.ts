@@ -3,3 +3,5 @@ declare interface ImportMeta {
     MODE: string;
   };
 }
+
+declare const __TGPU_CODEGEN__: boolean | undefined;

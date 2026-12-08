@@ -283,6 +283,9 @@ class WithBindingImpl implements WithBinding {
     }
 
     const workgroupSize = workgroupSizeConfigs[callback.length] as v3u;
+    if (typeof __TGPU_CODEGEN__ === 'boolean' && !__TGPU_CODEGEN__) {
+      throw new Error('codegen disabled');
+    } else {
     const wrappedCallback = fn([u32, u32, u32])(callback as (...args: number[]) => void);
     if (getName(wrappedCallback) === undefined) {
       wrappedCallback.$name('wrappedCallback');
@@ -311,6 +314,7 @@ class WithBindingImpl implements WithBinding {
       { uniform: sizeUniform, lastValue: vec3u() },
       workgroupSize,
     );
+    }
   }
 
   pipe(transform: (cfg: Configurable) => Configurable): WithBinding {
