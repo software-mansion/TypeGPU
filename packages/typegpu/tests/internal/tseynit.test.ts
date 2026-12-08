@@ -555,5 +555,15 @@ describe('ast to JS transformation', () => {
 
       expect(stringifyNode(node)).toBe('const { position, velocity: vel } = particle;');
     });
+
+    it('handles assignment patterns', () => {
+      const node: tinyest.AssignmentPattern = [
+        N.assignmentPattern,
+        'scale',
+        [N.numericLiteral, '2'],
+      ];
+
+      expect(stringifyNode(node)).toBe('scale = 2');
+    });
   });
 });

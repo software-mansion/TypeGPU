@@ -28,8 +28,8 @@ function stringifyPattern(binding: tinyest.Pattern): string {
   }
 
   const props = binding[1].map(([name, element]) => {
-    const str = stringifyPattern(element);
-    return !tinyest.isObjectPattern(element) && name === str ? name : `${name}: ${str}`;
+    const str = tinyest.unwrapId(element);
+    return name === str ? name : `${name}: ${str}`;
   });
 
   return `{ ${props.join(', ')} }`;

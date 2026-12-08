@@ -688,10 +688,10 @@ describe('object destructuring', () => {
           id: i32,
         }
 
-        fn fromParam(ptr: ptr<function, Point>) -> i32 {
-          let whole = (&(*ptr));
-          let pos = (&(*ptr).pos);
-          let id = (*ptr).id;
+        fn fromParam(ptr_1: ptr<function, Point>) -> i32 {
+          let whole = (&(*ptr_1));
+          let pos = (&(*ptr_1).pos);
+          let id = (*ptr_1).id;
           (*pos).x += id;
           return (*whole).pos.x;
         }"

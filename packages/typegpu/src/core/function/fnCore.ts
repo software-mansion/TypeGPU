@@ -1,11 +1,4 @@
-import {
-  unwrapId,
-  isObjectPattern,
-  stripSourceMap,
-  type Block,
-  type SourceMap,
-  isIdentifier,
-} from 'tinyest';
+import { unwrapId, stripSourceMap, type Block, type SourceMap, isIdentifier } from 'tinyest';
 import { getAttributesString } from '../../data/attributes.ts';
 import { undecorate } from '../../data/dataTypes.ts';
 import { type ResolvedSnippet, snip } from '../../data/snippet.ts';

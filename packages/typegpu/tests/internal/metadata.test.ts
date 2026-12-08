@@ -155,6 +155,12 @@ describe('meta', () => {
       const identifier: tinyest.Identifier = [NODE.identifier, 'mapped'];
       const pattern: tinyest.ObjectPattern = [NODE.objectPattern, [['position', 'pos']]];
       const emptyPattern: tinyest.ObjectPattern = [NODE.objectPattern, []];
+      const defaultParam: tinyest.AssignmentPattern = [
+        NODE.assignmentPattern,
+        'scale',
+        [NODE.numericLiteral, '2'],
+      ];
+      const legacyDefault: tinyest.Expression = [NODE.numericLiteral, '3'];
       const body: tinyest.Block = [
         NODE.block,
         [[NODE.const, [NODE.identifier, 'local'], [NODE.numericLiteral, '1']]],
@@ -167,10 +173,12 @@ describe('meta', () => {
           params: [
             'plain',
             { type: 'i', name: 'legacy' },
+            { type: 'i', name: 'legacyWithDefault', default: legacyDefault },
             identifier,
             { type: 'd', props: [{ name: 'x', alias: 'first' }] },
             pattern,
             emptyPattern,
+            defaultParam,
           ],
           body,
         },
@@ -182,14 +190,17 @@ describe('meta', () => {
       expect(normalized.ast.params).toStrictEqual([
         'plain',
         'legacy',
+        [NODE.assignmentPattern, 'legacyWithDefault', legacyDefault],
         identifier,
         [NODE.objectPattern, [['x', 'first']]],
         pattern,
         emptyPattern,
+        defaultParam,
       ]);
-      expect(normalized.ast.params[2]).toBe(identifier);
-      expect(normalized.ast.params[4]).toBe(pattern);
-      expect(normalized.ast.params[5]).toBe(emptyPattern);
+      expect(normalized.ast.params[3]).toBe(identifier);
+      expect(normalized.ast.params[5]).toBe(pattern);
+      expect(normalized.ast.params[6]).toBe(emptyPattern);
+      expect(normalized.ast.params[7]).toBe(defaultParam);
       expect(normalized.ast.body).toBe(body);
       expect(meta).toStrictEqual(original);
     });

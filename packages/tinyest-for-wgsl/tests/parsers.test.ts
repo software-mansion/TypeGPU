@@ -99,9 +99,9 @@ describe('transpileBabelFn and transpileAcornFn', () => {
       const { params, body, externalNames } = transpileFn(p('(a, b = 2, c = e) => a + b + c'));
 
       expect(params).toStrictEqual([
-        { type: 'i', name: 'a' },
-        { type: 'i', name: 'b', default: [5, '2'] },
-        { type: 'i', name: 'c', default: 'e' },
+        'a',
+        [NodeTypeCatalog.assignmentPattern, 'b', [5, '2']],
+        [NodeTypeCatalog.assignmentPattern, 'c', 'e'],
       ]);
       expect(JSON.stringify(body)).toMatchInlineSnapshot(
         `"[0,[[10,[1,[1,"a","+","b"],"+","c"]]]]"`,
@@ -120,10 +120,7 @@ describe('transpileBabelFn and transpileAcornFn', () => {
     dualTest((p, transpileFn) => {
       const { params, externalNames } = transpileFn(p('(a, b = a) => a + b'));
 
-      expect(params).toStrictEqual([
-        { type: 'i', name: 'a' },
-        { type: 'i', name: 'b', default: 'a' },
-      ]);
+      expect(params).toStrictEqual(['a', [NodeTypeCatalog.assignmentPattern, 'b', 'a']]);
       expect(externalNames).toMatchInlineSnapshot(`Map {}`);
     }),
   );
@@ -134,8 +131,8 @@ describe('transpileBabelFn and transpileAcornFn', () => {
       const { params, externalNames } = transpileFn(p('(a = b, b = 1) => a + b'));
 
       expect(params).toStrictEqual([
-        { type: 'i', name: 'a', default: 'b' },
-        { type: 'i', name: 'b', default: [5, '1'] },
+        [NodeTypeCatalog.assignmentPattern, 'a', 'b'],
+        [NodeTypeCatalog.assignmentPattern, 'b', [5, '1']],
       ]);
       // Just like in JS, 'b' isn't in scope yet when the default value of 'a' is evaluated.
       expect(externalNames).toMatchInlineSnapshot(`
@@ -576,7 +573,7 @@ describe('transpileBabelFn and transpileAcornFn', () => {
     'rejects unsupported destructuring patterns in parameters',
     dualTest((parse, transpileFn) => {
       expect(() => transpileFn(parse(`({ nested: { value } }) => {}`))).toThrow(
-        'Only basic object destructuring is currently supported.',
+        'Only basic object destructuring is supported.',
       );
       expect(() => transpileFn(parse(`([value]) => {}`))).toThrow(
         'Unsupported function parameter type(s): ArrayPattern',
@@ -602,7 +599,7 @@ describe('transpileBabelFn and transpileAcornFn', () => {
               const ${pattern} = source;
             }`),
           ),
-        ).toThrow('Only basic object destructuring is currently supported.');
+        ).toThrow('Only basic object destructuring is supported.');
       }
     }),
   );

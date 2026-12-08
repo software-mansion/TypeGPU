@@ -59,16 +59,23 @@ export const noUnsupportedSyntax = createRule({
         if (!directives.getEnclosingTypegpuFunction()) {
           return;
         }
+        const isFunctionParam = [
+          'ArrowFunctionExpression',
+          'FunctionExpression',
+          'FunctionDeclaration',
+        ].includes(node.parent.type);
+
         // Default values for plain identifier parameters are supported;
-        // defaults inside destructuring patterns are not.
-        const isDefaultedIdentifierParam =
-          (node.parent.type === 'ArrowFunctionExpression' ||
-            node.parent.type === 'FunctionExpression' ||
-            node.parent.type === 'FunctionDeclaration') &&
-          node.left.type === 'Identifier';
-        if (!isDefaultedIdentifierParam) {
-          report(node, 'assignment pattern (destructuring default)');
+        // defaults inside destructuring patterns or on destructured parameters are not.
+        if (isFunctionParam && node.left.type === 'Identifier') {
+          return;
         }
+        report(
+          node,
+          isFunctionParam
+            ? 'default value for destructured parameter'
+            : 'default value in destructuring',
+        );
       },
 
       AwaitExpression(node) {

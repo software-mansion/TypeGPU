@@ -85,7 +85,9 @@ function normalizeParameter(param: FuncParameter | LegacyFuncParameter): FuncPar
   }
 
   if (param.type === 'i') {
-    return param.name;
+    return param.default !== undefined
+      ? [NodeTypeCatalog.assignmentPattern, param.name, param.default]
+      : param.name;
   }
 
   return [

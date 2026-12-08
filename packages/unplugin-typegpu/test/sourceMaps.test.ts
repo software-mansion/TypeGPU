@@ -203,14 +203,9 @@ describe('source maps', () => {
               }), {
             v: 2,
             name: "fn",
-<<<<<<< HEAD
             ast: {"params":["argument"],"body":[-1,5,38,[0,[[-1,7,8,[13,[-1,7,14,[9,"variable"]],[-1,7,25,[5,"3"]]]],[-1,8,8,[10,[-1,8,15,[1,[-1,8,15,[1,[-1,8,15,[9,"external.n"]],"+",[-1,8,28,[9,"argument"]]]],"+",[-1,8,39,[9,"variable"]]]]]]]]]},
-            externals: {"external.n":() => external.n}
-=======
-            ast: {"params":[{"type":"i","name":"argument"}],"body":[-1,5,38,[0,[[-1,7,8,[13,[-1,7,14,[9,"variable"]],[-1,7,25,[5,"3"]]]],[-1,8,8,[10,[-1,8,15,[1,[-1,8,15,[1,[-1,8,15,[9,"external.n"]],"+",[-1,8,28,[9,"argument"]]]],"+",[-1,8,39,[9,"variable"]]]]]]]]]},
             externals: {"external.n":() => external.n},
             filename: "\\u0000virtual:code"
->>>>>>> origin/main
           }) && $.f)({}));
 
         export { fn };

@@ -348,20 +348,17 @@ describe('obfuscate', () => {
 
     expect(params).toMatchInlineSnapshot(`
       [
-        {
-          "name": "a",
-          "type": "i",
-        },
-        {
-          "default": [
+        "a",
+        [
+          109,
+          "b",
+          [
             1,
             "a",
             "*",
             "c",
           ],
-          "name": "b",
-          "type": "i",
-        },
+        ],
       ]
     `);
     expect(stringifyNode(body)).toMatchInlineSnapshot(`
