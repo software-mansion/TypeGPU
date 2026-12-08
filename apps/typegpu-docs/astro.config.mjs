@@ -326,7 +326,13 @@ export default defineConfig({
       'process.env.NODE_DEBUG_NATIVE': '""',
     },
     optimizeDeps: {
-      exclude: ['@rolldown/browser'],
+      // Pre-bundling 'runntime' would inline a second copy of the workspace 'typegpu' into it.
+      exclude: ['@rolldown/browser', 'runntime'],
+      include: [
+        'runntime > @huggingface/tokenizers',
+        'runntime > js-tiktoken/lite',
+        'runntime > js-tiktoken/ranks/o200k_base',
+      ],
     },
     // Allowing query params, for invalidation
     plugins: [
