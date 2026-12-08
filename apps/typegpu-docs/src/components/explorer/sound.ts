@@ -413,29 +413,6 @@ class TraceSynth {
       this.#schedule(osc, time, time + decay + 0.05);
     }
   }
-
-  /** A quick run along the scale, like a pluck dragged across strings. */
-  run(degrees: number[], { gap = 0.055, delay = 0 }: { gap?: number; delay?: number } = {}) {
-    const audio = this.#ready();
-    if (!audio) return;
-    const { ctx, master, room } = audio;
-    degrees.forEach((degree, index) => {
-      const time = ctx.currentTime + delay + index * gap;
-      const last = index === degrees.length - 1;
-      const osc = ctx.createOscillator();
-      osc.type = 'triangle';
-      osc.frequency.value = scaleNote(degree);
-      const envelope = ctx.createGain();
-      const decay = last ? 0.9 : 0.22;
-      envelope.gain.setValueAtTime(0, time);
-      envelope.gain.linearRampToValueAtTime(last ? 0.12 : 0.08, time + 0.003);
-      envelope.gain.exponentialRampToValueAtTime(0.0001, time + decay);
-      osc.connect(envelope);
-      envelope.connect(master);
-      envelope.connect(room);
-      this.#schedule(osc, time, time + decay + 0.05);
-    });
-  }
 }
 
 let instance: TraceSynth | undefined;

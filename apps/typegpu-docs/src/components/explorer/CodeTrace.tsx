@@ -1,5 +1,6 @@
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { GlassLayer } from './GlassLayer.tsx';
 import type { TraceFunction, TraceNode } from './trace.ts';
 import type { Range } from './sourcePositions.ts';
 import type { TraceStruct } from './types.ts';
@@ -328,7 +329,7 @@ export default function CodeTrace({
       const comptime = node.kind === 'expression' && COMPTIME_OUTPUT.test(node.output);
       if (comptime) classes.push('comptime');
       return (
-        <span key={node.id} data-node={node.id} className={classes.join(' ')}>
+        <span key={node.id} data-node={node.id} data-kind={node.kind} className={classes.join(' ')}>
           {comptime
             ? source.slice(start, end)
             : withPlaceholders(
@@ -357,7 +358,7 @@ export default function CodeTrace({
     parts.push(source.slice(cursor, end));
     classes.push('pending');
     return (
-      <span key={node.id} data-node={node.id} className={classes.join(' ')}>
+      <span key={node.id} data-node={node.id} data-kind={node.kind} className={classes.join(' ')}>
         {parts}
       </span>
     );
@@ -583,12 +584,16 @@ export default function CodeTrace({
     }
     const focused = frames.get(fn.id);
     if (focused) {
+      // A copied canvas comes out blank, so the copy falls back to the flat highlight.
+      const snapshot = focused.cloneNode(true) as HTMLElement;
+      snapshot.classList.remove('glass');
+      snapshot.querySelector('.glass-layer')?.remove();
       previous.current = {
         focus: fn.id,
         callers: ids,
         tops: new Map([...frames].map(([id, element]) => [id, codeTopOf(element)])),
         snapshot: {
-          element: focused.cloneNode(true) as HTMLElement,
+          element: snapshot,
           top: topOf(focused),
           width: focused.offsetWidth,
         },
@@ -721,6 +726,7 @@ export default function CodeTrace({
             }}
             onMouseLeave={() => setHover(undefined)}
           >
+            <GlassLayer host={wrapper} complete={root.step <= step} />
             {externals.length + usedStructs.length > 0 && (
               <div className="resources" aria-label="External resources">
                 {externals.map((name) => {

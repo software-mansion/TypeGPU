@@ -143,10 +143,6 @@ export default function TraceView({
     // Whatever was queued for the previous step, like the rest of a pulse, is cut short.
     sound.interrupt();
     if (sound.muted) return;
-    if (step === 0) {
-      sound.run([4, 2, 0], { gap: 0.04 });
-      return;
-    }
     if (Math.abs(step - from) > 1 || step < from) {
       // Scrubbing and stepping back sound just like stepping forward over an expression.
       sound.click(STEP_CLICK);
@@ -198,7 +194,6 @@ export default function TraceView({
         sound.click({ ...STEP_CLICK, pitch: STEP_CLICK.pitch * 1.06 ** Math.min(nesting, 6) });
       }
     }
-    if (step === total) sound.run([0, 1, 2, 3, 4, 5, 7], { delay: 0.3 });
   }, [step]);
 
   const seek = (value: number) => {

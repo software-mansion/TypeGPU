@@ -1,0 +1,381 @@
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { d } from 'typegpu';
+import {
+  glassRoot,
+  createGlass,
+  MAX_BLOCKS,
+  MAX_GLOWS,
+  type BlockValue,
+  type Glass,
+} from './glass.ts';
+
+interface Box {
+  cx: number;
+  cy: number;
+  hw: number;
+  hh: number;
+}
+
+/** A box to cover, and the layer it melts within. */
+interface Target extends Box {
+  layer: string;
+  grow?: number;
+}
+
+interface Block {
+  current: Box;
+  target: Box;
+  layer: string;
+  born: number;
+  /** When it started shrinking away, once its code is no longer generated. */
+  dying?: number;
+  /** How long it takes to grow in, in seconds. */
+  grow: number;
+}
+
+const GROW = 0.14;
+const SHRINK = 0.12;
+/** How long fresh glass stays frosted, in seconds. */
+const FROST = 0.35;
+const HULL = 'hull';
+
+/**
+ * Clear, colourless glass: near-white on a light page, plum-grey on a dark one. `ink` is what it
+ * deepens to where you look through more of it.
+ */
+const GLASS = {
+  light: {
+    tint: d.vec3f(0.985, 0.98, 0.99),
+    ink: d.vec3f(0.55, 0.5, 0.57),
+    glow: d.vec3f(0.5, 0.5, 0.52),
+  },
+  dark: {
+    tint: d.vec3f(0.23, 0.21, 0.25),
+    ink: d.vec3f(0.55, 0.5, 0.58),
+    glow: d.vec3f(1, 1, 1),
+  },
+};
+
+const smoothstep = (edge0: number, edge1: number, x: number) => {
+  const t = Math.min(Math.max((x - edge0) / (edge1 - edge0), 0), 1);
+  return t * t * (3 - 2 * t);
+};
+/** Settles without overshooting, so the glass reads as rigid rather than springy. */
+const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
+
+const probe = typeof document !== 'undefined' ? document.createElement('canvas') : undefined;
+/** Any CSS colour, as linear-ish 0..1 RGB. */
+function parseColor(value: string): [number, number, number] | undefined {
+  const ctx = probe?.getContext('2d', { willReadFrequently: true });
+  if (!ctx || !value) return undefined;
+  ctx.clearRect(0, 0, 1, 1);
+  ctx.fillStyle = '#000';
+  ctx.fillStyle = value;
+  ctx.fillRect(0, 0, 1, 1);
+  const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+  return [r / 255, g / 255, b / 255];
+}
+
+class GlassScene {
+  blocks = new Map<string, Block>();
+  size = { width: 0, height: 0 };
+  origin = { x: 0, y: 0 };
+  dark = false;
+  /** Boxes around the selected generated code; kept while the glow fades out. */
+  #glows: Box[] = [];
+  #glowAmount = 0;
+  #glowTarget = 0;
+  #frame = 0;
+  #last = 0;
+  #disposed = false;
+  /** Small numbers for layer keys, which the shader compares. */
+  #layers = new Map<string, number>();
+
+  constructor(
+    readonly glass: Glass,
+    readonly canvas: HTMLCanvasElement,
+  ) {}
+
+  /** Replaces what should be covered in glass; blocks that are no longer wanted shrink away. */
+  update(targets: Map<string, Target>) {
+    const now = performance.now() / 1000;
+    for (const [key, target] of targets) {
+      const block = this.blocks.get(key);
+      if (block && block.dying === undefined) {
+        block.target = target;
+        block.layer = target.layer;
+      } else {
+        this.blocks.set(key, {
+          current: block?.current ?? target,
+          target,
+          layer: target.layer,
+          born: now,
+          grow: target.grow ?? GROW,
+        });
+      }
+    }
+    for (const [key, block] of this.blocks) {
+      if (!targets.has(key) && block.dying === undefined) block.dying = now;
+    }
+    this.wake();
+  }
+
+  /** Glows around these boxes, or fades the glow out when there are none. */
+  highlight(boxes: Box[]) {
+    const changed =
+      boxes.length !== (this.#glowTarget ? this.#glows.length : 0) ||
+      boxes.some((box, index) => {
+        const old = this.#glows[index];
+        return !old || (['cx', 'cy', 'hw', 'hh'] as const).some((prop) => box[prop] !== old[prop]);
+      });
+    if (!changed) return;
+    if (boxes.length) {
+      // A new selection lights up from scratch rather than sliding over from the old one.
+      if (this.#glowTarget) this.#glowAmount = 0;
+      this.#glows = boxes;
+    }
+    this.#glowTarget = boxes.length ? 1 : 0;
+    this.wake();
+  }
+
+  resize(width: number, height: number) {
+    if (width === this.size.width && height === this.size.height) return;
+    this.size = { width, height };
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Very long functions would otherwise exceed the largest texture a device can render to.
+    const scale = Math.min(dpr, 8192 / Math.max(width, height, 1));
+    this.canvas.width = Math.max(1, Math.round(width * scale));
+    this.canvas.height = Math.max(1, Math.round(height * scale));
+    this.wake();
+  }
+
+  wake() {
+    if (this.#frame || this.#disposed) return;
+    this.#last = performance.now() / 1000;
+    this.#frame = requestAnimationFrame(this.#tick);
+  }
+
+  dispose() {
+    this.#disposed = true;
+    cancelAnimationFrame(this.#frame);
+    this.glass.destroy();
+  }
+
+  #tick = () => {
+    this.#frame = 0;
+    const now = performance.now() / 1000;
+    const dt = Math.min(now - this.#last, 0.1);
+    this.#last = now;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const follow = reduced ? 1 : 1 - Math.exp(-dt * 40);
+
+    let busy = false;
+    const values: (BlockValue & { order: number })[] = [];
+    for (const [key, block] of this.blocks) {
+      const age = reduced ? Infinity : now - block.born;
+      let scale = 0.7 + 0.3 * easeOutCubic(Math.min(age / block.grow, 1));
+      if (block.dying !== undefined) {
+        const gone = reduced ? 1 : (now - block.dying) / SHRINK;
+        if (gone >= 1) {
+          this.blocks.delete(key);
+          continue;
+        }
+        scale *= 1 - gone;
+        busy = true;
+      }
+      const { current, target } = block;
+      let moving = false;
+      for (const prop of ['cx', 'cy', 'hw', 'hh'] as const) {
+        const delta = target[prop] - current[prop];
+        current[prop] += delta * follow;
+        if (Math.abs(delta) > 0.05) moving = true;
+      }
+      if (moving || age < Math.max(block.grow, FROST)) busy = true;
+      if (values.length >= MAX_BLOCKS) continue;
+
+      // Blocks reach across to the lines around them right away, and fuse with them.
+      const hw = Math.max(current.hw + 4, 0) * scale;
+      const hh = Math.max(current.hh + 6, 0) * scale;
+      let layer = this.#layers.get(block.layer);
+      if (layer === undefined) {
+        layer = this.#layers.size;
+        this.#layers.set(block.layer, layer);
+      }
+      values.push({
+        order: layer,
+        box: d.vec4f(current.cx, current.cy, hw, hh),
+        shape: d.vec4f(Math.min(3, hh, hw), 8, 1 - smoothstep(0, FROST, age), layer),
+      });
+    }
+    const glowStep = reduced ? 1 : dt / 0.18;
+    this.#glowAmount += Math.max(
+      -glowStep,
+      Math.min(glowStep, this.#glowTarget - this.#glowAmount),
+    );
+    if (this.#glowAmount !== this.#glowTarget) busy = true;
+    const glows = this.#glows
+      .slice(0, MAX_GLOWS)
+      .map((box) => d.vec4f(box.cx, box.cy, box.hw + 4, box.hh + 6));
+
+    // The shader melts consecutive blocks of the same layer together.
+    values.sort((a, b) => a.order - b.order);
+
+    const padded = values
+      .map(({ box, shape }) => ({ box, shape }))
+      .concat(
+        Array.from({ length: MAX_BLOCKS - values.length }, () => ({
+          box: d.vec4f(-1e4, -1e4, 0, 0),
+          shape: d.vec4f(0, 1, 0, -1),
+        })),
+      );
+    this.glass.blocks.write(padded);
+    this.glass.params.write({
+      size: d.vec2f(this.size.width, this.size.height),
+      origin: d.vec2f(this.origin.x, this.origin.y),
+      tint: this.dark ? GLASS.dark.tint : GLASS.light.tint,
+      scale: 24,
+      ink: this.dark ? GLASS.dark.ink : GLASS.light.ink,
+      dark: this.dark ? 1 : 0,
+      count: Math.min(values.length, MAX_BLOCKS),
+      glow: this.dark ? GLASS.dark.glow : GLASS.light.glow,
+      glowAmount: this.#glowAmount,
+      glowCount: this.#glowAmount > 0 ? glows.length : 0,
+    });
+    this.glass.glows.write(
+      glows.concat(
+        Array.from({ length: MAX_GLOWS - glows.length }, () => d.vec4f(-1e4, -1e4, 0, 0)),
+      ),
+    );
+    this.glass.draw();
+    if (busy) this.wake();
+  };
+}
+
+/**
+ * Renders generated code in `host` as glass, by measuring its generated spans after every
+ * render. Toggles the `glass` class on `host` once it's running, so the flat highlight can
+ * step aside; without WebGPU nothing changes.
+ */
+export function GlassLayer({
+  host,
+  complete,
+}: {
+  host: RefObject<HTMLElement | null>;
+  /** Whether the whole function has been generated, which joins it into a single slab. */
+  complete: boolean;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const scene = useRef<GlassScene>(undefined);
+  const measure = useRef<() => void>(() => {});
+
+  measure.current = () => {
+    const element = host.current;
+    const glass = scene.current;
+    if (!element || !glass) return;
+    const box = element.getBoundingClientRect();
+    glass.resize(element.offsetWidth, element.offsetHeight);
+
+    const styles = getComputedStyle(element);
+    const surface = parseColor(styles.getPropertyValue('--surface').trim());
+    if (surface) glass.dark = surface[0] + surface[1] + surface[2] < 1.5;
+    const source = element.querySelector('.code-trace-source');
+    if (source) {
+      const rect = source.getBoundingClientRect();
+      glass.origin = {
+        x: rect.left - box.left + parseFloat(getComputedStyle(source).paddingLeft || '0'),
+        y: rect.top - box.top,
+      };
+    }
+
+    const targets = new Map<string, Target>();
+    let hull: { left: number; top: number; right: number; bottom: number } | undefined;
+    let hullLayer = '';
+    for (const node of element.querySelectorAll<HTMLElement>(
+      '.code-trace-source .code-node.resolved:not(.comptime)',
+    )) {
+      // Only the outermost generated code; whatever it contains is already covered.
+      if (node.parentElement?.closest('.code-node.resolved')) continue;
+      const id = node.getAttribute('data-node');
+      // Siblings melt together, but only when they're the same sort of thing: expressions with
+      // expressions, statements with statements.
+      const parent = node.parentElement?.closest('[data-node]')?.getAttribute('data-node');
+      const sort = node.dataset.kind === 'expression' || node.dataset.kind === 'parameter';
+      const layer = `${parent ?? 'top'}:${sort ? 'expression' : 'statement'}`;
+      hullLayer = layer;
+      Array.from(node.getClientRects()).forEach((rect, line) => {
+        if (rect.width < 1) return;
+        const left = rect.left - box.left;
+        const top = rect.top - box.top;
+        targets.set(`${id}:${line}`, {
+          cx: left + rect.width / 2,
+          cy: top + rect.height / 2,
+          hw: rect.width / 2,
+          hh: rect.height / 2,
+          layer,
+        });
+        hull = {
+          left: Math.min(hull?.left ?? left, left),
+          top: Math.min(hull?.top ?? top, top),
+          right: Math.max(hull?.right ?? 0, left + rect.width),
+          bottom: Math.max(hull?.bottom ?? 0, top + rect.height),
+        };
+      });
+    }
+    if (complete && hull) {
+      targets.set(HULL, {
+        cx: (hull.left + hull.right) / 2,
+        cy: (hull.top + hull.bottom) / 2,
+        hw: (hull.right - hull.left) / 2 + 4,
+        hh: (hull.bottom - hull.top) / 2 + 4,
+        layer: hullLayer,
+        grow: 0.3,
+      });
+    }
+    glass.update(targets);
+
+    const selected = element.querySelector<HTMLElement>(
+      '.code-trace-source .code-node.selected.resolved:not(.comptime)',
+    );
+    glass.highlight(
+      Array.from(selected?.getClientRects() ?? [])
+        .filter((rect) => rect.width >= 1)
+        .map((rect) => ({
+          cx: rect.left - box.left + rect.width / 2,
+          cy: rect.top - box.top + rect.height / 2,
+          hw: rect.width / 2,
+          hh: rect.height / 2,
+        })),
+    );
+  };
+
+  useLayoutEffect(() => measure.current());
+
+  useEffect(() => {
+    const element = host.current;
+    const target = canvas.current;
+    if (!element || !target) return;
+    let disposed = false;
+    const observer = new ResizeObserver(() => measure.current());
+    void glassRoot().then(async (root) => {
+      if (!root || disposed) return;
+      const glass = await createGlass(root, target);
+      if (disposed) {
+        glass.destroy();
+        return;
+      }
+      scene.current = new GlassScene(glass, target);
+      element.classList.add('glass');
+      observer.observe(element);
+      measure.current();
+    });
+    return () => {
+      disposed = true;
+      observer.disconnect();
+      element.classList.remove('glass');
+      scene.current?.dispose();
+      scene.current = undefined;
+    };
+  }, [host]);
+
+  return <canvas ref={canvas} className="glass-layer" aria-hidden="true" />;
+}
