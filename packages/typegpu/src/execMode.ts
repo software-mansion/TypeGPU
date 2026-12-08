@@ -41,11 +41,15 @@ export function provideCtx<T>(ctx: ResolutionCtx, callback: () => T): T {
   }
 
   const prevCtx = resolutionCtx;
+  const prevInsideTgpuFn = insideTgpuFn;
   resolutionCtx = ctx;
+  // A resolution started from a TypeGPU function executing on the CPU is not part of that function
+  insideTgpuFn = false;
   try {
     return callback();
   } finally {
     resolutionCtx = prevCtx;
+    insideTgpuFn = prevInsideTgpuFn;
   }
 }
 

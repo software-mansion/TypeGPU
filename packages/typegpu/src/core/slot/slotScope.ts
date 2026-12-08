@@ -1,6 +1,6 @@
-import { ComptimeResourceAccessError, MissingSlotValueError } from '../../errors.ts';
+import { MissingSlotValueError } from '../../errors.ts';
 import { $gpuValueOf } from '../../shared/symbols.ts';
-import { isLazy, isSlot, type SlotValuePair, type TgpuSlot } from './slotTypes.ts';
+import { isSlot, type SlotValuePair, type TgpuSlot } from './slotTypes.ts';
 
 export type SlotToValueMap = Map<TgpuSlot<unknown>, unknown>;
 
@@ -134,19 +134,15 @@ export class SlotScope {
   /**
    * Reads slots, and dereferences resources (constants, accessors, lazy values, ...)
    * to the values they represent. Used when executing on the CPU.
-   *
-   * @param comptimeHolder The slot or accessor being read, if read by JS executed as part of
-   *   a resolution (e.g. a lazy or comptime body). Used to point out that GPU resources should be
-   *   referenced, not read.
    */
-  getValue<T>(value: unknown, comptimeHolder?: object): T {
+  getValue<T>(value: unknown): T {
     let unwrapped = value;
 
     while (true) {
       if (isSlot(unwrapped)) {
         unwrapped = this.readSlot(unwrapped);
       } else if (isDereferenceable(unwrapped)) {
-        unwrapped = comptimeHolder ? derefAtComptime(unwrapped, comptimeHolder) : unwrapped.$;
+        unwrapped = unwrapped.$;
       } else {
         break;
       }
@@ -171,21 +167,4 @@ function isDereferenceable(value: unknown): value is { $: unknown } {
     $gpuValueOf in value &&
     '$' in value
   );
-}
-
-function derefAtComptime(value: { $: unknown }, holder: object): unknown {
-  if (isLazy(value)) {
-    // Lazy values are computed at comptime, so errors thrown while computing them are their own
-    return value.$;
-  }
-
-  try {
-    return value.$;
-  } catch (error) {
-    if (error instanceof ComptimeResourceAccessError) {
-      // Already explained by a nested slot or accessor
-      throw error;
-    }
-    throw new ComptimeResourceAccessError(holder, value, { cause: error });
-  }
 }

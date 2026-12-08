@@ -134,17 +134,48 @@ export class MissingSlotValueError extends Error {
 }
 
 /**
+ * TypeGPU resources describe themselves (e.g. `slot:name`) when stringified.
+ */
+type Describable = { toString(): string };
+
+/**
  * Thrown when JS executed as part of a resolution (e.g. a `tgpu.lazy` or `tgpu.comptime` body)
- * reads a GPU resource through a slot or accessor.
+ * reads a GPU-only resource, either directly or through a slot, accessor or lazy value.
  *
  * @category Errors
  */
 export class ComptimeResourceAccessError extends Error {
-  constructor(holder: object, resource: unknown, options?: ErrorOptions) {
-    super(
-      `Cannot read the value of '${String(holder)}' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it holds '${String(resource)}', which is only accessible on the GPU. To reference it in shader code, return '${String(holder)}' itself instead of accessing '.$'.`,
-      options,
-    );
+  /**
+   * What was read with `.$`. Either the resource itself, or a slot, accessor or lazy value
+   * whose value comes from it.
+   */
+  readonly holder: Describable;
+  /**
+   * The GPU-only resource.
+   */
+  readonly resource: Describable;
+
+  constructor(options: {
+    holder: Describable;
+    resource: Describable;
+    /**
+     * Whether the read happened inside a TypeGPU function executed at comptime.
+     */
+    insideTgpuFn: boolean;
+    cause?: unknown;
+  }) {
+    const { holder, resource, insideTgpuFn, cause } = options;
+    const reason =
+      holder === resource
+        ? `Cannot read '${String(holder)}.$' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it is only accessible on the GPU.`
+        : `Cannot read the value of '${String(holder)}' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it comes from '${String(resource)}', which is only accessible on the GPU.`;
+    const advice = insideTgpuFn
+      ? 'TypeGPU functions executed at comptime cannot access GPU resources. Call the function from shader code instead.'
+      : `To reference it in shader code, return '${String(holder)}' itself instead of accessing '.$'.`;
+
+    super(`${reason} ${advice}`, { cause });
+    this.holder = holder;
+    this.resource = resource;
 
     // Set the prototype explicitly.
     Object.setPrototypeOf(this, ComptimeResourceAccessError.prototype);
@@ -206,7 +237,20 @@ export class MissingImmediatesError extends Error {
   }
 }
 
-export class IllegalVarAccessError extends Error {
+/**
+ * Thrown when a GPU-only resource (buffer binding, variable, sampler, texture view, ...)
+ * is accessed outside of shader code.
+ */
+export class GpuOnlyAccessError extends Error {
+  constructor(msg: string) {
+    super(msg);
+
+    // Set the prototype explicitly.
+    Object.setPrototypeOf(this, GpuOnlyAccessError.prototype);
+  }
+}
+
+export class IllegalVarAccessError extends GpuOnlyAccessError {
   constructor(msg: string) {
     super(msg);
 
@@ -215,7 +259,7 @@ export class IllegalVarAccessError extends Error {
   }
 }
 
-export class IllegalBufferAccessError extends Error {
+export class IllegalBufferAccessError extends GpuOnlyAccessError {
   constructor(msg: string) {
     super(msg);
 

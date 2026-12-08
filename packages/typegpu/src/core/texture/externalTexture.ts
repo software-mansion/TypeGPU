@@ -13,6 +13,8 @@ import { inCodegenMode } from '../../execMode.ts';
 import { type ResolutionCtx, runtimeOnly, type SelfResolvable } from '../../types.ts';
 import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
 import type { Infer } from '../../shared/repr.ts';
+import { GpuOnlyAccessError } from '../../errors.ts';
+import { throwGpuOnlyAccess } from '../comptimeAccess.ts';
 
 // ----------
 // Public API
@@ -78,8 +80,12 @@ export class TgpuExternalTextureImpl implements TgpuExternalTexture, SelfResolva
       return this[$gpuValueOf];
     }
 
-    throw new Error(
-      'Direct access to texture views values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead',
+    throwGpuOnlyAccess(
+      this,
+      () =>
+        new GpuOnlyAccessError(
+          'Direct access to texture views values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead',
+        ),
     );
   }
 

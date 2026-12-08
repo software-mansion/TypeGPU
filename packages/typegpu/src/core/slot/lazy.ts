@@ -1,5 +1,5 @@
 import type { AnyData } from '../../data/dataTypes.ts';
-import { getResolutionCtx } from '../../execMode.ts';
+import { getResolutionCtx, provideSlotScope } from '../../execMode.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
 import type { GPUValueOf } from '../../shared/repr.ts';
@@ -58,9 +58,14 @@ class TgpuLazyImpl<out T> implements TgpuLazy<T> {
         },
         normalMode: {
           get() {
-            // Lazy values can only be computed during resolution (e.g. in a comptime body),
-            // where resources held by them are referenced instead of read.
-            return this.#getValue();
+            // Lazy values can only be computed during resolution (e.g. in a comptime body). Reading
+            // one there is comptime, so the value it holds is read like any other CPU value, and
+            // GPU-only resources throw. To reference such a resource instead, return the lazy itself.
+            const ctx = getResolutionCtx();
+            if (!ctx) {
+              throw new Error(`Cannot access tgpu.lazy's value outside of resolution.`);
+            }
+            return provideSlotScope((scope) => scope.getValue(ctx.unwrap(this)));
           },
         },
       },

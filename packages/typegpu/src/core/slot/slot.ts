@@ -1,4 +1,5 @@
 import { getResolutionCtx, inCodegenMode, provideSlotScope } from '../../execMode.ts';
+import { readAtComptime } from '../comptimeAccess.ts';
 import { getName, setName } from '../../shared/meta.ts';
 import type { GPUValueOf } from '../../shared/repr.ts';
 import { $gpuValueOf, $internal, $soul } from '../../shared/symbols.ts';
@@ -64,6 +65,7 @@ class TgpuSlotImpl<T> implements TgpuSlot<T> {
     // Executing JS, either on the CPU or as part of a resolution (e.g. a lazy or comptime body).
     // Both are comptime, so resources held by the slot are read like any other CPU value, and
     // GPU-only resources throw. To reference such a resource instead, return the slot itself.
-    return provideSlotScope((scope) => scope.getValue(this, getResolutionCtx() ? this : undefined));
+    const read = () => provideSlotScope((scope) => scope.getValue<GPUValueOf<T>>(this));
+    return getResolutionCtx() ? readAtComptime(this, read) : read();
   }
 }

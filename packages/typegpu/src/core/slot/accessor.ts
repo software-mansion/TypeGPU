@@ -199,14 +199,11 @@ function createUnvalidatedAccessorSnippet(accessor: AccessorBase<BaseData, unkno
  * any functions that provide the value along the way.
  */
 function getAccessorValueOnCpu(accessor: AccessorBase<BaseData, unknown>): unknown {
-  // Reading the accessor from JS executed as part of a resolution (e.g. a lazy or comptime body)
-  const comptimeHolder = getResolutionCtx() ? accessor : undefined;
-
   return provideSlotScope((scope) => {
-    let value = scope.getValue(accessor.slot, comptimeHolder);
+    let value = scope.getValue(accessor.slot);
 
     while (typeof value === 'function') {
-      value = scope.getValue(value(), comptimeHolder);
+      value = scope.getValue(value());
     }
 
     return value;
