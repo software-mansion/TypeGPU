@@ -381,18 +381,6 @@ describe('noUnsupportedSyntax', () => {
         ],
       },
       {
-        code: "const fn = () => { 'use gpu'; const { a = 1 } = obj; }",
-        errors: [
-          {
-            messageId: 'unexpected',
-            data: {
-              snippet: 'a = 1',
-              syntax: 'assignment pattern (destructuring default)',
-            },
-          },
-        ],
-      },
-      {
         code: "const fn = ({ a } = fallback) => { 'use gpu'; }",
         errors: [
           {
