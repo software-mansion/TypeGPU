@@ -68,7 +68,7 @@ const getGradient = tgpu.fn([d.f32], d.vec3f)`(t) {
 | Update as expression (`const a = i++`, `c ? a++ : b`), prefix `++i` | Postfix `i++` as its own statement |
 | `var`; several declarators (`let a = 0, b = 1`) | One `let`/`const` per statement |
 | Destructuring: array, nested, assignments, in `for`/`for...of` | Access fields explicitly, or destructure one level at a time in `const`/`let` |
-| Default or rest parameters | Pass every argument explicitly |
+| Rest parameters (`...args`) | Declare a fixed list of parameters instead |
 | Object literals without a target type (`return { a, b }` from a plain callback) | Wrap in the struct schema: `return Result({ a, b })` |
 
 ### Ternaries
@@ -121,7 +121,8 @@ const { params, items } = layout.$;
 const func = ({ x, y }: d.v2f) => { 'use gpu'; }
 ```
 
-- **Not supported:** array destructuring (`const [a, b] = ...`), nested patterns (`{ a: { b } }`), default values (`{ a = 1 }`), rest (`{ ...rest }`), computed or string-literal keys (`{ [k]: v }`, `{ 'a': v }`), destructuring assignments (`({ a } = obj)`), and destructuring in `for` / `for...of` headers.
+- **`let`:** rejects stored references (`let { pos } = particles.$[idx]`), texture/sampler handles (`let { tex } = layout.$`), and binding the same non-scalar value twice (`let { pos: a, pos: b } = makePoint()`, `let { $: whole, pos } = d.ref(...)`).
+- **Not supported:** array destructuring (`const [a, b] = ...`), nested patterns (`{ a: { b } }`), default values in patterns (`{ a = 1 }`), rest (`{ ...rest }`), computed or non-identifier keys (`{ [k]: v }`, `{ 'a': v }`, `{ 0: v }`), destructuring assignments (`({ a } = obj)`), and destructuring in `for` / `for...of` headers.
 
 ---
 

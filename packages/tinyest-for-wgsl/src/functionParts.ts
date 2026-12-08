@@ -2,7 +2,7 @@ import type * as babel from '@babel/types';
 import type * as acorn from 'acorn';
 import type { JsNode } from './types.ts';
 
-export type FunctionNode =
+type FunctionNode =
   | acorn.ArrowFunctionExpression
   | acorn.FunctionExpression
   | acorn.FunctionDeclaration
@@ -83,7 +83,7 @@ function validateFunction(functionNode: FunctionNode): void {
   }
 }
 
-export type SupportedParam =
+type SupportedParam =
   | babel.Identifier
   | acorn.Identifier
   | babel.ObjectPattern

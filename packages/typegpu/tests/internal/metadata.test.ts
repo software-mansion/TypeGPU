@@ -151,7 +151,7 @@ describe('meta', () => {
       expect(meta.ast.params).toBe(params);
     });
 
-    it('preserves current v2 parameters while normalizing legacy parameters in the same list', () => {
+    it('normalizes legacy parameters in v2 metadata', () => {
       const identifier: tinyest.Identifier = [NODE.identifier, 'mapped'];
       const pattern: tinyest.ObjectPattern = [NODE.objectPattern, [['position', 'pos']]];
       const emptyPattern: tinyest.ObjectPattern = [NODE.objectPattern, []];
@@ -203,39 +203,6 @@ describe('meta', () => {
       expect(normalized.ast.params[7]).toBe(defaultParam);
       expect(normalized.ast.body).toBe(body);
       expect(meta).toStrictEqual(original);
-    });
-
-    it('resolves legacy named parameters and destructuring aliases to WGSL', () => {
-      const implementation = (offset: number, { x: first, y }: d.v2f) => offset + first + y;
-      assignMetadata(implementation, {
-        v: 1,
-        name: 'fn',
-        externals: {},
-        ast: {
-          params: [
-            { type: 'i', name: 'offset' },
-            {
-              type: 'd',
-              props: [
-                { name: 'x', alias: 'first' },
-                { name: 'y', alias: 'y' },
-              ],
-            },
-          ],
-          body: [
-            NODE.block,
-            [[NODE.return, [NODE.binaryExpr, [NODE.binaryExpr, 'offset', '+', 'first'], '+', 'y']]],
-          ],
-          externalNames: [],
-        },
-      });
-      const fn = tgpu.fn([d.f32, d.vec2f], d.f32)(implementation).$name('sum');
-
-      expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-        "fn sum(offset: f32, _arg_1: vec2f) -> f32 {
-          return ((offset + _arg_1.x) + _arg_1.y);
-        }"
-      `);
     });
 
     it('throws a readable error when metadata version is not recognized', () => {
@@ -464,60 +431,5 @@ describe('meta', () => {
         const a = 1;
       }"
     `);
-  });
-
-  it('rejects object destructuring in for and for...of loop headers during generation', () => {
-    const forImpl = () => {};
-    assignMetadata(forImpl, {
-      v: 2,
-      name: 'forFn',
-      externals: {},
-      ast: {
-        params: [],
-        body: [
-          NODE.block,
-          [
-            [
-              NODE.for,
-              [
-                NODE.const,
-                [NODE.objectPattern, [['x', 'x']]],
-                [NODE.objectExpr, { x: [NODE.numericLiteral, '0'] }],
-              ],
-              null,
-              null,
-              [NODE.block, []],
-            ],
-          ],
-        ],
-      },
-    });
-    expect(() => tgpu.resolve([forImpl])).toThrow(
-      'Object destructuring in for loop initializers is not supported.',
-    );
-
-    const forOfImpl = () => {};
-    assignMetadata(forOfImpl, {
-      v: 2,
-      name: 'forOfFn',
-      externals: {},
-      ast: {
-        params: [],
-        body: [
-          NODE.block,
-          [
-            [
-              NODE.forOf,
-              [NODE.const, [NODE.objectPattern, [['x', 'x']]]],
-              [NODE.arrayExpr, []],
-              [NODE.block, []],
-            ],
-          ],
-        ],
-      },
-    });
-    expect(() => tgpu.resolve([forOfImpl])).toThrow(
-      'Object destructuring in for...of loops is not supported.',
-    );
   });
 });

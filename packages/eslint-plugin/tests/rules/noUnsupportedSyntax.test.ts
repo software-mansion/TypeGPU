@@ -58,7 +58,7 @@ describe('noUnsupportedSyntax', () => {
         errors: [
           {
             messageId: 'unexpected',
-            data: { snippet: 'arg = 1', syntax: 'default value in destructuring' },
+            data: { snippet: 'arg = 1', syntax: 'assignment pattern (destructuring default)' },
           },
         ],
       },
@@ -67,7 +67,7 @@ describe('noUnsupportedSyntax', () => {
         errors: [
           {
             messageId: 'unexpected',
-            data: { snippet: 'a = 1', syntax: 'default value in destructuring' },
+            data: { snippet: 'a = 1', syntax: 'assignment pattern (destructuring default)' },
           },
         ],
       },
@@ -309,7 +309,7 @@ describe('noUnsupportedSyntax', () => {
             messageId: 'unexpected',
             data: {
               snippet: '{ b: { c } } = {}',
-              syntax: 'default value in destructuring',
+              syntax: 'assignment pattern (destructuring default)',
             },
           },
           {
@@ -342,7 +342,7 @@ describe('noUnsupportedSyntax', () => {
             messageId: 'unexpected',
             data: {
               snippet: 'c = 1',
-              syntax: 'default value in destructuring',
+              syntax: 'assignment pattern (destructuring default)',
             },
           },
           {
@@ -387,7 +387,7 @@ describe('noUnsupportedSyntax', () => {
             messageId: 'unexpected',
             data: {
               snippet: 'a = 1',
-              syntax: 'default value in destructuring',
+              syntax: 'assignment pattern (destructuring default)',
             },
           },
         ],
@@ -399,7 +399,7 @@ describe('noUnsupportedSyntax', () => {
             messageId: 'unexpected',
             data: {
               snippet: '{ a } = fallback',
-              syntax: 'default value for destructured parameter',
+              syntax: 'assignment pattern (destructuring default)',
             },
           },
         ],
@@ -592,11 +592,11 @@ describe('noUnsupportedSyntax', () => {
           },
           {
             messageId: 'unexpected',
-            data: { snippet: 'a = 1', syntax: 'default value in destructuring' },
+            data: { snippet: 'a = 1', syntax: 'assignment pattern (destructuring default)' },
           },
           {
             messageId: 'unexpected',
-            data: { snippet: '[b] = []', syntax: 'default value in destructuring' },
+            data: { snippet: '[b] = []', syntax: 'assignment pattern (destructuring default)' },
           },
           {
             messageId: 'unexpected',

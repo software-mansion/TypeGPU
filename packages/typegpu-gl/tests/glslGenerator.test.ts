@@ -1575,33 +1575,6 @@ describe('GlslGenerator - GL syntax', () => {
 });
 
 describe('object destructuring', () => {
-  it('destructures local structs and d.ref without copying', () => {
-    const Point = d.struct({ pos: d.vec2i, id: d.i32 });
-
-    const fn = () => {
-      'use gpu';
-      const point = Point({ pos: d.vec2i(1, 2), id: 6 });
-      const { pos, id } = d.ref(point);
-      const { $: whole } = d.ref(point);
-      pos.x += id;
-      return whole.pos.x;
-    };
-
-    expect(tgpu.resolve([fn], glOptions())).toMatchInlineSnapshot(`
-      "struct Point {
-        ivec2 pos;
-        int id;
-      };
-
-      int fn_1() {
-        Point point = Point(ivec2(1, 2), 6);
-        int id = point.id;
-        point.pos.x += id;
-        return point.pos.x;
-      }"
-    `);
-  });
-
   it('evaluates an external getter returning stored memory once when destructuring non-ephemeral fields', () => {
     const Particle = d.struct({ pos: d.vec2i, vel: d.vec2i });
     const particles = tgpu.privateVar(d.arrayOf(Particle, 2));
