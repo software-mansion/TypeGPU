@@ -123,27 +123,28 @@ export function createOrb(root: TgpuRoot) {
       const density = 50 + P.bands.y * 30;
       const hillHeight = 0.015 + P.level * 0.05;
 
-      const silhouette = std.saturate(1 - std.fwidth(hills(std.normalize(p), t, density)) * 10);
-      const modelRadius = 1 - silhouette * (0.04 + P.level * 0.04);
+      // The outline: a unit circle with hills along its rim. It only depends on the
+      // direction from the center, so it's continuous everywhere, and dividing by it
+      // maps the bumpy blob back onto a perfect unit disk to be shaded as a sphere.
+      const dir = p / std.max(std.length(p), 0.0001);
+      const rimHills = hills(dir * 0.5, t, density);
+      const outline = 1 + rimHills * hillHeight;
+      const s = p / outline;
+      const radial = std.length(s);
 
-      // The orb is shaded as a sphere: the height of the surface under each pixel,
-      // clamped so the bulges reaching past the sphere stay well defined.
-      const onSphere = std.min(std.length(p) / modelRadius, 0.9999);
-      const normal = std.normalize(d.vec3f(p / modelRadius, std.sqrt(1 - onSphere * onSphere)));
+      const onSphere = std.min(radial, 1);
+      const normal = d.vec3f(s / std.max(radial, 1), std.sqrt(1 - onSphere * onSphere));
       const worldPos = normal + d.vec3f(0, 0, 2);
-      const projectedRadius = modelRadius / worldPos.z;
       const projected = worldPos.xy / worldPos.z;
-      const local = projected / projectedRadius;
 
       const prongs = hills(projected, t, density);
       const edge = std.saturate(1 - std.fwidth(prongs) * 10);
 
-      // Same as the length of `local` inside the sphere, and keeps growing outside of it.
-      const radial = std.max(std.length(local), std.length(p) / modelRadius);
-      const dist = radial * (1 - prongs * hillHeight);
-      const mask = std.smoothstep(std.fwidth(raw.x) * 1.5, 0, dist - 1);
-      const fresnel = std.saturate(dist ** 6);
-      const fresnelSoft = std.saturate(dist ** 3);
+      // Anti-aliased over about one pixel, measured on the outline itself.
+      const aa = std.fwidth(radial);
+      const mask = 1 - std.smoothstep(-aa, aa, radial - 1);
+      const fresnel = std.saturate(radial ** 6);
+      const fresnelSoft = std.saturate(radial ** 3);
 
       // While speaking, the palette drifts around the color wheel, and the gradient
       // over the surface spans a wider range of it.
