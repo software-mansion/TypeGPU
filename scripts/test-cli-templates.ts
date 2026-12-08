@@ -7,13 +7,15 @@
 //
 //   node scripts/test-cli-templates.ts --template vite-bare --cli <path to cli .tgz | @typegpu/cli@latest>
 //        [--tarballs <dir with packed workspace packages>]   # use the packages built from this checkout, not npm's
-//        [--serve production,dev] [--settle-ms 10000] [--known-issue <regex>]...
+//        [--serve production,dev] [--settle-ms 10000] [--known-issue [production:|dev:]<regex>]...
+//        [--skip-skills]   # pass --skip-skills to the CLI (needs a CLI that has the flag; tarball mode always passes it)
 //        [--pm npm] [--work <dir>] [--browser-tools <dir with playwright>] [--chrome /usr/bin/google-chrome]
 //        [--require-browser] [--no-browser] [--check-render] [--real-canvas]
-//        [--inject console-error|throw-after-init|invalid-wgsl|late-throw|no-device]   # self-test: plant a bug, the run must FAIL
+//        [--inject console-error|throw-after-init|invalid-wgsl|late-throw|stale-canvas-texture|no-device]   # self-test: plant a bug, the run must FAIL
 //
 // Exit code 0 = every step passed. A JSON summary is written to <work>/<template>.summary.json.
 import { spawn, spawnSync } from 'node:child_process';
+import { parseArgs } from 'node:util';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -37,11 +39,16 @@ interface Response {
   url(): string;
   status(): number;
 }
+interface Request {
+  url(): string;
+  failure(): { errorText: string } | null;
+}
 interface Page {
   addInitScript<A>(fn: (arg: A) => void, arg: A): Promise<void>;
   on(event: 'console', fn: (m: ConsoleMessage) => void): void;
   on(event: 'pageerror', fn: (e: Error) => void): void;
   on(event: 'response', fn: (r: Response) => void): void;
+  on(event: 'requestfailed', fn: (r: Request) => void): void;
   goto(url: string, options: { waitUntil: 'load'; timeout: number }): Promise<unknown>;
   waitForSelector(selector: string, options: { timeout: number }): Promise<unknown>;
   waitForTimeout(ms: number): Promise<void>;
@@ -75,23 +82,49 @@ interface Step {
   detail?: unknown;
 }
 
-const argv = process.argv.slice(2);
-const opt = (name: string): string | undefined => {
-  const i = argv.indexOf(`--${name}`);
-  return i === -1 ? undefined : argv[i + 1];
-};
-const optAll = (name: string) =>
-  argv.flatMap((a, i) => (a === `--${name}` ? [argv[i + 1] ?? ''] : []));
-const flag = (name: string) => argv.includes(`--${name}`);
-
-function usage(): never {
+function usage(message: string): never {
   console.error(
-    'usage: test-cli-templates.ts --template <name> --cli <tgz|spec> [--tarballs dir] [--pm npm] ...',
+    `${message}\nusage: test-cli-templates.ts --template <name> --cli <tgz|spec> [options], see the header`,
   );
   process.exit(2);
 }
-const template = opt('template') ?? usage();
-const cli = opt('cli') ?? usage();
+// Strict: a misspelled flag (say `--requre-browser`) must stop the run, not quietly turn a check off.
+const args = (() => {
+  try {
+    return parseArgs({
+      strict: true,
+      allowPositionals: false,
+      options: {
+        template: { type: 'string' },
+        cli: { type: 'string' },
+        tarballs: { type: 'string' },
+        serve: { type: 'string' },
+        'settle-ms': { type: 'string' },
+        'known-issue': { type: 'string', multiple: true },
+        'skip-skills': { type: 'boolean' },
+        pm: { type: 'string' },
+        work: { type: 'string' },
+        'browser-tools': { type: 'string' },
+        chrome: { type: 'string' },
+        'require-browser': { type: 'boolean' },
+        'no-browser': { type: 'boolean' },
+        'check-render': { type: 'boolean' },
+        'real-canvas': { type: 'boolean' },
+        inject: { type: 'string' },
+      },
+    }).values;
+  } catch (error) {
+    return usage(error instanceof Error ? error.message : String(error));
+  }
+})();
+const opt = (name: Exclude<keyof typeof args, 'known-issue'>) => {
+  const value = args[name];
+  return typeof value === 'string' ? value : undefined;
+};
+const flag = (name: keyof typeof args) => args[name] === true;
+
+const template = opt('template') ?? usage('--template is required');
+const cli = opt('cli') ?? usage('--cli is required');
 const pm = opt('pm') ?? 'npm';
 const tarballsDir = opt('tarballs');
 const work = path.resolve(opt('work') ?? fs.mkdtempSync(path.join(os.tmpdir(), 'tgpu-tpl-')));
@@ -102,8 +135,29 @@ const chrome = opt('chrome');
 const checkRender = flag('check-render');
 const realCanvas = flag('real-canvas') || checkRender;
 const settleMs = Number(opt('settle-ms') ?? 10_000);
+if (!Number.isFinite(settleMs) || settleMs < 0)
+  usage(`--settle-ms must be a number of milliseconds`);
 const serveModes = (opt('serve') ?? 'production,dev').split(',').filter(Boolean);
-const knownIssues = optAll('known-issue').map((s) => new RegExp(s));
+const unknownModes = serveModes.filter((m) => m !== 'production' && m !== 'dev');
+if (unknownModes.length)
+  usage(`--serve takes production and/or dev, got: ${unknownModes.join(', ')}`);
+// `--known-issue dev:<regex>` applies to the dev server only, `production:<regex>` to the production build only, a
+// bare `<regex>` to both. An entry that matches nothing in a run is reported as a warning.
+// An empty pattern would match every problem and silently turn the browser pass off, so it is rejected.
+const knownIssues = (args['known-issue'] ?? []).map((raw) => {
+  const m = /^(production|dev):(.*)$/s.exec(raw);
+  const pattern = m ? (m[2] ?? '') : raw;
+  if (!pattern.trim()) {
+    console.error(`--known-issue "${raw}" has an empty pattern`);
+    process.exit(2);
+  }
+  try {
+    return { raw, mode: m?.[1], re: new RegExp(pattern), hits: 0 };
+  } catch (error) {
+    console.error(`--known-issue "${raw}" is not a valid regex: ${String(error)}`);
+    process.exit(2);
+  }
+});
 const inject = opt('inject');
 const useBrowser = !flag('no-browser');
 const appName = `app-${template}`;
@@ -115,9 +169,16 @@ const WEBGPU_WARNING =
   /webgpu|wgsl|dawn|validation error|\[Invalid |GPU(Device|Pipeline|Shader|Buffer|Texture)/i;
 
 const steps: Step[] = [];
-let failed = false;
 
 const seconds = (since: number) => Math.round((Date.now() - since) / 100) / 10;
+
+/** Thrown to stop the run after a step has failed; the step is already recorded and printed. */
+class StepFailed extends Error {}
+
+// The CLI publishes dotfiles as `_name` and writes them as `.name` (`_package.json` becomes `package.json`). A `_name`
+// the CLI forgot to rename is listed in the scaffold note as an entry not in the template (a note, not a failure).
+const writtenName = (e: string) =>
+  e === '_package.json' ? 'package.json' : e.startsWith('_') ? `.${e.slice(1)}` : e;
 
 function run(name: string, cmd: string, args: string[], { cwd = appDir } = {}) {
   const started = Date.now();
@@ -135,15 +196,14 @@ function run(name: string, cmd: string, args: string[], { cwd = appDir } = {}) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${template} :: ${name} (${seconds(started)}s)`);
   if (!ok) {
     console.log(log.split('\n').slice(-25).join('\n'));
-    failed = true;
+    throw new StepFailed(name);
   }
-  return ok;
 }
 
-function fail(name: string, message: string) {
+function fail(name: string, message: string): never {
   steps.push({ name, ok: false, seconds: 0, detail: message });
   console.log(`FAIL ${template} :: ${name} (${message})`);
-  failed = true;
+  throw new StepFailed(name);
 }
 
 function skip(name: string, reason: string) {
@@ -151,12 +211,38 @@ function skip(name: string, reason: string) {
   console.log(`skip ${template} :: ${name} (${reason})`);
 }
 
+let passed = true;
 try {
   await main();
 } catch (error) {
-  fail('harness', `unexpected exception: ${error instanceof Error ? error.stack : String(error)}`);
+  passed = false;
+  if (!(error instanceof StepFailed)) {
+    const stack = error instanceof Error ? error.stack : String(error);
+    steps.push({
+      name: 'harness',
+      ok: false,
+      seconds: 0,
+      detail: `unexpected exception: ${stack}`,
+    });
+    console.log(`FAIL ${template} :: harness (unexpected exception: ${stack})`);
+  }
 }
-finish();
+// Only after a pass: a failed run stops early, so an issue may be unseen just because its step never ran.
+if (passed) warnAboutUnseenKnownIssues();
+finish(passed);
+
+function warnAboutUnseenKnownIssues() {
+  const ranBrowser = steps.some((s) => s.name.startsWith('browser-') && !s.skipped);
+  const stale = knownIssues.filter(
+    (k) => k.hits === 0 && (k.mode === undefined || serveModes.includes(k.mode)),
+  );
+  // A warning, not a failure: an intermittent issue is not seen on every run.
+  if (ranBrowser && stale.length) {
+    const message = `known issue not seen in this run, remove it if it is fixed: ${stale.map((k) => k.raw).join(', ')}`;
+    steps.push({ name: 'known-issues', ok: true, seconds: 0, detail: message });
+    console.log(`${process.env.GITHUB_ACTIONS ? '::warning::' : 'note '}${template} :: ${message}`);
+  }
+}
 
 async function main() {
   // 1. scaffold with the CLI
@@ -166,37 +252,32 @@ async function main() {
   const cliPrefix = path.join(work, '_cli');
   const cliDir = path.join(cliPrefix, 'node_modules/@typegpu/cli');
   fs.rmSync(cliPrefix, { recursive: true, force: true });
-  if (
-    !run('install-cli', 'npm', ['install', '--prefix', cliPrefix, '--no-audit', '--no-fund', cli], {
-      cwd: work,
-    })
-  ) {
-    return;
-  }
+  run('install-cli', 'npm', ['install', '--prefix', cliPrefix, '--no-audit', '--no-fund', cli], {
+    cwd: work,
+  });
   const templateDir = path.join(cliDir, 'templates', `template-${template}`);
   if (!fs.existsSync(templateDir)) {
     // The template list comes from this checkout; a template added since the last release is not published yet.
     if (!tarballsDir) return skip('scaffold', `template-${template} is not in ${cli} yet`);
-    return fail('scaffold', `template-${template} is not in the CLI package`);
+    fail('scaffold', `template-${template} is not in the CLI package`);
   }
-  if (
-    !run(
-      'scaffold',
-      'node',
-      [
-        path.join(cliDir, 'dist/index.js'),
-        appName,
-        '--template',
-        template,
-        '--package-manager',
-        pm,
-        '-y',
-      ],
-      { cwd: work },
-    )
-  ) {
-    return;
-  }
+  run(
+    'scaffold',
+    'node',
+    [
+      path.join(cliDir, 'dist/index.js'),
+      appName,
+      '--template',
+      template,
+      '--package-manager',
+      pm,
+      '-y',
+      // The skills step downloads the skill from GitHub at the tag of the packed typegpu version, which does not
+      // exist yet on a version-bump PR. The published CLI is still tested with it.
+      ...(tarballsDir || flag('skip-skills') ? ['--skip-skills'] : []),
+    ],
+    { cwd: work },
+  );
 
   // `-y` also runs `npx skills add ...`. On a machine with no coding agent detected (a clean CI runner) that installs
   // the skill for ALL agents. `oxfmt --check` rejects the non-hidden `agent/` folder, so the KNOWN outputs of that
@@ -204,15 +285,9 @@ async function main() {
   // can still break `check` and be noticed.
   {
     const knownSkillsOutput = new Set(['.agents', '.claude', 'agent', 'skills-lock.json']);
-    const renamed: Record<string, string> = {
-      _gitignore: '.gitignore',
-      _zed: '.zed',
-      _vscode: '.vscode',
-      _nvmrc: '.nvmrc',
-      '_oxfmtrc.json': '.oxfmtrc.json',
-      '_package.json': 'package.json',
-    };
-    const expected = new Set(fs.readdirSync(templateDir).map((e) => renamed[e] ?? e));
+    // Written by the CLI itself (agent rules), not by the skills step: kept and checked like any template file.
+    const cliOutput = ['AGENTS.md', 'CLAUDE.md'];
+    const expected = new Set([...fs.readdirSync(templateDir).map(writtenName), ...cliOutput]);
     const extra = fs.readdirSync(appDir).filter((e) => !expected.has(e));
     const removed = extra.filter((e) => knownSkillsOutput.has(e));
     const unknown = extra.filter((e) => !knownSkillsOutput.has(e));
@@ -229,14 +304,29 @@ async function main() {
       'console-error': "\nconsole.error('injected by --inject');\n",
       'throw-after-init': "\nthrow new Error('injected after init');\n",
       'invalid-wgsl': "\nroot.device.createShaderModule({ code: 'this is not wgsl' });\n",
-      'late-throw': "\nsetTimeout(() => {\n  throw new Error('injected late');\n}, 6000);\n",
+      // Thrown after the first frames, but well inside the settle window even on a slow runner.
+      'late-throw': "\nsetTimeout(() => {\n  throw new Error('injected late');\n}, 3000);\n",
+      // Keeps the canvas texture of the first frame and renders to it 2 s later: a real canvas has destroyed it by
+      // then, and so must the stand-in canvas texture.
+      'stale-canvas-texture':
+        "\nconst staleTexture = canvas.getContext('webgpu')?.getCurrentTexture();\n" +
+        'setTimeout(() => {\n' +
+        '  if (!staleTexture) return;\n' +
+        '  const encoder = root.device.createCommandEncoder();\n' +
+        '  encoder\n' +
+        '    .beginRenderPass({\n' +
+        "      colorAttachments: [{ view: staleTexture.createView(), loadOp: 'clear', storeOp: 'store' }],\n" +
+        '    })\n' +
+        '    .end();\n' +
+        '  root.device.queue.submit([encoder.finish()]);\n' +
+        '}, 2000);\n',
       // The app does nothing at all: no errors, but no WebGPU device either.
       'no-device': 'export {};\n',
     };
     const snippet = snippets[inject];
     const entry = path.join(appDir, 'src/main.ts');
     if (!snippet || !fs.existsSync(entry))
-      return fail('inject', `cannot inject "${inject}" into ${template}`);
+      fail('inject', `cannot inject "${inject}" into ${template}`);
     if (inject === 'no-device') fs.writeFileSync(entry, snippet);
     else fs.appendFileSync(entry, snippet);
     steps.push({ name: 'inject', ok: true, seconds: 0, detail: inject });
@@ -248,7 +338,7 @@ async function main() {
   let tarballNames = new Set<string>();
   if (tarballsDir) {
     if (pm !== 'npm') {
-      return fail(
+      fail(
         'use-tarballs',
         `tarball mode writes npm "overrides" and supports --pm npm only (got ${pm})`,
       );
@@ -258,13 +348,13 @@ async function main() {
     for (const f of fs.readdirSync(tarballsDir).filter((f) => f.endsWith('.tgz'))) {
       const tgz = path.resolve(tarballsDir, f);
       const r = spawnSync('tar', ['-xOzf', tgz, 'package/package.json'], { encoding: 'utf8' });
-      if (r.status !== 0) return fail('use-tarballs', `cannot read ${f}`);
+      if (r.status !== 0) fail('use-tarballs', `cannot read ${f}`);
       tarballs[(JSON.parse(r.stdout) as { name: string }).name] = tgz;
     }
     tarballNames = new Set(Object.keys(tarballs));
     for (const required of ['typegpu', 'unplugin-typegpu']) {
       if (!tarballNames.has(required))
-        return fail('use-tarballs', `no tarball for ${required} in ${tarballsDir}`);
+        fail('use-tarballs', `no tarball for ${required} in ${tarballsDir}`);
     }
     const pkg = JSON.parse(originalPackageJson) as {
       dependencies?: Record<string, string>;
@@ -285,7 +375,7 @@ async function main() {
   }
 
   // 3. install; then check, build, types
-  if (!run('install', pm, ['install'])) return;
+  run('install', pm, ['install']);
   // Put the template's own package.json back so that `check` (oxfmt) sees exactly what the CLI generated;
   // node_modules already point at the tarballs.
   if (originalPackageJson !== undefined) fs.writeFileSync(packageJsonPath, originalPackageJson);
@@ -307,10 +397,7 @@ async function main() {
     console.log(
       `${ok ? 'ok  ' : 'FAIL'} ${template} :: tarballs-in-use (${fromFile} packages from files; from the registry: ${fromRegistry.join(', ') || 'none'})`,
     );
-    if (!ok) {
-      failed = true;
-      return;
-    }
+    if (!ok) throw new StepFailed('tarballs-in-use');
   }
   const scripts =
     (JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as { scripts?: Record<string, string> })
@@ -331,7 +418,7 @@ async function main() {
       skip(name, `no "${name}" script in this template`);
       continue;
     }
-    if (!run(name, pm, ['run', name])) return;
+    run(name, pm, ['run', name]);
     if (name === 'build') {
       const after = snapshot();
       const changed = Object.keys(before).filter((e) => e in after && before[e] !== after[e]);
@@ -350,13 +437,9 @@ async function main() {
     const script = mode === 'dev' ? 'dev' : ['preview', 'start'].find((s) => s in scripts);
     const command = script === undefined ? undefined : scripts[script];
     if (script === undefined || command === undefined) {
-      return fail(
-        `serve-${mode}`,
-        `no script to serve the ${mode} build ("dev", "preview" or "start")`,
-      );
+      fail(`serve-${mode}`, `no script to serve the ${mode} build ("dev", "preview" or "start")`);
     }
     await serveAndCheck(mode, script, command.trim().startsWith('vite'));
-    if (failed) return;
   }
 }
 
@@ -372,9 +455,9 @@ function freePort() {
   });
 }
 
-async function waitForHttp(url: string, ms: number) {
+async function waitForHttp(url: string, ms: number, alive: () => boolean) {
   const end = Date.now() + ms;
-  while (Date.now() < end) {
+  while (Date.now() < end && alive()) {
     try {
       // The deadline also bounds a server that accepts the connection but never answers.
       const res = await fetch(url, { signal: AbortSignal.timeout(Math.max(end - Date.now(), 1)) });
@@ -399,10 +482,23 @@ async function serveAndCheck(mode: string, script: string, viteCli: boolean) {
     stdio: ['ignore', out, out],
     detached: true,
   });
+  let exit: string | undefined;
+  server.once('exit', (code, signal) => {
+    exit = signal ? `signal ${signal}` : `code ${code}`;
+  });
+  // e.g. the package manager is not installed (ENOENT): reported as a failed serve, not an unhandled event.
+  server.once('error', (error) => {
+    exit = `spawn error: ${error.message}`;
+  });
   const started = Date.now();
   try {
-    const res = await waitForHttp(url, 60_000);
-    if (!res) return fail(`serve-${mode}`, `no HTTP 200 on ${url} within 60 s`);
+    const res = await waitForHttp(url, 60_000, () => exit === undefined);
+    if (!res) {
+      const why = exit ? `the server exited (${exit})` : `no HTTP 200 on ${url} within 60 s`;
+      const log = fs.readFileSync(path.join(work, `${template}.serve-${mode}.log`), 'utf8');
+      console.log(log.split('\n').slice(-25).join('\n'));
+      fail(`serve-${mode}`, why);
+    }
     const html = await res.text();
     const htmlOk = /<html/i.test(html) && /<\/html>/i.test(html);
     steps.push({
@@ -414,24 +510,35 @@ async function serveAndCheck(mode: string, script: string, viteCli: boolean) {
     console.log(
       `${htmlOk ? 'ok  ' : 'FAIL'} ${template} :: serve-${mode} (HTTP 200, ${html.length} bytes of HTML)`,
     );
-    if (!htmlOk) {
-      failed = true;
-      return;
-    }
+    if (!htmlOk) throw new StepFailed(`serve-${mode}`);
 
     if (!browserTools) {
       if (flag('require-browser'))
-        return fail(`browser-${mode}`, '--require-browser is set but --browser-tools is missing');
+        fail(`browser-${mode}`, '--require-browser is set but --browser-tools is missing');
       return skip(`browser-${mode}`, 'no --browser-tools');
     }
     await checkInBrowser(mode, origin, browserTools);
   } finally {
-    try {
-      if (server.pid) process.kill(-server.pid, 'SIGTERM');
-    } catch {
-      // already gone
-    }
+    // Stop the whole process group (the package manager AND the server it started; the group outlives the package
+    // manager when it exits first) and wait until it is gone, so the next mode does not race it for files.
+    if (server.pid) await stopGroup(server.pid);
+    fs.closeSync(out);
   }
+}
+
+async function stopGroup(pid: number) {
+  const signal = (sig: NodeJS.Signals | 0) => {
+    try {
+      process.kill(-pid, sig);
+      return true;
+    } catch {
+      return false; // ESRCH: nothing left in the group
+    }
+  };
+  if (!signal('SIGTERM')) return;
+  const end = Date.now() + 5000;
+  while (signal(0) && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+  signal('SIGKILL');
 }
 
 async function checkInBrowser(mode: string, origin: string, tools: string) {
@@ -462,14 +569,28 @@ async function checkInBrowser(mode: string, origin: string, tools: string) {
       // See `realCanvas` above: by default the canvas texture is replaced by an ordinary texture of the device. The
       // template's pipelines and shaders still run and are validated, but presenting a frame is not tested.
       if (!realCanvas && typeof GPUCanvasContext !== 'undefined') {
+        const requestFrame = window.requestAnimationFrame.bind(window);
         const configs = new WeakMap<GPUCanvasContext, GPUCanvasConfiguration>();
         const textures = new WeakMap<GPUCanvasContext, GPUTexture>();
+        // Like a real canvas, the texture lives for one frame and is then destroyed, so an app that keeps a canvas
+        // texture (or a view of it) across frames gets the validation error it would get in a browser.
+        const expire = (context: GPUCanvasContext) => {
+          textures.get(context)?.destroy();
+          textures.delete(context);
+        };
         // oxlint-disable-next-line typescript/unbound-method -- called with `.call(this, ...)` below
         const configure = GPUCanvasContext.prototype.configure;
         GPUCanvasContext.prototype.configure = function (config) {
+          expire(this);
           configs.set(this, config);
-          textures.delete(this);
           return configure.call(this, config);
+        };
+        // oxlint-disable-next-line typescript/unbound-method -- called with `.call(this)` below
+        const unconfigure = GPUCanvasContext.prototype.unconfigure;
+        GPUCanvasContext.prototype.unconfigure = function () {
+          expire(this);
+          configs.delete(this);
+          return unconfigure.call(this);
         };
         GPUCanvasContext.prototype.getCurrentTexture = function () {
           const config = configs.get(this);
@@ -478,15 +599,19 @@ async function checkInBrowser(mode: string, origin: string, tools: string) {
           const height = Math.max(this.canvas.height, 1);
           const cached = textures.get(this);
           if (cached && cached.width === width && cached.height === height) return cached;
+          expire(this);
+          // Same usage and view formats as the configured canvas: anything extra would hide validation errors
+          // that a real canvas texture raises (and dropping view formats would raise ones it does not).
           const texture = config.device.createTexture({
             size: [width, height],
             format: config.format,
-            usage:
-              (config.usage ?? GPUTextureUsage.RENDER_ATTACHMENT) |
-              GPUTextureUsage.TEXTURE_BINDING |
-              GPUTextureUsage.COPY_SRC,
+            usage: config.usage ?? GPUTextureUsage.RENDER_ATTACHMENT,
+            viewFormats: config.viewFormats ?? [],
           });
           textures.set(this, texture);
+          requestFrame(() => {
+            if (textures.get(this) === texture) expire(this);
+          });
           return texture;
         };
 
@@ -500,7 +625,6 @@ async function checkInBrowser(mode: string, origin: string, tools: string) {
           submit.call(this, commandBuffers);
           lastWork = this.onSubmittedWorkDone().catch(() => {});
         };
-        const requestFrame = window.requestAnimationFrame.bind(window);
         const cancelled = new Set<number>();
         let nextId = 0;
         window.requestAnimationFrame = (callback) => {
@@ -542,17 +666,38 @@ async function checkInBrowser(mode: string, origin: string, tools: string) {
       if (r.url().startsWith(origin) && r.status() >= 400)
         problems.push(`HTTP ${r.status()}: ${r.url()}`);
     });
+    // Same-origin requests that got no response at all (connection reset, a dev server crash mid-load, ...).
+    // ERR_ABORTED is the browser cancelling its own request (a dev server reload after optimizing dependencies, a
+    // cancelled prefetch), not a failure of the app.
+    page.on('requestfailed', (r) => {
+      const error = r.failure()?.errorText ?? 'unknown';
+      if (r.url().startsWith(origin) && !error.includes('ERR_ABORTED'))
+        problems.push(`request failed (${error}): ${r.url()}`);
+    });
     await page.goto(`${origin}/`, { waitUntil: 'load', timeout: 60_000 });
     const canvas = await page.waitForSelector('canvas', { timeout: 30_000 }).catch(() => null);
     // `tgpu.init()` and the first frames take several seconds on a software adapter: wait at least `settleMs`.
     await page.waitForTimeout(settleMs);
     const info = await page.evaluate(async () => {
       // Validation errors reach the page asynchronously: round-trip to the GPU process before collecting them.
-      await Promise.all(
-        window.__gpuDevices.map((d) => d.queue.onSubmittedWorkDone().catch(() => {})),
+      // Bounded, so a stuck queue is reported instead of hanging the job until its timeout.
+      // oxlint-disable-next-line unicorn/consistent-function-scoping -- runs in the page, cannot live outside
+      const timeout = <T>(p: Promise<T>, ms: number) =>
+        Promise.race([
+          p,
+          new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), ms)),
+        ]);
+      const drained = await timeout(
+        Promise.all(window.__gpuDevices.map((d) => d.queue.onSubmittedWorkDone().catch(() => {}))),
+        30_000,
       );
+      if (drained === 'timeout')
+        window.__gpuProblems.push('the GPU queue did not drain within 30 s');
       await new Promise((resolve) => setTimeout(resolve, 1000));
-      const a = navigator.gpu ? await navigator.gpu.requestAdapter() : null;
+      const adapter = navigator.gpu ? await timeout(navigator.gpu.requestAdapter(), 30_000) : null;
+      if (adapter === 'timeout')
+        window.__gpuProblems.push('requestAdapter() did not resolve within 30 s');
+      const a = adapter === 'timeout' ? null : adapter;
       return {
         webgpu: !!navigator.gpu,
         adapter: a
@@ -603,7 +748,13 @@ async function checkInBrowser(mode: string, origin: string, tools: string) {
     // The adapter above is requested by this checker; the app itself has to create a device, otherwise a page whose
     // script never ran (and so logged nothing) would pass.
     else if (info.devices === 0) problems.push('the app never created a WebGPU device');
-    const known = problems.filter((p) => knownIssues.some((re) => re.test(p)));
+    const known = problems.filter((p) => {
+      const matching = knownIssues.filter(
+        (k) => (k.mode === undefined || k.mode === mode) && k.re.test(p),
+      );
+      for (const k of matching) k.hits++;
+      return matching.length > 0;
+    });
     const real = problems.filter((p) => !known.includes(p));
     const ok = real.length === 0;
     steps.push({
@@ -617,13 +768,13 @@ async function checkInBrowser(mode: string, origin: string, tools: string) {
     );
     for (const p of real) console.log(`     - ${p}`);
     for (const p of known) console.log(`     - (known issue, ignored) ${p.slice(0, 160)}`);
-    if (!ok) failed = true;
+    if (!ok) throw new StepFailed(`browser-${mode}`);
   } finally {
     await browser.close();
   }
 }
 
-function finish() {
+function finish(passed: boolean) {
   fs.writeFileSync(
     path.join(work, `${template}.summary.json`),
     JSON.stringify(
@@ -633,13 +784,13 @@ function finish() {
         pm,
         mode: tarballsDir ? 'tarballs' : 'npm',
         inject: inject ?? null,
-        ok: !failed,
+        ok: passed,
         steps,
       },
       null,
       2,
     ),
   );
-  console.log(`\n${failed ? 'FAILED' : 'PASSED'}: ${template} (${steps.length} steps) -> ${work}`);
-  process.exit(failed ? 1 : 0);
+  console.log(`\n${passed ? 'PASSED' : 'FAILED'}: ${template} (${steps.length} steps) -> ${work}`);
+  process.exit(passed ? 0 : 1);
 }

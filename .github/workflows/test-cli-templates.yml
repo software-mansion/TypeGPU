@@ -14,7 +14,9 @@ name: Test CLI templates
 #
 # Known limits: only npm is used as the package manager; on hosted runners the canvas texture is replaced by an
 # ordinary texture (presenting a frame kills WebGPU in headless Chrome + SwiftShader), so shaders and pipelines are
-# validated but frames on screen are not.
+# validated but frames on screen are not; Expo is only installed, checked and type-checked (no browser pass).
+#
+# When the scheduled run fails, the `report` job opens (or comments on) an issue labelled `cli-templates-ci`.
 
 on:
   pull_request:
@@ -24,9 +26,15 @@ on:
       - 'pnpm-workspace.yaml'
       - 'scripts/test-cli-templates.ts'
       - '.github/workflows/test-cli-templates.yml'
-  merge_group:
-    types:
-      - checks_requested
+  # Also on main (two PRs can each pass and still break a template together) and on release, before publishing.
+  push:
+    branches: [main, release]
+    paths:
+      - 'packages/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'scripts/test-cli-templates.ts'
+      - '.github/workflows/test-cli-templates.yml'
   workflow_dispatch:
   schedule:
     - cron: '0 5 * * 1'
@@ -35,16 +43,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # The event is part of the key: a queued manual run would otherwise replace a pending scheduled one.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # A manual run must not cancel a scheduled one (a cancelled run would not be reported).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   PLAYWRIGHT_VERSION: 1.56.1
-  # Known problems, ignored on purpose until they are fixed: "<template>=<regex>" per line.
-  # vite-react: `npm run dev` logs a React `use()` error from `useRoot` (@typegpu/react); the production build does not.
-  # https://github.com/software-mansion/TypeGPU/issues/3353 - drop this line once the fix is released.
-  KNOWN_ISSUES: |
-    vite-react=called use\(\) to suspend
+  # Known problems, ignored on purpose until they are fixed: "<template>=[production:|dev:]<regex>" per line (put the
+  # issue link in a comment above it). An entry that matched nothing in a run shows up as a warning on that run.
+  KNOWN_ISSUES: ''
 
 jobs:
   setup:
@@ -56,7 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          fetch-depth: 2
 
       - id: templates
         run: |
@@ -65,15 +73,13 @@ jobs:
           echo "templates: $templates"
 
       # The self-test only exercises the checker, so it runs when the checker changes, on schedule and on demand.
+      # A pull_request checkout is the merge commit, so HEAD^1 is the base branch as it is now; on a push to main
+      # HEAD^1 is the previous main.
       - id: self-test
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           run=true
-          if [ "$GITHUB_EVENT_NAME" = "merge_group" ]; then
-            run=false
-          elif [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            if git diff --quiet "$BASE_SHA" HEAD -- scripts/test-cli-templates.ts .github/workflows/test-cli-templates.yml; then
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] || [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            if git diff --quiet HEAD^1 HEAD -- scripts/test-cli-templates.ts .github/workflows/test-cli-templates.yml; then
               run=false
             fi
           fi
@@ -103,9 +109,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # `prepublishOnly` builds each package and prepares the folder that gets published (same as pkg-pr.yml).
+      # `prepublishOnly` builds each package and prepares the folder that gets published. eslint-plugin-typegpu's
+      # `prepublishOnly` also runs its own test suite (it ignores SKIP_TESTS), which is not what this job checks, so
+      # that package is only built.
       - name: Build packages
-        run: SKIP_TESTS=true pnpm run --filter './packages/*' --if-present prepublishOnly --skip-publish-tag-check
+        run: |
+          SKIP_TESTS=true pnpm run --filter './packages/*' --filter '!eslint-plugin-typegpu' --if-present prepublishOnly --skip-publish-tag-check
+          pnpm --filter eslint-plugin-typegpu run build
 
       - name: Pack public packages
         run: |
@@ -157,7 +167,7 @@ jobs:
         run: |
           EXTRA=()
           while IFS='=' read -r name regex; do
-            if [ "$name" = "$TEMPLATE" ]; then EXTRA+=(--known-issue "$regex"); fi
+            if [ "$name" = "$TEMPLATE" ]; then EXTRA+=("--known-issue=$regex"); fi
           done <<< "$KNOWN_ISSUES"
           node scripts/test-cli-templates.ts \
             --template "$TEMPLATE" \
@@ -210,7 +220,7 @@ jobs:
         run: |
           EXTRA=()
           while IFS='=' read -r name regex; do
-            if [ "$name" = "$TEMPLATE" ]; then EXTRA+=(--known-issue "$regex"); fi
+            if [ "$name" = "$TEMPLATE" ]; then EXTRA+=("--known-issue=$regex"); fi
           done <<< "$KNOWN_ISSUES"
           node scripts/test-cli-templates.ts \
             --template "$TEMPLATE" \
@@ -240,7 +250,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        bug: [console-error, throw-after-init, invalid-wgsl, late-throw, no-device]
+        bug:
+          [
+            console-error,
+            throw-after-init,
+            invalid-wgsl,
+            late-throw,
+            stale-canvas-texture,
+            no-device,
+          ]
     steps:
       - uses: actions/checkout@v4
 
@@ -281,6 +299,7 @@ jobs:
               'throw-after-init': 'pageerror: injected after init',
               'late-throw': 'pageerror: injected late',
               'invalid-wgsl': 'WebGPU uncapturederror: Error while parsing WGSL',
+              'stale-canvas-texture': 'WebGPU uncapturederror: Destroyed texture',
               'no-device': 'the app never created a WebGPU device',
             }[process.env.BUG];
             const s = JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP + '/work/vite-bare.summary.json', 'utf8'));
@@ -302,3 +321,33 @@ jobs:
             ${{ runner.temp }}/work/*.json
             ${{ runner.temp }}/work/*.png
           retention-days: 7
+
+  # Nobody watches a scheduled run, so a failure files an issue (or adds a comment to the open one).
+  report:
+    name: Report a failed scheduled run
+    # `setup` too: when it fails, the other two are skipped, not failed.
+    needs: [setup, published, checker-self-test]
+    # `cancelled` too: a job that hits its `timeout-minutes` ends as cancelled, not failed. The results are read from
+    # `needs`, because `cancelled()` is only about the whole run. (Cancelling a scheduled run by hand therefore also
+    # files a report.)
+    if: >-
+      always() && github.event_name == 'schedule' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          label=cli-templates-ci
+          gh label create "$label" --color d93f0b --description 'Scheduled CLI template check failed' 2>/dev/null || true
+          body="The scheduled CLI template check did not pass (published templates or the checker self-test): $RUN_URL"
+          open=$(gh issue list --label "$label" --state open --json number --jq '.[0].number')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title 'CLI templates: the weekly check failed' --label "$label" --body "$body"
+          fi
