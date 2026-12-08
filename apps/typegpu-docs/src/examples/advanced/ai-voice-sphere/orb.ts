@@ -142,7 +142,7 @@ export function createOrb(root: TgpuRoot) {
         (2 * RIDGE_EPSILON);
       const slopePerPixel = (angularSlope * RIDGE_PIXEL_SIZE) / std.max(std.length(p), 0.001);
       const smoothness = std.saturate(1 - slopePerPixel * 12);
-      const modelRadius = 1 - smoothness * (0.04 + P.level * 0.04);
+      const modelRadius = 1 - smoothness * (0.02 + P.level * 0.02);
 
       // The outline: hills along the rim, also depending only on the direction from
       // the center. Dividing by it maps the bumpy blob back onto a perfect unit disk,
