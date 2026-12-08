@@ -1,6 +1,6 @@
 import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { perlin3d } from '@typegpu/noise';
-import { hexToRgb } from '@typegpu/color';
+import { hexToRgb, linearRgbToOklab, oklabToLinearRgb } from '@typegpu/color';
 
 export const MAX_RIPPLES = 4;
 
@@ -25,10 +25,22 @@ export const OrbParams = d.struct({
   level: d.f32,
   /** Loudness of the low, mid and high bands, 0..1. */
   bands: d.vec3f,
+  /** Eases in while the orb is speaking and out when it stops, 0..1. Slower than `level`. */
+  talk: d.f32,
 });
 
 /** A ripple on the orb: xy is where it started (in orb space), z when, w how strong. */
 export const Ripples = d.arrayOf(d.vec4f, MAX_RIPPLES);
+
+/** Rotates the hue of a color in OKLab, so its perceived lightness stays the same. */
+const shiftHue = (color: d.v3f, angle: number): d.v3f => {
+  'use gpu';
+  const lab = linearRgbToOklab(color);
+  const c = std.cos(angle);
+  const s = std.sin(angle);
+  const ab = d.vec2f(lab.y * c - lab.z * s, lab.y * s + lab.z * c);
+  return std.max(oklabToLinearRgb(d.vec3f(lab.x, ab)), d.vec3f());
+};
 
 const ACESFilm = (x: d.v3f): d.v3f => {
   'use gpu';
@@ -133,13 +145,22 @@ export function createOrb(root: TgpuRoot) {
       const fresnel = std.saturate(dist ** 6);
       const fresnelSoft = std.saturate(dist ** 3);
 
+      // While speaking, the palette drifts around the color wheel, and the gradient
+      // over the surface spans a wider range of it.
+      const hueAngle = P.talk * (1.6 + std.sin(P.time * 0.7) * 0.8) + P.bands.y * P.talk * 0.9;
+      const gradientSpread = 1 + P.talk * 0.7;
       const gradientT =
-        perlin3d.sample(d.vec3f(projected * 2, t * 0.1)) * 0.5 + 0.5 + P.bands.z * 0.4;
-      const gradient = std.mix(hexToRgb('#ff1155'), hexToRgb('#1511ff'), std.saturate(gradientT));
+        perlin3d.sample(d.vec3f(projected * 2, t * 0.1)) * 0.5 * gradientSpread +
+        0.5 +
+        P.bands.z * 0.4;
+      const gradient = shiftHue(
+        std.mix(hexToRgb('#ff1155'), hexToRgb('#1511ff'), std.saturate(gradientT)),
+        hueAngle + (gradientT - 0.5) * P.talk * 1.2,
+      );
 
       const att = std.max(0, std.dot(normal, d.vec3f(-0.5, -1, 0.8)));
       const ambient = gradient * 0.8 * std.saturate(0.7 + prongs * 0.2);
-      const diffuse = hexToRgb('#ff5522') * att * 0.8;
+      const diffuse = shiftHue(hexToRgb('#ff5522'), hueAngle) * att * 0.8;
 
       const hillColor = d.vec3f(1 + P.level * 0.6);
       const rim = fresnel * (1 + P.bands.z * 1.5);
@@ -157,7 +178,8 @@ export function createOrb(root: TgpuRoot) {
 
       // A soft halo that lights up while the orb speaks.
       const halo = std.exp(-std.max(std.length(p) - 1, 0) * 4) * (0.15 + P.level * 1.4);
-      background += std.mix(hexToRgb('#ff3388'), hexToRgb('#5544ff'), uv.x) * halo;
+      background +=
+        shiftHue(std.mix(hexToRgb('#ff3388'), hexToRgb('#5544ff'), uv.x), hueAngle) * halo;
 
       return d.vec4f(ACESFilm(std.mix(background, orb, mask)), 1);
     },

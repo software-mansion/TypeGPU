@@ -59,6 +59,7 @@ let rippleIndex = 0;
 let time = 0;
 let flow = 0;
 let prevLevel = 0;
+let talk = 0;
 
 function updateViewScale() {
   const aspect = canvas.width / canvas.height;
@@ -176,6 +177,8 @@ function frame(now: number) {
   prevLevel = levels.level;
   // The surface flows faster while the orb speaks.
   flow += dt * (1 + levels.level * 3.5);
+  // Follows the speech slowly, so the colors drift between words instead of flickering.
+  talk = ease(talk, Math.min(1, levels.level * 4), talk < levels.level * 4 ? 2.5 : 0.8, dt);
 
   stepSprings(dt);
 
@@ -189,6 +192,7 @@ function frame(now: number) {
     offset: d.vec2f(spring.offset.x, spring.offset.y),
     pulse: spring.pulse.x * 0.08,
     level: levels.level,
+    talk,
     bands: d.vec3f(levels.low, levels.mid, levels.high),
   });
   orb.draw(context);

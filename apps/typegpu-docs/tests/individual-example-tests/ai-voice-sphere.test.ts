@@ -165,6 +165,7 @@ describe('ai voice sphere example', () => {
         pulse: f32,
         level: f32,
         bands: vec3f,
+        talk: f32,
       }
 
       @group(0) @binding(0) var<uniform> params: OrbParams;
@@ -280,6 +281,38 @@ describe('ai voice sphere example', () => {
         return sin((height * density));
       }
 
+      fn cbrt(x: f32) -> f32 {
+        return (sign(x) * pow(abs(x), 0.3333333333333333f));
+      }
+
+      fn linearRgbToOklab(rgb: vec3f) -> vec3f {
+        let l = (((0.4122214708f * rgb.x) + (0.5363325363f * rgb.y)) + (0.0514459929f * rgb.z));
+        let m = (((0.2119034982f * rgb.x) + (0.6806995451f * rgb.y)) + (0.1073969566f * rgb.z));
+        let s = (((0.0883024619f * rgb.x) + (0.2817188376f * rgb.y)) + (0.6299787005f * rgb.z));
+        let l_ = cbrt(l);
+        let m_ = cbrt(m);
+        let s_ = cbrt(s);
+        return vec3f((((0.2104542553f * l_) + (0.793617785f * m_)) - (0.0040720468f * s_)), (((1.9779984951f * l_) - (2.428592205f * m_)) + (0.4505937099f * s_)), (((0.0259040371f * l_) + (0.7827717662f * m_)) - (0.808675766f * s_)));
+      }
+
+      fn oklabToLinearRgb(lab: vec3f) -> vec3f {
+        let l_ = ((lab.x + (0.3963377774f * lab.y)) + (0.2158037573f * lab.z));
+        let m_ = ((lab.x - (0.1055613458f * lab.y)) - (0.0638541728f * lab.z));
+        let s_ = ((lab.x - (0.0894841775f * lab.y)) - (1.291485548f * lab.z));
+        let l = ((l_ * l_) * l_);
+        let m = ((m_ * m_) * m_);
+        let s = ((s_ * s_) * s_);
+        return vec3f((((4.0767416621f * l) - (3.3077115913f * m)) + (0.2309699292f * s)), (((-1.2684380046f * l) + (2.6097574011f * m)) - (0.3413193965f * s)), (((-0.0041960863f * l) - (0.7034186147f * m)) + (1.707614701f * s)));
+      }
+
+      fn shiftHue(color: vec3f, angle: f32) -> vec3f {
+        let lab = linearRgbToOklab(color);
+        let c = cos(angle);
+        let s = sin(angle);
+        let ab = vec2f(((lab.y * c) - (lab.z * s)), ((lab.y * s) + (lab.z * c)));
+        return max(oklabToLinearRgb(vec3f(lab.x, ab)), vec3f());
+      }
+
       fn ACESFilm(x: vec3f) -> vec3f {
         const a = 2.51;
         const b = 0.03;
@@ -315,18 +348,20 @@ describe('ai voice sphere example', () => {
         let mask = smoothstep((fwidth(raw.x) * 1.5f), 0f, (dist - 1f));
         let fresnel = saturate(pow(abs(dist), 6f));
         let fresnelSoft = saturate((sign(dist) * pow(abs(dist), 3f)));
-        let gradientT = (((sample(vec3f((projected * 2f), (t * 0.1f))) * 0.5f) + 0.5f) + ((*P).bands.z * 0.4f));
-        let gradient = mix(vec3f(1, 0.06666667014360428, 0.3333333432674408), vec3f(0.08235294371843338, 0.06666667014360428, 1), saturate(gradientT));
+        let hueAngle = (((*P).talk * (1.6f + (sin(((*P).time * 0.7f)) * 0.8f))) + (((*P).bands.y * (*P).talk) * 0.9f));
+        let gradientSpread = (1f + ((*P).talk * 0.7f));
+        let gradientT = ((((sample(vec3f((projected * 2f), (t * 0.1f))) * 0.5f) * gradientSpread) + 0.5f) + ((*P).bands.z * 0.4f));
+        let gradient = shiftHue(mix(vec3f(1, 0.06666667014360428, 0.3333333432674408), vec3f(0.08235294371843338, 0.06666667014360428, 1), saturate(gradientT)), (hueAngle + (((gradientT - 0.5f) * (*P).talk) * 1.2f)));
         let att = max(0f, dot(normal, vec3f(-0.5, -1, 0.800000011920929)));
         let ambient = ((gradient * 0.8f) * saturate((0.7f + (prongs * 0.2f))));
-        let diffuse = ((vec3f(1, 0.3333333432674408, 0.13333334028720856) * att) * 0.8f);
+        let diffuse = ((shiftHue(vec3f(1, 0.3333333432674408, 0.13333334028720856), hueAngle) * att) * 0.8f);
         let hillColor = vec3f((1f + ((*P).level * 0.6f)));
         let rim = (fresnel * (1f + ((*P).bands.z * 1.5f)));
         let orb = pow((mix((ambient + diffuse), hillColor, saturate(((edge * fresnelSoft) * (edge * fresnelSoft)))) + rim), vec3f(1.5));
         var background = pow(mix(vec3f(0.7870588302612305, 0.5400000214576721, 0.8999999761581421), vec3f(3.4666666984558105, 3.7333333492279053, 4), _arg_0.uv.y), vec3f(1.2000000476837158));
         background *= ((smoothstep(0.4f, 1.2f, length((raw - vec2f(0, 0.6000000238418579)))) * 0.7f) + 0.3f);
         let halo = (exp((-(max((length(p) - 1f), 0f)) * 4f)) * (0.15f + ((*P).level * 1.4f)));
-        background += (mix(vec3f(1, 0.20000000298023224, 0.5333333611488342), vec3f(0.3333333432674408, 0.2666666805744171, 1), _arg_0.uv.x) * halo);
+        background += (shiftHue(mix(vec3f(1, 0.20000000298023224, 0.5333333611488342), vec3f(0.3333333432674408, 0.2666666805744171, 1), _arg_0.uv.x), hueAngle) * halo);
         return vec4f(ACESFilm(mix(background, orb, mask)), 1f);
       }"
     `);
