@@ -39,6 +39,16 @@ function characterOf(key: string): number {
 
 const jitter = (amount: number) => 1 + (Math.random() * 2 - 1) * amount;
 
+/**
+ * A pitch multiplier for one press of `key`: each key is tuned a little
+ * differently, and every press varies a bit more. Letter keys vary the least,
+ * so typing sounds even.
+ */
+function tuneOf(key: string, kind: KeyKind): number {
+  const [spread, perPress] = kind === 'key' ? [0.05, 0.01] : [0.16, 0.03];
+  return (1 - spread / 2 + characterOf(key) * spread) * jitter(perPress);
+}
+
 interface KeyVoice {
   /** The two resonances of the body, in Hz. */
   body: readonly [number, number];
@@ -153,8 +163,7 @@ export class Sfx {
     const at = this.#ctx.currentTime + 0.001;
     const voice = VOICES[kind];
     const out = this.#panner(kind === 'key' ? panOf(key) : 0);
-    // Each key is tuned a little differently, and every press varies a bit more.
-    const tune = (0.92 + characterOf(key) * 0.16) * jitter(0.03);
+    const tune = tuneOf(key, kind);
     const force = jitter(0.15);
 
     this.#tick(at, out, voice.tickGain * force, 1900 * tune, 0.003);
@@ -177,7 +186,7 @@ export class Sfx {
     const at = this.#ctx.currentTime + 0.001;
     const voice = VOICES[kind];
     const out = this.#panner(kind === 'key' ? panOf(key) : 0);
-    const tune = (0.92 + characterOf(key) * 0.16) * jitter(0.03) * 1.05;
+    const tune = tuneOf(key, kind) * 1.05;
     const force = jitter(0.2) * 0.6;
 
     this.#tick(at, out, voice.tickGain * force, 2800 * tune, 0.003);
