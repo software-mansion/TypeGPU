@@ -37,6 +37,7 @@ export const NodeTypeCatalog = {
   nullLiteral: 106,
   booleanLiteral: 107,
   objectPattern: 108,
+  assignmentPattern: 109,
 } as const;
 
 export type NodeTypeCatalog = typeof NodeTypeCatalog;
@@ -69,15 +70,19 @@ export type Block = readonly [type: NodeTypeCatalog['block'], Statement[]];
  * Represents a let statement
  */
 export type Let =
-  | readonly [type: NodeTypeCatalog['let'], binding: Pattern]
-  | readonly [type: NodeTypeCatalog['let'], binding: Pattern, value: Expression];
+  | readonly [type: NodeTypeCatalog['let'], binding: Identifier | ObjectPattern]
+  | readonly [type: NodeTypeCatalog['let'], binding: Identifier | ObjectPattern, value: Expression];
 
 /**
  * Represents a const statement
  */
 export type Const =
-  | readonly [type: NodeTypeCatalog['const'], binding: Pattern]
-  | readonly [type: NodeTypeCatalog['const'], binding: Pattern, value: Expression];
+  | readonly [type: NodeTypeCatalog['const'], binding: Identifier | ObjectPattern]
+  | readonly [
+      type: NodeTypeCatalog['const'],
+      binding: Identifier | ObjectPattern,
+      value: Expression,
+    ];
 
 export type For = readonly [
   type: NodeTypeCatalog['for'],
@@ -295,6 +300,7 @@ export type LegacyFuncParameter =
   | {
       type: typeof FuncParameterType.identifier;
       name: string;
+      default?: Expression | undefined;
     }
   | {
       type: typeof FuncParameterType.destructuredObject;
@@ -306,13 +312,25 @@ export type LegacyFuncParameter =
 
 export type ObjectPattern = readonly [
   type: NodeTypeCatalog['objectPattern'],
-  props: readonly [name: string, binding: Pattern][],
+  props: readonly [name: string, binding: Identifier][],
+];
+
+export type AssignmentPattern = readonly [
+  type: NodeTypeCatalog['assignmentPattern'],
+  binding: Identifier,
+  defaultValue: Expression,
 ];
 
 export const isObjectPattern = (binding: Pattern): binding is ObjectPattern =>
   typeof binding !== 'string' && binding[0] === NodeTypeCatalog.objectPattern;
 
-export type Pattern = Identifier | ObjectPattern;
+export const isAssignmentPattern = (binding: Pattern): binding is AssignmentPattern =>
+  typeof binding !== 'string' && binding[0] === NodeTypeCatalog.assignmentPattern;
+
+export const isIdentifier = (binding: Pattern): binding is Identifier =>
+  typeof binding === 'string' || binding[0] === NodeTypeCatalog.identifier;
+
+export type Pattern = Identifier | ObjectPattern | AssignmentPattern;
 export type FuncParameter = Pattern;
 
 /**

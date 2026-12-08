@@ -9,14 +9,14 @@ export function parseObjectPattern(
 ): tinyest.ObjectPattern {
   return [
     tinyest.NodeTypeCatalog.objectPattern,
-    node.properties.map((prop): [name: string, binding: tinyest.Pattern] => {
+    node.properties.map((prop): [name: string, binding: tinyest.Identifier] => {
       if (
         (prop.type !== 'Property' && prop.type !== 'ObjectProperty') ||
         prop.computed ||
         prop.key.type !== 'Identifier' ||
         prop.value.type !== 'Identifier'
       ) {
-        throw new Error('Only basic object destructuring is currently supported.');
+        throw new Error('Only basic object destructuring is supported.');
       }
 
       return [prop.key.name, parseIdentifier(prop.value)];
@@ -24,21 +24,14 @@ export function parseObjectPattern(
   ];
 }
 
-export function parsePattern(node: babel.LVal | acorn.Pattern): tinyest.Pattern {
-  if (node.type === 'Identifier') {
-    return node.name;
-  }
-
-  if (node.type !== 'ObjectPattern') {
-    throw new Error(`Unsupported binding pattern: ${node.type}`);
-  }
-
-  return parseObjectPattern(node);
-}
-
-export function extractBoundNames(binding: tinyest.Pattern): string[] {
+export function extractBindingNames(binding: tinyest.Pattern): string[] {
   if (tinyest.isObjectPattern(binding)) {
-    return binding[1].flatMap(([, element]) => extractBoundNames(element));
+    return binding[1].map(([, identifier]) => tinyest.unwrapId(identifier));
   }
+
+  if (tinyest.isAssignmentPattern(binding)) {
+    return [tinyest.unwrapId(binding[1])];
+  }
+
   return [tinyest.unwrapId(binding)];
 }

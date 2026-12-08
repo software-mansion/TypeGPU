@@ -2,7 +2,7 @@ import type * as acorn from 'acorn';
 import type * as babel from '@babel/types';
 import * as tinyest from 'tinyest';
 import type { Context, JsNode, Transpile, Transpilers } from './types.ts';
-import { extractBoundNames, parseObjectPattern } from './patterns.ts';
+import { extractBindingNames, parseObjectPattern } from './patterns.ts';
 
 const { NodeTypeCatalog: NODE } = tinyest;
 
@@ -170,7 +170,7 @@ export const baseTranspilers = {
       throw new Error(`Unsupported binding pattern: ${decl.id.type}`);
     }
 
-    ctx.stack[ctx.stack.length - 1]?.declaredNames.push(...extractBoundNames(binding));
+    ctx.stack[ctx.stack.length - 1]?.declaredNames.push(...extractBindingNames(binding));
 
     const init = decl.init ? (transpile(ctx, decl.init) as tinyest.Expression) : undefined;
 

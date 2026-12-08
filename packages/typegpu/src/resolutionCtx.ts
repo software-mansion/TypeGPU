@@ -28,7 +28,7 @@ import {
   type Snippet,
   withValue,
 } from './data/snippet.ts';
-import { type BaseData, isPtr, isWgslArray, isWgslStruct, Void } from './data/wgslTypes.ts';
+import { type BaseData, isPtr, isVoid, isWgslArray, isWgslStruct, Void } from './data/wgslTypes.ts';
 import { invariant, MissingSlotValueError, ResolutionError, WgslTypeError } from './errors.ts';
 import { provideCtx, topLevelState } from './execMode.ts';
 import { naturalsExcept } from './shared/generators.ts';
@@ -47,7 +47,7 @@ import { LogGeneratorImpl, LogGeneratorNullImpl } from './tgsl/consoleLog/logGen
 import type { LogGenerator, LogResources, SupportedLogOp } from './tgsl/consoleLog/types.ts';
 import { getBestConversion } from './tgsl/conversion.ts';
 import { coerceToSnippet, concretize, numericLiteralToSnippet } from './tgsl/generationHelpers.ts';
-import type { ShaderGenerator } from './tgsl/shaderGenerator.ts';
+import type { OmittedParam, ShaderGenerator } from './tgsl/shaderGenerator.ts';
 import { WgslGenerator } from './tgsl/wgslGenerator.ts';
 import type {
   BlockScopeLayer,
@@ -66,7 +66,7 @@ import type {
 import { CodegenState, isSelfResolvable, NormalState, type FunctionArgument } from './types.ts';
 import type { WgslEnableExtension } from './wgslExtensions.ts';
 import { getName, hasTinyestMetadata, isNamable, setName } from './shared/meta.ts';
-import { unwrapId, isObjectPattern } from 'tinyest';
+import { unwrapId, isObjectPattern, isAssignmentPattern, isIdentifier } from 'tinyest';
 import { accessProp } from './tgsl/accessProp.ts';
 import { createIoSchema } from './core/function/ioSchema.ts';
 import { isShelllessImpl } from './core/function/shelllessImpl.ts';
@@ -647,6 +647,19 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       // Pushing a block scope as well, so that any identifiers declared at this point will be scoped to the function body.
       this._itemStateStack.pushBlockScope();
 
+      // Shelled functions have their signature defined by the shell, so there's no
+      // room for parameters to be omitted.
+      const shellless = options.returnType === undefined;
+      if (!shellless) {
+        for (const param of options.params) {
+          if (isAssignmentPattern(param)) {
+            throw new Error(
+              `Parameter '${unwrapId(param[1])}' has a default value, which is only supported in shellless functions.`,
+            );
+          }
+        }
+      }
+
       const args: FunctionArgument[] = [];
 
       if (options.entryInput) {
@@ -664,9 +677,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         if (firstParam !== undefined && isObjectPattern(firstParam)) {
           // Route each destructured prop to a positional arg or struct field.
           for (const [name, alias] of firstParam[1]) {
-            if (isObjectPattern(alias)) {
-              throw new Error('Nested destructuring is not supported yet.');
-            }
             const aliasName = unwrapId(alias);
             const argInfo = positionalArgs.find((a) => a.schemaKey === name);
             if (argInfo) {
@@ -680,7 +690,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
               scope.argAccess[aliasName] = createArgumentPropAccess(structArg.access, name);
             }
           }
-        } else if (firstParam !== undefined) {
+        } else if (firstParam !== undefined && isIdentifier(firstParam)) {
           // Create named arg snippets, then a proxy for property access routing.
           const proxyEntries: Array<{ schemaKey: string; arg: FunctionArgumentAccess }> = [];
           for (const a of positionalArgs) {
@@ -703,6 +713,10 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         }
       } else {
         for (const [i, argType] of options.argTypes.entries()) {
+          if (isVoid(argType)) {
+            // Omitted at the call site, the parameter's default value is used instead
+            continue;
+          }
           const astParam = options.params[i];
           // We know if arguments are passed by reference or by value, because we
           // enforce that based on the whether the argument is a pointer or not.
@@ -719,8 +733,10 @@ export class ResolutionCtxImpl implements ResolutionCtx {
               : argType.addressSpace
             : 'argument';
 
-          if (astParam !== undefined && !isObjectPattern(astParam)) {
-            const paramName = unwrapId(astParam);
+          if (astParam !== undefined && (isIdentifier(astParam) || isAssignmentPattern(astParam))) {
+            const paramName = isAssignmentPattern(astParam)
+              ? unwrapId(astParam[1])
+              : unwrapId(astParam);
             const arg = createArgument(
               this.makeUniqueIdentifier(paramName, 'block'),
               argType,
@@ -728,7 +744,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
             );
             args.push(arg);
             scope.argAccess[paramName] = arg.access;
-          } else if (astParam !== undefined) {
+          } else if (astParam !== undefined && isObjectPattern(astParam)) {
             const objArg = createArgument(
               this.makeUniqueIdentifier(`_arg_${i}`, 'block'),
               argType,
@@ -736,9 +752,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
             );
             args.push(objArg);
             for (const [name, alias] of astParam[1]) {
-              if (isObjectPattern(alias)) {
-                throw new Error('Nested destructuring is not supported yet.');
-              }
               const aliasName = unwrapId(alias);
               scope.argAccess[aliasName] = createArgumentPropAccess(objArg.access, name);
             }
@@ -762,6 +775,24 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         }
       }
 
+      // Parameters omitted at the call site fall back to their default values (`(a, b = 2) => ...`),
+      // or become comptime-known `undefined` if they don't have one (`(a, b?: number) => ...`)
+      const omittedParams: OmittedParam[] = [];
+      if (shellless) {
+        for (const [i, param] of options.params.entries()) {
+          const argType = options.argTypes[i];
+          const omitted = argType === undefined || isVoid(argType);
+
+          if (omitted) {
+            if (isIdentifier(param)) {
+              omittedParams.push({ name: unwrapId(param) });
+            } else if (isAssignmentPattern(param)) {
+              omittedParams.push({ name: unwrapId(param[1]), default: param[2] });
+            }
+          }
+        }
+      }
+
       let returnType: BaseData | undefined;
 
       const code = this.gen.functionDefinition({
@@ -770,6 +801,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         workgroupSize: options.workgroupSize,
         args,
         body: options.body,
+        omittedParams,
         determineReturnType: () => {
           if (returnType) {
             // Already determined

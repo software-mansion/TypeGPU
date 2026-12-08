@@ -1,10 +1,8 @@
 import type * as babel from '@babel/types';
 import type * as acorn from 'acorn';
-import * as tinyest from 'tinyest';
 import type { JsNode } from './types.ts';
-import { parsePattern } from './patterns.ts';
 
-type FunctionNode =
+export type FunctionNode =
   | acorn.ArrowFunctionExpression
   | acorn.FunctionExpression
   | acorn.FunctionDeclaration
@@ -73,7 +71,11 @@ function validateFunction(functionNode: FunctionNode): void {
 
   const unsupportedTypes = new Set(
     functionNode.params.flatMap((param) =>
-      param.type === 'ObjectPattern' || param.type === 'Identifier' ? [] : [param.type],
+      param.type === 'ObjectPattern' ||
+      param.type === 'Identifier' ||
+      (param.type === 'AssignmentPattern' && param.left.type === 'Identifier')
+        ? []
+        : [param.type],
     ),
   );
   if (unsupportedTypes.size > 0) {
@@ -81,19 +83,16 @@ function validateFunction(functionNode: FunctionNode): void {
   }
 }
 
-function parseParams(functionNode: FunctionNode): tinyest.FuncParameter[] {
-  return (
-    functionNode.params as (
-      | babel.Identifier
-      | acorn.Identifier
-      | babel.ObjectPattern
-      | acorn.ObjectPattern
-    )[]
-  ).map(parsePattern);
-}
+export type SupportedParam =
+  | babel.Identifier
+  | acorn.Identifier
+  | babel.ObjectPattern
+  | acorn.ObjectPattern
+  | babel.AssignmentPattern
+  | acorn.AssignmentPattern;
 
 export function extractFunctionParts(rootNode: JsNode): {
-  params: tinyest.FuncParameter[];
+  params: SupportedParam[];
   body: acorn.BlockStatement | acorn.Expression | babel.BlockStatement | babel.Expression;
 } {
   const functionNode = unwrapToFunction(rootNode);
@@ -101,7 +100,7 @@ export function extractFunctionParts(rootNode: JsNode): {
   validateFunction(functionNode);
 
   return {
-    params: parseParams(functionNode),
+    params: functionNode.params as SupportedParam[],
     body: functionNode.body,
   };
 }

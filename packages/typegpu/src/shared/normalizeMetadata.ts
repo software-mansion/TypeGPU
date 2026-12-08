@@ -1,4 +1,10 @@
-import type { Block, FuncParameter, LegacyFuncParameter, Pattern, SourceMappedNode } from 'tinyest';
+import type {
+  Block,
+  FuncParameter,
+  LegacyFuncParameter,
+  Identifier,
+  SourceMappedNode,
+} from 'tinyest';
 import { NodeTypeCatalog } from 'tinyest';
 import { safeStringify } from './stringify.ts';
 
@@ -16,6 +22,7 @@ export interface RawMetadataV2 {
   name: string;
   ast: { params: (FuncParameter | LegacyFuncParameter)[]; body: Block | SourceMappedNode };
   externals: { [key: string]: () => unknown };
+  filename?: string;
 }
 
 /**
@@ -29,6 +36,7 @@ export type RawMetadata = RawMetadataV1 | RawMetadataV2;
 export interface Metadata {
   ast: { params: FuncParameter[]; body: Block | SourceMappedNode };
   externals: () => Record<string, unknown>;
+  filename?: string;
 }
 
 /**
@@ -82,6 +90,6 @@ function normalizeParameter(param: FuncParameter | LegacyFuncParameter): FuncPar
 
   return [
     NodeTypeCatalog.objectPattern,
-    param.props.map(({ name, alias }): [string, Pattern] => [name, alias]),
+    param.props.map(({ name, alias }): [string, Identifier] => [name, alias]),
   ];
 }

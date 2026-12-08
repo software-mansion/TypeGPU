@@ -7,7 +7,6 @@ Docs: https://docs.swmansion.com/TypeGPU/apis/functions.md and https://docs.swma
 - **`tgpu.fn` vs plain callback** — when to pin a signature; WGSL-bodied functions
 - **Syntax limitations inside `'use gpu'`** — unsupported TS features; ternaries; `&&` and `||`; `switch`; object destructuring
 - **Arithmetic operators** — vectors and matrices, division, bitwise, `**`
-- **Textures and samplers**
 - **Iteration** — `for...of`, `std.range`
 - **Arrays inside shaders**
 - **Shader entrypoints** — `tgpu.computeFn`, `tgpu.vertexFn`, `tgpu.fragmentFn`, with the builtin lists
@@ -122,8 +121,6 @@ const { params, items } = layout.$;
 const func = ({ x, y }: d.v2f) => { 'use gpu'; }
 ```
 
-- **When to use:** pulling several fields from a struct, vector, `layout.$`, or function input
-- **Semantics:** always behaves like separate `const a = src.a` / `let a = src.a` declarations, evaluates the source once
 - **Not supported:** array destructuring (`const [a, b] = ...`), nested patterns (`{ a: { b } }`), default values (`{ a = 1 }`), rest (`{ ...rest }`), computed or string-literal keys (`{ [k]: v }`, `{ 'a': v }`), destructuring assignments (`({ a } = obj)`), and destructuring in `for` / `for...of` headers.
 
 ---
@@ -139,12 +136,6 @@ Bitwise and shift operators (`& | ^ ~ << >> >>>`) and their compound forms work 
 `**` follows JS semantics and returns a float: integer bases are converted to `f32`. With an exponent known at compile time it lowers to the cheapest correct form: `x ** 2` becomes `x * x`, `x ** 0` becomes `1`, `x ** 1` becomes `x`, and other integer exponents become `pow(abs(x), n)` (even) or `sign(x) * pow(abs(x), n)` (odd), so negative bases work. Non-integer or runtime exponents emit `pow(x, y)`. `std.pow` always emits WGSL `pow`, which is undefined for negative bases.
 
 A whole-number literal declares an integer (`let sum = 0` and `let x = 1.0` are `i32`); declare floats with `d.f32(0)`. Details in `references/types.md`.
-
----
-
-## Textures and samplers
-
-Pass them straight into the call, `std.textureSample(layout.$.sampledTex, layout.$.sampler, uv)`, and keep them out of variables (not `const myTex = layout.$.sampledTex`). Stage and uniformity rules for sampling: `references/textures.md`.
 
 ---
 

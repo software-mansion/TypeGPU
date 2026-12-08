@@ -38,7 +38,8 @@ import type { IORecord } from '../function/fnTypes.ts';
 import type { TgpuFragmentFn, VertexOutToVarying } from '../function/tgpuFragmentFn.ts';
 import type { TgpuVertexFn } from '../function/tgpuVertexFn.ts';
 import type { TgpuCommandEncoder } from '../commandEncoder/commandEncoder.ts';
-import type { TgpuRenderBundleEncoder } from '../commandEncoder/renderPass.ts';
+import type { TgpuComputePass } from '../commandEncoder/computePass.ts';
+import type { TgpuRenderBundleEncoder, TgpuRenderPass } from '../commandEncoder/renderPass.ts';
 import type { TgpuComputePipeline } from '../pipeline/computePipeline.ts';
 import type { FragmentOutToTargets, TgpuRenderPipeline } from '../pipeline/renderPipeline.ts';
 import type { TgpuFixedComparisonSampler, TgpuFixedSampler } from '../sampler/sampler.ts';
@@ -656,9 +657,59 @@ export interface TgpuRoot extends Unwrapper, WithBinding {
     CreateTextureResult<TSize, TFormat, TMipLevelCount, TSampleCount, TViewFormats, TDimension>
   >;
 
+  /**
+   * Wraps an existing WebGPU texture, so it can be used through TypeGPU's APIs.
+   *
+   * @remarks
+   * Typed wrapper around a GPUTexture. The props describe `gpuTexture` and are not checked
+   * against it. Usage flags have to be set when creating `gpuTexture`, so `.$usage(...)`
+   * only marks the typed texture as usable in that way.
+   *
+   * @param props The size, format and other properties of `gpuTexture`.
+   * @param gpuTexture A vanilla WebGPU texture.
+   */
+  createTexture<
+    TWidth extends number,
+    THeight extends number,
+    TDepth extends number,
+    TSize extends
+      | readonly [TWidth]
+      | readonly [TWidth, THeight]
+      | readonly [TWidth, THeight, TDepth],
+    TFormat extends GPUTextureFormat,
+    TMipLevelCount extends number,
+    TSampleCount extends number,
+    TViewFormats extends GPUTextureFormat[],
+    TDimension extends GPUTextureDimension,
+  >(
+    props: CreateTextureOptions<
+      TSize,
+      TFormat,
+      TMipLevelCount,
+      TSampleCount,
+      TViewFormats,
+      TDimension
+    >,
+    gpuTexture: GPUTexture,
+  ): TgpuTexture<
+    CreateTextureResult<TSize, TFormat, TMipLevelCount, TSampleCount, TViewFormats, TDimension>
+  >;
+
   createSampler(props: WgslSamplerProps): TgpuFixedSampler;
 
   createComparisonSampler(props: WgslComparisonSamplerProps): TgpuFixedComparisonSampler;
+
+  /**
+   * Wraps an existing {@link GPUCommandEncoder}, so TypeGPU passes and pipelines record into it.
+   *
+   * @remarks
+   * Typed wrapper around a GPUCommandEncoder, for recording into an encoder that other code
+   * creates and submits. Shader `console.log` output and performance callbacks are read after
+   * a submission TypeGPU makes, so they are skipped, with a warning in development.
+   *
+   * @param gpuEncoder A vanilla WebGPU command encoder.
+   */
+  createCommandEncoder(gpuEncoder: GPUCommandEncoder): TgpuCommandEncoder;
 
   /**
    * Creates a {@link TgpuCommandEncoder} for batching multiple render/compute
@@ -677,6 +728,22 @@ export interface TgpuRoot extends Unwrapper, WithBinding {
    * ```
    */
   createCommandEncoder(descriptor?: GPUCommandEncoderDescriptor): TgpuCommandEncoder;
+
+  /**
+   * Wraps an existing {@link GPURenderPassEncoder} as a {@link TgpuRenderPass}.
+   * Shader `console.log` output is skipped since TypeGPU does not own submission.
+   *
+   * @param gpuPass A vanilla WebGPU render pass encoder.
+   */
+  createRenderPass(gpuPass: GPURenderPassEncoder): TgpuRenderPass;
+
+  /**
+   * Wraps an existing {@link GPUComputePassEncoder} as a {@link TgpuComputePass}.
+   * Shader `console.log` output is skipped since TypeGPU does not own submission.
+   *
+   * @param gpuPass A vanilla WebGPU compute pass encoder.
+   */
+  createComputePass(gpuPass: GPUComputePassEncoder): TgpuComputePass;
 
   /**
    * Creates a {@link TgpuRenderBundleEncoder} for recording draw commands into

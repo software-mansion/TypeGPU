@@ -11,6 +11,7 @@ describe('noUnsupportedSyntax', () => {
       "const cls = new (class { #priv = 1; fn = () => { 'use gpu'; const a = this.#priv; } } )()",
       "const fn = () => { 'use gpu'; switch (x) { case 1: break; } }",
       "const fn = () => { 'use gpu'; const obj = { [key]: 1 }; }",
+<<<<<<< HEAD
       "const fn = () => { 'use gpu'; const { a, b: renamed } = obj; }",
       "const fn = () => { 'use gpu'; let { a } = obj; }",
       "const fn = () => { 'use gpu'; switch (x) { case 1: const { a, b: renamed } = obj; return a + renamed; default: let { c } = obj; return c; } }",
@@ -18,6 +19,11 @@ describe('noUnsupportedSyntax', () => {
       "const fn = function({ a, b: renamed }) { 'use gpu'; }",
       "function fn({ a, b: renamed }) { 'use gpu'; }",
       'const fn = () => { const { nested: { a = 1, ...rest } } = obj; const [b] = arr; }',
+=======
+      "const fn = (arg = 1) => { 'use gpu'; }",
+      "function fn(arg = 1) { 'use gpu'; }",
+      "const fn = function(arg = 1) { 'use gpu'; }",
+>>>>>>> origin/main
     ],
     invalid: [
       {
@@ -51,29 +57,27 @@ describe('noUnsupportedSyntax', () => {
         ],
       },
       {
-        code: "const fn = (arg = 1) => { 'use gpu'; }",
+        code: "const fn = ({ arg = 1 }) => { 'use gpu'; }",
         errors: [
           {
             messageId: 'unexpected',
-            data: { snippet: 'arg = 1', syntax: 'assignment pattern (default parameter)' },
+            data: { snippet: 'arg = 1', syntax: 'assignment pattern (destructuring default)' },
           },
         ],
       },
       {
-        code: "function fn(arg = 1) { 'use gpu'; }",
+        code: "const fn = () => { 'use gpu'; const { a = 1 } = foo; }",
         errors: [
           {
             messageId: 'unexpected',
-            data: { snippet: 'arg = 1', syntax: 'assignment pattern (default parameter)' },
+            data: {
+              snippet: '{ a = 1 } = foo',
+              syntax: 'variable declaration using destructuring',
+            },
           },
-        ],
-      },
-      {
-        code: "const fn = function(arg = 1) { 'use gpu'; }",
-        errors: [
           {
             messageId: 'unexpected',
-            data: { snippet: 'arg = 1', syntax: 'assignment pattern (default parameter)' },
+            data: { snippet: 'a = 1', syntax: 'assignment pattern (destructuring default)' },
           },
         ],
       },

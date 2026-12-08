@@ -7,7 +7,7 @@ export function stringifyNode(node: tinyest.AnyNode): string {
     return stringifyExpression(node);
   }
 
-  if (node[0] === NODE.objectPattern) {
+  if (isPattern(node)) {
     return stringifyPattern(node);
   }
 
@@ -15,8 +15,12 @@ export function stringifyNode(node: tinyest.AnyNode): string {
 }
 
 function stringifyPattern(binding: tinyest.Pattern): string {
-  if (!tinyest.isObjectPattern(binding)) {
+  if (tinyest.isIdentifier(binding)) {
     return tinyest.unwrapId(binding);
+  }
+
+  if (tinyest.isAssignmentPattern(binding)) {
+    return `${tinyest.unwrapId(binding[1])} = ${stringifyExpression(binding[2])}`;
   }
 
   if (binding[1].length === 0) {
@@ -79,9 +83,9 @@ function stringifyStatement(
   }
 
   if (node[0] === NODE.for) {
-    const init = node[1] ? stringifyStatement(node[1], '') : ';';
-    const cond = node[2] ? stringifyExpression(node[2]) : '';
-    const update = node[3] ? stringifyStatement(node[3], '') : '';
+    const init = node[1] !== null ? stringifyStatement(node[1], '') : ';';
+    const cond = node[2] !== null ? stringifyExpression(node[2]) : '';
+    const update = node[3] !== null ? stringifyStatement(node[3], '') : '';
     const body = stringifyStatement(node[4], indent, true);
     return `${initialIndent}for (${init} ${cond}; ${update.slice(0, -1) /* trim the ';' */}) ${body}`;
   }
@@ -261,6 +265,21 @@ function isExpression(node: tinyest.AnyNode): node is tinyest.Expression {
     return true;
   }
   node satisfies Exclude<tinyest.AnyNode, tinyest.Expression>;
+  return false;
+}
+
+function isPattern(node: tinyest.AnyNode): node is tinyest.Pattern {
+  if (
+    typeof node === 'string' ||
+    (typeof node !== 'boolean' &&
+      (node[0] === NODE.identifier ||
+        node[0] === NODE.objectPattern ||
+        node[0] === NODE.assignmentPattern))
+  ) {
+    node satisfies tinyest.Pattern;
+    return true;
+  }
+  node satisfies Exclude<tinyest.AnyNode, tinyest.Pattern>;
   return false;
 }
 

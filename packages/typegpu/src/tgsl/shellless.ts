@@ -1,8 +1,9 @@
+import { isAssignmentPattern, isIdentifier, unwrapId } from 'tinyest';
 import { createShelllessImpl, type ShelllessImpl } from '../core/function/shelllessImpl.ts';
 import { type AnyData, UnknownData } from '../data/dataTypes.ts';
 import { schemasEqualNominally } from '../data/schemasEqual.ts';
 import type { Snippet } from '../data/snippet.ts';
-import { isPtr } from '../data/wgslTypes.ts';
+import { isPtr, isVoid, Void } from '../data/wgslTypes.ts';
 import { getFunctionMetadata, getName } from '../shared/meta.ts';
 import { concretize } from './generationHelpers.ts';
 import { stringifySnippet } from './stringifySnippet.ts';
@@ -17,15 +18,41 @@ export class ShelllessRepository {
     if (!meta) {
       return undefined;
     }
-    if (!argSnippets && meta.ast.params.length > 0) {
-      throw new Error(
-        `Cannot resolve '${getName(
-          fn,
-        )}' directly, because it expects arguments. Either call it from another function, or wrap it in a shell`,
-      );
+    const { params } = meta.ast;
+
+    // Resolving directly means omitting every argument, which is only allowed when every param has
+    // a default value. TypeScript annotations are not available at this point, so params that are
+    // only marked as optional (`t?: number`) are indistinguishable from required ones.
+    if (!argSnippets) {
+      const required = params.find((param) => !isAssignmentPattern(param));
+      if (required) {
+        const reason = isIdentifier(required)
+          ? `parameter '${unwrapId(required)}' has no default value. Give it one ('${unwrapId(required)} = undefined' if it's optional)`
+          : `it has a destructured parameter, which cannot be omitted`;
+        throw new Error(
+          `Cannot resolve '${getName(fn)}' directly, because ${reason}. Call it from another function, or wrap it in a shell`,
+        );
+      }
     }
 
     const argTypes = (argSnippets ?? []).map((s, index) => {
+      if (s.dataType === Void) {
+        if (s.possibleSideEffects) {
+          throw new Error(
+            `Cannot pass '${stringifySnippet(s)}' as a parameter, it would be omitted, and it might contain side effects.`,
+          );
+        }
+
+        const param = params[index];
+        if (param === undefined || (!isIdentifier(param) && !isAssignmentPattern(param))) {
+          throw new Error(
+            `Passed undefined as the #${index} argument to ${getName(fn) ?? '<unnamed>'}(...), but only identifier parameters can be omitted.`,
+          );
+        }
+        // Omitted, the parameter's default value (or `undefined`) is used instead
+        return Void;
+      }
+
       if (s.dataType === UnknownData) {
         const snippetStr = stringifySnippet(s);
         const valueStr = String(s.value);
@@ -55,6 +82,11 @@ export class ShelllessRepository {
 
       return type;
     });
+
+    // `fn(a, undefined)` is equivalent to `fn(a)`
+    while (argTypes.length > 0 && isVoid(argTypes.at(-1))) {
+      argTypes.pop();
+    }
 
     let cache = this.cache.get(fn);
     if (cache) {

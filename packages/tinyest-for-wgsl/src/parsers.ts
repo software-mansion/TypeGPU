@@ -4,6 +4,7 @@ import * as tinyest from 'tinyest';
 import type {
   Context,
   JsNode,
+  Scope,
   TranspilationOptions,
   TranspilationResult,
   Transpile,
@@ -17,20 +18,17 @@ import {
   transpileBabelObjectProperty,
 } from './transpilers.ts';
 import { extractFunctionParts } from './functionParts.ts';
-import { extractBoundNames } from './patterns.ts';
+import { extractBindingNames, parseObjectPattern } from './patterns.ts';
 
 const { NodeTypeCatalog: NODE } = tinyest;
 
-function createContext(params: tinyest.FuncParameter[], opts: TranspilationOptions): Context {
+function createContext(opts: TranspilationOptions): Context {
   return {
     externalNames: new Map(),
     ignoreExternalDepth: 0,
     visitedNodes: new Set(),
-    stack: [
-      {
-        declaredNames: params.flatMap(extractBoundNames),
-      },
-    ],
+    // Params get declared one by one, as their default values are transpiled
+    stack: [{ declaredNames: [] }],
     generatedSourceMap: new Map(),
     opts,
   };
@@ -118,8 +116,29 @@ function createParser(kind: 'acorn' | 'babel' | 'legacy') {
 
   return {
     transpileFn(rootNode: JsNode, options: TranspilationOptions): TranspilationResult {
-      const { params, body } = extractFunctionParts(rootNode);
-      const ctx = createContext(params, options);
+      const { params: rawParams, body } = extractFunctionParts(rootNode);
+      const ctx = createContext(options);
+      const paramScope = ctx.stack[0] as Scope;
+
+      // Just like in JS, a default value can only reference params declared before it,
+      // so a param is declared only after its own default value has been transpiled.
+      const params = rawParams.map((param): tinyest.FuncParameter => {
+        let transpiled: tinyest.FuncParameter;
+
+        if (param.type === 'Identifier') {
+          transpiled = param.name;
+        } else if (param.type === 'ObjectPattern') {
+          transpiled = parseObjectPattern(param);
+        } else {
+          // AssignmentPattern - validateFunction guarantees `param.left` is an Identifier
+          const binding = (param.left as babel.Identifier | acorn.Identifier).name;
+          const defaultValue = transpile(ctx, param.right) as tinyest.Expression;
+          transpiled = [NODE.assignmentPattern, binding, defaultValue];
+        }
+
+        paramScope.declaredNames.push(...extractBindingNames(transpiled));
+        return transpiled;
+      });
 
       const tinyestBody = transpile(ctx, body);
 
@@ -141,7 +160,7 @@ function createParser(kind: 'acorn' | 'babel' | 'legacy') {
     },
 
     transpileNode(node: JsNode, options: TranspilationOptions): tinyest.AnyNode {
-      return transpile(createContext([], options), node);
+      return transpile(createContext(options), node);
     },
   };
 }
