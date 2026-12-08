@@ -134,6 +134,24 @@ export class MissingSlotValueError extends Error {
 }
 
 /**
+ * Thrown when JS executed as part of a resolution (e.g. a `tgpu.lazy` or `tgpu.comptime` body)
+ * reads a GPU resource through a slot or accessor.
+ *
+ * @category Errors
+ */
+export class ComptimeResourceAccessError extends Error {
+  constructor(holder: object, resource: unknown, options?: ErrorOptions) {
+    super(
+      `Cannot read the value of '${String(holder)}' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it holds '${String(resource)}', which is only accessible on the GPU. To reference it in shader code, return '${String(holder)}' itself instead of accessing '.$'.`,
+      options,
+    );
+
+    // Set the prototype explicitly.
+    Object.setPrototypeOf(this, ComptimeResourceAccessError.prototype);
+  }
+}
+
+/**
  * @category Errors
  */
 export class NotUniformError extends Error {

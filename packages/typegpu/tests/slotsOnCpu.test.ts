@@ -528,11 +528,11 @@ describe('slots, accessors and lazy values on the CPU within a resolution', () =
   });
 });
 
-describe('slots, accessors and lazy values holding GPU resources, read during resolution', () => {
-  it('references a uniform read from a slot in a lazy', ({ root }) => {
+describe('slots, accessors and lazy values holding GPU resources, referenced during resolution', () => {
+  it('references a uniform held by a slot returned from a lazy', ({ root }) => {
     const uniform = root.createUniform(d.f32).$name('scale');
     const uniformSlot = tgpu.slot(uniform);
-    const value = tgpu.lazy(() => uniformSlot.$);
+    const value = tgpu.lazy(() => uniformSlot);
 
     const main = tgpu.fn([], d.f32)(() => value.$ * 2);
 
@@ -545,12 +545,12 @@ describe('slots, accessors and lazy values holding GPU resources, read during re
     `);
   });
 
-  it('references a uniform read from a slot in a comptime function', ({ root }) => {
+  it('references a uniform held by a slot returned from a comptime function', ({ root }) => {
     const uniform = root.createUniform(d.f32).$name('scale');
     const uniformSlot = tgpu.slot(uniform);
-    const getValue = tgpu.comptime(() => uniformSlot.$);
+    const getValue = tgpu.comptime(() => uniformSlot);
 
-    const main = tgpu.fn([], d.f32)(() => getValue());
+    const main = tgpu.fn([], d.f32)(() => getValue().$);
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "@group(0) @binding(0) var<uniform> scale: f32;
@@ -577,10 +577,10 @@ describe('slots, accessors and lazy values holding GPU resources, read during re
     `);
   });
 
-  it('references a private variable read from a slot in a lazy', () => {
+  it('references a private variable held by a slot returned from a lazy', () => {
     const counter = tgpu.privateVar(d.f32, 1).$name('counter');
     const counterSlot = tgpu.slot(counter);
-    const value = tgpu.lazy(() => counterSlot.$);
+    const value = tgpu.lazy(() => counterSlot);
 
     const main = tgpu.fn([], d.f32)(() => value.$);
 
@@ -593,10 +593,10 @@ describe('slots, accessors and lazy values holding GPU resources, read during re
     `);
   });
 
-  it('references a constant read from a slot in a lazy, instead of inlining it', () => {
+  it('references a constant held by a slot returned from a lazy', () => {
     const color = tgpu.const(d.vec3f, d.vec3f(1, 2, 3)).$name('color');
     const colorSlot = tgpu.slot(color);
-    const value = tgpu.lazy(() => colorSlot.$);
+    const value = tgpu.lazy(() => colorSlot);
 
     const main = tgpu.fn([], d.vec3f)(() => value.$);
 
@@ -609,12 +609,26 @@ describe('slots, accessors and lazy values holding GPU resources, read during re
     `);
   });
 
-  it('references a uniform read from a slot in a lazy, when resolving from a function called on the CPU', ({
+  it('inlines a constant read from a slot in a lazy', () => {
+    const color = tgpu.const(d.vec3f, d.vec3f(1, 2, 3)).$name('color');
+    const colorSlot = tgpu.slot(color);
+    const value = tgpu.lazy(() => colorSlot.$);
+
+    const main = tgpu.fn([], d.vec3f)(() => value.$);
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn main() -> vec3f {
+        return vec3f(1, 2, 3);
+      }"
+    `);
+  });
+
+  it('references a uniform held by a slot returned from a lazy, when resolving from a function called on the CPU', ({
     root,
   }) => {
     const uniform = root.createUniform(d.f32).$name('scale');
     const uniformSlot = tgpu.slot(uniform);
-    const value = tgpu.lazy(() => uniformSlot.$);
+    const value = tgpu.lazy(() => uniformSlot);
 
     const main = tgpu.fn([], d.f32)(() => value.$);
     let wgsl = '';
@@ -647,8 +661,74 @@ describe('slots, accessors and lazy values holding GPU resources, read during re
 
     const main = tgpu.fn([], d.f32)(() => value.$);
 
-    expect(() => tgpu.resolve([main.with(valueAccess, uniform)])).toThrow(
-      '.$ is inaccessible during normal JS execution',
-    );
+    expect(() => tgpu.resolve([main.with(valueAccess, uniform)]))
+      .toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main
+      - lazy: Cannot read the value of 'accessor:valueAccess' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it holds 'uniformBufferBinding:scale', which is only accessible on the GPU. To reference it in shader code, return 'accessor:valueAccess' itself instead of accessing '.$'.]
+    `);
+  });
+});
+
+describe('slots holding GPU resources, read during resolution', () => {
+  it('throws when reading a uniform from a slot in a lazy', ({ root }) => {
+    const uniform = root.createUniform(d.f32).$name('scale');
+    const uniformSlot = tgpu.slot(uniform);
+    const value = tgpu.lazy(() => uniformSlot.$);
+
+    const main = tgpu.fn([], d.f32)(() => value.$ * 2);
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main
+      - lazy: Cannot read the value of 'slot:uniformSlot' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it holds 'uniformBufferBinding:scale', which is only accessible on the GPU. To reference it in shader code, return 'slot:uniformSlot' itself instead of accessing '.$'.]
+    `);
+  });
+
+  it('throws when doing math on a uniform read from a slot in a lazy', ({ root }) => {
+    const uniform = root.createUniform(d.f32).$name('scale');
+    const uniformSlot = tgpu.slot(uniform);
+    const value = tgpu.lazy(() => uniformSlot.$ * 2);
+
+    const main = tgpu.fn([], d.f32)(() => value.$);
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main
+      - lazy: Cannot read the value of 'slot:uniformSlot' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it holds 'uniformBufferBinding:scale', which is only accessible on the GPU. To reference it in shader code, return 'slot:uniformSlot' itself instead of accessing '.$'.]
+    `);
+  });
+
+  it('throws when reading a uniform from a slot in a comptime function', ({ root }) => {
+    const uniform = root.createUniform(d.f32).$name('scale');
+    const uniformSlot = tgpu.slot(uniform);
+    const getValue = tgpu.comptime(() => uniformSlot.$);
+
+    const main = tgpu.fn([], d.f32)(() => getValue());
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main
+      - fn:getValue: Cannot read the value of 'slot:uniformSlot' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it holds 'uniformBufferBinding:scale', which is only accessible on the GPU. To reference it in shader code, return 'slot:uniformSlot' itself instead of accessing '.$'.]
+    `);
+  });
+
+  it('throws when reading a private variable from a slot in a lazy', () => {
+    const counter = tgpu.privateVar(d.f32, 1).$name('counter');
+    const counterSlot = tgpu.slot(counter);
+    const value = tgpu.lazy(() => counterSlot.$);
+
+    const main = tgpu.fn([], d.f32)(() => value.$);
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main
+      - lazy: Cannot read the value of 'slot:counterSlot' at comptime (e.g. in tgpu.lazy or tgpu.comptime), as it holds 'var:counter', which is only accessible on the GPU. To reference it in shader code, return 'slot:counterSlot' itself instead of accessing '.$'.]
+    `);
   });
 });
