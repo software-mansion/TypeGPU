@@ -98,7 +98,7 @@ export async function createGlass(root: TgpuRoot, canvas: HTMLCanvasElement) {
   /**
    * The distance to the nearest layer, and to the one after it. Blocks melt together within a
    * layer, while layers only meet at a hard crease. `solid` also covers each block's underside,
-   * which is the block stretched down by its `underside`, at most `UNDERSIDE`.
+   * which is the block stretched down by its `underside`.
    */
   const field = (p: d.v2f) => {
     'use gpu';

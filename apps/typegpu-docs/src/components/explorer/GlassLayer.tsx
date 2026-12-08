@@ -72,6 +72,19 @@ const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
 const FLIP = 0.6;
 /** How far it's turned over, in radians, `age` seconds after it was born. */
 const flipAngle = (age: number) => Math.PI * (1 - easeOutCubic(Math.min(age / FLIP, 1)));
+/** How thick the glass is, in CSS pixels, which shows as its side while it turns. */
+const THICKNESS = 12;
+/**
+ * How a block looks `angle` radians into its flip, seen head-on: its face squashes to `turn` of
+ * its height, while its side grows from the sliver of underside we always see to its full
+ * thickness edge-on. The face rises by `lift` pixels so that face and side stay centred on the
+ * axis it turns about.
+ */
+const flipPose = (angle: number) => {
+  const turn = Math.abs(Math.cos(angle));
+  const edge = THICKNESS * Math.abs(Math.sin(angle));
+  return { turn, side: UNDERSIDE * turn + edge, lift: edge / 2 };
+};
 /**
  * The same flip for the code on the glass, which starts out on the far side. Each line turns
  * about its own middle, just like the line of glass behind it.
@@ -80,7 +93,7 @@ const FLIP_KEYFRAMES: Keyframe[] = Array.from({ length: 61 }, (_, index) => {
   const angle = flipAngle((index / 60) * FLIP);
   return {
     offset: index / 60,
-    transform: `rotateX(${(angle * 180) / Math.PI}deg)`,
+    transform: `translateY(${-flipPose(angle).lift}px) rotateX(${(angle * 180) / Math.PI}deg)`,
     opacity: Math.abs(angle) > Math.PI / 2 ? 0 : 1,
   };
 });
@@ -200,13 +213,12 @@ class GlassScene {
     let busy = false;
     const values: (BlockValue & { order: number })[] = [];
     /** Blocks partway through a flip, which the glow inside them turns along with. */
-    const turning: (Box & { turn: number })[] = [];
+    const turning: (Box & { turn: number; lift: number })[] = [];
     for (const [key, block] of this.blocks) {
       const age = reduced ? Infinity : now - block.born;
       let scale =
         block.grow === undefined ? 1 : 0.7 + 0.3 * easeOutCubic(Math.min(age / block.grow, 1));
-      // Seen side-on, a turning block is only as tall as its face's shadow on the screen.
-      const turn = block.grow === undefined ? Math.abs(Math.cos(flipAngle(age))) : 1;
+      const { turn, side, lift } = flipPose(block.grow === undefined ? flipAngle(age) : 0);
       if (block.dying !== undefined) {
         const gone = reduced ? 1 : (now - block.dying) / SHRINK;
         if (gone >= 1) {
@@ -229,7 +241,7 @@ class GlassScene {
       // Blocks reach across to the lines around them right away, and fuse with them.
       const hw = Math.max(current.hw + 4, 0) * scale;
       const hh = Math.max(current.hh + 6, 0) * scale * turn;
-      if (turn < 1) turning.push({ ...current, turn });
+      if (turn < 1) turning.push({ ...current, turn, lift });
       let layer = this.#layers.get(block.layer);
       if (layer === undefined) {
         layer = this.#layers.size;
@@ -237,9 +249,9 @@ class GlassScene {
       }
       values.push({
         order: layer,
-        box: d.vec4f(current.cx, current.cy, hw, hh),
+        box: d.vec4f(current.cx, current.cy - lift, hw, hh),
         shape: d.vec4f(Math.min(3, hh, hw), 8, 1 - smoothstep(0, FROST, age), layer),
-        underside: UNDERSIDE * turn,
+        underside: side,
       });
     }
     const glowStep = reduced ? 1 : dt / 0.18;
@@ -254,7 +266,7 @@ class GlassScene {
         (b) => Math.abs(box.cx - b.cx) <= b.hw && Math.abs(box.cy - b.cy) <= b.hh,
       );
       const turn = block?.turn ?? 1;
-      const cy = block ? block.cy + (box.cy - block.cy) * turn : box.cy;
+      const cy = block ? block.cy - block.lift + (box.cy - block.cy) * turn : box.cy;
       return d.vec4f(box.cx, cy, box.hw + 4, (box.hh + 6) * turn);
     });
 
