@@ -335,4 +335,31 @@ describe('d.unstruct', () => {
 
     expect(defaultStruct).toStrictEqual({ arr: [0] });
   });
+
+  it('rejects a runtime-sized array prop', () => {
+    expect(() => d.unstruct({ tail: d.arrayOf(d.u32, 0) })).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Cannot use a runtime sized schema as unstruct property 'tail', unstructs must have a fixed size.]`,
+    );
+  });
+
+  it('rejects a decorated runtime-sized array prop', () => {
+    expect(() =>
+      d.unstruct({ a: d.u32, b: d.align(16, d.arrayOf(d.u32, 0)) }),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Cannot use a runtime sized schema as unstruct property 'b', unstructs must have a fixed size.]`,
+    );
+  });
+
+  it('rejects a runtime-sized struct prop', () => {
+    expect(() =>
+      d.unstruct({ a: d.struct({ x: d.u32, y: d.arrayOf(d.u32, 0) }), b: d.u32 }),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Cannot use a runtime sized schema as unstruct property 'a', unstructs must have a fixed size.]`,
+    );
+  });
+
+  it('allows empty disarrays and fixed-size arrays', () => {
+    const Schema = d.unstruct({ a: d.disarrayOf(d.u32, 0), b: d.arrayOf(d.u32, 2) });
+    expect(d.sizeOf(Schema)).toBe(8);
+  });
 });
