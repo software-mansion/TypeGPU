@@ -1024,7 +1024,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       }
 
       // If we got here, no item with the given slot-to-value combo exists in cache yet
-      // Getting out of codegen or simulation mode so we can execute JS normally.
+      // Getting out of codegen mode so we can execute JS normally.
       this.pushMode(new NormalState());
 
       let result: T;

@@ -12,8 +12,6 @@ import type {
   InferInputRecord,
   InferPatch,
   InferPatchRecord,
-  InferPartial,
-  InferPartialRecord,
   InferRecord,
   IsValidStorageSchema,
   IsValidUniformSchema,
@@ -27,7 +25,6 @@ import type {
   $invalidSchemaReason,
   $memIdent,
   $repr,
-  $reprPartial,
   $reprPatch,
   $validStorageSchema,
   $validUniformSchema,
@@ -1211,7 +1208,6 @@ export interface WgslArray<out TElement extends BaseData = BaseData>
   readonly [$repr]: Infer<TElement>[];
   readonly [$inRepr]: readonly InferInput<TElement>[] | TypedArrayFor<TElement>;
   readonly [$gpuRepr]: InferGPU<TElement>[];
-  readonly [$reprPartial]: { idx: number; value: InferPartial<TElement> }[] | undefined;
   readonly [$reprPatch]:
     | Record<number, InferPatch<TElement>>
     | InferInput<TElement>[]
@@ -1252,7 +1248,6 @@ export interface WgslStruct<
   readonly [$inRepr]: Prettify<InferInputRecord<TProps>>;
   readonly [$gpuRepr]: Prettify<InferGPURecord<TProps>>;
   readonly [$memIdent]: WgslStruct<Prettify<MemIdentityRecord<TProps>>>;
-  readonly [$reprPartial]: Prettify<Partial<InferPartialRecord<TProps>>> | undefined;
   readonly [$reprPatch]: Prettify<Partial<InferPatchRecord<TProps>>> | undefined;
   readonly [$invalidSchemaReason]: SwapNever<
     {
@@ -1393,7 +1388,6 @@ export interface Decorated<
   readonly [$repr]: Infer<TInner>;
   readonly [$inRepr]: InferInput<TInner>;
   readonly [$gpuRepr]: InferGPU<TInner>;
-  readonly [$reprPartial]: InferPartial<TInner>;
   readonly [$reprPatch]: InferPatch<TInner>;
   readonly [$memIdent]: TAttribs extends Location[]
     ? MemIdentity<TInner> | Decorated<MemIdentity<TInner>, TAttribs>

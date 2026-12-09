@@ -8,6 +8,7 @@ import {
 } from '../utils/examples/exampleControlAtom.ts';
 import { isGPUSupported } from '../utils/isGPUSupported.ts';
 import { Button } from './design/Button.tsx';
+import { ProfilerSwitch } from './design/ProfilerSwitch.tsx';
 import { ColorPicker } from './design/ColorPicker.tsx';
 import { Select } from './design/Select.tsx';
 import { Slider } from './design/Slider.tsx';
@@ -358,8 +359,9 @@ export function ControlPanel({
           </div>
         </>
       )}
-      <div className="px-4 pb-4">
+      <div className="flex items-center justify-between gap-3 px-4 pb-4">
         <FPSCounter />
+        {isGPUSupported && <ProfilerSwitch />}
       </div>
     </div>
   );

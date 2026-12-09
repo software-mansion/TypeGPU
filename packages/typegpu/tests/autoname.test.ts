@@ -1,7 +1,6 @@
-// TODO(#2659): Move out of /internal once `getName` is available through 'typegpu/~internal'
 import { describe, expect } from 'vitest';
 import { struct } from 'typegpu/data';
-import { getName } from '../../src/shared/meta.ts';
+import { getName } from 'typegpu/~internal';
 import { tgpu, d, type TgpuBindGroupLayout } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
