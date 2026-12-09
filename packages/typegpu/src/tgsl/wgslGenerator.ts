@@ -1687,7 +1687,7 @@ Try 'return ${typeStr}(${str});' instead.
         if (existingPropName !== undefined) {
           throw new WgslTypeError(
             existingPropName === name
-              ? `Cannot bind single non-scalar field '${name}' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.`
+              ? `Cannot bind non-scalar field '${name}' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.`
               : `Cannot bind both '${existingPropName}' and '${name}' in a 'let' destructuring, because they refer to the same non-scalar value and would alias. Use 'const' instead, or copy the value explicitly.`,
           );
         }

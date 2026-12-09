@@ -162,28 +162,6 @@ describe('verbose nodes', () => {
     }),
   );
 
-  it(
-    'does not use nodes for object pattern keys',
-    dualTest((p, transpileFn) => {
-      const { params, body, externalNames } = transpileFn(
-        p(`() => {
-          const { p: a } = ext;
-        }`),
-        { verboseNodes: true },
-      );
-
-      expect(params).toMatchInlineSnapshot(`[]`);
-      expect(JSON.stringify(body)).toMatchInlineSnapshot(
-        `"[0,[[13,[108,[["p",[9,"a"]]]],[9,"ext"]]]]"`,
-      );
-      expect(externalNames).toMatchInlineSnapshot(`
-        Map {
-          "ext" => "ext",
-        }
-      `);
-    }),
-  );
-
   it('generates verbose nodes in transpileBabelNode', () => {
     const ast = parseBabel('a || true');
 

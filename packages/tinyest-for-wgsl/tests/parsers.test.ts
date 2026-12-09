@@ -122,6 +122,19 @@ describe('transpileBabelFn and transpileAcornFn', () => {
 
       expect(params).toStrictEqual(['a', [NodeTypeCatalog.assignmentPattern, 'b', 'a']]);
       expect(externalNames).toMatchInlineSnapshot(`Map {}`);
+
+      const destructured = transpileFn(p('({ a, b: alias }, c = alias + b) => a + c'));
+      expect(destructured.params).toStrictEqual([
+        [
+          NodeTypeCatalog.objectPattern,
+          [
+            ['a', 'a'],
+            ['b', 'alias'],
+          ],
+        ],
+        [NodeTypeCatalog.assignmentPattern, 'c', [1, 'alias', '+', 'b']],
+      ]);
+      expect(destructured.externalNames).toStrictEqual(new Map([['b', 'b']]));
     }),
   );
 
@@ -558,13 +571,18 @@ describe('transpileBabelFn and transpileAcornFn', () => {
       const { body, externalNames } = transpileFn(
         parse(`() => {
           const { x, position: pos } = source;
-          return x + pos;
+          return x + pos + position;
         }`),
       );
 
-      expect(externalNames).toStrictEqual(new Map([['source', 'source']]));
+      expect(externalNames).toStrictEqual(
+        new Map([
+          ['source', 'source'],
+          ['position', 'position'],
+        ]),
+      );
       expect(JSON.stringify(body)).toMatchInlineSnapshot(
-        `"[0,[[13,[108,[["x","x"],["position","pos"]]],"source"],[10,[1,"x","+","pos"]]]]"`,
+        `"[0,[[13,[108,[["x","x"],["position","pos"]]],"source"],[10,[1,[1,"x","+","pos"],"+","position"]]]]"`,
       );
     }),
   );

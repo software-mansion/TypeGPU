@@ -106,6 +106,15 @@ describe('object destructuring', () => {
         return outer.inner.pos.x;
       };
 
+      const chained = () => {
+        'use gpu';
+        const outer = Outer({ inner: Inner({ pos: d.vec2i(1, 2) }) });
+        const { inner } = outer;
+        const { pos } = inner;
+        pos.x = 5;
+        return outer.inner.pos.x;
+      };
+
       expect(fn()).toBe(5);
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "struct Inner {
@@ -119,6 +128,25 @@ describe('object destructuring', () => {
         fn fn_1() -> i32 {
           var outer = Outer(Inner(vec2i(1, 2)));
           let pos = (&outer.inner.pos);
+          (*pos).x = 5i;
+          return outer.inner.pos.x;
+        }"
+      `);
+
+      expect(chained()).toBe(5);
+      expect(tgpu.resolve([chained])).toMatchInlineSnapshot(`
+        "struct Inner {
+          pos: vec2i,
+        }
+
+        struct Outer {
+          inner: Inner,
+        }
+
+        fn chained() -> i32 {
+          var outer = Outer(Inner(vec2i(1, 2)));
+          let inner = (&outer.inner);
+          let pos = (&(*inner).pos);
           (*pos).x = 5i;
           return outer.inner.pos.x;
         }"
@@ -223,6 +251,57 @@ describe('object destructuring', () => {
           return vec4f(uv, pos_1.x, 1f);
         }"
       `);
+    });
+
+    it('destructures non-scalar fields from argument, uniform, and tgpu.const structs', () => {
+      const Point = d.struct({ pos: d.vec2i, id: d.i32 });
+      const constPoint = tgpu.const(Point, Point({ pos: d.vec2i(1, 2), id: 3 }));
+      const layout = tgpu.bindGroupLayout({
+        uniformPoint: { uniform: Point },
+      });
+
+      const fn = tgpu.fn(
+        [Point],
+        d.i32,
+      )((argPoint) => {
+        const { pos: aPos, id: aId } = argPoint;
+        const { pos: cPos, id: cId } = constPoint.$;
+        const { pos: uPos, id: uId } = layout.$.uniformPoint;
+        return aPos.x + aId + cPos.x + cId + uPos.x + uId;
+      });
+
+      const mutateArg = tgpu.fn(
+        [Point],
+        d.i32,
+      )((argPoint) => {
+        const { pos } = argPoint;
+        pos.x = 5;
+        return pos.x;
+      });
+
+      expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+        "struct Point {
+          pos: vec2i,
+          id: i32,
+        }
+
+        const constPoint: Point = Point(vec2i(1, 2), 3i);
+
+        @group(0) @binding(0) var<uniform> uniformPoint: Point;
+
+        fn fn_1(argPoint: Point) -> i32 {
+          let aPos = argPoint.pos;
+          let aId = argPoint.id;
+          const cPos = constPoint.pos;
+          const cId = constPoint.id;
+          let uPos = (&uniformPoint.pos);
+          let uId = uniformPoint.id;
+          return (((((aPos.x + aId) + cPos.x) + cId) + (*uPos).x) + uId);
+        }"
+      `);
+      expect(() => tgpu.resolve([mutateArg])).toThrow(
+        "'pos.x = 5' is invalid, because non-pointer arguments cannot be mutated.",
+      );
     });
   });
 
@@ -511,26 +590,6 @@ describe('object destructuring', () => {
         }"
       `);
     });
-
-    it('validates deferred expressions in empty destructuring', () => {
-      const invalidArrayFn = () => {
-        'use gpu';
-        const v = d.vec2i(1, 2);
-        // oxlint-disable-next-line no-empty-pattern -- Regression for validating deferred sources in empty destructuring.
-        const {} = [v];
-      };
-
-      expect(() => tgpu.resolve([invalidArrayFn])).toThrowErrorMatchingInlineSnapshot(`
-        [Error: Resolution of the following tree failed:
-        - <root>
-        - fn*:invalidArrayFn
-        - fn*:invalidArrayFn()
-        - ArrayExpression: 'v' reference cannot be used in an array constructor.
-        -----
-        Try 'vec2i(v)' or 'arrayOf(vec2i, count)([...])' to copy the value instead.
-        -----]
-      `);
-    });
   });
 
   describe('d.ref and pointers', () => {
@@ -762,7 +821,7 @@ describe('object destructuring', () => {
         return second.x;
       };
 
-      const comptimeRefFn = () => {
+      const freshRefFn = () => {
         'use gpu';
         const { $: a, $: b } = d.ref(d.vec2i(1, 2));
         a.x = 99;
@@ -784,9 +843,9 @@ describe('object destructuring', () => {
         }"
       `);
 
-      expect(comptimeRefFn()).toBe(99);
-      expect(tgpu.resolve([comptimeRefFn])).toMatchInlineSnapshot(`
-        "fn comptimeRefFn() -> i32 {
+      expect(freshRefFn()).toBe(99);
+      expect(tgpu.resolve([freshRefFn])).toMatchInlineSnapshot(`
+        "fn freshRefFn() -> i32 {
           var destructured = vec2i(1, 2);
           let a = (&destructured);
           let b = (&destructured);
@@ -961,7 +1020,7 @@ describe('object destructuring', () => {
         [Error: Resolution of the following tree failed:
         - <root>
         - fn*:letSameKey
-        - fn*:letSameKey(): Cannot bind single non-scalar field 'first' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.]
+        - fn*:letSameKey(): Cannot bind non-scalar field 'first' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.]
       `);
       expect(() => tgpu.resolve([letDifferentKeys])).toThrowErrorMatchingInlineSnapshot(`
         [Error: Resolution of the following tree failed:
@@ -1056,6 +1115,26 @@ describe('object destructuring', () => {
   });
 
   describe('errors', () => {
+    it('validates deferred expressions in empty destructuring', () => {
+      const invalidArrayFn = () => {
+        'use gpu';
+        const v = d.vec2i(1, 2);
+        // oxlint-disable-next-line no-empty-pattern -- Regression for validating deferred sources in empty destructuring.
+        const {} = [v];
+      };
+
+      expect(() => tgpu.resolve([invalidArrayFn])).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn*:invalidArrayFn
+        - fn*:invalidArrayFn()
+        - ArrayExpression: 'v' reference cannot be used in an array constructor.
+        -----
+        Try 'vec2i(v)' or 'arrayOf(vec2i, count)([...])' to copy the value instead.
+        -----]
+      `);
+    });
+
     it('rejects empty destructuring of null, undefined, and void', () => {
       const noop = tgpu.fn([])(() => {});
       for (const [getSource, message] of [
@@ -1081,16 +1160,54 @@ describe('object destructuring', () => {
     });
 
     it('rejects destructuring a stored reference into let', () => {
-      const Struct = d.struct({ prop: d.vec3f });
-      const fn = () => {
+      const Point = d.struct({ pos: d.vec2i, id: d.i32 });
+      const points = tgpu.privateVar(d.arrayOf(Point, 2));
+      const calls = tgpu.privateVar(d.u32);
+      const nextIndex = () => {
         'use gpu';
-        const struct = Struct();
-        let { prop } = struct;
-        return prop.x;
+        const index = calls.$;
+        calls.$++;
+        return index % 2;
       };
 
-      expect(() => tgpu.resolve([fn])).toThrow(
-        "'let prop = struct.prop' is invalid, because references cannot be assigned to 'let' variable declarations.",
+      const fromStruct = () => {
+        'use gpu';
+        const point = Point();
+        let { pos } = point;
+        return pos.x;
+      };
+
+      const fromRefWhole = () => {
+        'use gpu';
+        const pointRef = d.ref(Point());
+        let { $: whole } = pointRef;
+        return whole.id;
+      };
+
+      const fromRefField = () => {
+        'use gpu';
+        const pointRef = d.ref(Point());
+        let { pos } = pointRef;
+        return pos.x;
+      };
+
+      const fromSideEffectingMemory = () => {
+        'use gpu';
+        let { pos } = points.$[nextIndex()]!;
+        return pos.x;
+      };
+
+      expect(() => tgpu.resolve([fromStruct])).toThrow(
+        "'let pos = point.pos' is invalid, because references cannot be assigned to 'let' variable declarations.",
+      );
+      expect(() => tgpu.resolve([fromRefWhole])).toThrow(
+        "'let whole = pointRef.$' is invalid, because references cannot be assigned to 'let' variable declarations.",
+      );
+      expect(() => tgpu.resolve([fromRefField])).toThrow(
+        "'let pos = pointRef.$.pos' is invalid, because references cannot be assigned to 'let' variable declarations.",
+      );
+      expect(() => tgpu.resolve([fromSideEffectingMemory])).toThrow(
+        "'let pos = #destructured.pos' is invalid, because references cannot be assigned to 'let' variable declarations.",
       );
     });
   });

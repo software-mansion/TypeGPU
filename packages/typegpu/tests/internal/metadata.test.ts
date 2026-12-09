@@ -112,8 +112,8 @@ describe('meta', () => {
       `);
     });
 
-    it('normalizes legacy v1 parameters without changing the input metadata or body', () => {
-      const params: tinyest.LegacyFuncParameter[] = [
+    it('normalizes legacy v1 and v2 parameters without mutating input metadata', () => {
+      const v1Params: tinyest.LegacyFuncParameter[] = [
         { type: 'i', name: 'offset' },
         {
           type: 'd',
@@ -124,18 +124,18 @@ describe('meta', () => {
         },
         { type: 'd', props: [] },
       ];
-      const body: tinyest.Block = [NODE.block, [[NODE.return, 'offset']]];
-      const meta: RawMetadataV1 = {
+      const v1Body: tinyest.Block = [NODE.block, [[NODE.return, 'offset']]];
+      const v1Meta: RawMetadataV1 = {
         v: 1,
         name: 'fn',
         externals: {},
-        ast: { params, body, externalNames: [] },
+        ast: { params: v1Params, body: v1Body, externalNames: [] },
       };
-      const original = structuredClone(meta);
+      const v1Original = structuredClone(v1Meta);
 
-      const normalized = normalizeMetadata(meta);
+      const normalizedV1 = normalizeMetadata(v1Meta);
 
-      expect(normalized.ast.params).toStrictEqual([
+      expect(normalizedV1.ast.params).toStrictEqual([
         'offset',
         [
           NODE.objectPattern,
@@ -146,63 +146,55 @@ describe('meta', () => {
         ],
         [NODE.objectPattern, []],
       ]);
-      expect(normalized.ast.body).toBe(body);
-      expect(meta).toStrictEqual(original);
-      expect(meta.ast.params).toBe(params);
-    });
+      expect(normalizedV1.ast.body).toBe(v1Body);
+      expect(v1Meta).toStrictEqual(v1Original);
+      expect(v1Meta.ast.params).toBe(v1Params);
 
-    it('normalizes legacy parameters in v2 metadata', () => {
       const identifier: tinyest.Identifier = [NODE.identifier, 'mapped'];
       const pattern: tinyest.ObjectPattern = [NODE.objectPattern, [['position', 'pos']]];
-      const emptyPattern: tinyest.ObjectPattern = [NODE.objectPattern, []];
       const defaultParam: tinyest.AssignmentPattern = [
         NODE.assignmentPattern,
         'scale',
         [NODE.numericLiteral, '2'],
       ];
       const legacyDefault: tinyest.Expression = [NODE.numericLiteral, '3'];
-      const body: tinyest.Block = [
+      const v2Body: tinyest.Block = [
         NODE.block,
         [[NODE.const, [NODE.identifier, 'local'], [NODE.numericLiteral, '1']]],
       ];
-      const meta: RawMetadataV2 = {
+      const v2Meta: RawMetadataV2 = {
         v: 2,
         name: 'fn',
         externals: {},
         ast: {
           params: [
             'plain',
-            { type: 'i', name: 'legacy' },
             { type: 'i', name: 'legacyWithDefault', default: legacyDefault },
             identifier,
             { type: 'd', props: [{ name: 'x', alias: 'first' }] },
             pattern,
-            emptyPattern,
             defaultParam,
           ],
-          body,
+          body: v2Body,
         },
       };
-      const original = structuredClone(meta);
+      const v2Original = structuredClone(v2Meta);
 
-      const normalized = normalizeMetadata(meta);
+      const normalizedV2 = normalizeMetadata(v2Meta);
 
-      expect(normalized.ast.params).toStrictEqual([
+      expect(normalizedV2.ast.params).toStrictEqual([
         'plain',
-        'legacy',
         [NODE.assignmentPattern, 'legacyWithDefault', legacyDefault],
         identifier,
         [NODE.objectPattern, [['x', 'first']]],
         pattern,
-        emptyPattern,
         defaultParam,
       ]);
-      expect(normalized.ast.params[3]).toBe(identifier);
-      expect(normalized.ast.params[5]).toBe(pattern);
-      expect(normalized.ast.params[6]).toBe(emptyPattern);
-      expect(normalized.ast.params[7]).toBe(defaultParam);
-      expect(normalized.ast.body).toBe(body);
-      expect(meta).toStrictEqual(original);
+      expect(normalizedV2.ast.params[2]).toBe(identifier);
+      expect(normalizedV2.ast.params[4]).toBe(pattern);
+      expect(normalizedV2.ast.params[5]).toBe(defaultParam);
+      expect(normalizedV2.ast.body).toBe(v2Body);
+      expect(v2Meta).toStrictEqual(v2Original);
     });
 
     it('resolves legacy named and destructured parameters to WGSL', () => {
@@ -434,14 +426,27 @@ describe('meta', () => {
     const fn = () => {};
     const ast: Block = [
       NODE.block,
-      [[NODE.const, [NODE.identifier, 'a'], [NODE.numericLiteral, '1']]],
+      [
+        [NODE.const, [NODE.identifier, 'a'], [NODE.numericLiteral, '1']],
+        [
+          NODE.const,
+          [
+            NODE.objectPattern,
+            [
+              ['x', [NODE.identifier, 'x']],
+              ['y', [NODE.identifier, 'renamed']],
+            ],
+          ],
+          [NODE.identifier, 'obj'],
+        ],
+      ],
     ];
     const sourceMap: SourceMap = new Map();
     sourceMap.get = () => [1, 1];
     const meta: RawMetadataV2 = {
       v: 2,
       name: 'fn',
-      externals: {},
+      externals: { obj: () => ({ x: 2, y: 3 }) },
       ast: {
         params: [],
         body: tinyest.embedSourceMap(ast, sourceMap),
@@ -452,6 +457,8 @@ describe('meta', () => {
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() {
         const a = 1;
+        const x = 2;
+        const renamed = 3;
       }"
     `);
   });

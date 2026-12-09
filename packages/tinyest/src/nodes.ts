@@ -315,7 +315,7 @@ export type LegacyFuncParameter =
 
 export type ObjectPattern = readonly [
   type: NodeTypeCatalog['objectPattern'],
-  props: readonly [name: string, binding: Identifier][],
+  props: readonly (readonly [name: string, binding: Identifier])[],
 ];
 
 export type AssignmentPattern = readonly [
