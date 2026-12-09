@@ -274,14 +274,17 @@ export function translateWgslTypeToGlsl(wgslType: string): string {
 function resolveStruct(ctx: ResolutionCtx, struct: d.WgslStruct) {
   const id = ctx.makeUniqueIdentifier(getName(struct), 'global');
 
-  ctx.addDeclaration(`\
+  ctx.addDeclaration(
+    `\
 struct ${id} {
 ${Object.entries(struct.propTypes)
   .map(
     ([prop, type]) => `  ${ctx.resolve(type).value} ${prop}${resolveArraySizeSuffix(ctx, type)};\n`,
   )
   .join('')}\
-};`);
+};`,
+    id,
+  );
 
   return id;
 }
@@ -650,6 +653,7 @@ export class GlslGenerator extends WgslGenerator {
 
     this.ctx.addDeclaration(
       `const ${typeStr} ${options.id}${resolveArraySizeSuffix(this.ctx, options.dataType)} = ${initStr};`,
+      options.id,
     );
 
     return snip(options.id, options.dataType, 'constant-immutable-def');
@@ -676,8 +680,8 @@ export class GlslGenerator extends WgslGenerator {
           flipId = this.ctx.makeUniqueIdentifier(`${options.id}_flipY`, 'global');
           this.#crossShaderStageState.textureFlipIdentifiers.set(options.id, flipId);
         }
-        this.ctx.addDeclaration(`uniform ${glslType} ${options.id};`);
-        this.ctx.addDeclaration(`uniform bool ${flipId};`);
+        this.ctx.addDeclaration(`uniform ${glslType} ${options.id};`, options.id);
+        this.ctx.addDeclaration(`uniform bool ${flipId};`, flipId);
         return snip(options.id, options.dataType, 'handle');
       }
 
@@ -696,6 +700,7 @@ export class GlslGenerator extends WgslGenerator {
 
     this.ctx.addDeclaration(
       options.init ? `${pre} = ${this.ctx.resolveSnippet(options.init).value};` : `${pre};`,
+      options.id,
     );
 
     return snip(options.id, options.dataType, options.scope);
@@ -1421,20 +1426,23 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
           const glslType = this.ctx.resolve(undecorateDataType(dataType)).value;
           if (options.functionType === 'fragment') {
             // Fragment color outputs keep location=N since they target draw buffers.
-            this.ctx.addDeclaration(`layout(location=0) out ${glslType} ${varName};`);
+            this.ctx.addDeclaration(`layout(location=0) out ${glslType} ${varName};`, varName);
           } else {
             // Varyings (vertex -> fragment) in GLSL ES 3.00 are matched by name,
             // so we don't emit layout(location=N) qualifiers here.
             const qualifier =
               this.#crossShaderStageState.varyingQualifiers.get(varName) ??
               GlslGenerator.#interpolationQualifier(dataType);
-            this.ctx.addDeclaration(`${qualifier}out ${glslType} ${varName};`);
+            this.ctx.addDeclaration(`${qualifier}out ${glslType} ${varName};`, varName);
           }
         }
 
         // Fragment color output
         if (entryFnState.fragColorName) {
-          this.ctx.addDeclaration(`layout(location=0) out vec4 ${entryFnState.fragColorName};`);
+          this.ctx.addDeclaration(
+            `layout(location=0) out vec4 ${entryFnState.fragColorName};`,
+            entryFnState.fragColorName,
+          );
         }
 
         // --- Emit input-side setup: declare layout(location) in vars, and initialize
@@ -1454,7 +1462,10 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
           const glslType = this.ctx.resolve(undecorateDataType(propType)).value;
           if (stage === 'vertex') {
             const inName = this.ctx.makeUniqueIdentifier(`_in_${prop}`, 'global');
-            this.ctx.addDeclaration(`layout(location=${location ?? 0}) in ${glslType} ${inName};`);
+            this.ctx.addDeclaration(
+              `layout(location=${location ?? 0}) in ${glslType} ${inName};`,
+              inName,
+            );
             return inName;
           }
           const inName = this.#vertexOutPropToVarMap[prop];
@@ -1464,7 +1475,7 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
           const qualifier =
             this.#crossShaderStageState.varyingQualifiers.get(inName) ??
             GlslGenerator.#interpolationQualifier(propType);
-          this.ctx.addDeclaration(`${qualifier}in ${glslType} ${inName};`);
+          this.ctx.addDeclaration(`${qualifier}in ${glslType} ${inName};`, inName);
           return inName;
         };
 
