@@ -36,6 +36,8 @@ class THREEWebGLBackendMock {
 
 class THREERendererMock {
   backend: THREEWebGPUBackendMock | THREEWebGLBackendMock = new THREEWebGPUBackendMock();
+  // The defaults of `Renderer.debug`, which node builders read when declaring names
+  debug = { checkShaderErrors: true, diagnostics: { keywords: false } };
 
   hasFeature() {
     return false;
@@ -209,7 +211,9 @@ describe('fromTSL type comparison', () => {
 
     builder.setBuildStage('generate');
     node.build(builder);
-    expect(getNodeTypeStages).toEqual(['generate']);
+    // Three.js also asks for the type of nodes it generates, so we only check the stage
+    expect(getNodeTypeStages).not.toHaveLength(0);
+    expect(getNodeTypeStages.every((stage) => stage === 'generate')).toBe(true);
   });
 
   it('uses the actual generation builder for context-dependent nodes', () => {
