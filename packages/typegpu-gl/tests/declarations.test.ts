@@ -14,10 +14,7 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
 
     const isFast = tgpu.fn([Boid], d.bool)((boid) => getSpeed(boid) > 1);
 
-    const { code, declarations } = tgpu.resolveWithContext([isFast], {
-      ...glOptions(),
-      names: 'strict',
-    });
+    const { code, declarations } = tgpu.resolveWithContext([isFast], glOptions());
 
     expect(declarations.map((decl) => decl.name)).toEqual(['Boid', 'getSpeed', 'isFast']);
     // The code is exactly the declarations, joined.
@@ -29,7 +26,7 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
 
     const make = tgpu.fn([d.f32], Point)((v) => Point({ x: v, y: v }));
 
-    const { declarations } = tgpu.resolveWithContext([make], { ...glOptions(), names: 'strict' });
+    const { declarations } = tgpu.resolveWithContext([make], glOptions());
 
     expect(declarations).toMatchInlineSnapshot(`
       [
@@ -62,7 +59,7 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
       return seed.$ * scale.$ + (offsets.$[1] as number);
     };
 
-    const { declarations } = tgpu.resolveWithContext([main], { ...glOptions(), names: 'strict' });
+    const { declarations } = tgpu.resolveWithContext([main], glOptions());
 
     expect(declarations).toMatchInlineSnapshot(`
       [
@@ -108,10 +105,7 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
       return std.textureSample(layout.$.albedo, layout.$.albedoSampler, uv) * layout.$.tint;
     });
 
-    const { declarations } = tgpu.resolveWithContext([shade], {
-      ...glOptions(),
-      names: 'strict',
-    });
+    const { declarations } = tgpu.resolveWithContext([shade], glOptions());
 
     expect(declarations.map((decl) => decl.name)).toEqual([
       'albedo',
@@ -150,14 +144,8 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
     });
 
     const options = dualGlOptions();
-    const vertexResult = tgpu.resolveWithContext([vertex, fragment], {
-      ...options.vertex,
-      names: 'strict',
-    });
-    const fragmentResult = tgpu.resolveWithContext([vertex, fragment], {
-      ...options.fragment,
-      names: 'strict',
-    });
+    const vertexResult = tgpu.resolveWithContext([vertex, fragment], options.vertex);
+    const fragmentResult = tgpu.resolveWithContext([vertex, fragment], options.fragment);
 
     expect(vertexResult.declarations).toContainEqual({
       name: '_in_position',
@@ -189,11 +177,8 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
     });
 
     const options = dualGlOptions();
-    tgpu.resolveWithContext([vertex, fragment], { ...options.vertex, names: 'strict' });
-    const { declarations } = tgpu.resolveWithContext([vertex, fragment], {
-      ...options.fragment,
-      names: 'strict',
-    });
+    tgpu.resolveWithContext([vertex, fragment], options.vertex);
+    const { declarations } = tgpu.resolveWithContext([vertex, fragment], options.fragment);
 
     expect(declarations).toContainEqual({
       name: 'vary_color',
