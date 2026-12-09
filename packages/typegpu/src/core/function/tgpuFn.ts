@@ -11,9 +11,7 @@ import { isMarkedInternal } from '../../shared/symbols.ts';
 import type { InferGPU } from '../../shared/repr.ts';
 import { $getNameForward, $internal, $providing, $resolve } from '../../shared/symbols.ts';
 import type { Prettify } from '../../shared/utilityTypes.ts';
-import type { DualFn, ResolutionCtx, ResolvedExtern, SelfResolvable } from '../../types.ts';
-import { snip } from '../../data/snippet.ts';
-import { validateIdentifier } from '../../nameUtils.ts';
+import type { DualFn, ResolutionCtx, SelfResolvable } from '../../types.ts';
 import { addArgTypesToExternals, addReturnTypeToExternals } from '../resolve/externals.ts';
 import { stitch } from '../resolve/stitch.ts';
 import {
@@ -66,35 +64,7 @@ export type TgpuFnShell<Args extends BaseData[], Return extends BaseData> = Tgpu
     implementation: T,
   ) => TgpuFn<Prettify<InheritArgNames<(...args: Args) => Return, T>>['result']>) &
   ((implementation: string) => TgpuFn<(...args: Args) => Return>) &
-  ((strings: TemplateStringsArray, ...values: unknown[]) => TgpuFn<(...args: Args) => Return>) & {
-    /**
-     * Declares a function with this signature that is provided by the environment the
-     * generated shader code gets embedded into (e.g. a host engine's own shader template).
-     *
-     * Calls to it are type-checked like any other function, but TypeGPU never emits
-     * its definition. The name is used as-is and reserved, so other functions resolved
-     * later get renamed instead of clashing with it. The externs a resolution calls are
-     * listed in `tgpu.resolveWithContext(...).externs`.
-     *
-     * @param name The exact identifier of the function, as defined by the host.
-     *
-     * @example
-     * ```ts
-     * const sampleHeaders = tgpu.fn([d.vec2f], d.vec4f).extern('sampleHeadersDirect');
-     *
-     * const shade = (uv: d.v2f) => {
-     *   'use gpu';
-     *   return sampleHeaders(uv).x;
-     * };
-     *
-     * tgpu.resolve([shade]);
-     * // fn shade(uv: vec2f) -> f32 {
-     * //   return sampleHeadersDirect(uv).x;
-     * // }
-     * ```
-     */
-    extern(name: string): TgpuFn<(...args: Args) => Return>;
-  };
+  ((strings: TemplateStringsArray, ...values: unknown[]) => TgpuFn<(...args: Args) => Return>);
 
 interface TgpuFnBase<ImplSchema extends AnyFn> extends TgpuNamable, Withable<TgpuFn<ImplSchema>> {
   [$internal]: {
@@ -171,10 +141,7 @@ export function fn<Args extends BaseData[] | [], Return extends BaseData = Void>
   const call = (arg: Implementation | TemplateStringsArray, ...values: unknown[]) =>
     createFn(shell as unknown as TgpuFnShellHeader<never[], never>, stripTemplate(arg, ...values));
 
-  const extern = (name: string) =>
-    createExternFn(shell as unknown as TgpuFnShellHeader<never[], never>, name);
-
-  return Object.assign(call, shell, { extern }) as unknown as TgpuFnShell<Args, Return>;
+  return Object.assign(call, shell) as unknown as TgpuFnShell<Args, Return>;
 }
 
 export function isTgpuFn<Args extends BaseData[] | [], Return extends BaseData>(
@@ -324,77 +291,6 @@ function createFn<ImplSchema extends AnyFn>(
   if (pairs.length > 0) {
     return createBoundFunction(fn, pairs);
   }
-  return fn;
-}
-
-function createExternFn<ImplSchema extends AnyFn>(
-  shell: TgpuFnShellHeader<Parameters<ImplSchema>, Extract<ReturnType<ImplSchema>, BaseData>>,
-  name: string,
-): TgpuFn<ImplSchema> {
-  const validation = validateIdentifier(name);
-  if (!validation.success) {
-    throw new Error(
-      `Invalid extern function name '${name}'${validation.error ? `: ${validation.error}` : ''}`,
-    );
-  }
-
-  const extern: ResolvedExtern = {
-    name,
-    argTypes: shell.argTypes,
-    returnType: shell.returnType,
-  };
-
-  type This = TgpuFnBase<ImplSchema> & SelfResolvable;
-
-  const fnBase = {
-    shell,
-    resourceType: 'function' as const,
-    [$internal]: { implementation: name },
-
-    $uses(): This {
-      throw new Error(
-        `Cannot call '$uses' on extern function '${name}', it has no implementation.`,
-      );
-    },
-
-    $name(): This {
-      throw new Error(
-        `Cannot rename extern function '${name}', its name has to match the one provided by the host.`,
-      );
-    },
-
-    // An extern has no body, so there is nothing for slots to affect
-    with: comptime((): TgpuFn<ImplSchema> => fn),
-    pipe: comptime((): TgpuFn<ImplSchema> => fn),
-
-    [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-      ctx.claimExtern(extern);
-      return snip(name, shell.returnType, /* origin */ 'runtime');
-    },
-  } as unknown as This;
-
-  const call = dualImpl<InferImplSchema<ImplSchema>>({
-    name: undefined,
-    noComptime: true,
-    signature: { argTypes: shell.argTypes, returnType: shell.returnType },
-    normalImpl: `Cannot call extern function '${name}' on the CPU, it is provided by the shader's host`,
-    codegenImpl: (ctx, args) => {
-      const id = ctx.resolve(fn).value;
-      ctx.addExternCall(extern);
-      return ctx.withResetIndentLevel(() => stitch`${id}(${args})`);
-    },
-    sideEffects: true,
-  });
-
-  const fn = Object.assign(call, fnBase) as unknown as TgpuFn<ImplSchema>;
-  setName(fn, name);
-
-  Object.defineProperty(fn, 'toString', {
-    value() {
-      return `extern:${name}`;
-    },
-  });
-
   return fn;
 }
 

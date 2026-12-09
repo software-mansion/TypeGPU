@@ -793,7 +793,7 @@ const wgsl = tgpu.resolve([foo]);
 ```
 
 :::note
-To call a function that already exists in the final shader, declare it with [`.extern()`](/TypeGPU/apis/functions/#external-functions) instead.
+To refer to functions, structs, constants or variables that are already defined in the final shader, pass them in [`externalDefinitions`](/TypeGPU/apis/resolve/#external-definitions) instead.
 :::
 
 ### Which origin to choose?

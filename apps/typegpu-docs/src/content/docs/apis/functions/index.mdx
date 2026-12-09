@@ -472,34 +472,6 @@ as well as enables complete syntax highlighting and autocomplete in TypeGPU func
 
 However, there are cases where WGSL might be more suitable. Writing WGSL becomes a necessity whenever TypeGPU does not yet support some feature or standard library function yet. Luckily, you don't have to choose one or the other for the entire project. It is possible to mix and match WGSL and JavaScript at every step of the way, so you're not locked into one or the other.
 
-## External functions
-
-When the generated code gets embedded into a shader owned by someone else (e.g. a rendering engine's own shader template), that shader may already define functions you'd like to call.
-Calling `.extern(name)` on a shell declares such a function, without providing an implementation:
-
-```ts twoslash
-import { tgpu, d } from 'typegpu';
-// ---cut---
-// Defined by the host engine, not by TypeGPU
-const sampleAtlas = tgpu.fn([d.vec2f], d.vec4f).extern('sampleAtlas');
-
-const shade = tgpu.fn([d.vec2f], d.f32)((uv) => {
-  'use gpu';
-  return sampleAtlas(uv).w * 2;
-});
-
-const wgsl = tgpu.resolve([shade]);
-// fn shade(uv: vec2f) -> f32 {
-//   return (sampleAtlas(uv).w * 2f);
-// }
-```
-
-- Arguments are checked and converted against the shell, like for any other function, but TypeGPU never emits a definition.
-- The name is used as-is, and other functions resolved later that want the same name get renamed instead.
-  If the name is already taken by the time the extern is resolved, resolution throws. To avoid that, resolve the externs first, e.g. `tgpu.resolve([sampleAtlas, shade])`.
-- `tgpu.resolveWithContext(...).externs` lists the externs called by the generated code, so the host can tell which functions it needs to provide.
-- An extern is a regular `TgpuFn`, so it can be used wherever a function with the same signature is expected, for example as the default value of a slot.
-
 ## Entry functions
 
 Instead of annotating a `TgpuFn` with attributes, entry functions are defined using dedicated shell constructors:

@@ -401,29 +401,6 @@ export interface ResolutionCtx {
    * the return type of the owning function.
    */
   reportReturnType(dataType: BaseData): void;
-
-  /**
-   * Claims a module-scope identifier for a function provided by the host (see `.extern()`).
-   * Claiming the same name again with the same signature is a no-op.
-   * @throws When the identifier is already taken by anything else.
-   */
-  claimExtern(extern: ResolvedExtern): void;
-
-  /**
-   * Records that code emitted by this resolution calls the given extern.
-   * @throws When a local variable in the calling function shadows it.
-   */
-  addExternCall(extern: ResolvedExtern): void;
-}
-
-/**
- * A function provided by the host environment, declared with `.extern()`.
- * TypeGPU emits calls to it, but never its definition.
- */
-export interface ResolvedExtern {
-  name: string;
-  argTypes: BaseData[];
-  returnType: BaseData;
 }
 
 /**

@@ -249,6 +249,40 @@ This does not work for all resources.
 For example, a resource created in a function return statement will not be auto-named.
 :::
 
+## External definitions
+
+When the generated code gets embedded into a shader owned by someone else (e.g. a rendering engine's own shader template),
+that shader may already define some of the functions, structs, constants or variables your code refers to.
+Pass them in `externalDefinitions`, and TypeGPU will refer to them by name without emitting their definitions:
+
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
+// Defined by the host engine's shader. The implementation is only used when
+// resolving without `externalDefinitions`, e.g. in a standalone pipeline.
+const sampleAtlas = tgpu.fn([d.vec2f], d.vec4f)((uv) => {
+  'use gpu';
+  return d.vec4f(uv, 0, 1);
+});
+
+const shade = tgpu.fn([d.vec2f], d.f32)((uv) => {
+  'use gpu';
+  return sampleAtlas(uv).w * 2;
+});
+
+const wgsl = tgpu.resolve([shade], { externalDefinitions: [sampleAtlas] });
+// fn shade(uv: vec2f) -> f32 {
+//   return (sampleAtlas(uv).w * 2f);
+// }
+```
+
+- External definitions are referred to by their name, as-is. Their names are claimed before anything else gets resolved, so other declarations that want the same name get renamed instead.
+  If a name is already taken (e.g. by a reserved word, or by a declaration from an earlier resolution in a [shared namespace](/TypeGPU/apis/utils/#shared-resolution-namespaces)), resolution throws.
+- Whatever only the external definitions depend on isn't emitted either.
+- Supported resources are shelled functions, structs, constants (`tgpu.const`) and private/workgroup variables.
+- `tgpu.resolveWithContext(...).usedExternalDefinitions` lists the ones the generated code refers to, so the host can tell which definitions it needs to provide.
+- A shared namespace can declare them once for all resolutions that use it: `tgpu['~unstable'].namespace({ externalDefinitions: [...] })`.
+
 ## *resolveWithContext*
 
 Sometimes, it may not be clear which bind group layouts were used in a given resolution.
