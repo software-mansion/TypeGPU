@@ -34,6 +34,32 @@ export const foo = tgpu.fn([])(/* wgsl */ \`() {
 }\`);`);
   });
 
+  it('escapes characters that are special in template literals', () => {
+    const wgsl = `\
+fn half(x: f32) -> f32 {
+  // uses the \`x\` argument, not \${x} or \\n
+  return x * 0.5;
+}`;
+
+    expect(generate(wgsl)).toContain(`\
+export const half = tgpu.fn([d.f32], d.f32)(/* wgsl */ \`(x: f32) -> f32 {
+  // uses the \\\`x\\\` argument, not \\\${x} or \\\\n
+  return x * 0.5;
+}\`);`);
+  });
+
+  it('generated function body evaluates back to the original wgsl', () => {
+    const body = String.raw`(x: f32) -> f32 {
+  // \`x\` ${'$'}{x} \n \\ \`
+  return x * 0.5;
+}`;
+    const output = generate(`fn half${body}`);
+    const literal = output.match(/\/\* wgsl \*\/ (`[\s\S]*`)\);/)?.[1];
+
+    expect(literal).toBeDefined();
+    expect(new Function(`return ${literal};`)()).toBe(body);
+  });
+
   it('adds tgpu import', () => {
     const wgsl = 'fn f() {}';
     expect(generate(wgsl)).toContain("import { tgpu } from 'typegpu';");
