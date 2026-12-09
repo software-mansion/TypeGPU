@@ -325,7 +325,7 @@ describe('plugin obfuscation', () => {
 
       expect(reobfuscated).toBe(built);
       expect(warn.mock.calls).toHaveLength(1);
-      expect(JSON.stringify(warn.mock.calls[0]?.[0])).toMatch(
+      expect(warn.mock.calls[0]?.[0]).toMatch(
         /Skipped obfuscation of already transformed functions.*functions built with source maps are not supported yet/,
       );
     });

@@ -54,14 +54,8 @@ Obfuscation does not affect raw-WGSL implemented functions.
 :::
 
 :::caution[Experimental]
-`unplugin-typegpu` also supports obfuscating sources that have already been built with the plugin.
-
-Process those files again with `unstable_obfuscate` enabled and `autoNamingEnabled` disabled to obfuscate their embedded shader metadata.
-
-Obfuscation does not yet remove names added by the `autoNamingEnabled` option during the original build.
-
-By default, the plugin does not exclude `node_modules`, so prebuilt TypeGPU libraries among
-your dependencies are obfuscated as well. Use the `exclude` option to opt out.
+`unstable_obfuscate` also rewrites sources already built by `unplugin-typegpu`, including TypeGPU libraries in `node_modules` (use `exclude` to opt out).
+Names added by the original build's `autoNamingEnabled` are kept.
 :::
 
 
