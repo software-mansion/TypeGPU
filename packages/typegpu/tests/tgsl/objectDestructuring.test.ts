@@ -897,25 +897,25 @@ describe('object destructuring', () => {
         [Error: Resolution of the following tree failed:
         - <root>
         - fn*:duplicateField
-        - fn*:duplicateField(): Cannot bind non-ephemeral field 'pos' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.]
+        - fn*:duplicateField(): Cannot bind non-scalar field 'pos' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.]
       `);
       expect(() => tgpu.resolve([wholeFirst])).toThrowErrorMatchingInlineSnapshot(`
         [Error: Resolution of the following tree failed:
         - <root>
         - fn*:wholeFirst
-        - fn*:wholeFirst(): Cannot bind both '$' and non-ephemeral field 'pos' in a 'let' destructuring, because they would alias. Use 'const' instead, or copy the value explicitly.]
+        - fn*:wholeFirst(): Cannot bind both '$' and non-scalar field 'pos' in a 'let' destructuring, because they would alias. Use 'const' instead, or copy the value explicitly.]
       `);
       expect(() => tgpu.resolve([fieldFirst])).toThrowErrorMatchingInlineSnapshot(`
         [Error: Resolution of the following tree failed:
         - <root>
         - fn*:fieldFirst
-        - fn*:fieldFirst(): Cannot bind '$' together with another non-ephemeral binding in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.]
+        - fn*:fieldFirst(): Cannot bind '$' together with another non-scalar binding in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.]
       `);
       expect(() => tgpu.resolve([duplicateWhole])).toThrowErrorMatchingInlineSnapshot(`
         [Error: Resolution of the following tree failed:
         - <root>
         - fn*:duplicateWhole
-        - fn*:duplicateWhole(): Cannot bind '$' together with another non-ephemeral binding in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.]
+        - fn*:duplicateWhole(): Cannot bind '$' together with another non-scalar binding in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.]
       `);
     });
   });
@@ -961,13 +961,13 @@ describe('object destructuring', () => {
         [Error: Resolution of the following tree failed:
         - <root>
         - fn*:letSameKey
-        - fn*:letSameKey(): Cannot bind non-ephemeral field 'first' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.]
+        - fn*:letSameKey(): Cannot bind single non-scalar field 'first' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.]
       `);
       expect(() => tgpu.resolve([letDifferentKeys])).toThrowErrorMatchingInlineSnapshot(`
         [Error: Resolution of the following tree failed:
         - <root>
         - fn*:letDifferentKeys
-        - fn*:letDifferentKeys(): Cannot bind both 'first' and 'second' in a 'let' destructuring, because they refer to the same non-ephemeral value and would alias. Use 'const' instead, or copy the value explicitly.]
+        - fn*:letDifferentKeys(): Cannot bind both 'first' and 'second' in a 'let' destructuring, because they refer to the same non-scalar value and would alias. Use 'const' instead, or copy the value explicitly.]
       `);
     });
 
@@ -1052,6 +1052,46 @@ describe('object destructuring', () => {
         }"
       `);
       expect(getterCalls).toBe(4);
+    });
+  });
+
+  describe('errors', () => {
+    it('rejects empty destructuring of null, undefined, and void', () => {
+      const noop = tgpu.fn([])(() => {});
+      for (const [getSource, message] of [
+        [
+          tgpu.comptime(() => null),
+          "'const {} = getSource()' is invalid, cannot destructure 'null'",
+        ],
+        [
+          tgpu.comptime(() => undefined),
+          "'const {} = getSource()' is invalid, cannot destructure 'undefined'",
+        ],
+        [noop, "Cannot destructure 'getSource()': it has type 'void'."],
+      ] as const) {
+        const fn = () => {
+          'use gpu';
+          // @ts-expect-error -- Deliberately destructure an invalid source.
+          // oxlint-disable-next-line no-empty-pattern -- The empty pattern must be rejected too.
+          const {} = getSource();
+        };
+
+        expect(() => tgpu.resolve([fn])).toThrow(message);
+      }
+    });
+
+    it('rejects destructuring a stored reference into let', () => {
+      const Struct = d.struct({ prop: d.vec3f });
+      const fn = () => {
+        'use gpu';
+        const struct = Struct();
+        let { prop } = struct;
+        return prop.x;
+      };
+
+      expect(() => tgpu.resolve([fn])).toThrow(
+        "'let prop = struct.prop' is invalid, because references cannot be assigned to 'let' variable declarations.",
+      );
     });
   });
 });

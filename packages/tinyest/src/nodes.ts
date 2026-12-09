@@ -289,7 +289,10 @@ export type Expression =
 
 export type AnyNode = Statement | Expression | Pattern;
 
-/** @deprecated Use {@link FuncParameter} instead */
+/**
+ * @deprecated Use {@link FuncParameter} instead
+ * To compare types use {@link isIdentifier}, {@link isObjectPattern}, {@link isAssignmentPattern}.
+ */
 export const FuncParameterType = {
   identifier: 'i',
   destructuredObject: 'd',

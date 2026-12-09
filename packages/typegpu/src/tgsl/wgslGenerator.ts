@@ -1593,11 +1593,12 @@ Try 'return ${typeStr}(${str});' instead.
     // This if-else block decides whether destructuring needs a temporary binding
     if (directComptimeRead) {
       // Comptime values (plain JS objects, comptime vectors/arrays): read properties directly.
-    } else if (source.dataType === UnknownData || wgsl.isVoid(source.dataType)) {
-      // Example: `const { a } = func()` when func returns nothing
+    } else if (source.dataType === UnknownData) {
       throw new WgslTypeError(
         `'${kind} ${stringifyNode(pattern)} = ${stringifyNode(eqNode)}' is invalid, cannot determine WGSL type of '${stringifyNode(eqNode)}'`,
       );
+    } else if (wgsl.isVoid(source.dataType)) {
+      throw new WgslTypeError(`Cannot destructure '${stringifyNode(eqNode)}': it has type 'void'.`);
     } else if (
       !source.possibleSideEffects &&
       (isStoredInMemory(source) ||
@@ -1686,8 +1687,8 @@ Try 'return ${typeStr}(${str});' instead.
         if (existingPropName !== undefined) {
           throw new WgslTypeError(
             existingPropName === name
-              ? `Cannot bind non-ephemeral field '${name}' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.`
-              : `Cannot bind both '${existingPropName}' and '${name}' in a 'let' destructuring, because they refer to the same non-ephemeral value and would alias. Use 'const' instead, or copy the value explicitly.`,
+              ? `Cannot bind single non-scalar field '${name}' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.`
+              : `Cannot bind both '${existingPropName}' and '${name}' in a 'let' destructuring, because they refer to the same non-scalar value and would alias. Use 'const' instead, or copy the value explicitly.`,
           );
         }
       }
@@ -1702,19 +1703,19 @@ Try 'return ${typeStr}(${str});' instead.
         if (isDirectDeref) {
           if (claimedWhole || claimedNonEphemeralFields.size > 0) {
             throw new WgslTypeError(
-              `Cannot bind '$' together with another non-ephemeral binding in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.`,
+              `Cannot bind '$' together with another non-scalar binding in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.`,
             );
           }
           claimedWhole = true;
         } else {
           if (claimedWhole) {
             throw new WgslTypeError(
-              `Cannot bind both '$' and non-ephemeral field '${name}' in a 'let' destructuring, because they would alias. Use 'const' instead, or copy the value explicitly.`,
+              `Cannot bind both '$' and non-scalar field '${name}' in a 'let' destructuring, because they would alias. Use 'const' instead, or copy the value explicitly.`,
             );
           }
           if (claimedNonEphemeralFields.has(name)) {
             throw new WgslTypeError(
-              `Cannot bind non-ephemeral field '${name}' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.`,
+              `Cannot bind non-scalar field '${name}' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.`,
             );
           }
           claimedNonEphemeralFields.add(name);

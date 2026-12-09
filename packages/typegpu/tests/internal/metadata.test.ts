@@ -205,6 +205,29 @@ describe('meta', () => {
       expect(meta).toStrictEqual(original);
     });
 
+    it('resolves legacy named and destructured parameters to WGSL', () => {
+      const implementation = (offset: number, { x: first }: d.v2f) => offset + first;
+      assignMetadata(implementation, {
+        v: 2,
+        name: 'sum',
+        externals: {},
+        ast: {
+          params: [
+            { type: 'i', name: 'offset' },
+            { type: 'd', props: [{ name: 'x', alias: 'first' }] },
+          ],
+          body: [NODE.block, [[NODE.return, [NODE.binaryExpr, 'offset', '+', 'first']]]],
+        },
+      });
+      const fn = tgpu.fn([d.f32, d.vec2f], d.f32)(implementation).$name('sum');
+
+      expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+        "fn sum(offset: f32, _arg_1: vec2f) -> f32 {
+          return (offset + _arg_1.x);
+        }"
+      `);
+    });
+
     it('throws a readable error when metadata version is not recognized', () => {
       const fn = () => {};
       assignMetadata(fn, {} as RawMetadata);

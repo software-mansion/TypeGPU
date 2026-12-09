@@ -7,6 +7,7 @@ Docs: https://docs.swmansion.com/TypeGPU/apis/functions.md and https://docs.swma
 - **`tgpu.fn` vs plain callback** — when to pin a signature; WGSL-bodied functions
 - **Syntax limitations inside `'use gpu'`** — unsupported TS features; ternaries; `&&` and `||`; `switch`; object destructuring
 - **Arithmetic operators** — vectors and matrices, division, bitwise, `**`
+- **Textures and samplers**
 - **Iteration** — `for...of`, `std.range`
 - **Arrays inside shaders**
 - **Shader entrypoints** — `tgpu.computeFn`, `tgpu.vertexFn`, `tgpu.fragmentFn`, with the builtin lists
@@ -137,6 +138,12 @@ Bitwise and shift operators (`& | ^ ~ << >> >>>`) and their compound forms work 
 `**` follows JS semantics and returns a float: integer bases are converted to `f32`. With an exponent known at compile time it lowers to the cheapest correct form: `x ** 2` becomes `x * x`, `x ** 0` becomes `1`, `x ** 1` becomes `x`, and other integer exponents become `pow(abs(x), n)` (even) or `sign(x) * pow(abs(x), n)` (odd), so negative bases work. Non-integer or runtime exponents emit `pow(x, y)`. `std.pow` always emits WGSL `pow`, which is undefined for negative bases.
 
 A whole-number literal declares an integer (`let sum = 0` and `let x = 1.0` are `i32`); declare floats with `d.f32(0)`. Details in `references/types.md`.
+
+---
+
+## Textures and samplers
+
+Stage and uniformity rules for sampling: `references/textures.md`.
 
 ---
 
