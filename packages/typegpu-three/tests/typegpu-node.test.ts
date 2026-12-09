@@ -145,6 +145,39 @@ describe('TypeGPU node generation context', () => {
   });
 });
 
+describe('TypeGPU node type', () => {
+  // Three.js asks for the type of a node at various points, e.g. NodeBuilder.flowNode() does it
+  // before setting up the flow that the node generates into, and newer versions of GLSLNodeBuilder
+  // do it after resetting both the build stage and the shader stage to null.
+  it.each(['setup', 'analyze', 'generate', null] as const)(
+    'is inferred without building TSL nodes during the %s build stage',
+    (stage) => {
+      const observable = observableAccessor();
+      const shared = fromTSL(TSL.workgroupArray('float', 1), d.arrayOf(d.f32, 1));
+      const positions = fromTSL(TSL.instancedArray(1, 'vec3'), d.arrayOf(d.vec3f, 1));
+
+      const node = toTSL(() => {
+        'use gpu';
+        positions.$[0]!.x = shared.$[0]!;
+        const value = observable.accessor.$;
+        return d.vec2f(value, positions.$[0]!.yz.x);
+      });
+
+      const builder = builderFor('generate');
+      // @ts-expect-error Three.js renamed this stage from 'construct' to 'setup', but its types lag behind.
+      builder.setBuildStage(stage);
+      // @ts-expect-error -- @types/three does not allow resetting the shader stage, which Three.js does
+      builder.setShaderStage(stage === null ? null : 'compute');
+
+      expect(node.getNodeType(builder)).toBe('vec2');
+      expect(observable.node.analyzeCount).toBe(0);
+      expect(observable.node.generateCount).toBe(0);
+      // @ts-expect-error -- @types/three does not declare the flow
+      expect(builder.flow.code).toBe('');
+    },
+  );
+});
+
 describe('fromTSL type comparison', () => {
   it('validates only during the generate stage', () => {
     const getNodeTypeStages: (string | null)[] = [];
