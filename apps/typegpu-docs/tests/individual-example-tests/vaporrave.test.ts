@@ -14,7 +14,7 @@ describe('vaporrave example', () => {
       {
         category: 'simple',
         name: 'vaporrave',
-        expectedCalls: 2,
+        expectedCalls: 3,
       },
       device,
     );
@@ -107,15 +107,16 @@ describe('vaporrave example', () => {
         wrappedCallback(id.x, id.y, id.z);
       }
 
-      struct vertexMain_Output {
+      struct fullScreenTriangle_Output {
         @builtin(position) pos: vec4f,
         @location(0) uv: vec2f,
       }
 
-      @vertex fn vertexMain(@builtin(vertex_index) idx: u32) -> vertexMain_Output {
-        let pos = array<vec2f, 3>(vec2f(-1), vec2f(3, -1), vec2f(-1, 3));
-        let uv = array<vec2f, 3>(vec2f(), vec2f(2, 0), vec2f(0, 2));
-        return vertexMain_Output(vec4f(pos[idx], 0f, 1f), uv[idx]);
+      @vertex fn fullScreenTriangle(@builtin(vertex_index) vertexIndex: u32) -> fullScreenTriangle_Output {
+        const pos = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
+        const uv = array<vec2f, 3>(vec2f(0, 1), vec2f(2, 1), vec2f(0, -1));
+
+        return fullScreenTriangle_Output(vec4f(pos[vertexIndex], 0, 1), uv[vertexIndex]);
       }
 
       @group(0) @binding(0) var<uniform> resolutionUniform: vec2f;
@@ -125,37 +126,15 @@ describe('vaporrave example', () => {
         dist: f32,
       }
 
-      fn rotateXY(angle: f32) -> mat2x2f {
-        return mat2x2f(vec2f(cos(angle), sin(angle)), vec2f(-(sin(angle)), cos(angle)));
-      }
-
-      fn circles(uv: vec2f, angle: f32) -> vec3f {
-        let uvRotated = (rotateXY(angle) * vec2f(uv.x, (uv.y - 12f)));
-        let uvNormalized = fract((vec2f(uvRotated.x, uvRotated.y) / 1.2f));
-        let diff2 = pow((vec2f(0.5) - uvNormalized), vec2f(2));
-        let distO = pow((diff2.x + diff2.y), 0.5f);
-        return mix(vec3f(), vec3f(0.9200000166893005, 0.20999999344348907, 0.9599999785423279), exp((-5f * distO)));
-      }
-
-      @group(0) @binding(1) var<uniform> floorAngleUniform: f32;
-
       fn sdPlane(point: vec3f, normal: vec3f, height: f32) -> f32 {
         return (dot(point, normal) + height);
-      }
-
-      fn rotateAroundZ(angle: f32) -> mat3x3f {
-        return mat3x3f(vec3f(cos(angle), sin(angle), 0f), vec3f(-(sin(angle)), cos(angle), 0f), vec3f(0, 0, 1));
-      }
-
-      fn rotateAroundX(angle: f32) -> mat3x3f {
-        return mat3x3f(vec3f(1, 0, 0), vec3f(0f, cos(angle), sin(angle)), vec3f(0f, -(sin(angle)), cos(angle)));
       }
 
       fn sdSphere(point: vec3f, radius: f32) -> f32 {
         return (length(point) - radius);
       }
 
-      @group(0) @binding(2) var<storage, read> memoryBuffer: array<vec3f, 343>;
+      @group(0) @binding(1) var<storage, read> memoryBuffer: array<vec3f, 343>;
 
       fn getJunctionGradient(pos: vec3i) -> vec3f {
         let size_i = vec3i(7);
@@ -196,32 +175,35 @@ describe('vaporrave example', () => {
         return mix(x, X, smoothPartial.x);
       }
 
-      fn getSphere(p: vec3f, sphereColor: vec3f, sphereCenter: vec3f, angle: f32) -> Ray {
+      struct SphereParams {
+        rotation: mat3x3f,
+        radius: f32,
+        angle: f32,
+      }
+
+      fn getSphere(p: vec3f, sphereCenter: vec3f, params: SphereParams) -> f32 {
         let localP = (p - sphereCenter);
-        let rotMatZ = rotateAroundZ((-(angle) * 0.3f));
-        let rotMatX = rotateAroundX((-(angle) * 0.7f));
-        let rotatedP = ((localP * rotMatZ) * rotMatX);
-        let radius = (3f + sin(angle));
-        let rawDist = sdSphere(rotatedP, radius);
+        let rawDist = sdSphere(localP, params.radius);
         var noise = 0f;
         if ((rawDist < 1f)) {
-          noise += sample((rotatedP + angle));
+          let rotatedP = (localP * params.rotation);
+          noise += sample((rotatedP + params.angle));
         }
-        return Ray(sphereColor, (rawDist + noise));
+        return (rawDist + noise);
       }
+
+      @group(0) @binding(2) var<uniform> sphereParamsUniform: SphereParams;
 
       @group(0) @binding(3) var<uniform> sphereColorUniform: vec4f;
 
-      @group(0) @binding(4) var<uniform> sphereAngleUniform: f32;
+      @group(0) @binding(4) var<uniform> floorRotationUniform: mat2x2f;
 
-      fn rayUnion(a: Ray, b: Ray) -> Ray {
-        return Ray(select(a.color, b.color, (a.dist > b.dist)), min(a.dist, b.dist));
-      }
-
-      fn getSceneRay(p: vec3f) -> Ray {
-        let floor_1 = Ray(circles(p.xz, floorAngleUniform), sdPlane(p, vec3f(0, 1, 0), 1f));
-        let sphere = getSphere(p, sphereColorUniform.rgb, vec3f(0, 6, 12), sphereAngleUniform);
-        return rayUnion(floor_1, sphere);
+      fn circles(uv: vec2f) -> vec3f {
+        let uvRotated = (floorRotationUniform * vec2f(uv.x, (uv.y - 12f)));
+        let uvNormalized = fract((vec2f(uvRotated.x, uvRotated.y) / 1.2f));
+        let diff2 = pow((vec2f(0.5) - uvNormalized), vec2f(2));
+        let distO = pow((diff2.x + diff2.y), 0.5f);
+        return mix(vec3f(), vec3f(0.9200000166893005, 0.20999999344348907, 0.9599999785423279), exp((-5f * distO)));
       }
 
       struct LightRay {
@@ -233,19 +215,25 @@ describe('vaporrave example', () => {
         var distOrigin = 0f;
         var result = Ray(vec3f(), 19f);
         var glow = vec3f();
-        for (var i = 0; (i < 1000i); i++) {
+        for (var i = 0; (i < 512i); i++) {
           let p = ((rd * distOrigin) + ro);
-          let scene = getSceneRay(p);
-          let sphereDist = getSphere(p, sphereColorUniform.rgb, vec3f(0, 6, 12), sphereAngleUniform);
-          glow += (sphereColorUniform.rgb * exp(-(sphereDist.dist)));
-          distOrigin += scene.dist;
+          let floorDist = sdPlane(p, vec3f(0, 1, 0), 1f);
+          let sphereDist = getSphere(p, vec3f(0, 6, 12), sphereParamsUniform);
+          let sceneDist = min(floorDist, sphereDist);
+          glow += (sphereColorUniform.rgb * exp(-(sphereDist)));
+          distOrigin += sceneDist;
           if ((distOrigin > 19f)) {
             result.dist = 19f;
             break;
           }
-          if ((scene.dist < 1e-3f)) {
+          if ((sceneDist < 1e-3f)) {
             result.dist = distOrigin;
-            result.color = scene.color;
+            if ((sphereDist < floorDist)) {
+              result.color = sphereColorUniform.rgb;
+            }
+            else {
+              result.color = circles(p.xz);
+            }
             break;
           }
         }
@@ -260,6 +248,7 @@ describe('vaporrave example', () => {
 
       @fragment fn fragmentMain(_arg_0: fragmentMain_Input) -> @location(0) vec4f {
         var uv = ((_arg_0.uv * 2f) - 1f);
+        uv.y = -(uv.y);
         uv.x *= (resolutionUniform.x / resolutionUniform.y);
         let ro = vec3f(0, 2, -1);
         let rd = normalize(vec3f(uv.x, uv.y, 1f));
@@ -268,6 +257,30 @@ describe('vaporrave example', () => {
         let sky = mix(vec4f(0.10000000149011612, 0, 0.20000000298023224, 1), vec4f(0.2800000011920929, 0, 0.5400000214576721, 1), (y / 19f));
         let fog = min((march.ray.dist / 19f), 1f);
         return mix(mix(vec4f(march.ray.color, 1f), sky, fog), vec4f(march.glow, 1f), glowIntensityUniform);
+      }
+
+      struct fullScreenTriangle_Output {
+        @builtin(position) pos: vec4f,
+        @location(0) uv: vec2f,
+      }
+
+      @vertex fn fullScreenTriangle(@builtin(vertex_index) vertexIndex: u32) -> fullScreenTriangle_Output {
+        const pos = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
+        const uv = array<vec2f, 3>(vec2f(0, 1), vec2f(2, 1), vec2f(0, -1));
+
+        return fullScreenTriangle_Output(vec4f(pos[vertexIndex], 0, 1), uv[vertexIndex]);
+      }
+
+      @group(1) @binding(0) var sceneTexture: texture_2d<f32>;
+
+      @group(0) @binding(0) var linearSampler: sampler;
+
+      struct FragmentIn {
+        @location(0) uv: vec2f,
+      }
+
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+        return textureSample(sceneTexture, linearSampler, _arg_0.uv);
       }"
     `);
   });
