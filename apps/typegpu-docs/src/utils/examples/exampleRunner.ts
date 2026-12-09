@@ -25,7 +25,10 @@ function initializeParam(param: ExampleControlParam) {
   }
 }
 
-export async function executeExample(tsImport: () => unknown): Promise<ExampleState> {
+export async function executeExample(
+  tsImport: () => unknown,
+  { profile }: { profile: boolean },
+): Promise<ExampleState> {
   const cleanupCallbacks: (() => unknown)[] = [];
   let disposed = false;
   const controlParams: ExampleControlParam[] = [];
@@ -58,7 +61,21 @@ export async function executeExample(tsImport: () => unknown): Promise<ExampleSt
     }
   }
 
-  const entryExampleFile = await tsImport();
+  if (profile) {
+    const { gpuDebug } = await import('@typegpu/kit/debug');
+    const debug = gpuDebug.install();
+    debug.start();
+    cleanupCallbacks.push(() => debug.destroy());
+  }
+
+  let entryExampleFile: unknown;
+  try {
+    entryExampleFile = await tsImport();
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+
   const { controls, onCleanup } = entryExampleFile as {
     controls?: Record<string, Labelless<ExampleControlParam> | false> | undefined;
     onCleanup?: () => void;

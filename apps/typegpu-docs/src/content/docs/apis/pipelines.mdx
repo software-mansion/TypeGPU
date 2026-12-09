@@ -735,7 +735,18 @@ Whenever something is not covered by the typed API, the underlying WebGPU resour
 - `root.unwrap(encoder)` and `root.unwrap(pass)` return the raw `GPUCommandEncoder`, `GPURenderPassEncoder` or `GPUComputePassEncoder`, which can be used e.g. for texture copies. Commands recorded this way are invisible to TypeGPU, so after unwrapping a pass, every draw applies its full state again.
 - `encoder.finish()` returns the raw `GPUCommandBuffer` without submitting it, allowing manual batching via `device.queue.submit([...])`. TypeGPU never sees such a submission, so shader logs and performance callbacks are not processed for it.
 
-Raw `GPUCommandEncoder`s and pass encoders can also be passed to `pipeline.with(...)` directly, with the same limitations, since TypeGPU cannot know when they are submitted, nor what state has been set on them.
+Raw `GPUCommandEncoder`s and pass encoders can also be passed to `pipeline.with(...)` directly, or wrapped with `root.createCommandEncoder(gpuEncoder)`, `root.createRenderPass(gpuPass)`, or `root.createComputePass(gpuPass)`.
+The same limitations apply, since TypeGPU cannot know when they are submitted, nor what state has been set on them.
+
+```ts
+const encoder = root.createCommandEncoder(gpuEncoder);
+const pass = encoder.beginRenderPass({ colorAttachments: [{ view: targetView }] });
+pipeline.with(pass).draw(3);
+pass.end();
+
+const wrappedPass = root.createRenderPass(gpuPass);
+pipeline.with(wrappedPass).draw(3);
+```
 
 It is also possible to access the underlying WebGPU resources for the TypeGPU pipelines, by calling `root.unwrap(pipeline)`.
 That way, they can be used with a regular WebGPU API, though this also requires unwrapping all the necessary resources.

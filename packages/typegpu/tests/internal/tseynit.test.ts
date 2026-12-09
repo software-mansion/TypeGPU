@@ -9,7 +9,7 @@ function getBodyAst(fn: () => void) {
   if (!meta) {
     throw new Error('Expected ast to be defined');
   }
-  return meta.ast.body;
+  return tinyest.stripSourceMap(meta.ast.body)[0];
 }
 
 describe('ast to JS transformation', () => {
@@ -324,6 +324,22 @@ describe('ast to JS transformation', () => {
       expect(stringifyNode(getBodyAst(fn))).toMatchInlineSnapshot(`
         "{
           for (let i = 0; i < 10; i++) {
+            const j = i;
+          }
+        }"
+      `);
+    });
+
+    it('handles for loop with a literal `false` condition', () => {
+      const fn = () => {
+        'use gpu';
+        for (let i = 0; false; i++) {
+          const j = i;
+        }
+      };
+      expect(stringifyNode(getBodyAst(fn))).toMatchInlineSnapshot(`
+        "{
+          for (let i = 0; false; i++) {
             const j = i;
           }
         }"

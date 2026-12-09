@@ -33,5 +33,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # `astro check` already runs in "Test style, types and circular deps"
       - name: Build docs
-        run: pnpm run --filter typegpu-docs build
+        run: pnpm run --filter typegpu-docs build:no-check

@@ -59,11 +59,6 @@ export const $repr = Symbol(`typegpu:${version}:$repr`);
  */
 export const $gpuRepr = Symbol(`typegpu:${version}:$gpuRepr`);
 /**
- * Type token for the inferred partial representation of a resource.
- * If present, it shadows the value of `$repr` for use in partial IO.
- */
-export const $reprPartial = Symbol(`typegpu:${version}:$reprPartial`);
-/**
  * Type token for the inferred patch representation of a resource.
  * Used by the `buffer.patch` API with `Record<number, T>` sparse arrays.
  */

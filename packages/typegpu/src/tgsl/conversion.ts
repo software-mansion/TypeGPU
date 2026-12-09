@@ -1,3 +1,4 @@
+import { isWgslBuffer, type WgslBuffer } from '../data/buffer.ts';
 import { UnknownData } from '../data/dataTypes.ts';
 import { undecorate } from '../data/dataTypes.ts';
 import { derefSnippet, RefOperator } from '../data/ref.ts';
@@ -22,6 +23,7 @@ import { invariant, WgslTypeError } from '../errors.ts';
 import { getName } from '../shared/meta.ts';
 import { safeStringify } from '../shared/stringify.ts';
 import { assertExhaustive } from '../shared/utilityTypes.ts';
+import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
 import type { ResolutionCtx } from '../types.ts';
 import { accessStructProp } from './accessStructProp.ts';
@@ -42,6 +44,17 @@ const INFINITE_RANK: ConversionRankInfo = {
 function getAutoConversionRank(src: BaseData, dest: BaseData): ConversionRankInfo {
   const trueSrc = undecorate(src);
   const trueDst = undecorate(dest);
+
+  if (
+    isPtr(trueSrc) &&
+    isPtr(trueDst) &&
+    isWgslBuffer(trueSrc.inner) &&
+    isWgslBuffer(trueDst.inner)
+  ) {
+    return fitsBufferParameter(trueSrc.inner, trueDst.inner)
+      ? { rank: 0, action: 'none' }
+      : INFINITE_RANK;
+  }
 
   if (trueSrc.type === trueDst.type) {
     if (trueSrc.type === 'struct' && trueSrc !== trueDst) {
@@ -83,6 +96,10 @@ function getAutoConversionRank(src: BaseData, dest: BaseData): ConversionRankInf
   }
 
   return INFINITE_RANK;
+}
+
+function fitsBufferParameter(src: WgslBuffer, dest: WgslBuffer): boolean {
+  return dest.byteSize === 0 || (src.byteSize !== 0 && dest.byteSize <= src.byteSize);
 }
 
 function getImplicitConversionRank(src: BaseData, dest: BaseData): ConversionRankInfo {
@@ -297,7 +314,7 @@ function applyActionToSnippet(
     case 'abstract-cast':
       const converted = schemaCallWrapperGPU(ctx, targetType, snippet);
 
-      if (verbose && converted.value !== snippet.value) {
+      if (DEV && verbose && converted.value !== snippet.value) {
         logger.warn(
           'implicit-conversion',
           `Implicit abstract conversion from ${stringifySnippet(snippet)}: ${safeStringify(snippet.dataType)} to ${safeStringify(targetType)} changes the value to ${stringifySnippet(converted)}. Use an explicit conversion if this behavior is intended.`,
@@ -421,7 +438,7 @@ export function convertToCommonType<T extends Snippet[]>(
     return undefined;
   }
 
-  if (verbose && conversion.hasImplicitConversions) {
+  if (DEV && verbose && conversion.hasImplicitConversions) {
     logger.warn(
       'implicit-conversion',
       `Implicit conversions from [\n${values
