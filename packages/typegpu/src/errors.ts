@@ -1,6 +1,7 @@
 import type { TgpuBuffer } from './core/buffer/buffer.ts';
 import type { TgpuSlot } from './core/slot/slotTypes.ts';
 import type { TgpuVertexLayout } from './core/vertexLayout/vertexLayout.ts';
+import { UnknownData } from './data/dataTypes.ts';
 import type { BaseData } from './data/wgslTypes.ts';
 import { getName, hasTinyestMetadata } from './shared/meta.ts';
 import { DEV } from './shared/env.ts';
@@ -226,8 +227,8 @@ export class WgslForbiddenStatementError extends Error {
   }
 }
 
-function typeList(types: BaseData[]): string {
-  return types.map((t) => t.type).join(', ');
+function typeList(types: (BaseData | UnknownData)[]): string {
+  return types.map((t) => (t === UnknownData ? 'unknown' : t.type)).join(', ');
 }
 
 export class SignatureNotSupportedError extends Error {
@@ -238,10 +239,14 @@ export class SignatureNotSupportedError extends Error {
    *   When given, the message points out the culprits, or explains that the
    *   arguments can't be used together if all of them are supported on their own.
    */
-  constructor(actual: BaseData[], candidates: BaseData[], unsupported?: BaseData[]) {
+  constructor(
+    actual: (BaseData | UnknownData)[],
+    candidates: BaseData[],
+    unsupported?: (BaseData | UnknownData)[],
+  ) {
     let message: string;
     if (unsupported && unsupported.length === 0 && actual.length > 1) {
-      message = `Data types ${typeList(actual)} cannot be used together, because they have no common type. Convert them explicitly to the same type.`;
+      message = `Data types ${typeList(actual)} cannot be used together, because they have no common type. Use arguments of the same type.`;
     } else {
       const culprits = unsupported && unsupported.length > 0 ? unsupported : actual;
       message = `Unsupported data types: ${typeList(culprits)}.`;

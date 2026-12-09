@@ -47,7 +47,7 @@ describe('distance', () => {
       - <root>
       - fn*:mixedPrecision
       - fn*:mixedPrecision()
-      - fn:distance: Data types vec3f, vec3h cannot be used together, because they have no common type. Convert them explicitly to the same type. Supported types are: f32, f16, abstractFloat, vec2f, vec3f, vec4f, vec2h, vec3h, vec4h.]
+      - fn:distance: Data types vec3f, vec3h cannot be used together, because they have no common type. Use arguments of the same type. Supported types are: f32, f16, abstractFloat, vec2f, vec3f, vec4f, vec2h, vec3h, vec4h.]
     `);
   });
 });

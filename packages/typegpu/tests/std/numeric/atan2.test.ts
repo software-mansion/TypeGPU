@@ -39,7 +39,7 @@ describe('atan2', () => {
       - <root>
       - fn*:mixedPrecision
       - fn*:mixedPrecision()
-      - fn:atan2: Data types vec3h, vec3f cannot be used together, because they have no common type. Convert them explicitly to the same type. Supported types are: f32, f16, abstractFloat, vec2f, vec3f, vec4f, vec2h, vec3h, vec4h.]
+      - fn:atan2: Data types vec3h, vec3f cannot be used together, because they have no common type. Use arguments of the same type. Supported types are: f32, f16, abstractFloat, vec2f, vec3f, vec4f, vec2h, vec3h, vec4h.]
     `);
   });
 
@@ -56,6 +56,37 @@ describe('atan2', () => {
       - fn*:intArg
       - fn*:intArg()
       - fn:atan2: Unsupported data types: vec3u. Supported types are: f32, f16, abstractFloat, vec2f, vec3f, vec4f, vec2h, vec3h, vec4h.]
+    `);
+  });
+  it('explains when vector arguments have different widths', () => {
+    const mixedWidth = () => {
+      'use gpu';
+      // @ts-expect-error
+      return std.atan2(d.vec2f(1, 2), d.vec3f(1, 2, 3));
+    };
+
+    expect(() => tgpu.resolve([mixedWidth])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:mixedWidth
+      - fn*:mixedWidth()
+      - fn:atan2: Data types vec2f, vec3f cannot be used together, because they have no common type. Use arguments of the same type. Supported types are: f32, f16, abstractFloat, vec2f, vec3f, vec4f, vec2h, vec3h, vec4h.]
+    `);
+  });
+
+  it('names unknown arguments as unsupported', () => {
+    const stringArg = () => {
+      'use gpu';
+      // @ts-expect-error
+      return std.atan2(d.vec3f(1, 2, 3), 'x');
+    };
+
+    expect(() => tgpu.resolve([stringArg])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:stringArg
+      - fn*:stringArg()
+      - fn:atan2: Unsupported data types: unknown. Supported types are: f32, f16, abstractFloat, vec2f, vec3f, vec4f, vec2h, vec3h, vec4h.]
     `);
   });
 });
