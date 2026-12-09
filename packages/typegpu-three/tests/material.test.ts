@@ -207,15 +207,7 @@ describe.each(['WebGPU', 'WebGL'] as const)('TypeGPU functions in materials (%s)
     const slot = slots[slotName];
 
     for (const [kindName, kind] of Object.entries(accessorKinds)) {
-      // Three.js r181 fails to assemble a WGSL vertex shader that has a varying which isn't
-      // interpolated, and no other variables. This works in later versions of Three.js.
-      const unsupportedByThree =
-        Number(THREE.REVISION) <= 181 &&
-        backend === 'WebGPU' &&
-        slotName === 'vertexNode' &&
-        kindName === 'positionLocal';
-
-      it.skipIf(unsupportedByThree)(`read a ${kindName}`, () => {
+      it(`read a ${kindName}`, () => {
         for (const probe of [false, true]) {
           const node = toTSL(slot.wrap(kind.read()));
           const material = new THREE.MeshBasicNodeMaterial();

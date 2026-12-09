@@ -372,6 +372,18 @@ class TgpuFnNode<T> extends THREE.Node {
     output: string | null | undefined,
   ): string | null | undefined {
     const webgl = isWebGL(builder);
+
+    // Workaround for Three.js r181: the WGSL builder declares varyings that aren't interpolated as
+    // variables of the vertex stage, but it assumes the stage's list of variables already exists,
+    // which is only created when some node asks for a variable. TSL output usually gets cached into
+    // one, but our function's result is used directly, so a vertex stage whose only variable is
+    // such a varying (e.g. `vertexNode` reading `positionLocal`) would crash. Creating the list
+    // upfront is harmless when it already exists.
+    const vars = (builder as unknown as { vars: Record<string, unknown[] | undefined> }).vars;
+    if (builder.shaderStage) {
+      vars[builder.shaderStage] ??= [];
+    }
+
     this.#getNodeFunction(builder); // making sure the node function exists
 
     const nodeData = builder.getDataFromNode(this) as TgpuFnNodeData;
