@@ -348,6 +348,12 @@ const glsl = tgpu.resolve([resolvable], glOptions());
 
 Returns resolution options that make TypeGPU generate GLSL for a single shader or helper-function graph.
 
+If you know which shader stage the generated code will be included in, pass it as `stage`. Entry functions are still omitted, but built-ins the stage doesn't support (like `std.fwidth` or `std.textureSample` in a vertex shader) throw during resolution instead of producing GLSL that fails to compile.
+
+```ts
+const glsl = tgpu.resolve([resolvable], glOptions({ stage: 'vertex' }));
+```
+
 ### dualGlOptions
 
 ```ts
