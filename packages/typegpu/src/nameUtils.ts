@@ -425,6 +425,8 @@ export const builtins = new Set([
   'atomicXor',
   'atomicExchange',
   'atomicCompareExchangeWeak',
+  'atomicStoreMin',
+  'atomicStoreMax',
   // data packing
   'pack4x8snorm',
   'pack4x8unorm',

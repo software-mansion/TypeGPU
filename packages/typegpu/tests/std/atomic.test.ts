@@ -117,6 +117,40 @@ describe('atomic std builtins', () => {
     `);
   });
 
+  it('emits atomicStoreMin and atomicStoreMax on atomic<vec2u>', () => {
+    const Bounds = d.struct({ min: d.atomic(d.vec2u), max: d.atomic(d.vec2u) });
+    const layout = tgpu.bindGroupLayout({ bounds: { storage: Bounds, access: 'mutable' } });
+
+    const testFn = tgpu.fn([d.vec2u])((value) => {
+      std.atomicStoreMin(layout.$.bounds.min, value);
+      std.atomicStoreMax(layout.$.bounds.max, value);
+
+      if (false) {
+        // @ts-expect-error
+        std.atomicMin(layout.$.bounds.min, value);
+      }
+    });
+
+    expectTypeOf(std.atomicStoreMax).returns.toEqualTypeOf<void>();
+
+    expect(tgpu.resolve([testFn], { enableExtensions: ['atomic_vec2u_min_max'] }))
+      .toMatchInlineSnapshot(`
+      "enable atomic_vec2u_min_max;
+
+      struct Bounds {
+        min: atomic<vec2u>,
+        max: atomic<vec2u>,
+      }
+
+      @group(0) @binding(0) var<storage, read_write> bounds: Bounds;
+
+      fn testFn(value: vec2u) {
+        atomicStoreMin(&bounds.min, value);
+        atomicStoreMax(&bounds.max, value);
+      }"
+    `);
+  });
+
   it('accepts refs in atomics', () => {
     const counter = tgpu.workgroupVar(d.atomic(d.u32));
     const testFn = tgpu.fn([])(() => {

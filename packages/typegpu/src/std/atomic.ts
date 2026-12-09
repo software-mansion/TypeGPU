@@ -4,11 +4,14 @@ import { unptr } from '../data/dataTypes.ts';
 import { bool, i32, u32 } from '../data/numeric.ts';
 import { type _ref as ref, derefSnippet } from '../data/ref.ts';
 import { abstruct } from '../data/struct.ts';
+import { vec2u } from '../data/vector.ts';
 import {
   type atomicI32,
   type atomicU32,
+  type atomicVec2u,
   type BaseData,
   isAtomic,
+  type v2u,
   Void,
 } from '../data/wgslTypes.ts';
 import { safeStringify } from '../shared/stringify.ts';
@@ -69,21 +72,29 @@ const unwrapAtomic = (a: BaseData) => {
   return inner;
 };
 
+const unwrapScalarAtomic = (a: BaseData) => {
+  const inner = unwrapAtomic(a).inner;
+  if (inner.type === 'vec2u') {
+    throw new Error('atomic<vec2u> only supports std.atomicStoreMin and std.atomicStoreMax');
+  }
+  return inner.type === 'u32' ? u32 : i32;
+};
+
 export const atomicLoad = dualImpl<<T extends AnyAtomic>(a: T) => number>({
   name: 'atomicLoad',
   normalImpl: atomicNormalError,
-  signature: (a) => ({ argTypes: [a], returnType: unwrapAtomic(a).inner }),
+  signature: (a) => ({ argTypes: [a], returnType: unwrapScalarAtomic(a) }),
   codegenImpl: (_ctx, [a]) => stitch`atomicLoad(&${derefSnippet(a)})`,
   sideEffects: true,
 });
 
 const atomicActionSignature = (a: BaseData) => ({
-  argTypes: [a, unwrapAtomic(a).inner.type === 'u32' ? u32 : i32],
+  argTypes: [a, unwrapScalarAtomic(a)],
   returnType: Void,
 });
 
 const atomicOpSignature = (a: BaseData) => {
-  const paramType = unwrapAtomic(a).inner.type === 'u32' ? u32 : i32;
+  const paramType = unwrapScalarAtomic(a);
   return {
     argTypes: [a, paramType],
     returnType: paramType,
@@ -178,7 +189,7 @@ export const atomicCompareExchangeWeak = dualImpl<
   name: 'atomicCompareExchangeWeak',
   normalImpl: atomicNormalError,
   signature: (a) => {
-    const inner = unwrapAtomic(a).inner.type === 'u32' ? u32 : i32;
+    const inner = unwrapScalarAtomic(a);
     return {
       argTypes: [a, inner, inner],
       returnType: AtomicCompareExchangeResults[inner.type],
@@ -186,5 +197,35 @@ export const atomicCompareExchangeWeak = dualImpl<
   },
   codegenImpl: (_ctx, [a, compare, value]) =>
     stitch`atomicCompareExchangeWeak(&${derefSnippet(a)}, ${compare}, ${value})`,
+  sideEffects: true,
+});
+
+const atomicStoreMinMaxSignature = (a: BaseData) => ({ argTypes: [a, vec2u], returnType: Void });
+
+/**
+ * Atomically stores the minimum of the current and given value, comparing them as unsigned
+ * 64-bit integers, with the low 32 bits in component 0 and the high 32 bits in component 1.
+ *
+ * Requires the 'atomic-vec2u-min-max' feature.
+ */
+export const atomicStoreMin = dualImpl<(a: atomicVec2u, value: v2u) => void>({
+  name: 'atomicStoreMin',
+  normalImpl: atomicNormalError,
+  signature: atomicStoreMinMaxSignature,
+  codegenImpl: (_ctx, [a, value]) => stitch`atomicStoreMin(&${derefSnippet(a)}, ${value})`,
+  sideEffects: true,
+});
+
+/**
+ * Atomically stores the maximum of the current and given value, comparing them as unsigned
+ * 64-bit integers, with the low 32 bits in component 0 and the high 32 bits in component 1.
+ *
+ * Requires the 'atomic-vec2u-min-max' feature.
+ */
+export const atomicStoreMax = dualImpl<(a: atomicVec2u, value: v2u) => void>({
+  name: 'atomicStoreMax',
+  normalImpl: atomicNormalError,
+  signature: atomicStoreMinMaxSignature,
+  codegenImpl: (_ctx, [a, value]) => stitch`atomicStoreMax(&${derefSnippet(a)}, ${value})`,
   sideEffects: true,
 });

@@ -9,7 +9,7 @@ import {
   undecorate,
 } from './dataTypes.ts';
 import type { BaseData, WgslArray, WgslStruct, WgslTypeLiteral } from './wgslTypes.ts';
-import { isDecorated, isWgslArray, isWgslStruct } from './wgslTypes.ts';
+import { isAtomic, isDecorated, isWgslArray, isWgslStruct } from './wgslTypes.ts';
 import { isWgslBuffer } from './buffer.ts';
 
 const knownSizesMap: Record<string, number> = {
@@ -78,7 +78,6 @@ const knownSizesMap: Record<string, number> = {
   sint32x4: 16,
   'unorm10-10-10-2': 4,
   'unorm8x4-bgra': 4,
-  atomic: 4,
 } satisfies Partial<Record<WgslTypeLiteral | LooseTypeLiteral, number>>;
 
 interface SchemaMemoryLayout {
@@ -245,6 +244,10 @@ function computeMemoryLayout(data: BaseData): SchemaMemoryLayout {
 
   if (isDisarray(data)) {
     return computeMLOfDisarray(data);
+  }
+
+  if (isAtomic(data)) {
+    return getMemoryLayout(data.inner);
   }
 
   if (isWgslBuffer(data)) {

@@ -8,7 +8,7 @@ import {
   isUnstruct,
 } from './dataTypes.ts';
 import { packedFormats } from './vertexFormatData.ts';
-import { type BaseData, isDecorated, isWgslArray, isWgslStruct } from './wgslTypes.ts';
+import { type BaseData, isAtomic, isDecorated, isWgslArray, isWgslStruct } from './wgslTypes.ts';
 
 const knownAlignmentMap: Record<string, number> = {
   f32: 4,
@@ -35,7 +35,6 @@ const knownAlignmentMap: Record<string, number> = {
   mat2x2f: 8,
   mat3x3f: 16,
   mat4x4f: 16,
-  atomic: 4,
   buffer: 1,
 };
 
@@ -54,6 +53,10 @@ function computeAlignment(data: object): number {
 
   if (isWgslArray(data)) {
     return alignmentOf(data.elementType);
+  }
+
+  if (isAtomic(data)) {
+    return alignmentOf(data.inner);
   }
 
   if (isUnstruct(data) || isDisarray(data)) {

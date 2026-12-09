@@ -556,7 +556,11 @@ describe('TgpuComputePipeline', () => {
     device,
   }) => {
     Object.defineProperty(root, 'enabledFeatures', {
-      value: new Set<GPUFeatureName>(['shader-f16', 'subgroups']),
+      value: new Set<GPUFeatureName>([
+        'shader-f16',
+        'subgroups',
+        'atomic-vec2u-min-max' as GPUFeatureName,
+      ]),
       writable: true,
     });
 
@@ -581,6 +585,7 @@ describe('TgpuComputePipeline', () => {
     ).toMatchInlineSnapshot(`
       "enable f16;
       enable subgroups;
+      enable atomic_vec2u_min_max;
 
       @compute @workgroup_size(1) fn fn_1() {
         let a = array<f32, 3>();
