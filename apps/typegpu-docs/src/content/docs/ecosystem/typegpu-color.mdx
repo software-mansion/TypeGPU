@@ -1,4 +1,353 @@
 ---
 title: "@typegpu/color"
+description: Color space conversions, hex color parsing, Oklab gamut clipping and HDR tonemapping for TypeGPU and WebGPU shaders.
 ---
 
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+The `@typegpu/color` package is a set of color helpers for TypeGPU and WebGPU projects. It covers:
+
+- [Hex colors](#hex-colors), parsed into vectors at compile time,
+- conversion between [sRGB and linear RGB](#srgb-and-linear-rgb),
+- the [HSV](#hsv), [Oklab](#oklab) and [YCbCr](#ycbcr) color spaces,
+- [tonemapping](#tonemapping) operators for HDR rendering.
+
+## Setup
+
+Refer to [TypeGPU's installation guide](/TypeGPU/getting-started/) for setting up TypeGPU if you haven't already.
+After that, install `@typegpu/color` using the package manager of your choice.
+
+<Tabs syncKey="package-manager">
+  <TabItem label="npm" icon="seti:npm">
+    ```sh frame=none
+    npm install @typegpu/color
+    ```
+  </TabItem>
+  <TabItem label="pnpm" icon="pnpm">
+    ```sh frame=none
+    pnpm add @typegpu/color
+    ```
+  </TabItem>
+  <TabItem label="yarn" icon="seti:yarn">
+    ```sh frame=none
+    yarn add @typegpu/color
+    ```
+  </TabItem>
+</Tabs>
+
+## Conventions
+
+All colors are represented as `d.vec3f` values, with each component in the `[0, 1]` range (not `[0, 255]`).
+
+Most functions expect **sRGB** (gamma-encoded) colors, which is what you get from color pickers, CSS, hex codes and
+`rgba8unorm` textures. The exceptions are the `linear*` functions and the [tonemapping operators](#tonemapping), which work on
+**linear** RGB. The name of each function tells you which one it expects:
+
+| Function | Input | Output |
+| --- | --- | --- |
+| `srgbToLinear` | sRGB | linear RGB |
+| `linearToSrgb` | linear RGB | sRGB |
+| `rgbToHsv` | sRGB | HSV |
+| `hsvToRgb` | HSV | sRGB |
+| `rgbToOklab` | sRGB | Oklab |
+| `oklabToRgb` | Oklab | sRGB, clipped to the sRGB gamut |
+| `linearRgbToOklab` | linear RGB | Oklab |
+| `oklabToLinearRgb` | Oklab | linear RGB, *not* clipped |
+| `rgbToYcbcr` | RGB | YCbCr |
+| `aces`, `hable`, `reinhard`, `neutral` | linear HDR RGB | linear RGB in `[0, 1]` |
+
+## Use with either TypeGPU or WebGPU
+
+### TypeGPU
+
+Call the helpers from [TypeGPU functions](/TypeGPU/apis/functions/) like any other function.
+Resolving your shader includes the code of each helper you used, along with its dependencies.
+
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
+import { hsvToRgb } from '@typegpu/color';
+
+const main = tgpu.fragmentFn({
+  in: { uv: d.vec2f },
+  out: d.vec4f,
+})(({ uv }) => {
+  // A rainbow: the hue changes from left to right
+  const color = hsvToRgb(d.vec3f(uv.x, 1, 1));
+  return d.vec4f(color, 1);
+});
+```
+
+### WebGPU
+
+To use the helpers in a WGSL shader you wrote by hand, pass them as externals to `tgpu.resolve`.
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { hsvToRgb, linearToSrgb } from '@typegpu/color';
+
+const shader = tgpu.resolve({
+  template: `
+    @fragment
+    fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
+      let color = hsvToRgb(vec3f(uv.x, 1., 1.));
+      return vec4f(color, 1.);
+    }
+  `,
+  externals: { hsvToRgb, linearToSrgb },
+});
+```
+
+Only the functions your template actually uses end up in the generated code, so in the snippet above, `linearToSrgb` is left out.
+[To learn more about resolution, check our "Resolve" guide](/TypeGPU/apis/resolve/).
+
+## Hex colors
+
+`hexToRgb`, `hexToRgba` and `hexToOklab` turn a hex color into a vector. They are
+[comptime functions](/TypeGPU/apis/utils/#tgpucomptime), which means the parsing happens in JavaScript when the shader is generated,
+and the shader only contains the resulting vector.
+
+```ts twoslash
+import { std } from 'typegpu';
+// ---cut---
+import { hexToRgb } from '@typegpu/color';
+
+function getGradientColor(t: number) {
+  'use gpu';
+  const magenta = hexToRgb('#FF00FF');
+  const lime = hexToRgb('#00FF00');
+  return std.mix(magenta, lime, t);
+}
+```
+
+Generated WGSL:
+
+```wgsl
+fn getGradientColor(t: f32) -> vec3f {
+  let magenta = vec3f(1, 0, 1);
+  let lime = vec3f(0, 1, 0);
+  return mix(magenta, lime, t);
+}
+```
+
+Because they are comptime functions, you can also call them in plain JavaScript, for example to set an initial value for a uniform:
+
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
+import { hexToRgb } from '@typegpu/color';
+
+const tint = root.createUniform(d.vec3f, hexToRgb('#E0E7FF'));
+```
+
+Each function accepts either a string or a number:
+
+| Function | Strings | Numbers | Returns |
+| --- | --- | --- | --- |
+| `hexToRgb` | `'#RRGGBB'` or `'#RRGGBBAA'` (alpha is dropped) | `0xRRGGBB` | sRGB `d.v3f` |
+| `hexToRgba` | `'#RRGGBB'` (alpha is `1`) or `'#RRGGBBAA'` | `0xRRGGBBAA` | sRGB `d.v4f` |
+| `hexToOklab` | same as `hexToRgb` | same as `hexToRgb` | Oklab `d.v3f` |
+
+The leading `#` is optional, and shorthand forms such as `'#F0F'` are not supported.
+
+:::caution
+Numbers passed to `hexToRgba` must include the alpha channel. `hexToRgba(0xFF00FF)` is read as `0x00FF00FF`,
+which is green, not magenta. Use `hexToRgba(0xFF00FFFF)` or `hexToRgba('#FF00FF')` instead.
+:::
+
+## sRGB and linear RGB
+
+sRGB values are gamma-encoded: they are spaced to match how we perceive brightness, not how light physically adds up.
+Lighting, blending and blurring give correct results only in linear RGB, so the usual flow is:
+
+1. convert input colors with `srgbToLinear`,
+2. do the math,
+3. convert the result back with `linearToSrgb`, unless the render target does it for you.
+
+```ts twoslash
+import { tgpu, d, std } from 'typegpu';
+// ---cut---
+import { linearToSrgb, srgbToLinear } from '@typegpu/color';
+
+const shade = tgpu.fn([d.vec3f, d.vec3f, d.vec3f], d.vec3f)((albedo, normal, lightDir) => {
+  'use gpu';
+  const linearAlbedo = srgbToLinear(albedo);
+  const diffuse = std.max(std.dot(normal, lightDir), 0);
+  return linearToSrgb(linearAlbedo * diffuse);
+});
+```
+
+:::tip
+If you render to a texture with an `-srgb` format (for example a `bgra8unorm-srgb` view of the canvas texture), the GPU
+encodes linear values to sRGB when writing them. Skip `linearToSrgb` in that case, or the colors will look washed out.
+:::
+
+## HSV
+
+HSV describes a color with hue, saturation and value, which is handy for color pickers and for shifting hues.
+`rgbToHsv` and `hsvToRgb` store the components in `x`, `y` and `z`, all in the `[0, 1]` range.
+
+:::note
+The hue is in `[0, 1)`, not in degrees: `0` is red, `1/3` is green and `2/3` is blue.
+:::
+
+```ts twoslash
+import { tgpu, d, std } from 'typegpu';
+// ---cut---
+import { hsvToRgb, rgbToHsv } from '@typegpu/color';
+
+const shiftHue = tgpu.fn([d.vec3f, d.f32], d.vec3f)((rgb, amount) => {
+  'use gpu';
+  const hsv = rgbToHsv(rgb);
+  return hsvToRgb(d.vec3f(std.fract(hsv.x + amount), hsv.y, hsv.z));
+});
+```
+
+## Oklab
+
+[Oklab](https://bottosson.github.io/posts/oklab/) is a perceptual color space by Björn Ottosson.
+Equal distances in Oklab look like equal differences in color, which makes it a good choice for gradients and color interpolation.
+Mixing two colors in sRGB often gives a dull, grayish middle, while mixing them in Oklab keeps the hue and lightness changing evenly.
+
+A color in Oklab has three components:
+
+- `x` is the perceived lightness `L`, from `0` (black) to `1` (white),
+- `y` is `a`, the green-red axis,
+- `z` is `b`, the blue-yellow axis.
+
+```ts twoslash
+import { tgpu, d, std } from 'typegpu';
+// ---cut---
+import { oklabToRgb, rgbToOklab } from '@typegpu/color';
+
+const mixOklab = tgpu.fn([d.vec3f, d.vec3f, d.f32], d.vec3f)((from, to, t) => {
+  'use gpu';
+  const lab = std.mix(rgbToOklab(from), rgbToOklab(to), t);
+  return oklabToRgb(lab);
+});
+```
+
+`rgbToOklab` and `oklabToRgb` work on sRGB colors. If your colors are already linear, use `linearRgbToOklab` and
+`oklabToLinearRgb` to skip the sRGB encoding.
+
+### Gamut clipping
+
+Many Oklab colors, especially very saturated ones, have no sRGB equivalent. `oklabToRgb` maps such colors back into the sRGB
+gamut before converting them, using one of the methods from Björn Ottosson's
+["sRGB gamut clipping"](https://bottosson.github.io/posts/gamutclipping/) article. `oklabToLinearRgb` doesn't clip, so its
+result can fall outside of `[0, 1]`.
+
+The method is chosen through the `oklabGamutClipSlot` [slot](/TypeGPU/apis/slots/), and the available methods are:
+
+| Method | Behavior |
+| --- | --- |
+| `oklabGamutClip.adaptiveL05` (default) | Moves the color towards a point between its own lightness and `L = 0.5`, trading some lightness for chroma. |
+| `oklabGamutClip.adaptiveL0Cusp` | Like `adaptiveL05`, but moves towards the lightness of the most saturated color of the same hue instead of `L = 0.5`. |
+| `oklabGamutClip.preserveChroma` | Keeps the lightness (clamped to `[0, 1]`) and reduces only the chroma. |
+
+All three methods keep the hue unchanged.
+
+The adaptive methods are tuned with the `oklabGamutClipAlphaAccess` [accessor](/TypeGPU/apis/accessors/), which defaults to `0.2`.
+Lower values keep the lightness closer to the original (at `0`, the result matches `preserveChroma`),
+while higher values keep more of the chroma and change the lightness instead.
+
+```ts twoslash
+import { tgpu, d, common } from 'typegpu';
+import { oklabToRgb } from '@typegpu/color';
+
+const root = await tgpu.init();
+
+const main = tgpu.fragmentFn({
+  in: { uv: d.vec2f },
+  out: d.vec4f,
+})(({ uv }) => {
+  return d.vec4f(oklabToRgb(d.vec3f(0.7, uv.x - 0.5, uv.y - 0.5)), 1);
+});
+// ---cut---
+import { oklabGamutClip, oklabGamutClipAlphaAccess, oklabGamutClipSlot } from '@typegpu/color';
+
+const alpha = root.createUniform(d.f32, 0.05);
+
+const pipeline = root
+  .with(oklabGamutClipSlot, oklabGamutClip.adaptiveL0Cusp)
+  .with(oklabGamutClipAlphaAccess, alpha)
+  .createRenderPipeline({
+    vertex: common.fullScreenTriangle,
+    fragment: main,
+  });
+```
+
+Binding the accessor to a uniform, as above, lets you change the value at runtime without recompiling the shader.
+The [Oklab example](/TypeGPU/examples#example=simple--oklab) visualizes each method across the whole Oklab plane.
+
+## YCbCr
+
+`rgbToYcbcr` converts a color to YCbCr, using the full-range BT.601 coefficients:
+
+- `x` is the luma `Y`, in `[0, 1]`,
+- `y` and `z` are the chroma components `Cb` and `Cr`, centered around `0` and in `[-0.5, 0.5]`.
+
+Separating brightness from color makes it easy to compare colors regardless of lighting, for example in chroma keying:
+
+```ts twoslash
+import { tgpu, d, std } from 'typegpu';
+// ---cut---
+import { rgbToYcbcr } from '@typegpu/color';
+
+const keyMask = tgpu.fn([d.vec3f, d.vec3f, d.f32], d.f32)((color, key, threshold) => {
+  'use gpu';
+  // Comparing only Cb and Cr ignores differences in brightness
+  const distance = std.distance(rgbToYcbcr(color).yz, rgbToYcbcr(key).yz);
+  return std.step(threshold, distance); // 0 for the background, 1 for the foreground
+});
+```
+
+The conversion matrix is also exported as the `rgbToYcbcrMatrix` constant, for when you want to multiply by it yourself:
+`std.mul(rgb, rgbToYcbcrMatrix.$)`.
+
+## Tonemapping
+
+When lighting produces values above `1` (HDR), a tonemapping operator compresses them into the `[0, 1]` range that a display can show,
+instead of clipping the bright parts to flat white. All operators take and return **linear** RGB, so apply exposure before calling them,
+and encode the result to sRGB afterwards if your render target needs it.
+
+| Operator | Description |
+| --- | --- |
+| `aces` | Krzysztof Narkowicz's fit of the ACES filmic curve. High contrast and a slight shift in saturated colors. |
+| `hable` | John Hable's filmic curve from Uncharted 2, with the white point at `11.2`. |
+| `reinhard` | The simple `x / (1 + x)` curve. Soft, and makes highlights look dim. |
+| `neutral` | The [Khronos PBR Neutral](https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral) operator. Keeps base colors close to their original values. |
+
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
+import { aces, linearToSrgb } from '@typegpu/color';
+
+const toDisplay = tgpu.fn([d.vec3f, d.f32], d.vec3f)((hdr, exposure) => {
+  'use gpu';
+  return linearToSrgb(aces(hdr * exposure));
+});
+```
+
+The [Tonemapping example](/TypeGPU/examples#example=image-processing--tonemapping) compares all four operators side by side.
+
+## Available utilities
+
+| Group | Exports |
+| --- | --- |
+| Hex | `hexToRgb`, `hexToRgba`, `hexToOklab` |
+| sRGB | `srgbToLinear`, `linearToSrgb` |
+| HSV | `rgbToHsv`, `hsvToRgb` |
+| Oklab | `rgbToOklab`, `oklabToRgb`, `linearRgbToOklab`, `oklabToLinearRgb` |
+| Oklab gamut clipping | `oklabGamutClip`, `oklabGamutClipSlot`, `oklabGamutClipAlphaAccess` |
+| YCbCr | `rgbToYcbcr`, `rgbToYcbcrMatrix` |
+| Tonemapping | `aces`, `hable`, `reinhard`, `neutral` |
+
+See the [package source](https://github.com/software-mansion/TypeGPU/tree/main/packages/typegpu-color/src) for the implementation details.
+
+## Examples
+
+- [Oklab (Color Space)](/TypeGPU/examples#example=simple--oklab) compares Oklab gamut clipping methods.
+- [Tonemapping](/TypeGPU/examples#example=image-processing--tonemapping) compares the tonemapping operators.
+- [Chroma Keying](/TypeGPU/examples#example=image-processing--chroma-keying) uses `rgbToYcbcrMatrix` to remove a background from a camera feed.
