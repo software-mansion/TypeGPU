@@ -28,6 +28,7 @@ interface TgpuBufferBindingBase<TData extends BaseData> extends TgpuNamable {
 
   // Accessible on the CPU
   write(data: InferInput<TData>, options?: BufferWriteOptions): void;
+  write(data: ArrayBuffer | ArrayBufferView, options?: BufferWriteOptions): void;
   patch(data: InferPatch<TData>): void;
   read(): Promise<Infer<TData>>;
   // ---
@@ -211,8 +212,13 @@ export class TgpuBufferBindingImpl<
     return this;
   }
 
-  write(data: InferInput<TData>, options?: BufferWriteOptions): void {
-    this.buffer.write(data, options);
+  write(data: InferInput<TData>, options?: BufferWriteOptions): void;
+  write(data: ArrayBuffer | ArrayBufferView, options?: BufferWriteOptions): void;
+  write(
+    data: InferInput<TData> | ArrayBuffer | ArrayBufferView,
+    options?: BufferWriteOptions,
+  ): void {
+    this.buffer.write(data as InferInput<TData>, options);
   }
 
   patch(data: InferPatch<TData>): void {
