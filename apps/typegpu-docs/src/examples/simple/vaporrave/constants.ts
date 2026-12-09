@@ -18,5 +18,4 @@ export const skyColor2 = d.vec4f(0.28, 0, 0.54, 1);
 export const gridColor = d.vec3f(0.92, 0.21, 0.96);
 export const gridInnerColor = d.vec3f();
 export const sphereCenter = d.vec3f(0, 6, 12);
-export const initialSphereColor = d.vec3f(0, 0.25, 1);
-export const planeOrthonormal = d.vec3f(0, 1, 0);
+export const initialSphereColor = d.vec3f(0.35, 0, 0.08);

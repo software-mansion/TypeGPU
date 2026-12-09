@@ -25,8 +25,11 @@ export const grid = tgpu.fn(
   const uvNormalized = std.fract(d.vec2f(uv.x, uv.y + floorAngleAccess.$).div(c.GRID_SEP));
 
   // x^4 + y^4 = 0.5^4
-  const diff4 = std.pow(d.vec2f(0.5, 0.5) - uvNormalized, d.vec2f(4, 4));
-  const sdf = (diff4.x + diff4.y) ** 0.25 - 0.5; // -radius
+  // pow with a negative base is undefined in WGSL
+  const diff = d.vec2f(0.5) - uvNormalized;
+  const diff2 = diff * diff;
+  const diff4 = diff2 * diff2;
+  const sdf = std.pow(diff4.x + diff4.y, 0.25) - 0.5; // -radius
 
   return std.mix(
     c.gridInnerColor,
@@ -45,8 +48,7 @@ export const circles = tgpu.fn(
   const uvNormalized = std.fract(d.vec2f(uvRotated.x, uvRotated.y) / c.GRID_SEP);
 
   // working with circle centered at (0.5, 0.5)
-  const diff2 = std.pow(d.vec2f(0.5, 0.5) - uvNormalized, d.vec2f(2));
-  const distO = (diff2.x + diff2.y) ** 0.5;
+  const distO = std.length(d.vec2f(0.5) - uvNormalized);
 
   return std.mix(
     c.gridInnerColor,
