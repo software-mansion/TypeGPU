@@ -37,11 +37,21 @@ After that, install `@typegpu/color` using the package manager of your choice.
 
 ## Conventions
 
-All colors are represented as `d.vec3f` values, with each component in the `[0, 1]` range (not `[0, 255]`).
+RGB colors are `d.vec3f` values (`d.vec4f` with alpha), with each channel in the `[0, 1]` range rather than `[0, 255]`.
+Other color spaces use their own ranges, described in their sections: Oklab's `a` and `b` and YCbCr's `Cb` and `Cr` can be negative,
+and the HDR inputs to the [tonemapping operators](#tonemapping) can exceed `1`. Don't clamp those values to `[0, 1]`.
 
-Most functions expect **sRGB** (gamma-encoded) colors, which is what you get from color pickers, CSS, hex codes and
-`rgba8unorm` textures. The exceptions are the `linear*` functions and the [tonemapping operators](#tonemapping), which work on
-**linear** RGB. The name of each function tells you which one it expects:
+RGB values come in one of two encodings:
+
+- **sRGB** (gamma-encoded) is what color pickers, CSS colors, hex codes and most image files use.
+- **Linear RGB** is proportional to the amount of light, and is what lighting and blending math expects.
+
+A texture format doesn't always tell you which encoding the data is in. Sampling a texture with an `-srgb` format
+(for example `rgba8unorm-srgb`) decodes sRGB to linear automatically, so its samples are already linear. A plain `rgba8unorm`
+texture returns exactly what was stored in it, which may be either encoding, so convert it only if you know it holds sRGB data.
+Converting linear data with `srgbToLinear` decodes it twice and darkens it.
+
+Most functions work on sRGB. This table lists the encoding each function takes and returns:
 
 | Function | Input | Output |
 | --- | --- | --- |
@@ -53,7 +63,7 @@ Most functions expect **sRGB** (gamma-encoded) colors, which is what you get fro
 | `oklabToRgb` | Oklab | sRGB, clipped to the sRGB gamut |
 | `linearRgbToOklab` | linear RGB | Oklab |
 | `oklabToLinearRgb` | Oklab | linear RGB, *not* clipped |
-| `rgbToYcbcr` | RGB | YCbCr |
+| `rgbToYcbcr` | sRGB | YCbCr |
 | `aces`, `hable`, `reinhard`, `neutral` | linear HDR RGB | linear RGB in `[0, 1]` |
 
 ## Use with either TypeGPU or WebGPU
@@ -279,7 +289,8 @@ const pipeline = root
 ```
 
 Binding the accessor to a uniform, as above, lets you change the value at runtime without recompiling the shader.
-The [Oklab example](/TypeGPU/examples#example=simple--oklab) visualizes each method across the whole Oklab plane.
+The [Oklab example](/TypeGPU/examples#example=simple--oklab) lets you switch between the methods and see how each one
+clips a lightness-chroma slice of Oklab, for any hue.
 
 ## YCbCr
 
@@ -288,7 +299,9 @@ The [Oklab example](/TypeGPU/examples#example=simple--oklab) visualizes each met
 - `x` is the luma `Y`, in `[0, 1]`,
 - `y` and `z` are the chroma components `Cb` and `Cr`, centered around `0` and in `[-0.5, 0.5]`.
 
-Separating brightness from color makes it easy to compare colors regardless of lighting, for example in chroma keying:
+YCbCr separates the luma (`Y`) from the chroma (`Cb` and `Cr`), so you can compare colors while leaving the luma out,
+for example in chroma keying. This makes the comparison less sensitive to lighting, but doesn't remove that sensitivity:
+`Cb` and `Cr` scale with brightness too, so a much darker shade of the key color can still be classified as foreground.
 
 ```ts twoslash
 import { tgpu, d, std } from 'typegpu';
@@ -297,7 +310,7 @@ import { rgbToYcbcr } from '@typegpu/color';
 
 const keyMask = tgpu.fn([d.vec3f, d.vec3f, d.f32], d.f32)((color, key, threshold) => {
   'use gpu';
-  // Comparing only Cb and Cr ignores differences in brightness
+  // Comparing only Cb and Cr leaves the luma out (but Cb and Cr still shrink in shadows)
   const distance = std.distance(rgbToYcbcr(color).yz, rgbToYcbcr(key).yz);
   return std.step(threshold, distance); // 0 for the background, 1 for the foreground
 });
