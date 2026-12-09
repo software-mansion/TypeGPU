@@ -2,12 +2,12 @@ import { UnknownData, unptr } from '../data/dataTypes.ts';
 import { isAddressableOrigin, isStoredInMemory, snip, type Snippet } from '../data/snippet.ts';
 import * as wgsl from '../data/wgslTypes.ts';
 import { i32, u32 } from '../data/numeric.ts';
-import { invariant, WgslTypeError } from '../errors.ts';
+import { WgslTypeError } from '../errors.ts';
 import { arrayLength } from '../std/array.ts';
 import { accessIndex } from './accessIndex.ts';
-import { createPtrFromOrigin, implicitFrom } from '../data/ptr.ts';
+import { implicitFrom, ptrTypeFor } from '../data/ptr.ts';
 import { $gpuCallable } from '../shared/symbols.ts';
-import { ArrayExpression, concretize } from './generationHelpers.ts';
+import { ArrayExpression } from './generationHelpers.ts';
 import { stringifySnippet } from './stringifySnippet.ts';
 import { isTgpuRange } from '../std/range.ts';
 import type { ResolutionCtx } from '../types.ts';
@@ -47,12 +47,7 @@ export function getElementType(elementSnippet: Snippet, iterableSnippet: Snippet
   }
 
   if (!wgsl.isPtr(elementType)) {
-    const ptrType = createPtrFromOrigin(
-      elementSnippet.origin,
-      concretize(elementType as wgsl.AnyWgslData) as wgsl.StorableData,
-    );
-    invariant(ptrType !== undefined, `Creating pointer type from origin ${elementSnippet.origin}`);
-    elementType = ptrType;
+    elementType = ptrTypeFor(elementSnippet);
   }
 
   return implicitFrom(elementType as wgsl.Ptr);
