@@ -1,4 +1,5 @@
 import type { ResolvedSnippet } from '../../data/snippet.ts';
+import type { ResolvedExtern } from '../../types.ts';
 import { $internal } from '../../shared/symbols.ts';
 import { ShelllessRepository } from '../../tgsl/shellless.ts';
 import type { TgpuLazy, TgpuSlot } from '../slot/slotTypes.ts';
@@ -14,6 +15,11 @@ export interface NamespaceInternal {
   readonly takenGlobalIdentifiers: Set<string>;
   readonly shelllessRepo: ShelllessRepository;
   readonly strategy: 'random' | 'strict';
+  /**
+   * Identifiers claimed by externs (see `.extern()`), along with the signature they were
+   * claimed with. Also present in `takenGlobalIdentifiers`.
+   */
+  readonly externs: Map<string, ResolvedExtern>;
 
   memoizedResolves: WeakMap<
     // WeakMap because if the item does not exist anymore,
@@ -42,6 +48,7 @@ class NamespaceImpl implements Namespace {
       strategy,
       takenGlobalIdentifiers: new Set(),
       shelllessRepo: new ShelllessRepository(),
+      externs: new Map(),
       memoizedResolves: new WeakMap(),
       memoizedLazy: new WeakMap(),
     };

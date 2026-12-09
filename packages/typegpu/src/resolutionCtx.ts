@@ -19,7 +19,7 @@ import {
   type TgpuSlot,
 } from './core/slot/slotTypes.ts';
 import { shaderStageSlot } from './core/slot/internalSlots.ts';
-import { isData, UnknownData } from './data/dataTypes.ts';
+import { type AnyData, isData, UnknownData } from './data/dataTypes.ts';
 import { bool } from './data/numeric.ts';
 import {
   type Origin,
@@ -59,6 +59,7 @@ import type {
   ItemLayer,
   ItemStateStack,
   ResolutionCtx,
+  ResolvedExtern,
   StackLayer,
   ShaderStage,
   Wgsl,
@@ -82,6 +83,7 @@ import {
   templateEnumerants,
 } from './nameUtils.ts';
 import { minify } from './minify.ts';
+import { schemasEqualNominally } from './data/schemasEqual.ts';
 
 /**
  * Inserted into bind group entry definitions that belong
@@ -474,6 +476,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   public expectedType: BaseData | undefined;
 
   #usedImmediate: TgpuImmediateVar | undefined;
+  readonly #externCalls = new Map<string, ResolvedExtern>();
 
   /**
    * A counter used to generate unique identifiers for globally-scoped definitions in the 'random' strategy.
@@ -501,6 +504,48 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   get usedImmediate(): TgpuImmediateVar | undefined {
     return this.#usedImmediate;
+  }
+
+  claimExtern(extern: ResolvedExtern): void {
+    const { name } = extern;
+    const claimed = this.#namespaceInternal.externs.get(name);
+    if (claimed) {
+      if (!externSignaturesMatch(claimed, extern)) {
+        throw new Error(
+          `Extern function '${name}' was already declared with a different signature: ${stringifyExtern(claimed)} vs ${stringifyExtern(extern)}`,
+        );
+      }
+      return;
+    }
+
+    // Locals of functions further up the call stack don't matter here, as they're not
+    // visible from the function that calls the extern (see `addExternCall`).
+    if (
+      bannedTokens.has(name) ||
+      builtins.has(name) ||
+      templateEnumerants.has(name) ||
+      this.#namespaceInternal.takenGlobalIdentifiers.has(name)
+    ) {
+      throw new Error(
+        `Cannot use '${name}' as the name of an extern function, the identifier is already taken. Externs keep their exact name, so they cannot be renamed to avoid the clash. If it clashes with one of your functions, resolve the extern before it (e.g. list it first in 'tgpu.resolve').`,
+      );
+    }
+
+    this.reserveIdentifier(name, 'global');
+    this.#namespaceInternal.externs.set(name, extern);
+  }
+
+  addExternCall(extern: ResolvedExtern): void {
+    if (this._itemStateStack.isIdentifierTakenLocally(extern.name)) {
+      throw new Error(
+        `Cannot call extern function '${extern.name}', it is shadowed by a local variable with the same name.`,
+      );
+    }
+    this.#externCalls.set(extern.name, extern);
+  }
+
+  get externCalls(): readonly ResolvedExtern[] {
+    return [...this.#externCalls.values()];
   }
 
   isIdentifierBanned(name: string): boolean {
@@ -1264,6 +1309,20 @@ export interface ResolvedDeclaration {
   code: string;
 }
 
+function externSignaturesMatch(a: ResolvedExtern, b: ResolvedExtern): boolean {
+  return (
+    a.argTypes.length === b.argTypes.length &&
+    a.argTypes.every((type, i) =>
+      schemasEqualNominally(type as AnyData, b.argTypes[i] as AnyData),
+    ) &&
+    schemasEqualNominally(a.returnType as AnyData, b.returnType as AnyData)
+  );
+}
+
+function stringifyExtern({ argTypes, returnType }: ResolvedExtern): string {
+  return `(${argTypes.map(String).join(', ')}) -> ${String(returnType)}`;
+}
+
 /**
  * The results of a WGSL resolution.
  *
@@ -1278,6 +1337,10 @@ export interface ResolvedDeclaration {
  * @param catchall - Automatically constructed bind group for buffer usages and buffer bindings, preceded by its index.
  * @param logResources - Buffers and information about used console.logs needed to decode the raw data.
  * @param usedImmediate - The immediate variable used by the shader, if any.
+ * @param externs - Functions provided by the host (see `.extern()`) that are called by code
+ *  emitted in this resolution. Their definitions are not part of `code`, so the host has
+ *  to provide them. Like with `declarations`, externs called only by code memoized in a
+ *  shared namespace are not listed again.
  */
 export interface ResolutionResult {
   code: string;
@@ -1286,6 +1349,7 @@ export interface ResolutionResult {
   catchall: [number, TgpuBindGroup] | undefined;
   logResources: LogResources | undefined;
   usedImmediate: TgpuImmediateVar | undefined;
+  externs: ResolvedExtern[];
 }
 
 export function resolve(item: Wgsl, options: ResolutionCtxImplOptions): ResolutionResult {
@@ -1372,5 +1436,6 @@ export function resolve(item: Wgsl, options: ResolutionCtxImplOptions): Resoluti
     catchall,
     logResources: ctx.logResources,
     usedImmediate: ctx.usedImmediate,
+    externs: [...ctx.externCalls],
   };
 }

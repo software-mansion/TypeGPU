@@ -793,7 +793,7 @@ const wgsl = tgpu.resolve([foo]);
 ```
 
 :::note
-There currently is no way to create a `rawCodeSnippet` that refers to an existing function.
+To call a function that already exists in the final shader, declare it with [`.extern()`](/TypeGPU/apis/functions/#external-functions) instead.
 :::
 
 ### Which origin to choose?
