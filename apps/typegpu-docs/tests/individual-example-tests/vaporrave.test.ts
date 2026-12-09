@@ -22,7 +22,7 @@ describe('vaporrave example', () => {
     expect(shaderCodes).toMatchInlineSnapshot(`
       "@group(0) @binding(0) var<uniform> sizeUniform: vec3u;
 
-      @group(0) @binding(1) var<storage, read_write> memoryBuffer: array<vec3f, 343>;
+      @group(0) @binding(1) var<storage, read_write> memoryBuffer: array<vec3f, 512>;
 
       fn hash(value: u32) -> u32 {
         {
@@ -96,7 +96,7 @@ describe('vaporrave example', () => {
       }
 
       fn wrappedCallback(x: u32, y: u32, z: u32) {
-        let idx = ((x + (y * 7u)) + ((z * 7u) * 7u));
+        let idx = ((x + (y * 8u)) + ((z * 8u) * 8u));
         memoryBuffer[idx] = computeJunctionGradient(vec3i(i32(x), i32(y), i32(z)));
       }
 
@@ -126,18 +126,14 @@ describe('vaporrave example', () => {
         dist: f32,
       }
 
-      fn sdPlane(point: vec3f, normal: vec3f, height: f32) -> f32 {
-        return (dot(point, normal) + height);
-      }
-
       fn sdSphere(point: vec3f, radius: f32) -> f32 {
         return (length(point) - radius);
       }
 
-      @group(0) @binding(1) var<storage, read> memoryBuffer: array<vec3f, 343>;
+      @group(0) @binding(1) var<storage, read> memoryBuffer: array<vec3f, 512>;
 
       fn getJunctionGradient(pos: vec3i) -> vec3f {
-        let size_i = vec3i(7);
+        let size_i = vec3i(8);
         let x = (((pos.x % size_i.x) + size_i.x) % size_i.x);
         let y = (((pos.y % size_i.y) + size_i.y) % size_i.y);
         let z = (((pos.z % size_i.z) + size_i.z) % size_i.z);
@@ -201,9 +197,14 @@ describe('vaporrave example', () => {
       fn circles(uv: vec2f) -> vec3f {
         let uvRotated = (floorRotationUniform * vec2f(uv.x, (uv.y - 12f)));
         let uvNormalized = fract((vec2f(uvRotated.x, uvRotated.y) / 1.2f));
-        let diff2 = pow((vec2f(0.5) - uvNormalized), vec2f(2));
-        let distO = pow((diff2.x + diff2.y), 0.5f);
+        let distO = length((vec2f(0.5) - uvNormalized));
         return mix(vec3f(), vec3f(0.9200000166893005, 0.20999999344348907, 0.9599999785423279), exp((-5f * distO)));
+      }
+
+      fn floorLight(p: vec3f) -> vec3f {
+        let distToSurface = (length((vec3f(0, 6, 12) - p)) - sphereParamsUniform.radius);
+        let light = (10f * exp((-0.5f * distToSurface)));
+        return (sphereColorUniform.rgb * light);
       }
 
       struct LightRay {
@@ -212,30 +213,32 @@ describe('vaporrave example', () => {
       }
 
       fn rayMarch(ro: vec3f, rd: vec3f) -> LightRay {
-        var distOrigin = 0f;
         var result = Ray(vec3f(), 19f);
+        let floorAnalyticRaw = (-((ro.y + 1f)) / rd.y);
+        let floorVisible = ((rd.y < 0f) && (floorAnalyticRaw < 19f));
+        let floorAnalytic = select(19f, floorAnalyticRaw, floorVisible);
         var glow = vec3f();
+        var sphereHit = false;
+        var distOrigin = 0f;
         for (var i = 0; (i < 512i); i++) {
           let p = ((rd * distOrigin) + ro);
-          let floorDist = sdPlane(p, vec3f(0, 1, 0), 1f);
           let sphereDist = getSphere(p, vec3f(0, 6, 12), sphereParamsUniform);
-          let sceneDist = min(floorDist, sphereDist);
           glow += (sphereColorUniform.rgb * exp(-(sphereDist)));
-          distOrigin += sceneDist;
-          if ((distOrigin > 19f)) {
-            result.dist = 19f;
-            break;
-          }
-          if ((sceneDist < 1e-3f)) {
+          if ((sphereDist < 1e-3f)) {
+            sphereHit = true;
             result.dist = distOrigin;
-            if ((sphereDist < floorDist)) {
-              result.color = sphereColorUniform.rgb;
-            }
-            else {
-              result.color = circles(p.xz);
-            }
+            result.color = sphereColorUniform.rgb;
             break;
           }
+          distOrigin += sphereDist;
+          if ((distOrigin > floorAnalytic)) {
+            break;
+          }
+        }
+        if ((!(sphereHit) && floorVisible)) {
+          result.dist = floorAnalytic;
+          let p = ((rd * floorAnalytic) + ro);
+          result.color = (circles(p.xz) + floorLight(p));
         }
         return LightRay(result, glow);
       }

@@ -1,5 +1,4 @@
 import { perlin3d } from '@typegpu/noise';
-import { sdPlane } from '@typegpu/sdf';
 import { tgpu, common, d, std, type TgpuRoot } from 'typegpu';
 
 import * as c from './constants.ts';
@@ -29,41 +28,51 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
 
   // == RAYMARCHING ==
 
+  const floorLight = (p: d.v3f) => {
+    'use gpu';
+    const distToSurface = std.length(c.sphereCenter - p) - sphereParamsUniform.$.radius;
+    const light = 10 * std.exp(-0.5 * distToSurface);
+    return sphereColorUniform.$.rgb * light;
+  };
+
   const rayMarch = (ro: d.v3f, rd: d.v3f) => {
     'use gpu';
-    let distOrigin = d.f32();
     const result = Ray({
       dist: d.f32(c.MAX_DIST),
       color: d.vec3f(),
     });
 
+    const floorAnalyticRaw = -(ro.y + c.PLANE_OFFSET) / rd.y;
+    const floorVisible = rd.y < 0 && floorAnalyticRaw < c.MAX_DIST;
+    const floorAnalytic = std.select(c.MAX_DIST, floorAnalyticRaw, floorVisible);
+
     let glow = d.vec3f();
+    let sphereHit = false;
+    let distOrigin = d.f32();
 
     for (let i = 0; i < c.MAX_STEPS; i++) {
       const p = rd * distOrigin + ro;
-
-      const floorDist = sdPlane(p, c.planeOrthonormal, c.PLANE_OFFSET);
       const sphereDist = getSphere(p, c.sphereCenter, sphereParamsUniform.$);
-      const sceneDist = std.min(floorDist, sphereDist);
 
       glow += sphereColorUniform.$.rgb * std.exp(-sphereDist);
 
-      distOrigin += sceneDist;
-
-      if (distOrigin > c.MAX_DIST) {
-        result.dist = c.MAX_DIST;
-        break;
-      }
-
-      if (sceneDist < c.SURF_DIST) {
+      if (sphereDist < c.SURF_DIST) {
+        sphereHit = true;
         result.dist = distOrigin;
-        if (sphereDist < floorDist) {
-          result.color = d.vec3f(sphereColorUniform.$.rgb);
-        } else {
-          result.color = floorPatternSlot.$(p.xz);
-        }
+        result.color = d.vec3f(sphereColorUniform.$.rgb);
         break;
       }
+
+      distOrigin += sphereDist;
+      if (distOrigin > floorAnalytic) {
+        break;
+      }
+    }
+
+    if (!sphereHit && floorVisible) {
+      result.dist = floorAnalytic;
+      const p = rd * floorAnalytic + ro;
+      result.color = floorPatternSlot.$(p.xz) + floorLight(p);
     }
 
     return LightRay({ ray: result, glow });
@@ -140,7 +149,7 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
 
   const perlinCache = perlin3d.staticCache({
     root: root,
-    size: d.vec3u(7),
+    size: d.vec3u(8),
   });
 
   let renderPipeline = root
