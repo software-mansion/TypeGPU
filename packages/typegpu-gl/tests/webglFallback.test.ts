@@ -187,7 +187,10 @@ describe('TgpuRootWebGL - createRenderPipeline', () => {
       tgpu.resolve([twoLogs], glOptions());
       tgpu.resolve([fragment], glOptions());
       expect(warn).toHaveBeenCalledOnce();
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'console.log' isn't supported"));
+      expect(warn).toHaveBeenCalledWith(
+        '⚠️ [fallback] ',
+        expect.stringContaining("'console.log' isn't supported"),
+      );
     });
 
     it.skipIf(skipInBuilt)("doesn't warn outside of development", () => {

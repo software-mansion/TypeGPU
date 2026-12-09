@@ -70,7 +70,10 @@ describe('GlslGenerator - varying interpolation qualifiers', () => {
 
     using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { vertex: vertexGlsl, fragment: fragmentGlsl } = resolveBothStages(vertex, fragment);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("'sample' interpolation sampling"));
+    expect(warn).toHaveBeenCalledWith(
+      '⚠️ [fallback] ',
+      expect.stringContaining("'sample' interpolation sampling"),
+    );
 
     expect(vertexGlsl).toContain('flat out vec3 vary_flatColor;');
     expect(vertexGlsl).toContain('centroid out float vary_edge;');

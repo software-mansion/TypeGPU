@@ -7,6 +7,7 @@ import {
   abstractInt,
   concretize,
   getName,
+  logger,
   snip,
   stringifyNode,
   stringifyObjectProperty,
@@ -540,10 +541,6 @@ const HELPERS = {
  * and overrides variable declaration emission to use `type name = rhs` syntax.
  */
 export class GlslGenerator extends WgslGenerator {
-  // Shared by all GLSL generators, so each warning is printed once per process.
-  static #warnedAboutConsoleLog = false;
-  static #warnedAboutSampleInterpolation = false;
-
   /**
    * Picks the GLSL interpolation qualifier (including a trailing space, or an empty string)
    * of a vertex output/fragment input. The qualifiers have to match between the two shader stages.
@@ -579,9 +576,12 @@ export class GlslGenerator extends WgslGenerator {
     }
     // 'sample' interpolation needs OES_shader_multisample_interpolation, which isn't part of
     // core WebGL 2. Falling back to 'center' only makes a difference with multisampling.
-    if (sampling === 'sample' && !GlslGenerator.#warnedAboutSampleInterpolation) {
-      GlslGenerator.#warnedAboutSampleInterpolation = true;
-      console.warn(
+    if (sampling === 'sample') {
+      // Keyed on the class, so the warning is printed once per process.
+      logger.warnOnce(
+        'fallback',
+        GlslGenerator,
+        'sample-interpolation',
         "WebGL fallback: 'sample' interpolation sampling isn't supported by WebGL 2, falling back to 'center'.",
       );
     }
@@ -631,9 +631,12 @@ export class GlslGenerator extends WgslGenerator {
   protected override _generateLog(): Snippet {
     // Logs are read back from storage buffers, which WebGL 2 doesn't have, so the call
     // becomes a no-op. Same as in WGSL when logging outside of a pipeline.
-    if (DEV && !GlslGenerator.#warnedAboutConsoleLog) {
-      GlslGenerator.#warnedAboutConsoleLog = true;
-      console.warn(
+    if (DEV) {
+      // Keyed on the class, so the warning is printed once per process.
+      logger.warnOnce(
+        'fallback',
+        GlslGenerator,
+        'console-log',
         "WebGL fallback: 'console.log' isn't supported by WebGL 2, the call will be omitted.",
       );
     }
@@ -1329,10 +1332,12 @@ export class GlslGenerator extends WgslGenerator {
         expectedReturnType.propTypes[key] === undefined
       ) {
         if (rhsExpr.possibleSideEffects) {
-          // TODO(#3157): warn via tgpuLogger
-          console.warn(`\
+          logger.warn(
+            'suspicious',
+            `\
 Object property '${stringifyObjectProperty(prop)}' in '${stringifyNode(exprNode)}' does not exist on type '${String(expectedReturnType)}'.
-The generated shader will omit it, so its runtime side effects will not occur.`);
+The generated shader will omit it, so its runtime side effects will not occur.`,
+          );
         }
         continue;
       }

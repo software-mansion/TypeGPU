@@ -1,5 +1,5 @@
 import { describe, expect, vi } from 'vitest';
-import { tgpu, d, std } from 'typegpu';
+import { tgpu, d, std, warn } from 'typegpu';
 import { dualGlOptions, glOptions, initWithGL } from '@typegpu/gl';
 import { translateWgslTypeToGlsl } from '../src/glslGenerator.ts';
 import { it } from './utils/extendedTest.ts';
@@ -1308,10 +1308,44 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
 
     expect(warnSpy.mock.calls[0]).toMatchInlineSnapshot(`
       [
+        "⚠️ [suspicious] ",
         "Object property 'extra: impure()' in '{ position: d.vec4f(), extra: impure() }' does not exist on type 'struct:vertFn_Output'.
       The generated shader will omit it, so its runtime side effects will not occur.",
       ]
     `);
+  });
+
+  it('does not warn about an omitted property when suspicious warnings are disabled', () => {
+    using warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    warn.disable('suspicious');
+
+    const state = tgpu.privateVar(d.u32);
+
+    function impure() {
+      'use gpu';
+      state.$ = 42;
+      return state.$;
+    }
+
+    const vertFn = tgpu.vertexFn({
+      out: {
+        position: d.builtin.position,
+      },
+    })(() => {
+      'use gpu';
+      return {
+        position: d.vec4f(),
+        extra: impure(),
+      };
+    });
+
+    try {
+      void tgpu.resolve([vertFn], dualGlOptions().vertex);
+    } finally {
+      warn.reset();
+    }
+
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
   it('does not warn when a pure excess property is omitted in entry point return', () => {
