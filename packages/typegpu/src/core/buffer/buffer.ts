@@ -557,6 +557,11 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
     if (gpuBuffer.mapState === 'mapped') {
       throw new Error('Cannot copy to a mapped buffer.');
     }
+    if (sourceBuffer === gpuBuffer) {
+      throw new Error(
+        `Cannot copy within buffer '${getName(this) ?? '<unnamed>'}'. WebGPU does not allow a buffer to be both the source and the destination of a copy; copy through a second buffer or a compute shader instead.`,
+      );
+    }
 
     const copySize = this.#alignedWriteSize(offset, offset + size);
     const rawEncoder = encoder?.[$internal].rawEncoder ?? this[$soul].device.createCommandEncoder();

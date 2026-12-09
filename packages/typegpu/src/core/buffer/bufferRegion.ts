@@ -167,11 +167,6 @@ function copySource(
       `Cannot copy from byte ${sourceOffset} of buffer '${getName(isBufferRegion(source) ? source.buffer : source) ?? '<unnamed>'}'. WebGPU requires copies to start at a multiple of 4 bytes, so start the region at one.`,
     );
   }
-  if (sourceBuffer === destination.buffer) {
-    throw new Error(
-      `Cannot copy within buffer '${getName(destination) ?? '<unnamed>'}'. WebGPU does not allow a buffer to be both the source and the destination of a copy; copy through a second buffer or a compute shader instead.`,
-    );
-  }
   return [sourceBuffer, sourceOffset];
 }
 
