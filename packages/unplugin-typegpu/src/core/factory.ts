@@ -14,6 +14,7 @@ import {
   initPluginState,
   functionVisitor,
   getBlockScope,
+  getOverloadSignatures,
   checkOpts,
   originalMappingFor,
   fallbackSourceTracker,
@@ -46,43 +47,6 @@ function embedJSON(jsValue: unknown) {
 function externalsToString(externals: Externals): string {
   const entries = Array.from(externals, ([key, value]) => `"${key}":() => ${value}`);
   return `{${entries.join(',')}}`;
-}
-
-/**
- * Removes the TypeScript overload signatures that precede a function declaration. Once the
- * implementation becomes a `let`, they would redeclare it, which bundlers that strip types after
- * this plugin runs (e.g. rolldown) reject. They only carry types, so nothing is lost at runtime.
- *
- * @returns The removed statements, in source order, so their comments can be carried over.
- */
-function removeOverloadSignatures(
-  this: UnpluginPluginState,
-  path: NodePath<t.FunctionDeclaration>,
-  name: string,
-): t.Statement[] {
-  const statement =
-    t.isExportNamedDeclaration(path.parent) || t.isExportDefaultDeclaration(path.parent)
-      ? path.parentPath
-      : path;
-
-  const removed: t.Statement[] = [];
-  // Overload signatures have to be right before the implementation, so we walk back from it and
-  // stop at the first statement that isn't one
-  for (let sibling = statement.getPrevSibling(); sibling.node; sibling = sibling.getPrevSibling()) {
-    const node = sibling.node as t.Statement;
-    const declaration =
-      t.isExportNamedDeclaration(node) || t.isExportDefaultDeclaration(node)
-        ? node.declaration
-        : node;
-
-    if (!t.isTSDeclareFunction(declaration) || declaration.id?.name !== name) {
-      break;
-    }
-    this.remove(node);
-    removed.unshift(node);
-  }
-
-  return removed;
 }
 
 function assignMetadata(
@@ -118,11 +82,14 @@ function assignMetadata(
 
   if (t.isFunctionDeclaration(path.node) && path.node.id) {
     code = `let ${path.node.id.name} = ${code};\n\n`;
-    overloads = removeOverloadSignatures.call(
-      this,
+    // Rolldown runs plugins before stripping types, so the signatures would redeclare the `let`
+    overloads = getOverloadSignatures(
       path as NodePath<t.FunctionDeclaration>,
       path.node.id.name,
-    );
+    ).map((overload) => overload.node);
+    for (const overload of overloads) {
+      this.remove(overload);
+    }
   }
 
   if (visibility) {
@@ -144,15 +111,9 @@ function assignMetadata(
   }
 
   if (insertPos < (path.node.start ?? 0)) {
-    // Carrying the docs of the overloads and the implementation over to the hoisted declaration.
-    // A comment between two of them is attached to both, hence the deduplication.
-    const comments = new Map<number, t.Comment>();
-    for (const node of [...overloads, nodeToOverride]) {
-      for (const comment of node.leadingComments ?? []) {
-        comments.set(comment.start ?? 0, comment);
-      }
-    }
-    for (const comment of [...comments.values()].toReversed()) {
+    // Carrying the docs of the overloads and the implementation over to the hoisted declaration
+    const comments = [...overloads, nodeToOverride].flatMap((node) => node.leadingComments ?? []);
+    for (const comment of comments.toReversed()) {
       code = `${this.slice(comment)}\n${code}`;
       this.remove(comment);
     }

@@ -72,7 +72,7 @@ export const rolldownTransform = (
         load: (id) => (id === 'code.ts' ? code : undefined),
       },
       ...prePlugins,
-      rolldownPlugin({ ...defaultOptions, ...options }) as RolldownPlugin,
+      rolldownPlugin({ ...defaultOptions, ...options }),
       ...postPlugins,
     ],
     external: ['typegpu', /^typegpu\/.*$/],

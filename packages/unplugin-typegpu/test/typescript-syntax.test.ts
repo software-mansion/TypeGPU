@@ -175,4 +175,106 @@ describe('overload signatures', () => {
       "
     `);
   });
+
+  test('of other functions are left untouched by rolldown', async () => {
+    const code = `
+      function half(t: number): number;
+      function half(t: number) {
+        'use gpu';
+        return t / 2;
+      }
+
+      export function untouched(t: number): number;
+      export function untouched(t: number) {
+        return half(t);
+      }
+    `;
+
+    // Capturing the output of the plugin, before rolldown strips the types
+    let transformed = '';
+    await rolldownTransform(
+      code,
+      undefined,
+      [],
+      [
+        {
+          name: 'capture',
+          transform(code, id) {
+            if (id === 'code.ts') {
+              transformed = code;
+            }
+          },
+        },
+      ],
+    );
+
+    expect(transformed).toMatchInlineSnapshot(`
+      "
+            let half = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function half(t: number) {
+              'use gpu';
+              return __tsover_div(t, 2);
+            }), {
+          v: 2,
+          name: "half",
+          ast: {"params":[{"type":"i","name":"t"}],"body":[0,[[10,[1,"t","/",[5,"2"]]]]]},
+          externals: {}
+        }) && $.f)({}));
+
+
+            
+
+            export function untouched(t: number): number;
+            export function untouched(t: number) {
+              return half(t);
+            }
+          "
+    `);
+  });
+
+  test('are removed by the babel plugin', () => {
+    const code = `
+      /**
+       * Doubles the input
+       */
+      export function double(t: d.v2f): d.v2f;
+      // Implementation
+      export function double(t: d.vecBase): d.vecBase {
+        'use gpu';
+        return t * 2;
+      }
+
+      export function untouched(t: number): number;
+      export function untouched(t: number) {
+        return double(t);
+      }
+    `;
+
+    expect(babelTransform(code)).toMatchInlineSnapshot(`
+      "/**
+       * Doubles the input
+       */
+      // Implementation
+      let double = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function double(t: d.vecBase) {
+        'use gpu';
+
+        return __tsover_mul(t, 2);
+      }, {
+        v: 2,
+        name: "double",
+        ast: {
+          params: [{
+            type: "i",
+            name: "t"
+          }],
+          body: [0, [[10, [1, "t", "*", [5, "2"]]]]]
+        },
+        externals: {}
+      }) && $.f)({});
+      export { double };
+      export function untouched(t: number): number;
+      export function untouched(t: number) {
+        return double(t);
+      }"
+    `);
+  });
 });

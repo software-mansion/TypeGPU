@@ -12,6 +12,7 @@ import {
   fallbackSourceTracker,
   functionVisitor,
   getBlockScope,
+  getOverloadSignatures,
   initPluginState,
   originalMappingFor,
 } from './core/common.ts';
@@ -99,6 +100,17 @@ function assignMetadata(
     const declaration = t.variableDeclaration('let', [
       t.variableDeclarator(path.node.id, callExpr),
     ]);
+
+    // The signatures would redeclare the `let`, which breaks anything that parses the output as TS.
+    // Their docs are carried over to the declaration.
+    for (const overload of getOverloadSignatures(
+      path as NodePath<t.FunctionDeclaration>,
+      path.node.id.name,
+    )) {
+      t.inheritLeadingComments(declaration, overload.node);
+      overload.node.leadingComments = null;
+      overload.remove();
+    }
     t.inheritLeadingComments(declaration, path.node);
 
     if (
