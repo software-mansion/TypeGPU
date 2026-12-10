@@ -86,6 +86,9 @@ describe('overload signatures', () => {
 
     expect(await rolldownTransform(code)).toMatchInlineSnapshot(`
       "//#region code.ts
+      /**
+      * Doubles the input
+      */
       let half = /*#__PURE__*/ (($) => (globalThis.__TYPEGPU_META__ ??= /* @__PURE__ */ new WeakMap()).set($.f = (function half(t) {
       	"use gpu";
       	return __tsover_div(t, 2);
@@ -106,9 +109,6 @@ describe('overload signatures', () => {
       	},
       	externals: {}
       }) && $.f)({});
-      /**
-      * Doubles the input
-      */
       let double = /*#__PURE__*/ (($) => (globalThis.__TYPEGPU_META__ ??= /* @__PURE__ */ new WeakMap()).set($.f = (function double(t) {
       	"use gpu";
       	return __tsover_mul(t, 2);
@@ -454,7 +454,7 @@ describe('overload signatures', () => {
 });
 
 describe('hoisted declarations', () => {
-  test('go below a file header, but above the docs of the first statement', async () => {
+  test('go below the comments of the first statement, as they may be a header', async () => {
     const code = `// @ts-nocheck
 
       /** Docs of \`first\` */
@@ -473,6 +473,7 @@ describe('hoisted declarations', () => {
     expect(await rolldownPluginOutput(code)).toMatchInlineSnapshot(`
       "// @ts-nocheck
 
+            /** Docs of \`first\` */
             /** Docs of \`second\` */
       export let second = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function second(t: number) {
               'use gpu';
@@ -484,8 +485,7 @@ describe('hoisted declarations', () => {
           externals: {}
         }) && $.f)({}));
 
-      /** Docs of \`first\` */
-            export let first = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function first(t: number) {
+      export let first = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function first(t: number) {
               'use gpu';
               return t;
             }), {
@@ -503,6 +503,7 @@ describe('hoisted declarations', () => {
     `);
     expect(babelTransform(code)).toMatchInlineSnapshot(`
       "// @ts-nocheck
+      /** Docs of \`first\` */
       /** Docs of \`second\` */
       let second = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function second(t: number) {
         'use gpu';
@@ -520,7 +521,6 @@ describe('hoisted declarations', () => {
         },
         externals: {}
       }) && $.f)({});
-      /** Docs of \`first\` */
       let first = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function first(t: number) {
         'use gpu';
 

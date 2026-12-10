@@ -16,7 +16,6 @@ import {
   getBlockScope,
   getOverloadSignatures,
   isTrailingCommentOf,
-  splitDetachedComments,
   checkOpts,
   originalMappingFor,
   fallbackSourceTracker,
@@ -116,10 +115,9 @@ function assignMetadata(
     return;
   }
 
-  // Hoisting the declaration to the top of the scope, below detached comments like a file header,
-  // but above the docs of the statement that was first
-  const firstAttached = splitDetachedComments(firstStatement).attached[0];
-  const insertPos = firstAttached?.start ?? firstStatement.start ?? 0;
+  // Hoisting the declaration to the top of the scope. It goes below the comments of the statement
+  // that was first, as they may be a header that tools only read before code (e.g. a pragma).
+  const insertPos = firstStatement.start ?? 0;
 
   // Carrying the docs of the overloads and the implementation over to the hoisted declaration,
   // skipping a comment that trails the statement before them on the same line
