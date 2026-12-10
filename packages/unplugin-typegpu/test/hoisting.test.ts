@@ -60,6 +60,21 @@ describe('transformed function declarations', () => {
     });
   });
 
+  test('move before the first call of a function declaration that comes after them', async () => {
+    // Nothing between the call and \`g\` mentions \`g\`, but calling \`h\` accesses it
+    const code = `
+      console.log('before');
+      console.log(h());
+      ${gpuFn('g')}
+      function h() { return g(); }
+    `;
+
+    expect(await order(code, ["console.log('before')", 'let g', 'console.log(h'])).toStrictEqual({
+      babel: ["console.log('before')", 'let g', 'console.log(h'],
+      rollup: ["console.log('before')", 'let g', 'console.log(h'],
+    });
+  });
+
   test('handle function declarations that call each other', async () => {
     const code = `
       console.log('before');
