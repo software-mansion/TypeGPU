@@ -1,7 +1,7 @@
 import { isQuerySet, type TgpuQuerySet } from '../querySet/querySet.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import { $internal } from '../../shared/symbols.ts';
-import { DEV } from '../../shared/env.ts';
+import { DEV } from '#env';
 import { logger } from '../../tgpuLogger.ts';
 import type { TgpuCommandEncoder } from '../commandEncoder/commandEncoder.ts';
 
