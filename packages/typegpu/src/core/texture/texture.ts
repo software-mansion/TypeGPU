@@ -9,7 +9,7 @@ import {
 import { inCodegenMode } from '../../execMode.ts';
 import type { StorageFlag } from '../../extension.ts';
 import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
-import type { F32, Vec4f, Vec4i, Vec4u } from '../../data/wgslTypes.ts';
+import type { F32 } from '../../data/wgslTypes.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
 import { getName, setName } from '../../shared/meta.ts';
 import type { Infer, ValidateTextureViewSchema } from '../../shared/repr.ts';
@@ -24,13 +24,14 @@ import {
   $gpuValueOf,
   $internal,
   $ownSnippet,
+  $comptimeValueOf,
   $repr,
   $resolve,
   $soul,
 } from '../../shared/symbols.ts';
 import type { Default, TypedArray, UnionToIntersection } from '../../shared/utilityTypes.ts';
 import type { LayoutMembership } from '../../tgpuBindGroupLayout.ts';
-import type { ResolutionCtx, SelfResolvable } from '../../types.ts';
+import { type ResolutionCtx, runtimeOnly, type SelfResolvable } from '../../types.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import { valueProxyHandler } from '../valueProxyUtils.ts';
 import type { TextureProps } from './textureProps.ts';
@@ -40,7 +41,19 @@ import type {
   RenderFlag,
   SampledFlag,
 } from './usageExtension.ts';
-import { generateTextureMipmaps, getImageSourceDimensions, resampleImage } from './textureUtils.ts';
+import { clearTextureWithColor, generateTextureMipmaps, writeImages } from './textureUtils.ts';
+import {
+  getTextureCopyLayout,
+  mipLevelSize,
+  origin3d,
+  resolveImageWrite,
+  type TextureBlobWriteOptions,
+  type TextureCopyOptions,
+  type TextureRawWriteOptions,
+  type TextureWriteOptions,
+  writeRegionSize,
+} from './textureWrite.ts';
+import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
 
 export type TextureInternals = {
@@ -83,28 +96,14 @@ type TextureViewInternals = {
 
 // Public API
 
-export type TexelData = Vec4u | Vec4i | Vec4f;
-
-export type ExternalImageSource =
-  | HTMLCanvasElement
-  | HTMLImageElement
-  | HTMLVideoElement
-  | ImageBitmap
-  | ImageData
-  | OffscreenCanvas
-  | VideoFrame;
-
-export type TextureWriteFit = 'stretch';
-
-export type TextureWriteOptions = {
-  /**
-   * How to handle a source whose dimensions do not match the texture.
-   *
-   * By default, mismatched writes throw. Use `'stretch'` to resample the
-   * source to the texture's dimensions.
-   */
-  fit?: TextureWriteFit;
-};
+export type {
+  TextureBlobWriteOptions,
+  TextureChannel,
+  TextureCopyOptions,
+  TextureRawWriteOptions,
+  TextureWriteFit,
+  TextureWriteOptions,
+} from './textureWrite.ts';
 
 type TgpuTextureViewDescriptor = {
   /**
@@ -184,6 +183,13 @@ type CopyCompatibleTexture<T extends TextureProps> = TgpuTexture<{
   sampleCount?: T['sampleCount'];
 }>;
 
+type FormatCompatibleTexture<T extends TextureProps> = TgpuTexture<{
+  size: readonly number[];
+  format: T['format'];
+  dimension?: TextureProps['dimension'];
+  sampleCount?: T['sampleCount'];
+}>;
+
 // oxlint-disable-next-line typescript/no-explicit-any -- we can't tame the validation otherwise
 export interface TgpuTexture<TProps extends TextureProps = any> extends TgpuNamable {
   readonly [$internal]: TextureInternals;
@@ -219,12 +225,28 @@ export interface TgpuTexture<TProps extends TextureProps = any> extends TgpuNama
     viewDescriptor?: TgpuTextureViewDescriptor,
   ): TgpuTextureView<T>;
 
+  /** Clears the texture to zeros */
   clear(mipLevel?: number | 'all'): void;
+  /** Clears the texture to `color`. Requires the `'render'` usage flag */
+  clear(color: readonly [number, number, number, number], mipLevel?: number | 'all'): void;
   generateMipmaps(baseMipLevel?: number, mipLevels?: number): void;
-  write(source: ExternalImageSource | ExternalImageSource[], options?: TextureWriteOptions): void;
-  write(source: ArrayBuffer | TypedArray | DataView, mipLevel?: number): void;
+  /** Writes image sources to the texture, one per array layer. Requires the `'render'` usage flag */
+  write(
+    source: GPUCopyExternalImageSource | GPUCopyExternalImageSource[],
+    options?: TextureWriteOptions,
+  ): void;
+  /** Writes raw texel data to the texture */
+  write(
+    source: ArrayBuffer | TypedArray | DataView,
+    options?: number | TextureRawWriteOptions,
+  ): void;
+  /** Decodes an image blob and writes it to the texture. Requires the `'render'` usage flag */
+  writeAsync(source: Blob, options?: TextureBlobWriteOptions): Promise<void>;
   // TODO: support copies from GPUBuffers and TgpuBuffers
+  /** Copies the contents of a texture with a matching size and format */
   copyFrom<T extends CopyCompatibleTexture<TProps>>(source: T): void;
+  /** Copies a region between textures of the same format */
+  copyFrom<T extends FormatCompatibleTexture<TProps>>(source: T, options: TextureCopyOptions): void;
 
   destroy(): void;
 }
@@ -257,6 +279,16 @@ export function INTERNAL_createTexture(
   return new TgpuTextureImpl(props, root, rawTexture);
 }
 
+export function INTERNAL_restoreTextureView(
+  soul: TgpuTextureViewSoul,
+): TgpuTextureView | TgpuTextureRenderView {
+  const { schema } = soul;
+  const descriptor: TgpuTextureViewDescriptor | undefined = soul.descriptor;
+  return schema === 'render'
+    ? new TgpuTextureRenderViewImpl({ ...soul, schema, descriptor })
+    : new TgpuFixedTextureViewImpl({ ...soul, schema });
+}
+
 export function isTexture(value: unknown): value is TgpuTexture {
   return (value as TgpuTexture)?.resourceType === 'texture' && !!(value as TgpuTexture)[$internal];
 }
@@ -266,6 +298,24 @@ export function isTextureView(value: unknown): value is TgpuTextureView {
     (value as TgpuTextureView)?.resourceType === 'texture-view' &&
     !!(value as TgpuTextureView)[$internal]
   );
+}
+
+/**
+ * Overrides a texture's flags without checking who owns it, so a texture restored from a
+ * snapshot over its raw `GPUTexture` keeps the flags it was created with.
+ */
+export function INTERNAL_overrideTextureFlags(
+  // Any texture, typed loosely since the class and its interface types do not overlap
+  texture: object,
+  flags: GPUTextureUsageFlags,
+): void {
+  const impl = texture as TgpuTextureImpl<TextureProps>;
+  const soul = impl[$soul];
+  soul.flags = flags;
+  soul.flagsOverridden = true;
+  impl.usableAsSampled = true;
+  impl.usableAsStorage = true;
+  impl.usableAsRender = true;
 }
 
 // --------------
@@ -380,12 +430,10 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
   }
 
   $overrideFlags(flags: GPUTextureUsageFlags): this & StorageFlag & SampledFlag & RenderFlag {
-    const soul = this[$soul];
-    soul.flags = flags;
-    soul.flagsOverridden = true;
-    this.usableAsSampled = true;
-    this.usableAsStorage = true;
-    this.usableAsRender = true;
+    if (!this.#ownTexture) {
+      throw new Error('Cannot override flags of a texture that is not managed by TypeGPU.');
+    }
+    INTERNAL_overrideTextureFlags(this, flags);
     return this as this & StorageFlag & SampledFlag & RenderFlag;
   }
 
@@ -409,49 +457,67 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
       sampleType?: T extends WgslTexture ? 'float' | 'unfilterable-float' : never;
     },
   ): TgpuTextureView<T> | TgpuTextureRenderView {
+    const descriptor: TgpuTextureViewDescriptor | undefined = viewDescriptor;
+    const soul = { type: 'texture-view' as const, texture: this as TgpuTexture, descriptor };
     if (schema === 'render') {
-      return new TgpuTextureRenderViewImpl(this as TgpuTexture, viewDescriptor);
+      return new TgpuTextureRenderViewImpl({ ...soul, schema });
     }
 
-    return new TgpuFixedTextureViewImpl(
-      schema ?? (textureDescriptorToSchema(getDescriptorForProps(this.props)) as T),
-      this as TgpuTexture,
-      viewDescriptor,
-    );
+    return new TgpuFixedTextureViewImpl({
+      ...soul,
+      schema: schema ?? (textureDescriptorToSchema(getDescriptorForProps(this.props)) as T),
+    });
   }
 
   #clearMipLevel(mip = 0) {
-    const scale = 2 ** mip;
-    const [width, height, depth] = [
-      Math.max(1, Math.floor((this.props.size[0] ?? 1) / scale)),
-      Math.max(1, Math.floor((this.props.size[1] ?? 1) / scale)),
-      Math.max(1, Math.floor((this.props.size[2] ?? 1) / scale)),
-    ];
+    const { extent, dataLayout } = getTextureCopyLayout(
+      mipLevelSize(this.props, mip),
+      this.#formatInfo,
+    );
 
-    const texelSize = this.#formatInfo.texelSize;
-    if (texelSize === 'non-copyable') {
+    if (!dataLayout) {
       throw new Error(
-        `Cannot clear texture with format '${this.props.format}': this format does not support copy operations.`,
+        `Cannot clear texture with format '${this.props.format}': this format has no defined byte layout.`,
       );
     }
 
+    const { bytesPerRow, rowsPerImage, byteSize } = dataLayout;
+
     this[$soul].device.queue.writeTexture(
       { texture: this[$internal].materialize(), mipLevel: mip },
-      new Uint8Array(width * height * depth * texelSize),
-      { bytesPerRow: texelSize * width, rowsPerImage: height },
-      [width, height, depth],
+      new Uint8Array(byteSize),
+      { bytesPerRow, rowsPerImage },
+      extent,
     );
   }
 
-  clear(mipLevel: number | 'all' = 'all') {
-    if (mipLevel === 'all') {
-      const mipLevels = this.props.mipLevelCount ?? 1;
-      for (let i = 0; i < mipLevels; i++) {
-        this.#clearMipLevel(i);
+  clear(mipLevel?: number | 'all'): void;
+  clear(color: readonly [number, number, number, number], mipLevel?: number | 'all'): void;
+  clear(
+    colorOrMipLevel: number | 'all' | readonly [number, number, number, number] = 'all',
+    mipLevel: number | 'all' = 'all',
+  ) {
+    const mipLevels = (level: number | 'all') =>
+      level === 'all' ? [...Array(this.props.mipLevelCount ?? 1).keys()] : [level];
+
+    if (typeof colorOrMipLevel !== 'object') {
+      for (const mip of mipLevels(colorOrMipLevel)) {
+        this.#clearMipLevel(mip);
       }
-    } else {
-      this.#clearMipLevel(mipLevel);
+      return;
     }
+
+    if (!this.usableAsRender) {
+      throw new Error(
+        "texture.clear(color) requires 'render' usage. Add it via the $usage('render') method.",
+      );
+    }
+    clearTextureWithColor(
+      this[$soul].device,
+      this[$internal].materialize(),
+      colorOrMipLevel,
+      mipLevels(mipLevel),
+    );
   }
 
   generateMipmaps(baseMipLevel = 0, mipLevels?: number) {
@@ -464,12 +530,14 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
     const actualMipLevels = mipLevels ?? (this.props.mipLevelCount ?? 1) - baseMipLevel;
 
     if (actualMipLevels <= 1) {
-      logger.warn(
-        'suspicious',
-        `generateMipmaps is a no-op: would generate ${actualMipLevels} mip levels (base: ${baseMipLevel}, total: ${
-          this.props.mipLevelCount ?? 1
-        })`,
-      );
+      if (DEV) {
+        logger.warn(
+          'suspicious',
+          `generateMipmaps is a no-op: would generate ${actualMipLevels} mip levels (base: ${baseMipLevel}, total: ${
+            this.props.mipLevelCount ?? 1
+          })`,
+        );
+      }
       return;
     }
 
@@ -489,14 +557,25 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
     );
   }
 
-  write(source: ExternalImageSource | ExternalImageSource[], options?: TextureWriteOptions): void;
-  write(source: ArrayBuffer | TypedArray | DataView, mipLevel?: number): void;
   write(
-    source: ExternalImageSource | ExternalImageSource[] | ArrayBuffer | TypedArray | DataView,
-    optionsOrMipLevel: TextureWriteOptions | number = 0,
+    source: GPUCopyExternalImageSource | GPUCopyExternalImageSource[],
+    options?: TextureWriteOptions,
+  ): void;
+  write(
+    source: ArrayBuffer | TypedArray | DataView,
+    options?: number | TextureRawWriteOptions,
+  ): void;
+  write(
+    source:
+      | GPUCopyExternalImageSource
+      | GPUCopyExternalImageSource[]
+      | ArrayBuffer
+      | TypedArray
+      | DataView,
+    options: TextureWriteOptions | TextureRawWriteOptions | number = {},
   ) {
     if (source instanceof ArrayBuffer || ArrayBuffer.isView(source)) {
-      this.#writeBufferData(source, typeof optionsOrMipLevel === 'number' ? optionsOrMipLevel : 0);
+      this.#writeBufferData(source, typeof options === 'number' ? { mipLevel: options } : options);
       return;
     }
 
@@ -506,49 +585,77 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
       );
     }
 
-    const options = typeof optionsOrMipLevel === 'number' ? undefined : optionsOrMipLevel;
-    const dimension = this.props.dimension ?? '2d';
-    const isArray = Array.isArray(source);
+    const imageOptions = options as TextureWriteOptions;
+    const sources = Array.isArray(source) ? source : [source];
+    const baseLayer = imageOptions.origin?.[2] ?? 0;
+    const layerCount = mipLevelSize(this.props, imageOptions.mipLevel ?? 0)[2];
 
-    if (!isArray) {
-      this.#writeSingleLayer(source, dimension === '3d' ? 0 : undefined, options);
-      return;
-    }
-
-    const layerCount = this.props.size[2] ?? 1;
-    if (source.length > layerCount) {
+    if (DEV && baseLayer + sources.length > layerCount) {
       logger.warn(
         'suspicious',
-        `Too many image sources provided. Expected ${layerCount} layers, got ${source.length}. Extra sources will be ignored.`,
+        `Too many image sources provided. Texture has ${layerCount} layers, got ${sources.length} sources starting at layer ${baseLayer}. Extra sources will be ignored.`,
       );
     }
 
-    for (let layer = 0; layer < Math.min(source.length, layerCount); layer++) {
-      const bitmap = source[layer];
-      if (bitmap) {
-        this.#writeSingleLayer(bitmap, layer, options);
-      }
+    writeImages(
+      this[$soul].device,
+      this[$internal].materialize(),
+      sources
+        .slice(0, layerCount - baseLayer)
+        .map((image, i) => resolveImageWrite(this.props, image, imageOptions, baseLayer + i)),
+    );
+  }
+
+  async writeAsync(source: Blob, options: TextureBlobWriteOptions = {}): Promise<void> {
+    const [resizeWidth, resizeHeight] = writeRegionSize(this.props, options);
+    const bitmap = await createImageBitmap(
+      source,
+      options.fit === 'stretch'
+        ? {
+            resizeWidth,
+            resizeHeight,
+            resizeQuality: options.filter === 'nearest' ? 'pixelated' : 'high',
+          }
+        : undefined,
+    );
+
+    try {
+      this.write(bitmap, options);
+    } finally {
+      bitmap.close();
     }
   }
 
-  #writeBufferData(source: ArrayBuffer | TypedArray | DataView, mipLevel: number) {
-    const mipWidth = Math.max(1, (this.props.size[0] as number) >> mipLevel);
-    const mipHeight = Math.max(1, (this.props.size[1] ?? 1) >> mipLevel);
-    const mipDepth = Math.max(1, (this.props.size[2] ?? 1) >> mipLevel);
+  #writeBufferData(source: ArrayBuffer | TypedArray | DataView, options: TextureRawWriteOptions) {
+    const mipLevel = options.mipLevel ?? 0;
+    const [mipWidth, mipHeight, mipDepth] = mipLevelSize(this.props, mipLevel);
+    const origin = origin3d(options.origin);
+    const width = options.size?.[0] ?? mipWidth - origin.x;
+    const height = options.size?.[1] ?? mipHeight - origin.y;
+    const depth = options.size?.[2] ?? mipDepth - origin.z;
+    const { extent, dataLayout } = getTextureCopyLayout([width, height, depth], this.#formatInfo);
 
-    const texelSize = this.#formatInfo.texelSize;
-    if (texelSize === 'non-copyable') {
+    if (!dataLayout) {
       throw new Error(
-        `Cannot write to texture with format '${this.props.format}': this format does not support copy operations.`,
+        `Cannot write raw data to texture with format '${this.props.format}': this format has no defined byte layout.`,
       );
     }
 
-    const expectedSize = mipWidth * mipHeight * mipDepth * texelSize;
-    const actualSize = source.byteLength ?? (source as ArrayBuffer).byteLength;
-
-    if (actualSize !== expectedSize) {
+    const [blockWidth, blockHeight] = this.#formatInfo.blockDimensions;
+    if (
+      (options.size?.[0] !== undefined && width % blockWidth !== 0) ||
+      (options.size?.[1] !== undefined && height % blockHeight !== 0)
+    ) {
       throw new Error(
-        `Buffer size mismatch. Expected ${expectedSize} bytes for mip level ${mipLevel}, got ${actualSize} bytes.`,
+        `Write size ${width}x${height} is not a multiple of the ${blockWidth}x${blockHeight} block size of format '${this.props.format}'.`,
+      );
+    }
+
+    const { bytesPerRow, rowsPerImage, byteSize: expectedSize } = dataLayout;
+
+    if (source.byteLength !== expectedSize) {
+      throw new Error(
+        `Buffer size mismatch. Expected ${expectedSize} bytes for mip level ${mipLevel}, got ${source.byteLength} bytes.`,
       );
     }
 
@@ -556,65 +663,56 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
       {
         texture: this[$internal].materialize(),
         mipLevel,
+        origin,
       },
-      'buffer' in source ? source.buffer : source,
+      source as GPUAllowSharedBufferSource,
       {
-        bytesPerRow: texelSize * mipWidth,
-        rowsPerImage: mipHeight,
+        bytesPerRow,
+        rowsPerImage,
       },
-      [mipWidth, mipHeight, mipDepth],
+      [options.size?.[0] ?? extent[0], options.size?.[1] ?? extent[1], depth],
     );
   }
 
-  #writeSingleLayer(source: ExternalImageSource, layer?: number, options?: TextureWriteOptions) {
-    const targetWidth = this.props.size[0];
-    const targetHeight = this.props.size[1] ?? 1;
-    const { width: sourceWidth, height: sourceHeight } = getImageSourceDimensions(source);
-    const needsResampling = sourceWidth !== targetWidth || sourceHeight !== targetHeight;
-
-    if (needsResampling) {
-      if (options?.fit !== 'stretch') {
-        throw new Error(
-          `Texture write source size ${sourceWidth}x${sourceHeight} does not match target size ${targetWidth}x${targetHeight}. Pass fit: 'stretch' to resize explicitly.`,
-        );
-      }
-      resampleImage(this[$soul].device, this[$internal].materialize(), source, layer);
-      return;
-    }
-
-    this[$soul].device.queue.copyExternalImageToTexture(
-      { source },
-      {
-        texture: this[$internal].materialize(),
-        ...(layer !== undefined && { origin: { x: 0, y: 0, z: layer } }),
-      },
-      layer !== undefined ? [targetWidth, targetHeight, 1] : this.props.size,
-    );
-  }
-
-  copyFrom(source: CopyCompatibleTexture<TProps>) {
+  copyFrom(source: FormatCompatibleTexture<TProps>, options?: TextureCopyOptions) {
     if (source.props.format !== this.props.format) {
       throw new Error(
         `Texture format mismatch. Source texture has format ${source.props.format}, target texture has format ${this.props.format}`,
       );
     }
     if (
-      source.props.size[0] !== this.props.size[0] ||
-      (source.props.size[1] ?? 1) !== (this.props.size[1] ?? 1) ||
-      (source.props.size[2] ?? 1) !== (this.props.size[2] ?? 1)
+      !options &&
+      (source.props.size[0] !== this.props.size[0] ||
+        (source.props.size[1] ?? 1) !== (this.props.size[1] ?? 1) ||
+        (source.props.size[2] ?? 1) !== (this.props.size[2] ?? 1))
     ) {
       throw new Error(
         `Texture size mismatch. Source texture has size ${source.props.size.join(
           'x',
-        )}, target texture has size ${this.props.size.join('x')}`,
+        )}, target texture has size ${this.props.size.join('x')}. Pass copy options to copy a region.`,
       );
     }
 
+    const sourceMipLevel = options?.sourceMipLevel ?? 0;
+    const sourceOrigin = origin3d(options?.sourceOrigin);
+    const { extent } = getTextureCopyLayout(
+      mipLevelSize(source.props, sourceMipLevel),
+      this.#formatInfo,
+    );
+
     const commandEncoder = this[$soul].device.createCommandEncoder();
     commandEncoder.copyTextureToTexture(
-      { texture: source[$internal].materialize() },
-      { texture: this[$internal].materialize() },
-      source.props.size,
+      { texture: source[$internal].materialize(), mipLevel: sourceMipLevel, origin: sourceOrigin },
+      {
+        texture: this[$internal].materialize(),
+        mipLevel: options?.mipLevel ?? 0,
+        origin: origin3d(options?.origin),
+      },
+      [
+        options?.size?.[0] ?? extent[0] - sourceOrigin.x,
+        options?.size?.[1] ?? extent[1] - sourceOrigin.y,
+        options?.size?.[2] ?? extent[2] - sourceOrigin.z,
+      ],
     );
     this[$soul].device.queue.submit([commandEncoder.finish()]);
   }
@@ -647,15 +745,9 @@ class TgpuFixedTextureViewImpl<T extends WgslTexture | WgslStorageTexture>
   readonly [$soul]: TgpuTextureViewSoul<T>;
   readonly resourceType = 'texture-view' as const;
 
-  constructor(schema: T, baseTexture: TgpuTexture, descriptor?: TgpuTextureViewDescriptor) {
-    this[$soul] = {
-      type: 'texture-view',
-      texture: baseTexture,
-      schema,
-      descriptor,
-      raw: undefined,
-      label: undefined,
-    };
+  constructor(soul: TgpuTextureViewSoul<T>) {
+    this[$soul] = { ...soul };
+    const { texture, schema, descriptor } = soul;
 
     this[$internal] = {
       unwrap: () => {
@@ -674,8 +766,7 @@ class TgpuFixedTextureViewImpl<T extends WgslTexture | WgslStorageTexture>
         return soul.raw;
       },
       format:
-        descriptor?.format ??
-        (isWgslStorageTexture(schema) ? schema.format : baseTexture.props.format),
+        descriptor?.format ?? (isWgslStorageTexture(schema) ? schema.format : texture.props.format),
       aspect: descriptor?.aspect,
     };
   }
@@ -692,20 +783,27 @@ class TgpuFixedTextureViewImpl<T extends WgslTexture | WgslStorageTexture>
     return this;
   }
 
-  get [$gpuValueOf](): Infer<T> {
-    const schema = this.schema;
+  // Created once, since shader code can access a view many times
+  #valueProxy: Infer<T> | undefined;
 
-    return new Proxy(
+  get [$gpuValueOf](): Infer<T> {
+    if (this.#valueProxy) {
+      return this.#valueProxy;
+    }
+    const schema = this.schema;
+    this.#valueProxy = new Proxy(
       {
         [$internal]: true,
         get [$ownSnippet]() {
           return snip(this, schema, /* origin */ 'handle', false);
         },
+        [$comptimeValueOf]: runtimeOnly,
         [$resolve]: (ctx) => ctx.resolve(this),
         toString: () => `${this.toString()}.$`,
       },
       valueProxyHandler,
     ) as unknown as Infer<T>;
+    return this.#valueProxy;
   }
 
   get $(): Infer<T> {
@@ -775,29 +873,37 @@ export class TgpuLaidOutTextureViewImpl<T extends WgslTexture | WgslStorageTextu
     const id = ctx.makeUniqueIdentifier(getName(this), 'global');
     const group = ctx.allocateLayoutEntry(this.#membership.layout);
 
-    ctx.addDeclaration(
-      `@group(${group}) @binding(${this.#membership.idx}) var ${id}: ${
-        ctx.resolve(this.schema).value
-      };`,
+    return ctx.gen.declareGlobalVar({
+      group,
+      binding: this.#membership.idx,
       id,
-    );
-
-    return snip(id, this.schema, /* origin */ 'handle');
+      dataType: this.schema,
+      scope: 'handle',
+      init: undefined,
+    });
   }
 
+  // Created once, since shader code can access a view many times
+  #valueProxy: Infer<T> | undefined;
+
   get [$gpuValueOf](): Infer<T> {
+    if (this.#valueProxy) {
+      return this.#valueProxy;
+    }
     const schema = this.schema;
-    return new Proxy(
+    this.#valueProxy = new Proxy(
       {
         [$internal]: true,
         get [$ownSnippet]() {
           return snip(this, schema, /* origin */ 'handle', false);
         },
+        [$comptimeValueOf]: runtimeOnly,
         [$resolve]: (ctx) => ctx.resolve(this),
         toString: () => `${this.toString()}.$`,
       },
       valueProxyHandler,
     ) as unknown as Infer<T>;
+    return this.#valueProxy;
   }
 
   get $(): Infer<T> {
@@ -823,24 +929,22 @@ export class TgpuTextureRenderViewImpl implements TgpuTextureRenderView {
   readonly [$soul]: TgpuTextureViewSoul<'render'>;
   readonly resourceType = 'texture-view' as const;
 
-  constructor(baseTexture: TgpuTexture, descriptor: TgpuTextureViewDescriptor = {}) {
-    this[$soul] = {
-      type: 'texture-view',
-      texture: baseTexture,
-      schema: 'render',
-      descriptor,
-      raw: undefined,
-      label: undefined,
-    };
+  constructor(soul: TgpuTextureViewSoul<'render'>) {
+    this[$soul] = { ...soul };
+    const { texture, descriptor } = soul;
     this[$internal] = {
       unwrap: () => {
-        return baseTexture[$internal].materialize().createView({
-          label: getName(this) ?? '<unnamed>',
-          ...this.descriptor,
-        });
+        const soul = this[$soul];
+        if (!soul.raw) {
+          soul.raw = soul.texture[$internal].materialize().createView({
+            label: getName(this) ?? '<unnamed>',
+            ...soul.descriptor,
+          });
+        }
+        return soul.raw;
       },
-      format: descriptor.format ?? baseTexture.props.format,
-      aspect: descriptor.aspect,
+      format: descriptor?.format ?? texture.props.format,
+      aspect: descriptor?.aspect,
     };
   }
 

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect } from 'vitest';
+import { beforeEach, describe, expect, vi } from 'vitest';
 import { CAPTURE, captureSnippets, it } from 'typegpu-testing-utility';
 import { expectDataTypeOf, extractSnippetFromFn } from '../utils/parseResolved.ts';
 import { tgpu, d, std } from 'typegpu';
@@ -263,6 +263,33 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  it('creates correct code for "for ... of ..." statement using array function argument', () => {
+    const Arr = d.arrayOf(d.vec3f, 4);
+
+    const sum = tgpu.fn(
+      [Arr],
+      d.vec3f,
+    )((arr) => {
+      'use gpu';
+      let acc = d.vec3f();
+      for (const v of arr) {
+        acc = acc + v;
+      }
+      return acc;
+    });
+
+    expect(tgpu.resolve([sum])).toMatchInlineSnapshot(`
+      "fn sum(arr: array<vec3f, 4>) -> vec3f {
+        var acc = vec3f();
+        for (var i = 0u; i < 4u; i += 1u) {
+          let v = arr[i];
+          acc = (acc + v);
+        }
+        return acc;
+      }"
+    `);
+  });
+
   it('creates correct code for "for ... of ..." statement using array of non-primitives', () => {
     const main = () => {
       'use gpu';
@@ -305,6 +332,54 @@ describe('WgslGenerator', () => {
         var res = 0f;
         for (var i = 0u; i < arrayLength((&arr)); i += 1u) {
           let foo = arr[i];
+          res += foo;
+        }
+      }"
+    `);
+  });
+
+  it('creates correct code for "for ... of ..." statements using pointer iterables', () => {
+    const layout = tgpu.bindGroupLayout({
+      arr: { storage: d.arrayOf(d.f32) },
+    });
+
+    const sum = tgpu.fn(
+      [d.ptrStorage(d.arrayOf(d.f32, 4))],
+      d.f32,
+    )((values) => {
+      let res = d.f32(0);
+      for (const foo of values) {
+        res += foo;
+      }
+      return res;
+    });
+
+    const main = () => {
+      'use gpu';
+      const values = layout.$.arr;
+      let res = d.f32(0);
+      for (const foo of values) {
+        res += foo;
+      }
+    };
+
+    expect(tgpu.resolve([sum, main])).toMatchInlineSnapshot(`
+      "fn sum(values: ptr<storage, array<f32, 4>, read>) -> f32 {
+        var res = 0f;
+        for (var i = 0u; i < 4u; i += 1u) {
+          let foo = (*values)[i];
+          res += foo;
+        }
+        return res;
+      }
+
+      @group(0) @binding(0) var<storage, read> arr: array<f32>;
+
+      fn main() {
+        let values = (&arr);
+        var res = 0f;
+        for (var i = 0u; i < arrayLength(values); i += 1u) {
+          let foo = (*values)[i];
           res += foo;
         }
       }"
@@ -723,6 +798,31 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  it('throws error when for ... of ... loop iterates over iterable with possible side effects', () => {
+    const privateVar = tgpu.privateVar(d.u32);
+
+    const next = () => {
+      'use gpu';
+      const current = privateVar.$;
+      privateVar.$ += 1;
+      return current;
+    };
+
+    const f = () => {
+      'use gpu';
+      const source = [d.vec3f(6), d.vec3f(7), d.vec3f(8)] as const;
+      for (const _x of source[next()]!) {
+      }
+    };
+
+    expect(() => tgpu.resolve([f])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:f
+      - fn*:f(): \`for ... of ...\` loops do not support iterables with possible side effects. Store the iterable in a variable first.]
+    `);
+  });
+
   it('creates correct resources for lazy values and slots', () => {
     expectDataTypeOf(() => {
       'use gpu';
@@ -987,6 +1087,55 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  it('keeps a literal `false` condition of a for loop', () => {
+    const main = tgpu.fn(
+      [],
+      d.i32,
+    )(() => {
+      let a = d.i32(0);
+      for (let i = 0; false; i++) {
+        a += 1;
+      }
+      return a;
+    });
+
+    expect(main()).toBe(0);
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn main() -> i32 {
+        var a = 0i;
+        for (var i = 0; false; i++) {
+          a += 1i;
+        }
+        return a;
+      }"
+    `);
+  });
+
+  it('keeps the omitted clauses of a for loop empty', () => {
+    const main = tgpu.fn(
+      [],
+      d.i32,
+    )(() => {
+      let a = d.i32(0);
+      for (;;) {
+        a += 1;
+        break;
+      }
+      return a;
+    });
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn main() -> i32 {
+        var a = 0i;
+        for (; ; ) {
+          a += 1i;
+          break;
+        }
+        return a;
+      }"
+    `);
+  });
+
   it('throws error when incorrectly initializing function', () => {
     const internalTestFn = tgpu.fn(
       [d.vec2f],
@@ -1003,7 +1152,7 @@ describe('WgslGenerator', () => {
     expect(() => tgpu.resolve([testFn])).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
-      - fn:testFn: Cannot convert value of type 'arrayOf(i32, 3)' to any of the target types: [vec2f]]
+      - fn:testFn: Cannot convert '[1, 23, 3]' of type 'arrayOf(i32, 3)' to any of the target types: [vec2f]]
     `);
   });
 
@@ -1038,7 +1187,7 @@ describe('WgslGenerator', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn:testFn
-      - fn:vec4f: Cannot convert value of type 'arrayOf(i32, 4)' to any of the target types: [f32]]
+      - fn:vec4f: Cannot convert '[1, 2, 3, 4]' of type 'arrayOf(i32, 4)' to any of the target types: [f32]]
     `);
   });
 
@@ -1225,6 +1374,76 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  it('casts unsigned integer bases before lowering odd powers', () => {
+    const fn = () => {
+      'use gpu';
+      const a = d.u32(2);
+      const b = a ** 3;
+    };
+
+    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+      "fn fn_1() {
+        const a = 2u;
+        let b = (sign(f32(a)) * pow(abs(f32(a)), 3f));
+      }"
+    `);
+  });
+
+  it('keeps negative bases out of pow for integer powers written with **', () => {
+    const counter = tgpu.privateVar(d.f32);
+    const next = () => {
+      'use gpu';
+      counter.$ += 1;
+      return counter.$;
+    };
+
+    const power = tgpu.fn([d.f32, d.i32, d.vec3f])((x, i, v) => {
+      const a = (x - 1) ** 2;
+      const b = i ** 2;
+      // @ts-expect-error: TypeScript has no ** on vectors
+      const c = v ** d.vec3f(2);
+      const e = x ** 3;
+      const f = next() ** 2;
+      const p = next() ** 3;
+      const g = x ** 4;
+      const h = x ** 5;
+      const j = x ** -1;
+      const k = x ** 0;
+      const l = x ** 1;
+      const m = x ** 2.5;
+      // @ts-expect-error: TypeScript has no ** on vectors
+      const n = v ** d.vec3f(5);
+      // @ts-expect-error: TypeScript has no ** on vectors
+      const o = v ** d.vec3f(4, 4, 2);
+    });
+
+    expect(tgpu.resolve([power])).toMatchInlineSnapshot(`
+      "var<private> counter: f32;
+
+      fn next() -> f32 {
+        counter += 1f;
+        return counter;
+      }
+
+      fn power(x: f32, i: i32, v: vec3f) {
+        let a = ((x - 1f) * (x - 1f));
+        let b = (f32(i) * f32(i));
+        let c = (v * v);
+        let e = (sign(x) * pow(abs(x), 3f));
+        let f = pow(abs(next()), 2f);
+        let p = pow(next(), 3f);
+        let g = pow(abs(x), 4f);
+        let h = (sign(x) * pow(abs(x), 5f));
+        let j = (sign(x) * pow(abs(x), -1f));
+        let k = 1f;
+        let l = x;
+        let m = pow(x, 2.5f);
+        let n = (sign(v) * pow(abs(v), vec3f(5)));
+        let o = pow(v, vec3f(4, 4, 2));
+      }"
+    `);
+  });
+
   it('throws error when accessing matrix elements directly', () => {
     const testFn = tgpu.fn([])(() => {
       const matrix = d.mat4x4f();
@@ -1250,8 +1469,8 @@ describe('WgslGenerator', () => {
       "fn testFn() {
         var matrix = mat4x4f(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         let column = (&matrix[1i]);
-        let element = (*column)[0i];
-        let directElement = matrix[1i][0i];
+        let element = (*column).x;
+        let directElement = matrix[1i].x;
       }"
     `);
   });
@@ -1304,7 +1523,7 @@ describe('WgslGenerator', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:main
-      - fn*:main(): Call 'testFn(1, 2)' is invalid since the function expected fewer arguments]
+      - fn*:main(): Call 'testFn(1, 2)' is invalid, the function expected at most 0 arguments]
     `);
   });
 
@@ -1368,6 +1587,21 @@ describe('WgslGenerator', () => {
       - <root>
       - fn*:testFn
       - fn*:testFn(): Function 'Unstruct' is not marked with the 'use gpu' directive and cannot be used in a shader]
+    `);
+  });
+
+  it('throws a descriptive error when calling an unnamed function without the use gpu directive', () => {
+    const fns = [() => 1];
+    const testFn = () => {
+      'use gpu';
+      return fns[0]!();
+    };
+
+    expect(() => tgpu.resolve([testFn])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:testFn
+      - fn*:testFn(): Function 'fns[0]' is not marked with the 'use gpu' directive and cannot be used in a shader]
     `);
   });
 
@@ -1525,12 +1759,12 @@ describe('WgslGenerator', () => {
       tgpu.resolve([
         fn.with(vAccess, () => {
           'use gpu';
-          return 0;
+          return d.u32(0);
         }),
       ]),
     ).toMatchInlineSnapshot(`
-      "fn item() -> i32 {
-        return 0;
+      "fn item() -> u32 {
+        return 0u;
       }
 
       fn fn_1() -> i32 {
@@ -1580,12 +1814,12 @@ describe('WgslGenerator', () => {
       tgpu.resolve([
         fn.with(vAccess, () => {
           'use gpu';
-          return 0;
+          return d.u32(0);
         }),
       ]),
     ).toMatchInlineSnapshot(`
-      "fn item() -> i32 {
-        return 0;
+      "fn item() -> u32 {
+        return 0u;
       }
 
       fn fn_1() -> i32 {
@@ -1707,6 +1941,36 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  describe('handles unary operator -', () => {
+    it('throws on unsigned integer operands', () => {
+      const testFn = () => {
+        'use gpu';
+        return -d.u32(7.5);
+      };
+
+      expect(() => tgpu.resolve([testFn])).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn*:testFn
+        - fn*:testFn(): Unsupported signature. Unary operator - cannot be applied to argument of kind 'u32'.]
+      `);
+    });
+
+    it('throws on unsigned integer vector operands passed to std.neg', () => {
+      const testFn = tgpu.fn([d.vec2u])((value) => {
+        // @ts-expect-error
+        const neg = std.neg(value);
+      });
+
+      expect(() => tgpu.resolve([testFn])).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn:testFn
+        - fn:neg: Unsupported signature. Unary operator - cannot be applied to argument of kind 'vec2u'.]
+      `);
+    });
+  });
+
   describe('handles unary operator !', () => {
     it('works with boolean runtime-known operand', () => {
       const testFn = tgpu.fn(
@@ -1734,7 +1998,7 @@ describe('WgslGenerator', () => {
       expect(() => tgpu.resolve([testFn])).toThrowErrorMatchingInlineSnapshot(`
         [Error: Resolution of the following tree failed:
         - <root>
-        - fn:testFn: Unary operator ! requires boolean operand. Got vec3f.]
+        - fn:testFn: Unary operator ! requires boolean operand. Got 'n' of type vec3f.]
       `);
     });
 
@@ -1749,7 +2013,7 @@ describe('WgslGenerator', () => {
       expect(() => tgpu.resolve([testFn])).toThrowErrorMatchingInlineSnapshot(`
         [Error: Resolution of the following tree failed:
         - <root>
-        - fn:testFn: Unary operator ! requires boolean operand. Got vec3<bool>. For component-wise negation, use 'std.not'.]
+        - fn:testFn: Unary operator ! requires boolean operand. Got 'n' of type vec3<bool>. For component-wise negation, use 'std.not'.]
       `);
     });
 
@@ -1949,11 +2213,11 @@ describe('WgslGenerator', () => {
 
     expect(() => tgpu.resolve([tgpu.fn(fn).with(myAccess, { prop: 1 })]))
       .toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - fn*:fn
-      - fn*:fn(): Cannot convert value of type 'struct:Boid' to any of the target types: [bool]]
-    `);
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn*:fn
+        - fn*:fn(): Cannot convert 'myAccess.$' of type 'struct:Boid' to any of the target types: [bool]]
+      `);
   });
 
   it('throws a readable error on update as expression', () => {
@@ -2006,7 +2270,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
-  it('should set constant origin to arrays of constants', () => {
+  it('array expression origin should be constant when all of its elements are constant', () => {
     const x = 6;
     const fn = () => {
       'use gpu';
@@ -2021,5 +2285,640 @@ describe('WgslGenerator', () => {
     expect(snippets[0]?.origin).toBe('constant');
     expect(snippets[1]?.origin).toBe('constant');
     expect(snippets[2]?.origin).toBe('runtime');
+  });
+
+  it('d.arrayOf origin should be constant when all of its elements are constant', () => {
+    const x = 6;
+    const fn = () => {
+      'use gpu';
+      const a = CAPTURE(CAPTURE(d.arrayOf(d.u32, 4)([2, 1, 3, x]))[3]);
+
+      let y = 6;
+      const b = CAPTURE(d.arrayOf(d.i32, 2)([y, 7]));
+    };
+
+    const snippets = captureSnippets(fn);
+    expect(snippets[0]?.origin).toBe('constant');
+    expect(snippets[1]?.origin).toBe('constant');
+    expect(snippets[2]?.origin).toBe('runtime');
+  });
+
+  it('sets origin of external arrays to constant', () => {
+    const t = [1, 2, 3];
+    const fn = () => {
+      'use gpu';
+      const a = CAPTURE(d.arrayOf(d.u32, 3)(t));
+    };
+
+    const snippets = captureSnippets(fn);
+    expect(snippets[0]?.origin).toBe('constant');
+  });
+
+  it('evaluates object properties in the order they are written', () => {
+    using consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const fieldX = tgpu.comptime(() => {
+      console.log('fieldX');
+      return 6;
+    });
+    const fieldY = tgpu.comptime(() => {
+      console.log('fieldY');
+      return 7;
+    });
+
+    const f = tgpu.fn(
+      [],
+      d.struct({ x: d.u32, y: d.u32 }),
+    )(() => {
+      'use gpu';
+      return {
+        y: fieldY(),
+        x: fieldX(),
+      };
+    });
+
+    void tgpu.resolve([f]);
+
+    expect(consoleLogSpy.mock.calls).toEqual([['fieldY'], ['fieldX']]);
+  });
+
+  it('warns when an excess property with side effects is omitted', () => {
+    using warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const Box = d.struct({ value: d.u32 });
+    const state = tgpu.privateVar(d.u32);
+
+    const impure = () => {
+      'use gpu';
+      state.$ = 42;
+      return state.$;
+    };
+
+    const f = tgpu.fn(
+      [],
+      Box,
+    )(() => {
+      'use gpu';
+      return {
+        value: 7,
+        extra: impure(),
+      };
+    });
+
+    void tgpu.resolve([f]);
+
+    expect(warnSpy.mock.calls[0]).toMatchInlineSnapshot(`
+      [
+        "⚠️ [suspicious] ",
+        "Object property 'extra: impure()' in '{ value: 7, extra: impure() }' does not exist on type 'struct:Box'.
+      The generated shader will omit it, so its runtime side effects will not occur.",
+      ]
+    `);
+  });
+
+  it('does not warn when a pure excess property is omitted', () => {
+    using warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const Box = d.struct({ value: d.u32 });
+
+    const f = tgpu.fn(
+      [],
+      Box,
+    )(() => {
+      'use gpu';
+      return {
+        value: 7,
+        extra: 6,
+      };
+    });
+
+    void tgpu.resolve([f]);
+
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('warns when struct constructor reorders properties with side effects', () => {
+    using warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const Struct = d.struct({
+      first: d.u32,
+      second: d.u32,
+    });
+
+    const state = tgpu.privateVar(d.u32);
+
+    const firstImpure = () => {
+      'use gpu';
+      state.$ = 1;
+      return state.$;
+    };
+
+    const secondImpure = () => {
+      'use gpu';
+      state.$ = 2;
+      return state.$;
+    };
+
+    const f = tgpu.fn(
+      [],
+      Struct,
+    )(() => {
+      'use gpu';
+      return {
+        second: secondImpure(),
+        first: firstImpure(),
+      };
+    });
+
+    void tgpu.resolve([f]);
+
+    expect(warnSpy.mock.calls[0]).toMatchInlineSnapshot(`
+      [
+        "⚠️ [suspicious] ",
+        "Properties with possible side effects in '{ second: secondImpure(), first: firstImpure() }' do not match 'struct:Struct' declaration order:
+
+        Source order:           [second, first]
+        Declaration order:      [first, second]
+
+      The generated shader will evaluate them in declaration order.",
+      ]
+    `);
+  });
+
+  it('does not warn when reordered properties are pure', () => {
+    using warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const Struct = d.struct({
+      first: d.u32,
+      second: d.u32,
+    });
+
+    const f = tgpu.fn(
+      [],
+      Struct,
+    )(() => {
+      'use gpu';
+      return {
+        second: 2,
+        first: 1,
+      };
+    });
+
+    void tgpu.resolve([f]);
+
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  describe('computed object properties', () => {
+    const Struct = d.struct({
+      field: d.u32,
+    });
+
+    it('resolves inline string', () => {
+      const f = () => {
+        'use gpu';
+        return Struct({ ['field']: 1 });
+      };
+
+      expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
+        "struct Struct {
+          field: u32,
+        }
+
+        fn f() -> Struct {
+          return Struct(1u);
+        }"
+      `);
+    });
+
+    it('resolves external string', () => {
+      const key = 'field';
+
+      const f = () => {
+        'use gpu';
+        return Struct({ [key]: 1 });
+      };
+
+      expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
+        "struct Struct {
+          field: u32,
+        }
+
+        fn f() -> Struct {
+          return Struct(1u);
+        }"
+      `);
+    });
+
+    it('resolves comptime function call', () => {
+      const getKey = tgpu.comptime(() => 'field' as const);
+
+      const f = () => {
+        'use gpu';
+        return Struct({ [getKey()]: 1 });
+      };
+
+      expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
+        "struct Struct {
+          field: u32,
+        }
+
+        fn f() -> Struct {
+          return Struct(1u);
+        }"
+      `);
+    });
+
+    it('resolves builtin and inferred AutoStruct keys', ({ root }) => {
+      const positionKey = '$position';
+      const varyingKey = 'uv';
+
+      const pipeline = root.createRenderPipeline({
+        vertex: () => {
+          'use gpu';
+          return {
+            [positionKey]: d.vec4f(),
+            [varyingKey]: d.vec2f(),
+          };
+        },
+        fragment: ({ uv }) => {
+          'use gpu';
+          return d.vec4f(uv, 0, 1);
+        },
+      });
+
+      expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
+        "struct VertexOut {
+          @builtin(position) position: vec4f,
+          @location(0) uv: vec2f,
+        }
+
+        @vertex fn vertex() -> VertexOut {
+          return VertexOut(vec4f(), vec2f());
+        }
+
+        struct FragmentIn {
+          @location(0) uv: vec2f,
+        }
+
+        @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+          return vec4f(_arg_0.uv, 0f, 1f);
+        }"
+      `);
+    });
+
+    it('throws a descriptive error when an AutoStruct property has a value of unknown type', ({
+      root,
+    }) => {
+      const pipeline = root.createRenderPipeline({
+        // @ts-expect-error: functions are not valid vertex outputs
+        vertex: () => {
+          'use gpu';
+          return {
+            $position: d.vec4f(),
+            extra: Math.sin,
+          };
+        },
+        fragment: () => {
+          'use gpu';
+          return d.vec4f();
+        },
+      });
+
+      expect(() => tgpu.resolve([pipeline])).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - renderPipeline:pipeline
+        - renderPipelineCore
+        - autoVertexFn: Value 'Math.sin' of property 'extra' in object literal is of unknown type.]
+      `);
+    });
+
+    it('preserves JS evaluation order', () => {
+      using consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      const key1 = tgpu.comptime(() => {
+        console.log('key1');
+        return 'x' as const;
+      });
+      const key2 = tgpu.comptime(() => {
+        console.log('key2');
+        return 'y' as const;
+      });
+      const field1 = tgpu.comptime(() => {
+        console.log('field1');
+        return 6;
+      });
+      const field2 = tgpu.comptime(() => {
+        console.log('field2');
+        return 7;
+      });
+
+      const f = tgpu.fn(
+        [],
+        d.struct({ x: d.u32, y: d.u32 }),
+      )(() => {
+        'use gpu';
+        return {
+          [key1()]: field1(),
+          [key2()]: field2(),
+        };
+      });
+
+      void tgpu.resolve([f]);
+
+      expect(consoleLogSpy.mock.calls).toEqual([['key1'], ['field1'], ['key2'], ['field2']]);
+    });
+
+    it('evaluates extra properties before stripping them', () => {
+      using consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      const fieldX = tgpu.comptime(() => {
+        console.log('fieldX');
+        return 6;
+      });
+      const extraKey = tgpu.comptime(() => {
+        console.log('extraKey');
+        return 'extra' as const;
+      });
+      const extraField = tgpu.comptime(() => {
+        console.log('extraField');
+        return 8;
+      });
+      const fieldY = tgpu.comptime(() => {
+        console.log('fieldY');
+        return 7;
+      });
+
+      const f = tgpu.fn(
+        [],
+        d.struct({ x: d.u32, y: d.u32 }),
+      )(() => {
+        'use gpu';
+        return {
+          x: fieldX(),
+          [extraKey()]: extraField(),
+          y: fieldY(),
+        };
+      });
+
+      void tgpu.resolve([f]);
+
+      expect(consoleLogSpy.mock.calls).toEqual([
+        ['fieldX'],
+        ['extraKey'],
+        ['extraField'],
+        ['fieldY'],
+      ]);
+    });
+
+    it('rejects duplicate keys', () => {
+      const getKey = tgpu.comptime(() => 'field' as const);
+
+      const f = () => {
+        'use gpu';
+        // @ts-ignore
+        return Struct({ field: 1, [getKey()]: 2 });
+      };
+
+      expect(() => tgpu.resolve([f])).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn*:f
+        - fn*:f(): Duplicate object property key found: 'field: 1' and '[getKey()]: 2'.]
+      `);
+    });
+
+    it('rejects runtime-known key', () => {
+      const f = tgpu.fn(
+        [d.u32],
+        Struct,
+      )((key) => {
+        return {
+          field: 1,
+          [key]: 2,
+        };
+      });
+
+      expect(() => tgpu.resolve([f])).toThrowErrorMatchingInlineSnapshot(`
+          [Error: Resolution of the following tree failed:
+          - <root>
+          - fn:f: Computed object property key '[key]: 2' must be known at comptime.]
+        `);
+    });
+
+    it('rejects symbol', () => {
+      const s = Symbol('field');
+
+      const f = tgpu.fn(
+        [],
+        Struct,
+      )(() => {
+        return {
+          field: 1,
+          [s]: 2,
+        };
+      });
+
+      expect(() => tgpu.resolve([f])).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn:f: Object property keys must be strings in TypeGPU functions.]
+      `);
+    });
+
+    it('rejects numeric', () => {
+      const x = 7;
+
+      const f = tgpu.fn(
+        [],
+        Struct,
+      )(() => {
+        return {
+          field: 1,
+          [x]: 2,
+        };
+      });
+
+      expect(() => tgpu.resolve([f])).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn:f: Object property keys must be strings in TypeGPU functions.]
+      `);
+    });
+
+    it('rejects string concatenation', () => {
+      const pre = 'fie';
+      const f = () => {
+        'use gpu';
+        // @ts-ignore
+        return Struct({
+          [pre + 'ld']: 1,
+        });
+      };
+
+      expect(() => tgpu.resolve([f])).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn*:f
+        - fn*:f(): Left-hand side 'pre' of '+' is of unknown type.]
+      `);
+    });
+  });
+
+  it('unrolls a descending range ending at zero', () => {
+    const main = () => {
+      'use gpu';
+      let sum = 0;
+      for (const i of tgpu.unroll(std.range(3, 0, -1))) {
+        sum += i;
+      }
+      return sum;
+    };
+
+    expect(main()).toBe(6);
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn main() -> i32 {
+        var sum = 0;
+        // unrolled iteration #0
+        sum += 3i;
+        // unrolled iteration #1
+        sum += 2i;
+        // unrolled iteration #2
+        sum += 1i;
+        // ---
+        return sum;
+      }"
+    `);
+  });
+
+  it('unrolls an empty range with a nonzero endpoint', () => {
+    const main = () => {
+      'use gpu';
+      let sum = 0;
+      for (const i of tgpu.unroll(std.range(3, 3))) {
+        sum += i;
+      }
+      return sum;
+    };
+
+    expect(main()).toBe(0);
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn main() -> i32 {
+        let sum = 0;
+        return sum;
+      }"
+    `);
+  });
+
+  describe('declares a runtime-indexed constant as let', () => {
+    const index = tgpu.privateVar(d.i32);
+    const getRuntimeInt = () => {
+      'use gpu';
+      return d.i32(index.$);
+    };
+
+    it('constant-immutable-def vector', () => {
+      const source = tgpu.const(d.vec3i, d.vec3i());
+      const main = () => {
+        'use gpu';
+        const _value = source.$[getRuntimeInt()];
+      };
+
+      expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+        "var<private> index: i32;
+
+        fn getRuntimeInt() -> i32 {
+          return index;
+        }
+
+        const source: vec3i = vec3i();
+
+        fn main() {
+          let _value = source[getRuntimeInt()];
+        }"
+      `);
+    });
+
+    it('constant vector', () => {
+      const main = () => {
+        'use gpu';
+        const _value = d.vec3i()[getRuntimeInt()];
+      };
+
+      expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+        "var<private> index: i32;
+
+        fn getRuntimeInt() -> i32 {
+          return index;
+        }
+
+        fn main() {
+          let _value = vec3i()[getRuntimeInt()];
+        }"
+      `);
+    });
+
+    it('constant-immutable-def matrix column', () => {
+      const source = tgpu.const(d.mat2x2f, d.mat2x2f());
+      const main = () => {
+        'use gpu';
+        const _value = source.$.columns[getRuntimeInt()];
+      };
+
+      expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+        "var<private> index: i32;
+
+        fn getRuntimeInt() -> i32 {
+          return index;
+        }
+
+        const source: mat2x2f = mat2x2f(0, 0, 0, 0);
+
+        fn main() {
+          let _value = source[getRuntimeInt()];
+        }"
+      `);
+    });
+
+    it('constant matrix column', () => {
+      const main = () => {
+        'use gpu';
+        const _value = d.mat2x2f().columns[getRuntimeInt()];
+      };
+
+      expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+        "var<private> index: i32;
+
+        fn getRuntimeInt() -> i32 {
+          return index;
+        }
+
+        fn main() {
+          let _value = mat2x2f(0, 0, 0, 0)[getRuntimeInt()];
+        }"
+      `);
+    });
+  });
+
+  it(`doesn't omit a side-effectful operand in a equality comparison against undefined`, () => {
+    const state = tgpu.privateVar(d.u32, 0);
+
+    function increment() {
+      'use gpu';
+      state.$++;
+    }
+
+    function lhs() {
+      'use gpu';
+      return increment() === undefined;
+    }
+
+    expect(() => tgpu.resolve([lhs])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:lhs
+      - fn*:lhs(): Cannot compare 'increment()' and 'undefined', because it would omit 'increment()' side-effects]
+    `);
   });
 });

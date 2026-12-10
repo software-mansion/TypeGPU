@@ -1,15 +1,22 @@
 import { NodeTypeCatalog as NODE } from 'tinyest';
-import type { Expression, Return } from 'tinyest';
+import type { Expression, Return, ObjectExpression, ObjectProperty } from 'tinyest';
 import { tgpu, d, type ShaderStage, std } from 'typegpu';
+import { WebGLFallbackUnsupportedError } from './errors.ts';
+import { DEV } from './env.ts';
 import {
   abstractInt,
+  concretize,
   getName,
   snip,
+  stringifyNode,
+  stringifyObjectProperty,
   UnknownData,
+  unptr,
   WgslGenerator,
   withValue,
 } from 'typegpu/~internal';
 import type {
+  AutoStruct,
   ResolutionCtx,
   FunctionDefinitionOptions,
   ConstantDefinitionOptions,
@@ -20,6 +27,22 @@ import type {
   ResolvedStatement,
   BinaryOperator,
 } from 'typegpu/~internal';
+
+const consoleLogFallbackSnippet = snip(
+  '/* console.log() */',
+  d.Void,
+  /* origin */ 'runtime',
+  /* possibleSideEffects */ false,
+);
+
+const vectorComparisonBuiltins: Partial<Record<BinaryOperator, string>> = {
+  '==': 'equal',
+  '!=': 'notEqual',
+  '<': 'lessThan',
+  '<=': 'lessThanEqual',
+  '>': 'greaterThan',
+  '>=': 'greaterThanEqual',
+};
 
 /**
  * Reference: https://registry.khronos.org/OpenGL/specs/es/3.0/GLSL_ES_Specification_3.00.pdf
@@ -251,14 +274,17 @@ export function translateWgslTypeToGlsl(wgslType: string): string {
 function resolveStruct(ctx: ResolutionCtx, struct: d.WgslStruct) {
   const id = ctx.makeUniqueIdentifier(getName(struct), 'global');
 
-  ctx.addDeclaration(`\
+  ctx.addDeclaration(
+    `\
 struct ${id} {
 ${Object.entries(struct.propTypes)
   .map(
     ([prop, type]) => `  ${ctx.resolve(type).value} ${prop}${resolveArraySizeSuffix(ctx, type)};\n`,
   )
   .join('')}\
-};`);
+};`,
+    id,
+  );
 
   return id;
 }
@@ -326,6 +352,17 @@ function getBuiltinKindFromDecorated(type: d.BaseData): string | undefined {
   return attr ? (attr.params[0] as string) : undefined;
 }
 
+const integerDataTypes = new Set([
+  'i32',
+  'u32',
+  'vec2i',
+  'vec3i',
+  'vec4i',
+  'vec2u',
+  'vec3u',
+  'vec4u',
+]);
+
 function glslInputForBuiltin(
   builtinKind: string,
   functionType: 'vertex' | 'fragment' | 'compute',
@@ -351,11 +388,17 @@ export class CrossShaderStageState {
   readonly globalIdentifierMap: Map<object, string>;
   readonly textureSamplerPairs: Map<string, string>;
   readonly textureFlipIdentifiers: Map<string, string>;
+  /**
+   * Interpolation qualifiers of varyings, keyed by their GLSL identifier. Decided on the
+   * vertex side, so that the fragment side can declare matching inputs.
+   */
+  readonly varyingQualifiers: Map<string, string>;
 
   constructor() {
     this.globalIdentifierMap = new Map();
     this.textureSamplerPairs = new Map();
     this.textureFlipIdentifiers = new Map();
+    this.varyingQualifiers = new Map();
   }
 }
 
@@ -399,6 +442,99 @@ const HELPERS = {
     'use gpu';
     return std.select(coords, d.vec2f(coords.x, 1 - coords.y), flip);
   },
+  // WGSL specifies floor(x + 0.5); GLSL round leaves half ties implementation-defined.
+  pack4x8unorm: (value: d.v4f): number => {
+    'use gpu';
+    const bytes = d.vec4u(std.floor(std.clamp(value, d.vec4f(0), d.vec4f(1)) * 255 + 0.5));
+    return bytes.x | (bytes.y << 8) | (bytes.z << 16) | (bytes.w << 24);
+  },
+  pack4x8snorm: (value: d.v4f): number => {
+    'use gpu';
+    const quantized = d.vec4i(std.floor(std.clamp(value, d.vec4f(-1), d.vec4f(1)) * 127 + 0.5));
+    const bytes = d.vec4u(
+      quantized.x & 255,
+      quantized.y & 255,
+      quantized.z & 255,
+      quantized.w & 255,
+    );
+    return bytes.x | (bytes.y << 8) | (bytes.z << 16) | (bytes.w << 24);
+  },
+  pack4xI8: (value: d.v4i): number => {
+    'use gpu';
+    const bytes = d.vec4u(value.x & 255, value.y & 255, value.z & 255, value.w & 255);
+    return bytes.x | (bytes.y << 8) | (bytes.z << 16) | (bytes.w << 24);
+  },
+  pack4xU8: (value: d.v4u): number => {
+    'use gpu';
+    const bytes = d.vec4u(value.x & 255, value.y & 255, value.z & 255, value.w & 255);
+    return bytes.x | (bytes.y << 8) | (bytes.z << 16) | (bytes.w << 24);
+  },
+  pack4xI8Clamp: (value: d.v4i): number => {
+    'use gpu';
+    const clamped = std.clamp(value, d.vec4i(-128), d.vec4i(127));
+    const bytes = d.vec4u(clamped.x & 255, clamped.y & 255, clamped.z & 255, clamped.w & 255);
+    return bytes.x | (bytes.y << 8) | (bytes.z << 16) | (bytes.w << 24);
+  },
+  pack4xU8Clamp: (value: d.v4u): number => {
+    'use gpu';
+    const bytes = std.min(value, d.vec4u(255));
+    return bytes.x | (bytes.y << 8) | (bytes.z << 16) | (bytes.w << 24);
+  },
+  unpack4x8unorm: (value: number): d.v4f => {
+    'use gpu';
+    const bytes = d.vec4u(
+      value & 255,
+      (value >>> 8) & 255,
+      (value >>> 16) & 255,
+      (value >>> 24) & 255,
+    );
+    return d.vec4f(bytes) / 255;
+  },
+  unpack4x8snorm: (value: number): d.v4f => {
+    'use gpu';
+    const bytes = d.vec4u(
+      value & 255,
+      (value >>> 8) & 255,
+      (value >>> 16) & 255,
+      (value >>> 24) & 255,
+    );
+    return std.max(
+      d.vec4f(
+        d.vec4i(
+          (bytes.x ^ 128) - 128,
+          (bytes.y ^ 128) - 128,
+          (bytes.z ^ 128) - 128,
+          (bytes.w ^ 128) - 128,
+        ),
+      ) / 127,
+      d.vec4f(-1),
+    );
+  },
+  unpack4xI8: (value: number): d.v4i => {
+    'use gpu';
+    const bytes = d.vec4u(
+      value & 255,
+      (value >>> 8) & 255,
+      (value >>> 16) & 255,
+      (value >>> 24) & 255,
+    );
+    return d.vec4i(
+      (bytes.x ^ 128) - 128,
+      (bytes.y ^ 128) - 128,
+      (bytes.z ^ 128) - 128,
+      (bytes.w ^ 128) - 128,
+    );
+  },
+  unpack4xU8: (value: number): d.v4u => {
+    'use gpu';
+    const bytes = d.vec4u(
+      value & 255,
+      (value >>> 8) & 255,
+      (value >>> 16) & 255,
+      (value >>> 24) & 255,
+    );
+    return bytes;
+  },
 };
 
 /**
@@ -407,6 +543,54 @@ const HELPERS = {
  * and overrides variable declaration emission to use `type name = rhs` syntax.
  */
 export class GlslGenerator extends WgslGenerator {
+  // Shared by all GLSL generators, so each warning is printed once per process.
+  static #warnedAboutConsoleLog = false;
+  static #warnedAboutSampleInterpolation = false;
+
+  /**
+   * Picks the GLSL interpolation qualifier (including a trailing space, or an empty string)
+   * of a vertex output/fragment input. The qualifiers have to match between the two shader stages.
+   */
+  static #interpolationQualifier(dataType: d.BaseData): string {
+    const interpolate = d.isDecorated(dataType)
+      ? (dataType.attribs as d.AnyAttribute[]).find((a) => a.type === '@interpolate')
+      : undefined;
+    const [type, sampling] = interpolate
+      ? (interpolate.params[0] as string).split(',').map((part) => part.trim())
+      : [];
+
+    // Both WGSL and GLSL ES 3.00 require integer varyings to be flat. TypeGPU already rejects
+    // them otherwise, so instead of silently making them flat (which WebGPU wouldn't accept),
+    // we throw if one slips through.
+    if (integerDataTypes.has(undecorateDataType(dataType).type) && type !== 'flat') {
+      throw new Error(
+        `Integer varyings require flat interpolation. Wrap the schema in d.interpolate('flat', ...) or d.interpolate('flat, either', ...).`,
+      );
+    }
+
+    if (!type) {
+      return '';
+    }
+    if (type === 'flat') {
+      return 'flat ';
+    }
+    if (type === 'linear') {
+      throw new WebGLFallbackUnsupportedError(
+        'linear interpolation',
+        "GLSL ES 3.00 has no 'noperspective' qualifier, use 'perspective' or 'flat' instead",
+      );
+    }
+    // 'sample' interpolation needs OES_shader_multisample_interpolation, which isn't part of
+    // core WebGL 2. Falling back to 'center' only makes a difference with multisampling.
+    if (sampling === 'sample' && !GlslGenerator.#warnedAboutSampleInterpolation) {
+      GlslGenerator.#warnedAboutSampleInterpolation = true;
+      console.warn(
+        "WebGL fallback: 'sample' interpolation sampling isn't supported by WebGL 2, falling back to 'center'.",
+      );
+    }
+    return sampling === 'centroid' ? 'centroid ' : '';
+  }
+
   readonly #shaderStageToEmit: 'neutral' | 'vertex' | 'fragment';
   readonly #crossShaderStageState: CrossShaderStageState;
 
@@ -447,6 +631,18 @@ export class GlslGenerator extends WgslGenerator {
     }
   }
 
+  protected override _generateLog(): Snippet {
+    // Logs are read back from storage buffers, which WebGL 2 doesn't have, so the call
+    // becomes a no-op. Same as in WGSL when logging outside of a pipeline.
+    if (DEV && !GlslGenerator.#warnedAboutConsoleLog) {
+      GlslGenerator.#warnedAboutConsoleLog = true;
+      console.warn(
+        "WebGL fallback: 'console.log' isn't supported by WebGL 2, the call will be omitted.",
+      );
+    }
+    return consoleLogFallbackSnippet;
+  }
+
   override declareGlobalConst(options: ConstantDefinitionOptions): ResolvedSnippet {
     if (options.id.startsWith('gl_')) {
       throw new Error(`User-defined constants cannot start with 'gl_'`);
@@ -457,6 +653,7 @@ export class GlslGenerator extends WgslGenerator {
 
     this.ctx.addDeclaration(
       `const ${typeStr} ${options.id}${resolveArraySizeSuffix(this.ctx, options.dataType)} = ${initStr};`,
+      options.id,
     );
 
     return snip(options.id, options.dataType, 'constant-immutable-def');
@@ -483,8 +680,8 @@ export class GlslGenerator extends WgslGenerator {
           flipId = this.ctx.makeUniqueIdentifier(`${options.id}_flipY`, 'global');
           this.#crossShaderStageState.textureFlipIdentifiers.set(options.id, flipId);
         }
-        this.ctx.addDeclaration(`uniform ${glslType} ${options.id};`);
-        this.ctx.addDeclaration(`uniform bool ${flipId};`);
+        this.ctx.addDeclaration(`uniform ${glslType} ${options.id};`, options.id);
+        this.ctx.addDeclaration(`uniform bool ${flipId};`, flipId);
         return snip(options.id, options.dataType, 'handle');
       }
 
@@ -503,6 +700,7 @@ export class GlslGenerator extends WgslGenerator {
 
     this.ctx.addDeclaration(
       options.init ? `${pre} = ${this.ctx.resolveSnippet(options.init).value};` : `${pre};`,
+      options.id,
     );
 
     return snip(options.id, options.dataType, options.scope);
@@ -606,6 +804,24 @@ export class GlslGenerator extends WgslGenerator {
     }
     if (name === 'dpdy') {
       return super.emitCall('dFdy', templateParams, args);
+    }
+    if (
+      name === 'pack4x8unorm' ||
+      name === 'pack4x8snorm' ||
+      name === 'pack4xI8' ||
+      name === 'pack4xU8' ||
+      name === 'pack4xI8Clamp' ||
+      name === 'pack4xU8Clamp' ||
+      name === 'unpack4x8unorm' ||
+      name === 'unpack4x8snorm' ||
+      name === 'unpack4xI8' ||
+      name === 'unpack4xU8'
+    ) {
+      const result = this._callShellless(HELPERS[name], args);
+      if (!result) {
+        throw new Error(`Invalid argument passed to ${name}()`);
+      }
+      return result.value;
     }
 
     if (name === 'textureSample' || name === 'textureSampleBias' || name === 'textureSampleLevel') {
@@ -832,7 +1048,46 @@ export class GlslGenerator extends WgslGenerator {
     return `${this.ctx.pre}${glslTypeName} ${name}${resolveArraySizeSuffix(this.ctx, dataType)} = ${rhsStr};`;
   }
 
+  override _emitSwitchStatement(
+    discriminantExpr: Snippet,
+    groupedCaseExprs: [tests: Snippet[], consequent: ResolvedStatement[]][],
+  ): string {
+    this.ctx.indent();
+    // For some nightmarish reason (https://registry.khronos.org/OpenGL/specs/es/3.0/GLSL_ES_Specification_3.00.pdf),
+    // it is an error to have no statement between a label and the end of the switch statement.
+    const last = groupedCaseExprs.at(-1);
+    if (last && last[1].length === 0) {
+      this.ctx.indent();
+      last[1].push({ code: `${this.ctx.pre}break;`, definesInNearestScope: false });
+      this.ctx.dedent();
+    }
+
+    const cases = groupedCaseExprs.map(([tests, consequent]) => {
+      const resolvedTests: string[] = tests.map(
+        (test) =>
+          `${this.ctx.pre}${test.value === 'default' ? 'default' : `case ${this.ctx.resolveSnippet(test).value}`}:`,
+      );
+      const resolvedConsequent: string = consequent.map((s) => s.code).join('\n');
+      return `${resolvedTests.join('\n')}\n${resolvedConsequent}`;
+    });
+    this.ctx.dedent();
+
+    const resolvedDiscriminant = this.ctx.resolveSnippet(discriminantExpr).value;
+    return `${this.ctx.pre}switch (${resolvedDiscriminant}) {\n${cases.join('\n')}\n${this.ctx.pre}}`;
+  }
+
   override emitBinaryOp(lhs: Snippet, op: BinaryOperator, rhs: Snippet): string {
+    const comparisonBuiltin = vectorComparisonBuiltins[op];
+    if (
+      comparisonBuiltin &&
+      lhs.dataType !== UnknownData &&
+      rhs.dataType !== UnknownData &&
+      lhs.dataType.type.startsWith('vec') &&
+      rhs.dataType.type.startsWith('vec')
+    ) {
+      return super.emitCall(comparisonBuiltin, [], [lhs, rhs]);
+    }
+
     if (op === '%' && (isF32VecfSchema(lhs.dataType) || isF32VecfSchema(rhs.dataType))) {
       const result = this._callShellless(HELPERS.remainder, [lhs, rhs]);
       if (!result) {
@@ -861,6 +1116,7 @@ export class GlslGenerator extends WgslGenerator {
     rawId: string,
     eqNode: Expression,
     eq: Snippet,
+    originOverride?: Origin,
   ): ResolvedStatement {
     if (rawId.startsWith('gl_')) {
       throw new Error(`User-defined variables cannot start with 'gl_'`);
@@ -869,7 +1125,10 @@ export class GlslGenerator extends WgslGenerator {
     if (immutableOrigins.includes(eq.origin)) {
       const dataType = eq.dataType as d.BaseData;
       const name = this.ctx.makeUniqueIdentifier(rawId, 'block');
-      this.ctx.defineVariable(rawId, snip(name, dataType, 'runtime-immutable-def', false));
+      this.ctx.defineVariable(
+        rawId,
+        snip(name, dataType, originOverride ?? 'runtime-immutable-def', false),
+      );
       return {
         code: this._emitVarDecl('let', name, dataType, this.ctx.resolveSnippet(eq).value),
         definesInNearestScope: true,
@@ -885,7 +1144,7 @@ export class GlslGenerator extends WgslGenerator {
       snip(
         this.ctx.resolveSnippet(aliased).value,
         aliased.dataType as d.BaseData,
-        aliased.origin,
+        originOverride ?? aliased.origin,
         false,
       ),
     );
@@ -955,16 +1214,12 @@ export class GlslGenerator extends WgslGenerator {
 
     // Case 1: Object literal return like `return { $position: ..., uv: ... }`.
     if (typeof exprNode === 'object' && exprNode[0] === NODE.objectExpr) {
-      return this.#handleStructReturn(
-        exprNode as unknown as [number, Record<string, unknown>],
-        expectedReturnType,
-        entryFnState,
-      );
+      return this.#handleStructReturn(exprNode, expectedReturnType, entryFnState);
     }
 
     // Non-literal return: inspect type to decide how to assign.
     const expr = expectedReturnType
-      ? this._typedExpression(exprNode, expectedReturnType)
+      ? this._expressionWithTypeConversion(exprNode, expectedReturnType)
       : this._expression(exprNode);
 
     if (expr.dataType === UnknownData) {
@@ -1013,40 +1268,85 @@ export class GlslGenerator extends WgslGenerator {
   }
 
   #handleStructReturn(
-    exprNode: [number, Record<string, unknown>],
+    exprNode: ObjectExpression,
     expectedReturnType: d.BaseData | undefined,
     entryFnState: EntryFnState,
   ): string {
+    // Normalize to `objectProperty[]`
+    const properties = Array.isArray(exprNode[1])
+      ? exprNode[1]
+      : Object.entries(exprNode[1]).map(
+          ([key, value]) => [key, value, false] satisfies ObjectProperty,
+        );
+
+    const seenKeys = new Map<string, ObjectProperty>();
+    const resolveUniqueKey = (prop: ObjectProperty): string => {
+      const key = this._resolveObjectPropertyKey(prop);
+      const dupProp = seenKeys.get(key);
+      if (dupProp) {
+        throw new Error(
+          `Duplicate object property key found: '${stringifyObjectProperty(dupProp)}' and '${stringifyObjectProperty(prop)}'.`,
+        );
+      }
+      seenKeys.set(key, prop);
+      return key;
+    };
+
     // Is this an auto-detected output struct? If so, register each prop so the
     // output struct's propTypes reflects what the body actually returns.
     const isAutoStruct = expectedReturnType?.type === 'auto-struct';
-    const autoStruct = isAutoStruct
-      ? (expectedReturnType as unknown as {
-          completeStruct: d.WgslStruct;
-          accessProp(key: string): { prop: string; type: d.BaseData } | undefined;
-          provideProp(key: string, type: d.BaseData): { prop: string; type: d.BaseData };
-        })
-      : undefined;
+    const autoStruct = isAutoStruct ? (expectedReturnType as unknown as AutoStruct) : undefined;
 
     // Resolve each RHS first so module-level references get reserved (and types become
     // available) before we allocate our LHS output identifiers.
-    const resolved = Object.entries(exprNode[1]).map(([prop, rhsNode]) => {
-      // oxlint-disable-next-line typescript/no-explicit-any
-      const rhsExpr = this._expression(rhsNode as any);
-      const dataType = rhsExpr.dataType as d.BaseData;
+    const resolved: {
+      prop: string;
+      rhsStr: string;
+      dataType: d.BaseData;
+      declaredType: d.BaseData | undefined;
+    }[] = [];
+    for (const prop of properties) {
+      const key = resolveUniqueKey(prop);
+      const rhsNode = prop[1];
+      // Converting to the declared output type, as GLSL doesn't convert implicitly
+      // (e.g. `float x = 0;` is invalid), and abstract types can't be declared.
+      const rawDeclaredType =
+        expectedReturnType && d.isWgslStruct(expectedReturnType)
+          ? expectedReturnType.propTypes[key]
+          : autoStruct?.accessProp(key)?.type;
+      const declaredType = rawDeclaredType && undecorateDataType(rawDeclaredType);
+      const rhsExpr = declaredType
+        ? this._expressionWithTypeConversion(rhsNode, declaredType)
+        : this._expression(rhsNode);
+      // Auto-struct props take the concrete type of the first value returned for them,
+      // same as in WGSL.
+      const dataType = declaredType ?? unptr(concretize(rhsExpr.dataType as d.BaseData));
       const rhsStr = this.ctx.resolve(rhsExpr.value, dataType).value;
+
       // Register the prop on the auto-struct so the caller's completeStruct picks it up.
-      if (autoStruct) {
-        const existing = autoStruct.accessProp(prop);
-        if (!existing) {
-          autoStruct.provideProp(prop, dataType);
-        }
+      if (autoStruct && !declaredType) {
+        autoStruct.provideProp(key, dataType);
       }
-      return { prop, rhsStr, dataType };
-    });
+
+      if (
+        expectedReturnType &&
+        d.isWgslStruct(expectedReturnType) &&
+        expectedReturnType.propTypes[key] === undefined
+      ) {
+        if (rhsExpr.possibleSideEffects) {
+          // TODO(#3157): warn via tgpuLogger
+          console.warn(`\
+Object property '${stringifyObjectProperty(prop)}' in '${stringifyNode(exprNode)}' does not exist on type '${String(expectedReturnType)}'.
+The generated shader will omit it, so its runtime side effects will not occur.`);
+        }
+        continue;
+      }
+
+      resolved.push({ prop: key, rhsStr, dataType, declaredType: rawDeclaredType });
+    }
 
     const lines: string[] = [];
-    for (const { prop, rhsStr, dataType } of resolved) {
+    for (const { prop, rhsStr, dataType, declaredType } of resolved) {
       let name: string | undefined = entryFnState.structPropToVarMap[prop];
       if (name === undefined) {
         const isPosition =
@@ -1063,6 +1363,19 @@ export class GlslGenerator extends WgslGenerator {
             propName: prop,
             dataType,
           });
+          if (this.#functionType === 'vertex') {
+            // The declared type carries decorations like `d.interpolate`, the value's type doesn't.
+            // Auto-struct props have no declared type, and TypeGPU infers flat interpolation for
+            // their integers, same as for shellless entry functions in WGSL.
+            this.#crossShaderStageState.varyingQualifiers.set(
+              name,
+              declaredType
+                ? GlslGenerator.#interpolationQualifier(declaredType)
+                : integerDataTypes.has(dataType.type)
+                  ? 'flat '
+                  : '',
+            );
+          }
         }
         entryFnState.structPropToVarMap[prop] = name;
         if (this.#functionType === 'vertex') {
@@ -1090,7 +1403,12 @@ export class GlslGenerator extends WgslGenerator {
     }
 
     try {
-      const body = this._block(options.body, /* allowInlining */ false).code;
+      const body = this._block(
+        options.body,
+        /* allowInlining */ false,
+        /* externalMap */ undefined,
+        options.omittedParams,
+      ).code;
       const returnType = options.determineReturnType();
 
       if (options.functionType !== 'normal') {
@@ -1108,17 +1426,23 @@ export class GlslGenerator extends WgslGenerator {
           const glslType = this.ctx.resolve(undecorateDataType(dataType)).value;
           if (options.functionType === 'fragment') {
             // Fragment color outputs keep location=N since they target draw buffers.
-            this.ctx.addDeclaration(`layout(location=0) out ${glslType} ${varName};`);
+            this.ctx.addDeclaration(`layout(location=0) out ${glslType} ${varName};`, varName);
           } else {
             // Varyings (vertex -> fragment) in GLSL ES 3.00 are matched by name,
             // so we don't emit layout(location=N) qualifiers here.
-            this.ctx.addDeclaration(`out ${glslType} ${varName};`);
+            const qualifier =
+              this.#crossShaderStageState.varyingQualifiers.get(varName) ??
+              GlslGenerator.#interpolationQualifier(dataType);
+            this.ctx.addDeclaration(`${qualifier}out ${glslType} ${varName};`, varName);
           }
         }
 
         // Fragment color output
         if (entryFnState.fragColorName) {
-          this.ctx.addDeclaration(`layout(location=0) out vec4 ${entryFnState.fragColorName};`);
+          this.ctx.addDeclaration(
+            `layout(location=0) out vec4 ${entryFnState.fragColorName};`,
+            entryFnState.fragColorName,
+          );
         }
 
         // --- Emit input-side setup: declare layout(location) in vars, and initialize
@@ -1138,14 +1462,20 @@ export class GlslGenerator extends WgslGenerator {
           const glslType = this.ctx.resolve(undecorateDataType(propType)).value;
           if (stage === 'vertex') {
             const inName = this.ctx.makeUniqueIdentifier(`_in_${prop}`, 'global');
-            this.ctx.addDeclaration(`layout(location=${location ?? 0}) in ${glslType} ${inName};`);
+            this.ctx.addDeclaration(
+              `layout(location=${location ?? 0}) in ${glslType} ${inName};`,
+              inName,
+            );
             return inName;
           }
           const inName = this.#vertexOutPropToVarMap[prop];
           if (!inName) {
             throw new Error(`Unknown varying: ${prop}`);
           }
-          this.ctx.addDeclaration(`in ${glslType} ${inName};`);
+          const qualifier =
+            this.#crossShaderStageState.varyingQualifiers.get(inName) ??
+            GlslGenerator.#interpolationQualifier(propType);
+          this.ctx.addDeclaration(`${qualifier}in ${glslType} ${inName};`, inName);
           return inName;
         };
 

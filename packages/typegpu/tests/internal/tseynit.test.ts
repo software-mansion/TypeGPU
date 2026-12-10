@@ -9,7 +9,7 @@ function getBodyAst(fn: () => void) {
   if (!meta) {
     throw new Error('Expected ast to be defined');
   }
-  return meta.ast.body;
+  return tinyest.stripSourceMap(meta.ast.body)[0];
 }
 
 describe('ast to JS transformation', () => {
@@ -153,6 +153,44 @@ describe('ast to JS transformation', () => {
       expect(stringifyNode(node)).toBe('{ a: 1, b: x }');
     });
 
+    it('handles object expressions with computed keys', () => {
+      const node: tinyest.ObjectExpression = [
+        N.objectExpr,
+        [
+          ['a', 'x', false],
+          ['b', 'y', false],
+          ['externalKey', 'z', true],
+          [[N.call, 'getKey', []], 'w', true],
+          [[N.stringLiteral, 'key'], 'v', true],
+        ],
+      ];
+      expect(stringifyNode(node)).toBe(
+        '{ a: x, b: y, [externalKey]: z, [getKey()]: w, ["key"]: v }',
+      );
+    });
+
+    it('quotes non-identifier object property keys', () => {
+      const node1: tinyest.ObjectExpression = [
+        N.objectExpr,
+        {
+          'foo-bar': 'x',
+          'with space': 'y',
+        },
+      ];
+      expect(stringifyNode(node1)).toBe('{ "foo-bar": x, "with space": y }');
+
+      const node2: tinyest.ObjectExpression = [
+        N.objectExpr,
+        [
+          ['foo-bar', 'y', false],
+          ['with space', 'z', false],
+          [[N.stringLiteral, 'foo-baz'], 'v', true],
+        ],
+      ];
+
+      expect(stringifyNode(node2)).toBe('{ "foo-bar": y, "with space": z, ["foo-baz"]: v }');
+    });
+
     it('handles conditional expressions', () => {
       const node: tinyest.ConditionalExpression = [
         N.conditionalExpr,
@@ -178,6 +216,43 @@ describe('ast to JS transformation', () => {
           [4, 5];
         }"
       `);
+    });
+
+    it('indents standalone nested blocks without adding spaces to control-flow blocks', () => {
+      const fn = () => {
+        'use gpu';
+        {
+          [1, 2];
+        }
+        if (true) {
+          [3, 4];
+        }
+      };
+      expect(stringifyNode(getBodyAst(fn))).toMatchInlineSnapshot(`
+        "{
+          {
+            [1, 2];
+          }
+          if (true) {
+            [3, 4];
+          }
+        }"
+      `);
+    });
+
+    it('handles for loop without a block body', () => {
+      const fn = () => {
+        'use gpu';
+        let result = 0;
+        for (let i = 0; i < 10; i++) result += i;
+      };
+
+      expect(stringifyNode(getBodyAst(fn))).toMatchInlineSnapshot(`
+         "{
+           let result = 0;
+           for (let i = 0; i < 10; i++) result += i;
+         }"
+       `);
     });
 
     it('handles declarations', () => {
@@ -249,6 +324,22 @@ describe('ast to JS transformation', () => {
       expect(stringifyNode(getBodyAst(fn))).toMatchInlineSnapshot(`
         "{
           for (let i = 0; i < 10; i++) {
+            const j = i;
+          }
+        }"
+      `);
+    });
+
+    it('handles for loop with a literal `false` condition', () => {
+      const fn = () => {
+        'use gpu';
+        for (let i = 0; false; i++) {
+          const j = i;
+        }
+      };
+      expect(stringifyNode(getBodyAst(fn))).toMatchInlineSnapshot(`
+        "{
+          for (let i = 0; false; i++) {
             const j = i;
           }
         }"
@@ -354,6 +445,99 @@ describe('ast to JS transformation', () => {
           }
         }"
       `);
+    });
+
+    it('handles switch', () => {
+      const fn = () => {
+        'use gpu';
+        const myVar = 1 as string | number;
+        const other = 2;
+        switch (myVar) {
+          case 1:
+            return myVar;
+          case 'error':
+          default:
+            return 3;
+          case 2: {
+            const myVar = 2;
+            return myVar + other;
+          }
+        }
+      };
+      expect(stringifyNode(getBodyAst(fn))).toMatchInlineSnapshot(`
+        "{
+          const myVar = 1;
+          const other = 2;
+          switch (myVar) {
+            case 1:
+              return myVar;
+            case "error":
+            default:
+              return 3;
+            case 2:
+              {
+                const myVar = 2;
+                return myVar + other;
+              }
+          }
+        }"
+      `);
+    });
+
+    it('handles boolean node', () => {
+      const ast: tinyest.LogicalExpression = [
+        N.logicalExpr,
+        [N.booleanLiteral, true],
+        '||',
+        [N.booleanLiteral, false],
+      ];
+
+      expect(stringifyNode(ast)).toMatchInlineSnapshot(`"true || false"`);
+    });
+
+    it('handles identifier node', () => {
+      const ast: tinyest.Block = [
+        N.block,
+        [
+          [N.let, [N.identifier, 'ident1'], [N.identifier, 'other1']],
+          [N.const, [N.identifier, 'ident2'], [N.identifier, 'other2']],
+          [N.memberAccess, [N.identifier, 'ident3'], [N.identifier, 'other3']],
+        ],
+      ];
+
+      expect(stringifyNode(ast)).toMatchInlineSnapshot(`
+        "{
+          let ident1 = other1;
+          const ident2 = other2;
+          ident3.other3;
+        }"
+      `);
+    });
+
+    it('handles for-of loop with identifier node', () => {
+      const ast: tinyest.ForOf = [
+        N.forOf,
+        [N.let, [N.identifier, 'i']],
+        [N.identifier, 't'],
+        [N.block, []],
+      ];
+
+      expect(stringifyNode(ast)).toMatchInlineSnapshot(`
+        "for (let i of t) {
+
+        }"
+      `);
+    });
+
+    it('does not wrap identifier and boolean nodes in parentheses', () => {
+      const ast: tinyest.LogicalExpression = [
+        N.logicalExpr,
+        [N.identifier, 'ident'],
+        '||',
+        [N.booleanLiteral, true],
+      ];
+
+      expect(stringifyNode(ast)).toMatchInlineSnapshot(`"ident || true"`);
     });
   });
 });

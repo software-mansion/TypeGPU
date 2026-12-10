@@ -1,6 +1,7 @@
 import type { Disarray } from '../../data/dataTypes.ts';
 import type { PrimitiveOffsetInfo } from '../../data/offsetUtils.ts';
-import type { BaseData, WgslArray } from '../../data/wgslTypes.ts';
+import type { AnyWgslData, BaseData, WgslArray } from '../../data/wgslTypes.ts';
+import type { InferInput } from '../../shared/repr.ts';
 import { $internal } from '../../shared/symbols.ts';
 import type {
   TgpuBindGroup,
@@ -9,6 +10,7 @@ import type {
 } from '../../tgpuBindGroupLayout.ts';
 import { isGPUBuffer } from '../../types.ts';
 import type { IndexFlag, IndirectFlag, TgpuBuffer, VertexFlag } from '../buffer/buffer.ts';
+import type { TgpuImmediateVar } from '../immediate/immediateVar.ts';
 import {
   DRAW_INDEXED_INDIRECT_SIZE,
   DRAW_INDIRECT_SIZE,
@@ -19,7 +21,7 @@ import {
   emitRenderDraw,
   recordBindGroup,
   RenderDrawState,
-  stampRenderPipeline,
+  selectPipeline,
 } from '../pipeline/drawState.ts';
 import type { TgpuRenderPipeline } from '../pipeline/renderPipeline.ts';
 import { isQuerySet, type TgpuQuerySet } from '../querySet/querySet.ts';
@@ -33,6 +35,7 @@ import {
   unwrapAttachmentView,
   unwrapTimestampWrites,
 } from './attachments.ts';
+import { setName, type TgpuNamable } from '../../shared/meta.ts';
 
 // ----------
 // Public API
@@ -50,6 +53,7 @@ import {
  * operations for raw stencil or depth-stencil views.
  */
 export interface TgpuRenderPassDescriptor {
+  /** @deprecated Use {@link $name} or rely on plugin auto-naming instead. */
   label?: string | undefined;
   colorAttachments?: ColorAttachment | readonly (ColorAttachment | null)[] | undefined;
   depthStencilAttachment?: DepthStencilAttachment | undefined;
@@ -109,6 +113,21 @@ export interface TgpuRenderCommands {
     size?: number,
   ): void;
 
+  /**
+   * Provides a value for the given immediate variable, used by subsequent draw calls.
+   * The value is captured (copied) at call time; mutating it afterwards has no
+   * effect until it is set again. Takes precedence over values held by the
+   * pipeline (`pipeline.with(immediate, value)`) and persists across pipeline
+   * switches until set again, like any other pass-level state.
+   *
+   * Passing an `ArrayBuffer` or typed array skips serialization entirely; the bytes
+   * are copied verbatim and the caller guarantees they match the schema's layout.
+   */
+  setImmediates<T extends AnyWgslData>(
+    immediate: TgpuImmediateVar<T>,
+    value: InferInput<T> | ArrayBuffer | ArrayBufferView,
+  ): void;
+
   draw(
     vertexCount: number,
     instanceCount?: number,
@@ -155,7 +174,7 @@ export interface TgpuRenderCommands {
  * Call `finish()` to obtain a {@link GPURenderBundle}, replayable in a render
  * pass via {@link TgpuRenderPass.executeBundles}.
  */
-export interface TgpuRenderBundleEncoder extends TgpuRenderCommands {
+export interface TgpuRenderBundleEncoder extends TgpuRenderCommands, TgpuNamable {
   readonly [$internal]: RenderPassInternals<GPURenderBundleEncoder>;
   readonly resourceType: 'render-bundle-encoder';
 
@@ -169,7 +188,7 @@ export interface TgpuRenderBundleEncoder extends TgpuRenderCommands {
  *
  * Call `end()` when done recording.
  */
-export interface TgpuRenderPass extends TgpuRenderCommands {
+export interface TgpuRenderPass extends TgpuRenderCommands, TgpuNamable {
   readonly [$internal]: RenderPassInternals<GPURenderPassEncoder>;
   readonly resourceType: 'render-pass';
 
@@ -189,9 +208,10 @@ export interface TgpuRenderPass extends TgpuRenderCommands {
 
   /**
    * Executes previously recorded {@link GPURenderBundle}s as part of this pass.
-   * As per the WebGPU spec, this resets the raw pass's pipeline, bind group
-   * and vertex/index buffer state. The state tracked by this typed pass is
-   * re-applied on the next draw.
+   * As per the WebGPU spec, this resets the raw pass's pipeline, bind group,
+   * vertex/index buffer and immediate data state. The state tracked by this
+   * typed pass (including values set via `setImmediates`) is re-applied on
+   * the next draw.
    */
   executeBundles(bundles: Iterable<GPURenderBundle>): void;
 
@@ -332,14 +352,23 @@ export function INTERNAL_createRenderBundleEncoder(
   );
 }
 
+export function INTERNAL_adoptRenderPass(
+  root: ExperimentalTgpuRoot,
+  rawPass: GPURenderPassEncoder,
+): TgpuRenderPass {
+  const adopted = new TgpuRenderPassImpl(root, rawPass, undefined);
+  adopted[$internal].state.rawAccessed = true;
+  return adopted;
+}
+
 export function INTERNAL_adoptRenderCommands(
   root: ExperimentalTgpuRoot,
   rawPass: GPURenderPassEncoder | GPURenderBundleEncoder,
 ): TgpuRenderCommands {
-  const adopted =
-    typeof (rawPass as GPURenderPassEncoder).executeBundles === 'function'
-      ? new TgpuRenderPassImpl(root, rawPass as GPURenderPassEncoder, undefined)
-      : new TgpuRenderCommandsImpl(root, rawPass as GPURenderBundleEncoder, undefined);
+  if (typeof (rawPass as GPURenderPassEncoder).executeBundles === 'function') {
+    return INTERNAL_adoptRenderPass(root, rawPass as GPURenderPassEncoder);
+  }
+  const adopted = new TgpuRenderCommandsImpl(root, rawPass as GPURenderBundleEncoder, undefined);
   adopted[$internal].state.rawAccessed = true;
   return adopted;
 }
@@ -378,7 +407,7 @@ class TgpuRenderCommandsImpl<
   }
 
   setPipeline(pipeline: TgpuRenderPipeline): void {
-    stampRenderPipeline(this[$internal].state, pipeline);
+    selectPipeline(this[$internal].state, pipeline);
   }
 
   setBindGroup<Entries extends Record<string, TgpuLayoutEntry | null>>(
@@ -408,6 +437,13 @@ class TgpuRenderCommandsImpl<
     const { state } = this[$internal];
     state.indexBuffer = { buffer, indexFormat, offsetBytes: offset, sizeBytes: size };
     state.version++;
+  }
+
+  setImmediates<T extends AnyWgslData>(
+    immediate: TgpuImmediateVar<T>,
+    value: InferInput<T> | ArrayBuffer | ArrayBufferView,
+  ): void {
+    this[$internal].state.immediates.set(immediate, value);
   }
 
   draw(
@@ -461,6 +497,12 @@ class TgpuRenderCommandsImpl<
     );
 
     this.#emit(true, (rawPass) => rawPass.drawIndexedIndirect(rawBuffer, offset));
+  }
+
+  $name(label: string): this {
+    setName(this, label);
+    this[$internal].rawPass.label = label;
+    return this;
   }
 }
 
@@ -518,6 +560,7 @@ class TgpuRenderPassImpl
     const internals = this[$internal];
     internals.rawPass.executeBundles(bundles);
     internals.appliedVersion = undefined;
+    internals.state.immediates.invalidate();
   }
 
   end(): void {

@@ -51,13 +51,15 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
   </TabItem>
 </Tabs>
 
-After installing the package, the exported plugin needs to be included in the list of plugins in the bundler config.
+After installing the package, add the plugin to your bundler config or register it
+with your runtime using one of the setups below.
 
 ## Supported bundlers
 
 The plugin was built using [unplugin](https://unplugin.unjs.io/), which allows it to be used with a variety of bundlers.
 Currently, the package exports plugins for the following ones: _esbuild_, _farm_, _rolldown_, _rollup_, _rspack_, _vite_, _webpack_.
-Apart from the tools supported by _unplugin_, a _babel_ plugin was also created.
+Apart from the tools supported by _unplugin_, the package also includes a _babel_ plugin, a _bun_ plugin,
+and module hooks for [Node.js and Deno](#nodejs-and-deno).
 
 :::caution
 The _babel_ and _vite_/_rollup_ plugins are the ones that are actively being maintained and tested by the TypeGPU team,
@@ -87,20 +89,106 @@ module.exports = (api) => {
 };
 ```
 
+## Node.js and Deno
+
+Node.js 22.15+ and Deno 2.8+ support synchronous module hooks, so TypeScript shaders
+can be transformed without a bundler. `unplugin-typegpu/node` exports the installer;
+`unplugin-typegpu/deno` is an alias for the same function.
+
+```js title="preload.mjs"
+import install from 'unplugin-typegpu/node';
+
+const hooks = install(); // Accepts the plugin options below.
+```
+
+```sh
+# Node.js
+node --import ./preload.mjs main.ts
+
+# Deno
+deno run --import ./preload.mjs main.ts
+```
+
+The hooks transform subsequently loaded `.ts`, `.js`, `.mts`, `.mjs`, `.cts`, and
+`.cjs` modules, including CommonJS modules loaded with `require()`.
+Deno also handles `.jsx` and `.tsx` files. Node.js needs an additional JSX loader
+for these files: the TypeGPU plugin transforms shaders but does not compile JSX.
+Node.js's [native TypeScript support](https://nodejs.org/api/typescript.html)
+handles erasable syntax by default and does not use `tsconfig.json`.
+Call `hooks.deregister()` to remove the hooks.
+
+You can also call `install()` directly in your entry module, followed by
+`await import('./main.ts')`. Use a dynamic import in that case: static imports in
+the module calling `install()` are loaded before the hooks are installed.
+Already loaded modules are not transformed retroactively.
+
+See the [Node.js module hooks documentation](https://nodejs.org/api/module.html#moduleregisterhooksoptions)
+and [Deno loader hooks documentation](https://docs.deno.com/runtime/reference/loader_hooks/)
+for more about runtime hooks.
+
+## Bun
+
+Register the Bun plugin in a preload module so it runs before your application is loaded:
+
+```ts title="preload.ts"
+import { plugin } from 'bun';
+import typegpu from 'unplugin-typegpu/bun';
+
+await plugin(typegpu());
+```
+
+```sh
+bun --preload ./preload.ts main.ts
+```
+
+Alternatively, configure the preload in `bunfig.toml` and run `bun main.ts`:
+
+```toml title="bunfig.toml"
+preload = ["./preload.ts"]
+
+# Also register the plugin when running `bun test`.
+[test]
+preload = ["./preload.ts"]
+```
+
+For bundling, pass the plugin directly to `Bun.build`:
+
+```ts title="build.ts"
+import typegpu from 'unplugin-typegpu/bun';
+
+await Bun.build({
+  entrypoints: ['./main.ts'],
+  outdir: './dist',
+  plugins: [typegpu()],
+});
+```
+
+The Bun plugin accepts a single regular expression for `include`; arrays, glob
+patterns, and `exclude` are unsupported. By default, it skips files without `typegpu`,
+`tgpu`, or a `'use gpu'` directive. Set `earlyPruning: false` to disable this optimization.
+
 ## Plugin options
 
 ```ts
 interface Options {
-  /** @default [/\.m?[jt]sx?$/] */
-  include?: FilterPattern;
+  /** @default /\.m?[jt]sx?(?:\?.*)?$/ */
+  include?: FilterPattern | undefined;
   /** @default undefined */
-  exclude?: FilterPattern;
+  exclude?: FilterPattern | undefined;
   /** @default undefined */
   enforce?: 'post' | 'pre' | undefined;
   /** @default undefined */
-  forceTgpuAlias?: string;
+  forceTgpuAlias?: string | undefined;
   /** @default true */
-  autoNamingEnabled?: boolean;
+  autoNamingEnabled?: boolean | undefined;
+
+  /**
+   * Obfuscate the generated AST.
+   * This results in obfuscation of the generated WGSL, and in smaller bundle sizes.
+   *
+   * @default false
+   */
+  unstable_obfuscate?: boolean | undefined;
 
   /**
    * Skipping files that don't contain 'typegpu', 'tgpu' or 'use gpu'.
@@ -113,11 +201,18 @@ interface Options {
 }
 ```
 
+Every option also accepts an explicit `undefined`, which means the same as leaving it out,
+so `{ include: condition ? pattern : undefined }` falls back to the default pattern.
+
 The plugin accepts the standard `unplugin` options, that make it possible to customize which files are to be processed ([include/exclude](https://rolldown.rs/guide/plugin-development#plugin-hook-filters) patterns),
 or [enforce](https://vite.dev/guide/api-plugin.html#plugin-ordering) the order in which the plugin is run in regards to other plugins.
+The Node.js and Deno hooks default `include` to `/\.[cm]?[jt]sx?$/`, so that CommonJS modules are transformed as well.
 
 The custom _forceTgpuAlias_ option allows specifying the name of _tgpu_ object imported from `typegpu`.
 It is only useful in a handful of custom scenarios, when the name cannot be retrieved by the plugin automatically from the import statement.
+
+The _unstable_obfuscate_ option shortens identifiers in the generated WGSL, see [Minifying & Obfuscating Shaders](/TypeGPU/advanced/minifying-shaders) for details.
+It requires `autoNamingEnabled: false`.
 
 ## Further reading
 

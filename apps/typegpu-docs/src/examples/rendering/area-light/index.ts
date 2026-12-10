@@ -1,10 +1,11 @@
-import { d, std, tgpu } from 'typegpu';
-import { Camera, setupOrbitCamera } from '../../common/setup-orbit-camera.ts';
+import { common, d, std, tgpu } from 'typegpu';
+import { setupOrbitCamera } from '../../common/setup-orbit-camera.ts';
 import { defineControls } from '../../common/defineControls.ts';
 import { BAKE_WORKGROUP_SIZE, SCENE_VERTICES, bakeScene } from './geometry.ts';
 import { LTC_1, LTC_2 } from './ltcTables.ts';
 import { initialLights } from './scene.ts';
 import {
+  Camera,
   LIGHT_COUNT,
   Lights,
   RenderParams,
@@ -101,7 +102,7 @@ const scenePipeline = root
       'use gpu';
       const camera = sceneLayout.$.camera;
       return {
-        $position: camera.projection * camera.view * d.vec4f(position, 1),
+        $position: camera.viewProjection * d.vec4f(position, 1),
         worldPos: position,
         normal,
         albedo,
@@ -147,14 +148,8 @@ const { cleanupCamera } = setupOrbitCamera(
     minZoom: 1.8,
     maxZoom: 14,
   },
-  (updates) => cameraUniform.patch(updates),
+  (state) => cameraUniform.write(state),
 );
-
-const resizeObserver = new ResizeObserver(() => {
-  destroyRenderTargets(targets);
-  targets = createRenderTargets();
-});
-resizeObserver.observe(canvas);
 
 let animationFrameId: number;
 
@@ -212,12 +207,8 @@ function updateDisco(time: number) {
   }
 }
 
-function render(time: number) {
-  updateDisco(time);
-  previousFrameTime = time;
-  paramsUniform.patch({ time: time * 0.001 });
-
-  const encoder = root['~unstable'].createCommandEncoder();
+function render() {
+  const encoder = root.createCommandEncoder();
   const pass = encoder.beginRenderPass({
     colorAttachments: [
       {
@@ -239,11 +230,29 @@ function render(time: number) {
 
   pass.end();
   encoder.submit();
-
-  animationFrameId = requestAnimationFrame(render);
 }
 
-animationFrameId = requestAnimationFrame(render);
+function frame(time: number) {
+  updateDisco(time);
+  previousFrameTime = time;
+  paramsUniform.patch({ time: time * 0.001 });
+
+  render();
+
+  animationFrameId = requestAnimationFrame(frame);
+}
+
+animationFrameId = requestAnimationFrame(frame);
+
+const autoResizer = common.attachAutoResizer({
+  root,
+  canvas,
+  onResize() {
+    destroyRenderTargets(targets);
+    targets = createRenderTargets();
+    render();
+  },
+});
 
 const LIGHTS = [
   { name: 'key', maxIntensity: 12 },
@@ -296,7 +305,7 @@ export const controls = defineControls({
 export function onCleanup() {
   cancelAnimationFrame(animationFrameId);
   cleanupCamera();
-  resizeObserver.disconnect();
+  autoResizer.detach();
   destroyRenderTargets(targets);
   root.destroy();
 }

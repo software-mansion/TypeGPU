@@ -1,3 +1,4 @@
+import { isWgslBuffer, type WgslBuffer } from '../data/buffer.ts';
 import { UnknownData } from '../data/dataTypes.ts';
 import { undecorate } from '../data/dataTypes.ts';
 import { derefSnippet, RefOperator } from '../data/ref.ts';
@@ -22,15 +23,18 @@ import { invariant, WgslTypeError } from '../errors.ts';
 import { getName } from '../shared/meta.ts';
 import { safeStringify } from '../shared/stringify.ts';
 import { assertExhaustive } from '../shared/utilityTypes.ts';
+import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
 import type { ResolutionCtx } from '../types.ts';
 import { accessStructProp } from './accessStructProp.ts';
+import { stringifySnippet } from './stringifySnippet.ts';
 
-type ConversionAction = 'ref' | 'deref' | 'cast' | 'none';
+type ConversionAction = 'ref' | 'deref' | 'cast' | 'abstract-cast' | 'none';
 
 type ConversionRankInfo =
   | { rank: number; action: 'cast'; targetType: BaseData }
-  | { rank: number; action: Exclude<ConversionAction, 'cast'> };
+  | { rank: number; action: 'abstract-cast'; targetType: BaseData }
+  | { rank: number; action: Exclude<ConversionAction, 'cast' | 'abstract-cast'> };
 
 const INFINITE_RANK: ConversionRankInfo = {
   rank: Number.POSITIVE_INFINITY,
@@ -40,6 +44,17 @@ const INFINITE_RANK: ConversionRankInfo = {
 function getAutoConversionRank(src: BaseData, dest: BaseData): ConversionRankInfo {
   const trueSrc = undecorate(src);
   const trueDst = undecorate(dest);
+
+  if (
+    isPtr(trueSrc) &&
+    isPtr(trueDst) &&
+    isWgslBuffer(trueSrc.inner) &&
+    isWgslBuffer(trueDst.inner)
+  ) {
+    return fitsBufferParameter(trueSrc.inner, trueDst.inner)
+      ? { rank: 0, action: 'none' }
+      : INFINITE_RANK;
+  }
 
   if (trueSrc.type === trueDst.type) {
     if (trueSrc.type === 'struct' && trueSrc !== trueDst) {
@@ -54,8 +69,8 @@ function getAutoConversionRank(src: BaseData, dest: BaseData): ConversionRankInf
   }
 
   if (trueSrc.type === 'abstractInt') {
-    if (trueDst.type === 'i32') return { rank: 3, action: 'none' };
-    if (trueDst.type === 'u32') return { rank: 4, action: 'none' };
+    if (trueDst.type === 'i32') return { rank: 3, action: 'abstract-cast', targetType: dest };
+    if (trueDst.type === 'u32') return { rank: 4, action: 'abstract-cast', targetType: dest };
     if (trueDst.type === 'abstractFloat') return { rank: 5, action: 'none' };
     if (trueDst.type === 'f32') return { rank: 6, action: 'none' };
     if (trueDst.type === 'f16') return { rank: 7, action: 'none' };
@@ -81,6 +96,10 @@ function getAutoConversionRank(src: BaseData, dest: BaseData): ConversionRankInf
   }
 
   return INFINITE_RANK;
+}
+
+function fitsBufferParameter(src: WgslBuffer, dest: WgslBuffer): boolean {
+  return dest.byteSize === 0 || (src.byteSize !== 0 && dest.byteSize <= src.byteSize);
 }
 
 function getImplicitConversionRank(src: BaseData, dest: BaseData): ConversionRankInfo {
@@ -144,7 +163,34 @@ function getImplicitConversionRank(src: BaseData, dest: BaseData): ConversionRan
   return INFINITE_RANK;
 }
 
+/**
+ * Conversion ranks only depend on immutable facts about the two schemas (their type tags,
+ * identity, inner types and pointer flags), so they're computed once per pair. Callers must
+ * treat the returned info as read-only.
+ */
+const autoRankCache = new WeakMap<BaseData, WeakMap<BaseData, ConversionRankInfo>>();
+const implicitRankCache = new WeakMap<BaseData, WeakMap<BaseData, ConversionRankInfo>>();
+
 function getConversionRank(
+  src: BaseData,
+  dest: BaseData,
+  allowImplicit: boolean,
+): ConversionRankInfo {
+  const cache = allowImplicit ? implicitRankCache : autoRankCache;
+  let byDest = cache.get(src);
+  if (!byDest) {
+    byDest = new WeakMap();
+    cache.set(src, byDest);
+  }
+  let rank = byDest.get(dest);
+  if (!rank) {
+    rank = computeConversionRank(src, dest, allowImplicit);
+    byDest.set(dest, rank);
+  }
+  return rank;
+}
+
+function computeConversionRank(
   src: BaseData,
   dest: BaseData,
   allowImplicit: boolean,
@@ -192,10 +238,11 @@ function findBestType(
         break;
       }
       details.push(conversion);
-      if (conversion.action === 'cast') {
+      if (conversion.action === 'cast' || conversion.action === 'abstract-cast') {
         destType = conversion.targetType;
       }
     }
+    // Ties keep the earlier candidate, so callers order their target types by preference.
     if (sum < (bestResult?.sum ?? Number.POSITIVE_INFINITY)) {
       bestResult = { type: destType, details, sum };
     }
@@ -206,7 +253,7 @@ function findBestType(
   const actions: ConversionResultAction[] = bestResult.details.map((detail, index) => ({
     sourceIndex: index,
     action: detail.action,
-    ...(detail.action === 'cast' && {
+    ...((detail.action === 'cast' || detail.action === 'abstract-cast') && {
       targetType: detail.targetType as U32 | F32 | I32 | F16,
     }),
   }));
@@ -244,6 +291,7 @@ function applyActionToSnippet(
   snippet: Snippet,
   action: ConversionResultAction,
   targetType: BaseData,
+  verbose: boolean,
 ): Snippet {
   if (action.action === 'none') {
     if (targetType === snippet.dataType) {
@@ -263,6 +311,17 @@ function applyActionToSnippet(
       );
     case 'deref':
       return derefSnippet(snippet);
+    case 'abstract-cast':
+      const converted = schemaCallWrapperGPU(ctx, targetType, snippet);
+
+      if (DEV && verbose && converted.value !== snippet.value) {
+        logger.warn(
+          'implicit-conversion',
+          `Implicit abstract conversion from ${stringifySnippet(snippet)}: ${safeStringify(snippet.dataType)} to ${safeStringify(targetType)} changes the value to ${stringifySnippet(converted)}. Use an explicit conversion if this behavior is intended.`,
+        );
+      }
+
+      return converted;
     case 'cast': {
       if (isWgslStruct(snippet.dataType) && isWgslStruct(targetType)) {
         const typeName = getName(snippet.dataType) ?? '<unnamed>';
@@ -309,6 +368,7 @@ function applyActionToSnippet(
 
 /**
  * Unifies input types to a common type.
+ * Ties between equally good `restrictTo` candidates go to the one listed first.
  */
 export function unify<T extends (BaseData | UnknownData)[] | []>(
   inTypes: T,
@@ -331,6 +391,7 @@ export function unify<T extends (BaseData | UnknownData)[] | []>(
 /**
  * Unifies input types to a common type.
  * Unlike `unify`, it does not allow implicit conversions.
+ * Ties between equally good `restrictTo` candidates go to the one listed first.
  */
 export function unifyStrict<T extends (BaseData | UnknownData)[] | []>(
   inTypes: T,
@@ -377,11 +438,11 @@ export function convertToCommonType<T extends Snippet[]>(
     return undefined;
   }
 
-  if (verbose && conversion.hasImplicitConversions) {
+  if (DEV && verbose && conversion.hasImplicitConversions) {
     logger.warn(
       'implicit-conversion',
       `Implicit conversions from [\n${values
-        .map((v) => `  ${ctx.resolveSnippet(v).value}: ${safeStringify(v.dataType)}`)
+        .map((v) => `  ${stringifySnippet(v)}: ${safeStringify(v.dataType)}`)
         .join(',\n')}\n] to ${conversion.targetType.type} are supported, but not recommended.
 Consider using explicit conversions instead.`,
     );
@@ -390,7 +451,7 @@ Consider using explicit conversions instead.`,
   return values.map((value, index) => {
     const action = conversion.actions[index];
     invariant(action, 'Action should not be undefined');
-    return applyActionToSnippet(ctx, value, action, conversion.targetType);
+    return applyActionToSnippet(ctx, value, action, conversion.targetType, verbose);
   }) as T;
 }
 
@@ -423,7 +484,7 @@ export function tryConvertSnippet(
   }
 
   throw new WgslTypeError(
-    `Cannot convert value of type '${String(
+    `Cannot convert '${stringifySnippet(snippet)}' of type '${String(
       dataType,
     )}' to any of the target types: [${targets.map((t) => t.type).join(', ')}]`,
   );

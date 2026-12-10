@@ -35,6 +35,15 @@ function attachPromiseStatus<T>(
   }
 }
 
+// Lets React's `use` read a settled promise synchronously, without suspending
+function markFulfilled<T>(promise: PromiseLike<T>, value: T) {
+  Object.assign(promise, { status: 'fulfilled', value });
+}
+
+function markRejected(promise: PromiseLike<unknown>, reason: unknown) {
+  Object.assign(promise, { status: 'rejected', reason });
+}
+
 const use =
   React.use ||
   // A shim for older React versions
@@ -64,11 +73,15 @@ type RootContextPendingResult = {
 };
 type RootContextFulfilledResult = {
   status: 'fulfilled';
-  promise?: Promise<TgpuRoot> | undefined;
-  settledPromise?: Promise<PromiseSettledResult<TgpuRoot>> | undefined;
+  promise: Promise<TgpuRoot>;
+  settledPromise: Promise<PromiseSettledResult<TgpuRoot>>;
   value: TgpuRoot;
 };
-type RootContextRejectedResult = { status: 'rejected'; reason: unknown };
+type RootContextRejectedResult = {
+  status: 'rejected';
+  reason: unknown;
+  settledPromise: Promise<PromiseSettledResult<TgpuRoot>>;
+};
 
 type RootContextResult =
   | RootContextPendingResult
@@ -92,14 +105,19 @@ class OwnRootContext implements RootContext {
   initOrGetRoot(): RootContextResult {
     if (this.#destroyed) {
       console.warn(`[@typegpu/react]: Tried to init an already destroyed root.`);
-      return { status: 'rejected', reason: new Error('Already destroyed') };
+      const reason = new Error('Already destroyed');
+      const settled = { status: 'rejected' as const, reason };
+      const settledPromise = Promise.resolve(settled);
+      markFulfilled(settledPromise, settled);
+      return { status: 'rejected', reason, settledPromise };
     }
 
     if (!this.#result) {
       const promise = tgpu.init(this.#options).then(
         (root) => {
+          markFulfilled(promise, root);
+          markFulfilled(settledPromise, { status: 'fulfilled', value: root });
           if (this.#destroyed) {
-            root.destroy();
             this.#result = undefined;
           } else {
             this.#result = { status: 'fulfilled', promise, settledPromise, value: root };
@@ -108,12 +126,14 @@ class OwnRootContext implements RootContext {
           return root;
         },
         (reason) => {
-          this.#result = { status: 'rejected', reason };
+          markRejected(promise, reason);
+          markFulfilled(settledPromise, { status: 'rejected', reason });
+          this.#result = { status: 'rejected', reason, settledPromise };
           throw reason;
         },
       );
 
-      const settledPromise = promise.then(
+      const settledPromise: Promise<PromiseSettledResult<TgpuRoot>> = promise.then(
         (value) => ({ status: 'fulfilled' as const, value }),
         (reason) => ({ status: 'rejected' as const, reason }),
       );
@@ -130,19 +150,24 @@ class OwnRootContext implements RootContext {
 
   unmount(): void {
     this.#destroyed = true;
-
-    if (this.#result?.status === 'fulfilled') {
-      this.#result.value.destroy();
-    }
+    // The root is intentionally not destroyed. Canvas contexts from the unmounted tree can stay
+    // configured with its device until they're garbage collected, and releasing a surface
+    // configured on a destroyed device crashes some implementations (e.g. Dawn on Vulkan).
+    // The device gets released once it's no longer referenced.
     this.#result = undefined;
   }
 }
 
 class ExistingRootContext implements RootContext {
-  result: { status: 'fulfilled'; value: TgpuRoot };
+  result: RootContextFulfilledResult;
 
   constructor(root: TgpuRoot) {
-    this.result = { status: 'fulfilled', value: root };
+    const promise = Promise.resolve(root);
+    markFulfilled(promise, root);
+    const settled = { status: 'fulfilled' as const, value: root };
+    const settledPromise = Promise.resolve(settled);
+    markFulfilled(settledPromise, settled);
+    this.result = { status: 'fulfilled', value: root, promise, settledPromise };
   }
 
   initOrGetRoot(): RootContextResult {
@@ -245,10 +270,9 @@ export function useRoot(): TgpuRoot {
   if (result.status === 'rejected') {
     throw result.reason as Error;
   }
-  // Making sure to `use` the promise again after the component unsuspends and it's already
-  // been fulfilled, and to return the value outright if there was no promise to suspend on
-  // before. This allows React to verify that hooks have run in the same order across renders.
-  return result.promise ? use(result.promise) : (result as RootContextFulfilledResult).value;
+
+  // Always call `use`: refs are lost when a component suspends before its first commit
+  return use(result.promise);
 }
 
 /**
@@ -262,18 +286,7 @@ export function useRootOrError():
 
   const context = useContext(rootContext) ?? globalRootContextValue;
 
-  const result = context.initOrGetRoot();
-
-  if (result.status === 'rejected') {
-    return { status: 'rejected', reason: result.reason };
-  }
-
-  // Making sure to `use` the promise again after the component unsuspends and it's already
-  // been fulfilled, and to return the value outright if there was no promise to suspend on
-  // before. This allows React to verify that hooks have run in the same order across renders.
-  return result.settledPromise
-    ? use(result.settledPromise)
-    : { status: 'fulfilled', value: (result as RootContextFulfilledResult).value };
+  return use(context.initOrGetRoot().settledPromise);
 }
 
 /**

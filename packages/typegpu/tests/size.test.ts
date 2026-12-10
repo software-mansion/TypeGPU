@@ -95,4 +95,58 @@ describe('d.size', () => {
       }>
     >();
   });
+
+  it('rejects @size on a runtime-sized array', () => {
+    expect(() => d.size(16, d.arrayOf(d.u32, 0))).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Cannot apply @size to a runtime sized schemas.]`,
+    );
+  });
+
+  it('rejects @size on a runtime-sized struct', () => {
+    expect(() =>
+      d.size(16, d.struct({ a: d.u32, b: d.arrayOf(d.u32, 0) })),
+    ).toThrowErrorMatchingInlineSnapshot(`[Error: Cannot apply @size to a runtime sized schemas.]`);
+  });
+
+  it('rejects @size on a decorated runtime-sized array', () => {
+    expect(() => d.size(16, d.align(16, d.arrayOf(d.u32, 0)))).toThrow(
+      'Cannot apply @size to a runtime sized schemas.',
+    );
+  });
+
+  it('rejects @size on a decorated runtime-sized struct', () => {
+    expect(() =>
+      d.size(16, d.align(16, d.struct({ a: d.u32, b: d.arrayOf(d.u32, 0) }))),
+    ).toThrowErrorMatchingInlineSnapshot(`[Error: Cannot apply @size to a runtime sized schemas.]`);
+  });
+
+  it('rejects @size on a runtime-sized unstruct', () => {
+    expect(() =>
+      d.size(16, d.unstruct({ a: d.u32, b: d.arrayOf(d.u32, 0) })),
+    ).toThrowErrorMatchingInlineSnapshot(`[Error: Cannot apply @size to a runtime sized schemas.]`);
+  });
+
+  it('rejects @size on a decorated runtime-sized unstruct', () => {
+    expect(() =>
+      d.size(16, d.align(16, d.unstruct({ a: d.u32, b: d.align(16, d.arrayOf(d.u32, 0)) }))),
+    ).toThrow('Cannot apply @size to a runtime sized schemas.');
+  });
+
+  it('allows @size on disarrays and unstructs', () => {
+    const Schema = d.unstruct({
+      a: d.size(16, d.disarrayOf(d.u32, 2)),
+      b: d.size(8, d.unstruct({ x: d.u32 })),
+      c: d.u32,
+    });
+
+    expect(d.sizeOf(Schema)).toBe(28);
+  });
+
+  it('allows @size on empty disarrays and unstructs', () => {
+    const EmptyDisarray = d.size(16, d.disarrayOf(d.u32, 0));
+    const Unstruct = d.size(16, d.unstruct({ a: d.u32, b: d.disarrayOf(d.u32, 0) }));
+
+    expect(d.sizeOf(EmptyDisarray)).toBe(16);
+    expect(d.sizeOf(Unstruct)).toBe(16);
+  });
 });

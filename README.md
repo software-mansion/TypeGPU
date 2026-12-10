@@ -67,6 +67,7 @@ root.createGuardedComputePipeline(main).dispatchThreads();
 - [:jigsaw: TypeGPU as a piece of the puzzle](#jigsaw-typegpu-as-a-piece-of-the-puzzle)
 - [:book: TypeGPU for libraries](#book-typegpu-for-libraries)
 - [Documentation](#documentation)
+- [Coding agents](#coding-agents)
 - [What's next?](#whats-next)
 - [Projects using TypeGPU](#projects-using-typegpu)
 - [Repository structure](#repository-structure)
@@ -180,6 +181,15 @@ utilities!
 We created a set of guides and tutorials to get you up and running fast. Check
 out our [Official Docs](https://docs.swmansion.com/TypeGPU/getting-started)!
 
+## Coding agents
+
+The `typegpu` package ships a skill for AI coding agents in
+`node_modules/typegpu/skills/typegpu/`, matching the installed version. Projects
+created with `npx typegpu@latest` get a short TypeGPU section in `AGENTS.md` and
+`CLAUDE.md` that points agents at it. To add that section to an existing
+project, or to install the skill into an agent's skill folder instead, see the
+[AI Tools guide](https://docs.swmansion.com/TypeGPU/tooling/ai-tools).
+
 ## What's next?
 
 - [Join the Software Mansion Community Discord](https://discord.gg/8jpfgDqPcM)
@@ -191,6 +201,8 @@ out our [Official Docs](https://docs.swmansion.com/TypeGPU/getting-started)!
 
 Libraries:
 
+- [Redraw](https://wcandillon.github.io/redraw/) - a 2D graphics library built
+  on top of WebGPU, with support for vector feathering and advanced vector-based effects.
 - [Vivarium](https://github.com/WonderYard/vivarium) - Modern, intuitive,
   WebGPU-powered toolkit for creating your own cellular automata
 - [wayfare](https://github.com/iwoplaza/wayfare) - A modular game engine built
@@ -203,14 +215,24 @@ Libraries:
 - [fisheye.js](https://github.com/GyeongHoKim/fisheye.js/tree/main) - A
   JavaScript library for correcting fisheye, or barrel distortion, in images in
   the browser
+- [@pmndrs/glyph](https://github.com/pmndrs/glyph) - A typography engine for web
+  graphics, with font baking, Unicode shaping, paragraph layout and batched text
+  rendering
 
 Apps:
 
+- [Screen Studio](https://screen.studio/) - macOS screen recorder with automatic
+  zoom and smooth animations for product demos, tutorials, and social media videos.
+- [Shaders v3](https://shaders.com/updates/introducing-shaders-v3) - A visual
+  design platform for creating production-ready WebGPU effects
 - [ComfyUI](https://www.comfy.org/) - An open-source tool for creating
   generative AI
-- [Chaos Master](https://chaos-master.vercel.app) by deluksic & Komediruzecki
-- [Visual timer: Calm Jar](https://apps.apple.com/us/app/visual-timer-calm-jar/id6741375962)
-  by Nathan Schmidt
+- [Lumen Apeiron](https://lumenapeiron.com/) by deluksic & Komediruzecki
+- Bone Tide ([Web](https://reczkok.github.io/typegpu-adventure/))
+  ([App Store](https://apps.apple.com/pl/app/bone-tide-horde-survival/id6791994827))
+  ([Google Play](https://play.google.com/store/apps/details?id=com.swmansion.bonetide)) -
+  A horde survival game by Konrad Reczko
+- [GFX Computer](https://gfx.computer/) - A WebMCP-enabled video editor, powered by TypeGPU
 
 Demos:
 
@@ -273,8 +295,7 @@ can help you build your next dream product –
 
 <!-- automd:contributors author="software-mansion" -->
 
-Made by [@software-mansion](https://github.com/software-mansion) and
-[community](https://github.com/software-mansion/TypeGPU/graphs/contributors) 💛
+Made by [@software-mansion](https://github.com/software-mansion) and [community](https://github.com/software-mansion/TypeGPU/graphs/contributors) 💛
 <br><br>
 <a href="https://github.com/software-mansion/TypeGPU/graphs/contributors">
 <img src="https://contrib.rocks/image?repo=software-mansion/TypeGPU" />

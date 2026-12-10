@@ -614,10 +614,10 @@ describe('TGSL tgpu.fn function', () => {
     });
 
     expect(tgpu.resolve([addOnes])).toMatchInlineSnapshot(`
-      "fn addOnes(ptr: ptr<storage, vec3f, read_write>) {
-        (*ptr).x += 1f;
-        (*ptr).y += 1f;
-        (*ptr).z += 1f;
+      "fn addOnes(ptr_1: ptr<storage, vec3f, read_write>) {
+        (*ptr_1).x += 1f;
+        (*ptr_1).y += 1f;
+        (*ptr_1).z += 1f;
       }"
     `);
 
@@ -628,10 +628,10 @@ describe('TGSL tgpu.fn function', () => {
     };
 
     expect(tgpu.resolve([callAddOnes])).toMatchInlineSnapshot(`
-      "fn addOnes(ptr: ptr<storage, vec3f, read_write>) {
-        (*ptr).x += 1f;
-        (*ptr).y += 1f;
-        (*ptr).z += 1f;
+      "fn addOnes(ptr_1: ptr<storage, vec3f, read_write>) {
+        (*ptr_1).x += 1f;
+        (*ptr_1).y += 1f;
+        (*ptr_1).z += 1f;
       }
 
       fn callAddOnes() {
@@ -854,7 +854,7 @@ describe('tgpu.fn called top-level', () => {
 
     expect(() => foo()).toThrowErrorMatchingInlineSnapshot(`
       [Error: Execution of the following tree failed:
-      - fn:foo: Cannot access buffer:uniform. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation]
+      - fn:foo: Cannot access buffer:uniform. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call]
     `);
   });
 });
@@ -1125,7 +1125,7 @@ describe('tgsl fn when using plugin', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:f
-      - fn*:f(): 'a = 2' is invalid, because the left side is defined outside of the shader, and therefore is immutable during its execution. Try using tgpu.privateVar or buffers.]
+      - fn*:f(): 'a = 2' is invalid, because the left side is immutable during shader execution. Try using tgpu.privateVar or buffers.]
     `);
   });
 
@@ -1141,7 +1141,7 @@ describe('tgsl fn when using plugin', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:f
-      - fn*:f(): 'a++' is invalid, because the left side is defined outside of the shader, and therefore is immutable during its execution. Try using tgpu.privateVar or buffers.]
+      - fn*:f(): 'a++' is invalid, because the left side is immutable during shader execution. Try using tgpu.privateVar or buffers.]
     `);
   });
 
@@ -1272,7 +1272,7 @@ describe('string injection', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:fn
-      - fn*:fn(): Strings cannot be injected into WGSL directly (tried to inject 'call()'). Look for TypeGPU APIs that cover your use-case, or resort to using tgpu['~unstable'].rawCodeSnippet for raw code injection.]
+      - fn*:fn(): Expression statements like 'call;' are forbidden in WGSL. Remove the statement, or use the result in code (for example, assign it to a variable).]
     `);
   });
 
@@ -1312,23 +1312,6 @@ describe('string injection', () => {
 });
 
 describe('nulls in TGSL', () => {
-  it('throws when assigning to a variable', () => {
-    const myFn = () => {
-      'use gpu';
-      const a = null;
-    };
-
-    expect(() => tgpu.resolve([myFn])).toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - fn*:myFn
-      - fn*:myFn(): 'const a = null' is invalid, cannot determine WGSL type of 'null'
-      -----
-      - Try using or defining a schema that matches your desired value the most, and wrap the value with it: 'const a = Schema(null)'
-      -----]
-    `);
-  });
-
   it('allows comptime usage', () => {
     let externalNum: number | null;
     const myFn = () => {

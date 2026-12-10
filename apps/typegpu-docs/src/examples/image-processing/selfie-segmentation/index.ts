@@ -1,5 +1,5 @@
 import { tgpu, common, d, std } from 'typegpu';
-import type { TgpuBindGroup } from 'typegpu';
+import type { TgpuBindGroup, TgpuCommandEncoder } from 'typegpu';
 import { defineControls } from '../../common/defineControls.ts';
 import {
   FrameCropParams,
@@ -18,8 +18,18 @@ import {
 const root = await tgpu.init();
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const context = root.configureContext({ canvas });
-
 const video = document.querySelector('video') as HTMLVideoElement;
+
+const autoResizer = common.attachAutoResizer({
+  root,
+  canvas,
+  onResize() {
+    // Keeping the aspect ratio 1:1
+    const size = Math.min(canvas.width, canvas.height);
+    canvas.width = size;
+    canvas.height = size;
+  },
+});
 
 const sampler = root.createSampler({
   magFilter: 'linear',
@@ -137,13 +147,13 @@ function processVideoFrame(_: number, metadata: VideoFrameCallbackMetadata) {
   }
   const crop = squareCrop(metadata.width, metadata.height, uvTransform);
   const externalTexture = root.device.importExternalTexture({ source: video });
-  const encoder = root.device.createCommandEncoder();
+  const encoder = root.createCommandEncoder();
   const pass = encoder.beginComputePass();
   inference.encodeVideoFrame(pass, externalTexture, crop);
   postProcessor.encode(pass, externalTexture, crop, canvas, postProcessProfile);
   pass.end();
   renderComposite(encoder, externalTexture, postProcessor.maskView, crop);
-  root.device.queue.submit([encoder.finish()]);
+  encoder.submit();
 
   videoFrameCallbackId = video.requestVideoFrameCallback(processVideoFrame);
 }
@@ -151,7 +161,7 @@ function processVideoFrame(_: number, metadata: VideoFrameCallbackMetadata) {
 videoFrameCallbackId = video.requestVideoFrameCallback(processVideoFrame);
 
 function renderComposite(
-  encoder: GPUCommandEncoder,
+  encoder: TgpuCommandEncoder,
   externalTexture: GPUExternalTexture,
   maskTexture: SampledMaskView,
   crop: VideoFrameCrop,
@@ -196,6 +206,7 @@ export const controls = defineControls({
 
 export function onCleanup() {
   video.cancelVideoFrameCallback(videoFrameCallbackId);
+  autoResizer.detach();
   if (isIOS) {
     window.removeEventListener('orientationchange', setUVTransformForIOS);
   }

@@ -1,7 +1,13 @@
 import type { Snippet } from '../data/snippet.ts';
-import { $gpuValueOf, $internal, $ownSnippet, $resolve } from '../shared/symbols.ts';
+import {
+  $comptimeValueOf,
+  $gpuValueOf,
+  $internal,
+  $ownSnippet,
+  $resolve,
+} from '../shared/symbols.ts';
 import { valueProxyHandler } from '../core/valueProxyUtils.ts';
-import type { SimulationState } from '../types.ts';
+import { runtimeOnly } from '../types.ts';
 import { getExecMode } from '../execMode.ts';
 import { assertExhaustive } from '../shared/utilityTypes.ts';
 import type { makeResolvable } from './makeResolvable.ts';
@@ -39,6 +45,7 @@ export function makeDereferenceable<T extends makeResolvable.Resolvable, TValue>
             }
             return options.codegenMode.getBaseSnippet.apply(resource, [this]);
           },
+          [$comptimeValueOf]: runtimeOnly,
           [$resolve]: (ctx) => ctx.resolve(resource),
           toString: () => `${resource.toString()}.$`,
         },
@@ -55,13 +62,6 @@ export function makeDereferenceable<T extends makeResolvable.Resolvable, TValue>
         return this[$gpuValueOf];
       }
 
-      if (mode.type === 'simulate') {
-        if (options.simulateMode?.get) {
-          return options.simulateMode.get.apply(this, [mode]);
-        }
-        return options.normalMode.get.apply(this);
-      }
-
       if (mode.type === 'normal') {
         return options.normalMode.get.apply(this);
       }
@@ -76,18 +76,6 @@ export function makeDereferenceable<T extends makeResolvable.Resolvable, TValue>
           throw new Error(`'${this.toString()}' cannot be set in normal mode`);
         }
         options.normalMode.set.apply(this, [value]);
-        return;
-      }
-
-      if (mode.type === 'simulate') {
-        if (options.simulateMode?.set) {
-          options.simulateMode.set.apply(this, [mode, value]);
-        } else if (options.normalMode.set) {
-          // Falling back to the 'normal' set
-          options.normalMode.set.apply(this, [value]);
-        } else {
-          throw new Error(`'${this.toString()}' cannot be set in simulate mode`);
-        }
         return;
       }
 
@@ -129,10 +117,5 @@ export namespace makeDereferenceable {
            */
           getBaseSnippet(this: T, trackingProxy: TValue): Snippet;
         };
-    /** @deprecated 'simulate' mode is planned to be removed in the future */
-    simulateMode?: {
-      get?(this: T, state: SimulationState): TValue;
-      set?(this: T, state: SimulationState, value: TValue): void;
-    };
   }
 }

@@ -9,17 +9,14 @@ import { sdLine, sdRoundedBox2d } from '@typegpu/sdf';
 import { setupInput } from './input.ts';
 import { defineControls } from '../../common/defineControls.ts';
 
-const root = await tgpu.init({
-  device: { optionalFeatures: ['timestamp-query'] },
-});
-const hasTimestamp = root.enabledFeatures.has('timestamp-query');
+const root = await tgpu.init();
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
 
 let gameSize = 64;
 const gameSizeUniform = root.createUniform(d.u32, gameSize);
 const timeUniform = root.createUniform(d.f32, 0);
-const nearestSampler = root.device.createSampler({
+const nearestSampler = root.createSampler({
   magFilter: 'nearest',
   minFilter: 'nearest',
   addressModeU: 'repeat',
@@ -141,30 +138,14 @@ const handleDrawBitpacked = root.createGuardedComputePipeline((px, py) => {
   std.textureStore(computeLayout.$.next, d.vec2u(px, py), d.vec4u(result, 0, 0, 0));
 });
 
-const perf = { sum: 0, count: 0, window: 120 };
-
-function createPipeline(name: string, compute: TgpuComputeFn) {
-  const base = root.with(gameSizeAccessor, gameSizeUniform).createComputePipeline({ compute });
-
-  return !hasTimestamp
-    ? base
-    : base.withPerformanceCallback((start, end) => {
-        perf.sum += Number(end - start) / 1_000_00;
-        perf.count++;
-        if (perf.count >= perf.window) {
-          console.log(
-            `${name}: ${(perf.sum / perf.count).toFixed(3)}ms average over ${perf.window} frames`,
-          );
-          perf.sum = 0;
-          perf.count = 0;
-        }
-      });
+function createPipeline(compute: TgpuComputeFn) {
+  return root.with(gameSizeAccessor, gameSizeUniform).createComputePipeline({ compute });
 }
 
 const computePipelines = {
-  tiled: createPipeline('Tiled', tiledCompute),
-  naive: createPipeline('Naive', naiveCompute),
-  bitpacked: createPipeline('Bitpacked', bitpackedCompute),
+  tiled: createPipeline(tiledCompute),
+  naive: createPipeline(naiveCompute),
+  bitpacked: createPipeline(bitpackedCompute),
 };
 
 const sampleRegular = (sampleUv: d.v2f, gs: number): number => {
@@ -345,6 +326,16 @@ const stepOnce = (timestamp: number) => {
     );
 };
 
+function render() {
+  const chosenDisplayPipeline =
+    chosenPipeline === 'bitpacked' ? bitpackedDisplayPipeline : displayPipeline;
+
+  chosenDisplayPipeline
+    .withColorAttachment({ view: context })
+    .with(displayBindGroups[1 - even])
+    .draw(3);
+}
+
 let frameId: number;
 
 function frame(timestamp: number) {
@@ -390,17 +381,23 @@ function frame(timestamp: number) {
     }
   }
 
-  const chosenDisplayPipeline =
-    chosenPipeline === 'bitpacked' ? bitpackedDisplayPipeline : displayPipeline;
-
-  chosenDisplayPipeline
-    .withColorAttachment({ view: context })
-    .with(displayBindGroups[1 - even])
-    .draw(3);
+  render();
 
   frameId = requestAnimationFrame(frame);
 }
 frameId = requestAnimationFrame(frame);
+
+const autoResizer = common.attachAutoResizer({
+  root,
+  canvas,
+  onResize() {
+    // Keeping the aspect ratio 1:1
+    const size = Math.min(canvas.width, canvas.height);
+    canvas.width = size;
+    canvas.height = size;
+    render();
+  },
+});
 
 // #region Example controls & Cleanup
 
@@ -419,8 +416,6 @@ export const controls = defineControls({
       const wasBitpacked = chosenPipeline === 'bitpacked';
       const isBitpacked = value === 'bitpacked';
       chosenPipeline = value;
-      perf.sum = 0;
-      perf.count = 0;
       if (wasBitpacked !== isBitpacked) {
         recreateResources(gameSize);
       }
@@ -506,6 +501,7 @@ export const controls = defineControls({
 
 export function onCleanup() {
   cancelAnimationFrame(frameId);
+  autoResizer.detach();
   root.destroy();
 }
 

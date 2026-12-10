@@ -1,5 +1,5 @@
-import { type ArrowFunctionExpression } from '@babel/types';
-import { transpileFn } from 'tinyest-for-wgsl';
+import type { ArrowFunctionExpression } from '@babel/types';
+import { transpileBabelFn } from 'tinyest-for-wgsl';
 import { describe, expect, it, test } from 'vitest';
 import { obfuscate } from '../src/core/obfuscate.ts';
 import babelParser from '@babel/parser';
@@ -151,6 +151,43 @@ describe('plugin obfuscation', () => {
         `[Error: Options 'unstable_obfuscate' and 'autoNamingEnabled' cannot be enabled at the same time.]`,
       );
     });
+
+    test('[BABEL]', () => {
+      expect(() =>
+        babelTransform('', {
+          autoNamingEnabled: false,
+          unstable_obfuscate: true,
+          unstable_sourceMaps: true,
+        }),
+      ).toThrowErrorMatchingInlineSnapshot(
+        `[Error: unknown file: Options 'unstable_obfuscate' and 'unstable_sourceMaps' cannot be enabled at the same time.]`,
+      );
+    });
+
+    test('[ROLLUP]', async () => {
+      expect(() =>
+        rollupPlugin({
+          ...defaultOptions,
+          autoNamingEnabled: false,
+          unstable_obfuscate: true,
+          unstable_sourceMaps: true,
+        }),
+      ).toThrowErrorMatchingInlineSnapshot(
+        `[Error: Options 'unstable_obfuscate' and 'unstable_sourceMaps' cannot be enabled at the same time.]`,
+      );
+    });
+
+    test('[BUN]', async () => {
+      expect(() =>
+        bunPlugin({
+          autoNamingEnabled: false,
+          unstable_sourceMaps: true,
+          unstable_obfuscate: true,
+        }),
+      ).toThrowErrorMatchingInlineSnapshot(
+        `[Error: Options 'unstable_obfuscate' and 'unstable_sourceMaps' cannot be enabled at the same time.]`,
+      );
+    });
   });
 });
 
@@ -176,7 +213,7 @@ function parse(code: string): ArrowFunctionExpression {
 describe('obfuscate', () => {
   it('obfuscates used variables', () => {
     const code = `() => { const variable = 1; const other = 2; const sensitiveName = 3; }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -193,7 +230,7 @@ describe('obfuscate', () => {
 
   it('remembers obfuscated names', () => {
     const code = `() => { const variable = 1; return variable; }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -209,7 +246,7 @@ describe('obfuscate', () => {
 
   it('remembers obfuscated names in computed access', () => {
     const code = `() => { const variable = 1; const array = [1, 2]; return array[variable]; }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -226,7 +263,7 @@ describe('obfuscate', () => {
 
   it('remembers obfuscated names in for loops', () => {
     const code = `() => { for (let i = 0; i< 10; i++) { return i; } }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -247,7 +284,7 @@ describe('obfuscate', () => {
       const b = Infinity;
       const c = NaN;
     }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -273,7 +310,7 @@ describe('obfuscate', () => {
     const code = `() => {
       const variable = null;
     }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -288,7 +325,7 @@ describe('obfuscate', () => {
 
   it('obfuscates parameters', () => {
     const code = `(param1, param2) => { return param2 + param1; }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -312,9 +349,45 @@ describe('obfuscate', () => {
     expect(externalNames).toMatchInlineSnapshot(`Map {}`);
   });
 
+  it('obfuscates default parameter values', () => {
+    const code = `(param1, param2 = param1 * ext.value) => { return param2 + param1; }`;
+    const transpiled = transpileBabelFn(parse(code));
+
+    const { params, body, externalNames } = obfuscate(transpiled);
+
+    expect(params).toMatchInlineSnapshot(`
+      [
+        {
+          "name": "a",
+          "type": "i",
+        },
+        {
+          "default": [
+            1,
+            "a",
+            "*",
+            "c",
+          ],
+          "name": "b",
+          "type": "i",
+        },
+      ]
+    `);
+    expect(stringifyNode(body)).toMatchInlineSnapshot(`
+      "{
+        return b + a;
+      }"
+    `);
+    expect(externalNames).toMatchInlineSnapshot(`
+      Map {
+        "c" => "ext.value",
+      }
+    `);
+  });
+
   it('obfuscates destructured parameters', () => {
     const code = `(param, { prop }) => { return param + prop; }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -345,7 +418,7 @@ describe('obfuscate', () => {
 
   it('obfuscates destructured parameters with aliases', () => {
     const code = `(param, { prop, other: alias }) => { return param + prop + alias; }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -380,7 +453,7 @@ describe('obfuscate', () => {
 
   it('does not obfuscate struct props', () => {
     const code = `(param) => { let struct; return param.prop + struct.field; }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -401,9 +474,9 @@ describe('obfuscate', () => {
     expect(externalNames).toMatchInlineSnapshot(`Map {}`);
   });
 
-  it('does not obfuscate struct keys', () => {
+  it('does not obfuscate non-computed struct keys', () => {
     const code = `(param) => { let struct = { field: 1 }; return struct.field; }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -424,9 +497,29 @@ describe('obfuscate', () => {
     expect(externalNames).toMatchInlineSnapshot(`Map {}`);
   });
 
+  it('obfuscates computed struct keys', () => {
+    const code = `() => { const prop = 'field'; const struct = { [prop]: 1, [getProp()]: 2, ['prop']: 3 }; return struct[prop] + struct[getProp()] + struct['prop']; }`;
+    const transpiled = transpileBabelFn(parse(code));
+
+    const { body, externalNames } = obfuscate(transpiled);
+
+    expect(stringifyNode(body)).toMatchInlineSnapshot(`
+      "{
+        const a = "field";
+        const b = { [a]: 1, [c()]: 2, ["prop"]: 3 };
+        return (b[a] + b[c()]) + b["prop"];
+      }"
+    `);
+    expect(externalNames).toMatchInlineSnapshot(`
+      Map {
+        "c" => "getProp",
+      }
+    `);
+  });
+
   it("obfuscates 'this'", () => {
     const code = `() => { return this.prop1.prop2; }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -450,7 +543,7 @@ describe('obfuscate', () => {
       const var3 = ext.config.zero;
       const var4 = ext.config.multiplier;
     }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -479,7 +572,7 @@ describe('obfuscate', () => {
       const j = ext.t.$.prop;
       const k = (ext).prop;
     }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -513,7 +606,7 @@ describe('obfuscate', () => {
       }
       return variable;
     }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -521,7 +614,7 @@ describe('obfuscate', () => {
     expect(stringifyNode(body)).toMatchInlineSnapshot(`
       "{
         const a = 1;
-      {
+        {
           const a = 2;
           if (false) {
             return a;
@@ -543,7 +636,7 @@ describe('obfuscate', () => {
       }
       return parameter;
     }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -557,7 +650,7 @@ describe('obfuscate', () => {
     `);
     expect(stringifyNode(body)).toMatchInlineSnapshot(`
       "{
-      {
+        {
           const a = 2;
           if (false) {
             return a;
@@ -578,7 +671,7 @@ describe('obfuscate', () => {
       }
       return external;
     }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -586,7 +679,7 @@ describe('obfuscate', () => {
     expect(stringifyNode(body)).toMatchInlineSnapshot(`
       "{
         const a = b;
-      {
+        {
           const b = 1;
           return b;
         }
@@ -602,7 +695,7 @@ describe('obfuscate', () => {
 
   it('supports more than 26 names', () => {
     const code = `() => { ${Array.from({ length: 100 }, (_, i) => `let v${i};`).join('\n')} }`;
-    const transpiled = transpileFn(parse(code));
+    const transpiled = transpileBabelFn(parse(code));
 
     const { params, body, externalNames } = obfuscate(transpiled);
 
@@ -611,6 +704,90 @@ describe('obfuscate', () => {
     expect(stringifiedBody).toContain('z');
     expect(stringifiedBody).toContain('aa');
     expect(stringifiedBody).toContain('ab');
+    expect(externalNames).toMatchInlineSnapshot(`Map {}`);
+  });
+
+  it('correctly handles switch cases', () => {
+    const code = `(param) => { 
+      const myVar = 1;
+      switch (myVar) {
+        case 1:
+          return param;
+        case "error":
+        default:
+          return 3;
+        case 2: {
+          const myVar = 2;
+          return myVar + param;
+        }
+      }
+    }`;
+    const transpiled = transpileBabelFn(parse(code));
+
+    const { params, body, externalNames } = obfuscate(transpiled);
+
+    expect(params).toMatchInlineSnapshot(`
+      [
+        {
+          "name": "a",
+          "type": "i",
+        },
+      ]
+    `);
+    expect(stringifyNode(body)).toMatchInlineSnapshot(`
+      "{
+        const b = 1;
+        switch (b) {
+          case 1:
+            return a;
+          case "error":
+          default:
+            return 3;
+          case 2:
+            {
+              const b = 2;
+              return b + a;
+            }
+        }
+      }"
+    `);
+    expect(externalNames).toMatchInlineSnapshot(`Map {}`);
+  });
+
+  it('supports boolean nodes', () => {
+    const code = `() => { return true || false; }`;
+    const transpiled = transpileBabelFn(parse(code), { verboseNodes: true });
+
+    const { params, body, externalNames } = obfuscate(transpiled);
+
+    expect(params).toMatchInlineSnapshot(`[]`);
+    expect(stringifyNode(body)).toMatchInlineSnapshot(`
+      "{
+        return true || false;
+      }"
+    `);
+    expect(externalNames).toMatchInlineSnapshot(`Map {}`);
+  });
+
+  it('supports identifier nodes', () => {
+    const code = `(param) => { return param; }`;
+    const transpiled = transpileBabelFn(parse(code), { verboseNodes: true });
+
+    const { params, body, externalNames } = obfuscate(transpiled);
+
+    expect(params).toMatchInlineSnapshot(`
+      [
+        {
+          "name": "a",
+          "type": "i",
+        },
+      ]
+    `);
+    expect(stringifyNode(body)).toMatchInlineSnapshot(`
+      "{
+        return a;
+      }"
+    `);
     expect(externalNames).toMatchInlineSnapshot(`Map {}`);
   });
 });

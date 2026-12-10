@@ -21,11 +21,15 @@ import { $getNameForward, $internal, $resolve } from '../../shared/symbols.ts';
 import type { Prettify } from '../../shared/utilityTypes.ts';
 import type { ResolutionCtx, SelfResolvable } from '../../types.ts';
 import { addReturnTypeToExternals } from '../resolve/externals.ts';
-import { shaderStageSlot } from '../slot/internalSlots.ts';
 import type { AnyAutoCustoms, AutoFragmentIn, AutoFragmentOut } from './autoIO.ts';
 import { createFnCore, type FnCore } from './fnCore.ts';
 import type { BaseIOData, Implementation, InferIO, IOLayout, IORecord } from './fnTypes.ts';
-import { createIoSchema, type IOLayoutToSchema, separateBuiltins } from './ioSchema.ts';
+import {
+  assertIntegerVaryingsInterpolated,
+  createIoSchema,
+  type IOLayoutToSchema,
+  separateBuiltins,
+} from './ioSchema.ts';
 import { stripTemplate } from './templateUtils.ts';
 
 // ----------
@@ -41,9 +45,7 @@ export type VertexOutToVarying<T> = OmitBuiltins<{ [K in keyof T]: InstanceToSch
 type FragmentColorValue = Vec4f | Vec4i | Vec4u;
 
 export type FragmentOutConstrained = IOLayout<
-  | FragmentColorValue
-  | Decorated<FragmentColorValue, (Location | Interpolate)[]>
-  | AnyFragmentOutputBuiltin
+  FragmentColorValue | Decorated<FragmentColorValue, Location[]> | AnyFragmentOutputBuiltin
 >;
 
 /**
@@ -104,7 +106,7 @@ export interface TgpuFragmentFnShell<
 
 export interface TgpuFragmentFn<
   // @ts-expect-error: We override the variance
-  in Varying extends TgpuFragmentFn.In = Record<string, never>,
+  in Varying extends TgpuFragmentFn.In = never,
   out Output extends TgpuFragmentFn.Out = TgpuFragmentFn.Out,
 > extends TgpuNamable {
   readonly [$internal]: true;
@@ -209,6 +211,10 @@ function createFragmentFn(
     },
 
     [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
+      assertIntegerVaryingsInterpolated(
+        shell.in,
+        `fragmentFn (${getName(this) ?? '<unnamed>'}) input`,
+      );
       const entryInput = separateBuiltins(shell.in ?? {}, ctx.varyingLocations ?? {});
 
       if (entryInput.dataSchema && isNamable(entryInput.dataSchema)) {
@@ -218,7 +224,7 @@ function createFragmentFn(
         core.setExternals('out', { Out: outputType });
       }
 
-      return ctx.withSlots([[shaderStageSlot, 'fragment']], () =>
+      return ctx.withShaderStage('fragment', () =>
         core.resolve(ctx, [], shell.returnType, entryInput),
       );
     },

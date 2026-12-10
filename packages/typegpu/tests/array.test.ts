@@ -6,6 +6,36 @@ import { arrayLength } from 'typegpu/std';
 import { it } from 'typegpu-testing-utility';
 
 describe('array', () => {
+  it('accepts any element schema when widened to WgslArray', () => {
+    expectTypeOf<d.WgslArray<d.F32>>().toExtend<d.WgslArray>();
+    expectTypeOf<d.WgslArray<d.Vec3f>>().toExtend<d.WgslArray>();
+    expectTypeOf<d.WgslArray<d.WgslStruct<{ value: d.F32 }>>>().toExtend<d.WgslArray>();
+    expectTypeOf<d.WgslArray<d.WgslArray<d.F32>>>().toExtend<d.WgslArray>();
+    expectTypeOf<d.WgslArray>().not.toExtend<d.WgslArray<d.F32>>();
+
+    const widen = <T extends d.BaseData>(array: d.WgslArray<T>): d.WgslArray => array;
+
+    expect(widen(d.arrayOf(d.f32, 2)).elementType).toBe(d.f32);
+  });
+
+  it('accepts every supported typed array as input to WgslArray', () => {
+    expectTypeOf<Float32Array>().toExtend<d.InferInput<d.WgslArray>>();
+    expectTypeOf<Float16Array>().toExtend<d.InferInput<d.WgslArray>>();
+    expectTypeOf<Int32Array>().toExtend<d.InferInput<d.WgslArray>>();
+    expectTypeOf<Uint32Array>().toExtend<d.InferInput<d.WgslArray>>();
+    expectTypeOf<Uint16Array>().toExtend<d.InferInput<d.WgslArray>>();
+  });
+
+  it('preserves typed array inputs when widened without loosening concrete schemas', () => {
+    expectTypeOf<d.InferInput<d.WgslArray<d.F32>>>().toExtend<d.InferInput<d.WgslArray>>();
+    expectTypeOf<d.InferPatch<d.WgslArray<d.F32>>>().toExtend<d.InferPatch<d.WgslArray>>();
+    expectTypeOf<Int32Array>().not.toExtend<d.InferInput<d.WgslArray<d.F32>>>();
+    expectTypeOf<Float32Array>().not.toExtend<
+      d.InferInput<d.WgslArray<d.WgslStruct<{ value: d.F32 }>>>
+    >();
+    expectTypeOf<Float32Array>().not.toExtend<d.InferInput<d.WgslArray<d.WgslArray<d.F32>>>>();
+  });
+
   it('produces a visually pleasant type', () => {
     const TestArray = d.arrayOf(d.vec3u, 3);
     attest(TestArray).type.toString.snap('WgslArray<Vec3u>');
@@ -138,7 +168,7 @@ describe('array', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:f
-      - fn*:f(): Array schemas should always be called with at most 1 argument]
+      - fn*:f(): Call 'ArraySchema([1, 1], [6, 7])' is invalid, the function expected at most 1 argument]
     `);
   });
 
@@ -536,14 +566,17 @@ describe('array', () => {
     const arr = [1, 2, 3];
     function main() {
       'use gpu';
-      arr;
+      const t = arr;
     }
 
     expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:main
-      - fn*:main(): Value [1, 2, 3] is not resolvable]
+      - fn*:main(): 'const t = arr' is invalid, cannot determine WGSL type of 'arr'
+      -----
+      - Try using or defining a schema that matches your desired value the most, and wrap the value with it: 'const t = Schema(arr)'
+      -----]
     `);
   });
 

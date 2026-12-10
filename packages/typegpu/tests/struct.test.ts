@@ -101,41 +101,6 @@ describe('struct', () => {
     });
 
     expect(sizeOf(Unbounded)).toBeNaN();
-
-    {
-      const Invalid = struct({
-        a: u32,
-        b: arrayOf(u32, 0),
-        c: vec3u,
-      });
-
-      expect(() => {
-        sizeOf(Invalid);
-      }).toThrow();
-    }
-
-    {
-      const Invalid = struct({
-        a: u32,
-        b: arrayOf(u32, 0),
-        c: arrayOf(u32, 0),
-      });
-
-      expect(() => {
-        sizeOf(Invalid);
-      }).toThrow();
-    }
-
-    {
-      const Invalid = struct({
-        a: u32,
-        b: Unbounded,
-      });
-
-      expect(() => {
-        sizeOf(Invalid);
-      }).toThrow();
-    }
   });
 
   it('supports f16', () => {
@@ -227,6 +192,36 @@ describe('struct', () => {
 
     writeToArrayBuffer(buffer2, TestStruct2, value2);
     expect(readFromArrayBuffer(buffer2, TestStruct2)).toStrictEqual(value2);
+  });
+
+  it('supports decorated runtime-sized props', () => {
+    const Struct = d.struct({
+      a: d.u32,
+      b: d.align(32, d.arrayOf(d.f32, 0)),
+    });
+
+    expect(d.sizeOf(Struct)).toBeNaN();
+    expect(d.alignmentOf(Struct)).toBe(32);
+    expect(tgpu.resolve([Struct])).toMatchInlineSnapshot(`
+      "struct Struct {
+        a: u32,
+        @align(32) b: array<f32>,
+      }"
+    `);
+  });
+
+  it('rejects a struct prop that contains a runtime-sized array', () => {
+    expect(() =>
+      d.struct({ a: d.u32, b: d.struct({ x: d.arrayOf(d.u32, 0) }) }),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Cannot nest runtime sized structs (property 'b').]`,
+    );
+  });
+
+  it('rejects a runtime-sized array that is not the last prop', () => {
+    expect(() => d.struct({ a: d.arrayOf(d.u32, 0), b: d.u32 })).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Runtime sized property can only be the last property (property 'a').]`,
+    );
   });
 
   it('can be called to create an object', () => {
@@ -378,6 +373,12 @@ describe('struct', () => {
     );
   });
 
+  it('throws when struct has no properties', () => {
+    expect(() => struct({})).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Cannot create struct schema with no properties.]`,
+    );
+  });
+
   it('throws when invalid number of arguments during code generation', () => {
     const Boid = struct({
       pos: vec2f,
@@ -397,7 +398,7 @@ describe('struct', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:f
-      - fn*:f(): Struct schemas should always be called with at most 1 argument]
+      - fn*:f(): Call 'Boid(b1, b1)' is invalid, the function expected at most 1 argument]
     `);
   });
 
@@ -594,7 +595,7 @@ describe('struct', () => {
       const boids = d.arrayOf(Boid, 2)();
       // Should fail, because even though `boids[getNextCounter()]` is an alias for an existing
       // value, the expression has side-effects (increments counter).
-      const bird = Bird(boids[getNextCounter()]!);
+      const bird = Bird(boids[getNextCounter()]);
     }
 
     expect(() => tgpu.resolve([main2])).toThrowErrorMatchingInlineSnapshot(`
@@ -718,6 +719,16 @@ describe('struct', () => {
     `);
   });
 
+  it('can be copied when containing m3x3f', () => {
+    const Schema = d.struct({ mat: d.mat3x3f });
+    const struct = Schema({ mat: d.mat3x3f(1, 2, 3, 4, 5, 6, 7, 8, 9) });
+
+    const copy = Schema(struct);
+
+    expect(copy).toStrictEqual(struct);
+    expect(copy).not.toBe(struct);
+  });
+
   // TODO(#2519): make this resolve throw an error
   // it('does not resolve struct casts when it needs a ref', () => {
   //   const Boid = d.struct({ pos: d.vec2u, id: d.u32 });
@@ -740,7 +751,7 @@ describe('struct', () => {
 
 describe('WgslStruct', () => {
   it('default struct has sane properties (not any or never)', () => {
-    const foo = d.struct({}) as d.WgslStruct;
+    const foo = d.struct({ a: d.f32 }) as d.WgslStruct;
 
     expectTypeOf(foo.type).toEqualTypeOf<'struct'>();
     expectTypeOf(foo.propTypes).toEqualTypeOf<Record<string, d.BaseData>>();
@@ -751,7 +762,7 @@ describe('WgslStruct', () => {
       // Does something with the struct...
     };
 
-    foo(d.struct({}));
+    () => foo(d.struct({}));
     foo(d.struct({ a: d.f32 }));
   });
 

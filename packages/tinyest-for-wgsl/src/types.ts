@@ -22,6 +22,8 @@ export type Context = {
    */
   visitedNodes: Set<babel.MemberExpression | acorn.MemberExpression>;
   stack: Scope[];
+  generatedSourceMap: tinyest.SourceMap;
+  opts: TranspilationOptions;
 };
 
 export type TranspilationResult = {
@@ -32,6 +34,43 @@ export type TranspilationResult = {
    * Included identifiers are already flattened, so this array may contain identifiers like `EXT.vec.x`.
    */
   externalNames: Externals;
+  /**
+   * Source map will only be populated by data provided in {@link TranspilationOptions}.
+   */
+  sourceMap: tinyest.SourceMap;
 };
 
 export type JsNode = babel.Node | acorn.AnyNode;
+
+export type Transpile<TNode extends JsNode> = (ctx: Context, node: TNode) => tinyest.AnyNode;
+
+export type Transpilers<TNode extends JsNode> = Partial<{
+  [Type in TNode['type']]: (
+    ctx: Context,
+    node: Extract<TNode, { type: Type }>,
+    transpile: Transpile<TNode>,
+  ) => tinyest.AnyNode;
+}>;
+
+export type NodePositionProvider<TNode extends JsNode = JsNode> = (
+  this: void,
+  node: TNode,
+) => [line: number, column: number] | undefined;
+
+export type TranspilationOptions<TNode extends JsNode = JsNode> = {
+  /**
+   * With this option enabled, identifiers and boolean literals will be wrapped
+   * in dedicated nodes, instead of being transpiled as string/boolean.
+   *
+   * @default false
+   */
+  verboseNodes?: boolean;
+  /**
+   * If provided, this source map will be used to populate the sourceMap
+   * in resulting {@link TranspilationResult}.
+   *
+   * When source-mapping, it is recommended to set `verboseNodes` to true as well;
+   * otherwise, identifier and boolean nodes, as well as external chains, will not be mapped.
+   */
+  sourceMap?: NodePositionProvider<TNode> | undefined;
+};

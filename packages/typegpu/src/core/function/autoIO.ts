@@ -10,7 +10,6 @@ import { $internal, $resolve } from '../../shared/symbols.ts';
 import type { Assume, RemoveIndexSignature } from '../../shared/utilityTypes.ts';
 import type { TgpuVertexAttrib } from '../../shared/vertexFormat.ts';
 import type { ResolutionCtx, SelfResolvable } from '../../types.ts';
-import { shaderStageSlot } from '../slot/internalSlots.ts';
 import { createFnCore, type FnCore } from './fnCore.ts';
 import type { BaseIOData } from './fnTypes.ts';
 
@@ -86,7 +85,12 @@ export class AutoFragmentFn implements SelfResolvable {
       setName(impl, 'fragmentFn');
     }
     this.#core = createFnCore(impl, 'fragment');
-    this.autoIn = new AutoStruct({ ...builtinFragmentIn, ...varyings }, undefined, locations);
+    this.autoIn = new AutoStruct(
+      { ...builtinFragmentIn, ...varyings },
+      undefined,
+      locations,
+      /* autoInterpolateIntegers */ true,
+    );
     setName(this.autoIn, 'FragmentIn');
     this.autoOut = new AutoStruct(builtinFragmentOut, vec4f);
     setName(this.autoOut, 'FragmentOut');
@@ -97,7 +101,7 @@ export class AutoFragmentFn implements SelfResolvable {
   }
 
   [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    return ctx.withSlots([[shaderStageSlot, 'fragment']], () =>
+    return ctx.withShaderStage('fragment', () =>
       this.#core.resolve(ctx, [this.autoIn], this.autoOut),
     );
   }
@@ -132,9 +136,14 @@ export class AutoVertexFn implements SelfResolvable {
       setName(impl, 'vertexFn');
     }
     this.#core = createFnCore(impl, 'vertex');
-    this.autoIn = new AutoStruct({ ...builtinVertexIn, ...attribs }, undefined, locations);
+    this.autoIn = new AutoStruct({ ...builtinVertexIn, ...attribs }, undefined);
     setName(this.autoIn, 'VertexIn');
-    this.autoOut = new AutoStruct(builtinVertexOut, undefined);
+    this.autoOut = new AutoStruct(
+      builtinVertexOut,
+      undefined,
+      locations,
+      /* autoInterpolateIntegers */ true,
+    );
     setName(this.autoOut, 'VertexOut');
   }
 
@@ -143,7 +152,7 @@ export class AutoVertexFn implements SelfResolvable {
   }
 
   [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    return ctx.withSlots([[shaderStageSlot, 'vertex']], () =>
+    return ctx.withShaderStage('vertex', () =>
       this.#core.resolve(ctx, [this.autoIn], this.autoOut),
     );
   }

@@ -1,13 +1,12 @@
 import { tgpu, common, d, std } from 'typegpu';
 import { BoxGeometry } from './box-geometry.ts';
 import { Camera } from './camera.ts';
-import { PointLight } from './point-light.ts';
+import { faceViewProj, PointLight } from './point-light.ts';
 import { Scene } from './scene.ts';
 import { CameraData, InstanceData, instanceLayout, VertexData, vertexLayout } from './types.ts';
 import { defineControls } from '../../common/defineControls.ts';
 
 const root = await tgpu.init();
-const device = root.device;
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const context = root.configureContext({ canvas });
 const presentationFormat = navigator.gpu.getPreferredCanvasFormat();
@@ -81,7 +80,7 @@ const vertexDepth = tgpu.vertexFn({
 })(({ position, column1, column2, column3, column4 }) => {
   const modelMatrix = d.mat4x4f(column1, column2, column3, column4);
   const worldPos = modelMatrix.mul(d.vec4f(position, 1)).xyz;
-  const pos = renderLayout.$.camera.viewProjectionMatrix.mul(d.vec4f(worldPos, 1));
+  const pos = faceViewProj.$.mul(d.vec4f(worldPos, 1));
   return { pos, worldPos };
 });
 
@@ -282,16 +281,21 @@ const previewFragment = tgpu.fragmentFn({
   return d.vec4f(finalColor, 1.0);
 });
 
-const pipelineDepthOne = root.createRenderPipeline({
-  attribs: { ...vertexLayout.attrib, ...instanceLayout.attrib },
-  vertex: vertexDepth,
-  fragment: fragmentDepth,
-  depthStencil: {
-    format: 'depth24plus',
-    depthWriteEnabled: true,
-    depthCompare: 'less',
-  },
-});
+const pipelineDepthOne = root
+  .with(
+    faceViewProj,
+    pointLight.faceImmediate ?? (() => renderLayout.$.camera.viewProjectionMatrix),
+  )
+  .createRenderPipeline({
+    attribs: { ...vertexLayout.attrib, ...instanceLayout.attrib },
+    vertex: vertexDepth,
+    fragment: fragmentDepth,
+    depthStencil: {
+      format: 'depth24plus',
+      depthWriteEnabled: true,
+      depthCompare: 'less',
+    },
+  });
 
 const pipelineMain = root.createRenderPipeline({
   attribs: { ...vertexLayout.attrib, ...instanceLayout.attrib },
@@ -356,28 +360,11 @@ let lastTime: number | null = null;
 let time = 0;
 let animationFrameId: number;
 
-function render(timestamp: number) {
-  const dt = lastTime !== null ? (timestamp - lastTime) / 1000 : 0;
-  lastTime = timestamp;
-  time += dt;
-
-  for (let i = 0; i < orbitingCubes.length; i++) {
-    const offset = (i / orbitingCubes.length) * Math.PI * 2;
-    const angle = time * 0.5 + offset;
-    const radius = 4 + Math.sin(time * 2 + offset * 3) * 0.5;
-    const x = Math.cos(angle) * radius;
-    const z = Math.sin(angle) * radius;
-    const y = 2 + Math.sin(time * 1.5 + offset * 2) * 1.5;
-    orbitingCubes[i].position = d.vec3f(x, y, z);
-    orbitingCubes[i].rotation = d.vec3f(time, time * 0.5, 0);
-  }
-
-  scene.update();
+function render() {
   pointLight.renderShadowMaps(pipelineDepthOne, renderLayout, scene);
 
   if (showDepthPreview) {
     pipelinePreview.withColorAttachment({ view: context }).draw(3);
-    animationFrameId = requestAnimationFrame(render);
     return;
   }
 
@@ -416,17 +403,41 @@ function render(timestamp: number) {
     .withIndexBuffer(BoxGeometry.indexBuffer)
     .with(vertexLayout, BoxGeometry.vertexBuffer)
     .drawIndexed(BoxGeometry.indexCount);
-
-  animationFrameId = requestAnimationFrame(render);
 }
-animationFrameId = requestAnimationFrame(render);
 
-const resizeObserver = new ResizeObserver((entries) => {
-  for (const entry of entries) {
-    const width = entry.contentBoxSize[0].inlineSize;
-    const height = entry.contentBoxSize[0].blockSize;
-    canvas.width = Math.max(1, Math.min(width, device.limits.maxTextureDimension2D));
-    canvas.height = Math.max(1, Math.min(height, device.limits.maxTextureDimension2D));
+function frame(timestamp: number) {
+  animationFrameId = requestAnimationFrame(frame);
+
+  const dt = lastTime !== null ? (timestamp - lastTime) / 1000 : 0;
+  lastTime = timestamp;
+  time += dt;
+
+  for (let i = 0; i < orbitingCubes.length; i++) {
+    const offset = (i / orbitingCubes.length) * Math.PI * 2;
+    const angle = time * 0.5 + offset;
+    const radius = 4 + Math.sin(time * 2 + offset * 3) * 0.5;
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius;
+    const y = 2 + Math.sin(time * 1.5 + offset * 2) * 1.5;
+    orbitingCubes[i].position = d.vec3f(x, y, z);
+    orbitingCubes[i].rotation = d.vec3f(time, time * 0.5, 0);
+  }
+
+  scene.update();
+
+  render();
+}
+
+animationFrameId = requestAnimationFrame(frame);
+
+const autoResizer = common.attachAutoResizer({
+  root,
+  canvas,
+  onResize() {
+    // Keeping the aspect ratio 1:1
+    const size = Math.min(canvas.width, canvas.height);
+    canvas.width = size;
+    canvas.height = size;
 
     depthTexture = root
       .createTexture({
@@ -442,9 +453,10 @@ const resizeObserver = new ResizeObserver((entries) => {
         sampleCount: 4,
       })
       .$usage('render');
-  }
+
+    render();
+  },
 });
-resizeObserver.observe(canvas);
 
 const initialCamPos = { x: 5, y: 5, z: -5 };
 let theta = Math.atan2(initialCamPos.z, initialCamPos.x);
@@ -652,7 +664,7 @@ export function onCleanup() {
   window.removeEventListener('mousemove', mouseMoveEventListener);
   window.removeEventListener('touchend', touchEndEventListener);
   window.removeEventListener('touchmove', touchMoveEventListener);
-  resizeObserver.disconnect();
+  autoResizer.detach();
   root.destroy();
 }
 

@@ -1,11 +1,7 @@
 import { describe, expect } from 'vitest';
 import { d } from 'typegpu';
 import { offsetsForProps } from '../../src/data/offsets.ts';
-import {
-  convertPartialToPatch,
-  getPatchInstructions,
-  type WriteInstruction,
-} from '../../src/data/partialIO.ts';
+import { getPatchInstructions, type WriteInstruction } from '../../src/data/partialIO.ts';
 import type { TypedArray } from '../../src/shared/utilityTypes.ts';
 import { it } from 'typegpu-testing-utility';
 
@@ -107,41 +103,13 @@ describe('offsetsForProps', () => {
       d: { offset: 96, size: 16, padding: 0 },
     });
   });
-});
 
-describe('convertPartialToPatch', () => {
-  it('should convert sparse {idx, value}[] to Record<number, T>', () => {
-    const schema = d.arrayOf(d.vec3f, 4);
-    const partial = [
-      { idx: 1, value: d.vec3f(1, 2, 3) },
-      { idx: 3, value: d.vec3f(4, 5, 6) },
-    ];
+  it('should not add trailing padding to unstructs', () => {
+    const unstruct = d.unstruct({ x: d.align(16, d.f32) });
 
-    const result = convertPartialToPatch(schema, partial) as Record<number, unknown>;
-    expect(result[1]).toEqual(d.vec3f(1, 2, 3));
-    expect(result[3]).toEqual(d.vec3f(4, 5, 6));
-    expect(Object.keys(result)).toHaveLength(2);
-  });
-
-  it('should recurse into struct fields', () => {
-    const schema = d.struct({
-      a: d.u32,
-      b: d.arrayOf(d.f32, 3),
+    expect(offsetsForProps(unstruct)).toStrictEqual({
+      x: { offset: 0, size: 4, padding: 0 },
     });
-    const partial = {
-      b: [
-        { idx: 0, value: 1.0 },
-        { idx: 2, value: 3.0 },
-      ],
-    };
-
-    const result = convertPartialToPatch(schema, partial) as Record<string, unknown>;
-    expect(result.b).toEqual({ 0: 1.0, 2: 3.0 });
-  });
-
-  it('should pass through leaves unchanged', () => {
-    expect(convertPartialToPatch(d.u32, 42)).toBe(42);
-    expect(convertPartialToPatch(d.f32, undefined)).toBeUndefined();
   });
 });
 
@@ -344,5 +312,32 @@ describe('getPatchInstructions', () => {
     // getPatchInstructions accepts unknown, so invalid shapes just produce leaf writes
     const instructions = getPatchInstructions(struct, { a: 3, b: 4, c: 5 });
     expect(instructions.length).toBeGreaterThan(0);
+  });
+
+  it('should use the disarray stride for disarray elements', () => {
+    const instructions = getPatchInstructions(d.disarrayOf(d.vec3f, 3), {
+      1: d.vec3f(1, 2, 3),
+    }) as [WriteInstruction];
+
+    expect(instructions).toHaveLength(1);
+    expectInstruction(instructions[0], {
+      start: 12,
+      length: 12,
+      expectedData: new Float32Array([1, 2, 3]),
+    });
+  });
+
+  it('should use the custom alignment of nested unstructs for disarray elements', () => {
+    const Element = d.unstruct({ inner: d.unstruct({ x: d.align(16, d.f32) }), y: d.f32 });
+    const instructions = getPatchInstructions(d.disarrayOf(Element, 2), {
+      1: { y: 5 },
+    }) as [WriteInstruction];
+
+    expect(instructions).toHaveLength(1);
+    expectInstruction(instructions[0], {
+      start: 20,
+      length: 4,
+      expectedData: new Float32Array([5]),
+    });
   });
 });

@@ -1,6 +1,7 @@
 import { MissingBindGroupsError, MissingVertexBuffersError } from '../../errors.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import { $internal } from '../../shared/symbols.ts';
+import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
 import {
   isBindGroup,
@@ -14,6 +15,7 @@ import type { IndexFlag, TgpuBuffer, VertexFlag } from '../buffer/buffer.ts';
 import type { TgpuCommandEncoder } from '../commandEncoder/commandEncoder.ts';
 import type { ComputePassInternals } from '../commandEncoder/computePass.ts';
 import type { RenderPassInternals } from '../commandEncoder/renderPass.ts';
+import { ImmediatePassState } from '../immediate/immediateVar.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import type { TgpuVertexLayout } from '../vertexLayout/vertexLayout.ts';
 import type { TgpuComputePipeline } from './computePipeline.ts';
@@ -36,6 +38,7 @@ export interface IndexBufferEntry {
 export class RenderDrawState {
   readonly bindGroups = new Map<TgpuBindGroupLayout, TgpuBindGroup | GPUBindGroup>();
   readonly vertexBuffers = new Map<TgpuVertexLayout, VertexBufferEntry>();
+  readonly immediates = new ImmediatePassState();
   currentPipeline: TgpuRenderPipeline | undefined;
   indexBuffer: IndexBufferEntry | undefined;
   stencilReference: GPUStencilValue | undefined;
@@ -48,6 +51,7 @@ export class RenderDrawState {
 
 export class ComputeDrawState {
   readonly bindGroups = new Map<TgpuBindGroupLayout, TgpuBindGroup | GPUBindGroup>();
+  readonly immediates = new ImmediatePassState();
   currentPipeline: TgpuComputePipeline | undefined;
   version = 0;
   rawAccessed = false;
@@ -66,41 +70,15 @@ export function recordBindGroup(
   state.version++;
 }
 
-/** Writes the pipeline and its bound resources into pass state; later set* calls overwrite them */
-export function stampRenderPipeline(state: RenderDrawState, pipeline: TgpuRenderPipeline): void {
-  const { priors } = pipeline[$internal];
-  state.currentPipeline = pipeline;
-
-  if (priors.bindGroupLayoutMap) {
-    for (const [layout, group] of priors.bindGroupLayoutMap) {
-      state.bindGroups.set(layout, group);
-    }
+/** Makes the pipeline current; its held state is resolved at draw time, below what the pass holds */
+export function selectPipeline<TPipeline>(
+  state: { currentPipeline: TPipeline | undefined; version: number },
+  pipeline: TPipeline,
+): void {
+  if (state.currentPipeline !== pipeline) {
+    state.currentPipeline = pipeline;
+    state.version++;
   }
-  if (priors.vertexLayoutMap) {
-    for (const [layout, buffer] of priors.vertexLayoutMap) {
-      state.vertexBuffers.set(layout, { buffer, offset: undefined, size: undefined });
-    }
-  }
-  if (priors.indexBuffer) {
-    state.indexBuffer = priors.indexBuffer;
-  }
-  if (priors.stencilReference !== undefined) {
-    state.stencilReference = priors.stencilReference;
-  }
-  state.version++;
-}
-
-/** The compute counterpart of {@link stampRenderPipeline} */
-export function stampComputePipeline(state: ComputeDrawState, pipeline: TgpuComputePipeline): void {
-  const { priors } = pipeline[$internal];
-  state.currentPipeline = pipeline;
-
-  if (priors.bindGroupLayoutMap) {
-    for (const [layout, group] of priors.bindGroupLayoutMap) {
-      state.bindGroups.set(layout, group);
-    }
-  }
-  state.version++;
 }
 
 function applyIndexBuffer(
@@ -177,28 +155,38 @@ function applyRenderPipelineState(
   pipeline: TgpuRenderPipeline,
   passState: RenderDrawState,
 ): void {
-  const memo = pipeline[$internal].core.unwrap();
+  const { core, priors } = pipeline[$internal];
+  const memo = core.unwrap();
   encoder.setPipeline(memo.pipeline);
 
-  applyBindGroups(encoder, root, memo.usedBindGroupLayouts, memo.catchall, (layout) =>
-    passState.bindGroups.get(layout),
+  applyBindGroups(
+    encoder,
+    root,
+    memo.usedBindGroupLayouts,
+    memo.catchall,
+    (layout) => passState.bindGroups.get(layout) ?? priors.bindGroupLayoutMap?.get(layout),
   );
 
-  applyVertexBuffers(encoder, root, memo.usedVertexLayouts, (vertexLayout) =>
-    passState.vertexBuffers.get(vertexLayout),
-  );
+  applyVertexBuffers(encoder, root, memo.usedVertexLayouts, (vertexLayout) => {
+    const passEntry = passState.vertexBuffers.get(vertexLayout);
+    if (passEntry !== undefined) {
+      return passEntry;
+    }
+    const buffer = priors.vertexLayoutMap?.get(vertexLayout);
+    return buffer !== undefined ? { buffer } : undefined;
+  });
 
-  if (passState.indexBuffer !== undefined) {
-    applyIndexBuffer(encoder, root, passState.indexBuffer);
+  const indexBuffer = passState.indexBuffer ?? priors.indexBuffer;
+  if (indexBuffer !== undefined) {
+    applyIndexBuffer(encoder, root, indexBuffer);
   }
 
-  if (
-    typeof (encoder as GPURenderPassEncoder).setStencilReference === 'function' &&
-    passState.stencilReference !== undefined
-  ) {
-    if (passState.rawAccessed || passState.stencilReference !== passState.appliedStencilReference) {
-      (encoder as GPURenderPassEncoder).setStencilReference(passState.stencilReference);
-      passState.appliedStencilReference = passState.stencilReference;
+  if (typeof (encoder as GPURenderPassEncoder).setStencilReference === 'function') {
+    const stencilReference = passState.stencilReference ?? priors.stencilReference ?? 0;
+    const dirty = passState.rawAccessed || stencilReference !== passState.appliedStencilReference;
+    if (dirty) {
+      (encoder as GPURenderPassEncoder).setStencilReference(stencilReference);
+      passState.appliedStencilReference = stencilReference;
     }
   }
 }
@@ -209,11 +197,16 @@ function applyComputePipelineState(
   pipeline: TgpuComputePipeline,
   passState: ComputeDrawState,
 ): void {
-  const memo = pipeline[$internal].core.unwrap();
+  const { core, priors } = pipeline[$internal];
+  const memo = core.unwrap();
   encoder.setPipeline(memo.pipeline);
 
-  applyBindGroups(encoder, root, memo.usedBindGroupLayouts, memo.catchall, (layout) =>
-    passState.bindGroups.get(layout),
+  applyBindGroups(
+    encoder,
+    root,
+    memo.usedBindGroupLayouts,
+    memo.catchall,
+    (layout) => passState.bindGroups.get(layout) ?? priors.bindGroupLayoutMap?.get(layout),
   );
 }
 
@@ -226,12 +219,14 @@ export function requireIndexBuffer(indexBuffer: IndexBufferEntry | undefined): v
 }
 
 function warnAboutUnreachableSubmission(core: object, what: string): void {
-  logger.warnOnce(
-    'suspicious',
-    core,
-    what,
-    `${what} is ignored when recording into a raw GPUCommandEncoder, since there is no submission to report after. Use root['~unstable'].createCommandEncoder() instead.`,
-  );
+  if (DEV) {
+    logger.warnOnce(
+      'suspicious',
+      core,
+      what,
+      `${what} is ignored when recording into a raw or wrapped GPUCommandEncoder, since there is no submission to report after. Use root.createCommandEncoder() without an existing encoder instead.`,
+    );
+  }
 }
 
 /** Returns false when there is no encoder to defer the read to, meaning the output is lost */
@@ -269,12 +264,12 @@ export function finalizeOwnEncoder(
 const PassKindWording = {
   render: {
     into: 'drawing into a render pass',
-    intoRaw: 'drawing into a raw render pass',
+    intoRaw: 'drawing into a render pass of a raw or wrapped GPUCommandEncoder',
     begin: 'beginRenderPass',
   },
   compute: {
     into: 'dispatching into a compute pass',
-    intoRaw: 'dispatching into a raw compute pass',
+    intoRaw: 'dispatching into a compute pass of a raw or wrapped GPUCommandEncoder',
     begin: 'beginComputePass',
   },
 } as const;
@@ -289,7 +284,7 @@ function reportIgnoredPriors(
 ): void {
   const wording = PassKindWording[passKind];
 
-  if (hasAttachments) {
+  if (DEV && hasAttachments) {
     logger.warnOnce(
       'suspicious',
       core,
@@ -298,7 +293,7 @@ function reportIgnoredPriors(
     );
   }
 
-  if (hasTimestampWrites) {
+  if (DEV && hasTimestampWrites) {
     logger.warnOnce(
       'suspicious',
       core,
@@ -308,12 +303,14 @@ function reportIgnoredPriors(
   }
 
   if (logResources && !queueLogDrain(owner, logResources)) {
-    logger.warnOnce(
-      'suspicious',
-      core,
-      'logs',
-      `Shader console.log output is ignored when ${wording.intoRaw} encoder, since there is no submission to read it back after.`,
-    );
+    if (DEV) {
+      logger.warnOnce(
+        'suspicious',
+        core,
+        'logs',
+        `Shader console.log output is ignored when ${wording.intoRaw}, since there is no submission to read it back after.`,
+      );
+    }
   }
 }
 
@@ -328,12 +325,10 @@ export function emitRenderDraw(
   const { state, rawPass } = passInternals;
   const { core, priors } = pipeline[$internal];
 
-  if (state.currentPipeline !== pipeline) {
-    stampRenderPipeline(state, pipeline);
-  }
+  selectPipeline(state, pipeline);
 
   if (usesIndexBuffer) {
-    requireIndexBuffer(state.indexBuffer);
+    requireIndexBuffer(state.indexBuffer ?? priors.indexBuffer);
   }
 
   const memo = core.unwrap();
@@ -353,6 +348,10 @@ export function emitRenderDraw(
     passInternals.appliedVersion = state.version;
   }
 
+  if (memo.usedImmediate !== undefined) {
+    state.immediates.write(rawPass, memo.usedImmediate, priors.immediatesMap, !state.rawAccessed);
+  }
+
   emit(rawPass);
 }
 
@@ -366,9 +365,7 @@ export function emitComputeDispatch(
   const { state, rawPass } = passInternals;
   const { core, priors } = pipeline[$internal];
 
-  if (state.currentPipeline !== pipeline) {
-    stampComputePipeline(state, pipeline);
-  }
+  selectPipeline(state, pipeline);
 
   const memo = core.unwrap();
   if (!ownsPass) {
@@ -384,6 +381,10 @@ export function emitComputeDispatch(
   if (state.rawAccessed || passInternals.appliedVersion !== state.version) {
     applyComputePipelineState(rawPass, root, pipeline, state);
     passInternals.appliedVersion = state.version;
+  }
+
+  if (memo.usedImmediate !== undefined) {
+    state.immediates.write(rawPass, memo.usedImmediate, priors.immediatesMap, !state.rawAccessed);
   }
 
   emit(rawPass);
