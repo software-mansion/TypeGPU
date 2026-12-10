@@ -51,7 +51,8 @@ export interface ColorAttachment {
     | TgpuTextureView<WgslTexture>
     | TgpuTextureRenderView
     // We call `.getCurrentTexture().createView()` underneath
-    | GPUCanvasContext;
+    | GPUCanvasContext
+    | undefined;
   /**
    * Indicates the value to clear {@link GPURenderPassColorAttachment#view} to prior to executing the
    * render pass. If not provided, defaults to `{r: 0, g: 0, b: 0, a: 0}`. Ignored

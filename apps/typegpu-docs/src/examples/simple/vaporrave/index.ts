@@ -26,6 +26,15 @@ export function onCleanup() {
 }
 
 export const controls = defineControls({
+  'resolution scale': {
+    initial: c.INITIAL_RESOLUTION_SCALE,
+    min: 0.1,
+    max: 1,
+    step: 0.05,
+    onSliderChange(value) {
+      scene.resolutionScale = value;
+    },
+  },
   'glow intensity': {
     initial: c.INITIAL_GLOW_INTENSITY,
     min: 0,
