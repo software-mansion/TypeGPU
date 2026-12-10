@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { tgpu, d, std } from 'typegpu';
 
 describe.each([
@@ -27,17 +27,15 @@ describe.each([
   });
 });
 
-describe.each([
+describe.each<[string, (lhs: number, rhs: number) => boolean, string]>([
   ['eq', std.eq, '=='],
   ['ne', std.ne, '!='],
   ['lt', std.lt, '<'],
   ['le', std.le, '<='],
   ['gt', std.gt, '>'],
   ['ge', std.ge, '>='],
-] as const)('scalar %s', (_name, comparison, operator) => {
+])('scalar %s', (_name, comparison, operator) => {
   it.each([d.f32, d.f16, d.i32, d.u32])('returns bool for %s operands', (schema) => {
-    // The public types only accept vectors, but the implementation handles scalars too.
-    // @ts-expect-error
     const compare = tgpu.fn([schema, schema], d.bool)((lhs, rhs) => comparison(lhs, rhs));
 
     expect(tgpu.resolve([compare])).toBe(
@@ -47,7 +45,6 @@ describe.each([
   });
 
   it('converts a literal to the type of the other operand', () => {
-    // @ts-expect-error
     const compare = tgpu.fn([d.u32], d.bool)((value) => comparison(value, 1));
 
     expect(tgpu.resolve([compare])).toBe(
@@ -96,7 +93,6 @@ describe('comparison signatures on the GPU', () => {
       'use gpu';
       const x = d.f32(1);
       const y = d.u32(2);
-      // @ts-expect-error
       return std.ge(x, y);
     };
 
@@ -113,7 +109,6 @@ describe('comparison signatures on the GPU', () => {
     const f = () => {
       'use gpu';
       const x = d.i32(1);
-      // @ts-expect-error
       return std.ge(x, 2.5);
     };
 
@@ -173,5 +168,49 @@ describe('comparison signatures on the GPU', () => {
       - fn*:f()
       - fn:allEq: Data types vec3f, vec3u cannot be used together, because they have no common type. Use arguments of the same type. Supported types are: f32, f16, i32, u32, vec2f, vec3f, vec4f, vec2h, vec3h, vec4h, vec2i, vec3i, vec4i, vec2u, vec3u, vec4u, bool, vec2<bool>, vec3<bool>, vec4<bool>.]
     `);
+  });
+});
+
+describe('comparisons on the CPU', () => {
+  it('compare scalars', () => {
+    expect([
+      std.eq(1, 1),
+      std.ne(1, 1),
+      std.lt(1, 2),
+      std.le(2, 2),
+      std.gt(1, 2),
+      std.ge(2, 1),
+    ]).toStrictEqual([true, false, true, true, false, true]);
+    expect([std.eq(true, true), std.ne(true, false)]).toStrictEqual([true, true]);
+  });
+
+  it('reject mixing scalars and vectors', () => {
+    // @ts-expect-error
+    expect(() => std.lt(d.vec2f(), 1)).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Unsupported signature. Expected the following kinds to be equal: 'vec2f, number'.]`,
+    );
+    // @ts-expect-error
+    expect(() => std.eq(1, true)).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Unsupported signature. Expected the following kinds to be equal: 'number, boolean'.]`,
+    );
+  });
+
+  it('reject ordering booleans', () => {
+    // @ts-expect-error
+    expect(() => std.lt(true, false)).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Unsupported signature. Expected one of 'number, vec2i, vec3i, vec4i, vec2f, vec3f, vec4f, vec2h, vec3h, vec4h, vec2u, vec3u, vec4u', got 'boolean'.]`,
+    );
+  });
+
+  it('have the right return types', () => {
+    expectTypeOf(std.eq(1, 2)).toEqualTypeOf<boolean>();
+    expectTypeOf(std.eq(true, false)).toEqualTypeOf<boolean>();
+    expectTypeOf(std.ne(1, 2)).toEqualTypeOf<boolean>();
+    expectTypeOf(std.lt(1, 2)).toEqualTypeOf<boolean>();
+    expectTypeOf(std.le(1, 2)).toEqualTypeOf<boolean>();
+    expectTypeOf(std.gt(1, 2)).toEqualTypeOf<boolean>();
+    expectTypeOf(std.ge(1, 2)).toEqualTypeOf<boolean>();
+    expectTypeOf(std.lt(d.vec3f(), d.vec3f())).toEqualTypeOf<d.v3b>();
+    expectTypeOf(std.eq(d.vec2b(), d.vec2b())).toEqualTypeOf<d.v2b>();
   });
 });
