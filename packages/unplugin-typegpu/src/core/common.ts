@@ -565,7 +565,7 @@ function reobfuscateEmbedded(state: PluginState, metadata: EmbeddedTypegpuMetada
     warnOnce(
       state,
       'warnedAboutMetadataVersion',
-      `[unplugin-typegpu] Cannot obfuscate already transformed functions in ${state.filename ?? '<unknown>'}: unsupported metadata version ${metadata.v} (expected ${METADATA_FORMAT_VERSION}).`,
+      `Cannot obfuscate already transformed functions in ${state.filename ?? '<unknown>'}: unsupported metadata version ${metadata.v} (expected ${METADATA_FORMAT_VERSION}).`,
     );
     return;
   }
@@ -576,7 +576,7 @@ function reobfuscateEmbedded(state: PluginState, metadata: EmbeddedTypegpuMetada
     warnOnce(
       state,
       'warnedAboutSourceMaps',
-      `[unplugin-typegpu] Skipped obfuscation of already transformed functions in ${state.filename ?? '<unknown>'}: functions built with source maps are not supported yet.`,
+      `Skipped obfuscation of already transformed functions in ${state.filename ?? '<unknown>'}: functions built with source maps are not supported yet.`,
     );
     return;
   }

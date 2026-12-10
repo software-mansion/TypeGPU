@@ -33,8 +33,7 @@ export default (rawOptions?: Options): Bun.BunPlugin => {
         }
 
         const result = rawPlugin.transform.handler.apply(
-          { warn: (message: string) => console.warn(message) } as UnpluginBuildContext &
-            UnpluginContext,
+          {} as UnpluginBuildContext & UnpluginContext,
           [codeIn, args.path],
         );
 
