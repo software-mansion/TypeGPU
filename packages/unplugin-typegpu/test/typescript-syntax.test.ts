@@ -197,7 +197,7 @@ describe('overload signatures', () => {
     `);
   });
 
-  test('of untransformed functions are kept in the plugin output', async () => {
+  test('are kept for functions without "use gpu"', async () => {
     const code = `
       function half(t: number): number;
       function half(t: number) {
