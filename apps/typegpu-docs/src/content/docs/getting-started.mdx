@@ -117,7 +117,63 @@ We provide a [lint plugin](/TypeGPU/tooling/eslint-plugin-typegpu) that helps wi
 If you use AI coding agents, see [AI Tools](/TypeGPU/tooling/ai-tools) for the official TypeGPU Skill and runtime inspector MCP.
 :::
 
+### Using TypeGPU without a bundler
+
+TypeGPU is published as ES modules, so a page can load it straight in the browser, without a build step.
+Keep in mind that [`'use gpu'` functions rely on unplugin-typegpu](/TypeGPU/tooling/unplugin-typegpu), which
+runs as part of a bundler, so without one you're limited to shaders written in WGSL.
+
+The quickest way is a CDN that resolves the package's dependencies for you, such as [esm.sh](https://esm.sh) or [jsDelivr](https://www.jsdelivr.com):
+
+```html
+<script type="module">
+  import { tgpu, d } from 'https://esm.sh/typegpu';
+  // or: import { tgpu, d } from 'https://cdn.jsdelivr.net/npm/typegpu/+esm';
+</script>
+```
+
+If you serve TypeGPU's files as they are, for example from `node_modules` or [unpkg](https://unpkg.com), describe
+its imports with an [import map](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script/type/importmap).
+Besides `typegpu` and its dependencies, the map needs `#env`, the module TypeGPU uses to tell development
+and production apart. Bundlers find it through TypeGPU's `package.json`, but browsers don't read `package.json`
+files, so the map has to point at it:
+
+```html
+<script type="importmap">
+  {
+    "imports": {
+      "typegpu": "/node_modules/typegpu/index.js",
+      "typegpu/data": "/node_modules/typegpu/data/index.js",
+      "typegpu/std": "/node_modules/typegpu/std/index.js",
+      "typegpu/common": "/node_modules/typegpu/common/index.js",
+      "tinyest": "/node_modules/tinyest/index.js",
+      "typed-binary": "/node_modules/typed-binary/dist/index.js",
+      "tsover-runtime": "/node_modules/tsover-runtime/dist/index.js"
+    },
+    "scopes": {
+      "/node_modules/typegpu/": {
+        "#env": "/node_modules/typegpu/shared/env.prod.js"
+      }
+    }
+  }
+</script>
+<script type="module">
+  import { tgpu, d } from 'typegpu';
+</script>
+```
+
+Adjust the paths to wherever your server exposes these packages. While developing, point `#env` at
+`shared/env.dev.js` instead, which turns on TypeGPU's development-only warnings.
+
 ### Troubleshooting
+
+<details>
+<summary>Failed to resolve module specifier <code>{'"#env"'}</code></summary>
+
+The browser is loading TypeGPU's files directly, without a bundler, and doesn't know where `#env` points.
+Add it to your import map, as shown in [Using TypeGPU without a bundler](#using-typegpu-without-a-bundler).
+
+</details>
 
 <details>
 <summary>WebGPU types are not available</summary>
