@@ -233,8 +233,19 @@ export function isTrailingCommentOf(comment: t.Comment, node: t.Node | null | un
 }
 
 /**
- * Splits the leading comments of a statement into the ones separated from it by a blank line
- * (e.g. a file header), and the ones that document it.
+ * Comments that have to stay above the code that follows them: pragmas that tools only read
+ * before the first statement (e.g. `@jsxImportSource`, `@ts-nocheck`), and license banners.
+ */
+function isHeaderComment(comment: t.Comment): boolean {
+  return (
+    /@jsx(?:ImportSource|Runtime|Frag)?\b|@ts-(?:no)?check\b/.test(comment.value) ||
+    (comment.type === 'CommentBlock' && comment.value.startsWith('!'))
+  );
+}
+
+/**
+ * Splits the leading comments of a statement into the ones that are detached from it (separated
+ * by a blank line, or followed by a header comment like a pragma), and the ones that document it.
  */
 export function splitDetachedComments(
   statement: t.Node,
@@ -247,14 +258,14 @@ export function splitDetachedComments(
   let nextStartLine = startLine;
 
   for (let i = comments.length - 1; i >= 0; i--) {
-    const loc = (comments[i] as t.Comment).loc;
-    if (!loc) {
-      break;
-    }
-    if (nextStartLine !== undefined && loc.end.line < nextStartLine - 1) {
+    const comment = comments[i] as t.Comment;
+    if (
+      isHeaderComment(comment) ||
+      (comment.loc && nextStartLine !== undefined && comment.loc.end.line < nextStartLine - 1)
+    ) {
       return { detached: comments.slice(0, i + 1), attached: comments.slice(i + 1) };
     }
-    nextStartLine = loc.start.line;
+    nextStartLine = comment.loc?.start.line;
   }
 
   return { detached: [], attached: comments };

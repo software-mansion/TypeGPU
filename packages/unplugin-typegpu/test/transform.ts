@@ -62,20 +62,21 @@ export const rolldownTransform = (
   options?: Options,
   prePlugins: RolldownPlugin[] = [],
   postPlugins: RolldownPlugin[] = [],
+  filename = 'code.ts',
 ) =>
   rolldown({
-    input: 'code.ts',
+    input: filename,
     plugins: [
       {
         name: 'virtual-code',
-        resolveId: (id) => (id === 'code.ts' ? id : undefined),
-        load: (id) => (id === 'code.ts' ? code : undefined),
+        resolveId: (id) => (id === filename ? id : undefined),
+        load: (id) => (id === filename ? code : undefined),
       },
       ...prePlugins,
       rolldownPlugin({ ...defaultOptions, ...options }),
       ...postPlugins,
     ],
-    external: ['typegpu', /^typegpu\/.*$/],
+    external: ['typegpu', /^typegpu\/.*$/, /\/jsx-runtime$/],
   })
     .then((build) => build.generate({}))
     .then((generated) => generated.output[0].code);

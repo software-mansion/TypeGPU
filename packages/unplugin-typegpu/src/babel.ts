@@ -45,8 +45,11 @@ function externalsToNode(externals: Externals): t.Expression {
   );
 }
 
-/** Where the code of the declarations hoisted by `assignMetadata` started in the source */
-const declarationStartLines = new WeakMap<t.Node, number>();
+/**
+ * The detached comments (e.g. a file header) at the start of the declarations that `assignMetadata`
+ * hoisted to the top of their scope. They have no location, so they can't be told apart from docs.
+ */
+const hoistedDetachedComments = new WeakMap<t.Node, t.Comment[]>();
 
 function assignMetadata(
   this: PluginState,
@@ -100,6 +103,7 @@ function assignMetadata(
   t.addComment(callExpr, 'leading', '#__PURE__');
 
   let replacement: t.Node = callExpr;
+  let startLine: number | undefined;
 
   if (t.isFunctionDeclaration(path.node) && path.node.id) {
     const declaration = t.variableDeclaration('let', [
@@ -116,13 +120,7 @@ function assignMetadata(
       path.node.id.name,
     );
     const statementBefore = (overloads[0] ?? statement).getPrevSibling().node;
-
-    // The declaration has no location, so we remember where it started to tell the comments it
-    // carries apart from a file header when hoisting another declaration above it
-    const startLine = (overloads[0] ?? statement).node.loc?.start.line;
-    if (startLine !== undefined) {
-      declarationStartLines.set(declaration, startLine);
-    }
+    startLine = (overloads[0] ?? statement).node.loc?.start.line;
 
     // Carrying the docs of the overloads and the implementation over to the declaration, skipping
     // a comment that trails the statement before them on the same line
@@ -152,15 +150,22 @@ function assignMetadata(
     // Hoisting the declaration to the top of the scope, below detached comments like a file header
     const firstStatement = visibility.node.body[0];
     visibility.unshiftContainer('body', replacement as t.Statement);
-    if (firstStatement && firstStatement !== path.node && firstStatement !== path.parent) {
-      const { detached, attached } = splitDetachedComments(
-        firstStatement,
-        declarationStartLines.get(firstStatement) ?? firstStatement.loc?.start.line,
+    if (firstStatement === path.node || firstStatement === path.parent) {
+      // Already first, so the detached comments came along with its docs
+      hoistedDetachedComments.set(
+        replacement,
+        splitDetachedComments(replacement, startLine).detached,
       );
+    } else if (firstStatement) {
+      const detached =
+        hoistedDetachedComments.get(firstStatement) ??
+        splitDetachedComments(firstStatement).detached;
       if (detached.length > 0) {
         replacement.leadingComments = [...detached, ...(replacement.leadingComments ?? [])];
-        firstStatement.leadingComments = attached;
+        firstStatement.leadingComments =
+          firstStatement.leadingComments?.filter((comment) => !detached.includes(comment)) ?? null;
       }
+      hoistedDetachedComments.set(replacement, detached);
     }
 
     const id = t.isFunctionDeclaration(path.node) ? path.node.id : undefined;

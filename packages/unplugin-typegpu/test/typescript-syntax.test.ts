@@ -541,4 +541,147 @@ describe('hoisted declarations', () => {
       export { second };"
     `);
   });
+
+  test('go below pragmas, so that tools still read them', async () => {
+    const code = `/** @jsxImportSource preact */
+      const scale = 2;
+
+      function scaled(t: number) {
+        'use gpu';
+        return t * scale;
+      }
+
+      export const app = <div>{scaled(2)}</div>;
+    `;
+
+    expect(await rolldownTransform(code, undefined, [], [], 'code.tsx')).toMatchInlineSnapshot(`
+      "import { jsx } from "preact/jsx-runtime";
+      //#region code.tsx
+      /** @jsxImportSource preact */
+      let scaled = /*#__PURE__*/ (($) => (globalThis.__TYPEGPU_META__ ??= /* @__PURE__ */ new WeakMap()).set($.f = (function scaled(t) {
+      	"use gpu";
+      	return __tsover_mul(t, scale);
+      }), {
+      	v: 2,
+      	name: "scaled",
+      	ast: {
+      		"params": [{
+      			"type": "i",
+      			"name": "t"
+      		}],
+      		"body": [0, [[10, [
+      			1,
+      			"t",
+      			"*",
+      			"scale"
+      		]]]]
+      	},
+      	externals: { "scale": () => scale }
+      }) && $.f)({});
+      const scale = 2;
+      const app = /* @__PURE__ */ jsx("div", { children: scaled(2) });
+      //#endregion
+      export { app };
+      "
+    `);
+  });
+
+  test('keep a section comment with the function it precedes', async () => {
+    const code = `
+      const scale = 2;
+
+      // ---- Section A ----
+
+      /** Docs of \`first\` */
+      function first(t: number) {
+        'use gpu';
+        return t * scale;
+      }
+
+      /** Docs of \`second\` */
+      function second(t: number) {
+        'use gpu';
+        return t * scale;
+      }
+    `;
+
+    expect(await rolldownPluginOutput(code)).toMatchInlineSnapshot(`
+      "
+            /** Docs of \`second\` */
+      let second = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function second(t: number) {
+              'use gpu';
+              return __tsover_mul(t, scale);
+            }), {
+          v: 2,
+          name: "second",
+          ast: {"params":[{"type":"i","name":"t"}],"body":[0,[[10,[1,"t","*","scale"]]]]},
+          externals: {"scale":() => scale}
+        }) && $.f)({}));
+
+      // ---- Section A ----
+      /** Docs of \`first\` */
+      let first = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function first(t: number) {
+              'use gpu';
+              return __tsover_mul(t, scale);
+            }), {
+          v: 2,
+          name: "first",
+          ast: {"params":[{"type":"i","name":"t"}],"body":[0,[[10,[1,"t","*","scale"]]]]},
+          externals: {"scale":() => scale}
+        }) && $.f)({}));
+
+      const scale = 2;
+
+            
+
+            
+            
+
+            
+            
+          "
+    `);
+    expect(babelTransform(code)).toMatchInlineSnapshot(`
+      "/** Docs of \`second\` */
+      let second = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function second(t: number) {
+        'use gpu';
+
+        return __tsover_mul(t, scale);
+      }, {
+        v: 2,
+        name: "second",
+        ast: {
+          params: [{
+            type: "i",
+            name: "t"
+          }],
+          body: [0, [[10, [1, "t", "*", "scale"]]]]
+        },
+        externals: {
+          "scale": () => scale
+        }
+      }) && $.f)({});
+      // ---- Section A ----
+      /** Docs of \`first\` */
+      let first = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function first(t: number) {
+        'use gpu';
+
+        return __tsover_mul(t, scale);
+      }, {
+        v: 2,
+        name: "first",
+        ast: {
+          params: [{
+            type: "i",
+            name: "t"
+          }],
+          body: [0, [[10, [1, "t", "*", "scale"]]]]
+        },
+        externals: {
+          "scale": () => scale
+        }
+      }) && $.f)({});
+      const scale = 2;"
+    `);
+  });
 });
