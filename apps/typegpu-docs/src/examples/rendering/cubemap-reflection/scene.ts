@@ -141,27 +141,23 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
     },
     out: d.vec4f,
   })((input) => {
+    const { light, material, camera } = renderLayout.$;
     const normalizedNormal = std.normalize(input.normal.xyz);
-    const normalizedLightDir = std.normalize(renderLayout.$.light.direction);
+    const normalizedLightDir = std.normalize(light.direction);
 
-    const ambientLight = renderLayout.$.material.ambient
-      .mul(renderLayout.$.light.color)
-      .mul(renderLayout.$.light.intensity);
+    const ambientLight = material.ambient.mul(light.color).mul(light.intensity);
 
     const diffuseFactor = std.max(std.dot(normalizedNormal, normalizedLightDir), 0);
-    const diffuseLight = renderLayout.$.material.diffuse
-      .mul(renderLayout.$.light.color)
-      .mul(renderLayout.$.light.intensity)
-      .mul(diffuseFactor);
+    const diffuseLight = material.diffuse.mul(light.color).mul(light.intensity).mul(diffuseFactor);
 
-    const viewDirection = std.normalize(renderLayout.$.camera.position.xyz.sub(input.worldPos.xyz));
+    const viewDirection = std.normalize(camera.position.xyz.sub(input.worldPos.xyz));
     const reflectionDirection = std.reflect(std.neg(normalizedLightDir), normalizedNormal);
 
     const specularFactor =
-      std.max(std.dot(viewDirection, reflectionDirection), 0) ** renderLayout.$.material.shininess;
-    const specularLight = renderLayout.$.material.specular
-      .mul(renderLayout.$.light.color)
-      .mul(renderLayout.$.light.intensity)
+      std.max(std.dot(viewDirection, reflectionDirection), 0) ** material.shininess;
+    const specularLight = material.specular
+      .mul(light.color)
+      .mul(light.intensity)
       .mul(specularFactor);
 
     const reflectionVector = std.reflect(std.neg(viewDirection), normalizedNormal);
@@ -173,11 +169,7 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
 
     const directLighting = ambientLight.add(diffuseLight.add(specularLight));
 
-    const finalColor = std.mix(
-      directLighting,
-      environmentColor.rgb,
-      renderLayout.$.material.reflectivity,
-    );
+    const finalColor = std.mix(directLighting, environmentColor.rgb, material.reflectivity);
 
     return d.vec4f(finalColor, 1.0);
   });
