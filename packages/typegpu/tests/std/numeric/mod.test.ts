@@ -249,3 +249,21 @@ describe('mod parseResolved test', () => {
     `);
   });
 });
+
+describe('mod on the GPU', () => {
+  it('explains when vector arguments have different types', () => {
+    const mixedPrecision = () => {
+      'use gpu';
+      // @ts-expect-error
+      return mod(d.vec3h(1, 2, 3), d.vec3f(1, 2, 3));
+    };
+
+    expect(() => tgpu.resolve([mixedPrecision])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:mixedPrecision
+      - fn*:mixedPrecision()
+      - fn:mod: Cannot apply operator to vec3h and vec3f: operands must have the same type]
+    `);
+  });
+});
