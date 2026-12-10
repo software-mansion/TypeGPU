@@ -13,7 +13,7 @@ import {
   earlyPruneRegex,
   initPluginState,
   functionVisitor,
-  getBlockScope,
+  getHoistingBlock,
   checkOpts,
   originalMappingFor,
   fallbackSourceTracker,
@@ -34,8 +34,15 @@ if (typeof (traverse as unknown as { default: typeof traverse }).default === 'fu
   traverse = (traverse as unknown as { default: typeof traverse }).default;
 }
 
+const metadataMap = '(globalThis.__TYPEGPU_META__ ??= new WeakMap())';
+
 const fnWrapperTemplate = (fnCode: string, metadata: string) =>
-  `(/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (${fnCode}), ${metadata}) && $.f)({}))`;
+  `(/*#__PURE__*/($ => ${metadataMap}.set($.f = (${fnCode}), ${metadata}) && $.f)({}))`;
+
+// The leading semicolon keeps the statement from being parsed as a call on whatever precedes it
+// (e.g. a 'use strict' directive without a semicolon)
+const metadataStatementTemplate = (fnName: string, metadata: string) =>
+  `;${metadataMap}.set(${fnName}, ${metadata});`;
 
 function embedJSON(jsValue: unknown) {
   return JSON.stringify(jsValue)
@@ -46,6 +53,23 @@ function embedJSON(jsValue: unknown) {
 function externalsToString(externals: Externals): string {
   const entries = Array.from(externals, ([key, value]) => `"${key}":() => ${value}`);
   return `{${entries.join(',')}}`;
+}
+
+/**
+ * Gives an anonymous function a name, e.g. `function () {}` -> `function name() {}`.
+ * 'use gpu' functions can't be async or generators, so they always start with `function`.
+ */
+function nameFunction(state: UnpluginPluginState, node: t.FunctionDeclaration, name: string) {
+  state.magicString.appendLeft((node.start ?? 0) + 'function'.length, ` ${name}`);
+  return name;
+}
+
+/**
+ * Returns the whitespace preceding `pos` on its line, if there's nothing else there.
+ */
+function indentationAt(source: string, pos: number): string {
+  const linePrefix = source.slice(source.lastIndexOf('\n', pos - 1) + 1, pos);
+  return /^\s*$/.test(linePrefix) ? linePrefix : '';
 }
 
 function assignMetadata(
@@ -68,50 +92,30 @@ function assignMetadata(
     }
   }`;
 
-  const visibility = t.isFunctionDeclaration(path.node)
-    ? getBlockScope(path as NodePath<t.FunctionDeclaration>)
-    : undefined;
-
-  const fnCode = this.slice(path.node);
-
-  let nodeToOverride: t.Node = path.node;
-  let code = fnWrapperTemplate(fnCode, metadata);
-  let insertPos = path.node.start ?? 0;
-
-  if (t.isFunctionDeclaration(path.node) && path.node.id) {
-    code = `let ${path.node.id.name} = ${code};\n\n`;
+  const node = path.node;
+  if (!t.isFunctionDeclaration(node)) {
+    this.overwrite(node, fnWrapperTemplate(this.slice(node), metadata));
+    return;
   }
 
-  if (visibility) {
-    // Hoisting the declaration to the top of the scope
-    insertPos = visibility.node.body[0]?.start ?? insertPos;
+  const block = getHoistingBlock(path as NodePath<t.FunctionDeclaration>);
+  const fnName =
+    node.id?.name ?? nameFunction(this, node, path.parentPath.scope.generateUid('default'));
 
-    if (t.isExportNamedDeclaration(path.parent)) {
-      nodeToOverride = path.parent;
-      code = `export ${code}`;
-    } else if (t.isExportDefaultDeclaration(path.parent)) {
-      nodeToOverride = path.parent;
-
-      if (t.isFunctionDeclaration(path.node) && path.node.id) {
-        code = `${code}export { ${path.node.id.name} as default };`;
-      } else {
-        code = `export default ${code};`;
-      }
-    }
+  if (!block) {
+    // Lexical declarations aren't allowed in single-statement positions, but `var` is
+    const kind = path.parentPath.isSwitchCase() ? 'let' : 'var';
+    this.overwrite(node, `${kind} ${fnName} = ${fnWrapperTemplate(this.slice(node), metadata)};`);
+    return;
   }
 
-  if (insertPos < (path.node.start ?? 0)) {
-    for (const comment of nodeToOverride.leadingComments?.toReversed() ?? []) {
-      if (comment) {
-        code = `${this.slice(comment)}\n${code}`;
-        this.remove(comment);
-      }
-    }
-    this.remove(nodeToOverride);
-    this.magicString.prependLeft(insertPos, code);
-  } else {
-    this.overwrite(nodeToOverride, code);
-  }
+  // Putting it above the comments of the first statement, as they most likely document it
+  const firstStatement = block.node.body[0] as t.Statement;
+  const insertPos = firstStatement.leadingComments?.[0]?.start ?? firstStatement.start ?? 0;
+  this.magicString.appendLeft(
+    insertPos,
+    `${metadataStatementTemplate(fnName, metadata)}\n${indentationAt(this.magicString.original, insertPos)}`,
+  );
 }
 
 function wrapInAutoName(
@@ -150,9 +154,6 @@ function replaceWithBinaryOverload(
 const NodeUtils = {
   slice(this: UnpluginPluginState, node: NodeLocation): string {
     return this.magicString.slice(node.start ?? 0, node.end ?? 0);
-  },
-  remove(this: UnpluginPluginState, node: NodeLocation): void {
-    this.magicString.remove(node.start ?? 0, node.end ?? 0);
   },
   overwrite(this: UnpluginPluginState, node: NodeLocation, content: string): void {
     this.magicString.overwrite(node.start ?? 0, node.end ?? 0, content);

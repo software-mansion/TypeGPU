@@ -86,8 +86,12 @@ export interface TransformMethods {
   warn(message: string): void;
 
   /**
-   * For function statements to have metadata assigned, they first have to be manually hoisted
-   * to the top of their scope, then replaced with a variable declaration.
+   * Associates `ast` with the function at `path` in `globalThis.__TYPEGPU_META__`.
+   *
+   * Function expressions are wrapped in an expression that registers them as they're created.
+   * Function declarations stay where they are, since their binding is initialized as soon as
+   * the enclosing block is entered. A statement registering them is prepended to that block
+   * instead, so they have metadata even when called before they're declared.
    *
    * @example
    * ```ts
@@ -101,17 +105,12 @@ export interface TransformMethods {
    * Should be transformed to:
    *
    * ```ts
-   * const mod = (a: number, b: number): number => {
+   * (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mod, { ... });
+   * const value = mod(13, 10);
+   * function mod(a: number, b: number): number {
    *   'use gpu';
    *   return a % b;
-   * };
-   * const value = mod(13, 10);
-   * ```
-   *
-   * Note that named function expressions aren't hoisted, so they don't pose a problem.
-   * ```ts
-   * double(2); // Uncaught ReferenceError: double is not defined
-   * console.log(function double(a) { return a * 2; });
+   * }
    * ```
    */
   assignMetadata(
@@ -168,7 +167,6 @@ export interface NodeLocation {
 export interface UnpluginPluginState extends PluginState {
   magicString: MagicString;
   slice(node: NodeLocation): string;
-  remove(node: NodeLocation): void;
   overwrite(node: NodeLocation, content: string): void;
 }
 
@@ -191,37 +189,21 @@ export const defaultOptions = {
 } satisfies Partial<Options>;
 
 /**
- * Returns the block scope of a function declaration, if one exists.
- * Used to hoist a function declaration to the top of the scope it's visible in.
+ * Returns the block whose statement list contains the function declaration (possibly through
+ * an `export`). Its binding is initialized as soon as this block is entered, so it's where the
+ * declaration's metadata has to be assigned.
+ *
+ * Returns `undefined` for declarations that can't be preceded by a statement this way:
+ * - within `switch` cases, since there's no single place that's guaranteed to run before them,
+ * - in sloppy-mode single-statement positions (e.g. `if (x) function f() {}`), which can't be
+ *   referenced before they're evaluated anyway.
  */
-export function getBlockScope(
+export function getHoistingBlock(
   path: NodePath<t.FunctionDeclaration>,
-): NodePath<t.BlockStatement | t.Program> | undefined {
-  if (!path.node.id) {
-    // Anonymous function statement, no visiblility
-    return undefined;
-  }
-
-  const binding = path.parentPath.scope.getBinding(path.node.id.name);
-  if (!binding) {
-    // Not bound anywhere, we can skip
-    return undefined;
-  }
-
-  let scopePath = binding.scope.path;
-
-  // If the block doesn't have an array of statements for a body (e.g. FunctionDeclaration), delve deeper
-  if (t.isNode((scopePath.node as t.FunctionDeclaration).body)) {
-    scopePath = scopePath.get('body') as NodePath;
-  }
-
-  if (t.isBlockStatement(scopePath.node) || t.isProgram(scopePath.node)) {
-    return scopePath as NodePath<t.BlockStatement | t.Program>;
-  }
-
-  // We give up. This is most likely a switch statement. The fallback will just not
-  // hoist the function, so it should still work in most cases.
-  return undefined;
+): NodePath<t.Block | t.StaticBlock> | undefined {
+  const statement = path.parentPath.isExportDeclaration() ? path.parentPath : path;
+  const block = statement.parentPath;
+  return block?.isBlock() || block?.isStaticBlock() ? block : undefined;
 }
 
 /**

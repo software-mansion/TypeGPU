@@ -5,13 +5,14 @@ import * as t from '@babel/types';
 import type { EncodedSourceMap } from '@jridgewell/trace-mapping';
 import { METADATA_FORMAT_VERSION } from './core/version.ts';
 import {
+  type MetadatableFunction,
   type PluginState,
   type PluginTranspilationResult,
   checkOpts,
   defaultOptions,
   fallbackSourceTracker,
   functionVisitor,
-  getBlockScope,
+  getHoistingBlock,
   initPluginState,
   originalMappingFor,
 } from './core/common.ts';
@@ -42,9 +43,33 @@ function externalsToNode(externals: Externals): t.Expression {
   );
 }
 
+// (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(fn, metadata)
+function setMetadata(fn: t.Expression, metadata: t.Expression): t.CallExpression {
+  const metadataMap = t.assignmentExpression(
+    '??=',
+    t.memberExpression(i('globalThis'), i('__TYPEGPU_META__')),
+    t.newExpression(i('WeakMap'), []),
+  );
+  return t.callExpression(t.memberExpression(metadataMap, i('set')), [fn, metadata]);
+}
+
+// /*#__PURE__*/($ => <setMetadata($.f = fn, metadata)> && $.f)({})
+function wrapWithMetadata(fn: t.Expression, metadata: t.Expression): t.CallExpression {
+  const $f = () => t.memberExpression(i('$'), i('f'));
+  const callExpr = t.callExpression(
+    t.arrowFunctionExpression(
+      [i('$')],
+      t.logicalExpression('&&', setMetadata(t.assignmentExpression('=', $f(), fn), metadata), $f()),
+    ),
+    [t.objectExpression([])],
+  );
+  t.addComment(callExpr, 'leading', '#__PURE__');
+  return callExpr;
+}
+
 function assignMetadata(
   this: PluginState,
-  path: NodePath<t.FunctionDeclaration | t.ArrowFunctionExpression | t.FunctionExpression>,
+  path: NodePath<MetadatableFunction>,
   name: string | undefined,
   ast: PluginTranspilationResult,
 ): void {
@@ -58,79 +83,33 @@ function assignMetadata(
     ...(filename ? [t.objectProperty(i('filename'), t.stringLiteral(filename))] : []),
   ]);
 
-  let expression: t.Expression;
-  const visibility = t.isFunctionDeclaration(path.node)
-    ? getBlockScope(path as NodePath<t.FunctionDeclaration>)
-    : undefined;
-
-  if (t.isFunctionDeclaration(path.node)) {
-    expression = t.functionExpression(path.node.id, path.node.params, path.node.body);
-  } else {
-    expression = path.node as t.Expression;
+  const node = path.node;
+  if (!t.isFunctionDeclaration(node)) {
+    path.replaceWith(wrapWithMetadata(node, metadata));
+    return;
   }
 
-  const callExpr = t.callExpression(
-    t.arrowFunctionExpression(
-      [i('$')],
-      t.logicalExpression(
-        '&&',
-        t.callExpression(
-          t.memberExpression(
-            t.assignmentExpression(
-              '??=',
-              t.memberExpression(i('globalThis'), i('__TYPEGPU_META__')),
-              t.newExpression(i('WeakMap'), []),
-            ),
-            i('set'),
-          ),
-          [t.assignmentExpression('=', t.memberExpression(i('$'), i('f')), expression), metadata],
+  const block = getHoistingBlock(path as NodePath<t.FunctionDeclaration>);
+  node.id ??= path.parentPath.scope.generateUidIdentifier('default');
+
+  if (!block) {
+    // Lexical declarations aren't allowed in single-statement positions, but `var` is
+    const kind = path.parentPath.isSwitchCase() ? 'let' : 'var';
+    path.replaceWith(
+      t.variableDeclaration(kind, [
+        t.variableDeclarator(
+          t.cloneNode(node.id),
+          wrapWithMetadata(t.toExpression(node), metadata),
         ),
-        t.memberExpression(i('$'), i('f')),
-      ),
-    ),
-    [t.objectExpression([])],
+      ]),
+    );
+    return;
+  }
+
+  block.unshiftContainer(
+    'body',
+    t.expressionStatement(setMetadata(t.cloneNode(node.id), metadata)),
   );
-
-  t.addComment(callExpr, 'leading', '#__PURE__');
-
-  let replacement: t.Node = callExpr;
-
-  if (t.isFunctionDeclaration(path.node) && path.node.id) {
-    const declaration = t.variableDeclaration('let', [
-      t.variableDeclarator(path.node.id, callExpr),
-    ]);
-    t.inheritLeadingComments(declaration, path.node);
-
-    if (
-      path.parentPath &&
-      (path.parentPath.isExportNamedDeclaration() || path.parentPath.isExportDefaultDeclaration())
-    ) {
-      t.inheritLeadingComments(declaration, path.parentPath.node);
-      path.parentPath.node.leadingComments = null;
-    }
-    replacement = declaration;
-  }
-
-  if (visibility) {
-    // Hoisting the declaration to the top of the scope
-    visibility.unshiftContainer('body', replacement as t.Statement);
-
-    const id = t.isFunctionDeclaration(path.node) ? path.node.id : undefined;
-    if (id && path.parentPath.isExportNamedDeclaration()) {
-      path.parentPath.replaceWith(
-        t.exportNamedDeclaration(null, [t.exportSpecifier(t.cloneNode(id), t.cloneNode(id))]),
-      );
-    } else if (id && path.parentPath.isExportDefaultDeclaration()) {
-      path.parentPath.replaceWith(
-        t.exportNamedDeclaration(null, [t.exportSpecifier(t.cloneNode(id), i('default'))]),
-      );
-    } else {
-      path.remove();
-    }
-  } else {
-    path.replaceWith(replacement);
-  }
-  path.skip();
 }
 
 function wrapInAutoName(path: NodePath<t.Expression>, name: string): void {

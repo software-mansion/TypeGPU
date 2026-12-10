@@ -35,3 +35,77 @@ describe('as type', () => {
     `);
   });
 });
+
+describe('overloaded function statement', () => {
+  test('babel', () => {
+    const code = `
+    console.log(double(2));
+
+    export function double(a: number): number;
+    export function double(a: number) {
+      'use gpu';
+      return a * 2;
+    }
+  `;
+
+    expect(babelTransform(code)).toMatchInlineSnapshot(`
+      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
+        v: 2,
+        name: "double",
+        ast: {
+          params: [{
+            type: "i",
+            name: "a"
+          }],
+          body: [0, [[10, [1, "a", "*", [5, "2"]]]]]
+        },
+        externals: {}
+      });
+      console.log(double(2));
+      export function double(a: number): number;
+      export function double(a: number) {
+        'use gpu';
+
+        return __tsover_mul(a, 2);
+      }"
+    `);
+  });
+});
+
+describe('function statement inside a namespace', () => {
+  test('babel', () => {
+    const code = `
+    namespace Shaders {
+      console.log(double(2));
+
+      export function double(a: number) {
+        'use gpu';
+        return a * 2;
+      }
+    }
+  `;
+
+    expect(babelTransform(code)).toMatchInlineSnapshot(`
+      "namespace Shaders {
+        (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
+          v: 2,
+          name: "double",
+          ast: {
+            params: [{
+              type: "i",
+              name: "a"
+            }],
+            body: [0, [[10, [1, "a", "*", [5, "2"]]]]]
+          },
+          externals: {}
+        });
+        console.log(double(2));
+        export function double(a: number) {
+          'use gpu';
+
+          return __tsover_mul(a, 2);
+        }
+      }"
+    `);
+  });
+});
