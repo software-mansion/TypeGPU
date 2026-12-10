@@ -2,6 +2,7 @@ import { getName, setName } from '../shared/meta.ts';
 import { $internal } from '../shared/symbols.ts';
 import type { AnyData, Unstruct } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
+import { isRuntimeSized } from './sizeOf.ts';
 
 // ----------
 // Public API
@@ -28,6 +29,14 @@ import { schemaCallWrapper } from './schemaCallWrapper.ts';
 export function unstruct<TProps extends Record<string, AnyData>>(
   properties: TProps,
 ): Unstruct<TProps> {
+  for (const [key, schema] of Object.entries(properties)) {
+    if (isRuntimeSized(schema)) {
+      throw new Error(
+        `Cannot use a runtime sized schema as unstruct property '${key}', unstructs must have a fixed size.`,
+      );
+    }
+  }
+
   // In the schema call, create and return a deep copy
   // by wrapping all the values in corresponding schema calls.
   const unstructSchema = (instanceProps?: TProps) =>
