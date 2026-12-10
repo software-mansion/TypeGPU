@@ -227,8 +227,12 @@ export class WgslForbiddenStatementError extends Error {
   }
 }
 
+export function typeName(type: BaseData | UnknownData): string {
+  return type === UnknownData ? 'unknown' : type.type;
+}
+
 function typeList(types: (BaseData | UnknownData)[]): string {
-  return types.map((t) => (t === UnknownData ? 'unknown' : t.type)).join(', ');
+  return types.map(typeName).join(', ');
 }
 
 export class SignatureNotSupportedError extends Error {
