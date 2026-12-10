@@ -14,6 +14,7 @@ describe('noUnsupportedSyntax', () => {
       "const fn = (arg = 1) => { 'use gpu'; }",
       "function fn(arg = 1) { 'use gpu'; }",
       "const fn = function(arg = 1) { 'use gpu'; }",
+      "const fn = () => { 'use gpu'; const x = `hello`; }",
     ],
     invalid: [
       {
@@ -221,20 +222,11 @@ describe('noUnsupportedSyntax', () => {
         ],
       },
       {
-        code: "const func = function() { 'use gpu'; const x = `hello`; }",
-        errors: [
-          {
-            messageId: 'unexpected',
-            data: { snippet: '`hello`', syntax: 'template literal' },
-          },
-        ],
-      },
-      {
         code: "const fn = () => { 'use gpu'; const x = tag`hello`; }",
         errors: [
           {
             messageId: 'unexpected',
-            data: { snippet: '`hello`', syntax: 'template literal' },
+            data: { snippet: 'tag`hello`', syntax: 'tagged template literal' },
           },
         ],
       },

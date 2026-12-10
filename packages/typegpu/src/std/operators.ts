@@ -30,8 +30,8 @@ import {
   isInteger32VecInstance,
   isUint32VecInstance,
 } from '../data/wgslTypes.ts';
-import { SignatureNotSupportedError, WgslTypeError } from '../errors.ts';
-import { unify } from '../tgsl/conversion.ts';
+import { SignatureNotSupportedError, typeName, WgslTypeError } from '../errors.ts';
+import { signatureError, unify } from '../tgsl/conversion.ts';
 
 type NumVec = AnyNumericVecInstance;
 type Mat = AnyMatInstance;
@@ -43,10 +43,7 @@ const makeBinarySignature =
   (lhs: BaseData, rhs: BaseData) => {
     const { restrict } = opts ?? {};
     const fail = (msg: string): never => {
-      if (restrict) {
-        throw new SignatureNotSupportedError([lhs, rhs], restrict);
-      }
-      throw new Error(`Cannot apply operator to ${lhs.type} and ${rhs.type}: ${msg}`);
+      throw new Error(`Cannot apply operator to ${typeName(lhs)} and ${typeName(rhs)}: ${msg}`);
     };
 
     if (opts?.noMat && (isMat(lhs) || isMat(rhs))) {
@@ -58,7 +55,11 @@ const makeBinarySignature =
     if (!lhsC && !rhsC) {
       // scalar × scalar
       const unified = unify([lhs, rhs], restrict);
-      if (!unified) return fail('incompatible scalar types');
+      if (!unified) {
+        // `restrict` only applies to scalars, so it's only worth listing here
+        if (restrict) throw signatureError([lhs, rhs], restrict);
+        return fail('incompatible scalar types');
+      }
       return { argTypes: unified, returnType: unified[0] };
     }
 
