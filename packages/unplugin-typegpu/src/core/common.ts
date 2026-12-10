@@ -12,6 +12,7 @@ import { obfuscate } from './obfuscate.ts';
 import { embedSourceMap, type Block, type SourceMappedNode } from 'tinyest';
 import { originalPositionFor, TraceMap, type EncodedSourceMap } from '@jridgewell/trace-mapping';
 import type { SourceMap } from 'rollup';
+import { computeHoistTargets, createHoistTargetResolver, type HoistTargets } from './hoisting.ts';
 
 export interface Options {
   /**
@@ -153,6 +154,12 @@ export interface PluginState extends TransformMethods {
    * Used for source mapping during transpilation.
    */
   sourceTracker?: SourceTracker | undefined;
+
+  /**
+   * Where the transformed function declarations have to be moved. Used by Babel, as it changes the
+   * AST as it transforms, so they have to be computed up front.
+   */
+  hoistTargets?: HoistTargets | undefined;
 }
 
 export type SourceTracker = {
@@ -170,6 +177,7 @@ export interface UnpluginPluginState extends PluginState {
   slice(node: NodeLocation): string;
   remove(node: NodeLocation): void;
   overwrite(node: NodeLocation, content: string): void;
+  resolveHoistTarget(path: NodePath<t.FunctionDeclaration>): t.Statement | undefined;
 }
 
 export function initPluginState(state: PluginState, methods: TransformMethods): void {
@@ -545,6 +553,31 @@ export const fallbackSourceTracker = (fallbackFilename: string | undefined): Sou
   },
   filename: () => fallbackFilename,
 });
+
+/**
+ * Returns the statement before which a transformed function declaration has to be moved, if any.
+ * Each scope has to be resolved before it's transformed, as it relies on the original AST.
+ */
+export function createHoistResolver(): (
+  path: NodePath<t.FunctionDeclaration>,
+) => t.Statement | undefined {
+  return createHoistTargetResolver(getBlockScope, (path) => {
+    const statement =
+      path.parentPath.isExportNamedDeclaration() || path.parentPath.isExportDefaultDeclaration()
+        ? path.parentPath
+        : path;
+    return (getOverloadSignatures(path, path.node.id?.name ?? '')[0] ?? statement).node;
+  });
+}
+
+/** Has to run before any transformation, as the AST changes as functions are transformed */
+export function getHoistTargets(program: NodePath<t.Program>): HoistTargets {
+  return computeHoistTargets(
+    program,
+    (path) => containsUseGpuDirective(path.node) && getEmbeddedTypegpuMetadata(path) === undefined,
+    createHoistResolver(),
+  );
+}
 
 function containsUseGpuDirective(
   node: t.FunctionDeclaration | t.FunctionExpression | t.ArrowFunctionExpression,

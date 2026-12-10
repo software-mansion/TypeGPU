@@ -15,6 +15,7 @@ import {
   functionVisitor,
   getBlockScope,
   getOverloadSignatures,
+  createHoistResolver,
   isTrailingCommentOf,
   checkOpts,
   originalMappingFor,
@@ -104,20 +105,29 @@ function assignMetadata(
     }
   }
 
-  // The overloads are removed, so a function that only follows its own overloads is already first
-  const firstStatement = visibility?.node.body[0];
-  if (
-    !firstStatement ||
-    firstStatement === nodeToOverride ||
-    overloads.some((overload) => overload.node === firstStatement)
-  ) {
+  // The AST doesn't change, so moved declarations can be resolved as they're transformed
+  const target =
+    visibility && t.isFunctionDeclaration(path.node)
+      ? this.resolveHoistTarget(path as NodePath<t.FunctionDeclaration>)
+      : undefined;
+  if (!visibility || !target) {
+    // Nothing accesses the function before its declaration, so it can stay where it is
     this.overwrite(nodeToOverride, code);
     return;
   }
 
-  // Hoisting the declaration to the top of the scope. It goes below the comments of the statement
-  // that was first, as they may be a header that tools only read before code (e.g. a pragma).
-  const insertPos = firstStatement.start ?? 0;
+  // Moving the declaration before the first statement that may access it. If that's the first
+  // statement, it goes below its comments, as they may be a header that tools only read before code
+  // (e.g. a pragma). Otherwise it goes above them, but below a comment trailing the statement before.
+  const body = visibility.node.body;
+  const targetIndex = body.indexOf(target);
+  const firstComment =
+    targetIndex > 0
+      ? target.leadingComments?.find(
+          (comment) => !isTrailingCommentOf(comment, body[targetIndex - 1]),
+        )
+      : undefined;
+  const insertPos = firstComment?.start ?? target.start ?? 0;
 
   // Carrying the docs of the overloads and the implementation over to the hoisted declaration,
   // skipping a comment that trails the statement before them on the same line
@@ -258,6 +268,7 @@ export const unpluginFactory = ((rawOptions, _meta) => {
           opts: options,
           ...NodeUtils,
           sourceTracker: options.unstable_sourceMaps ? tryGetSourceTracker(this, id) : undefined,
+          resolveHoistTarget: createHoistResolver(),
         } as UnpluginPluginState;
 
         initPluginState(state, {

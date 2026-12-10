@@ -89,26 +89,6 @@ describe('overload signatures', () => {
       /**
       * Doubles the input
       */
-      let half = /*#__PURE__*/ (($) => (globalThis.__TYPEGPU_META__ ??= /* @__PURE__ */ new WeakMap()).set($.f = (function half(t) {
-      	"use gpu";
-      	return __tsover_div(t, 2);
-      }), {
-      	v: 2,
-      	name: "half",
-      	ast: {
-      		"params": [{
-      			"type": "i",
-      			"name": "t"
-      		}],
-      		"body": [0, [[10, [
-      			1,
-      			"t",
-      			"/",
-      			[5, "2"]
-      		]]]]
-      	},
-      	externals: {}
-      }) && $.f)({});
       let double = /*#__PURE__*/ (($) => (globalThis.__TYPEGPU_META__ ??= /* @__PURE__ */ new WeakMap()).set($.f = (function double(t) {
       	"use gpu";
       	return __tsover_mul(t, 2);
@@ -124,6 +104,26 @@ describe('overload signatures', () => {
       			1,
       			"t",
       			"*",
+      			[5, "2"]
+      		]]]]
+      	},
+      	externals: {}
+      }) && $.f)({});
+      let half = /*#__PURE__*/ (($) => (globalThis.__TYPEGPU_META__ ??= /* @__PURE__ */ new WeakMap()).set($.f = (function half(t) {
+      	"use gpu";
+      	return __tsover_div(t, 2);
+      }), {
+      	v: 2,
+      	name: "half",
+      	ast: {
+      		"params": [{
+      			"type": "i",
+      			"name": "t"
+      		}],
+      		"body": [0, [[10, [
+      			1,
+      			"t",
+      			"/",
       			[5, "2"]
       		]]]]
       	},
@@ -162,6 +162,7 @@ describe('overload signatures', () => {
 
     expect(await rolldownTransform(code)).toMatchInlineSnapshot(`
       "//#region code.ts
+      const scale = 2;
       /**
       * Scales a 2D vector
       */
@@ -188,7 +189,6 @@ describe('overload signatures', () => {
       	},
       	externals: { "scale": () => scale }
       }) && $.f)({});
-      const scale = 2;
       /** Not a doc of \`scaled\` */
       console.log(scaled);
       //#endregion
@@ -257,7 +257,7 @@ describe('overload signatures', () => {
        * Doubles the input
        */
       // Implementation
-      let double = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function double(t: d.vecBase) {
+      export let double = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function double(t: d.vecBase) {
         'use gpu';
 
         return __tsover_mul(t, 2);
@@ -273,7 +273,6 @@ describe('overload signatures', () => {
         },
         externals: {}
       }) && $.f)({});
-      export { double };
       export function untouched(t: number): number;
       export function untouched(t: number) {
         return double(t);
@@ -298,8 +297,11 @@ describe('overload signatures', () => {
     expect(await rolldownPluginOutput(code)).toMatchInlineSnapshot(`
       "
             if (enabled) {
+              const scale = 2;
+
               /** Scales the input */
-      let scaled = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function scaled(t: number) {
+              
+              let scaled = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function scaled(t: number) {
                 'use gpu';
                 return __tsover_mul(t, scale);
               }), {
@@ -309,16 +311,14 @@ describe('overload signatures', () => {
           externals: {"scale":() => scale}
         }) && $.f)({}));
 
-      const scale = 2;
 
-              
-              
-              
             }
           "
     `);
     expect(babelTransform(code)).toMatchInlineSnapshot(`
       "if (enabled) {
+        const scale = 2;
+
         /** Scales the input */
         let scaled = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function scaled(t: number) {
           'use gpu';
@@ -338,7 +338,6 @@ describe('overload signatures', () => {
             "scale": () => scale
           }
         }) && $.f)({});
-        const scale = 2;
       }"
     `);
   });
@@ -357,8 +356,11 @@ describe('overload signatures', () => {
 
     expect(await rolldownPluginOutput(code)).toMatchInlineSnapshot(`
       "
+            const scale = 2;
+
             /** Scales the input */
-      let scaled = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function scaled(t: d.vecBase): d.vecBase {
+            
+            let scaled = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function scaled(t: d.vecBase): d.vecBase {
               'use gpu';
               return __tsover_mul(t, scale);
             }), {
@@ -369,16 +371,12 @@ describe('overload signatures', () => {
         }) && $.f)({}));
 
       export { scaled as default };
-
-      const scale = 2;
-
-            
-            
-            
           "
     `);
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "/** Scales the input */
+      "const scale = 2;
+
+      /** Scales the input */
       let scaled = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function scaled(t: d.vecBase) {
         'use gpu';
 
@@ -397,7 +395,6 @@ describe('overload signatures', () => {
           "scale": () => scale
         }
       }) && $.f)({});
-      const scale = 2;
       export { scaled as default };"
     `);
   });
@@ -414,6 +411,8 @@ describe('overload signatures', () => {
 
     expect(await rolldownPluginOutput(code)).toMatchInlineSnapshot(`
       "
+            const scale = 2; // Not a doc of \`scaled\`
+            
             let scaled = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function scaled(t: number) {
               'use gpu';
               return __tsover_mul(t, scale);
@@ -424,13 +423,12 @@ describe('overload signatures', () => {
           externals: {"scale":() => scale}
         }) && $.f)({}));
 
-      const scale = 2; // Not a doc of \`scaled\`
-            
-            
+
           "
     `);
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "let scaled = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function scaled(t: number) {
+      "const scale = 2; // Not a doc of \`scaled\`
+      let scaled = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function scaled(t: number) {
         'use gpu';
 
         return __tsover_mul(t, scale);
@@ -447,8 +445,7 @@ describe('overload signatures', () => {
         externals: {
           "scale": () => scale
         }
-      }) && $.f)({});
-      const scale = 2; // Not a doc of \`scaled\`"
+      }) && $.f)({});"
     `);
   });
 });
@@ -474,18 +471,7 @@ describe('hoisted declarations', () => {
       "// @ts-nocheck
 
             /** Docs of \`first\` */
-            /** Docs of \`second\` */
-      export let second = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function second(t: number) {
-              'use gpu';
-              return t;
-            }), {
-          v: 2,
-          name: "second",
-          ast: {"params":[{"type":"i","name":"t"}],"body":[0,[[10,"t"]]]},
-          externals: {}
-        }) && $.f)({}));
-
-      export let first = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function first(t: number) {
+            export let first = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function first(t: number) {
               'use gpu';
               return t;
             }), {
@@ -497,31 +483,24 @@ describe('hoisted declarations', () => {
 
 
 
-            
-            
+            /** Docs of \`second\` */
+            export let second = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function second(t: number) {
+              'use gpu';
+              return t;
+            }), {
+          v: 2,
+          name: "second",
+          ast: {"params":[{"type":"i","name":"t"}],"body":[0,[[10,"t"]]]},
+          externals: {}
+        }) && $.f)({}));
+
+
           "
     `);
     expect(babelTransform(code)).toMatchInlineSnapshot(`
       "// @ts-nocheck
       /** Docs of \`first\` */
-      /** Docs of \`second\` */
-      let second = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function second(t: number) {
-        'use gpu';
-
-        return t;
-      }, {
-        v: 2,
-        name: "second",
-        ast: {
-          params: [{
-            type: "i",
-            name: "t"
-          }],
-          body: [0, [[10, "t"]]]
-        },
-        externals: {}
-      }) && $.f)({});
-      let first = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function first(t: number) {
+      export let first = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function first(t: number) {
         'use gpu';
 
         return t;
@@ -537,8 +516,23 @@ describe('hoisted declarations', () => {
         },
         externals: {}
       }) && $.f)({});
-      export { first };
-      export { second };"
+      /** Docs of \`second\` */
+      export let second = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function second(t: number) {
+        'use gpu';
+
+        return t;
+      }, {
+        v: 2,
+        name: "second",
+        ast: {
+          params: [{
+            type: "i",
+            name: "t"
+          }],
+          body: [0, [[10, "t"]]]
+        },
+        externals: {}
+      }) && $.f)({});"
     `);
   });
 
@@ -558,7 +552,8 @@ describe('hoisted declarations', () => {
       "import { jsx } from "preact/jsx-runtime";
       //#region code.tsx
       /** @jsxImportSource preact */
-      let scaled = /*#__PURE__*/ (($) => (globalThis.__TYPEGPU_META__ ??= /* @__PURE__ */ new WeakMap()).set($.f = (function scaled(t) {
+      const scale = 2;
+      const app = /* @__PURE__ */ jsx("div", { children: (/* @__PURE__ */ (($) => (globalThis.__TYPEGPU_META__ ??= /* @__PURE__ */ new WeakMap()).set($.f = (function scaled(t) {
       	"use gpu";
       	return __tsover_mul(t, scale);
       }), {
@@ -577,9 +572,7 @@ describe('hoisted declarations', () => {
       		]]]]
       	},
       	externals: { "scale": () => scale }
-      }) && $.f)({});
-      const scale = 2;
-      const app = /* @__PURE__ */ jsx("div", { children: scaled(2) });
+      }) && $.f)({}))(2) });
       //#endregion
       export { app };
       "
@@ -607,20 +600,12 @@ describe('hoisted declarations', () => {
 
     expect(await rolldownPluginOutput(code)).toMatchInlineSnapshot(`
       "
-            /** Docs of \`second\` */
-      let second = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function second(t: number) {
-              'use gpu';
-              return __tsover_mul(t, scale);
-            }), {
-          v: 2,
-          name: "second",
-          ast: {"params":[{"type":"i","name":"t"}],"body":[0,[[10,[1,"t","*","scale"]]]]},
-          externals: {"scale":() => scale}
-        }) && $.f)({}));
+            const scale = 2;
 
-      // ---- Section A ----
-      /** Docs of \`first\` */
-      let first = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function first(t: number) {
+            // ---- Section A ----
+
+            /** Docs of \`first\` */
+            let first = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function first(t: number) {
               'use gpu';
               return __tsover_mul(t, scale);
             }), {
@@ -630,38 +615,27 @@ describe('hoisted declarations', () => {
           externals: {"scale":() => scale}
         }) && $.f)({}));
 
-      const scale = 2;
 
-            
 
-            
-            
+            /** Docs of \`second\` */
+            let second = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function second(t: number) {
+              'use gpu';
+              return __tsover_mul(t, scale);
+            }), {
+          v: 2,
+          name: "second",
+          ast: {"params":[{"type":"i","name":"t"}],"body":[0,[[10,[1,"t","*","scale"]]]]},
+          externals: {"scale":() => scale}
+        }) && $.f)({}));
 
-            
-            
+
           "
     `);
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "/** Docs of \`second\` */
-      let second = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function second(t: number) {
-        'use gpu';
+      "const scale = 2;
 
-        return __tsover_mul(t, scale);
-      }, {
-        v: 2,
-        name: "second",
-        ast: {
-          params: [{
-            type: "i",
-            name: "t"
-          }],
-          body: [0, [[10, [1, "t", "*", "scale"]]]]
-        },
-        externals: {
-          "scale": () => scale
-        }
-      }) && $.f)({});
       // ---- Section A ----
+
       /** Docs of \`first\` */
       let first = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function first(t: number) {
         'use gpu';
@@ -681,7 +655,25 @@ describe('hoisted declarations', () => {
           "scale": () => scale
         }
       }) && $.f)({});
-      const scale = 2;"
+      /** Docs of \`second\` */
+      let second = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function second(t: number) {
+        'use gpu';
+
+        return __tsover_mul(t, scale);
+      }, {
+        v: 2,
+        name: "second",
+        ast: {
+          params: [{
+            type: "i",
+            name: "t"
+          }],
+          body: [0, [[10, [1, "t", "*", "scale"]]]]
+        },
+        externals: {
+          "scale": () => scale
+        }
+      }) && $.f)({});"
     `);
   });
 });

@@ -780,28 +780,7 @@ describe('hoists global function statements marked with "use gpu"', () => {
 
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "/** MUL */
-      // another comment
-      let mul = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function mul(a, b) {
-        'use gpu';
-
-        return __tsover_mul(a, b);
-      }, {
-        v: 2,
-        name: "mul",
-        ast: {
-          params: [{
-            type: "i",
-            name: "a"
-          }, {
-            type: "i",
-            name: "b"
-          }],
-          body: [0, [[10, [1, "a", "*", "b"]]]]
-        },
-        externals: {}
-      }) && $.f)({});
-      /** ADD */
+      "/** ADD */
       // another comment
       let add = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function add(a, b) {
         'use gpu';
@@ -819,6 +798,27 @@ describe('hoists global function statements marked with "use gpu"', () => {
             name: "b"
           }],
           body: [0, [[10, [1, "a", "+", "b"]]]]
+        },
+        externals: {}
+      }) && $.f)({});
+      /** MUL */
+      // another comment
+      let mul = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function mul(a, b) {
+        'use gpu';
+
+        return __tsover_mul(a, b);
+      }, {
+        v: 2,
+        name: "mul",
+        ast: {
+          params: [{
+            type: "i",
+            name: "a"
+          }, {
+            type: "i",
+            name: "b"
+          }],
+          body: [0, [[10, [1, "a", "*", "b"]]]]
         },
         externals: {}
       }) && $.f)({});
@@ -935,27 +935,6 @@ describe('hoists function statements marked with "use gpu", scoped inside anothe
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
       "export function scope() {
-        /** MUL */
-        // another comment
-        let mul = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function mul(a, b) {
-          'use gpu';
-
-          return __tsover_mul(a, b);
-        }, {
-          v: 2,
-          name: "mul",
-          ast: {
-            params: [{
-              type: "i",
-              name: "a"
-            }, {
-              type: "i",
-              name: "b"
-            }],
-            body: [0, [[10, [1, "a", "*", "b"]]]]
-          },
-          externals: {}
-        }) && $.f)({});
         /** ADD */
         // another comment
         let add = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function add(a, b) {
@@ -974,6 +953,27 @@ describe('hoists function statements marked with "use gpu", scoped inside anothe
               name: "b"
             }],
             body: [0, [[10, [1, "a", "+", "b"]]]]
+          },
+          externals: {}
+        }) && $.f)({});
+        /** MUL */
+        // another comment
+        let mul = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function mul(a, b) {
+          'use gpu';
+
+          return __tsover_mul(a, b);
+        }, {
+          v: 2,
+          name: "mul",
+          ast: {
+            params: [{
+              type: "i",
+              name: "a"
+            }, {
+              type: "i",
+              name: "b"
+            }],
+            body: [0, [[10, [1, "a", "*", "b"]]]]
           },
           externals: {}
         }) && $.f)({});
@@ -1050,27 +1050,6 @@ describe('hoists function statements marked with "use gpu", scoped inside an arr
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
       "export const scope = () => {
-        /** MUL */
-        // another comment
-        let mul = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function mul(a, b) {
-          'use gpu';
-
-          return __tsover_mul(a, b);
-        }, {
-          v: 2,
-          name: "mul",
-          ast: {
-            params: [{
-              type: "i",
-              name: "a"
-            }, {
-              type: "i",
-              name: "b"
-            }],
-            body: [0, [[10, [1, "a", "*", "b"]]]]
-          },
-          externals: {}
-        }) && $.f)({});
         /** ADD */
         // another comment
         let add = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function add(a, b) {
@@ -1089,6 +1068,27 @@ describe('hoists function statements marked with "use gpu", scoped inside an arr
               name: "b"
             }],
             body: [0, [[10, [1, "a", "+", "b"]]]]
+          },
+          externals: {}
+        }) && $.f)({});
+        /** MUL */
+        // another comment
+        let mul = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function mul(a, b) {
+          'use gpu';
+
+          return __tsover_mul(a, b);
+        }, {
+          v: 2,
+          name: "mul",
+          ast: {
+            params: [{
+              type: "i",
+              name: "a"
+            }, {
+              type: "i",
+              name: "b"
+            }],
+            body: [0, [[10, [1, "a", "*", "b"]]]]
           },
           externals: {}
         }) && $.f)({});
@@ -1167,29 +1167,6 @@ describe('hoists function statements marked with "use gpu", scoped inside an if 
     expect(babelTransform(code)).toMatchInlineSnapshot(`
       "const c = 1 + 2;
       if (globalThis.YUP) {
-        /** MUL */
-        // another comment
-        let mul = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function mul(a, b) {
-          'use gpu';
-
-          return __tsover_mul(__tsover_mul(a, b), c);
-        }, {
-          v: 2,
-          name: "mul",
-          ast: {
-            params: [{
-              type: "i",
-              name: "a"
-            }, {
-              type: "i",
-              name: "b"
-            }],
-            body: [0, [[10, [1, [1, "a", "*", "b"], "*", "c"]]]]
-          },
-          externals: {
-            "c": () => c
-          }
-        }) && $.f)({});
         /** ADD */
         // another comment
         let add = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function add(a, b) {
@@ -1208,6 +1185,29 @@ describe('hoists function statements marked with "use gpu", scoped inside an if 
               name: "b"
             }],
             body: [0, [[10, [1, [1, "a", "+", "b"], "+", "c"]]]]
+          },
+          externals: {
+            "c": () => c
+          }
+        }) && $.f)({});
+        /** MUL */
+        // another comment
+        let mul = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function mul(a, b) {
+          'use gpu';
+
+          return __tsover_mul(__tsover_mul(a, b), c);
+        }, {
+          v: 2,
+          name: "mul",
+          ast: {
+            params: [{
+              type: "i",
+              name: "a"
+            }, {
+              type: "i",
+              name: "b"
+            }],
+            body: [0, [[10, [1, [1, "a", "*", "b"], "*", "c"]]]]
           },
           externals: {
             "c": () => c
@@ -1408,27 +1408,7 @@ describe('hoists exported marked function statements', () => {
 
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "/** MUL */
-      let mul = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function mul(a, b) {
-        'use gpu';
-
-        return __tsover_mul(a, b);
-      }, {
-        v: 2,
-        name: "mul",
-        ast: {
-          params: [{
-            type: "i",
-            name: "a"
-          }, {
-            type: "i",
-            name: "b"
-          }],
-          body: [0, [[10, [1, "a", "*", "b"]]]]
-        },
-        externals: {}
-      }) && $.f)({});
-      /** ADD */
+      "/** ADD */
       let add = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function add(a, b) {
         'use gpu';
 
@@ -1449,6 +1429,26 @@ describe('hoists exported marked function statements', () => {
         externals: {}
       }) && $.f)({});
       console.log(add);
+      /** MUL */
+      let mul = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function mul(a, b) {
+        'use gpu';
+
+        return __tsover_mul(a, b);
+      }, {
+        v: 2,
+        name: "mul",
+        ast: {
+          params: [{
+            type: "i",
+            name: "a"
+          }, {
+            type: "i",
+            name: "b"
+          }],
+          body: [0, [[10, [1, "a", "*", "b"]]]]
+        },
+        externals: {}
+      }) && $.f)({});
       console.log(mul);
       export { add };
       export { mul };"
@@ -1457,18 +1457,7 @@ describe('hoists exported marked function statements', () => {
 
   test('rollup', async () => {
     expect(await rollupTransform(code)).toMatchInlineSnapshot(`
-      "/** MUL */
-      let mul = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function mul(a, b) {
-            'use gpu';
-            return __tsover_mul(a, b);
-          }), {
-          v: 2,
-          name: "mul",
-          ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","*","b"]]]]},
-          externals: {}
-        }) && $.f)({}));
-
-      /** ADD */
+      "/** ADD */
       let add = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function add(a, b) {
             'use gpu';
             return __tsover_add(a, b);
@@ -1480,7 +1469,18 @@ describe('hoists exported marked function statements', () => {
         }) && $.f)({}));
 
       console.log(add);
-          console.log(mul);
+          /** MUL */
+      let mul = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function mul(a, b) {
+            'use gpu';
+            return __tsover_mul(a, b);
+          }), {
+          v: 2,
+          name: "mul",
+          ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","*","b"]]]]},
+          externals: {}
+        }) && $.f)({}));
+
+      console.log(mul);
 
       export { add, mul };
       "
