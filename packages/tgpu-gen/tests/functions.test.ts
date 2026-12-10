@@ -61,6 +61,16 @@ export const half = tgpu.fn([d.f32], d.f32)(/* wgsl */ \`(x: f32) -> f32 {
     expect(new Function(`return ${literal};`)()).toBe(body);
   });
 
+  it('normalizes CRLF line endings to LF in the generated body', () => {
+    const body = '(x: f32) -> f32 {\r\n  // `x` ${x} \\\r\n  return x * 0.5;\r\n}';
+    const output = generate(`fn half${body}`);
+    const literal = output.match(/\/\* wgsl \*\/ (`[\s\S]*`)\);/)?.[1];
+
+    expect(literal).toBeDefined();
+    // oxlint-disable-next-line typescript-eslint/no-implied-eval -- evaluating the generated code is the point of this test
+    expect(new Function(`return ${literal};`)()).toBe(body.replaceAll('\r\n', '\n'));
+  });
+
   it('adds tgpu import', () => {
     const wgsl = 'fn f() {}';
     expect(generate(wgsl)).toContain("import { tgpu } from 'typegpu';");
