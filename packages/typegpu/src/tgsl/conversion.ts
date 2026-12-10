@@ -11,6 +11,7 @@ import {
   type F16,
   type F32,
   type I32,
+  isAtomic,
   isMat,
   isPtr,
   isVec,
@@ -128,6 +129,10 @@ function arrayTypesMatch(src: BaseData, dest: BaseData): boolean {
       trueSrc.elementCount === trueDst.elementCount &&
       arrayTypesMatch(trueSrc.elementType, trueDst.elementType)
     );
+  }
+
+  if (isAtomic(trueSrc) && isAtomic(trueDst)) {
+    return trueSrc.inner.type === trueDst.inner.type;
   }
 
   const conversion = getAutoConversionRank(trueSrc, trueDst);

@@ -626,6 +626,23 @@ describe('array', () => {
     `);
   });
 
+  it('throws when passing an array of atomics with a different inner type', () => {
+    const counters = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), 4));
+    const helper = tgpu.fn([d.ptrWorkgroup(d.arrayOf(d.atomic(d.i32), 4))])(() => {});
+    const main = () => {
+      'use gpu';
+      // @ts-expect-error: atomic<u32> elements do not match atomic<i32>
+      helper(counters.$);
+    };
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:main
+      - fn*:main(): Cannot convert a value of type 'arrayOf(atomic(u32), 4)' to 'arrayOf(atomic(i32), 4)'. Arrays of different element types or lengths are not converted automatically.]
+    `);
+  });
+
   it('accepts arrays of separately created but equivalent schemas', () => {
     const helper = tgpu.fn([d.arrayOf(d.f32, 3)])(() => {});
     const main = () => {
