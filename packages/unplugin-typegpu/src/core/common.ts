@@ -566,8 +566,7 @@ export function createHoistResolver(): (
       path.parentPath.isExportNamedDeclaration() || path.parentPath.isExportDefaultDeclaration()
         ? path.parentPath
         : path;
-    return (getOverloadSignatures(path, path.node.id?.name ?? '')[0] ?? statement)
-      .node as t.Statement;
+    return (getOverloadSignatures(path, path.node.id?.name ?? '')[0] ?? statement).node;
   });
 }
 

@@ -146,7 +146,7 @@ function assignMetadata(
 
   if (visibility && target && id) {
     // Moving the declaration before the first statement that may access it
-    const targetIndex = visibility.node.body.indexOf(target as t.Statement);
+    const targetIndex = visibility.node.body.indexOf(target);
     if (targetIndex !== -1) {
       const targetPath = visibility.get(`body.${targetIndex}`) as NodePath<t.Statement>;
       // If that's the first statement, the declaration goes below its comments, as they may be a
