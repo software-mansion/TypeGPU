@@ -319,7 +319,7 @@ export function ControlPanel({
     <div
       className={cs(
         isGPUSupported ? '' : 'hidden @3xl/example-preview:flex',
-        fullscreen ? 'max-h-[calc(100dvh-2rem)]' : 'max-h-[100cqw] @3xl/example-preview:max-h-none',
+        fullscreen ? 'max-h-[calc(100dvh-5rem)]' : 'max-h-[100cqw] @3xl/example-preview:max-h-none',
         'border-tameplum-100 bg-white dark:border-white/10 dark:bg-[#272b3c] box-border flex min-h-0 w-full flex-1 flex-col gap-2 border @3xl/example-preview:shrink-0',
       )}
     >

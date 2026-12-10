@@ -167,7 +167,7 @@ export function ExampleView({ example, common }: Props) {
             className={cs(
               'flex shrink-0 flex-col gap-2',
               fullscreen
-                ? 'absolute right-4 bottom-4 z-20 max-h-[calc(100dvh-2rem)] w-96 max-w-[calc(100%-2rem)]'
+                ? 'absolute right-4 bottom-4 z-20 max-h-[calc(100dvh-5rem)] w-96 max-w-[calc(100%-2rem)]'
                 : 'w-full @3xl/example-preview:h-full @3xl/example-preview:w-72',
               fullscreen && !controlsVisible && 'hidden',
             )}
