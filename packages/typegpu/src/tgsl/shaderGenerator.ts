@@ -33,6 +33,15 @@ export interface OmittedParam {
   readonly default?: Expression | undefined;
 }
 
+export interface FunctionDeclarationOptions {
+  readonly id: string;
+  readonly functionType: 'normal' | ShaderStage;
+  /**
+   * The function's code, as returned by `functionDefinition`.
+   */
+  readonly code: string;
+}
+
 export interface ConstantDefinitionOptions {
   readonly id: string;
   readonly dataType: BaseData;
@@ -133,6 +142,7 @@ export interface ShaderGenerator {
   declareGlobalConst(options: ConstantDefinitionOptions): ResolvedSnippet;
   declareGlobalVar(options: VariableDefinitionOptions): ResolvedSnippet;
   functionDefinition(options: FunctionDefinitionOptions): string;
+  declareFunction(options: FunctionDeclarationOptions): void;
 
   typeInstantiation(schema: BaseData, args: readonly Snippet[]): ResolvedSnippet;
   numericLiteral(value: number, schema: BaseData): ResolvedSnippet;
