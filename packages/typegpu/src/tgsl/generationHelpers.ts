@@ -25,7 +25,7 @@ import {
 } from '../types.ts';
 import { WgslTypeError } from '../errors.ts';
 import { $comptimeValueOf, $internal, $resolve } from '../shared/symbols.ts';
-import { DEV } from '../shared/env.ts';
+import { DEV } from '#env';
 import { logger } from '../tgpuLogger.ts';
 import { stringifySnippet } from './stringifySnippet.ts';
 

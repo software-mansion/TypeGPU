@@ -1,6 +1,6 @@
 import { undecorate } from './dataTypes.ts';
 import type { UnknownData } from './dataTypes.ts';
-import { DEV } from '../shared/env.ts';
+import { DEV } from '#env';
 import { type BaseData, isNumericSchema } from './wgslTypes.ts';
 
 export type Origin =

@@ -23,7 +23,8 @@ consola.start('Building with tsc...');
 await $`tsc --p tsconfig.build.json`;
 
 consola.start('Inlining package version...');
-const { version } = await Bun.file('package.json').json();
+const packageJson = await Bun.file('package.json').json();
+const { version } = packageJson;
 // Targets imports of the form: import { version } from 'typegpu/package.json';
 const versionImport = /import\s*\{\s*version\s*\}\s*from\s*['"]typegpu\/package\.json['"];?\n?/g;
 // Targets any JSON imports, used to verify if all JSON imports have been replaced.
@@ -43,6 +44,28 @@ for await (const path of new Bun.Glob('dist/**/*.js').scan('.')) {
     await Bun.write(path, replaced);
   }
 }
+
+consola.start('Writing package scope for dist...');
+// Built files import `#env`, which the workspace package.json maps to `src/`. Giving `dist/`
+// its own package.json makes those imports resolve within `dist/` when the built files are
+// consumed in the workspace (`$built$`), matching the published package. Prepack overwrites
+// this file with the full publishable package.json.
+const distImports = JSON.parse(
+  JSON.stringify(packageJson.publishConfig.imports).replaceAll('"./dist/', '"./'),
+);
+await Bun.write(
+  'dist/package.json',
+  JSON.stringify(
+    {
+      private: true,
+      type: packageJson.type,
+      sideEffects: packageJson.sideEffects,
+      imports: distImports,
+    },
+    undefined,
+    2,
+  ),
+);
 
 consola.start('Copying bin.mjs...');
 await Bun.write('dist/bin.mjs', Bun.file('bin.mjs'));
