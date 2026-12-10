@@ -1,6 +1,7 @@
 import type { ClassDeclaration, ClassProperty, Expression } from '@babel/types';
 import * as acorn from 'acorn';
 import { describe, expect, it } from 'vitest';
+import { NodeTypeCatalog } from 'tinyest';
 import { transpileBabelFn, transpileFn } from 'tinyest-for-wgsl';
 import { dualTest, parseBabel, parseRollup } from './helpers.ts';
 
@@ -80,10 +81,7 @@ describe('transpileBabelFn and transpileAcornFn', () => {
     dualTest((p, transpileFn) => {
       const { params, body, externalNames } = transpileFn(p('(a, b) => a + b - c'));
 
-      expect(params).toStrictEqual([
-        { type: 'i', name: 'a' },
-        { type: 'i', name: 'b' },
-      ]);
+      expect(params).toStrictEqual(['a', 'b']);
       expect(JSON.stringify(body)).toMatchInlineSnapshot(
         `"[0,[[10,[1,[1,"a","+","b"],"-","c"]]]]"`,
       );
@@ -101,9 +99,9 @@ describe('transpileBabelFn and transpileAcornFn', () => {
       const { params, body, externalNames } = transpileFn(p('(a, b = 2, c = e) => a + b + c'));
 
       expect(params).toStrictEqual([
-        { type: 'i', name: 'a' },
-        { type: 'i', name: 'b', default: [5, '2'] },
-        { type: 'i', name: 'c', default: 'e' },
+        'a',
+        [NodeTypeCatalog.assignmentPattern, 'b', [5, '2']],
+        [NodeTypeCatalog.assignmentPattern, 'c', 'e'],
       ]);
       expect(JSON.stringify(body)).toMatchInlineSnapshot(
         `"[0,[[10,[1,[1,"a","+","b"],"+","c"]]]]"`,
@@ -122,11 +120,21 @@ describe('transpileBabelFn and transpileAcornFn', () => {
     dualTest((p, transpileFn) => {
       const { params, externalNames } = transpileFn(p('(a, b = a) => a + b'));
 
-      expect(params).toStrictEqual([
-        { type: 'i', name: 'a' },
-        { type: 'i', name: 'b', default: 'a' },
-      ]);
+      expect(params).toStrictEqual(['a', [NodeTypeCatalog.assignmentPattern, 'b', 'a']]);
       expect(externalNames).toMatchInlineSnapshot(`Map {}`);
+
+      const destructured = transpileFn(p('({ a, b: alias }, c = alias + b) => a + c'));
+      expect(destructured.params).toStrictEqual([
+        [
+          NodeTypeCatalog.objectPattern,
+          [
+            ['a', 'a'],
+            ['b', 'alias'],
+          ],
+        ],
+        [NodeTypeCatalog.assignmentPattern, 'c', [1, 'alias', '+', 'b']],
+      ]);
+      expect(destructured.externalNames).toStrictEqual(new Map([['b', 'b']]));
     }),
   );
 
@@ -136,8 +144,8 @@ describe('transpileBabelFn and transpileAcornFn', () => {
       const { params, externalNames } = transpileFn(p('(a = b, b = 1) => a + b'));
 
       expect(params).toStrictEqual([
-        { type: 'i', name: 'a', default: 'b' },
-        { type: 'i', name: 'b', default: [5, '1'] },
+        [NodeTypeCatalog.assignmentPattern, 'a', 'b'],
+        [NodeTypeCatalog.assignmentPattern, 'b', [5, '1']],
       ]);
       // Just like in JS, 'b' isn't in scope yet when the default value of 'a' is evaluated.
       expect(externalNames).toMatchInlineSnapshot(`
@@ -222,19 +230,13 @@ describe('transpileBabelFn and transpileAcornFn', () => {
       );
 
       expect(params).toStrictEqual([
-        {
-          type: 'd',
-          props: [
-            {
-              alias: 'pos',
-              name: 'pos',
-            },
-            {
-              alias: 'b',
-              name: 'a',
-            },
+        [
+          NodeTypeCatalog.objectPattern,
+          [
+            ['pos', 'pos'],
+            ['a', 'b'],
           ],
-        },
+        ],
       ]);
 
       expect(externalNames).toMatchInlineSnapshot(`Map {}`);
@@ -251,36 +253,21 @@ describe('transpileBabelFn and transpileAcornFn', () => {
       );
 
       expect(params).toStrictEqual([
-        {
-          type: 'i',
-          name: 'y',
-        },
-        {
-          type: 'd',
-          props: [
-            {
-              alias: 'pos',
-              name: 'pos',
-            },
-            {
-              alias: 'b',
-              name: 'a',
-            },
+        'y',
+        [
+          NodeTypeCatalog.objectPattern,
+          [
+            ['pos', 'pos'],
+            ['a', 'b'],
           ],
-        },
-        {
-          type: 'd',
-          props: [
-            {
-              alias: 'c',
-              name: 'c',
-            },
-            {
-              alias: 'd',
-              name: 'd',
-            },
+        ],
+        [
+          NodeTypeCatalog.objectPattern,
+          [
+            ['c', 'c'],
+            ['d', 'd'],
           ],
-        },
+        ],
       ]);
 
       expect(externalNames).toMatchInlineSnapshot(`Map {}`);
@@ -576,6 +563,119 @@ describe('transpileBabelFn and transpileAcornFn', () => {
           "v" => "v",
         }
       `);
+    }),
+  );
+  it(
+    'parses destructured variable declarations',
+    dualTest((parse, transpileFn) => {
+      const { body, externalNames } = transpileFn(
+        parse(`() => {
+          const { x, position: pos } = source;
+          return x + pos + position;
+        }`),
+      );
+
+      expect(externalNames).toStrictEqual(
+        new Map([
+          ['source', 'source'],
+          ['position', 'position'],
+        ]),
+      );
+      expect(JSON.stringify(body)).toMatchInlineSnapshot(
+        `"[0,[[13,[108,[["x","x"],["position","pos"]]],"source"],[10,[1,[1,"x","+","pos"],"+","position"]]]]"`,
+      );
+    }),
+  );
+
+  it(
+    'rejects unsupported destructuring patterns in parameters',
+    dualTest((parse, transpileFn) => {
+      expect(() => transpileFn(parse(`({ nested: { value } }) => {}`))).toThrow(
+        'Only basic object destructuring is supported.',
+      );
+      expect(() => transpileFn(parse(`([value]) => {}`))).toThrow(
+        'Unsupported function parameter type(s): ArrayPattern',
+      );
+    }),
+  );
+
+  it(
+    'rejects unsupported object destructuring patterns',
+    dualTest((parse, transpileFn) => {
+      const patterns = [
+        '{ nested: { value } }',
+        '{ value = 1 }',
+        '{ ...rest }',
+        '{ [key]: value }',
+        '{ "value": alias }',
+      ];
+
+      for (const pattern of patterns) {
+        expect(() =>
+          transpileFn(
+            parse(`() => {
+              const ${pattern} = source;
+            }`),
+          ),
+        ).toThrow('Only basic object destructuring is supported.');
+      }
+    }),
+  );
+
+  it(
+    'rejects array destructuring',
+    dualTest((parse, transpileFn) => {
+      expect(() =>
+        transpileFn(
+          parse(`() => {
+            const [value] = source;
+          }`),
+        ),
+      ).toThrow('Unsupported binding pattern: ArrayPattern');
+    }),
+  );
+
+  it(
+    'rejects object destructuring in loop headers',
+    dualTest((parse, transpileFn) => {
+      expect(() =>
+        transpileFn(
+          parse(`() => {
+            for (const { value } = source; value < 10;) {}
+          }`),
+        ),
+      ).toThrow('Object destructuring in for loop initializers is not supported.');
+
+      expect(() =>
+        transpileFn(
+          parse(`() => {
+            for (const { value } of source) {}
+          }`),
+        ),
+      ).toThrow('Object destructuring in for...of loops is not supported.');
+
+      expect(() =>
+        transpileFn(
+          parse(`() => {
+            let value = 0;
+            for ({ value } of source) {}
+          }`),
+        ),
+      ).toThrow('Object destructuring in for...of loops is not supported.');
+    }),
+  );
+
+  it(
+    'rejects destructuring assignments',
+    dualTest((parse, transpileFn) => {
+      expect(() =>
+        transpileFn(
+          parse(`() => {
+            let a = 0;
+            ({ a } = source);
+          }`),
+        ),
+      ).toThrow('Destructuring assignments are not supported.');
     }),
   );
 });

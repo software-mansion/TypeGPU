@@ -2,6 +2,7 @@ import type * as acorn from 'acorn';
 import type * as babel from '@babel/types';
 import * as tinyest from 'tinyest';
 import type { Context, JsNode, Transpile, Transpilers } from './types.ts';
+import { extractBindingNames, parseObjectPattern } from './patterns.ts';
 
 const { NodeTypeCatalog: NODE } = tinyest;
 
@@ -71,6 +72,10 @@ export const baseTranspilers = {
   },
 
   AssignmentExpression(ctx, node, transpile) {
+    if (node.left.type === 'ObjectPattern' || node.left.type === 'ArrayPattern') {
+      throw new Error('Destructuring assignments are not supported.');
+    }
+
     const left = transpile(ctx, node.left) as tinyest.Expression;
     const right = transpile(ctx, node.right) as tinyest.Expression;
 
@@ -139,17 +144,33 @@ export const baseTranspilers = {
     ];
   },
 
+  ObjectPattern(ctx, node, transpile) {
+    return parseObjectPattern(node, (id) => {
+      ctx.ignoreExternalDepth++;
+      const binding = transpile(ctx, id) as tinyest.Identifier;
+      ctx.ignoreExternalDepth--;
+      return binding;
+    });
+  },
+
   VariableDeclaration(ctx, node, transpile) {
     if (node.declarations.length !== 1 || !node.declarations[0]) {
       throw new Error('Currently only one declaration in a statement is supported.');
     }
 
     const decl = node.declarations[0];
-    ctx.ignoreExternalDepth++;
-    const id = transpile(ctx, decl.id) as tinyest.Identifier;
-    ctx.ignoreExternalDepth--;
+    let binding: tinyest.Identifier | tinyest.ObjectPattern;
+    if (decl.id.type === 'Identifier') {
+      ctx.ignoreExternalDepth++;
+      binding = transpile(ctx, decl.id) as tinyest.Identifier;
+      ctx.ignoreExternalDepth--;
+    } else if (decl.id.type === 'ObjectPattern') {
+      binding = transpile(ctx, decl.id) as tinyest.ObjectPattern;
+    } else {
+      throw new Error(`Unsupported binding pattern: ${decl.id.type}`);
+    }
 
-    ctx.stack[ctx.stack.length - 1]?.declaredNames.push(extractId(id));
+    ctx.stack[ctx.stack.length - 1]?.declaredNames.push(...extractBindingNames(binding));
 
     const init = decl.init ? (transpile(ctx, decl.init) as tinyest.Expression) : undefined;
 
@@ -158,10 +179,10 @@ export const baseTranspilers = {
     }
 
     if (node.kind === 'const') {
-      return init !== undefined ? [NODE.const, id, init] : [NODE.const, id];
+      return init !== undefined ? [NODE.const, binding, init] : [NODE.const, binding];
     }
 
-    return init !== undefined ? [NODE.let, id, init] : [NODE.let, id];
+    return init !== undefined ? [NODE.let, binding, init] : [NODE.let, binding];
   },
 
   IfStatement(ctx, node, transpile) {
@@ -175,6 +196,13 @@ export const baseTranspilers = {
   },
 
   ForStatement(ctx, node, transpile) {
+    if (
+      node.init?.type === 'VariableDeclaration' &&
+      node.init.declarations.some((declaration) => declaration.id.type === 'ObjectPattern')
+    ) {
+      throw new Error('Object destructuring in for loop initializers is not supported.');
+    }
+
     ctx.stack.push({ declaredNames: [] });
 
     const init = node.init ? (transpile(ctx, node.init) as tinyest.Statement) : null;
@@ -195,6 +223,14 @@ export const baseTranspilers = {
   },
 
   ForOfStatement(ctx, node, transpile) {
+    if (
+      node.left.type === 'ObjectPattern' ||
+      (node.left.type === 'VariableDeclaration' &&
+        node.left.declarations.some((declaration) => declaration.id.type === 'ObjectPattern'))
+    ) {
+      throw new Error('Object destructuring in for...of loops is not supported.');
+    }
+
     ctx.stack.push({ declaredNames: [] });
 
     const loopVar = transpile(ctx, node.left) as tinyest.Const | tinyest.Let;
@@ -422,10 +458,3 @@ export const babelTranspilers = {
   ...(baseTranspilers as Pick<Transpilers<babel.Node>, SharedTranspilers>),
   ...babelSpecificTranspilers,
 } satisfies Transpilers<babel.Node>;
-
-function extractId(ident: tinyest.Identifier): string {
-  if (typeof ident === 'string') {
-    return ident;
-  }
-  return ident[1];
-}

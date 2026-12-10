@@ -66,7 +66,7 @@ import type {
 import { CodegenState, isSelfResolvable, NormalState, type FunctionArgument } from './types.ts';
 import type { WgslEnableExtension } from './wgslExtensions.ts';
 import { getName, hasTinyestMetadata, isNamable, setName } from './shared/meta.ts';
-import { FuncParameterType } from 'tinyest';
+import { unwrapId, isObjectPattern, isAssignmentPattern, isIdentifier } from 'tinyest';
 import { accessProp } from './tgsl/accessProp.ts';
 import { createIoSchema } from './core/function/ioSchema.ts';
 import { isShelllessImpl } from './core/function/shelllessImpl.ts';
@@ -652,9 +652,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       const shellless = options.returnType === undefined;
       if (!shellless) {
         for (const param of options.params) {
-          if (param.type === FuncParameterType.identifier && param.default !== undefined) {
+          if (isAssignmentPattern(param)) {
             throw new Error(
-              `Parameter '${param.name}' has a default value, which is only supported in shellless functions.`,
+              `Parameter '${unwrapId(param[1])}' has a default value, which is only supported in shellless functions.`,
             );
           }
         }
@@ -674,19 +674,23 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           args.push(structArg);
         }
 
-        if (firstParam?.type === FuncParameterType.destructuredObject) {
+        if (firstParam !== undefined && isObjectPattern(firstParam)) {
           // Route each destructured prop to a positional arg or struct field.
-          for (const { name, alias } of firstParam.props) {
+          for (const [name, alias] of firstParam[1]) {
+            const aliasName = unwrapId(alias);
             const argInfo = positionalArgs.find((a) => a.schemaKey === name);
             if (argInfo) {
-              const arg = createArgument(this.makeUniqueIdentifier(alias, 'block'), argInfo.type);
+              const arg = createArgument(
+                this.makeUniqueIdentifier(aliasName, 'block'),
+                argInfo.type,
+              );
               args.push(arg);
-              scope.argAccess[alias] = arg.access;
+              scope.argAccess[aliasName] = arg.access;
             } else if (structArg) {
-              scope.argAccess[alias] = createArgumentPropAccess(structArg.access, name);
+              scope.argAccess[aliasName] = createArgumentPropAccess(structArg.access, name);
             }
           }
-        } else if (firstParam?.type === FuncParameterType.identifier) {
+        } else if (firstParam !== undefined && isIdentifier(firstParam)) {
           // Create named arg snippets, then a proxy for property access routing.
           const proxyEntries: Array<{ schemaKey: string; arg: FunctionArgumentAccess }> = [];
           for (const a of positionalArgs) {
@@ -696,7 +700,8 @@ export class ResolutionCtxImpl implements ResolutionCtx {
             proxyEntries.push({ schemaKey: a.schemaKey, arg: arg.access });
           }
           const router = new EntryInputRouter(structArg?.access, proxyEntries);
-          scope.argAccess[firstParam.name] = () => snip('N/A', router, 'argument');
+          scope.argAccess[unwrapId(firstParam)] = () =>
+            snip('N/A', router, 'argument', /* possibleSideEffects */ false);
         } else {
           // No first param: push positional args with schema key names.
           for (const a of positionalArgs) {
@@ -728,45 +733,43 @@ export class ResolutionCtxImpl implements ResolutionCtx {
               : argType.addressSpace
             : 'argument';
 
-          switch (astParam?.type) {
-            case FuncParameterType.identifier: {
-              const arg = createArgument(
-                this.makeUniqueIdentifier(astParam.name, 'block'),
-                argType,
-                origin,
-              );
-              args.push(arg);
-              scope.argAccess[astParam.name] = arg.access;
-              break;
+          if (astParam !== undefined && (isIdentifier(astParam) || isAssignmentPattern(astParam))) {
+            const paramName = isAssignmentPattern(astParam)
+              ? unwrapId(astParam[1])
+              : unwrapId(astParam);
+            const arg = createArgument(
+              this.makeUniqueIdentifier(paramName, 'block'),
+              argType,
+              origin,
+            );
+            args.push(arg);
+            scope.argAccess[paramName] = arg.access;
+          } else if (astParam !== undefined && isObjectPattern(astParam)) {
+            const objArg = createArgument(
+              this.makeUniqueIdentifier(`_arg_${i}`, 'block'),
+              argType,
+              origin,
+            );
+            args.push(objArg);
+            for (const [name, alias] of astParam[1]) {
+              const aliasName = unwrapId(alias);
+              scope.argAccess[aliasName] = createArgumentPropAccess(objArg.access, name);
             }
-            case FuncParameterType.destructuredObject: {
-              const objArg = createArgument(
-                this.makeUniqueIdentifier(`_arg_${i}`, 'block'),
-                argType,
-                origin,
-              );
-              args.push(objArg);
-              for (const { name, alias } of astParam.props) {
-                scope.argAccess[alias] = createArgumentPropAccess(objArg.access, name);
-              }
-              break;
-            }
-            case undefined: {
-              // Only push the argument if it's not an auto-struct.
-              // If we're not using an auto-struct, it's not going to
-              // have any properties anyway.
-              if (!(argType instanceof AutoStruct)) {
-                args.push({
-                  name: this.makeUniqueIdentifier(`_arg_${i}`, 'block'),
-                  access: () => {
-                    throw new Error(
-                      `Unreachable: Accessing an argument that wasn't named in the function signature`,
-                    );
-                  },
-                  decoratedType: argType,
-                  used: false,
-                });
-              }
+          } else {
+            // Only push the argument if it's not an auto-struct.
+            // If we're not using an auto-struct, it's not going to
+            // have any properties anyway.
+            if (!(argType instanceof AutoStruct)) {
+              args.push({
+                name: this.makeUniqueIdentifier(`_arg_${i}`, 'block'),
+                access: () => {
+                  throw new Error(
+                    `Unreachable: Accessing an argument that wasn't named in the function signature`,
+                  );
+                },
+                decoratedType: argType,
+                used: false,
+              });
             }
           }
         }
@@ -779,8 +782,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         for (const [i, param] of options.params.entries()) {
           const argType = options.argTypes[i];
           const omitted = argType === undefined || isVoid(argType);
-          if (omitted && param.type === FuncParameterType.identifier) {
-            omittedParams.push({ name: param.name, default: param.default });
+
+          if (omitted) {
+            if (isIdentifier(param)) {
+              omittedParams.push({ name: unwrapId(param) });
+            } else if (isAssignmentPattern(param)) {
+              omittedParams.push({ name: unwrapId(param[1]), default: param[2] });
+            }
           }
         }
       }

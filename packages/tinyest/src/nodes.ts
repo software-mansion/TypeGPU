@@ -36,12 +36,16 @@ export const NodeTypeCatalog = {
   conditionalExpr: 105,
   nullLiteral: 106,
   booleanLiteral: 107,
+  objectPattern: 108,
+  assignmentPattern: 109,
 } as const;
 
 export type NodeTypeCatalog = typeof NodeTypeCatalog;
 
 /** Identifier can either be encoded as a node, or as a plain string */
 export type Identifier = string | readonly [type: NodeTypeCatalog['identifier'], id: string];
+export const unwrapId = (ident: Identifier): string =>
+  typeof ident === 'string' ? ident : ident[1];
 
 /**
  * Represents a return statement
@@ -66,15 +70,19 @@ export type Block = readonly [type: NodeTypeCatalog['block'], Statement[]];
  * Represents a let statement
  */
 export type Let =
-  | readonly [type: NodeTypeCatalog['let'], identifier: Identifier]
-  | readonly [type: NodeTypeCatalog['let'], identifier: Identifier, value: Expression];
+  | readonly [type: NodeTypeCatalog['let'], binding: Identifier | ObjectPattern]
+  | readonly [type: NodeTypeCatalog['let'], binding: Identifier | ObjectPattern, value: Expression];
 
 /**
  * Represents a const statement
  */
 export type Const =
-  | readonly [type: NodeTypeCatalog['const'], identifier: Identifier]
-  | readonly [type: NodeTypeCatalog['const'], identifier: Identifier, value: Expression];
+  | readonly [type: NodeTypeCatalog['const'], binding: Identifier | ObjectPattern]
+  | readonly [
+      type: NodeTypeCatalog['const'],
+      binding: Identifier | ObjectPattern,
+      value: Expression,
+    ];
 
 export type For = readonly [
   type: NodeTypeCatalog['for'],
@@ -279,14 +287,19 @@ export type Expression =
   | Call
   | Literal;
 
-export type AnyNode = Statement | Expression;
+export type AnyNode = Statement | Expression | Pattern;
 
+/**
+ * @deprecated Use {@link FuncParameter} instead
+ * To compare types use {@link isIdentifier}, {@link isObjectPattern}, {@link isAssignmentPattern}.
+ */
 export const FuncParameterType = {
   identifier: 'i',
   destructuredObject: 'd',
 } as const;
 
-export type FuncParameter =
+/** @deprecated Use {@link FuncParameter} instead */
+export type LegacyFuncParameter =
   | {
       type: typeof FuncParameterType.identifier;
       name: string;
@@ -299,6 +312,29 @@ export type FuncParameter =
         alias: string;
       }[];
     };
+
+export type ObjectPattern = readonly [
+  type: NodeTypeCatalog['objectPattern'],
+  props: readonly (readonly [name: string, binding: Identifier])[],
+];
+
+export type AssignmentPattern = readonly [
+  type: NodeTypeCatalog['assignmentPattern'],
+  binding: Identifier,
+  defaultValue: Expression,
+];
+
+export const isObjectPattern = (binding: Pattern): binding is ObjectPattern =>
+  typeof binding !== 'string' && binding[0] === NodeTypeCatalog.objectPattern;
+
+export const isAssignmentPattern = (binding: Pattern): binding is AssignmentPattern =>
+  typeof binding !== 'string' && binding[0] === NodeTypeCatalog.assignmentPattern;
+
+export const isIdentifier = (binding: Pattern): binding is Identifier =>
+  typeof binding === 'string' || binding[0] === NodeTypeCatalog.identifier;
+
+export type Pattern = Identifier | ObjectPattern | AssignmentPattern;
+export type FuncParameter = Pattern;
 
 /**
  * Map from an array/node to its source.

@@ -15,18 +15,9 @@ describe('verbose nodes', () => {
 
       expect(params).toMatchInlineSnapshot(`
         [
-          {
-            "name": "a",
-            "type": "i",
-          },
-          {
-            "name": "b",
-            "type": "i",
-          },
-          {
-            "name": "c",
-            "type": "i",
-          },
+          "a",
+          "b",
+          "c",
         ]
       `);
       expect(JSON.stringify(body)).toMatchInlineSnapshot(
@@ -67,6 +58,29 @@ describe('verbose nodes', () => {
       expect(params).toMatchInlineSnapshot(`[]`);
       expect(JSON.stringify(body)).toMatchInlineSnapshot(`"[0,[[13,[9,"a"],[5,"1"]]]]"`);
       expect(externalNames).toMatchInlineSnapshot(`Map {}`);
+    }),
+  );
+
+  it(
+    'uses nodes for destructuring declarations',
+    dualTest((p, transpileFn) => {
+      const { params, body, externalNames } = transpileFn(
+        p(`() => {
+          const { a, b: c } = obj;
+          return a + c;
+        }`),
+        { verboseNodes: true },
+      );
+
+      expect(params).toMatchInlineSnapshot(`[]`);
+      expect(JSON.stringify(body)).toMatchInlineSnapshot(
+        `"[0,[[13,[108,[["a",[9,"a"]],["b",[9,"c"]]]],[9,"obj"]],[10,[1,[9,"a"],"+",[9,"c"]]]]]"`,
+      );
+      expect(externalNames).toMatchInlineSnapshot(`
+        Map {
+          "obj" => "obj",
+        }
+      `);
     }),
   );
 

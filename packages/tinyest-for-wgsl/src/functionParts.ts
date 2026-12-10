@@ -1,6 +1,5 @@
 import type * as babel from '@babel/types';
 import type * as acorn from 'acorn';
-import * as tinyest from 'tinyest';
 import type { JsNode } from './types.ts';
 
 type FunctionNode =
@@ -92,45 +91,8 @@ type SupportedParam =
   | babel.AssignmentPattern
   | acorn.AssignmentPattern;
 
-function parseParams(functionNode: FunctionNode): tinyest.FuncParameter[] {
-  return (functionNode.params as SupportedParam[]).map((param) =>
-    param.type === 'ObjectPattern'
-      ? {
-          type: tinyest.FuncParameterType.destructuredObject,
-          props: param.properties.flatMap((prop) =>
-            (prop.type === /* acorn */ 'Property' || prop.type === /* babel */ 'ObjectProperty') &&
-            prop.key.type === 'Identifier' &&
-            prop.value.type === 'Identifier'
-              ? [{ name: prop.key.name, alias: prop.value.name }]
-              : [],
-          ),
-        }
-      : {
-          type: tinyest.FuncParameterType.identifier,
-          name:
-            param.type === 'AssignmentPattern'
-              ? (param.left as babel.Identifier | acorn.Identifier).name
-              : param.name,
-        },
-  );
-}
-
-function parseParamDefaults(
-  functionNode: FunctionNode,
-): (babel.Expression | acorn.Expression | undefined)[] {
-  return (functionNode.params as SupportedParam[]).map((param) =>
-    param.type === 'AssignmentPattern' ? param.right : undefined,
-  );
-}
-
 export function extractFunctionParts(rootNode: JsNode): {
-  params: tinyest.FuncParameter[];
-  /**
-   * Raw default value expressions (`(a, b = 2) => ...`), aligned by index
-   * with `params`. Transpiled and attached to the params by `transpileFn`,
-   * which owns the transpilation context.
-   */
-  paramDefaults: (babel.Expression | acorn.Expression | undefined)[];
+  params: SupportedParam[];
   body: acorn.BlockStatement | acorn.Expression | babel.BlockStatement | babel.Expression;
 } {
   const functionNode = unwrapToFunction(rootNode);
@@ -138,8 +100,7 @@ export function extractFunctionParts(rootNode: JsNode): {
   validateFunction(functionNode);
 
   return {
-    params: parseParams(functionNode),
-    paramDefaults: parseParamDefaults(functionNode),
+    params: functionNode.params as SupportedParam[],
     body: functionNode.body,
   };
 }

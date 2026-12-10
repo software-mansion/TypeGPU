@@ -7,7 +7,32 @@ export function stringifyNode(node: tinyest.AnyNode): string {
     return stringifyExpression(node);
   }
 
+  if (isPattern(node)) {
+    return stringifyPattern(node);
+  }
+
   return stringifyStatement(node, '');
+}
+
+function stringifyPattern(binding: tinyest.Pattern): string {
+  if (tinyest.isIdentifier(binding)) {
+    return tinyest.unwrapId(binding);
+  }
+
+  if (tinyest.isAssignmentPattern(binding)) {
+    return `${tinyest.unwrapId(binding[1])} = ${stringifyExpression(binding[2])}`;
+  }
+
+  if (binding[1].length === 0) {
+    return '{}';
+  }
+
+  const props = binding[1].map(([name, element]) => {
+    const str = tinyest.unwrapId(element);
+    return name === str ? name : `${name}: ${str}`;
+  });
+
+  return `{ ${props.join(', ')} }`;
 }
 
 function stringifyStatement(
@@ -42,7 +67,7 @@ function stringifyStatement(
   }
 
   if (node[0] === NODE.let) {
-    const decl = `${initialIndent}let ${stringifyExpression(node[1])}`;
+    const decl = `${initialIndent}let ${stringifyPattern(node[1])}`;
     if (node[2] !== undefined) {
       return `${decl} = ${stringifyExpression(node[2])};`;
     }
@@ -50,7 +75,7 @@ function stringifyStatement(
   }
 
   if (node[0] === NODE.const) {
-    const decl = `${initialIndent}const ${stringifyExpression(node[1])}`;
+    const decl = `${initialIndent}const ${stringifyPattern(node[1])}`;
     if (node[2] !== undefined) {
       return `${decl} = ${stringifyExpression(node[2])};`;
     }
@@ -81,7 +106,7 @@ function stringifyStatement(
 
   if (node[0] === NODE.forOf) {
     const leftKind = node[1][0] === NODE.const ? 'const' : 'let';
-    const leftName = stringifyExpression(node[1][1]);
+    const leftName = stringifyPattern(node[1][1]);
     const right = stringifyExpression(node[2]);
     const body = stringifyStatement(node[3], indent, true);
     return `${initialIndent}for (${leftKind} ${leftName} of ${right}) ${body}`;
@@ -240,6 +265,21 @@ function isExpression(node: tinyest.AnyNode): node is tinyest.Expression {
     return true;
   }
   node satisfies Exclude<tinyest.AnyNode, tinyest.Expression>;
+  return false;
+}
+
+function isPattern(node: tinyest.AnyNode): node is tinyest.Pattern {
+  if (
+    typeof node === 'string' ||
+    (typeof node !== 'boolean' &&
+      (node[0] === NODE.identifier ||
+        node[0] === NODE.objectPattern ||
+        node[0] === NODE.assignmentPattern))
+  ) {
+    node satisfies tinyest.Pattern;
+    return true;
+  }
+  node satisfies Exclude<tinyest.AnyNode, tinyest.Pattern>;
   return false;
 }
 

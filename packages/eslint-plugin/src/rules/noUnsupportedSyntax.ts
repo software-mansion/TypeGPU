@@ -30,6 +30,16 @@ export const noUnsupportedSyntax = createRule({
     }
 
     return {
+      ArrayPattern(node) {
+        if (!directives.getEnclosingTypegpuFunction()) {
+          return;
+        }
+        if (getEnclosingPattern(node, 'ArrayPattern')) {
+          return;
+        }
+        report(node, 'array destructuring');
+      },
+
       ArrowFunctionExpression(node) {
         if (directives.getDirectiveStack().at(-2)?.directives.includes('use gpu')) {
           report(node, 'arrow function');
@@ -46,19 +56,16 @@ export const noUnsupportedSyntax = createRule({
       },
 
       AssignmentPattern(node) {
-        if (!directives.getEnclosingTypegpuFunction()) {
+        const gpuFunction = directives.getEnclosingTypegpuFunction();
+        if (!gpuFunction) {
           return;
         }
         // Default values for plain identifier parameters are supported;
         // defaults inside destructuring patterns are not.
-        const isDefaultedIdentifierParam =
-          (node.parent.type === 'ArrowFunctionExpression' ||
-            node.parent.type === 'FunctionExpression' ||
-            node.parent.type === 'FunctionDeclaration') &&
-          node.left.type === 'Identifier';
-        if (!isDefaultedIdentifierParam) {
-          report(node, 'assignment pattern (destructuring default)');
+        if (node.parent === gpuFunction && node.left.type === 'Identifier') {
+          return;
         }
+        report(node, 'assignment pattern (destructuring default)');
       },
 
       AwaitExpression(node) {
@@ -149,6 +156,102 @@ export const noUnsupportedSyntax = createRule({
         report(node, `'new' expression`);
       },
 
+      ObjectPattern(node) {
+        const gpuFunction = directives.getEnclosingTypegpuFunction();
+        if (!gpuFunction) {
+          return;
+        }
+
+        if (getEnclosingPattern(node)) {
+          // Report only the outermost nested ObjectPattern to avoid duplicate errors on deeper nesting.
+          const enclosingObject = getEnclosingPattern(node, 'ObjectPattern');
+          if (!enclosingObject || !getEnclosingPattern(enclosingObject)) {
+            report(node, 'nested object destructuring');
+          }
+        } else {
+          // Unwrap default parameters (e.g. `({ a } = fallback) => {}`) so AssignmentPattern reports the default value.
+          const target =
+            node.parent.type === 'AssignmentPattern' && node.parent.left === node
+              ? node.parent
+              : node;
+          const parent = target.parent;
+
+          if (parent === gpuFunction) {
+            // Supported function parameter
+          } else if (
+            parent.type === 'VariableDeclarator' &&
+            parent.parent.type === 'VariableDeclaration'
+          ) {
+            const declaration = parent.parent;
+            const declarationParent = declaration.parent;
+
+            if (
+              declarationParent.type === 'BlockStatement' ||
+              declarationParent.type === 'SwitchCase'
+            ) {
+              // Supported variable declaration
+            } else if (
+              declarationParent.type === 'ForStatement' &&
+              declarationParent.init === declaration
+            ) {
+              report(node, 'object destructuring in for loop initializer');
+            } else if (
+              declarationParent.type === 'ForOfStatement' &&
+              declarationParent.left === declaration
+            ) {
+              report(node, 'object destructuring in for...of loop');
+            } else if (declarationParent.type === 'ForInStatement' || declaration.kind === 'var') {
+              // Already reported by ForInStatement / VariableDeclaration
+            } else {
+              report(node, 'unsupported object destructuring');
+            }
+          } else if (parent.type === 'AssignmentExpression' && parent.left === target) {
+            report(node, 'destructuring assignment');
+          } else if (parent.type === 'ForOfStatement' && parent.left === target) {
+            report(node, 'object destructuring in for...of loop');
+          } else if (parent.type === 'ForInStatement' || parent.type === 'CatchClause') {
+            // Already reported by ForInStatement / TryStatement
+          } else {
+            report(node, 'unsupported object destructuring');
+          }
+        }
+
+        for (const prop of node.properties) {
+          if (prop.type === 'RestElement') {
+            // Reported by RestElement visitor
+            continue;
+          }
+
+          if (prop.computed) {
+            report(prop, 'computed property in object destructuring');
+          } else if (prop.key.type !== 'Identifier') {
+            report(prop, 'non-identifier property key in object destructuring');
+          }
+
+          const bindingTarget =
+            prop.value.type === 'AssignmentPattern' ? prop.value.left : prop.value;
+          if (
+            bindingTarget.type !== 'Identifier' &&
+            bindingTarget.type !== 'ObjectPattern' && // Reported as nested object destructuring
+            bindingTarget.type !== 'ArrayPattern' && // Reported by ArrayPattern visitor
+            bindingTarget.type !== 'MemberExpression' // Only valid in destructuring assignment, already reported on the pattern
+          ) {
+            report(prop, 'unsupported object destructuring property');
+          }
+        }
+      },
+
+      RestElement(node) {
+        const gpuFunction = directives.getEnclosingTypegpuFunction();
+        if (!gpuFunction) {
+          return;
+        }
+        if (getEnclosingPattern(node, 'RestElement')) {
+          return;
+        }
+        report(node, node.parent === gpuFunction ? 'rest parameter' : 'rest element');
+      },
+
       SequenceExpression(node) {
         if (!directives.getEnclosingTypegpuFunction()) {
           return;
@@ -214,15 +317,6 @@ export const noUnsupportedSyntax = createRule({
         }
       },
 
-      VariableDeclarator(node) {
-        if (!directives.getEnclosingTypegpuFunction()) {
-          return;
-        }
-        if (node.id.type !== 'Identifier') {
-          report(node, 'variable declaration using destructuring');
-        }
-      },
-
       YieldExpression(node) {
         if (!directives.getEnclosingTypegpuFunction()) {
           return;
@@ -236,3 +330,38 @@ export const noUnsupportedSyntax = createRule({
 const unsupportedAssignmentOps = ['&&=', '**=', '||=', '??='];
 const unsupportedBinaryOps = ['==', '!=', 'in', 'instanceof', '|>'];
 const unsupportedUnaryOps = ['+', 'typeof', 'void', 'delete'];
+
+type EnclosingPattern = TSESTree.ArrayPattern | TSESTree.ObjectPattern | TSESTree.RestElement;
+
+/** Returns the nearest enclosing pattern, restricted to the given type if specified. */
+function getEnclosingPattern(
+  node: TSESTree.Node,
+  type?: `${EnclosingPattern['type']}`,
+): EnclosingPattern | undefined {
+  let current: TSESTree.Node = node;
+  while (current.parent) {
+    const parent = current.parent;
+    if (
+      parent.type === 'ArrayPattern' ||
+      parent.type === 'ObjectPattern' ||
+      parent.type === 'RestElement'
+    ) {
+      if (!type || parent.type === type) {
+        return parent;
+      }
+      current = parent;
+      continue;
+    }
+    if (
+      (parent.type === 'AssignmentPattern' && parent.left === current) ||
+      (parent.type === 'Property' &&
+        parent.value === current &&
+        parent.parent.type === 'ObjectPattern')
+    ) {
+      current = parent;
+      continue;
+    }
+    break;
+  }
+  return undefined;
+}

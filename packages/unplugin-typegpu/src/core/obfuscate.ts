@@ -63,21 +63,7 @@ class Context {
 export function obfuscate(fn: TranspilationResult): TranspilationResult {
   const ctx = new Context();
 
-  const params = fn.params.map((param) => {
-    if (param.type === 'i') {
-      return {
-        ...param,
-        name: ctx.obfuscator.obfuscate(param.name),
-        ...(param.default !== undefined && { default: obf(ctx, param.default) }),
-      };
-    }
-    // We cannot obfuscate destructured names, because WGSL generation relies on these names (e.g. `$instanceIndex`).
-    return {
-      ...param,
-      props: param.props.map((prop) => ({ ...prop, alias: ctx.obfuscator.obfuscate(prop.alias) })),
-    };
-  });
-
+  const params = fn.params.map((param) => obf(ctx, param));
   const body = obf(ctx, fn.body);
 
   const externalNames = new Map();
@@ -205,6 +191,19 @@ const visitors = {
       return obf(ctx, node);
     }
     return [NODE.identifier, obf(ctx, node[1])];
+  },
+  objectPattern(ctx: Context, node: tinyest.ObjectPattern) {
+    // We cannot obfuscate destructured property names, because WGSL generation relies on them (e.g. `$instanceIndex`).
+    return [
+      NODE.objectPattern,
+      node[1].map(([name, binding]): [string, tinyest.Identifier] => [
+        /* intentionally omitted */ name,
+        obf(ctx, binding),
+      ]),
+    ];
+  },
+  assignmentPattern(ctx: Context, node: tinyest.AssignmentPattern) {
+    return [NODE.assignmentPattern, obf(ctx, node[1]), obf(ctx, node[2])];
   },
 } as const satisfies {
   [N in keyof typeof NODE]: (

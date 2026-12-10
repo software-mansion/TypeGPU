@@ -2,7 +2,7 @@ import * as tinyest from 'tinyest';
 import { stitch } from '../core/resolve/stitch.ts';
 import { arrayOf } from '../data/array.ts';
 import { isWgslBuffer, type WgslBuffer } from '../data/buffer.ts';
-import { type AnyData, UnknownData, undecorate, unptr } from '../data/dataTypes.ts';
+import { type AnyData, isUnstruct, UnknownData, undecorate, unptr } from '../data/dataTypes.ts';
 import { bool, i32, u32 } from '../data/numeric.ts';
 import { vec2u, vec3u, vec4u } from '../data/vector.ts';
 import {
@@ -62,7 +62,7 @@ import type {
 } from './shaderGenerator.ts';
 import { resolveData } from '../core/resolve/resolveData.ts';
 import { createPtrFromOrigin, implicitFrom, ptrFn } from '../data/ptr.ts';
-import { _ref, RefOperator } from '../data/ref.ts';
+import { _ref, derefSnippet, RefOperator } from '../data/ref.ts';
 import { constant } from '../core/constant/tgpuConstant.ts';
 import { unroll, UnrollableIterable } from '../core/unroll/tgpuUnroll.ts';
 import { isGenericFn } from '../core/function/tgpuFn.ts';
@@ -239,6 +239,9 @@ const usageToVarTemplateMap: Record<VariableScope | BindableBufferUsage | 'immed
  * The block depth that we can expect when generating code in the function scope, not in any nested blocks.
  */
 const functionInitialBlockDepth = 2;
+
+// Prefixed with '#' so internal temp bindings cannot collide with user identifiers.
+const destructuringTemp = '#destructured';
 
 // Used for switch case.
 const switchDefault = snip('default', UnknownData, 'constant');
@@ -679,7 +682,7 @@ export class WgslGenerator implements ShaderGenerator {
 
   private _expressionImpl(expression: tinyest.Expression): Snippet {
     if (isId(expression)) {
-      return this._identifier(extractId(expression));
+      return this._identifier(tinyest.unwrapId(expression));
     }
 
     if (isBool(expression)) {
@@ -790,7 +793,7 @@ export class WgslGenerator implements ShaderGenerator {
       // Member Access
       const [_, targetNode, propertyNode] = expression;
       const target = this._expression(targetNode);
-      const property = extractId(propertyNode);
+      const property = tinyest.unwrapId(propertyNode);
 
       const accessed = accessProp(target, property);
       if (!accessed) {
@@ -1543,9 +1546,207 @@ Try 'return ${typeStr}(${str});' instead.
     return `${this.ctx.pre}return;`;
   }
 
-  protected _letStatement(statement: tinyest.Let): ResolvedStatement {
-    const [_, rawIdNode, eqNode] = statement;
-    const rawId = extractId(rawIdNode);
+  protected _objectDestructuringStatement(
+    kind: 'let' | 'const',
+    pattern: tinyest.ObjectPattern,
+    eqNode: tinyest.Expression,
+  ): ResolvedStatement {
+    const eq = this._expression(eqNode);
+    const props = pattern[1];
+
+    // Unwrap `d.ref(x)` so we destructure the referenced value directly (preserving `.$` access).
+    const refOp = eq.value instanceof RefOperator ? eq.value : undefined;
+    const isRef = refOp !== undefined;
+    const source = isRef ? derefSnippet(eq) : eq;
+
+    // Inline `d.ref(x)` carries `x` on `refOp.snippet`,
+    // while a `d.ref` variable has no inner source node
+    // and needs `.$` appended so errors reference `refVar.$`.
+    const sourceNode: tinyest.Expression = refOp
+      ? (getSourceNode(refOp.snippet) ?? [NODE.memberAccess, eqNode, '$'])
+      : eqNode;
+
+    const declarations: ResolvedStatement[] = [];
+    let target = source;
+    let targetNode = sourceNode;
+    let tempOwnsFields = false;
+    const comptimeSource = asComptime(source);
+    if (
+      comptimeSource !== undefined &&
+      (comptimeSource.value === null || comptimeSource.value === undefined)
+    ) {
+      // Without this check, `const {} = null` would be silently accepted
+      // because an empty pattern never reads any properties.
+      throw new WgslTypeError(
+        `'${kind} ${stringifyNode(pattern)} = ${stringifyNode(eqNode)}' is invalid, cannot destructure '${String(comptimeSource.value)}'`,
+      );
+    }
+
+    // Comptime structs (e.g. `tgpu.accessor(Struct, literal).$`) resolve through `accessStructProp`
+    // by emitting the full struct constructor per property read, so they must go through a temporary
+    // binding instead of direct comptime property reads.
+    const directComptimeRead =
+      comptimeSource !== undefined &&
+      !wgsl.isWgslStruct(source.dataType) &&
+      !isUnstruct(source.dataType);
+
+    // This if-else block decides whether destructuring needs a temporary binding
+    if (directComptimeRead) {
+      // Comptime values (plain JS objects, comptime vectors/arrays): read properties directly.
+    } else if (source.dataType === UnknownData) {
+      throw new WgslTypeError(
+        `'${kind} ${stringifyNode(pattern)} = ${stringifyNode(eqNode)}' is invalid, cannot determine WGSL type of '${stringifyNode(eqNode)}'`,
+      );
+    } else if (wgsl.isVoid(source.dataType)) {
+      throw new WgslTypeError(`Cannot destructure '${stringifyNode(eqNode)}': it has type 'void'.`);
+    } else if (
+      !source.possibleSideEffects &&
+      (isStoredInMemory(source) ||
+        (source.origin === 'constant' && wgsl.isNaturallyEphemeral(source.dataType)))
+    ) {
+      // Read fields directly to avoid copying large structs, creating unnecessary temporaries,
+      // or turning WGSL `const` bindings into `let` bindings.
+    } else {
+      // Ephemeral or side-effecting source: evaluate once into a temporary `const` binding
+      // (a pointer for addressable memory with side effects, or a local value for rvalues).
+      declarations.push(this._constDeclaration(destructuringTemp, sourceNode, source));
+      const tempSnippet = this._identifier(destructuringTemp);
+      // Unwrap a synthetic implicit-pointer temp so `accessProp` doesn't expose a fake `$` property
+      // on non-ref sources (e.g. `const { $: x } = items[nextIndex()]`).
+      target = wgsl.isPtr(source.dataType)
+        ? tempSnippet
+        : derefSnippet(/* no-op if tempSnippet isn't a pointer */ tempSnippet);
+      targetNode = destructuringTemp;
+
+      // The temporary owns its fields only if it holds a fresh value.
+      // `makePair()` gives it a fresh value; `items[nextIndex()]` aliases an existing element.
+      tempOwnsFields = !isStoredInMemory(source);
+    }
+
+    // Example of claiming whole:
+    // let { $: whole } = d.ref(makePair());
+    let claimedWhole = false;
+    const claimedNonEphemeralFields = new Set<string>();
+    const comptimeConstBindings = new Map<object, { rawId: string; snippet: Snippet }>();
+    const comptimeLetProps = new Map<object, string>();
+
+    for (const [name, binding] of props) {
+      const isDirectDeref = isRef && name === '$';
+      const fieldSnippet = isDirectDeref ? target : accessProp(target, name);
+      if (!fieldSnippet) {
+        throw new Error(`Property '${name}' not found on '${stringifyNode(eqNode)}'`);
+      }
+
+      // Non-ephemeral comptime fields (e.g. `d.vec2i`, `d.mat2x2f` on a comptime object) produce a
+      // fresh `origin: 'constant'` snippet per read. Track them by JS object identity so bindings to
+      // the same object stay aliased in `const` and are rejected in `let`.
+      const comptimeFieldVal =
+        directComptimeRead &&
+        !isStoredInMemory(fieldSnippet) &&
+        fieldSnippet.dataType !== UnknownData &&
+        !wgsl.isVoid(fieldSnippet.dataType) &&
+        !isHandleData(fieldSnippet.dataType) &&
+        !wgsl.isNaturallyEphemeral(fieldSnippet.dataType) &&
+        !(fieldSnippet.value instanceof Swizzle)
+          ? asComptime(fieldSnippet)?.value
+          : undefined;
+      const trackedComptimeObj =
+        typeof comptimeFieldVal === 'object' && comptimeFieldVal !== null
+          ? comptimeFieldVal
+          : undefined;
+
+      const fieldNode: tinyest.Expression = isDirectDeref
+        ? targetNode
+        : [NODE.memberAccess, targetNode, name];
+
+      if (kind === 'const') {
+        const existing = trackedComptimeObj
+          ? comptimeConstBindings.get(trackedComptimeObj)
+          : undefined;
+        if (existing) {
+          declarations.push(this._constDeclaration(binding, existing.rawId, existing.snippet));
+          continue;
+        }
+
+        declarations.push(this._constDeclaration(binding, fieldNode, fieldSnippet));
+
+        if (trackedComptimeObj) {
+          const rawId = tinyest.unwrapId(binding);
+          const definedSnippet = this.ctx.getById(rawId);
+          invariant(definedSnippet, `Expected defined binding '${rawId}' in scope`);
+          comptimeConstBindings.set(trackedComptimeObj, {
+            rawId,
+            snippet: definedSnippet,
+          });
+        }
+        continue;
+      }
+
+      if (trackedComptimeObj) {
+        const existingPropName = comptimeLetProps.get(trackedComptimeObj);
+        if (existingPropName !== undefined) {
+          throw new WgslTypeError(
+            existingPropName === name
+              ? `Cannot bind non-scalar field '${name}' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.`
+              : `Cannot bind both '${existingPropName}' and '${name}' in a 'let' destructuring, because they refer to the same non-scalar value and would alias. Use 'const' instead, or copy the value explicitly.`,
+          );
+        }
+      }
+
+      // A `let` binding can take ownership of each non-ephemeral field from a fresh rvalue once
+      let letValue = fieldSnippet;
+      if (
+        tempOwnsFields &&
+        isStoredInMemory(fieldSnippet) &&
+        !wgsl.isNaturallyEphemeral(fieldSnippet.dataType)
+      ) {
+        if (isDirectDeref) {
+          if (claimedWhole || claimedNonEphemeralFields.size > 0) {
+            throw new WgslTypeError(
+              `Cannot bind '$' together with another non-scalar binding in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.`,
+            );
+          }
+          claimedWhole = true;
+        } else {
+          if (claimedWhole) {
+            throw new WgslTypeError(
+              `Cannot bind both '$' and non-scalar field '${name}' in a 'let' destructuring, because they would alias. Use 'const' instead, or copy the value explicitly.`,
+            );
+          }
+          if (claimedNonEphemeralFields.has(name)) {
+            throw new WgslTypeError(
+              `Cannot bind non-scalar field '${name}' more than once in a 'let' destructuring, because the bindings would alias. Use 'const' instead, or copy the value explicitly.`,
+            );
+          }
+          claimedNonEphemeralFields.add(name);
+        }
+
+        letValue = snip(
+          fieldSnippet.value,
+          fieldSnippet.dataType,
+          /* origin */ 'runtime',
+          fieldSnippet.possibleSideEffects,
+        );
+      }
+
+      declarations.push(this._letStatement([NODE.let, binding, fieldNode], letValue));
+
+      if (trackedComptimeObj) {
+        comptimeLetProps.set(trackedComptimeObj, name);
+      }
+    }
+
+    return {
+      code: declarations
+        .map((declaration) => declaration.code)
+        .filter(Boolean)
+        .join('\n'),
+      definesInNearestScope: declarations.some((declaration) => declaration.definesInNearestScope),
+    };
+  }
+
+  protected _letStatement(statement: tinyest.Let, evaluatedEq?: Snippet): ResolvedStatement {
+    const [_, binding, eqNode] = statement;
 
     if (eqNode === undefined) {
       throw new Error(
@@ -1553,7 +1754,12 @@ Try 'return ${typeStr}(${str});' instead.
       );
     }
 
-    const eq = this._expression(eqNode);
+    if (tinyest.isObjectPattern(binding)) {
+      return this._objectDestructuringStatement('let', binding, eqNode);
+    }
+    const rawId = tinyest.unwrapId(binding);
+
+    const eq = evaluatedEq ?? this._expression(eqNode);
 
     if (eq.value instanceof RefOperator) {
       const rhsStr = stringifyNode(eqNode);
@@ -1627,8 +1833,7 @@ Try 'return ${typeStr}(${str});' instead.
   }
 
   protected _constStatement(statement: tinyest.Const): ResolvedStatement {
-    const [_, rawIdNode, eqNode] = statement;
-    const rawId = extractId(rawIdNode);
+    const [_, binding, eqNode] = statement;
 
     if (eqNode === undefined) {
       throw new Error(
@@ -1636,19 +1841,25 @@ Try 'return ${typeStr}(${str});' instead.
       );
     }
 
-    return this._constDeclaration(rawId, eqNode, this._expression(eqNode));
+    if (tinyest.isObjectPattern(binding)) {
+      return this._objectDestructuringStatement('const', binding, eqNode);
+    }
+
+    return this._constDeclaration(binding, eqNode, this._expression(eqNode));
   }
 
   /**
-   * Declares `const <rawId> = <eqNode>;`, where `eq` is the already generated `eqNode`.
-   * @param originOverride The origin to bind `rawId` with, instead of the one inferred from `eq`.
+   * Declares `const <identifier> = <eqNode>;`, where `eq` is the already generated `eqNode`.
+   * @param originOverride The origin to bind `identifier` with, instead of the one inferred from `eq`.
    */
   protected _constDeclaration(
-    rawId: string,
+    identifier: tinyest.Identifier,
     eqNode: tinyest.Expression,
     eq: Snippet,
     originOverride?: Origin,
   ): ResolvedStatement {
+    const rawId = tinyest.unwrapId(identifier);
+
     if (eq.value instanceof RefOperator) {
       // We're assigning a newly created `d.ref()`
       if (eq.value.addressable) {
@@ -1814,7 +2025,7 @@ Try 'return ${typeStr}(${str});' instead.
   protected _statement(statement: tinyest.Statement): ResolvedStatement {
     // TODO(#3078): Remove this check.
     if (isId(statement)) {
-      const item = this.ctx.getById(extractId(statement));
+      const item = this.ctx.getById(tinyest.unwrapId(statement));
       if (item?.value instanceof TgpuDeclareImpl) {
         this.ctx.resolveSnippet(item);
         return { code: '', definesInNearestScope: false };
@@ -1893,6 +2104,14 @@ ${this.ctx.pre}else ${alternate}`,
 
     if (statement[0] === NODE.for) {
       const [_, init, condition, update, body] = statement;
+
+      if (
+        Array.isArray(init) &&
+        (init[0] === NODE.let || init[0] === NODE.const) &&
+        !isId(init[1])
+      ) {
+        throw new WgslTypeError('Object destructuring in for loop initializers is not supported.');
+      }
       const prevUnrollingChain = this.#unrollingChain;
       this.#unrollingChain = [];
 
@@ -1945,6 +2164,11 @@ ${this.ctx.pre}else ${alternate}`,
         throw new WgslTypeError('Only `for (const ... of ... )` loops are supported');
       }
 
+      const loopBinding = loopVar[1];
+      if (!isId(loopBinding)) {
+        throw new WgslTypeError('Object destructuring in for...of loops is not supported.');
+      }
+
       this.tryMarkModified(iterable); // overly-defensive, but let's not tempt fate
 
       let ctxIndent = false;
@@ -1956,7 +2180,7 @@ ${this.ctx.pre}else ${alternate}`,
         const shouldUnroll = iterableExpr.value instanceof UnrollableIterable;
         const iterableSnippet = shouldUnroll ? iterableExpr.value.snippet : iterableExpr;
         const range = forOfUtils.getRangeSnippets(this.ctx, iterableSnippet, shouldUnroll);
-        const originalLoopVarName = extractId(loopVar[1]);
+        const originalLoopVarName = tinyest.unwrapId(loopBinding);
         const blockified = blockifySingleStatement(body);
 
         if (shouldUnroll) {
@@ -2401,19 +2625,12 @@ function extractObject(expr: tinyest.Expression): string | undefined {
     object = object[1];
   }
   if (isId(object)) {
-    return extractId(object);
+    return tinyest.unwrapId(object);
   }
 }
 
 function isId(expr: unknown): expr is tinyest.Identifier {
   return typeof expr === 'string' || (Array.isArray(expr) && expr[0] === NODE.identifier);
-}
-
-function extractId(ident: tinyest.Identifier): string {
-  if (typeof ident === 'string') {
-    return ident;
-  }
-  return ident[1];
 }
 
 function isBool(expr: unknown): expr is tinyest.Bool {

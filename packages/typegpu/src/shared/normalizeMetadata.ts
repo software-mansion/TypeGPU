@@ -1,10 +1,17 @@
-import type { Block, FuncParameter, SourceMappedNode } from 'tinyest';
+import type {
+  Block,
+  FuncParameter,
+  LegacyFuncParameter,
+  Identifier,
+  SourceMappedNode,
+} from 'tinyest';
+import { NodeTypeCatalog } from 'tinyest';
 import { safeStringify } from './stringify.ts';
 
 export interface RawMetadataV1 {
   v: 1;
   name: string;
-  ast: { params: FuncParameter[]; body: Block; externalNames: string[] };
+  ast: { params: LegacyFuncParameter[]; body: Block; externalNames: string[] };
   externals:
     // Passing a record happens prior to version 0.9.0
     Record<string, unknown> | (() => Record<string, unknown>);
@@ -13,7 +20,7 @@ export interface RawMetadataV1 {
 export interface RawMetadataV2 {
   v: 2;
   name: string;
-  ast: { params: FuncParameter[]; body: Block | SourceMappedNode };
+  ast: { params: (FuncParameter | LegacyFuncParameter)[]; body: Block | SourceMappedNode };
   externals: { [key: string]: () => unknown };
   filename?: string;
 }
@@ -52,13 +59,39 @@ export function normalizeMetadata(meta: RawMetadata): Metadata {
   if (meta.v === 1) {
     const rawExternals = meta.externals;
     const externals = typeof rawExternals === 'function' ? rawExternals : () => rawExternals;
-    return { ...meta, externals };
+    return {
+      ...meta,
+      ast: { ...meta.ast, params: meta.ast.params.map(normalizeParameter) },
+      externals,
+    };
   }
 
   if (meta.v === 2) {
-    const externals = normalizeExternalsV2(meta?.externals);
-    return { ...meta, externals: () => externals };
+    const externals = normalizeExternalsV2(meta.externals);
+    return {
+      ...meta,
+      ast: { ...meta.ast, params: meta.ast.params.map(normalizeParameter) },
+      externals: () => externals,
+    };
   }
 
   throw new Error(`Unrecognized TypeGPU metadata format: ${safeStringify(meta)}`);
+}
+
+function normalizeParameter(param: FuncParameter | LegacyFuncParameter): FuncParameter {
+  // Only legacy parameters have a `type` property.
+  if (typeof param === 'string' || !('type' in param)) {
+    return param;
+  }
+
+  if (param.type === 'i') {
+    return param.default !== undefined
+      ? [NodeTypeCatalog.assignmentPattern, param.name, param.default]
+      : param.name;
+  }
+
+  return [
+    NodeTypeCatalog.objectPattern,
+    param.props.map(({ name, alias }): [string, Identifier] => [name, alias]),
+  ];
 }
