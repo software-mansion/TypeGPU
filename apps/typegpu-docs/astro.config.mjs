@@ -109,6 +109,11 @@ const sidebar = stripFalsy([
         badge: { text: 'new' },
       },
       {
+        label: 'Data Schemas',
+        slug: 'apis/data-schemas',
+      },
+
+      {
         label: 'Buffers',
         slug: 'apis/buffers',
       },
@@ -120,10 +125,6 @@ const sidebar = stripFalsy([
       {
         label: 'Variables',
         slug: 'apis/variables',
-      },
-      {
-        label: 'Data Schemas',
-        slug: 'apis/data-schemas',
       },
       {
         label: 'Bind Groups',
