@@ -25,6 +25,8 @@ export default defineConfig({
   },
   outDir: 'dist',
   format: ['cjs', 'esm'],
+  // The export map points at `.js` and `.cjs` files
+  fixedExtension: false,
   tsconfig: './tsconfig.json',
   target: 'es2017',
   platform: 'node',

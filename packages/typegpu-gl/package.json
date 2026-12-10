@@ -31,7 +31,7 @@
     "types": "./dist/index.d.ts"
   },
   "scripts": {
-    "build": "tsdown",
+    "build": "tgpu-dev-cli build",
     "test:types": "pnpm tsc --p ./tsconfig.json --noEmit",
     "prepublishOnly": "tgpu-dev-cli prepack"
   },
@@ -42,11 +42,9 @@
     "@typegpu/tgpu-dev-cli": "workspace:*",
     "@types/node": "catalog:types",
     "@webgpu/types": "catalog:types",
-    "tsdown": "catalog:build",
     "typegpu": "workspace:*",
     "typegpu-testing-utility": "workspace:*",
     "typescript": "catalog:types",
-    "unbuild": "catalog:build",
     "unplugin-typegpu": "workspace:*"
   },
   "peerDependencies": {
