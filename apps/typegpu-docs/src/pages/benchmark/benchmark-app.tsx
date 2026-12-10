@@ -58,30 +58,56 @@ async function runSuitesForTgpu(
 
 export const benchResultsAtom = atom<Promise<InstanceResults[]> | null>(null);
 
+interface BenchErrors {
+  // The parameter sets the errors belong to, so they are hidden once the user changes them
+  parameterSets: BenchParameterSet[];
+  messages: string[];
+}
+
+const benchErrorsAtom = atom<BenchErrors | null>(null);
+let latestRunId = 0;
+
 const runBenchmarksAtom = atom(null, async (get, set) => {
+  const runId = ++latestRunId;
   const parameterSets = get(parameterSetsAtom);
   const selectedTests = get(selectedTestsAtom);
   const filteredSuites = getFilteredSuites(selectedTests);
+  const messages: string[] = [];
 
-  set(
-    benchResultsAtom,
-    (async () => {
-      const results: InstanceResults[] = [];
+  // Failed versions are collected instead of rejecting, a rejected promise here would unmount the whole app
+  const run = (async () => {
+    const results: InstanceResults[] = [];
 
-      // for each instance of tgpu, we run all selected tests
-      for (const params of parameterSets) {
+    // for each instance of tgpu, we run all selected tests
+    for (const [index, params] of parameterSets.entries()) {
+      try {
         results.push(await runSuitesForTgpu(params, filteredSuites));
+      } catch (error) {
+        messages.push(
+          `Version ${index + 1}: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
+    }
 
-      return results;
-    })(),
-  );
+    return results;
+  })();
+
+  set(benchErrorsAtom, null);
+  set(benchResultsAtom, run);
+  await run;
+
+  // A slower, older run must not report its errors over a newer one
+  if (runId === latestRunId && messages.length > 0) {
+    set(benchErrorsAtom, { parameterSets, messages });
+  }
 });
 
 export default function BenchmarkApp() {
   const parameterSetAtoms = useAtomValue(parameterSetAtomsAtom);
   const runBenchmarks = useSetAtom(runBenchmarksAtom);
   const createParameterSet = useSetAtom(createParameterSetAtom);
+  const parameterSets = useAtomValue(parameterSetsAtom);
+  const benchErrors = useAtomValue(benchErrorsAtom);
 
   return (
     <div className="px-4">
@@ -121,6 +147,13 @@ export default function BenchmarkApp() {
           Run Benchmarks
         </button>
       </div>
+      {benchErrors?.parameterSets === parameterSets && (
+        <div role="alert" className="mx-auto w-96 break-words text-center text-red-400 text-sm">
+          {benchErrors.messages.map((message) => (
+            <p key={message}>{message}</p>
+          ))}
+        </div>
+      )}
       <Suspense fallback={<BenchmarkFallback />}>
         <BenchmarkResults />
       </Suspense>
