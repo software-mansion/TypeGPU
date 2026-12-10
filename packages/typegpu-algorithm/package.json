@@ -32,7 +32,7 @@
     "types": "./dist/index.d.ts"
   },
   "scripts": {
-    "build": "tsdown",
+    "build": "tgpu-dev-cli build",
     "test:types": "pnpm tsc --p ./tsconfig.json --noEmit",
     "test:gpu": "vitest run --config vitest.gpu.config.mts",
     "prepublishOnly": "tgpu-dev-cli prepack"
@@ -40,7 +40,6 @@
   "devDependencies": {
     "@typegpu/tgpu-dev-cli": "workspace:*",
     "@webgpu/types": "catalog:types",
-    "tsdown": "catalog:build",
     "typegpu": "workspace:*",
     "typegpu-testing-utility": "workspace:*",
     "typescript": "catalog:types",

@@ -2,6 +2,7 @@
 import arg from 'arg';
 import { exit } from 'node:process';
 
+import build from './build.ts';
 import changes from './changes.ts';
 import color from './colors.ts';
 import { Frog } from './log.ts';
@@ -17,6 +18,9 @@ if (!process.env.npm_config_user_agent?.startsWith('pnpm')) {
 const args = arg({}, { permissive: true });
 
 const COMMANDS = {
+  build: {
+    execute: build,
+  },
   prepack: {
     execute: prepack,
   },
@@ -35,6 +39,7 @@ function printHelp() {
 ${color.Reset}
 
 ${color.Bold}Commands:${color.Reset}
+  tgpu-dev-cli build     Transpiles src/ into dist/ file by file, with declarations.
   tgpu-dev-cli prepack   Builds and prepares a package for publishing.
   tgpu-dev-cli changes   Prints files (and packages) changed between 'release' and 'main'.
 `);

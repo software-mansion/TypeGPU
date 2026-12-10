@@ -23,8 +23,7 @@
       "./package.json": "./dist/package.json",
       ".": {
         "types": "./dist/index.d.ts",
-        "module": "./dist/index.js",
-        "import": "./dist/index.js"
+        "default": "./dist/index.js"
       }
     },
     "linkDirectory": false,
@@ -32,7 +31,7 @@
     "types": "./dist/index.d.ts"
   },
   "scripts": {
-    "build": "tsdown",
+    "build": "tgpu-dev-cli build",
     "test": "vitest run",
     "test:types": "pnpm tsc --p ./tsconfig.json --noEmit && pnpm tsc --p ./tsconfig.test.json --noEmit",
     "prepublishOnly": "tgpu-dev-cli prepack"
@@ -41,7 +40,6 @@
     "@typegpu/tgpu-dev-cli": "workspace:*",
     "@webgpu/types": "catalog:types",
     "jiti": "catalog:build",
-    "tsdown": "catalog:build",
     "typegpu": "workspace:*",
     "typegpu-testing-utility": "workspace:*",
     "typescript": "catalog:types",

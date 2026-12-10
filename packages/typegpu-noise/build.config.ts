@@ -1,12 +1,6 @@
-import { type BuildConfig, defineBuildConfig } from 'unbuild';
-import typegpu from 'unplugin-typegpu/rollup';
+import { defineBuildConfig } from '@typegpu/tgpu-dev-cli/build';
+import typegpu from 'unplugin-typegpu/babel';
 
-const Config: BuildConfig[] = defineBuildConfig({
-  hooks: {
-    'rollup:options': (_options, config) => {
-      config.plugins.push(typegpu({ include: [/\.ts$/] }));
-    },
-  },
+export default defineBuildConfig({
+  plugins: [typegpu],
 });
-
-export default Config;

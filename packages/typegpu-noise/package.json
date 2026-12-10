@@ -22,17 +22,15 @@
       "./package.json": "./dist/package.json",
       ".": {
         "types": "./dist/index.d.ts",
-        "module": "./dist/index.mjs",
-        "import": "./dist/index.mjs",
-        "default": "./dist/index.cjs"
+        "default": "./dist/index.js"
       }
     },
     "linkDirectory": false,
-    "main": "./dist/index.mjs",
+    "main": "./dist/index.js",
     "types": "./dist/index.d.ts"
   },
   "scripts": {
-    "build": "unbuild",
+    "build": "tgpu-dev-cli build",
     "test:types": "pnpm tsc --p ./tsconfig.json --noEmit",
     "prepublishOnly": "tgpu-dev-cli prepack"
   },
@@ -41,7 +39,6 @@
     "@webgpu/types": "catalog:types",
     "typegpu": "workspace:*",
     "typescript": "catalog:types",
-    "unbuild": "catalog:build",
     "unplugin-typegpu": "workspace:*"
   },
   "peerDependencies": {
