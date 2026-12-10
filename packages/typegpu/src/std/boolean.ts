@@ -173,7 +173,7 @@ export const eq = dualImpl({
 export const ne = dualImpl({
   name: 'ne',
   signature: comparisonSignature(numericOrBooleanTypes),
-  normalImpl: cpuComparison<Equatable>(numericOrBooleanKind, (a, b) => !(a === b)),
+  normalImpl: cpuComparison<Equatable>(numericOrBooleanKind, (a, b) => a !== b),
   codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '!=', rhs),
   sideEffects: false,
 });
@@ -224,7 +224,7 @@ export const le = dualImpl({
 export const gt = dualImpl({
   name: 'gt',
   signature: comparisonSignature(numericTypes),
-  normalImpl: cpuComparison<Orderable>(numericKind, (a, b) => !(a < b) && !(a === b)),
+  normalImpl: cpuComparison<Orderable>(numericKind, (a, b) => a > b),
   codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '>', rhs),
   sideEffects: false,
 });
@@ -241,7 +241,7 @@ export const gt = dualImpl({
 export const ge = dualImpl({
   name: 'ge',
   signature: comparisonSignature(numericTypes),
-  normalImpl: cpuComparison<Orderable>(numericKind, (a, b) => !(a < b)),
+  normalImpl: cpuComparison<Orderable>(numericKind, (a, b) => a >= b),
   codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '>=', rhs),
   sideEffects: false,
 });

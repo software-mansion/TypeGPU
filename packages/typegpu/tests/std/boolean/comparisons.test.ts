@@ -184,6 +184,17 @@ describe('comparisons on the CPU', () => {
     expect([std.eq(true, true), std.ne(true, false)]).toStrictEqual([true, true]);
   });
 
+  it('return false for every ordering involving NaN', () => {
+    expect([
+      std.lt(NaN, 1),
+      std.le(NaN, 1),
+      std.gt(NaN, 1),
+      std.ge(NaN, 1),
+      std.eq(NaN, NaN),
+      std.ne(NaN, NaN),
+    ]).toStrictEqual([false, false, false, false, false, true]);
+  });
+
   it('reject mixing scalars and vectors', () => {
     // @ts-expect-error
     expect(() => std.lt(d.vec2f(), 1)).toThrowErrorMatchingInlineSnapshot(
