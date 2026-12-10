@@ -1922,3 +1922,40 @@ describe('replaces function statements in single-statement positions with var de
     `);
   });
 });
+
+describe('hoists metadata of labelled function statements', () => {
+  // Only valid in sloppy mode, where labelled function statements are hoisted like regular ones
+  const code = `\
+    console.log(double(2));
+
+    label: function double(a) {
+      'use gpu';
+      return a * 2;
+    }
+  `;
+
+  test('babel', () => {
+    expect(
+      babelTransform(code, undefined, [], [], { sourceType: 'script' }),
+    ).toMatchInlineSnapshot(`
+      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
+        v: 2,
+        name: "double",
+        ast: {
+          params: [{
+            type: "i",
+            name: "a"
+          }],
+          body: [0, [[10, [1, "a", "*", [5, "2"]]]]]
+        },
+        externals: {}
+      });
+      console.log(double(2));
+      label: function double(a) {
+        'use gpu';
+
+        return __tsover_mul(a, 2);
+      }"
+    `);
+  });
+});

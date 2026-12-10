@@ -190,8 +190,8 @@ export const defaultOptions = {
 
 /**
  * Returns the block whose statement list contains the function declaration (possibly through
- * an `export`). Its binding is initialized as soon as this block is entered, so it's where the
- * declaration's metadata has to be assigned.
+ * an `export` or labels). Its binding is initialized as soon as this block is entered, so it's
+ * where the declaration's metadata has to be assigned.
  *
  * Returns `undefined` for declarations that can't be preceded by a statement this way:
  * - within `switch` cases, since there's no single place that's guaranteed to run before them,
@@ -201,7 +201,13 @@ export const defaultOptions = {
 export function getHoistingBlock(
   path: NodePath<t.FunctionDeclaration>,
 ): NodePath<t.Block | t.StaticBlock> | undefined {
-  const statement = path.parentPath.isExportDeclaration() ? path.parentPath : path;
+  let statement: NodePath = path;
+  while (
+    statement.parentPath?.isExportDeclaration() ||
+    statement.parentPath?.isLabeledStatement()
+  ) {
+    statement = statement.parentPath;
+  }
   const block = statement.parentPath;
   return block?.isBlock() || block?.isStaticBlock() ? block : undefined;
 }
