@@ -1,21 +1,42 @@
 import { roundUp } from '../mathUtils.ts';
+import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
-import { alignmentOf } from './alignmentOf.ts';
 import { isDisarray, isLooseDecorated, isUnstruct } from './dataTypes.ts';
 import { offsetsForProps } from './offsets.ts';
 import { sizeOf } from './sizeOf.ts';
+import { strideOf } from './schemaMemoryLayout.ts';
 import { formatToWGSLType, isPackedData } from './vertexFormatData.ts';
 import * as wgsl from './wgslTypes.ts';
 
-export const EVAL_ALLOWED_IN_ENV: boolean = (() => {
-  try {
-    // oxlint-disable-next-line typescript-eslint/no-implied-eval typescript-eslint/no-new
-    new Function('return true');
-    return true;
-  } catch {
-    return false;
+export type JITPreference = 'auto' | 'disabled';
+
+let jitPreference: JITPreference = 'auto';
+let evalAllowedInEnv: boolean | undefined;
+
+/**
+ * Controls whether TypeGPU is allowed to generate code at runtime (via `new Function`)
+ * to speed up writing data into buffers.
+ *
+ * - `'auto'` (default) - checks lazily if eval is allowed in the environment, and uses it if so.
+ * - `'disabled'` - never uses eval, falls back to the default writer. Useful in environments
+ *   with a strict Content Security Policy, where even probing for eval reports a violation.
+ */
+export function setGlobalJITPreference(preference: JITPreference): void {
+  jitPreference = preference;
+}
+
+function isEvalAllowed(): boolean {
+  if (evalAllowedInEnv === undefined) {
+    try {
+      // oxlint-disable-next-line typescript-eslint/no-implied-eval typescript-eslint/no-new
+      new Function('return true');
+      evalAllowedInEnv = true;
+    } catch {
+      evalAllowedInEnv = false;
+    }
   }
-})();
+  return evalAllowedInEnv;
+}
 
 export type CompiledWriter = (
   output: DataView,
@@ -132,7 +153,7 @@ const specialPackedFormats = {
   'unorm10-10-10-2': {
     writeFunction: 'setUint32',
     generator: (offsetExpr: string, valueExpr: string) =>
-      `output.setUint32(${offsetExpr}, ((Math.round(${valueExpr}.x*1023)&0x3FF)<<22)|((Math.round(${valueExpr}.y*1023)&0x3FF)<<12)|((Math.round(${valueExpr}.z*1023)&0x3FF)<<2)|(Math.round(${valueExpr}.w*3)&3), littleEndian);\n`,
+      `output.setUint32(${offsetExpr}, (Math.round(Math.max(0, Math.min(1, ${valueExpr}.x))*1023)&0x3FF)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.y))*1023)&0x3FF)<<10)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.z))*1023)&0x3FF)<<20)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.w))*3)&3)<<30), littleEndian);\n`,
   },
   'unorm8x4-bgra': {
     writeFunction: 'setUint8',
@@ -186,7 +207,7 @@ export function buildWriter(
         throw new Error('Cannot write using a runtime-sized schema.');
       }
 
-      const elementSize = roundUp(sizeOf(node.elementType), alignmentOf(node));
+      const elementSize = strideOf(node);
       const totalSize = node.elementCount * elementSize;
 
       const copyLen = partial
@@ -294,8 +315,12 @@ export function buildWriter(
 }
 
 export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undefined {
-  if (!EVAL_ALLOWED_IN_ENV) {
-    if (!didWarnAboutEvalFallback) {
+  if (jitPreference === 'disabled') {
+    return undefined;
+  }
+
+  if (!isEvalAllowed()) {
+    if (DEV && !didWarnAboutEvalFallback) {
       logger.warn(
         'fallback',
         'This environment does not allow eval - using default writer as fallback',
@@ -328,11 +353,13 @@ export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undef
     compiledWriters.set(schema, fn);
     return fn;
   } catch (error) {
-    logger.warn(
-      'fallback',
-      `Failed to compile writer for schema: ${schema}\nReason: ${
-        error instanceof Error ? error.message : String(error)
-      }\nFalling back to default writer`,
-    );
+    if (DEV) {
+      logger.warn(
+        'fallback',
+        `Failed to compile writer for schema: ${schema}\nReason: ${
+          error instanceof Error ? error.message : String(error)
+        }\nFalling back to default writer`,
+      );
+    }
   }
 }

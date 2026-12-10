@@ -6,11 +6,11 @@ import {
   type ISerialOutput,
 } from 'typed-binary';
 import type { Infer, InferInput, InferRecord } from '../shared/repr.ts';
-import alignIO from './alignIO.ts';
-import { alignmentOf, customAlignmentOf } from './alignmentOf.ts';
 import type { AnyConcreteData, AnyData, Disarray, LooseDecorated, Unstruct } from './dataTypes.ts';
 import { mat2x2f, mat3x3f, mat4x4f } from './matrix.ts';
+import { offsetsForProps } from './offsets.ts';
 import { sizeOf } from './sizeOf.ts';
+import { strideOf } from './schemaMemoryLayout.ts';
 import {
   vec2f,
   vec2h,
@@ -29,7 +29,7 @@ import * as wgsl from './wgslTypes.ts';
 import type { BufferWriteOptions } from '../core/buffer/buffer.ts';
 import { getCompiledWriter } from './compiledIO.ts';
 import { getName } from '../shared/meta.ts';
-import { roundUp } from '../mathUtils.ts';
+import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
 import { readFloat16, writeFloat16 } from './float16Conversion.ts';
 
@@ -51,6 +51,78 @@ type CompleteDataWriters = {
 type CompleteDataReaders = {
   [TType in AnyConcreteData['type']]: DataReader<Extract<AnyData, { readonly type: TType }>>;
 };
+
+function writeStructLike(
+  output: ISerialOutput,
+  schema: wgsl.WgslStruct | Unstruct,
+  value: InferInput<wgsl.WgslStruct | Unstruct>,
+) {
+  // The parent has placed us at our offset
+  const beginning = output.currentByteOffset;
+
+  for (const [key, { offset }] of Object.entries(offsetsForProps(schema))) {
+    const property = schema.propTypes[key] as wgsl.BaseData;
+    output.seekTo(beginning + offset);
+    writeData(output, property, value[key]);
+  }
+
+  output.seekTo(beginning + sizeOf(schema));
+}
+
+function writeArrayLike(
+  output: ISerialOutput,
+  schema: wgsl.WgslArray | Disarray,
+  value: InferInput<wgsl.WgslArray | Disarray>,
+) {
+  if (schema.elementCount === 0) {
+    throw new Error('Cannot write using a runtime-sized schema.');
+  }
+
+  // The parent has placed us at our offset
+  const beginning = output.currentByteOffset;
+  const stride = strideOf(schema);
+
+  for (let i = 0; i < Math.min(schema.elementCount, value.length); i++) {
+    output.seekTo(beginning + i * stride);
+    writeData(output, schema.elementType, value[i]);
+  }
+
+  output.seekTo(beginning + sizeOf(schema));
+}
+
+function readStructLike(input: ISerialInput, schema: wgsl.WgslStruct | Unstruct) {
+  // The parent has placed us at our offset
+  const beginning = input.currentByteOffset;
+  const result = {} as Record<string, unknown>;
+
+  for (const [key, { offset }] of Object.entries(offsetsForProps(schema))) {
+    input.seekTo(beginning + offset);
+    result[key] = readData(input, schema.propTypes[key] as wgsl.BaseData);
+  }
+
+  input.seekTo(beginning + sizeOf(schema));
+  return result as InferRecord<Record<string, wgsl.BaseData>>;
+}
+
+function readArrayLike(input: ISerialInput, schema: wgsl.WgslArray | Disarray) {
+  if (schema.elementCount === 0) {
+    throw new Error('Cannot read using a runtime-sized schema.');
+  }
+
+  // The parent has placed us at our offset
+  const beginning = input.currentByteOffset;
+  const stride = strideOf(schema);
+  const elements: unknown[] = [];
+
+  for (let i = 0; i < schema.elementCount; i++) {
+    input.seekTo(beginning + i * stride);
+    const value = readData(input, schema.elementType);
+    elements.push(value);
+  }
+
+  input.seekTo(beginning + sizeOf(schema));
+  return elements as never[];
+}
 
 const dataWriters = {
   bool() {
@@ -188,32 +260,9 @@ const dataWriters = {
     }
   },
 
-  struct(output, schema, value) {
-    const alignment = alignmentOf(schema);
-    alignIO(output, alignment);
+  struct: writeStructLike,
 
-    for (const [key, property] of Object.entries(schema.propTypes)) {
-      alignIO(output, alignmentOf(property));
-      writeData(output, property, value[key]);
-    }
-
-    alignIO(output, alignment);
-  },
-
-  array(output, schema, value) {
-    if (schema.elementCount === 0) {
-      throw new Error('Cannot write using a runtime-sized schema.');
-    }
-
-    const alignment = alignmentOf(schema);
-    alignIO(output, alignment);
-    const beginning = output.currentByteOffset;
-    for (let i = 0; i < Math.min(schema.elementCount, value.length); i++) {
-      alignIO(output, alignment);
-      writeData(output, schema.elementType, value[i]);
-    }
-    output.seekTo(beginning + sizeOf(schema));
-  },
+  array: writeArrayLike,
 
   ptr() {
     throw new Error('Pointers are not host-shareable');
@@ -223,10 +272,16 @@ const dataWriters = {
     dataWriters[schema.inner.type]?.(output, schema, value);
   },
 
-  decorated(output, schema, value) {
-    const alignment = customAlignmentOf(schema);
-    alignIO(output, alignment);
+  buffer(output, schema, value) {
+    if (schema.byteSize === 0) {
+      throw new Error('Cannot write using a runtime-sized schema.');
+    }
+    const beginning = output.currentByteOffset;
+    output.writeSlice(bytesOf(value).subarray(0, schema.byteSize));
+    output.seekTo(beginning + schema.byteSize);
+  },
 
+  decorated(output, schema, value) {
     const beginning = output.currentByteOffset;
     dataWriters[(schema.inner as AnyData)?.type]?.(output, schema.inner, value);
     output.seekTo(beginning + sizeOf(schema));
@@ -407,10 +462,10 @@ const dataWriters = {
   },
   'unorm10-10-10-2'(output, _, value) {
     let packed = 0;
-    packed |= (Math.round(value.x * 1023) & 1023) << 22; // r (10 bits)
-    packed |= (Math.round(value.y * 1023) & 1023) << 12; // g (10 bits)
-    packed |= (Math.round(value.z * 1023) & 1023) << 2; // b (10 bits)
-    packed |= Math.round(value.w * 3) & 3; // a (2 bits)
+    packed |= Math.round(Math.max(0, Math.min(1, value.x)) * 1023) & 1023; // r (10 bits)
+    packed |= (Math.round(Math.max(0, Math.min(1, value.y)) * 1023) & 1023) << 10; // g (10 bits)
+    packed |= (Math.round(Math.max(0, Math.min(1, value.z)) * 1023) & 1023) << 20; // b (10 bits)
+    packed |= (Math.round(Math.max(0, Math.min(1, value.w)) * 3) & 3) << 30; // a (2 bits)
     output.writeUint32(packed);
   },
   'unorm8x4-bgra'(output, _, value) {
@@ -420,30 +475,11 @@ const dataWriters = {
     output.writeUint8(Math.round(value.w * 255));
   },
 
-  disarray(output, schema, value) {
-    const alignment = alignmentOf(schema);
+  disarray: writeArrayLike,
 
-    alignIO(output, alignment);
-    const beginning = output.currentByteOffset;
-    for (let i = 0; i < Math.min(schema.elementCount, value.length); i++) {
-      alignIO(output, alignment);
-      dataWriters[(schema.elementType as AnyData)?.type]?.(output, schema.elementType, value[i]);
-    }
-
-    output.seekTo(beginning + sizeOf(schema));
-  },
-
-  unstruct(output, schema, value) {
-    const propTypes = schema.propTypes;
-    for (const [key, property] of Object.entries(propTypes)) {
-      dataWriters[property.type]?.(output, property, value[key]);
-    }
-  },
+  unstruct: writeStructLike,
 
   'loose-decorated'(output, schema, value) {
-    const alignment = customAlignmentOf(schema);
-    alignIO(output, alignment);
-
     const beginning = output.currentByteOffset;
     const writer = dataWriters[(schema.inner as AnyData)?.type];
     writer?.(output, schema.inner, value);
@@ -456,6 +492,12 @@ const dataWriters = {
   (output: ISerialOutput, schema: unknown, value: unknown) => void
 >;
 
+export function bytesOf(value: ArrayBuffer | ArrayBufferView): Uint8Array {
+  return ArrayBuffer.isView(value)
+    ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+    : new Uint8Array(value);
+}
+
 export function writeData<TData extends wgsl.BaseData>(
   output: ISerialOutput,
   schema: TData,
@@ -464,7 +506,7 @@ export function writeData<TData extends wgsl.BaseData>(
   if (ArrayBuffer.isView(value)) {
     const src = value as ArrayBufferView;
     const expected = sizeOf(schema);
-    if (src.byteLength !== expected) {
+    if (DEV && src.byteLength !== expected) {
       logger.warn(
         'suspicious',
         `TypedArray size mismatch: schema expects ${expected} bytes, got ${src.byteLength}. ` +
@@ -632,39 +674,9 @@ const dataReaders = {
     );
   },
 
-  struct(input: ISerialInput, schema: wgsl.WgslStruct) {
-    const alignment = alignmentOf(schema);
-    alignIO(input, alignment);
-    const result = {} as Record<string, unknown>;
+  struct: readStructLike,
 
-    const propTypes = schema.propTypes;
-    for (const [key, property] of Object.entries(propTypes)) {
-      alignIO(input, alignmentOf(property));
-      result[key] = readData(input, property);
-    }
-
-    alignIO(input, alignment);
-    return result as InferRecord<Record<string, wgsl.BaseData>>;
-  },
-
-  array(input, schema) {
-    if (schema.elementCount === 0) {
-      throw new Error('Cannot read using a runtime-sized schema.');
-    }
-
-    const alignment = alignmentOf(schema);
-    const elements: unknown[] = [];
-
-    for (let i = 0; i < schema.elementCount; i++) {
-      alignIO(input, alignment);
-      const elementType = schema.elementType as wgsl.AnyWgslData;
-      const value = readData(input, elementType);
-      elements.push(value);
-    }
-
-    alignIO(input, alignment);
-    return elements as never[];
-  },
+  array: readArrayLike,
 
   ptr() {
     throw new Error('Pointers are not host-shareable');
@@ -674,10 +686,16 @@ const dataReaders = {
     return readData(input, schema.inner);
   },
 
-  decorated(input, schema: wgsl.Decorated) {
-    const alignment = customAlignmentOf(schema);
-    alignIO(input, alignment);
+  buffer(input, schema) {
+    if (schema.byteSize === 0) {
+      throw new Error('Cannot read using a runtime-sized schema.');
+    }
+    const bytes = new Uint8Array(schema.byteSize);
+    input.readSlice(bytes, 0, schema.byteSize);
+    return bytes.buffer;
+  },
 
+  decorated(input, schema: wgsl.Decorated) {
     const beginning = input.currentByteOffset;
     const value = readData(input, schema.inner);
     input.seekTo(beginning + sizeOf(schema));
@@ -745,10 +763,10 @@ const dataReaders = {
   sint32x4: (i) => vec4i(i.readInt32(), i.readInt32(), i.readInt32(), i.readInt32()),
   'unorm10-10-10-2'(i) {
     const packed = i.readUint32();
-    const r = (packed >>> 22) / 1023;
-    const g = ((packed >> 12) & 1023) / 1023;
-    const b = ((packed >> 2) & 1023) / 1023;
-    const a = (packed & 3) / 3;
+    const r = (packed & 1023) / 1023;
+    const g = ((packed >>> 10) & 1023) / 1023;
+    const b = ((packed >>> 20) & 1023) / 1023;
+    const a = (packed >>> 30) / 3;
     return vec4f(r, g, b, a);
   },
   'unorm8x4-bgra'(i) {
@@ -759,33 +777,11 @@ const dataReaders = {
     return vec4f(r, g, b, a);
   },
 
-  unstruct(input, schema: Unstruct) {
-    const result = {} as Record<string, unknown>;
+  unstruct: readStructLike,
 
-    const propTypes = schema.propTypes;
-    for (const [key, property] of Object.entries(propTypes)) {
-      result[key] = readData(input, property);
-    }
-
-    return result as InferRecord<Record<string, wgsl.BaseData>>;
-  },
-
-  disarray(input, schema: Disarray) {
-    const alignment = alignmentOf(schema);
-    const elements: unknown[] = [];
-
-    for (let i = 0; i < schema.elementCount; i++) {
-      alignIO(input, alignment);
-      elements.push(readData(input, schema.elementType));
-    }
-
-    alignIO(input, alignment);
-    return elements;
-  },
+  disarray: readArrayLike,
 
   'loose-decorated'(input, schema: LooseDecorated) {
-    alignIO(input, customAlignmentOf(schema));
-
     const beginning = input.currentByteOffset;
     const value = readData(input, schema.inner);
     input.seekTo(beginning + sizeOf(schema));
@@ -818,8 +814,7 @@ export function calculateOffsets<T extends wgsl.BaseData>(
   let naturalSize: number | undefined = undefined;
   if (wgsl.isWgslArray(schema) && Array.isArray(data)) {
     const arrayData = data as unknown[];
-    naturalSize =
-      arrayData.length * roundUp(sizeOf(schema.elementType), alignmentOf(schema.elementType));
+    naturalSize = arrayData.length * strideOf(schema);
   } else if (ArrayBuffer.isView(data) || data instanceof ArrayBuffer) {
     naturalSize = data.byteLength;
   }
@@ -846,12 +841,9 @@ export function writeToArrayBuffer<T extends wgsl.BaseData>(
 
   // Fast path: raw byte copy, user guarantees the padded layout
   if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
-    const src =
-      data instanceof ArrayBuffer
-        ? new Uint8Array(data)
-        : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    const src = bytesOf(data);
     const regionSize = endOffset - startOffset;
-    if (src.byteLength !== regionSize) {
+    if (DEV && src.byteLength !== regionSize) {
       logger.warn(
         'suspicious',
         `Buffer size mismatch: expected ${regionSize} bytes, got ${src.byteLength}. ` +
@@ -873,13 +865,15 @@ export function writeToArrayBuffer<T extends wgsl.BaseData>(
       compiledWriter(dataView, startOffset, data, isLittleEndian, endOffset);
       return;
     } catch (error) {
-      logger.warn(
-        'fallback',
-        `Error when using compiled writer for data type '${
-          schema.type
-        }' (${getName(schema) ?? 'unnamed'}) - this is likely a bug, please submit an issue at https://github.com/software-mansion/TypeGPU/issues\nUsing fallback writer instead.`,
-        error,
-      );
+      if (DEV) {
+        logger.warn(
+          'fallback',
+          `Error when using compiled writer for data type '${
+            schema.type
+          }' (${getName(schema) ?? 'unnamed'}) - this is likely a bug, please submit an issue at https://github.com/software-mansion/TypeGPU/issues\nUsing fallback writer instead.`,
+          error,
+        );
+      }
     }
   }
 

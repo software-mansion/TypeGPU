@@ -204,7 +204,6 @@ The first two can be harder to understand. Their behavior in each environment is
 | Direct `'use gpu'` callee being transpiled | `true` | name of the shader language, e.g. `'wgsl'` |
 | Inside `tgpu.comptime` | `false` | during resolution, name of the shader language, e.g. `'wgsl'`; otherwise `undefined` |
 | Inside `tgpu.lazy` | `false` | name of the shader language, e.g. `'wgsl'` |
-| Inside `tgpu['~unstable'].simulate` | `false` | `undefined` |
 
 These probes are intended for environment-specific implementation choices.
 They do not report whether a function might eventually run on a GPU.
@@ -219,7 +218,9 @@ allowing functions to branch based on what language is being generated.
 `tgpu['~unstable'].declare(source)` adds a declaration to generated WGSL whenever a resolving object depends on it.
 It is an escape hatch for WGSL declarations that TypeGPU cannot yet express directly:
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+// ---cut---
 const diagnosticDirective = tgpu['~unstable'].declare(
   'diagnostic(off, derivative_uniformity);',
 );
@@ -227,6 +228,12 @@ const diagnosticDirective = tgpu['~unstable'].declare(
 const helper = tgpu.fn([])`() {
   // ...
 }`.$uses({ diagnosticDirective });
+
+const anotherHelper = () => {
+  'use gpu';
+  // The declaration will not affect the function's body.
+  diagnosticDirective.$;
+}
 ```
 
 Declarations can reference TypeGPU resources through one dependency map:

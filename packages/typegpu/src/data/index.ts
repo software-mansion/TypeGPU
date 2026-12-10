@@ -183,6 +183,7 @@ export { unstruct } from './unstruct.ts';
 export { matToArray } from './matrix.ts';
 export * from './vertexFormatData.ts';
 export { atomic } from './atomic.ts';
+export { buffer, type WgslBuffer } from './buffer.ts';
 export { _ref as ref } from './ref.ts';
 export {
   align,
@@ -230,11 +231,4 @@ export type {
   BuiltinWorkgroupId,
   BuiltinWorkgroupIndex,
 } from '../builtin.ts';
-export type {
-  Infer,
-  InferGPU,
-  InferInput,
-  InferPartial,
-  InferPatch,
-  MemIdentity,
-} from '../shared/repr.ts';
+export type { Infer, InferGPU, InferInput, InferPatch, MemIdentity } from '../shared/repr.ts';

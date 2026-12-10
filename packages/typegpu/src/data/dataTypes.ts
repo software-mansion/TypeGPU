@@ -7,8 +7,6 @@ import type {
   InferInputRecord,
   InferPatch,
   InferPatchRecord,
-  InferPartial,
-  InferPartialRecord,
   InferRecord,
   IsValidVertexSchema,
   MemIdentityRecord,
@@ -19,7 +17,6 @@ import type {
   $invalidSchemaReason,
   $memIdent,
   $repr,
-  $reprPartial,
   $reprPatch,
   $validVertexSchema,
 } from '../shared/symbols.ts';
@@ -50,7 +47,6 @@ export interface Disarray<out TElement extends wgsl.BaseData = wgsl.BaseData>
   // Type-tokens, not available at runtime
   readonly [$repr]: Infer<TElement>[];
   readonly [$inRepr]: readonly InferInput<TElement>[] | wgsl.TypedArrayFor<TElement>;
-  readonly [$reprPartial]: { idx: number; value: InferPartial<TElement> }[] | undefined;
   readonly [$reprPatch]:
     | Record<number, InferPatch<TElement>>
     | InferInput<TElement>[]
@@ -84,7 +80,6 @@ export interface Unstruct<
   readonly [$inRepr]: Prettify<InferInputRecord<TProps>>;
   readonly [$gpuRepr]: Prettify<InferGPURecord<TProps>>;
   readonly [$memIdent]: Unstruct<Prettify<MemIdentityRecord<TProps>>>;
-  readonly [$reprPartial]: Prettify<Partial<InferPartialRecord<TProps>>> | undefined;
   readonly [$reprPatch]: Prettify<Partial<InferPatchRecord<TProps>>> | undefined;
   readonly [$validVertexSchema]: {
     [K in keyof TProps]: IsValidVertexSchema<TProps[K]>;
@@ -94,9 +89,6 @@ export interface Unstruct<
   readonly [$invalidSchemaReason]: 'Unstructs are not host-shareable, use structs instead';
   // ---
 }
-
-/** @deprecated Just use `Unstruct` without any type parameters */
-export type AnyUnstruct = Unstruct;
 
 export interface LooseDecorated<
   out TInner extends wgsl.BaseData = wgsl.BaseData,
@@ -176,7 +168,7 @@ export function isLooseData(data: unknown): data is AnyLooseData {
  * isDisarray(d.vec3f) // false
  */
 export function isDisarray(schema: unknown): schema is Disarray {
-  return isMarkedInternal(schema) && (schema as Disarray)?.type === 'disarray';
+  return (schema as Disarray)?.type === 'disarray' && isMarkedInternal(schema);
 }
 
 /**
@@ -193,11 +185,11 @@ export function isDisarray(schema: unknown): schema is Disarray {
  * isUnstruct(d.vec3f) // false
  */
 export function isUnstruct(schema: unknown): schema is Unstruct {
-  return isMarkedInternal(schema) && (schema as Unstruct)?.type === 'unstruct';
+  return (schema as Unstruct)?.type === 'unstruct' && isMarkedInternal(schema);
 }
 
 export function isLooseDecorated(value: unknown): value is LooseDecorated {
-  return isMarkedInternal(value) && (value as LooseDecorated)?.type === 'loose-decorated';
+  return (value as LooseDecorated)?.type === 'loose-decorated' && isMarkedInternal(value);
 }
 
 export function getCustomAlignment(data: wgsl.BaseData): number | undefined {

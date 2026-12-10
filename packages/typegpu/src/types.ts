@@ -9,6 +9,7 @@ import type { SeparatedEntryArgs } from './core/function/fnTypes.ts';
 import type { TgpuVertexFn } from './core/function/tgpuVertexFn.ts';
 import type { TgpuComputePipeline } from './core/pipeline/computePipeline.ts';
 import type { TgpuRenderPipeline } from './core/pipeline/renderPipeline.ts';
+import type { Probe } from './core/resolve/probe.ts';
 import type { TgpuSampler } from './core/sampler/sampler.ts';
 import {
   type Eventual,
@@ -37,6 +38,7 @@ import {
   $cast,
   $comptimeValueOf,
   $gpuCallable,
+  $gpuCallableStrictSignature,
   $gpuValueOf,
   $internal,
   $ownSnippet,
@@ -84,6 +86,10 @@ export interface ResolveFunctionOptions {
   functionType: 'normal' | ShaderStage;
   workgroupSize?: readonly number[] | undefined;
   name: string;
+  /**
+   * `Void` marks an argument omitted at the call site (passed as `undefined`), in which
+   * case the parameter's default value is used. Same goes for parameters past the end.
+   */
   argTypes: BaseData[];
   /**
    * The return type of the function. If undefined, the type should be inferred
@@ -119,6 +125,8 @@ export type FunctionScopeLayer = {
   functionType: 'normal' | 'compute' | 'vertex' | 'fragment';
   argAccess: Record<string, FunctionArgumentAccess>;
   externalMap: Record<string, unknown>;
+  /** Snippets of externals already looked up in this function, so each is only coerced once */
+  externalSnippets: Map<string, Snippet>;
   /**
    * The return type of the function. If undefined, the type should be inferred
    * from the implementation (relevant for shellless functions).
@@ -191,9 +199,9 @@ export interface ItemStateStack {
  * This is the default mode, where resources are acted upon
  * by code either:
  * - Not wrapped inside any of our execution-altering APIs
- * like tgpu.resolve or tgpu.simulate.
+ *   like tgpu.resolve.
  * - Inside tgpu.lazy definitions, where we're taking a break
- *   from codegen/simulation to create resources on-demand.
+ *   from codegen to create resources on-demand.
  *
  * ```ts
  * const count = tgpu.privateVar(d.f32);
@@ -215,26 +223,8 @@ export interface ItemStateStack {
  * // The following is running in `codegen` mode
  * console.log(foo()); // Prints `foo_0()`
  * ```
- *
- * ## Simulate mode
- * Callbacks passed to `tgpu.simulate()` are executed in this mode. Each 'simulation'
- * is isolated, and does not share state with other simulations (even nested ones).
- * Variables and buffers can be accessed and mutated directly, and their state
- * is returned at the end of the simulation.
- *
- * ```ts
- * const var = tgpu.privateVar(d.f32, 0);
- *
- * const result = tgpu.simulate(() => {
- *   // This is running in `simulate` mode
- *   var.$ += 1; // Direct access is legal
- *   return var.$; // Returns 1
- * });
- *
- * console.log(result.value); // Prints 1
- * ```
  */
-export type ExecMode = 'normal' | 'codegen' | 'simulate';
+export type ExecMode = 'normal' | 'codegen';
 
 export class NormalState {
   readonly type = 'normal' as const;
@@ -244,27 +234,7 @@ export class CodegenState {
   readonly type = 'codegen' as const;
 }
 
-export class SimulationState {
-  readonly type = 'simulate' as const;
-  readonly buffers: Map<TgpuBuffer<BaseData>, unknown>;
-  readonly vars: {
-    private: Map<TgpuVar, unknown>;
-    workgroup: Map<TgpuVar, unknown>;
-  };
-
-  constructor(
-    buffers: Map<TgpuBuffer<BaseData>, unknown>,
-    vars: {
-      private: Map<TgpuVar, unknown>;
-      workgroup: Map<TgpuVar, unknown>;
-    },
-  ) {
-    this.buffers = buffers;
-    this.vars = vars;
-  }
-}
-
-export type ExecState = NormalState | CodegenState | SimulationState;
+export type ExecState = NormalState | CodegenState;
 
 /**
  * Passed into each resolvable item. All items in a tree share a resolution ctx,
@@ -324,6 +294,12 @@ export interface ResolutionCtx {
   };
 
   withSlots<T>(pairs: SlotValuePair[], callback: () => T): T;
+
+  report<T>(probe: Probe<T>, payload: T): void;
+
+  withProbeTransform<T, R>(probe: Probe<T>, transform: (payload: T) => T, callback: () => R): R;
+
+  withShaderStage<T>(stage: ShaderStage, callback: () => T): T;
 
   pushMode(state: ExecState): void;
   popMode(expected?: ExecMode): void;
@@ -413,7 +389,7 @@ export interface ResolutionCtx {
 
   pushBlockScope(): void;
   popBlockScope(): void;
-  generateLog(op: SupportedLogOp, args: Snippet[]): Snippet;
+  generateLog(op: SupportedLogOp, args: readonly Snippet[]): Snippet;
   getById(id: string): Snippet | null;
   defineVariable(id: string, snippet: Snippet): void;
   setBlockExternals(externals: Record<string, Snippet>): void;
@@ -471,11 +447,14 @@ export function runtimeOnly(): ComptimeValue {
   return { comptime: false };
 }
 
+export type GPUCallableStrictSignature = {
+  argTypes: (BaseData | BaseData[])[];
+  returnType: BaseData;
+};
+
 export interface GPUCallable<TArgs extends unknown[] = unknown[]> {
-  [$gpuCallable]: {
-    strictSignature?: { argTypes: (BaseData | BaseData[])[]; returnType: BaseData } | undefined;
-    call(ctx: ResolutionCtx, args: MapValueToSnippet<TArgs>): Snippet;
-  };
+  [$gpuCallable](ctx: ResolutionCtx, args: MapValueToSnippet<TArgs>): Snippet;
+  [$gpuCallableStrictSignature]?: GPUCallableStrictSignature | undefined;
 }
 
 export function isGPUCallable(value: unknown): value is GPUCallable {
@@ -539,7 +518,6 @@ export function isWgsl(value: unknown): value is Wgsl {
 }
 
 export type BindableBufferUsage = 'uniform' | 'readonly' | 'mutable';
-export type BufferUsage = 'uniform' | 'readonly' | 'mutable' | 'vertex';
 
 export function isGPUBuffer(value: unknown): value is GPUBuffer {
   return !!value && typeof value === 'object' && 'getMappedRange' in value && 'mapAsync' in value;

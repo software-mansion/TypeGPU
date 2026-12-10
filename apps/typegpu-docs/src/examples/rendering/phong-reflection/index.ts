@@ -1,4 +1,4 @@
-import { tgpu, d, std } from 'typegpu';
+import { tgpu, common, d, std } from 'typegpu';
 import * as p from './params.ts';
 import {
   ExampleControls,
@@ -96,32 +96,51 @@ const renderPipeline = root.createRenderPipeline({
   },
 });
 
-let depthTexture = root.device.createTexture({
-  size: [canvas.width, canvas.height, 1],
-  format: 'depth24plus',
-  usage: GPUTextureUsage.RENDER_ATTACHMENT,
-});
+let depthTexture = root
+  .createTexture({
+    size: [canvas.width, canvas.height, 1],
+    format: 'depth24plus',
+  })
+  .$usage('render');
 
-// frame
-let frameId: number;
-function frame() {
+function render() {
   renderPipeline
     .withColorAttachment({
       view: context,
       clearValue: [p.backgroundColor.x, p.backgroundColor.y, p.backgroundColor.z, 1],
     })
     .withDepthStencilAttachment({
-      view: depthTexture.createView(),
+      view: depthTexture,
       depthClearValue: 1,
       depthLoadOp: 'clear',
       depthStoreOp: 'store',
     })
     .with(modelVertexLayout, model.vertexBuffer)
     .draw(model.polygonCount);
+}
 
+// frame
+let frameId: number;
+function frame() {
+  render();
   frameId = requestAnimationFrame(frame);
 }
 frameId = requestAnimationFrame(frame);
+
+const autoResizer = common.attachAutoResizer({
+  root,
+  canvas,
+  onResize() {
+    depthTexture.destroy();
+    depthTexture = root
+      .createTexture({
+        size: [canvas.width, canvas.height, 1],
+        format: 'depth24plus',
+      })
+      .$usage('render');
+    render();
+  },
+});
 
 // #region Example controls and cleanup
 export const controls = defineControls({
@@ -166,20 +185,10 @@ export const controls = defineControls({
   },
 });
 
-const resizeObserver = new ResizeObserver(() => {
-  depthTexture.destroy();
-  depthTexture = root.device.createTexture({
-    size: [canvas.width, canvas.height, 1],
-    format: 'depth24plus',
-    usage: GPUTextureUsage.RENDER_ATTACHMENT,
-  });
-});
-resizeObserver.observe(canvas);
-
 export function onCleanup() {
   cancelAnimationFrame(frameId);
   cleanupCamera();
-  resizeObserver.unobserve(canvas);
+  autoResizer.detach();
   root.destroy();
 }
 

@@ -149,43 +149,60 @@ function updatePosition(clientX: number, clientY: number) {
     return;
   }
   const rect = canvas.getBoundingClientRect();
-  const x = (clientX - rect.left) / rect.width;
-  const y = (clientY - rect.top) / rect.height;
+  // The canvas is letterboxed with `object-contain`, so map into the drawn square
+  const size = Math.min(rect.width, rect.height);
+  const left = rect.left + (rect.width - size) / 2;
+  const top = rect.top + (rect.height - size) / 2;
+  const x = (clientX - left) / size;
+  const y = (clientY - top) / size;
   mousePosUniform.write(std.clamp(d.vec2f(x, y), d.vec2f(), d.vec2f(1)));
 }
 
-function handleMouseMove(event: MouseEvent) {
+function handlePointerDown(event: PointerEvent) {
+  if (!event.isPrimary) {
+    return;
+  }
+  if (event.pointerType === 'mouse' && event.button === 0) {
+    isRectangleFixed = !isRectangleFixed;
+  }
   updatePosition(event.clientX, event.clientY);
 }
 
-function handleTouchMove(event: TouchEvent) {
-  event.preventDefault();
-  const touch = event.touches[0];
-  updatePosition(touch.clientX, touch.clientY);
-}
-
-function handleClick(event: MouseEvent) {
-  isRectangleFixed = !isRectangleFixed;
+function handlePointerMove(event: PointerEvent) {
+  if (!event.isPrimary) {
+    return;
+  }
+  if (event.pointerType === 'touch' && event.target !== canvas) {
+    return;
+  }
   updatePosition(event.clientX, event.clientY);
 }
 
-function handleTouchStart(event: TouchEvent) {
-  isRectangleFixed = !isRectangleFixed;
-  const touch = event.touches[0];
-  updatePosition(touch.clientX, touch.clientY);
-}
+canvas.addEventListener('pointerdown', handlePointerDown);
+window.addEventListener('pointermove', handlePointerMove);
 
-window.addEventListener('mousemove', handleMouseMove);
-canvas.addEventListener('touchmove', handleTouchMove, { passive: true });
-canvas.addEventListener('touchstart', handleTouchStart, { passive: true });
-canvas.addEventListener('click', handleClick);
-
-let frameId: number;
 function render() {
-  frameId = requestAnimationFrame(render);
   pipeline.withColorAttachment({ view: context }).draw(3);
 }
-frameId = requestAnimationFrame(render);
+
+let frameId: number;
+function frame() {
+  frameId = requestAnimationFrame(frame);
+  render();
+}
+frameId = requestAnimationFrame(frame);
+
+const autoResizer = common.attachAutoResizer({
+  root,
+  canvas,
+  onResize() {
+    // Keeping the aspect ratio 1:1
+    const size = Math.min(canvas.width, canvas.height);
+    canvas.width = size;
+    canvas.height = size;
+    render();
+  },
+});
 
 export const controls = defineControls({
   'Rectangle dims': {
@@ -304,6 +321,7 @@ export function onCleanup() {
   if (frameId) {
     cancelAnimationFrame(frameId);
   }
-  window.removeEventListener('mousemove', handleMouseMove);
+  window.removeEventListener('pointermove', handlePointerMove);
+  autoResizer.detach();
   root.destroy();
 }

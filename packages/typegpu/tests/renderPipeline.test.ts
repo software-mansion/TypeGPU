@@ -881,7 +881,7 @@ describe('render pipeline behavior', () => {
     expect(consoleWarnSpy.mock.calls[0]).toMatchInlineSnapshot(`
       [
         "⚠️ [webgpu-limits-exceeded] ",
-        "Total number of uniform buffers (13) exceeds maxUniformBuffersPerShaderStage (12). Consider:
+        "Number of uniform buffers visible to the fragment stage (13) exceeds maxUniformBuffersPerShaderStage (12). Consider:
       1. Grouping some of the uniforms into one using 'd.struct',
       2. Increasing the limit when requesting a device or creating a root.",
       ]
@@ -889,7 +889,7 @@ describe('render pipeline behavior', () => {
     expect(consoleWarnSpy.mock.calls[1]).toMatchInlineSnapshot(`
       [
         "⚠️ [webgpu-limits-exceeded] ",
-        "Total number of storage buffers (9) exceeds maxStorageBuffersPerShaderStage (8).",
+        "Number of storage buffers visible to the fragment stage (9) exceeds maxStorageBuffersPerShaderStage (8).",
       ]
     `);
   });
@@ -2458,5 +2458,41 @@ describe('pipe', () => {
 
     expect(pipeline.pipe((p) => p)).toBe(pipeline);
     expectTypeOf(pipeline.pipe((p) => p)).toEqualTypeOf(pipeline);
+  });
+});
+
+describe('types', () => {
+  it('fragment is assignable to a bare TgpuFragmentFn', () => {
+    const fragmentMain = tgpu.fragmentFn({
+      out: d.vec4f,
+    })``;
+
+    expectTypeOf(fragmentMain).toExtend<TgpuFragmentFn>();
+  });
+
+  it('fragment with in is assignable to a bare TgpuFragmentFn', () => {
+    const fragmentMain = tgpu.fragmentFn({
+      in: { coordinates: d.location(4, d.vec2i) },
+      out: d.vec4f,
+    })``;
+
+    expectTypeOf(fragmentMain).toExtend<TgpuFragmentFn>();
+  });
+
+  it('vertex is assignable to a bare TgpuVertexFn', () => {
+    const vertexMain = tgpu.vertexFn({
+      out: { pos: d.builtin.position },
+    })``;
+
+    expectTypeOf(vertexMain).toExtend<TgpuVertexFn>();
+  });
+
+  it('vertex with in is assignable to a bare TgpuVertexFn', () => {
+    const vertexMain = tgpu.vertexFn({
+      in: { coordinates: d.location(4, d.vec2i) },
+      out: { pos: d.builtin.position },
+    })``;
+
+    expectTypeOf(vertexMain).toExtend<TgpuVertexFn>();
   });
 });

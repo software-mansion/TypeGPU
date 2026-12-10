@@ -6,7 +6,6 @@ import { getName, setName, type TgpuNamable } from '../../shared/meta.ts';
 import { $getNameForward, $internal, $resolve } from '../../shared/symbols.ts';
 import type { Prettify } from '../../shared/utilityTypes.ts';
 import type { ResolutionCtx, SelfResolvable } from '../../types.ts';
-import { shaderStageSlot } from '../slot/internalSlots.ts';
 import type { _AutoVertexIn, AnyAutoCustoms, AutoVertexOut } from './autoIO.ts';
 import { createFnCore, type FnCore } from './fnCore.ts';
 import type {
@@ -78,7 +77,7 @@ export interface TgpuVertexFnShell<
 
 export interface TgpuVertexFn<
   // @ts-expect-error: We override the variance
-  in VertexIn extends TgpuVertexFn.In = Record<string, never>,
+  in VertexIn extends TgpuVertexFn.In = never,
   out VertexOut extends TgpuVertexFn.Out = TgpuVertexFn.Out,
 > extends TgpuNamable {
   readonly [$internal]: true;
@@ -194,7 +193,7 @@ function createVertexFn(
         core.setExternals('out', { Out: outputWithLocation });
       }
 
-      return ctx.withSlots([[shaderStageSlot, 'vertex']], () =>
+      return ctx.withShaderStage('vertex', () =>
         core.resolve(ctx, [], outputWithLocation, entryInput),
       );
     },

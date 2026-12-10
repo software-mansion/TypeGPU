@@ -138,7 +138,7 @@ describe('tgsl parsing test example', () => {
         var simpleStruct = SimpleStruct(vec2f(1, 2));
         let clonedSimpleStruct = simpleStruct;
         s = (s && all((simpleStruct.vec == clonedSimpleStruct.vec)));
-        simpleStruct.vec[1i] += 1f;
+        simpleStruct.vec.y += 1f;
         s = (s && !(all((simpleStruct.vec == clonedSimpleStruct.vec))));
         var simpleArray = array<i32, 2>(3i, 4i);
         let clonedSimpleArray = simpleArray;
@@ -155,7 +155,7 @@ describe('tgsl parsing test example', () => {
         var complexArray = array<SimpleStruct, 3>(SimpleStruct(vec2f(7, 8)), SimpleStruct(vec2f(9, 10)), SimpleStruct(vec2f(11, 12)));
         let clonedComplexArray = complexArray;
         s = (s && all((complexArray[2i].vec == clonedComplexArray[2i].vec)));
-        complexArray[2i].vec[1i] += 1f;
+        complexArray[2i].vec.y += 1f;
         s = (s && !(all((complexArray[2i].vec == clonedComplexArray[2i].vec))));
         let indirectClonedStruct = complexArray[0i];
         s = (s && all((indirectClonedStruct.vec == complexArray[0i].vec)));
@@ -165,30 +165,30 @@ describe('tgsl parsing test example', () => {
         return s;
       }
 
-      fn modifyNumFn(ptr: ptr<function, u32>) {
-        (*ptr) += 1u;
+      fn modifyNumFn(ptr_1: ptr<function, u32>) {
+        (*ptr_1) += 1u;
       }
 
-      fn modifyVecFn(ptr: ptr<function, vec2f>) {
-        (*ptr).x += 1f;
+      fn modifyVecFn(ptr_1: ptr<function, vec2f>) {
+        (*ptr_1).x += 1f;
       }
 
       struct SimpleStruct_1 {
         vec: vec2f,
       }
 
-      fn modifyStructFn(ptr: ptr<function, SimpleStruct_1>) {
-        (*ptr).vec.x += 1f;
+      fn modifyStructFn(ptr_1: ptr<function, SimpleStruct_1>) {
+        (*ptr_1).vec.x += 1f;
       }
 
-      fn modifyVecPrivate(ptr: ptr<private, vec2f>) {
-        (*ptr).x += 1f;
+      fn modifyVecPrivate(ptr_1: ptr<private, vec2f>) {
+        (*ptr_1).x += 1f;
       }
 
       var<private> privateVec: vec2f;
 
-      fn modifyStructPrivate(ptr: ptr<private, SimpleStruct_1>) {
-        (*ptr).vec.x += 1f;
+      fn modifyStructPrivate(ptr_1: ptr<private, SimpleStruct_1>) {
+        (*ptr_1).vec.x += 1f;
       }
 
       var<private> privateStruct: SimpleStruct_1;
