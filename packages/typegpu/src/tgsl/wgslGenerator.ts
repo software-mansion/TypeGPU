@@ -54,6 +54,7 @@ import { accessProp } from './accessProp.ts';
 import type {
   ShaderGenerator,
   ConstantDefinitionOptions,
+  FunctionDeclarationOptions,
   FunctionDefinitionOptions,
   OmittedParam,
   VariableDefinitionOptions,
@@ -1139,6 +1140,10 @@ The generated shader will evaluate them in declaration order.`,
     );
 
     return snip(options.id, options.dataType, options.scope);
+  }
+
+  public declareFunction(options: FunctionDeclarationOptions): void {
+    this.ctx.addDeclaration(options.code, options.id);
   }
 
   public functionDefinition(options: FunctionDefinitionOptions): string {

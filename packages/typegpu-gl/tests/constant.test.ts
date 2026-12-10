@@ -14,7 +14,7 @@ test('constant with a scalar value', () => {
   expect(tgpu.resolve([main], glOptions())).toMatchInlineSnapshot(`
     "const float FOO = 123.5;
 
-    float main() {
+    float main_1() {
       return FOO;
     }"
   `);
@@ -32,7 +32,7 @@ test('constant with an array value', () => {
   expect(tgpu.resolve([main], glOptions())).toMatchInlineSnapshot(`
     "const float FOO[3] = float[3](0.5, 0.2, 1.6);
 
-    float main() {
+    float main_1() {
       float arr[3] = FOO;
       return arr[0];
     }"

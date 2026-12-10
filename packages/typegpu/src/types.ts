@@ -48,6 +48,7 @@ import type { TgpuBindGroupLayout, TgpuLayoutEntry } from './tgpuBindGroupLayout
 import type { WgslEnableExtension } from './wgslExtensions.ts';
 import type { Infer } from './shared/repr.ts';
 import type { ShaderGenerator } from './tgsl/shaderGenerator.ts';
+import type { Namespace } from './core/resolve/namespace.ts';
 import type { StorageFlag } from './extension.ts';
 import type { TgpuBufferBinding } from './core/buffer/bufferBinding.ts';
 import type { ShelllessRepository } from './tgsl/shellless.ts';
@@ -250,6 +251,10 @@ export interface ResolutionCtx {
   readonly mode: ExecState;
   readonly enableExtensions: WgslEnableExtension[] | undefined;
   readonly gen: ShaderGenerator;
+  /**
+   * The namespace this resolution memoizes items and takes identifiers in.
+   */
+  readonly namespace: Namespace;
 
   /**
    * Used by `typedExpression` to signal downstream

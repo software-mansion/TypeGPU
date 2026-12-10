@@ -19,6 +19,7 @@ import type {
   AutoStruct,
   ResolutionCtx,
   FunctionDefinitionOptions,
+  FunctionDeclarationOptions,
   ConstantDefinitionOptions,
   VariableDefinitionOptions,
   Origin,
@@ -402,6 +403,12 @@ export class CrossShaderStageState {
   }
 }
 
+/**
+ * The shader stage each namespace was used to emit. Each stage is a separate GLSL shader,
+ * so a second stage resolved in the same namespace would leave out anything memoized there.
+ */
+const namespaceToEmittedStageMap = new WeakMap<ResolutionCtx['namespace'], 'vertex' | 'fragment'>();
+
 const ctxToCrossShaderStageStateMap = new WeakMap<ResolutionCtx, CrossShaderStageState>();
 
 /**
@@ -614,13 +621,31 @@ export class GlslGenerator extends WgslGenerator {
   }
 
   override initGenerator(ctx: ResolutionCtx): void {
+    const stage = this.#shaderStageToEmit;
+    // Checked before initializing, so that the generator can be retried with another namespace.
+    const otherStage =
+      stage === 'neutral' ? undefined : namespaceToEmittedStageMap.get(ctx.namespace);
+    if (otherStage !== undefined) {
+      throw new Error(
+        `The ${stage} stage can't be resolved in a namespace that was already used to emit a ${otherStage} stage. ` +
+          `Each stage is a separate GLSL shader, so it would leave out anything the ${otherStage} stage already emitted. ` +
+          'Resolve each stage in its own namespace.',
+      );
+    }
+
     super.initGenerator(ctx);
     ctxToCrossShaderStageStateMap.set(ctx, this.#crossShaderStageState);
+
+    if (stage !== 'neutral') {
+      namespaceToEmittedStageMap.set(ctx.namespace, stage);
+    }
 
     // Reserving GLSL keywords
     for (const keyword of reservedKeywords) {
       ctx.reserveIdentifier(keyword, 'global');
     }
+    // Entry functions are declared as `main`
+    ctx.reserveIdentifier('main', 'global');
 
     // Reserving any identifiers produced by previous shader stages
     for (const id of this.#crossShaderStageState.globalIdentifierMap.values()) {
@@ -1389,6 +1414,19 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
     lines.push(`${this.ctx.pre}  return;`);
 
     return `${this.ctx.pre}{\n${lines.join('\n')}\n${this.ctx.pre}}`;
+  }
+
+  override declareFunction(options: FunctionDeclarationOptions): void {
+    if (options.functionType === 'normal') {
+      super.declareFunction(options);
+      return;
+    }
+
+    // Entry functions that aren't part of the emitted stage generate no code, so there's
+    // nothing to declare. The one that is gets declared as `main`.
+    if (options.functionType === this.#shaderStageToEmit) {
+      this.ctx.addDeclaration(options.code, 'main');
+    }
   }
 
   override functionDefinition(options: FunctionDefinitionOptions): string {
