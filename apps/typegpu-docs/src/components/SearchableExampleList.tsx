@@ -65,6 +65,8 @@ export function SearchableExampleList({
       new Fuse(tagFilteredExamples, {
         keys: [
           { name: 'metadata.title', weight: 0.7 },
+          { name: 'metadata.description', weight: 0.4 },
+          { name: 'metadata.searchKeywords', weight: 0.3 },
           { name: 'metadata.tags', weight: 0.2 },
           { name: 'usedApis', weight: 0.2 },
           { name: 'metadata.category', weight: 0.1 },
