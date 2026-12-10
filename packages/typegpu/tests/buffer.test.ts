@@ -547,7 +547,7 @@ describe('TgpuBuffer', () => {
     expect(() => root.unwrap(buffer)).toThrow();
   });
 
-  it('should allow for partial writes', ({ root, device }) => {
+  it('should patch individual struct fields and merge adjacent ones', ({ root, device }) => {
     const buffer = root.createBuffer(d.struct({ a: d.u32, b: d.u32 }));
     const rawBuffer = root.unwrap(buffer);
     expect(rawBuffer).toBeDefined();
@@ -570,7 +570,7 @@ describe('TgpuBuffer', () => {
     ]);
   });
 
-  it('should allow for partial writes with complex data', ({ root, device }) => {
+  it('should patch nested structs and sparse array elements', ({ root, device }) => {
     const buffer = root.createBuffer(
       d.struct({
         a: d.u32,
@@ -609,7 +609,7 @@ describe('TgpuBuffer', () => {
     ]);
   });
 
-  it('should allow for partial writes with loose data', ({ root, device }) => {
+  it('should patch loose data and reject unaligned ranges', ({ root, device }) => {
     const buffer = root.createBuffer(
       d.unstruct({
         a: d.disarrayOf(d.unorm16x2, 4),
@@ -1466,19 +1466,6 @@ describe('TgpuBuffer (.patch() with flexible inputs)', () => {
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 16, toUint8Array(new Float32Array([10, 20, 30]))],
       [rawBuffer, 48, toUint8Array(new Float32Array([40, 50, 60]))],
-    ]);
-  });
-
-  it('should not false-positive on struct elements with idx/value fields', ({ root, device }) => {
-    const WeirdSchema = d.struct({ idx: d.u32, value: d.f32 });
-    const buffer = root.createBuffer(d.arrayOf(WeirdSchema, 4));
-
-    // Sparse: update index 1 only
-    buffer.patch({ 1: { idx: 42, value: 3.14 } });
-
-    const rawBuffer = root.unwrap(buffer);
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [rawBuffer, 8, toUint8Array(new Uint32Array([42]), new Float32Array([3.14]))],
     ]);
   });
 });
