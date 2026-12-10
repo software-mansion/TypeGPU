@@ -13,6 +13,8 @@ import {
   functionVisitor,
   getBlockScope,
   getOverloadSignatures,
+  isTrailingCommentOf,
+  splitDetachedComments,
   initPluginState,
   originalMappingFor,
 } from './core/common.ts';
@@ -42,6 +44,9 @@ function externalsToNode(externals: Externals): t.Expression {
     }),
   );
 }
+
+/** Where the code of the declarations hoisted by `assignMetadata` started in the source */
+const declarationStartLines = new WeakMap<t.Node, number>();
 
 function assignMetadata(
   this: PluginState,
@@ -101,31 +106,62 @@ function assignMetadata(
       t.variableDeclarator(path.node.id, callExpr),
     ]);
 
-    // The signatures would redeclare the `let`, which breaks anything that parses the output as TS.
-    // Their docs are carried over to the declaration.
-    for (const overload of getOverloadSignatures(
+    const statement =
+      path.parentPath.isExportNamedDeclaration() || path.parentPath.isExportDefaultDeclaration()
+        ? path.parentPath
+        : path;
+    // The signatures would redeclare the `let`, which breaks anything that parses the output as TS
+    const overloads = getOverloadSignatures(
       path as NodePath<t.FunctionDeclaration>,
       path.node.id.name,
-    )) {
-      t.inheritLeadingComments(declaration, overload.node);
+    );
+    const statementBefore = (overloads[0] ?? statement).getPrevSibling().node;
+
+    // The declaration has no location, so we remember where it started to tell the comments it
+    // carries apart from a file header when hoisting another declaration above it
+    const startLine = (overloads[0] ?? statement).node.loc?.start.line;
+    if (startLine !== undefined) {
+      declarationStartLines.set(declaration, startLine);
+    }
+
+    // Carrying the docs of the overloads and the implementation over to the declaration, skipping
+    // a comment that trails the statement before them on the same line
+    const nodes = [...overloads.map((overload) => overload.node), statement.node];
+    if (statement !== path) {
+      nodes.push(path.node);
+    }
+    t.addComments(
+      declaration,
+      'leading',
+      nodes
+        .flatMap((node) => node.leadingComments ?? [])
+        .filter((comment) => !isTrailingCommentOf(comment, statementBefore)),
+    );
+
+    for (const overload of overloads) {
       overload.node.leadingComments = null;
       overload.remove();
     }
-    t.inheritLeadingComments(declaration, path.node);
-
-    if (
-      path.parentPath &&
-      (path.parentPath.isExportNamedDeclaration() || path.parentPath.isExportDefaultDeclaration())
-    ) {
-      t.inheritLeadingComments(declaration, path.parentPath.node);
-      path.parentPath.node.leadingComments = null;
+    if (statement !== path) {
+      statement.node.leadingComments = null;
     }
     replacement = declaration;
   }
 
   if (visibility) {
-    // Hoisting the declaration to the top of the scope
+    // Hoisting the declaration to the top of the scope, below detached comments like a file header
+    const firstStatement = visibility.node.body[0];
     visibility.unshiftContainer('body', replacement as t.Statement);
+    if (firstStatement && firstStatement !== path.node && firstStatement !== path.parent) {
+      const { detached, attached } = splitDetachedComments(
+        firstStatement,
+        declarationStartLines.get(firstStatement) ?? firstStatement.loc?.start.line,
+      );
+      if (detached.length > 0) {
+        replacement.leadingComments = [...detached, ...(replacement.leadingComments ?? [])];
+        firstStatement.leadingComments = attached;
+      }
+    }
 
     const id = t.isFunctionDeclaration(path.node) ? path.node.id : undefined;
     if (id && path.parentPath.isExportNamedDeclaration()) {

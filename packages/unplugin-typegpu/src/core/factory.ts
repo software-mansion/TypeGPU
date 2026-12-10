@@ -15,6 +15,8 @@ import {
   functionVisitor,
   getBlockScope,
   getOverloadSignatures,
+  isTrailingCommentOf,
+  splitDetachedComments,
   checkOpts,
   originalMappingFor,
   fallbackSourceTracker,
@@ -77,25 +79,18 @@ function assignMetadata(
 
   let nodeToOverride: t.Node = path.node;
   let code = fnWrapperTemplate(fnCode, metadata);
-  let insertPos = path.node.start ?? 0;
-  let overloads: t.Statement[] = [];
+  let overloads: NodePath<t.Statement>[] = [];
 
   if (t.isFunctionDeclaration(path.node) && path.node.id) {
     code = `let ${path.node.id.name} = ${code};\n\n`;
     // Rolldown runs plugins before stripping types, so the signatures would redeclare the `let`
-    overloads = getOverloadSignatures(
-      path as NodePath<t.FunctionDeclaration>,
-      path.node.id.name,
-    ).map((overload) => overload.node);
+    overloads = getOverloadSignatures(path as NodePath<t.FunctionDeclaration>, path.node.id.name);
     for (const overload of overloads) {
-      this.remove(overload);
+      this.remove(overload.node);
     }
   }
 
   if (visibility) {
-    // Hoisting the declaration to the top of the scope
-    insertPos = visibility.node.body[0]?.start ?? insertPos;
-
     if (t.isExportNamedDeclaration(path.parent)) {
       nodeToOverride = path.parent;
       code = `export ${code}`;
@@ -110,18 +105,37 @@ function assignMetadata(
     }
   }
 
-  if (insertPos < (path.node.start ?? 0)) {
-    // Carrying the docs of the overloads and the implementation over to the hoisted declaration
-    const comments = [...overloads, nodeToOverride].flatMap((node) => node.leadingComments ?? []);
-    for (const comment of comments.toReversed()) {
-      code = `${this.slice(comment)}\n${code}`;
-      this.remove(comment);
-    }
-    this.remove(nodeToOverride);
-    this.magicString.prependLeft(insertPos, code);
-  } else {
+  // The overloads are removed, so a function that only follows its own overloads is already first
+  const firstStatement = visibility?.node.body[0];
+  if (
+    !firstStatement ||
+    firstStatement === nodeToOverride ||
+    overloads.some((overload) => overload.node === firstStatement)
+  ) {
     this.overwrite(nodeToOverride, code);
+    return;
   }
+
+  // Hoisting the declaration to the top of the scope, below detached comments like a file header,
+  // but above the docs of the statement that was first
+  const firstAttached = splitDetachedComments(firstStatement).attached[0];
+  const insertPos = firstAttached?.start ?? firstStatement.start ?? 0;
+
+  // Carrying the docs of the overloads and the implementation over to the hoisted declaration,
+  // skipping a comment that trails the statement before them on the same line
+  const statementBefore = (
+    overloads[0] ?? (nodeToOverride === path.node ? path : path.parentPath)
+  ).getPrevSibling().node;
+  const comments = [...overloads.map((overload) => overload.node), nodeToOverride]
+    .flatMap((node) => node.leadingComments ?? [])
+    .filter((comment) => !isTrailingCommentOf(comment, statementBefore));
+  for (const comment of comments.toReversed()) {
+    code = `${this.slice(comment)}\n${code}`;
+    this.remove(comment);
+  }
+  this.remove(nodeToOverride);
+  // Separating it from the statement that now follows it
+  this.magicString.prependLeft(insertPos, code.endsWith('\n') ? code : `${code}\n\n`);
 }
 
 function wrapInAutoName(

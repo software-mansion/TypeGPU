@@ -220,7 +220,44 @@ export function getOverloadSignatures(
     overloads.push(sibling as NodePath<t.Statement>);
   }
 
-  return overloads.toReversed();
+  // oxlint-disable-next-line unicorn/no-array-reverse -- the array is local, no need for a copy
+  return overloads.reverse();
+}
+
+/**
+ * Whether the comment starts on the line the node ends on, e.g. `foo(); // note`. Babel attaches
+ * such a comment to the next statement as well, even though it belongs to `node`.
+ */
+export function isTrailingCommentOf(comment: t.Comment, node: t.Node | null | undefined): boolean {
+  return !!node?.loc && !!comment.loc && comment.loc.start.line === node.loc.end.line;
+}
+
+/**
+ * Splits the leading comments of a statement into the ones separated from it by a blank line
+ * (e.g. a file header), and the ones that document it.
+ */
+export function splitDetachedComments(
+  statement: t.Node,
+  startLine = statement.loc?.start.line,
+): {
+  detached: t.Comment[];
+  attached: t.Comment[];
+} {
+  const comments = statement.leadingComments ?? [];
+  let nextStartLine = startLine;
+
+  for (let i = comments.length - 1; i >= 0; i--) {
+    const loc = (comments[i] as t.Comment).loc;
+    if (!loc) {
+      break;
+    }
+    if (nextStartLine !== undefined && loc.end.line < nextStartLine - 1) {
+      return { detached: comments.slice(0, i + 1), attached: comments.slice(i + 1) };
+    }
+    nextStartLine = loc.start.line;
+  }
+
+  return { detached: [], attached: comments };
 }
 
 /**
