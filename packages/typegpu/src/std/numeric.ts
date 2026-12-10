@@ -608,16 +608,16 @@ export const fract = dualImpl({
   sideEffects: false,
 });
 
-const FrexpResults = {
-  f32: abstruct({ fract: f32, exp: i32 }),
-  f16: abstruct({ fract: f16, exp: i32 }),
-  abstractFloat: abstruct({ fract: abstractFloat, exp: abstractInt }),
-  vec2f: abstruct({ fract: vec2f, exp: vec2i }),
-  vec3f: abstruct({ fract: vec3f, exp: vec3i }),
-  vec4f: abstruct({ fract: vec4f, exp: vec4i }),
-  vec2h: abstruct({ fract: vec2h, exp: vec2i }),
-  vec3h: abstruct({ fract: vec3h, exp: vec3i }),
-  vec4h: abstruct({ fract: vec4h, exp: vec4i }),
+export const FrexpResults = {
+  f32: abstruct('__frexp_result_f32', { fract: f32, exp: i32 }),
+  f16: abstruct('__frexp_result_f16', { fract: f16, exp: i32 }),
+  abstractFloat: abstruct('__frexp_result_abstract', { fract: abstractFloat, exp: abstractInt }),
+  vec2f: abstruct('__frexp_result_vec2_f32', { fract: vec2f, exp: vec2i }),
+  vec3f: abstruct('__frexp_result_vec3_f32', { fract: vec3f, exp: vec3i }),
+  vec4f: abstruct('__frexp_result_vec4_f32', { fract: vec4f, exp: vec4i }),
+  vec2h: abstruct('__frexp_result_vec2_f16', { fract: vec2h, exp: vec2i }),
+  vec3h: abstruct('__frexp_result_vec3_f16', { fract: vec3h, exp: vec3i }),
+  vec4h: abstruct('__frexp_result_vec4_f16', { fract: vec4h, exp: vec4i }),
 } as const;
 
 type FrexpOverload = {
@@ -866,16 +866,16 @@ export const mix = dualImpl({
   sideEffects: false,
 });
 
-const ModfResult = {
-  f32: abstruct({ fract: f32, whole: f32 }),
-  f16: abstruct({ fract: f16, whole: f16 }),
-  abstractFloat: abstruct({ fract: abstractFloat, whole: abstractFloat }),
-  vec2f: abstruct({ fract: vec2f, whole: vec2f }),
-  vec3f: abstruct({ fract: vec3f, whole: vec3f }),
-  vec4f: abstruct({ fract: vec4f, whole: vec4f }),
-  vec2h: abstruct({ fract: vec2h, whole: vec2h }),
-  vec3h: abstruct({ fract: vec3h, whole: vec3h }),
-  vec4h: abstruct({ fract: vec4h, whole: vec4h }),
+export const ModfResult = {
+  f32: abstruct('__modf_result_f32', { fract: f32, whole: f32 }),
+  f16: abstruct('__modf_result_f16', { fract: f16, whole: f16 }),
+  abstractFloat: abstruct('__modf_result_abstract', { fract: abstractFloat, whole: abstractFloat }),
+  vec2f: abstruct('__modf_result_vec2_f32', { fract: vec2f, whole: vec2f }),
+  vec3f: abstruct('__modf_result_vec3_f32', { fract: vec3f, whole: vec3f }),
+  vec4f: abstruct('__modf_result_vec4_f32', { fract: vec4f, whole: vec4f }),
+  vec2h: abstruct('__modf_result_vec2_f16', { fract: vec2h, whole: vec2h }),
+  vec3h: abstruct('__modf_result_vec3_f16', { fract: vec3h, whole: vec3h }),
+  vec4h: abstruct('__modf_result_vec4_f16', { fract: vec4h, whole: vec4h }),
 } as const;
 
 type ModfOverload = {
