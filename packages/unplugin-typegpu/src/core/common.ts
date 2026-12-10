@@ -2,13 +2,24 @@ import * as t from '@babel/types';
 import type { NodePath, TraverseOptions } from '@babel/traverse';
 import type { FilterPattern } from 'unplugin';
 import MagicString from 'magic-string';
-import { transpileBabelFn, type TranspilationResult } from 'tinyest-for-wgsl';
+import {
+  transpileBabelFn,
+  type NodePositionProvider,
+  type TranspilationResult,
+} from 'tinyest-for-wgsl';
 import { getEmbeddedTypegpuMetadata } from './embeddedMetadata.ts';
 import { obfuscate } from './obfuscate.ts';
+import { embedSourceMap, type Block, type SourceMappedNode } from 'tinyest';
+import { originalPositionFor, TraceMap, type EncodedSourceMap } from '@jridgewell/trace-mapping';
+import type { SourceMap } from 'rollup';
 
 export interface Options {
-  /** @default [/\.m?[jt]sx?$/] */
-  include?: FilterPattern;
+  /**
+   * The Node.js and Deno hooks (`unplugin-typegpu/node`) default to `/\.[cm]?[jt]sx?$/` instead.
+   *
+   * @default /\.m?[jt]sx?(?:\?.*)?$/
+   */
+  include?: FilterPattern | undefined;
 
   /** @default undefined */
   exclude?: FilterPattern | undefined;
@@ -20,15 +31,23 @@ export interface Options {
   forceTgpuAlias?: string | undefined;
 
   /** @default true */
-  autoNamingEnabled?: boolean;
+  autoNamingEnabled?: boolean | undefined;
 
   /**
    * Obfuscate the generated AST.
    * This results in obfuscation of the generated WGSL, and in smaller bundle sizes.
+   * Requires `autoNamingEnabled: false`.
    *
    * @default false
    */
-  unstable_obfuscate?: boolean;
+  unstable_obfuscate?: boolean | undefined;
+
+  /**
+   * Keep the source map info so that resolve errors link to an appropriate source.
+   *
+   * @default false
+   */
+  unstable_sourceMaps?: boolean | undefined;
 
   /**
    * Skipping files that don't contain "typegpu", "tgpu" or "use gpu".
@@ -46,6 +65,11 @@ export function checkOpts<T extends Options>(opts: T): T {
       `Options 'unstable_obfuscate' and 'autoNamingEnabled' cannot be enabled at the same time.`,
     );
   }
+  if (opts.unstable_obfuscate && opts.unstable_sourceMaps) {
+    throw new Error(
+      `Options 'unstable_obfuscate' and 'unstable_sourceMaps' cannot be enabled at the same time.`,
+    );
+  }
   return opts;
 }
 
@@ -53,6 +77,10 @@ export type MetadatableFunction =
   | t.FunctionDeclaration
   | t.FunctionExpression
   | t.ArrowFunctionExpression;
+
+export type PluginTranspilationResult = Omit<TranspilationResult, 'body'> & {
+  body: Block | SourceMappedNode;
+};
 
 export interface TransformMethods {
   warn(message: string): void;
@@ -90,7 +118,7 @@ export interface TransformMethods {
     this: PluginState,
     path: NodePath<MetadatableFunction>,
     name: string | undefined,
-    ast: TranspilationResult,
+    ast: PluginTranspilationResult,
   ): void;
 
   wrapInAutoName(this: PluginState, path: NodePath<t.Expression>, name: string): void;
@@ -120,7 +148,17 @@ export interface PluginState extends TransformMethods {
   opts: Required<Options>;
 
   inUseGpuScope: boolean;
+
+  /**
+   * Used for source mapping during transpilation.
+   */
+  sourceTracker?: SourceTracker | undefined;
 }
+
+export type SourceTracker = {
+  position: NodePositionProvider<t.Node>;
+  filename(this: void, node: t.Node): string | undefined;
+};
 
 export interface NodeLocation {
   start?: number | null;
@@ -149,6 +187,7 @@ export const defaultOptions = {
   autoNamingEnabled: true,
   earlyPruning: true,
   unstable_obfuscate: false,
+  unstable_sourceMaps: false,
 } satisfies Partial<Options>;
 
 /**
@@ -337,9 +376,14 @@ const resourceConstructors: string[] = [
   'createTexture',
   'createSampler',
   'createComparisonSampler',
+  'createCommandEncoder',
+  'createRenderBundleEncoder',
   // d
   'struct',
   'unstruct',
+  // encoder
+  'beginRenderPass',
+  'beginComputePass',
   // other
   'createView',
 ];
@@ -450,6 +494,16 @@ const operators = {
   '%=': '__tsover_mod',
 };
 
+export const fallbackSourceTracker = (fallbackFilename: string | undefined): SourceTracker => ({
+  position: (node) => {
+    if (!node.loc) {
+      return undefined;
+    }
+    return [node.loc.start.line, node.loc.start.column];
+  },
+  filename: () => fallbackFilename,
+});
+
 function containsUseGpuDirective(
   node: t.FunctionDeclaration | t.FunctionExpression | t.ArrowFunctionExpression,
 ): boolean {
@@ -460,7 +514,7 @@ function containsUseGpuDirective(
 
 const fnNodeToTranspiledMap = new WeakMap<
   t.FunctionDeclaration | t.FunctionExpression | t.ArrowFunctionExpression,
-  TranspilationResult
+  PluginTranspilationResult
 >();
 
 function functionOnExit(
@@ -484,11 +538,18 @@ function functionOnExit(
 }
 
 function transpile(
+  ctx: PluginState,
   rootNode: Parameters<typeof transpileBabelFn>[0],
-  obf: boolean,
-): TranspilationResult {
+): PluginTranspilationResult {
+  if (ctx.opts.unstable_sourceMaps) {
+    const result = transpileBabelFn(rootNode, {
+      verboseNodes: true,
+      sourceMap: ctx.sourceTracker?.position,
+    });
+    return { ...result, body: embedSourceMap(result.body, result.sourceMap) };
+  }
   const result = transpileBabelFn(rootNode);
-  if (obf) {
+  if (ctx.opts.unstable_obfuscate) {
     return obfuscate(result);
   }
   return result;
@@ -552,7 +613,7 @@ export const functionVisitor: TraverseOptions<PluginState> = {
   ArrowFunctionExpression: {
     enter(path, state) {
       if (containsUseGpuDirective(path.node) && getEmbeddedTypegpuMetadata(path) === undefined) {
-        fnNodeToTranspiledMap.set(path.node, transpile(path.node, this.opts.unstable_obfuscate));
+        fnNodeToTranspiledMap.set(path.node, transpile(this, path.node));
         if (state.inUseGpuScope) {
           throw new Error(`Nesting 'use gpu' functions is not allowed`);
         }
@@ -565,7 +626,7 @@ export const functionVisitor: TraverseOptions<PluginState> = {
   FunctionExpression: {
     enter(path, state) {
       if (containsUseGpuDirective(path.node) && getEmbeddedTypegpuMetadata(path) === undefined) {
-        fnNodeToTranspiledMap.set(path.node, transpile(path.node, this.opts.unstable_obfuscate));
+        fnNodeToTranspiledMap.set(path.node, transpile(this, path.node));
         if (state.inUseGpuScope) {
           throw new Error(`Nesting 'use gpu' functions is not allowed`);
         }
@@ -578,7 +639,7 @@ export const functionVisitor: TraverseOptions<PluginState> = {
   FunctionDeclaration: {
     enter(path, state) {
       if (containsUseGpuDirective(path.node) && getEmbeddedTypegpuMetadata(path) === undefined) {
-        fnNodeToTranspiledMap.set(path.node, transpile(path.node, this.opts.unstable_obfuscate));
+        fnNodeToTranspiledMap.set(path.node, transpile(this, path.node));
         if (state.inUseGpuScope) {
           throw new Error(`Nesting 'use gpu' functions is not allowed`);
         }
@@ -607,10 +668,50 @@ export const functionVisitor: TraverseOptions<PluginState> = {
               t.ArrowFunctionExpression | t.FunctionDeclaration | t.FunctionExpression
             >,
             getFunctionName(path.get('arguments.0')),
-            transpile(implementation, this.opts.unstable_obfuscate),
+            transpile(this, implementation),
           );
         }
       }
     },
   },
 };
+
+export function originalMappingFor(combinedMap: SourceMap | EncodedSourceMap): SourceTracker {
+  const tracker = new TraceMap({
+    ...combinedMap,
+    version: 3,
+    file: combinedMap.file ?? null,
+    sourcesContent: combinedMap.sourcesContent ?? [],
+  });
+
+  const sourceFor = (node: t.Node) => {
+    if (!node.loc) {
+      return undefined;
+    }
+    const {
+      line,
+      column,
+      source: filename,
+    } = originalPositionFor(tracker, {
+      line: node.loc.start.line,
+      column: node.loc.start.column,
+    });
+    if (line === null || column === null || filename === null) {
+      return undefined;
+    }
+    return { line, column, filename };
+  };
+
+  return {
+    position: (node) => {
+      const source = sourceFor(node);
+      if (source) {
+        return [source.line, source.column];
+      }
+    },
+    filename: (node) => {
+      const source = sourceFor(node);
+      return source?.filename;
+    },
+  };
+}

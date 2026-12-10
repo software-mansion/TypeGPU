@@ -204,7 +204,6 @@ The first two can be harder to understand. Their behavior in each environment is
 | Direct `'use gpu'` callee being transpiled | `true` | name of the shader language, e.g. `'wgsl'` |
 | Inside `tgpu.comptime` | `false` | during resolution, name of the shader language, e.g. `'wgsl'`; otherwise `undefined` |
 | Inside `tgpu.lazy` | `false` | name of the shader language, e.g. `'wgsl'` |
-| Inside `tgpu['~unstable'].simulate` | `false` | `undefined` |
 
 These probes are intended for environment-specific implementation choices.
 They do not report whether a function might eventually run on a GPU.
@@ -457,7 +456,6 @@ There are some limitations (some of which we intend to alleviate in the future):
 Otherwise, for example when using `tgpu.resolve` on a WGSL template, logs are ignored.
 - `console.log` only works in fragment and compute shaders.
 This is due to a [WebGPU limitation](https://www.w3.org/TR/WGSL/#address-space) that does not allow modifying buffers during the vertex shader stage.
-- `console.log` currently does not support template literals (but you can use [string substitutions](https://developer.mozilla.org/en-US/docs/Web/API/console#using_string_substitutions), or just pass multiple arguments instead).
 
 ## *for...of...* loops
 

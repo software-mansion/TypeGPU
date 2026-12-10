@@ -9,7 +9,7 @@ function getBodyAst(fn: () => void) {
   if (!meta) {
     throw new Error('Expected ast to be defined');
   }
-  return meta.ast.body;
+  return tinyest.stripSourceMap(meta.ast.body)[0];
 }
 
 describe('ast to JS transformation', () => {
@@ -330,6 +330,22 @@ describe('ast to JS transformation', () => {
       `);
     });
 
+    it('handles for loop with a literal `false` condition', () => {
+      const fn = () => {
+        'use gpu';
+        for (let i = 0; false; i++) {
+          const j = i;
+        }
+      };
+      expect(stringifyNode(getBodyAst(fn))).toMatchInlineSnapshot(`
+        "{
+          for (let i = 0; false; i++) {
+            const j = i;
+          }
+        }"
+      `);
+    });
+
     it('handles while loop', () => {
       const fn = () => {
         'use gpu';
@@ -522,6 +538,18 @@ describe('ast to JS transformation', () => {
       ];
 
       expect(stringifyNode(ast)).toMatchInlineSnapshot(`"ident || true"`);
+    });
+
+    it('escapes backticks in template literal', () => {
+      const node: tinyest.TemplateLiteral = [N.templateLiteral, ['`'], []];
+
+      expect(stringifyNode(node)).toBe('`\\``');
+    });
+
+    it('stringifies falsy expressions in template literals', () => {
+      const node: tinyest.TemplateLiteral = [N.templateLiteral, ['', '1', '2'], [false, 'ident']];
+
+      expect(stringifyNode(node)).toBe('`${false}1${ident}2`');
     });
   });
 });

@@ -1,4 +1,5 @@
 import { roundUp } from '../mathUtils.ts';
+import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
 import { isDisarray, isLooseDecorated, isUnstruct } from './dataTypes.ts';
 import { offsetsForProps } from './offsets.ts';
@@ -152,7 +153,7 @@ const specialPackedFormats = {
   'unorm10-10-10-2': {
     writeFunction: 'setUint32',
     generator: (offsetExpr: string, valueExpr: string) =>
-      `output.setUint32(${offsetExpr}, ((Math.round(${valueExpr}.x*1023)&0x3FF)<<22)|((Math.round(${valueExpr}.y*1023)&0x3FF)<<12)|((Math.round(${valueExpr}.z*1023)&0x3FF)<<2)|(Math.round(${valueExpr}.w*3)&3), littleEndian);\n`,
+      `output.setUint32(${offsetExpr}, (Math.round(Math.max(0, Math.min(1, ${valueExpr}.x))*1023)&0x3FF)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.y))*1023)&0x3FF)<<10)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.z))*1023)&0x3FF)<<20)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.w))*3)&3)<<30), littleEndian);\n`,
   },
   'unorm8x4-bgra': {
     writeFunction: 'setUint8',
@@ -319,7 +320,7 @@ export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undef
   }
 
   if (!isEvalAllowed()) {
-    if (!didWarnAboutEvalFallback) {
+    if (DEV && !didWarnAboutEvalFallback) {
       logger.warn(
         'fallback',
         'This environment does not allow eval - using default writer as fallback',
@@ -352,11 +353,13 @@ export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undef
     compiledWriters.set(schema, fn);
     return fn;
   } catch (error) {
-    logger.warn(
-      'fallback',
-      `Failed to compile writer for schema: ${schema}\nReason: ${
-        error instanceof Error ? error.message : String(error)
-      }\nFalling back to default writer`,
-    );
+    if (DEV) {
+      logger.warn(
+        'fallback',
+        `Failed to compile writer for schema: ${schema}\nReason: ${
+          error instanceof Error ? error.message : String(error)
+        }\nFalling back to default writer`,
+      );
+    }
   }
 }

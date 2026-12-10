@@ -58,9 +58,9 @@ function stringifyStatement(
   }
 
   if (node[0] === NODE.for) {
-    const init = node[1] ? stringifyStatement(node[1], '') : ';';
-    const cond = node[2] ? stringifyExpression(node[2]) : '';
-    const update = node[3] ? stringifyStatement(node[3], '') : '';
+    const init = node[1] !== null ? stringifyStatement(node[1], '') : ';';
+    const cond = node[2] !== null ? stringifyExpression(node[2]) : '';
+    const update = node[3] !== null ? stringifyStatement(node[3], '') : '';
     const body = stringifyStatement(node[4], indent, true);
     return `${initialIndent}for (${init} ${cond}; ${update.slice(0, -1) /* trim the ';' */}) ${body}`;
   }
@@ -207,6 +207,22 @@ function stringifyExpression(node: tinyest.Expression): string {
     return 'null';
   }
 
+  if (node[0] === NODE.templateLiteral) {
+    const quasis = node[1];
+    const expressions = node[2];
+
+    let result = '`';
+    quasis.forEach((quasi, i) => {
+      result += JSON.stringify(quasi).slice(1, -1).replaceAll('`', '\\`').replaceAll('${', '\\${');
+      if (i < expressions.length && expressions[i] !== undefined) {
+        const expression = expressions[i];
+        result += '${' + stringifyExpression(expression) + '}';
+      }
+    });
+
+    return result + '`';
+  }
+
   assertExhaustive(node);
 }
 
@@ -234,7 +250,8 @@ function isExpression(node: tinyest.AnyNode): node is tinyest.Expression {
     node[0] === NODE.postUpdate ||
     node[0] === NODE.objectExpr ||
     node[0] === NODE.conditionalExpr ||
-    node[0] === NODE.nullLiteral
+    node[0] === NODE.nullLiteral ||
+    node[0] === NODE.templateLiteral
   ) {
     node satisfies tinyest.Expression;
     return true;

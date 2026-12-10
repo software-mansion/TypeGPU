@@ -184,10 +184,4 @@ describe('isKnownAtComptime', () => {
       }"
     `);
   });
-
-  it('returns true inside simulate', () => {
-    const result = tgpu['~unstable'].simulate(() => std.isKnownAtComptime(d.vec2f()));
-
-    expect(result.value).toBe(true);
-  });
 });

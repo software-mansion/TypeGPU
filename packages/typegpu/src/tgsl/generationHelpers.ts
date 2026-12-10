@@ -11,6 +11,7 @@ import {
   isMatInstance,
   isNaturallyEphemeral,
   isVecInstance,
+  Void,
   type WgslArray,
   WORKAROUND_getSchema,
 } from '../data/wgslTypes.ts';
@@ -24,6 +25,7 @@ import {
 } from '../types.ts';
 import { WgslTypeError } from '../errors.ts';
 import { $comptimeValueOf, $internal, $resolve } from '../shared/symbols.ts';
+import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
 import { stringifySnippet } from './stringifySnippet.ts';
 
@@ -34,7 +36,7 @@ export function numericLiteralToSnippet(value: number): Snippet {
   // WGSL AbstractInt uses 64-bit precision, but JS numbers are only safe up to 2^53 - 1.
   // Warn when values exceed this range to prevent precision loss.
   if (Number.isInteger(value)) {
-    if (!Number.isSafeInteger(value)) {
+    if (DEV && !Number.isSafeInteger(value)) {
       logger.warn(
         'precision-loss',
         `The integer ${value} exceeds the safe integer range and may have lost precision.`,
@@ -94,6 +96,10 @@ export function coerceToSnippet(value: unknown): Snippet {
     return snip(value, bool, /* origin */ 'constant', /* possibleSideEffects */ false);
   }
 
+  if (value === undefined) {
+    return snip(undefined, Void, /* origin */ 'constant', /* possibleSideEffects */ false);
+  }
+
   return snip(value, UnknownData, /* origin */ 'constant', /* possibleSideEffects */ false);
 }
 
@@ -142,5 +148,30 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
     }
 
     return ctx.gen.typeInstantiation(this.type, this.elements);
+  }
+}
+
+export class TemplateLiteralExpression implements WithComptimeValue {
+  readonly [$internal] = true;
+  readonly elements: Snippet[];
+
+  constructor(elements: Snippet[]) {
+    this.elements = elements;
+  }
+
+  toString(): string {
+    return 'TemplateLiteralExpression';
+  }
+
+  [$comptimeValueOf](): ComptimeValue {
+    let value: string = '';
+    for (const elem of this.elements) {
+      const known = asComptime(elem);
+      if (!known) {
+        return { comptime: false };
+      }
+      value += String(known.value);
+    }
+    return { comptime: true, value };
   }
 }

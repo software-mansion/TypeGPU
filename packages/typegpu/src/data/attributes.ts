@@ -3,7 +3,6 @@ import type {
   InferGPU,
   InferInput,
   InferPatch,
-  InferPartial,
   IsValidStorageSchema,
   IsValidUniformSchema,
   IsValidVertexSchema,
@@ -16,7 +15,6 @@ import {
   $invalidSchemaReason,
   $memIdent,
   $repr,
-  $reprPartial,
   $reprPatch,
   $validStorageSchema,
   $validUniformSchema,
@@ -32,7 +30,7 @@ import {
   type LooseDecorated,
   type Undecorate,
 } from './dataTypes.ts';
-import { sizeOf } from './sizeOf.ts';
+import { isRuntimeSized, sizeOf } from './sizeOf.ts';
 import {
   type Align,
   type AnyWgslData,
@@ -219,6 +217,10 @@ export function size<TSize extends number, TData extends AnyData>(
   size: TSize,
   data: TData,
 ): Decorate<TData, Size<TSize>> {
+  if (isRuntimeSized(data)) {
+    throw new Error('Cannot apply @size to a runtime sized schemas.');
+  }
+
   return attribute(data, {
     [$internal]: true,
     type: '@size',
@@ -384,7 +386,6 @@ class BaseDecoratedImpl<TInner extends BaseData, TAttribs extends unknown[]> {
   // Type-tokens, not available at runtime
   declare readonly [$repr]: Infer<TInner>;
   declare readonly [$gpuRepr]: InferGPU<TInner>;
-  declare readonly [$reprPartial]: InferPartial<TInner>;
   declare readonly [$reprPatch]: InferPatch<TInner>;
   // ---
 

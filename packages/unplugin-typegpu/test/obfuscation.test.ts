@@ -151,6 +151,43 @@ describe('plugin obfuscation', () => {
         `[Error: Options 'unstable_obfuscate' and 'autoNamingEnabled' cannot be enabled at the same time.]`,
       );
     });
+
+    test('[BABEL]', () => {
+      expect(() =>
+        babelTransform('', {
+          autoNamingEnabled: false,
+          unstable_obfuscate: true,
+          unstable_sourceMaps: true,
+        }),
+      ).toThrowErrorMatchingInlineSnapshot(
+        `[Error: unknown file: Options 'unstable_obfuscate' and 'unstable_sourceMaps' cannot be enabled at the same time.]`,
+      );
+    });
+
+    test('[ROLLUP]', async () => {
+      expect(() =>
+        rollupPlugin({
+          ...defaultOptions,
+          autoNamingEnabled: false,
+          unstable_obfuscate: true,
+          unstable_sourceMaps: true,
+        }),
+      ).toThrowErrorMatchingInlineSnapshot(
+        `[Error: Options 'unstable_obfuscate' and 'unstable_sourceMaps' cannot be enabled at the same time.]`,
+      );
+    });
+
+    test('[BUN]', async () => {
+      expect(() =>
+        bunPlugin({
+          autoNamingEnabled: false,
+          unstable_sourceMaps: true,
+          unstable_obfuscate: true,
+        }),
+      ).toThrowErrorMatchingInlineSnapshot(
+        `[Error: Options 'unstable_obfuscate' and 'unstable_sourceMaps' cannot be enabled at the same time.]`,
+      );
+    });
   });
 });
 
@@ -310,6 +347,42 @@ describe('obfuscate', () => {
       }"
     `);
     expect(externalNames).toMatchInlineSnapshot(`Map {}`);
+  });
+
+  it('obfuscates default parameter values', () => {
+    const code = `(param1, param2 = param1 * ext.value) => { return param2 + param1; }`;
+    const transpiled = transpileBabelFn(parse(code));
+
+    const { params, body, externalNames } = obfuscate(transpiled);
+
+    expect(params).toMatchInlineSnapshot(`
+      [
+        {
+          "name": "a",
+          "type": "i",
+        },
+        {
+          "default": [
+            1,
+            "a",
+            "*",
+            "c",
+          ],
+          "name": "b",
+          "type": "i",
+        },
+      ]
+    `);
+    expect(stringifyNode(body)).toMatchInlineSnapshot(`
+      "{
+        return b + a;
+      }"
+    `);
+    expect(externalNames).toMatchInlineSnapshot(`
+      Map {
+        "c" => "ext.value",
+      }
+    `);
   });
 
   it('obfuscates destructured parameters', () => {

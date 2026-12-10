@@ -614,10 +614,10 @@ describe('TGSL tgpu.fn function', () => {
     });
 
     expect(tgpu.resolve([addOnes])).toMatchInlineSnapshot(`
-      "fn addOnes(ptr: ptr<storage, vec3f, read_write>) {
-        (*ptr).x += 1f;
-        (*ptr).y += 1f;
-        (*ptr).z += 1f;
+      "fn addOnes(ptr_1: ptr<storage, vec3f, read_write>) {
+        (*ptr_1).x += 1f;
+        (*ptr_1).y += 1f;
+        (*ptr_1).z += 1f;
       }"
     `);
 
@@ -628,10 +628,10 @@ describe('TGSL tgpu.fn function', () => {
     };
 
     expect(tgpu.resolve([callAddOnes])).toMatchInlineSnapshot(`
-      "fn addOnes(ptr: ptr<storage, vec3f, read_write>) {
-        (*ptr).x += 1f;
-        (*ptr).y += 1f;
-        (*ptr).z += 1f;
+      "fn addOnes(ptr_1: ptr<storage, vec3f, read_write>) {
+        (*ptr_1).x += 1f;
+        (*ptr_1).y += 1f;
+        (*ptr_1).z += 1f;
       }
 
       fn callAddOnes() {
@@ -854,7 +854,7 @@ describe('tgpu.fn called top-level', () => {
 
     expect(() => foo()).toThrowErrorMatchingInlineSnapshot(`
       [Error: Execution of the following tree failed:
-      - fn:foo: Cannot access buffer:uniform. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation]
+      - fn:foo: Cannot access buffer:uniform. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call]
     `);
   });
 });
@@ -1367,5 +1367,57 @@ describe('nulls in TGSL', () => {
       - fn*:myFn
       - fn*:myFn(): 'null' is not resolvable. 'null' is only allowed in comptime checks.]
     `);
+  });
+});
+
+describe('template literal in TGSL', () => {
+  it('disallows assigning template literals to variables', () => {
+    const fn = () => {
+      'use gpu';
+      const a = `${2 + 2}`;
+    };
+
+    expect(() => tgpu.resolve([fn])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:fn
+      - fn*:fn(): 'const a = \`\${2 + 2}\`' is invalid, cannot determine WGSL type of '\`\${2 + 2}\`'
+      -----
+      - Try using or defining a schema that matches your desired value the most, and wrap the value with it: 'const a = Schema(\`\${2 + 2}\`)'
+      -----]
+    `);
+  });
+
+  it('allows comptime template literals', () => {
+    const fn = () => {
+      'use gpu';
+      if (`${2 + 2}` === '4') {
+        return true;
+      }
+      return false;
+    };
+
+    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+      "fn fn_1() -> bool {
+        return true;
+      }"
+    `);
+  });
+
+  it('allows nested comptime template literals', () => {
+    const fn = () => {
+      'use gpu';
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-template-expression
+      if (`2${`${1 + 3}`}` === '24') {
+        return true;
+      }
+      return false;
+    };
+
+    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+        "fn fn_1() -> bool {
+          return true;
+        }"
+      `);
   });
 });
