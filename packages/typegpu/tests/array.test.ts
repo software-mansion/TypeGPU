@@ -580,6 +580,74 @@ describe('array', () => {
     `);
   });
 
+  it('throws when casting an array to a schema with a different element type', () => {
+    const main = () => {
+      'use gpu';
+      const arr = [1.5, 2.5, 3.5];
+      const b = d.arrayOf(d.u32, 3)(arr);
+    };
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:main
+      - fn*:main(): Cannot convert a value of type 'arrayOf(f32, 3)' to 'arrayOf(u32, 3)'. Arrays of different element types or lengths are not converted automatically.]
+    `);
+  });
+
+  it('throws when passing an array of a different length to a function', () => {
+    const helper = tgpu.fn([d.arrayOf(d.i32, 5)])(() => {});
+    const main = () => {
+      'use gpu';
+      const arr = [1, 2, 3];
+      return helper(arr);
+    };
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:main
+      - fn*:main(): Cannot convert a value of type 'arrayOf(i32, 3)' to 'arrayOf(i32, 5)'. Arrays of different element types or lengths are not converted automatically.]
+    `);
+  });
+
+  it('throws when assigning an array of a different length', () => {
+    const main = () => {
+      'use gpu';
+      let arr = d.arrayOf(d.i32, 3)();
+      arr = d.arrayOf(d.i32, 2)();
+    };
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:main
+      - fn*:main(): Cannot convert a value of type 'arrayOf(i32, 2)' to 'arrayOf(i32, 3)'. Arrays of different element types or lengths are not converted automatically.]
+    `);
+  });
+
+  it('accepts arrays of separately created but equivalent schemas', () => {
+    const helper = tgpu.fn([d.arrayOf(d.f32, 3)])(() => {});
+    const main = () => {
+      'use gpu';
+      const arr = d.arrayOf(d.f32, 3)();
+      helper(arr);
+      const b = d.arrayOf(d.arrayOf(d.f32, 3), 1)([arr]);
+      const c = d.arrayOf(d.arrayOf(d.f32, 3), 1)(b);
+    };
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn helper(_arg_0: array<f32, 3>) {}
+
+      fn main() {
+        let arr = array<f32, 3>();
+        helper(arr);
+        let b = array<array<f32, 3>, 1>(arr);
+        let c = b;
+      }"
+    `);
+  });
+
   it('allows @location-decorated element types', () => {
     const located = d.arrayOf(d.location(0, d.u32), 4);
     expect(located.elementCount).toBe(4);
