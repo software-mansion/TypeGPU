@@ -43,31 +43,40 @@ async function runSuitesForTgpu(
 }
 
 export const benchResultsAtom = atom<Promise<InstanceResults[]> | null>(null);
+const benchErrorAtom = atom<string | null>(null);
 
 const runBenchmarksAtom = atom(null, async (get, set) => {
   const parameterSets = get(parameterSetsAtom);
   const selectedTests = get(selectedTestsAtom);
   const filteredSuites = getFilteredSuites(selectedTests);
 
+  const run = (async () => {
+    const results: InstanceResults[] = [];
+
+    // for each instance of tgpu, we run all selected tests
+    for (const params of parameterSets) {
+      results.push(await runSuitesForTgpu(params, filteredSuites));
+    }
+
+    return results;
+  })();
+
+  set(benchErrorAtom, null);
+  // A failed run is reported through `benchErrorAtom`, a rejected promise here would unmount the whole app
   set(
     benchResultsAtom,
-    (async () => {
-      const results: InstanceResults[] = [];
-
-      // for each instance of tgpu, we run all selected tests
-      for (const params of parameterSets) {
-        results.push(await runSuitesForTgpu(params, filteredSuites));
-      }
-
-      return results;
-    })(),
+    run.catch(() => []),
   );
+  await run.catch((error: unknown) => {
+    set(benchErrorAtom, error instanceof Error ? error.message : String(error));
+  });
 });
 
 export default function BenchmarkApp() {
   const parameterSetAtoms = useAtomValue(parameterSetAtomsAtom);
   const runBenchmarks = useSetAtom(runBenchmarksAtom);
   const createParameterSet = useSetAtom(createParameterSetAtom);
+  const benchError = useAtomValue(benchErrorAtom);
 
   return (
     <div className="px-4">
@@ -107,6 +116,11 @@ export default function BenchmarkApp() {
           Run Benchmarks
         </button>
       </div>
+      {benchError !== null && (
+        <p role="alert" className="mx-auto w-96 break-words text-center text-red-400 text-sm">
+          {benchError}
+        </p>
+      )}
       <Suspense fallback={<BenchmarkFallback />}>
         <BenchmarkResults />
       </Suspense>

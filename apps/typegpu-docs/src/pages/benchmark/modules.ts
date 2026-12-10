@@ -4,6 +4,29 @@ export type TypeGPUModule = typeof import('typegpu');
 export type TypeGPUDataModule = typeof import('typegpu/data');
 export type TypeGPUStdModule = typeof import('typegpu/std');
 
+type RemoteLocator = Exclude<PackageLocator, { type: 'local' }>;
+
+// Versions and PR refs come from the page URL, so they must not be able to change the import path (e.g. with `../`)
+const npmVersionRegex = /^[0-9A-Za-z.+^~-]+$/;
+const prRefRegex = /^(?:\d+|[0-9a-fA-F]{7,40})$/;
+
+export function getRemoteTypeGPUUrl(locator: RemoteLocator, subpath: '' | 'data/' = ''): string {
+  if (locator.type === 'npm') {
+    // An empty version field means the latest release
+    const version = locator.version || 'latest';
+    if (!npmVersionRegex.test(version)) {
+      throw new Error(`Invalid TypeGPU version: '${version}'`);
+    }
+    return `https://esm.sh/typegpu@${version}/${subpath}?bundle=false`;
+  }
+
+  const ref = locator.commit ?? '';
+  if (!prRefRegex.test(ref)) {
+    throw new Error(`Invalid TypeGPU PR number or commit: '${ref}'`);
+  }
+  return `https://esm.sh/pr/software-mansion/TypeGPU/typegpu@${ref}/${subpath}?bundle=false`;
+}
+
 // Returns a promise that rejects after 5 seconds, downloading a package should be way faster than that
 function timeout(pkgName: string): Promise<never> {
   return new Promise((_, reject) => {
@@ -14,23 +37,14 @@ function timeout(pkgName: string): Promise<never> {
   });
 }
 
-export function importTypeGPU(locator: PackageLocator): Promise<TypeGPUModule> {
+export async function importTypeGPU(locator: PackageLocator): Promise<TypeGPUModule> {
   if (locator.type === 'local') {
     return Promise.race([import('typegpu'), timeout('typegpu')]);
   }
 
-  if (locator.type === 'npm') {
+  if (locator.type === 'npm' || locator.type === 'pr') {
     return Promise.race([
-      import(/* @vite-ignore */ `https://esm.sh/typegpu@${locator.version}/?bundle=false`),
-      timeout('typegpu'),
-    ]);
-  }
-
-  if (locator.type === 'pr') {
-    return Promise.race([
-      import(
-        /* @vite-ignore */ `https://esm.sh/pr/software-mansion/TypeGPU/typegpu@${locator.commit}/?bundle=false`
-      ),
+      import(/* @vite-ignore */ getRemoteTypeGPUUrl(locator)),
       timeout('typegpu'),
     ]);
   }
@@ -38,23 +52,14 @@ export function importTypeGPU(locator: PackageLocator): Promise<TypeGPUModule> {
   throw new Error('Unsupported import of `typegpu`');
 }
 
-export function importTypeGPUData(locator: PackageLocator): Promise<TypeGPUDataModule> {
+export async function importTypeGPUData(locator: PackageLocator): Promise<TypeGPUDataModule> {
   if (locator.type === 'local') {
     return Promise.race([import('typegpu/data'), timeout('typegpu/data')]);
   }
 
-  if (locator.type === 'npm') {
+  if (locator.type === 'npm' || locator.type === 'pr') {
     return Promise.race([
-      import(/* @vite-ignore */ `https://esm.sh/typegpu@${locator.version}/data/?bundle=false`),
-      timeout('typegpu/data'),
-    ]);
-  }
-
-  if (locator.type === 'pr') {
-    return Promise.race([
-      import(
-        /* @vite-ignore */ `https://esm.sh/pr/software-mansion/TypeGPU/typegpu@${locator.commit}/data/?bundle=false`
-      ),
+      import(/* @vite-ignore */ getRemoteTypeGPUUrl(locator, 'data/')),
       timeout('typegpu/data'),
     ]);
   }
