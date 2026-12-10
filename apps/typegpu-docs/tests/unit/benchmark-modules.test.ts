@@ -59,6 +59,15 @@ describe('getRemoteTypeGPUUrl', () => {
     );
   });
 
+  it('does not echo the rejected value in the error', () => {
+    const text = 'Session expired, sign in again';
+    expect(() => getRemoteTypeGPUUrl({ type: 'npm', version: text })).toThrow(
+      'Invalid TypeGPU version in the link',
+    );
+    expect(() => getRemoteTypeGPUUrl({ type: 'npm', version: text })).not.toThrow(text);
+    expect(() => getRemoteTypeGPUUrl({ type: 'pr', commit: text })).not.toThrow(text);
+  });
+
   it('rejects a missing PR ref', () => {
     expect(() => getRemoteTypeGPUUrl({ type: 'pr' })).toThrow(
       'Invalid TypeGPU PR number or commit',

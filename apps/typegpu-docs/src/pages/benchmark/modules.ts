@@ -15,14 +15,15 @@ export function getRemoteTypeGPUUrl(locator: RemoteLocator, subpath: '' | 'data/
     // An empty version field means the latest release
     const version = locator.version || 'latest';
     if (!npmVersionRegex.test(version)) {
-      throw new Error(`Invalid TypeGPU version: '${version}'`);
+      // The value is not echoed back, so a crafted link cannot put its own text on the page
+      throw new Error('Invalid TypeGPU version in the link');
     }
     return `https://esm.sh/typegpu@${version}/${subpath}?bundle=false`;
   }
 
   const ref = locator.commit ?? '';
   if (!prRefRegex.test(ref)) {
-    throw new Error(`Invalid TypeGPU PR number or commit: '${ref}'`);
+    throw new Error('Invalid TypeGPU PR number or commit in the link');
   }
   return `https://esm.sh/pr/software-mansion/TypeGPU/typegpu@${ref}/${subpath}?bundle=false`;
 }
