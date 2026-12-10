@@ -13,6 +13,7 @@ import {
   functionVisitor,
   getBlockScope,
   getOverloadSignatures,
+  getHoistTargets,
   isTrailingCommentOf,
   initPluginState,
   originalMappingFor,
@@ -44,11 +45,8 @@ function externalsToNode(externals: Externals): t.Expression {
   );
 }
 
-/**
- * The comments that a declaration hoisted by `assignMetadata` took over from the statement that was
- * first in its scope, as opposed to its own docs.
- */
-const takenOverComments = new WeakMap<t.Node, t.Comment[]>();
+/** The declarations that `assignMetadata` moved before the first statement that accesses them */
+const movedDeclarations = new WeakSet<t.Node>();
 
 function assignMetadata(
   this: PluginState,
@@ -143,36 +141,55 @@ function assignMetadata(
     replacement = declaration;
   }
 
-  if (visibility) {
-    // Hoisting the declaration to the top of the scope. It goes below the comments of the statement
-    // that was first, as they may be a header that tools only read before code (e.g. a pragma).
-    const firstStatement = visibility.node.body[0];
-    visibility.unshiftContainer('body', replacement as t.Statement);
-    if (firstStatement === path.node || firstStatement === path.parent) {
-      // It was already first, so it carries the comments that were first
-      takenOverComments.set(replacement, replacement.leadingComments ?? []);
-    } else if (firstStatement) {
-      // An earlier hoisted declaration only hands over what it took over itself, not its own docs
-      const comments =
-        takenOverComments.get(firstStatement) ?? firstStatement.leadingComments ?? [];
-      replacement.leadingComments = [...comments, ...(replacement.leadingComments ?? [])];
-      firstStatement.leadingComments =
-        firstStatement.leadingComments?.filter((comment) => !comments.includes(comment)) ?? null;
-      takenOverComments.set(replacement, comments);
-    }
+  const target = t.isFunctionDeclaration(path.node) ? this.hoistTargets?.get(path.node) : undefined;
+  const id = t.isFunctionDeclaration(path.node) ? path.node.id : undefined;
 
-    const id = t.isFunctionDeclaration(path.node) ? path.node.id : undefined;
-    if (id && path.parentPath.isExportNamedDeclaration()) {
+  if (visibility && target && id) {
+    // Moving the declaration before the first statement that may access it
+    const targetIndex = visibility.node.body.indexOf(target as t.Statement);
+    if (targetIndex !== -1) {
+      const targetPath = visibility.get(`body.${targetIndex}`) as NodePath<t.Statement>;
+      // If that's the first statement, the declaration goes below its comments, as they may be a
+      // header that tools only read before code (e.g. a pragma)
+      const isFirst = visibility.node.body
+        .slice(0, targetIndex)
+        .every((statement) => movedDeclarations.has(statement));
+      if (isFirst && target.leadingComments) {
+        replacement.leadingComments = [
+          ...target.leadingComments,
+          ...(replacement.leadingComments ?? []),
+        ];
+        target.leadingComments = null;
+      }
+      targetPath.insertBefore(replacement as t.Statement);
+    } else {
+      // Should not happen, but the top of the scope is always safe
+      visibility.unshiftContainer('body', replacement as t.Statement);
+    }
+    movedDeclarations.add(replacement);
+
+    if (path.parentPath.isExportNamedDeclaration()) {
       path.parentPath.replaceWith(
         t.exportNamedDeclaration(null, [t.exportSpecifier(t.cloneNode(id), t.cloneNode(id))]),
       );
-    } else if (id && path.parentPath.isExportDefaultDeclaration()) {
+    } else if (path.parentPath.isExportDefaultDeclaration()) {
       path.parentPath.replaceWith(
         t.exportNamedDeclaration(null, [t.exportSpecifier(t.cloneNode(id), i('default'))]),
       );
     } else {
       path.remove();
     }
+  } else if (id && path.parentPath.isExportNamedDeclaration()) {
+    // Nothing accesses the function before its declaration, so it can stay where it is
+    const exported = t.exportNamedDeclaration(replacement as t.Declaration);
+    exported.leadingComments = replacement.leadingComments ?? null;
+    replacement.leadingComments = null;
+    path.parentPath.replaceWith(exported);
+  } else if (id && path.parentPath.isExportDefaultDeclaration()) {
+    path.parentPath.replaceWithMultiple([
+      replacement as t.Statement,
+      t.exportNamedDeclaration(null, [t.exportSpecifier(t.cloneNode(id), i('default'))]),
+    ]);
   } else {
     path.replaceWith(replacement);
   }
@@ -244,6 +261,7 @@ export default function TypeGPUPlugin() {
           return;
         }
 
+        state.hoistTargets = getHoistTargets(path);
         path.traverse(functionVisitor, state);
       },
     } satisfies TraverseOptions<PluginState>,
