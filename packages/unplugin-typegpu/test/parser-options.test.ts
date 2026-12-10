@@ -1,5 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import type { UnpluginBuildContext, UnpluginContext } from 'unplugin';
+import { describe, expect, it, vi } from 'vitest';
+import { unpluginFactory } from '../src/core/factory.ts';
 import { babelTransform, rollupTransform } from './transform.ts';
+
+it('reports parse failures through the transform context', () => {
+  const { transform } = unpluginFactory({}, { framework: 'rollup' });
+  const warn = vi.fn();
+  const context = { warn } as unknown as UnpluginBuildContext & UnpluginContext;
+
+  expect(transform.handler.call(context, 'const shader =', '/shader.ts')).toBeUndefined();
+  expect(warn).toHaveBeenCalledExactlyOnceWith(
+    expect.stringMatching(/^Failed to parse \/shader\.ts\. Cause: /),
+  );
+});
 
 describe('[BABEL] parser options', () => {
   it('with no include option, import determines whether to run the plugin', () => {

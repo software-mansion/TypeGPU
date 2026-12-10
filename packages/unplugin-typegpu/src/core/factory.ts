@@ -185,10 +185,10 @@ function supportsCombinedSourcemap(
 
 const warnAboutSourceMapsOnce = (() => {
   let warned = false;
-  return () => {
+  return (ctx: UnpluginContext) => {
     if (!warned) {
-      console.warn(`\
-[unplugin-typegpu] The current bundler does not provide combined source maps (getCombinedSourcemap).
+      ctx.warn(`\
+The current bundler does not provide combined source maps (getCombinedSourcemap).
 If another plugin modifies the code, source maps may point to modified locations.`);
       warned = true;
     }
@@ -200,7 +200,7 @@ function tryGetSourceTracker(
   fallbackFilename: string,
 ): SourceTracker {
   if (!supportsCombinedSourcemap(ctx)) {
-    warnAboutSourceMapsOnce();
+    warnAboutSourceMapsOnce(ctx);
     return fallbackSourceTracker(fallbackFilename);
   }
 
@@ -234,8 +234,8 @@ export const unpluginFactory = ((rawOptions, _meta) => {
             }),
           );
         } catch (cause) {
-          console.warn(
-            `[unplugin-typegpu] Failed to parse ${id}. Cause: ${
+          this.warn(
+            `Failed to parse ${id}. Cause: ${
               typeof cause === 'object' && cause && 'message' in cause ? cause.message : cause
             }`,
           );
