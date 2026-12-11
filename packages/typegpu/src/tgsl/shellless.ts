@@ -5,7 +5,7 @@ import { schemasEqualNominally } from '../data/schemasEqual.ts';
 import type { Snippet } from '../data/snippet.ts';
 import { isPtr, isVoid, Void } from '../data/wgslTypes.ts';
 import { getFunctionMetadata, getName } from '../shared/meta.ts';
-import { concretize, throwIfUntypedArray } from './generationHelpers.ts';
+import { concretize, missingTypeReason } from './generationHelpers.ts';
 import { stringifySnippet } from './stringifySnippet.ts';
 
 type AnyFn = (...args: never[]) => unknown;
@@ -55,10 +55,9 @@ export class ShelllessRepository {
         return Void;
       }
 
-      throwIfUntypedArray(s);
       if (s.dataType === UnknownData) {
         const snippetStr = stringifySnippet(s);
-        const valueStr = String(s.value);
+        const valueStr = missingTypeReason(s.value) ?? String(s.value);
         const description =
           snippetStr === valueStr ? `'${snippetStr}'` : `'${snippetStr}' (${valueStr})`;
         throw new Error(

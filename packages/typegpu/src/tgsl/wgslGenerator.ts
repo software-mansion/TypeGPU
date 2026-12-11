@@ -46,9 +46,9 @@ import {
   ArrayExpression,
   coerceToSnippet,
   concretize,
+  missingTypeReason,
   numericLiteralToSnippet,
   TemplateLiteralExpression,
-  throwIfUntypedArray,
 } from './generationHelpers.ts';
 import { Swizzle } from './swizzle.ts';
 import { accessIndex } from './accessIndex.ts';
@@ -246,15 +246,26 @@ const functionInitialBlockDepth = 2;
 // Used for switch case.
 const switchDefault = snip('default', UnknownData, 'constant');
 
-function schemaWrappingSuggestion(declaration: string, rhs: string, value: unknown): string {
+/**
+ * @param prefix the code that precedes the value, e.g. `const foo = ` or `return `
+ */
+function schemaWrappingSuggestion(prefix: string, rhs: string, value: unknown): string {
   if (value === null || value === undefined || typeof value === 'string') {
     return '';
   }
 
   return `
 -----
-- Try using or defining a schema that matches your desired value the most, and wrap the value with it: '${declaration} = Schema(${rhs})'
+- Try using or defining a schema that matches your desired value the most, and wrap the value with it: '${prefix}Schema(${rhs})'
 -----`;
+}
+
+/**
+ * A continuation of "cannot determine WGSL type of '...'", for values that know why they have none.
+ */
+function unknownTypeReason(value: unknown): string {
+  const reason = missingTypeReason(value);
+  return reason ? `, because ${reason}` : '';
 }
 
 /**
@@ -392,11 +403,10 @@ export class WgslGenerator implements ShaderGenerator {
         return { code: '', definesInNearestScope: false };
       }
 
-      throwIfUntypedArray(snippet);
       if (snippet.dataType === UnknownData || wgsl.isVoid(snippet.dataType)) {
         const exprStr = stringifyNode(expression);
         throw new WgslTypeError(
-          `Default value '${exprStr}' of parameter '${name}' is invalid, cannot determine WGSL type of '${exprStr}'${schemaWrappingSuggestion(name, exprStr, snippet.value)}`,
+          `Default value '${exprStr}' of parameter '${name}' is invalid, cannot determine WGSL type of '${exprStr}'${unknownTypeReason(snippet.value)}${schemaWrappingSuggestion(`${name} = `, exprStr, snippet.value)}`,
         );
       }
 
@@ -716,7 +726,7 @@ export class WgslGenerator implements ShaderGenerator {
 
         if (rhsExpr.dataType === UnknownData) {
           throw new WgslTypeError(
-            `Right-hand side '${stringifySnippet(rhsExpr)}' of '${op}' is of unknown type.`,
+            `Right-hand side '${stringifySnippet(rhsExpr)}' of '${op}' is of unknown type${unknownTypeReason(rhsExpr.value)}.`,
           );
         }
 
@@ -729,13 +739,13 @@ export class WgslGenerator implements ShaderGenerator {
       // they are not known at comptime
       if (lhsExpr.dataType === UnknownData) {
         throw new WgslTypeError(
-          `Left-hand side '${stringifySnippet(lhsExpr)}' of '${op}' is of unknown type.`,
+          `Left-hand side '${stringifySnippet(lhsExpr)}' of '${op}' is of unknown type${unknownTypeReason(lhsExpr.value)}.`,
         );
       }
 
       if (!asComptime(rhsExpr) && rhsExpr.dataType === UnknownData) {
         throw new WgslTypeError(
-          `Right-hand side '${stringifySnippet(rhsExpr)}' of '${op}' is of unknown type.`,
+          `Right-hand side '${stringifySnippet(rhsExpr)}' of '${op}' is of unknown type${unknownTypeReason(rhsExpr.value)}.`,
         );
       }
 
@@ -905,7 +915,7 @@ export class WgslGenerator implements ShaderGenerator {
             expr = this._expression(value);
             if (expr.dataType === UnknownData) {
               throw new WgslTypeError(
-                `Value '${stringifySnippet(expr)}' of property '${key}' in object literal is of unknown type.`,
+                `Value '${stringifySnippet(expr)}' of property '${key}' in object literal is of unknown type${unknownTypeReason(expr.value)}.`,
               );
             }
             // Taking care of abstract numerics and implicit pointers
@@ -1401,13 +1411,13 @@ The generated shader will evaluate them in declaration order.`,
 
     if (lhsExpr.dataType === UnknownData) {
       throw new WgslTypeError(
-        `Left-hand side '${stringifySnippet(lhsExpr)}' of '${op}' is of unknown type.`,
+        `Left-hand side '${stringifySnippet(lhsExpr)}' of '${op}' is of unknown type${unknownTypeReason(lhsExpr.value)}.`,
       );
     }
 
     if (rhsExpr.dataType === UnknownData) {
       throw new WgslTypeError(
-        `Right-hand side '${stringifySnippet(rhsExpr)}' of '${op}' is of unknown type.`,
+        `Right-hand side '${stringifySnippet(rhsExpr)}' of '${op}' is of unknown type${unknownTypeReason(rhsExpr.value)}.`,
       );
     }
 
@@ -1578,8 +1588,12 @@ Try 'return ${typeStr}(${str});' instead.
         false,
       );
 
-      throwIfUntypedArray(returnSnippet);
-      invariant(returnSnippet.dataType !== UnknownData, 'Return type should be known');
+      if (returnSnippet.dataType === UnknownData) {
+        const str = stringifyNode(returnNode);
+        throw new WgslTypeError(
+          `'return ${str};' is invalid, cannot determine WGSL type of '${str}'${unknownTypeReason(returnSnippet.value)}${schemaWrappingSuggestion('return ', str, returnSnippet.value)}`,
+        );
+      }
 
       this.ctx.reportReturnType(returnSnippet.dataType);
       return stitch`${this.ctx.pre}return ${returnSnippet};`;
@@ -1613,12 +1627,11 @@ Try 'return ${typeStr}(${str});' instead.
 
     const definitionDataType = eq.dataType;
 
-    throwIfUntypedArray(eq);
     if (definitionDataType === UnknownData || wgsl.isVoid(definitionDataType)) {
       const rhsStr = stringifyNode(eqNode);
       const declaration = `let ${rawId}`;
       throw new WgslTypeError(
-        `'${declaration} = ${rhsStr}' is invalid, cannot determine WGSL type of '${rhsStr}'${schemaWrappingSuggestion(declaration, rhsStr, eq.value)}`,
+        `'${declaration} = ${rhsStr}' is invalid, cannot determine WGSL type of '${rhsStr}'${unknownTypeReason(eq.value)}${schemaWrappingSuggestion(`${declaration} = `, rhsStr, eq.value)}`,
       );
     }
 
@@ -1726,12 +1739,11 @@ Try 'return ${typeStr}(${str});' instead.
     let varType: 'var' | 'let' | 'const' | '<deferred>' = '<deferred>';
     let definitionDataType = eq.dataType;
 
-    throwIfUntypedArray(eq);
     if (definitionDataType === UnknownData || wgsl.isVoid(definitionDataType)) {
       const rhsStr = stringifyNode(eqNode);
       const declaration = `const ${rawId}`;
       throw new WgslTypeError(
-        `'${declaration} = ${rhsStr}' is invalid, cannot determine WGSL type of '${rhsStr}'${schemaWrappingSuggestion(declaration, rhsStr, eq.value)}`,
+        `'${declaration} = ${rhsStr}' is invalid, cannot determine WGSL type of '${rhsStr}'${unknownTypeReason(eq.value)}${schemaWrappingSuggestion(`${declaration} = `, rhsStr, eq.value)}`,
       );
     }
 

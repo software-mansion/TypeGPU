@@ -76,7 +76,10 @@ describe('convertToCommonType', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:fn
-      - fn*:fn(): Values '[d.vec2f(1), d.f32(2)]' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema]
+      - fn*:fn(): 'const t = [d.vec2f(1), d.f32(2)]' is invalid, cannot determine WGSL type of '[d.vec2f(1), d.f32(2)]', because its elements cannot be automatically converted to a common type
+      -----
+      - Try using or defining a schema that matches your desired value the most, and wrap the value with it: 'const t = Schema([d.vec2f(1), d.f32(2)])'
+      -----]
     `);
   });
 
@@ -91,7 +94,10 @@ describe('convertToCommonType', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:fn
-      - fn*:fn(): Values '["unknownData", d.f32(2)]' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema]
+      - fn*:fn(): 'const t = ["unknownData", d.f32(2)]' is invalid, cannot determine WGSL type of '["unknownData", d.f32(2)]', because its elements cannot be automatically converted to a common type
+      -----
+      - Try using or defining a schema that matches your desired value the most, and wrap the value with it: 'const t = Schema(["unknownData", d.f32(2)])'
+      -----]
     `);
   });
 
