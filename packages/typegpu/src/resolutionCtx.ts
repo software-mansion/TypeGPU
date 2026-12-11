@@ -429,6 +429,7 @@ function createArgumentPropAccess(
 }
 
 export class ResolutionCtxImpl implements ResolutionCtx {
+  readonly namespace: Namespace;
   readonly #namespaceInternal: NamespaceInternal;
 
   private readonly _indentController = new IndentController();
@@ -483,6 +484,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   constructor(opts: ResolutionCtxImplOptions) {
     this.enableExtensions = opts.enableExtensions;
     this.#logGenerator = opts.root ? new LogGeneratorImpl(opts.root) : new LogGeneratorNullImpl();
+    this.namespace = opts.namespace;
     this.#namespaceInternal = opts.namespace[$internal];
     this.gen = opts.shaderGenerator ?? new WgslGenerator();
     this.gen.initGenerator(this);

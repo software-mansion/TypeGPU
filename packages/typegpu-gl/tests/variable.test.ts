@@ -14,7 +14,7 @@ test('private variable with a scalar value', () => {
   expect(tgpu.resolve([main], glOptions())).toMatchInlineSnapshot(`
     "float FOO = 123.5;
 
-    float main() {
+    float main_1() {
       return FOO;
     }"
   `);
@@ -31,7 +31,7 @@ test('private variable with an array value', () => {
   expect(tgpu.resolve([main], glOptions())).toMatchInlineSnapshot(`
     "float FOO[2] = float[2](123.5, 432.6);
 
-    float main() {
+    float main_1() {
       return FOO[0];
     }"
   `);
