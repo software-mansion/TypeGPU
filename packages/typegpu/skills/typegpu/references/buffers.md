@@ -146,6 +146,23 @@ An array field takes a sparse `{ index: value }` object, a plain array (writes e
 
 `destBuffer.copyFrom(srcBuffer)` copies on the GPU (schemas must match), `buffer.clear()` zeroes, `buffer.destroy()` frees (a buffer wrapping an existing `GPUBuffer` leaves it alive). `copyFrom` and `clear` take an optional command encoder as the last argument, recording into it instead of submitting on their own.
 
+### Regions
+
+`tgpu.bufferRegion(buffer, schema, accessor)` creates a typed range of a buffer. It has the buffer's `write`, `patch`, `read`, `clear` and `copyFrom`, and they touch only its bytes:
+
+```ts
+const Scene = d.struct({ time: d.f32, boids: d.arrayOf(Boid, 100) });
+const sceneBuffer = root.createBuffer(Scene).$usage('storage');
+
+const thirdBoid = tgpu.bufferRegion(sceneBuffer, Boid, (scene) => scene.boids[2]);
+const lastTen = tgpu.bufferRegion(sceneBuffer, d.arrayOf(Boid, 10), (scene) => scene.boids[90]);
+
+thirdBoid.patch({ velocity: d.vec2f(1, 0) });
+const boid = await thirdBoid.read();
+```
+
+The schema has to match the value the accessor reaches. When that value is an array, an array schema can also cover a prefix of it. When it is an item of an array, an array schema can cover a run of items starting there. To reinterpret bytes, or to reach into a loose schema (`d.unstruct`, `d.disarrayOf`), pass `{ offsetBytes }` instead of an accessor, and the bytes there have to hold data laid out as the schema. A region needs a fixed-size schema. Copies within one buffer throw, including between a buffer and one of its regions (WebGPU forbids one buffer as both copy source and destination).
+
 ### Shorthand "fixed" resources
 
 A fixed resource is bound wherever a shader references it, with no bind group:
