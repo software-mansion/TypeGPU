@@ -139,6 +139,92 @@ describe('comptime', () => {
     `);
   });
 
+  it('receives array elements as they were written, not converted to a common type', () => {
+    const inspect = tgpu.comptime((arr: number[]) => {
+      return tgpu['~unstable'].rawCodeSnippet(`// value=${JSON.stringify(arr)}`, d.Void);
+    });
+
+    function main() {
+      'use gpu';
+      // Would be [4294967295, 4] if the elements were unified to u32
+      inspect([-1, d.u32(4)]).$;
+    }
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn main() {
+        // value=[-1,4];
+      }"
+    `);
+  });
+
+  it('receives array expressions whose elements have no common type', () => {
+    const inspect = tgpu.comptime((arr: unknown[]) => {
+      return tgpu['~unstable'].rawCodeSnippet(`// value=${JSON.stringify(arr)}`, d.Void);
+    });
+
+    function main() {
+      'use gpu';
+      inspect([1, true, 'a', [2, 3]]).$;
+      inspect([[1, 2], 3]).$;
+      inspect([
+        [1, 'a'],
+        [true, 2],
+      ]).$;
+    }
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn main() {
+        // value=[1,true,"a",[2,3]];
+        // value=[[1,2],3];
+        // value=[[1,"a"],[true,2]];
+      }"
+    `);
+  });
+
+  it('allows indexing array expressions whose elements have no common type', () => {
+    function main() {
+      'use gpu';
+      const a = [d.vec2f(1, 2), d.u32(3)][0];
+      const b = [d.vec2f(1, 2), d.u32(3)][1];
+    }
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn main() {
+        let a = vec2f(1, 2);
+        const b = 3u;
+      }"
+    `);
+  });
+
+  it('throws when an array expression with no common element type is used in the shader', () => {
+    const helper = (arr: unknown[]) => {
+      'use gpu';
+    };
+
+    function returning() {
+      'use gpu';
+      return [1, true];
+    }
+
+    function passing() {
+      'use gpu';
+      helper([1, true]);
+    }
+
+    expect(() => tgpu.resolve([returning])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:returning
+      - fn*:returning(): Values '[1, true]' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema]
+    `);
+    expect(() => tgpu.resolve([passing])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:passing
+      - fn*:passing(): Values '[1, true]' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema]
+    `);
+  });
+
   it('throws when an array expression contains runtime-known elements', () => {
     const sum = tgpu.comptime((arr: number[]) => arr.reduce((a, b) => a + b, 0));
 

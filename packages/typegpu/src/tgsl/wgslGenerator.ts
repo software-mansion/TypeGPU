@@ -48,6 +48,7 @@ import {
   concretize,
   numericLiteralToSnippet,
   TemplateLiteralExpression,
+  throwIfUntypedArray,
 } from './generationHelpers.ts';
 import { Swizzle } from './swizzle.ts';
 import { accessIndex } from './accessIndex.ts';
@@ -390,6 +391,7 @@ export class WgslGenerator implements ShaderGenerator {
         return { code: '', definesInNearestScope: false };
       }
 
+      throwIfUntypedArray(snippet);
       if (snippet.dataType === UnknownData || wgsl.isVoid(snippet.dataType)) {
         const exprStr = stringifyNode(expression);
         throw new WgslTypeError(
@@ -1001,6 +1003,8 @@ The generated shader will evaluate them in declaration order.`,
       const arrType = this.ctx.expectedType;
       let elemType: wgsl.BaseData;
       let values: Snippet[];
+      // What comptime code sees when given this array
+      let writtenValues: Snippet[];
 
       if (wgsl.isWgslArray(arrType)) {
         elemType = arrType.elementType;
@@ -1012,6 +1016,8 @@ The generated shader will evaluate them in declaration order.`,
             `Cannot create value of type '${arrType}' from an array of length: ${values.length}`,
           );
         }
+        // The type was asked for explicitly, so the converted values are the ones that count.
+        writtenValues = values;
       } else {
         // The array is not typed, so we try to guess the types.
         const valuesSnippets = valueNodes.map((value) => this._expression(value));
@@ -1022,12 +1028,20 @@ The generated shader will evaluate them in declaration order.`,
 
         const converted = convertToCommonType(this.ctx, valuesSnippets);
         if (!converted) {
-          throw new WgslTypeError(
-            `Values '${stringifyNode(expression)}' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema`,
+          // The array has no WGSL type, but that only matters if it ends up in the shader.
+          // It can still be indexed, unrolled or passed to a comptime function.
+          return snip(
+            new ArrayExpression(undefined, valuesSnippets),
+            UnknownData,
+            /* origin */ valuesSnippets.every((v) => v.origin === 'constant')
+              ? 'constant'
+              : 'runtime',
+            valuesSnippets.some((v) => v.possibleSideEffects),
           );
         }
 
         values = converted;
+        writtenValues = valuesSnippets;
         elemType = concretize(values[0]?.dataType as wgsl.AnyWgslData);
       }
 
@@ -1036,7 +1050,7 @@ The generated shader will evaluate them in declaration order.`,
       const allConstant = values.every((value) => value.origin === 'constant');
 
       return snip(
-        new ArrayExpression(arrayType, values),
+        new ArrayExpression(arrayType, values, writtenValues),
         arrayType,
         /* origin */ allConstant ? 'constant' : 'runtime',
         values.some((v) => v.possibleSideEffects),
@@ -1559,6 +1573,7 @@ Try 'return ${typeStr}(${str});' instead.
         false,
       );
 
+      throwIfUntypedArray(returnSnippet);
       invariant(returnSnippet.dataType !== UnknownData, 'Return type should be known');
 
       this.ctx.reportReturnType(returnSnippet.dataType);
@@ -1593,6 +1608,7 @@ Try 'return ${typeStr}(${str});' instead.
 
     const definitionDataType = eq.dataType;
 
+    throwIfUntypedArray(eq);
     if (definitionDataType === UnknownData || wgsl.isVoid(definitionDataType)) {
       const rhsStr = stringifyNode(eqNode);
       const declaration = `let ${rawId}`;
@@ -1705,6 +1721,7 @@ Try 'return ${typeStr}(${str});' instead.
     let varType: 'var' | 'let' | 'const' | '<deferred>' = '<deferred>';
     let definitionDataType = eq.dataType;
 
+    throwIfUntypedArray(eq);
     if (definitionDataType === UnknownData || wgsl.isVoid(definitionDataType)) {
       const rhsStr = stringifyNode(eqNode);
       const declaration = `const ${rawId}`;
