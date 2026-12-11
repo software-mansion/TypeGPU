@@ -77,6 +77,13 @@ export function rawCodeSnippet<TDataType extends AnyData>(
   origin: RawCodeSnippetOrigin | undefined = 'runtime',
   possibleSideEffects: boolean | undefined = true,
 ): TgpuRawCodeSnippet<TDataType> {
+  if (typeof expression !== 'string') {
+    // A non-string expression would otherwise be treated as a value known at compile-time,
+    // and fail in a confusing way once used (e.g. when accessing a component of it).
+    throw new Error(
+      `rawCodeSnippet expects the expression to be a string, got: ${String(expression)}`,
+    );
+  }
   return new TgpuRawCodeSnippetImpl(expression, type, origin, possibleSideEffects);
 }
 
