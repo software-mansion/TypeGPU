@@ -1537,7 +1537,10 @@ describe('WgslGenerator', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:testFn
-      - fn*:testFn(): Values '[1, 2, d.vec2u()]' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema]
+      - fn*:testFn(): 'const t = [1, 2, d.vec2u()]' is invalid, cannot determine WGSL type of '[1, 2, d.vec2u()]', because its elements cannot be automatically converted to a common type
+      -----
+      - Try using or defining a schema that matches your desired value the most, and wrap the value with it: 'const t = Schema([1, 2, d.vec2u()])'
+      -----]
     `);
   });
 
