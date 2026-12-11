@@ -61,8 +61,8 @@ await plugin(typegpu());
 Run with `bun --preload ./preload.ts main.ts`, or add
 `preload = ["./preload.ts"]` to `bunfig.toml`.
 For `Bun.build`, pass `typegpu()` in the `plugins` array instead.
-The Bun plugin accepts a single regular expression for `include` and does not
-support `exclude`.
+The Bun plugin accepts a single regular expression for `include`; `exclude`
+accepts any pattern and takes precedence over `include`.
 
 - Node.js (22.15+) and Deno (2.8+)
 
