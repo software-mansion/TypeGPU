@@ -70,7 +70,7 @@ The `createRenderPipeline` method creates a render pipeline by accepting an opti
 - `multisample` (optional): Multisample state, same as WebGPU's `GPUMultisampleState`.
 - `primitive` (optional): Primitive state, same as WebGPU's `GPUPrimitiveState`.
 
-The vertex function's input parameters (non-builtin) are matched to vertex attributes specified in the pipeline's vertex layout when executing. Vertex attributes are validated at the type level for compatibility.
+The vertex function's input parameters (non-builtin) are matched to vertex attributes specified in the pipeline's [vertex layout](/TypeGPU/apis/vertex-layouts) when executing. Vertex attributes are validated at the type level for compatibility.
 
 ```ts twoslash
 import { tgpu, d } from 'typegpu';
