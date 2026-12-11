@@ -6,6 +6,6 @@
     "noEmit": true,
     "emitDeclarationOnly": false
   },
-  "include": ["src/**/*", "tests/**/*", "build.mjs"],
+  "include": ["src/**/*", "tests/**/*"],
   "exclude": ["node_modules", "dist"]
 }

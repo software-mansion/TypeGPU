@@ -5,6 +5,6 @@
     "noEmit": true,
     "emitDeclarationOnly": false
   },
-  "include": ["src/**/*", "tests/**/*", "vitest.config.mts"],
+  "include": ["src/**/*", "build.config.ts", "tests/**/*", "vitest.config.mts"],
   "exclude": ["node_modules", "dist"]
 }

@@ -88,7 +88,7 @@
     "types": "./dist/index.d.ts"
   },
   "scripts": {
-    "build": "bun build.mjs",
+    "build": "tgpu-dev-cli build",
     "test:types": "tsc --p ./tsconfig.json --noEmit",
     "prepublishOnly": "tgpu-dev-cli prepack"
   },
@@ -105,8 +105,6 @@
     "@types/node": "catalog:types",
     "@webgpu/types": "catalog:types",
     "arktype": "catalog:",
-    "bun": "catalog:",
-    "consola": "^3.4.0",
     "jiti": "catalog:build",
     "jsdom": "^27.0.0",
     "typegpu-testing-utility": "workspace:*",

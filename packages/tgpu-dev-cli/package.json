@@ -8,20 +8,27 @@
     "tgpu-dev-cli": "./tgpu-dev-cli.ts"
   },
   "type": "module",
+  "exports": {
+    "./build": "./build.ts"
+  },
   "scripts": {
     "test:types": "pnpm tsc --p ./tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@babel/core": "^7.29.0",
+    "@babel/plugin-transform-react-jsx": "^7.29.7",
+    "@babel/preset-typescript": "^7.29.7",
     "arg": "^5.0.2",
     "arktype": "catalog:",
     "consola": "^3.4.0",
     "is-unicode-supported": "^2.1.0",
-    "pkg-types": "^2.1.0"
+    "pkg-types": "^2.1.0",
+    "typescript": "catalog:types"
   },
   "devDependencies": {
+    "@types/babel__core": "^7.20.5",
     "@types/bun": "catalog:types",
-    "@types/node": "catalog:types",
-    "typescript": "catalog:types"
+    "@types/node": "catalog:types"
   },
   "engines": {
     "bun": ">=1.4.0"
