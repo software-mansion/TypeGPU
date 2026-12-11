@@ -12,6 +12,8 @@ import {
   fallbackSourceTracker,
   functionVisitor,
   getBlockScope,
+  getOverloadSignatures,
+  isTrailingCommentOf,
   initPluginState,
   originalMappingFor,
 } from './core/common.ts';
@@ -41,6 +43,12 @@ function externalsToNode(externals: Externals): t.Expression {
     }),
   );
 }
+
+/**
+ * The comments that a declaration hoisted by `assignMetadata` took over from the statement that was
+ * first in its scope, as opposed to its own docs.
+ */
+const takenOverComments = new WeakMap<t.Node, t.Comment[]>();
 
 function assignMetadata(
   this: PluginState,
@@ -99,21 +107,59 @@ function assignMetadata(
     const declaration = t.variableDeclaration('let', [
       t.variableDeclarator(path.node.id, callExpr),
     ]);
-    t.inheritLeadingComments(declaration, path.node);
 
-    if (
-      path.parentPath &&
-      (path.parentPath.isExportNamedDeclaration() || path.parentPath.isExportDefaultDeclaration())
-    ) {
-      t.inheritLeadingComments(declaration, path.parentPath.node);
-      path.parentPath.node.leadingComments = null;
+    const statement =
+      path.parentPath.isExportNamedDeclaration() || path.parentPath.isExportDefaultDeclaration()
+        ? path.parentPath
+        : path;
+    // The signatures would redeclare the `let`, which breaks anything that parses the output as TS
+    const overloads = getOverloadSignatures(
+      path as NodePath<t.FunctionDeclaration>,
+      path.node.id.name,
+    );
+    const statementBefore = (overloads[0] ?? statement).getPrevSibling().node;
+
+    // Carrying the docs of the overloads and the implementation over to the declaration, skipping
+    // a comment that trails the statement before them on the same line
+    const nodes = [...overloads.map((overload) => overload.node), statement.node];
+    if (statement !== path) {
+      nodes.push(path.node);
+    }
+    t.addComments(
+      declaration,
+      'leading',
+      nodes
+        .flatMap((node) => node.leadingComments ?? [])
+        .filter((comment) => !isTrailingCommentOf(comment, statementBefore)),
+    );
+
+    for (const overload of overloads) {
+      overload.node.leadingComments = null;
+      overload.remove();
+    }
+    if (statement !== path) {
+      statement.node.leadingComments = null;
     }
     replacement = declaration;
   }
 
   if (visibility) {
-    // Hoisting the declaration to the top of the scope
+    // Hoisting the declaration to the top of the scope. It goes below the comments of the statement
+    // that was first, as they may be a header that tools only read before code (e.g. a pragma).
+    const firstStatement = visibility.node.body[0];
     visibility.unshiftContainer('body', replacement as t.Statement);
+    if (firstStatement === path.node || firstStatement === path.parent) {
+      // It was already first, so it carries the comments that were first
+      takenOverComments.set(replacement, replacement.leadingComments ?? []);
+    } else if (firstStatement) {
+      // An earlier hoisted declaration only hands over what it took over itself, not its own docs
+      const comments =
+        takenOverComments.get(firstStatement) ?? firstStatement.leadingComments ?? [];
+      replacement.leadingComments = [...comments, ...(replacement.leadingComments ?? [])];
+      firstStatement.leadingComments =
+        firstStatement.leadingComments?.filter((comment) => !comments.includes(comment)) ?? null;
+      takenOverComments.set(replacement, comments);
+    }
 
     const id = t.isFunctionDeclaration(path.node) ? path.node.id : undefined;
     if (id && path.parentPath.isExportNamedDeclaration()) {

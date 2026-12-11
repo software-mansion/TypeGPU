@@ -191,6 +191,48 @@ export const defaultOptions = {
 } satisfies Partial<Options>;
 
 /**
+ * Returns the statements holding the TypeScript overload signatures of a function declaration,
+ * in source order. Once the implementation becomes a `let`, they would redeclare it, so they have
+ * to be removed along with it.
+ */
+export function getOverloadSignatures(
+  path: NodePath<t.FunctionDeclaration>,
+  name: string,
+): NodePath<t.Statement>[] {
+  const statement =
+    path.parentPath.isExportNamedDeclaration() || path.parentPath.isExportDefaultDeclaration()
+      ? path.parentPath
+      : path;
+
+  const overloads: NodePath<t.Statement>[] = [];
+  // Overload signatures have to be right before the implementation, so we walk back from it and
+  // stop at the first statement that isn't one
+  for (let sibling = statement.getPrevSibling(); sibling.node; sibling = sibling.getPrevSibling()) {
+    const node = sibling.node as t.Statement;
+    const declaration =
+      t.isExportNamedDeclaration(node) || t.isExportDefaultDeclaration(node)
+        ? node.declaration
+        : node;
+
+    if (!t.isTSDeclareFunction(declaration) || declaration.id?.name !== name) {
+      break;
+    }
+    overloads.push(sibling as NodePath<t.Statement>);
+  }
+
+  // oxlint-disable-next-line unicorn/no-array-reverse -- the array is local, no need for a copy
+  return overloads.reverse();
+}
+
+/**
+ * Whether the comment starts on the line the node ends on, e.g. `foo(); // note`. Babel attaches
+ * such a comment to the next statement as well, even though it belongs to `node`.
+ */
+export function isTrailingCommentOf(comment: t.Comment, node: t.Node | null | undefined): boolean {
+  return !!node?.loc && !!comment.loc && comment.loc.start.line === node.loc.end.line;
+}
+
+/**
  * Returns the block scope of a function declaration, if one exists.
  * Used to hoist a function declaration to the top of the scope it's visible in.
  */
