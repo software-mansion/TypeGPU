@@ -46,7 +46,7 @@ describe('bind group layouts', () => {
       uniform bool uTexture_flipY;
 
       vec2 flipYConditionally(vec2 coords, bool flip) {
-        return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
+        return (flip ? vec2(coords.x, (1.0 - coords.y)) : coords);
       }
 
       struct Params {
@@ -65,7 +65,7 @@ describe('bind group layouts', () => {
       uniform bool uTexture_flipY;
 
       vec2 flipYConditionally(vec2 coords, bool flip) {
-        return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
+        return (flip ? vec2(coords.x, (1.0 - coords.y)) : coords);
       }
 
       struct Params {
@@ -168,7 +168,7 @@ describe('fixed resources', () => {
       uniform bool view_flipY;
 
       vec2 flipYConditionally(vec2 coords, bool flip) {
-        return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
+        return (flip ? vec2(coords.x, (1.0 - coords.y)) : coords);
       }
 
       "
@@ -181,7 +181,7 @@ describe('fixed resources', () => {
       uniform bool view_flipY;
 
       vec2 flipYConditionally(vec2 coords, bool flip) {
-        return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
+        return (flip ? vec2(coords.x, (1.0 - coords.y)) : coords);
       }
 
       layout(location=0) out vec4 _fragColor;
