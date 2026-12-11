@@ -526,6 +526,8 @@ const storageTex3 = d.textureStorage3d('r32float', 'read-write');
 
 To create a schema corresponding to an atomic data type, wrap `d.i32` or `d.u32` with `d.atomic`.
 
+With the `'atomic-vec2u-min-max'` feature enabled, `d.vec2u` can be wrapped too. An `atomic<vec2u>` holds an unsigned 64-bit integer (low 32 bits in `x`, high 32 bits in `y`), can only live in storage buffers, and only supports `std.atomicStoreMin` and `std.atomicStoreMax`.
+
 ```ts twoslash
 import { d } from 'typegpu';
 // ---cut---
