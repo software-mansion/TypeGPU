@@ -729,9 +729,6 @@ importers:
       arktype:
         specifier: 'catalog:'
         version: 2.1.28
-      bun:
-        specifier: 'catalog:'
-        version: 1.4.5
       jiti:
         specifier: catalog:build
         version: 2.6.1

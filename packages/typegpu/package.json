@@ -105,7 +105,6 @@
     "@types/node": "catalog:types",
     "@webgpu/types": "catalog:types",
     "arktype": "catalog:",
-    "bun": "catalog:",
     "jiti": "catalog:build",
     "jsdom": "^27.0.0",
     "typegpu-testing-utility": "workspace:*",
