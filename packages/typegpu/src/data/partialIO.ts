@@ -34,11 +34,15 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
   schema: TData,
   data: unknown,
   targetBuffer?: ArrayBuffer,
-  validateRange?: (start: number, end: number) => number,
+  validateRange?: (start: number, end: number, padding?: number) => number,
 ): WriteInstruction[] {
   const totalSize = sizeOf(schema);
   if (totalSize === 0 || data === undefined || data === null) {
     return [];
+  }
+
+  if (!targetBuffer && Number.isNaN(totalSize)) {
+    throw new Error('Cannot patch a runtime-sized schema without a targetBuffer.');
   }
 
   const buf = targetBuffer ?? new ArrayBuffer(totalSize);
@@ -57,10 +61,18 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
   ) {
     const bytes = bytesOf(value);
     const copyLen = Math.min(bytes.byteLength, maxSize);
+    if (copyLen <= 0) {
+      return;
+    }
     pendingWrites.push(() => {
       new Uint8Array(buf, offset, copyLen).set(bytes.subarray(0, copyLen));
     });
-    segments.push({ start: offset, end: offset + copyLen, padding });
+    // The padding follows the declared end of the region, so a shorter write must not use it
+    segments.push({
+      start: offset,
+      end: offset + copyLen,
+      padding: copyLen === maxSize ? padding : undefined,
+    });
   }
 
   function collect(node: wgsl.BaseData, value: unknown, offset: number, padding?: number) {
@@ -128,8 +140,13 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
       return;
     }
 
-    if (isWgslBuffer(node)) {
-      collectRaw(value as ArrayBuffer | ArrayBufferView, offset, node.byteSize, padding);
+    if (isWgslBuffer(inner)) {
+      collectRaw(
+        value as ArrayBuffer | ArrayBufferView,
+        offset,
+        inner.byteSize === 0 ? buf.byteLength - offset : inner.byteSize,
+        padding,
+      );
       return;
     }
 
@@ -165,10 +182,10 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
     runs.push(run);
   }
 
-  const uploads = runs.map(({ start, end }) => ({
+  const uploads = runs.map(({ start, end, padding }) => ({
     start,
     end,
-    uploadSize: validateRange?.(start, end) ?? end - start,
+    uploadSize: validateRange?.(start, end, padding) ?? end - start,
   }));
 
   for (const write of pendingWrites) {

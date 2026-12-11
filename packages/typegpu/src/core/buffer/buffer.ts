@@ -219,8 +219,13 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
   #destroyed = false;
   #internalBuffer: ArrayBuffer | undefined;
 
+  get #byteSize(): number {
+    const size = physicalSizeOf(this.dataType);
+    return Number.isNaN(size) ? this.buffer.size : size;
+  }
+
   get #hostBuffer(): ArrayBuffer {
-    return (this.#internalBuffer ??= new ArrayBuffer(physicalSizeOf(this.dataType)));
+    return (this.#internalBuffer ??= new ArrayBuffer(this.#byteSize));
   }
   #mappedRange: ArrayBuffer | undefined;
   #initialCallback: BufferInitCallback<TData> | undefined;
@@ -270,8 +275,15 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
 
         const soul = this[$soul];
         if (!soul.raw) {
+          const byteSize = physicalSizeOf(soul.dataType);
+          if (Number.isNaN(byteSize)) {
+            throw new Error(
+              `Cannot create buffer '${getName(this) ?? '<unnamed>'}' with a runtime-sized schema without wrapping an existing GPUBuffer.`,
+            );
+          }
+
           soul.raw = soul.device.createBuffer({
-            size: physicalSizeOf(soul.dataType),
+            size: byteSize,
             usage: soul.flags,
             mappedAtCreation: !!this.initial || !!this.#initialCallback,
             label: getName(this) ?? '<unnamed>',
@@ -441,13 +453,20 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
 
   /**
    * Returns the number of bytes to upload when writing to `[startOffset, endOffset)`.
-   * Writes that reach the end of the schema also cover the trailing padding (see {@link physicalSizeOf}).
+   * Writes that reach the end of the schema also cover the trailing padding (see {@link physicalSizeOf}),
+   * and writes followed by unused alignment `padding` may extend into it to meet 4-byte alignment.
    * Other writes have to be 4-byte aligned already, since filling in the neighboring bytes
    * from the host could overwrite data that was changed on the GPU.
    */
-  #alignedWriteSize(startOffset: number, endOffset: number): number {
-    const paddedEndOffset =
+  #alignedWriteSize(startOffset: number, endOffset: number, padding = 0): number {
+    let paddedEndOffset =
       endOffset === sizeOf(this.dataType) ? physicalSizeOf(this.dataType) : endOffset;
+    if (paddedEndOffset % 4 !== 0 && padding > 0) {
+      const aligned = roundUp(paddedEndOffset, 4);
+      if (aligned <= paddedEndOffset + padding && aligned <= this.#byteSize) {
+        paddedEndOffset = aligned;
+      }
+    }
     const size = paddedEndOffset - startOffset;
 
     if (startOffset % 4 !== 0 || size % 4 !== 0) {
@@ -473,7 +492,7 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
         this.dataType,
         data,
         this.#hostBuffer,
-        (start, end) => this.#alignedWriteSize(start, end),
+        (start, end, padding) => this.#alignedWriteSize(start, end, padding),
       );
       for (const { data, gpuOffset, uploadSize } of instructions) {
         if (uploadSize === data.byteLength) {
@@ -511,7 +530,7 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
       throw new Error('Cannot copy to a mapped buffer.');
     }
 
-    const size = physicalSizeOf(this.dataType);
+    const size = this.#byteSize;
 
     if (encoder) {
       encoder[$internal].rawEncoder.copyBufferToBuffer(srcBuffer.buffer, 0, this.buffer, 0, size);
@@ -524,6 +543,11 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
   }
 
   async read(): Promise<Infer<TData>> {
+    if (Number.isNaN(physicalSizeOf(this.dataType))) {
+      // Checked up front so no staging buffer is allocated or mapped for a read that cannot succeed.
+      throw new Error('Cannot read using a runtime-sized schema.');
+    }
+
     const gpuBuffer = this.buffer;
 
     if (gpuBuffer.mapState === 'mapped') {
@@ -537,7 +561,7 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
       return res;
     }
 
-    const size = physicalSizeOf(this.dataType);
+    const size = this.#byteSize;
     const stagingBuffer = this[$soul].device.createBuffer({
       size,
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
