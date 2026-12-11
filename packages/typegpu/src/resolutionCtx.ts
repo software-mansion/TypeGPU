@@ -82,6 +82,12 @@ import {
   templateEnumerants,
 } from './nameUtils.ts';
 import { minify } from './minify.ts';
+import {
+  type ExternalDefinition,
+  externalDefinitionSnippet,
+  getExternalDefinitionName,
+  type UsedExternalDefinition,
+} from './core/resolve/externalDefinitions.ts';
 
 /**
  * Inserted into bind group entry definitions that belong
@@ -101,6 +107,7 @@ export type ResolutionCtxImplOptions = {
   readonly root?: ExperimentalTgpuRoot | undefined;
   readonly namespace: Namespace;
   readonly minify: boolean;
+  readonly externalDefinitions?: readonly ExternalDefinition[] | undefined;
 };
 
 class ItemStateStackImpl implements ItemStateStack {
@@ -474,6 +481,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   public expectedType: BaseData | undefined;
 
   #usedImmediate: TgpuImmediateVar | undefined;
+  readonly #usedExternalDefinitions = new Map<ExternalDefinition, string>();
 
   /**
    * A counter used to generate unique identifiers for globally-scoped definitions in the 'random' strategy.
@@ -486,6 +494,52 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     this.#namespaceInternal = opts.namespace[$internal];
     this.gen = opts.shaderGenerator ?? new WgslGenerator();
     this.gen.initGenerator(this);
+
+    // Claiming the names of external definitions before anything else can take them
+    for (const definition of [
+      ...this.#namespaceInternal.declaredExternalDefinitions,
+      ...(opts.externalDefinitions ?? []),
+    ]) {
+      this.#registerExternalDefinition(definition);
+    }
+  }
+
+  #registerExternalDefinition(definition: ExternalDefinition): void {
+    const registry = this.#namespaceInternal.externalDefinitions;
+    if (registry.has(definition)) {
+      return;
+    }
+
+    const name = getExternalDefinitionName(definition);
+    for (const otherName of registry.values()) {
+      if (otherName === name) {
+        throw new Error(`Two different external definitions have the same name '${name}'.`);
+      }
+    }
+
+    if (
+      bannedTokens.has(name) ||
+      builtins.has(name) ||
+      templateEnumerants.has(name) ||
+      this.#namespaceInternal.takenGlobalIdentifiers.has(name)
+    ) {
+      throw new Error(
+        `Cannot use '${name}' as the name of an external definition, the identifier is already taken.`,
+      );
+    }
+
+    this.reserveIdentifier(name, 'global');
+    registry.set(definition, name);
+  }
+
+  #resolveExternalDefinition(definition: ExternalDefinition, name: string): ResolvedSnippet {
+    // No need to check for shadowing, as the name was claimed before any local got named
+    this.#usedExternalDefinitions.set(definition, name);
+    return externalDefinitionSnippet(definition, name);
+  }
+
+  get usedExternalDefinitions(): UsedExternalDefinition[] {
+    return [...this.#usedExternalDefinitions].map(([definition, name]) => ({ name, definition }));
   }
 
   registerImmediate(immediate: TgpuImmediateVar): void {
@@ -1142,6 +1196,14 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       return snip(item, schema, /* origin */ 'runtime');
     }
 
+    const externalName =
+      item !== null && (typeof item === 'object' || typeof item === 'function')
+        ? this.#namespaceInternal.externalDefinitions.get(item)
+        : undefined;
+    if (externalName !== undefined) {
+      return this.#resolveExternalDefinition(item as ExternalDefinition, externalName);
+    }
+
     if ((isTgpuFn(item) || isShelllessImpl(item)) && !isProviding(item)) {
       // We skip providing functions to only perform the checks on slot-less functions.
       if (
@@ -1278,6 +1340,10 @@ export interface ResolvedDeclaration {
  * @param catchall - Automatically constructed bind group for buffer usages and buffer bindings, preceded by its index.
  * @param logResources - Buffers and information about used console.logs needed to decode the raw data.
  * @param usedImmediate - The immediate variable used by the shader, if any.
+ * @param usedExternalDefinitions - The external definitions (see `externalDefinitions` in the
+ *  resolve options) that code emitted by this resolution refers to. Their definitions are not
+ *  part of `code`, so the host has to provide them. Like with `declarations`, references made
+ *  only by code memoized in a shared namespace are not listed again.
  */
 export interface ResolutionResult {
   code: string;
@@ -1286,6 +1352,7 @@ export interface ResolutionResult {
   catchall: [number, TgpuBindGroup] | undefined;
   logResources: LogResources | undefined;
   usedImmediate: TgpuImmediateVar | undefined;
+  usedExternalDefinitions: UsedExternalDefinition[];
 }
 
 export function resolve(item: Wgsl, options: ResolutionCtxImplOptions): ResolutionResult {
@@ -1372,5 +1439,6 @@ export function resolve(item: Wgsl, options: ResolutionCtxImplOptions): Resoluti
     catchall,
     logResources: ctx.logResources,
     usedImmediate: ctx.usedImmediate,
+    usedExternalDefinitions: ctx.usedExternalDefinitions,
   };
 }

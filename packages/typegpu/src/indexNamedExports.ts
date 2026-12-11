@@ -57,6 +57,10 @@ export { warn } from './tgpuLogger.ts';
 export type { ResolvableObject, ShaderStage } from './types.ts';
 export type { ResolvedDeclaration } from './resolutionCtx.ts';
 export type {
+  ExternalDefinition,
+  UsedExternalDefinition,
+} from './core/resolve/externalDefinitions.ts';
+export type {
   Configurable,
   TgpuGuardedComputePipeline,
   TgpuRoot,
