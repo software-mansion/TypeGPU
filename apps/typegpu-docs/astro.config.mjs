@@ -308,6 +308,9 @@ In 'use gpu' functions:
 export default defineConfig({
   site: 'https://docs.swmansion.com',
   base: 'TypeGPU',
+  redirects: {
+    '/advanced/enabling-features': '/TypeGPU/apis/roots/#requesting-features-and-limits',
+  },
   markdown: {
     remarkPlugins: [remarkMath],
     rehypePlugins: [rehypeMathJax],
