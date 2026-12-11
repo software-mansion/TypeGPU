@@ -22,6 +22,8 @@ export default defineConfig({
   },
   deps: {
     onlyBundle: false,
+    // A devDependency, so tsdown would otherwise inline its types into our declarations
+    neverBundle: ['rollup'],
   },
   outDir: 'dist',
   format: ['cjs', 'esm'],

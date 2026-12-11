@@ -1,5 +1,5 @@
 import { defineBuildConfig } from '@typegpu/tgpu-dev-cli/build';
-import { cp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import typegpu from 'unplugin-typegpu/babel';
 import pkg from './package.json' with { type: 'json' };
@@ -26,7 +26,7 @@ This is the installed copy of TypeGPU. Prefer it over anything you remember abou
 `;
 
 async function finalizeDist() {
-  await writeFile(p('dist/bin.mjs'), await readFile(p('bin.mjs')));
+  await copyFile(p('bin.mjs'), p('dist/bin.mjs'));
   await cp(p('skills'), p('dist/skills'), { recursive: true });
 
   const skillPath = p('dist/skills/typegpu/SKILL.md');
@@ -50,11 +50,10 @@ async function finalizeDist() {
 
   // Overriding the generated declaration file with a custom one, that
   // better complies with older TypeScript versions
-  await rm(p('dist/index.d.ts'), { force: true });
-  await writeFile(p('dist/index.d.ts'), await readFile(p('src/index.d.ts')));
+  await copyFile(p('src/index.d.ts'), p('dist/index.d.ts'));
 }
 
 export default defineBuildConfig({
-  plugins: [typegpuPluginInclude.length > 0 && [typegpu, { include: typegpuPluginInclude }]],
+  plugins: typegpuPluginInclude.length > 0 ? [[typegpu, { include: typegpuPluginInclude }]] : [],
   onDone: finalizeDist,
 });

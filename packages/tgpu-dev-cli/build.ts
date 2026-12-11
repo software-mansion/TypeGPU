@@ -1,4 +1,4 @@
-import { type PluginItem, type PluginObj, transformAsync, types as t } from '@babel/core';
+import { type PluginItem, type PluginObj, transformFileAsync, types as t } from '@babel/core';
 import { existsSync } from 'node:fs';
 import { glob, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -12,7 +12,7 @@ export interface BuildConfig {
    * To pass files through `unplugin-typegpu`, add `[typegpu, { include: [...] }]`
    * (with `typegpu` imported from `unplugin-typegpu/babel`).
    */
-  plugins?: (PluginItem | false | null | undefined)[];
+  plugins?: PluginItem[];
   /** Runs once `dist/` has been written. */
   onDone?: () => void | Promise<void>;
 }
@@ -30,7 +30,7 @@ const pluginReactJsx = resolvePath('@babel/plugin-transform-react-jsx');
 const SRC_FILES = 'src/**/*.{ts,tsx,js}';
 const isTestFile = (path: string) => /\.test\.tsx?$/.test(path);
 const isDeclaration = (path: string) => path.endsWith('.d.ts');
-const keptComment = /[@#]__(?:PURE|NO_SIDE_EFFECTS)__|@license|@preserve|^\s*!/;
+const keptComment = /[@#]__(?:PURE|NO_SIDE_EFFECTS)__/;
 
 /**
  * Inlines `import { version } from '<...>package.json'`, so that we don't ship JSON imports.
@@ -100,18 +100,14 @@ async function transpile(root: string, files: string[], config: BuildConfig, ver
   const plugins = [
     inlinePackageVersion(version),
     rewriteRelativeImportExtensions(),
-    ...(config.plugins ?? []).filter((p): p is PluginItem => !!p),
+    ...(config.plugins ?? []),
   ];
 
   await Promise.all(
     files.map(async (file) => {
-      const filename = join(root, file);
-      const result = await transformAsync(await readFile(filename, 'utf8'), {
-        filename,
-        cwd: root,
+      const result = await transformFileAsync(join(root, file), {
         babelrc: false,
         configFile: false,
-        sourceType: 'module',
         // Docs live in the `.d.ts` files. Babel would also keep comments that belonged
         // to erased types, so we only keep the ones bundlers and minifiers act on.
         shouldPrintComment: (comment) => keptComment.test(comment),
@@ -129,7 +125,8 @@ async function transpile(root: string, files: string[], config: BuildConfig, ver
         // Same as `"jsx": "react-jsx"` in tsconfig
         overrides: [{ test: /\.tsx$/, plugins: [[pluginReactJsx, { runtime: 'automatic' }]] }],
       });
-      if (!result?.code) {
+      // Files with only types or comments produce an empty string
+      if (result?.code == null) {
         throw new Error(`Babel produced no output for ${file}`);
       }
       const outFile = join(root, 'dist', relative('src', file)).replace(/\.[jt]sx?$/, '.js');
@@ -144,26 +141,31 @@ async function transpile(root: string, files: string[], config: BuildConfig, ver
  * the build time and `pnpm test:types` already covers it.
  */
 function emitDeclarations(root: string, files: string[]) {
-  const configPath = join(root, 'tsconfig.json');
-  const { config, error } = ts.readConfigFile(configPath, (path) => ts.sys.readFile(path));
-  if (error) {
-    throw new Error(ts.flattenDiagnosticMessageText(error.messageText, '\n'));
-  }
-  const parsed = ts.parseJsonConfigFileContent(config, ts.sys, root, undefined, configPath);
-
-  const program = ts.createProgram({
-    rootNames: files.map((file) => join(root, file)),
-    options: {
-      ...parsed.options,
+  const parsed = ts.getParsedCommandLineOfConfigFile(
+    join(root, 'tsconfig.json'),
+    {
       noEmit: false,
       declaration: true,
       emitDeclarationOnly: true,
-      declarationMap: false,
       noCheck: true,
       rewriteRelativeImportExtensions: true,
       rootDir: join(root, 'src'),
       outDir: join(root, 'dist'),
     },
+    {
+      ...ts.sys,
+      onUnRecoverableConfigFileDiagnostic: (diagnostic) => {
+        throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'));
+      },
+    },
+  );
+  if (!parsed) {
+    throw new Error(`Could not read ${join(root, 'tsconfig.json')}`);
+  }
+
+  const program = ts.createProgram({
+    rootNames: files.map((file) => join(root, file)),
+    options: parsed.options,
   });
 
   const { diagnostics } = program.emit();
