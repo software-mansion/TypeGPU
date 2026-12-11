@@ -677,7 +677,8 @@ You can also use [`resolveWithContext`](/TypeGPU/apis/resolve/#resolvewithcontex
 ## Buffer regions
 
 A **buffer region** is a typed range of bytes in a buffer.
-It reads, writes, clears and copies only that range.
+It reads, writes, clears, copies and binds only that range. Like a buffer, it can be bound in bind groups and as a fixed resource.
+This lets a single buffer hold data for many consumers, each of which only sees its own part.
 
 ### Creating a region
 
@@ -722,6 +723,9 @@ const pool = root.createBuffer(d.arrayOf(d.u32, 1024)).$usage('storage');
 const boids = tgpu.bufferRegion(pool, d.arrayOf(Boid, 16), { offsetBytes: 256 });
 ```
 
+A region takes the usage flags of its buffer that its schema supports.
+`sceneBuffer` above only has the `'storage'` usage, so `thirdBoid` can be bound as storage, but not as a uniform.
+
 ### Reading and writing a region
 
 `.write()`, `.patch()`, `.read()`, `.clear()` and `.copyFrom()` work on regions the same way as on buffers, touching only the region's bytes.
@@ -741,3 +745,63 @@ const boid = await thirdBoid.read();
 ```
 
 WebGPU does not allow a buffer to be both the source and the destination of a copy, so copies within one buffer throw, including copies between a buffer and one of its regions.
+
+### Binding a region
+
+A region binds only its own bytes of the buffer, both in bind groups and as a fixed resource through `.as('uniform' | 'readonly' | 'mutable')`.
+The shader sees a variable of the region's schema, so a pipeline written against a layout can run on any region whose schema matches it.
+
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
+const Boid = d.struct({ position: d.vec2f, velocity: d.vec2f });
+
+const layout = tgpu.bindGroupLayout({
+  boids: { storage: d.arrayOf(Boid, 128), access: 'mutable' },
+});
+
+const step = tgpu.computeFn({
+  workgroupSize: [64],
+  in: { gid: d.builtin.globalInvocationId },
+})(({ gid }) => {
+  'use gpu';
+  if (gid.x >= 128) {
+    return;
+  }
+  const boid = layout.$.boids[gid.x]!;
+  boid.position = boid.position + boid.velocity;
+});
+
+const pipeline = root.createComputePipeline({ compute: step });
+
+const boidBuffer = root.createBuffer(d.arrayOf(Boid, 256)).$usage('storage');
+const flocks = [0, 128].map((first) =>
+  root.createBindGroup(layout, {
+    boids: tgpu.bufferRegion(boidBuffer, d.arrayOf(Boid, 128), (boids) => boids[first]),
+  }),
+);
+
+for (const flock of flocks) {
+  pipeline.with(flock).dispatchWorkgroups(2);
+}
+```
+
+:::caution[Offset alignment]
+WebGPU only binds regions that start at a multiple of the device's `minUniformBufferOffsetAlignment` (for uniforms)
+or `minStorageBufferOffsetAlignment` (for storage). Both limits are at most 256 bytes, and are 256 bytes on many devices.
+The flocks above start at bytes 0 and 2048, both multiples of 256. Binding a region at a different offset throws an error naming the limit.
+To bind it, place it at a multiple of the limit, for example by wrapping its struct member in `d.align(256, ...)`.
+
+Regions that are only read, written, cleared or copied carry no such restriction.
+:::
+
+WebGPU tracks buffer usage per whole buffer, not per range. Within one dispatch or render pass, binding a region as writable storage conflicts with any read-only use of the same parent buffer: another region bound read-only or as a uniform. Regions that are used together like that need separate buffers. Several regions of one buffer can be bound as writable storage together, as long as they do not overlap.
+
+### Other uses
+
+`root.unwrap(region)` returns the region's exact byte range (`buffer`, `offset` and `size`) as a `GPUBufferBinding` without checking offset alignment or rounding `size` up. A size such as 6 bytes for three `f16` values is therefore not directly usable as a storage binding, whose size must be a multiple of 4. Round it up yourself only when the padding belongs to the region.
+Bind groups and fixed resources created from a region check its offset alignment and round `size` up to a multiple of 4 on their own.
+
+`TgpuMutable<T>`, `TgpuReadonly<T>` and `TgpuUniform<T>` default to bindings of whole buffers.
+A function that also takes bindings of regions can pass `BindableBuffer<T>` with the matching flag as the second type argument: `TgpuMutable<T, BindableBuffer<T> & StorageFlag>`, `TgpuReadonly<T, BindableBuffer<T> & StorageFlag>` or `TgpuUniform<T, BindableBuffer<T> & UniformFlag>`.
