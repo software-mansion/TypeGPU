@@ -93,23 +93,9 @@ Then add the following to your `tsconfig.json`:
 }
 ```
 
-:::note
-TypeGPU features related to writing shaders in JavaScript/TypeScript rely on an [additional build tool that hooks into existing bundlers called unplugin-typegpu](/TypeGPU/tooling/unplugin-typegpu). Make sure to set it up as well if you plan on using these features.
-:::
+To write shaders in JavaScript/TypeScript, [setup `unplugin-typegpu`](/TypeGPU/tooling/unplugin-typegpu).
 
-:::tip
-For overloaded operator support in JavaScript/TypeScript shaders, [setup `tsover` in your project](https://software-mansion-labs.github.io/tsover/docs).
-
-```ts twoslash
-import { d } from 'typegpu';
-// ---cut-before---
-function foo() {
-  'use gpu';
-  const value = d.vec3f() * 20 - 0.5;
-  //    ^?
-}
-```
-:::
+For overloaded operator support in JavaScript/TypeScript shaders, [setup `tsover`](https://software-mansion-labs.github.io/tsover/docs).
 
 :::tip
 We provide a [lint plugin](/TypeGPU/tooling/eslint-plugin-typegpu) that helps with writing 'use gpu' functions.
