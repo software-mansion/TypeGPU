@@ -41,9 +41,9 @@ const fnWrapperTemplate = (fnCode: string, metadata: string) =>
 
 // Tied to the function through a guard in its body, see `TransformMethods.assignMetadata`
 const metadataDeclarationTemplate = (metaName: string, fnName: string, metadata: string) =>
-  `const ${metaName} = /*#__PURE__*/(() => ${metadataMap}.set(${fnName}, ${metadata}))();`;
+  `var ${metaName} = /*#__PURE__*/(() => ${metadataMap}.set(${fnName}, ${metadata}))();`;
 
-const metadataGuardTemplate = (metaName: string) => `if (!${metaName}) throw 0;`;
+const metadataGuardTemplate = (metaName: string) => `if (${metaName} === null) throw 0;`;
 
 function embedJSON(jsValue: unknown) {
   return JSON.stringify(jsValue)

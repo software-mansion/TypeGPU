@@ -334,7 +334,7 @@ describe('[BABEL] auto naming', () => {
     `;
 
     expect(babelTransform(code, { autoNamingEnabled: true })).toMatchInlineSnapshot(`
-      "const _myFun3_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(myFun3, {
+      "var _myFun3_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(myFun3, {
         v: 2,
         name: "myFun3",
         ast: {
@@ -372,7 +372,7 @@ describe('[BABEL] auto naming', () => {
       function myFun3() {
         'use gpu';
 
-        if (!_myFun3_meta) throw 0;
+        if (_myFun3_meta === null) throw 0;
         return 0;
       }"
     `);
@@ -887,7 +887,7 @@ describe('[ROLLUP] auto naming', () => {
     `;
 
     expect(await rollupTransform(code, { autoNamingEnabled: true })).toMatchInlineSnapshot(`
-      "const _myFun3_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(myFun3, {
+      "var _myFun3_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(myFun3, {
           v: 2,
           name: "myFun3",
           ast: {"params":[],"body":[0,[[10,[5,"0"]]]]},
@@ -915,7 +915,7 @@ describe('[ROLLUP] auto naming', () => {
 
             function myFun3() {
               'use gpu';
-              if (!_myFun3_meta) throw 0;
+              if (_myFun3_meta === null) throw 0;
               return 0;
             }
 

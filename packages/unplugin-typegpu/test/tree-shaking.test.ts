@@ -7,6 +7,11 @@ async function bundle(modules: Record<string, string>) {
   const build = await rollup({
     input: 'entry',
     plugins: [virtual(modules), rollupPlugin({ include: [/virtual:/], autoNamingEnabled: false })],
+    onwarn(warning, warn) {
+      if (warning.code !== 'CIRCULAR_DEPENDENCY') {
+        warn(warning);
+      }
+    },
   });
   const generated = await build.generate({ format: 'iife' });
   return generated.output[0].code;
@@ -68,5 +73,29 @@ describe('tree-shaking of "use gpu" functions', () => {
     });
 
     expect(run(code)).toStrictEqual({ early: 'used', late: 'used', value: 4 });
+  });
+
+  test('function statements can be called before their module is evaluated', async () => {
+    const code = await bundle({
+      // Evaluated first, as `lib` imports it before running any of its own code
+      early: `\
+        import { double } from 'lib';
+        export const calledEarly = double(2);
+      `,
+      lib: `\
+        export { calledEarly } from 'early';
+
+        export function double(a) {
+          'use gpu';
+          return a * 2;
+        }
+      `,
+      entry: `\
+        import { double, calledEarly } from 'lib';
+        globalThis.result = { calledEarly, name: globalThis.__TYPEGPU_META__?.get(double)?.name };
+      `,
+    });
+
+    expect(run(code)).toStrictEqual({ calledEarly: 4, name: 'double' });
   });
 });

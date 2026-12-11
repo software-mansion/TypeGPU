@@ -100,6 +100,9 @@ export interface TransformMethods {
    * The reference is a guard that never throws, but bundlers and minifiers cannot tell,
    * so they don't remove it (a bare `_mod_meta;` would get removed, and the registration with it).
    *
+   * The variable is a `var` compared against `null`, so that the function can still be called
+   * before the registration runs (e.g. through a circular import), when it's still `undefined`.
+   *
    * @example
    * ```ts
    * const value = mod(13, 10);
@@ -112,11 +115,11 @@ export interface TransformMethods {
    * Should be transformed to:
    *
    * ```ts
-   * const _mod_meta = /*#__PURE__*\/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mod, { ... }))();
+   * var _mod_meta = /*#__PURE__*\/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mod, { ... }))();
    * const value = mod(13, 10);
    * function mod(a: number, b: number): number {
    *   'use gpu';
-   *   if (!_mod_meta) throw 0;
+   *   if (_mod_meta === null) throw 0;
    *   return a % b;
    * }
    * ```

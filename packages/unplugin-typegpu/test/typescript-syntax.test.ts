@@ -49,7 +49,7 @@ describe('overloaded function statement', () => {
   `;
 
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "const _double_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
+      "var _double_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
         v: 2,
         name: "double",
         ast: {
@@ -66,7 +66,7 @@ describe('overloaded function statement', () => {
       export function double(a: number) {
         'use gpu';
 
-        if (!_double_meta) throw 0;
+        if (_double_meta === null) throw 0;
         return __tsover_mul(a, 2);
       }"
     `);
@@ -88,7 +88,7 @@ describe('function statement inside a namespace', () => {
 
     expect(babelTransform(code)).toMatchInlineSnapshot(`
       "namespace Shaders {
-        const _double_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
+        var _double_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
           v: 2,
           name: "double",
           ast: {
@@ -104,7 +104,7 @@ describe('function statement inside a namespace', () => {
         export function double(a: number) {
           'use gpu';
 
-          if (!_double_meta) throw 0;
+          if (_double_meta === null) throw 0;
           return __tsover_mul(a, 2);
         }
       }"
