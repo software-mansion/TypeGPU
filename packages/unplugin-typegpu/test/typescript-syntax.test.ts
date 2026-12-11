@@ -684,4 +684,56 @@ describe('hoisted declarations', () => {
       const scale = 2;"
     `);
   });
+
+  test('go to the top of a namespace', async () => {
+    const code = `
+      namespace N {
+        console.log(f());
+
+        export function f() {
+          'use gpu';
+          return 1;
+        }
+      }
+    `;
+
+    expect(await rolldownPluginOutput(code)).toMatchInlineSnapshot(`
+      "
+            namespace N {
+              export let f = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function f() {
+                'use gpu';
+                return 1;
+              }), {
+          v: 2,
+          name: "f",
+          ast: {"params":[],"body":[0,[[10,[5,"1"]]]]},
+          externals: {}
+        }) && $.f)({}));
+
+      console.log(f());
+
+              
+            }
+          "
+    `);
+    expect(babelTransform(code)).toMatchInlineSnapshot(`
+      "namespace N {
+        let f = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function f() {
+          'use gpu';
+
+          return 1;
+        }, {
+          v: 2,
+          name: "f",
+          ast: {
+            params: [],
+            body: [0, [[10, [5, "1"]]]]
+          },
+          externals: {}
+        }) && $.f)({});
+        console.log(f());
+        export { f };
+      }"
+    `);
+  });
 });

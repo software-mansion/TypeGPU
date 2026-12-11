@@ -233,37 +233,28 @@ export function isTrailingCommentOf(comment: t.Comment, node: t.Node | null | un
 }
 
 /**
- * Returns the block scope of a function declaration, if one exists.
- * Used to hoist a function declaration to the top of the scope it's visible in.
+ * Returns the statement list a function declaration sits in, which it can be hoisted to the top
+ * of. A declaration in a single-statement position (e.g. sloppy mode `if (x) function f() {}`) or
+ * in a switch case can't be hoisted, so it gets `undefined`.
  */
-export function getBlockScope(
+export function getHoistingBlock(
   path: NodePath<t.FunctionDeclaration>,
-): NodePath<t.BlockStatement | t.Program> | undefined {
+): NodePath<t.Block | t.StaticBlock> | undefined {
   if (!path.node.id) {
-    // Anonymous function statement, no visiblility
+    // Anonymous `export default function () {}`, it doesn't declare a binding to hoist
     return undefined;
   }
 
-  const binding = path.parentPath.scope.getBinding(path.node.id.name);
-  if (!binding) {
-    // Not bound anywhere, we can skip
-    return undefined;
+  let statement: NodePath = path;
+  while (
+    statement.parentPath?.isExportDeclaration() ||
+    statement.parentPath?.isLabeledStatement()
+  ) {
+    statement = statement.parentPath;
   }
-
-  let scopePath = binding.scope.path;
-
-  // If the block doesn't have an array of statements for a body (e.g. FunctionDeclaration), delve deeper
-  if (t.isNode((scopePath.node as t.FunctionDeclaration).body)) {
-    scopePath = scopePath.get('body') as NodePath;
-  }
-
-  if (t.isBlockStatement(scopePath.node) || t.isProgram(scopePath.node)) {
-    return scopePath as NodePath<t.BlockStatement | t.Program>;
-  }
-
-  // We give up. This is most likely a switch statement. The fallback will just not
-  // hoist the function, so it should still work in most cases.
-  return undefined;
+  const block = statement.parentPath;
+  // `t.Block` covers `BlockStatement`, `Program` and `TSModuleBlock` (the body of a namespace)
+  return block?.isBlock() || block?.isStaticBlock() ? block : undefined;
 }
 
 /**

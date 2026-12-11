@@ -1388,6 +1388,99 @@ describe('replaces function statements marked with "use gpu" in place when condi
   });
 });
 
+describe('hoists function statements marked with "use gpu" inside a class static block', () => {
+  const code = `\
+    class A {
+      static {
+        console.log(f());
+
+        function f() {
+          'use gpu';
+          return 1;
+        }
+      }
+    }
+  `;
+
+  test('babel', () => {
+    expect(babelTransform(code)).toMatchInlineSnapshot(`
+      "class A {
+        static {
+          let f = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function f() {
+            'use gpu';
+
+            return 1;
+          }, {
+            v: 2,
+            name: "f",
+            ast: {
+              params: [],
+              body: [0, [[10, [5, "1"]]]]
+            },
+            externals: {}
+          }) && $.f)({});
+          console.log(f());
+        }
+      }"
+    `);
+  });
+
+  test('rollup', async () => {
+    expect(await rollupTransform(code)).toMatchInlineSnapshot(`
+      "class A {
+            static {
+              let f = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function f() {
+                'use gpu';
+                return 1;
+              }), {
+          v: 2,
+          name: "f",
+          ast: {"params":[],"body":[0,[[10,[5,"1"]]]]},
+          externals: {}
+        }) && $.f)({}));
+
+      console.log(f());
+
+              
+            }
+          }
+      "
+    `);
+  });
+});
+
+describe('replaces sloppy mode function statements marked with "use gpu" in single-statement positions with a var', () => {
+  // Hoisting it out of the \`if\` would define \`f\` even when the condition is false, and a \`let\`
+  // isn't allowed there
+  const code = `\
+    if (globalThis.YUP) function f() {
+      'use gpu';
+      return 1;
+    }
+    console.log(typeof f);
+  `;
+
+  test('babel', () => {
+    expect(babelTransform(code, undefined, [], [], { sourceType: 'script' }))
+      .toMatchInlineSnapshot(`
+      "if (globalThis.YUP) var f = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function f() {
+        'use gpu';
+
+        return 1;
+      }, {
+        v: 2,
+        name: "f",
+        ast: {
+          params: [],
+          body: [0, [[10, [5, "1"]]]]
+        },
+        externals: {}
+      }) && $.f)({});
+      console.log(typeof f);"
+    `);
+  });
+});
+
 describe('hoists exported marked function statements', () => {
   const code = `\
     console.log(add);
