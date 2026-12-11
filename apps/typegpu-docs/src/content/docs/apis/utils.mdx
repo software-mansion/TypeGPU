@@ -171,6 +171,18 @@ Such an expression is determined by shader execution, so it is never known at co
 Remove the check, and if the side effect itself is needed, run it as a separate statement.
 :::
 
+## Matrix utilities
+
+`std` provides helpers for building transformation matrices.
+
+| Function | Returns |
+| --- | --- |
+| `std.identity*()` | `mat2x2f`, `mat3x3f` or `mat4x4f` identity matrix |
+| `std.translation4(v)` | `mat4x4f` that translates by `v` |
+| `std.scaling4(v)` | `mat4x4f` that scales by `v` |
+| `std.rotation*4(angle)` | `mat4x4f` that rotates around the `X`, `Y` or `Z` axis by `angle` |
+
+
 ## Resolution environment
 
 TypeGPU exposes standard-library probes for code that needs to adapt to its execution environment:
