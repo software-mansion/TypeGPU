@@ -182,7 +182,6 @@ Remove the check, and if the side effect itself is needed, run it as a separate 
 | `std.scaling4(v)` | `mat4x4f` that scales by `v` |
 | `std.rotation*4(angle)` | `mat4x4f` that rotates around the `X`, `Y` or `Z` axis by `angle` |
 
-
 ## Resolution environment
 
 TypeGPU exposes standard-library probes for code that needs to adapt to its execution environment:
@@ -264,7 +263,7 @@ Use slots or accessors when dependencies need to vary instead of trying to repla
 
 ## Type guards
 
-In case you are working values of unknown or imprecise types, TypeGPU provides type guards for most resource types.
+If you are working with values of unknown or imprecise types, TypeGPU provides type guards for most resource types.
 These include `isTexture`, `isTgpuFragmentFn`, `isUsableAsStorage` etc.
 
 ```ts twoslash

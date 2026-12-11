@@ -82,7 +82,7 @@ fn main() -> vec2f {
 ```
 
 You can already notice a few things about TypeGPU functions:
-- Using operators like `+`, `-`, `*`, `/`, etc. is perfectly valid on numbers (and on vectors/matrices thanks to [`tsover`](https://software-mansion-labs.github.io/tsover/)).
+- Using operators like `+`, `-`, `*`, `/`, etc. is perfectly valid on numbers (and on vectors/matrices thanks to [`tsover`](https://tsover.swmansion.com)).
 - TS types are properly inferred, feel free to hover over the variables to see their types.
 - The generated code closely matches your source code.
 
@@ -102,7 +102,7 @@ const baz = d.f16(123); // generates: const baz = 123h;
 :::
 
 :::note
-Using [`tsover`](https://software-mansion-labs.github.io/tsover/) for operator overloading is completely optional.
+Using [`tsover`](https://tsover.swmansion.com) for operator overloading is completely optional.
 It does not bring any new functionality, only convenience and readability.
 Use `std.add`, `std.mul`, etc. if you prefer to work without it.
 :::
@@ -323,7 +323,7 @@ Our aim with TypeGPU functions is not to allow arbitrary JavaScript to be suppor
 :::
 
 * **Operators** --
-We support using regular operators on vectors and matrices with full type inference thanks to [tsover](https://software-mansion-labs.github.io/tsover/).
+We support using regular operators on vectors and matrices with full type inference thanks to [tsover](https://tsover.swmansion.com).
 Without it, you can still use operators for numbers,
 but for vectors and matrices you have to use supplementary functions from `typegpu/std` (*add, mul, eq, lt, ge...*), or use a fluent interface (*abc.mul(xyz), ...*)
 
@@ -512,7 +512,7 @@ The available builtins depend on the shader stage and whether the value is an in
 | Fragment | Output | `fragDepth: f32`, `sampleMask: u32` |
 
 :::note
-Subgroup builtins require the [`subgroups` feature](/TypeGPU/advanced/enabling-features), and `clipDistances` requires the [`clip-distances` feature](/TypeGPU/advanced/enabling-features).
+Subgroup builtins require the [`subgroups` feature](/TypeGPU/apis/roots#requesting-features), and `clipDistances` requires the [`clip-distances` feature](/TypeGPU/apis/roots#requesting-features).
 :::
 
 Another thing to note is that there is no need to specify locations of the arguments,

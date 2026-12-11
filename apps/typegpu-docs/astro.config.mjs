@@ -112,7 +112,6 @@ const sidebar = stripFalsy([
         label: 'Data Schemas',
         slug: 'apis/data-schemas',
       },
-
       {
         label: 'Buffers',
         slug: 'apis/buffers',
