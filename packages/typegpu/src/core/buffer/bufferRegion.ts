@@ -57,7 +57,7 @@ export function bufferRegion<TBuffer extends TgpuBuffer<BaseData>, TRegion exten
  *
  * @example
  * ```ts
- * const pool = root.createBuffer(d.arrayOf(d.u32, 1024));
+ * const pool = root.createBuffer(d.arrayOf(d.u32, 1024)).$usage('vertex', 'index');
  * const vertices = tgpu.bufferRegion(pool, d.arrayOf(Vertex, 24), { offsetBytes: 256 });
  * ```
  */
@@ -250,6 +250,18 @@ class TgpuBufferRegionImpl<TData extends BaseData> implements TgpuBufferRegion<T
 
   get usableAsStorage(): boolean {
     return this.buffer.usableAsStorage && isWgslData(this.dataType);
+  }
+
+  get usableAsVertex(): boolean {
+    return this.buffer.usableAsVertex;
+  }
+
+  get usableAsIndex(): boolean {
+    return this.buffer.usableAsIndex;
+  }
+
+  get usableAsIndirect(): boolean {
+    return this.buffer.usableAsIndirect;
   }
 
   $name(label: string): this {

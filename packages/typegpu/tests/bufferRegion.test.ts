@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf } from 'vitest';
 import { d, tgpu } from 'typegpu';
-import type { StorageFlag, TgpuBufferRegion, UniformFlag } from 'typegpu';
+import type { StorageFlag, TgpuBufferRegion, UniformFlag, VertexFlag } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
 const Boid = d.struct({
@@ -78,20 +78,22 @@ describe('tgpu.bufferRegion', () => {
 
   it('takes its usage flags from the buffer', ({ root }) => {
     const storage = root.createBuffer(Scene).$usage('storage');
-    const uniform = root.createBuffer(Scene).$usage('uniform');
+    const uniform = root.createBuffer(Scene).$usage('uniform', 'vertex');
 
     const storageRegion = tgpu.bufferRegion(storage, Boid, (scene) => scene.boids[0]);
     const uniformRegion = tgpu.bufferRegion(uniform, Boid, (scene) => scene.boids[0]);
 
     expectTypeOf(storageRegion).toEqualTypeOf<TgpuBufferRegion<typeof Boid> & StorageFlag>();
-    expectTypeOf(uniformRegion).toEqualTypeOf<TgpuBufferRegion<typeof Boid> & UniformFlag>();
-    const pool = root.createBuffer(d.arrayOf(d.u32, 16)).$usage('storage');
+    expectTypeOf(uniformRegion).toEqualTypeOf<
+      TgpuBufferRegion<typeof Boid> & UniformFlag & VertexFlag
+    >();
+    const pool = root.createBuffer(d.arrayOf(d.u32, 16)).$usage('storage', 'vertex', 'index');
     const positions = d.disarrayOf(d.float32x3, 4);
     expectTypeOf(tgpu.bufferRegion(pool, positions, { offsetBytes: 0 })).toEqualTypeOf<
-      TgpuBufferRegion<typeof positions>
+      TgpuBufferRegion<typeof positions> & VertexFlag
     >();
     expectTypeOf(tgpu.bufferRegion(pool, d.vec2u, { offsetBytes: 0 })).toEqualTypeOf<
-      TgpuBufferRegion<d.Vec2u> & StorageFlag
+      TgpuBufferRegion<d.Vec2u> & StorageFlag & VertexFlag
     >();
     // @ts-expect-error: the buffer is not usable as a uniform
     expect(() => storageRegion.as('uniform')).toThrow();
@@ -255,6 +257,63 @@ describe('binding buffer regions', () => {
     // @ts-expect-error: region bindings do not unwrap to a GPUBuffer
     expect(() => root.unwrap(third.as('readonly'))).toThrowErrorMatchingInlineSnapshot(
       `[Error: Cannot unwrap the readonly binding of region 'third' into a GPUBuffer. Unwrap the region to get its GPUBufferBinding.]`,
+    );
+  });
+});
+
+describe('buffer regions as vertex, index and indirect buffers', () => {
+  it('draws from regions of one buffer', ({ root, renderPassEncoder }) => {
+    const pool = root.createBuffer(d.arrayOf(d.u32, 128)).$usage('vertex', 'index', 'indirect');
+    const rawPool = root.unwrap(pool);
+    const positions = tgpu.bufferRegion(pool, d.disarrayOf(d.float32x3, 4), { offsetBytes: 64 });
+    const indices = tgpu.bufferRegion(pool, d.arrayOf(d.u16, 6), { offsetBytes: 256 });
+    const args = tgpu.bufferRegion(pool, d.arrayOf(d.u32, 5), { offsetBytes: 384 });
+    const vertexLayout = tgpu.vertexLayout(d.disarrayOf(d.float32x3));
+
+    const pipeline = root
+      .createRenderPipeline({
+        attribs: { position: vertexLayout.attrib },
+        vertex: ({ position }) => {
+          'use gpu';
+          return { $position: d.vec4f(position, 1) };
+        },
+        fragment: () => {
+          'use gpu';
+          return d.vec4f(1);
+        },
+        targets: { format: 'rgba8unorm' },
+      })
+      .withColorAttachment({ view: {} as GPUTextureView })
+      .with(vertexLayout, positions)
+      // offsets count from the start of the region
+      .withIndexBuffer(indices, 1, 3);
+
+    pipeline.drawIndexedIndirect(args);
+
+    expect(renderPassEncoder.mock.setVertexBuffer).toHaveBeenCalledWith(0, rawPool, 64, 48);
+    expect(renderPassEncoder.mock.setIndexBuffer).toHaveBeenCalledWith(rawPool, 'uint16', 258, 6);
+    expect(renderPassEncoder.mock.drawIndexedIndirect).toHaveBeenCalledWith(rawPool, 384);
+  });
+
+  it('dispatches with arguments read from a region', ({ root, computePassEncoder }) => {
+    const Args = d.struct({ count: d.u32, dispatch: d.vec3u });
+    const buffer = root.createBuffer(d.arrayOf(Args, 4)).$usage('indirect');
+    const third = tgpu.bufferRegion(buffer, Args, (args) => args[2]);
+    const pipeline = root.createComputePipeline({
+      compute: tgpu.computeFn({ workgroupSize: [1] })(() => {}),
+    });
+
+    pipeline.dispatchWorkgroupsIndirect(
+      third,
+      d.memoryLayoutOf(Args, (args) => args.dispatch),
+    );
+
+    expect(computePassEncoder.mock.dispatchWorkgroupsIndirect).toHaveBeenCalledWith(
+      root.unwrap(buffer),
+      80,
+    );
+    expect(() => pipeline.dispatchWorkgroupsIndirect(third, 24)).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Buffer too small for dispatchWorkgroupsIndirect. Required: 12 bytes at offset 24, but buffer is only 32 bytes.]`,
     );
   });
 });
