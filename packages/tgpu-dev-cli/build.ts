@@ -1,8 +1,8 @@
 import { type PluginItem, type PluginObj, transformAsync, types as t } from '@babel/core';
 import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { glob, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import color from './colors.ts';
 
@@ -23,9 +23,9 @@ export function defineBuildConfig(config: BuildConfig): BuildConfig {
 }
 
 // Resolved by path, as these don't ship type declarations
-const require = createRequire(import.meta.url);
-const presetTypescript = require.resolve('@babel/preset-typescript');
-const pluginReactJsx = require.resolve('@babel/plugin-transform-react-jsx');
+const resolvePath = (specifier: string) => fileURLToPath(import.meta.resolve(specifier));
+const presetTypescript = resolvePath('@babel/preset-typescript');
+const pluginReactJsx = resolvePath('@babel/plugin-transform-react-jsx');
 
 const SRC_FILES = 'src/**/*.{ts,tsx,js}';
 const isTestFile = (path: string) => /\.test\.tsx?$/.test(path);
