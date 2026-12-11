@@ -728,6 +728,28 @@ describe('getEmbeddedTypegpuMetadata', () => {
     });
   });
 
+  describe('parses metadata assigned to function statements', () => {
+    dualTest(
+      `
+        console.log(add(1, 2));
+
+        export function add(a, b) {
+          'use gpu';
+          return a + b + offset;
+        }
+
+        const offset = 1;
+      `,
+      (metadata, expected) => {
+        expect(metadata).toHaveLength(1);
+        expect(metadata[0]?.name).toBe('add');
+        expect(metadata[0]?.function?.ast.params).toStrictEqual(expected[0]?.params);
+        expect(metadata[0]?.function?.ast.body).toStrictEqual(expected[0]?.body);
+        expect([...(metadata[0]?.function?.externals.keys() ?? [])]).toStrictEqual(['offset']);
+      },
+    );
+  });
+
   describe('parses metadata assigned to a shelled function without a use gpu directive', () => {
     const code = `\
       import { tgpu } from 'typegpu';
@@ -782,6 +804,7 @@ describe('recognizes embedded TypeGPU metadata rewritten by other tools', () => 
   // so re-transforming it would throw.
   const fn = `()=>{"use gpu";let a=1,b=2;return a+b}`;
   const meta = `{v:2,name:"fn",ast:{params:[],body:[0,[]]},externals:{}}`;
+  const fnStatement = `function fn(){"use gpu";if(m===null)throw 0;let a=1,b=2;return a+b}`;
 
   const variants: Record<string, string> = {
     'original (??=)': `const fn=/*#__PURE__*/($=>(globalThis.__TYPEGPU_META__??=new WeakMap()).set($.f=${fn},${meta})&&$.f)({});`,
@@ -790,6 +813,10 @@ describe('recognizes embedded TypeGPU metadata rewritten by other tools', () => 
     'babel preset-env (!== null && !== void 0 ?:)': `var fn=function($,_g){return((_g=globalThis.__TYPEGPU_META__)!==null&&_g!==void 0?_g:globalThis.__TYPEGPU_META__=new WeakMap()).set($.f=function(){"use gpu";let a=1,b=2;return a+b},${meta})&&$.f}({});`,
     'computed member access': `const fn=(e=>(globalThis["__TYPEGPU_META__"]??=new WeakMap).set((e.f=(${fn})),${meta})&&e.f)({});`,
     'parenthesized metadata': `const fn=(e=>(globalThis.__TYPEGPU_META__??=new WeakMap).set(e.f=${fn},(${meta}))&&e.f)({});`,
+    'function statement, original': `var m=/*#__PURE__*/(()=>(globalThis.__TYPEGPU_META__??=new WeakMap()).set(fn,${meta}))();${fnStatement}`,
+    'function statement, inlined by a minifier': `var m=(globalThis.__TYPEGPU_META__??=new WeakMap).set(fn,${meta});${fnStatement}`,
+    'function statement, esbuild es2019 (!= null ?:)': `var m=(()=>{var a;return((a=globalThis.__TYPEGPU_META__)!=null?a:globalThis.__TYPEGPU_META__=new WeakMap).set(fn,${meta})})();${fnStatement}`,
+    'function statement, parenthesized reference': `var m=(()=>(globalThis.__TYPEGPU_META__??=new WeakMap).set((fn),${meta}))();${fnStatement}`,
   };
 
   describe.each(Object.entries(variants))('%s', (_label, code) => {

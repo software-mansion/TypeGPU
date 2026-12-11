@@ -334,11 +334,7 @@ describe('[BABEL] auto naming', () => {
     `;
 
     expect(babelTransform(code, { autoNamingEnabled: true })).toMatchInlineSnapshot(`
-      "let myFun3 = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function myFun3() {
-        'use gpu';
-
-        return 0;
-      }, {
+      "var _myFun3_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(myFun3, {
         v: 2,
         name: "myFun3",
         ast: {
@@ -346,7 +342,7 @@ describe('[BABEL] auto naming', () => {
           body: [0, [[10, [5, "0"]]]]
         },
         externals: {}
-      }) && $.f)({});
+      }))();
       const myFun1 = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = () => {
         'use gpu';
 
@@ -372,7 +368,13 @@ describe('[BABEL] auto naming', () => {
           body: [0, [[10, [5, "0"]]]]
         },
         externals: {}
-      }) && $.f)({});"
+      }) && $.f)({});
+      function myFun3() {
+        'use gpu';
+
+        if (_myFun3_meta === null) throw 0;
+        return 0;
+      }"
     `);
   });
 
@@ -885,17 +887,13 @@ describe('[ROLLUP] auto naming', () => {
     `;
 
     expect(await rollupTransform(code, { autoNamingEnabled: true })).toMatchInlineSnapshot(`
-      "let myFun3 = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function myFun3() {
-              'use gpu';
-              return 0;
-            }), {
+      "var _myFun3_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(myFun3, {
           v: 2,
           name: "myFun3",
           ast: {"params":[],"body":[0,[[10,[5,"0"]]]]},
           externals: {}
-        }) && $.f)({}));
-
-      const myFun1 = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (() => {
+        }))();
+            const myFun1 = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (() => {
               'use gpu';
               return 0;
             }), {
@@ -915,7 +913,11 @@ describe('[ROLLUP] auto naming', () => {
           externals: {}
         }) && $.f)({}));
 
-            
+            function myFun3() {
+              'use gpu';
+              if (_myFun3_meta === null) throw 0;
+              return 0;
+            }
 
             console.log(myFun1, myFun2, myFun3);
       "

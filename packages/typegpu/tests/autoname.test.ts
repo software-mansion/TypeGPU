@@ -195,17 +195,17 @@ describe('autonaming', () => {
 
     expect(scope.toString()).toMatchInlineSnapshot(`
       "() => {
-      			let myFun = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function myFun() {
-      				"use gpu";
-      				return 0;
-      			}), {
+      			var _myFun_meta2 = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(myFun, {
           v: 2,
           name: "myFun",
           ast: {"params":[],"body":[0,[[10,[5,"0"]]]]},
           externals: {}
-        }) && $.f)({}));
-
-
+        }))();
+      			function myFun() {
+      				"use gpu";
+      				if (_myFun_meta2 === null) throw 0;
+      				return 0;
+      			}
       			const main = (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(__vite_ssr_import_3__.tgpu.fn([])((/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (() => {
       				myFun();
       			}), {
