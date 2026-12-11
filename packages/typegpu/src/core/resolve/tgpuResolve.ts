@@ -4,7 +4,7 @@ import { getName } from '../../internal.ts';
 import { type ResolutionResult, resolve as resolveImpl } from '../../resolutionCtx.ts';
 import { $internal, $resolve, $soul } from '../../shared/symbols.ts';
 import { isBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
-import { DEV } from '../../shared/env.ts';
+import { DEV } from '#env';
 import { logger } from '../../tgpuLogger.ts';
 import type { ShaderGenerator } from '../../tgsl/shaderGenerator.ts';
 import { isBuffer, type ResolvableObject, type SelfResolvable, type Wgsl } from '../../types.ts';

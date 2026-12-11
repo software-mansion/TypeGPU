@@ -23,7 +23,7 @@ import { invariant, SignatureNotSupportedError, WgslTypeError } from '../errors.
 import { getName } from '../shared/meta.ts';
 import { safeStringify } from '../shared/stringify.ts';
 import { assertExhaustive } from '../shared/utilityTypes.ts';
-import { DEV } from '../shared/env.ts';
+import { DEV } from '#env';
 import { logger } from '../tgpuLogger.ts';
 import type { ResolutionCtx } from '../types.ts';
 import { accessStructProp } from './accessStructProp.ts';

@@ -7,7 +7,7 @@ import { invariant } from '../../errors.ts';
 import { roundUp } from '../../mathUtils.ts';
 import { getName } from '../../shared/meta.ts';
 import { visibilityOf, type TgpuBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
-import { DEV } from '../../shared/env.ts';
+import { DEV } from '#env';
 import { logger } from '../../tgpuLogger.ts';
 import type { ShaderStage } from '../../types.ts';
 

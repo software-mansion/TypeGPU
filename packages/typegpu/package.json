@@ -26,6 +26,13 @@
   "bin": "./bin.mjs",
   "type": "module",
   "sideEffects": false,
+  "imports": {
+    "#env": {
+      "development": "./src/shared/env.dev.ts",
+      "production": "./src/shared/env.prod.ts",
+      "default": "./src/shared/env.ts"
+    }
+  },
   "exports": {
     "./package.json": "./package.json",
     ".": {
@@ -81,6 +88,14 @@
       "./~internal": {
         "types": "./dist/internal.d.ts",
         "default": "./dist/internal.js"
+      }
+    },
+    "imports": {
+      "#env": {
+        "types": "./dist/shared/env.d.ts",
+        "development": "./dist/shared/env.dev.js",
+        "production": "./dist/shared/env.prod.js",
+        "default": "./dist/shared/env.js"
       }
     },
     "linkDirectory": false,

@@ -1,5 +1,5 @@
 import { isMatInstance, isVecInstance } from '../data/wgslTypes.ts';
-import { DEV } from './env.ts';
+import { DEV } from '#env';
 import { logger } from '../tgpuLogger.ts';
 
 export function safeStringify(item: unknown): string {
