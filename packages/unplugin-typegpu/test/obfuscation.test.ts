@@ -289,7 +289,7 @@ describe('plugin obfuscation', () => {
 
       expect(warn.mock.calls).toHaveLength(1);
       expect(warn.mock.calls[0]?.[0]).toMatch(
-        /Cannot obfuscate already transformed functions.*unsupported metadata version 1 \(expected 2\)/,
+        /^\[unplugin-typegpu\] Cannot obfuscate already transformed functions.*unsupported metadata version 1 \(expected 2\)/,
       );
     });
 
@@ -326,7 +326,7 @@ describe('plugin obfuscation', () => {
       expect(reobfuscated).toBe(built);
       expect(warn.mock.calls).toHaveLength(1);
       expect(warn.mock.calls[0]?.[0]).toMatch(
-        /Skipped obfuscation of already transformed functions.*functions built with source maps are not supported yet/,
+        /^\[unplugin-typegpu\] Skipped obfuscation of already transformed functions.*functions built with source maps are not supported yet/,
       );
     });
 
