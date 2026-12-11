@@ -158,10 +158,6 @@ const sidebar = stripFalsy([
     label: 'Advanced',
     items: stripFalsy([
       {
-        label: 'Enabling Features',
-        slug: 'advanced/enabling-features',
-      },
-      {
         label: 'Timing Your Pipelines',
         slug: 'advanced/timestamp-queries',
       },
