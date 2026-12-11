@@ -250,6 +250,23 @@ const declaration = tgpu['~unstable']
 Call `.$uses(...)` at most once on a declaration.
 Use slots or accessors when dependencies need to vary instead of trying to replace that map.
 
+## Type guards
+
+In case you are working values of unknown or imprecise types, TypeGPU provides type guards for most resource types.
+These include `isTexture`, `isTgpuFragmentFn`, `isUsableAsStorage` etc.
+
+```ts twoslash
+import { d, isUsableAsUniform } from 'typegpu';
+import type { TgpuBuffer, TgpuUniform } from 'typegpu';
+// ---cut---
+function asUniform<T extends d.BaseData>(buffer: TgpuBuffer<T>): TgpuUniform<T> {
+  if (!isUsableAsUniform(buffer)) {
+    throw new Error("Expected the buffer to have 'uniform' usage.");
+  }
+  return buffer.as('uniform');
+}
+```
+
 ## Shared resolution namespaces
 
 Each call to `tgpu.resolve` normally creates a fresh naming and memoization scope.
