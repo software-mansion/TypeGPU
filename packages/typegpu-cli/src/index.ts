@@ -39,6 +39,7 @@ Options:
       --template <name>      project template for new projects
       --addons <names>       comma-separated TypeGPU add-ons
       --package-manager <pm> package manager for dependency and skill commands
+      --skip-skills          do not add the TypeGPU agent skill
   -h, --help                 show this help message
 
 Templates:
@@ -53,7 +54,7 @@ ${formatHelpEntries(PACKAGE_MANAGERS)}
 
 const argv = mri(process.argv.slice(2), {
   alias: { e: 'enhance', h: 'help', y: 'yes' },
-  boolean: ['enhance', 'help', 'yes'],
+  boolean: ['enhance', 'help', 'skip-skills', 'yes'],
   string: ['addons', 'package-manager', 'template'],
 });
 
@@ -71,6 +72,7 @@ if (positionals.length > 1) {
 const packageManager = parsePackageManager(argv['package-manager']);
 const commonOptions = {
   nonInteractive: argv.yes === true,
+  skipSkills: argv['skip-skills'] === true,
   addons: parseAddons(argv.addons),
   ...(packageManager ? { packageManager } : {}),
 };

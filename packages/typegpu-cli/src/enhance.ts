@@ -11,7 +11,7 @@ import { askForWebgpuTypes, setupWebgpuTypes } from './steps/webgpu-types.ts';
 import { addTypegpuPkgs, askForPkgs, ensureTypegpu, setupTypegpu } from './steps/typegpu.ts';
 import { askForVite, setupVite } from './steps/vite.ts';
 import { hasDependency } from './utils/pkg.ts';
-import { addAgentSkills, askForAgentSkills } from './steps/skills.ts';
+import { setupAgentSkills } from './steps/skills.ts';
 import { askForAgentRules, writeAgentRules } from './steps/agents.ts';
 import type { EnhanceProjectOptions } from './options.ts';
 
@@ -36,7 +36,7 @@ async function runViteFlow(
   }
 
   await askForAgentRules(cwd, pm, pkg);
-  await askForAgentSkills(pm);
+  await setupAgentSkills(pm, { skipSkills: options?.skipSkills ?? false });
 }
 
 async function runNonInteractiveEnhance(
@@ -50,7 +50,7 @@ async function runNonInteractiveEnhance(
   setupTypegpu(pm, pkg);
   addTypegpuPkgs(pm, pkg, options.addons);
   writeAgentRules(cwd, pm, pkg);
-  addAgentSkills(pm, { nonInteractive: true });
+  await setupAgentSkills(pm, { nonInteractive: true, skipSkills: options.skipSkills ?? false });
 }
 
 export async function enhanceProject(cwd: string, options?: EnhanceProjectOptions) {

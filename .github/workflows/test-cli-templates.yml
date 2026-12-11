@@ -1,0 +1,361 @@
+name: Test CLI templates
+
+# Scaffolds every `@typegpu/cli` template and checks that it installs, passes `check`, builds, type-checks, and that
+# both the production build and the dev server load in headless Chrome (WebGPU on SwiftShader) with no console errors,
+# page errors, WebGPU validation errors or failed requests. See scripts/test-cli-templates.ts.
+#
+#  - `current-code`: uses the CLI and the packages built from THIS checkout (packed into tarballs), so a PR is
+#    tested against its own changes instead of the previous npm release.
+#  - `published`: uses `@typegpu/cli@latest` and whatever npm serves today. Templates use caret ranges without a
+#    lockfile, so third-party releases (vite, next, oxlint, ...) can break a template without any change here.
+#  - `checker-self-test`: plants known bugs in a scaffolded template and requires the checker to FAIL on each.
+#
+# The template list is read from packages/typegpu-cli/templates, so a new template is tested without editing this file.
+#
+# Known limits: only npm is used as the package manager; on hosted runners the canvas texture is replaced by an
+# ordinary texture (presenting a frame kills WebGPU in headless Chrome + SwiftShader), so shaders and pipelines are
+# validated but frames on screen are not; Expo is only installed, checked and type-checked (no browser pass).
+#
+# When the scheduled run fails, the `report` job opens (or comments on) an issue labelled `cli-templates-ci`.
+
+on:
+  pull_request:
+    paths:
+      - 'packages/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'scripts/test-cli-templates.ts'
+      - '.github/workflows/test-cli-templates.yml'
+  # Also on main (two PRs can each pass and still break a template together) and on release, before publishing.
+  push:
+    branches: [main, release]
+    paths:
+      - 'packages/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'scripts/test-cli-templates.ts'
+      - '.github/workflows/test-cli-templates.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '0 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  # The event is part of the key: a queued manual run would otherwise replace a pending scheduled one.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # A manual run must not cancel a scheduled one (a cancelled run would not be reported).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PLAYWRIGHT_VERSION: 1.56.1
+  # Known problems, ignored on purpose until they are fixed: "<template>=[production:|dev:]<regex>" per line (put the
+  # issue link in a comment above it). An entry that matched nothing in a run shows up as a warning on that run.
+  KNOWN_ISSUES: ''
+
+jobs:
+  setup:
+    name: List templates
+    runs-on: ubuntu-latest
+    outputs:
+      templates: ${{ steps.templates.outputs.templates }}
+      self-test: ${{ steps.self-test.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - id: templates
+        run: |
+          templates=$(ls packages/typegpu-cli/templates | sed -n 's/^template-//p' | jq -R . | jq -cs .)
+          echo "templates=$templates" >> "$GITHUB_OUTPUT"
+          echo "templates: $templates"
+
+      # The self-test only exercises the checker, so it runs when the checker changes, on schedule and on demand.
+      # A pull_request checkout is the merge commit, so HEAD^1 is the base branch as it is now; on a push to main
+      # HEAD^1 is the previous main.
+      - id: self-test
+        run: |
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] || [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            if git diff --quiet HEAD^1 HEAD -- scripts/test-cli-templates.ts .github/workflows/test-cli-templates.yml; then
+              run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "self-test: $run"
+
+  pack:
+    name: Build and pack packages
+    # the scheduled run only tests published packages
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # `prepublishOnly` builds each package and prepares the folder that gets published. eslint-plugin-typegpu's
+      # `prepublishOnly` also runs its own test suite (it ignores SKIP_TESTS), which is not what this job checks, so
+      # that package is only built.
+      - name: Build packages
+        run: |
+          SKIP_TESTS=true pnpm run --filter './packages/*' --filter '!eslint-plugin-typegpu' --if-present prepublishOnly --skip-publish-tag-check
+          pnpm --filter eslint-plugin-typegpu run build
+
+      - name: Pack public packages
+        run: |
+          mkdir -p "$RUNNER_TEMP/tarballs"
+          for dir in packages/*/; do
+            private=$(node -p "Boolean(require('./$dir/package.json').private)")
+            if [ "$private" = "true" ]; then continue; fi
+            (cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/tarballs")
+          done
+          ls -la "$RUNNER_TEMP/tarballs"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tarballs
+          path: ${{ runner.temp }}/tarballs/*.tgz
+          retention-days: 3
+
+  current-code:
+    name: ${{ matrix.template }} (current code)
+    needs: [setup, pack]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        template: ${{ fromJSON(needs.setup.outputs.templates) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: tarballs
+          path: ${{ runner.temp }}/tarballs
+
+      - name: Install Playwright (the driver only; Chrome is the one preinstalled on the runner)
+        run: |
+          mkdir -p "$RUNNER_TEMP/browser-tools" && cd "$RUNNER_TEMP/browser-tools"
+          echo '{"name":"browser-tools","private":true}' > package.json
+          npm install --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
+
+      - name: Check ${{ matrix.template }}
+        env:
+          TEMPLATE: ${{ matrix.template }}
+        run: |
+          EXTRA=()
+          # Split on the first `=` only: `read` with IFS='=' would drop a trailing `=` from the pattern
+          while IFS= read -r line; do
+            [[ "$line" == *=* ]] || continue
+            name=${line%%=*}
+            regex=${line#*=}
+            if [ "$name" = "$TEMPLATE" ]; then EXTRA+=("--known-issue=$regex"); fi
+          done <<< "$KNOWN_ISSUES"
+          node scripts/test-cli-templates.ts \
+            --template "$TEMPLATE" \
+            --cli "$(ls "$RUNNER_TEMP"/tarballs/typegpu-cli-*.tgz)" \
+            --tarballs "$RUNNER_TEMP/tarballs" \
+            --work "$RUNNER_TEMP/work" \
+            --browser-tools "$RUNNER_TEMP/browser-tools" \
+            --chrome /usr/bin/google-chrome \
+            --require-browser \
+            "${EXTRA[@]}"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-current-${{ matrix.template }}
+          path: |
+            ${{ runner.temp }}/work/*.log
+            ${{ runner.temp }}/work/*.json
+            ${{ runner.temp }}/work/*.png
+          retention-days: 7
+
+  published:
+    name: ${{ matrix.template }} (published @typegpu/cli)
+    needs: setup
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        template: ${{ fromJSON(needs.setup.outputs.templates) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+
+      - name: Install Playwright (the driver only)
+        run: |
+          mkdir -p "$RUNNER_TEMP/browser-tools" && cd "$RUNNER_TEMP/browser-tools"
+          echo '{"name":"browser-tools","private":true}' > package.json
+          npm install --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
+
+      # A template added since the last release is skipped (not in the published CLI yet).
+      - name: Check ${{ matrix.template }}
+        env:
+          TEMPLATE: ${{ matrix.template }}
+        run: |
+          EXTRA=()
+          # Split on the first `=` only: `read` with IFS='=' would drop a trailing `=` from the pattern
+          while IFS= read -r line; do
+            [[ "$line" == *=* ]] || continue
+            name=${line%%=*}
+            regex=${line#*=}
+            if [ "$name" = "$TEMPLATE" ]; then EXTRA+=("--known-issue=$regex"); fi
+          done <<< "$KNOWN_ISSUES"
+          node scripts/test-cli-templates.ts \
+            --template "$TEMPLATE" \
+            --cli @typegpu/cli@latest \
+            --work "$RUNNER_TEMP/work" \
+            --browser-tools "$RUNNER_TEMP/browser-tools" \
+            --chrome /usr/bin/google-chrome \
+            --require-browser \
+            "${EXTRA[@]}"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-published-${{ matrix.template }}
+          path: |
+            ${{ runner.temp }}/work/*.log
+            ${{ runner.temp }}/work/*.json
+            ${{ runner.temp }}/work/*.png
+          retention-days: 7
+
+  checker-self-test:
+    name: checker self-test (${{ matrix.bug }} must fail)
+    needs: setup
+    if: needs.setup.outputs.self-test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        bug:
+          [
+            console-error,
+            throw-after-init,
+            invalid-wgsl,
+            late-throw,
+            stale-canvas-texture,
+            no-device,
+          ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+
+      - name: Install Playwright (the driver only)
+        run: |
+          mkdir -p "$RUNNER_TEMP/browser-tools" && cd "$RUNNER_TEMP/browser-tools"
+          echo '{"name":"browser-tools","private":true}' > package.json
+          npm install --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
+
+      # Uses the published CLI so that this job does not depend on `pack`. The checker must exit non-zero, and the
+      # failure must come from the browser pass (not from, say, a network problem during install).
+      - name: Plant "${{ matrix.bug }}" and require the checker to fail
+        env:
+          BUG: ${{ matrix.bug }}
+        run: |
+          set +e
+          node scripts/test-cli-templates.ts \
+            --template vite-bare \
+            --cli @typegpu/cli@latest \
+            --work "$RUNNER_TEMP/work" \
+            --browser-tools "$RUNNER_TEMP/browser-tools" \
+            --chrome /usr/bin/google-chrome \
+            --require-browser \
+            --serve production \
+            --inject "$BUG"
+          code=$?
+          set -e
+          if [ "$code" -eq 0 ]; then echo "::error::the checker PASSED with '$BUG' planted"; exit 1; fi
+          # Each planted bug must be reported for its own reason, not just make the browser pass fail somehow.
+          node -e "
+            const expected = {
+              'console-error': 'console.error: injected by --inject',
+              'throw-after-init': 'pageerror: injected after init',
+              'late-throw': 'pageerror: injected late',
+              'invalid-wgsl': 'WebGPU uncapturederror: Error while parsing WGSL',
+              'stale-canvas-texture': 'WebGPU uncapturederror: Destroyed texture',
+              'no-device': 'the app never created a WebGPU device',
+            }[process.env.BUG];
+            const s = JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP + '/work/vite-bare.summary.json', 'utf8'));
+            const failedStep = s.steps.find((x) => !x.ok);
+            const problems = failedStep?.detail?.problems ?? [];
+            console.log('first failing step:', failedStep?.name, problems);
+            if (!expected || !failedStep?.name.startsWith('browser-') || !problems.some((p) => p.startsWith(expected))) {
+              console.error('::error::expected the browser pass to report: ' + expected);
+              process.exit(1);
+            }
+          "
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-selftest-${{ matrix.bug }}
+          path: |
+            ${{ runner.temp }}/work/*.log
+            ${{ runner.temp }}/work/*.json
+            ${{ runner.temp }}/work/*.png
+          retention-days: 7
+
+  # Nobody watches a scheduled run, so a failure files an issue (or adds a comment to the open one).
+  report:
+    name: Report a failed scheduled run
+    # `setup` too: when it fails, the other two are skipped, not failed.
+    needs: [setup, published, checker-self-test]
+    # `cancelled` too: a job that hits its `timeout-minutes` ends as cancelled, not failed. The results are read from
+    # `needs`, because `cancelled()` is only about the whole run. (Cancelling a scheduled run by hand therefore also
+    # files a report.)
+    if: >-
+      always() && github.event_name == 'schedule' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          label=cli-templates-ci
+          gh label create "$label" --color d93f0b --description 'Scheduled CLI template check failed' 2>/dev/null || true
+          body="The scheduled CLI template check did not pass (published templates or the checker self-test): $RUN_URL"
+          open=$(gh issue list --label "$label" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title 'CLI templates: the weekly check failed' --label "$label" --body "$body"
+          fi
