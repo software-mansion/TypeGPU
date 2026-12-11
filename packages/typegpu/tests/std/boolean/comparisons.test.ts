@@ -173,26 +173,23 @@ describe('comparison signatures on the GPU', () => {
 
 describe('comparisons on the CPU', () => {
   it('compare scalars', () => {
-    expect([
-      std.eq(1, 1),
-      std.ne(1, 1),
-      std.lt(1, 2),
-      std.le(2, 2),
-      std.gt(1, 2),
-      std.ge(2, 1),
-    ]).toStrictEqual([true, false, true, true, false, true]);
-    expect([std.eq(true, true), std.ne(true, false)]).toStrictEqual([true, true]);
+    expect(std.eq(1, 1)).toBe(true);
+    expect(std.ne(1, 1)).toBe(false);
+    expect(std.lt(1, 2)).toBe(true);
+    expect(std.le(2, 2)).toBe(true);
+    expect(std.gt(1, 2)).toBe(false);
+    expect(std.ge(2, 1)).toBe(true);
+    expect(std.eq(true, true)).toBe(true);
+    expect(std.ne(true, false)).toBe(true);
   });
 
   it('return false for every ordering involving NaN', () => {
-    expect([
-      std.lt(NaN, 1),
-      std.le(NaN, 1),
-      std.gt(NaN, 1),
-      std.ge(NaN, 1),
-      std.eq(NaN, NaN),
-      std.ne(NaN, NaN),
-    ]).toStrictEqual([false, false, false, false, false, true]);
+    expect(std.lt(NaN, 1)).toBe(false);
+    expect(std.le(NaN, 1)).toBe(false);
+    expect(std.gt(NaN, 1)).toBe(false);
+    expect(std.ge(NaN, 1)).toBe(false);
+    expect(std.eq(NaN, NaN)).toBe(false);
+    expect(std.ne(NaN, NaN)).toBe(true);
   });
 
   it('reject mixing scalars and vectors', () => {
