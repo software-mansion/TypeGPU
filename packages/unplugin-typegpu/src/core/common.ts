@@ -89,9 +89,16 @@ export interface TransformMethods {
    * Associates `ast` with the function at `path` in `globalThis.__TYPEGPU_META__`.
    *
    * Function expressions are wrapped in an expression that registers them as they're created.
+   *
    * Function declarations stay where they are, since their binding is initialized as soon as
-   * the enclosing block is entered. A statement registering them is prepended to that block
-   * instead, so they have metadata even when called before they're declared.
+   * the enclosing block is entered. They're registered at the top of that block instead, so
+   * they have metadata even when called before they're declared.
+   *
+   * The registration is a pure initializer of a variable that the function refers back to.
+   * A bare statement would be a side effect that keeps unused functions from being tree-shaken,
+   * while a variable and a function that only refer to each other get dropped together.
+   * The reference is a guard that never throws, but bundlers and minifiers cannot tell,
+   * so they don't remove it (a bare `_mod_meta;` would get removed, and the registration with it).
    *
    * @example
    * ```ts
@@ -105,10 +112,11 @@ export interface TransformMethods {
    * Should be transformed to:
    *
    * ```ts
-   * (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mod, { ... });
+   * const _mod_meta = /*#__PURE__*\/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mod, { ... }))();
    * const value = mod(13, 10);
    * function mod(a: number, b: number): number {
    *   'use gpu';
+   *   if (!_mod_meta) throw 0;
    *   return a % b;
    * }
    * ```

@@ -106,10 +106,38 @@ function assignMetadata(
     return;
   }
 
-  block.unshiftContainer(
-    'body',
-    t.expressionStatement(setMetadata(t.cloneNode(node.id), metadata)),
+  // const <meta> = /*#__PURE__*/(() => <setMetadata(fn, metadata)>)();
+  const metaId = path.parentPath.scope.generateUidIdentifier(`${node.id.name}_meta`);
+  const fnReference = t.cloneNode(node.id);
+  const registration = t.callExpression(
+    t.arrowFunctionExpression([], setMetadata(fnReference, metadata)),
+    [],
   );
+  t.addComment(registration, 'leading', '#__PURE__');
+
+  const [declarationPath] = block.unshiftContainer(
+    'body',
+    t.variableDeclaration('const', [t.variableDeclarator(metaId, registration)]),
+  );
+
+  // if (!<meta>) throw 0;
+  node.body.body.unshift(
+    t.ifStatement(
+      t.unaryExpression('!', t.cloneNode(metaId)),
+      t.throwStatement(t.numericLiteral(0)),
+    ),
+  );
+
+  // Keeping the scope up to date, so that the function can be recognized as already transformed
+  block.scope.registerDeclaration(declarationPath);
+  declarationPath.traverse({
+    Identifier(idPath) {
+      if (idPath.node === fnReference) {
+        path.parentPath.scope.getBinding(fnReference.name)?.reference(idPath);
+        idPath.stop();
+      }
+    },
+  });
 }
 
 function wrapInAutoName(path: NodePath<t.Expression>, name: string): void {

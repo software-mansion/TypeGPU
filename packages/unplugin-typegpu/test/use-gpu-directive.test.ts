@@ -147,6 +147,70 @@ describe('double transformation', () => {
   });
 });
 
+describe('double transformation of function statements', () => {
+  const code = `\
+    console.log(double(2));
+
+    export function double(a) {
+      'use gpu';
+      return a * 2;
+    }
+  `;
+
+  test('babel', () => {
+    const once = babelTransform(code) ?? '';
+    const twice = babelTransform(once) ?? '';
+
+    expect(twice).toBe(once);
+    expect(twice).toMatchInlineSnapshot(`
+      "const _double_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
+        v: 2,
+        name: "double",
+        ast: {
+          params: [{
+            type: "i",
+            name: "a"
+          }],
+          body: [0, [[10, [1, "a", "*", [5, "2"]]]]]
+        },
+        externals: {}
+      }))();
+      console.log(double(2));
+      export function double(a) {
+        'use gpu';
+
+        if (!_double_meta) throw 0;
+        return __tsover_mul(a, 2);
+      }"
+    `);
+  });
+
+  test('rollup', async () => {
+    const once = await rollupTransform(code);
+    const twice = await rollupTransform(once);
+
+    expect(twice).toBe(once);
+    expect(twice).toMatchInlineSnapshot(`
+      "const _double_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
+          v: 2,
+          name: "double",
+          ast: {"params":[{"type":"i","name":"a"}],"body":[0,[[10,[1,"a","*",[5,"2"]]]]]},
+          externals: {}
+        }))();
+          console.log(double(2));
+
+          function double(a) {
+            'use gpu';
+            if (!_double_meta) throw 0;
+            return __tsover_mul(a, 2);
+          }
+
+      export { double };
+      "
+    `);
+  });
+});
+
 describe('"use gpu" marked arrow function, assigned to a const', () => {
   const code = `\
     /** ADD */
@@ -438,7 +502,7 @@ describe('reassigned marked function statements', () => {
 
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(shader, {
+      "const _shader_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(shader, {
         v: 2,
         name: "shader",
         ast: {
@@ -446,10 +510,11 @@ describe('reassigned marked function statements', () => {
           body: [0, [[10, [5, "1"]]]]
         },
         externals: {}
-      });
+      }))();
       function shader() {
         'use gpu';
 
+        if (!_shader_meta) throw 0;
         return 1;
       }
       shader = () => 2;
@@ -459,14 +524,15 @@ describe('reassigned marked function statements', () => {
 
   test('rollup', async () => {
     expect(await rollupTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(shader, {
+      "const _shader_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(shader, {
           v: 2,
           name: "shader",
           ast: {"params":[],"body":[0,[[10,[5,"1"]]]]},
           externals: {}
-        });
+        }))();
           function shader() {
             'use gpu';
+            if (!_shader_meta) throw 0;
             return 1;
           }
 
@@ -497,7 +563,7 @@ describe('marked function statements', () => {
 
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(addGPU, {
+      "const _addGPU_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(addGPU, {
         v: 2,
         name: "addGPU",
         ast: {
@@ -511,12 +577,13 @@ describe('marked function statements', () => {
           body: [0, [[10, [1, "a", "+", "b"]]]]
         },
         externals: {}
-      });
+      }))();
       /** ADD */
       function addGPU(a, b) {
         'use gpu';
 
         // hello there
+        if (!_addGPU_meta) throw 0;
         return __tsover_add(a, b);
       }
       function addCPU(a, b) {
@@ -528,15 +595,16 @@ describe('marked function statements', () => {
 
   test('rollup', async () => {
     expect(await rollupTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(addGPU, {
+      "const _addGPU_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(addGPU, {
           v: 2,
           name: "addGPU",
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","+","b"]]]]},
           externals: {}
-        });
+        }))();
           /** ADD */
           function addGPU(a, b) {
             'use gpu';
+            if (!_addGPU_meta) throw 0;
             // hello there
             return __tsover_add(a, b);
           }
@@ -780,7 +848,7 @@ describe('hoists global function statements marked with "use gpu"', () => {
 
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
+      "const _mul_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
         v: 2,
         name: "mul",
         ast: {
@@ -794,8 +862,8 @@ describe('hoists global function statements marked with "use gpu"', () => {
           body: [0, [[10, [1, "a", "*", "b"]]]]
         },
         externals: {}
-      });
-      (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
+      }))();
+      const _add_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
         v: 2,
         name: "add",
         ast: {
@@ -809,7 +877,7 @@ describe('hoists global function statements marked with "use gpu"', () => {
           body: [0, [[10, [1, "a", "+", "b"]]]]
         },
         externals: {}
-      });
+      }))();
       console.log(add, mul);
 
       /** ADD */
@@ -817,6 +885,7 @@ describe('hoists global function statements marked with "use gpu"', () => {
       function add(a, b) {
         'use gpu';
 
+        if (!_add_meta) throw 0;
         return __tsover_add(a, b);
       }
 
@@ -825,6 +894,7 @@ describe('hoists global function statements marked with "use gpu"', () => {
       function mul(a, b) {
         'use gpu';
 
+        if (!_mul_meta) throw 0;
         return __tsover_mul(a, b);
       }"
     `);
@@ -832,24 +902,25 @@ describe('hoists global function statements marked with "use gpu"', () => {
 
   test('rollup', async () => {
     expect(await rollupTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
+      "const _add_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
           v: 2,
           name: "add",
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","+","b"]]]]},
           externals: {}
-        });
-      (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
+        }))();
+          const _mul_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
           v: 2,
           name: "mul",
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","*","b"]]]]},
           externals: {}
-        });
+        }))();
           console.log(add, mul);
 
           /** ADD */
           // another comment
           function add(a, b) {
             'use gpu';
+            if (!_add_meta) throw 0;
             return __tsover_add(a, b);
           }
 
@@ -857,6 +928,7 @@ describe('hoists global function statements marked with "use gpu"', () => {
           // another comment
           function mul(a, b) {
             'use gpu';
+            if (!_mul_meta) throw 0;
             return __tsover_mul(a, b);
           }
       "
@@ -877,7 +949,7 @@ describe('hoists function statements marked with "use gpu" that shadow their own
 
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(miter, {
+      "const _miter_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(miter, {
         v: 2,
         name: "miter",
         ast: {
@@ -888,11 +960,12 @@ describe('hoists function statements marked with "use gpu" that shadow their own
           body: [0, [[13, "miter", [1, "a", "*", [5, "2"]]], [10, "miter"]]]
         },
         externals: {}
-      });
+      }))();
       console.log(miter);
       function miter(a) {
         'use gpu';
 
+        if (!_miter_meta) throw 0;
         const miter = __tsover_mul(a, 2);
         return miter;
       }"
@@ -901,16 +974,17 @@ describe('hoists function statements marked with "use gpu" that shadow their own
 
   test('rollup', async () => {
     expect(await rollupTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(miter, {
+      "const _miter_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(miter, {
           v: 2,
           name: "miter",
           ast: {"params":[{"type":"i","name":"a"}],"body":[0,[[13,"miter",[1,"a","*",[5,"2"]]],[10,"miter"]]]},
           externals: {}
-        });
+        }))();
           console.log(miter);
 
           function miter(a) {
             'use gpu';
+            if (!_miter_meta) throw 0;
             const miter = __tsover_mul(a, 2);
             return miter;
           }
@@ -943,7 +1017,7 @@ describe('hoists function statements marked with "use gpu", scoped inside anothe
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
       "export function scope() {
-        (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
+        const _mul_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
           v: 2,
           name: "mul",
           ast: {
@@ -957,8 +1031,8 @@ describe('hoists function statements marked with "use gpu", scoped inside anothe
             body: [0, [[10, [1, "a", "*", "b"]]]]
           },
           externals: {}
-        });
-        (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
+        }))();
+        const _add_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
           v: 2,
           name: "add",
           ast: {
@@ -972,7 +1046,7 @@ describe('hoists function statements marked with "use gpu", scoped inside anothe
             body: [0, [[10, [1, "a", "+", "b"]]]]
           },
           externals: {}
-        });
+        }))();
         console.log(add, mul);
 
         /** ADD */
@@ -980,6 +1054,7 @@ describe('hoists function statements marked with "use gpu", scoped inside anothe
         function add(a, b) {
           'use gpu';
 
+          if (!_add_meta) throw 0;
           return __tsover_add(a, b);
         }
 
@@ -988,6 +1063,7 @@ describe('hoists function statements marked with "use gpu", scoped inside anothe
         function mul(a, b) {
           'use gpu';
 
+          if (!_mul_meta) throw 0;
           return __tsover_mul(a, b);
         }
       }"
@@ -997,24 +1073,25 @@ describe('hoists function statements marked with "use gpu", scoped inside anothe
   test('rollup', async () => {
     expect(await rollupTransform(code)).toMatchInlineSnapshot(`
       "function scope() {
-      (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
+            const _add_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
           v: 2,
           name: "add",
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","+","b"]]]]},
           externals: {}
-        });
-      (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
+        }))();
+            const _mul_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
           v: 2,
           name: "mul",
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","*","b"]]]]},
           externals: {}
-        });
+        }))();
             console.log(add, mul);
 
             /** ADD */
             // another comment
             function add(a, b) {
               'use gpu';
+              if (!_add_meta) throw 0;
               return __tsover_add(a, b);
             }
 
@@ -1022,6 +1099,7 @@ describe('hoists function statements marked with "use gpu", scoped inside anothe
             // another comment
             function mul(a, b) {
               'use gpu';
+              if (!_mul_meta) throw 0;
               return __tsover_mul(a, b);
             }
           }
@@ -1056,7 +1134,7 @@ describe('hoists function statements marked with "use gpu", scoped inside an arr
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
       "export const scope = () => {
-        (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
+        const _mul_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
           v: 2,
           name: "mul",
           ast: {
@@ -1070,8 +1148,8 @@ describe('hoists function statements marked with "use gpu", scoped inside an arr
             body: [0, [[10, [1, "a", "*", "b"]]]]
           },
           externals: {}
-        });
-        (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
+        }))();
+        const _add_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
           v: 2,
           name: "add",
           ast: {
@@ -1085,7 +1163,7 @@ describe('hoists function statements marked with "use gpu", scoped inside an arr
             body: [0, [[10, [1, "a", "+", "b"]]]]
           },
           externals: {}
-        });
+        }))();
         console.log(add, mul);
 
         /** ADD */
@@ -1093,6 +1171,7 @@ describe('hoists function statements marked with "use gpu", scoped inside an arr
         function add(a, b) {
           'use gpu';
 
+          if (!_add_meta) throw 0;
           return __tsover_add(a, b);
         }
 
@@ -1101,6 +1180,7 @@ describe('hoists function statements marked with "use gpu", scoped inside an arr
         function mul(a, b) {
           'use gpu';
 
+          if (!_mul_meta) throw 0;
           return __tsover_mul(a, b);
         }
       };"
@@ -1110,24 +1190,25 @@ describe('hoists function statements marked with "use gpu", scoped inside an arr
   test('rollup', async () => {
     expect(await rollupTransform(code)).toMatchInlineSnapshot(`
       "const scope = () => {
-      (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
+            const _add_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
           v: 2,
           name: "add",
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","+","b"]]]]},
           externals: {}
-        });
-      (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
+        }))();
+            const _mul_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
           v: 2,
           name: "mul",
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","*","b"]]]]},
           externals: {}
-        });
+        }))();
             console.log(add, mul);
 
             /** ADD */
             // another comment
             function add(a, b) {
               'use gpu';
+              if (!_add_meta) throw 0;
               return __tsover_add(a, b);
             }
 
@@ -1135,6 +1216,7 @@ describe('hoists function statements marked with "use gpu", scoped inside an arr
             // another comment
             function mul(a, b) {
               'use gpu';
+              if (!_mul_meta) throw 0;
               return __tsover_mul(a, b);
             }
           };
@@ -1171,7 +1253,7 @@ describe('hoists function statements marked with "use gpu", scoped inside an if 
     expect(babelTransform(code)).toMatchInlineSnapshot(`
       "const c = 1 + 2;
       if (globalThis.YUP) {
-        (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
+        const _mul_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
           v: 2,
           name: "mul",
           ast: {
@@ -1187,8 +1269,8 @@ describe('hoists function statements marked with "use gpu", scoped inside an if 
           externals: {
             "c": () => c
           }
-        });
-        (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
+        }))();
+        const _add_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
           v: 2,
           name: "add",
           ast: {
@@ -1204,7 +1286,7 @@ describe('hoists function statements marked with "use gpu", scoped inside an if 
           externals: {
             "c": () => c
           }
-        });
+        }))();
         console.log(add, mul);
 
         /** ADD */
@@ -1212,6 +1294,7 @@ describe('hoists function statements marked with "use gpu", scoped inside an if 
         function add(a, b) {
           'use gpu';
 
+          if (!_add_meta) throw 0;
           return __tsover_add(__tsover_add(a, b), c);
         }
 
@@ -1220,6 +1303,7 @@ describe('hoists function statements marked with "use gpu", scoped inside an if 
         function mul(a, b) {
           'use gpu';
 
+          if (!_mul_meta) throw 0;
           return __tsover_mul(__tsover_mul(a, b), c);
         }
       }"
@@ -1230,24 +1314,25 @@ describe('hoists function statements marked with "use gpu", scoped inside an if 
     expect(await rollupTransform(code)).toMatchInlineSnapshot(`
       "const c = 1 + 2;
           if (globalThis.YUP) {
-      (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
+            const _add_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
           v: 2,
           name: "add",
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,[1,"a","+","b"],"+","c"]]]]},
           externals: {"c":() => c}
-        });
-      (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
+        }))();
+            const _mul_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
           v: 2,
           name: "mul",
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,[1,"a","*","b"],"*","c"]]]]},
           externals: {"c":() => c}
-        });
+        }))();
             console.log(add, mul);
 
             /** ADD */
             // another comment
             function add(a, b) {
               'use gpu';
+              if (!_add_meta) throw 0;
               return __tsover_add(__tsover_add(a, b), c);
             }
 
@@ -1255,6 +1340,7 @@ describe('hoists function statements marked with "use gpu", scoped inside an if 
             // another comment
             function mul(a, b) {
               'use gpu';
+              if (!_mul_meta) throw 0;
               return __tsover_mul(__tsover_mul(a, b), c);
             }
           }
@@ -1406,7 +1492,7 @@ describe('hoists exported marked function statements', () => {
 
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
+      "const _mul_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
         v: 2,
         name: "mul",
         ast: {
@@ -1420,8 +1506,8 @@ describe('hoists exported marked function statements', () => {
           body: [0, [[10, [1, "a", "*", "b"]]]]
         },
         externals: {}
-      });
-      (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
+      }))();
+      const _add_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
         v: 2,
         name: "add",
         ast: {
@@ -1435,7 +1521,7 @@ describe('hoists exported marked function statements', () => {
           body: [0, [[10, [1, "a", "+", "b"]]]]
         },
         externals: {}
-      });
+      }))();
       console.log(add);
       console.log(mul);
 
@@ -1443,6 +1529,7 @@ describe('hoists exported marked function statements', () => {
       export function add(a, b) {
         'use gpu';
 
+        if (!_add_meta) throw 0;
         return __tsover_add(a, b);
       }
 
@@ -1450,6 +1537,7 @@ describe('hoists exported marked function statements', () => {
       export function mul(a, b) {
         'use gpu';
 
+        if (!_mul_meta) throw 0;
         return __tsover_mul(a, b);
       }"
     `);
@@ -1457,30 +1545,32 @@ describe('hoists exported marked function statements', () => {
 
   test('rollup', async () => {
     expect(await rollupTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
+      "const _add_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
           v: 2,
           name: "add",
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","+","b"]]]]},
           externals: {}
-        });
-      (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
+        }))();
+          const _mul_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(mul, {
           v: 2,
           name: "mul",
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","*","b"]]]]},
           externals: {}
-        });
+        }))();
           console.log(add);
           console.log(mul);
 
           /** ADD */
           function add(a, b) {
             'use gpu';
+            if (!_add_meta) throw 0;
             return __tsover_add(a, b);
           }
 
           /** MUL */
           function mul(a, b) {
             'use gpu';
+            if (!_mul_meta) throw 0;
             return __tsover_mul(a, b);
           }
 
@@ -1503,7 +1593,7 @@ describe('hoists default exported marked function statement', () => {
 
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
+      "const _add_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
         v: 2,
         name: "add",
         ast: {
@@ -1517,13 +1607,14 @@ describe('hoists default exported marked function statement', () => {
           body: [0, [[10, [1, "a", "+", "b"]]]]
         },
         externals: {}
-      });
+      }))();
       console.log(add);
 
       /** ADD */
       export default function add(a, b) {
         'use gpu';
 
+        if (!_add_meta) throw 0;
         return __tsover_add(a, b);
       }"
     `);
@@ -1531,17 +1622,18 @@ describe('hoists default exported marked function statement', () => {
 
   test('rollup', async () => {
     expect(await rollupTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
+      "const _add_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(add, {
           v: 2,
           name: "add",
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","+","b"]]]]},
           externals: {}
-        });
+        }))();
           console.log(add);
 
           /** ADD */
           function add(a, b) {
             'use gpu';
+            if (!_add_meta) throw 0;
             return __tsover_add(a, b);
           }
 
@@ -1563,7 +1655,7 @@ describe('reassigned default exported marked function statement', () => {
 
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(shader, {
+      "const _shader_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(shader, {
         v: 2,
         name: "shader",
         ast: {
@@ -1571,10 +1663,11 @@ describe('reassigned default exported marked function statement', () => {
           body: [0, [[10, [5, "1"]]]]
         },
         externals: {}
-      });
+      }))();
       export default function shader() {
         'use gpu';
 
+        if (!_shader_meta) throw 0;
         return 1;
       }
       shader = () => 2;"
@@ -1583,14 +1676,15 @@ describe('reassigned default exported marked function statement', () => {
 
   test('rollup', async () => {
     expect(await rollupTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(shader, {
+      "const _shader_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(shader, {
           v: 2,
           name: "shader",
           ast: {"params":[],"body":[0,[[10,[5,"1"]]]]},
           externals: {}
-        });
+        }))();
           function shader() {
             'use gpu';
+            if (!_shader_meta) throw 0;
             return 1;
           }
 
@@ -1733,7 +1827,7 @@ describe('anonymous default export marked function statement', () => {
 
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(_default, {
+      "const _default_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(_default, {
         v: 2,
         name: undefined,
         ast: {
@@ -1747,10 +1841,11 @@ describe('anonymous default export marked function statement', () => {
           body: [0, [[10, [1, "a", "+", "b"]]]]
         },
         externals: {}
-      });
+      }))();
       export default function _default(a, b) {
         'use gpu';
 
+        if (!_default_meta) throw 0;
         return __tsover_add(a, b);
       }"
     `);
@@ -1758,14 +1853,15 @@ describe('anonymous default export marked function statement', () => {
 
   test('rollup', async () => {
     expect(await rollupTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(_default, {
+      "const _default_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(_default, {
           v: 2,
           name: undefined,
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","+","b"]]]]},
           externals: {}
-        });
+        }))();
           function _default (a, b) {
             'use gpu';
+            if (!_default_meta) throw 0;
             return __tsover_add(a, b);
           }
 
@@ -1845,7 +1941,7 @@ describe('hoists metadata of function statements below a directive without a sem
       "function scope() {
         'use strict';
 
-        (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
+        const _double_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
           v: 2,
           name: "double",
           ast: {
@@ -1856,11 +1952,12 @@ describe('hoists metadata of function statements below a directive without a sem
             body: [0, [[10, [1, "a", "*", [5, "2"]]]]]
           },
           externals: {}
-        });
+        }))();
         return double(2);
         function double(a) {
           'use gpu';
 
+          if (!_double_meta) throw 0;
           return __tsover_mul(a, 2);
         }
       }
@@ -1871,16 +1968,17 @@ describe('hoists metadata of function statements below a directive without a sem
   test('rollup', async () => {
     expect(await rollupTransform(code)).toMatchInlineSnapshot(`
       "function scope() {
-      (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
+            const _double_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
           v: 2,
           name: "double",
           ast: {"params":[{"type":"i","name":"a"}],"body":[0,[[10,[1,"a","*",[5,"2"]]]]]},
           externals: {}
-        });
+        }))();
             return double(2);
 
             function double(a) {
               'use gpu';
+              if (!_double_meta) throw 0;
               return __tsover_mul(a, 2);
             }
           }
@@ -1935,27 +2033,27 @@ describe('hoists metadata of labelled function statements', () => {
   `;
 
   test('babel', () => {
-    expect(
-      babelTransform(code, undefined, [], [], { sourceType: 'script' }),
-    ).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
-        v: 2,
-        name: "double",
-        ast: {
-          params: [{
-            type: "i",
-            name: "a"
-          }],
-          body: [0, [[10, [1, "a", "*", [5, "2"]]]]]
-        },
-        externals: {}
-      });
-      console.log(double(2));
-      label: function double(a) {
-        'use gpu';
+    expect(babelTransform(code, undefined, [], [], { sourceType: 'script' }))
+      .toMatchInlineSnapshot(`
+        "const _double_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
+          v: 2,
+          name: "double",
+          ast: {
+            params: [{
+              type: "i",
+              name: "a"
+            }],
+            body: [0, [[10, [1, "a", "*", [5, "2"]]]]]
+          },
+          externals: {}
+        }))();
+        console.log(double(2));
+        label: function double(a) {
+          'use gpu';
 
-        return __tsover_mul(a, 2);
-      }"
-    `);
+          if (!_double_meta) throw 0;
+          return __tsover_mul(a, 2);
+        }"
+      `);
   });
 });

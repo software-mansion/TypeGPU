@@ -49,7 +49,7 @@ describe('overloaded function statement', () => {
   `;
 
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "(globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
+      "const _double_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
         v: 2,
         name: "double",
         ast: {
@@ -60,12 +60,13 @@ describe('overloaded function statement', () => {
           body: [0, [[10, [1, "a", "*", [5, "2"]]]]]
         },
         externals: {}
-      });
+      }))();
       console.log(double(2));
       export function double(a: number): number;
       export function double(a: number) {
         'use gpu';
 
+        if (!_double_meta) throw 0;
         return __tsover_mul(a, 2);
       }"
     `);
@@ -87,7 +88,7 @@ describe('function statement inside a namespace', () => {
 
     expect(babelTransform(code)).toMatchInlineSnapshot(`
       "namespace Shaders {
-        (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
+        const _double_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
           v: 2,
           name: "double",
           ast: {
@@ -98,11 +99,12 @@ describe('function statement inside a namespace', () => {
             body: [0, [[10, [1, "a", "*", [5, "2"]]]]]
           },
           externals: {}
-        });
+        }))();
         console.log(double(2));
         export function double(a: number) {
           'use gpu';
 
+          if (!_double_meta) throw 0;
           return __tsover_mul(a, 2);
         }
       }"

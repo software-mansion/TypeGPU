@@ -39,10 +39,11 @@ const metadataMap = '(globalThis.__TYPEGPU_META__ ??= new WeakMap())';
 const fnWrapperTemplate = (fnCode: string, metadata: string) =>
   `(/*#__PURE__*/($ => ${metadataMap}.set($.f = (${fnCode}), ${metadata}) && $.f)({}))`;
 
-// The leading semicolon keeps the statement from being parsed as a call on whatever precedes it
-// (e.g. a 'use strict' directive without a semicolon)
-const metadataStatementTemplate = (fnName: string, metadata: string) =>
-  `;${metadataMap}.set(${fnName}, ${metadata});`;
+// Tied to the function through a guard in its body, see `TransformMethods.assignMetadata`
+const metadataDeclarationTemplate = (metaName: string, fnName: string, metadata: string) =>
+  `const ${metaName} = /*#__PURE__*/(() => ${metadataMap}.set(${fnName}, ${metadata}))();`;
+
+const metadataGuardTemplate = (metaName: string) => `if (!${metaName}) throw 0;`;
 
 function embedJSON(jsValue: unknown) {
   return JSON.stringify(jsValue)
@@ -109,12 +110,22 @@ function assignMetadata(
     return;
   }
 
+  const metaName = path.parentPath.scope.generateUid(`${fnName}_meta`);
+  const source = this.magicString.original;
+
   // Putting it above the comments of the first statement, as they most likely document it
   const firstStatement = block.node.body[0] as t.Statement;
   const insertPos = firstStatement.leadingComments?.[0]?.start ?? firstStatement.start ?? 0;
   this.magicString.appendLeft(
     insertPos,
-    `${metadataStatementTemplate(fnName, metadata)}\n${indentationAt(this.magicString.original, insertPos)}`,
+    `${metadataDeclarationTemplate(metaName, fnName, metadata)}\n${indentationAt(source, insertPos)}`,
+  );
+
+  // Function statements only get here if they have a 'use gpu' directive
+  const directive = node.body.directives.at(-1) as t.Directive;
+  this.magicString.appendLeft(
+    directive.end ?? 0,
+    `\n${indentationAt(source, directive.start ?? 0)}${metadataGuardTemplate(metaName)}`,
   );
 }
 
