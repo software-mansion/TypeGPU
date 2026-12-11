@@ -104,18 +104,35 @@ export function coerceToSnippet(value: unknown): Snippet {
 }
 
 /**
- * Intermediate representation for WGSL array expressions.
+ * Intermediate representation for array expressions.
  * Defers resolution. Stores array elements as snippets so the
  * generator can access them when needed.
  */
 export class ArrayExpression implements SelfResolvable, WithComptimeValue {
   readonly [$internal] = true;
-  readonly type: WgslArray<AnyWgslData>;
+  /**
+   * `undefined` when the elements have no common WGSL type. Such an array cannot be
+   * expressed in WGSL, but it's still a perfectly fine value at comptime.
+   */
+  readonly type: WgslArray<AnyWgslData> | undefined;
+  /**
+   * The elements, converted to the element type of `type` (if there is one).
+   */
   readonly elements: Snippet[];
+  /**
+   * The elements as they were written, before getting converted to a common type.
+   * Conversions follow WGSL rules, which should not leak into values observed at comptime.
+   */
+  readonly #writtenElements: Snippet[];
 
-  constructor(type: WgslArray<AnyWgslData>, elements: Snippet[]) {
+  constructor(
+    type: WgslArray<AnyWgslData> | undefined,
+    elements: Snippet[],
+    writtenElements: Snippet[] = elements,
+  ) {
     this.type = type;
     this.elements = elements;
+    this.#writtenElements = writtenElements;
   }
 
   toString(): string {
@@ -125,7 +142,7 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
   [$comptimeValueOf](): ComptimeValue {
     // The array is known at comptime only if every element is known at comptime
     const values: unknown[] = [];
-    for (const elem of this.elements) {
+    for (const elem of this.#writtenElements) {
       const known = asComptime(elem);
       if (!known) {
         return { comptime: false };
@@ -135,7 +152,22 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
     return { comptime: true, value: values };
   }
 
+  /**
+   * @returns the WGSL type of this array.
+   * @throws if the elements have no common WGSL type, meaning the array cannot be expressed in WGSL.
+   */
+  requireType(): WgslArray<AnyWgslData> {
+    if (!this.type) {
+      throw new WgslTypeError(
+        `Values '[${this.elements.map(stringifySnippet).join(', ')}]' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema`,
+      );
+    }
+    return this.type;
+  }
+
   [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
+    const type = this.requireType();
+
     for (const elem of this.elements) {
       // We check if there are no references among the elements
       if (isStoredInMemory(elem) && !isNaturallyEphemeral(elem.dataType)) {
@@ -147,7 +179,18 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
       }
     }
 
-    return ctx.gen.typeInstantiation(this.type, this.elements);
+    return ctx.gen.typeInstantiation(type, this.elements);
+  }
+}
+
+/**
+ * Array expressions are allowed to exist without a WGSL type, as they can still be used at comptime.
+ * To be called wherever a snippet is required to have a WGSL type, so that such an array
+ * can explain why it does not have one.
+ */
+export function throwIfUntypedArray(snippet: Snippet): void {
+  if (snippet.value instanceof ArrayExpression) {
+    snippet.value.requireType();
   }
 }
 

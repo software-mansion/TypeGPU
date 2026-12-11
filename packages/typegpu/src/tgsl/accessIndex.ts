@@ -39,13 +39,14 @@ export function accessIndex(target: Snippet, indexArg: Snippet | number): Snippe
   const knownIndex = asComptime(index);
   const possibleSideEffects = target.possibleSideEffects || index.possibleSideEffects;
 
+  // array expression, possibly one without a WGSL type
+  if (target.value instanceof ArrayExpression && knownIndex) {
+    return target.value.elements[knownIndex.value as number];
+  }
+
   // array
   if (isWgslArray(target.dataType) || isDisarray(target.dataType)) {
     const elementType = target.dataType.elementType;
-
-    if (target.value instanceof ArrayExpression && knownIndex) {
-      return target.value.elements[knownIndex.value as number];
-    }
 
     const origin = deriveIndexAccessOrigin(target.origin, index.origin);
     const knownTarget = knownIndex && asComptime(target);
