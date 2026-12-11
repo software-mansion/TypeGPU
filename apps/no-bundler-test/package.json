@@ -1,0 +1,14 @@
+{
+  "name": "no-bundler-test",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Loads the packed TypeGPU package in a headless browser through an import map, without a bundler",
+  "type": "module",
+  "scripts": {
+    "test": "node runTest.ts",
+    "test:types": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:types"
+  }
+}
