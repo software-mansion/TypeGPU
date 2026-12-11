@@ -13,7 +13,7 @@ import {
   earlyPruneRegex,
   initPluginState,
   functionVisitor,
-  getBlockScope,
+  getHoistingBlock,
   getOverloadSignatures,
   isTrailingCommentOf,
   checkOpts,
@@ -71,7 +71,7 @@ function assignMetadata(
   }`;
 
   const visibility = t.isFunctionDeclaration(path.node)
-    ? getBlockScope(path as NodePath<t.FunctionDeclaration>)
+    ? getHoistingBlock(path as NodePath<t.FunctionDeclaration>)
     : undefined;
 
   const fnCode = this.slice(path.node);
@@ -81,7 +81,9 @@ function assignMetadata(
   let overloads: NodePath<t.Statement>[] = [];
 
   if (t.isFunctionDeclaration(path.node) && path.node.id) {
-    code = `let ${path.node.id.name} = ${code};\n\n`;
+    // Lexical declarations aren't allowed in single-statement positions, but `var` is
+    const kind = visibility || path.parentPath.isSwitchCase() ? 'let' : 'var';
+    code = `${kind} ${path.node.id.name} = ${code};\n\n`;
     // Rolldown runs plugins before stripping types, so the signatures would redeclare the `let`
     overloads = getOverloadSignatures(path as NodePath<t.FunctionDeclaration>, path.node.id.name);
     for (const overload of overloads) {

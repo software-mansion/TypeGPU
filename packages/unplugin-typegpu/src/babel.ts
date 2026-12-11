@@ -11,7 +11,7 @@ import {
   defaultOptions,
   fallbackSourceTracker,
   functionVisitor,
-  getBlockScope,
+  getHoistingBlock,
   getOverloadSignatures,
   isTrailingCommentOf,
   initPluginState,
@@ -68,7 +68,7 @@ function assignMetadata(
 
   let expression: t.Expression;
   const visibility = t.isFunctionDeclaration(path.node)
-    ? getBlockScope(path as NodePath<t.FunctionDeclaration>)
+    ? getHoistingBlock(path as NodePath<t.FunctionDeclaration>)
     : undefined;
 
   if (t.isFunctionDeclaration(path.node)) {
@@ -104,9 +104,9 @@ function assignMetadata(
   let replacement: t.Node = callExpr;
 
   if (t.isFunctionDeclaration(path.node) && path.node.id) {
-    const declaration = t.variableDeclaration('let', [
-      t.variableDeclarator(path.node.id, callExpr),
-    ]);
+    // Lexical declarations aren't allowed in single-statement positions, but `var` is
+    const kind = visibility || path.parentPath.isSwitchCase() ? 'let' : 'var';
+    const declaration = t.variableDeclaration(kind, [t.variableDeclarator(path.node.id, callExpr)]);
 
     const statement =
       path.parentPath.isExportNamedDeclaration() || path.parentPath.isExportDefaultDeclaration()
