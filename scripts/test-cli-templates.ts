@@ -124,7 +124,20 @@ const opt = (name: Exclude<keyof typeof args, 'known-issue'>) => {
 const flag = (name: keyof typeof args) => args[name] === true;
 
 const template = opt('template') ?? usage('--template is required');
-const cli = opt('cli') ?? usage('--cli is required');
+// `||`, not `??`: an empty value (e.g. from a glob that matched no tarball) must fail here, not later in npm
+const cliArg = opt('cli') || usage('--cli is required');
+// npm installs the CLI from inside the work folder, so a local path has to be made absolute. Package specs such as
+// `@typegpu/cli@latest` and tarball URLs are passed on as is.
+const cliLocalPath = cliArg.startsWith('file:')
+  ? cliArg.slice('file:'.length)
+  : !cliArg.includes('://') &&
+      (/^(\.{1,2}\/|\/)/.test(cliArg) || /\.(tgz|tar\.gz|tar)$/.test(cliArg))
+    ? cliArg
+    : undefined;
+if (cliLocalPath !== undefined && !fs.existsSync(cliLocalPath)) {
+  usage(`--cli ${cliArg} does not exist`);
+}
+const cli = cliLocalPath !== undefined ? path.resolve(cliLocalPath) : cliArg;
 const pm = opt('pm') ?? 'npm';
 const tarballsDir = opt('tarballs');
 const work = path.resolve(opt('work') ?? fs.mkdtempSync(path.join(os.tmpdir(), 'tgpu-tpl-')));
@@ -138,6 +151,8 @@ const settleMs = Number(opt('settle-ms') ?? 10_000);
 if (!Number.isFinite(settleMs) || settleMs < 0)
   usage(`--settle-ms must be a number of milliseconds`);
 const serveModes = (opt('serve') ?? 'production,dev').split(',').filter(Boolean);
+// An empty `--serve` (e.g. from an unset variable) would otherwise skip the browser pass and still pass
+if (serveModes.length === 0) usage('--serve takes production and/or dev, got nothing');
 const unknownModes = serveModes.filter((m) => m !== 'production' && m !== 'dev');
 if (unknownModes.length)
   usage(`--serve takes production and/or dev, got: ${unknownModes.join(', ')}`);

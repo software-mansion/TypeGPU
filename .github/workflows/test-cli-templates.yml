@@ -166,7 +166,11 @@ jobs:
           TEMPLATE: ${{ matrix.template }}
         run: |
           EXTRA=()
-          while IFS='=' read -r name regex; do
+          # Split on the first `=` only: `read` with IFS='=' would drop a trailing `=` from the pattern
+          while IFS= read -r line; do
+            [[ "$line" == *=* ]] || continue
+            name=${line%%=*}
+            regex=${line#*=}
             if [ "$name" = "$TEMPLATE" ]; then EXTRA+=("--known-issue=$regex"); fi
           done <<< "$KNOWN_ISSUES"
           node scripts/test-cli-templates.ts \
@@ -219,7 +223,11 @@ jobs:
           TEMPLATE: ${{ matrix.template }}
         run: |
           EXTRA=()
-          while IFS='=' read -r name regex; do
+          # Split on the first `=` only: `read` with IFS='=' would drop a trailing `=` from the pattern
+          while IFS= read -r line; do
+            [[ "$line" == *=* ]] || continue
+            name=${line%%=*}
+            regex=${line#*=}
             if [ "$name" = "$TEMPLATE" ]; then EXTRA+=("--known-issue=$regex"); fi
           done <<< "$KNOWN_ISSUES"
           node scripts/test-cli-templates.ts \
@@ -345,7 +353,7 @@ jobs:
           label=cli-templates-ci
           gh label create "$label" --color d93f0b --description 'Scheduled CLI template check failed' 2>/dev/null || true
           body="The scheduled CLI template check did not pass (published templates or the checker self-test): $RUN_URL"
-          open=$(gh issue list --label "$label" --state open --json number --jq '.[0].number')
+          open=$(gh issue list --label "$label" --state open --json number --jq '.[0].number // empty')
           if [ -n "$open" ]; then
             gh issue comment "$open" --body "$body"
           else
