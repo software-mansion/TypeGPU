@@ -321,6 +321,14 @@ guardedComputePipeline.dispatchThreads(4);
 Render pipelines require specifying a color attachment for each target.
 The attachments are specified in the same way as in the WebGPU API (but accept both TypeGPU resources and regular WebGPU ones). However, similar to the *targets* argument, multiple targets need to be passed in as a record, with each target identified by name.
 
+For convenience, the `GPUCanvasContext` can be passed directly, instead of calling `context.getCurrentTexture().createView()`.
+
+```ts
+renderPipeline
+  .withColorAttachment({ view: context })
+  .draw(3);
+```
+
 Similarly, when using `withDepthStencil` it is necessary to pass in a depth stencil attachment, via the `withDepthStencilAttachment` method.
 
 ```ts
