@@ -72,6 +72,7 @@ export function SearchableExampleList({
           { name: 'metadata.category', weight: 0.1 },
         ],
         threshold: 0.4,
+        ignoreLocation: true,
       }),
     [tagFilteredExamples],
   );
