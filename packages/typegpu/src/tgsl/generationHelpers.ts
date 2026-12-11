@@ -152,21 +152,12 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
     return { comptime: true, value: values };
   }
 
-  /**
-   * @returns the WGSL type of this array.
-   * @throws if the elements have no common WGSL type, meaning the array cannot be expressed in WGSL.
-   */
-  requireType(): WgslArray<AnyWgslData> {
+  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
     if (!this.type) {
       throw new WgslTypeError(
         `Values '[${this.elements.map(stringifySnippet).join(', ')}]' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema`,
       );
     }
-    return this.type;
-  }
-
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    const type = this.requireType();
 
     for (const elem of this.elements) {
       // We check if there are no references among the elements
@@ -179,19 +170,21 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
       }
     }
 
-    return ctx.gen.typeInstantiation(type, this.elements);
+    return ctx.gen.typeInstantiation(this.type, this.elements);
   }
 }
 
 /**
  * Array expressions are allowed to exist without a WGSL type, as they can still be used at comptime.
- * To be called wherever a snippet is required to have a WGSL type, so that such an array
- * can explain why it does not have one.
+ * Places that require a value to have a WGSL type can use this to give more context in their errors.
+ *
+ * @returns why `value` has no WGSL type, or `undefined` if there is nothing specific to say about it.
  */
-export function throwIfUntypedArray(snippet: Snippet): void {
-  if (snippet.value instanceof ArrayExpression) {
-    snippet.value.requireType();
+export function missingTypeReason(value: unknown): string | undefined {
+  if (value instanceof ArrayExpression && !value.type) {
+    return 'its elements cannot be automatically converted to a common type';
   }
+  return undefined;
 }
 
 export class TemplateLiteralExpression implements WithComptimeValue {

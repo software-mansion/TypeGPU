@@ -211,17 +211,35 @@ describe('comptime', () => {
       helper([1, true]);
     }
 
+    function assigning() {
+      'use gpu';
+      let arr = d.arrayOf(d.f32, 2)();
+      // @ts-expect-error: not an array of numbers
+      arr = [1, true];
+    }
+
     expect(() => tgpu.resolve([returning])).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:returning
-      - fn*:returning(): Values '[1, true]' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema]
+      - fn*:returning(): 'return [1, true];' is invalid, cannot determine WGSL type of '[1, true]', because its elements cannot be automatically converted to a common type
+      -----
+      - Try using or defining a schema that matches your desired value the most, and wrap the value with it: 'return Schema([1, true])'
+      -----]
     `);
     expect(() => tgpu.resolve([passing])).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:passing
-      - fn*:passing(): Values '[1, true]' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema]
+      - fn*:passing(): Passed illegal value '[1, true]' (its elements cannot be automatically converted to a common type) as the #0 argument to helper(...)
+      Shellless functions can only accept arguments representing WGSL resources: constructible WGSL types, d.refs, samplers or texture views.
+      Remember, that arguments such as samplers, texture views, accessors, slots etc. should be dereferenced via '.$' first.]
+    `);
+    expect(() => tgpu.resolve([assigning])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:assigning
+      - fn*:assigning(): Right-hand side '[1, true]' of '=' is of unknown type, because its elements cannot be automatically converted to a common type.]
     `);
   });
 
