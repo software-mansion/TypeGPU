@@ -108,7 +108,9 @@ For a complete list of feature names, consult the [WebGPU specification](https:/
 
 When initializing TypeGPU, include `requiredFeatures` and/or `optionalFeatures` in the `device` descriptor:
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+// ---cut---
 const root = await tgpu.init({
   adapter: {
     powerPreference: 'high-performance',
@@ -117,7 +119,7 @@ const root = await tgpu.init({
     // These features must be supported or initialization will fail
     requiredFeatures: [
       'timestamp-query',
-      'subgroup-operations',
+      'subgroups',
     ],
     // These features will be enabled if available; missing ones are ignored
     optionalFeatures: [
