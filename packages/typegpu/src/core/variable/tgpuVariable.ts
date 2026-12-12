@@ -11,6 +11,7 @@ import { getName, setName } from '../../shared/meta.ts';
 import type { InferGPU } from '../../shared/repr.ts';
 import type { TgpuSoul } from '../../shared/soul.ts';
 import { $gpuValueOf, $internal, $soul } from '../../shared/symbols.ts';
+import { throwGpuOnlyAccess } from '../comptimeAccess.ts';
 
 // ----------
 // Public API
@@ -130,10 +131,14 @@ class TgpuVarImpl<TScope extends VariableScope, TDataType extends BaseData> impl
         },
         normalMode: {
           get() {
-            throw new IllegalVarAccessError(
-              isInsideTgpuFn()
-                ? `Cannot access variable '${getName(this) ?? '<unnamed>'}'. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call`
-                : 'TypeGPU variables are inaccessible during normal JS execution',
+            throwGpuOnlyAccess(
+              this,
+              () =>
+                new IllegalVarAccessError(
+                  isInsideTgpuFn()
+                    ? `Cannot access variable '${getName(this) ?? '<unnamed>'}'. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call`
+                    : 'TypeGPU variables are inaccessible during normal JS execution',
+                ),
             );
           },
           set(_value) {

@@ -6,6 +6,8 @@ import { makeResolvable } from '../../tgsl/makeResolvable.ts';
 import type { InferGPU } from '../../shared/repr.ts';
 import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
 import { type ExternalMap, replaceExternalsInWgsl } from '../resolve/externals.ts';
+import { GpuOnlyAccessError } from '../../errors.ts';
+import { throwGpuOnlyAccess } from '../comptimeAccess.ts';
 
 // ----------
 // Public API
@@ -123,7 +125,10 @@ class TgpuRawCodeSnippetImpl<TDataType extends BaseData> implements TgpuRawCodeS
         },
         normalMode: {
           get() {
-            throw new Error('Raw code snippets can only be used on the GPU.');
+            throwGpuOnlyAccess(
+              this,
+              () => new GpuOnlyAccessError('Raw code snippets can only be used on the GPU.'),
+            );
           },
         },
       },

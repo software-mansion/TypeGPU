@@ -25,6 +25,7 @@ import type { TgpuSoul } from '../../shared/soul.ts';
 import { $gpuValueOf, $internal, $soul, isMarkedInternal } from '../../shared/symbols.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
+import { throwGpuOnlyAccess } from '../comptimeAccess.ts';
 
 // ----------
 // Public API
@@ -214,10 +215,14 @@ class TgpuImmediateVarImpl<TDataType extends BaseData> implements TgpuImmediateV
         },
         normalMode: {
           get() {
-            throw new IllegalVarAccessError(
-              isInsideTgpuFn()
-                ? `Cannot access immediate variable '${getName(this) ?? '<unnamed>'}'. TypeGPU functions that depend on GPU resources need to be part of a compute dispatch or draw call`
-                : 'Immediate variables are inaccessible during normal JS execution',
+            throwGpuOnlyAccess(
+              this,
+              () =>
+                new IllegalVarAccessError(
+                  isInsideTgpuFn()
+                    ? `Cannot access immediate variable '${getName(this) ?? '<unnamed>'}'. TypeGPU functions that depend on GPU resources need to be part of a compute dispatch or draw call`
+                    : 'Immediate variables are inaccessible during normal JS execution',
+                ),
             );
           },
         },
