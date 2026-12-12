@@ -11,9 +11,11 @@ import {
   type F16,
   type F32,
   type I32,
+  isAtomic,
   isMat,
   isPtr,
   isVec,
+  isWgslArray,
   isWgslStruct,
   type Ptr,
   type U32,
@@ -96,6 +98,45 @@ function getAutoConversionRank(src: BaseData, dest: BaseData): ConversionRankInf
   }
 
   return INFINITE_RANK;
+}
+
+/**
+ * Arrays are never converted automatically, so a value of one array type can only be used
+ * where an array of the same element type and length is expected. Pointers are looked through,
+ * since referencing and dereferencing do not change the array type.
+ */
+function assertArrayTypesMatch(src: BaseData, dest: BaseData) {
+  const unwrap = (type: BaseData) => {
+    const trueType = undecorate(type);
+    return isPtr(trueType) ? undecorate(trueType.inner) : trueType;
+  };
+  const srcArray = unwrap(src);
+  const destArray = unwrap(dest);
+
+  if (isWgslArray(srcArray) && isWgslArray(destArray) && !arrayTypesMatch(srcArray, destArray)) {
+    throw new WgslTypeError(
+      `Cannot convert a value of type '${String(srcArray)}' to '${String(destArray)}'. Arrays of different element types or lengths are not converted automatically.`,
+    );
+  }
+}
+
+function arrayTypesMatch(src: BaseData, dest: BaseData): boolean {
+  const trueSrc = undecorate(src);
+  const trueDst = undecorate(dest);
+
+  if (isWgslArray(trueSrc) && isWgslArray(trueDst)) {
+    return (
+      trueSrc.elementCount === trueDst.elementCount &&
+      arrayTypesMatch(trueSrc.elementType, trueDst.elementType)
+    );
+  }
+
+  if (isAtomic(trueSrc) && isAtomic(trueDst)) {
+    return trueSrc.inner.type === trueDst.inner.type;
+  }
+
+  const conversion = getAutoConversionRank(trueSrc, trueDst);
+  return conversion.rank === 0 && conversion.action === 'none';
 }
 
 function fitsBufferParameter(src: WgslBuffer, dest: WgslBuffer): boolean {
@@ -445,6 +486,12 @@ export function convertToCommonType<T extends Snippet[]>(
     !(Array.isArray(restrictTo) && restrictTo.length === 0),
     "Internal error, expected 'restrictTo' to not be an empty array.",
   );
+
+  if (restrictTo?.length === 1) {
+    for (const type of types) {
+      assertArrayTypesMatch(type as BaseData, restrictTo[0] as BaseData);
+    }
+  }
 
   const conversion = getBestConversion(types as BaseData[], restrictTo);
   if (!conversion) {
