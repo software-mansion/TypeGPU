@@ -117,10 +117,10 @@ describe('buffer region IO', () => {
 
   it('rejects writes that do not start and end at a multiple of 4 bytes', ({ root }) => {
     const buffer = root.createBuffer(d.arrayOf(d.f16, 5)).$usage('storage').$name('halves');
+    const second = tgpu.bufferRegion(buffer, d.f16, (halves) => halves[1]);
 
-    expect(() =>
-      tgpu.bufferRegion(buffer, d.f16, (halves) => halves[1]).write(1),
-    ).toThrowErrorMatchingInlineSnapshot(
+    expect(() => second.clear()).toThrow('Cannot write to bytes 2-4');
+    expect(() => second.write(1)).toThrowErrorMatchingInlineSnapshot(
       `[Error: Cannot write to bytes 2-4 of buffer 'halves'. WebGPU requires writes to start and end at a multiple of 4 bytes. Align the range to 4 bytes, write the whole buffer, or use 4-byte elements (e.g. d.u32 instead of d.u16).]`,
     );
     // a region that ends the buffer covers its trailing padding
