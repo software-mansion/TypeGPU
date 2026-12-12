@@ -12,16 +12,71 @@ export interface SourceFile {
   isEntry?: boolean;
 }
 
-export type FileMap = Record<
-  string,
-  | {
-      content: string;
+/**
+ * File contents keyed by absolute path, e.g. `/index.ts` or `/node_modules/typegpu/src/index.js`.
+ */
+export type FileMap = Record<string, string>;
+
+type PackageExports = string | null | { [key: string]: PackageExports };
+
+const EXPORT_CONDITIONS = new Set(['browser', 'import', 'default']);
+
+function pickExportTarget(entry: PackageExports | undefined): string | undefined {
+  if (typeof entry === 'string') {
+    return entry;
+  }
+  if (!entry) {
+    return undefined;
+  }
+  // Like Node, use the first key (in object order) that is an active condition
+  for (const [condition, value] of Object.entries(entry)) {
+    if (EXPORT_CONDITIONS.has(condition)) {
+      const target = pickExportTarget(value);
+      if (target) {
+        return target;
+      }
     }
-  | {
-      reroute: string;
-    }
-  | undefined
->;
+  }
+  return undefined;
+}
+
+/**
+ * Resolves a bare specifier like `typegpu/std` against `/node_modules/<package>/package.json`.
+ * Supports `exports` without subpath patterns, falling back to `module`/`main`.
+ */
+function resolvePackageImport(files: FileMap, specifier: string): string | undefined {
+  const segments = specifier.split('/');
+  const nameLength = specifier.startsWith('@') ? 2 : 1;
+  const packageDir = `/node_modules/${segments.slice(0, nameLength).join('/')}`;
+  const subpath = ['.', ...segments.slice(nameLength)].join('/');
+
+  const packageJson = files[`${packageDir}/package.json`];
+  if (packageJson === undefined) {
+    return undefined;
+  }
+
+  const { exports, module, main } = JSON.parse(packageJson) as {
+    exports?: PackageExports;
+    module?: string;
+    main?: string;
+  };
+
+  let target: string | undefined;
+  if (exports === undefined) {
+    target = subpath === '.' ? (module ?? main ?? 'index.js') : subpath;
+  } else if (
+    typeof exports === 'object' &&
+    exports !== null &&
+    Object.keys(exports).some((key) => key.startsWith('.'))
+  ) {
+    target = pickExportTarget(exports[subpath]);
+  } else if (subpath === '.') {
+    // `"exports": "./index.js"` and `"exports": { "import": ... }` describe the package root
+    target = pickExportTarget(exports);
+  }
+
+  return target === undefined ? undefined : join(packageDir, target);
+}
 
 export async function bundle(
   files: FileMap,
@@ -49,26 +104,16 @@ export async function bundle(
       {
         name: 'virtual-fs',
         resolveId(source, importer) {
-          const id = source[0] === '.' ? join(importer || '/', '..', source) : source;
-
-          if (files[id] && 'reroute' in files[id]) {
-            // Rerouting
-            return files[id].reroute;
+          if (source[0] === '.') {
+            return join(importer || '/', '..', source);
           }
-
-          return id;
+          if (source[0] === '/') {
+            return source;
+          }
+          return resolvePackageImport(files, source);
         },
         load(id) {
-          if (!files[id]) {
-            return;
-          }
-
-          if ('reroute' in files[id]) {
-            // Reroutes are supposed to be resolved in `resolveId`
-            throw new Error(`Unresolved reroute for ${id}`);
-          }
-
-          return files[id].content;
+          return files[id];
         },
       },
       ...(Array.isArray(config?.plugins) ? config.plugins : [config?.plugins].filter(Boolean)),

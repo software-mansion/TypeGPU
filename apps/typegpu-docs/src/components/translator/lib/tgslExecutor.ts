@@ -1,7 +1,7 @@
-import { mapValues, pipe } from 'remeda';
+import { mapKeys } from 'remeda';
 import rolldownPlugin from 'unplugin-typegpu/rolldown-browser';
 import { bundle } from './rolldown.ts';
-import type { SandboxModuleDefinition } from '../../../utils/examples/sandboxModules.ts';
+import type { SandboxFiles } from '../../../utils/examples/sandboxFiles.ts';
 
 const moduleImports = {
   'typed-binary': 'https://esm.sh/typed-binary@latest',
@@ -12,24 +12,19 @@ type TgslModule = Record<string, unknown>;
 
 async function executeTgslModule(
   tgslCode: string,
-  sandboxModules: Record<string, SandboxModuleDefinition>,
+  sandboxFiles: SandboxFiles,
 ): Promise<TgslModule> {
   const result = await bundle(
     {
-      ...pipe(
-        sandboxModules,
-        mapValues((val) => val.import),
-      ),
-      '/shader.ts': { content: tgslCode },
-      '/index.ts': {
-        content: `
-          import { tgpu } from 'typegpu';
-          import * as exports from './shader.ts';
+      ...mapKeys(sandboxFiles, (path) => `/${path}`),
+      '/shader.ts': tgslCode,
+      '/index.ts': `
+        import { tgpu } from 'typegpu';
+        import * as exports from './shader.ts';
 
-          const shaderCode = tgpu.resolve(Object.values(exports));
-          export default shaderCode;
-        `,
-      },
+        const shaderCode = tgpu.resolve(Object.values(exports));
+        export default shaderCode;
+      `,
     },
     ['./index.ts'],
     {
@@ -61,10 +56,10 @@ async function executeTgslModule(
 
 export async function executeTgslCode(
   tgslCode: string,
-  sandboxModules: Record<string, SandboxModuleDefinition>,
+  sandboxFiles: SandboxFiles,
 ): Promise<string> {
   try {
-    const shaderCode = await executeTgslModule(tgslCode, sandboxModules);
+    const shaderCode = await executeTgslModule(tgslCode, sandboxFiles);
     return shaderCode.default as string;
   } catch (error) {
     console.error(error);

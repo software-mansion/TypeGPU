@@ -1,7 +1,6 @@
-import { entries, filter, fromEntries, isTruthy, map, pipe } from 'remeda';
 import type { Monaco } from '@monaco-editor/react';
-import type { SandboxModuleDefinition } from '../../../utils/examples/sandboxModules.ts';
-import { tsnotoverCompilerOptions } from '../../../utils/liveEditor/embeddedTypeScript.ts';
+import type { SandboxFiles } from '../../../utils/examples/sandboxFiles.ts';
+import { setupEmbeddedTypeScript } from '../../../utils/liveEditor/setupEmbeddedTypeScript.ts';
 
 export const LANGUAGE_MAP: Record<string, string> = {
   wgsl: 'wgsl',
@@ -37,35 +36,5 @@ export const readOnlyEditorOptions = {
   readOnly: true,
 };
 
-export const setupMonacoEditor =
-  (sandboxModules: Record<string, SandboxModuleDefinition>) => (monaco: Monaco) => {
-    const tsDefaults = monaco?.languages.typescript.typescriptDefaults;
-    const sandboxModulesEntries = entries(sandboxModules);
-
-    const reroutes = pipe(
-      sandboxModulesEntries,
-      map(([key, moduleDef]) => {
-        if ('reroute' in moduleDef.typeDef) {
-          return [key, [moduleDef.typeDef.reroute]] as [string, string[]];
-        }
-        return null;
-      }),
-      filter(isTruthy),
-      fromEntries(),
-    );
-
-    for (const [moduleKey, moduleDef] of sandboxModulesEntries) {
-      if ('content' in moduleDef.typeDef) {
-        tsDefaults.addExtraLib(moduleDef.typeDef.content, moduleDef.typeDef.filename);
-
-        if (moduleDef.typeDef.filename && moduleDef.typeDef.filename !== moduleKey) {
-          reroutes[moduleKey] = [...(reroutes[moduleKey] ?? []), moduleDef.typeDef.filename];
-        }
-      }
-    }
-
-    tsDefaults.setCompilerOptions({
-      ...tsnotoverCompilerOptions,
-      paths: reroutes,
-    });
-  };
+export const setupMonacoEditor = (sandboxFiles: SandboxFiles) => (monaco: Monaco) =>
+  setupEmbeddedTypeScript(monaco, sandboxFiles, { tsover: false });
