@@ -423,7 +423,8 @@ class WebGLWithBinding {
   }
 
   createRenderPipeline(descriptor: TgpuRenderPipeline.Descriptor): TgpuWebGLRenderPipeline {
-    return this.#compile(this.#builder.createRenderPipeline(descriptor));
+    const fakePipeline = this.#builder.createRenderPipeline(descriptor);
+    return this.#compile(fakePipeline);
   }
 
   createComputePipeline(): never {
