@@ -9,6 +9,7 @@ import { getName, setName } from '../../shared/meta.ts';
 import type { Infer, InferInput, InferPatch, MemIdentity } from '../../shared/repr.ts';
 import { $internal, $soul } from '../../shared/symbols.ts';
 import type { TgpuCommandEncoder } from '../commandEncoder/commandEncoder.ts';
+import type { ValidateBufferSchema } from '../root/rootTypes.ts';
 import type { BufferWriteOptions, TgpuBuffer } from './buffer.ts';
 import {
   isBufferRegion,
@@ -40,7 +41,7 @@ import {
  */
 export function bufferRegion<TBuffer extends TgpuBuffer<BaseData>, TRegion extends AnyWgslData>(
   buffer: TBuffer,
-  schema: TRegion,
+  schema: ValidateBufferSchema<TRegion>,
   accessor: (data: Infer<TBuffer['dataType']>) => NoInfer<RegionAccessorResult<TRegion>>,
 ): TgpuBufferRegion<TRegion>;
 /**
@@ -55,7 +56,7 @@ export function bufferRegion<TBuffer extends TgpuBuffer<BaseData>, TRegion exten
  */
 export function bufferRegion<TBuffer extends TgpuBuffer<BaseData>, TRegion extends AnyData>(
   buffer: TBuffer,
-  schema: TRegion,
+  schema: ValidateBufferSchema<TRegion>,
   options?: BufferRegionOptions,
 ): TgpuBufferRegion<TRegion>;
 export function bufferRegion(
