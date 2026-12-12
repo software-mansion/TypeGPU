@@ -31,10 +31,10 @@ const DEV = import.meta.env.DEV;
  * Pages that need cross-origin isolation. See `COI_PATHS` in `public/coi-serviceworker.js` for why each is here.
  * Keep the two in sync.
  */
-const COI_PATHS = ['/TypeGPU/translator', '/TypeGPU/benchmark', '/TypeGPU/examples'];
+const COI_PATHS = ['/TypeGPU/benchmark', '/TypeGPU/examples'];
 
 /**
- * Required for '@rolldown/browser' to work in dev mode.
+ * Serves cross-origin isolation headers in dev mode.
  * Since the service worker is hosted on the /TypeGPU path,
  * fetches from /@fs/ fail due to CORS. This fixes that.
  *
@@ -320,13 +320,6 @@ export default defineConfig({
       // React islands and their Radix dependencies must share one dispatcher.
       dedupe: ['react', 'react-dom'],
     },
-    define: {
-      // Required for '@rolldown/browser' to work.
-      'process.env.NODE_DEBUG_NATIVE': '""',
-    },
-    optimizeDeps: {
-      exclude: ['@rolldown/browser'],
-    },
     // Allowing query params, for invalidation
     plugins: [
       crossOriginIsolationHeaders(),
@@ -345,8 +338,12 @@ export default defineConfig({
         },
       },
     ],
+    worker: {
+      // Worker builds do not inherit the main bundle's TypeGPU transform.
+      plugins: () => [typegpu({ include: [/\.m?[jt]sx?/] })],
+    },
     ssr: {
-      noExternal: ['wgsl-wasm-transpiler-bundler', '@rolldown/browser'],
+      noExternal: ['wgsl-wasm-transpiler-bundler'],
     },
   },
   integrations: [

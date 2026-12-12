@@ -1,0 +1,1185 @@
+/* Registered so callers can fade their colours smoothly, see `.call-frame`. */
+@property --ink {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --muted {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --line {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --accent {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --tint {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --green {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+@property --green-tint {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+.explorer {
+  --surface: #fff;
+  --canvas: #f8f9ff;
+  --ink: #252b40;
+  --muted: #69728a;
+  --line: #dfe3ef;
+  --accent: #6544d5;
+  --tint: #f0ecff;
+  --green: #247b68;
+  --green-tint: #eff9f5;
+  --caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2369728a' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  /* Finished code is highlighted in these (see `highlight.ts`), staying close to its green. */
+  --code-number: #a4532a;
+  --code-foreground: var(--green);
+  --code-token-keyword: var(--accent);
+  --code-token-function: color-mix(in srgb, var(--green) 60%, var(--ink));
+  --code-token-parameter: var(--ink);
+  --code-token-constant: var(--code-number);
+  --code-token-string: var(--code-number);
+  --code-token-string-expression: var(--code-number);
+  --code-token-comment: var(--muted);
+  --code-token-punctuation: color-mix(in srgb, var(--green) 55%, var(--muted));
+  --code-token-link: var(--accent);
+  color: var(--ink);
+  background: var(--canvas);
+  height: calc(100dvh - 80px);
+  min-height: 560px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 24px clamp(16px, 3vw, 50px) 28px;
+  font-family: Aeonik, sans-serif;
+}
+[data-theme='dark'] .explorer {
+  --surface: #232736;
+  --canvas: #1b1f2c;
+  --ink: #edf0fc;
+  --muted: #a5aec5;
+  --line: #383e53;
+  --accent: #baa6ff;
+  --tint: #39304f;
+  --green: #83d7bb;
+  --green-tint: #243c39;
+  --code-number: #f0b08a;
+  --caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23a5aec5' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.explorer-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  margin-bottom: 20px;
+}
+.explorer h1 {
+  font-size: 30px;
+  font-weight: 500;
+  letter-spacing: -1px;
+  line-height: 1.2;
+  margin: 0 0 8px;
+}
+.explorer-heading p {
+  font-size: 15px;
+  color: var(--muted);
+  margin: 0;
+}
+.explorer button,
+.explorer select {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.explorer button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 7px 9px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.explorer button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.explorer button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.explorer :is(button, select, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.explorer .run-button {
+  background: var(--ink);
+  color: var(--surface);
+  padding: 10px 14px;
+  border-color: var(--ink);
+  flex-shrink: 0;
+}
+.run-button kbd {
+  font-size: 11px;
+  margin-left: 8px;
+  opacity: 0.6;
+}
+
+/* Two columns that fill the viewport: input on the left, output on the right. */
+.explorer-workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+}
+.explorer-panel {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--surface);
+  overflow: hidden;
+}
+.panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 50px;
+  padding: 0 12px 0 17px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.explorer .panel-heading h2 {
+  margin: 0 auto 0 0;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1;
+}
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.panel-body > * {
+  flex: 1;
+  min-height: 0;
+}
+.muted {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.segmented {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.explorer .segmented button {
+  font:
+    11px 'JetBrains Mono',
+    monospace;
+  border-color: transparent;
+  background: transparent;
+  padding: 5px 8px;
+}
+.explorer .segmented button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.heading-select {
+  appearance: none;
+  /* Our own caret, so it sits a comfortable distance from the edge in every browser. */
+  background: var(--caret) no-repeat right 10px center / 10px 6px var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 6px 30px 6px 10px;
+  color: var(--ink);
+  font-size: 12px;
+  max-width: 180px;
+  text-overflow: ellipsis;
+}
+.view-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px 0 6px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.view-tabs {
+  display: flex;
+  align-self: stretch;
+  overflow-x: auto;
+}
+.explorer .view-tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 0 11px;
+  white-space: nowrap;
+}
+.explorer .view-tabs button:hover {
+  color: var(--ink);
+}
+.explorer .view-tabs button[aria-selected='true'] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+.view-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.explorer .icon-button {
+  padding: 6px;
+}
+.explorer .monaco-editor,
+.explorer .overflow-guard {
+  border-radius: 0;
+}
+.explorer pre {
+  margin: 0;
+  font:
+    12px/1.75 'JetBrains Mono',
+    monospace;
+  tab-size: 2;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.explorer code {
+  font-family: 'JetBrains Mono', monospace;
+}
+.shader-output,
+.compile-error {
+  overflow: auto;
+  padding: 20px;
+  box-sizing: border-box;
+}
+.explorer .compile-error {
+  color: #db635c;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.panel-footnote {
+  border-top: 1px solid var(--line);
+  padding: 10px 17px;
+  font-size: 11px;
+  min-height: 37px;
+  box-sizing: border-box;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.panel-empty {
+  display: grid;
+  place-content: center;
+  padding: 28px;
+  box-sizing: border-box;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+/* Resolution trace: timeline on top, code in the middle, inspector docked at the bottom. */
+.trace-view {
+  display: flex;
+  flex-direction: column;
+}
+.timeline-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 12px;
+  flex-shrink: 0;
+}
+.explorer .timeline-controls button {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  flex-shrink: 0;
+}
+.timeline-controls input {
+  flex: 1;
+  min-width: 40px;
+  margin: 0 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.step-count {
+  color: var(--muted);
+  font:
+    11px 'JetBrains Mono',
+    monospace;
+  min-width: 65px;
+  text-align: right;
+}
+
+/* Code trace: the TypeScript source, rewritten into shader code as resolution goes on. */
+.code-trace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.code-trace-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 17px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.code-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.code-legend > span::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  vertical-align: -1px;
+  border: 1px solid var(--line);
+}
+.code-legend .resolved::before {
+  background: var(--green-tint);
+  border-color: var(--green);
+}
+.code-legend .comptime::before {
+  border: 1px dotted var(--accent);
+}
+.code-trace-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.code-trace-stack {
+  position: relative;
+  /* The theme's colours at full strength, for callers to fade from. */
+  --ink-full: var(--ink);
+  --muted-full: var(--muted);
+  --line-full: var(--line);
+  --accent-full: var(--accent);
+  --tint-full: var(--tint);
+  --green-full: var(--green);
+  --green-tint-full: var(--green-tint);
+  display: inline-block;
+  min-width: 100%;
+}
+.code-trace-content {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  padding: 20px 24px 28px;
+  background: var(--surface);
+}
+/* Callers wait below the focused function, greyed out, nearest first. */
+.call-frame {
+  padding: 12px 24px 16px;
+  border-top: 1px dashed var(--line);
+  cursor: pointer;
+  /*
+   * Callers are dimmed by mixing their colours into the background rather than with opacity,
+   * which would also dim the call site. That one stays at full strength, see `.calling`.
+   */
+  --ink: color-mix(in srgb, var(--ink-full) 40%, var(--surface));
+  --muted: color-mix(in srgb, var(--muted-full) 40%, var(--surface));
+  --line: color-mix(in srgb, var(--line-full) 40%, var(--surface));
+  --accent: color-mix(in srgb, var(--accent-full) 40%, var(--surface));
+  --tint: color-mix(in srgb, var(--tint-full) 40%, var(--surface));
+  --green: color-mix(in srgb, var(--green-full) 40%, var(--surface));
+  --green-tint: color-mix(in srgb, var(--green-tint-full) 40%, var(--surface));
+  transition:
+    --ink 420ms ease-in-out,
+    --muted 420ms ease-in-out,
+    --line 420ms ease-in-out,
+    --accent 420ms ease-in-out,
+    --tint 420ms ease-in-out,
+    --green 420ms ease-in-out,
+    --green-tint 420ms ease-in-out;
+}
+.call-frame .code-trace-source {
+  color: var(--ink);
+}
+/* Full strength while the call site pulses, on hover, and for the call being waited on. */
+.call-frame.holding,
+.call-frame:hover,
+.call-frame:focus-visible,
+.call-frame .code-node.calling {
+  --ink: var(--ink-full);
+  --muted: var(--muted-full);
+  --line: var(--line-full);
+  --accent: var(--accent-full);
+  --tint: var(--tint-full);
+  --green: var(--green-full);
+  --green-tint: var(--green-tint-full);
+  outline: none;
+}
+.call-frame .code-node.calling {
+  color: var(--ink);
+  outline: 1px solid var(--accent);
+}
+.call-frame .code-node {
+  cursor: inherit;
+}
+.call-frame-label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.code-node.calling {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+/*
+ * A function that just returned, fading out as its caller slides back up. It stays behind the
+ * caller, so the caller is seen arriving rather than appearing once the function has faded.
+ */
+.frame-ghost {
+  position: absolute;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+/*
+ * Clouds stay on one row and widen the view instead of wrapping. Wrapping would make them
+ * reflow whenever the code's width changes between steps, which is hard to follow.
+ */
+.resources {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
+  margin-bottom: 40px;
+}
+/*
+ * The shader's declarations so far, as a stack of small tiles of code over the clouds. Each is
+ * a page of real code, too small to read, which opens in full when clicked.
+ */
+.declarations {
+  display: flex;
+  align-items: flex-end;
+  height: 46px;
+  margin-bottom: 14px;
+  padding-top: 8px;
+}
+.explorer .declaration-tile {
+  position: relative;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  padding: 3px;
+  overflow: visible;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    box-shadow 160ms ease,
+    border-color 160ms ease;
+}
+.explorer .declaration-tile + .declaration-tile {
+  margin-left: -20px;
+}
+.declaration-tile pre {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  font:
+    2.6px/1.35 'JetBrains Mono',
+    monospace;
+  color: var(--muted);
+  white-space: pre;
+  text-align: left;
+  pointer-events: none;
+}
+.explorer .declaration-tile:hover,
+.explorer .declaration-tile:focus-visible {
+  z-index: 1000 !important;
+  transform: translateY(-5px) scale(1.12);
+  border-color: var(--accent);
+  box-shadow: 0 6px 14px rgb(0 0 0 / 0.14);
+  outline: none;
+}
+/* Its name, once hovered. */
+.declaration-tile::after {
+  content: attr(data-label);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 4px);
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--ink);
+  color: var(--surface);
+  font:
+    10px 'JetBrains Mono',
+    monospace;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, 2px);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
+  pointer-events: none;
+}
+.declaration-tile:hover::after,
+.declaration-tile:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+/* New declarations drop onto the stack. */
+.declaration-tile.fresh {
+  animation: declaration-arrive 320ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+@keyframes declaration-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) rotate(-6deg) scale(0.85);
+  }
+}
+.declaration-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--canvas) 70%, transparent);
+  backdrop-filter: blur(2px);
+  animation: declaration-fade 160ms ease-out;
+}
+.declaration-viewer {
+  display: flex;
+  flex-direction: column;
+  max-width: min(760px, 100%);
+  max-height: min(640px, 100%);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 0.2);
+  animation: declaration-open 200ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.declaration-viewer-header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--line);
+  font:
+    12px 'JetBrains Mono',
+    monospace;
+}
+.explorer .declaration-close {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  padding: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.explorer .declaration-close:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+.declaration-code {
+  margin: 0;
+  padding: 14px 18px;
+  overflow: auto;
+  font:
+    13px/1.7 'JetBrains Mono',
+    monospace;
+  color: var(--code-foreground);
+  white-space: pre;
+}
+@keyframes declaration-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes declaration-open {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .declaration-tile.fresh,
+  .declaration-backdrop,
+  .declaration-viewer {
+    animation: none;
+  }
+}
+/* Resources resolve on their own, so they're drawn as a soft cloud rather than code. */
+.explorer .resource {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 6px 16px;
+  border: 1px dashed var(--muted);
+  border-radius: 999px;
+  background: radial-gradient(ellipse at center, var(--tint) 0%, var(--surface) 100%);
+  box-shadow: 0 0 22px 2px var(--tint);
+  font:
+    12px 'JetBrains Mono',
+    monospace;
+  cursor: default;
+  transition:
+    border-color 120ms,
+    color 120ms,
+    opacity 500ms ease,
+    filter 500ms ease,
+    transform 500ms ease;
+}
+/* Nothing points at the resource anymore, so it dissolves away. */
+.explorer .resource.gone {
+  opacity: 0;
+  filter: blur(6px);
+  transform: scale(0.85) translateY(-6px);
+  pointer-events: none;
+}
+.explorer .resource.linked {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.explorer .resource.jumpable {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.explorer .resource.jumpable:hover:not(:disabled) {
+  border-style: solid;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.explorer .resource.jumpable:disabled {
+  opacity: 0;
+}
+.resource-kind {
+  margin-right: 6px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.resource-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.resource-links path {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.25;
+  stroke-dasharray: 4 4;
+  opacity: 0.55;
+  transition: opacity 400ms ease;
+}
+.resource-links path.gone {
+  opacity: 0;
+}
+.resource-links path.linked {
+  stroke: var(--accent);
+  opacity: 1;
+}
+.explorer .code-trace-source {
+  position: relative;
+  font-size: 13px;
+  line-height: 1.85;
+  white-space: pre;
+}
+.code-node {
+  cursor: pointer;
+}
+.code-binding {
+  color: var(--muted);
+  user-select: none;
+}
+/* Steps through an unrolled loop's iterations, which all come from the same source. */
+.iteration-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  vertical-align: 1px;
+  padding: 0 2px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 10px;
+  line-height: 16px;
+  cursor: default;
+}
+.iteration-picker > span {
+  padding: 0 3px;
+}
+.explorer .iteration-picker button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.explorer .iteration-picker button:hover:not(:disabled) {
+  background: var(--surface);
+}
+.explorer .iteration-picker button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.code-node.external.pending {
+  text-decoration: underline dashed var(--muted);
+  text-underline-offset: 4px;
+}
+.code-node.resolved {
+  color: var(--green);
+  background: var(--green-tint);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.code-node.resolved:hover {
+  outline: 1px solid var(--green);
+}
+/* A finished function is all one node, so outlining it would only box in the whole thing. */
+.code-node.finished-code {
+  cursor: default;
+}
+.code-node.finished-code:hover {
+  outline: none;
+}
+.code-node.comptime {
+  color: var(--accent);
+  background: transparent;
+  text-decoration: underline dotted var(--accent);
+  text-underline-offset: 4px;
+}
+.code-node.fresh {
+  animation: code-fresh 900ms ease-out;
+}
+@keyframes code-fresh {
+  from {
+    background: var(--tint);
+  }
+}
+/* An underline bar rather than an outline, which would box every line of a long snippet. */
+.code-node.selected {
+  box-shadow: inset 0 -2px var(--accent);
+}
+.code-node.selected.resolved:not(.comptime) {
+  box-shadow: inset 0 -2px var(--green);
+}
+.code-node.linked {
+  background: var(--tint);
+}
+.code-placeholder {
+  font-style: italic;
+  color: var(--muted);
+  border-bottom: 1px dashed var(--muted);
+}
+.code-tooltip {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+  font:
+    11px 'JetBrains Mono',
+    monospace;
+  color: var(--muted);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.code-tooltip strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-node.fresh {
+    animation: none;
+  }
+  .resource,
+  .resource-links path {
+    transition: none;
+  }
+}
+.trace-body {
+  flex: 1;
+  min-height: 160px;
+  display: flex;
+  flex-direction: column;
+}
+.node-inspector {
+  position: relative;
+  border-top: 1px solid var(--line);
+  padding: 14px 17px;
+  overflow: auto;
+  max-height: 38%;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  background: var(--canvas);
+}
+.inspector-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+.inspector-heading > :is(strong, .muted) {
+  flex-shrink: 0;
+}
+.inspector-name {
+  cursor: help;
+  text-decoration: underline dotted var(--muted);
+  text-underline-offset: 3px;
+}
+/* The raw tinyest node, shown only while hovering the node's name. */
+.explorer .inspector-node {
+  position: fixed;
+  z-index: 20;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 12%);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.explorer .inspector-heading button {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 11px;
+  padding: 5px 7px;
+}
+.explorer .inspector-heading button + .inspector-close {
+  margin-left: 0;
+}
+.explorer .inspector-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+}
+/* The struct view has no heading row, so the close button floats in its corner. */
+.explorer .node-inspector > .inspector-close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+}
+.inspector-close + .struct-details {
+  padding-right: 28px;
+}
+.explorer .struct-details .inspector-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 10px;
+  font-size: 11px;
+  padding: 5px 7px;
+}
+.inspector-table {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 11px;
+}
+.inspector-table th {
+  padding: 0 10px 6px 0;
+  text-align: left;
+  font-weight: normal;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.inspector-table td {
+  padding: 8px 10px 0 0;
+  vertical-align: top;
+}
+.inspector-table th:first-child {
+  width: 45%;
+}
+.explorer .inspector-table pre {
+  margin: 0;
+}
+.explorer .inspector-type {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.inspector-extra {
+  margin: 0;
+}
+.inspector-extra > div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  padding: 2px 0;
+}
+.inspector-extra > div + div {
+  border-top: 1px dashed var(--line);
+}
+.inspector-extra dt {
+  color: var(--muted);
+}
+.inspector-extra dd {
+  margin: 0;
+  font-family: 'JetBrains Mono', monospace;
+}
+.explorer button.type-struct {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.explorer button.type-struct:hover {
+  text-decoration-style: solid;
+}
+.struct-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 18px;
+}
+.explorer .struct-definition {
+  margin: 0;
+}
+/* Lines the layout label up with the definition's first line. */
+.struct-details .inspector-label {
+  margin-top: 0;
+}
+.layout-bar {
+  display: flex;
+  height: 22px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+  font:
+    10px 'JetBrains Mono',
+    monospace;
+}
+.layout-bar > span {
+  flex-basis: 0;
+  min-width: 2px;
+  padding: 0 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+  line-height: 20px;
+  background: var(--tint);
+  color: var(--accent);
+}
+.layout-bar > span + span {
+  border-left: 1px solid var(--surface);
+}
+.layout-bar > span.padding {
+  padding: 0;
+  background: repeating-linear-gradient(-45deg, transparent 0 3px, var(--line) 3px 5px);
+}
+.layout-table {
+  width: 100%;
+  border-collapse: collapse;
+  font:
+    11px 'JetBrains Mono',
+    monospace;
+}
+.layout-table th {
+  text-align: left;
+  font:
+    11px Aeonik,
+    sans-serif;
+  color: var(--muted);
+  padding: 0 10px 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.layout-table td {
+  padding: 3px 10px 3px 0;
+  vertical-align: top;
+}
+.layout-table th:not(:nth-child(2)),
+.layout-table td:not(:nth-child(2)) {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+.layout-table tr.padding td {
+  color: var(--muted);
+  font-style: italic;
+}
+.inspector-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  margin: 12px 0 6px;
+}
+.node-inspector pre {
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+.node-inspector .inspector-result {
+  color: var(--green);
+}
+
+/* Narrow screens stack the columns and let the page scroll instead. */
+@media (max-width: 900px) {
+  .explorer {
+    height: auto;
+  }
+  .explorer-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .explorer-workspace {
+    grid-template-columns: 1fr;
+  }
+  .struct-details {
+    grid-template-columns: 1fr;
+  }
+  .explorer-panel {
+    height: 75dvh;
+    min-height: 420px;
+  }
+}
+@media (max-width: 480px) {
+  .run-button kbd {
+    display: none;
+  }
+  .panel-heading {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+  }
+  .timeline-controls {
+    padding: 10px;
+    gap: 3px;
+  }
+  .timeline-controls input {
+    margin: 0 6px;
+  }
+}
+
+.explorer .timeline-controls input[type='range'] {
+  appearance: none;
+  height: 3px;
+  border-radius: 0;
+  background: var(--line);
+}
+.explorer .timeline-controls input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 18px;
+  border-radius: 0;
+  background: var(--accent);
+}
+.explorer .timeline-controls input[type='range']::-moz-range-thumb {
+  width: 12px;
+  height: 18px;
+  border: 0;
+  border-radius: 0;
+  background: var(--accent);
+}
+/* Generated code on glass, rendered with WebGPU behind the text (see `GlassLayer`). */
+.glass-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.code-trace-content.glass .code-node.resolved:not(.comptime) {
+  background: transparent;
+}
+/* Code that was just replaced, turning away. Only the replaced nodes show (see `GlassLayer`). */
+.flip-ghost {
+  visibility: hidden;
+  pointer-events: none;
+}
+/* Hovering finished code marks out the whole expression it came from. */
+.code-node [data-hint] {
+  border-radius: 2px;
+  cursor: pointer;
+}
+.code-node .hinted {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+/* The parameter or variable whose details are open, wherever it's named. */
+.code-node .chosen {
+  box-shadow: inset 0 -2px var(--accent);
+}
+/* Turned over along with the glass behind it (see `GlassLayer`). */
+.flip-line {
+  display: inline-block;
+  backface-visibility: hidden;
+}
+/* The glass glows around selected generated code instead. */
+.code-trace-content.glass .code-node.selected.resolved:not(.comptime) {
+  box-shadow: none;
+}
