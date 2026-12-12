@@ -27,9 +27,8 @@ import {
  * Creates a typed region of `buffer` at the value the accessor navigates to. The region
  * reads, writes, clears and copies only its own bytes.
  *
- * The schema has to match that value. When the value is an array, an array schema can also
- * cover a prefix of it. When it is an item of an array, an array schema can cover a run of
- * items starting there.
+ * The schema has to match that value. When the value is an array or an item of one, an array
+ * schema can also cover a subarray starting there.
  *
  * @example
  * ```ts
