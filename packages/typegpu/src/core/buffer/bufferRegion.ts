@@ -2,7 +2,7 @@ import { calculateOffsets, writeToArrayBuffer } from '../../data/dataIO.ts';
 import { isDisarray, isUnstruct, undecorate, type AnyData } from '../../data/dataTypes.ts';
 import { navigateSchema } from '../../data/offsetUtils.ts';
 import { schemasEqualStructurally } from '../../data/schemasEqual.ts';
-import { sizeOf } from '../../data/sizeOf.ts';
+import { isRuntimeSized, sizeOf } from '../../data/sizeOf.ts';
 import { isWgslArray, type AnyWgslData, type BaseData } from '../../data/wgslTypes.ts';
 import { roundUp } from '../../mathUtils.ts';
 import { getName, setName } from '../../shared/meta.ts';
@@ -63,7 +63,7 @@ export function bufferRegion(
   schema: AnyData,
   accessorOrOptions?: ((data: never) => unknown) | BufferRegionOptions,
 ): TgpuBufferRegion<AnyData> {
-  if (Number.isNaN(sizeOf(schema))) {
+  if (isRuntimeSized(schema)) {
     throw new Error(
       `Cannot create a region of runtime-sized type '${schema}'. Give the region a fixed size, e.g. d.arrayOf(T, n) or d.buffer(n).`,
     );
