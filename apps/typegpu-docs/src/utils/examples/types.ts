@@ -7,6 +7,7 @@ export const ExampleMetadata = type({
   description: 'string',
   category: 'string',
   'tags?': 'string[]',
+  'searchKeywords?': 'string[]',
   coolFactor: 'number',
   'dev?': 'boolean',
 });
