@@ -4,7 +4,7 @@ Docs: https://docs.swmansion.com/TypeGPU/apis/functions.md and https://docs.swma
 
 ## Contents
 
-- **`tgpu.fn` vs plain callback** — when to pin a signature; WGSL-bodied functions
+- **`tgpu.fn` vs plain callback** — when to pin a signature; WGSL-bodied functions; default and optional parameters
 - **Syntax limitations inside `'use gpu'`** — unsupported TS features; ternaries; `&&` and `||`; `switch`
 - **Arithmetic operators** — vectors and matrices, division, bitwise, `**`
 - **Textures and samplers**
@@ -50,6 +50,43 @@ const getGradient = tgpu.fn([d.f32], d.vec3f)`(t) {
 }`.$uses({ startColor, endColor });
 ```
 
+### Default and optional parameters
+
+Plain callbacks take default values (`power = d.f32(2)`) and optional parameters (`period?: number`). An omitted parameter is dropped from the WGSL signature and its default is declared at the top of the body, so each call shape gets its own overload. Passing `undefined` counts as omitting it, in the middle of the list too (`fn(a, undefined, c)`):
+
+```ts
+const fade = (t: number, power = d.f32(2)) => {
+  'use gpu';
+  return std.pow(t, power);
+};
+
+fade(t);      // fn fade(t: f32) -> f32 { const power = 2f; return pow(t, power); }
+fade(t, 3.5); // fn fade_1(t: f32, power: f32) -> f32 { return pow(t, power); }
+```
+
+A default value isn't comptime-known: `(t, cyclic = false)` emits `const cyclic = false;` and keeps both sides of `if (cyclic)`. To prune a branch per call shape, leave the parameter optional with no default and compare it to `undefined`. That comparison folds at compile time:
+
+```ts
+const ramp = (t: number, period?: number) => {
+  'use gpu';
+  if (period !== undefined) {
+    return std.fract(t / period);
+  }
+  return std.saturate(t);
+};
+
+ramp(t);    // fn ramp(t: f32) -> f32 { return saturate(t); }
+ramp(t, 2); // fn ramp_1(t: f32, period: i32) -> f32 { return fract((t / f32(period))); }
+```
+
+- **Type:** the default's type comes from the default expression, not from what other callers pass. A whole-number literal is an integer and `d.ref(0)` points to an `i32`, so write defaults with their schema: `power = d.f32(2)`, `out = d.ref(d.f32(0))`.
+- **Allowed values:** a default may read earlier parameters and call other `'use gpu'` functions (`len = std.length(v)`), which emits a `let` at the top of the body. It needs a WGSL type: a plain JS object or a texture view is rejected, so wrap data in its schema.
+- **Optional out-parameters:** a `d.ref` default (`remainder: d.ref<number> = d.ref(0)`) becomes a local `var` when omitted and a pointer parameter when passed.
+- **Immutable:** an omitted parameter can't be reassigned or have a component written, same as a passed one.
+- **Plain callbacks only:** a default in a `tgpu.fn` implementation throws ("only supported in shellless functions"), because the shell fixes the signature. A `tgpu.fn` or entry function can still call a plain callback that has defaults.
+- **Identifier parameters only:** a destructured parameter can't have a default (`({ a } = s)`, `({ a = 1 })`) or be omitted. Rest parameters aren't supported.
+- **Resolving the function itself:** `tgpu.resolve([fn])` needs a default on every parameter. For an optional one, write `t: number | undefined = undefined` instead of `t?: number`.
+
 ---
 
 ## Syntax limitations inside `'use gpu'`
@@ -69,7 +106,7 @@ const getGradient = tgpu.fn([d.f32], d.vec3f)`(t) {
 | Update as expression (`const a = i++`, `c ? a++ : b`), prefix `++i` | Postfix `i++` as its own statement |
 | `var`; several declarators (`let a = 0, b = 1`) | One `let`/`const` per statement |
 | Destructuring declarations (`const { pos } = p`) | `const pos = p.pos` (one level of object destructuring in parameters is fine) |
-| Default or rest parameters | Pass every argument explicitly |
+| Rest parameters; defaults on destructured parameters | Separate parameters; defaults on plain parameters work in plain callbacks (see **Default and optional parameters**) |
 | Object literals without a target type (`return { a, b }` from a plain callback) | Wrap in the struct schema: `return Result({ a, b })` |
 
 ### Ternaries
