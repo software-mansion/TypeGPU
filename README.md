@@ -263,8 +263,8 @@ Demos:
 
 - [packages/unplugin-typegpu](/packages/unplugin-typegpu) - Plugin for your
   favorite bundler, enabling TypeGPU shader functions to be written in JS.
-- [packages/tgpu-gen](/packages/tgpu-gen) - CLI tool for automatic TypeGPU code
-  generation.
+- [packages/tgpu-gen](/packages/tgpu-gen) - Generates TypeGPU code from WGSL using
+  [wgsl_reflect](https://github.com/mhawryluk/wgsl_reflect) to parse the input.
 
 **Internals:**
 
@@ -273,7 +273,6 @@ Demos:
 - [packages/tinyest-for-wgsl](/packages/tinyest-for-wgsl) - Transforms
   JavaScript into its _tinyest_ form, to be used in generating equivalent (or
   close to) WGSL code.
-- [packages/tgpu-wgsl-parser](/packages/tgpu-wgsl-parser) - WGSL code parser.
 - [packages/tgpu-dev-cli](/packages/tgpu-dev-cli) - Development tools for
   packages in the monorepo.
 
