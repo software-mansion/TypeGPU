@@ -1,11 +1,11 @@
 import { d, type TgpuRoot } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
 import { modelVertexLayout, type Model } from './load-model.ts';
-import { padDepth } from './pad-depth.ts';
 import {
   captureDistance,
   captureRadius,
   frameBasis,
+  modelRadius,
   octDecode,
   viewsPerAxis,
   frameResolution,
@@ -15,10 +15,13 @@ export function captureAtlas(root: TgpuRoot, model: Model) {
   const frameCount = viewsPerAxis ** 2;
 
   const size = [frameResolution, frameResolution, frameCount] as const;
-  const color = root
-    .createTexture({ size, format: 'rgba8unorm', mipLevelCount: Math.log2(frameResolution) + 1 })
+  const mipLevelCount = Math.log2(frameResolution) + 1;
+  const normal = root
+    .createTexture({ size, format: 'rgba8unorm', mipLevelCount })
     .$usage('render', 'sampled');
-  const depth = root.createTexture({ size, format: 'r32float' }).$usage('render', 'sampled');
+  const height = root
+    .createTexture({ size, format: 'r16float', mipLevelCount })
+    .$usage('render', 'sampled');
   const depthBuffer = root
     .createTexture({ size: [frameResolution, frameResolution], format: 'depth24plus' })
     .$usage('render');
@@ -27,7 +30,7 @@ export function captureAtlas(root: TgpuRoot, model: Model) {
   const renderCapture = root
     .createRenderPipeline({
       attribs: modelVertexLayout.attrib,
-      targets: { color: { format: 'rgba8unorm' }, depth: { format: 'r32float' } },
+      targets: { normal: { format: 'rgba8unorm' }, height: { format: 'r16float' } },
       primitive: { cullMode: 'back' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
       vertex: ({ position, normal }) => {
@@ -37,8 +40,8 @@ export function captureAtlas(root: TgpuRoot, model: Model) {
       fragment: ({ normal, $position }) => {
         'use gpu';
         return {
-          color: d.vec4f((normal + 1) * 0.5, 1),
-          depth: d.vec4f(2 * captureDistance * $position.z, 0, 0, 0),
+          normal: d.vec4f((normal + 1) * 0.5, 1),
+          height: d.vec4f(captureDistance * (1 - 2 * $position.z), 0, 0, 0),
         };
       },
     })
@@ -65,23 +68,25 @@ export function captureAtlas(root: TgpuRoot, model: Model) {
     const frameView = { baseArrayLayer: layer, arrayLayerCount: 1, mipLevelCount: 1 };
     renderCapture
       .withColorAttachment({
-        color: { view: color.createView('render', frameView) },
-        depth: { view: depth.createView('render', frameView) },
+        normal: { view: normal.createView('render', frameView) },
+        height: {
+          view: height.createView('render', frameView),
+          clearValue: [-modelRadius, 0, 0, 0],
+        },
       })
       .draw(model.vertexCount);
   }
 
-  color.generateMipmaps();
-  const paddedDepth = padDepth(root, depth);
-  depth.destroy();
+  normal.generateMipmaps();
+  height.generateMipmaps();
   depthBuffer.destroy();
   captureMatrix.buffer.destroy();
   return {
-    color: color.createView(d.texture2dArray()),
-    depth: paddedDepth.createView(d.texture2dArray(), { sampleType: 'unfilterable-float' }),
+    normal: normal.createView(d.texture2dArray()),
+    height: height.createView(d.texture2dArray()),
     destroy() {
-      color.destroy();
-      paddedDepth.destroy();
+      normal.destroy();
+      height.destroy();
     },
   };
 }

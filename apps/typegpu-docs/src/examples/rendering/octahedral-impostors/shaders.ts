@@ -9,7 +9,9 @@ import {
   impostorLayout,
   viewsPerAxis,
   projectFrame,
+  rotateY,
   sampleFrame,
+  shade,
   toFrameSpace,
 } from './impostor.ts';
 
@@ -30,22 +32,23 @@ const varyings = {
   c2: d.interpolate('flat', d.vec3f),
   layers: d.interpolate('flat', d.vec3u),
   weights: d.interpolate('flat', d.vec3f),
+  yaw: d.interpolate('flat', d.f32),
 };
 
 export const impostorVertex = tgpu.vertexFn({
-  in: { vertexIndex: d.builtin.vertexIndex },
+  in: { vertexIndex: d.builtin.vertexIndex, center: d.vec3f, yaw: d.f32 },
   out: { clipPosition: d.builtin.position, ...varyings },
-})(({ vertexIndex }) => {
+})(({ vertexIndex, center, yaw }) => {
   'use gpu';
   const camera = impostorLayout.$.camera;
-  const localCamera = camera.position.xyz;
+  const localCamera = rotateY(camera.position.xyz - center, -yaw);
   const direction = std.normalize(localCamera);
   const corner = d.vec2f(vertexIndex & 1, vertexIndex >>> 1) * 2 - 1;
   const basis = frameBasis(direction);
   const position = (basis.right * corner.x + basis.up * corner.y) * captureRadius;
   const selection = techniqueSlot.$.select(direction);
   return {
-    clipPosition: camera.viewProjection * d.vec4f(position, 1),
+    clipPosition: camera.viewProjection * d.vec4f(center + rotateY(position, yaw), 1),
     p0: toFrameSpace(position, selection.frames[0]),
     c0: toFrameSpace(localCamera, selection.frames[0]),
     p1: toFrameSpace(position, selection.frames[1]),
@@ -58,34 +61,39 @@ export const impostorVertex = tgpu.vertexFn({
       frameLayer(selection.frames[2]),
     ),
     weights: selection.weights,
+    yaw,
   };
 });
 
 export const impostorFragment = tgpu.fragmentFn({ in: varyings, out: d.vec4f })((input) => {
   'use gpu';
-  let color =
+  let texel =
     techniqueSlot.$.sample(projectFrame(input.p0, input.c0, input.layers.x)) * input.weights.x;
   if (techniqueSlot.$.samples === 3) {
-    color +=
+    texel +=
       techniqueSlot.$.sample(projectFrame(input.p1, input.c1, input.layers.y)) * input.weights.y;
-    color +=
+    texel +=
       techniqueSlot.$.sample(projectFrame(input.p2, input.c2, input.layers.z)) * input.weights.z;
   }
-  if (color.a < 0.001) {
+  // Sharpened around the half-covered contour; alpha becomes MSAA coverage
+  const coverage = std.saturate((texel.a - 0.5) / std.clamp(std.fwidth(texel.a), 0.001, 1) + 0.5);
+  if (coverage === 0) {
     std.discard();
   }
-  // Mips contain premultiplied color; alpha becomes MSAA coverage
-  return d.vec4f(color.rgb / color.a, color.a);
+
+  // Texels are premultiplied
+  const normal = std.normalize((texel.rgb / texel.a) * 2 - 1);
+  return d.vec4f(shade(normal, input.yaw), coverage);
 });
 
 export const atlasFragment = ({ uv }: { uv: d.v2f }) => {
   'use gpu';
   const cell = std.min(std.floor(uv * viewsPerAxis), d.vec2f(viewsPerAxis - 1));
   return std.textureSampleLevel(
-    impostorLayout.$.colorAtlas,
+    impostorLayout.$.normalAtlas,
     impostorLayout.$.sampler,
     std.fract(uv * viewsPerAxis),
     frameLayer(cell),
-    impostorLayout.$.mipBias,
+    0,
   );
 };

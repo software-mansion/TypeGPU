@@ -1,8 +1,7 @@
 {
   "title": "Octahedral Impostors",
-  "description": "Compare nearest, blended, and parallax impostors against their original mesh.",
+  "description": "Renders a field of lit instances that swap from meshes to nearest, blended, or parallax octahedral impostors with distance.",
   "category": "rendering",
-  "tags": ["3d", "rasterization", "performance"],
-  "dev": true,
+  "tags": ["3d", "rasterization", "performance", "instancing", "lighting"],
   "coolFactor": 7
 }

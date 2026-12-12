@@ -8,14 +8,31 @@ export const viewsPerAxis = 15;
 export const frameResolution = 128;
 
 export const Camera = d.struct({ position: d.vec4f, viewProjection: d.mat4x4f });
+export const Instance = d.struct({ center: d.vec3f, yaw: d.f32 });
+export const instanceLayout = tgpu.vertexLayout(d.arrayOf(Instance), 'instance');
 
 export const impostorLayout = tgpu.bindGroupLayout({
   camera: { uniform: Camera },
-  mipBias: { uniform: d.f32 },
-  colorAtlas: { texture: d.texture2dArray() },
-  depthAtlas: { texture: d.texture2dArray(), sampleType: 'unfilterable-float' },
+  light: { uniform: d.vec3f },
+  normalAtlas: { texture: d.texture2dArray() },
+  heightAtlas: { texture: d.texture2dArray() },
   sampler: { sampler: 'filtering' },
 });
+
+export const rotateY = (vector: d.v3f, angle: number) => {
+  'use gpu';
+  const cos = std.cos(angle);
+  const sin = std.sin(angle);
+  return d.vec3f(cos * vector.x + sin * vector.z, vector.y, cos * vector.z - sin * vector.x);
+};
+
+export const shade = (normal: d.v3f, yaw: number) => {
+  'use gpu';
+  const light = rotateY(impostorLayout.$.light, -yaw);
+  const tint = 0.6 + 0.4 * std.cos(yaw + d.vec3f(0, 2, 4));
+  const ambient = std.mix(0.08, 0.3, normal.y * 0.5 + 0.5);
+  return tint * (ambient + std.max(std.dot(normal, light), 0));
+};
 
 // Directions mapped onto the UV square (u right, v down):
 //
@@ -78,13 +95,7 @@ export const toFrameSpace = (position: d.v3f, coordinates: d.v2f) => {
   );
 };
 
-export const Frame = d.struct({
-  uv: d.vec2f,
-  uvSlope: d.vec2f,
-  dx: d.vec2f,
-  dy: d.vec2f,
-  layer: d.u32,
-});
+export const Frame = d.struct({ uv: d.vec2f, uvSlope: d.vec2f, level: d.f32, layer: d.u32 });
 
 export const projectFrame = (position: d.v3f, camera: d.v3f, layer: number) => {
   'use gpu';
@@ -92,29 +103,23 @@ export const projectFrame = (position: d.v3f, camera: d.v3f, layer: number) => {
   const uvSlope = ray.xy / std.max(ray.z, 0.05);
   // Intersect the viewing ray with the capture plane (z = 0)
   const uv = position.xy + 0.5 - uvSlope * position.z;
-  const mipScale = std.exp2(impostorLayout.$.mipBias);
-  return Frame({
-    uv,
-    uvSlope,
-    dx: std.dpdx(uv) * mipScale,
-    dy: std.dpdy(uv) * mipScale,
-    layer: d.u32(layer),
-  });
+  const texelsPerPixel =
+    std.max(std.length(std.dpdx(uv)), std.length(std.dpdy(uv))) * frameResolution;
+  return Frame({ uv, uvSlope, level: std.log2(texelsPerPixel), layer: d.u32(layer) });
 };
 
-export const sampleColor = (frame: d.InferGPU<typeof Frame>, uv: d.v2f) => {
+export const sampleNormal = (frame: d.InferGPU<typeof Frame>, uv: d.v2f) => {
   'use gpu';
-  return std.textureSampleGrad(
-    impostorLayout.$.colorAtlas,
+  return std.textureSampleLevel(
+    impostorLayout.$.normalAtlas,
     impostorLayout.$.sampler,
     uv,
     frame.layer,
-    frame.dx,
-    frame.dy,
+    frame.level,
   );
 };
 
 export const sampleFrame = (frame: d.InferGPU<typeof Frame>) => {
   'use gpu';
-  return sampleColor(frame, frame.uv);
+  return sampleNormal(frame, frame.uv);
 };
