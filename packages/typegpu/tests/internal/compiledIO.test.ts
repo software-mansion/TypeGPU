@@ -801,32 +801,47 @@ describe('createCompileInstructions', () => {
     expect([...new Float32Array(arr)]).toStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
-  it('should compile a writer for a vec3h with 2-byte component offsets', () => {
-    const writer = buildWriter(d.vec3h, 'offset', 'value');
+  describe('native float16 writer', () => {
+    beforeEach(() => {
+      // Only generate source here, even on engines without float16 support.
+      const original = Object.getOwnPropertyDescriptor(DataView.prototype, 'setFloat16');
+      if (original) return;
+      Object.defineProperty(DataView.prototype, 'setFloat16', {
+        configurable: true,
+        value: vi.fn(),
+      });
+      return () => {
+        delete (DataView.prototype as { setFloat16?: unknown }).setFloat16;
+      };
+    });
 
-    expect(writer).toMatchInlineSnapshot(`
-      "output.setFloat16((offset + 0), value[0], littleEndian);
-      output.setFloat16((offset + 2), value[1], littleEndian);
-      output.setFloat16((offset + 4), value[2], littleEndian);
-      "
-    `);
-  });
+    it('should compile a writer for a vec3h with 2-byte component offsets', () => {
+      const writer = buildWriter(d.vec3h, 'offset', 'value');
 
-  it('should compile a writer for an array of vec3h with 2-byte component offsets', () => {
-    const writer = buildWriter(d.arrayOf(d.vec3h, 2), 'offset', 'value');
+      expect(writer).toMatchInlineSnapshot(`
+        "output.setFloat16((offset + 0), value[0], littleEndian);
+        output.setFloat16((offset + 2), value[1], littleEndian);
+        output.setFloat16((offset + 4), value[2], littleEndian);
+        "
+      `);
+    });
 
-    expect(writer).toMatchInlineSnapshot(`
-      "if (ArrayBuffer.isView(value)) {
-        new Uint8Array(output.buffer).set(new Uint8Array(value.buffer, value.byteOffset, Math.min(value.byteLength, 16)), output.byteOffset + (offset));
-      } else {
-      for (let i = 0; i < 2; i++) {
-      output.setFloat16(((offset + i * 8) + 0), value[i][0], littleEndian);
-      output.setFloat16(((offset + i * 8) + 2), value[i][1], littleEndian);
-      output.setFloat16(((offset + i * 8) + 4), value[i][2], littleEndian);
-      }
-      }
-      "
-    `);
+    it('should compile a writer for an array of vec3h with 2-byte component offsets', () => {
+      const writer = buildWriter(d.arrayOf(d.vec3h, 2), 'offset', 'value');
+
+      expect(writer).toMatchInlineSnapshot(`
+        "if (ArrayBuffer.isView(value)) {
+          new Uint8Array(output.buffer).set(new Uint8Array(value.buffer, value.byteOffset, Math.min(value.byteLength, 16)), output.byteOffset + (offset));
+        } else {
+        for (let i = 0; i < 2; i++) {
+        output.setFloat16(((offset + i * 8) + 0), value[i][0], littleEndian);
+        output.setFloat16(((offset + i * 8) + 2), value[i][1], littleEndian);
+        output.setFloat16(((offset + i * 8) + 4), value[i][2], littleEndian);
+        }
+        }
+        "
+      `);
+    });
   });
 
   it('should compile for a disarray of unstructs', () => {
