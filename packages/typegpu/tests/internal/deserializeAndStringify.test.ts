@@ -129,4 +129,47 @@ describe('deserializeAndStringify', () => {
     `,
     );
   });
+
+  it('works for a struct with trailing padding followed by another argument', () => {
+    const data = new Uint32Array([1, 2, 3, 42]); // the struct is serialized without padding
+    const logInfo: (string | d.AnyWgslData)[] = [d.struct({ p: d.vec3u }), d.u32];
+
+    expect(deserializeAndStringify(data, logInfo)).toMatchInlineSnapshot(
+      `
+      [
+        "{ p: vec3u(1, 2, 3) }",
+        "42",
+      ]
+    `,
+    );
+  });
+
+  it('works for nested structs with trailing padding', () => {
+    const data = new Uint32Array([1, 2, 3, 4]);
+    const logInfo: (string | d.AnyWgslData)[] = [
+      d.struct({ nested: d.struct({ vec: d.vec3u }), num: d.u32 }),
+    ];
+
+    expect(deserializeAndStringify(data, logInfo)).toMatchInlineSnapshot(
+      `
+      [
+        "{ nested: { vec: vec3u(1, 2, 3) }, num: 4 }",
+      ]
+    `,
+    );
+  });
+
+  it('works for arrays of structs with trailing padding', () => {
+    const data = new Uint32Array([1, 2, 3, 4, 5, 6, 7]);
+    const logInfo: (string | d.AnyWgslData)[] = [d.arrayOf(d.struct({ vec: d.vec3u }), 2), d.u32];
+
+    expect(deserializeAndStringify(data, logInfo)).toMatchInlineSnapshot(
+      `
+      [
+        "[{ vec: vec3u(1, 2, 3) }, { vec: vec3u(4, 5, 6) }]",
+        "7",
+      ]
+    `,
+    );
+  });
 });
