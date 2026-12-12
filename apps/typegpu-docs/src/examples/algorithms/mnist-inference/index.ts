@@ -258,7 +258,7 @@ function run() {
   }
 
   if (uiState.isBlank) {
-    context.font = '40px Aeonik';
+    context.font = `${Math.min(40, Math.round(canvas.width / 12))}px Aeonik`;
     context.textAlign = 'center';
     context.fillStyle = '#000';
     context.fillText('draw here 🖌️', canvas.width / 2, canvas.height / 2);
