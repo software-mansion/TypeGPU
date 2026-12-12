@@ -62,7 +62,7 @@ import type {
   ResolvedStatement,
 } from './shaderGenerator.ts';
 import { resolveData } from '../core/resolve/resolveData.ts';
-import { createPtrFromOrigin, implicitFrom, ptrFn } from '../data/ptr.ts';
+import { implicitFrom, ptrFn, ptrTypeFor } from '../data/ptr.ts';
 import { _ref, RefOperator } from '../data/ref.ts';
 import { constant } from '../core/constant/tgpuConstant.ts';
 import { unroll, UnrollableIterable } from '../core/unroll/tgpuUnroll.ts';
@@ -1805,12 +1805,7 @@ Try 'return ${typeStr}(${str});' instead.
     // of the rhs.
     let definitionDataType = eq.dataType;
     if (!wgsl.isPtr(definitionDataType)) {
-      const ptrType = createPtrFromOrigin(
-        eq.origin,
-        concretize(definitionDataType as wgsl.BaseData) as wgsl.StorableData,
-      );
-      invariant(ptrType !== undefined, `Creating pointer type from origin ${eq.origin}`);
-      definitionDataType = ptrType;
+      definitionDataType = ptrTypeFor(eq);
     }
 
     // Making the pointer implicit, meaning the fact it's a pointer isn't
