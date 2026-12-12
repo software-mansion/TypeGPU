@@ -218,7 +218,9 @@ class TgpuBufferRegionImpl<TData extends BaseData> implements TgpuBufferRegion<T
     data: InferInput<TData> | ArrayBuffer | ArrayBufferView,
     options?: BufferWriteOptions,
   ): void {
-    const { startOffset, endOffset } = calculateOffsets(options, this.dataType, data);
+    const offsets = calculateOffsets(options, this.dataType, data);
+    const startOffset = offsets.startOffset;
+    const endOffset = Math.min(offsets.endOffset, this.size);
     const range = { startOffset: this.offset + startOffset, endOffset: this.offset + endOffset };
     if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
       this.buffer.write(data, range);

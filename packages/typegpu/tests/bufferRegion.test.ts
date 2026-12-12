@@ -106,6 +106,15 @@ describe('buffer region IO', () => {
     expect([...new Float32Array(buffer.arrayBuffer, 24, 4)]).toStrictEqual([1, 2, 3, 4]);
   });
 
+  it('keeps writes inside the region', ({ root }) => {
+    const buffer = root.createBuffer(d.arrayOf(d.u32, 3));
+    const middle = tgpu.bufferRegion(buffer, d.u32, (words) => words[1]);
+
+    middle.write(new Uint32Array([1, 2]), { endOffset: 8 });
+
+    expect([...new Uint32Array(buffer.arrayBuffer)]).toStrictEqual([0, 1, 0]);
+  });
+
   it('rejects writes that do not start and end at a multiple of 4 bytes', ({ root }) => {
     const buffer = root.createBuffer(d.arrayOf(d.f16, 5)).$usage('storage').$name('halves');
 
