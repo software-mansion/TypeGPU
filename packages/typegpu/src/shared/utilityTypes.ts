@@ -30,9 +30,7 @@ export type OmitProps<T extends Record<string, unknown>, Prop> = Pick<
   }[keyof T]
 >;
 
-type Flatten<T> = { [K in keyof T]: T[K] };
-
-export type NullableToOptional<T> = Flatten<
+export type NullableToOptional<T> = Prettify<
   {
     // Props where the value extends `null` -> make them optional and remove null from the type
     [K in keyof T as T[K] extends null ? K : never]?: T[K];
