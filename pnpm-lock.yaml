@@ -94,7 +94,7 @@ importers:
         version: 1.4.3
       '@vitest/browser':
         specifier: catalog:test
-        version: 4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))(vitest@4.1.12(@types/node@24.10.0)(@vitest/browser-preview@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@27.0.0(postcss@8.5.32))(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1)))
+        version: 4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))(vitest@4.1.12)
       '@vitest/coverage-v8':
         specifier: catalog:test
         version: 4.1.12(@vitest/browser@4.1.12)(vitest@4.1.12)
@@ -338,7 +338,7 @@ importers:
         version: link:../../packages/typegpu-gl
       '@typegpu/kit':
         specifier: ^0.1.3
-        version: 0.1.3(@typegpu/color@packages+typegpu-color)(@typegpu/noise@packages+typegpu-noise)(react@19.3.1)(typegpu@packages+typegpu)(vitest@4.1.12(@types/node@24.10.0)(@vitest/browser-preview@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@27.0.0(postcss@8.5.32))(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1)))(webgpu@0.6.2)
+        version: 0.1.3(@typegpu/color@packages+typegpu-color)(@typegpu/noise@packages+typegpu-noise)(react@19.3.1)(typegpu@packages+typegpu)(vitest@4.1.12)(webgpu@0.6.2)
       '@typegpu/noise':
         specifier: workspace:*
         version: link:../../packages/typegpu-noise
@@ -411,6 +411,9 @@ importers:
       remeda:
         specifier: ^2.21.2
         version: 2.21.2
+      runntime:
+        specifier: ^0.4.0
+        version: 0.4.0(typegpu@packages+typegpu)
       sharp:
         specifier: ^0.35.5
         version: 0.35.5(@types/node@24.10.0)
@@ -480,7 +483,7 @@ importers:
         version: 2.1.0(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))
       '@vitest/browser-preview':
         specifier: ^4.1.12
-        version: 4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))(vitest@4.1.12(@types/node@24.10.0)(@vitest/browser-preview@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@27.0.0(postcss@8.5.32))(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1)))
+        version: 4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))(vitest@4.1.12)
       '@webgpu/types':
         specifier: catalog:types
         version: 0.1.74
@@ -2385,6 +2388,9 @@ packages:
 
   '@gerrit0/mini-shiki@3.23.0':
     resolution: {integrity: sha512-bEMORlG0cqdjVyCEuU0cDQbORWX+kYCeo0kV1lbxF5bt4r7SID2l9bqsxJEM0zndaxpOUT7riCyIVEuqq/Ynxg==}
+
+  '@huggingface/tokenizers@0.1.3':
+    resolution: {integrity: sha512-8rF/RRT10u+kn7YuUbUg0OF30K8rjTc78aHpxT+qJ1uWSqxT1MHi8+9ltwYfkFYJzT/oS+qw3JVfHtNMGAdqyA==}
 
   '@humanfs/core@0.19.1':
     resolution: {integrity: sha512-5DyQ4+1JEUzejeK1JGICcideyfUbGixgS9jNgex5nqkW+cY7WZhxBigmieN5Qnw9ZosSNVC9KQKyb+GUaGyKUA==}
@@ -6729,6 +6735,9 @@ packages:
       react:
         optional: true
 
+  js-tiktoken@1.0.21:
+    resolution: {integrity: sha512-biOj/6M5qdgx5TKjDnFT1ymSpM5tbd3ylwDtrQvFQSu0Z7bBYko2dF+W/aUkXUPuk6IVpRxk/3Q2sHOzGlS36g==}
+
   js-tokens@10.0.0:
     resolution: {integrity: sha512-lM/UBzQmfJRo9ABXbPWemivdCW8V2G8FHaHdypQaIy523snUjog0W71ayWXTjiR+ixeMyVHN2XcpnTd/liPg/Q==}
 
@@ -8548,6 +8557,15 @@ packages:
 
   rrweb-cssom@0.8.0:
     resolution: {integrity: sha512-guoltQEx+9aMf2gDZ0s62EcV8lsXR+0w8915TC3ITdn2YueuNjdAYh/levpU9nFaoChh9RUS5ZdQMrKfVEN9tw==}
+
+  runntime@0.4.0:
+    resolution: {integrity: sha512-8pVweZEFT11nuOjWrSBPcQIx4622VVAiw+iFS0yzjACPUNnOw5tbV53JRNFWEoTcWK2JpFEUezXm/dMy3dMtyA==}
+    peerDependencies:
+      '@huggingface/transformers': ^4.2.0
+      typegpu: ^0.12.5
+    peerDependenciesMeta:
+      '@huggingface/transformers':
+        optional: true
 
   rw@1.3.3:
     resolution: {integrity: sha512-PdhdWy89SiZogBLaw42zdeqtRJ//zFd2PgQavcICDUgJT5oW10QCRKbJ6bg4r0/UY2M6BWd5tkxuGFRvCkgfHQ==}
@@ -11141,6 +11159,8 @@ snapshots:
       '@shikijs/types': 3.23.0
       '@shikijs/vscode-textmate': 10.0.2
 
+  '@huggingface/tokenizers@0.1.3': {}
+
   '@humanfs/core@0.19.1': {}
 
   '@humanfs/node@0.16.7':
@@ -12786,7 +12806,7 @@ snapshots:
     dependencies:
       tslib: 2.8.1
 
-  '@typegpu/kit@0.1.3(@typegpu/color@packages+typegpu-color)(@typegpu/noise@packages+typegpu-noise)(react@19.3.1)(typegpu@packages+typegpu)(vitest@4.1.12(@types/node@24.10.0)(@vitest/browser-preview@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@27.0.0(postcss@8.5.32))(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1)))(webgpu@0.6.2)':
+  '@typegpu/kit@0.1.3(@typegpu/color@packages+typegpu-color)(@typegpu/noise@packages+typegpu-noise)(react@19.3.1)(typegpu@packages+typegpu)(vitest@4.1.12)(webgpu@0.6.2)':
     dependencies:
       '@typegpu/color': link:packages/typegpu-color
       '@typegpu/noise': link:packages/typegpu-noise
@@ -13074,11 +13094,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@vitest/browser-preview@4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))(vitest@4.1.12(@types/node@24.10.0)(@vitest/browser-preview@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@27.0.0(postcss@8.5.32))(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1)))':
+  '@vitest/browser-preview@4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))(vitest@4.1.12)':
     dependencies:
       '@testing-library/dom': 10.4.1
       '@testing-library/user-event': 14.6.1(@testing-library/dom@10.4.1)
-      '@vitest/browser': 4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))(vitest@4.1.12(@types/node@24.10.0)(@vitest/browser-preview@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@27.0.0(postcss@8.5.32))(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1)))
+      '@vitest/browser': 4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))(vitest@4.1.12)
       vitest: 4.1.12(@types/node@24.10.0)(@vitest/browser-preview@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@27.0.0(postcss@8.5.32))(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))
     transitivePeerDependencies:
       - bufferutil
@@ -13086,7 +13106,7 @@ snapshots:
       - utf-8-validate
       - vite
 
-  '@vitest/browser@4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))(vitest@4.1.12(@types/node@24.10.0)(@vitest/browser-preview@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@27.0.0(postcss@8.5.32))(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1)))':
+  '@vitest/browser@4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))(vitest@4.1.12)':
     dependencies:
       '@blazediff/core': 1.9.1
       '@vitest/mocker': 4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))
@@ -13117,7 +13137,7 @@ snapshots:
       tinyrainbow: 3.1.1
       vitest: 4.1.12(@types/node@24.10.0)(@vitest/browser-preview@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@27.0.0(postcss@8.5.32))(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))
     optionalDependencies:
-      '@vitest/browser': 4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))(vitest@4.1.12(@types/node@24.10.0)(@vitest/browser-preview@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@27.0.0(postcss@8.5.32))(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1)))
+      '@vitest/browser': 4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))(vitest@4.1.12)
 
   '@vitest/expect@4.1.12':
     dependencies:
@@ -15482,6 +15502,10 @@ snapshots:
       '@babel/template': 7.29.7
       '@types/react': 19.2.17
       react: 19.3.1
+
+  js-tiktoken@1.0.21:
+    dependencies:
+      base64-js: 1.5.1
 
   js-tokens@10.0.0: {}
 
@@ -17959,6 +17983,12 @@ snapshots:
 
   rrweb-cssom@0.8.0: {}
 
+  runntime@0.4.0(typegpu@packages+typegpu):
+    dependencies:
+      '@huggingface/tokenizers': 0.1.3
+      js-tiktoken: 1.0.21
+      typegpu: link:packages/typegpu
+
   rw@1.3.3: {}
 
   s.color@0.0.15: {}
@@ -18869,7 +18899,7 @@ snapshots:
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 24.10.0
-      '@vitest/browser-preview': 4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))(vitest@4.1.12(@types/node@24.10.0)(@vitest/browser-preview@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@27.0.0(postcss@8.5.32))(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1)))
+      '@vitest/browser-preview': 4.1.12(vite@8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1))(vitest@4.1.12)
       '@vitest/coverage-v8': 4.1.12(@vitest/browser@4.1.12)(vitest@4.1.12)
       jsdom: 27.0.0(postcss@8.5.32)
     transitivePeerDependencies:
