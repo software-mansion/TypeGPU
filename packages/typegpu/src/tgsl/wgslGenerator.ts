@@ -82,7 +82,7 @@ import type { VariableScope } from '../core/variable/tgpuVariable.ts';
 import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
 import { TgpuDeclareImpl } from '../core/declare/tgpuDeclare.ts';
-import { fail } from './fail.ts';
+import { failResolution } from './failResolution.ts';
 import { isWgslComparisonSampler, isWgslSampler } from '../data/sampler.ts';
 import { isWgslExternalTexture, isWgslStorageTexture, isWgslTexture } from '../data/texture.ts';
 
@@ -766,7 +766,7 @@ export class WgslGenerator implements ShaderGenerator {
     }
 
     if (expression[0] === NODE.postUpdate) {
-      fail(
+      failResolution(
         `'${stringifyNode(expression)}' is invalid because update is only allowed as a statement.`,
         expression,
       );
@@ -1450,7 +1450,7 @@ The generated shader will evaluate them in declaration order.`,
       this.tryMarkModified(lhs);
       // Compound assignment operators are okay, e.g. +=, -=, *=, /=, ...
       if (op === '=' && isStoredInMemory(rhsExpr) && !wgsl.isNaturallyEphemeral(rhsExpr.dataType)) {
-        fail(
+        failResolution(
           `'${stringifyNode(expression)}' is invalid, because references cannot be assigned.`,
           expression,
           [
@@ -1623,7 +1623,7 @@ Try 'return ${typeStr}(${str});' instead.
       const rhsStr = stringifyNode(eqNode);
       const rhsTypeStr = this.ctx.resolve(unptr(eq.dataType)).value;
 
-      fail(
+      failResolution(
         `'let ${rawId} = ${rhsStr}' is invalid, because references cannot be assigned to 'let' variable declarations.`,
         statement,
         [
