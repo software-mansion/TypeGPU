@@ -18,6 +18,7 @@ export type { Parametric, ParametricOptions } from './parametric.ts';
 export { box, cone, cylinder, plane, surfaces, torus, uvSphere } from './primitives.ts';
 export type {
   BoxOptions,
+  ConeOptions,
   CylinderOptions,
   PlaneOptions,
   TorusOptions,
