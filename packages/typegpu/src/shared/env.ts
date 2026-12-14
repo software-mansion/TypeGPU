@@ -23,15 +23,18 @@ export const TEST = process.env.NODE_ENV === 'test';
  * change it. Disabled in test env by default, so that inline snapshots do not
  * include locations.
  */
-export let ERROR_SOURCE_PREFERENCE: ErrorSourcePreference = TEST
-  ? 'none'
-  : 'filepath-and-location';
+export let ERROR_SOURCE_PREFERENCE: ErrorSourcePreference = TEST ? 'none' : 'filepath-and-location';
 
-type ErrorSourcePreference =
+export type ErrorSourcePreference =
   | 'none'
   | 'filename'
   | 'filename-and-location'
   | 'filepath-and-location';
+
+/**
+ * Controls how source locations are included in resolution error messages.
+ * Not relevant when `unstable_sourceMaps` is not enabled in `unplugin-typegpu`.
+ */
 export function setGlobalErrorSourcePreference(preference: ErrorSourcePreference): void {
   ERROR_SOURCE_PREFERENCE = preference;
 }
