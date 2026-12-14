@@ -34,4 +34,5 @@ export {
   triangleVertexCount,
 } from './triangles.ts';
 export type { PatchSurface } from './triangles.ts';
+export * as interpolations from './interpolations.ts';
 export * as patches from './patches/index.ts';

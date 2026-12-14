@@ -73,7 +73,7 @@ it('keeps the icosphere on the sphere without pole triangles', () => {
 });
 
 it('specializes spherical interpolation through a slot', () => {
-  const interpolation = tgpu.slot(meshes.patches.uniformArea);
+  const interpolation = tgpu.slot(meshes.interpolations.uniformArea);
   const patches = meshes.patches.icosphere({
     interpolate: (a, b, c, w) => {
       'use gpu';
@@ -85,7 +85,7 @@ it('specializes spherical interpolation through a slot', () => {
       [d.u32, d.vec3f],
       meshes.Surface,
     )(patches.at)
-    .with(interpolation, meshes.patches.linear);
+    .with(interpolation, meshes.interpolations.linear);
   const code = tgpu.resolve([vertex]);
   expect(code.match(/fn (linear|uniformArea|warp)\(/g)).toMatchInlineSnapshot(`
     [

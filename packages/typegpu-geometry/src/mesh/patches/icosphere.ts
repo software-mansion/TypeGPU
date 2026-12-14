@@ -31,6 +31,11 @@ const vertices = tgpu.const(
 
 export interface IcosphereOptions {
   radius?: number | undefined;
+  /**
+   * Places points on the sphere between the corners of each patch. Default
+   * `meshes.interpolations.uniformArea`, which gives more even triangles than
+   * `meshes.interpolations.linear`
+   */
   interpolate?: ((a: d.v3f, b: d.v3f, c: d.v3f, weights: d.v3f) => d.v3f) | undefined;
 }
 
