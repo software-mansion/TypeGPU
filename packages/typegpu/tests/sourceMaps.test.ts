@@ -124,3 +124,51 @@ describe('[filepath-and-location] source mapped errors', () => {
     `);
   });
 });
+
+describe('other modes', () => {
+  describe('[filename-and-location]', () => {
+    beforeEach(() => {
+      setGlobalErrorSourcePreference('filename-and-location');
+    });
+    afterEach(() => {
+      setGlobalErrorSourcePreference('none');
+    });
+
+    it('includes the source in the message', () => {
+      const err = expectError(() => tgpu.resolve([fn1])) as ResolutionError;
+
+      expect(stripRoot(err.message)).toMatchInlineSnapshot(`
+        "Resolution of the following tree failed:
+        - <root>
+        - fn:fn1 (at sourceMaps.test.ts:13:3):
+        'b = a' is invalid, because references cannot be assigned.
+        -----
+        Try 'b = vec3f(a)' to copy the value instead.
+        -----"
+      `);
+    });
+  });
+
+  describe('[filename]', () => {
+    beforeEach(() => {
+      setGlobalErrorSourcePreference('filename');
+    });
+    afterEach(() => {
+      setGlobalErrorSourcePreference('none');
+    });
+
+    it('includes the source in the message', () => {
+      const err = expectError(() => tgpu.resolve([fn1])) as ResolutionError;
+
+      expect(stripRoot(err.message)).toMatchInlineSnapshot(`
+        "Resolution of the following tree failed:
+        - <root>
+        - fn:fn1 (at sourceMaps.test.ts):
+        'b = a' is invalid, because references cannot be assigned.
+        -----
+        Try 'b = vec3f(a)' to copy the value instead.
+        -----"
+      `);
+    });
+  });
+});
