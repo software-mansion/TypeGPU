@@ -4,7 +4,6 @@ export { declare } from './core/declare/tgpuDeclare.ts';
 export { immediateVar } from './core/immediate/immediateVar.ts';
 export { rawCodeSnippet } from './core/rawCodeSnippet/tgpuRawCodeSnippet.ts';
 export { namespace } from './core/resolve/namespace.ts';
-export { simulate } from './core/simulate/tgpuSimulate.ts';
 
 // DEPRECATED
 

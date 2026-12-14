@@ -58,19 +58,6 @@ describe('isBeingTranspiled', () => {
     `);
   });
 
-  it('returns false inside simulate', () => {
-    const counter = tgpu.privateVar(d.u32, 0);
-
-    const result = tgpu['~unstable'].simulate(() => {
-      if (!std.isBeingTranspiled()) {
-        counter.$ += 1;
-      }
-      return counter.$;
-    });
-
-    expect(result.value).toBe(1);
-  });
-
   it('correctly branches during js execution', () => {
     const f = () => {
       'use gpu';
@@ -138,19 +125,6 @@ describe('getTargetShaderLanguage', () => {
         const _transpilation = true;
       }"
     `);
-  });
-
-  it('returns undefined inside simulate', () => {
-    const counter = tgpu.privateVar(d.u32, 0);
-
-    const result = tgpu['~unstable'].simulate(() => {
-      if (std.getTargetShaderLanguage() !== 'wgsl') {
-        counter.$ += 1;
-      }
-      return counter.$;
-    });
-
-    expect(result.value).toBe(1);
   });
 
   it('correctly branches during js execution', () => {
@@ -249,11 +223,5 @@ describe('getShaderStage', () => {
     };
 
     expect(f()).toBe(undefined);
-  });
-
-  it('returns undefined inside simulate', () => {
-    const result = tgpu['~unstable'].simulate(() => std.getShaderStage());
-
-    expect(result.value).toBe(undefined);
   });
 });

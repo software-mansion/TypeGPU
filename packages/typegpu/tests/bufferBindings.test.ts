@@ -59,7 +59,7 @@ describe('root.createMutable', () => {
     const mutable = buffer.as('mutable');
 
     expect(tgpu.resolve([mutable])).toMatchInlineSnapshot(
-      `"@group(0) @binding(0) var<storage, read_write> buffer: f32;"`,
+      `"@group(0) @binding(0) var<storage, read_write> buffer_1: f32;"`,
     );
   });
 
@@ -129,25 +129,6 @@ describe('root.createMutable', () => {
         let velX = boid.vel.x;
       }"
     `);
-  });
-
-  describe('simulate mode', () => {
-    it('allows accessing .$ in simulate mode', ({ root }) => {
-      const buffer = root.createBuffer(d.u32, 0).$usage('storage');
-      const mutable = buffer.as('mutable');
-
-      const incrementThreeTimes = tgpu.fn([])(() => {
-        mutable.$++;
-        mutable.$++;
-        mutable.$++;
-      });
-
-      const result = tgpu['~unstable'].simulate(() => {
-        incrementThreeTimes();
-        return mutable.$;
-      });
-      expect(result.value).toBe(3);
-    });
   });
 
   it('allows creating bufferUsages only for buffers allowing them', ({ root }) => {
@@ -296,7 +277,7 @@ describe('root.createReadonly', () => {
     const readonly = buffer.as('readonly');
 
     expect(tgpu.resolve([readonly])).toMatchInlineSnapshot(
-      `"@group(0) @binding(0) var<storage, read> buffer: f32;"`,
+      `"@group(0) @binding(0) var<storage, read> buffer_1: f32;"`,
     );
   });
 
@@ -388,7 +369,7 @@ describe('root.createReadonly', () => {
 
     expect(() => foo()).toThrowErrorMatchingInlineSnapshot(`
       [Error: Execution of the following tree failed:
-      - fn:foo: Cannot access buffer:fooBuffer. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation]
+      - fn:foo: Cannot access buffer:fooBuffer. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call]
     `);
   });
 
@@ -421,20 +402,6 @@ describe('root.createReadonly', () => {
       - fn*:myFn
       - fn*:myFn(): 'myReadonly.$.x = 1' is invalid, because readonly buffers cannot be mutated.]
     `);
-  });
-
-  describe('simulate mode', () => {
-    it('allows accessing .$ in simulate mode', ({ root }) => {
-      const buffer = root.createBuffer(d.f32, 123).$usage('storage');
-      const readonly = buffer.as('readonly');
-
-      const foo = tgpu.fn([])(() => {
-        return readonly.$; // accessing GPU resource
-      });
-
-      const result = tgpu['~unstable'].simulate(foo);
-      expect(result.value).toBe(123);
-    });
   });
 
   it('allows creating bufferUsages only for buffers allowing them', ({ root }) => {
@@ -585,7 +552,7 @@ describe('root.createUniform', () => {
     const uniform = buffer.as('uniform');
 
     expect(tgpu.resolve([uniform])).toMatchInlineSnapshot(
-      `"@group(0) @binding(0) var<uniform> buffer: f32;"`,
+      `"@group(0) @binding(0) var<uniform> buffer_1: f32;"`,
     );
   });
 

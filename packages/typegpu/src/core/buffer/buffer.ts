@@ -1,6 +1,6 @@
 import { getCompiledWriter } from '../../data/compiledIO.ts';
 import type { AnyData } from '../../data/dataTypes.ts';
-import { convertPartialToPatch, getPatchInstructions } from '../../data/partialIO.ts';
+import { getPatchInstructions } from '../../data/partialIO.ts';
 import { sizeOf } from '../../data/sizeOf.ts';
 import { roundUp } from '../../mathUtils.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
@@ -12,7 +12,6 @@ import type {
   Infer,
   InferInput,
   InferPatch,
-  InferPartial,
   IsValidIndexSchema,
   IsValidStorageSchema,
   IsValidUniformSchema,
@@ -166,9 +165,7 @@ export interface TgpuBuffer<TData extends BaseData> extends TgpuNamable {
 
   compileWriter(): void;
   write(data: InferInput<TData>, options?: BufferWriteOptions): void;
-  write(data: ArrayBuffer, options?: BufferWriteOptions): void;
-  /** @deprecated Use {@link patch} instead. */
-  writePartial(data: InferPartial<TData>): void;
+  write(data: ArrayBuffer | ArrayBufferView, options?: BufferWriteOptions): void;
   patch(data: InferPatch<TData>): void;
   clear(encoder?: TgpuCommandEncoder): void;
   copyFrom(srcBuffer: TgpuBuffer<MemIdentity<TData>>, encoder?: TgpuCommandEncoder): void;
@@ -406,8 +403,11 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
   }
 
   write(data: InferInput<TData>, options?: BufferWriteOptions): void;
-  write(data: ArrayBuffer, options?: BufferWriteOptions): void;
-  write(data: InferInput<TData> | ArrayBuffer, options?: BufferWriteOptions): void {
+  write(data: ArrayBuffer | ArrayBufferView, options?: BufferWriteOptions): void;
+  write(
+    data: InferInput<TData> | ArrayBuffer | ArrayBufferView,
+    options?: BufferWriteOptions,
+  ): void {
     const gpuBuffer = this.buffer;
 
     if (gpuBuffer.mapState === 'mapped') {
@@ -459,11 +459,6 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
     }
 
     return size;
-  }
-
-  /** @deprecated Use {@link patch} instead. */
-  public writePartial(data: InferPartial<TData>): void {
-    this.patch(convertPartialToPatch(this.dataType, data) as InferPatch<TData>);
   }
 
   public patch(data: InferPatch<TData>): void {

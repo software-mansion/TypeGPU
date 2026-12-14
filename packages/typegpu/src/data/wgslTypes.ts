@@ -12,8 +12,6 @@ import type {
   InferInputRecord,
   InferPatch,
   InferPatchRecord,
-  InferPartial,
-  InferPartialRecord,
   InferRecord,
   IsValidStorageSchema,
   IsValidUniformSchema,
@@ -27,7 +25,6 @@ import type {
   $invalidSchemaReason,
   $memIdent,
   $repr,
-  $reprPartial,
   $reprPatch,
   $validStorageSchema,
   $validUniformSchema,
@@ -37,6 +34,7 @@ import { $internal, isMarkedInternal } from '../shared/symbols.ts';
 import type { Prettify, SwapNever } from '../shared/utilityTypes.ts';
 import type { WgslExternalTexture, WgslStorageTexture, WgslTexture } from './texture.ts';
 import type { WgslComparisonSampler, WgslSampler } from './sampler.ts';
+import type { WgslBuffer } from './buffer.ts';
 import type { _ref as ref } from './ref.ts';
 import type { DualFn, GPUCallable } from '../types.ts';
 
@@ -1210,7 +1208,6 @@ export interface WgslArray<out TElement extends BaseData = BaseData>
   readonly [$repr]: Infer<TElement>[];
   readonly [$inRepr]: readonly InferInput<TElement>[] | TypedArrayFor<TElement>;
   readonly [$gpuRepr]: InferGPU<TElement>[];
-  readonly [$reprPartial]: { idx: number; value: InferPartial<TElement> }[] | undefined;
   readonly [$reprPatch]:
     | Record<number, InferPatch<TElement>>
     | InferInput<TElement>[]
@@ -1251,7 +1248,6 @@ export interface WgslStruct<
   readonly [$inRepr]: Prettify<InferInputRecord<TProps>>;
   readonly [$gpuRepr]: Prettify<InferGPURecord<TProps>>;
   readonly [$memIdent]: WgslStruct<Prettify<MemIdentityRecord<TProps>>>;
-  readonly [$reprPartial]: Prettify<Partial<InferPartialRecord<TProps>>> | undefined;
   readonly [$reprPatch]: Prettify<Partial<InferPatchRecord<TProps>>> | undefined;
   readonly [$invalidSchemaReason]: SwapNever<
     {
@@ -1306,6 +1302,7 @@ export interface Ptr<
 
   // Type-tokens, not available at runtime
   readonly [$repr]: ref<Infer<TInner>>;
+  readonly [$gpuRepr]: ref<InferGPU<TInner>>;
   readonly [$invalidSchemaReason]: 'Pointers are not host-shareable';
   // ---
 }
@@ -1391,7 +1388,6 @@ export interface Decorated<
   readonly [$repr]: Infer<TInner>;
   readonly [$inRepr]: InferInput<TInner>;
   readonly [$gpuRepr]: InferGPU<TInner>;
-  readonly [$reprPartial]: InferPartial<TInner>;
   readonly [$reprPatch]: InferPatch<TInner>;
   readonly [$memIdent]: TAttribs extends Location[]
     ? MemIdentity<TInner> | Decorated<MemIdentity<TInner>, TAttribs>
@@ -1432,6 +1428,7 @@ export const wgslTypeLiterals = [
   'array',
   'ptr',
   'atomic',
+  'buffer',
   'decorated',
   'abstractInt',
   'abstractFloat',
@@ -1551,6 +1548,7 @@ export type AnyWgslData =
   | Ptr
   | Atomic<U32>
   | Atomic<I32>
+  | WgslBuffer
   | Decorated
   | AbstractInt
   | AbstractFloat

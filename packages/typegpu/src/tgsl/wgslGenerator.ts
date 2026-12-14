@@ -1,7 +1,8 @@
 import * as tinyest from 'tinyest';
 import { stitch } from '../core/resolve/stitch.ts';
 import { arrayOf } from '../data/array.ts';
-import { type AnyData, UnknownData, unptr } from '../data/dataTypes.ts';
+import { isWgslBuffer, type WgslBuffer } from '../data/buffer.ts';
+import { type AnyData, UnknownData, undecorate, unptr } from '../data/dataTypes.ts';
 import { bool, i32, u32 } from '../data/numeric.ts';
 import { vec2u, vec3u, vec4u } from '../data/vector.ts';
 import {
@@ -46,6 +47,7 @@ import {
   coerceToSnippet,
   concretize,
   numericLiteralToSnippet,
+  TemplateLiteralExpression,
 } from './generationHelpers.ts';
 import { Swizzle } from './swizzle.ts';
 import { accessIndex } from './accessIndex.ts';
@@ -54,6 +56,7 @@ import type {
   ShaderGenerator,
   ConstantDefinitionOptions,
   FunctionDefinitionOptions,
+  OmittedParam,
   VariableDefinitionOptions,
   BinaryOperator,
   ResolvedStatement,
@@ -302,6 +305,7 @@ export class WgslGenerator implements ShaderGenerator {
     [_, statementNodes]: tinyest.Block,
     allowInlining: boolean,
     externalMap?: ExternalMap,
+    omittedParams?: readonly OmittedParam[],
   ): ResolvedStatement {
     this.ctx.pushBlockScope();
 
@@ -321,6 +325,12 @@ export class WgslGenerator implements ShaderGenerator {
       let definesInNearestScope = false;
       let endsWithControlFlow: ResolvedStatement['endsWithControlFlow'];
       this.ctx.indent();
+      for (const statement of this._omittedParams(omittedParams ?? [])) {
+        if (statement.code.length > 0) {
+          body += `${statement.code}\n`;
+        }
+        definesInNearestScope ||= statement.definesInNearestScope ?? false;
+      }
       for (const statementNode of statementNodes) {
         const statement = this._statement(statementNode);
         if (statement.code.length > 0) {
@@ -366,6 +376,34 @@ export class WgslGenerator implements ShaderGenerator {
     }
   }
 
+  /**
+   * Makes parameters omitted at the call site available in the function body.
+   * Default values are declared at the top of the function body, just like local
+   * variables would be, while parameters without a default are comptime-known `undefined`.
+   */
+  protected _omittedParams(omittedParams: readonly OmittedParam[]): ResolvedStatement[] {
+    return omittedParams.map(({ name, default: expression }) => {
+      const snippet = expression === undefined ? undefined : this._expression(expression);
+
+      // No default value, or an explicit `= undefined`
+      if (expression === undefined || snippet === undefined || isUndefinedSnippet(snippet)) {
+        this.ctx.defineVariable(name, snip(undefined, wgsl.Void, 'constant', false));
+        return { code: '', definesInNearestScope: false };
+      }
+
+      if (snippet.dataType === UnknownData || wgsl.isVoid(snippet.dataType)) {
+        const exprStr = stringifyNode(expression);
+        throw new WgslTypeError(
+          `Default value '${exprStr}' of parameter '${name}' is invalid, cannot determine WGSL type of '${exprStr}'${schemaWrappingSuggestion(name, exprStr, snippet.value)}`,
+        );
+      }
+
+      // Bound with the same origin as an argument passed at the call site, so that the
+      // parameter is equally immutable no matter if it was passed or omitted.
+      return this._constDeclaration(name, expression, snippet, /* origin */ 'argument');
+    });
+  }
+
   protected _blockStatement(block: tinyest.Block, externalMap?: ExternalMap): ResolvedStatement {
     const { code, ...properties } = this._block(block, /* allowInlining */ true, externalMap);
 
@@ -405,10 +443,6 @@ export class WgslGenerator implements ShaderGenerator {
     if (!id) {
       throw new Error('Cannot resolve an empty identifier');
     }
-    if (id === 'undefined') {
-      return snip(undefined, wgsl.Void, 'constant', false);
-    }
-
     const res = this.ctx.getById(id);
 
     if (!res) {
@@ -487,9 +521,13 @@ export class WgslGenerator implements ShaderGenerator {
           return undefined;
         }
 
-        const converted = args.map((s, idx) => {
-          const argType = shellless.argTypes[idx] as wgsl.BaseData;
-          return tryConvertSnippet(this.ctx, s, argType, /* verbose */ false);
+        const converted = args.flatMap((s, idx) => {
+          const argType = shellless.argTypes[idx];
+          if (argType === undefined || wgsl.isVoid(argType)) {
+            // Omitted, the parameter's default value is used instead
+            return [];
+          }
+          return [tryConvertSnippet(this.ctx, s, argType, /* verbose */ false)];
         });
 
         return this.ctx.withResetIndentLevel(() => {
@@ -1051,6 +1089,31 @@ The generated shader will evaluate them in declaration order.`,
       return snip(expression[1], UnknownData, /* origin */ 'constant', false);
     }
 
+    if (expression[0] === NODE.templateLiteral) {
+      const [_, quasis, expressions] = expression;
+      const expressionsSnippets = expressions.map((expr) => this._expression(expr));
+      const allConstant = expressionsSnippets.every((value) => value.origin === 'constant');
+
+      const quasisSnippets = quasis.map((quasi) =>
+        snip(quasi, UnknownData, /* origin */ 'constant', false),
+      );
+
+      const values = quasisSnippets.flatMap((quasi, i) => {
+        const expr = expressionsSnippets[i];
+        if (expr) {
+          return [quasi, expr];
+        }
+        return [quasi];
+      });
+
+      return snip(
+        new TemplateLiteralExpression(values),
+        UnknownData,
+        /* origin */ allConstant ? 'constant' : 'runtime',
+        values.some((v) => v.possibleSideEffects),
+      );
+    }
+
     if (expression[0] === NODE.preUpdate) {
       throw new Error('Cannot use pre-updates in TypeGPU functions.');
     }
@@ -1075,6 +1138,11 @@ The generated shader will evaluate them in declaration order.`,
   }
 
   public declareGlobalVar(options: VariableDefinitionOptions): ResolvedSnippet {
+    const inner = undecorate(options.dataType);
+    if (isWgslBuffer(inner)) {
+      assertBufferScope(inner, options.scope);
+    }
+
     let pre = '';
 
     if (options.group !== undefined) {
@@ -1107,7 +1175,12 @@ The generated shader will evaluate them in declaration order.`,
       this.ctx.blockDepth === functionInitialBlockDepth - 1,
       `Expecting exactly ${functionInitialBlockDepth - 1} block(s) before going into the first function block scope`,
     );
-    let body = this._block(options.body, /* allowInlining */ false);
+    let body = this._block(
+      options.body,
+      /* allowInlining */ false,
+      /* externalMap */ undefined,
+      options.omittedParams,
+    );
     const scope = this.ctx.topFunctionScope;
     invariant(scope, 'Expected function scope to be present');
     if (scope.placeholderForVariable.size > 0) {
@@ -1251,6 +1324,27 @@ The generated shader will evaluate them in declaration order.`,
 
     if (op === '!=') {
       throw new Error('Please use the !== operator instead of !=');
+    }
+
+    const lhsVoid = wgsl.isVoid(lhsExpr.dataType);
+    const rhsVoid = wgsl.isVoid(rhsExpr.dataType);
+    if ((op === '===' || op === '!==') && (lhsVoid || rhsVoid)) {
+      // Comparing against `undefined` (e.g. an omitted optional parameter) is known at comptime,
+      // since values with a WGSL type are never `undefined`.
+      if (lhsExpr.possibleSideEffects) {
+        const lhsStr = stringifySnippet(lhsExpr);
+        throw new Error(
+          `Cannot compare '${lhsStr}' and '${stringifySnippet(rhsExpr)}', because it would omit '${lhsStr}' side-effects`,
+        );
+      }
+      if (rhsExpr.possibleSideEffects) {
+        const rhsStr = stringifySnippet(rhsExpr);
+        throw new Error(
+          `Cannot compare '${stringifySnippet(lhsExpr)}' and '${rhsStr}', because it would omit '${rhsStr}' side-effects`,
+        );
+      }
+
+      return snip((lhsVoid === rhsVoid) === (op === '==='), bool, 'constant', false);
     }
 
     const stdBinaryRelationalOp = binaryRelationalOpToStdMap[op];
@@ -1575,8 +1669,19 @@ Try 'return ${typeStr}(${str});' instead.
       );
     }
 
-    const eq = this._expression(eqNode);
+    return this._constDeclaration(rawId, eqNode, this._expression(eqNode));
+  }
 
+  /**
+   * Declares `const <rawId> = <eqNode>;`, where `eq` is the already generated `eqNode`.
+   * @param originOverride The origin to bind `rawId` with, instead of the one inferred from `eq`.
+   */
+  protected _constDeclaration(
+    rawId: string,
+    eqNode: tinyest.Expression,
+    eq: Snippet,
+    originOverride?: Origin,
+  ): ResolvedStatement {
     if (eq.value instanceof RefOperator) {
       // We're assigning a newly created `d.ref()`
       if (eq.value.addressable) {
@@ -1646,14 +1751,14 @@ Try 'return ${typeStr}(${str});' instead.
       varType = '<deferred>';
       varOrigin = 'local-def';
     } else {
-      return this._aliasConstStatement(rawId, eqNode, eq);
+      return this._aliasConstStatement(rawId, eqNode, eq, originOverride);
     }
 
     const concreteType = concretize(definitionDataType);
     const snippet = snip(
       this.ctx.makeUniqueIdentifier(rawId, 'block'),
       concreteType,
-      /* origin */ varOrigin,
+      /* origin */ originOverride ?? varOrigin,
       false,
     );
     this.ctx.defineVariable(rawId, snippet);
@@ -1701,6 +1806,7 @@ Try 'return ${typeStr}(${str});' instead.
     rawId: string,
     eqNode: tinyest.Expression,
     eq: Snippet,
+    originOverride?: Origin,
   ): ResolvedStatement {
     // Assigning a reference to a `const` variable means we store the pointer
     // of the rhs.
@@ -1723,8 +1829,8 @@ Try 'return ${typeStr}(${str});' instead.
     const snippet = snip(
       this.ctx.makeUniqueIdentifier(rawId, 'block'),
       concreteType,
-      // we pass on the origin
-      /* origin */ eq.origin,
+      // we pass on the origin, unless overridden (e.g. omitted parameters behave like arguments)
+      /* origin */ originOverride ?? eq.origin,
       false,
     );
     this.ctx.defineVariable(rawId, snippet);
@@ -2248,6 +2354,27 @@ ${stringifyNode(statement)}`);
     } else {
       throwIfImmutable(mutated.origin, expr, asComptime(mutated) !== undefined);
     }
+  }
+}
+
+function isUndefinedSnippet(snippet: Snippet): boolean {
+  const known = asComptime(snippet);
+  return known !== undefined && known.value === undefined;
+}
+
+function assertBufferScope(dataType: WgslBuffer, scope: VariableDefinitionOptions['scope']) {
+  if (scope === 'readonly' || scope === 'mutable') {
+    return;
+  }
+  if (scope !== 'uniform' && scope !== 'workgroup') {
+    throw new Error(
+      `d.${dataType} cannot be used in the '${scope}' address space, only in storage, uniform and workgroup variables.`,
+    );
+  }
+  if (dataType.byteSize === 0) {
+    throw new Error(
+      `d.${dataType} needs a size in the '${scope}' address space, only storage allows runtime-sized buffers. Give it a size, e.g. d.buffer(256).`,
+    );
   }
 }
 

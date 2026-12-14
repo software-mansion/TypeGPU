@@ -8,6 +8,7 @@ import {
 } from '../utils/examples/exampleControlAtom.ts';
 import { isGPUSupported } from '../utils/isGPUSupported.ts';
 import { Button } from './design/Button.tsx';
+import { ProfilerSwitch } from './design/ProfilerSwitch.tsx';
 import { ColorPicker } from './design/ColorPicker.tsx';
 import { Select } from './design/Select.tsx';
 import { Slider } from './design/Slider.tsx';
@@ -318,7 +319,7 @@ export function ControlPanel({
     <div
       className={cs(
         isGPUSupported ? '' : 'hidden @3xl/example-preview:flex',
-        fullscreen ? 'max-h-[calc(100dvh-2rem)]' : 'max-h-[100cqw] @3xl/example-preview:max-h-none',
+        fullscreen ? 'max-h-[calc(100dvh-5rem)]' : 'max-h-[100cqw] @3xl/example-preview:max-h-none',
         'border-tameplum-100 bg-white dark:border-white/10 dark:bg-[#272b3c] box-border flex min-h-0 w-full flex-1 flex-col gap-2 border @3xl/example-preview:shrink-0',
       )}
     >
@@ -334,11 +335,11 @@ export function ControlPanel({
               onScroll={updateScrollFades}
               className="grid min-h-0 grid-cols-[minmax(0,0.3fr)_minmax(0,0.7fr)] content-start items-start gap-3 overflow-auto px-4 pt-1 pb-2"
             >
-              <div className="col-span-2 grid">
-                <Button onClick={onFullscreenToggle}>
-                  {fullscreen ? 'Exit fullscreen' : 'Open fullscreen'}
-                </Button>
-              </div>
+              {!fullscreen && (
+                <div className="col-span-2 grid">
+                  <Button onClick={onFullscreenToggle}>Open fullscreen</Button>
+                </div>
+              )}
               {exampleControlParams.map(paramToControlRow)}
             </div>
             <div
@@ -358,8 +359,9 @@ export function ControlPanel({
           </div>
         </>
       )}
-      <div className="px-4 pb-4">
+      <div className="flex items-center justify-between gap-3 px-4 pb-4">
         <FPSCounter />
+        {isGPUSupported && <ProfilerSwitch />}
       </div>
     </div>
   );

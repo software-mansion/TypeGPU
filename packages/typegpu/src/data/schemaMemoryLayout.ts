@@ -10,6 +10,7 @@ import {
 } from './dataTypes.ts';
 import type { BaseData, WgslArray, WgslStruct, WgslTypeLiteral } from './wgslTypes.ts';
 import { isDecorated, isWgslArray, isWgslStruct } from './wgslTypes.ts';
+import { isWgslBuffer } from './buffer.ts';
 
 const knownSizesMap: Record<string, number> = {
   bool: 4,
@@ -93,10 +94,6 @@ function computeMLOfStruct(struct: WgslStruct): SchemaMemoryLayout {
   let prefixEnd = false;
 
   for (const property of Object.values(struct.propTypes)) {
-    if (Number.isNaN(size)) {
-      throw new Error('Only the last property of a struct can be unbounded');
-    }
-
     const prevSize = size;
     size = roundUp(size, alignmentOf(property));
 
@@ -104,10 +101,6 @@ function computeMLOfStruct(struct: WgslStruct): SchemaMemoryLayout {
 
     const propLayout = getMemoryLayout(property);
     size += propLayout.size;
-
-    if (Number.isNaN(size) && property.type !== 'array') {
-      throw new Error('Cannot nest unbounded struct within another struct');
-    }
 
     if (prefixEnd) {
       continue;
@@ -252,6 +245,11 @@ function computeMemoryLayout(data: BaseData): SchemaMemoryLayout {
 
   if (isDisarray(data)) {
     return computeMLOfDisarray(data);
+  }
+
+  if (isWgslBuffer(data)) {
+    const size = data.byteSize === 0 ? Number.NaN : data.byteSize;
+    return { size, isContiguous: true, longestContiguousPrefix: size };
   }
 
   if (isDecorated(data) || isLooseDecorated(data)) {
