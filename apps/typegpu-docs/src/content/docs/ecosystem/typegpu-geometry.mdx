@@ -177,7 +177,7 @@ For detail that changes during drawing, use `triangleBarycentrics(vertexIndex, s
 `triangleIndices(maxSegments)` creates a shared index array. Each lower detail level uses its first `triangleIndexCount(segments)` entries, so changing detail requires no new buffers.
 The [Mesh Patches](/TypeGPU/examples#example=rendering--mesh-patches) example uses this to draw each patch as an instance.
 
-The icosphere uses `patches.uniformArea` to distribute triangles more evenly. Pass `{ interpolate: meshes.patches.linear }` for normalized linear interpolation instead.
+The icosphere uses `interpolations.uniformArea` to distribute triangles more evenly. Pass `{ interpolate: meshes.interpolations.linear }` for normalized linear interpolation instead.
 
 ## Custom geometry
 
