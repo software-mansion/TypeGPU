@@ -2,7 +2,15 @@ import { common, d, std, tgpu } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
 import { defineControls } from '../../common/defineControls.ts';
 import { FaceCamera } from './camera.ts';
-import { cameraLayout, fragment, params, Params, useCamera } from './shader.ts';
+import {
+  cameraLayout,
+  createSpines,
+  fragment,
+  params,
+  Params,
+  spineTable,
+  useCamera,
+} from './shader.ts';
 
 const root = await tgpu.init();
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
@@ -11,7 +19,7 @@ const resizer = common.attachAutoResizer({ root, canvas });
 const camera = new FaceCamera(document.querySelector('video') as HTMLVideoElement);
 const sampler = root.createSampler({ minFilter: 'linear', magFilter: 'linear' });
 const uniforms = root.createUniform(Params);
-const renderer = root.with(params, uniforms);
+const renderer = root.with(params, uniforms).with(spineTable, createSpines(root));
 const pipeline = renderer.createRenderPipeline({ vertex: common.fullScreenTriangle, fragment });
 const facePipeline = renderer.with(useCamera, true).createRenderPipeline({
   vertex: common.fullScreenTriangle,
@@ -43,7 +51,9 @@ canvas.onpointerleave = () => {
 
 let debug = false;
 let puff = 0;
-let velocity = 0;
+let puffFrom = 0;
+let puffTarget = 0;
+let puffElapsed = 0;
 let yaw = 0;
 let pitch = 0;
 const gaze = d.vec2f();
@@ -89,18 +99,37 @@ function eyelids(time: number) {
   return d.vec4f(Math.cos(upper), -Math.sin(upper), -Math.cos(lower), -Math.sin(lower));
 }
 
+// Underdamped spring starting from rest. Evaluate it directly so the
+// rebound has the same timing even when a frame is skipped.
+function inflationSpring(elapsed: number) {
+  const stiffness = 360;
+  const dampingRatio = 0.28;
+  const decay = dampingRatio * Math.sqrt(stiffness);
+  const frequency = Math.sqrt(stiffness - decay * decay);
+  const envelope = Math.exp(-decay * elapsed);
+  if (envelope < 0.001) {
+    return 1;
+  }
+  const phase = frequency * elapsed;
+  return 1 - envelope * (Math.cos(phase) + (decay / frequency) * Math.sin(phase));
+}
+
 function draw(timestamp: number) {
   const dt = Math.max(0, Math.min((timestamp - lastTime) / 1000, 0.1));
   lastTime = timestamp;
   const time = timestamp / 1000;
   const face = camera.face;
   const target = pressed || face?.puff ? 1 : 0;
-  // Small integration steps keep the spring stable even on slow frames.
-  const steps = Math.ceil(dt * 120);
-  for (let i = 0; i < steps; i++) {
-    velocity += ((target - puff) * 350 - 21 * velocity) * (dt / steps);
-    puff += velocity * (dt / steps);
+  if (target !== puffTarget) {
+    // A quick tap or a second press can reverse the motion midway.
+    puffFrom = puff;
+    puffTarget = target;
+    puffElapsed = 0;
   }
+  puffElapsed += dt;
+  const progress =
+    target === 1 ? inflationSpring(puffElapsed) : std.smoothstep(0, 0.8, puffElapsed);
+  puff = std.mix(puffFrom, target, progress);
 
   const follow = 1 - Math.exp(-7 * dt);
   const targetYaw = face?.yaw ?? (pointer ? pointer.x * 0.3 : Math.sin(time * 0.83) * 0.15);
