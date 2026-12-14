@@ -13,7 +13,7 @@ const Scene = d.struct({
 });
 
 describe('tgpu.bufferRegion', () => {
-  it('covers the element an accessor reaches', ({ root }) => {
+  it('covers the element the function returns', ({ root }) => {
     const buffer = root.createBuffer(Scene).$usage('storage');
 
     const regions = [
@@ -44,15 +44,15 @@ describe('tgpu.bufferRegion', () => {
     const buffer = root.createBuffer(Scene).$usage('storage');
 
     expect(() =>
-      // @ts-expect-error: the accessor reaches a boid, not a vec4f
+      // @ts-expect-error: the function returns a boid, not a vec4f
       tgpu.bufferRegion(buffer, d.vec4f, (scene) => scene.boids[1]),
     ).toThrowErrorMatchingInlineSnapshot(
-      `[Error: Cannot create a region of type 'vec4f' over a value of type 'struct:Boid'. To reinterpret the memory, pass { offsetBytes: 24 } instead of an accessor.]`,
+      `[Error: Cannot create a region of type 'vec4f' over a value of type 'struct:Boid'. To reinterpret the memory, pass { offsetBytes: 24 } instead of a function.]`,
     );
     expect(() =>
       tgpu.bufferRegion(buffer, d.arrayOf(Boid, 11), (scene) => scene.boids[90]),
     ).toThrowErrorMatchingInlineSnapshot(
-      `[Error: Cannot create a region of type 'arrayOf(struct:Boid, 11)' over a value of type 'struct:Boid' (its array has 10 items from there on). To reinterpret the memory, pass { offsetBytes: 1448 } instead of an accessor.]`,
+      `[Error: Cannot create a region of type 'arrayOf(struct:Boid, 11)' over a value of type 'struct:Boid' (its array has 10 items from there on). To reinterpret the memory, pass { offsetBytes: 1448 } instead of a function.]`,
     );
   });
 
@@ -71,7 +71,7 @@ describe('tgpu.bufferRegion', () => {
     expect(() =>
       tgpu.bufferRegion(colors, d.vec4f, (colors) => colors[1]),
     ).toThrowErrorMatchingInlineSnapshot(
-      `[Error: Cannot navigate the loose schema of buffer 'colors' with an accessor. Pass { offsetBytes } instead.]`,
+      `[Error: Cannot navigate the loose schema of buffer 'colors' with a function. Pass { offsetBytes } instead.]`,
     );
   });
 });

@@ -18,14 +18,14 @@ export interface TgpuBufferRegionSoul<
   readonly offset: number;
 }
 
-/** An array region's accessor may also return the first element it runs over */
-export type RegionAccessorResult<TRegion extends BaseData> =
+/** An array region's function may also return the first element of the subarray */
+export type RegionSelection<TRegion extends BaseData> =
   | Infer<TRegion>
   | (TRegion extends WgslArray<infer TElement> ? Infer<TElement> : never)
   | undefined;
 
 /**
- * Selects where a region starts in its buffer, without an accessor: the
+ * Selects where a region starts in its buffer, without a function: the
  * caller states that the bytes there hold data laid out as the region's schema.
  */
 export interface BufferRegionOptions {

@@ -14,7 +14,7 @@ import type { BufferWriteOptions, TgpuBuffer } from './buffer.ts';
 import {
   isBufferRegion,
   type BufferRegionOptions,
-  type RegionAccessorResult,
+  type RegionSelection,
   type TgpuBufferRegion,
   type TgpuBufferRegionSoul,
 } from './bufferRegionTypes.ts';
@@ -24,7 +24,7 @@ import {
 // ----------
 
 /**
- * Creates a typed region of `buffer` at the value the accessor navigates to. The region
+ * Creates a typed region of `buffer` at the value the function navigates to. The region
  * reads, writes, clears and copies only its own bytes.
  *
  * The schema has to match that value. When the value is an array or an item of one, an array
@@ -41,7 +41,7 @@ import {
 export function bufferRegion<TBuffer extends TgpuBuffer<BaseData>, TRegion extends AnyWgslData>(
   buffer: TBuffer,
   schema: ValidateBufferSchema<TRegion>,
-  accessor: (data: Infer<TBuffer['dataType']>) => NoInfer<RegionAccessorResult<TRegion>>,
+  selector: (data: Infer<TBuffer['dataType']>) => NoInfer<RegionSelection<TRegion>>,
 ): TgpuBufferRegion<TRegion>;
 /**
  * Creates a typed region that starts `offsetBytes` bytes into `buffer` (0 by default).
@@ -61,7 +61,7 @@ export function bufferRegion<TBuffer extends TgpuBuffer<BaseData>, TRegion exten
 export function bufferRegion(
   buffer: TgpuBuffer<BaseData>,
   schema: AnyData,
-  accessorOrOptions?: ((data: never) => unknown) | BufferRegionOptions,
+  selectorOrOptions?: ((data: never) => unknown) | BufferRegionOptions,
 ): TgpuBufferRegion<AnyData> {
   if (isRuntimeSized(schema)) {
     throw new Error(
@@ -70,16 +70,16 @@ export function bufferRegion(
   }
 
   let offset: number;
-  if (typeof accessorOrOptions === 'function') {
+  if (typeof selectorOrOptions === 'function') {
     const parentSchema = undecorate(buffer.dataType);
     if (isUnstruct(parentSchema) || isDisarray(parentSchema)) {
       throw new Error(
-        `Cannot navigate the loose schema of buffer '${getName(buffer) ?? '<unnamed>'}' with an accessor. Pass { offsetBytes } instead.`,
+        `Cannot navigate the loose schema of buffer '${getName(buffer) ?? '<unnamed>'}' with a function. Pass { offsetBytes } instead.`,
       );
     }
     const element = navigateSchema(
       buffer.dataType,
-      accessorOrOptions as (data: unknown) => unknown,
+      selectorOrOptions as (data: unknown) => unknown,
     );
     if (!fitsElement(schema, element.schema, element.elements)) {
       const run =
@@ -87,12 +87,12 @@ export function bufferRegion(
           ? ` (its array has ${element.elements} ${element.elements === 1 ? 'item' : 'items'} from there on)`
           : '';
       throw new Error(
-        `Cannot create a region of type '${schema}' over a value of type '${element.schema}'${run}. To reinterpret the memory, pass { offsetBytes: ${element.offset} } instead of an accessor.`,
+        `Cannot create a region of type '${schema}' over a value of type '${element.schema}'${run}. To reinterpret the memory, pass { offsetBytes: ${element.offset} } instead of a function.`,
       );
     }
     offset = element.offset;
   } else {
-    offset = accessorOrOptions?.offsetBytes ?? 0;
+    offset = selectorOrOptions?.offsetBytes ?? 0;
     if (!Number.isSafeInteger(offset) || offset < 0) {
       throw new Error(
         `Cannot create a buffer region at offsetBytes ${offset}. Pass a non-negative integer.`,
