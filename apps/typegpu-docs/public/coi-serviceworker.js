@@ -2,7 +2,7 @@
 
 // This service worker is responsible for intercepting fetch requests to
 // assets hosted on the same origin, and attaching CORS headers that
-// allow SharedArrayBuffer to function (required by @rolldown/browser).
+// allow SharedArrayBuffer and high-resolution timers to function.
 //
 // Modified: cross-origin isolation is only applied to pages that need it (see
 // `COI_PATHS`, keep in sync with `astro.config.mjs`). Safari supports neither `COEP: credentialless` nor
@@ -10,8 +10,6 @@
 // which blocks third-party embeds like the YouTube videos on the landing page.
 
 const COI_PATHS = [
-  // SharedArrayBuffer for @rolldown/browser
-  '/TypeGPU/translator',
   // High-resolution timers for more precise measurements
   '/TypeGPU/benchmark',
   // In case examples use e.g. multithreaded WASM
