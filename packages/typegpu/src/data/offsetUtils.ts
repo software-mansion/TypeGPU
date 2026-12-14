@@ -432,31 +432,31 @@ export interface PrimitiveOffsetInfo {
  * ```
  *
  * @param schema - The data schema to analyze.
- * @param accessor - Optional function that accesses a specific element within the schema. If omitted, uses the root offset (0).
+ * @param selector - Optional function that selects a specific element within the schema. If omitted, uses the root offset (0).
  * @returns An object containing the offset and contiguous byte information.
  */
 export function memoryLayoutOf<T extends BaseData>(
   schema: T,
-  accessor?: (proxy: Infer<T>) => unknown,
+  selector?: (proxy: Infer<T>) => unknown,
 ): PrimitiveOffsetInfo {
-  if (!accessor) {
+  if (!selector) {
     return {
       offset: 0,
       contiguous: getLongestContiguousPrefix(schema),
     };
   }
 
-  const { offset, contiguous } = navigateSchema(schema, accessor);
+  const { offset, contiguous } = navigateSchema(schema, selector);
   return { offset, contiguous };
 }
 
 /** {@link memoryLayoutOf}, plus the reached element's schema and array run */
 export function navigateSchema<T extends BaseData>(
   schema: T,
-  accessor: (proxy: Infer<T>) => unknown,
+  selector: (proxy: Infer<T>) => unknown,
 ): PrimitiveOffsetInfo & { schema: BaseData; elements: number | undefined } {
   const proxy = createOffsetProxy(schema);
-  const result = accessor(proxy as Infer<T>);
+  const result = selector(proxy as Infer<T>);
 
   if (isOffsetProxy(result)) {
     return {
@@ -468,6 +468,6 @@ export function navigateSchema<T extends BaseData>(
   }
 
   throw new Error(
-    'memoryLayoutOf: accessor did not return a schema element. Make sure the accessor navigates to a field or element of the schema (e.g. `(s) => s.position.x`).',
+    'The selector did not return a schema element. Make sure it navigates to a field or element of the schema (e.g. `(s) => s.position.x`).',
   );
 }

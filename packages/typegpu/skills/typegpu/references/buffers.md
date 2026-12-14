@@ -122,7 +122,7 @@ Arrays in a uniform buffer need a 16-byte element stride: `d.arrayOf(d.f32, n)` 
 
 Cache plain arrays or `Float32Array` at setup and reuse them. For the padding rules (`vec3f` takes 12 bytes but aligns to 16, so arrays of it have a 16-byte stride; `mat3x3f` pads each column) and fast-path guidance, see `references/matrices.md`.
 
-**Slice write.** `d.memoryLayoutOf(schema, accessor?)` returns `{ offset, contiguous }` in bytes for the element the accessor navigates to, including in loose schemas (`d.unstruct`, `d.disarrayOf`):
+**Slice write.** `d.memoryLayoutOf(schema, selector?)` returns `{ offset, contiguous }` in bytes for the element the function navigates to, including in loose schemas (`d.unstruct`, `d.disarrayOf`):
 
 ```ts
 const layout = d.memoryLayoutOf(schema, (a) => a[3]);
