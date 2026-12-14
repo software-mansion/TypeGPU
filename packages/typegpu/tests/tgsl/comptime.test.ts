@@ -1,4 +1,4 @@
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import { it } from 'typegpu-testing-utility';
 import { tgpu, d } from 'typegpu';
 
@@ -155,6 +155,20 @@ describe('comptime', () => {
         // value=[-1,4];
       }"
     `);
+  });
+
+  it('does not warn about implicit conversions for array literals used only at comptime', () => {
+    using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const sum = tgpu.comptime((arr: number[]) => arr.reduce((a, b) => a + b, 0));
+
+    function main() {
+      'use gpu';
+      const a = sum([-1, d.u32(4)]);
+      const b = sum([d.i32(1), d.f32(2)]);
+    }
+
+    tgpu.resolve([main]);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('receives array expressions whose elements have no common type', () => {

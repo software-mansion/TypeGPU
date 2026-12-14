@@ -41,7 +41,13 @@ import {
   type BindableBufferUsage,
   type ResolutionCtx,
 } from '../types.ts';
-import { convertStructValues, convertToCommonType, tryConvertSnippet } from './conversion.ts';
+import {
+  applyConversion,
+  convertStructValues,
+  convertToCommonType,
+  getBestConversion,
+  tryConvertSnippet,
+} from './conversion.ts';
 import {
   ArrayExpression,
   coerceToSnippet,
@@ -1010,59 +1016,42 @@ The generated shader will evaluate them in declaration order.`,
 
     if (expression[0] === NODE.arrayExpr) {
       const [_, valueNodes] = expression;
-      // Array Expression
-      const arrType = this.ctx.expectedType;
-      let elemType: wgsl.BaseData;
+      const expectedType = this.ctx.expectedType;
+      let arrayType: wgsl.WgslArray | undefined;
       let values: Snippet[];
-      // What comptime code sees when given this array
-      let writtenValues: Snippet[];
+      let convert: (() => Snippet[]) | undefined;
 
-      if (wgsl.isWgslArray(arrType)) {
-        elemType = arrType.elementType;
+      if (wgsl.isWgslArray(expectedType)) {
+        arrayType = expectedType;
         // The array is typed, so its elements should be as well.
-        values = valueNodes.map((value) => this._expressionWithTypeConversion(value, elemType));
+        values = valueNodes.map((value) =>
+          this._expressionWithTypeConversion(value, expectedType.elementType),
+        );
         // Since it's an expected type, we enforce the length
-        if (values.length !== arrType.elementCount) {
+        if (values.length !== expectedType.elementCount) {
           throw new WgslTypeError(
-            `Cannot create value of type '${arrType}' from an array of length: ${values.length}`,
+            `Cannot create value of type '${expectedType}' from an array of length: ${values.length}`,
           );
         }
-        // The type was asked for explicitly, so the converted values are the ones that count.
-        writtenValues = values;
       } else {
-        // The array is not typed, so we try to guess the types.
-        const valuesSnippets = valueNodes.map((value) => this._expression(value));
-
-        if (valuesSnippets.length === 0) {
+        values = valueNodes.map((value) => this._expression(value));
+        if (values.length === 0) {
           throw new WgslTypeError('Cannot infer the type of an empty array literal.');
         }
 
-        const converted = convertToCommonType(this.ctx, valuesSnippets);
-        if (!converted) {
-          // The array has no WGSL type, but that only matters if it ends up in the shader.
-          // It can still be indexed, unrolled or passed to a comptime function.
-          return snip(
-            new ArrayExpression(undefined, valuesSnippets),
-            UnknownData,
-            /* origin */ valuesSnippets.every((v) => v.origin === 'constant')
-              ? 'constant'
-              : 'runtime',
-            valuesSnippets.some((v) => v.possibleSideEffects),
-          );
+        // Comptime can use the original elements even if there is no common WGSL type.
+        const conversion = getBestConversion(values.map((value) => value.dataType));
+        if (conversion) {
+          arrayType = arrayOf(concretize(conversion.targetType as wgsl.AnyWgslData), values.length);
+          convert = () => applyConversion(this.ctx, values, conversion);
         }
-
-        values = converted;
-        writtenValues = valuesSnippets;
-        elemType = concretize(values[0]?.dataType as wgsl.AnyWgslData);
       }
-
-      const arrayType = arrayOf(elemType as wgsl.AnyWgslData, values.length);
 
       const allConstant = values.every((value) => value.origin === 'constant');
 
       return snip(
-        new ArrayExpression(arrayType, values, writtenValues),
-        arrayType,
+        new ArrayExpression(arrayType, values, convert),
+        arrayType ?? UnknownData,
         /* origin */ allConstant ? 'constant' : 'runtime',
         values.some((v) => v.possibleSideEffects),
       );
@@ -2029,7 +2018,7 @@ ${this.ctx.pre}else ${alternate}`,
           const elements = isTgpuRange(value)
             ? value.map((i) => coerceToSnippet(i))
             : value instanceof ArrayExpression
-              ? value.elements
+              ? value.wgslElements
               : Array.from({ length: knownEnd.value as number }, (_, i) =>
                   forOfUtils.getElementSnippet(iterableSnippet, snip(i, u32, 'constant', false)),
                 );

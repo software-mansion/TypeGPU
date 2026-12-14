@@ -41,7 +41,7 @@ export function accessIndex(target: Snippet, indexArg: Snippet | number): Snippe
 
   // array expression, possibly one without a WGSL type
   if (target.value instanceof ArrayExpression && knownIndex) {
-    return target.value.elements[knownIndex.value as number];
+    return target.value.wgslElements[knownIndex.value as number];
   }
 
   // array

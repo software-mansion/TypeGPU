@@ -146,7 +146,7 @@ const WgslArrayImpl = {
     // We don't resolve the ArrayExpression object itself to
     // avoid reference checks (we're copying so it's fine)
     if (arg.value instanceof ArrayExpression) {
-      return ctx.gen.typeInstantiation(this as WgslArray, arg.value.elements);
+      return ctx.gen.typeInstantiation(this as WgslArray, arg.value.wgslElements);
     }
 
     // `d.arrayOf(...)(otherArr)`.

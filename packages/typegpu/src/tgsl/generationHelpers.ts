@@ -114,25 +114,23 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
    * `undefined` when the elements have no common WGSL type. Such an array cannot be
    * expressed in WGSL, but it's still a perfectly fine value at comptime.
    */
-  readonly type: WgslArray<AnyWgslData> | undefined;
-  /**
-   * The elements, converted to the element type of `type` (if there is one).
-   */
+  readonly type: WgslArray | undefined;
+  /** Elements before any implicit conversion to a common WGSL type. */
   readonly elements: Snippet[];
-  /**
-   * The elements as they were written, before getting converted to a common type.
-   * Conversions follow WGSL rules, which should not leak into values observed at comptime.
-   */
-  readonly #writtenElements: Snippet[];
+  #wgslElements: Snippet[] | (() => Snippet[]);
 
-  constructor(
-    type: WgslArray<AnyWgslData> | undefined,
-    elements: Snippet[],
-    writtenElements: Snippet[] = elements,
-  ) {
+  constructor(type: WgslArray | undefined, elements: Snippet[], convert?: () => Snippet[]) {
     this.type = type;
     this.elements = elements;
-    this.#writtenElements = writtenElements;
+    this.#wgslElements = convert ?? elements;
+  }
+
+  /** Only convert (and warn) when the shader needs the inferred element type. */
+  get wgslElements(): Snippet[] {
+    if (typeof this.#wgslElements === 'function') {
+      this.#wgslElements = this.#wgslElements();
+    }
+    return this.#wgslElements;
   }
 
   toString(): string {
@@ -142,7 +140,7 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
   [$comptimeValueOf](): ComptimeValue {
     // The array is known at comptime only if every element is known at comptime
     const values: unknown[] = [];
-    for (const elem of this.#writtenElements) {
+    for (const elem of this.elements) {
       const known = asComptime(elem);
       if (!known) {
         return { comptime: false };
@@ -159,7 +157,7 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
       );
     }
 
-    for (const elem of this.elements) {
+    for (const elem of this.wgslElements) {
       // We check if there are no references among the elements
       if (isStoredInMemory(elem) && !isNaturallyEphemeral(elem.dataType)) {
         const snippetStr = stringifySnippet(elem);
@@ -170,7 +168,7 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
       }
     }
 
-    return ctx.gen.typeInstantiation(this.type, this.elements);
+    return ctx.gen.typeInstantiation(this.type, this.wgslElements);
   }
 }
 

@@ -51,6 +51,24 @@ describe('convertToCommonType', () => {
     consoleSpy.mockRestore();
   });
 
+  it('converts array literals when constructing or indexing them in WGSL', () => {
+    using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    function main() {
+      'use gpu';
+      const arr = [-1, d.u32(4)];
+      const first = [-1, d.u32(4)][0];
+    }
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn main() {
+        let arr = array<u32, 2>(4294967295u, 4u);
+        const first = 4294967295u;
+      }"
+    `);
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
   it('performs pointer dereferencing', () => {
     function fn(a: d.ref<number>) {
       'use gpu';
