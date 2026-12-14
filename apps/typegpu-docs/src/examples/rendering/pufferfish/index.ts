@@ -47,9 +47,35 @@ let velocity = 0;
 let yaw = 0;
 let pitch = 0;
 const gaze = d.vec2f();
+const glance = d.vec2f();
 let lastTime = performance.now();
+let nextGlance = lastTime / 1000 + 0.55;
+let glanceStart = -1;
 let nextBlink = lastTime / 1000 + 2;
 let frame = requestAnimationFrame(draw);
+
+function eyeDirection(time: number, dt: number) {
+  const dx = (pointer?.x ?? 0) - gaze.x;
+  const dy = (pointer?.y ?? 0) - gaze.y;
+  const follow = 1 - Math.exp(-19 * dt);
+  gaze.x += dx * follow;
+  gaze.y += dy * follow;
+
+  // Both eyes dart just off target, hold briefly, then settle back.
+  if (time >= nextGlance) {
+    const angle = Math.random() * 2 * Math.PI;
+    const distance = 0.042 + Math.random() * 0.046;
+    glance.x = Math.cos(angle) * distance;
+    glance.y = Math.sin(angle) * distance * 0.7;
+    glanceStart = time;
+    nextGlance = time + 0.45 + Math.random() * 0.95;
+  }
+  const t = time - glanceStart;
+  const dart = std.smoothstep(0, 0.04, t) - std.smoothstep(0.14, 0.21, t);
+  const settled = 1 - std.smoothstep(0.01, 0.09, Math.hypot(dx, dy));
+  const offset = dart * settled;
+  return std.normalize(d.vec3f(gaze.x + glance.x * offset, gaze.y + glance.y * offset, -1.15));
+}
 
 function eyelids(time: number) {
   if (time > nextBlink + 0.28) {
@@ -82,11 +108,6 @@ function draw(timestamp: number) {
   yaw += (Math.max(-0.55, Math.min(0.55, targetYaw)) - yaw) * follow;
   pitch += (Math.max(-0.42, Math.min(0.42, targetPitch)) - pitch) * follow;
 
-  // The eyes lead the slower turn of the body.
-  const eyeFollow = 1 - Math.exp(-19 * dt);
-  gaze.x += ((pointer?.x ?? 0) - gaze.x) * eyeFollow;
-  gaze.y += ((pointer?.y ?? 0) - gaze.y) * eyeFollow;
-
   const rotation = mat4.rotationY(yaw, d.mat4x4f());
   mat4.rotateX(rotation, -pitch, rotation);
   if (!face) {
@@ -97,7 +118,7 @@ function draw(timestamp: number) {
     rotation,
     resolution: d.vec2f(canvas.width, canvas.height),
     faceOval: face?.oval ?? d.vec4f(),
-    gaze: std.normalize(d.vec3f(gaze, -1.15)),
+    gaze: eyeDirection(time, dt),
     lids: eyelids(time),
     time,
     puff,
