@@ -20,8 +20,8 @@ export const Params = d.struct({
 export const params = tgpu.accessor(Params);
 
 const radius = 0.6;
-const eyeCenter = d.vec3f(0.29, -0.105, -0.555);
-const eyeRadius = 0.137;
+const eyeCenter = d.vec3f(0.276, -0.047, -0.548);
+const eyeRadius = 0.108;
 
 // The closest spine in a ring is the one with the largest axial projection.
 // Mirroring into one quadrant leaves just a few directions to check.
@@ -41,31 +41,42 @@ function spine(p: d.v3f, along: number, height: number) {
   const across = std.sqrt(std.max(0, std.dot(p, p) - along * along));
   // Distance to a rounded cone, from a wide root to a small spherical tip.
   const q = d.vec2f(across, along - radius + 0.022);
-  const slope = 0.05 / height;
+  const slope = 0.042 / height;
   const side = std.sqrt(1 - slope * slope);
   const t = std.clamp(q.y - (q.x * slope) / side, 0, height);
-  return std.length(q - d.vec2f(0, t)) - (0.061 - slope * t);
+  return std.length(q - d.vec2f(0, t)) - (0.059 - slope * t);
 }
 
 function finLocal(p: d.v3f) {
   'use gpu';
-  const flap = std.sin(params.$.time * 4 + p.x);
   const x = std.abs(p.x) - 0.48;
-  return d.vec3f(x, p.y - 0.06 - x * flap * 0.28, p.z - 0.14 - x * flap * 0.4);
+  // The tip trails the root as the fin sweeps through the water.
+  const phase = params.$.time * 5 + p.x * 0.92 - x * 4.5;
+  const lift = std.sin(phase);
+  const sweep = std.cos(phase);
+  return d.vec3f(x, p.y - 0.072 - x * (0.25 + 0.5 * lift), p.z - x * (0.36 * sweep + 0.15));
+}
+
+function finRibs(q: d.v3f) {
+  'use gpu';
+  return std.cos(20 * std.atan2(q.y + 0.2 * q.x * q.x, q.x));
 }
 
 function finDistance(q: d.v3f) {
   'use gpu';
-  const angle = std.atan2(q.y, q.x);
-  const rib = std.cos(17 * angle);
-  const fan = std.max(std.length(q.xy) - 0.407 - 0.012 * rib, std.abs(q.y) * 0.8 - q.x * 0.6);
-  return std.length(std.max(d.vec2f(fan, std.abs(q.z) - 0.006 * rib), d.vec2f())) - 0.032;
+  const rib = finRibs(q);
+  const lobe = std.length((q.xy - d.vec2f(0.208, -0.02)) * d.vec2f(0.78, 1)) - 0.129 - rib * 0.009;
+  const fan = std.max(lobe, std.abs(q.y) * 0.86 - q.x * 0.57);
+  return std.length(std.max(d.vec2f(fan, std.abs(q.z) - 0.0025 * rib), d.vec2f())) - 0.019;
 }
 
-function mouthLocal(p: d.v3f) {
+// Shorten the smiling arc to a point as the mouth opens.
+function mouthDistance(p: d.v3f) {
   'use gpu';
-  const puff = params.$.puff;
-  return d.vec3f(p.x * (0.76 + puff * 0.22), p.y - 0.1 + p.x * p.x * (2 - puff), p.z + 0.59);
+  const puff = std.saturate(params.$.puff);
+  const halfWidth = 0.058 * (1 - puff);
+  const x = std.clamp(p.x, -halfWidth, halfWidth);
+  return std.length(p.xy - d.vec2f(x, 0.084 - 5.2 * x * x)) - (0.008 + 0.031 * puff);
 }
 
 // Two planes pivot around the eye's horizontal axis. Positive distances
@@ -75,13 +86,13 @@ function lidOpening(q: d.v3f) {
   const lids = params.$.lids;
   const gap = std.min(std.dot(q.yz, lids.xy), std.dot(q.yz, lids.zw));
   // Wrap the lids around the corners so the opening ends before the cheek.
-  return std.min(gap, -q.z - 0.24 * eyeRadius);
+  return std.min(gap, -q.z - 0.5 * eyeRadius);
 }
 
 function eyeDistance(q: d.v3f) {
   'use gpu';
   const eye = std.length(q) - eyeRadius;
-  const lid = -opSmoothUnion(0.009 - eye, -lidOpening(q), 0.005);
+  const lid = -opSmoothUnion(0.007 - eye, -lidOpening(q), 0.005);
   return std.min(eye, lid);
 }
 
@@ -95,16 +106,17 @@ function fishDistance(p: d.v3f) {
   const major = std.max(xy.x, xy.y);
   const folded = d.vec2f(major, std.min(xy.x, xy.y));
   const front = std.max(major, std.max(std.dot(xy, diagonal), std.dot(folded, inner)));
-  const longSpine = spine(p, outer, 0.128 + 0.157 * puff);
-  const shortSpine = spine(p, front * tilt.x - p.z * tilt.y, 0.092 + 0.079 * puff);
-  let dist = opSmoothUnion(body, std.min(longSpine, shortSpine), 0.048);
+  const longSpine = spine(p, outer, 0.081 + (0.135 + 0.052 * xy.y) * puff);
+  const shortSpine = spine(p, front * tilt.x - p.z * tilt.y, 0.065 + (0.078 + 0.029 * xy.x) * puff);
+  let dist = opSmoothUnion(body, std.min(longSpine, shortSpine), 0.033);
   dist = std.min(dist, finDistance(finLocal(p)));
   if (!useCamera.$) {
     const q = d.vec3f(std.abs(p.x), p.yz) - eyeCenter;
     dist = opSmoothUnion(dist, eyeDistance(q), 0.012);
-    const lip = mouthLocal(p);
-    const ring = d.vec2f(std.length(lip.xy) - 0.043, lip.z);
-    dist = std.min(dist, std.length(ring) - 0.021);
+    if (puff > 0) {
+      const lip = std.length(d.vec2f(mouthDistance(p), body)) - puff * 0.022;
+      dist = opSmoothUnion(dist, lip, 0.012 * puff);
+    }
   }
   return dist;
 }
@@ -123,69 +135,104 @@ function normalAt(p: d.v3f) {
 
 function eyeColor(q: d.v3f) {
   'use gpu';
-  // The iris is a spherical cap around the gaze axis. The lids and
-  // reflections stay in place as the eye turns under them.
+  // The iris is a spherical cap around the gaze axis. The lids stay fixed.
   const normal = std.normalize(q);
-  const r = std.distance(normal, params.$.gaze);
-  const pupil = d.vec3f(0.056, 0.052, 0.115);
+  const gaze = params.$.gaze;
+  const ink = d.vec3f(0.036, 0.028, 0.062);
   const iris = std.mix(
-    d.vec3f(0.1, 0.24, 0.31),
-    d.vec3f(0.19, 0.79, 0.86),
-    std.saturate(normal.y - params.$.gaze.y + 0.25),
+    d.vec3f(0.11, 0.048, 0.035),
+    d.vec3f(0.88, 0.44, 0.112),
+    std.smoothstep(-0.15, 0.86, normal.y - gaze.y),
   );
-  const color = std.mix(pupil, iris, std.smoothstep(0.53, 0.59, r));
-  const edge = std.mix(color, pupil, std.smoothstep(0.74, 0.81, r));
-  const sclera = std.mix(edge, d.vec3f(1, 0.96, 0.81), std.smoothstep(0.84, 0.88, r));
-  const reflection = 1 - std.smoothstep(0.178, 0.218, std.length(normal.xy + d.vec2f(0.23, 0.31)));
-  const dot = 1 - std.smoothstep(0.061, 0.091, std.length(normal.xy - d.vec2f(0.22, 0.08)));
-  const eyeball = std.mix(sclera, d.vec3f(1), reflection + dot);
+  // More of the white shows as the fish inflates.
+  const r = std.distance(normal, gaze) + 0.118 * params.$.puff;
+  const ring = std.smoothstep(0.665, 0.72, r) * (1 - std.smoothstep(0.855, 0.923, r));
+  const color = std.mix(ink, iris, ring);
+  const sclera = std.mix(color, d.vec3f(1, 0.95, 0.85), std.smoothstep(0.965, 1.026, r));
+  const sky = 1 - std.smoothstep(0.68, 0.76, std.length(normal.xy + d.vec2f(0.12, 0.82)));
+  const highlight = normal.xy - 0.46 * gaze.xy;
+  const reflection = 1 - std.smoothstep(0.165, 0.21, std.length(highlight + d.vec2f(0.25, 0.34)));
+  const dot = 1 - std.smoothstep(0.056, 0.093, std.length(highlight + d.vec2f(-0.04, 0.48)));
+  const eyeball = std.mix(sclera + sky * d.vec3f(0.11, 0.19, 0.27), d.vec3f(1), reflection + dot);
+
   const opening = lidOpening(q) / eyeRadius;
   const lid = std.mix(
-    d.vec3f(0.35, 0.1, 0.04),
-    d.vec3f(1, 0.62, 0.09),
-    std.smoothstep(0.01, 0.08, -opening),
+    d.vec3f(0.034, 0.058, 0.074),
+    d.vec3f(0.036, 0.34, 0.407) * (0.81 - normal.y * 0.3),
+    std.smoothstep(0.015, 0.135, -opening),
   );
   return std.mix(lid, eyeball, std.smoothstep(0, 0.05, opening));
 }
 
 function skin(p: d.v3f) {
   'use gpu';
-  const belly = std.smoothstep(0.012, 0.115, p.y + p.x * p.x * 0.43);
-  const orange = std.mix(d.vec3f(1, 0.44, 0.075), d.vec3f(1, 0.76, 0.12), -p.y + 0.35);
-  const base = std.mix(orange, d.vec3f(1, 0.94, 0.74), belly);
-  const cheek = std.length(
-    (std.abs(p.xy - d.vec2f(0, 0.075)) - d.vec2f(0.32, 0)) * d.vec2f(1, 1.6),
-  );
-  const blush = std.mix(base, d.vec3f(1, 0.34, 0.23), 0.8 * (1 - std.smoothstep(0, 0.113, cheek)));
-  const spots = std.sin(28 * p.x + 7 * p.y) * std.sin(31 * p.y - 6 * p.x) + 0.2 * std.sin(34 * p.z);
-  const flecks =
-    std.smoothstep(0.76, 0.84, spots) *
-    (1 - std.smoothstep(0.601, 0.62, std.length(p))) *
-    (1 - std.smoothstep(-0.18, 0.04, p.y));
-  const spotted = std.mix(blush, d.vec3f(0.71, 0.245, 0.062), flecks * 0.78);
-  const tip = std.smoothstep(0.603, 0.677 + 0.06 * params.$.puff, std.length(p));
-  return std.mix(spotted, d.vec3f(1, 0.95, 0.69), tip);
+  const xy = d.vec2f(std.abs(p.x), p.y);
+  const arch = 0.023 * (1 - std.cos(13.4 * xy.x));
+  const belly = std.smoothstep(-0.006, 0.006, p.y + arch + 0.18 * p.x * p.x + 0.006);
+  const back = std.mix(d.vec3f(0.048, 0.085, 0.24), d.vec3f(0.018, 0.56, 0.58), 1 + p.y * 1.6);
+  let base = std.mix(back, d.vec3f(1, 0.942, 0.79), belly);
+  if (!useCamera.$) {
+    const dots = std.min(
+      std.length(xy - d.vec2f(0.138, -0.241)) - 0.033,
+      std.min(
+        std.length(xy - d.vec2f(0.221, -0.292)) - 0.014,
+        std.length(xy - d.vec2f(0.324, -0.236)) - 0.023,
+      ),
+    );
+    base = std.mix(d.vec3f(0.46, 0.93, 0.78), base, std.smoothstep(-0.003, 0.003, dots));
+    const cheek = xy - d.vec2f(0.343, 0.097);
+    const blush = 1 - std.smoothstep(0.005, 0.109, std.length(cheek * d.vec2f(1, 1.3)));
+    base = std.mix(base, d.vec3f(1, 0.38, 0.156), 0.79 * blush);
+    const freckles = std.min(
+      std.length(cheek - d.vec2f(0.028, -0.005)),
+      std.length(cheek + d.vec2f(0.018, 0.009)),
+    );
+    base = std.mix(d.vec3f(1, 0.934, 0.675), base, std.smoothstep(0.007, 0.012, freckles));
+  }
+  const tip = std.smoothstep(0.022, 0.088 + 0.085 * params.$.puff, std.length(p) - radius);
+  return std.mix(base, std.mix(d.vec3f(0.075, 0.81, 0.78), d.vec3f(1, 0.88, 0.56), belly), tip);
+}
+
+function caustics(p: d.v3f, n: d.v3f) {
+  'use gpu';
+  // Project moving caustics along the direction of the overhead light.
+  const t = params.$.time * 0.7;
+  const uv = (p.xz - p.y * d.vec2f(0.65, 0.32)) * 14;
+  const wave = std.sin(uv.x + std.sin(uv.y + t)) + std.cos(uv.y + std.sin(uv.x - t));
+  return (1 - std.smoothstep(0, 0.48, std.abs(wave))) * std.saturate(-n.y * 0.91 - n.x * 0.24);
 }
 
 function shade(p: d.v3f, view: d.v3f, pixel: number) {
   'use gpu';
   const n = normalAt(p);
-  const light = std.normalize(d.vec3f(-0.55, -0.85, -0.62));
+  const light = std.normalize(d.vec3f(-0.65, -0.72, -0.45));
   const l = (params.$.rotation * d.vec4f(light, 0)).xyz;
-  const diffuse = std.saturate(std.dot(n, l) * 0.53 + 0.5);
+  const diffuse = std.saturate(std.dot(n, l) * 0.68 + 0.49);
   const rim = std.pow(1 - std.saturate(std.dot(n, view)), 3);
-  const spec = std.pow(std.saturate(std.dot(n, std.normalize(l + view))), 32);
   const fin = finLocal(p);
-  let color = skin(p);
-  if (finDistance(fin) <= pixel) {
-    const rays = std.cos(17 * std.atan2(fin.y, fin.x));
-    const edge = std.smoothstep(0.31, 0.44, std.length(fin.xy));
-    color = std.mix(
-      d.vec3f(1, 0.37, 0.12),
-      d.vec3f(1, 0.85, 0.35),
-      0.38 + rays * 0.16 + edge * 0.46,
+  if (finDistance(fin) < pixel * 0.5) {
+    const rays = finRibs(fin);
+    const r = std.length(fin.xy);
+    const edge = std.smoothstep(0.292, 0.305, r - 0.006 * rays);
+    const gold = std.mix(
+      d.vec3f(0.98, 0.21, 0.026),
+      d.vec3f(1, 0.95, 0.48),
+      0.29 + rays * 0.13 + edge * 0.55,
     );
+    return gold * (0.65 + 0.23 * diffuse + 0.23 * std.smoothstep(0.14, 0.33, r)) + 0.16 * rim;
   }
+  const spec = std.pow(std.saturate(std.dot(n, std.normalize(l + view))), 32);
+
+  const ao = std.saturate(fishDistance(p + n * 0.08) / 0.08);
+  const fill = std.mix(d.vec3f(0.405, 0.26, 0.345), d.vec3f(1.14, 1.034, 0.96), diffuse);
+  const bounce = d.vec3f(0.09, 0.174, 0.328) * std.saturate(n.y * 0.95 + n.x * 0.23);
+  const sun = std.pow(std.saturate(std.dot(n, d.vec3f(0.49, -0.8, 0.32)) + 0.24), 4);
+  const lit = (skin(p) * fill + bounce) * (0.59 + 0.41 * ao);
+  let color =
+    lit +
+    spec * d.vec3f(0.102, 0.16, 0.135) +
+    rim * d.vec3f(0.1, 0.236, 0.34) +
+    (sun + caustics(p, n) * 0.155) * d.vec3f(0.49, 0.825, 0.73);
   if (useCamera.$) {
     const oval = params.$.faceOval;
     const q = p.xy / d.vec2f(-0.432, 0.49);
@@ -202,22 +249,21 @@ function shade(p: d.v3f, view: d.v3f, pixel: number) {
     color = std.mix(color, video.rgb, mask);
   } else {
     const eye = p - d.vec3f(std.sign(p.x) * eyeCenter.x, eyeCenter.yz);
-    if (eyeDistance(eye) <= pixel) {
-      color = eyeColor(eye);
+    const distance = eyeDistance(eye);
+    if (distance <= 0.004 + pixel) {
+      const cornea = eyeColor(eye) * (0.84 + diffuse * 0.23) + rim * d.vec3f(0.052, 0.098, 0.15);
+      color = std.mix(cornea, color, std.smoothstep(pixel * 0.2, pixel + 0.004, distance));
     }
-    const lip = mouthLocal(p);
-    if (std.length(lip) < 0.066) {
-      color = std.mix(
-        d.vec3f(0.24, 0.056, 0.09),
-        d.vec3f(1, 0.32, 0.17),
-        std.smoothstep(0.022, 0.029, std.length(lip.xy)),
-      );
-    }
+    const mouth = mouthDistance(p);
+    const lip = d.vec3f(1, 0.42, 0.09) * (0.74 + 0.38 * diffuse) + 0.11 * spec;
+    color = std.mix(
+      color,
+      lip,
+      std.saturate(params.$.puff) * (1 - std.smoothstep(0.012, 0.024, mouth)),
+    );
+    color = std.mix(d.vec3f(0.134, 0.051, 0.045), color, std.smoothstep(-pixel, pixel, mouth));
   }
-  const ao = std.saturate(fishDistance(p + n * 0.08) / 0.08);
-  const fill = std.mix(d.vec3f(0.52, 0.32, 0.36), d.vec3f(1.16, 1.12, 1.06), diffuse);
-  const lit = color * fill * (0.67 + 0.33 * ao);
-  return lit + spec * d.vec3f(0.24, 0.21, 0.15) + rim * d.vec3f(0.22, 0.48, 0.53);
+  return color;
 }
 
 export const fragment = tgpu.fragmentFn({
@@ -228,8 +274,12 @@ export const fragment = tgpu.fragmentFn({
   const size = params.$.resolution;
   const time = params.$.time;
   const screen = ((uv * 2 - 1) * size) / std.min(size.x, size.y);
-  const scale = 1.085 - params.$.puff * 0.067;
-  const xy = (screen + d.vec2f(0, 0.043 * std.sin(1.9 * time))) * scale;
+  const scale = 1.175 - params.$.puff * 0.158;
+  const bob = std.sin(1.9 * time);
+  // A full breath fills out the belly and dampens the idle motion.
+  const rest = 1 - params.$.puff;
+  const squash = useCamera.$ ? 1 : 1 + rest * (0.065 + 0.015 * bob);
+  const xy = (screen + d.vec2f(0, (0.026 + 0.022 * rest) * bob)) * d.vec2f(1, squash) * scale;
   const origin = (params.$.rotation * d.vec4f(xy, -1, 0)).xyz;
   const ray = (params.$.rotation * d.vec4f(0, 0, 1, 0)).xyz;
   const pixel = (2 * scale) / std.min(size.x, size.y);
@@ -242,20 +292,23 @@ export const fragment = tgpu.fragmentFn({
       closest = surface;
       hitDepth = depth;
     }
-    if (surface < pixel * 0.5 || depth > 2) {
+    if (surface < pixel * 0.13 || depth > 2) {
       break;
     }
     // Keep grazing rays moving so they can still reach a fin behind a spine.
-    depth += std.max(surface * 0.85, pixel);
+    depth += std.max(surface * 0.9, pixel * 0.45);
   }
   if (params.$.debug !== 0) {
     const tint = std.select(d.vec3f(1, 0.6, 0.4), d.vec3f(0.4, 0.6, 1), closest < pixel * 0.5);
     return d.vec4f(tint * (std.sin(closest * 50) * 0.25 + 0.75), 1);
   }
-  const background = ocean(screen, time);
   if (closest > pixel) {
-    return d.vec4f(background, 1);
+    return d.vec4f(ocean(screen, time), 1);
   }
   const fish = shade(origin + ray * hitDepth, std.neg(ray), pixel);
-  return d.vec4f(std.mix(fish, background, std.smoothstep(pixel * 0.5, pixel, closest)), 1);
+  if (closest < pixel * 0.13) {
+    return d.vec4f(fish, 1);
+  }
+  const coverage = 1 - std.smoothstep(0, pixel, closest);
+  return d.vec4f(std.mix(ocean(screen, time), fish, coverage), 1);
 });

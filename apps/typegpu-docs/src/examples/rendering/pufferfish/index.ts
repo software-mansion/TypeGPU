@@ -89,6 +89,10 @@ function draw(timestamp: number) {
 
   const rotation = mat4.rotationY(yaw, d.mat4x4f());
   mat4.rotateX(rotation, -pitch, rotation);
+  if (!face) {
+    const roll = 0.082 * Math.sin(time * 1.9 + 1.1) * (1 - 0.58 * puff);
+    mat4.rotateZ(rotation, roll, rotation);
+  }
   uniforms.write({
     rotation,
     resolution: d.vec2f(canvas.width, canvas.height),
