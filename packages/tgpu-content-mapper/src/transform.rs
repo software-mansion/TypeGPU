@@ -6,7 +6,7 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_parser::{Parser, Token, config::TokensParserConfig};
 use oxc_span::{GetSpan, SourceType};
 use oxc_syntax::scope::ScopeFlags;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
 
 #[derive(Default)]
@@ -30,6 +30,7 @@ pub fn transform(source: &str) -> Output {
         tokens: &parsed.tokens,
         name,
         builtins: builtin_imports(&parsed.program),
+        literals: BTreeMap::new(),
         cursor: 0,
         gpu: false,
         infer_result: false,
@@ -51,6 +52,18 @@ pub fn transform(source: &str) -> Output {
         )
         .unwrap();
     }
+    if !mapper.literals.is_empty() {
+        let name = &mapper.name;
+        writeln!(mapper.output.text, "declare const {name}Literals: {{").unwrap();
+        for (spelling, tag) in mapper.literals {
+            writeln!(
+                mapper.output.text,
+                "  '{spelling}': typeof {name}.literal.{tag};"
+            )
+            .unwrap();
+        }
+        mapper.output.text.push_str("};\n");
+    }
     mapper.output
 }
 
@@ -59,6 +72,7 @@ struct Mapper<'s> {
     tokens: &'s [Token],
     name: String,
     builtins: HashMap<String, String>,
+    literals: BTreeMap<&'s str, &'static str>,
     cursor: usize,
     gpu: bool,
     infer_result: bool,
@@ -111,73 +125,114 @@ impl Mapper<'_> {
         } else {
             "abstractFloat"
         };
-        self.helper(lit.span.start, ".literal.");
-        // Map the token to a real symbol. TS does not give numeric tokens a
-        // quick info entry, even with an `as` assertion around the literal.
-        self.output.mappings.push([
-            self.output.text.len(),
-            tag.len(),
-            self.cursor,
-            lit.span.size() as usize,
-            1,
-        ]);
-        self.output.text.push_str(tag);
-        self.cursor = lit.span.end as usize;
+        // A string-keyed property gives TS a hoverable symbol whose name is
+        // the exact source spelling. Map only the source token inside the quotes.
+        self.literals.insert(lit.span.source_text(self.source), tag);
+        self.helper(lit.span.start, "Literals['");
+        self.copy_to(lit.span.end);
+        self.output.text.push_str("']");
     }
 
-    // A shell-less function is compiled once per argument tuple by TypeGPU.
-    // Ask TS to instantiate the same body at each use, including across imports.
-    // For example, double(x: number) becomes double<A extends number>(arg: A)
-    // with a local x = materialize(arg). The latter matters for double(1.0).
-    fn specialize(&mut self, params: &FormalParameters, body: &FunctionBody) {
+    // Keep source parameter names in the signature TypeScript displays.
+    // Only numeric arguments may need a second, concrete type in the body.
+    fn specialize<'a>(
+        &mut self,
+        id: Option<&BindingIdentifier<'a>>,
+        params: &FormalParameters<'a>,
+        body: &FunctionBody<'a>,
+    ) -> Option<u32> {
         if !is_gpu(body)
             || params.rest.is_some()
             || params.items.iter().any(|p| {
                 p.initializer.is_some() || p.optional || !p.pattern.is_binding_identifier()
             })
         {
-            return;
+            return None;
         }
         let mut generic = Vec::new();
-        for (index, p) in params.items.iter().enumerate() {
+        for p in &params.items {
             let Some(annotation) = &p.type_annotation else {
                 continue;
             };
             let ty = &annotation.type_annotation;
-            if broad_parameter(ty, self.source) {
-                generic.push((index, p.pattern.span(), ty.span()));
+            if let Some(kind) = broad_parameter(ty, self.source) {
+                generic.push((p.pattern.span(), ty.span(), kind));
             }
         }
         if generic.is_empty() {
-            return;
+            return None;
         }
+
+        let mut used = UsedNames::default();
+        if let Some(id) = id {
+            used.visit_binding_identifier(id);
+        }
+        used.visit_formal_parameters(params);
+        used.visit_function_body(body);
+        let names: Vec<_> = (generic.len() == 1)
+            .then(|| "T".to_owned())
+            .into_iter()
+            .chain((0..).map(|i| format!("T{i}")))
+            .filter(|name| !used.0.contains(name.as_str()))
+            .take(generic.len())
+            .collect();
 
         self.copy_to(params.span.start);
         self.output.text.push('<');
-        for (i, _, ty) in &generic {
-            write!(self.output.text, "{}T{i} extends ", self.name).unwrap();
+        for ((_, ty, _), name) in generic.iter().zip(&names) {
+            write!(self.output.text, "{name} extends ").unwrap();
             self.verbatim(ty.start as usize, ty.end as usize);
             self.output.text.push(',');
         }
         self.output.text.push('>');
-        for (i, id, ty) in &generic {
-            self.copy_to(id.start);
-            write!(self.output.text, "{0}Arg{i}: {0}T{i}", self.name).unwrap();
+        let mut numeric = Vec::new();
+        for ((id, ty, kind), name) in generic.into_iter().zip(names) {
+            if matches!(kind, ParameterKind::Numeric) {
+                // Map the identifier once, to the binding referenced by the
+                // body. The signature still spells the name exactly as written.
+                self.copy_to(id.start);
+                self.output.text.push(' ');
+                self.output.text.push_str(id.source_text(self.source));
+                self.cursor = id.end as usize;
+                numeric.push(id);
+            }
+            self.copy_to(ty.start);
+            self.output.text.push_str(&name);
             self.cursor = ty.end as usize;
         }
+        if numeric.is_empty() {
+            return None;
+        }
+
+        // Capture the arguments before shadowing them. For combine(1.0, u)
+        // the first operand must already be i32 when checking the addition.
         self.copy_to(body.directives.last().unwrap().span.end);
         if !self.output.text.ends_with(';') {
             self.output.text.push(';');
         }
-        for (i, id, _) in generic {
-            self.output.text.push_str(" let ");
-            self.verbatim(id.start as usize, id.end as usize);
+        write!(self.output.text, " const {}Args = [", self.name).unwrap();
+        for id in &numeric {
             write!(
                 self.output.text,
-                " = {0}.materialize({0}Arg{i});",
-                self.name
+                "{}.materialize({}),",
+                self.name,
+                id.source_text(self.source)
             )
             .unwrap();
+        }
+        self.output.text.push_str("] as const; { let [");
+        for id in numeric {
+            self.verbatim(id.start as usize, id.end as usize);
+            self.output.text.push(',');
+        }
+        write!(self.output.text, "] = {}Args;", self.name).unwrap();
+        Some(body.span.end - 1)
+    }
+
+    fn close_parameter_scope(&mut self, end: Option<u32>) {
+        if let Some(end) = end {
+            self.copy_to(end);
+            self.output.text.push('}');
         }
     }
 
@@ -226,13 +281,16 @@ impl<'a> Visit<'a> for Mapper<'_> {
         let outer = std::mem::replace(&mut self.gpu, false);
         let infer_result =
             std::mem::replace(&mut self.infer_result, function.return_type.is_none());
-        if function.type_parameters.is_none()
+        let scope = if function.type_parameters.is_none()
             && function.return_type.is_none()
             && let Some(body) = &function.body
         {
-            self.specialize(&function.params, body);
-        }
+            self.specialize(function.id.as_ref(), &function.params, body)
+        } else {
+            None
+        };
         walk::walk_function(self, function, flags);
+        self.close_parameter_scope(scope);
         self.gpu = outer;
         self.infer_result = infer_result;
     }
@@ -240,13 +298,16 @@ impl<'a> Visit<'a> for Mapper<'_> {
     fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
         let outer = std::mem::replace(&mut self.gpu, false);
         let infer_result = std::mem::replace(&mut self.infer_result, arrow.return_type.is_none());
-        if arrow.type_parameters.is_none()
+        let scope = if arrow.type_parameters.is_none()
             && arrow.return_type.is_none()
             && let ArrowFunctionBody::FunctionBody(body) = &arrow.body
         {
-            self.specialize(&arrow.params, body);
-        }
+            self.specialize(None, &arrow.params, body)
+        } else {
+            None
+        };
         walk::walk_arrow_function_expression(self, arrow);
+        self.close_parameter_scope(scope);
         self.gpu = outer;
         self.infer_result = infer_result;
     }
@@ -429,26 +490,50 @@ fn builtin_imports(program: &Program) -> HashMap<String, String> {
     names
 }
 
-fn broad_parameter(ty: &TSType, source: &str) -> bool {
+// Reserve identifiers in this function only. Oxc resolves escape sequences
+// and skips comments, strings and unrelated declarations in the same file.
+#[derive(Default)]
+struct UsedNames<'a>(HashSet<&'a str>);
+
+impl<'a> Visit<'a> for UsedNames<'a> {
+    fn visit_binding_identifier(&mut self, id: &BindingIdentifier<'a>) {
+        self.0.insert(id.name.as_str());
+    }
+
+    fn visit_identifier_reference(&mut self, id: &IdentifierReference<'a>) {
+        self.0.insert(id.name.as_str());
+    }
+}
+
+enum ParameterKind {
+    Numeric,
+    Vector,
+}
+
+fn broad_parameter(ty: &TSType, source: &str) -> Option<ParameterKind> {
     match ty {
-        TSType::TSNumberKeyword(_) => true,
-        TSType::TSTypeReference(_) => {
-            ty.span().source_text(source).rsplit('.').next() == Some("vecBase")
+        TSType::TSNumberKeyword(_) => Some(ParameterKind::Numeric),
+        TSType::TSTypeReference(_)
+            if ty.span().source_text(source).rsplit('.').next() == Some("vecBase") =>
+        {
+            Some(ParameterKind::Vector)
         }
-        TSType::TSUnionType(union) => union.types.iter().all(|member| {
-            let name = member
-                .span()
-                .source_text(source)
-                .rsplit('.')
-                .next()
-                .unwrap();
-            matches!(name, "f32" | "f16" | "i32" | "u32")
-                || matches!(
+        TSType::TSUnionType(union) => {
+            let mut kind = ParameterKind::Vector;
+            for member in &union.types {
+                let name = member.span().source_text(source).rsplit('.').next()?;
+                if matches!(name, "f32" | "f16" | "i32" | "u32") {
+                    kind = ParameterKind::Numeric;
+                } else if !matches!(
                     name.as_bytes(),
                     [b'v', b'2'..=b'4', b'f' | b'h' | b'u' | b'i']
-                )
-        }),
-        _ => false,
+                ) {
+                    return None;
+                }
+            }
+            Some(kind)
+        }
+        _ => None,
     }
 }
 
@@ -469,11 +554,8 @@ mod tests {
             ranges.push((src, src + len));
             let original = &source[src..src + len];
             let mapped = &result.text[dst..dst + size];
-            match kind {
-                0 => assert_eq!(original, mapped),
-                1 => assert!(matches!(mapped, "abstractFloat" | "abstractInt")),
-                _ => panic!("unexpected mapping kind {kind}"),
-            }
+            assert_eq!(kind, 0);
+            assert_eq!(original, mapped);
             last_dst = dst + size;
         }
         ranges.sort_unstable();
@@ -486,9 +568,10 @@ mod tests {
         let out = check(
             "const f = (a: number, x: d.f32, b: d.v2f | d.v3h) => { 'use gpu'\n return b * a; };",
         );
-        assert!(out.contains("<__tgpuT0 extends number,__tgpuT2 extends d.v2f | d.v3h,>"));
-        assert!(out.contains("(__tgpuArg0: __tgpuT0, x: d.f32, __tgpuArg2: __tgpuT2)"));
-        assert!(out.contains("'use gpu'; let a = __tgpu.materialize(__tgpuArg0); let b = __tgpu.materialize(__tgpuArg2);"));
+        assert!(out.contains("<T0 extends number,T1 extends d.v2f | d.v3h,>"));
+        assert!(out.contains("a: T0, x: d.f32, b: T1"));
+        assert!(out.contains("__tgpu.materialize(a)"));
+        assert!(!out.contains("__tgpu.materialize(b)"));
         assert!(out.contains("return  __tgpu.materialize(__tgpu.binary(b, '*', a))"));
         for source in [
             "function f(x: number) { return x; }",
@@ -496,15 +579,34 @@ mod tests {
             "function f(x: number): number { 'use gpu'; return x; }",
             "function f<T>(x: number) { 'use gpu'; return x; }",
         ] {
-            assert!(!check(source).contains("__tgpuArg"));
+            assert!(!check(source).contains("extends number"));
         }
+    }
+
+    #[test]
+    fn generic_names_are_local_and_skip_bound_and_referenced_identifiers() {
+        let out = check(
+            r#"
+type T = d.f32;
+function first(v: d.vecBase) { 'use gpu'; /* T */ return v; }
+function second(v: d.vecBase) { 'use gpu'; const n: T = 1; return v; }
+function third(T0: number, x: number) { 'use gpu'; const T2 = x; return T0 + T2; }
+function fourth(v: d.vecBase) { 'use gpu'; type \u0054 = d.f16; return v; }
+function T(v: d.vecBase) { 'use gpu'; return v; }
+"#,
+        );
+        assert!(out.contains("first<T extends d.vecBase,>(v: T)"));
+        assert!(out.contains("second<T0 extends d.vecBase,>"));
+        assert!(out.contains("third<T1 extends number,T3 extends number,>"));
+        assert!(out.contains("fourth<T0 extends d.vecBase,>"));
+        assert!(out.contains("function T<T0 extends d.vecBase,>"));
     }
 
     #[test]
     fn stores_and_conditionals_keep_comments_and_original_targets() {
         let out = check("function f() { 'use gpu'; a = flag /* ? */ ? x /* : */ : y; a /= 2; }");
         assert!(out.contains(".store(__tgpu.choose(flag /* ? */ , x /* : */ , y))"));
-        assert!(out.contains("a = __tgpu.compound(a, '/',  __tgpu.literal.abstractInt)"));
+        assert!(out.contains("a = __tgpu.compound(a, '/',  __tgpuLiterals['2'])"));
     }
 
     #[test]
@@ -522,7 +624,7 @@ const after = 1 + 2;"#;
         assert!(out.contains("log(); 'use gpu'; return 1 + 1"));
         assert!(out.contains("() => 1 + 2"));
         assert!(out.contains("inner() { return 2 * 3; }"));
-        assert!(out.contains("__tgpu_.unary('-', __tgpu_.literal.abstractFloat)"));
+        assert!(out.contains("__tgpu_.unary('-', __tgpu_Literals['1.2'])"));
         assert!(out.contains("const after = 1 + 2;"));
     }
 
@@ -539,10 +641,19 @@ const after = 1 + 2;"#;
     #[test]
     fn classifies_values_and_preserves_non_expression_literals() {
         let out = check(
-            "function f() { 'use gpu'; type T = 1; const o = { 2: [1.0, 0x20, 1_000, 1e2, 1e-2, 1e25] }; return o[2]; }",
+            "function f() { 'use gpu'; type T = 1; const o = { 2: [1.0, 0x20, 1_000, 1e2, 1e-2, 1e25, 1.0] }; return o[2]; }",
         );
-        assert_eq!(out.matches(".literal.abstractInt").count(), 4);
-        assert_eq!(out.matches(".literal.abstractFloat").count(), 2);
+        for key in ["1.0", "0x20", "1_000", "1e2"] {
+            assert_eq!(
+                out.matches(&format!("'{key}': typeof __tgpu.literal.abstractInt"))
+                    .count(),
+                1
+            );
+        }
+        for key in ["1e-2", "1e25"] {
+            assert!(out.contains(&format!("'{key}': typeof __tgpu.literal.abstractFloat")));
+        }
+        assert_eq!(out.matches("__tgpuLiterals['1.0']").count(), 2);
         assert!(out.contains("type T = 1;"));
         assert!(out.contains("{ 2: ["));
         assert!(out.contains("(o)[2]"));

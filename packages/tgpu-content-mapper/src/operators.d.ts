@@ -5,7 +5,7 @@
  * - `a + b`  -> `__tgpu.binary(a, '+', b)`
  * - `-a`     -> `__tgpu.unary('-', a)`
  * - `let x = e` -> `let x = __tgpu.materialize(e)`
- * - `1`, `1.5` -> mapped to `literal.abstractInt`, `literal.abstractFloat`
+ * - `1`, `1.5` -> mapped to `__tgpuLiterals['1']`, `__tgpuLiterals['1.5']`
  *
  * Validity follows WGSL, adjusted to what TypeGPU accepts at runtime (`===`/`!==` instead of
  * `==`/`!=`, `/` on scalars converting to floats, `>>>` for u32, `!` on bool scalars only).

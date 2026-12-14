@@ -29,9 +29,9 @@ In [flow.tgpu](example/flow.tgpu), hover the literal and the variable separately
 
 | Expression | Type reported by the language server |
 | --- | --- |
-| `1.1` | `d.abstractFloat` |
+| `1.1` | `(property) '1.1': d.abstractFloat` |
 | `bias` in `const bias = 1.1` | `d.f32` |
-| `1.0` | `d.abstractInt` |
+| `1.0` | `(property) '1.0': d.abstractInt` |
 | `count` in `const count = 1.0` | `d.i32` |
 | `amount` in `scale * (bias + 2)` | `d.f32` |
 | `projected` in `model * position` | `d.v3f` |
@@ -82,12 +82,14 @@ export function variants(v: d.v2f, h: d.v3h, n: d.u32) {
 }
 ```
 
-TypeGPU generates three definitions of `twice` for these calls. The mapper gives TypeScript a generic signature and materializes each argument at the start of the virtual body. This also explains why `combine(1.0, u)` produces `d.i32` while the inline expression `1.0 + u` produces `d.u32`. Inside a shared definition the editor can show a generic type. Hover the local at each call site for the concrete result.
+Hover `squared` at its definition to see `function squared<T extends d.vecBase>(v: T): T`. The mapper keeps parameter names and chooses `T` for one generic parameter or `T0`, `T1`, … for several, skipping names used in the function.
+
+TypeGPU generates three definitions of `twice` for these calls. The mapper gives TypeScript a generic signature and materializes numeric arguments at the start of the virtual body. This also explains why `combine(1.0, u)` produces `d.i32` while the inline expression `1.0 + u` produces `d.u32`. Inside a shared definition the editor can show a generic type. Hover the local at each call site for the concrete result.
 
 ## How it works
 
 1. [The Rust executable](src/protocol.rs) handles framed JSON-RPC requests over stdio. It uses UTF-8 byte offsets, the same units Oxc uses.
-2. [The transformer](src/transform.rs) walks the TypeScript AST. It projects `const p = m * v` as `const p = __tgpu.materialize(__tgpu.binary(m, '*', v))`. The original names and operators keep their source mappings. Numeric tokens map to typed properties so they also have hovers. Literal tuple indices and property keys keep their spelling.
+2. [The transformer](src/transform.rs) walks the TypeScript AST. It projects `const p = m * v` as `const p = __tgpu.materialize(__tgpu.binary(m, '*', v))`. The original names and operators keep their source mappings. Numeric expressions like `1.0` map to string-keyed properties like `__tgpuLiterals['1.0']` so hovers preserve the original spelling. Literal tuple indices and property keys keep their spelling.
 3. [TypeGPU's type-only scalar aliases](../typegpu/src/data/numeric.ts) coexist with schema values. For example, `d.f32` in a type position describes a scalar value and `d.F32` describes its schema. CPU schema calls still return JavaScript numbers.
 4. [Schema projections](src/index.d.ts) recover types through constructors, vector components, nested structs, arrays, bind-group layouts, `.$` resources, and `tgpu.fn` shells. [Operator declarations](src/operators.d.ts) check operand shapes and infer results. [Standard library declarations](src/builtins.d.ts) cover numeric and vector operations, selection, bitcasts, packing, atomics, derivatives, subgroups, and selected texture overloads. Other functions keep their existing TypeScript signatures.
 

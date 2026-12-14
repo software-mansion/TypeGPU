@@ -64,6 +64,7 @@ async function checkHover(source, token, expected, offset = 0, document = uri) {
   const actual = hover?.contents.value;
   assert.ok(actual?.includes(expected), `Hover on ${token}: expected ${expected}, got ${actual}`);
   assert.ok(!actual.includes('@typegpu/content-mapper'), actual);
+  assert.ok(!actual.includes('__tgpu'), actual);
 }
 
 try {
@@ -84,9 +85,9 @@ try {
   const hovers = {
     position: 'position: d.v3f',
     'scale:': 'scale: d.f32',
-    1.1: 'abstractFloat: d.abstractFloat',
+    1.1: "(property) '1.1': d.abstractFloat",
     bias: 'const bias: d.f32',
-    '1.0': 'abstractInt: d.abstractInt',
+    '1.0': "(property) '1.0': d.abstractInt",
     count: 'const count: d.i32',
     amount: 'const amount: d.f32',
     projected: 'const projected: d.v3f',
@@ -105,13 +106,40 @@ try {
     result: 'const result: d.f16',
   };
   for (const [token, expected] of Object.entries(hovers)) await checkHover(text, token, expected);
-  await checkHover(text, '1.1', 'd.abstractFloat', 1);
+  await checkHover(text, '1.1', "(property) '1.1': d.abstractFloat", 1);
+  await checkHover(text, '1.0', "(property) '1.0': d.abstractInt", 2);
 
   const definitions = await request('textDocument/definition', {
     textDocument: { uri },
     position: positionOf(text, 'projected *', 2),
   });
   assert.deepEqual(definitions[0].range.start, positionOf(text, 'projected ='));
+
+  const poly = pathToFileURL('example/polymorphic.tgpu').href;
+  const shader = readFileSync('example/polymorphic.tgpu', 'utf8');
+  send({
+    method: 'textDocument/didOpen',
+    params: { textDocument: { uri: poly, languageId: 'typescript', version: 1, text: shader } },
+  });
+  const signatures = {
+    squared: 'function squared<T extends d.vecBase>(v: T): T',
+    'v: d.vecBase': '(parameter) v: T',
+    twice: 'function twice<T extends number>(x: T)',
+    combine: 'const combine: <T0 extends number, T1 extends number>(x: T0, y: T1)',
+    norm: 'function norm<T extends d.v2f | d.v3h>(v: T)',
+  };
+  for (const [token, expected] of Object.entries(signatures))
+    await checkHover(shader, token, expected, 0, poly);
+  for (const [use, declaration] of [
+    ['v * v', 'v: d.vecBase'],
+    ['x * 2', 'x: number'],
+  ]) {
+    const links = await request('textDocument/definition', {
+      textDocument: { uri: poly },
+      position: positionOf(shader, use),
+    });
+    assert.deepEqual(links[0].range.start, positionOf(shader, declaration));
+  }
 
   const compose = pathToFileURL('example/compose.tgpu').href;
   const source = readFileSync('example/compose.tgpu', 'utf8');
@@ -143,6 +171,13 @@ const layout = tgpu.bindGroupLayout({
   sampler: { sampler: 'filtering' },
 });
 function one() { 'use gpu'; return 1; }
+type T = d.f32;
+function collision(v: d.vecBase) {
+  'use gpu';
+  const scale: T = 1.0;
+  const T0 = 0xFF;
+  return v * scale * T0;
+}
 function invalid(i: d.i32, u: d.u32, v: d.v2f, m: d.m3x3f) {
   'use gpu';
   const signed = i + u;
@@ -238,6 +273,8 @@ function ordinary(v: d.v2f) { return v * 2; }
     [2362, 'v'],
   ]);
   const moreHovers = {
+    collision: 'function collision<T1 extends d.vecBase>(v: T1): T1',
+    '0xFF': "(property) '0xFF': d.abstractInt",
     'signed =': 'signed: d.i32',
     fromReturn: 'fromReturn: d.i32',
     'unsigned =': 'unsigned: d.u32',
