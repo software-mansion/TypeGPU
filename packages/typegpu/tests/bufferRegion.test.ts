@@ -74,6 +74,17 @@ describe('tgpu.bufferRegion', () => {
       `[Error: Cannot navigate the loose schema of buffer 'colors' with a function. Pass { offsetBytes } instead.]`,
     );
   });
+
+  it('rejects non host-shareable schemas in types', ({ root }) => {
+    const buffer = root.createBuffer(d.arrayOf(d.u32, 4));
+
+    // @ts-expect-error
+    () => tgpu.bufferRegion(buffer, d.ptrFn(d.u32), { offsetBytes: 4 });
+    // @ts-expect-error
+    () => tgpu.bufferRegion(buffer, d.comparisonSampler(), { offsetBytes: 4 });
+    // @ts-expect-error
+    () => tgpu.bufferRegion(buffer, d.bool, { offsetBytes: 4 });
+  });
 });
 
 describe('buffer region IO', () => {
