@@ -53,14 +53,10 @@ describe('bind group layouts', () => {
         vec4 tint;
       };
 
-      uniform Params params;
-
-      "
+      uniform Params params;"
     `);
     expect(tgpu.resolve([pipeline], options.fragment)).toMatchInlineSnapshot(`
-      "
-
-      uniform sampler2D uTexture;
+      "uniform sampler2D uTexture;
 
       uniform bool uTexture_flipY;
 
@@ -169,14 +165,10 @@ describe('fixed resources', () => {
 
       vec2 flipYConditionally(vec2 coords, bool flip) {
         return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
-      }
-
-      "
+      }"
     `);
     expect(tgpu.resolve([pipeline], options.fragment)).toMatchInlineSnapshot(`
-      "
-
-      uniform sampler2D view;
+      "uniform sampler2D view;
 
       uniform bool view_flipY;
 

@@ -37,6 +37,7 @@ export type {
   BinaryOperator,
   ShaderGeneratorClass,
   FunctionDefinitionOptions,
+  FunctionDeclarationOptions,
   ConstantDefinitionOptions,
   VariableDefinitionOptions,
 } from './tgsl/shaderGenerator.ts';
