@@ -3,15 +3,13 @@ import * as tinyest from 'tinyest';
 import { getFunctionMetadata } from '../../src/shared/meta.ts';
 import { stringifyNode } from '../../src/shared/tseynit.ts';
 import { tgpu, d } from '../../src/index.js';
-import type { BinaryExpression } from 'tinyest';
-import type { LogicalExpression } from 'tinyest';
 
 function getBodyAst(fn: () => void) {
   const meta = getFunctionMetadata(fn);
   if (!meta) {
     throw new Error('Expected ast to be defined');
   }
-  return meta.ast.body;
+  return tinyest.stripSourceMap(meta.ast.body)[0];
 }
 
 describe('ast to JS transformation', () => {
@@ -171,6 +169,28 @@ describe('ast to JS transformation', () => {
       );
     });
 
+    it('quotes non-identifier object property keys', () => {
+      const node1: tinyest.ObjectExpression = [
+        N.objectExpr,
+        {
+          'foo-bar': 'x',
+          'with space': 'y',
+        },
+      ];
+      expect(stringifyNode(node1)).toBe('{ "foo-bar": x, "with space": y }');
+
+      const node2: tinyest.ObjectExpression = [
+        N.objectExpr,
+        [
+          ['foo-bar', 'y', false],
+          ['with space', 'z', false],
+          [[N.stringLiteral, 'foo-baz'], 'v', true],
+        ],
+      ];
+
+      expect(stringifyNode(node2)).toBe('{ "foo-bar": y, "with space": z, ["foo-baz"]: v }');
+    });
+
     it('handles conditional expressions', () => {
       const node: tinyest.ConditionalExpression = [
         N.conditionalExpr,
@@ -196,6 +216,43 @@ describe('ast to JS transformation', () => {
           [4, 5];
         }"
       `);
+    });
+
+    it('indents standalone nested blocks without adding spaces to control-flow blocks', () => {
+      const fn = () => {
+        'use gpu';
+        {
+          [1, 2];
+        }
+        if (true) {
+          [3, 4];
+        }
+      };
+      expect(stringifyNode(getBodyAst(fn))).toMatchInlineSnapshot(`
+        "{
+          {
+            [1, 2];
+          }
+          if (true) {
+            [3, 4];
+          }
+        }"
+      `);
+    });
+
+    it('handles for loop without a block body', () => {
+      const fn = () => {
+        'use gpu';
+        let result = 0;
+        for (let i = 0; i < 10; i++) result += i;
+      };
+
+      expect(stringifyNode(getBodyAst(fn))).toMatchInlineSnapshot(`
+         "{
+           let result = 0;
+           for (let i = 0; i < 10; i++) result += i;
+         }"
+       `);
     });
 
     it('handles declarations', () => {
@@ -267,6 +324,22 @@ describe('ast to JS transformation', () => {
       expect(stringifyNode(getBodyAst(fn))).toMatchInlineSnapshot(`
         "{
           for (let i = 0; i < 10; i++) {
+            const j = i;
+          }
+        }"
+      `);
+    });
+
+    it('handles for loop with a literal `false` condition', () => {
+      const fn = () => {
+        'use gpu';
+        for (let i = 0; false; i++) {
+          const j = i;
+        }
+      };
+      expect(stringifyNode(getBodyAst(fn))).toMatchInlineSnapshot(`
+        "{
+          for (let i = 0; false; i++) {
             const j = i;
           }
         }"
@@ -391,7 +464,6 @@ describe('ast to JS transformation', () => {
           }
         }
       };
-      // TODO(#2894): Fix block indentation
       expect(stringifyNode(getBodyAst(fn))).toMatchInlineSnapshot(`
         "{
           const myVar = 1;
@@ -403,7 +475,7 @@ describe('ast to JS transformation', () => {
             default:
               return 3;
             case 2:
-        {
+              {
                 const myVar = 2;
                 return myVar + other;
               }
@@ -413,7 +485,7 @@ describe('ast to JS transformation', () => {
     });
 
     it('handles boolean node', () => {
-      const ast: LogicalExpression = [
+      const ast: tinyest.LogicalExpression = [
         N.logicalExpr,
         [N.booleanLiteral, true],
         '||',
@@ -466,6 +538,18 @@ describe('ast to JS transformation', () => {
       ];
 
       expect(stringifyNode(ast)).toMatchInlineSnapshot(`"ident || true"`);
+    });
+
+    it('escapes backticks in template literal', () => {
+      const node: tinyest.TemplateLiteral = [N.templateLiteral, ['`'], []];
+
+      expect(stringifyNode(node)).toBe('`\\``');
+    });
+
+    it('stringifies falsy expressions in template literals', () => {
+      const node: tinyest.TemplateLiteral = [N.templateLiteral, ['', '1', '2'], [false, 'ident']];
+
+      expect(stringifyNode(node)).toBe('`${false}1${ident}2`');
     });
   });
 });

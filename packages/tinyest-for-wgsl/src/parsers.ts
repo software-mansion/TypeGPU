@@ -4,6 +4,7 @@ import * as tinyest from 'tinyest';
 import type {
   Context,
   JsNode,
+  Scope,
   TranspilationOptions,
   TranspilationResult,
   Transpile,
@@ -20,20 +21,20 @@ import { extractFunctionParts } from './functionParts.ts';
 
 const { NodeTypeCatalog: NODE } = tinyest;
 
-function createContext(params: tinyest.FuncParameter[], opts: TranspilationOptions): Context {
+function paramNames(param: tinyest.FuncParameter): string[] {
+  return param.type === tinyest.FuncParameterType.identifier
+    ? [param.name]
+    : param.props.map((prop) => prop.alias);
+}
+
+function createContext(opts: TranspilationOptions): Context {
   return {
     externalNames: new Map(),
     ignoreExternalDepth: 0,
     visitedNodes: new Set(),
-    stack: [
-      {
-        declaredNames: params.flatMap((param) =>
-          param.type === tinyest.FuncParameterType.identifier
-            ? param.name
-            : param.props.map((prop) => prop.alias),
-        ),
-      },
-    ],
+    // Params get declared one by one, as their default values are transpiled
+    stack: [{ declaredNames: [] }],
+    generatedSourceMap: new Map(),
     opts,
   };
 }
@@ -95,27 +96,46 @@ function createParser(kind: 'acorn' | 'babel' | 'legacy') {
       throw new Error(`Unsupported JS functionality: ${node.type}`);
     }
 
+    let result: tinyest.AnyNode;
     if (ctx.ignoreExternalDepth === 0) {
       // Check if the node is an external prop access chain, and if so,
       // add it to externals and swap the AST node for an identifier.
       const externalChain = tryFindExternalChain(ctx, node);
       if (externalChain) {
         ctx.externalNames.set(externalChain, externalChain);
-        if (ctx.opts.verboseNodes) {
-          return [NODE.identifier, externalChain];
-        }
-        return externalChain;
+        result = ctx.opts.verboseNodes ? [NODE.identifier, externalChain] : externalChain;
+      }
+    }
+    // @ts-ignore <too much for typescript, it seems :/ >
+    result ??= transpiler(ctx, node, transpile);
+
+    if (Array.isArray(result) && !ctx.generatedSourceMap.has(result)) {
+      const maybeSource = ctx.opts.sourceMap?.(node);
+      if (maybeSource) {
+        ctx.generatedSourceMap.set(result, maybeSource);
       }
     }
 
-    // @ts-ignore <too much for typescript, it seems :/ >
-    return transpiler(ctx, node, transpile);
+    return result;
   };
 
   return {
     transpileFn(rootNode: JsNode, options: TranspilationOptions): TranspilationResult {
-      const { params, body } = extractFunctionParts(rootNode);
-      const ctx = createContext(params, options);
+      const { params: rawParams, paramDefaults, body } = extractFunctionParts(rootNode);
+      const ctx = createContext(options);
+      const paramScope = ctx.stack[0] as Scope;
+
+      // Just like in JS, a default value can only reference params declared before it,
+      // so a param is declared only after its own default value has been transpiled.
+      const params = rawParams.map((param, i) => {
+        const defaultNode = paramDefaults[i];
+        const transpiled =
+          defaultNode && param.type === tinyest.FuncParameterType.identifier
+            ? { ...param, default: transpile(ctx, defaultNode) as tinyest.Expression }
+            : param;
+        paramScope.declaredNames.push(...paramNames(param));
+        return transpiled;
+      });
 
       const tinyestBody = transpile(ctx, body);
 
@@ -124,6 +144,7 @@ function createParser(kind: 'acorn' | 'babel' | 'legacy') {
           params,
           body: tinyestBody as tinyest.Block,
           externalNames: ctx.externalNames,
+          sourceMap: ctx.generatedSourceMap,
         };
       }
 
@@ -131,11 +152,12 @@ function createParser(kind: 'acorn' | 'babel' | 'legacy') {
         params,
         body: [NODE.block, [[NODE.return, tinyestBody as tinyest.Expression]]],
         externalNames: ctx.externalNames,
+        sourceMap: ctx.generatedSourceMap,
       };
     },
 
     transpileNode(node: JsNode, options: TranspilationOptions): tinyest.AnyNode {
-      return transpile(createContext([], options), node);
+      return transpile(createContext(options), node);
     },
   };
 }
@@ -149,28 +171,28 @@ let legacyParser: ReturnType<typeof createParser> | undefined = undefined;
 
 export function transpileAcornFn(
   rootNode: acorn.AnyNode,
-  options: TranspilationOptions = {},
+  options: TranspilationOptions<acorn.AnyNode> = {},
 ): TranspilationResult {
-  return parsers.acorn.transpileFn(rootNode, options);
+  return parsers.acorn.transpileFn(rootNode, options as TranspilationOptions);
 }
 
 export function transpileAcornNode(
   rootNode: acorn.AnyNode,
-  options: TranspilationOptions = {},
+  options: Omit<TranspilationOptions, 'sourceMap'> = {},
 ): tinyest.AnyNode {
   return parsers.acorn.transpileNode(rootNode, options);
 }
 
 export function transpileBabelFn(
   rootNode: babel.Node,
-  options: TranspilationOptions = {},
+  options: TranspilationOptions<babel.Node> = {},
 ): TranspilationResult {
-  return parsers.babel.transpileFn(rootNode, options);
+  return parsers.babel.transpileFn(rootNode, options as TranspilationOptions);
 }
 
 export function transpileBabelNode(
   rootNode: babel.Node,
-  options: TranspilationOptions = {},
+  options: Omit<TranspilationOptions, 'sourceMap'> = {},
 ): tinyest.AnyNode {
   return parsers.babel.transpileNode(rootNode, options);
 }

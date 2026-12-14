@@ -10,33 +10,39 @@ export function stringifyNode(node: tinyest.AnyNode): string {
   return stringifyStatement(node, '');
 }
 
-function stringifyStatement(node: tinyest.Statement, indent: string): string {
+function stringifyStatement(
+  node: tinyest.Statement,
+  indent: string,
+  omitInitialIndent = false,
+): string {
+  const initialIndent = omitInitialIndent ? '' : indent;
+
   if (isExpression(node)) {
-    return `${indent}${stringifyExpression(node)};`;
+    return `${initialIndent}${stringifyExpression(node)};`;
   }
 
   if (node[0] === NODE.block) {
     const statements = node[1].map((n) => stringifyStatement(n, indent + '  '));
-    return `{\n${statements.join('\n')}\n${indent}}`;
+    return `${initialIndent}{\n${statements.join('\n')}\n${indent}}`;
   }
 
   if (node[0] === NODE.return) {
     const expr = node[1] === undefined ? '' : ` ${stringifyExpression(node[1])}`;
-    return `${indent}return${expr};`;
+    return `${initialIndent}return${expr};`;
   }
 
   if (node[0] === NODE.if) {
     const cond = stringifyExpression(node[1]);
-    const then = stringifyStatement(node[2], indent);
-    const base = `${indent}if (${cond}) ${then}`;
+    const then = stringifyStatement(node[2], indent, true);
+    const base = `${initialIndent}if (${cond}) ${then}`;
     if (node[3] !== undefined) {
-      return `${base} else ${stringifyStatement(node[3], indent)}`;
+      return `${base} else ${stringifyStatement(node[3], indent, true)}`;
     }
     return base;
   }
 
   if (node[0] === NODE.let) {
-    const decl = `${indent}let ${stringifyExpression(node[1])}`;
+    const decl = `${initialIndent}let ${stringifyExpression(node[1])}`;
     if (node[2] !== undefined) {
       return `${decl} = ${stringifyExpression(node[2])};`;
     }
@@ -44,7 +50,7 @@ function stringifyStatement(node: tinyest.Statement, indent: string): string {
   }
 
   if (node[0] === NODE.const) {
-    const decl = `${indent}const ${stringifyExpression(node[1])}`;
+    const decl = `${initialIndent}const ${stringifyExpression(node[1])}`;
     if (node[2] !== undefined) {
       return `${decl} = ${stringifyExpression(node[2])};`;
     }
@@ -52,33 +58,33 @@ function stringifyStatement(node: tinyest.Statement, indent: string): string {
   }
 
   if (node[0] === NODE.for) {
-    const init = node[1] ? stringifyStatement(node[1], '') : ';';
-    const cond = node[2] ? stringifyExpression(node[2]) : '';
-    const update = node[3] ? stringifyStatement(node[3], '') : '';
-    const body = stringifyStatement(node[4], indent);
-    return `${indent}for (${init} ${cond}; ${update.slice(0, -1) /* trim the ';' */}) ${body}`;
+    const init = node[1] !== null ? stringifyStatement(node[1], '') : ';';
+    const cond = node[2] !== null ? stringifyExpression(node[2]) : '';
+    const update = node[3] !== null ? stringifyStatement(node[3], '') : '';
+    const body = stringifyStatement(node[4], indent, true);
+    return `${initialIndent}for (${init} ${cond}; ${update.slice(0, -1) /* trim the ';' */}) ${body}`;
   }
 
   if (node[0] === NODE.while) {
     const cond = stringifyExpression(node[1]);
-    const body = stringifyStatement(node[2], indent);
-    return `${indent}while (${cond}) ${body}`;
+    const body = stringifyStatement(node[2], indent, true);
+    return `${initialIndent}while (${cond}) ${body}`;
   }
 
   if (node[0] === NODE.continue) {
-    return `${indent}continue;`;
+    return `${initialIndent}continue;`;
   }
 
   if (node[0] === NODE.break) {
-    return `${indent}break;`;
+    return `${initialIndent}break;`;
   }
 
   if (node[0] === NODE.forOf) {
     const leftKind = node[1][0] === NODE.const ? 'const' : 'let';
     const leftName = stringifyExpression(node[1][1]);
     const right = stringifyExpression(node[2]);
-    const body = stringifyStatement(node[3], indent);
-    return `${indent}for (${leftKind} ${leftName} of ${right}) ${body}`;
+    const body = stringifyStatement(node[3], indent, true);
+    return `${initialIndent}for (${leftKind} ${leftName} of ${right}) ${body}`;
   }
 
   if (node[0] === NODE.switch) {
@@ -91,14 +97,20 @@ function stringifyStatement(node: tinyest.Statement, indent: string): string {
       const consequents = c[1].map((s) => stringifyStatement(s, indent + '    '));
       return `${test}:\n${consequents.join('\n')}`;
     });
-    return `${indent}switch (${discriminant}) {\n${cases.map((c) => `${indent + '  '}${c}`).join('\n')}\n${indent}}`;
+    return `${initialIndent}switch (${discriminant}) {\n${cases.map((c) => `${indent + '  '}${c}`).join('\n')}\n${indent}}`;
   }
 
   assertExhaustive(node);
 }
 
+const JS_IDENTIFIER = /^[$_\p{ID_Start}][$_\u{200c}\u{200d}\p{ID_Continue}]*$/u;
+
+function stringifyObjectPropertyKey(key: string): string {
+  return JS_IDENTIFIER.test(key) ? key : JSON.stringify(key);
+}
+
 export function stringifyObjectProperty([key, value, computed]: tinyest.ObjectProperty): string {
-  const keyStr = computed ? `[${stringifyExpression(key)}]` : stringifyExpression(key);
+  const keyStr = computed ? `[${stringifyExpression(key)}]` : stringifyObjectPropertyKey(key);
   const valueStr = stringifyExpression(value);
   return `${keyStr}: ${valueStr}`;
 }
@@ -182,7 +194,7 @@ function stringifyExpression(node: tinyest.Expression): string {
     }
 
     const entries = Object.entries(node[1]).map(
-      ([key, val]) => `${key}: ${stringifyExpression(val)}`,
+      ([key, val]) => `${stringifyObjectPropertyKey(key)}: ${stringifyExpression(val)}`,
     );
     return `{ ${entries.join(', ')} }`;
   }
@@ -193,6 +205,22 @@ function stringifyExpression(node: tinyest.Expression): string {
 
   if (node[0] === NODE.nullLiteral) {
     return 'null';
+  }
+
+  if (node[0] === NODE.templateLiteral) {
+    const quasis = node[1];
+    const expressions = node[2];
+
+    let result = '`';
+    quasis.forEach((quasi, i) => {
+      result += JSON.stringify(quasi).slice(1, -1).replaceAll('`', '\\`').replaceAll('${', '\\${');
+      if (i < expressions.length && expressions[i] !== undefined) {
+        const expression = expressions[i];
+        result += '${' + stringifyExpression(expression) + '}';
+      }
+    });
+
+    return result + '`';
   }
 
   assertExhaustive(node);
@@ -222,7 +250,8 @@ function isExpression(node: tinyest.AnyNode): node is tinyest.Expression {
     node[0] === NODE.postUpdate ||
     node[0] === NODE.objectExpr ||
     node[0] === NODE.conditionalExpr ||
-    node[0] === NODE.nullLiteral
+    node[0] === NODE.nullLiteral ||
+    node[0] === NODE.templateLiteral
   ) {
     node satisfies tinyest.Expression;
     return true;

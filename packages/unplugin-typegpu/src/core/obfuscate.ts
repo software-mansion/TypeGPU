@@ -65,7 +65,11 @@ export function obfuscate(fn: TranspilationResult): TranspilationResult {
 
   const params = fn.params.map((param) => {
     if (param.type === 'i') {
-      return { ...param, name: ctx.obfuscator.obfuscate(param.name) };
+      return {
+        ...param,
+        name: ctx.obfuscator.obfuscate(param.name),
+        ...(param.default !== undefined && { default: obf(ctx, param.default) }),
+      };
     }
     // We cannot obfuscate destructured names, because WGSL generation relies on these names (e.g. `$instanceIndex`).
     return {
@@ -79,7 +83,7 @@ export function obfuscate(fn: TranspilationResult): TranspilationResult {
   const externalNames = new Map();
   fn.externalNames.forEach((value, key) => externalNames.set(ctx.obfuscator.obfuscate(key), value));
 
-  return { params, body, externalNames };
+  return { ...fn, params, body, externalNames };
 }
 
 // Nodes like 'continue' and 'break' are still listed
@@ -186,6 +190,9 @@ const visitors = {
   },
   conditionalExpr(ctx: Context, node: tinyest.ConditionalExpression) {
     return [NODE.conditionalExpr, obf(ctx, node[1]), obf(ctx, node[2]), obf(ctx, node[3])];
+  },
+  templateLiteral(ctx: Context, node: tinyest.TemplateLiteral) {
+    return [NODE.templateLiteral, node[1], node[2].map((expression) => obf(ctx, expression))];
   },
   nullLiteral(_: Context, node: tinyest.Null) {
     return node;

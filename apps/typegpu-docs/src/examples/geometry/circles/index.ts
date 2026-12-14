@@ -1,52 +1,25 @@
 import { circle, circleVertexCount } from '@typegpu/geometry';
-import { tgpu, d, std as s } from 'typegpu';
+import { tgpu, common, d, std as s } from 'typegpu';
 
+const root = await tgpu.init({
+  device: { requiredFeatures: ['timestamp-query'] },
+});
+const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
 const presentationFormat = navigator.gpu.getPreferredCanvasFormat();
-const canvas = document.querySelector('canvas');
-const context = canvas?.getContext('webgpu');
 const multisample = true;
 
-if (!canvas) {
-  throw new Error('Could not find canvas');
-}
-if (!context) {
-  throw new Error('Could not create WebGPU context');
-}
-
-const adapter = await navigator.gpu.requestAdapter();
-const device = await adapter?.requestDevice({
-  requiredFeatures: ['timestamp-query'],
-});
-if (!device) {
-  throw new Error('Could not get WebGPU device');
-}
-const root = tgpu.initFromDevice({ device });
-
-context.configure({
-  device: root.device,
-  format: presentationFormat,
-  alphaMode: 'premultiplied',
-});
-
-let msaaTexture: GPUTexture;
-let msaaTextureView: GPUTextureView;
-
-const createDepthAndMsaaTextures = () => {
-  if (msaaTexture) {
-    msaaTexture.destroy();
-  }
-  msaaTexture = device.createTexture({
-    size: [canvas.width, canvas.height, 1],
-    format: presentationFormat,
-    sampleCount: 4,
-    usage: GPUTextureUsage.RENDER_ATTACHMENT,
-  });
-  msaaTextureView = msaaTexture.createView();
+const createMsaaTexture = () => {
+  return root
+    .createTexture({
+      size: [canvas.width, canvas.height],
+      format: presentationFormat,
+      sampleCount: 4,
+    })
+    .$usage('render');
 };
 
-createDepthAndMsaaTextures();
-const resizeObserver = new ResizeObserver(createDepthAndMsaaTextures);
-resizeObserver.observe(canvas);
+let msaaTexture = createMsaaTexture();
 
 // const Uniforms = d.struct({});
 
@@ -128,13 +101,13 @@ const pipeline = root.createRenderPipeline({
   multisample: { count: multisample ? 4 : 1 },
 });
 
-setTimeout(() => {
+const render = () => {
   pipeline
     .with(uniformsBindGroup)
     .withColorAttachment({
       ...(multisample
         ? {
-            view: msaaTextureView,
+            view: msaaTexture,
             resolveTarget: context,
           }
         : { view: context }),
@@ -146,11 +119,28 @@ setTimeout(() => {
       console.log((Number(b - a) * 1e-6).toFixed(3), 'ms');
     })
     .draw(circleVertexCount(4), circleCount);
-}, 100);
+};
+
+const autoResizer = common.attachAutoResizer({
+  root,
+  canvas,
+  onResize() {
+    // Keeping the aspect ratio 1:1
+    const size = Math.min(canvas.width, canvas.height);
+    canvas.width = size;
+    canvas.height = size;
+
+    msaaTexture.destroy();
+    msaaTexture = createMsaaTexture();
+
+    render();
+  },
+});
 
 // #region Example controls & Cleanup
 
 export function onCleanup() {
+  autoResizer.detach();
   root.destroy();
 }
 

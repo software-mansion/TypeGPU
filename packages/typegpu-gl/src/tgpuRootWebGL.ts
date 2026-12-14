@@ -24,6 +24,7 @@ import {
 } from 'typegpu';
 import { getName, makeDereferenceable, makeResolvable, setName, snip } from 'typegpu/~internal';
 
+import { WebGLFallbackUnsupportedError } from './errors.ts';
 import { GlslGenerator, CrossShaderStageState, getCrossShaderStageState } from './glslGenerator.ts';
 import {
   WebGLSamplerImpl,
@@ -37,17 +38,6 @@ import {
 // ----------
 // Public API
 // ----------
-
-export class WebGLFallbackUnsupportedError extends Error {
-  constructor(operation: string) {
-    super(
-      `WebGL fallback does not support '${operation}'. Use WebGPU for full TypeGPU functionality.`,
-    );
-    this.name = 'WebGLFallbackUnsupportedError';
-    // Set the prototype explicitly.
-    Object.setPrototypeOf(this, WebGLFallbackUnsupportedError.prototype);
-  }
-}
 
 export interface WebGLRenderContext {
   readonly canvas: HTMLCanvasElement | OffscreenCanvas;
@@ -106,25 +96,29 @@ function linkProgram(
   fragSource: string,
 ): WebGLProgram {
   const vert = compileShader(gl, gl.VERTEX_SHADER, vertSource);
-  const frag = compileShader(gl, gl.FRAGMENT_SHADER, fragSource);
+  let frag: WebGLShader | undefined;
 
-  const program = gl.createProgram();
-  if (!program) throw new Error('Failed to create WebGL program');
+  try {
+    frag = compileShader(gl, gl.FRAGMENT_SHADER, fragSource);
 
-  gl.attachShader(program, vert);
-  gl.attachShader(program, frag);
-  gl.linkProgram(program);
+    const program = gl.createProgram();
+    if (!program) throw new Error('Failed to create WebGL program');
 
-  gl.deleteShader(vert);
-  gl.deleteShader(frag);
+    gl.attachShader(program, vert);
+    gl.attachShader(program, frag);
+    gl.linkProgram(program);
 
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    const log = gl.getProgramInfoLog(program);
-    gl.deleteProgram(program);
-    throw new Error(`Program linking failed: ${log}`);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      const log = gl.getProgramInfoLog(program);
+      gl.deleteProgram(program);
+      throw new Error(`Program linking failed: ${log}`);
+    }
+
+    return program;
+  } finally {
+    gl.deleteShader(vert);
+    if (frag) gl.deleteShader(frag);
   }
-
-  return program;
 }
 
 interface UniformBinding {
@@ -175,23 +169,18 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     gl: WebGL2RenderingContext,
     program: WebGLProgram,
     crossShaderStageState: CrossShaderStageState,
-    uniforms: readonly WebGLUniform[],
     offscreen: OffscreenCanvas,
+    vao: WebGLVertexArrayObject,
   ) {
     this.#gl = gl;
     this.#program = program;
     this.#offscreen = offscreen;
-    const vao = gl.createVertexArray();
-    if (!vao) throw new Error('Failed to create VAO');
     this.#vao = vao;
 
-    // Query uniform locations once; skip uniforms that weren't actually used by the shaders.
+    // Discover bindings from shader references, without retaining a root-wide uniform history.
     const bindings: UniformBinding[] = [];
-    for (const uniform of uniforms) {
-      const name = crossShaderStageState.globalIdentifierMap.get(uniform);
-      if (!name) {
-        continue; // Not used in the shader
-      }
+    for (const [uniform, name] of crossShaderStageState.globalIdentifierMap) {
+      if (!(uniform instanceof WebGLUniformImpl)) continue;
 
       const location = gl.getUniformLocation(program, name);
       if (location === null) {
@@ -402,14 +391,40 @@ class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TDat
 export class TgpuRootWebGL {
   #gl: WebGL2RenderingContext;
   #offscreen: OffscreenCanvas;
-  #uniforms: WebGLUniformImpl<d.AnyWgslData>[] = [];
   #buffers: WebGLBuffer[] = [];
-  #textures: WebGLTextureImpl[] = [];
-  #samplers: WebGLSamplerImpl[] = [];
+  readonly #textures = new Set<WebGLTextureImpl>();
+  // Native handles only, so the root doesn't keep sampler wrappers alive.
+  readonly #rawSamplers = new Set<WebGLSampler>();
+  // Without FinalizationRegistry (e.g. some JS engines), handles are only released on destroy().
+  readonly #samplerRegistry =
+    typeof FinalizationRegistry === 'undefined'
+      ? undefined
+      : new FinalizationRegistry<WebGLSampler>((raw) => {
+          if (this.#rawSamplers.delete(raw)) {
+            this.#gl.deleteSampler(raw);
+          }
+        });
+  #programCache = new Map<string, WebGLProgram>();
+  #vao: WebGLVertexArrayObject | undefined;
+
+  #hasFirstProvokingVertex: boolean;
+  #warnedAboutProvokingVertex = false;
 
   constructor(gl: WebGL2RenderingContext) {
     this.#gl = gl;
     this.#offscreen = gl.canvas as OffscreenCanvas;
+    // Pipelines use vertex/instance builtins only; no API configures vertex attributes.
+    const vao = gl.createVertexArray();
+    if (!vao) throw new Error('Failed to create VAO');
+    this.#vao = vao;
+
+    // WGSL's 'flat' interpolation takes the value from the first vertex of a primitive,
+    // while GL defaults to the last one. When the extension is missing, integer and
+    // explicitly flat varyings read the last vertex's value instead.
+    // NOTE: This changes the state of the context, which might have been provided by the user.
+    const provokingVertex = gl.getExtension('WEBGL_provoking_vertex');
+    provokingVertex?.provokingVertexWEBGL(provokingVertex.FIRST_VERTEX_CONVENTION_WEBGL);
+    this.#hasFirstProvokingVertex = !!provokingVertex;
   }
 
   createBuffer(_typeSchema: d.AnyWgslData, _initial?: unknown): never {
@@ -420,9 +435,7 @@ export class TgpuRootWebGL {
     typeSchema: TData,
     initial?: BufferInitialData<TData>,
   ): WebGLUniform<TData> {
-    const uniform = new WebGLUniformImpl(typeSchema, initial);
-    this.#uniforms.push(uniform as unknown as WebGLUniformImpl<d.AnyWgslData>);
-    return uniform;
+    return new WebGLUniformImpl(typeSchema, initial);
   }
 
   createMutable(): never {
@@ -458,14 +471,19 @@ export class TgpuRootWebGL {
   }
 
   createTexture<TProps extends TextureProps>(props: TProps): TgpuTexture<TProps> {
-    const texture = new WebGLTextureImpl(this.#gl, props);
-    this.#textures.push(texture);
+    // A surviving texture must not keep the registry and its other textures alive.
+    const textures = new WeakRef(this.#textures);
+    const texture = new WebGLTextureImpl(this.#gl, props, (destroyed) => {
+      textures.deref()?.delete(destroyed);
+    });
+    this.#textures.add(texture);
     return asTgpuTexture<TProps>(texture);
   }
 
   createSampler(props: Parameters<TgpuRoot['createSampler']>[0]): TgpuFixedSampler {
     const sampler = new WebGLSamplerImpl(this.#gl, props);
-    this.#samplers.push(sampler);
+    this.#rawSamplers.add(sampler.raw);
+    this.#samplerRegistry?.register(sampler, sampler.raw, sampler.raw);
     return asTgpuSampler(sampler);
   }
 
@@ -496,6 +514,7 @@ export class TgpuRootWebGL {
   }
 
   createRenderPipeline(descriptor: TgpuRenderPipeline.Descriptor): TgpuWebGLRenderPipeline {
+    if (!this.#vao) throw new Error('Cannot create a pipeline on a destroyed WebGL root');
     const fakeRoot = tgpu.initFromDevice({ device: {} as GPUDevice });
     // oxlint-disable-next-line typescript/no-explicit-any
     const fakePipeline = fakeRoot.createRenderPipeline(descriptor as any);
@@ -510,17 +529,33 @@ export class TgpuRootWebGL {
       unstable_shaderGenerator: new GlslGenerator('fragment', crossShaderStageState),
     });
 
+    if (
+      !this.#hasFirstProvokingVertex &&
+      !this.#warnedAboutProvokingVertex &&
+      [...crossShaderStageState.varyingQualifiers.values()].includes('flat ')
+    ) {
+      this.#warnedAboutProvokingVertex = true;
+      console.warn(
+        "WebGL fallback: WEBGL_provoking_vertex isn't available, so 'flat' varyings (including integer ones) take their value from the last vertex of a primitive instead of the first.",
+      );
+    }
+
     const vertexGlsl = GLSL_HEADER + vertexCode;
     const fragmentGlsl = GLSL_HEADER + fragmentCode;
 
-    const program = linkProgram(this.#gl, vertexGlsl, fragmentGlsl);
+    const key = vertexGlsl + '\0' + fragmentGlsl;
+    let program = this.#programCache.get(key);
+    if (!program) {
+      program = linkProgram(this.#gl, vertexGlsl, fragmentGlsl);
+      this.#programCache.set(key, program);
+    }
 
     return new TgpuWebGLRenderPipelineImpl(
       this.#gl,
       program,
       crossShaderStageState,
-      this.#uniforms.slice() as Array<WebGLUniform>,
       this.#offscreen,
+      this.#vao,
     );
   }
 
@@ -545,22 +580,27 @@ export class TgpuRootWebGL {
   }
 
   destroy(): void {
+    if (this.#vao) {
+      this.#gl.deleteVertexArray(this.#vao);
+      this.#vao = undefined;
+    }
+    for (const program of this.#programCache.values()) {
+      this.#gl.deleteProgram(program);
+    }
+    this.#programCache.clear();
     for (const buf of this.#buffers) {
       this.#gl.deleteBuffer(buf);
     }
     this.#buffers = [];
-    for (const uniform of this.#uniforms) {
-      uniform.destroy();
-    }
-    this.#uniforms = [];
     for (const texture of this.#textures) {
       texture.destroy();
     }
-    this.#textures = [];
-    for (const sampler of this.#samplers) {
-      this.#gl.deleteSampler(sampler.raw);
+    this.#textures.clear();
+    for (const raw of this.#rawSamplers) {
+      this.#samplerRegistry?.unregister(raw);
+      this.#gl.deleteSampler(raw);
     }
-    this.#samplers = [];
+    this.#rawSamplers.clear();
   }
 }
 

@@ -7,6 +7,7 @@ import {
   type WgslTexture,
 } from '../data/texture.ts';
 import { dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
+import { WgslTypeError } from '../errors.ts';
 import { f32, i32, u32 } from '../data/numeric.ts';
 import { vec2u, vec3u, vec4f, vec4i, vec4u } from '../data/vector.ts';
 import {
@@ -462,7 +463,15 @@ export const textureStore = dualImpl({
   name: 'textureStore',
   normalImpl: textureStoreCpu,
   codegenImpl: (_ctx, args) => stitch`textureStore(${args})`,
-  signature: (...args) => ({ argTypes: args, returnType: Void }),
+  signature: (...args) => {
+    const texture = args[0] as WgslStorageTexture;
+    if (texture.access === 'read-only') {
+      throw new WgslTypeError(
+        `\`textureStore\` requires a storage texture with 'write-only' or 'read-write' access, got 'read-only'.`,
+      );
+    }
+    return { argTypes: args, returnType: Void };
+  },
   sideEffects: true,
 });
 
@@ -474,12 +483,26 @@ function textureDimensionsCpu<
     | texture2dArray
     | textureCube
     | textureCubeArray
+    | textureMultisampled2d
+    | textureDepth2d
+    | textureDepth2dArray
+    | textureDepthCube
+    | textureDepthCubeArray
+    | textureDepthMultisampled2d
     | textureStorage2d
     | textureStorage2dArray
     | textureExternal,
 >(texture: T): v2u;
 function textureDimensionsCpu<
-  T extends texture2d | texture2dArray | textureCube | textureCubeArray,
+  T extends
+    | texture2d
+    | texture2dArray
+    | textureCube
+    | textureCubeArray
+    | textureDepth2d
+    | textureDepth2dArray
+    | textureDepthCube
+    | textureDepthCubeArray,
 >(texture: T, level: number): v2u;
 function textureDimensionsCpu<T extends texture3d | textureStorage3d>(texture: T): v3u;
 function textureDimensionsCpu<T extends texture3d>(texture: T, level: number): v3u;

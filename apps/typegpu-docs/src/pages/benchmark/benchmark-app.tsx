@@ -15,9 +15,15 @@ import {
 } from './parameter-set.ts';
 import { getFilteredSuites, selectedTestsAtom, type Suite, unfilteredSuites } from './suites.ts';
 
+export interface SkippedSuite {
+  suiteName: string;
+  reason: string;
+}
+
 export interface InstanceResults {
   parameterSet: BenchParameterSet;
   benches: Bench[];
+  skippedSuites: SkippedSuite[];
 }
 
 async function runSuitesForTgpu(
@@ -27,9 +33,17 @@ async function runSuitesForTgpu(
   const tgpu = await importTypeGPU(params.typegpu);
   const d = await importTypeGPUData(params.typegpu);
   const results = [];
+  const skippedSuites: SkippedSuite[] = [];
 
   for (const [suiteName, suite] of Object.entries(filteredSuites)) {
-    const ctx = suite.setup({ params, tgpuModule: tgpu, d });
+    const options = { params, tgpuModule: tgpu, d };
+    const skipReason = await suite.getSkipReason?.(options);
+    if (skipReason !== undefined) {
+      skippedSuites.push({ suiteName, reason: skipReason });
+      continue;
+    }
+
+    const ctx = suite.setup(options);
     for (const testName in suite.tests) {
       ctx.bench.add(
         `${suiteName}: ${testName}`,
@@ -39,35 +53,61 @@ async function runSuitesForTgpu(
     await ctx.bench.run();
     results.push(ctx.bench);
   }
-  return { parameterSet: params, benches: results };
+  return { parameterSet: params, benches: results, skippedSuites };
 }
 
 export const benchResultsAtom = atom<Promise<InstanceResults[]> | null>(null);
 
+interface BenchErrors {
+  // The parameter sets the errors belong to, so they are hidden once the user changes them
+  parameterSets: BenchParameterSet[];
+  messages: string[];
+}
+
+const benchErrorsAtom = atom<BenchErrors | null>(null);
+let latestRunId = 0;
+
 const runBenchmarksAtom = atom(null, async (get, set) => {
+  const runId = ++latestRunId;
   const parameterSets = get(parameterSetsAtom);
   const selectedTests = get(selectedTestsAtom);
   const filteredSuites = getFilteredSuites(selectedTests);
+  const messages: string[] = [];
 
-  set(
-    benchResultsAtom,
-    (async () => {
-      const results: InstanceResults[] = [];
+  // Failed versions are collected instead of rejecting, a rejected promise here would unmount the whole app
+  const run = (async () => {
+    const results: InstanceResults[] = [];
 
-      // for each instance of tgpu, we run all selected tests
-      for (const params of parameterSets) {
+    // for each instance of tgpu, we run all selected tests
+    for (const [index, params] of parameterSets.entries()) {
+      try {
         results.push(await runSuitesForTgpu(params, filteredSuites));
+      } catch (error) {
+        messages.push(
+          `Version ${index + 1}: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
+    }
 
-      return results;
-    })(),
-  );
+    return results;
+  })();
+
+  set(benchErrorsAtom, null);
+  set(benchResultsAtom, run);
+  await run;
+
+  // A slower, older run must not report its errors over a newer one
+  if (runId === latestRunId && messages.length > 0) {
+    set(benchErrorsAtom, { parameterSets, messages });
+  }
 });
 
 export default function BenchmarkApp() {
   const parameterSetAtoms = useAtomValue(parameterSetAtomsAtom);
   const runBenchmarks = useSetAtom(runBenchmarksAtom);
   const createParameterSet = useSetAtom(createParameterSetAtom);
+  const parameterSets = useAtomValue(parameterSetsAtom);
+  const benchErrors = useAtomValue(benchErrorsAtom);
 
   return (
     <div className="px-4">
@@ -107,6 +147,13 @@ export default function BenchmarkApp() {
           Run Benchmarks
         </button>
       </div>
+      {benchErrors?.parameterSets === parameterSets && (
+        <div role="alert" className="mx-auto w-96 break-words text-center text-red-400 text-sm">
+          {benchErrors.messages.map((message) => (
+            <p key={message}>{message}</p>
+          ))}
+        </div>
+      )}
       <Suspense fallback={<BenchmarkFallback />}>
         <BenchmarkResults />
       </Suspense>

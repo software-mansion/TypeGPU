@@ -1,21 +1,42 @@
 import { roundUp } from '../mathUtils.ts';
+import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
-import { alignmentOf } from './alignmentOf.ts';
-import { isDisarray, isUnstruct } from './dataTypes.ts';
+import { isDisarray, isLooseDecorated, isUnstruct } from './dataTypes.ts';
 import { offsetsForProps } from './offsets.ts';
 import { sizeOf } from './sizeOf.ts';
+import { strideOf } from './schemaMemoryLayout.ts';
 import { formatToWGSLType, isPackedData } from './vertexFormatData.ts';
 import * as wgsl from './wgslTypes.ts';
 
-export const EVAL_ALLOWED_IN_ENV: boolean = (() => {
-  try {
-    // oxlint-disable-next-line typescript-eslint/no-implied-eval typescript-eslint/no-new
-    new Function('return true');
-    return true;
-  } catch {
-    return false;
+export type JITPreference = 'auto' | 'disabled';
+
+let jitPreference: JITPreference = 'auto';
+let evalAllowedInEnv: boolean | undefined;
+
+/**
+ * Controls whether TypeGPU is allowed to generate code at runtime (via `new Function`)
+ * to speed up writing data into buffers.
+ *
+ * - `'auto'` (default) - checks lazily if eval is allowed in the environment, and uses it if so.
+ * - `'disabled'` - never uses eval, falls back to the default writer. Useful in environments
+ *   with a strict Content Security Policy, where even probing for eval reports a violation.
+ */
+export function setGlobalJITPreference(preference: JITPreference): void {
+  jitPreference = preference;
+}
+
+function isEvalAllowed(): boolean {
+  if (evalAllowedInEnv === undefined) {
+    try {
+      // oxlint-disable-next-line typescript-eslint/no-implied-eval typescript-eslint/no-new
+      new Function('return true');
+      evalAllowedInEnv = true;
+    } catch {
+      evalAllowedInEnv = false;
+    }
   }
-})();
+  return evalAllowedInEnv;
+}
 
 export type CompiledWriter = (
   output: DataView,
@@ -132,7 +153,7 @@ const specialPackedFormats = {
   'unorm10-10-10-2': {
     writeFunction: 'setUint32',
     generator: (offsetExpr: string, valueExpr: string) =>
-      `output.setUint32(${offsetExpr}, ((${valueExpr}.x*1023&0x3FF)<<22)|((${valueExpr}.y*1023&0x3FF)<<12)|((${valueExpr}.z*1023&0x3FF)<<2)|(${valueExpr}.w*3&3), littleEndian);\n`,
+      `output.setUint32(${offsetExpr}, (Math.round(Math.max(0, Math.min(1, ${valueExpr}.x))*1023)&0x3FF)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.y))*1023)&0x3FF)<<10)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.z))*1023)&0x3FF)<<20)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.w))*3)&3)<<30), littleEndian);\n`,
   },
   'unorm8x4-bgra': {
     writeFunction: 'setUint8',
@@ -166,7 +187,7 @@ export function buildWriter(
   function go(node: wgsl.BaseData, offsetExpr: string, valueExpr: string, depth: number): string {
     const loopVar = ['i', 'j', 'k'][depth] || `i${depth}`;
 
-    if (wgsl.isAtomic(node) || wgsl.isDecorated(node)) {
+    if (wgsl.isAtomic(node) || wgsl.isDecorated(node) || isLooseDecorated(node)) {
       return go(node.inner, offsetExpr, valueExpr, depth);
     }
 
@@ -186,7 +207,7 @@ export function buildWriter(
         throw new Error('Cannot write using a runtime-sized schema.');
       }
 
-      const elementSize = roundUp(sizeOf(node.elementType), alignmentOf(node));
+      const elementSize = strideOf(node);
       const totalSize = node.elementCount * elementSize;
 
       const copyLen = partial
@@ -229,20 +250,23 @@ export function buildWriter(
       const primitive = typeToPrimitive[node.type];
       const writeFunc = primitiveToWriteFunction[primitive];
       const matSize = wgsl.isMat2x2f(node) ? 2 : wgsl.isMat3x3f(node) ? 3 : 4;
-      const rowStride = roundUp(matSize * 4, 8);
       const components = ['x', 'y', 'z', 'w'];
-      const wgslElementStride = rowStride / 4;
+      const wgslElementStride = roundUp(matSize, 2);
 
-      return Array.from({ length: matSize * matSize }, (_, idx) => {
-        const col = Math.floor(idx / matSize);
-        const row = idx % matSize;
+      return Array.from({ length: matSize * wgslElementStride }, (_, idx) => {
+        const col = Math.floor(idx / wgslElementStride);
+        const row = idx % wgslElementStride;
+        const addr = `(${offsetExpr} + ${idx * 4})`;
+        if (row >= matSize) {
+          // mat3x3f padding
+          return emitWrite(writeFunc, addr, '0');
+        }
         const packedIndex = col * matSize + row;
-        const wgslIndex = col * wgslElementStride + row;
         return emitWrite(
           writeFunc,
-          `(${offsetExpr} + ${col * rowStride + row * 4})`,
+          addr,
           `ArrayBuffer.isView(${valueExpr}) ? ${valueExpr}[${
-            wgslIndex
+            idx
           }] : Array.isArray(${valueExpr}) ? ${valueExpr}[${packedIndex}] : ${valueExpr}.columns[${
             col
           }].${components[row]}`,
@@ -291,8 +315,12 @@ export function buildWriter(
 }
 
 export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undefined {
-  if (!EVAL_ALLOWED_IN_ENV) {
-    if (!didWarnAboutEvalFallback) {
+  if (jitPreference === 'disabled') {
+    return undefined;
+  }
+
+  if (!isEvalAllowed()) {
+    if (DEV && !didWarnAboutEvalFallback) {
       logger.warn(
         'fallback',
         'This environment does not allow eval - using default writer as fallback',
@@ -325,11 +353,13 @@ export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undef
     compiledWriters.set(schema, fn);
     return fn;
   } catch (error) {
-    logger.warn(
-      'fallback',
-      `Failed to compile writer for schema: ${schema}\nReason: ${
-        error instanceof Error ? error.message : String(error)
-      }\nFalling back to default writer`,
-    );
+    if (DEV) {
+      logger.warn(
+        'fallback',
+        `Failed to compile writer for schema: ${schema}\nReason: ${
+          error instanceof Error ? error.message : String(error)
+        }\nFalling back to default writer`,
+      );
+    }
   }
 }

@@ -10,13 +10,17 @@ This feature is under heavy development and is yet to reach stability.
 To measure shader execution time, you can use **timestamp queries**, which instruct compute or render passes to write timestamps at the start and end of execution. By reading back these timestamps, you can calculate the pipeline’s execution duration in nanoseconds.
 
 :::tip
-To use performance callbacks and timestamp queries, you must enable the `timestamp-query` feature on your GPU device. See [Enabling Features](/TypeGPU/advanced/enabling-features) for details.
+To use performance callbacks and timestamp queries, you must enable the `timestamp-query` feature on your GPU device. See [Requesting features](/TypeGPU/apis/roots#requesting-features-and-limits) for details.
 :::
 
 TypeGPU offers two ways to employ timestamp queries:
 
 1. **High-level API** via the pipeline’s `.withPerformanceCallback()` method
 2. **Low-level API** using a `TgpuQuerySet`, which you can attach to a TypeGPU pipeline or a raw WebGPU command encoder
+
+:::tip
+To time every pass in a frame, TypeGPU Kit's [profiler](https://docs.swmansion.com/typegpu-kit/kit/profiler/) keeps one query set for all your passes and reads the timings back without stalling.
+:::
 
 ## Performance callbacks
 

@@ -5,9 +5,11 @@ import { alignmentOf } from '../data/alignmentOf.ts';
 import { undecorate } from '../data/dataTypes.ts';
 import { offsetsForProps } from '../data/offsets.ts';
 import { sizeOf } from '../data/sizeOf.ts';
+import { strideOf } from '../data/schemaMemoryLayout.ts';
 import type { BaseData, TypedArrayFor, WgslArray, WgslStruct } from '../data/wgslTypes.ts';
 import { isAtomic, isMat, isMat2x2f, isMat3x3f, isWgslArray } from '../data/wgslTypes.ts';
 import type { BufferWriteOptions, TgpuBuffer } from '../core/buffer/buffer.ts';
+import { getName } from '../shared/meta.ts';
 import type { Prettify } from '../shared/utilityTypes.ts';
 
 type PackedScalarFor<T> =
@@ -26,11 +28,6 @@ type SoAInputFor<T extends Record<string, BaseData>> = [keyof T] extends [keyof 
 type SoABufferData<TProps extends Record<string, BaseData>> =
   | WgslArray<WgslStruct<TProps>>
   | Disarray<Unstruct<TProps>>;
-
-type SoAArrayLike = {
-  readonly elementCount: number;
-  readonly elementType: { readonly propTypes: Record<string, BaseData> };
-};
 
 function packedSchemaOf(schema: BaseData): BaseData {
   const unpackedSchema = undecorate(schema);
@@ -54,7 +51,7 @@ function packedSizeOf(schema: BaseData): number {
 }
 
 function computeSoAByteLength(
-  arraySchema: SoAArrayLike,
+  arraySchema: WgslArray | Disarray,
   soaData: Record<string, ArrayBufferView>,
 ): number | undefined {
   const structSchema = arraySchema.elementType as WgslStruct | Unstruct;
@@ -77,7 +74,7 @@ function computeSoAByteLength(
   if (inferredCount === undefined) {
     return undefined;
   }
-  const elementStride = roundUp(sizeOf(structSchema), alignmentOf(structSchema));
+  const elementStride = strideOf(arraySchema);
   return inferredCount * elementStride;
 }
 
@@ -107,10 +104,7 @@ function writePackedValue(
   }
   if (isWgslArray(unpackedSchema)) {
     const packedElementSize = packedSizeOf(unpackedSchema.elementType);
-    const gpuElementStride = roundUp(
-      sizeOf(unpackedSchema.elementType),
-      alignmentOf(unpackedSchema.elementType),
-    );
+    const gpuElementStride = strideOf(unpackedSchema);
 
     for (let i = 0; i < unpackedSchema.elementCount; i++) {
       writePackedValue(
@@ -128,13 +122,13 @@ function writePackedValue(
 
 function scatterSoA(
   target: Uint8Array,
-  arraySchema: SoAArrayLike,
+  arraySchema: WgslArray | Disarray,
   soaData: Record<string, ArrayBufferView>,
   startOffset: number,
   endOffset: number,
 ): void {
   const structSchema = arraySchema.elementType as WgslStruct | Unstruct;
-  const elementStride = roundUp(sizeOf(structSchema), alignmentOf(structSchema));
+  const elementStride = strideOf(arraySchema);
   invariant(
     startOffset % elementStride === 0,
     `startOffset (${startOffset}) must be aligned to the element stride (${elementStride})`,
@@ -167,6 +161,21 @@ function scatterSoA(
   }
 }
 
+// Mirrors the check in `buffer.write()`. That check only runs after the data has been
+// scattered into `buffer.arrayBuffer`, so we check up front to leave it untouched on failure.
+function assertAlignedWrite(buffer: TgpuBuffer<BaseData>, startOffset: number, endOffset: number) {
+  // Writes that reach the end of the schema also cover the padding up to a multiple of 4
+  const paddedEndOffset = endOffset === sizeOf(buffer.dataType) ? roundUp(endOffset, 4) : endOffset;
+
+  if (startOffset % 4 !== 0 || (paddedEndOffset - startOffset) % 4 !== 0) {
+    throw new Error(
+      `Cannot write to bytes ${startOffset}-${endOffset} of buffer '${getName(buffer) ?? '<unnamed>'}'. ` +
+        'WebGPU requires writes to start and end at a multiple of 4 bytes. ' +
+        'Align the range to 4 bytes, write the whole buffer, or use 4-byte elements (e.g. d.u32 instead of d.u16).',
+    );
+  }
+}
+
 export function writeSoA<TProps extends Record<string, BaseData>>(
   buffer: TgpuBuffer<SoABufferData<TProps>>,
   data: SoAInputFor<TProps>,
@@ -182,6 +191,11 @@ export function writeSoA<TProps extends Record<string, BaseData>>(
   const endOffset =
     options?.endOffset ??
     (naturalSize === undefined ? bufferSize : Math.min(startOffset + naturalSize, bufferSize));
+
+  // Writes to mapped memory have no alignment rules
+  if (buffer.buffer.mapState !== 'mapped') {
+    assertAlignedWrite(buffer, startOffset, endOffset);
+  }
 
   scatterSoA(
     new Uint8Array(arrayBuffer),

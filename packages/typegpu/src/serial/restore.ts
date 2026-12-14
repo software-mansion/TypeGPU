@@ -33,7 +33,13 @@ import type {
   TgpuMutableAccessor,
   TgpuSlotSoul,
 } from '../core/slot/slotTypes.ts';
-import { INTERNAL_createTexture, type TgpuTextureSoul } from '../core/texture/texture.ts';
+import {
+  INTERNAL_createTexture,
+  INTERNAL_overrideTextureFlags,
+  INTERNAL_restoreTextureView,
+  type TgpuTextureSoul,
+  type TgpuTextureViewSoul,
+} from '../core/texture/texture.ts';
 import type { AllowedUsages } from '../core/texture/usageExtension.ts';
 import { vertexLayout, type TgpuVertexLayoutSoul } from '../core/vertexLayout/vertexLayout.ts';
 import { arrayOf } from '../data/array.ts';
@@ -57,6 +63,7 @@ export type TgpuResourceSoul =
   | TgpuBufferSoul
   | TgpuBufferBindingSoul
   | TgpuTextureSoul
+  | TgpuTextureViewSoul
   | TgpuSamplerSoul
   | TgpuQuerySetSoul
   | TgpuBindGroupLayoutSoul
@@ -100,12 +107,13 @@ export const soulRestorers = {
       soul.raw,
     );
     if (soul.flagsOverridden) {
-      texture.$overrideFlags(soul.flags);
+      INTERNAL_overrideTextureFlags(texture, soul.flags);
     } else if (soul.usages.length > 0) {
       texture.$usage(...(soul.usages as AllowedUsages<TextureProps>[]));
     }
     return texture;
   },
+  'texture-view': INTERNAL_restoreTextureView,
   sampler: (soul: TgpuSamplerSoul, ctx) =>
     ctx.getRoot(soul.device).createSampler(soul.props as WgslSamplerProps),
   'sampler-comparison': (soul: TgpuSamplerSoul, ctx) =>

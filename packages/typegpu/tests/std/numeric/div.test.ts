@@ -199,3 +199,53 @@ describe('div overload', () => {
     );
   });
 });
+
+describe('div on the GPU', () => {
+  it('names unsupported scalar arguments', () => {
+    const stringArg = () => {
+      'use gpu';
+      // @ts-expect-error
+      return div(d.f32(1), 'x');
+    };
+
+    expect(() => tgpu.resolve([stringArg])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:stringArg
+      - fn*:stringArg()
+      - fn:div: Unsupported data types: unknown. Supported types are: f32, f16, abstractFloat.]
+    `);
+  });
+
+  it('names unknown arguments next to a vector', () => {
+    const stringArg = () => {
+      'use gpu';
+      // @ts-expect-error
+      return div(d.vec3f(1, 2, 3), 'x');
+    };
+
+    expect(() => tgpu.resolve([stringArg])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:stringArg
+      - fn*:stringArg()
+      - fn:div: Cannot apply operator to vec3f and unknown: scalar not convertible to f32]
+    `);
+  });
+
+  it('explains when vector arguments have different types', () => {
+    const mixedPrecision = () => {
+      'use gpu';
+      // @ts-expect-error
+      return div(d.vec3h(1, 2, 3), d.vec3f(1, 2, 3));
+    };
+
+    expect(() => tgpu.resolve([mixedPrecision])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:mixedPrecision
+      - fn*:mixedPrecision()
+      - fn:div: Cannot apply operator to vec3h and vec3f: operands must have the same type]
+    `);
+  });
+});

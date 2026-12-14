@@ -1,4 +1,4 @@
-import { tgpu } from 'typegpu';
+import { tgpu, common } from 'typegpu';
 
 import * as c from './constants.ts';
 import { defineControls } from '../../common/defineControls.ts';
@@ -9,14 +9,32 @@ const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
 const scene = await setupScene(root, context);
 
+const autoResizer = common.attachAutoResizer({
+  root,
+  canvas,
+  onResize() {
+    scene.onResize();
+  },
+});
+
 // #region Example controls and cleanup
 
 export function onCleanup() {
   scene.onCleanup();
+  autoResizer.detach();
   root.destroy();
 }
 
 export const controls = defineControls({
+  'resolution scale': {
+    initial: c.INITIAL_RESOLUTION_SCALE,
+    min: 0.1,
+    max: 1,
+    step: 0.05,
+    onSliderChange(value) {
+      scene.resolutionScale = value;
+    },
+  },
   'glow intensity': {
     initial: c.INITIAL_GLOW_INTENSITY,
     min: 0,
