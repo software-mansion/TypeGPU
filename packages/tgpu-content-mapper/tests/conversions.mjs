@@ -2,7 +2,7 @@
 // A two-way check rejects a wider scalar, any and never.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { getBestConversion, scalars, tables, targets } from '../scripts/conversions.mjs';
+import { d, getBestConversion, scalars, tables, targets } from '../scripts/conversions.mjs';
 
 export function conversionCases() {
   assert.equal(
@@ -12,12 +12,27 @@ export function conversionCases() {
   );
   const values = scalars.map((type, i) => [type, ['1.0', '0.25', 'h', 'f', 'i', 'u'][i]]);
   let source = `import { d, std } from 'typegpu';
+import { twice, combine, wrapped } from '../../example/polymorphic.tgpu';
 type Exact<X,Y> = 0 extends (1 & X) ? false : [X,Y] extends [Y,X] ? true : false;
 type Assert<T extends true> = T;
+// Boxing keeps the raw call result observable even though the mapper
+// materializes the binding itself.
+declare function box<T>(value: T): { value: T };
+const cpu = twice(42);
+type CPU = Assert<Exact<typeof cpu, number>>;
+function scale(x: number) { 'use gpu'; const y = 2 * x; const z = y + x; return (z - 1) % 3; }
+function half(x: number) { 'use gpu'; return x / 2; }
+function power(x: number) { 'use gpu'; return x ** 2; }
+function fraction(x: number) { 'use gpu'; return x * 0.25; }
+function constant(x: number) { 'use gpu'; return 1.0; }
 export function check(h:d.f16, f:d.f32, i:d.i32, u:d.u32, flag:boolean) {
   'use gpu';
 `;
   let count = 0;
+  function checkCall(expr, expected) {
+    source += `  const raw${count} = box(${expr});\n  type Call${count} = Assert<Exact<typeof raw${count}.value, d.${expected.type}>>;\n`;
+    count++;
+  }
   function check(args, expr, allowed) {
     const { targetType } = getBestConversion(args, allowed);
     const expected = (targetType.concretized ?? targetType).type;
@@ -25,7 +40,16 @@ export function check(h:d.f16, f:d.f32, i:d.i32, u:d.u32, flag:boolean) {
     count++;
   }
   for (const [left, a] of values) {
+    const x = left.concretized ?? left;
+    for (const fn of ['twice', 'wrapped', 'scale']) checkCall(`${fn}(${a})`, x);
+    for (const fn of ['half', 'power']) {
+      checkCall(`${fn}(${a})`, getBestConversion([x, d.abstractInt], targets.Float).targetType);
+    }
+    checkCall(`fraction(${a})`, getBestConversion([x, d.abstractFloat]).targetType);
+    checkCall(`constant(${a})`, d.i32);
     for (const [right, b] of values) {
+      const y = right.concretized ?? right;
+      checkCall(`combine(${a}, ${b})`, getBestConversion([x, y]).targetType);
       const pair = [left, right];
       check(pair, `${a} + ${b}`);
       check(pair, `${a} / ${b}`, targets.Float);

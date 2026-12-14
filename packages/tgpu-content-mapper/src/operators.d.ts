@@ -27,11 +27,26 @@ export type LogicalOp = '&&' | '||';
 export type BinaryOp = ArithmeticOp | BitwiseOp | ShiftOp | ComparisonOp | LogicalOp;
 export type UnaryOp = '-' | '~' | '!';
 
+// Only emitted when both operands have the same materialized scalar type,
+// or one is an abstract integer. Preserve the generic instead of instantiating
+// another conditional type. Division and exponentiation have different rules.
+type PreservingOp = '+' | '-' | '*' | '%';
+export declare function preserving<T extends number>(
+  lhs: T,
+  op: PreservingOp,
+  rhs: NoInfer<T> | d.abstractInt,
+): T;
+export declare function preserving<T extends number>(
+  lhs: d.abstractInt,
+  op: PreservingOp,
+  rhs: T,
+): T;
+
 // Direct overloads let TS defer numeric inference in a polymorphic body.
 // The more general signature below handles matrix shapes and diagnostics.
 export declare function binary<L extends number, R extends number>(
   lhs: L,
-  op: '+' | '-' | '*' | '%',
+  op: PreservingOp,
   rhs: R,
 ): Unify<L, R>;
 export declare function binary<L extends number, R extends number>(
@@ -65,11 +80,17 @@ export declare function unary<Op extends UnaryOp, T>(
 ): Unary<Op, T>;
 
 /** The type a `let`/`var` declaration gives its initializer: abstract numerics become concrete. */
-export declare function materialize<T extends number>(value: T): Concrete<T>;
+export declare function materialize<T extends number>(value: T): ScalarValue<T>;
 export declare function materialize<T extends NumVec>(value: T): T;
 export declare function materialize<T>(value: T): Materialize<T>;
 
-type Concrete<T> = [T] extends [d.abstractInt]
+// A captured JS literal such as 42 supplies no shader schema. Widen it at
+// a numeric parameter boundary so twice(42) cannot claim to return exactly 42.
+// Leave ordinary bindings and unions of branded shader types alone.
+type Concrete<T> = IsPlain<T> extends true ? number : ScalarValue<T>;
+export declare function argument<T>(value: T): Concrete<T>;
+
+type ScalarValue<T> = [T] extends [d.abstractInt]
   ? d.i32
   : [T] extends [d.abstractFloat]
     ? d.f32
@@ -84,7 +105,7 @@ type Concrete<T> = [T] extends [d.abstractInt]
           : [T] extends [d.i32]
             ? d.i32
             : T;
-export type Materialize<T> = [T] extends [boolean] ? boolean : Concrete<T>;
+export type Materialize<T> = [T] extends [boolean] ? boolean : ScalarValue<T>;
 
 // #region Operand categories
 

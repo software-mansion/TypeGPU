@@ -5,7 +5,7 @@ import { createJiti } from 'jiti';
 import { writeFileSync } from 'node:fs';
 
 const load = createJiti(import.meta.url, { tryNative: false, fsCache: false });
-const { d } = load('typegpu');
+export const { d } = load('typegpu');
 export const { getBestConversion } = load('../../typegpu/src/tgsl/conversion.ts');
 const { validSelectBranchTypes } = load('../../typegpu/src/std/boolean.ts');
 

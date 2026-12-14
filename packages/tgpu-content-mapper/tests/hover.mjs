@@ -124,8 +124,11 @@ try {
   const signatures = {
     squared: 'function squared<T extends d.vecBase>(v: T): T',
     'v: d.vecBase': '(parameter) v: T',
-    twice: 'function twice<T extends number>(x: T)',
-    combine: 'const combine: <T0 extends number, T1 extends number>(x: T0, y: T1)',
+    twice: 'function twice<T extends number>(x: T): Concrete<T>',
+    'product =': 'const product: Concrete<T>',
+    wrapped: 'const wrapped: TgpuGenericFn<<T extends number>(x: T) => Concrete<T>>',
+    combine:
+      'const combine: <T0 extends number, T1 extends number>(x: T0, y: T1) => Unify<Concrete<T0>, Concrete<T1>>',
     norm: 'function norm<T extends d.v2f | d.v3h>(v: T)',
   };
   for (const [token, expected] of Object.entries(signatures))

@@ -1,4 +1,5 @@
 mod protocol;
+mod scalars;
 mod transform;
 
 use std::io::{self, Read};

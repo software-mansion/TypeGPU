@@ -12,7 +12,16 @@ import type {
 } from 'typegpu';
 import type * as d from 'typegpu/data';
 import type { Elem } from './operators.js';
-export { binary, unary, materialize, compound, store, choose } from './operators.js';
+export {
+  argument,
+  binary,
+  preserving,
+  unary,
+  materialize,
+  compound,
+  store,
+  choose,
+} from './operators.js';
 
 export declare const literal: {
   readonly abstractInt: d.abstractInt;

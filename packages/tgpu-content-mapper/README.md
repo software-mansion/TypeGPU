@@ -86,6 +86,8 @@ Hover `squared` at its definition to see `function squared<T extends d.vecBase>(
 
 TypeGPU generates three definitions of `twice` for these calls. The mapper gives TypeScript a generic signature and materializes numeric arguments at the start of the virtual body. This also explains why `combine(1.0, u)` produces `d.i32` while the inline expression `1.0 + u` produces `d.u32`. Inside a shared definition the editor can show a generic type. Hover the local at each call site for the concrete result.
 
+The signature of `twice` is `function twice<T extends number>(x: T): Concrete<T>`. The mapper tracks the type of `x` through the local `product`. Multiplying by an abstract integer preserves that type. Returning the local needs no further conversion. The expression `x / 2` can promote an integer to a float, and `x + y` can combine two different scalar types. Those operations keep the conversion rules in the inferred signature.
+
 ## How it works
 
 1. [The Rust executable](src/protocol.rs) handles framed JSON-RPC requests over stdio. It uses UTF-8 byte offsets, the same units Oxc uses.
@@ -95,13 +97,13 @@ TypeGPU generates three definitions of `twice` for these calls. The mapper gives
 
 ## Verification
 
-- [Compiler tests](tests/shaders.mjs) check 26 existing SDF shaders across three modules, with only the extension changed. The [conversion tests](tests/conversions.mjs) check 972 inferred binding types against the resolver, including every numeric pair for nine expressions and every triple for three builtins.
+- [Compiler tests](tests/shaders.mjs) check 26 existing SDF shaders across three modules, with only the extension changed. The [conversion tests](tests/conversions.mjs) check 972 inferred binding types and 78 generic call results. The call checks capture each result before local materialization can mask an abstract return type.
 - [The specialization test](tests/specialization.mjs) feeds the original example code through the workspace's normal TypeGPU plugin as TypeScript. It saves the generated shader in `target/resolve/variants.wgsl`. [The language server test](tests/hover.mjs) compares seven local hovers with the resolved functions' return types. It also checks definitions, unsaved edits, resource and builtin results, and diagnostic ranges after a multibyte character.
 
 ## Where the approximation ends
 
 - The virtual TypeScript is for checking only. It replaces literal values and may repeat an assignment target. A bundler must send the original source through TypeGPU's normal transform to execute it. The prototype adds no loader and leaves existing `.ts` files and the workspace's `tsover` setup alone.
 - Type annotations are erased at runtime. Use a schema constructor or a fixed `tgpu.fn` signature to force a conversion. The mapper models result types, including implicit casts, without reproducing cast warnings, numeric range checks, constant folding, or every boolean conversion.
-- Automatic generic signatures cover simple parameters spelled `number`, `vecBase`, or explicit unions of known scalar or vector types. Existing generics, explicit return annotations, destructuring, and optional, default or rest parameters retain their declared signatures. TypeScript checks a shared generic body once. It can reject operations that would work for particular callers, and it can infer unions for multiple returns where TypeGPU requires a single compatible type.
+- Automatic generic signatures cover simple parameters spelled `number`, `vecBase`, or explicit unions of known scalar or vector types. Existing generics, explicit return annotations, destructuring, and optional, default or rest parameters retain their declared signatures. The [scalar analysis](src/scalars.rs) simplifies arithmetic on `number` parameters and local bindings in the outer function body. Nested scopes and expressions whose types cannot be established locally can still show conditional types. TypeScript checks a shared generic body once. It can reject operations that would work for particular callers, and it can infer unions for multiple returns where TypeGPU requires a single compatible type.
 - Plain captured numbers can lack a schema. Scalar inference for `min` and `max` beyond three arguments is approximate. `arrayLength` assumes runtime-sized arrays. Standard library detection uses direct named or namespace imports, including aliases. Shadowing, re-exports, and some entry-point inputs can lose precision.
 - A fatal Oxc parse error temporarily falls back to the original source. Passing a type check cannot establish valid WGSL or device behavior.

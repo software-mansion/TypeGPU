@@ -1,5 +1,6 @@
 //! Emit virtual TypeScript in source order. Copy everything outside edits verbatim,
 //! so TS still owns scope resolution, inference, completions and diagnostics.
+use crate::scalars::{Scalars, abstract_int};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
@@ -31,6 +32,7 @@ pub fn transform(source: &str) -> Output {
         name,
         builtins: builtin_imports(&parsed.program),
         literals: BTreeMap::new(),
+        scalars: Scalars::default(),
         cursor: 0,
         gpu: false,
         infer_result: false,
@@ -73,6 +75,7 @@ struct Mapper<'s> {
     name: String,
     builtins: HashMap<String, String>,
     literals: BTreeMap<&'s str, &'static str>,
+    scalars: Scalars,
     cursor: usize,
     gpu: bool,
     infer_result: bool,
@@ -117,10 +120,17 @@ impl Mapper<'_> {
         self.output.text.push(')');
     }
 
+    fn materialize(&mut self, expr: &Expression) {
+        if self.scalars.is_concrete(expr) {
+            self.visit_expression(expr);
+        } else {
+            self.wrap(expr, ".materialize(");
+        }
+    }
+
     fn literal(&mut self, lit: &NumericLiteral) {
         // Match numericLiteralToSnippet, including 1.0, exponents and hex.
-        let integer = lit.value.fract() == 0.0 && lit.value < 2f64.powi(63);
-        let tag = if integer {
+        let tag = if abstract_int(lit) {
             "abstractInt"
         } else {
             "abstractFloat"
@@ -204,6 +214,8 @@ impl Mapper<'_> {
             return None;
         }
 
+        self.scalars.analyze(params, body);
+
         // Capture the arguments before shadowing them. For combine(1.0, u)
         // the first operand must already be i32 when checking the addition.
         self.copy_to(body.directives.last().unwrap().span.end);
@@ -214,7 +226,7 @@ impl Mapper<'_> {
         for id in &numeric {
             write!(
                 self.output.text,
-                "{}.materialize({}),",
+                "{}.argument({}),",
                 self.name,
                 id.source_text(self.source)
             )
@@ -262,7 +274,13 @@ impl Mapper<'_> {
     }
 
     fn binary(&mut self, left: &Expression, op: &str, right: &Expression) {
-        self.helper(left.span().start, ".binary(");
+        let span = left.span().merge(right.span());
+        let helper = if self.scalars.preserves_type(span) {
+            ".preserving("
+        } else {
+            ".binary("
+        };
+        self.helper(left.span().start, helper);
         self.visit_expression(left);
         self.operator(left.span().end, op);
         self.visit_expression(right);
@@ -318,7 +336,7 @@ impl<'a> Visit<'a> for Mapper<'_> {
             && let Some(init) = &decl.init
         {
             self.visit_binding_pattern(&decl.id);
-            self.wrap(init, ".materialize(");
+            self.materialize(init);
         } else {
             walk::walk_variable_declarator(self, decl);
         }
@@ -331,7 +349,7 @@ impl<'a> Visit<'a> for Mapper<'_> {
             && self.infer_result
             && let Some(value) = &ret.argument
         {
-            self.wrap(value, ".materialize(");
+            self.materialize(value);
         } else {
             walk::walk_return_statement(self, ret);
         }
@@ -570,8 +588,8 @@ mod tests {
         );
         assert!(out.contains("<T0 extends number,T1 extends d.v2f | d.v3h,>"));
         assert!(out.contains("a: T0, x: d.f32, b: T1"));
-        assert!(out.contains("__tgpu.materialize(a)"));
-        assert!(!out.contains("__tgpu.materialize(b)"));
+        assert!(out.contains("__tgpu.argument(a)"));
+        assert!(!out.contains("__tgpu.argument(b)"));
         assert!(out.contains("return  __tgpu.materialize(__tgpu.binary(b, '*', a))"));
         for source in [
             "function f(x: number) { return x; }",
@@ -581,6 +599,29 @@ mod tests {
         ] {
             assert!(!check(source).contains("extends number"));
         }
+    }
+
+    #[test]
+    fn only_elides_proven_scalar_conversions() {
+        let out = check(
+            "function scale(x: number) { 'use gpu'; const y = (2 * x); const z = x + y; return z; }",
+        );
+        assert_eq!(out.matches(".preserving(").count(), 2);
+        assert!(out.contains("return z;"));
+        assert!(!out.contains(".materialize("));
+
+        let out = check(
+            "function mix(x: number, y: number) { 'use gpu'; const a = x * y; const b = x * 1.5; const c = x / 2; return c ** y; }",
+        );
+        assert_eq!(out.matches(".binary(").count(), 4);
+        assert!(!out.contains(".preserving("));
+        assert!(!out.contains(".materialize("));
+
+        let out = check(
+            "function f(x: number) { 'use gpu'; { const x = vec(); return x * 2; } return 1.0; }",
+        );
+        assert!(!out.contains(".preserving("));
+        assert!(out.contains("materialize(__tgpuLiterals['1.0'])"));
     }
 
     #[test]
