@@ -15,6 +15,22 @@ import { FiniteMathAssumptionError, SignatureNotSupportedError, WgslTypeError } 
 import { isSnippetNumeric } from './snippet.ts';
 import { UnknownData } from './dataTypes.ts';
 
+// Shader values share the schema names in the type namespace. The tag is
+// type-only, so CPU representations and schema call signatures stay unchanged.
+// Abstract numbers can flow into every type that can materialize them.
+declare const scalar: unique symbol;
+type Scalar<K extends string> = number & { readonly [scalar]: K };
+type Integer = 'abstractInt';
+type Float = Integer | 'abstractFloat';
+
+export type abstractInt = Scalar<Integer>;
+export type abstractFloat = Scalar<Float>;
+export type i32 = Scalar<Integer | 'i32'>;
+export type u32 = Scalar<Integer | 'u32'>;
+export type f16 = Scalar<Float | 'f16'>;
+export type f32 = Scalar<Float | 'f32'>;
+export type bool = boolean;
+
 const boolCast = callableSchema({
   name: 'bool',
   schema: () => bool,

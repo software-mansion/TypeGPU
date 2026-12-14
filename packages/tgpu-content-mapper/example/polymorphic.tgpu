@@ -1,0 +1,41 @@
+import { d, std, tgpu } from 'typegpu';
+import { length as magnitude } from 'typegpu/std';
+
+// Argument types are fixed per call, before the first operator runs.
+export function twice(x: number) {
+  'use gpu';
+  const product = x * 2;
+  return product;
+}
+
+export const combine = (x: number, y: number) => {
+  'use gpu';
+  return x + y;
+};
+
+export function squared(v: d.vecBase) {
+  'use gpu';
+  return v * v;
+}
+
+export function norm(v: d.v2f | d.v3h) {
+  'use gpu';
+  return magnitude(v);
+}
+
+export const wrapped = tgpu.fn((x: number) => {
+  'use gpu';
+  return x * x;
+});
+
+const RecordData = d.struct({
+  nested: d.struct({ tag: d.u32, weight: d.f16 }),
+  samples: d.arrayOf(d.i32, 4),
+});
+
+export const read = tgpu.fn([RecordData], d.f32)((data) => {
+  'use gpu';
+  const weight = data.nested.weight;
+  const sample = data.samples[0];
+  return std.abs(sample) * weight;
+});

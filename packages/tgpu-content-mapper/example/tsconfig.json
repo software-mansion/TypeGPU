@@ -1,0 +1,14 @@
+{
+  "contentMappers": [{ "package": "..", "extensions": [".tgpu"] }],
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "target": "esnext",
+    "strict": true,
+    "skipLibCheck": true,
+    "types": ["@webgpu/types"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "include": ["*.tgpu"]
+}

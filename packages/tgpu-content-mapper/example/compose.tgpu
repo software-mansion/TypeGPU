@@ -1,0 +1,33 @@
+import { d, std } from 'typegpu';
+import { transform } from './flow.tgpu';
+import { twice, norm, squared, combine, wrapped } from './polymorphic.tgpu';
+
+const epsilon = 0.001;
+
+export function variants(v: d.v2f, h: d.v3h, n: d.u32) {
+  'use gpu';
+  const pair = squared(v);
+  const triple = squared(h);
+  const half = twice(norm(triple));
+  const single = twice(norm(pair));
+  const integer = twice(n);
+  const combined = combine(1.0, n);
+  const squaredHalf = wrapped(half);
+  return std.fma(squaredHalf, single, integer) + combined;
+}
+
+export function compose(v: d.v3f, m: d.m3x3f) {
+  'use gpu';
+  const matrix = m * m;
+  const scale = std.determinant(matrix);
+  const position = transform(v, matrix, scale);
+  let p = position * epsilon;
+  p += v;
+  p.x += 1;
+  p[1] = p.z + 1;
+  p.xy *= d.vec2f(2.2);
+  const length = std.length(p.xy);
+  const height = matrix.columns[1].y;
+  const distance = std.distance(p, v);
+  return p * (length + height + distance);
+}

@@ -1,0 +1,41 @@
+import { d, std, tgpu } from 'typegpu';
+
+export function transform(position: d.v3f, model: d.m3x3f, scale: d.f32) {
+  'use gpu';
+  const bias = 1.1;
+  const count = 1.0;
+  const amount = scale * (bias + 2);
+  const projected = model * position;
+  const scaled = projected * amount;
+  const height = scaled.y;
+  const offset = d.vec3f(height, d.f32(count), 0);
+  return scaled + offset;
+}
+
+export const mask = (index: d.u32, bits: d.u32) => {
+  'use gpu';
+  let shifted = index << 1;
+  shifted += 2;
+  const masked = shifted & bits;
+  const visible = masked !== 0;
+  return visible;
+};
+
+export const cpu = (value: number) => value * 2;
+
+export const attenuate = tgpu.fn([d.f16], d.f16)((intensity) => {
+  'use gpu';
+  const dimmed = intensity * 0.5;
+  return dimmed;
+});
+
+const gain = tgpu.accessor(d.f16, 1);
+
+export function exposure(light: d.v3h) {
+  'use gpu';
+  const channel = light[1];
+  const power = std.dot(light, light);
+  const factor = gain.$;
+  const result = attenuate(channel + power) * factor;
+  return result;
+}
