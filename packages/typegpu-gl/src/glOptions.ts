@@ -1,8 +1,25 @@
 import { CrossShaderStageState, GlslGenerator } from './glslGenerator.ts';
 
-export function glOptions() {
+export interface GlOptions {
+  /**
+   * The shader stage the generated code will be included in, if known. Doesn't change what
+   * gets emitted (entry functions are still skipped), but lets the generator reject
+   * built-ins the stage doesn't support, like derivatives in a vertex shader.
+   */
+  stage?: 'vertex' | 'fragment' | undefined;
+}
+
+/**
+ * Resolution options for generating stage-neutral GLSL (functions and their dependencies,
+ * without a `main()`), e.g. to embed in a shader owned by another engine.
+ */
+export function glOptions(options?: GlOptions) {
   return {
-    unstable_shaderGenerator: new GlslGenerator('neutral', new CrossShaderStageState()),
+    unstable_shaderGenerator: new GlslGenerator(
+      'neutral',
+      new CrossShaderStageState(),
+      options?.stage,
+    ),
   };
 }
 

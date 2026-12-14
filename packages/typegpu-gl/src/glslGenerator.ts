@@ -35,6 +35,27 @@ const consoleLogFallbackSnippet = snip(
   /* possibleSideEffects */ false,
 );
 
+/**
+ * Built-ins that are only allowed in fragment shaders, keyed by their WGSL name.
+ * - Derivatives don't compile in a GLSL ES 3.00 vertex shader, even in functions that are never called.
+ * - `textureSample` and `textureSampleBias` are fragment-only in WGSL. In GLSL, the biased
+ *   `texture()` overload doesn't compile in a vertex shader, and the plain one silently
+ *   samples the base mip level.
+ */
+const fragmentOnlyBuiltins = new Set([
+  'dpdx',
+  'dpdxCoarse',
+  'dpdxFine',
+  'dpdy',
+  'dpdyCoarse',
+  'dpdyFine',
+  'fwidth',
+  'fwidthCoarse',
+  'fwidthFine',
+  'textureSample',
+  'textureSampleBias',
+]);
+
 const vectorComparisonBuiltins: Partial<Record<BinaryOperator, string>> = {
   '==': 'equal',
   '!=': 'notEqual',
@@ -592,6 +613,11 @@ export class GlslGenerator extends WgslGenerator {
   }
 
   readonly #shaderStageToEmit: 'neutral' | 'vertex' | 'fragment';
+  /**
+   * The stage the generated code ends up in, if known. Unlike `#shaderStageToEmit`,
+   * it's also set for neutral generation (see `glOptions({ stage })`).
+   */
+  readonly #targetStage: 'vertex' | 'fragment' | undefined;
   readonly #crossShaderStageState: CrossShaderStageState;
 
   #functionType: ShaderStage | 'normal' | undefined;
@@ -605,9 +631,11 @@ export class GlslGenerator extends WgslGenerator {
   constructor(
     shaderStageToEmit: 'neutral' | 'vertex' | 'fragment',
     crossShaderStageState: CrossShaderStageState,
+    targetStage?: 'vertex' | 'fragment',
   ) {
     super();
     this.#shaderStageToEmit = shaderStageToEmit;
+    this.#targetStage = shaderStageToEmit === 'neutral' ? targetStage : shaderStageToEmit;
     this.#crossShaderStageState = crossShaderStageState;
 
     this.#vertexOutPropToVarMap = {};
@@ -796,14 +824,23 @@ export class GlslGenerator extends WgslGenerator {
     templateParams: readonly Snippet[],
     args: readonly Snippet[],
   ): string {
+    if (this.#targetStage === 'vertex' && fragmentOnlyBuiltins.has(name)) {
+      throw new Error(
+        `'${name}' is only available in fragment shaders, but was used in code generated for the vertex stage`,
+      );
+    }
     if (name === 'inverseSqrt') {
       return super.emitCall('inversesqrt', templateParams, args);
     }
-    if (name === 'dpdx') {
+    // GLSL ES 3.00 has no control over derivative precision
+    if (name === 'dpdx' || name === 'dpdxCoarse' || name === 'dpdxFine') {
       return super.emitCall('dFdx', templateParams, args);
     }
-    if (name === 'dpdy') {
+    if (name === 'dpdy' || name === 'dpdyCoarse' || name === 'dpdyFine') {
       return super.emitCall('dFdy', templateParams, args);
+    }
+    if (name === 'fwidthCoarse' || name === 'fwidthFine') {
+      return super.emitCall('fwidth', templateParams, args);
     }
     if (
       name === 'pack4x8unorm' ||
@@ -1403,6 +1440,13 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
     }
 
     try {
+      if (this.#targetStage === 'vertex' && options.functionType === 'fragment') {
+        // Skipping the body altogether, so that the functions it calls don't end up
+        // in the vertex shader (they may use fragment-only built-ins).
+        options.determineReturnType();
+        return '';
+      }
+
       const body = this._block(
         options.body,
         /* allowInlining */ false,
