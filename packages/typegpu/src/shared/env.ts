@@ -18,8 +18,20 @@ export const DEV = process.env.NODE_ENV === 'development' || process.env.NODE_EN
 export const TEST = process.env.NODE_ENV === 'test';
 
 /**
- * If source maps are available, locations are included in error messages.
- * This variable disables this behavior in test env by default,
- * so that inline snapshots do not include locations.
+ * If source maps are available, locations are included in error messages with
+ * accordance to this variable. Use {@link setGlobalErrorSourcePreference} to
+ * change it. Disabled in test env by default, so that inline snapshots do not
+ * include locations.
  */
-export const INCLUDE_SOURCE = !TEST;
+export let ERROR_SOURCE_PREFERENCE: ErrorSourcePreference = TEST
+  ? 'none'
+  : 'filepath-and-location';
+
+type ErrorSourcePreference =
+  | 'none'
+  | 'filename'
+  | 'filename-and-location'
+  | 'filepath-and-location';
+export function setGlobalErrorSourcePreference(preference: ErrorSourcePreference): void {
+  ERROR_SOURCE_PREFERENCE = preference;
+}

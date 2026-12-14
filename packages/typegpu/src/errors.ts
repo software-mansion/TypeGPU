@@ -4,7 +4,7 @@ import type { TgpuVertexLayout } from './core/vertexLayout/vertexLayout.ts';
 import { UnknownData } from './data/dataTypes.ts';
 import type { BaseData } from './data/wgslTypes.ts';
 import { getName, hasTinyestMetadata } from './shared/meta.ts';
-import { DEV, INCLUDE_SOURCE } from './shared/env.ts';
+import { DEV, ERROR_SOURCE_PREFERENCE } from './shared/env.ts';
 import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
 import type * as tinyest from 'tinyest';
 import { stringifyNode } from './shared/tseynit.ts';
@@ -41,6 +41,26 @@ export function invariant(
   throw new Error(value);
 }
 
+function sourceToMessage(source: ErrorSource | undefined): string {
+  if (!source) {
+    return '';
+  }
+
+  const filename = source.file.split(/[/\\]/).pop() ?? source.file;
+  const location = `${source.location[0]}:${source.location[1]}`;
+
+  switch (ERROR_SOURCE_PREFERENCE) {
+    case 'none':
+      return '';
+    case 'filename':
+      return `at ${filename}`;
+    case 'filename-and-location':
+      return `at ${filename}:${location}`;
+    case 'filepath-and-location':
+      return `at ${source.file}:${location}`;
+  }
+}
+
 /**
  * An error that happens during resolution of WGSL code.
  * Contains a trace of all ancestor resolvables in
@@ -63,11 +83,8 @@ export class ResolutionError extends Error {
       entries = [...entries.slice(0, 11), '...', ...entries.slice(-10)];
     }
 
-    const sourceString = `${entries.join('\n')}${
-      INCLUDE_SOURCE && source !== undefined
-        ? ` (at ${source.file}:${source.location[0]}:${source.location[1]}):\n`
-        : `: `
-    }`;
+    const lastSource = sourceToMessage(source);
+    const sourceString = `${entries.join('\n')}${lastSource ? ` (${lastSource}):\n` : ': '}`;
     const causeString =
       cause && typeof cause === 'object' && 'message' in cause ? cause.message : cause;
 

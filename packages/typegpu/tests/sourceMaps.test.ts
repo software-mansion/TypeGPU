@@ -1,16 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { d, ResolutionError, tgpu } from 'typegpu';
-
-vi.mock('../src/shared/env.ts', () => ({
-  INCLUDE_SOURCE: true,
-  DEV: false,
-  TEST: true,
-}));
-vi.mock('../dist/shared/env.js', () => ({
-  INCLUDE_SOURCE: true,
-  DEV: false,
-  TEST: true,
-}));
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { d, ResolutionError, setGlobalErrorSourcePreference, tgpu } from 'typegpu';
 
 const fn0 = () => {
   'use gpu';
@@ -42,14 +31,21 @@ function expectError(cb: () => void) {
 const stripRoot = (path: string | undefined) =>
   path !== undefined ? path.replace(/\/.*packages/, '<root-path>') : path;
 
-describe('source mapped errors', () => {
+describe('[filepath-and-location] source mapped errors', () => {
+  beforeEach(() => {
+    setGlobalErrorSourcePreference('filepath-and-location');
+  });
+  afterEach(() => {
+    setGlobalErrorSourcePreference('none');
+  });
+
   it('includes the source in the message', () => {
     const err = expectError(() => tgpu.resolve([fn1])) as ResolutionError;
 
     expect(stripRoot(err.message)).toMatchInlineSnapshot(`
       "Resolution of the following tree failed:
       - <root>
-      - fn:fn1 (at <root-path>/typegpu/tests/sourceMaps.test.ts:24:3):
+      - fn:fn1 (at <root-path>/typegpu/tests/sourceMaps.test.ts:13:3):
       'b = a' is invalid, because references cannot be assigned.
       -----
       Try 'b = vec3f(a)' to copy the value instead.
@@ -65,7 +61,7 @@ describe('source mapped errors', () => {
     );
     expect(err.source?.location).toMatchInlineSnapshot(`
       [
-        24,
+        13,
         3,
       ]
     `);
