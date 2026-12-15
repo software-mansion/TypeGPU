@@ -808,6 +808,63 @@ describe('marked object shorthand methods', () => {
   });
 });
 
+describe('marked computed shorthand methods with a comment in the key', () => {
+  const code = `\
+    const key = 'key';
+    const obj = {
+      [key /* RIP to a real one [^] */](i) {
+        'use gpu';
+        return i;
+      }
+    }
+    console.log(obj);
+  `;
+
+  test('babel', () => {
+    expect(babelTransform(code)).toMatchInlineSnapshot(`
+      "const key = 'key';
+      const obj = {
+        [key /* RIP to a real one [^] */]: /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = function (i) {
+          'use gpu';
+
+          return i;
+        }, {
+          v: 2,
+          name: undefined,
+          ast: {
+            params: [{
+              type: "i",
+              name: "i"
+            }],
+            body: [0, [[10, "i"]]]
+          },
+          externals: {}
+        }) && $.f)({})
+      };
+      console.log(obj);"
+    `);
+  });
+
+  test('rollup', async () => {
+    expect(await rollupTransform(code)).toMatchInlineSnapshot(`
+      "const key = 'key';
+          const obj = {
+            [key]: (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (function(i) {
+              'use gpu';
+              return i;
+            }), {
+          v: 2,
+          name: undefined,
+          ast: {"params":[{"type":"i","name":"i"}],"body":[0,[[10,"i"]]]},
+          externals: {}
+        }) && $.f)({}))
+          };
+          console.log(obj);
+      "
+    `);
+  });
+});
+
 describe('rejects', () => {
   test('marked class methods', () => {
     expect(() =>
