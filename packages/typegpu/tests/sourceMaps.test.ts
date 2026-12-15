@@ -32,6 +32,7 @@ const stripRoot = (path: string | undefined) =>
   path !== undefined ? path.replace(/\/.*packages/, '<root-path>') : path;
 
 describe('[filepath-and-location] source mapped errors', () => {
+  // typegpu-testing-utility disables error source by default
   beforeEach(() => {
     setGlobalErrorSourcePreference('filepath-and-location');
   });

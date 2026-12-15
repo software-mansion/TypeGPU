@@ -20,10 +20,9 @@ export const TEST = process.env.NODE_ENV === 'test';
 /**
  * If source maps are available, locations are included in error messages with
  * accordance to this variable. Use {@link setGlobalErrorSourcePreference} to
- * change it. Disabled in test env by default, so that inline snapshots do not
- * include locations.
+ * change it.
  */
-export let ERROR_SOURCE_PREFERENCE: ErrorSourcePreference = TEST ? 'none' : 'filepath-and-location';
+export let ERROR_SOURCE_PREFERENCE: ErrorSourcePreference = 'filepath-and-location';
 
 export type ErrorSourcePreference =
   | 'none'

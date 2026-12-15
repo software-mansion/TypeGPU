@@ -1,6 +1,6 @@
 // oxlint-disable no-empty-pattern
 import { test as base, vi } from 'vitest';
-import { tgpu, type TgpuRoot } from 'typegpu';
+import { setGlobalErrorSourcePreference, tgpu, type TgpuRoot } from 'typegpu';
 // oxlint-disable-next-line import/no-unassigned-import -- imported for side effects
 import './webgpuGlobals.ts';
 
@@ -264,10 +264,12 @@ export const it = base
     return navigatorMock;
   })
   .extend('_global', { auto: true }, ({ navigator }, { onCleanup }) => {
+    setGlobalErrorSourcePreference('none');
     vi.stubGlobal('navigator', navigator);
 
     onCleanup(() => {
       vi.unstubAllGlobals();
+      setGlobalErrorSourcePreference('filepath-and-location');
     });
   })
   .extend('disableWebGPU', ({ navigator }, { onCleanup }) => {
