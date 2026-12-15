@@ -160,6 +160,7 @@ export function generateTextureMipmaps(
   texture: GPUTexture,
   baseMipLevel = 0,
   mipLevels?: number,
+  encoder?: GPUCommandEncoder,
 ): void {
   if (texture.dimension !== '2d') {
     throw new Error('Mipmap generation only supports 2D textures.');
@@ -181,13 +182,13 @@ export function generateTextureMipmaps(
   }
 
   const levels = mipLevels ?? texture.mipLevelCount - baseMipLevel;
-  const encoder = device.createCommandEncoder();
+  const rawEncoder = encoder ?? device.createCommandEncoder();
 
   for (let layer = 0; layer < texture.depthOrArrayLayers; layer++) {
     for (let mip = baseMipLevel; mip < baseMipLevel + levels - 1; mip++) {
       blit(
         device,
-        encoder,
+        rawEncoder,
         { format, filterable },
         layerView(texture, mip, layer),
         layerAttachment(texture, mip + 1, layer, 'clear'),
@@ -195,7 +196,9 @@ export function generateTextureMipmaps(
     }
   }
 
-  device.queue.submit([encoder.finish()]);
+  if (!encoder) {
+    device.queue.submit([rawEncoder.finish()]);
+  }
 }
 
 export function clearTextureWithColor(

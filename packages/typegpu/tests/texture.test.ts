@@ -1619,6 +1619,60 @@ Overload 3 of 4, '(schema: "(Error) Texture not usable as storage, call $usage('
         expect(device.mock.queue.submit).toHaveBeenCalledTimes(1);
       });
 
+      it('records mipmaps and copies into a given command encoder', ({
+        root,
+        device,
+        commandEncoder,
+        renderPassEncoder,
+      }) => {
+        const texture = root
+          .createTexture({ size: [16, 16, 2], format: 'rgba8unorm', mipLevelCount: 3 })
+          .$usage('render');
+        const copy = root.createTexture({ size: [16, 16, 2], format: 'rgba8unorm' });
+        const region = root.createTexture({ size: [8, 8], format: 'rgba8unorm' });
+
+        const encoder = root.createCommandEncoder();
+        texture.generateMipmaps(0, undefined, encoder);
+        copy.copyFrom(texture, encoder);
+        region.copyFrom(texture, { sourceMipLevel: 1, size: [8, 8, 1] }, encoder);
+
+        expect(device.mock.createCommandEncoder).toHaveBeenCalledTimes(1);
+        expect(device.mock.queue.submit).not.toHaveBeenCalled();
+
+        encoder.submit();
+
+        expect(gpuCallTimeline({ device, commandEncoder, renderPassEncoder }))
+          .toMatchInlineSnapshot(`
+            [
+              "createCommandEncoder",
+              "createTexture(16x16)",
+              "createRenderPipeline",
+              "createBindGroup",
+              "beginRenderPass(clear)",
+              "draw",
+              "createBindGroup",
+              "beginRenderPass(clear)",
+              "draw",
+              "createBindGroup",
+              "beginRenderPass(clear)",
+              "draw",
+              "createBindGroup",
+              "beginRenderPass(clear)",
+              "draw",
+              "createTexture(16x16)",
+              "copyTextureToTexture(z=0)",
+              "createTexture(8x8)",
+              "copyTextureToTexture(z=0)",
+              "submit",
+            ]
+          `);
+        expect(commandEncoder.mock.copyTextureToTexture.mock.calls[1]).toStrictEqual([
+          { texture: root.unwrap(texture), mipLevel: 1, origin: { x: 0, y: 0, z: 0 } },
+          { texture: root.unwrap(region), mipLevel: 0, origin: { x: 0, y: 0, z: 0 } },
+          [8, 8, 1],
+        ]);
+      });
+
       it('copies a region between differently sized textures', ({ root, device }) => {
         const sourceTexture = root.createTexture({
           size: [32, 32],
