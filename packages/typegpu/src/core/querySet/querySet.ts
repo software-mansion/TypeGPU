@@ -2,6 +2,7 @@ import { setName, type TgpuNamable } from '../../shared/meta.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import type { TgpuDeviceOwningSoul } from '../../shared/soul.ts';
 import { $internal, $soul } from '../../shared/symbols.ts';
+import type { TgpuCommandEncoder } from '../commandEncoder/commandEncoder.ts';
 
 export interface TgpuQuerySetSoul<
   T extends GPUQueryType = GPUQueryType,
@@ -26,7 +27,13 @@ export interface TgpuQuerySet<T extends GPUQueryType> extends TgpuNamable {
     readonly materialize: () => GPUQuerySet;
   };
 
-  resolve(): void;
+  /**
+   * Resolves the queries into the buffer that `read()` copies from.
+   *
+   * @param encoder If provided, the resolve is recorded into it instead of being submitted immediately.
+   *   The query set then counts as resolved, so submit the encoder before calling `read()`.
+   */
+  resolve(encoder?: TgpuCommandEncoder): void;
   read(): Promise<bigint[]>;
   destroy(): void;
 }
@@ -140,7 +147,7 @@ class TgpuQuerySetImpl<T extends GPUQueryType> implements TgpuQuerySet<T> {
     return this;
   }
 
-  resolve(): void {
+  resolve(encoder?: TgpuCommandEncoder): void {
     if (this.#destroyed) {
       throw new Error('This QuerySet has been destroyed.');
     }
@@ -148,9 +155,11 @@ class TgpuQuerySetImpl<T extends GPUQueryType> implements TgpuQuerySet<T> {
       throw new Error('This QuerySet is busy resolving or reading.');
     }
 
-    const commandEncoder = this[$soul].device.createCommandEncoder();
-    commandEncoder.resolveQuerySet(this.querySet, 0, this.count, this[$internal].resolveBuffer, 0);
-    this[$soul].device.queue.submit([commandEncoder.finish()]);
+    const rawEncoder = encoder?.[$internal].rawEncoder ?? this[$soul].device.createCommandEncoder();
+    rawEncoder.resolveQuerySet(this.querySet, 0, this.count, this[$internal].resolveBuffer, 0);
+    if (!encoder) {
+      this[$soul].device.queue.submit([rawEncoder.finish()]);
+    }
   }
 
   async read(): Promise<bigint[]> {

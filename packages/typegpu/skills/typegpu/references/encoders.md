@@ -29,7 +29,7 @@ pass.end();
 encoder.submit();
 ```
 
-`pipeline.with(encoder)` opens and ends a pass of its own for each draw or dispatch; use it for a pass that runs one pipeline (render pipelines still take `.withColorAttachment(...)`). Open a pass with `beginRenderPass` / `beginComputePass` when several pipelines or draws share it. In a shared pass the pass descriptor owns attachments and timestamp writes: `withColorAttachment`, `withDepthStencilAttachment` and `withTimestampWrites` on the pipeline are ignored there, with a warning. Buffer `clear(encoder)` and `copyFrom(src, encoder)` record into the encoder too (`references/buffers.md`).
+`pipeline.with(encoder)` opens and ends a pass of its own for each draw or dispatch; use it for a pass that runs one pipeline (render pipelines still take `.withColorAttachment(...)`). Open a pass with `beginRenderPass` / `beginComputePass` when several pipelines or draws share it. In a shared pass the pass descriptor owns attachments and timestamp writes: `withColorAttachment`, `withDepthStencilAttachment` and `withTimestampWrites` on the pipeline are ignored there, with a warning. Buffer `clear(encoder)` and `copyFrom(src, encoder)` record into the encoder too (`references/buffers.md`), as does `querySet.resolve(encoder)` (`references/timing.md`).
 
 Descriptor conveniences over raw `GPURenderPassDescriptor`:
 
