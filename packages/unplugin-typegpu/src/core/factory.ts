@@ -136,7 +136,11 @@ function wrapInAutoName(
 ): void {
   const pure = pureComments(path.node);
   for (const comment of pure) {
-    this.magicString.remove(comment.start ?? 0, comment.end ?? 0);
+    let end = comment.end ?? 0;
+    while (/\s/.test(this.magicString.original[end] ?? '')) {
+      end++;
+    }
+    this.magicString.remove(comment.start ?? 0, end);
   }
   this.magicString
     .appendLeft(
