@@ -53,7 +53,7 @@ if (querySet.available) {        // false while a previous read is in flight
 ```
 
 - **Check `querySet.available` before `resolve()`/`read()`.** `resolve()` throws and a second `read()` fails while a previous read is still in progress (CPU-side buffer mapping regularly outlives a GPU frame). Keep at most one read in flight.
-- `read()` without a prior `resolve()` throws or returns stale data. `resolve()` submits its own command buffer, so submit the encoder that writes the slots first; resolving while a frame is still being recorded reads the previous values.
+- `read()` without a prior `resolve()` throws or returns stale data. `resolve()` submits its own command buffer, so submit the encoder that writes the slots first; resolving while a frame is still being recorded reads the previous values. `resolve(encoder)` records the resolve into that encoder instead, so it lands in the same command buffer; submit it before `read()`.
 - A pass that didn't run since the last sample keeps its previous timestamps: track the last seen end value per slot and report 0 when it hasn't changed.
 
 ## Interpreting the numbers: passes overlap

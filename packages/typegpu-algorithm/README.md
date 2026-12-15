@@ -137,9 +137,6 @@ prefixScan(root, buffer, { operation: std.add, identityElement: 0 }); // in plac
 const total = reduce(root, buffer, { operation: std.max, identityElement: -1e30 }); // caller owns
 ```
 
-Note: passing `-2147483648` (i32 minimum) as `identityElement` currently
-generates WGSL that does not compile. Use `-2147483647` instead.
-
 ## Composing with your own passes
 
 Every `run()`, on sorters and scan plans alike, accepts an `encoder` or `pass`
