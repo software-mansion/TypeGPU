@@ -72,6 +72,7 @@ export type {
   Atomic,
   atomicI32,
   atomicU32,
+  atomicVec2u,
   BaseData,
   BaseData as BaseWgslData,
   Bool,

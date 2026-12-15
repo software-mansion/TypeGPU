@@ -17,6 +17,16 @@ describe('d.atomic', () => {
     expect(i32Atomic.inner).toStrictEqual(d.i32);
     expectTypeOf(i32Atomic).toEqualTypeOf<d.Atomic<d.I32>>();
   });
+
+  it('creates a vec2u atomic schema', () => {
+    const vec2uAtomic = d.atomic(d.vec2u);
+
+    expect(vec2uAtomic.inner).toStrictEqual(d.vec2u);
+    expect(d.sizeOf(vec2uAtomic)).toBe(8);
+    expect(d.alignmentOf(vec2uAtomic)).toBe(8);
+    expectTypeOf(vec2uAtomic).toEqualTypeOf<d.Atomic<d.Vec2u>>();
+    expectTypeOf<d.InferGPU<typeof vec2uAtomic>>().toEqualTypeOf<d.atomicVec2u>();
+  });
 });
 
 describe('d.isAtomic', () => {
