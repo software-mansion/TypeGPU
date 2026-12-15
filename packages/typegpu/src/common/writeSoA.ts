@@ -74,14 +74,12 @@ function computeSoAByteLength(
   return inferredCount * elementStride;
 }
 
-/** One stretch of bytes of a packed element and where it goes inside the struct. */
 interface Run {
   src: number;
   dst: number;
   len: number;
 }
 
-/** Appends the runs of one packed value of `schema`: a matrix goes column by column, an array element by element. */
 function collectRuns(schema: BaseData, src: number, dst: number, out: Run[]): void {
   const unpackedSchema = undecorate(schema);
   const packedSchema = isAtomic(unpackedSchema) ? unpackedSchema.inner : unpackedSchema;
@@ -114,7 +112,6 @@ function collectRuns(schema: BaseData, src: number, dst: number, out: Run[]): vo
   out.push({ src, dst, len: sizeOf(packedSchema) });
 }
 
-/** The runs of one packed value, with neighbours that continue each other on both sides joined. */
 function runsOf(schema: BaseData): Run[] {
   const all: Run[] = [];
   collectRuns(schema, 0, 0, all);
@@ -130,46 +127,39 @@ function runsOf(schema: BaseData): Run[] {
   return joined;
 }
 
-interface FieldPlan {
+interface FieldLayout {
   key: string;
-  /** Offset of the field inside the struct. */
   offset: number;
   packedSize: number;
   runs: Run[];
-  src: ArrayBufferView;
 }
 
-function planFields(
-  structSchema: WgslStruct,
-  soaData: Record<string, ArrayBufferView>,
-): FieldPlan[] {
+const layouts = new WeakMap<WgslStruct, FieldLayout[]>();
+
+function layoutOf(structSchema: WgslStruct): FieldLayout[] {
+  const cached = layouts.get(structSchema);
+  if (cached) {
+    return cached;
+  }
   const offsets = offsetsForProps(structSchema);
-  const fields: FieldPlan[] = [];
+  const fields: FieldLayout[] = [];
   for (const key in structSchema.propTypes) {
     const fieldSchema = structSchema.propTypes[key];
     if (fieldSchema === undefined) {
       continue;
     }
-    const src = soaData[key];
-    invariant(src !== undefined, `Missing SoA data for field '${key}'`);
     const offset = offsets[key]?.offset;
-    invariant(offset !== undefined, `Field ${key} not found in struct schema`);
-    fields.push({
-      key,
-      offset,
-      packedSize: packedSizeOf(fieldSchema),
-      runs: runsOf(fieldSchema),
-      src,
-    });
+    invariant(offset !== undefined, () => `Field ${key} not found in struct schema`);
+    fields.push({ key, offset, packedSize: packedSizeOf(fieldSchema), runs: runsOf(fieldSchema) });
   }
+  layouts.set(structSchema, fields);
   return fields;
 }
 
-/**
- * Moves `count` elements of one field, 32 bits at a time. Kept apart from the 8- and 16-bit variant below so that
- * every store in it only ever sees a Uint32Array: with the array type decided at run time the same loop was
- * 5 times slower in Safari.
- */
+// Many runs per element: one pass over the elements instead of one pass per run
+const MAX_RUNS_PER_PASS = 8;
+
+// Separate from scatterHalves: with the array type decided at run time this loop was ~5x slower in Safari
 function scatterWords(
   s: Uint32Array,
   d: Uint32Array,
@@ -179,6 +169,19 @@ function scatterWords(
   dBase: number,
   dStep: number,
 ): void {
+  if (runs.length > MAX_RUNS_PER_PASS) {
+    for (let i = 0, sb = 0, db = dBase; i < count; i++, sb += sStep, db += dStep) {
+      for (const run of runs) {
+        const n = run.len >> 2;
+        const si = sb + (run.src >> 2);
+        const di = db + (run.dst >> 2);
+        for (let k = 0; k < n; k++) {
+          d[di + k] = s[si + k] as number;
+        }
+      }
+    }
+    return;
+  }
   for (const run of runs) {
     const n = run.len >> 2;
     let si = run.src >> 2;
@@ -215,95 +218,135 @@ function scatterWords(
   }
 }
 
-/** The same in units of 1 or 2 bytes, for fields that do not sit on 32-bit boundaries (f16 and the like). */
-function scatterUnits(
-  s: Uint8Array | Uint16Array,
-  d: Uint8Array | Uint16Array,
-  unit: number,
+function scatterHalves(
+  s: Uint16Array,
+  d: Uint16Array,
   runs: Run[],
   count: number,
   sStep: number,
   dBase: number,
   dStep: number,
 ): void {
+  if (runs.length > MAX_RUNS_PER_PASS) {
+    for (let i = 0, sb = 0, db = dBase; i < count; i++, sb += sStep, db += dStep) {
+      for (const run of runs) {
+        const n = run.len >> 1;
+        const si = sb + (run.src >> 1);
+        const di = db + (run.dst >> 1);
+        for (let k = 0; k < n; k++) {
+          d[di + k] = s[si + k] as number;
+        }
+      }
+    }
+    return;
+  }
   for (const run of runs) {
-    const n = run.len / unit;
-    let si = run.src / unit;
-    let di = dBase + run.dst / unit;
-    for (let i = 0; i < count; i++, si += sStep, di += dStep) {
-      for (let k = 0; k < n; k++) {
-        d[di + k] = s[si + k] as number;
+    const n = run.len >> 1;
+    let si = run.src >> 1;
+    let di = dBase + (run.dst >> 1);
+    if (n === 1) {
+      for (let i = 0; i < count; i++, si += sStep, di += dStep) {
+        d[di] = s[si] as number;
+      }
+    } else if (n === 2) {
+      for (let i = 0; i < count; i++, si += sStep, di += dStep) {
+        d[di] = s[si] as number;
+        d[di + 1] = s[si + 1] as number;
+      }
+    } else if (n === 3) {
+      for (let i = 0; i < count; i++, si += sStep, di += dStep) {
+        d[di] = s[si] as number;
+        d[di + 1] = s[si + 1] as number;
+        d[di + 2] = s[si + 2] as number;
+      }
+    } else {
+      for (let i = 0; i < count; i++, si += sStep, di += dStep) {
+        for (let k = 0; k < n; k++) {
+          d[di + k] = s[si + k] as number;
+        }
       }
     }
   }
 }
 
-/**
- * Copies `count` elements of one field. The bytes move in the widest whole units that every offset allows
- * (32-bit words for all the usual schemas): one typed-array store per unit instead of a `subarray` and a `set`
- * per element, which was about 20 to 30 times slower for a struct of two vec3f and an f32.
- */
-function scatterField(
-  target: Uint8Array,
-  field: FieldPlan,
+function scatterBytes(
+  s: Uint8Array,
+  d: Uint8Array,
+  runs: Run[],
   count: number,
-  dstBase: number,
-  stride: number,
+  sStep: number,
+  dBase: number,
+  dStep: number,
 ): void {
-  const src = field.src;
-  if (count <= 0 || field.packedSize === 0) {
-    return;
+  for (let i = 0, sb = 0, db = dBase; i < count; i++, sb += sStep, db += dStep) {
+    for (const run of runs) {
+      d.set(s.subarray(sb + run.src, sb + run.src + run.len), db + run.dst);
+    }
   }
+}
+
+interface FieldWrite {
+  layout: FieldLayout;
+  src: ArrayBufferView;
+  count: number;
+  dstBase: number;
+  unit: number;
+}
+
+function unitOf(write: FieldWrite, target: Uint8Array, stride: number): number {
   let unit = 4;
   const fit = (n: number) => {
     while (n % unit !== 0) {
       unit >>= 1;
     }
   };
-  fit(src.byteOffset);
+  fit(write.src.byteOffset);
   fit(target.byteOffset);
-  fit(field.packedSize);
+  fit(write.layout.packedSize);
   fit(stride);
-  fit(dstBase);
-  for (const run of field.runs) {
+  fit(write.dstBase);
+  for (const run of write.layout.runs) {
     fit(run.src);
     fit(run.dst);
     fit(run.len);
   }
+  return unit;
+}
+
+function scatterField(target: Uint8Array, write: FieldWrite, stride: number): void {
+  const { src, unit, count, layout } = write;
   const sBuffer = src.buffer as ArrayBuffer;
   const dBuffer = target.buffer as ArrayBuffer;
   const sLength = Math.floor(src.byteLength / unit);
   const dLength = Math.floor(target.byteLength / unit);
-  const sStep = field.packedSize / unit;
-  const dBase = dstBase / unit;
+  const sStep = layout.packedSize / unit;
+  const dBase = write.dstBase / unit;
   const dStep = stride / unit;
   if (unit === 4) {
     scatterWords(
       new Uint32Array(sBuffer, src.byteOffset, sLength),
       new Uint32Array(dBuffer, target.byteOffset, dLength),
-      field.runs,
+      layout.runs,
       count,
       sStep,
       dBase,
       dStep,
     );
   } else if (unit === 2) {
-    scatterUnits(
+    scatterHalves(
       new Uint16Array(sBuffer, src.byteOffset, sLength),
       new Uint16Array(dBuffer, target.byteOffset, dLength),
-      unit,
-      field.runs,
+      layout.runs,
       count,
       sStep,
       dBase,
       dStep,
     );
   } else {
-    scatterUnits(
+    scatterBytes(
       new Uint8Array(sBuffer, src.byteOffset, sLength),
       new Uint8Array(dBuffer, target.byteOffset, dLength),
-      unit,
-      field.runs,
+      layout.runs,
       count,
       sStep,
       dBase,
@@ -316,7 +359,7 @@ function elementRange(arraySchema: WgslArray, startOffset: number, endOffset: nu
   const elementStride = strideOf(arraySchema);
   invariant(
     startOffset % elementStride === 0,
-    `startOffset (${startOffset}) must be aligned to the element stride (${elementStride})`,
+    () => `startOffset (${startOffset}) must be aligned to the element stride (${elementStride})`,
   );
   const startElement = Math.floor(startOffset / elementStride);
   const endElement = Math.min(arraySchema.elementCount, Math.ceil(endOffset / elementStride));
@@ -335,17 +378,42 @@ function scatterSoA(
     startOffset,
     endOffset,
   );
-  for (const field of planFields(arraySchema.elementType as WgslStruct, soaData)) {
-    // A column that is shorter than the range leaves the rest of the target as it was
-    const available =
-      field.packedSize === 0 ? 0 : Math.floor(field.src.byteLength / field.packedSize);
-    scatterField(
-      target,
-      field,
-      Math.min(elementCount, available),
-      startElement * elementStride + field.offset,
-      elementStride,
-    );
+  // Copies of columns that are views into the target are made before the first store
+  const writes: FieldWrite[] = layoutOf(arraySchema.elementType as WgslStruct).map((layout) => {
+    let src = soaData[layout.key];
+    invariant(src !== undefined, () => `Missing SoA data for field '${layout.key}'`);
+    if (src.buffer === target.buffer) {
+      const used = Math.min(src.byteLength, elementCount * layout.packedSize);
+      src = new Uint8Array(src.buffer, src.byteOffset, used).slice();
+    }
+    const available = layout.packedSize === 0 ? 0 : Math.floor(src.byteLength / layout.packedSize);
+    const write = {
+      layout,
+      src,
+      count: Math.min(elementCount, available),
+      dstBase: startElement * elementStride + layout.offset,
+      unit: 4,
+    };
+    write.unit = unitOf(write, target, elementStride);
+    return write;
+  });
+
+  for (const write of writes) {
+    if (write.count > 0) {
+      scatterField(target, write, elementStride);
+    }
+    if (write.count < elementCount) {
+      const { src, layout } = write;
+      const srcBytes = new Uint8Array(src.buffer, src.byteOffset, src.byteLength);
+      const srcAt = write.count * layout.packedSize;
+      const dstAt = write.dstBase + write.count * elementStride;
+      for (const run of layout.runs) {
+        const len = Math.min(run.len, srcBytes.length - srcAt - run.src);
+        if (len > 0) {
+          target.set(srcBytes.subarray(srcAt + run.src, srcAt + run.src + len), dstAt + run.dst);
+        }
+      }
+    }
   }
 }
 
