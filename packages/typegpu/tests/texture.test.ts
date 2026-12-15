@@ -487,6 +487,49 @@ Overload 3 of 4, '(schema: "(Error) Texture not usable as storage, call $usage('
       });
     });
 
+    it.for([
+      ['depth24plus-stencil8', 'depth-only', 'depth24plus'],
+      ['depth32float-stencil8', 'depth-only', 'depth32float'],
+      ['depth24plus-stencil8', 'stencil-only', 'stencil8'],
+      ['depth32float-stencil8', 'stencil-only', 'stencil8'],
+      ['depth24plus-stencil8', 'all', 'depth24plus-stencil8'],
+    ] as const)(
+      'creates a view of %s with aspect %s in the %s format',
+      ([format, aspect, viewFormat], { root }) => {
+        const texture = root.createTexture({ size: [16, 16], format }).$usage('sampled');
+        const schema = aspect === 'stencil-only' ? d.texture2d(d.u32) : d.texture2d(d.f32);
+        const view = texture.createView(schema, { aspect });
+
+        const rawTexture = root.unwrap(texture);
+        root.unwrap(view);
+        expect(rawTexture.createView).toHaveBeenCalledWith({
+          aspect,
+          label: 'view',
+          format: viewFormat,
+          dimension: '2d',
+        });
+      },
+    );
+
+    it('keeps an explicit view format for an aspect view', ({ root }) => {
+      const texture = root
+        .createTexture({ size: [16, 16], format: 'depth24plus-stencil8' })
+        .$usage('sampled');
+      const view = texture.createView(d.texture2d(d.f32), {
+        aspect: 'depth-only',
+        format: 'depth24plus-stencil8',
+      });
+
+      const rawTexture = root.unwrap(texture);
+      root.unwrap(view);
+      expect(rawTexture.createView).toHaveBeenCalledWith({
+        aspect: 'depth-only',
+        label: 'view',
+        format: 'depth24plus-stencil8',
+        dimension: '2d',
+      });
+    });
+
     describe('Texture methods', () => {
       it('calls queue.writeTexture when clear is called', ({ root, device }) => {
         const texture = root.createTexture({
