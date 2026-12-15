@@ -51,19 +51,35 @@ describe('convertToCommonType', () => {
     consoleSpy.mockRestore();
   });
 
-  it('converts array literals when constructing or indexing them in WGSL', () => {
+  it('preserves the original element when indexing an array literal with a known index', () => {
     using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     function main() {
       'use gpu';
-      const arr = [-1, d.u32(4)];
       const first = [-1, d.u32(4)][0];
     }
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
+        const first = -1;
+      }"
+    `);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('converts array literals when stored or indexed at runtime', () => {
+    using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const main = tgpu.fn([d.u32])((index) => {
+      'use gpu';
+      const arr = [-1, d.u32(4)];
+      const item = [-1, d.u32(4)][index];
+    });
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn main(index: u32) {
         let arr = array<u32, 2>(4294967295u, 4u);
-        const first = 4294967295u;
+        let item = array<u32, 2>(4294967295u, 4u)[index];
       }"
     `);
     expect(warn).toHaveBeenCalledTimes(2);

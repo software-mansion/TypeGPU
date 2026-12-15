@@ -2018,7 +2018,7 @@ ${this.ctx.pre}else ${alternate}`,
           const elements = isTgpuRange(value)
             ? value.map((i) => coerceToSnippet(i))
             : value instanceof ArrayExpression
-              ? value.wgslElements
+              ? value.elements
               : Array.from({ length: knownEnd.value as number }, (_, i) =>
                   forOfUtils.getElementSnippet(iterableSnippet, snip(i, u32, 'constant', false)),
                 );

@@ -39,9 +39,9 @@ export function accessIndex(target: Snippet, indexArg: Snippet | number): Snippe
   const knownIndex = asComptime(index);
   const possibleSideEffects = target.possibleSideEffects || index.possibleSideEffects;
 
-  // array expression, possibly one without a WGSL type
+  // A known index selects the original element without constructing a WGSL array.
   if (target.value instanceof ArrayExpression && knownIndex) {
-    return target.value.wgslElements[knownIndex.value as number];
+    return target.value.elements[knownIndex.value as number];
   }
 
   // array
