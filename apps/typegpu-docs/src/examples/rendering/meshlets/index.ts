@@ -5,7 +5,7 @@ import { defineControls } from '../../common/defineControls.ts';
 import { setupFirstPersonCamera } from '../../common/setup-first-person-camera.ts';
 import { setupOrbitCamera } from '../../common/setup-orbit-camera.ts';
 import { type CullingTest, isCovered, isFacingAway, isOffScreen } from './culling.ts';
-import { createPyramid } from './pyramid.ts';
+import { createPyramid, depthPyramid } from './pyramid.ts';
 import { loadScene, repeat, TRIANGLES_PER_MESHLET } from './scene.ts';
 import { createView, project } from './view.ts';
 
@@ -95,25 +95,24 @@ const DrawArgs = d.struct({
 });
 
 function createDrawList() {
-  const ids = root.createBuffer(d.arrayOf(d.u32, school.meshletCount)).$usage('storage', 'vertex');
-  const args = root
-    .createBuffer(DrawArgs, (buffer) => buffer.patch({ vertexCount: TRIANGLES_PER_MESHLET * 3 }))
-    .$usage('storage', 'indirect');
-
-  const idsMutable = ids.as('mutable');
-  const argsMutable = args.as('mutable');
+  const ids = root.createMutable(idLayout.schemaForCount(school.meshletCount));
+  const args = root.createMutable(DrawArgs, (buffer) =>
+    buffer.patch({ vertexCount: TRIANGLES_PER_MESHLET * 3 }),
+  );
+  const pipeline = meshletPipeline.with(idLayout, ids.buffer.$usage('vertex'));
+  const indirect = args.buffer.$usage('indirect');
 
   return {
-    count: tgpu.bufferRegion(args, d.atomic(d.u32), (value) => value.meshletCount),
+    count: tgpu.bufferRegion(indirect, d.atomic(d.u32), (value) => value.meshletCount),
 
     add: (id: number) => {
       'use gpu';
-      const slot = std.atomicAdd(argsMutable.$.meshletCount, 1);
-      idsMutable.$[slot] = id;
+      const slot = std.atomicAdd(args.$.meshletCount, 1);
+      ids.$[slot] = id;
     },
 
     draw(pass: TgpuRenderPass) {
-      meshletPipeline.with(pass).with(idLayout, ids).drawIndirect(args);
+      pipeline.with(pass).drawIndirect(indirect);
     },
   };
 }
@@ -150,37 +149,41 @@ const cull = tgpu.computeFn({
   }
 });
 
-const enabledTests = new Set([isOffScreen, isFacingAway, isCovered]);
+const allTests = [isOffScreen, isFacingAway, isCovered];
+const enabledTests = new Set(allTests);
 
 const createCullPipeline = () =>
   root
-    .with(cullingTests, [...enabledTests])
-    .createComputePipeline({ compute: cull })
-    .with(pyramid.bindGroup);
+    .with(
+      cullingTests,
+      allTests.filter((test) => enabledTests.has(test)),
+    )
+    .with(depthPyramid, pyramid.view)
+    .createComputePipeline({ compute: cull });
 
 let cullPipeline = createCullPipeline();
 
-const corners = tgpu.const(d.arrayOf(d.vec2f, 4), [
-  d.vec2f(-1, -1),
+const corners = tgpu.const(d.arrayOf(d.vec2f), [
+  d.vec2f(-1),
   d.vec2f(1, -1),
-  d.vec2f(1, 1),
+  d.vec2f(1),
   d.vec2f(-1, 1),
 ]);
 
 const frustumPipeline = root.createRenderPipeline({
-  primitive: { topology: 'line-list' },
+  primitive: { topology: 'line-strip' },
   depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
   vertex: ({ $vertexIndex, $instanceIndex }) => {
     'use gpu';
     const camera = main.camera.$;
     const eye = camera.pos.xyz;
-    // Each instance draws an edge to the next corner and one to the camera
-    const corner = corners.$[($instanceIndex + ($vertexIndex % 2)) % 4];
+    // Each instance draws a corner, the next corner and the camera
+    const corner = corners.$[($instanceIndex + $vertexIndex) % 4];
     // Corner of the far plane, back in world space
     const far = camera.viewInverse * (camera.projectionInverse * d.vec4f(corner, 1, 1));
     const reach = std.normalize(far.xyz / far.w - eye) * 12;
 
-    const position = std.select(eye + reach, eye, $vertexIndex === 3);
+    const position = std.select(eye + reach, eye, $vertexIndex === 2);
     return { $position: project(position) };
   },
   fragment: () => {
@@ -210,7 +213,7 @@ let frameId = requestAnimationFrame(function frame() {
 
   const overviewPass = overview.beginPass(encoder);
   visible.draw(overviewPass);
-  frustumPipeline.with(overviewPass).draw(4, 4);
+  frustumPipeline.with(overviewPass).draw(3, 4);
   overviewPass.end();
 
   encoder.submit();

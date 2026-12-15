@@ -23,9 +23,12 @@ const reduce = tgpu.computeFn({
   workgroupSize: [WORKGROUP_SIZE, WORKGROUP_SIZE],
 })(({ gid }) => {
   'use gpu';
-  const scale =
-    d.vec2f(std.textureDimensions(reduceLayout.$.source)) /
-    d.vec2f(std.textureDimensions(reduceLayout.$.target));
+  const size = std.textureDimensions(reduceLayout.$.target);
+  if (std.any(std.ge(gid.xy, size))) {
+    return;
+  }
+
+  const scale = d.vec2f(std.textureDimensions(reduceLayout.$.source)) / d.vec2f(size);
   // Source texels under this one
   const start = d.vec2u(d.vec2f(gid.xy) * scale);
   const end = d.vec2u(std.ceil(d.vec2f(gid.xy + 1) * scale));
@@ -40,20 +43,18 @@ const reduce = tgpu.computeFn({
   std.textureStore(reduceLayout.$.target, gid.xy, d.vec4f(farthest));
 });
 
-const pyramidLayout = tgpu.bindGroupLayout({
-  pyramid: { texture: d.texture2d(), sampleType: 'unfilterable-float' },
-});
+export const depthPyramid = tgpu.accessor(d.texture2d());
 
 export const farthestDepth = (from: d.v2f, to: d.v2f) => {
   'use gpu';
   const extent = (to - from) * SIZE;
   // At this level the area touches at most 2x2 texels
-  const level = d.u32(std.clamp(std.ceil(std.log2(std.max(extent.x, extent.y))), 0, LEVELS - 1));
+  const level = d.u32(std.ceil(std.log2(std.max(1, extent.x, extent.y))));
 
   const size = d.f32(SIZE >> level);
   const area = d.vec4u(std.min(d.vec4f(from, to) * size, d.vec4f(size - 1)));
 
-  const pyramid = pyramidLayout.$.pyramid;
+  const pyramid = depthPyramid.$;
   return std.max(
     std.textureLoad(pyramid, area.xy, level).x,
     std.textureLoad(pyramid, area.zy, level).x,
@@ -85,7 +86,7 @@ export function createPyramid(root: TgpuRoot) {
   let source: DepthTexture | undefined;
 
   return {
-    bindGroup: root.createBindGroup(pyramidLayout, { pyramid: texture }),
+    view: texture.createView(d.texture2d(), { sampleType: 'unfilterable-float' }),
 
     build(encoder: TgpuCommandEncoder, depth: DepthTexture) {
       if (depth !== source) {
