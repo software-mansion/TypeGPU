@@ -1627,7 +1627,7 @@ Overload 3 of 4, '(schema: "(Error) Texture not usable as storage, call $usage('
       }) => {
         const texture = root
           .createTexture({ size: [16, 16, 2], format: 'rgba8unorm', mipLevelCount: 3 })
-          .$usage('render');
+          .$usage('render', 'sampled');
         const copy = root.createTexture({ size: [16, 16, 2], format: 'rgba8unorm' });
         const region = root.createTexture({ size: [8, 8], format: 'rgba8unorm' });
 

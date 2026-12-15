@@ -499,10 +499,9 @@ function render() {
     .with(modelVertexLayout, outsideModel.vertexBuffer)
     .draw(outsideModel.vertexCount);
   pass.end();
+  targets.normal.generateMipmaps(0, 2, encoder);
+  targets.depth.generateMipmaps(0, 2, encoder);
   encoder.submit();
-
-  targets.normal.generateMipmaps(0, 2);
-  targets.depth.generateMipmaps(0, 2);
 
   postProcessPipeline.with(targets.postProcessGroup).withColorAttachment({ view: context }).draw(3);
 }

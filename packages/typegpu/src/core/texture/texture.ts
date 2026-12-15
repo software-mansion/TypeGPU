@@ -232,7 +232,7 @@ export interface TgpuTexture<TProps extends TextureProps = any> extends TgpuNama
   /** Clears the texture to `color`. Requires the `'render'` usage flag */
   clear(color: readonly [number, number, number, number], mipLevel?: number | 'all'): void;
   /**
-   * Generates mip levels from `baseMipLevel` by successive downsampling. Requires the `'render'` usage flag
+   * Generates mip levels from `baseMipLevel` by successive downsampling. Requires the `'render'` and `'sampled'` usage flags
    *
    * @param encoder If provided, the blits are recorded into it instead of being submitted immediately
    */
