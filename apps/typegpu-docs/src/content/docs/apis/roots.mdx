@@ -98,6 +98,59 @@ root.destroy();
 When using `tgpu.initFromDevice()`, you need to either manually destroy these resources, destroy the device, or rely on garbage collection.
 :::
 
+## Requesting features and limits
+
+Some GPU capabilities, such as timestamp queries or subgroup operations, must be explicitly requested before use. TypeGPU passes your configuration directly to the WebGPU API, with a convenient extension for marking features as optional.
+
+:::tip
+For a complete list of feature names, consult the [WebGPU specification](https://www.w3.org/TR/webgpu/#gpufeaturename).
+:::
+
+When initializing TypeGPU, include `requiredFeatures` and/or `optionalFeatures` in the `device` descriptor:
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+// ---cut---
+const root = await tgpu.init({
+  adapter: {
+    powerPreference: 'high-performance',
+  },
+  device: {
+    // These features must be supported or initialization will fail
+    requiredFeatures: [
+      'timestamp-query',
+      'subgroups',
+    ],
+    // These features will be enabled if available; missing ones are ignored
+    optionalFeatures: [
+      'shader-f16',
+    ],
+  },
+  // ...other TypeGPU options...
+});
+```
+
+- **`requiredFeatures: GPUFeatureName[]`**
+  All listed features must be supported by the GPU; otherwise `requestDevice()` rejects.
+
+- **`optionalFeatures: GPUFeatureName[]`**
+  The GPU will enable supported features and ignore unsupported ones without error.
+
+Device limits can be raised the same way, with `requiredLimits` in the `device` descriptor.
+
+### Verifying availability
+
+After `tgpu.init()` resolves, you can check which features are enabled using the `enabledFeatures` property on the root object:
+
+```ts
+if (root.enabledFeatures.has('timestamp-query')) {
+  console.log('Timestamp queries are available');
+}
+if (root.enabledFeatures.has('subgroup-operations')) {
+  console.log('Subgroup operations are enabled');
+}
+```
+
 ## Best practices
 
 Treat roots as their own separate universes, meaning resources created from the same root can interact with each other, while

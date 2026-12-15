@@ -70,7 +70,7 @@ The `createRenderPipeline` method creates a render pipeline by accepting an opti
 - `multisample` (optional): Multisample state, same as WebGPU's `GPUMultisampleState`.
 - `primitive` (optional): Primitive state, same as WebGPU's `GPUPrimitiveState`.
 
-The vertex function's input parameters (non-builtin) are matched to vertex attributes specified in the pipeline's vertex layout when executing. Vertex attributes are validated at the type level for compatibility.
+The vertex function's input parameters (non-builtin) are matched to vertex attributes specified in the pipeline's [vertex layout](/TypeGPU/apis/vertex-layouts) when executing. Vertex attributes are validated at the type level for compatibility.
 
 ```ts twoslash
 import { tgpu, d } from 'typegpu';
@@ -320,6 +320,14 @@ guardedComputePipeline.dispatchThreads(4);
 
 Render pipelines require specifying a color attachment for each target.
 The attachments are specified in the same way as in the WebGPU API (but accept both TypeGPU resources and regular WebGPU ones). However, similar to the *targets* argument, multiple targets need to be passed in as a record, with each target identified by name.
+
+For convenience, you can pass the canvas context directly as `view`, instead of calling `context.getCurrentTexture().createView()`.
+
+```ts
+renderPipeline
+  .withColorAttachment({ view: context })
+  .draw(3);
+```
 
 Similarly, when using `withDepthStencil` it is necessary to pass in a depth stencil attachment, via the `withDepthStencilAttachment` method.
 

@@ -203,7 +203,11 @@ export function createFnCore(
           body = replacedImpl.slice(providedArgs.range.end);
         }
 
-        ctx.addDeclaration(`${attributes}fn ${id}${header}${body}`, id);
+        ctx.gen.declareFunction({
+          id,
+          functionType,
+          code: `${attributes}fn ${id}${header}${body}`,
+        });
 
         return snip(id, returnType, /* origin */ 'runtime');
       }
@@ -248,7 +252,7 @@ export function createFnCore(
         externalMap: mergeFunctionExternals(externals),
       });
 
-      ctx.addDeclaration(code, id);
+      ctx.gen.declareFunction({ id, functionType, code });
 
       return snip(id, actualReturnType, /* origin */ 'runtime');
     },

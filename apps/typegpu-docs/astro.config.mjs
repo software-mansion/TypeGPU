@@ -109,6 +109,10 @@ const sidebar = stripFalsy([
         badge: { text: 'new' },
       },
       {
+        label: 'Data Schemas',
+        slug: 'apis/data-schemas',
+      },
+      {
         label: 'Buffers',
         slug: 'apis/buffers',
       },
@@ -125,10 +129,6 @@ const sidebar = stripFalsy([
       {
         label: 'Variables',
         slug: 'apis/variables',
-      },
-      {
-        label: 'Data Schemas',
-        slug: 'apis/data-schemas',
       },
       {
         label: 'Bind Groups',
@@ -161,10 +161,6 @@ const sidebar = stripFalsy([
   {
     label: 'Advanced',
     items: stripFalsy([
-      {
-        label: 'Enabling Features',
-        slug: 'advanced/enabling-features',
-      },
       {
         label: 'Timing Your Pipelines',
         slug: 'advanced/timestamp-queries',
@@ -317,6 +313,9 @@ In 'use gpu' functions:
 export default defineConfig({
   site: 'https://docs.swmansion.com',
   base: 'TypeGPU',
+  redirects: {
+    '/advanced/enabling-features': '/TypeGPU/apis/roots/#requesting-features-and-limits',
+  },
   markdown: {
     remarkPlugins: [remarkMath],
     rehypePlugins: [rehypeMathJax],
