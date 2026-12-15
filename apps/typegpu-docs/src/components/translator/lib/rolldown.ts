@@ -1,4 +1,4 @@
-import type { InputOptions, OutputOptions } from '@rolldown/browser';
+import type { InputOptions, OutputOptions, Plugin } from '@rolldown/browser';
 import { join } from 'pathe';
 
 export interface BundleResult {
@@ -76,6 +76,31 @@ function resolvePackageImport(files: FileMap, specifier: string): string | undef
   }
 
   return target === undefined ? undefined : join(packageDir, target);
+}
+
+/**
+ * Strips types from TypeScript sources, so that plugins after it see plain JS, like they do in Vite.
+ *
+ * TODO: Temporary measure, remove once the `unplugin-typegpu` fix ships
+ * (https://github.com/software-mansion/TypeGPU/pull/3496). Rolldown runs plugins before stripping
+ * types, and `unplugin-typegpu` turns a `'use gpu'` function declaration into a `let` while leaving
+ * its overload signatures behind, which then redeclare it (e.g. in `@typegpu/noise`).
+ */
+export function stripTypesPlugin(): Plugin {
+  return {
+    name: 'strip-types',
+    transform: {
+      filter: { id: /\.[cm]?tsx?$/ },
+      async handler(code, id) {
+        const { transformSync } = await import('@rolldown/browser/experimental');
+        const result = transformSync(id, code, { sourcemap: true });
+        if (result.errors.length > 0) {
+          throw result.errors[0];
+        }
+        return { code: result.code, map: result.map };
+      },
+    },
+  };
 }
 
 export async function bundle(
