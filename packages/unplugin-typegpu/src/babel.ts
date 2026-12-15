@@ -13,7 +13,7 @@ import {
   functionVisitor,
   getBlockScope,
   initPluginState,
-  isMarkedPure,
+  pureComments,
   originalMappingFor,
 } from './core/common.ts';
 import type { FunctionAst, FunctionExternals } from './core/embeddedMetadata.ts';
@@ -153,7 +153,11 @@ function replaceWithObfuscated(
 
 function wrapInAutoName(path: NodePath<t.Expression>, name: string): void {
   const node = path.node;
-  const pure = isMarkedPure(node);
+  const pure = pureComments(node);
+  if (pure.length > 0) {
+    node.leadingComments =
+      node.leadingComments?.filter((comment) => !pure.includes(comment)) ?? null;
+  }
   // /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(<node>, '<name>')
   const callExpr = t.callExpression(
     t.logicalExpression(
@@ -167,7 +171,7 @@ function wrapInAutoName(path: NodePath<t.Expression>, name: string): void {
   );
   t.addComment(callExpr, 'leading', '#__PURE__');
   path.replaceWith(callExpr);
-  if (pure) {
+  if (pure.length > 0) {
     t.addComment(node, 'leading', '#__PURE__');
   }
 }

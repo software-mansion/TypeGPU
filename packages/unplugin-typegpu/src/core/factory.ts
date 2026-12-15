@@ -17,7 +17,7 @@ import {
   checkOpts,
   originalMappingFor,
   fallbackSourceTracker,
-  isMarkedPure,
+  pureComments,
 } from './common.ts';
 import type {
   Options,
@@ -134,10 +134,14 @@ function wrapInAutoName(
   path: NodePath<t.Expression>,
   name: string,
 ): void {
+  const pure = pureComments(path.node);
+  for (const comment of pure) {
+    this.magicString.remove(comment.start ?? 0, comment.end ?? 0);
+  }
   this.magicString
     .appendLeft(
       path.node.start ?? 0,
-      `(/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(${isMarkedPure(path.node) ? '/*#__PURE__*/' : ''}`,
+      `(/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(${pure.length > 0 ? '/*#__PURE__*/' : ''}`,
     )
     .prependRight(path.node.end ?? 0, `, "${name}"))`);
 }

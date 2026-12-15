@@ -521,8 +521,8 @@ const operators = {
   '%=': '__tsover_mod',
 };
 
-export const isMarkedPure = (node: t.Node): boolean =>
-  !!node.leadingComments?.some((comment) => /^\s*[#@]__PURE__\s*$/.test(comment.value));
+export const pureComments = (node: t.Node): t.Comment[] =>
+  node.leadingComments?.filter((comment) => /^\s*[#@]__PURE__\s*$/.test(comment.value)) ?? [];
 
 export const fallbackSourceTracker = (fallbackFilename: string | undefined): SourceTracker => ({
   position: (node) => {

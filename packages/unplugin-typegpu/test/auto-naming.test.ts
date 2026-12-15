@@ -581,7 +581,7 @@ describe('[BABEL] auto naming', () => {
       import { tgpu } from 'typegpu';
 
       const atSlot = /* @__PURE__ */ tgpu.slot(1);
-      const hashSlot = /*#__PURE__*/ tgpu.slot(2);
+      const hashSlot = /*#__PURE__*/tgpu.slot(2);
       const parenSlot = /* @__PURE__ */ (tgpu.slot(3));
       const fn = /* @__PURE__ */ tgpu.fn([])(() => {});
 
@@ -590,22 +590,10 @@ describe('[BABEL] auto naming', () => {
 
     expect(babelTransform(code, { autoNamingEnabled: true })).toMatchInlineSnapshot(`
       "import { tgpu } from 'typegpu';
-      const atSlot =
-      /*#__PURE__*/
-      /* @__PURE__ */
-      (globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(1), "atSlot");
-      const hashSlot =
-      /*#__PURE__*/
-      /*#__PURE__*/
-      (globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(2), "hashSlot");
-      const parenSlot =
-      /*#__PURE__*/
-      /* @__PURE__ */
-      (globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(3), "parenSlot");
-      const fn =
-      /*#__PURE__*/
-      /* @__PURE__ */
-      (globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.fn([])(/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = () => {}, {
+      const atSlot = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(1), "atSlot");
+      const hashSlot = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(2), "hashSlot");
+      const parenSlot = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(3), "parenSlot");
+      const fn = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.fn([])(/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = () => {}, {
         v: 2,
         name: undefined,
         ast: {
@@ -1201,7 +1189,7 @@ describe('[ROLLUP] auto naming', () => {
       import { tgpu } from 'typegpu';
 
       const atSlot = /* @__PURE__ */ tgpu.slot(1);
-      const hashSlot = /*#__PURE__*/ tgpu.slot(2);
+      const hashSlot = /*#__PURE__*/tgpu.slot(2);
       const parenSlot = /* @__PURE__ */ (tgpu.slot(3));
       const fn = /* @__PURE__ */ tgpu.fn([])(() => {});
 
@@ -1211,10 +1199,10 @@ describe('[ROLLUP] auto naming', () => {
     expect(await rollupTransform(code, { autoNamingEnabled: true })).toMatchInlineSnapshot(`
       "import { tgpu } from 'typegpu';
 
-      const atSlot = /* @__PURE__ */ (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(1), "atSlot"));
-            const hashSlot = /*#__PURE__*/ (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(2), "hashSlot"));
-            const parenSlot = /* @__PURE__ */ ((/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(3), "parenSlot")));
-            const fn = /* @__PURE__ */ (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.fn([])((/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (() => {}), {
+      const atSlot =  (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(1), "atSlot"));
+            const hashSlot = (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(2), "hashSlot"));
+            const parenSlot =  ((/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(3), "parenSlot")));
+            const fn =  (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.fn([])((/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (() => {}), {
           v: 2,
           name: undefined,
           ast: {"params":[],"body":[0,[]]},
@@ -1231,7 +1219,7 @@ describe('[ROLLUP] auto naming', () => {
       import { tgpu } from 'typegpu';
 
       const atSlot = /* @__PURE__ */ tgpu.slot(1);
-      const hashSlot = /*#__PURE__*/ tgpu.slot(2);
+      const hashSlot = /*#__PURE__*/tgpu.slot(2);
       const parenSlot = /* @__PURE__ */ (tgpu.slot(3));
       const fn = /* @__PURE__ */ tgpu.fn([])(() => {});
 
