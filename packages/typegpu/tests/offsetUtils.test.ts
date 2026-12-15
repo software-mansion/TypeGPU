@@ -51,7 +51,7 @@ describe('d.memoryLayoutOf (vectors)', () => {
     expect(() =>
       d.memoryLayoutOf(d.vec3f, (v) => (v as unknown as d.v4f).w),
     ).toThrowErrorMatchingInlineSnapshot(
-      `[Error: memoryLayoutOf: accessor did not return a schema element. Make sure the accessor navigates to a field or element of the schema (e.g. \`(s) => s.position.x\`).]`,
+      `[Error: The selector did not return a schema element. Make sure it navigates to a field or element of the schema (e.g. \`(s) => s.position.x\`).]`,
     );
   });
 });
@@ -124,15 +124,15 @@ describe('d.memoryLayoutOf (matrices)', () => {
 
   it('throws when accessing matrix padding or out of range elements', () => {
     expect(() => d.memoryLayoutOf(d.mat3x3f, (m) => m[3])).toThrowErrorMatchingInlineSnapshot(
-      `[Error: memoryLayoutOf: accessor did not return a schema element. Make sure the accessor navigates to a field or element of the schema (e.g. \`(s) => s.position.x\`).]`,
+      `[Error: The selector did not return a schema element. Make sure it navigates to a field or element of the schema (e.g. \`(s) => s.position.x\`).]`,
     );
     expect(() => d.memoryLayoutOf(d.mat3x3f, (m) => m[12])).toThrowErrorMatchingInlineSnapshot(
-      `[Error: memoryLayoutOf: accessor did not return a schema element. Make sure the accessor navigates to a field or element of the schema (e.g. \`(s) => s.position.x\`).]`,
+      `[Error: The selector did not return a schema element. Make sure it navigates to a field or element of the schema (e.g. \`(s) => s.position.x\`).]`,
     );
     expect(() =>
       d.memoryLayoutOf(d.mat3x3f, (m) => (m.columns as unknown as d.v3f[])[3]),
     ).toThrowErrorMatchingInlineSnapshot(
-      `[Error: memoryLayoutOf: accessor did not return a schema element. Make sure the accessor navigates to a field or element of the schema (e.g. \`(s) => s.position.x\`).]`,
+      `[Error: The selector did not return a schema element. Make sure it navigates to a field or element of the schema (e.g. \`(s) => s.position.x\`).]`,
     );
   });
 
@@ -408,7 +408,7 @@ describe('d.memoryLayoutOf (runtime-sized arrays)', () => {
     expect(() =>
       d.memoryLayoutOf(d.arrayOf(d.vec4f, 0), (a) => a[0]),
     ).toThrowErrorMatchingInlineSnapshot(
-      `[Error: memoryLayoutOf: accessor did not return a schema element. Make sure the accessor navigates to a field or element of the schema (e.g. \`(s) => s.position.x\`).]`,
+      `[Error: The selector did not return a schema element. Make sure it navigates to a field or element of the schema (e.g. \`(s) => s.position.x\`).]`,
     );
   });
 });

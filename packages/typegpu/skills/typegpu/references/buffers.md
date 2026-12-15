@@ -122,7 +122,7 @@ Arrays in a uniform buffer need a 16-byte element stride: `d.arrayOf(d.f32, n)` 
 
 Cache plain arrays or `Float32Array` at setup and reuse them. For the padding rules (`vec3f` takes 12 bytes but aligns to 16, so arrays of it have a 16-byte stride; `mat3x3f` pads each column) and fast-path guidance, see `references/matrices.md`.
 
-**Slice write.** `d.memoryLayoutOf(schema, accessor?)` returns `{ offset, contiguous }` in bytes for the element the accessor navigates to, including in loose schemas (`d.unstruct`, `d.disarrayOf`):
+**Slice write.** `d.memoryLayoutOf(schema, selector?)` returns `{ offset, contiguous }` in bytes for the element the function navigates to, including in loose schemas (`d.unstruct`, `d.disarrayOf`):
 
 ```ts
 const layout = d.memoryLayoutOf(schema, (a) => a[3]);
@@ -145,6 +145,23 @@ An array field takes a sparse `{ index: value }` object, a plain array (writes e
 **`common.writeSoA(buffer, { field: Float32Array, ... })`** scatters separate packed per-field arrays into the GPU's AoS layout with correct padding. Use it when CPU data is already field-separated (particles, simulations, loaded models); examples in `references/matrices.md`, the model-loading pattern in `references/pipelines.md`.
 
 `destBuffer.copyFrom(srcBuffer)` copies on the GPU (schemas must match), `buffer.clear()` zeroes, `buffer.destroy()` frees (a buffer wrapping an existing `GPUBuffer` leaves it alive). `copyFrom` and `clear` take an optional command encoder as the last argument, recording into it instead of submitting on their own.
+
+### Regions
+
+`tgpu.bufferRegion(buffer, schema, selector)` creates a typed range of a buffer, at the value the function navigates to. It has the buffer's `write`, `patch`, `read`, `clear` and `copyFrom`, and they touch only its bytes:
+
+```ts
+const Scene = d.struct({ time: d.f32, boids: d.arrayOf(Boid, 100) });
+const sceneBuffer = root.createBuffer(Scene).$usage('storage');
+
+const thirdBoid = tgpu.bufferRegion(sceneBuffer, Boid, (scene) => scene.boids[2]);
+const lastTen = tgpu.bufferRegion(sceneBuffer, d.arrayOf(Boid, 10), (scene) => scene.boids[90]);
+
+thirdBoid.patch({ velocity: d.vec2f(1, 0) });
+const boid = await thirdBoid.read();
+```
+
+The schema has to match the value the function returns. When that value is an array or an item of one, an array schema can also cover a subarray starting there. To reinterpret bytes, or to reach into a loose schema (`d.unstruct`, `d.disarrayOf`), pass `{ offsetBytes }` instead of a function, and the bytes there have to hold data laid out as the schema. A region needs a fixed-size schema. Copies within one buffer throw, including between a buffer and one of its regions (WebGPU forbids one buffer as both copy source and destination).
 
 ### Shorthand "fixed" resources
 
