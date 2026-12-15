@@ -13,6 +13,7 @@ import {
   functionVisitor,
   getBlockScope,
   initPluginState,
+  isMarkedPure,
   originalMappingFor,
 } from './core/common.ts';
 import type { FunctionAst, FunctionExternals } from './core/embeddedMetadata.ts';
@@ -151,6 +152,8 @@ function replaceWithObfuscated(
 }
 
 function wrapInAutoName(path: NodePath<t.Expression>, name: string): void {
+  const node = path.node;
+  const pure = isMarkedPure(node);
   // /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(<node>, '<name>')
   const callExpr = t.callExpression(
     t.logicalExpression(
@@ -160,10 +163,13 @@ function wrapInAutoName(path: NodePath<t.Expression>, name: string): void {
       // (a => a)
       t.arrowFunctionExpression([i('a')], i('a')),
     ),
-    [path.node, t.stringLiteral(name)],
+    [node, t.stringLiteral(name)],
   );
   t.addComment(callExpr, 'leading', '#__PURE__');
   path.replaceWith(callExpr);
+  if (pure) {
+    t.addComment(node, 'leading', '#__PURE__');
+  }
 }
 
 function replaceWithAssignmentOverload(

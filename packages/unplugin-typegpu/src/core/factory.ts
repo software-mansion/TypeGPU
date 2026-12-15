@@ -17,6 +17,7 @@ import {
   checkOpts,
   originalMappingFor,
   fallbackSourceTracker,
+  isMarkedPure,
 } from './common.ts';
 import type {
   Options,
@@ -136,7 +137,7 @@ function wrapInAutoName(
   this.magicString
     .appendLeft(
       path.node.start ?? 0,
-      '(/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(',
+      `(/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(${isMarkedPure(path.node) ? '/*#__PURE__*/' : ''}`,
     )
     .prependRight(path.node.end ?? 0, `, "${name}"))`);
 }
