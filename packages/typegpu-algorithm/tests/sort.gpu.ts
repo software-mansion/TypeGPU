@@ -56,10 +56,10 @@ describe('prefixScan on a real device', () => {
 
     prefixScan(root, buffer, {
       operation: std.max,
-      identityElement: -2147483647,
+      identityElement: -2147483648,
     });
 
-    expect(await buffer.read()).toStrictEqual(exclusiveScan(input, Math.max, -2147483647));
+    expect(await buffer.read()).toStrictEqual(exclusiveScan(input, Math.max, -2147483648));
   });
 });
 
