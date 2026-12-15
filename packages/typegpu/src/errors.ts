@@ -46,7 +46,7 @@ function sourceToMessage(source: ErrorSource | undefined): string {
     return '';
   }
 
-  const filename = source.file.split(/[/\\]/).pop() ?? source.file;
+  const filename = source.file.split(/[/\\]/).at(-1) as string;
   const location = `${source.location[0]}:${source.location[1]}`;
 
   switch (ERROR_SOURCE_PREFERENCE) {

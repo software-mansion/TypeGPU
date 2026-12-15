@@ -32,7 +32,7 @@ const stripRoot = (path: string | undefined) =>
   path !== undefined ? path.replace(/\/.*packages/, '<root-path>') : path;
 
 describe('[filepath-and-location] source mapped errors', () => {
-  // typegpu-testing-utility disables error source by default
+  // typegpu-testing-utility disables error source for all test files by default
   beforeEach(() => {
     setGlobalErrorSourcePreference('filepath-and-location');
   });
@@ -103,25 +103,18 @@ describe('[filepath-and-location] source mapped errors', () => {
   });
 
   it('works when item is not provided', () => {
-    const fn = (a: string) => {
+    const fn = (a: number) => {
       'use gpu';
       return a;
     };
 
-    const main = () => {
-      'use gpu';
-      fn('strings are not supported as arguments');
-    };
+    const err = expectError(() => tgpu.resolve([fn])) as ResolutionError;
 
-    const err = expectError(() => tgpu.resolve([main])) as ResolutionError;
-
+    expect(err.source).toBeUndefined();
     expect(stripRoot(err.message)).toMatchInlineSnapshot(`
       "Resolution of the following tree failed:
       - <root>
-      - fn*:main
-      - fn*:main(): Passed illegal value '"strings are not supported as arguments"' (strings are not supported as arguments) as the #0 argument to fn(...)
-      Shellless functions can only accept arguments representing WGSL resources: constructible WGSL types, d.refs, samplers or texture views.
-      Remember, that arguments such as samplers, texture views, accessors, slots etc. should be dereferenced via '.$' first."
+      - fn*:fn: Cannot resolve 'fn' directly, because parameter 'a' has no default value. Give it one ('a = undefined' if it's optional). Call it from another function, or wrap it in a shell"
     `);
   });
 });

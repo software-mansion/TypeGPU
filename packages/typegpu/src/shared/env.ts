@@ -18,7 +18,7 @@ export const DEV = process.env.NODE_ENV === 'development' || process.env.NODE_EN
 export const TEST = process.env.NODE_ENV === 'test';
 
 /**
- * If source maps are available, locations are included in error messages with
+ * If source maps are available, locations are included in error messages in
  * accordance to this variable. Use {@link setGlobalErrorSourcePreference} to
  * change it.
  */
@@ -32,6 +32,7 @@ export type ErrorSourcePreference =
 
 /**
  * Controls how source locations are included in resolution error messages.
+ * Defaults to `'filepath-and-location'`.
  * Not relevant when `unstable_sourceMaps` is not enabled in `unplugin-typegpu`.
  */
 export function setGlobalErrorSourcePreference(preference: ErrorSourcePreference): void {
