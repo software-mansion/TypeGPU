@@ -682,7 +682,7 @@ const dataReaders = {
     throw new Error('Pointers are not host-shareable');
   },
 
-  atomic(input, schema: wgsl.Atomic): number {
+  atomic(input, schema: wgsl.Atomic): number | wgsl.v2u {
     return readData(input, schema.inner);
   },
 
