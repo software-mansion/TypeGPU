@@ -51,17 +51,22 @@ describe('convertToCommonType', () => {
     consoleSpy.mockRestore();
   });
 
-  it('preserves the original element when indexing an array literal with a known index', () => {
+  it('keeps array literal elements as written when indexing with a known index', () => {
     using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     function main() {
       'use gpu';
       const first = [-1, d.u32(4)][0];
+      // The elements don't even need a common type.
+      const vector = [d.vec2f(1, 2), d.u32(3)][0];
+      const second = [d.vec2f(1, 2), d.u32(3)][1];
     }
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
         const first = -1;
+        let vector = vec2f(1, 2);
+        const second = 3u;
       }"
     `);
     expect(warn).not.toHaveBeenCalled();

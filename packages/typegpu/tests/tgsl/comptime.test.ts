@@ -139,45 +139,17 @@ describe('comptime', () => {
     `);
   });
 
-  it('receives array elements as they were written, not converted to a common type', () => {
-    const inspect = tgpu.comptime((arr: number[]) => {
-      return tgpu['~unstable'].rawCodeSnippet(`// value=${JSON.stringify(arr)}`, d.Void);
-    });
-
-    function main() {
-      'use gpu';
-      // Would be [4294967295, 4] if the elements were unified to u32
-      inspect([-1, d.u32(4)]).$;
-    }
-
-    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "fn main() {
-        // value=[-1,4];
-      }"
-    `);
-  });
-
-  it('does not warn about implicit conversions for array literals used only at comptime', () => {
+  it('receives array expressions as they were written, even if their elements have no common type', () => {
     using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const sum = tgpu.comptime((arr: number[]) => arr.reduce((a, b) => a + b, 0));
-
-    function main() {
-      'use gpu';
-      const a = sum([-1, d.u32(4)]);
-      const b = sum([d.i32(1), d.f32(2)]);
-    }
-
-    tgpu.resolve([main]);
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it('receives array expressions whose elements have no common type', () => {
     const inspect = tgpu.comptime((arr: unknown[]) => {
       return tgpu['~unstable'].rawCodeSnippet(`// value=${JSON.stringify(arr)}`, d.Void);
     });
 
     function main() {
       'use gpu';
+      // Would be [4294967295, 4] if the elements were converted to u32
+      inspect([-1, d.u32(4)]).$;
+      inspect([d.i32(1), d.f32(2.5)]).$;
       inspect([1, true, 'a', [2, 3]]).$;
       inspect([[1, 2], 3]).$;
       inspect([
@@ -188,26 +160,14 @@ describe('comptime', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
+        // value=[-1,4];
+        // value=[1,2.5];
         // value=[1,true,"a",[2,3]];
         // value=[[1,2],3];
         // value=[[1,"a"],[true,2]];
       }"
     `);
-  });
-
-  it('allows indexing array expressions whose elements have no common type', () => {
-    function main() {
-      'use gpu';
-      const a = [d.vec2f(1, 2), d.u32(3)][0];
-      const b = [d.vec2f(1, 2), d.u32(3)][1];
-    }
-
-    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "fn main() {
-        let a = vec2f(1, 2);
-        const b = 3u;
-      }"
-    `);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('throws when an array expression with no common element type is used in the shader', () => {
@@ -232,6 +192,14 @@ describe('comptime', () => {
       arr = [1, true];
     }
 
+    const takesVec = tgpu.fn([d.vec2f])(() => {});
+
+    function converting() {
+      'use gpu';
+      // @ts-expect-error: not a vector
+      takesVec([1, true]);
+    }
+
     expect(() => tgpu.resolve([returning])).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
@@ -254,6 +222,13 @@ describe('comptime', () => {
       - <root>
       - fn*:assigning
       - fn*:assigning(): Right-hand side '[1, true]' of '=' is of unknown type, because its elements cannot be automatically converted to a common type.]
+    `);
+    expect(() => tgpu.resolve([converting])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:converting
+      - fn*:converting()
+      - ArrayExpression: Values '[1, true]' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema]
     `);
   });
 

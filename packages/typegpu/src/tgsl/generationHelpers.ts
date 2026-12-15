@@ -111,21 +111,33 @@ export function coerceToSnippet(value: unknown): Snippet {
 export class ArrayExpression implements SelfResolvable, WithComptimeValue {
   readonly [$internal] = true;
   /**
-   * `undefined` when the elements have no common WGSL type. Such an array cannot be
-   * expressed in WGSL, but it's still a perfectly fine value at comptime.
+   * `undefined` when the elements have no common WGSL type. Such an array
+   * cannot be expressed in WGSL, but can still be used at comptime.
    */
-  readonly type: WgslArray | undefined;
-  /** Elements before any implicit conversion to a common WGSL type. */
+  readonly type: WgslArray<AnyWgslData> | undefined;
+  /**
+   * Elements before any implicit conversion to a common WGSL type.
+   */
   readonly elements: Snippet[];
   #wgslElements: Snippet[] | (() => Snippet[]);
 
-  constructor(type: WgslArray | undefined, elements: Snippet[], convert?: () => Snippet[]) {
+  /**
+   * @param convert converts `elements` to the element type. Called at most once,
+   *   and only if the array ends up being used in WGSL. Omit if no conversion is needed.
+   */
+  constructor(
+    type: WgslArray<AnyWgslData> | undefined,
+    elements: Snippet[],
+    convert?: () => Snippet[],
+  ) {
     this.type = type;
     this.elements = elements;
     this.#wgslElements = convert ?? elements;
   }
 
-  /** Only convert (and warn) when the shader needs the inferred element type. */
+  /**
+   * The elements converted to the element type.
+   */
   get wgslElements(): Snippet[] {
     if (typeof this.#wgslElements === 'function') {
       this.#wgslElements = this.#wgslElements();
@@ -173,10 +185,7 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
 }
 
 /**
- * Array expressions are allowed to exist without a WGSL type, as they can still be used at comptime.
- * Places that require a value to have a WGSL type can use this to give more context in their errors.
- *
- * @returns why `value` has no WGSL type, or `undefined` if there is nothing specific to say about it.
+ * Explain why a value has no WGSL type when a shader needs one.
  */
 export function missingTypeReason(value: unknown): string | undefined {
   if (value instanceof ArrayExpression && !value.type) {

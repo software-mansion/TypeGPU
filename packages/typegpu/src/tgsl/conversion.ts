@@ -427,6 +427,8 @@ export function convertToCommonType<T extends Snippet[]>(
   restrictTo?: BaseData[],
   verbose = true,
 ): T | undefined {
+  const types = values.map((value) => value.dataType);
+
   // Calling convertToCommonType with an empty restrictTo array
   // prevents any conversions from being made. If you intend to allow
   // all conversions, pass undefined instead. If this was intended call
@@ -436,13 +438,17 @@ export function convertToCommonType<T extends Snippet[]>(
     "Internal error, expected 'restrictTo' to not be an empty array.",
   );
 
-  const conversion = getBestConversion(
-    values.map((value) => value.dataType),
-    restrictTo,
-  );
-  return conversion && applyConversion(ctx, values, conversion, verbose);
+  const conversion = getBestConversion(types, restrictTo);
+  if (!conversion) {
+    return undefined;
+  }
+
+  return applyConversion(ctx, values, conversion, verbose);
 }
 
+/**
+ * Apply a previously inferred conversion, including any warnings it produces.
+ */
 export function applyConversion<T extends Snippet[]>(
   ctx: ResolutionCtx,
   values: T,

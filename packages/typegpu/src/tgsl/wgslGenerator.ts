@@ -252,26 +252,29 @@ const functionInitialBlockDepth = 2;
 // Used for switch case.
 const switchDefault = snip('default', UnknownData, 'constant');
 
-/**
- * @param prefix the code that precedes the value, e.g. `const foo = ` or `return `
- */
-function schemaWrappingSuggestion(prefix: string, rhs: string, value: unknown): string {
-  if (value === null || value === undefined || typeof value === 'string') {
-    return '';
-  }
-
-  return `
------
-- Try using or defining a schema that matches your desired value the most, and wrap the value with it: '${prefix}Schema(${rhs})'
------`;
-}
-
-/**
- * A continuation of "cannot determine WGSL type of '...'", for values that know why they have none.
- */
 function unknownTypeReason(value: unknown): string {
   const reason = missingTypeReason(value);
   return reason ? `, because ${reason}` : '';
+}
+
+/**
+ * The prefix is the code before the expression, e.g. `const foo = ` or `return `.
+ */
+function typeInferenceError(
+  prefix: string,
+  rhs: string,
+  value: unknown,
+  subject = `'${prefix}${rhs}'`,
+): WgslTypeError {
+  const message = `${subject} is invalid, cannot determine WGSL type of '${rhs}'${unknownTypeReason(value)}`;
+  if (value === null || value === undefined || typeof value === 'string') {
+    return new WgslTypeError(message);
+  }
+
+  return new WgslTypeError(`${message}
+-----
+- Try using or defining a schema that matches your desired value the most, and wrap the value with it: '${prefix}Schema(${rhs})'
+-----`);
 }
 
 /**
@@ -411,8 +414,11 @@ export class WgslGenerator implements ShaderGenerator {
 
       if (snippet.dataType === UnknownData || wgsl.isVoid(snippet.dataType)) {
         const exprStr = stringifyNode(expression);
-        throw new WgslTypeError(
-          `Default value '${exprStr}' of parameter '${name}' is invalid, cannot determine WGSL type of '${exprStr}'${unknownTypeReason(snippet.value)}${schemaWrappingSuggestion(`${name} = `, exprStr, snippet.value)}`,
+        throw typeInferenceError(
+          /* prefix */ `${name} = `,
+          /* rhs */ exprStr,
+          /* value */ snippet.value,
+          /* subject */ `Default value '${exprStr}' of parameter '${name}'`,
         );
       }
 
@@ -1016,36 +1022,42 @@ The generated shader will evaluate them in declaration order.`,
 
     if (expression[0] === NODE.arrayExpr) {
       const [_, valueNodes] = expression;
-      const expectedType = this.ctx.expectedType;
-      let arrayType: wgsl.WgslArray | undefined;
+      // Array Expression
+      const arrType = this.ctx.expectedType;
+      let elemType: wgsl.BaseData | undefined;
       let values: Snippet[];
       let convert: (() => Snippet[]) | undefined;
 
-      if (wgsl.isWgslArray(expectedType)) {
-        arrayType = expectedType;
+      if (wgsl.isWgslArray(arrType)) {
+        elemType = arrType.elementType;
         // The array is typed, so its elements should be as well.
         values = valueNodes.map((value) =>
-          this._expressionWithTypeConversion(value, expectedType.elementType),
+          this._expressionWithTypeConversion(value, arrType.elementType),
         );
         // Since it's an expected type, we enforce the length
-        if (values.length !== expectedType.elementCount) {
+        if (values.length !== arrType.elementCount) {
           throw new WgslTypeError(
-            `Cannot create value of type '${expectedType}' from an array of length: ${values.length}`,
+            `Cannot create value of type '${arrType}' from an array of length: ${values.length}`,
           );
         }
       } else {
+        // The array is not typed, so we try to guess the types.
         values = valueNodes.map((value) => this._expression(value));
+
         if (values.length === 0) {
           throw new WgslTypeError('Cannot infer the type of an empty array literal.');
         }
 
-        // Comptime can use the original elements even if there is no common WGSL type.
+        // Infer the type now, but only convert if we emit a WGSL array. Comptime,
+        // known indices and unrolled loops can use the original elements directly.
         const conversion = getBestConversion(values.map((value) => value.dataType));
         if (conversion) {
-          arrayType = arrayOf(concretize(conversion.targetType as wgsl.AnyWgslData), values.length);
+          elemType = concretize(conversion.targetType);
           convert = () => applyConversion(this.ctx, values, conversion);
         }
       }
+
+      const arrayType = elemType && arrayOf(elemType as wgsl.AnyWgslData, values.length);
 
       const allConstant = values.every((value) => value.origin === 'constant');
 
@@ -1579,8 +1591,11 @@ Try 'return ${typeStr}(${str});' instead.
 
       if (returnSnippet.dataType === UnknownData) {
         const str = stringifyNode(returnNode);
-        throw new WgslTypeError(
-          `'return ${str};' is invalid, cannot determine WGSL type of '${str}'${unknownTypeReason(returnSnippet.value)}${schemaWrappingSuggestion('return ', str, returnSnippet.value)}`,
+        throw typeInferenceError(
+          /* prefix */ 'return ',
+          /* rhs */ str,
+          /* value */ returnSnippet.value,
+          /* subject */ `'return ${str};'`,
         );
       }
 
@@ -1617,10 +1632,10 @@ Try 'return ${typeStr}(${str});' instead.
     const definitionDataType = eq.dataType;
 
     if (definitionDataType === UnknownData || wgsl.isVoid(definitionDataType)) {
-      const rhsStr = stringifyNode(eqNode);
-      const declaration = `let ${rawId}`;
-      throw new WgslTypeError(
-        `'${declaration} = ${rhsStr}' is invalid, cannot determine WGSL type of '${rhsStr}'${unknownTypeReason(eq.value)}${schemaWrappingSuggestion(`${declaration} = `, rhsStr, eq.value)}`,
+      throw typeInferenceError(
+        /* prefix */ `let ${rawId} = `,
+        /* rhs */ stringifyNode(eqNode),
+        /* value */ eq.value,
       );
     }
 
@@ -1729,10 +1744,10 @@ Try 'return ${typeStr}(${str});' instead.
     let definitionDataType = eq.dataType;
 
     if (definitionDataType === UnknownData || wgsl.isVoid(definitionDataType)) {
-      const rhsStr = stringifyNode(eqNode);
-      const declaration = `const ${rawId}`;
-      throw new WgslTypeError(
-        `'${declaration} = ${rhsStr}' is invalid, cannot determine WGSL type of '${rhsStr}'${unknownTypeReason(eq.value)}${schemaWrappingSuggestion(`${declaration} = `, rhsStr, eq.value)}`,
+      throw typeInferenceError(
+        /* prefix */ `const ${rawId} = `,
+        /* rhs */ stringifyNode(eqNode),
+        /* value */ eq.value,
       );
     }
 
