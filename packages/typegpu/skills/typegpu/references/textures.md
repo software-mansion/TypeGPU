@@ -123,7 +123,7 @@ texture.createView(d.texture2d(d.f32), {
   mipLevelCount?:   number,
   baseArrayLayer?:  number,
   arrayLayerCount?: number,
-  format?:          GPUTextureFormat,   // the texture format or one of its viewFormats
+  format?:          GPUTextureFormat,   // the texture format or one of its viewFormats (depth-only / stencil-only views default to the aspect's format)
   aspect?:          GPUTextureAspect,
   sampleType?:      'float' | 'unfilterable-float',
 })
