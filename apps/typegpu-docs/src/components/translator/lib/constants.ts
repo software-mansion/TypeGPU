@@ -20,6 +20,12 @@ fn fs_main() -> @location(0) vec4<f32> {
   return vec4<f32>(1.0, 0.0, 0.0, 1.0);
 }`;
 
+/**
+ * Where the TGSL editor's model lives. It has to be a file path, so that TypeScript resolves the
+ * packages placed under `file:///node_modules` (see `createEditorTypeEnvironment`).
+ */
+export const TRANSLATOR_TGSL_PATH = 'translator/shader.ts';
+
 export const DEFAULT_TGSL = `import { tgpu, d } from 'typegpu';
 
 const Particle = d.struct({

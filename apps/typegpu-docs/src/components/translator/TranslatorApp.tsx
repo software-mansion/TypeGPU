@@ -2,7 +2,7 @@ import { Editor } from '@monaco-editor/react';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useEffect, useId } from 'react';
 import { TranslatorHeader } from './components/TranslatorHeader.tsx';
-import { TRANSLATOR_MODES } from './lib/constants.ts';
+import { TRANSLATOR_MODES, TRANSLATOR_TGSL_PATH } from './lib/constants.ts';
 import {
   editableEditorOptions,
   LANGUAGE_MAP,
@@ -19,7 +19,7 @@ import {
   wgslCodeAtom,
 } from './lib/translatorStore.ts';
 import { useAutoCompile } from './lib/useAutoCompile.ts';
-import { sandboxModulesAtom } from '../../utils/examples/sandboxModules.ts';
+import { sandboxFilesAtom } from '../../utils/examples/sandboxFiles.ts';
 
 interface EditorSectionProps {
   id: string;
@@ -40,7 +40,7 @@ function EditorSection({
   readOnly,
   onMount,
 }: EditorSectionProps) {
-  const sandboxModules = useAtomValue(sandboxModulesAtom);
+  const sandboxFiles = useAtomValue(sandboxFilesAtom);
 
   return (
     <section className="flex min-h-[24rem] flex-col lg:min-h-0">
@@ -49,10 +49,12 @@ function EditorSection({
       </h2>
       <Editor
         language={language}
+        // A file path puts the model next to the virtual `node_modules`, so imports resolve
+        path={language === 'typescript' ? TRANSLATOR_TGSL_PATH : undefined}
         value={value}
         onChange={onChange ? (v) => onChange(v || '') : undefined}
         theme="vs-dark"
-        beforeMount={language === 'typescript' ? setupMonacoEditor(sandboxModules) : undefined}
+        beforeMount={language === 'typescript' ? setupMonacoEditor(sandboxFiles) : undefined}
         onMount={onMount}
         loading={
           <div className="flex items-center justify-center text-gray-400">Loading editor...</div>

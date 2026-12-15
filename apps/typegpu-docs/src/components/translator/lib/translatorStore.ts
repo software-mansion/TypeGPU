@@ -3,7 +3,7 @@ import { atomWithStorage } from 'jotai/utils';
 import { DEFAULT_TGSL, DEFAULT_WGSL, TRANSLATOR_MODES, type TranslatorMode } from './constants.ts';
 import { compile, initializeWasm } from './wgslTool.ts';
 import { executeTgslCode, getErrorMessage } from './tgslExecutor.ts';
-import { sandboxModulesAtom } from '../../../utils/examples/sandboxModules.ts';
+import { sandboxFilesAtom } from '../../../utils/examples/sandboxFiles.ts';
 
 export const formatAtom = atomWithStorage('translator_format', 'glsl');
 export const modeAtom = atomWithStorage<TranslatorMode>('translator_mode', TRANSLATOR_MODES.WGSL);
@@ -58,11 +58,11 @@ export const convertTgslToWgslAtom = atom(null, async (get, set) => {
 
   set(statusAtom, { state: 'compiling' });
 
-  const sandboxModules = await get(sandboxModulesAtom);
+  const sandboxFiles = await get(sandboxFilesAtom);
 
   try {
     const tgslCode = get(tgslCodeAtom);
-    const result = await executeTgslCode(tgslCode, sandboxModules);
+    const result = await executeTgslCode(tgslCode, sandboxFiles);
     set(wgslCodeAtom, result);
     set(statusAtom, { state: 'ready' });
   } catch (error) {
@@ -76,7 +76,7 @@ export const compileAtom = atom(null, async (get, set) => {
 
   set(statusAtom, { state: 'compiling' });
 
-  const sandboxModules = await get(sandboxModulesAtom);
+  const sandboxFiles = await get(sandboxFilesAtom);
 
   try {
     const mode = get(modeAtom);
@@ -84,7 +84,7 @@ export const compileAtom = atom(null, async (get, set) => {
 
     if (mode === TRANSLATOR_MODES.TGSL) {
       const tgslCode = get(tgslCodeAtom);
-      const wgslResult = await executeTgslCode(tgslCode, sandboxModules);
+      const wgslResult = await executeTgslCode(tgslCode, sandboxFiles);
       set(wgslCodeAtom, wgslResult);
       const compiledResult = compile(wgslResult, format);
       set(outputAtom, compiledResult);
