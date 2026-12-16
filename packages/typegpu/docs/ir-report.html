@@ -400,9 +400,9 @@
 
         <div class="tiles">
           <div class="tile">
-            <div class="k">Resolve time, 255 functions</div>
-            <div class="v good">−15% / −37%</div>
-            <div class="d">Node / Bun, against main</div>
+            <div class="k">Resolve time</div>
+            <div class="v good">−40% / −64%</div>
+            <div class="d">Node / Bun, 255 functions, against main</div>
           </div>
           <div class="tile">
             <div class="k">Resolve bundle, brotli</div>
@@ -912,7 +912,10 @@
 
         <h2 id="results">Results against main</h2>
         <h3>Resolve time</h3>
-        <p>Interleaved fresh processes, eight rounds, same session. Output is byte-identical.</p>
+        <p>
+          Median time of one <code>tgpu.resolve</code> call. Interleaved fresh processes, eight
+          rounds, same session, main at 26b847dc5. Output is byte-identical.
+        </p>
         <div class="table-wrap">
           <table>
             <thead>
@@ -928,42 +931,48 @@
               <tr>
                 <td>Procedural, 255 functions</td>
                 <td>Node</td>
-                <td class="num">11.90 ms</td>
-                <td class="num">10.10 ms</td>
-                <td class="num good">−15%</td>
+                <td class="num">10.61 ms</td>
+                <td class="num">6.36 ms</td>
+                <td class="num good">−40%</td>
               </tr>
               <tr>
                 <td>Procedural, 255 functions</td>
                 <td>Bun</td>
-                <td class="num">15.18 ms</td>
-                <td class="num">9.64 ms</td>
+                <td class="num">14.56 ms</td>
+                <td class="num">5.20 ms</td>
+                <td class="num good">−64%</td>
+              </tr>
+              <tr>
+                <td>Particles pipeline</td>
+                <td>Node</td>
+                <td class="num">0.263 ms</td>
+                <td class="num">0.166 ms</td>
                 <td class="num good">−37%</td>
               </tr>
               <tr>
                 <td>Particles pipeline</td>
-                <td>Node</td>
-                <td class="num">0.281 ms</td>
-                <td class="num">0.218 ms</td>
-                <td class="num good">−22%</td>
-              </tr>
-              <tr>
-                <td>Particles pipeline</td>
                 <td>Bun</td>
-                <td class="num">0.349 ms</td>
-                <td class="num">0.211 ms</td>
-                <td class="num good">−39%</td>
+                <td class="num">0.337 ms</td>
+                <td class="num">0.127 ms</td>
+                <td class="num good">−62%</td>
               </tr>
               <tr>
                 <td>Allocation, procedural</td>
                 <td>Node</td>
-                <td class="num">28.30 MB</td>
-                <td class="num">25.35 MB</td>
-                <td class="num good">−10%</td>
+                <td class="num">28.38 MB</td>
+                <td class="num">16.59 MB</td>
+                <td class="num good">−42%</td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p>Generation takes about 90% of a resolve and flattening about 10% on both runtimes.</p>
+        <p>
+          Generation takes 87% of a resolve on Node (5.73 of 6.58 ms) and 90% on Bun. Flattening
+          takes the rest. The port alone, before any work on hot paths, was level with main on Node
+          (10.78 against 10.74 ms) and 8% faster on Bun. The gain came from 15 changes to hot paths.
+          Most of them, including everything in step 4, do not depend on the IR and could be applied
+          to main as well.
+        </p>
 
         <h3>Bundle size</h3>
         <p>
