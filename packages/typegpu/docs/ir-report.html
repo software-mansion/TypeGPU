@@ -406,13 +406,13 @@
           </div>
           <div class="tile">
             <div class="k">Resolve bundle, brotli</div>
-            <div class="v warn">+7.2%</div>
-            <div class="d">+5.4 kB, esbuild, against main</div>
+            <div class="v warn">+10.6%</div>
+            <div class="d">+7.9 kB, esbuild, against main</div>
           </div>
           <div class="tile">
             <div class="k">Tests passing</div>
-            <div class="v">__TESTS__</div>
-            <div class="d">__TESTS_D__</div>
+            <div class="v">4,826</div>
+            <div class="d">2 skipped. 4,020 more against the built packages</div>
           </div>
           <div class="tile">
             <div class="k">Stable API diff</div>
@@ -800,6 +800,15 @@
                   </td>
                 </tr>
                 <tr>
+                  <td>The same review again, round 4</td>
+                  <td>
+                    12 more, 1 of them a regression on the default path: a raw function header with
+                    an external array length. The rest need a shared namespace with a prepass, the
+                    internal extension API, or opt-in lowering. All 41 earlier findings stayed
+                    fixed. The differential fuzz, 8,003 shaders by now, never found a difference.
+                  </td>
+                </tr>
+                <tr>
                   <td>Parser fuzzing with Naga on both sides of a round trip</td>
                   <td>4 parser bugs in 15,000 programs.</td>
                 </tr>
@@ -812,7 +821,9 @@
                 </tr>
                 <tr>
                   <td>Differential shader fuzzing against main</td>
-                  <td>1,527 generated shaders, byte-identical output.</td>
+                  <td>
+                    8,003 generated shaders over four rounds, byte-identical output every time.
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -996,54 +1007,57 @@
                 <td>Resolve a lit surface</td>
                 <td>esbuild</td>
                 <td class="num">74,523</td>
-                <td class="num">79,912</td>
-                <td class="num warn">+5,389</td>
-                <td class="num">+11,357</td>
+                <td class="num">82,445</td>
+                <td class="num warn">+7,922</td>
+                <td class="num">+19,344</td>
               </tr>
               <tr>
                 <td>Resolve a lit surface</td>
                 <td>Rolldown</td>
                 <td class="num">43,621</td>
-                <td class="num">49,363</td>
-                <td class="num warn">+5,742</td>
-                <td class="num">+13,808</td>
+                <td class="num">51,887</td>
+                <td class="num warn">+8,266</td>
+                <td class="num">+21,749</td>
               </tr>
               <tr>
                 <td>Data struct</td>
                 <td>esbuild</td>
                 <td class="num">15,722</td>
-                <td class="num">16,229</td>
-                <td class="num">+507</td>
-                <td class="num">+1,430</td>
+                <td class="num">16,693</td>
+                <td class="num">+971</td>
+                <td class="num">+2,811</td>
               </tr>
               <tr>
                 <td>Data struct</td>
                 <td>Rolldown</td>
                 <td class="num">14,659</td>
-                <td class="num">15,174</td>
-                <td class="num">+515</td>
-                <td class="num">+1,521</td>
+                <td class="num">15,703</td>
+                <td class="num">+1,044</td>
+                <td class="num">+3,421</td>
               </tr>
               <tr>
                 <td>All exports</td>
                 <td>esbuild</td>
                 <td class="num">80,963</td>
-                <td class="num">86,407</td>
-                <td class="num warn">+5,444</td>
-                <td class="num">+10,219</td>
+                <td class="num">89,061</td>
+                <td class="num warn">+8,098</td>
+                <td class="num">+18,211</td>
               </tr>
               <tr>
                 <td>All exports</td>
                 <td>Rolldown</td>
                 <td class="num">77,928</td>
-                <td class="num">83,312</td>
-                <td class="num warn">+5,384</td>
-                <td class="num">+9,924</td>
+                <td class="num">85,855</td>
+                <td class="num warn">+7,927</td>
+                <td class="num">+17,866</td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p>Where the 5.4 kB on the resolve path comes from, by marginal brotli cost per module:</p>
+        <p>
+          After the port and a first trim the resolve path was 5.4 kB over main. By marginal brotli
+          cost per module:
+        </p>
         <ul>
           <li>
             The flattener: about 4.3 kB. Roughly 0.8 kB of it only reproduces the old output
@@ -1060,12 +1074,16 @@
           </li>
           <li>Removed string-era code gives back about 1 kB.</li>
         </ul>
+        <p id="bundle-growth">
+          Three rounds of review fixes and the caches from step 4 then added about 2.5 kB. A second
+          trim is in progress.
+        </p>
         <p>
           The generator is the same size as on main. Formatting was a small part of it. Most of it
           interprets the JavaScript AST, checks types and reports errors, and the port kept all of
-          that. A from-scratch generator that drops the snippet layer is where size can come back.
-          Optional pieces cost nothing unless imported: parser about 8.3 kB brotli, JS and WASM
-          compilers about 24.6 kB together behind <code>typegpu/cpu</code>.
+          that. Size comes back only by simplifying that machinery: conversion, call dispatch and
+          the checks around them. Optional pieces cost nothing unless imported: parser about 8.3 kB
+          brotli, JS and WASM compilers about 24.6 kB together behind <code>typegpu/cpu</code>.
         </p>
         <p>
           The repo's per-export tree-shake report went from a median of +13.6% to +4.2% after four
@@ -1432,9 +1450,28 @@
                 <td>
                   Bind group and binding numbers are not kept across sequential resolves that share
                   a namespace. The second resolve references a resource the first one declared and
-                  numbers its own groups from zero.
+                  numbers its own groups from zero, so joined outputs can collide. A fix needs the
+                  flattener to report which attributes it printed and the namespace to keep the
+                  committed numbers.
                 </td>
                 <td>Yes</td>
+              </tr>
+              <tr>
+                <td>Namespaces</td>
+                <td>
+                  Resolving an already emitted pipeline again in a shared namespace takes about 3 µs
+                  against 1.2 µs on main. A third of it builds the catch-all bind group layout,
+                  which main skips and gets wrong.
+                </td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>Generation</td>
+                <td>
+                  The recursion guard compares the slots read so far. A specialization that differs
+                  only in a slot read later is still reported as recursion.
+                </td>
+                <td>No</td>
               </tr>
               <tr>
                 <td>Generation</td>
@@ -1528,7 +1565,15 @@
             </tbody>
           </table>
         </div>
-        __OPEN_REVIEW3__
+        <p>
+          Four independent review rounds confirmed 14, 15, 12 and 12 issues. Every round verified
+          the earlier fixes and then found about as many new problems, always in the same places:
+          resolves that share a namespace or run inside each other, cache hits that skip an effect,
+          and raw WGSL handled as text. Ordinary single resolves were clean from the second round
+          on: generated shaders are byte-identical to main across 8,003 fuzzed programs. Treat the
+          reference implementation as correct for single resolves and pipelines, and as a list of
+          known traps for the rest.
+        </p>
 
         <h2 id="map">Reference map</h2>
         <div class="table-wrap">
