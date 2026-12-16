@@ -9,6 +9,7 @@ import * as wgsir from './index.ts';
 import { rawTokens } from './rawTokens.ts';
 import {
   ClaimedNames,
+  type FlatRecord,
   type FlattenedDeclaration,
   type FlattenResult,
   type FlattenState,
@@ -644,9 +645,17 @@ class WgslFlattener {
   readonly #links: unknown[] = [];
 
   readonly #fixedNames: wgsir.Module['fixedNames'];
+  /** Only when `state.records` is set: the direct dependencies of each declaration on the walk */
+  readonly #deps: wgsir.GlobalDecl[][] | undefined;
+  readonly #records: [wgsir.GlobalDecl | undefined, FlatRecord][] | undefined;
 
   constructor(state: FlattenState, module: wgsir.Module) {
     this.#state = state;
+    if (state.records) {
+      const roots: wgsir.GlobalDecl[] = [];
+      this.#deps = [roots];
+      this.#records = [[undefined, { entry: { name: undefined, code: '' }, deps: roots }]];
+    }
     this.#fixedNames = module.fixedNames;
     if (state.reserved || state.claims.length) {
       this.#claims = new ClaimedNames(
@@ -683,6 +692,9 @@ class WgslFlattener {
     const names = state.names;
     for (const [decl, name] of this.#names) {
       names.set(decl, name);
+    }
+    for (const [decl, record] of this.#records ?? []) {
+      state.records?.set(decl, record);
     }
     this.#claims?.commit();
     if (this.#enabled) {
@@ -865,6 +877,7 @@ class WgslFlattener {
    */
   nameOf(decl: wgsir.GlobalDecl): string {
     const state = this.#state;
+    this.#deps?.at(-1)?.push(decl);
     const known = this.#names.get(decl) ?? state.names.get(decl);
     if (known !== undefined) {
       return known;
@@ -884,6 +897,8 @@ class WgslFlattener {
     let name: string | undefined;
     let code: string;
     let directive = false;
+    const deps: wgsir.GlobalDecl[] | undefined = this.#deps && [];
+    if (deps) this.#deps?.push(deps);
     switch (decl[0]) {
       case wgsir.structKind: {
         name = reserved ?? this.#nameGlobal(decl[1]);
@@ -909,7 +924,10 @@ class WgslFlattener {
           this.#names.set(decl, '');
         }
         code = this.hoistDirectives(this.raw(decl[3]));
-        if (!code) return name ?? '';
+        if (!code) {
+          this.#record(decl, deps, { name, code });
+          return name ?? '';
+        }
         break;
       }
       case wgsir.globalVarKind: {
@@ -967,13 +985,26 @@ class WgslFlattener {
     }
 
     this.#names.set(decl, name ?? '');
+    const entry = { name, code };
     if (directive) {
       // Directives have to come before every declaration, wherever the walk reached them
-      this.declarations.splice(this.#directives++, 0, { name, code });
+      this.declarations.splice(this.#directives++, 0, entry);
     } else {
-      this.declarations.push({ name, code });
+      this.declarations.push(entry);
     }
+    this.#record(decl, deps, entry);
     return name ?? '';
+  }
+
+  #record(
+    decl: wgsir.GlobalDecl,
+    deps: wgsir.GlobalDecl[] | undefined,
+    entry: FlattenedDeclaration,
+  ): void {
+    if (deps) {
+      this.#deps?.pop();
+      this.#records?.push([decl, { entry, deps }]);
+    }
   }
 
   // -------------------------------------------------------------------------------------------

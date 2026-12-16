@@ -13,6 +13,15 @@ export interface FlattenedDeclaration {
   code: string;
 }
 
+/**
+ * A declaration flattened by a state that keeps records (see `FlattenState.records`), with the
+ * global declarations its code references directly, in the order the walk reached them.
+ */
+export interface FlatRecord {
+  readonly entry: FlattenedDeclaration;
+  readonly deps: readonly GlobalDecl[];
+}
+
 export interface FlattenResult {
   /** The whole module in the target language */
   code: string;
@@ -60,6 +69,12 @@ export interface FlattenState {
    * they belong to the enclosing resolution's output, with its bind group indices.
    */
   readonly claims: Claim[];
+  /**
+   * Opt-in (links, `core/resolve/link.ts`): every declaration a successful flattening emitted,
+   * with its direct dependencies. The key `undefined` holds what the roots and the template
+   * referenced, for the last flattening only.
+   */
+  records?: Map<object | undefined, FlatRecord>;
 }
 
 /** The declarations a resolution in progress has reached so far, see `FlattenState.claims` */
