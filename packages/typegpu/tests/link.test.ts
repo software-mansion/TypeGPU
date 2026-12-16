@@ -150,10 +150,19 @@ describe('tgpu.link: projections', () => {
     }
     validateWgsl(linked.code);
 
-    // One catch-all group for the whole link, the same object in every output that uses it
-    expect(outputs[0]?.catchall).toBe(linked.catchall);
-    expect(outputs[2]?.catchall).toBe(linked.catchall);
+    // One catch-all group index and one set of binding numbers for the whole link. An output
+    // gets the bindings it uses: the same object as any output with the same ones.
+    // B uses both uniforms, A only the first
+    expect(outputs[1]?.catchall).toBe(linked.catchall);
+    expect(outputs[1]?.catchall).toBe(linked.output([pipelines[1] as never]).catchall);
+    expect(Object.keys(outputs[0]?.catchall?.[1].layout.entries ?? {})).toEqual(['0']);
     expect(Object.keys(linked.catchall?.[1].layout.entries ?? {})).toEqual(['0', '1']);
+    expect(outputs[2]?.catchall?.[0]).toBe(linked.catchall?.[0]);
+    const ofC = Object.entries(outputs[2]?.catchall?.[1].layout.entries ?? {});
+    expect(ofC.map(([key, entry]) => [key, entry === null])).toEqual([
+      ['0', true],
+      ['1', false],
+    ]);
   });
 
   it('matches a separate resolve when the numbering happens to coincide', ({ root }) => {
@@ -821,8 +830,10 @@ describe('tgpu.linker: the rules together', () => {
         return (second + f32(readFirst()));
       }"
     `);
-    // The catch-all group of an output is the linker's, with everything committed so far
-    expect(after.catchall).toBe(linker.catchall);
+    // The catch-all group of an output holds what the output binds, so it's the same object as
+    // before. The linker's has everything committed so far.
+    expect(after.catchall).toBe(before.catchall);
+    expect(Object.keys(after.catchall?.[1].layout.entries ?? {})).toEqual(['0']);
     expect(Object.keys(linker.catchall?.[1].layout.entries ?? {})).toEqual(['0', '1']);
     validateWgsl(linker.output([readSecond]).code);
   });
@@ -866,11 +877,12 @@ describe('tgpu.link: outputs within the limits each pipeline fits alone', () => 
     return count;
   }
 
-  // algorithms/sort, simulation/fire-text, simple/ripple-cube, ...: the link numbers groups
-  // once for all its items, so a link of more than four layouts hands out @group(4) and up,
-  // even to an output that uses one layout. Such a module compiles, and its pipeline layout
-  // can't be created (maxBindGroups is 4).
-  it.fails('keeps each output within maxBindGroups when no output uses more than one layout', () => {
+  // algorithms/sort, simulation/fire-text, simple/ripple-cube, ...: by default a link gives
+  // every layout an index of its own, so a link of more than four layouts hands out @group(4)
+  // and up, even to an output that uses one layout. Such a module compiles, and its pipeline
+  // layout can't be created (maxBindGroups is 4). With `groupsPer: 'item'`, only the layouts
+  // an item uses together get different indices.
+  it('keeps each output within maxBindGroups when no item uses more than one layout', () => {
     const l0 = tgpu.bindGroupLayout({ v: { uniform: d.f32 } });
     const l1 = tgpu.bindGroupLayout({ v: { uniform: d.f32 } });
     const l2 = tgpu.bindGroupLayout({ v: { uniform: d.f32 } });
@@ -893,20 +905,76 @@ describe('tgpu.link: outputs within the limits each pipeline fits alone', () => 
         const x = l4.$.v;
       }),
     ];
-    const linked = unstable_link(fns);
+    expect(unstable_link(fns).output([fns[4] as never]).usedBindGroupLayouts).toHaveLength(5);
 
+    const linked = unstable_link(fns, { groupsPer: 'item' });
     const last = linked.output([fns[4] as never]);
     validateWgsl(last.code);
-    // Alone, it would be @group(0). Fails: the link gave it @group(4), 5 slots
-    expect(last.usedBindGroupLayouts.length).toBeLessThanOrEqual(4);
+    // The same as alone
+    expect(last.code).toContain('@group(0) @binding(0) var<uniform> v');
+    expect(last.usedBindGroupLayouts).toEqual([l4]);
+    // Two items in one module would put two layouts at the same index
+    expect(() =>
+      linked.output([fns[0] as never, fns[4] as never]),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Bind group layouts 'l0' and 'l4' both have the group index 0 in this link, and cannot be used by the same module. They were numbered for items that don't use both (see 'groupsPer').]`,
+    );
+    expect(() => linked.code).toThrow(/both have the group index 0/);
+  });
+
+  it('numbers the layouts an item uses together apart, and reuses indices across items', ({
+    root,
+  }) => {
+    const shared = tgpu.bindGroupLayout({ s: { uniform: d.f32 } });
+    const onlyA = tgpu.bindGroupLayout({ a: { uniform: d.f32 } });
+    const onlyB = tgpu.bindGroupLayout({ b: { uniform: d.f32 } });
+    const pinned = tgpu.bindGroupLayout({ p: { uniform: d.f32 } }).$idx(1);
+    const auto = root.createUniform(d.f32);
+    const a = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      const x = shared.$.s + onlyA.$.a + auto.$;
+    });
+    const b = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      const x = shared.$.s + onlyB.$.b + pinned.$.p;
+    });
+    const linked = unstable_link([a, b], { groupsPer: 'item' });
+
+    const ofA = linked.output([a]);
+    const ofB = linked.output([b]);
+    // `shared` has one index for the whole link, next to the catch-all group of `a` and the pin
+    // of `b`. `onlyA` and `onlyB` each take what's free in their own item.
+    expect(ofA.catchall?.[0]).toBe(0);
+    expect(ofA.usedBindGroupLayouts[1]).toBe(onlyA);
+    expect(ofA.usedBindGroupLayouts[2]).toBe(shared);
+    expect(ofB.usedBindGroupLayouts[0]).toBe(onlyB);
+    expect(ofB.usedBindGroupLayouts[1]).toBe(pinned);
+    expect(ofB.usedBindGroupLayouts[2]).toBe(shared);
+    expect(ofB.usedBindGroupLayouts).toHaveLength(3);
+    validateWgsl(ofA.code);
+    validateWgsl(ofB.code);
+  });
+
+  it('rejects two layouts with one index that are used together later', () => {
+    const l0 = tgpu.bindGroupLayout({ v: { uniform: d.f32 } }).$name('first');
+    const l1 = tgpu.bindGroupLayout({ w: { uniform: d.f32 } }).$name('second');
+    const useFirst = tgpu.fn([], d.f32)(() => l0.$.v);
+    const useSecond = tgpu.fn([], d.f32)(() => l1.$.w);
+    const useBoth = tgpu.fn([], d.f32)(() => useFirst() + useSecond());
+    const linker = unstable_linker({ groupsPer: 'item' });
+    linker.describe([useFirst]);
+    linker.describe([useSecond]);
+
+    // Both are at index 0, in code that was handed out
+    expect(() => linker.describe([useBoth])).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Bind group layouts 'first' and 'second' were given the group index 0 by earlier requests that didn't use them together. Pin one of them with '.$idx()' before it is first linked.]`,
+    );
+    expect(linker.records.map((r) => r.name)).not.toContain('useBoth');
   });
 
   // tests/log-test (14 guarded pipelines), simple/ripple-cube, rendering/global-illumination:
-  // every output that uses the catch-all group gets the link's whole catch-all layout, with the
-  // automatic bindings of every other item. 13 guarded pipelines, one size uniform each, give
-  // every output 13 uniform buffers visible to compute (maxUniformBuffersPerShaderStage is 12).
-  // Listed as a cost in docs/ir-notes/research/namespaces.md.
-  it.fails('keeps the catch-all layout of each output within the per-stage limits', ({ root }) => {
+  // 13 guarded pipelines have one size uniform each. An output with the link's whole catch-all
+  // layout would have 13 uniform buffers visible to compute (maxUniformBuffersPerShaderStage is
+  // 12). It gets the automatic bindings it uses, at the link's binding numbers.
+  it('keeps the catch-all layout of each output within the per-stage limits', ({ root }) => {
     const pipelines = Array.from({ length: 13 }, () =>
       root.createGuardedComputePipeline(() => {
         'use gpu';
@@ -916,7 +984,8 @@ describe('tgpu.link: outputs within the limits each pipeline fits alone', () => 
 
     const out = linked.output([pipelines[0]?.pipeline as never]);
     validateWgsl(out.code);
-    // Alone, it's 1. Fails: 13
-    expect(computeUniforms(out)).toBeLessThanOrEqual(12);
+    expect(computeUniforms(out)).toBe(1);
+    expect(computeUniforms(linked)).toBe(13);
+    expect(linked.output([pipelines[12]?.pipeline as never]).code).toContain('@binding(12)');
   });
 });

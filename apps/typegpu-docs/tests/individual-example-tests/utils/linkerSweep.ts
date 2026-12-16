@@ -454,6 +454,12 @@ export function runSweep(
         .filter(([, feature]) => root.enabledFeatures.has(feature))
         .map(([ext]) => ext) as never,
     };
+    // For the links of every pipeline of an example (checks 2 to 4). `LINKER_SWEEP_GROUPS=item`
+    // numbers bind groups per pipeline instead of once for the whole link.
+    const shared = {
+      ...options,
+      groupsPer: process.env.LINKER_SWEEP_GROUPS === 'item' ? ('item' as const) : ('link' as const),
+    };
 
     // Check 1: one pipeline, one link
     const check1: (string | undefined)[] = [];
@@ -534,7 +540,7 @@ export function runSweep(
           for (const c of pipes) tgpu.resolve([c.pipeline as never], options);
         });
         const [, linkMs] = timed(() => {
-          const l = unstable_link(pipes.map((c) => c.pipeline) as never, options);
+          const l = unstable_link(pipes.map((c) => c.pipeline) as never, shared);
           for (const c of pipes) l.output([c.pipeline as never]);
         });
         dump.timing = { separateMs, linkMs, pipelines: pipes.length };
@@ -547,7 +553,7 @@ export function runSweep(
     let linked: ReturnType<typeof unstable_link> | undefined;
     const check2: (string | undefined)[] = [];
     try {
-      linked = unstable_link(pipes.map((c) => c.pipeline) as never, options);
+      linked = unstable_link(pipes.map((c) => c.pipeline) as never, shared);
     } catch (error) {
       results.push({ check: 2, ok: false, detail: `link threw: ${String(error)}` });
     }
@@ -656,7 +662,7 @@ export function runSweep(
 
     // Check 4: incremental
     try {
-      const linker = unstable_linker(options);
+      const linker = unstable_linker(shared);
       for (const c of pipes) linker.describe([c.pipeline as never]);
       const recordsBefore = [...linker.records];
       const linkerOutputs = pipes.map((c) => linker.output([c.pipeline as never]));

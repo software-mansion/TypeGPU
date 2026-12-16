@@ -35,6 +35,30 @@ interface TgpuFnNodeData extends THREE.NodeData {
  * once, and installed through one canonical code node, so Three.js puts each of them in the
  * stage exactly once, after its dependencies, whichever node builds it first.
  */
+/**
+ * What Three.js declares at module scope in the shaders it assembles. Not all of it: the names it
+ * numbers (`nodeVar0`, `nodeUniform0`, `nodeVarying0`, `NodeBuffer_1`, ...) can't be listed.
+ */
+const threeNames = [
+  'main',
+  // WGSL
+  'output',
+  'OutputStruct',
+  'varyings',
+  'VaryingsStruct',
+  'object',
+  'objectStruct',
+  'render',
+  'renderStruct',
+  'frame',
+  'frameStruct',
+  'instanceIndex',
+  'vertexIndex',
+  // GLSL
+  'fragColor',
+  'positionLocal',
+];
+
 class StageCatalogue {
   readonly linker: TgpuLinker;
   /**
@@ -48,7 +72,10 @@ class StageCatalogue {
   readonly #bridges = new Map<DeclarationRecord, TSLAccessor<d.AnyWgslData, THREE.Node>>();
 
   constructor(webgl: boolean) {
-    const options = webgl ? { target: glOptions().unstable_target } : {};
+    const options = {
+      reservedNames: threeNames,
+      ...(webgl && { target: glOptions().unstable_target }),
+    };
     this.linker = unstable_linker(options);
     this.analysis = unstable_linker(options);
   }

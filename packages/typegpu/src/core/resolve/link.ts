@@ -23,7 +23,12 @@ import type { WgslEnableExtension } from '../../wgslExtensions.ts';
 import type { TgpuImmediateVar } from '../immediate/immediateVar.ts';
 import type { Configurable, ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import { type BindingTable, catchallOf, numberOnTable } from './bindingTable.ts';
-import { bindingUseProbe, immediateUseProbe, layoutUseProbe } from './bindingUse.ts';
+import {
+  bindingUseProbe,
+  type FixedBindingConfig,
+  immediateUseProbe,
+  layoutUseProbe,
+} from './bindingUse.ts';
 import { replaceExternalsInWgsl } from './externals.ts';
 import {
   collectDeclarations,
@@ -63,6 +68,19 @@ export interface TgpuLinkOptions {
    * @default WGSL
    */
   target?: ShaderTarget | undefined;
+  /**
+   * Which bind group layouts need group indices of their own.
+   * - `'link'`: all of them, so that any set of declarations can go into one module (a host
+   *   that assembles one shader out of what it asks for).
+   * - `'item'`: the ones used by the same item (and the catch-all group, if the item uses it).
+   *   Layouts that no item uses together can share an index, which keeps every item within
+   *   `maxBindGroups`, however many layouts the link has (one module per pipeline). An output
+   *   that brings two such layouts together throws.
+   * @default 'link'
+   */
+  groupsPer?: 'link' | 'item' | undefined;
+  /** Identifiers the host declares itself in the modules it builds out of the records */
+  reservedNames?: Iterable<string> | undefined;
 }
 
 /** A complete, self-contained module produced from a link */
@@ -72,7 +90,10 @@ export interface LinkOutput {
   readonly declarations: readonly DeclarationRecord[];
   /** Indexed by group, with the link's group indices (holes for groups this output doesn't use) */
   readonly usedBindGroupLayouts: TgpuBindGroupLayout[];
-  /** The link's catch-all group (shared by every output that uses it), preceded by its index */
+  /**
+   * The automatic bindings of this output at the link's binding numbers, preceded by the index of
+   * the link's catch-all group. Outputs with the same automatic bindings get the same group.
+   */
   readonly catchall: [number, TgpuBindGroup] | undefined;
   readonly logResources: LogResources | undefined;
   readonly usedImmediate: TgpuImmediateVar | undefined;
@@ -104,7 +125,7 @@ export interface LinkDescription {
   readonly tail: string;
   /** The layouts of the variables that `roots` reach, at the linker's group indices */
   readonly usedBindGroupLayouts: TgpuBindGroupLayout[];
-  /** The linker's catch-all group as of this request, if `roots` reach a variable in it */
+  /** The automatic bindings that `roots` reach, see {@link LinkOutput.catchall} */
   readonly catchall: [number, TgpuBindGroup] | undefined;
 }
 
@@ -266,6 +287,11 @@ interface Requirements {
   readonly logs: LogUse[];
 }
 
+interface Generated {
+  readonly roots: wgsir.GlobalDecl[];
+  readonly probes: ProbeSets;
+}
+
 class LinkerImpl implements TgpuLinker {
   readonly target: ShaderTarget;
   readonly enables: readonly WgslEnableExtension[];
@@ -277,10 +303,8 @@ class LinkerImpl implements TgpuLinker {
   readonly #shared: SharedNames;
   /** The `@group` and `@binding` numbers committed so far */
   #table: BindingTable | undefined;
-  /** The catch-all group, until an automatic binding (or a stage that uses one) is added */
-  #catchall:
-    | { fixed: number; uses: number; group: [number, TgpuBindGroup] | undefined }
-    | undefined;
+  /** Catch-all groups by the automatic bindings they hold, and what makes those visible */
+  readonly #catchalls = new Map<string, [number, TgpuBindGroup] | undefined>();
   /** By declaration, and by the declaration of the module that a target rewrote into it */
   readonly #byId = new Map<object, DeclarationRecord>();
   readonly #order = new Map<DeclarationRecord, number>();
@@ -305,6 +329,9 @@ class LinkerImpl implements TgpuLinker {
     this.enables = [...new Set(options.enableExtensions)];
     this.#namespace = namespace({ names: options.names });
     this.#shared = this.#namespace[$internal].sharedNames as SharedNames;
+    for (const name of options.reservedNames ?? []) {
+      this.#shared.state.takenGlobalNames.add(name);
+    }
   }
 
   /**
@@ -314,7 +341,7 @@ class LinkerImpl implements TgpuLinker {
   #requestItem(
     items: readonly ResolvableObject[],
     request: LinkerRequest | undefined,
-    generated: Map<ResolvableObject, wgsir.GlobalDecl[]>,
+    generated: Map<ResolvableObject, Generated>,
     immediates: Map<object, TgpuImmediateVar>,
   ): SelfResolvable {
     const generating = this.#generating;
@@ -339,7 +366,7 @@ class LinkerImpl implements TgpuLinker {
               };
               collectDeclarations(itemNodes, visit);
               for (const decl of probes.get(explicitRootProbe)) visit(decl);
-              generated.set(item, roots);
+              generated.set(item, { roots, probes });
               nodes.push(...itemNodes);
             }
             return rootsSnippet(
@@ -369,11 +396,11 @@ class LinkerImpl implements TgpuLinker {
   }
 
   /**
-   * The probes of a request without what its module doesn't reach (code that was folded away),
-   * so that only the bindings of declared variables are numbered. Declarations committed
+   * Gives the probes of a request without what its module doesn't reach (code that was folded
+   * away), so that only the bindings of declared variables are numbered. Declarations committed
    * earlier are numbered already.
    */
-  #reached(probes: ProbeSets, module: Omit<wgsir.Module, 'bindings'>): ProbeFrame {
+  #reached(module: Omit<wgsir.Module, 'bindings'>): (probes: ProbeSets) => ProbeFrame {
     const seen = new Set<unknown>();
     const stack: unknown[] = [module.roots, module.template];
     while (stack.length > 0) {
@@ -385,18 +412,20 @@ class LinkerImpl implements TgpuLinker {
     // What has a number already is passed on: a pin is checked against it, and a binding
     // becomes visible to the stage that uses it now
     const table = this.#table;
-    const reached = new ProbeFrame();
-    for (const layout of probes.get(layoutUseProbe)) {
-      if (seen.has(layoutGroups.get(layout)) || table?.groups.has(layout)) {
-        reached.report(layoutUseProbe, layout);
+    return (probes) => {
+      const reached = new ProbeFrame();
+      for (const layout of probes.get(layoutUseProbe)) {
+        if (seen.has(layoutGroups.get(layout)) || table?.groups.has(layout)) {
+          reached.report(layoutUseProbe, layout);
+        }
       }
-    }
-    for (const use of probes.get(bindingUseProbe)) {
-      if (seen.has(use.binding.attribute) || table?.fixed.has(use.binding)) {
-        reached.report(bindingUseProbe, use);
+      for (const use of probes.get(bindingUseProbe)) {
+        if (seen.has(use.binding.attribute) || table?.fixed.has(use.binding)) {
+          reached.report(bindingUseProbe, use);
+        }
       }
-    }
-    return reached;
+      return reached;
+    };
   }
 
   describe(items: readonly ResolvableObject[], request?: LinkerRequest): LinkDescription {
@@ -409,7 +438,7 @@ class LinkerImpl implements TgpuLinker {
 
     let root = tryFindRoot([...items, ...Object.values(request?.externals ?? {})]);
     this.#assertRoot(root);
-    const generated = new Map<ResolvableObject, wgsir.GlobalDecl[]>();
+    const generated = new Map<ResolvableObject, Generated>();
     const immediates = new Map<object, TgpuImmediateVar>();
     let numbered: BindingTable | undefined;
     let reported: ProbeSets = new ProbeFrame();
@@ -434,7 +463,18 @@ class LinkerImpl implements TgpuLinker {
         // Resources captured by code aren't among the items
         root ??= tryFindRoot([...probes.get(bindingUseProbe)].map((use) => use.binding.resource));
         this.#assertRoot(root);
-        const numbering = numberOnTable(this.#reached(probes, module), this.#table);
+        const reached = this.#reached(module);
+        const all = reached(probes);
+        const numbering = numberOnTable(
+          all,
+          this.#table,
+          options.groupsPer === 'item'
+            ? // A template can reference anything, so it makes one module out of the request
+              request
+              ? [all]
+              : [...generated.values()].map((item) => reached(item.probes))
+            : undefined,
+        );
         numbered = numbering.table;
         // The link reports what its records need itself
         return { bindings: numbering.bindings, usedBindGroupLayouts: [], catchall: undefined };
@@ -523,7 +563,7 @@ class LinkerImpl implements TgpuLinker {
         }
       }
     }
-    for (const [item, roots] of generated) this.#items.set(item, roots);
+    for (const [item, { roots }] of generated) this.#items.set(item, roots);
     for (const [decl, immediate] of immediates) this.#immediates.set(decl, immediate);
     for (const use of reported.get(logUseProbe)) {
       if (use.decl) this.#logs.set(use.decl, use);
@@ -537,15 +577,21 @@ class LinkerImpl implements TgpuLinker {
         outer.report(explicitRootProbe, record.id as wgsir.GlobalDecl);
       }
     }
-    const first = items[0] && generated.get(items[0])?.[0];
-    const needs = this.#requirementsOf(this.#closureOf(roots));
+    const first = items[0] && generated.get(items[0])?.roots[0];
+    // Read off on demand: a host that binds nothing itself never asks
+    let needs: Requirements | undefined;
+    const requirements = () => (needs ??= this.#requirementsOf(this.#closureOf(roots)));
     return {
       entry: first && byId.get(first),
       roots,
       fresh,
       tail,
-      usedBindGroupLayouts: needs.usedBindGroupLayouts,
-      catchall: needs.catchall,
+      get usedBindGroupLayouts() {
+        return requirements().usedBindGroupLayouts;
+      },
+      get catchall() {
+        return requirements().catchall;
+      },
     };
   }
 
@@ -583,15 +629,43 @@ class LinkerImpl implements TgpuLinker {
     let catchall: [number, TgpuBindGroup] | undefined;
     if (table) {
       for (const [key, idx] of table.groups) {
-        if (key === catchallGroup) {
-          if (attributes.has(catchallGroup)) catchall = this.catchall;
-        } else if (attributes.has(layoutGroups.get(key as TgpuBindGroupLayout))) {
-          usedBindGroupLayouts[idx] = key as TgpuBindGroupLayout;
+        if (!attributes.has(key === catchallGroup ? key : layoutGroups.get(key as never))) {
+          continue;
         }
+        if (key === catchallGroup) {
+          catchall = this.#catchallOf((binding) => attributes.has(binding.attribute));
+        }
+        const layout = key === catchallGroup ? catchall?.[1].layout : key;
+        const other = usedBindGroupLayouts[idx];
+        if (other !== undefined) {
+          // Only with `groupsPer: 'item'`
+          throw new Error(
+            `Bind group layouts '${getName(other) ?? '<unnamed>'}' and '${getName(layout) ?? '<unnamed>'}' both have the group index ${idx} in this link, and cannot be used by the same module. They were numbered for items that don't use both (see 'groupsPer').`,
+          );
+        }
+        usedBindGroupLayouts[idx] = layout as TgpuBindGroupLayout;
       }
     }
-    if (catchall) usedBindGroupLayouts[catchall[0]] = catchall[1].layout;
     return { usedBindGroupLayouts, catchall, immediates, logs };
+  }
+
+  /** The same group object for as long as its bindings and their visibility stay the same */
+  #catchallOf(
+    include?: (binding: FixedBindingConfig) => boolean,
+  ): [number, TgpuBindGroup] | undefined {
+    const table = this.#table;
+    if (!table) return undefined;
+    let key = '';
+    for (const [binding, idx] of table.fixed) {
+      if (include && !include(binding)) continue;
+      let uses = 0;
+      for (const use of table.uses) if (use.binding === binding) uses++;
+      key += `${idx}:${uses},`;
+    }
+    if (!this.#catchalls.has(key)) {
+      this.#catchalls.set(key, key === '' ? undefined : catchallOf(table, this.#root, include));
+    }
+    return this.#catchalls.get(key);
   }
 
   output(roots: readonly LinkRoot[]): LinkOutput {
@@ -663,17 +737,8 @@ class LinkerImpl implements TgpuLinker {
     return layouts;
   }
 
-  /** The same group object for as long as its bindings and their visibility stay the same */
   get catchall(): [number, TgpuBindGroup] | undefined {
-    const table = this.#table;
-    if (!table) return undefined;
-    const kept = this.#catchall;
-    if (kept && kept.fixed === table.fixed.size && kept.uses === table.uses.length) {
-      return kept.group;
-    }
-    const group = catchallOf(table, this.#root);
-    this.#catchall = { fixed: table.fixed.size, uses: table.uses.length, group };
-    return group;
+    return this.#catchallOf();
   }
 }
 

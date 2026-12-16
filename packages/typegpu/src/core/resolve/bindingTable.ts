@@ -5,6 +5,7 @@ import {
   type TgpuBindGroup,
   TgpuBindGroupImpl,
   type TgpuBindGroupLayout,
+  type TgpuLayoutEntry,
 } from '../../tgpuBindGroupLayout.ts';
 import type * as wgsir from '../../wgsir/index.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
@@ -31,68 +32,100 @@ export interface BindingTable {
   readonly uses: readonly BindingUse[];
 }
 
+type GroupKey = TgpuBindGroupLayout | wgsir.GroupAttributeNode;
+
+function describeGroup(key: GroupKey): string {
+  return key === catchallGroup ? 'the catch-all group' : (getName(key) ?? '<unnamed>');
+}
+
 /**
  * Numbers the bind groups and automatic bindings that `probes` report. Explicit `$idx` pins
  * come first, then the catch-all group, then the remaining layouts in the order they were
- * first used, each taking the lowest free index. Everything in `committed` keeps its number:
- * a pin that conflicts with a committed number throws, and nothing is committed by this
- * function (the caller keeps the returned table if what it generated is published).
+ * first used, each taking the lowest index that's free among the groups it's used together with.
+ * Everything in `committed` keeps its number: a pin that conflicts with a committed number
+ * throws, and nothing is committed by this function (the caller keeps the returned table if what
+ * it generated is published).
+ *
+ * Without `modules`, every group of the table is used together with every other (one module can
+ * hold all of them). With it, only the groups that one of the modules uses are: groups that
+ * never meet can share an index, which keeps each module within `maxBindGroups`.
  */
-export function numberOnTable(probes: ProbeSets, committed?: BindingTable) {
-  const groups = new Map(committed?.groups);
+export function numberOnTable(
+  probes: ProbeSets,
+  committed?: BindingTable,
+  modules?: readonly ProbeSets[],
+) {
+  const groups = new Map<GroupKey, number>(committed?.groups);
   const fixed = new Map(committed?.fixed);
   const ownUses = probes.get(bindingUseProbe);
   const uses = committed ? [...committed.uses] : [];
   for (const use of ownUses) {
     if (!uses.includes(use)) uses.push(use);
   }
+  for (const use of ownUses) {
+    if (!fixed.has(use.binding)) fixed.set(use.binding, fixed.size);
+  }
   const usedLayouts = probes.get(layoutUseProbe);
-  const taken = new Set(groups.values());
+
+  const together: Set<GroupKey>[] = modules
+    ? modules.map((module) => {
+        const set = new Set<GroupKey>(module.get(layoutUseProbe));
+        if (module.get(bindingUseProbe).size > 0) set.add(catchallGroup);
+        return set;
+      })
+    : [new Set([...groups.keys(), ...usedLayouts, ...(fixed.size > 0 ? [catchallGroup] : [])])];
+  const number = (key: GroupKey) => {
+    const taken = new Set<number>();
+    for (const set of together) {
+      if (!set.has(key)) continue;
+      for (const other of set) {
+        const idx = groups.get(other);
+        if (idx !== undefined) taken.add(idx);
+      }
+    }
+    let idx = 0;
+    while (taken.has(idx)) idx++;
+    groups.set(key, idx);
+  };
 
   for (const layout of usedLayouts) {
     if (layout.index === undefined) {
       continue;
     }
     const known = groups.get(layout);
-    if (known !== undefined) {
-      if (known !== layout.index) {
-        throw new Error(
-          `Bind group layout '${getName(layout) ?? '<unnamed>'}' already has the group index ${known} in this link, it cannot be moved to ${layout.index} (set with '.$idx()').`,
-        );
-      }
-      continue;
-    }
-    if (taken.has(layout.index)) {
-      // In a link, the other one may be the catch-all group, numbered by earlier code
-      let other = 'the catch-all group';
-      for (const [key, idx] of groups) {
-        if (idx === layout.index && key !== catchallGroup) other = getName(key) ?? '<unnamed>';
-      }
+    if (known !== undefined && known !== layout.index) {
       throw new Error(
-        `Bind group layouts '${other}' and '${getName(layout) ?? '<unnamed>'}' are both used by the shader, and both have the group index ${layout.index} (set with '.$idx()').`,
+        `Bind group layout '${getName(layout) ?? '<unnamed>'}' already has the group index ${known} in this link, it cannot be moved to ${layout.index} (set with '.$idx()').`,
       );
     }
     groups.set(layout, layout.index);
-    taken.add(layout.index);
-  }
-
-  let next = 0;
-  const nextFree = () => {
-    while (taken.has(next)) next++;
-    taken.add(next);
-    return next;
-  };
-
-  for (const use of ownUses) {
-    if (!fixed.has(use.binding)) fixed.set(use.binding, fixed.size);
   }
   // Retrieving the catch-all binding index first, because it's inherently
   // the least swapped bind group (fixed and cannot be swapped).
   if (fixed.size > 0 && !groups.has(catchallGroup)) {
-    groups.set(catchallGroup, nextFree());
+    number(catchallGroup);
   }
   for (const layout of usedLayouts) {
-    if (!groups.has(layout)) groups.set(layout, nextFree());
+    if (!groups.has(layout)) number(layout);
+  }
+  for (const set of together) {
+    const byIndex = new Map<number, GroupKey>();
+    for (const key of set) {
+      const idx = groups.get(key);
+      if (idx === undefined) continue;
+      const other = byIndex.get(idx);
+      if (other !== undefined) {
+        const pinned =
+          (other as TgpuBindGroupLayout).index !== undefined ||
+          (key as TgpuBindGroupLayout).index !== undefined;
+        throw new Error(
+          pinned
+            ? `Bind group layouts '${describeGroup(other)}' and '${describeGroup(key)}' are both used by the shader, and both have the group index ${idx} (set with '.$idx()').`
+            : `Bind group layouts '${describeGroup(other)}' and '${describeGroup(key)}' were given the group index ${idx} by earlier requests that didn't use them together. Pin one of them with '.$idx()' before it is first linked.`,
+        );
+      }
+      byIndex.set(idx, key);
+    }
   }
 
   // Bind group indices are only known now. The attributes of the variables stay as they are
@@ -120,30 +153,38 @@ export function numberOnTable(probes: ProbeSets, committed?: BindingTable) {
   return { bindings, table };
 }
 
-/** The catch-all group of `table`: every automatic binding, visible to the stages that use it */
+/**
+ * The catch-all group of `table`, with the automatic bindings that `include` accepts (all of
+ * them by default) at the binding numbers of the table, visible to the stages that use them
+ */
 export function catchallOf(
   table: BindingTable,
   root: ExperimentalTgpuRoot | undefined,
+  include: (binding: FixedBindingConfig) => boolean = () => true,
 ): [number, TgpuBindGroup] | undefined {
   const idx = table.groups.get(catchallGroup);
   if (idx === undefined) {
     return undefined;
   }
-  const layout = bindGroupLayout(
-    Object.fromEntries(
-      [...table.fixed].map(([binding, i]) => [String(i), layoutEntryForUses(binding, table.uses)]),
-    ),
-  );
+  const entries: Record<string, TgpuLayoutEntry | null> = {};
+  // oxlint-disable-next-line typescript/no-explicit-any -- it's fine
+  const resources: Record<string, any> = {};
+  let skipped: string[] = [];
+  for (const [binding, i] of table.fixed) {
+    if (!include(binding)) {
+      skipped.push(String(i));
+      continue;
+    }
+    // The bindings in between keep their numbers free
+    for (const key of skipped) entries[key] = null;
+    skipped = [];
+    entries[String(i)] = layoutEntryForUses(binding, table.uses);
+    resources[String(i)] = binding.resource;
+  }
+  const layout = bindGroupLayout(entries);
   return [
     idx,
-    new TgpuBindGroupImpl(
-      // Undefined only without a root, where the group is never unwrapped
-      root as ExperimentalTgpuRoot,
-      layout,
-      Object.fromEntries(
-        // oxlint-disable-next-line typescript/no-explicit-any -- it's fine
-        [...table.fixed].map(([binding, i]) => [String(i), binding.resource] as [string, any]),
-      ),
-    ),
+    // The root is undefined only without one, where the group is never unwrapped
+    new TgpuBindGroupImpl(root as ExperimentalTgpuRoot, layout, resources),
   ];
 }
