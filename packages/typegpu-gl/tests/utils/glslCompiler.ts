@@ -1,0 +1,153 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect } from 'vitest';
+import { resolveGlsl as resolveGlslImpl, type GlslStages } from '../../src/index.ts';
+import { GLSL_HEADER } from '../../src/glsl/stages.ts';
+
+/**
+ * Every piece of GLSL the tests produce is compiled (and pairs of stages linked) by a real
+ * WebGL 2 implementation: Chromium's headless shell, through ANGLE on SwiftShader. Snapshots
+ * alone can't tell valid GLSL from invalid GLSL.
+ */
+
+interface Recorded {
+  test: string;
+  /** A pair of stages, or stage-less declarations (compiled as a fragment shader) */
+  vertex?: string | undefined;
+  fragment?: string | undefined;
+  declarations?: string | undefined;
+}
+
+const recorded: Recorded[] = [];
+const skipped = new Set<string>();
+
+function currentTest(): string {
+  return expect.getState().currentTestName ?? '<outside of a test>';
+}
+
+export function recordStages(vertex: string | undefined, fragment: string | undefined) {
+  recorded.push({ test: currentTest(), vertex, fragment });
+}
+
+export function recordDeclarations(code: string) {
+  recorded.push({ test: currentTest(), declarations: code });
+}
+
+/** For tests whose GLSL refers to things declared elsewhere (e.g. raw code snippets) */
+export function skipGlslCompilation() {
+  skipped.add(currentTest());
+}
+
+/** `resolveGlsl` that also compiles what it returns */
+export function resolveGlsl(...args: Parameters<typeof resolveGlslImpl>): GlslStages {
+  const stages = resolveGlslImpl(...args);
+  recordStages(stages.vertex, stages.fragment);
+  return stages;
+}
+
+/** The headless shell that Playwright installs, or one given through `CHROME_HEADLESS_SHELL` */
+function findHeadlessShell(): string | undefined {
+  if (process.env.CHROME_HEADLESS_SHELL) {
+    return process.env.CHROME_HEADLESS_SHELL;
+  }
+  const caches = [
+    join(homedir(), 'Library/Caches/ms-playwright'),
+    join(homedir(), '.cache/ms-playwright'),
+  ];
+  for (const cache of caches) {
+    if (!existsSync(cache)) continue;
+    const versions = readdirSync(cache)
+      .filter((dir) => dir.startsWith('chromium_headless_shell-'))
+      .sort()
+      .reverse();
+    for (const version of versions) {
+      for (const platform of readdirSync(join(cache, version))) {
+        const binary = join(cache, version, platform, 'chrome-headless-shell');
+        if (existsSync(binary)) return binary;
+      }
+    }
+  }
+  return undefined;
+}
+
+const page = (shaders: unknown) => `<!doctype html><html><body><script>
+const shaders = ${JSON.stringify(shaders).replaceAll('</', '<\\/')};
+const gl = new OffscreenCanvas(1, 1).getContext('webgl2');
+function compile(type, source) {
+  const shader = gl.createShader(type);
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  const ok = gl.getShaderParameter(shader, gl.COMPILE_STATUS);
+  return { shader, error: ok ? undefined : gl.getShaderInfoLog(shader) };
+}
+const results = shaders.map(({ vertex, fragment }) => {
+  const errors = [];
+  const v = vertex && compile(gl.VERTEX_SHADER, vertex);
+  const f = fragment && compile(gl.FRAGMENT_SHADER, fragment);
+  if (v && v.error) errors.push('vertex: ' + v.error);
+  if (f && f.error) errors.push('fragment: ' + f.error);
+  if (v && f && errors.length === 0) {
+    const program = gl.createProgram();
+    gl.attachShader(program, v.shader);
+    gl.attachShader(program, f.shader);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) errors.push('link: ' + gl.getProgramInfoLog(program));
+  }
+  return errors;
+});
+document.body.textContent = JSON.stringify(gl ? results : 'no webgl2');
+</script></body></html>`;
+
+export interface CompilationFailure {
+  test: string;
+  errors: string[];
+  source: string;
+}
+
+/**
+ * Compiles everything recorded so far, and forgets it. Returns `undefined` when there's no
+ * WebGL 2 implementation to compile with.
+ */
+export function compileRecorded(): CompilationFailure[] | undefined {
+  const binary = findHeadlessShell();
+  const batch = recorded.splice(0).filter((entry) => !skipped.has(entry.test));
+  if (binary === undefined || batch.length === 0) {
+    return binary === undefined ? undefined : [];
+  }
+
+  const shaders = batch.map((entry) => {
+    if (entry.declarations === undefined) {
+      return { vertex: entry.vertex, fragment: entry.fragment };
+    }
+    // Declarations alone are put in a fragment shader. A user function can be called `main` in
+    // a stage-less resolution, so it's renamed out of the way of the shader's own `main()`.
+    const declarations = entry.declarations.replaceAll(/\bmain\b/g, 'main_');
+    return { fragment: `${GLSL_HEADER}${declarations}\n\nvoid main() {}` };
+  });
+
+  const dir = mkdtempSync(join(tmpdir(), 'typegpu-gl-'));
+  try {
+    const file = join(dir, 'compile.html');
+    writeFileSync(file, page(shaders));
+    const dom = execFileSync(
+      binary,
+      ['--headless', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--dump-dom', `file://${file}`],
+      { encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    const json = dom.slice(dom.indexOf('<body>') + 6, dom.lastIndexOf('</body>')).trim();
+    const results = JSON.parse(json.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&'));
+    if (!Array.isArray(results)) {
+      return undefined;
+    }
+    return batch.flatMap((entry, i) => {
+      const errors = results[i] as string[];
+      if (errors.length === 0) return [];
+      const shader = shaders[i] as { vertex?: string; fragment?: string };
+      return [{ test: entry.test, errors, source: [shader.vertex, shader.fragment].filter(Boolean).join('\n// ---\n') }];
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}

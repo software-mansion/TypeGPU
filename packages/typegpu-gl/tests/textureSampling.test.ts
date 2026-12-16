@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { dualGlOptions } from '@typegpu/gl';
+import { resolveGlsl } from './utils/glslCompiler.ts';
 import { it } from 'typegpu-testing-utility';
 
 describe('bind group layouts', () => {
@@ -28,9 +28,8 @@ describe('bind group layouts', () => {
 
   it('resolves a laid-out texture and sampler to GLSL', ({ root }) => {
     const pipeline = createPipeline(root);
-    const options = dualGlOptions();
 
-    expect(tgpu.resolve([pipeline], options.vertex)).toMatchInlineSnapshot(`
+    expect(resolveGlsl([pipeline]).vertex).toMatchInlineSnapshot(`
       "out vec2 vary_uv;
 
       void main() {
@@ -57,7 +56,7 @@ describe('bind group layouts', () => {
 
       "
     `);
-    expect(tgpu.resolve([pipeline], options.fragment)).toMatchInlineSnapshot(`
+    expect(resolveGlsl([pipeline]).fragment).toMatchInlineSnapshot(`
       "
 
       uniform sampler2D uTexture;
@@ -150,9 +149,8 @@ describe('fixed resources', () => {
 
   it('resolves a fixed texture and sampler to GLSL', ({ root }) => {
     const pipeline = createPipeline(root);
-    const options = dualGlOptions();
 
-    expect(tgpu.resolve([pipeline], options.vertex)).toMatchInlineSnapshot(`
+    expect(resolveGlsl([pipeline]).vertex).toMatchInlineSnapshot(`
       "out vec2 vary_uv;
 
       void main() {
@@ -173,7 +171,7 @@ describe('fixed resources', () => {
 
       "
     `);
-    expect(tgpu.resolve([pipeline], options.fragment)).toMatchInlineSnapshot(`
+    expect(resolveGlsl([pipeline]).fragment).toMatchInlineSnapshot(`
       "
 
       uniform sampler2D view;

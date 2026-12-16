@@ -337,7 +337,7 @@ table.set('bitcast', (fl, type, args) => {
   if (from === wgsir.u32 && to === wgsir.f32) return `uintBitsToFloat(${code})`;
   if (from === wgsir.i32 && to === wgsir.f32) return `intBitsToFloat(${code})`;
   // Converting between int and uint keeps the bits as they are
-  if ((from === wgsir.i32 || from === wgsir.abstractInt) && to === wgsir.u32) return `${fl.typeName(type)}(${code})`;
+  if (from === wgsir.i32 && to === wgsir.u32) return `${fl.typeName(type)}(${code})`;
   if (from === wgsir.u32 && to === wgsir.i32) return `${fl.typeName(type)}(${code})`;
   return unsupported('bitcast between types of different sizes');
 });

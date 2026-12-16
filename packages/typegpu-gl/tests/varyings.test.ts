@@ -7,10 +7,9 @@ function resolveBothStages(
   vertex: Parameters<typeof tgpu.resolve>[0][number],
   fragment: Parameters<typeof tgpu.resolve>[0][number],
 ) {
-  const options = dualGlOptions();
   return {
-    vertex: tgpu.resolve([vertex, fragment], options.vertex),
-    fragment: tgpu.resolve([vertex, fragment], options.fragment),
+    vertex: resolveGlsl([vertex, fragment]).vertex,
+    fragment: resolveGlsl([vertex, fragment]).fragment,
   };
 }
 

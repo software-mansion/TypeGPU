@@ -1,6 +1,7 @@
 import { describe, expect, vi } from 'vitest';
 import { tgpu, d } from 'typegpu';
-import { dualGlOptions, glOptions, initWithGL } from '@typegpu/gl';
+import { glOptions, initWithGL } from '@typegpu/gl';
+import { resolveGlsl } from './utils/glslCompiler.ts';
 import { it } from './utils/extendedTest.ts';
 
 describe('TgpuRootWebGL - createUniform', () => {
@@ -152,9 +153,7 @@ describe('GlslGenerator - uniform resolution', () => {
       return timeAlias.$ * time;
     }
 
-    const options = dualGlOptions();
-
-    expect(tgpu.resolve([vertexHelper], { ...options.vertex })).toMatchInlineSnapshot(`
+    expect(tgpu.resolve([vertexHelper], glOptions())).toMatchInlineSnapshot(`
       "uniform float time;
 
       float vertexHelper() {
@@ -162,7 +161,7 @@ describe('GlslGenerator - uniform resolution', () => {
       }"
     `);
 
-    expect(tgpu.resolve([fragmentHelper], { ...options.fragment })).toMatchInlineSnapshot(`
+    expect(tgpu.resolve([fragmentHelper], glOptions())).toMatchInlineSnapshot(`
       "uniform float time;
 
       float fragmentHelper() {

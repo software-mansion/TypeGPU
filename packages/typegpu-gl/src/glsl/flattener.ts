@@ -485,7 +485,7 @@ export class GlslFlattener {
         // GLSL has no predeclared result structs, so they're declared like any other struct
         return this.typeName(type[1] as wgsir.TypeNode);
       case wgsir.arrayKind:
-        return `${this.typeName(this.#arrayElement(type as wgsir.ArrayTypeNode))}[${type[2]}]`;
+        return `${this.#elementTypeName(type as wgsir.ArrayTypeNode)}[${type[2]}]`;
       case wgsir.externalNameKind:
         return type[1] as string;
       case wgsir.texture2dKind:
@@ -512,22 +512,35 @@ export class GlslFlattener {
     return unsupported(`the type '${describeType(type)}'`);
   }
 
-  #arrayElement(type: wgsir.ArrayTypeNode): wgsir.TypeNode {
+  /**
+   * GLSL ES 3.00 only has one-dimensional arrays, so arrays that are elements of other arrays are
+   * wrapped in a struct with a single member, `v`. Indexing into an array of arrays appends `.v`
+   * right away (see `expr`), so everywhere else arrays are plain, and only constructors of arrays
+   * of arrays deal with the wrapper.
+   */
+  #elementTypeName(type: wgsir.ArrayTypeNode): string {
     if (type[2] === 0) {
       unsupported('runtime-sized arrays');
     }
     const element = type[1];
-    if (typeof element === 'object' && element[0] === wgsir.arrayKind) {
-      unsupported('arrays of arrays', 'GLSL ES 3.00 only has one-dimensional arrays');
+    if (typeof element !== 'object' || element[0] !== wgsir.arrayKind) {
+      return this.typeName(element);
     }
-    return element;
+    return this.nameOf(this.#arrayWrapper(element as wgsir.ArrayTypeNode));
+  }
+
+  #arrayWrapper(array: wgsir.ArrayTypeNode): Helper {
+    const inner = this.typeName(array);
+    return this.helper(`array:${inner}`, () => {
+      const hint = `${this.#elementTypeName(array).replace(/\W/g, '')}_array${array[2]}`;
+      return new Helper(hint, (name, fl) => `struct ${name} {\n  ${fl.declarator(array, 'v')};\n};`);
+    });
   }
 
   /** `T name`, or `T name[N]` for arrays */
   declarator(type: wgsir.TypeNode, name: string): string {
     if (typeof type === 'object' && type[0] === wgsir.arrayKind) {
-      const element = this.#arrayElement(type as wgsir.ArrayTypeNode);
-      return `${this.typeName(element)} ${name}[${type[2]}]`;
+      return `${this.#elementTypeName(type as wgsir.ArrayTypeNode)} ${name}[${type[2]}]`;
     }
     return `${this.typeName(type)} ${name}`;
   }
@@ -559,7 +572,11 @@ export class GlslFlattener {
       return `${this.typeName(type)}(0)`;
     }
     if (kind === wgsir.arrayKind) {
-      const zero = this.zeroValue(type[1] as wgsir.TypeNode);
+      const element = type[1] as wgsir.TypeNode;
+      let zero = this.zeroValue(element);
+      if (typeof element === 'object' && element[0] === wgsir.arrayKind) {
+        zero = `${this.nameOf(this.#arrayWrapper(element as wgsir.ArrayTypeNode))}(${zero})`;
+      }
       return `${this.typeName(type)}(${Array.from({ length: type[2] as number }, () => zero).join(', ')})`;
     }
     if (kind === wgsir.structKind || kind === wgsir.intrinsicTypeKind) {
@@ -647,11 +664,14 @@ export class GlslFlattener {
    */
   #uniformLeaves(type: wgsir.TypeNode, path: string, offset: number): UniformLeaf[] {
     if (typeof type === 'object' && type[0] === wgsir.arrayKind) {
-      const element = this.#arrayElement(type as wgsir.ArrayTypeNode);
+      const element = type[1] as wgsir.TypeNode;
       const stride = roundUp(sizeOf(element), alignOf(element));
+      const wrapped = typeof element === 'object' && element[0] === wgsir.arrayKind ? '.v' : '';
       const leaves: UniformLeaf[] = [];
       for (let i = 0; i < (type[2] as number); i++) {
-        leaves.push(...this.#uniformLeaves(element, `${path}[${i}]`, offset + i * stride));
+        leaves.push(
+          ...this.#uniformLeaves(element, `${path}[${i}]${wrapped}`, offset + i * stride),
+        );
       }
       return leaves;
     }
@@ -827,11 +847,17 @@ export class GlslFlattener {
         const type = statement[1];
         const init = statement[3];
         if (typeof type === 'object' && type[0] === wgsir.ptrKind) {
-          // GLSL has no pointers, so the pointer becomes an alias: every use of it is replaced
-          // with what it points to.
           if (init === undefined) {
             throw new Error('Internal error, a pointer without an initializer.');
           }
+          const addressSpace = type[1];
+          if (addressSpace === 'uniform' || addressSpace === 'handle') {
+            // Nothing can change read-only memory, so a copy is as good as the pointer
+            const initCode = this.expr(init);
+            return `${pre}${this.declarator(type[2], this.#nameLocal(statement, statement[2]))} = ${initCode};`;
+          }
+          // GLSL has no pointers, so the pointer becomes an alias: every use of it is replaced
+          // with what it points to.
           this.#localNames.set(statement, this.#alias(init));
           return '';
         }
@@ -840,10 +866,7 @@ export class GlslFlattener {
         }
         const initCode = this.expr(init, type);
         const name = this.#nameLocal(statement, statement[2]);
-        // A WGSL `const` is a constant expression, and so is the GLSL one. `let` can't become
-        // `const` though, its initializer could call user functions.
-        const keyword = statement[0] === wgsir.constKind ? 'const ' : '';
-        return `${pre}${keyword}${this.declarator(type, name)} = ${initCode};`;
+        return `${pre}${this.declarator(type, name)} = ${initCode};`;
       }
 
       case wgsir.blockKind: {
@@ -1073,8 +1096,12 @@ export class GlslFlattener {
       case wgsir.swizzleKind:
         return `${this.expr(expr[2])}.${expr[3]}`;
 
-      case wgsir.indexKind:
-        return `${this.expr(expr[2])}[${this.expr(expr[3])}]`;
+      case wgsir.indexKind: {
+        const element = expr[1];
+        // Arrays in arrays are wrapped in a struct, see `#elementTypeName`
+        const wrapped = typeof element === 'object' && element[0] === wgsir.arrayKind ? '.v' : '';
+        return `${this.expr(expr[2])}[${this.expr(expr[3])}]${wrapped}`;
+      }
 
       // Pointers are lowered to `inout` parameters and aliases, so taking an address and
       // dereferencing are no-ops
@@ -1122,7 +1149,8 @@ export class GlslFlattener {
     const args = expr[2];
     if (isAbstract(type)) {
       const scalar = expected === undefined ? undefined : wgsir.getScalarBasis(expected);
-      type = withScalar(type, scalar ?? (wgsir.getScalarBasis(type) === wgsir.abstractInt ? wgsir.i32 : wgsir.f32));
+      const abstract = wgsir.isVectorType(type) ? type[1] : type;
+      type = withScalar(type, scalar ?? (abstract === wgsir.abstractInt ? wgsir.i32 : wgsir.f32));
     }
     if (args.length === 0) {
       return this.zeroValue(type);
@@ -1131,9 +1159,13 @@ export class GlslFlattener {
     // convert whatever they get
     const struct = structOf(type);
     const element = typeof type === 'object' && type[0] === wgsir.arrayKind ? type[1] : undefined;
-    const list = args.map((arg, i) =>
+    let list = args.map((arg, i) =>
       this.expr(arg, struct ? struct[2][i]?.[1] : (element as wgsir.TypeNode | undefined)),
     );
+    if (typeof element === 'object' && element[0] === wgsir.arrayKind) {
+      const wrapper = this.nameOf(this.#arrayWrapper(element as wgsir.ArrayTypeNode));
+      list = list.map((arg) => `${wrapper}(${arg})`);
+    }
     return `${this.typeName(type)}(${list.join(', ')})`;
   }
 

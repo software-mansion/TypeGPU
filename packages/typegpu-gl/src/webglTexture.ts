@@ -7,7 +7,7 @@ import {
 } from 'typegpu';
 import { getName, makeDereferenceable, makeResolvable, setName, snip } from 'typegpu/~internal';
 import { WebGLFallbackUnsupportedError } from './errors.ts';
-import { getCrossShaderStageState } from './glslGenerator.ts';
+import { declareResource } from './resources.ts';
 
 type GL = WebGL2RenderingContext;
 type SamplerProps = Parameters<TgpuRoot['createSampler']>[0];
@@ -145,24 +145,8 @@ export class WebGLTextureView {
     makeDereferenceable(
       makeResolvable(WebGLTextureView.prototype, {
         resolve(ctx) {
-          const state = getCrossShaderStageState(ctx);
-          let id = state.globalIdentifierMap.get(this);
-          if (!id) {
-            id = ctx.makeUniqueIdentifier(getName(this), 'global');
-            state.globalIdentifierMap.set(this, id);
-          }
-
-          const { group, binding } = ctx.allocateFixedEntry(
-            {
-              texture: this.schema,
-              sampleType: this.schema.bindingSampleType[0],
-            },
-            this,
-          );
-          return ctx.gen.declareGlobalVar({
-            group,
-            binding,
-            id,
+          return declareResource(ctx, this, {
+            nameHint: getName(this),
             dataType: this.schema,
             scope: 'handle',
             init: undefined,
@@ -406,17 +390,8 @@ export class WebGLSamplerImpl {
     makeDereferenceable(
       makeResolvable(WebGLSamplerImpl.prototype, {
         resolve(ctx) {
-          const state = getCrossShaderStageState(ctx);
-          let id = state.globalIdentifierMap.get(this);
-          if (!id) {
-            id = ctx.makeUniqueIdentifier(getName(this), 'global');
-            state.globalIdentifierMap.set(this, id);
-          }
-          const { group, binding } = ctx.allocateFixedEntry({ sampler: 'filtering' }, this);
-          return ctx.gen.declareGlobalVar({
-            group,
-            binding,
-            id,
+          return declareResource(ctx, this, {
+            nameHint: getName(this),
             dataType: this.schema,
             scope: 'handle',
             init: undefined,

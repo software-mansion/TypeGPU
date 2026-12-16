@@ -1,6 +1,7 @@
 import { describe, expect, vi } from 'vitest';
 import { tgpu, d, std } from 'typegpu';
-import { dualGlOptions, glOptions, initWithGL } from '@typegpu/gl';
+import { glOptions, initWithGL } from '@typegpu/gl';
+import { resolveGlsl } from './utils/glslCompiler.ts';
 import { translateWgslTypeToGlsl } from '../src/glslGenerator.ts';
 import { it } from './utils/extendedTest.ts';
 
@@ -114,9 +115,7 @@ describe('GlslGenerator - variable declarations', () => {
       const x = d.f32(1.0);
       return d.vec4f(x, 0, 0, 1);
     });
-
-    const options = dualGlOptions();
-    const result = tgpu.resolveWithContext([fragFn], options.fragment);
+    const result = { code: resolveGlsl([fragFn]).fragment ?? '' };
     expect(result.code).toBeDefined();
     // Variable declaration for f32 should be `float`
     expect(result.code).toContain('float ');
@@ -794,9 +793,7 @@ describe('GlslGenerator - function definitions', () => {
       const color = d.vec3f(1.0, 0.5, 0.0);
       return d.vec4f(color[0], color[1], color[2], 1.0);
     });
-
-    const options = dualGlOptions();
-    const result = tgpu.resolveWithContext([fragFn], options.fragment);
+    const result = { code: resolveGlsl([fragFn]).fragment ?? '' };
     expect(result.code).toContain('vec3(');
     expect(result.code).not.toMatch(/\bvec3f\s*\(/);
     expect(result.code).toContain('vec4(');
@@ -950,9 +947,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       'use gpu';
       return Out({ pos: d.vec4f(0.0, 0.0, 0.0, 1.0) });
     });
-
-    const options = dualGlOptions();
-    const result = tgpu.resolveWithContext([vertFn], options.vertex);
+    const result = { code: resolveGlsl([vertFn]).vertex ?? '' };
     expect(result.code).toBeDefined();
     expect(result.code.length).toBeGreaterThan(0);
     // The body should have translated type names
@@ -988,9 +983,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
         uv: d.vec2f(uv),
       };
     });
-
-    const options = dualGlOptions();
-    const result = tgpu.resolve([vertFn], options.vertex);
+    const result = resolveGlsl([vertFn]).vertex;
 
     expect(result).toMatchInlineSnapshot(`
       "out vec2 vary_uv;
@@ -1014,9 +1007,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       'use gpu';
       return { position: d.vec4f(), t: 0, id: 1 };
     });
-
-    const options = dualGlOptions();
-    const result = tgpu.resolve([vertFn], options.vertex);
+    const result = resolveGlsl([vertFn]).vertex;
 
     expect(result).toMatchInlineSnapshot(`
       "out float vary_t;
@@ -1106,9 +1097,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       'use gpu';
       return d.vec4f(1.0, 0.0, 0.0, 1.0);
     });
-
-    const options = dualGlOptions();
-    const result = tgpu.resolveWithContext([fragFn], options.fragment);
+    const result = { code: resolveGlsl([fragFn]).fragment ?? '' };
     expect(result.code).toBeDefined();
     expect(result.code).toContain('vec4(');
     expect(result.code).not.toMatch(/\bvec4f\s*\(/);

@@ -9,6 +9,9 @@ const typegpu = await jiti.import<typeof TypeGPUPlugin>('unplugin-typegpu/vite',
 
 export default defineConfig({
   plugins: [typegpu({ forceTgpuAlias: 'tgpu', earlyPruning: false, exclude: /\/dist\// })],
+  test: {
+    setupFiles: ['./tests/utils/setup.ts'],
+  },
   resolve: {
     alias: [
       ...typegpuBuiltAliases(),

@@ -1,6 +1,7 @@
 import { test as base, vi } from 'vitest';
 // oxlint-disable-next-line import/no-unassigned-import -- imported for side effects
 import 'typegpu-testing-utility';
+import { recordStages } from './glslCompiler.ts';
 
 function createMockOffscreenCanvas(width = 256, height = 256) {
   const canvas = {
@@ -48,14 +49,14 @@ function createMockWebGL2(canvas: OffscreenCanvas) {
   // Unique ids make toEqual-based assertions distinguish one resource from another.
   let nextResourceId = 0;
 
-  const mockShader = () => {
-    const s = { _type: 'shader', _id: nextResourceId++ };
+  const mockShader = (shaderType: number) => {
+    const s = { _type: 'shader', _id: nextResourceId++, _shaderType: shaderType, _source: '' };
     shaders.push(s as unknown as WebGLShader);
     return s as unknown as WebGLShader;
   };
 
   const mockProgram = () => {
-    const p = { _type: 'program', _id: nextResourceId++ };
+    const p = { _type: 'program', _id: nextResourceId++, _shaders: [] as { _shaderType: number; _source: string }[] };
     programs.push(p as unknown as WebGLProgram);
     return p as unknown as WebGLProgram;
   };
@@ -163,8 +164,10 @@ function createMockWebGL2(canvas: OffscreenCanvas) {
     deleteVertexArray: vi.fn(),
     bindVertexArray: vi.fn(),
 
-    createShader: vi.fn((_type: number) => mockShader()),
-    shaderSource: vi.fn(),
+    createShader: vi.fn((type: number) => mockShader(type)),
+    shaderSource: vi.fn((shader: { _source: string }, source: string) => {
+      shader._source = source;
+    }),
     compileShader: vi.fn(),
     getShaderParameter: vi.fn((_shader: WebGLShader, pname: number) => {
       if (pname === 35713) return shaderCompileOk; // COMPILE_STATUS
@@ -174,8 +177,16 @@ function createMockWebGL2(canvas: OffscreenCanvas) {
     deleteShader: vi.fn(),
 
     createProgram: vi.fn(mockProgram),
-    attachShader: vi.fn(),
-    linkProgram: vi.fn(),
+    attachShader: vi.fn(
+      (program: { _shaders: unknown[] }, shader: { _shaderType: number; _source: string }) => {
+        program._shaders.push(shader);
+      },
+    ),
+    // Programs the root links are compiled for real at the end of the test file
+    linkProgram: vi.fn((program: { _shaders: { _shaderType: number; _source: string }[] }) => {
+      const source = (type: number) => program._shaders.find((s) => s._shaderType === type)?._source;
+      recordStages(source(0x8b31 /* VERTEX_SHADER */), source(0x8b30 /* FRAGMENT_SHADER */));
+    }),
     getProgramParameter: vi.fn((_program: WebGLProgram, pname: number) => {
       if (pname === 35714) return programLinkOk; // LINK_STATUS
       return null;

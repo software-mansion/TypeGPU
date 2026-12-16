@@ -22,10 +22,12 @@ import {
   type TgpuVertexFn,
   type TextureProps,
 } from 'typegpu';
-import { getName, makeDereferenceable, makeResolvable, setName, snip } from 'typegpu/~internal';
+import { getName, makeDereferenceable, makeResolvable, setName, snip, wgsir } from 'typegpu/~internal';
 
 import { WebGLFallbackUnsupportedError } from './errors.ts';
-import { GlslGenerator, CrossShaderStageState, getCrossShaderStageState } from './glslGenerator.ts';
+import { resolveGlsl } from './glOptions.ts';
+import type { GlslManifest } from './glsl/stages.ts';
+import { declareResource, resourceOf } from './resources.ts';
 import {
   WebGLSamplerImpl,
   WebGLTextureImpl,
@@ -70,12 +72,6 @@ interface WebGLUniform<TData extends d.AnyWgslData = d.AnyWgslData> {
 // ----------
 // Implementation
 // ----------
-
-const GLSL_HEADER = `#version 300 es
-precision highp float;
-precision highp int;
-
-`;
 
 function compileShader(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
   const shader = gl.createShader(type);
@@ -122,9 +118,9 @@ function linkProgram(
 }
 
 interface UniformBinding {
-  uniform: WebGLUniform;
+  uniform: WebGLUniformImpl<d.AnyWgslData>;
   location: WebGLUniformLocation;
-  setter: (gl: WebGL2RenderingContext, loc: WebGLUniformLocation, data: ArrayBuffer) => void;
+  set: (gl: WebGL2RenderingContext, location: WebGLUniformLocation, data: ArrayBuffer) => void;
 }
 
 interface TextureBinding {
@@ -134,26 +130,59 @@ interface TextureBinding {
   flipLocation: WebGLUniformLocation | null;
 }
 
-function uniformSetterFor(
-  schema: d.AnyWgslData,
-): (gl: WebGL2RenderingContext, loc: WebGLUniformLocation, dataView: ArrayBuffer) => void {
-  const typeName = (schema as { type: string }).type;
-  if (typeName === 'f32')
-    return (gl, loc, data) => gl.uniform1f(loc, new Float32Array(data)[0] ?? 0);
-  if (typeName === 'u32')
-    return (gl, loc, data) => gl.uniform1ui(loc, new Uint32Array(data)[0] ?? 0);
-  if (typeName === 'i32') return (gl, loc, data) => gl.uniform1i(loc, new Int32Array(data)[0] ?? 0);
-  if (typeName === 'vec2f') return (gl, loc, data) => gl.uniform2fv(loc, new Float32Array(data));
-  if (typeName === 'vec3f')
-    return (gl, loc, data) => gl.uniform3fv(loc, new Float32Array(data).subarray(0, 3));
-  if (typeName === 'vec4f') return (gl, loc, data) => gl.uniform4fv(loc, new Float32Array(data));
-  if (typeName === 'mat2x2f')
-    return (gl, loc, data) => gl.uniformMatrix2fv(loc, false, new Float32Array(data));
-  if (typeName === 'mat3x3f')
-    return (gl, loc, data) => gl.uniformMatrix3fv(loc, false, new Float32Array(data));
-  if (typeName === 'mat4x4f')
-    return (gl, loc, data) => gl.uniformMatrix4fv(loc, false, new Float32Array(data));
-  return () => {};
+type UniformSetter = UniformBinding['set'];
+
+/**
+ * Sets one scalar, vector or matrix of a uniform, read from `offset` in the uniform's data
+ * (laid out by TypeGPU, like a WGSL buffer).
+ */
+function leafSetter(type: wgsir.TypeNode, offset: number): UniformSetter {
+  const scalar = wgsir.getScalarBasis(type);
+  if (scalar === wgsir.f16 || scalar === wgsir.bool || scalar === undefined) {
+    throw new WebGLFallbackUnsupportedError(
+      'uniforms holding f16 or bool values',
+      'they are not host-shareable in WGSL either',
+    );
+  }
+
+  if (wgsir.isMatrixType(type)) {
+    const index = type[0] - wgsir.mat2x2Kind;
+    const columns = Math.floor(index / 3) + 2;
+    const rows = (index % 3) + 2;
+    // Columns of 3 floats are padded to 16 bytes in WGSL, and packed in GLSL
+    const columnStride = rows === 2 ? 8 : 16;
+    const packed = new Float32Array(columns * rows);
+    const upload = {
+      '2x2': 'uniformMatrix2fv',
+      '2x3': 'uniformMatrix2x3fv',
+      '2x4': 'uniformMatrix2x4fv',
+      '3x2': 'uniformMatrix3x2fv',
+      '3x3': 'uniformMatrix3fv',
+      '3x4': 'uniformMatrix3x4fv',
+      '4x2': 'uniformMatrix4x2fv',
+      '4x3': 'uniformMatrix4x3fv',
+      '4x4': 'uniformMatrix4fv',
+    } as const;
+    const method = upload[`${columns}x${rows}` as keyof typeof upload];
+    return (gl, location, data) => {
+      for (let column = 0; column < columns; column++) {
+        packed.set(new Float32Array(data, offset + column * columnStride, rows), column * rows);
+      }
+      gl[method](location, false, packed);
+    };
+  }
+
+  const size = wgsir.isVectorType(type) ? type[0] - wgsir.vec2Kind + 2 : 1;
+  if (scalar === wgsir.f32) {
+    const method = (['uniform1fv', 'uniform2fv', 'uniform3fv', 'uniform4fv'] as const)[size - 1]!;
+    return (gl, location, data) => gl[method](location, new Float32Array(data, offset, size));
+  }
+  if (scalar === wgsir.i32) {
+    const method = (['uniform1iv', 'uniform2iv', 'uniform3iv', 'uniform4iv'] as const)[size - 1]!;
+    return (gl, location, data) => gl[method](location, new Int32Array(data, offset, size));
+  }
+  const method = (['uniform1uiv', 'uniform2uiv', 'uniform3uiv', 'uniform4uiv'] as const)[size - 1]!;
+  return (gl, location, data) => gl[method](location, new Uint32Array(data, offset, size));
 }
 
 class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
@@ -168,7 +197,7 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
   constructor(
     gl: WebGL2RenderingContext,
     program: WebGLProgram,
-    crossShaderStageState: CrossShaderStageState,
+    manifest: GlslManifest,
     offscreen: OffscreenCanvas,
     vao: WebGLVertexArrayObject,
   ) {
@@ -177,44 +206,32 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     this.#offscreen = offscreen;
     this.#vao = vao;
 
-    // Discover bindings from shader references, without retaining a root-wide uniform history.
-    const bindings: UniformBinding[] = [];
-    for (const [uniform, name] of crossShaderStageState.globalIdentifierMap) {
+    // Only what the compiled program actually uses is kept, so that uniforms the GLSL compiler
+    // optimized out can be garbage collected.
+    this.#uniformBindings = [];
+    for (const info of manifest.uniforms) {
+      const uniform = resourceOf(info.node);
+      // Uniforms declared through bind group layouts have nothing bound to them in WebGL
       if (!(uniform instanceof WebGLUniformImpl)) continue;
-
-      const location = gl.getUniformLocation(program, name);
-      if (location === null) {
-        continue; // Not used in the shader
+      for (const leaf of info.leaves) {
+        const location = gl.getUniformLocation(program, leaf.path);
+        if (location === null) continue;
+        this.#uniformBindings.push({ uniform, location, set: leafSetter(leaf.type, leaf.offset) });
       }
-
-      bindings.push({
-        uniform,
-        location,
-        setter: uniformSetterFor(uniform.dataType),
-      });
     }
-    this.#uniformBindings = bindings;
 
-    const resourcesByName = new Map(
-      [...crossShaderStageState.globalIdentifierMap].map(([resource, name]) => [name, resource]),
-    );
-    const samplers = [...crossShaderStageState.globalIdentifierMap.keys()].filter(
-      (resource): resource is WebGLSamplerImpl => resource instanceof WebGLSamplerImpl,
-    );
     this.#textureBindings = [];
-    for (const [resource, name] of crossShaderStageState.globalIdentifierMap) {
-      if (!(resource instanceof WebGLTextureView)) continue;
-      const location = gl.getUniformLocation(program, name);
+    for (const info of manifest.textures) {
+      const view = resourceOf(info.node);
+      if (!(view instanceof WebGLTextureView)) continue;
+      const location = gl.getUniformLocation(program, info.name);
       if (location === null) continue;
-      const samplerName = crossShaderStageState.textureSamplerPairs.get(name);
-      const pairedSampler = samplerName ? resourcesByName.get(samplerName) : undefined;
-      const sampler = pairedSampler instanceof WebGLSamplerImpl ? pairedSampler : samplers[0];
-      const flipName = crossShaderStageState.textureFlipIdentifiers.get(name);
+      const sampler = info.sampler && resourceOf(info.sampler);
       this.#textureBindings.push({
-        view: resource,
-        sampler,
+        view,
+        sampler: sampler instanceof WebGLSamplerImpl ? sampler : undefined,
         location,
-        flipLocation: flipName ? gl.getUniformLocation(program, flipName) : null,
+        flipLocation: info.flipName ? gl.getUniformLocation(program, info.flipName) : null,
       });
     }
   }
@@ -263,7 +280,7 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
 
     // Upload current uniform values
     for (const b of this.#uniformBindings) {
-      b.setter(gl, b.location, b.uniform.buffer);
+      b.set(gl, b.location, b.uniform.buffer);
     }
 
     for (let unit = 0; unit < this.#textureBindings.length; unit++) {
@@ -308,19 +325,11 @@ class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TDat
     makeDereferenceable(
       makeResolvable(WebGLUniformImpl.prototype, {
         resolve(ctx) {
-          const crossShaderStageState = getCrossShaderStageState(ctx);
-
-          let id = crossShaderStageState.globalIdentifierMap.get(this);
-          if (!id) {
-            id = ctx.makeUniqueIdentifier(getName(this), 'global');
-            crossShaderStageState.globalIdentifierMap.set(this, id);
-          }
-
-          return ctx.gen.declareGlobalVar({
-            id,
+          return declareResource(ctx, this, {
+            nameHint: getName(this),
             dataType: this.dataType,
-            init: undefined,
             scope: 'uniform',
+            init: undefined,
           });
         },
         asString() {
@@ -519,29 +528,20 @@ export class TgpuRootWebGL {
     // oxlint-disable-next-line typescript/no-explicit-any
     const fakePipeline = fakeRoot.createRenderPipeline(descriptor as any);
 
-    const crossShaderStageState = new CrossShaderStageState();
+    const { vertex, fragment, manifest } = resolveGlsl([fakePipeline]);
+    if (vertex === undefined || fragment === undefined) {
+      throw new Error('Internal error, a render pipeline without a vertex or a fragment stage.');
+    }
 
-    const vertexCode = tgpu.resolve([fakePipeline], {
-      unstable_shaderGenerator: new GlslGenerator('vertex', crossShaderStageState),
-    });
-
-    const fragmentCode = tgpu.resolve([fakePipeline], {
-      unstable_shaderGenerator: new GlslGenerator('fragment', crossShaderStageState),
-    });
-
-    if (
-      !this.#hasFirstProvokingVertex &&
-      !this.#warnedAboutProvokingVertex &&
-      [...crossShaderStageState.varyingQualifiers.values()].includes('flat ')
-    ) {
+    if (!this.#hasFirstProvokingVertex && !this.#warnedAboutProvokingVertex && manifest.hasFlatVaryings) {
       this.#warnedAboutProvokingVertex = true;
       console.warn(
         "WebGL fallback: WEBGL_provoking_vertex isn't available, so 'flat' varyings (including integer ones) take their value from the last vertex of a primitive instead of the first.",
       );
     }
 
-    const vertexGlsl = GLSL_HEADER + vertexCode;
-    const fragmentGlsl = GLSL_HEADER + fragmentCode;
+    const vertexGlsl = vertex;
+    const fragmentGlsl = fragment;
 
     const key = vertexGlsl + '\0' + fragmentGlsl;
     let program = this.#programCache.get(key);
@@ -553,7 +553,7 @@ export class TgpuRootWebGL {
     return new TgpuWebGLRenderPipelineImpl(
       this.#gl,
       program,
-      crossShaderStageState,
+      manifest,
       this.#offscreen,
       this.#vao,
     );
