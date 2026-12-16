@@ -420,7 +420,7 @@
           <div class="tile">
             <div class="k">Stable API diff</div>
             <div class="v good">0</div>
-            <div class="d">entry-point <code>.d.ts</code> byte-identical</div>
+            <div class="d">entry <code>.d.ts</code> identical, additions are unstable</div>
           </div>
           <div class="tile">
             <div class="k">Targets</div>
@@ -1247,6 +1247,16 @@
           above. The removed unstable options <code>unstable_shaderGenerator</code> and
           <code>unstable_shaderGeneratorClass</code>, and <code>dualGlOptions</code> in
           <code>@typegpu/gl</code>, remain as deprecated shims.
+        </p>
+        <p>
+          The declaration files of the final build were compared with a build of the merge-base. The
+          four entry files and the public data types are byte-identical. Everything added sits
+          behind an unstable name: <code>unstable_target</code> on <code>tgpu.init</code> and
+          <code>tgpu.resolve</code>, <code>tgpu['~unstable'].resolveToIR</code>, and the
+          <code>typegpu/cpu</code> entry. One internal contract did change shape.
+          <code>WgslGenerator</code> and <code>ShaderGenerator</code>, which the main entry
+          re-exports as deprecated aliases of <code>typegpu/~internal</code>, now return IR nodes
+          where they returned strings. A subclass written against main will not compile.
         </p>
 
         <h2 id="capabilities">What the IR enabled</h2>

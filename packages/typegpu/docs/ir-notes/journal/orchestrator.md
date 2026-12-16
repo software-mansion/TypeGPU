@@ -119,3 +119,10 @@
 - Final numbers on e0513182d: Procedural 10.62 → 6.50 ms Node (−39%), 14.51 → 5.33 Bun (−63%); Particles −36% / −63%; allocation 28.3 → 16.8 MB. Resolve bundle 82,530 B brotli (+8,007, +10.7% vs main).
 - Sixth review (GPT) was cut off by its provider's content filter after the raw generators: 10,400 new raw-function cases, 0 violations of "byte-identical for every input main accepts"; 1,800 extended cases with 150 whitespace-only differences (a declare that prints nothing no longer leaves blank lines); 6 `boundary` differences where the branch is right and main is not (external vs. same-named entry parameter). Relaunched the unfinished half (round-5 repros, 500 templates) on Opus.
 - Journals, research reports, reviews and bench scripts copied into `packages/typegpu/docs/ir-notes/` with local paths replaced, because the scratch directory is not durable.
+
+## 06:28–06:50 Wrap-up
+
+- Sixth verification finished (Opus, after the GPT run died on a provider content filter): all 12 round-5 findings verified; 18 template outputs differ, all from directive hoisting, main's output is the questionable one in each. Recorded as behaviour changes.
+- Re-ran on the final code (e0513182d source): declaration comparison against the merge-base build (entry files and public data types identical; additions all unstable; `WgslGenerator`/`ShaderGenerator` internal contract changed shape), docs build (760 pages, pass).
+- Hurdle: the "entry .d.ts identical" check is weak on its own, because entry files only re-export. The checker-based type dump from the final-checks agent is the stronger evidence, and the report now names the one internal contract that changed.
+- Not run at any point: browser tests (the configured provider opens the system browser, no headless mode).
