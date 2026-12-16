@@ -1,5 +1,5 @@
 import { describe, expect, vi } from 'vitest';
-import { d, std, tgpu } from 'typegpu';
+import { common, d, std, tgpu } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 import { findRawNodes } from '../utils/rawNodes.ts';
 
@@ -238,6 +238,25 @@ describe('IR purity', () => {
       ]);
 
     expect(rawNodesOf([main])).toStrictEqual([]);
+  });
+
+  it('guarded compute pipelines and common.fullScreenTriangle', ({ root }) => {
+    const data = root.createMutable(d.arrayOf(d.u32, 8));
+    const guarded = root.createGuardedComputePipeline((x: number, y: number) => {
+      'use gpu';
+      data.$[x] = y;
+    });
+    const fragment = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({ uv }) =>
+      d.vec4f(uv, 0, 1),
+    );
+    const render = root.createRenderPipeline({
+      vertex: common.fullScreenTriangle,
+      fragment,
+      targets: { format: 'rgba8unorm' },
+    });
+
+    expect(rawNodesOf([guarded.pipeline])).toStrictEqual([]);
+    expect(rawNodesOf([render])).toStrictEqual([]);
   });
 
   it('console.log outside of a pipeline', () => {

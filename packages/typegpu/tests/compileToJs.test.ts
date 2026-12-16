@@ -354,6 +354,45 @@ describe('compileToJs, WGSL semantics where the direct call differs', () => {
   });
 });
 
+describe('compileToJs, std functions without a CPU implementation', () => {
+  it('runs them with WGSL semantics', () => {
+    const bits = tgpu.fn(
+      [d.u32],
+      d.u32,
+    )(
+      (x) =>
+        std.countOneBits(x) +
+        std.firstLeadingBit(x) +
+        std.firstTrailingBit(d.u32(8)) +
+        std.countLeadingZeros(d.u32(1)) +
+        std.extractBits(d.u32(0xff00), 8, 4) +
+        std.insertBits(d.u32(0), d.u32(7), 4, 3) +
+        std.dot4U8Packed(d.u32(0x01020304), d.u32(0x01010101)),
+    );
+    // 6 + 9 + 3 + 31 + 15 + 112 + 10
+    expect(() => bits(700)).toThrow(/not implemented/);
+    expect(compileToJs(bits)(700)).toBe(186);
+
+    const floats = tgpu.fn(
+      [d.f32],
+      d.vec4f,
+    )((x) =>
+      d.vec4f(
+        std.trunc(-x * 3) + std.ldexp(x, 3),
+        std.modf(x * 3.5).fract + std.frexp(x * 9).fract,
+        std.quantizeToF16(x),
+        std.determinant(d.mat3x3f(x, 2, 3, 4, 5, 6, 7, 8, 10)),
+      ),
+    );
+    expect(() => floats(0.7)).toThrow(/not implemented/);
+    const [a, b, c, det] = compileToJs(floats)(0.7);
+    expect(a).toBeCloseTo(-2 + 5.6, 5);
+    expect(b).toBeCloseTo(0.45 + 0.7875, 5);
+    expect(c).toBe(0.7001953125);
+    expect(det).toBeCloseTo(-3.6, 5);
+  });
+});
+
 describe('compileToJs, functions implemented in WGSL', () => {
   it('runs a WGSL function called from a TypeGPU function', () => {
     const P = d.struct({ a: d.vec3f, n: d.u32 });
@@ -420,6 +459,15 @@ describe('compileToJs options and errors', () => {
     const usesUniform = tgpu.fn([d.f32], d.f32)((x) => x + layout.$.params);
     expect(() => compileToJs(usesUniform)).toThrowErrorMatchingInlineSnapshot(
       `[Error: 'usesUniform' can't run on the CPU, because it uses the uniform buffer 'params'. compileToJs only supports functions that don't touch GPU resources.]`,
+    );
+  });
+
+  it('rejects functions that take pointers', () => {
+    const increment = tgpu.fn([d.ptrFn(d.f32)])((p) => {
+      p.$ += 1;
+    });
+    expect(() => compileToJs(increment)).toThrowErrorMatchingInlineSnapshot(
+      `[Error: 'increment' takes a pointer ('p'), which can't be passed from JS. Call it from another function that takes the value instead.]`,
     );
   });
 

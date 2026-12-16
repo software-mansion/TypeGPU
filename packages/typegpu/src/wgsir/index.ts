@@ -252,6 +252,9 @@ export const globalConstKind = 1285;
 // e.g. [overrideKind, f32, 'gain', init | undefined, attributes]
 export const overrideKind = 1286;
 // e.g. [fnKind, returnType, 'main', params, bodyBlock, attributes, returnAttributes]
+// An optional trailing `true` asks for the types in the signature to be spelled without whitespace
+// (`array<u32,4>`), like the signatures TypeGPU generated for WGSL-string functions. Only the
+// `console.log` serializers use it, because they used to be WGSL-string functions.
 export const fnKind = 1296; // TAG_DECL | 16 (and so on)
 // A module-scope declaration given as target-language code with holes, see `rawExprKind`.
 // If the declaration declares something that can be referenced (e.g. a function implemented in
@@ -757,6 +760,8 @@ export type FnDecl = readonly [
   /** e.g. [compute, [workgroupSizeKind, 8, 8]] */
   attributes: readonly AttributeNode[],
   returnAttributes: readonly AttributeNode[],
+  /** Types in the signature spelled without whitespace, see `fnKind` */
+  compactSignature?: boolean,
 ];
 
 export type RawDecl = readonly [

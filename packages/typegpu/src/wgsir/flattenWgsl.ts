@@ -638,17 +638,22 @@ class WgslFlattener {
         : statements.length;
     const body = this.#lines(statements, 1, end);
 
+    // Signatures of functions that used to be WGSL strings had no whitespace in their types
+    const signatureType =
+      decl[7] === true
+        ? (type: wgsir.TypeNode) => typeName(type, this).replace(/\s/g, '')
+        : (type: wgsir.TypeNode) => typeName(type, this);
     let paramList = '';
     for (let i = 0; i < params.length; i++) {
       const param = params[i] as wgsir.ParamDecl;
-      paramList += `${i === 0 ? '' : ', '}${attributes(param[3], this)}${this.#localNames.get(param)}: ${typeName(param[1], this)}`;
+      paramList += `${i === 0 ? '' : ', '}${attributes(param[3], this)}${this.#localNames.get(param)}: ${signatureType(param[1])}`;
     }
 
     const returnType = decl[1];
     const head =
       returnType === wgsir.voidType
         ? `(${paramList}) `
-        : `(${paramList}) -> ${attributes(decl[6], this)}${typeName(returnType, this)} `;
+        : `(${paramList}) -> ${attributes(decl[6], this)}${signatureType(returnType)} `;
 
     openLocals.length = this.#fnStart;
     this.#fnStart = prevFnStart;
