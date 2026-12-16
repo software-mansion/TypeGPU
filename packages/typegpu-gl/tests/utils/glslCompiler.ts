@@ -51,7 +51,7 @@ export function resolveGlsl(...args: Parameters<typeof resolveGlslImpl>): GlslSt
 }
 
 /** The headless shell that Playwright installs, or one given through `CHROME_HEADLESS_SHELL` */
-function findHeadlessShell(): string | undefined {
+export function findHeadlessShell(): string | undefined {
   if (process.env.CHROME_HEADLESS_SHELL) {
     return process.env.CHROME_HEADLESS_SHELL;
   }
@@ -133,26 +133,34 @@ export function compileRecorded(): CompilationFailure[] | undefined {
     };
   });
 
+  const results = runPage(binary, page(shaders));
+  if (!Array.isArray(results)) {
+    return undefined;
+  }
+  return batch.flatMap((entry, i) => {
+    const errors = results[i] as string[];
+    if (errors.length === 0) return [];
+    const shader = shaders[i] as { vertex?: string; fragment?: string };
+    return [{ test: entry.test, errors, source: [shader.vertex, shader.fragment].filter(Boolean).join('\n// ---\n') }];
+  });
+}
+
+/**
+ * Loads a page in the headless shell, and returns what its script left as JSON in the body.
+ * The script runs synchronously while the page loads, so the DOM is dumped once it's done.
+ */
+export function runPage(binary: string, html: string): unknown {
   const dir = mkdtempSync(join(tmpdir(), 'typegpu-gl-'));
   try {
-    const file = join(dir, 'compile.html');
-    writeFileSync(file, page(shaders));
+    const file = join(dir, 'page.html');
+    writeFileSync(file, html);
     const dom = execFileSync(
       binary,
       ['--headless', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--dump-dom', `file://${file}`],
-      { encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'ignore'] },
+      { encoding: 'utf8', timeout: 60_000, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] },
     );
     const json = dom.slice(dom.indexOf('<body>') + 6, dom.lastIndexOf('</body>')).trim();
-    const results = JSON.parse(json.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&'));
-    if (!Array.isArray(results)) {
-      return undefined;
-    }
-    return batch.flatMap((entry, i) => {
-      const errors = results[i] as string[];
-      if (errors.length === 0) return [];
-      const shader = shaders[i] as { vertex?: string; fragment?: string };
-      return [{ test: entry.test, errors, source: [shader.vertex, shader.fragment].filter(Boolean).join('\n// ---\n') }];
-    });
+    return JSON.parse(json.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

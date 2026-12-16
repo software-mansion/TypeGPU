@@ -77,7 +77,7 @@ function elementType(type: wgsir.TypeNode): wgsir.TypeNode {
   if (wgsir.isMatrixType(type)) {
     // A column has as many elements as the matrix has rows
     const rows = (type[0] - wgsir.mat2x2Kind) % 3;
-    return [(wgsir.vec2Kind + rows) as typeof wgsir.vec2Kind, type[1]];
+    return [(wgsir.vec2Kind + rows) as typeof wgsir.vec2Kind, type[1] ?? wgsir.f32];
   }
   return (type as wgsir.VectorTypeNode)[1] as wgsir.TypeNode;
 }

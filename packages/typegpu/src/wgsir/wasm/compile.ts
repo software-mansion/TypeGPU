@@ -553,12 +553,29 @@ export function compile(
           for (const part of expr(right)) emit(part, 0x1a);
           return;
         }
+        const t = basis(left[1]);
         if (left[0] === ir.swizzleKind && left[3].length > 1) {
-          throw new Error('A WGSL swizzle assignment must select one component');
+          // TypeGPU emits multi-lane stores. Evaluate the base (including any
+          // index) once, and only touch the selected lanes after the RHS runs.
+          const base = reference(left[2]);
+          const parent = layout(left[2][1]);
+          const lane = required(parent.element);
+          const indices = Array.from(left[3], component);
+          if (new Set(indices).size !== indices.length || indices.some(j => j >= required(parent.count))) {
+            throw new Error(`Invalid assignment swizzle '${left[3]}'`);
+          }
+          const targets = indices.map(j => project(base, j * required(parent.stride), lane, parent));
+          const prev = op === '=' ? [] : targets.flatMap(p => read(p, lane));
+          const rhs = expr(right, t);
+          const values = op === '=' ? rhs : combine(op.slice(0, -1) as ir.BinaryOperator, left, right, prev, rhs, t);
+          if (values.length !== targets.length) throw new Error('Wasm assignment width mismatch');
+          // Even a local.get or SIMD extract could alias a later destination.
+          const saved = values.map(v => temp(t, v));
+          targets.forEach((p, j) => write(p, lane, [required(saved[j])]));
+          return;
         }
         const place = reference(left);
         const info = layout(left[1]);
-        const t = basis(left[1]);
         if (op === '=') return assign(place, info, right);
         const prev = read(place, info);
         const rhs = expr(right, t);

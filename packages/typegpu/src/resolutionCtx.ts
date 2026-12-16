@@ -1244,31 +1244,6 @@ export function generate(item: Wgsl, options: ResolutionCtxImplOptions): Generat
   }
 
   const module = moduleOf(snippet.value, options.enableExtensions ?? []);
-  // TEMP-IR-PURITY-COUNT (start)
-  if (process.env.IR_RAW_COUNT_FILE) {
-    const g = globalThis as any;
-    const fs = (process as any).getBuiltinModule('node:fs');
-    const seen = new Set();
-    const hits: string[] = [];
-    const visit = (v: any, path: string) => {
-      if (!Array.isArray(v) || seen.has(v)) return;
-      seen.add(v);
-      const k = v[0];
-      const here = typeof k === 'number' && k >= 1280 && typeof v[2] === 'string' ? `${path}>${v[2]}` : path;
-      if (k === 779 || k === 1039 || k === 1297) {
-        const parts = k === 1039 ? v[1] : v[v.length - 1];
-        const text = parts.map((x: any) => (typeof x === 'string' ? x : '$')).join('').replace(/\s+/g, ' ').slice(0, 80);
-        hits.push(JSON.stringify({ kind: k === 779 ? 'rawExpr' : k === 1039 ? 'rawStmt' : 'rawDecl', name: k === 1297 ? v[2] : undefined, path: here, text }));
-      }
-      for (const e of v) visit(e, here);
-    };
-    for (const r of module.roots) visit(r, '');
-    if (module.template) visit(module.template, 'template');
-    const file = g.__vitest_worker__?.filepath ?? g.__vitest_worker__?.current?.file?.filepath ?? '?';
-    const test = g.__vitest_worker__?.current?.name ?? '?';
-    fs.appendFileSync(process.env.IR_RAW_COUNT_FILE, JSON.stringify({ file, test, n: hits.length, hits: hits.map((h) => JSON.parse(h)) }) + '\n');
-  }
-  // TEMP-IR-PURITY-COUNT (end)
   return {
     module: options.target?.lowerRaw?.(module, options.namespace[$internal].flattenState) ?? module,
     usedBindGroupLayouts,

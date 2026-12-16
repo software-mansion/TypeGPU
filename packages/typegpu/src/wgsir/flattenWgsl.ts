@@ -629,14 +629,7 @@ class WgslFlattener {
       this.#nameLocal(param);
     }
 
-    const statements = decl[4][1];
-    const last = statements[statements.length - 1];
-    // A trailing `return;` in the function body is redundant
-    const end =
-      typeof last === 'object' && last[0] === wgsir.returnKind && last[1] === undefined
-        ? statements.length - 1
-        : statements.length;
-    const body = this.#lines(statements, 1, end);
+    const body = this.#lines(decl[4][1], 1);
 
     // Signatures of functions that used to be WGSL strings had no whitespace in their types
     const signatureType =
