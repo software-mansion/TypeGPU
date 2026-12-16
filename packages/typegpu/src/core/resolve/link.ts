@@ -303,7 +303,7 @@ class LinkerImpl implements TgpuLinker {
           generating.pop();
         }
       },
-      toString: () => '<link>',
+      toString: () => '<root>',
     };
   }
 

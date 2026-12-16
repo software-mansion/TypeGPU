@@ -89,11 +89,13 @@ export const glslTarget: ShaderTarget = {
     const fl = new GlslFlattener(state);
     return fl.run(() => {
       const output = fl.beginOutput();
+      const rootDeps = state.record && fl.trackRoots();
       for (const root of module.roots) {
         fl.nameOf(root);
       }
       // Like in WGSL, the template follows the declarations as is, and brings its own whitespace
       const template = module.template ? fl.raw(module.template) : '';
+      state.record?.(undefined, { name: undefined, code: template }, rootDeps ?? []);
       return {
         code: output.declarations.map((decl) => decl.code).join('\n\n') + template,
         declarations: output.declarations,

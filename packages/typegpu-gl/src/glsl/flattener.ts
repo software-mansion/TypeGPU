@@ -169,7 +169,7 @@ export class GlslFlattener {
   /** Flattened declarations, with the declarations they reached in the order they reached them */
   readonly #flattened = new Map<Decl, { name: string; code: string; deps: Decl[] }>();
   readonly #depStack: Decl[][] = [];
-  readonly #helpers = new Map<unknown, Helper>();
+  readonly #helpers: Map<unknown, Helper>;
   readonly #lowered = new WeakMap<wgsir.RawDecl, wgsir.GlobalDecl>();
   readonly #memberNames = new Map<wgsir.StructTypeNode, Map<string, string>>();
 
@@ -190,6 +190,11 @@ export class GlslFlattener {
   constructor(state: FlattenState, reserved: Iterable<string> = []) {
     this.#state = state;
     this.#reserved = new Set(reserved);
+    // A linker flattens many modules into one state, and a helper is one declaration for all
+    // of them (the same object, so that it's named and emitted once)
+    this.#helpers = state.record
+      ? ((state.targetData ??= new Map()) as Map<unknown, Helper>)
+      : new Map();
   }
 
   /**
@@ -209,6 +214,13 @@ export class GlslFlattener {
   #takeGlobal(name: string): void {
     // Names spelled out by raw code may have been taken by an earlier flattening already
     this.#state.takenGlobalNames.add(name);
+  }
+
+  /** For links: collects what is referenced outside of any declaration (roots, the template) */
+  trackRoots(): Decl[] {
+    const roots: Decl[] = [];
+    this.#depStack.push(roots);
+    return roots;
   }
 
   /** Starts emitting declarations into a new output, and returns it */
@@ -356,6 +368,7 @@ export class GlslFlattener {
     this.#depStack.pop();
 
     this.#flattened.set(decl, { name, code, deps });
+    this.#state.record?.(decl, { name: name === '' ? undefined : name, code }, deps);
     this.#output.emitted.add(decl);
     if (code !== '') {
       this.#output.declarations.push({ name: name === '' ? undefined : name, code });
