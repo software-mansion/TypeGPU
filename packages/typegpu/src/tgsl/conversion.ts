@@ -35,7 +35,10 @@ type ConversionAction = 'ref' | 'deref' | 'cast' | 'abstract-cast' | 'none';
 type ConversionRankInfo =
   | { rank: number; action: 'cast'; targetType: BaseData }
   | { rank: number; action: 'abstract-cast'; targetType: BaseData }
-  | { rank: number; action: Exclude<ConversionAction, 'cast' | 'abstract-cast'> };
+  | {
+      rank: number;
+      action: Exclude<ConversionAction, 'cast' | 'abstract-cast'>;
+    };
 
 const INFINITE_RANK: ConversionRankInfo = {
   rank: Number.POSITIVE_INFINITY,
@@ -149,7 +152,11 @@ function getImplicitConversionRank(src: BaseData, dest: BaseData): ConversionRan
   if ((trueSrc.type === 'u32' || trueSrc.type === 'i32') && trueDst.type === 'abstractFloat') {
     // When one of the types is a float (abstract or not), we don't want to cast it to a non-float type,
     // which would cause it to lose precision. We instead choose the common type to be f32.
-    return { rank: 1, action: 'cast', targetType: (trueDst as AbstractFloat).concretized };
+    return {
+      rank: 1,
+      action: 'cast',
+      targetType: (trueDst as AbstractFloat).concretized,
+    };
   }
 
   if (trueSrc.type === 'abstractFloat') {
@@ -275,6 +282,33 @@ function findBestType(
   return { targetType: bestDest, actions, hasImplicitConversions };
 }
 
+/**
+ * Whether converting values of these types (restricted to `restrictTo`, if given) leaves every
+ * one of them as it is: they all share one undecorated type, and that type is the only candidate.
+ * That's the case for most operands, so it's worth skipping the search for a common type.
+ */
+function isIdentityConversion(
+  types: readonly (BaseData | UnknownData)[],
+  restrictTo: readonly BaseData[] | undefined,
+): boolean {
+  const first = types[0];
+  if (first === undefined || first === UnknownData || undecorate(first) !== first) {
+    return false;
+  }
+  if (
+    restrictTo !== undefined &&
+    (restrictTo.length !== 1 || undecorate(restrictTo[0] as BaseData) !== first)
+  ) {
+    return false;
+  }
+  for (let i = 1; i < types.length; i++) {
+    if (types[i] !== first) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** The lists are short (usually one to three types), so a Set isn't worth allocating. */
 function uniqueUndecorated(types: readonly BaseData[]): BaseData[] {
   const result: BaseData[] = [];
@@ -390,6 +424,10 @@ export function unify<T extends (BaseData | UnknownData)[] | []>(
   inTypes: T,
   restrictTo?: BaseData[],
 ): { [K in keyof T]: BaseData } | undefined {
+  if (isIdentityConversion(inTypes, restrictTo)) {
+    return [...inTypes] as { [K in keyof T]: BaseData };
+  }
+
   if (inTypes.some((type) => type === UnknownData)) {
     return undefined;
   }
@@ -453,6 +491,10 @@ export function convertToCommonType<T extends Snippet[]>(
     "Internal error, expected 'restrictTo' to not be an empty array.",
   );
 
+  if (isIdentityConversion(types, restrictTo)) {
+    return values;
+  }
+
   const conversion = getBestConversion(types, restrictTo);
   if (!conversion) {
     return undefined;
@@ -485,15 +527,16 @@ export function tryConvertSnippet(
   targetDataTypes: BaseData | BaseData[],
   verbose = true,
 ): Snippet {
-  const targets = Array.isArray(targetDataTypes) ? targetDataTypes : [targetDataTypes];
-
   const { value, dataType, origin, possibleSideEffects } = snippet;
 
-  if (targets.length === 1) {
-    const target = targets[0] as AnyWgslData;
+  if (!Array.isArray(targetDataTypes) || targetDataTypes.length === 1) {
+    const target = (
+      Array.isArray(targetDataTypes) ? targetDataTypes[0] : targetDataTypes
+    ) as AnyWgslData;
 
     if (target === dataType) {
-      return withDataType(target, snippet);
+      // Nothing to convert, and snippets are immutable, so there's no need for a copy
+      return snippet;
     }
 
     if (dataType === UnknownData) {
@@ -504,6 +547,7 @@ export function tryConvertSnippet(
     }
   }
 
+  const targets = Array.isArray(targetDataTypes) ? targetDataTypes : [targetDataTypes];
   const converted = convertToCommonType(ctx, [snippet], targets, verbose);
   if (converted) {
     return converted[0] as Snippet;
