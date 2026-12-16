@@ -1,3 +1,4 @@
+import type { Boundary } from '../cpuBoundary.ts';
 import * as ir from '../index.ts';
 
 export type Scalar = ir.ScalarTypeNode | typeof ir.abstractInt | typeof ir.abstractFloat;
@@ -194,18 +195,6 @@ export function accessLanes(place: Place, type: Layout, values?: string[]): stri
   return Array.from({ length: type.count }, (_, i) =>
     accessLanes(index(place, type, i), element, values?.slice(i * width, (i + 1) * width)),
   ).flat();
-}
-
-/**
- * How vectors and matrices cross the boundary of exported functions. Both hooks return JS
- * source, and may return `undefined` to fall back to arrays of lanes (flat, column-major,
- * no padding). Emitted code can refer to the factory's `$host` argument.
- */
-export interface Boundary {
-  /** Expressions reading each lane of a vector or matrix argument. */
-  read?(type: ir.VectorTypeNode | ir.MatrixTypeNode, arg: string): string[] | undefined;
-  /** An expression building a vector or matrix return value out of its lanes. */
-  build?(type: ir.VectorTypeNode | ir.MatrixTypeNode, lanes: string[]): string | undefined;
 }
 
 // The JS boundary uses flat column-major matrices, arrays of elements and

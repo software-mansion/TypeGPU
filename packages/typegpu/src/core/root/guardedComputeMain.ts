@@ -29,12 +29,7 @@ export function createGuardedComputeMain(
   })(
     irImplementation((ctx, { nameHint }) => {
       const idType = builtin.globalInvocationId;
-      const id: wgsir.ParamDecl = [
-        wgsir.paramKind,
-        typeNodeOf(idType),
-        'id',
-        attributesOf(idType),
-      ];
+      const id: wgsir.ParamDecl = [wgsir.paramKind, typeNodeOf(idType), 'id', attributesOf(idType)];
       const size = ctx.resolve(sizeUniform).value as wgsir.Expr;
       const callback = ctx.resolve(wrappedCallback).value as wgsir.FnDecl;
       const component = (c: string): wgsir.SwizzleNode => [wgsir.swizzleKind, wgsir.u32, id, c];
@@ -67,7 +62,10 @@ export function createGuardedComputeMain(
             ],
           ],
         ],
-        [wgsir.compute, [wgsir.workgroupSizeKind, workgroupSize.x, workgroupSize.y, workgroupSize.z]],
+        [
+          wgsir.compute,
+          [wgsir.workgroupSizeKind, workgroupSize.x, workgroupSize.y, workgroupSize.z],
+        ],
         [],
       ];
     }),

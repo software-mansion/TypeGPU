@@ -26,7 +26,21 @@ import { getName, makeDereferenceable, makeResolvable, setName, snip, wgsir } fr
 
 import { WebGLFallbackUnsupportedError } from './errors.ts';
 import { resolveGlsl } from './glOptions.ts';
-import type { GlslManifest } from './glsl/stages.ts';
+import type { GlslManifest, StageIO } from './glsl/stages.ts';
+import {
+  blendState,
+  CanvasStandIn,
+  colorOf,
+  compareFunction,
+  isRenderContext,
+  sameBlendState,
+  ScratchFramebuffer,
+  textureTarget,
+  type BlendState,
+  type WebGLColorAttachment,
+  type WebGLDepthStencilAttachment,
+  type WebGLRenderContext,
+} from './renderTargets.ts';
 import { declareResource, resourceOf } from './resources.ts';
 import {
   WebGLSamplerImpl,
@@ -41,21 +55,18 @@ import {
 // Public API
 // ----------
 
-export interface WebGLRenderContext {
-  readonly canvas: HTMLCanvasElement | OffscreenCanvas;
-  readonly alphaMode?: string | undefined;
-}
+export type { WebGLRenderContext };
 
 export interface TgpuWebGLRenderPipeline {
-  withColorAttachment(attachment: WebGLColorAttachment): this;
+  /**
+   * A single attachment for a single output, or a record of attachments, keyed like the outputs
+   * of the fragment function, for several.
+   */
+  withColorAttachment(
+    attachment: WebGLColorAttachment | Record<string, WebGLColorAttachment>,
+  ): this;
+  withDepthStencilAttachment(attachment: WebGLDepthStencilAttachment): this;
   draw(vertexCount: number, instanceCount?: number, firstVertex?: number): void;
-}
-
-interface WebGLColorAttachment {
-  view: WebGLRenderContext | WebGLTextureRenderView;
-  loadOp?: GPULoadOp;
-  storeOp?: GPUStoreOp;
-  clearValue?: GPUColor;
 }
 
 interface WebGLUniform<TData extends d.AnyWgslData = d.AnyWgslData> {
@@ -187,26 +198,125 @@ function leafSetter(type: wgsir.TypeNode, offset: number): UniformSetter {
   return (gl, location, data) => gl[method](location, new View(data, offset, size));
 }
 
+interface ColorTarget {
+  readonly location: number;
+  /** The key of the output in a record of attachments, `undefined` for a single output */
+  readonly key: string | undefined;
+  readonly blend: BlendState | undefined;
+  readonly writeMask: number;
+}
+
+export interface WebGLPipelineState {
+  readonly topology: number;
+  readonly cullFace: number | undefined;
+  readonly frontFace: number;
+  readonly depth:
+    | { compare: number; write: boolean; bias: number; slopeScale: number }
+    | undefined;
+}
+
+const topologies: Record<GPUPrimitiveTopology, keyof WebGL2RenderingContext> = {
+  'point-list': 'POINTS',
+  'line-list': 'LINES',
+  'line-strip': 'LINE_STRIP',
+  'triangle-list': 'TRIANGLES',
+  'triangle-strip': 'TRIANGLE_STRIP',
+};
+
+function pipelineState(
+  gl: WebGL2RenderingContext,
+  descriptor: TgpuRenderPipeline.Descriptor,
+): WebGLPipelineState {
+  const { primitive, depthStencil } = descriptor;
+  const stencilFaces = [depthStencil?.stencilFront, depthStencil?.stencilBack];
+  if (
+    stencilFaces.some(
+      (face) =>
+        face !== undefined &&
+        ((face.compare ?? 'always') !== 'always' ||
+          [face.failOp, face.depthFailOp, face.passOp].some((op) => (op ?? 'keep') !== 'keep')),
+    )
+  ) {
+    throw new WebGLFallbackUnsupportedError('stencil operations');
+  }
+  const cullMode = primitive?.cullMode ?? 'none';
+  return {
+    topology: gl[topologies[primitive?.topology ?? 'triangle-list']] as number,
+    cullFace: cullMode === 'none' ? undefined : cullMode === 'front' ? gl.FRONT : gl.BACK,
+    frontFace: primitive?.frontFace === 'cw' ? gl.CW : gl.CCW,
+    depth: depthStencil && {
+      compare: compareFunction(gl, depthStencil.depthCompare),
+      write: depthStencil.depthWriteEnabled ?? false,
+      bias: depthStencil.depthBias ?? 0,
+      slopeScale: depthStencil.depthBiasSlopeScale ?? 0,
+    },
+  };
+}
+
+function colorTargets(
+  gl: WebGL2RenderingContext,
+  outputs: readonly StageIO[],
+  targets: TgpuRenderPipeline.Descriptor['targets'],
+): ColorTarget[] {
+  return outputs.map(({ location, key }) => {
+    const state = (
+      key === undefined ? targets : (targets as Record<string, GPUColorTargetState> | undefined)?.[key]
+    ) as Partial<GPUColorTargetState> | undefined;
+    return {
+      location,
+      key,
+      blend: state?.blend && blendState(gl, state.blend),
+      writeMask: state?.writeMask ?? 0xf,
+    };
+  });
+}
+
 class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
   #gl: WebGL2RenderingContext;
   #program: WebGLProgram;
   #uniformBindings: UniformBinding[];
   #textureBindings: TextureBinding[];
-  #colorAttachment: WebGLColorAttachment | null = null;
-  #offscreen: OffscreenCanvas;
+  #colorTargets: ColorTarget[];
+  #state: WebGLPipelineState;
+  #colorAttachment: WebGLColorAttachment | Record<string, WebGLColorAttachment> | null = null;
+  #depthStencilAttachment: WebGLDepthStencilAttachment | null = null;
+  #targets: RootTargets;
   #vao: WebGLVertexArrayObject;
+  /** The height of the target, for the fragment stage's `position` builtin */
+  #targetHeightLocation: WebGLUniformLocation | null;
 
   constructor(
     gl: WebGL2RenderingContext,
     program: WebGLProgram,
     manifest: GlslManifest,
-    offscreen: OffscreenCanvas,
+    descriptor: TgpuRenderPipeline.Descriptor,
+    targets: RootTargets,
     vao: WebGLVertexArrayObject,
   ) {
     this.#gl = gl;
     this.#program = program;
-    this.#offscreen = offscreen;
+    this.#targets = targets;
     this.#vao = vao;
+    this.#colorTargets = colorTargets(gl, manifest.fragmentOutputs, descriptor.targets);
+    this.#state = pipelineState(gl, descriptor);
+    this.#targetHeightLocation = manifest.targetHeightName
+      ? gl.getUniformLocation(program, manifest.targetHeightName)
+      : null;
+
+    const blends = this.#colorTargets.map((target) => target.blend);
+    if (blends.some((blend) => !sameBlendState(blend, blends[0]))) {
+      throw new WebGLFallbackUnsupportedError(
+        'different blend states for different color targets',
+        'WebGL 2 blends every draw buffer the same way',
+      );
+    }
+    const masks = this.#colorTargets.map((target) => target.writeMask);
+    if (masks.some((mask) => mask !== masks[0])) {
+      throw new WebGLFallbackUnsupportedError(
+        'different write masks for different color targets',
+        'WebGL 2 masks every draw buffer the same way',
+      );
+    }
 
     // Only what the compiled program actually uses is kept, so that uniforms the GLSL compiler
     // optimized out can be garbage collected.
@@ -238,44 +348,117 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     }
   }
 
-  withColorAttachment(attachment: WebGLColorAttachment): this {
+  withColorAttachment(
+    attachment: WebGLColorAttachment | Record<string, WebGLColorAttachment>,
+  ): this {
     this.#colorAttachment = attachment;
     return this;
   }
 
-  draw(vertexCount: number, _instanceCount = 1, firstVertex = 0): void {
+  withDepthStencilAttachment(attachment: WebGLDepthStencilAttachment): this {
+    this.#depthStencilAttachment = attachment;
+    return this;
+  }
+
+  /** The attachment of each color target, by location */
+  #colorAttachments(): (WebGLColorAttachment | undefined)[] {
+    const attachment = this.#colorAttachment;
+    const result: (WebGLColorAttachment | undefined)[] = [];
+    for (const { location, key } of this.#colorTargets) {
+      if (attachment === null) {
+        // Without attachments, a single output goes to the root's own canvas, like before
+        if (key === undefined) continue;
+        throw new Error(`A color attachment by the name of '${key}' was not provided to the shader.`);
+      }
+      const isSingle = 'view' in attachment && !(key !== undefined && key in attachment);
+      const matching = isSingle
+        ? (attachment as WebGLColorAttachment)
+        : (attachment as Record<string, WebGLColorAttachment>)[key ?? ''];
+      if (matching === undefined) {
+        throw new Error(`A color attachment by the name of '${key}' was not provided to the shader.`);
+      }
+      result[location] = matching;
+    }
+    return result;
+  }
+
+  draw(vertexCount: number, instanceCount = 1, firstVertex = 0): void {
     const gl = this.#gl;
+    const targets = this.#targets;
+    const attachments = this.#colorAttachments();
+    const depthAttachment = this.#depthStencilAttachment ?? undefined;
+    const depth = depthAttachment && textureTarget(depthAttachment.view);
 
-    const target = this.#colorAttachment?.view;
-    if (target && !(target instanceof WebGLTextureRenderView)) {
-      const canvas = target.canvas;
-      this.#offscreen.width = canvas.width;
-      this.#offscreen.height = canvas.height;
+    // At most one canvas can be drawn to, through the root's own canvas
+    let canvas: { location: number; target: HTMLCanvasElement | OffscreenCanvas } | undefined;
+    attachments.forEach((attachment, location) => {
+      if (attachment === undefined || !isRenderContext(attachment.view)) return;
+      if (canvas !== undefined) {
+        throw new WebGLFallbackUnsupportedError('more than one canvas color attachment');
+      }
+      canvas = { location, target: attachment.view.canvas };
+    });
+    if (canvas !== undefined) {
+      targets.offscreen.width = canvas.target.width;
+      targets.offscreen.height = canvas.target.height;
     }
 
-    if (target instanceof WebGLTextureRenderView) {
-      target.texture.needsYFlipWhenSampling = true;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
-      gl.viewport(0, 0, target.size[0], target.size[1]);
-    } else {
+    // The canvas alone is the default framebuffer. A texture alone has a framebuffer of its own.
+    // Anything else (several targets, a depth target) goes through the root's scratch framebuffer,
+    // with a stand-in texture for the canvas.
+    const only = attachments.length <= 1 && depth === undefined ? attachments[0] : undefined;
+    let size: readonly [number, number];
+    let viaStandIn = false;
+    if (attachments.length === 0 || (only && isRenderContext(only.view))) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.viewport(0, 0, this.#offscreen.width, this.#offscreen.height);
+      size = [targets.offscreen.width, targets.offscreen.height];
+    } else if (only && only.view instanceof WebGLTextureRenderView) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, only.view.framebuffer);
+      size = only.view.size;
+    } else {
+      const colors = attachments.map((attachment) => {
+        if (attachment === undefined) return undefined;
+        if (isRenderContext(attachment.view)) {
+          viaStandIn = true;
+          return targets.canvasStandIn.target(targets.offscreen.width, targets.offscreen.height);
+        }
+        return textureTarget(attachment.view);
+      });
+      targets.scratch.bind(colors, depth);
+      size = (colors.find((target) => target !== undefined) ?? depth)?.size ?? [1, 1];
     }
 
-    if (this.#colorAttachment?.loadOp !== 'load') {
-      const clear = this.#colorAttachment?.clearValue ?? [0, 0, 0, 0];
-      const rgba =
-        Symbol.iterator in Object(clear)
-          ? [...(clear as Iterable<number>)]
-          : [
-              (clear as GPUColorDict).r,
-              (clear as GPUColorDict).g,
-              (clear as GPUColorDict).b,
-              (clear as GPUColorDict).a,
-            ];
-      gl.clearColor(rgba[0] ?? 0, rgba[1] ?? 0, rgba[2] ?? 0, rgba[3] ?? 0);
+    for (const attachment of attachments) {
+      if (attachment === undefined || isRenderContext(attachment.view)) continue;
+      const texture = attachment.view instanceof WebGLTextureImpl ? attachment.view : attachment.view.texture;
+      // WebGL stores rows bottom-up, so samples of what's rendered here are flipped
+      texture.needsYFlipWhenSampling = true;
+    }
+    if (depth) {
+      depth.texture.needsYFlipWhenSampling = true;
+    }
+
+    gl.viewport(0, 0, size[0], size[1]);
+
+    // Clears ignore everything but the masks, which are reset here and set again below
+    gl.colorMask(true, true, true, true);
+    gl.disable(gl.SCISSOR_TEST);
+    if (attachments.length === 0) {
+      gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
+    attachments.forEach((attachment, location) => {
+      if (attachment === undefined || attachment.loadOp === 'load') return;
+      // A canvas is drawn to through the default framebuffer, whose only draw buffer is 0
+      const drawBuffer = only !== undefined && isRenderContext(only.view) ? 0 : location;
+      gl.clearBufferfv(gl.COLOR, drawBuffer, colorOf(attachment.clearValue));
+    });
+    if (depthAttachment && depthAttachment.depthLoadOp !== 'load' && !depthAttachment.depthReadOnly) {
+      gl.depthMask(true);
+      gl.clearBufferfv(gl.DEPTH, 0, [depthAttachment.depthClearValue ?? 1]);
+    }
+
+    this.#applyState(depth !== undefined, depthAttachment?.depthReadOnly ?? false);
 
     gl.useProgram(this.#program);
     gl.bindVertexArray(this.#vao);
@@ -283,6 +466,9 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     // Upload current uniform values
     for (const b of this.#uniformBindings) {
       b.set(gl, b.location, b.uniform.buffer);
+    }
+    if (this.#targetHeightLocation !== null) {
+      gl.uniform1f(this.#targetHeightLocation, size[1]);
     }
 
     for (let unit = 0; unit < this.#textureBindings.length; unit++) {
@@ -296,21 +482,77 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
       }
     }
 
-    gl.drawArrays(gl.TRIANGLES, firstVertex, vertexCount);
+    if (instanceCount === 1) {
+      gl.drawArrays(this.#state.topology, firstVertex, vertexCount);
+    } else {
+      gl.drawArraysInstanced(this.#state.topology, firstVertex, vertexCount, instanceCount);
+    }
 
     gl.bindVertexArray(null);
 
-    if (target && !(target instanceof WebGLTextureRenderView)) {
-      const canvas = target.canvas as HTMLCanvasElement;
-      const bitmapCtx = canvas.getContext('bitmaprenderer');
+    if (viaStandIn && canvas !== undefined) {
+      targets.canvasStandIn.present(canvas.location);
+    }
+
+    if (canvas !== undefined) {
+      const bitmapCtx = (canvas.target as HTMLCanvasElement).getContext('bitmaprenderer');
       if (bitmapCtx) {
-        const bitmap = this.#offscreen.transferToImageBitmap();
+        const bitmap = targets.offscreen.transferToImageBitmap();
         bitmapCtx.transferFromImageBitmap(bitmap);
       }
     }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
+
+  #applyState(hasDepth: boolean, depthReadOnly: boolean) {
+    const gl = this.#gl;
+    const state = this.#state;
+
+    if (state.cullFace === undefined) {
+      gl.disable(gl.CULL_FACE);
+    } else {
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(state.cullFace);
+    }
+    gl.frontFace(state.frontFace);
+
+    const depth = hasDepth ? state.depth : undefined;
+    if (depth === undefined) {
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+    } else {
+      // Depth writes only happen with the test enabled, 'always' passing is how to write only
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(depth.compare);
+      gl.depthMask(depth.write && !depthReadOnly);
+      if (depth.bias !== 0 || depth.slopeScale !== 0) {
+        gl.enable(gl.POLYGON_OFFSET_FILL);
+        gl.polygonOffset(depth.slopeScale, depth.bias);
+      } else {
+        gl.disable(gl.POLYGON_OFFSET_FILL);
+      }
+    }
+
+    const first = this.#colorTargets[0];
+    const blend = first?.blend;
+    if (blend === undefined) {
+      gl.disable(gl.BLEND);
+    } else {
+      gl.enable(gl.BLEND);
+      gl.blendEquationSeparate(...blend.equation);
+      gl.blendFuncSeparate(...blend.factors);
+    }
+    const mask = first?.writeMask ?? 0xf;
+    gl.colorMask((mask & 1) !== 0, (mask & 2) !== 0, (mask & 4) !== 0, (mask & 8) !== 0);
+  }
+}
+
+/** What every pipeline of a root draws through */
+interface RootTargets {
+  readonly offscreen: OffscreenCanvas;
+  readonly scratch: ScratchFramebuffer;
+  readonly canvasStandIn: CanvasStandIn;
 }
 
 class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TData> {
@@ -402,6 +644,7 @@ class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TDat
 export class TgpuRootWebGL {
   #gl: WebGL2RenderingContext;
   #offscreen: OffscreenCanvas;
+  readonly #targets: RootTargets;
   #buffers: WebGLBuffer[] = [];
   readonly #textures = new Set<WebGLTextureImpl>();
   // Native handles only, so the root doesn't keep sampler wrappers alive.
@@ -424,6 +667,11 @@ export class TgpuRootWebGL {
   constructor(gl: WebGL2RenderingContext) {
     this.#gl = gl;
     this.#offscreen = gl.canvas as OffscreenCanvas;
+    this.#targets = {
+      offscreen: this.#offscreen,
+      scratch: new ScratchFramebuffer(gl),
+      canvasStandIn: new CanvasStandIn(gl),
+    };
     // Pipelines use vertex/instance builtins only; no API configures vertex attributes.
     const vao = gl.createVertexArray();
     if (!vao) throw new Error('Failed to create VAO');
@@ -434,6 +682,10 @@ export class TgpuRootWebGL {
     // explicitly flat varyings read the last vertex's value instead.
     // NOTE: This changes the state of the context, which might have been provided by the user.
     const provokingVertex = gl.getExtension('WEBGL_provoking_vertex');
+
+    // Float textures (rgba16float, rgba32float) can only be rendered to with these
+    gl.getExtension('EXT_color_buffer_float');
+    gl.getExtension('EXT_color_buffer_half_float');
     provokingVertex?.provokingVertexWEBGL(provokingVertex.FIRST_VERTEX_CONVENTION_WEBGL);
     this.#hasFirstProvokingVertex = !!provokingVertex;
   }
@@ -556,7 +808,8 @@ export class TgpuRootWebGL {
       this.#gl,
       program,
       manifest,
-      this.#offscreen,
+      descriptor,
+      this.#targets,
       this.#vao,
     );
   }
@@ -603,6 +856,8 @@ export class TgpuRootWebGL {
       this.#gl.deleteSampler(raw);
     }
     this.#rawSamplers.clear();
+    this.#targets.scratch.destroy();
+    this.#targets.canvasStandIn.destroy();
   }
 }
 

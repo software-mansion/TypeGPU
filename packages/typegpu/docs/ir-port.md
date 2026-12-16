@@ -32,7 +32,7 @@ Read `src/wgsir/index.ts`, every kind has a comment with an example. The essenti
   - comptime-known vectors, matrices, structs and arrays → `constructKind` nodes,
   - schemas → their type node (`typeNodeOf(schema)` from `src/data/wgsirNode.ts`, which is what to call directly when you just need the type),
   - functions → their `fnKind` (or `rawDeclKind`) node, variables and constants → their declaration node, which doubles as the reference.
-- Code that TypeGPU generates itself is always structured IR, raw nodes only ever hold code the user wrote (`tests/internal/irPurity.test.ts` checks it). `src/tgsl/irBuilders.ts` has snippet-level builders (`builtinCall`, `binaryOp`, `unaryOp`, `construct`, `exprOf`).
+- Code that TypeGPU generates itself is always structured IR, raw nodes only ever hold code the user wrote (`tests/internal/irPurity.test.ts` checks it). Functions that the library provides (e.g. `common.fullScreenTriangle`, the entry function of guarded compute pipelines, the `console.log` serializers) can't be 'use gpu' functions, since the library isn't processed by unplugin-typegpu, and can't be WGSL strings either. They build their IR with `irImplementation` (`src/core/function/irImplementation.ts`) instead. `src/tgsl/irBuilders.ts` has snippet-level builders (`builtinCall`, `binaryOp`, `unaryOp`, `construct`, `exprOf`).
 
 ## Flattening rules that generation can rely on
 
@@ -52,7 +52,10 @@ The WGSL flattener prints nodes canonically. Generation shapes the IR, it never 
 
 The old code printed `-(x)` (`std.neg`) and `!(x)` (`std.not` and the `!` operator), so that's the canonical form of unary operators.
 
-The `bare` flags exist only to reproduce legacy text: `-sin(a)` in the rotation helpers, `&x` in pointer arguments that std passes to builtins, and the conditions of `for ... of` loops and `isCloseTo`. Nothing else should set them.
+Formatting flags exist only to reproduce legacy text, nothing else should set them:
+- `bare` on `binaryKind`, `unaryKind` and `addressOfKind`: `-sin(a)` in the rotation helpers, `&x` in pointer arguments that std passes to builtins, the conditions of `for ... of` loops and `isCloseTo`, and the library functions that used to be WGSL strings (guarded compute pipelines, `console.log`).
+- `block` on `commentKind`: the `/* console.log() */;` placeholder.
+- `compactSignature` on `fnKind`: the `console.log` serializers, whose signatures were spelled `array<u32,4>`.
 
 Statements are printed one per line with 2-space indentation, blocks as `{` ... `}`. Locals are printed without a type annotation (`let x = init;`).
 

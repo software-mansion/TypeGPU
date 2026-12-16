@@ -49,6 +49,7 @@ describe('bind group layouts', () => {
         VertexOut result = vertex();
         gl_Position = result.position;
         vary_uv = result.uv;
+        gl_Position.z = ((2.0 * gl_Position.z) - gl_Position.w);
       }"
     `);
     expect(resolveGlsl([pipeline]).fragment).toMatchInlineSnapshot(`
@@ -170,6 +171,7 @@ describe('fixed resources', () => {
         VertexOut result = vertex();
         gl_Position = result.position;
         vary_uv = result.uv;
+        gl_Position.z = ((2.0 * gl_Position.z) - gl_Position.w);
       }"
     `);
     expect(resolveGlsl([pipeline]).fragment).toMatchInlineSnapshot(`

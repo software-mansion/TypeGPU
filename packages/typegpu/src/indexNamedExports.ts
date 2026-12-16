@@ -52,11 +52,15 @@ export { setGlobalJITPreference } from './data/compiledIO.ts';
 export type { JITPreference } from './data/compiledIO.ts';
 export { warn } from './tgpuLogger.ts';
 // Not under tgpu['~unstable'], since everything on that object ends up in every bundle that
-// imports tgpu, and this one brings in the WGSL parser and the JS target.
+// imports tgpu, and the CPU compilers bring in the WGSL parser and their respective targets.
 export {
   compileToJs as unstable_compileToJs,
   type CompileToJsOptions,
 } from './core/compileToJs/tgpuCompileToJs.ts';
+export {
+  compileToWasm as unstable_compileToWasm,
+  type CompileToWasmOptions,
+} from './core/compileToWasm/tgpuCompileToWasm.ts';
 
 // types
 

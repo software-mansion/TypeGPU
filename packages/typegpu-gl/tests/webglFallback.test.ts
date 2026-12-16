@@ -48,7 +48,7 @@ describe('TgpuRootWebGL - unsupported operations throw', () => {
     expect(() =>
       root.createTexture({ size: [1, 1], format: 'bgra8unorm' }),
     ).toThrowErrorMatchingInlineSnapshot(
-      `[WebGLFallbackUnsupportedError: WebGL fallback does not support 'texture format bgra8unorm' (supported formats: r8unorm, rg8unorm, rgba8unorm, rgba8unorm-srgb, rgba16float, rgba32float). Use WebGPU for full TypeGPU functionality.]`,
+      `[WebGLFallbackUnsupportedError: WebGL fallback does not support 'texture format bgra8unorm' (supported formats: r8unorm, rg8unorm, rgba8unorm, rgba8unorm-srgb, rgba16float, rgba32float, depth16unorm, depth24plus, depth24plus-stencil8, depth32float). Use WebGPU for full TypeGPU functionality.]`,
     );
     expect(() =>
       root.createTexture({ size: [1, 1], format: 'rgba8unorm' }).$usage('storage'),

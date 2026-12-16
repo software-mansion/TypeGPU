@@ -947,6 +947,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       void main() {
         vertFn_Output result = vertFn();
         gl_Position = result.pos;
+        gl_Position.z = ((2.0 * gl_Position.z) - gl_Position.w);
       }"
     `);
   });
@@ -993,6 +994,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
         vertFn_Output result = vertFn();
         gl_Position = result.position;
         vary_uv = result.uv;
+        gl_Position.z = ((2.0 * gl_Position.z) - gl_Position.w);
       }"
     `);
   });
@@ -1030,6 +1032,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
         gl_Position = result.position;
         vary_t = result.t;
         vary_id = result.id;
+        gl_Position.z = ((2.0 * gl_Position.z) - gl_Position.w);
       }"
     `);
   });
@@ -1077,6 +1080,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
         vary_t = result.t;
         vary_s = result.s;
         vary_id = result.id;
+        gl_Position.z = ((2.0 * gl_Position.z) - gl_Position.w);
       }",
         "#version 300 es
       precision highp float;
@@ -1223,6 +1227,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
         vertFn_Output result = vertFn();
         gl_Position = result.position;
         vary_uv = result.uv;
+        gl_Position.z = ((2.0 * gl_Position.z) - gl_Position.w);
       }"
     `);
   });
@@ -1497,6 +1502,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
         gl_Position = result.position;
         vary_first = result.first;
         vary_second = result.second;
+        gl_Position.z = ((2.0 * gl_Position.z) - gl_Position.w);
       }"
     `);
     expect(warnSpy).toHaveBeenCalledOnce();

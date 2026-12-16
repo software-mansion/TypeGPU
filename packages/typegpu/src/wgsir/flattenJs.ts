@@ -1,3 +1,4 @@
+import type { Boundary } from './cpuBoundary.ts';
 import * as ir from './index.ts';
 import {
   accessLanes,
@@ -8,7 +9,6 @@ import {
   pack,
   project,
   unpack,
-  type Boundary,
   type Place,
 } from './js/layout.ts';
 import { binary, builtin, cast } from './js/numeric.ts';
@@ -29,7 +29,7 @@ export interface JsOptions {
   overrides?: Record<string, number | boolean>;
   /** Changes how vectors and matrices cross the boundary of exported functions.
    * The emitted code sees `host` as `$host`. */
-  boundary?: Boundary & { host?: unknown };
+  boundary?: Boundary;
 }
 
 export type { Boundary };

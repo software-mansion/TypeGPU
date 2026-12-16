@@ -561,16 +561,24 @@ export function compile(
           const parent = layout(left[2][1]);
           const lane = required(parent.element);
           const indices = Array.from(left[3], component);
-          if (new Set(indices).size !== indices.length || indices.some(j => j >= required(parent.count))) {
+          if (
+            new Set(indices).size !== indices.length ||
+            indices.some((j) => j >= required(parent.count))
+          ) {
             throw new Error(`Invalid assignment swizzle '${left[3]}'`);
           }
-          const targets = indices.map(j => project(base, j * required(parent.stride), lane, parent));
-          const prev = op === '=' ? [] : targets.flatMap(p => read(p, lane));
+          const targets = indices.map((j) =>
+            project(base, j * required(parent.stride), lane, parent),
+          );
+          const prev = op === '=' ? [] : targets.flatMap((p) => read(p, lane));
           const rhs = expr(right, t);
-          const values = op === '=' ? rhs : combine(op.slice(0, -1) as ir.BinaryOperator, left, right, prev, rhs, t);
+          const values =
+            op === '='
+              ? rhs
+              : combine(op.slice(0, -1) as ir.BinaryOperator, left, right, prev, rhs, t);
           if (values.length !== targets.length) throw new Error('Wasm assignment width mismatch');
           // Even a local.get or SIMD extract could alias a later destination.
-          const saved = values.map(v => temp(t, v));
+          const saved = values.map((v) => temp(t, v));
           targets.forEach((p, j) => write(p, lane, [required(saved[j])]));
           return;
         }

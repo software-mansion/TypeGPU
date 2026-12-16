@@ -38,12 +38,22 @@ export interface GlslManifest {
   readonly fragmentOutputs: readonly StageIO[];
   /** Whether a varying is `flat`, which takes the value of the provoking vertex */
   readonly hasFlatVaryings: boolean;
+  /**
+   * A `float` uniform for the height of the render target, which the fragment stage needs to
+   * turn `gl_FragCoord` (bottom-up) into WGSL's `position` (top-down)
+   */
+  readonly targetHeightName?: string | undefined;
 }
 
 export interface StageIO {
   readonly location: number;
   readonly name: string;
   readonly type: wgsir.TypeNode;
+  /**
+   * The member of the entry function's input or output struct, which is also the key of the
+   * color attachment in `withColorAttachment({ [key]: ... })`. Absent for a single value.
+   */
+  readonly key?: string | undefined;
 }
 
 /**
@@ -110,6 +120,7 @@ export function flattenGlslStages(
       vertexInputs: lowering.vertexInputs,
       fragmentOutputs: lowering.fragmentOutputs,
       hasFlatVaryings: lowering.hasFlatVaryings,
+      targetHeightName: lowering.targetHeightName,
     },
   };
 }
@@ -132,10 +143,18 @@ const builtinInputs: Record<Stage, Record<string, string>> = {
     instance_index: 'uint(gl_InstanceID)',
   },
   fragment: {
-    position: 'gl_FragCoord',
+    // position is flipped to be top-down, see StageLowering.#input
     front_facing: 'gl_FrontFacing',
   },
 };
+
+/**
+ * WebGPU's clip space has depths from 0 to w, and GL's from -w to w. The vertex stage maps one to
+ * the other, so depths (and `position.z` in the fragment stage) come out the same as in WebGPU.
+ */
+function remapDepth(target: string): string {
+  return target === 'gl_Position' ? '  gl_Position.z = ((2.0 * gl_Position.z) - gl_Position.w);\n' : '';
+}
 
 const builtinOutputs: Record<Stage, Record<string, string>> = {
   vertex: { position: 'gl_Position' },
@@ -146,6 +165,7 @@ class StageLowering {
   readonly vertexInputs: StageIO[] = [];
   readonly fragmentOutputs: StageIO[] = [];
   hasFlatVaryings = false;
+  targetHeightName: string | undefined;
 
   readonly #fl: GlslFlattener;
   /**
@@ -181,16 +201,19 @@ class StageLowering {
               ? (returnType as wgsir.StructTypeNode)
               : undefined;
           if (struct === undefined) {
-            const target = this.#output(stage, returnType, entry[6], 'out');
-            return `void main() {\n  ${target} = ${call};\n}`;
+            const target = this.#output(stage, returnType, entry[6], 'out', undefined);
+            return `void main() {\n  ${target} = ${call};\n${remapDepth(target)}}`;
           }
 
           const result = fl.freshLocal('result');
           let body = `  ${fl.typeName(returnType)} ${result} = ${call};\n`;
+          let remap = '';
           for (const [memberName, type, attributes] of struct[2]) {
-            const target = this.#output(stage, type, attributes, memberName);
+            const target = this.#output(stage, type, attributes, memberName, memberName);
             body += `  ${target} = ${result}.${fl.memberName(struct, memberName)};\n`;
+            remap += remapDepth(target);
           }
+          body += remap;
           return `void main() {\n${body}}`;
         }),
       'main',
@@ -208,6 +231,14 @@ class StageLowering {
   #input(stage: Stage, type: wgsir.TypeNode, attributes: readonly wgsir.AttributeNode[], hint = 'in'): string {
     const fl = this.#fl;
     const builtin = attributeOf(attributes, wgsir.builtinKind);
+    if (builtin !== undefined && stage === 'fragment' && builtin[1] === 'position') {
+      // GL counts rows from the bottom of the target, WebGPU from the top
+      const height = fl.nameOf(
+        fl.helper('targetHeight', () => new Helper('targetHeight', (name) => `uniform float ${name};`)),
+      );
+      this.targetHeightName = height;
+      return `vec4(gl_FragCoord.x, (${height} - gl_FragCoord.y), gl_FragCoord.zw)`;
+    }
     if (builtin !== undefined) {
       const input = builtinInputs[stage][builtin[1]];
       if (input === undefined) {
@@ -241,7 +272,13 @@ class StageLowering {
   }
 
   /** What an output of the entry function is assigned to */
-  #output(stage: Stage, type: wgsir.TypeNode, attributes: readonly wgsir.AttributeNode[], hint: string): string {
+  #output(
+    stage: Stage,
+    type: wgsir.TypeNode,
+    attributes: readonly wgsir.AttributeNode[],
+    hint: string,
+    key: string | undefined,
+  ): string {
     const fl = this.#fl;
     const builtin = attributeOf(attributes, wgsir.builtinKind);
     if (builtin !== undefined) {
@@ -265,7 +302,7 @@ class StageLowering {
     }
     const name = fl.reserveGlobal('_fragColor');
     fl.nameOf(new Helper(name, () => `layout(location=${index}) out ${fl.declarator(type, name)};`, name));
-    this.fragmentOutputs.push({ location: index, name, type });
+    this.fragmentOutputs.push({ location: index, name, type, key });
     return name;
   }
 

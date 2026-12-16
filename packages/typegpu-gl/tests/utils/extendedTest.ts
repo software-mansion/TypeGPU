@@ -112,12 +112,47 @@ function createMockWebGL2(canvas: OffscreenCanvas) {
     COLOR_BUFFER_BIT: 16384,
 
     // Draw constants
+    POINTS: 0,
+    LINES: 1,
+    LINE_STRIP: 3,
     TRIANGLES: 4,
+    TRIANGLE_STRIP: 5,
+
+    // State constants
+    NONE: 0,
+    COLOR: 6144,
+    DEPTH: 6145,
+    CULL_FACE: 2884,
+    BLEND: 3042,
+    DEPTH_TEST: 2929,
+    SCISSOR_TEST: 3089,
+    POLYGON_OFFSET_FILL: 32823,
+    FRONT: 1028,
+    BACK: 1029,
+    CW: 2304,
+    CCW: 2305,
+    NEVER: 512,
+    LESS: 513,
+    EQUAL: 514,
+    LEQUAL: 515,
+    GREATER: 516,
+    NOTEQUAL: 517,
+    GEQUAL: 518,
+    ALWAYS: 519,
+    ZERO: 0,
+    ONE: 1,
+    SRC_ALPHA: 770,
+    ONE_MINUS_SRC_ALPHA: 771,
+    FUNC_ADD: 32774,
 
     // Framebuffer constants
     FRAMEBUFFER: 36160,
     FRAMEBUFFER_COMPLETE: 36053,
     COLOR_ATTACHMENT0: 36064,
+    DEPTH_ATTACHMENT: 36096,
+    DEPTH_STENCIL_ATTACHMENT: 33306,
+    READ_FRAMEBUFFER: 36008,
+    DRAW_FRAMEBUFFER: 36009,
 
     // Texture constants
     TEXTURE_2D: 3553,
@@ -150,6 +185,15 @@ function createMockWebGL2(canvas: OffscreenCanvas) {
     UNSIGNED_BYTE: 5121,
     HALF_FLOAT: 5131,
     FLOAT: 5126,
+    UNSIGNED_SHORT: 5123,
+    UNSIGNED_INT: 5125,
+    UNSIGNED_INT_24_8: 34042,
+    DEPTH_COMPONENT: 6402,
+    DEPTH_STENCIL: 34041,
+    DEPTH_COMPONENT16: 33189,
+    DEPTH_COMPONENT24: 33190,
+    DEPTH_COMPONENT32F: 36012,
+    DEPTH24_STENCIL8: 35056,
 
     // Methods
     getExtension: vi.fn((_name: string): unknown => null),
@@ -250,10 +294,26 @@ function createMockWebGL2(canvas: OffscreenCanvas) {
     framebufferTexture2D: vi.fn(),
     checkFramebufferStatus: vi.fn(() => 36053),
 
+    drawBuffers: vi.fn(),
+    readBuffer: vi.fn(),
+    blitFramebuffer: vi.fn(),
+
     viewport: vi.fn(),
+    enable: vi.fn(),
+    disable: vi.fn(),
+    colorMask: vi.fn(),
+    depthMask: vi.fn(),
+    depthFunc: vi.fn(),
+    cullFace: vi.fn(),
+    frontFace: vi.fn(),
+    polygonOffset: vi.fn(),
+    blendEquationSeparate: vi.fn(),
+    blendFuncSeparate: vi.fn(),
     clearColor: vi.fn(),
     clear: vi.fn(),
+    clearBufferfv: vi.fn(),
     drawArrays: vi.fn(),
+    drawArraysInstanced: vi.fn(),
   };
 
   return gl;

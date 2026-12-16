@@ -440,6 +440,8 @@ class WgslFlattener {
   readonly #openLocals: string[] = [];
   /** Where the locals of the innermost function being flattened start in `#openLocals` */
   #fnStart = 0;
+  /** For each base name, the length of the run `base_1`, `base_2`, ... of taken global names */
+  readonly #globalSuffixes = new Map<string, number>();
   /** Suffix counter of the 'random' strategy */
   #uniqueId = 0;
 
@@ -454,10 +456,10 @@ class WgslFlattener {
 
   #isTaken(name: string, local: boolean): boolean {
     if (
+      this.#state.takenGlobalNames.has(name) ||
       bannedTokens.has(name) ||
       builtins.has(name) ||
-      templateEnumerants.has(name) ||
-      this.#state.takenGlobalNames.has(name)
+      templateEnumerants.has(name)
     ) {
       return true;
     }
@@ -482,11 +484,24 @@ class WgslFlattener {
       }
       return name;
     }
-    let name = base;
-    let index = 0;
-    while (this.#isTaken(name, local)) {
-      name = `${base}_${++index}`;
+    if (!this.#isTaken(base, local)) {
+      return base;
     }
+    // Global names are taken for good, so the search for a free suffix can start after the
+    // longest run of `base_1`, `base_2`, ... that are known to be global names. Without that,
+    // naming the n-th declaration with the same hint would retry all n - 1 taken names.
+    const takenGlobalNames = this.#state.takenGlobalNames;
+    let known = this.#globalSuffixes.get(base) ?? 0;
+    let index = known;
+    let name: string;
+    do {
+      name = `${base}_${++index}`;
+      if (known === index - 1 && takenGlobalNames.has(name)) {
+        known = index;
+      }
+    } while (this.#isTaken(name, local));
+    // A global name continues the run, the caller adds it to `takenGlobalNames`
+    this.#globalSuffixes.set(base, !local && known === index - 1 ? index : known);
     return name;
   }
 
@@ -629,7 +644,14 @@ class WgslFlattener {
       this.#nameLocal(param);
     }
 
-    const body = this.#lines(decl[4][1], 1);
+    const statements = decl[4][1];
+    const last = statements[statements.length - 1];
+    // A trailing `return;` in the function body is redundant
+    const end =
+      typeof last === 'object' && last[0] === wgsir.returnKind && last[1] === undefined
+        ? statements.length - 1
+        : statements.length;
+    const body = this.#lines(statements, 1, end);
 
     // Signatures of functions that used to be WGSL strings had no whitespace in their types
     const signatureType =

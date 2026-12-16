@@ -19,6 +19,8 @@ type TextureFormat = {
   format: number;
   type: number;
   bytesPerTexel: number;
+  /** Where a texture of this format is attached to a framebuffer */
+  attachment: 'color' | 'depth' | 'depth-stencil';
 };
 
 const formatTable: Partial<Record<GPUTextureFormat, (gl: GL) => TextureFormat>> = {
@@ -27,38 +29,79 @@ const formatTable: Partial<Record<GPUTextureFormat, (gl: GL) => TextureFormat>> 
     format: gl.RED,
     type: gl.UNSIGNED_BYTE,
     bytesPerTexel: 1,
+    attachment: 'color',
   }),
   rg8unorm: (gl: GL) => ({
     internalFormat: gl.RG8,
     format: gl.RG,
     type: gl.UNSIGNED_BYTE,
     bytesPerTexel: 2,
+    attachment: 'color',
   }),
   rgba8unorm: (gl: GL) => ({
     internalFormat: gl.RGBA8,
     format: gl.RGBA,
     type: gl.UNSIGNED_BYTE,
     bytesPerTexel: 4,
+    attachment: 'color',
   }),
   'rgba8unorm-srgb': (gl: GL) => ({
     internalFormat: gl.SRGB8_ALPHA8,
     format: gl.RGBA,
     type: gl.UNSIGNED_BYTE,
     bytesPerTexel: 4,
+    attachment: 'color',
   }),
   rgba16float: (gl: GL) => ({
     internalFormat: gl.RGBA16F,
     format: gl.RGBA,
     type: gl.HALF_FLOAT,
     bytesPerTexel: 8,
+    attachment: 'color',
   }),
   rgba32float: (gl: GL) => ({
     internalFormat: gl.RGBA32F,
     format: gl.RGBA,
     type: gl.FLOAT,
     bytesPerTexel: 16,
+    attachment: 'color',
+  }),
+  depth16unorm: (gl: GL) => ({
+    internalFormat: gl.DEPTH_COMPONENT16,
+    format: gl.DEPTH_COMPONENT,
+    type: gl.UNSIGNED_SHORT,
+    bytesPerTexel: 2,
+    attachment: 'depth',
+  }),
+  depth24plus: (gl: GL) => ({
+    internalFormat: gl.DEPTH_COMPONENT24,
+    format: gl.DEPTH_COMPONENT,
+    type: gl.UNSIGNED_INT,
+    bytesPerTexel: 4,
+    attachment: 'depth',
+  }),
+  'depth24plus-stencil8': (gl: GL) => ({
+    internalFormat: gl.DEPTH24_STENCIL8,
+    format: gl.DEPTH_STENCIL,
+    type: gl.UNSIGNED_INT_24_8,
+    bytesPerTexel: 4,
+    attachment: 'depth-stencil',
+  }),
+  depth32float: (gl: GL) => ({
+    internalFormat: gl.DEPTH_COMPONENT32F,
+    format: gl.DEPTH_COMPONENT,
+    type: gl.FLOAT,
+    bytesPerTexel: 4,
+    attachment: 'depth',
   }),
 };
+
+/** The attachment point of a texture of this format in a framebuffer, at a color location */
+export function attachmentPoint(gl: GL, format: TextureFormat, location = 0): number {
+  if (format.attachment === 'depth') return gl.DEPTH_ATTACHMENT;
+  if (format.attachment === 'depth-stencil') return gl.DEPTH_STENCIL_ATTACHMENT;
+  return gl.COLOR_ATTACHMENT0 + location;
+}
 
 function getFormat(gl: GL, format: GPUTextureFormat): TextureFormat {
   const result = formatTable[format]?.(gl);
@@ -108,7 +151,7 @@ export class WebGLTextureRenderView {
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.framebufferTexture2D(
       gl.FRAMEBUFFER,
-      gl.COLOR_ATTACHMENT0,
+      attachmentPoint(gl, texture.format),
       gl.TEXTURE_2D,
       texture.raw,
       descriptor.baseMipLevel ?? 0,
@@ -321,9 +364,11 @@ export class WebGLTextureImpl {
       const pixels =
         this.format.type === gl.FLOAT
           ? new Float32Array(buffer, byteOffset, byteLength / 4)
-          : this.format.type === gl.HALF_FLOAT
+          : this.format.type === gl.HALF_FLOAT || this.format.type === gl.UNSIGNED_SHORT
             ? new Uint16Array(buffer, byteOffset, byteLength / 2)
-            : new Uint8Array(buffer, byteOffset, byteLength);
+            : this.format.type === gl.UNSIGNED_INT || this.format.type === gl.UNSIGNED_INT_24_8
+              ? new Uint32Array(buffer, byteOffset, byteLength / 4)
+              : new Uint8Array(buffer, byteOffset, byteLength);
       gl.texSubImage2D(
         gl.TEXTURE_2D,
         level,

@@ -169,7 +169,7 @@ describe('TgpuRootWebGL - garbage collection', () => {
             return std.textureSample(view.$, sampler.$, d.vec2f(0.5));
           },
         }),
-      } as { refs: WeakRef<object>[]; pipeline: TgpuWebGLRenderPipeline | undefined };
+      } as unknown as { refs: WeakRef<object>[]; pipeline: TgpuWebGLRenderPipeline | undefined };
     }
     const resources = createPipeline();
     const [rawSampler] = vi.mocked(gl.createSampler).mock.results.map((r) => r.value);

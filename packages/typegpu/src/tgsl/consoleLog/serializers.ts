@@ -225,9 +225,9 @@ function createSerializerState() {
     const buffer = ctx.resolve(dataBufferSlot).value as wgsir.GlobalVarDecl;
     const blockIndex = ctx.resolve(dataBlockIndex).value as wgsir.GlobalVarDecl;
     const entryType = (buffer[1] as wgsir.ArrayTypeNode)[1] as wgsir.StructTypeNode;
-    const wordsType = (entryType[2].find(([name]) => name === 'serializedData') as
-      | wgsir.StructMemberNode
-      | undefined)?.[1] as wgsir.TypeNode;
+    const wordsType = (
+      entryType[2].find(([name]) => name === 'serializedData') as wgsir.StructMemberNode | undefined
+    )?.[1] as wgsir.TypeNode;
     const entry: wgsir.IndexNode = [wgsir.indexKind, entryType, buffer, blockIndex];
     return [
       wgsir.indexKind,
@@ -297,12 +297,7 @@ function getSerializer<T extends BaseData>(
       irImplementation((ctx, { nameHint }) => {
         const arg = param('arg', dataType);
         const members = props.map(
-          (prop, i): wgsir.MemberNode => [
-            wgsir.memberKind,
-            typeNodeOf(propTypes[i]),
-            arg,
-            prop,
-          ],
+          (prop, i): wgsir.MemberNode => [wgsir.memberKind, typeNodeOf(propTypes[i]), arg, prop],
         );
         return fnDecl(nameHint, [arg], [call(ctx, propsSerializer, members)]);
       }),
@@ -343,9 +338,7 @@ function createCompoundSerializer(
   return fn(dataTypes as AnyData[])(
     irImplementation((ctx, { nameHint }) => {
       const params = dataTypes.map((type, i) => param(`_arg_${i}`, type));
-      const statements: wgsir.Stmt[] = params.map((arg, i) =>
-        call(ctx, serializers[i], [arg]),
-      );
+      const statements: wgsir.Stmt[] = params.map((arg, i) => call(ctx, serializers[i], [arg]));
       // Without any arguments, the body used to be an empty line
       return fnDecl(nameHint, params, statements.length > 0 ? statements : [wgsir.blankLineStmt]);
     }),
@@ -403,26 +396,22 @@ export function createLoggingFunction(
         counter,
         true,
       ];
-      return fnDecl(
-        nameHint,
-        params,
+      return fnDecl(nameHint, params, [
+        // The text this replaces declared `dataBlockIndex` before `indexBuffer`
+        [wgsir.useKind, blockIndex],
+        [wgsir.assignKind, '=', blockIndex, builtinCall('atomicAdd', [counterPtr, int(1)])],
         [
-          // The text this replaces declared `dataBlockIndex` before `indexBuffer`
-          [wgsir.useKind, blockIndex],
-          [wgsir.assignKind, '=', blockIndex, builtinCall('atomicAdd', [counterPtr, int(1)])],
-          [
-            wgsir.ifKind,
-            // Bare, because that's how it was always spelled
-            [wgsir.binaryKind, wgsir.bool, '>=', blockIndex, int(logOptions.logCountLimit), true],
-            [wgsir.blockKind, [[wgsir.returnKind, undefined]]],
-            undefined,
-          ],
-          [wgsir.assignKind, '=', [wgsir.memberKind, wgsir.u32, entry, 'id'], int(id)],
-          [wgsir.assignKind, '=', byteIndex, int(0)],
-          wgsir.blankLineStmt,
-          call(ctx, compoundSerializer, params),
+          wgsir.ifKind,
+          // Bare, because that's how it was always spelled
+          [wgsir.binaryKind, wgsir.bool, '>=', blockIndex, int(logOptions.logCountLimit), true],
+          [wgsir.blockKind, [[wgsir.returnKind, undefined]]],
+          undefined,
         ],
-      );
+        [wgsir.assignKind, '=', [wgsir.memberKind, wgsir.u32, entry, 'id'], int(id)],
+        [wgsir.assignKind, '=', byteIndex, int(0)],
+        wgsir.blankLineStmt,
+        call(ctx, compoundSerializer, params),
+      ]);
     }),
   ).$name(`log${id}`);
 }

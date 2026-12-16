@@ -111,7 +111,12 @@ export function createFnCore(
       const irBuilder = irBuilderOf(implementation);
       if (irBuilder) {
         // oxlint-disable-next-line typescript/no-non-null-assertion -- library functions have shells
-        const signature = { nameHint: getName(this), argTypes, returnType: returnType!, entryInput };
+        const signature = {
+          nameHint: getName(this),
+          argTypes,
+          returnType: returnType!,
+          entryInput,
+        };
         return rsnip(irBuilder(ctx, signature), returnType ?? Void, /* origin */ 'runtime');
       }
 

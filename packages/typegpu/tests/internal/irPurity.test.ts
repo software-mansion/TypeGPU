@@ -98,7 +98,12 @@ describe('IR purity', () => {
 
     const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
       const header = std.bufferView(Header, layout.$.mesh, 0);
-      const indices = std.bufferArrayView(d.arrayOf(d.u32), layout.$.mesh, 8, header.indexCount * 4);
+      const indices = std.bufferArrayView(
+        d.arrayOf(d.u32),
+        layout.$.mesh,
+        8,
+        header.indexCount * 4,
+      );
       let sum = d.f32(0);
       for (const index of indices) {
         sum += d.f32(index) * params.$.scale;
@@ -122,16 +127,17 @@ describe('IR purity', () => {
       depth: { texture: d.textureDepth2d() },
     });
 
-    const main = tgpu.computeFn({ workgroupSize: [8, 8], in: { gid: d.builtin.globalInvocationId } })(
-      ({ gid }) => {
-        const size = std.textureDimensions(layout.$.tex);
-        const uv = d.vec2f(gid.xy).div(d.vec2f(size));
-        const color = std.textureSampleLevel(layout.$.tex, layout.$.samp, uv, 0);
-        const texel = std.textureLoad(layout.$.tex, d.vec2i(gid.xy), 0);
-        const depth = std.textureLoad(layout.$.depth, d.vec2i(gid.xy), 0);
-        std.textureStore(layout.$.out, gid.xy, color.add(texel).mul(depth));
-      },
-    );
+    const main = tgpu.computeFn({
+      workgroupSize: [8, 8],
+      in: { gid: d.builtin.globalInvocationId },
+    })(({ gid }) => {
+      const size = std.textureDimensions(layout.$.tex);
+      const uv = d.vec2f(gid.xy).div(d.vec2f(size));
+      const color = std.textureSampleLevel(layout.$.tex, layout.$.samp, uv, 0);
+      const texel = std.textureLoad(layout.$.tex, d.vec2i(gid.xy), 0);
+      const depth = std.textureLoad(layout.$.depth, d.vec2i(gid.xy), 0);
+      std.textureStore(layout.$.out, gid.xy, color.add(texel).mul(depth));
+    });
 
     expect(rawNodesOf([main])).toStrictEqual([]);
   });
@@ -231,7 +237,10 @@ describe('IR purity', () => {
     };
 
     const main = tgpu
-      .fn([], d.vec3f)(() => lighting(d.vec3f(0, 1, 0)))
+      .fn(
+        [],
+        d.vec3f,
+      )(() => lighting(d.vec3f(0, 1, 0)))
       .with(lightsSlot, [
         Light({ dir: d.vec3f(0, 1, 0), color: d.vec4f(1) }),
         Light({ dir: d.vec3f(1, 0, 0), color: d.vec4f(0.5) }),

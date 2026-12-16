@@ -80,7 +80,7 @@ function encode(value: unknown): Encoded {
   if (value instanceof ArrayBuffer) return { $t: 'Uint8Array', d: [...new Uint8Array(value)] };
   if (ArrayBuffer.isView(value)) {
     // Copied now: the root reuses its scratch arrays between calls
-    const values = [...(value as unknown as ArrayLike<number>)].map((v) =>
+    const values = Array.from(value as unknown as ArrayLike<number>, (v) =>
       Number.isFinite(v) ? v : String(v),
     );
     return { $t: value.constructor.name, d: values };
@@ -136,20 +136,20 @@ export function createReplay({ width = 1, height = 1 } = {}): Replay {
   const handle = () => new Handle(nextId++);
 
   // The canvas of the root's context. Its size is set before drawing to the canvas of a context.
-  let size = [width, height];
+  let size: [number, number] = [width, height];
   const offscreen = {
     get width() {
       return size[0];
     },
     set width(value: number) {
-      size = [value, size[1] as number];
+      size = [value, size[1]];
       record('#canvasSize', size);
     },
     get height() {
       return size[1];
     },
     set height(value: number) {
-      size = [size[0] as number, value];
+      size = [size[0], value];
       record('#canvasSize', size);
     },
     transferToImageBitmap: () => record('#transferToImageBitmap', [], handle()),
@@ -323,10 +323,6 @@ function run() {
     errors.push('No WebGL 2 context');
     return;
   }
-  // The root asks for these, and the recording said yes
-  gl.getExtension('EXT_color_buffer_float');
-  gl.getExtension('EXT_color_buffer_half_float');
-
   calls.forEach(([method, rawArgs, result], index) => {
     const args = rawArgs.map(decode);
     const where = '#' + index + ' ' + method;
@@ -358,6 +354,9 @@ function run() {
       }
       case '#readTexture': {
         const [texture, width, height, float] = args;
+        // Reading floats back needs it. Asked for only here, so that rendering to float
+        // textures depends on the root asking for it.
+        if (float) gl.getExtension('EXT_color_buffer_float');
         const previous = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
         const framebuffer = gl.createFramebuffer();
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);

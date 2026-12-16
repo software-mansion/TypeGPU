@@ -138,6 +138,91 @@ describe('Wasm scalar ABI', () => {
 });
 
 describe('Wasm composites and calls', () => {
+  it.each([false, true])('captures every RHS lane before a swizzle store (simd=%s)', (simd) => {
+    const x = param(v4);
+    const v = variable(v4, x);
+    const swap = fn(
+      'swap',
+      v4,
+      [x],
+      v,
+      [ir.assignKind, '=', sw(v2, v, 'xy'), sw(v2, v, 'yx')],
+      [ir.assignKind, '+=', sw(v2, v, 'ar'), sw(v2, v, 'ra')],
+      [ir.assignKind, '*=', sw(v2, v, 'yz'), lit(2)],
+      ret(v),
+    );
+    expect(run([swap], { simd }).get(swap)([1, 2, 3, 4])).toEqual([6, 2, 6, 6]);
+  });
+
+  it('evaluates a swizzle index and RHS once, retaining other writes to the same vector', () => {
+    const values = globalVar('values', [ir.arrayKind, v4, 1], 'private');
+    const v = index(v4, values, lit(0));
+    const tick = fn('tick', i32, [], [ir.assignKind, '+=', sw(f32, v, 'w'), lit(1)], ret(lit(0)));
+    const rhs = fn(
+      'rhs',
+      v2,
+      [],
+      [ir.assignKind, '+=', sw(f32, v, 'z'), lit(10)],
+      ret(sw(v2, v, 'xy')),
+    );
+    const test = fn(
+      'test',
+      v4,
+      [],
+      [ir.assignKind, '=', v, make(v4, lit(1), lit(2), lit(3), lit(4))],
+      [ir.assignKind, '=', sw(v2, index(v4, values, call(tick)), 'yx'), call(rhs)],
+      ret(v),
+    );
+    expect(run([test]).exports.test!()).toEqual([2, 1, 13, 5]);
+  });
+
+  it('uses custom matrix reads and builds with unpadded lanes, also inside records', () => {
+    const record: T = [ir.structKind, 'Record', [['m', mat3, []]]];
+    const x = param(record);
+    const root = fn('root', record, [x], ret(x));
+    const { exports } = run([root], {
+      boundary: {
+        host: { stride: 4 },
+        read: (_, arg) =>
+          Array.from(
+            { length: 9 },
+            (_, j) => `${arg}[${Math.floor(j / 3)} * $host.stride + ${j % 3}]`,
+          ),
+        build: (_, lanes) => `({values: [${lanes.join(', ')}]})`,
+      },
+    });
+    expect(exports.root!({ m: [1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0] })).toEqual({
+      m: { values: [1, 2, 3, 4, 5, 6, 7, 8, 9] },
+    });
+  });
+
+  it('preserves nested matrix input, validates widths and boxes a single-result struct', () => {
+    const m = param(mat3);
+    const record: T = [ir.structKind, 'Record', [['flag', bool, []]]];
+    const test = fn(
+      'test',
+      record,
+      [m],
+      ret(make(record, bin(bool, '==', sw(f32, index(v3, m, lit(1)), 'z'), lit(6)))),
+    );
+    const runTest = run([test]).get(test);
+    expect(
+      runTest([
+        [1, 2, 3],
+        [4, 5, 6],
+        [7, 8, 9],
+      ]),
+    ).toEqual({ flag: true });
+    expect(() =>
+      runTest([
+        [1, 2],
+        [4, 5, 6],
+        [7, 8, 9],
+      ]),
+    ).toThrow(/Expected 3 components/);
+    expect(() => runTest([1, 2, 3])).toThrow(/Expected 9 components/);
+  });
+
   it('exports only roots, handles collisions and makes vector calls once', () => {
     const n = globalVar('n', u32, 'workgroup');
     const x = param(v2);

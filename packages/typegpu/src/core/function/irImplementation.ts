@@ -25,6 +25,8 @@ export type IrBuilder = (ctx: ResolutionCtx, signature: IrSignature) => wgsir.Fn
  */
 // oxlint-disable-next-line typescript/no-explicit-any -- assignable to any implementation type
 export function irImplementation<T extends (...args: any[]) => any>(build: IrBuilder): T {
+  // A new function every time, it carries the builder and the name of the function
+  // oxlint-disable-next-line unicorn/consistent-function-scoping
   const impl = () => {
     throw new Error('Functions provided by TypeGPU can only be executed on the GPU.');
   };

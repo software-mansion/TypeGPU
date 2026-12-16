@@ -223,14 +223,15 @@ function findBestType(
   uniqueTypes: BaseData[],
   allowImplicit: boolean,
 ): ConversionResult | undefined {
-  let bestResult: { type: BaseData; details: ConversionRankInfo[]; sum: number } | undefined;
+  let bestTarget: BaseData | undefined;
+  let bestDest: BaseData | undefined;
+  let bestSum = Number.POSITIVE_INFINITY;
 
   for (const targetType of uniqueTypes) {
     /**
      * The type we end up converting to. Will be different than `targetType` if `targetType === abstractFloat`
      */
     let destType = targetType;
-    const details: ConversionRankInfo[] = [];
     let sum = 0;
     for (const sourceType of types) {
       const conversion = getConversionRank(sourceType, targetType, allowImplicit);
@@ -238,32 +239,52 @@ function findBestType(
       if (conversion.rank === Number.POSITIVE_INFINITY) {
         break;
       }
-      details.push(conversion);
       if (conversion.action === 'cast' || conversion.action === 'abstract-cast') {
         destType = conversion.targetType;
       }
     }
     // Ties keep the earlier candidate, so callers order their target types by preference.
-    if (sum < (bestResult?.sum ?? Number.POSITIVE_INFINITY)) {
-      bestResult = { type: destType, details, sum };
+    if (sum < bestSum) {
+      bestTarget = targetType;
+      bestDest = destType;
+      bestSum = sum;
     }
   }
-  if (!bestResult) {
+  if (bestTarget === undefined || bestDest === undefined) {
     return undefined;
   }
-  const actions: ConversionResultAction[] = bestResult.details.map((detail, index) => ({
-    sourceIndex: index,
-    action: detail.action,
-    ...((detail.action === 'cast' || detail.action === 'abstract-cast') && {
-      targetType: detail.targetType as U32 | F32 | I32 | F16,
-    }),
-  }));
 
-  return {
-    targetType: bestResult.type,
-    actions,
-    hasImplicitConversions: actions.some((action) => action.action === 'cast'),
-  };
+  // The ranks are cached, so looking them up again for the winner is cheaper than keeping
+  // the details of every candidate around.
+  let hasImplicitConversions = false;
+  const actions: ConversionResultAction[] = [];
+  for (let i = 0; i < types.length; i++) {
+    const detail = getConversionRank(types[i] as BaseData, bestTarget, allowImplicit);
+    if (detail.action === 'cast' || detail.action === 'abstract-cast') {
+      hasImplicitConversions ||= detail.action === 'cast';
+      actions.push({
+        sourceIndex: i,
+        action: detail.action,
+        targetType: detail.targetType as U32 | F32 | I32 | F16,
+      });
+    } else {
+      actions.push({ sourceIndex: i, action: detail.action });
+    }
+  }
+
+  return { targetType: bestDest, actions, hasImplicitConversions };
+}
+
+/** The lists are short (usually one to three types), so a Set isn't worth allocating. */
+function uniqueUndecorated(types: readonly BaseData[]): BaseData[] {
+  const result: BaseData[] = [];
+  for (const type of types) {
+    const undecorated = undecorate(type);
+    if (!result.includes(undecorated)) {
+      result.push(undecorated);
+    }
+  }
+  return result;
 }
 
 export function getBestConversion(
@@ -272,7 +293,7 @@ export function getBestConversion(
 ): ConversionResult | undefined {
   if (types.length === 0) return undefined;
 
-  const uniqueTargetTypes = [...new Set((targetTypes || types).map(undecorate))];
+  const uniqueTargetTypes = uniqueUndecorated(targetTypes || types);
 
   const explicitResult = findBestType(types, uniqueTargetTypes, false);
   if (explicitResult) {
@@ -396,7 +417,7 @@ export function unifyStrict<T extends (BaseData | UnknownData)[] | []>(
     return undefined;
   }
 
-  const uniqueTargetTypes = [...new Set(((restrictTo || inTypes) as BaseData[]).map(undecorate))];
+  const uniqueTargetTypes = uniqueUndecorated((restrictTo || inTypes) as BaseData[]);
   const conversion = findBestType(inTypes as BaseData[], uniqueTargetTypes, false);
   if (!conversion) {
     return undefined;

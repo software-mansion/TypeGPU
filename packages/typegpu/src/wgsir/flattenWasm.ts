@@ -1,9 +1,13 @@
+import type { Boundary } from './cpuBoundary.ts';
+import { wrap } from './wasm/wrap.ts';
 import * as ir from './index.ts';
 import { type Import, encode, required } from './wasm/binary.ts';
 import { compile } from './wasm/compile.ts';
 import { type Layout, align, createLayout } from './wasm/layout.ts';
 
 export interface WasmOptions {
+  /** Customize vector and matrix conversions in instantiateWasm's JS wrappers. */
+  boundary?: Boundary;
   /** Keep vec4f and mat4x4f columns in v128 locals. The external ABI is unchanged. */
   simd?: boolean;
   /** Element capacity by buffer name, required for runtime-sized arrays. */
@@ -196,34 +200,6 @@ export function flattenWasm(module: ir.Module, options: WasmOptions = {}): WasmR
 export type WasmValue = number | boolean | ArrayLike<WasmValue> | { [k: string]: WasmValue };
 type Callable = (...args: WasmValue[]) => WasmValue | undefined;
 
-function unpack(layout: Layout, value: WasmValue): number[] {
-  if (layout.scalar) return [layout.scalar === ir.bool ? Number(Boolean(value)) : Number(value)];
-  if (layout.fields) {
-    const obj = value as Record<string, WasmValue>;
-    return layout.fields.flatMap((m) => unpack(m.layout, required(obj[m.name])));
-  }
-  const seq = value as ArrayLike<WasmValue>;
-  const flat = ir.isMatrixType(layout.type) && typeof seq[0] === 'number';
-  const n = required(layout.count) * (flat ? required(layout.element?.count) : 1);
-  if (seq.length !== n) throw new TypeError(`Expected ${n} components, got ${seq.length}`);
-  if (flat) return Array.from(seq, Number);
-  return Array.from(seq).flatMap((item) => unpack(required(layout.element), item));
-}
-
-function pack(layout: Layout, values: number[]): WasmValue | undefined {
-  let index = 0;
-  function read(info: Layout): WasmValue {
-    if (info.scalar) {
-      const n = required(values[index++]);
-      return info.scalar === ir.bool ? Boolean(n) : info.scalar === ir.u32 ? n >>> 0 : n;
-    }
-    if (info.fields) return Object.fromEntries(info.fields.map((m) => [m.name, read(m.layout)]));
-    const lanes = Array.from({ length: required(info.count) }, () => read(required(info.element)));
-    return ir.isMatrixType(info.type) ? lanes.flat() : lanes;
-  }
-  return layout.type === ir.voidType ? undefined : read(layout);
-}
-
 /** JS wrappers take one argument per IR parameter. Vectors are array-like,
  * matrices are flat column-major arrays, structs are records and bools are booleans.
  * Use instance.exports for direct scalar calls with no JS marshalling. */
@@ -234,21 +210,23 @@ export function instantiateWasm(module: ir.Module, options: WasmOptions = {}) {
   const stack = instance.exports.__stack as WebAssembly.Global;
   const layout = createLayout(options.overrides ?? {});
   const exports: Record<string, Callable> = Object.create(null);
+  const byDecl = new Map<ir.FnDecl, Callable>();
   for (const [name, fn] of Object.entries(result.exports)) {
-    const callable = instance.exports[name] as (...args: number[]) => number | number[];
     const params = fn[3].map((p) => layout(p[1]));
-    const out = layout(fn[1]);
-    exports[name] = (...args) => {
-      const base = stack.value;
-      try {
-        const value = callable(...params.flatMap((p, j) => unpack(p, required(args[j]))));
-        return pack(out, Array.isArray(value) ? value : [value]);
-      } finally {
-        // A discard or bounds trap unwinds the native stack but skips Wasm
-        // epilogues. Restore the shadow stack before the next invocation.
-        stack.value = base;
-      }
-    };
+    const wrapped = wrap(
+      required(instance.exports[name]),
+      stack,
+      params,
+      layout(fn[1]),
+      options.boundary,
+    );
+    exports[name] = wrapped;
+    byDecl.set(fn, wrapped);
   }
-  return { ...result, instance, memory, exports };
+  function get(fn: ir.FnDecl): Callable {
+    const f = byDecl.get(fn);
+    if (!f) throw new Error('Function is not exposed by this Wasm module');
+    return f;
+  }
+  return { ...result, instance, memory, exports, get };
 }

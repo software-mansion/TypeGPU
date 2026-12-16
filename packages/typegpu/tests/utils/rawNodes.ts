@@ -19,7 +19,8 @@ for (const [name, value] of Object.entries(wgsir)) {
 function labelOf(node: readonly unknown[]): string {
   const kind = node[0] as number;
   const name = kindNames.get(kind) ?? String(kind);
-  const isNamed = (kind >= wgsir.TAG_DECL || kind === wgsir.structKind) && typeof node[2] === 'string';
+  const isNamed =
+    (kind >= wgsir.TAG_DECL || kind === wgsir.structKind) && typeof node[2] === 'string';
   return isNamed ? `${name} '${node[2] as string}'` : name;
 }
 
