@@ -152,7 +152,7 @@ footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line);
 
 <div class="tiles">
   <div class="tile"><div class="k">Resolve time, 255 functions</div><div class="v good">−15% / −37%</div><div class="d">Node / Bun, against main</div></div>
-  <div class="tile"><div class="k">Resolve bundle, brotli</div><div class="v" id="tile-bundle">__BUNDLE_TILE__</div><div class="d">__BUNDLE_TILE_D__</div></div>
+  <div class="tile"><div class="k">Resolve bundle, brotli</div><div class="v warn">+7.2%</div><div class="d">+5.4 kB, esbuild, against main</div></div>
   <div class="tile"><div class="k">Tests passing</div><div class="v">__TESTS__</div><div class="d">__TESTS_D__</div></div>
   <div class="tile"><div class="k">Stable API diff</div><div class="v good">0</div><div class="d">entry-point <code>.d.ts</code> byte-identical</div></div>
   <div class="tile"><div class="k">Targets</div><div class="v">4 + parser</div><div class="d">WGSL, GLSL, JS, WASM</div></div>
@@ -265,8 +265,8 @@ footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line);
 
 <div class="step">
   <div class="n">Step 8</div>
-  <h3>Ship new entry points as standalone exports and watch size from day one</h3>
-  <p class="why">A method on <code>tgpu['~unstable']</code> cannot be tree-shaken. Hanging <code>compileToJs</code> there added 48 kB to every bundle. As a named export it adds nothing. Nobody measured bundle size during the port, and the repo's tree-shake report later showed 337 of 360 per-export bundles larger. Run the size check with every checkpoint.</p>
+  <h3>Put new capabilities behind their own entry points and watch size from day one</h3>
+  <p class="why">A method on <code>tgpu['~unstable']</code> cannot be tree-shaken. Hanging <code>compileToJs</code> there added 48 kB to every bundle. The CPU compilers now live in their own entry, <code>typegpu/cpu</code>, and cost nothing unless imported. Nobody measured bundle size during the port, and the repo's tree-shake report later showed 337 of 360 per-export bundles larger. Run the size check with every checkpoint.</p>
 </div>
 
 <div class="step">
@@ -317,7 +317,28 @@ footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line);
 <p>Generation takes about 90% of a resolve and flattening about 10% on both runtimes.</p>
 
 <h3>Bundle size</h3>
-__BUNDLE_TABLE__
+<p>Minified and brotli bytes. "All exports" re-exports the main, <code>data</code> and <code>std</code> entries.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Bundle</th><th>Bundler</th><th class="num">main, brotli</th><th class="num">IR, brotli</th><th class="num">Change</th><th class="num">Change, minified</th></tr></thead>
+  <tbody>
+    <tr><td>Resolve a lit surface</td><td>esbuild</td><td class="num">74,523</td><td class="num">79,912</td><td class="num warn">+5,389</td><td class="num">+11,357</td></tr>
+    <tr><td>Resolve a lit surface</td><td>Rolldown</td><td class="num">43,621</td><td class="num">49,363</td><td class="num warn">+5,742</td><td class="num">+13,808</td></tr>
+    <tr><td>Data struct</td><td>esbuild</td><td class="num">15,722</td><td class="num">16,229</td><td class="num">+507</td><td class="num">+1,430</td></tr>
+    <tr><td>Data struct</td><td>Rolldown</td><td class="num">14,659</td><td class="num">15,174</td><td class="num">+515</td><td class="num">+1,521</td></tr>
+    <tr><td>All exports</td><td>esbuild</td><td class="num">80,963</td><td class="num">86,407</td><td class="num warn">+5,444</td><td class="num">+10,219</td></tr>
+    <tr><td>All exports</td><td>Rolldown</td><td class="num">77,928</td><td class="num">83,312</td><td class="num warn">+5,384</td><td class="num">+9,924</td></tr>
+  </tbody>
+</table></div>
+<p>Where the 5.4 kB on the resolve path comes from, by marginal brotli cost per module:</p>
+<ul>
+  <li>The flattener: about 4.3 kB. Roughly 0.8 kB of it only reproduces the old output (deferred operand order, <code>bare</code> handling, legacy switch layout).</li>
+  <li>IR plumbing: about 1.1 kB for lazy schema nodes, module roots and IR-authored library functions.</li>
+  <li>Raw function header handling: 0.6 kB.</li>
+  <li>Code that builds IR compresses worse than the template strings it replaced: about 0.5 kB.</li>
+  <li>Removed string-era code gives back about 1 kB.</li>
+</ul>
+<p>The generator is the same size as on main. Formatting was a small part of it. Most of it interprets the JavaScript AST, checks types and reports errors, and the port kept all of that. A from-scratch generator that drops the snippet layer is where size can come back. Optional pieces cost nothing unless imported: parser about 8.3 kB brotli, JS and WASM compilers about 24.6 kB together behind <code>typegpu/cpu</code>.</p>
+<p>The repo's per-export tree-shake report went from a median of +13.6% to +4.2% after four fixes. All four were cases where a data-level module imported a resolution-only helper directly instead of reaching it through the resolution context.</p>
 
 <h3>Behaviour that changed</h3>
 <ul>
@@ -350,7 +371,7 @@ __BUNDLE_TABLE__
 __GL_EXTRA__
 
 <h3>Running shader functions on the CPU</h3>
-<p><code>unstable_compileToJs(fn)</code> and <code>unstable_compileToWasm(fn)</code> return a function with the same signature that follows WGSL semantics: f32 rounding and integer wrapping. Median nanoseconds per call on Node, including conversion of TypeGPU vector instances:</p>
+<p><code>unstable_compileToJs(fn)</code> and <code>unstable_compileToWasm(fn)</code> from <code>typegpu/cpu</code> return a function with the same signature that follows WGSL semantics: f32 rounding and integer wrapping. Median nanoseconds per call on Node, including conversion of TypeGPU vector instances:</p>
 <div class="table-wrap"><table>
   <thead><tr><th>Workload</th><th class="num">Direct call</th><th class="num">JS</th><th class="num">WASM</th></tr></thead>
   <tbody>
@@ -382,7 +403,7 @@ __GL_EXTRA__
     <tr><td>Recursive flattening and naming by retry</td><td>Stack overflow on long chains, cubic naming for repeated hints</td><td>Explicit stack, per-hint counters</td></tr>
     <tr><td>Committed naming state during a flatten</td><td>A failed resolve corrupts the namespace for the retry</td><td>Overlay, commit on success</td></tr>
     <tr><td>Library functions as WGSL strings</td><td>269 raw nodes in the docs examples</td><td>Author them as IR or plugin-processed source</td></tr>
-    <tr><td>New APIs on <code>tgpu['~unstable']</code></td><td>48 kB in every bundle</td><td>Standalone named exports</td></tr>
+    <tr><td>New APIs on <code>tgpu['~unstable']</code></td><td>48 kB in every bundle</td><td>Separate entry points</td></tr>
     <tr><td>console.log lowered to a comment for non-pipeline resolves</td><td>CPU targets cannot print arguments</td><td>A node that keeps its arguments</td></tr>
     <tr><td>Benchmarked with three sequential processes on a busy machine</td><td>A 42% "regression" that was noise</td><td>Interleaved fresh-process A/B runs, phase timers in the harness</td></tr>
   </tbody>
@@ -412,7 +433,7 @@ __OPEN__
     <tr><td>WGSL flattener</td><td><code>src/wgsir/flattenWgsl.ts</code></td></tr>
     <tr><td>WGSL parser and lowering</td><td><code>src/wgsir/parseWgsl.ts</code>, <code>src/wgsir/parse/</code></td></tr>
     <tr><td>JS and WASM targets</td><td><code>src/wgsir/flattenJs.ts</code>, <code>js/</code>, <code>flattenWasm.ts</code>, <code>wasm/</code>, <code>cpuBoundary.ts</code></td></tr>
-    <tr><td>CPU compile APIs</td><td><code>src/core/compileCpu/</code>, <code>compileToJs/</code>, <code>compileToWasm/</code></td></tr>
+    <tr><td>CPU compile APIs</td><td><code>src/cpu/index.ts</code>, <code>src/core/compileCpu/</code>, <code>compileToJs/</code>, <code>compileToWasm/</code></td></tr>
     <tr><td>Generation</td><td><code>src/tgsl/wgslGenerator.ts</code>, <code>src/tgsl/irBuilders.ts</code>, <code>src/data/snippet.ts</code>, <code>src/resolutionCtx.ts</code></td></tr>
     <tr><td>Std as data</td><td><code>src/std/codegen.ts</code>, <code>src/core/function/dualImpl.ts</code>, <code>irImplementation.ts</code></td></tr>
     <tr><td>GLSL flattener and WebGL root</td><td><code>packages/typegpu-gl/src/glsl/</code>, <code>tgpuRootWebGL.ts</code>, <code>renderTargets.ts</code></td></tr>

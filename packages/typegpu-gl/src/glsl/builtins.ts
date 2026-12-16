@@ -97,8 +97,13 @@ table.set('dot', (fl, type, args) => {
   const V = fl.typeName(vector);
   const T = fl.typeName(type);
   const helper = fl.helper(`dot:${V}`, () => {
-    const products = ['x', 'y', 'z', 'w'].slice(0, vectorSize(vector)).map((c) => `(a.${c} * b.${c})`);
-    return new Helper('dot', (name) => `${T} ${name}(${V} a, ${V} b) {\n  return (${products.join(' + ')});\n}`);
+    const products = ['x', 'y', 'z', 'w']
+      .slice(0, vectorSize(vector))
+      .map((c) => `(a.${c} * b.${c})`);
+    return new Helper(
+      'dot',
+      (name) => `${T} ${name}(${V} a, ${V} b) {\n  return (${products.join(' + ')});\n}`,
+    );
   });
   return `${fl.nameOf(helper)}(${argList(fl, args, type)})`;
 });
@@ -122,15 +127,20 @@ table.set('quantizeToF16', (fl, type, args) => {
     const components = ['x', 'y', 'z', 'w']
       .slice(0, vectorSize(type))
       .map((c) => `unpackHalf2x16(packHalf2x16(vec2(x.${c}, 0.0))).x`);
-    return new Helper('quantizeToF16', (name) => `${T} ${name}(${T} x) {\n  return ${T}(${components.join(', ')});\n}`);
+    return new Helper(
+      'quantizeToF16',
+      (name) => `${T} ${name}(${T} x) {\n  return ${T}(${components.join(', ')});\n}`,
+    );
   });
   return `${fl.nameOf(helper)}(${x})`;
 });
 
 for (const [name, [returnType, paramType, body]] of Object.entries(packing)) {
   table.set(name, (fl, _type, args) => {
-    const helper = fl.helper(name, () =>
-      new Helper(name, (fnName) => `${returnType} ${fnName}(${paramType} value) {\n  ${body}\n}`),
+    const helper = fl.helper(
+      name,
+      () =>
+        new Helper(name, (fnName) => `${returnType} ${fnName}(${paramType} value) {\n  ${body}\n}`),
     );
     return `${fl.nameOf(helper)}(${argList(fl, args)})`;
   });
@@ -156,7 +166,8 @@ function bitHelper(
     const unsigned = bitHelper(fl, name, unsignedOf(type), body);
     return new Helper(
       name,
-      (fnName, fl) => `${T} ${fnName}(${T} x) {\n  return ${T}(${fl.nameOf(unsigned)}(${U}(x)));\n}`,
+      (fnName, fl) =>
+        `${T} ${fnName}(${T} x) {\n  return ${T}(${fl.nameOf(unsigned)}(${U}(x)));\n}`,
     );
   });
 }
@@ -179,8 +190,14 @@ function bitCall(
   };
 }
 
-table.set('countOneBits', bitCall('countOneBits', (_fl, _type, U) => countOneBits(U)));
-table.set('reverseBits', bitCall('reverseBits', (_fl, _type, U) => reverseBits(U)));
+table.set(
+  'countOneBits',
+  bitCall('countOneBits', (_fl, _type, U) => countOneBits(U)),
+);
+table.set(
+  'reverseBits',
+  bitCall('reverseBits', (_fl, _type, U) => reverseBits(U)),
+);
 table.set(
   'countLeadingZeros',
   bitCall('countLeadingZeros', (fl, type, U) => countLeadingZeros(U, popcountOf(fl, type))),
@@ -205,28 +222,39 @@ table.set('firstLeadingBit', (fl, type, args) => {
   const T = fl.typeName(type);
   const U = isScalar(type) ? 'uint' : `uvec${vectorSize(type)}`;
   const unsignedType = unsignedOf(type);
-  const helper = fl.helper(`firstLeadingBit:${T}`, () =>
-    new Helper('firstLeadingBit', (name, fl) => {
-      const clz = countLeadingZerosOf(fl, unsignedType);
-      const bits = isUnsigned(type) ? 'x' : `${U}(x ^ (x >> 31))`;
-      return `${T} ${name}(${T} x) {\n  return ${T}(31u - ${clz}(${bits}));\n}`;
-    }),
+  const helper = fl.helper(
+    `firstLeadingBit:${T}`,
+    () =>
+      new Helper('firstLeadingBit', (name, fl) => {
+        const clz = countLeadingZerosOf(fl, unsignedType);
+        const bits = isUnsigned(type) ? 'x' : `${U}(x ^ (x >> 31))`;
+        return `${T} ${name}(${T} x) {\n  return ${T}(31u - ${clz}(${bits}));\n}`;
+      }),
   );
   return `${fl.nameOf(helper)}(${argList(fl, args, type)})`;
 });
 
 function countLeadingZerosOf(fl: GlslFlattener, type: wgsir.TypeNode): string {
-  return fl.nameOf(bitHelper(fl, 'countLeadingZeros', type, (U) => countLeadingZeros(U, popcountOf(fl, type))));
+  return fl.nameOf(
+    bitHelper(fl, 'countLeadingZeros', type, (U) => countLeadingZeros(U, popcountOf(fl, type))),
+  );
 }
 
 function countTrailingZerosOf(fl: GlslFlattener, type: wgsir.TypeNode): string {
-  return fl.nameOf(bitHelper(fl, 'countTrailingZeros', type, () => countTrailingZeros(popcountOf(fl, type))));
+  return fl.nameOf(
+    bitHelper(fl, 'countTrailingZeros', type, () => countTrailingZeros(popcountOf(fl, type))),
+  );
 }
 
 table.set('extractBits', (fl, type, args) => {
   const T = fl.typeName(type);
-  const helper = fl.helper(`extractBits:${T}`, () =>
-    new Helper('extractBits', (name) => `${T} ${name}(${T} e, uint offset, uint count) {\n  ${extractBits(T)}\n}`),
+  const helper = fl.helper(
+    `extractBits:${T}`,
+    () =>
+      new Helper(
+        'extractBits',
+        (name) => `${T} ${name}(${T} e, uint offset, uint count) {\n  ${extractBits(T)}\n}`,
+      ),
   );
   const [e, offset, count] = args as [wgsir.Expr, wgsir.Expr, wgsir.Expr];
   return `${fl.nameOf(helper)}(${fl.expr(e, type)}, ${fl.expr(offset, wgsir.u32)}, ${fl.expr(count, wgsir.u32)})`;
@@ -234,8 +262,14 @@ table.set('extractBits', (fl, type, args) => {
 
 table.set('insertBits', (fl, type, args) => {
   const T = fl.typeName(type);
-  const helper = fl.helper(`insertBits:${T}`, () =>
-    new Helper('insertBits', (name) => `${T} ${name}(${T} e, ${T} newbits, uint offset, uint count) {\n  ${insertBits(T)}\n}`),
+  const helper = fl.helper(
+    `insertBits:${T}`,
+    () =>
+      new Helper(
+        'insertBits',
+        (name) =>
+          `${T} ${name}(${T} e, ${T} newbits, uint offset, uint count) {\n  ${insertBits(T)}\n}`,
+      ),
   );
   const [e, newbits, offset, count] = args as [wgsir.Expr, wgsir.Expr, wgsir.Expr, wgsir.Expr];
   return `${fl.nameOf(helper)}(${fl.expr(e, type)}, ${fl.expr(newbits, type)}, ${fl.expr(offset, wgsir.u32)}, ${fl.expr(count, wgsir.u32)})`;
@@ -243,24 +277,34 @@ table.set('insertBits', (fl, type, args) => {
 
 // The products of four bytes fit in a float exactly (4 * 255 * 255 < 2^24)
 table.set('dot4U8Packed', (fl, _type, args) => {
-  const helper = fl.helper('dot4U8Packed', () =>
-    new Helper('dot4U8Packed', (name) => `uint ${name}(uint a, uint b) {
+  const helper = fl.helper(
+    'dot4U8Packed',
+    () =>
+      new Helper(
+        'dot4U8Packed',
+        (name) => `uint ${name}(uint a, uint b) {
   uvec4 shifts = uvec4(0u, 8u, 16u, 24u);
   vec4 x = vec4((uvec4(a) >> shifts) & 255u);
   vec4 y = vec4((uvec4(b) >> shifts) & 255u);
   return uint(dot(x, y));
-}`),
+}`,
+      ),
   );
   return `${fl.nameOf(helper)}(${argList(fl, args, wgsir.u32)})`;
 });
 table.set('dot4I8Packed', (fl, _type, args) => {
-  const helper = fl.helper('dot4I8Packed', () =>
-    new Helper('dot4I8Packed', (name) => `int ${name}(uint a, uint b) {
+  const helper = fl.helper(
+    'dot4I8Packed',
+    () =>
+      new Helper(
+        'dot4I8Packed',
+        (name) => `int ${name}(uint a, uint b) {
   uvec4 shifts = uvec4(24u, 16u, 8u, 0u);
   vec4 x = vec4(ivec4(uvec4(a) << shifts) >> 24);
   vec4 y = vec4(ivec4(uvec4(b) << shifts) >> 24);
   return int(dot(x, y));
-}`),
+}`,
+      ),
   );
   return `${fl.nameOf(helper)}(${argList(fl, args, wgsir.u32)})`;
 });
@@ -273,12 +317,14 @@ table.set('modf', (fl, type, args) => {
   const S = fl.typeName(type);
   const struct = (type as wgsir.IntrinsicTypeNode)[1] as wgsir.StructTypeNode;
   const T = fl.typeName(struct[2][0]?.[1] as wgsir.TypeNode);
-  const helper = fl.helper(`modf:${S}`, () =>
-    new Helper('modf', (name, fl) => {
-      const fract = fl.memberName(struct, 'fract');
-      const whole = fl.memberName(struct, 'whole');
-      return `${S} ${name}(${T} x) {\n  ${S} r;\n  r.${fract} = modf(x, r.${whole});\n  return r;\n}`;
-    }),
+  const helper = fl.helper(
+    `modf:${S}`,
+    () =>
+      new Helper('modf', (name, fl) => {
+        const fract = fl.memberName(struct, 'fract');
+        const whole = fl.memberName(struct, 'whole');
+        return `${S} ${name}(${T} x) {\n  ${S} r;\n  r.${fract} = modf(x, r.${whole});\n  return r;\n}`;
+      }),
   );
   return `${fl.nameOf(helper)}(${argList(fl, args, struct[2][0]?.[1])})`;
 });
@@ -290,13 +336,23 @@ table.set('frexp', (fl, type, args) => {
   const T = fl.typeName(fractType);
   const I = isScalar(fractType) ? 'int' : `ivec${vectorSize(fractType)}`;
   const B = isScalar(fractType) ? 'bool' : `bvec${vectorSize(fractType)}`;
-  const ge = isScalar(fractType) ? (a: string, b: string) => `(${a} >= ${b})` : (a: string, b: string) => `greaterThanEqual(${a}, ${b})`;
-  const lt = isScalar(fractType) ? (a: string, b: string) => `(${a} < ${b})` : (a: string, b: string) => `lessThan(${a}, ${b})`;
-  const eq = isScalar(fractType) ? (a: string, b: string) => `(${a} == ${b})` : (a: string, b: string) => `equal(${a}, ${b})`;
-  const helper = fl.helper(`frexp:${S}`, () =>
-    // log2 is the exponent up to rounding, so the result is nudged by one step either way. The
-    // scaling is split in two, since 2^-e alone isn't representable for the largest exponents.
-    new Helper('frexp', (name) => `${S} ${name}(${T} x) {
+  const ge = isScalar(fractType)
+    ? (a: string, b: string) => `(${a} >= ${b})`
+    : (a: string, b: string) => `greaterThanEqual(${a}, ${b})`;
+  const lt = isScalar(fractType)
+    ? (a: string, b: string) => `(${a} < ${b})`
+    : (a: string, b: string) => `lessThan(${a}, ${b})`;
+  const eq = isScalar(fractType)
+    ? (a: string, b: string) => `(${a} == ${b})`
+    : (a: string, b: string) => `equal(${a}, ${b})`;
+  const helper = fl.helper(
+    `frexp:${S}`,
+    () =>
+      // log2 is the exponent up to rounding, so the result is nudged by one step either way. The
+      // scaling is split in two, since 2^-e alone isn't representable for the largest exponents.
+      new Helper(
+        'frexp',
+        (name) => `${S} ${name}(${T} x) {
   ${I} e = ${I}(floor(log2(abs(x)))) + 1;
   ${T} f = (x * exp2(${T}(-(e / 2)))) * exp2(${T}((e / 2) - e));
   ${B} big = ${ge('abs(f)', `${T}(1.0)`)};
@@ -307,7 +363,8 @@ table.set('frexp', (fl, type, args) => {
   e = e - ${I}(small);
   ${B} zero = ${eq('x', `${T}(0.0)`)};
   return ${S}(mix(f, ${T}(0.0), zero), ${I}(mix(${T}(e), ${T}(0.0), zero)));
-}`),
+}`,
+      ),
   );
   return `${fl.nameOf(helper)}(${argList(fl, args, fractType)})`;
 });
@@ -318,7 +375,8 @@ table.set('select', (fl, type, args) => {
   const t = fl.expr(trueValue, type);
   const c = fl.expr(condition);
   const scalarCondition = isScalar(wgsir.typeOf(condition));
-  const floatVector = wgsir.isVectorType(type) && (scalarOf(type) === wgsir.f32 || scalarOf(type) === wgsir.f16);
+  const floatVector =
+    wgsir.isVectorType(type) && (scalarOf(type) === wgsir.f32 || scalarOf(type) === wgsir.f16);
   if (floatVector) {
     // `mix` with a boolean vector picks components, and evaluates both sides like WGSL does
     return `mix(${f}, ${t}, ${scalarCondition ? `bvec${vectorSize(type)}(${c})` : c})`;
@@ -337,7 +395,8 @@ table.set('select', (fl, type, args) => {
       .map((i) => `(c.${i} ? t.${i} : f.${i})`);
     return new Helper(
       'select',
-      (name) => `${T} ${name}(${T} f, ${T} t, bvec${vectorSize(type)} c) {\n  return ${T}(${components.join(', ')});\n}`,
+      (name) =>
+        `${T} ${name}(${T} f, ${T} t, bvec${vectorSize(type)} c) {\n  return ${T}(${components.join(', ')});\n}`,
     );
   });
   return `${fl.nameOf(helper)}(${f}, ${t}, ${c})`;
@@ -414,7 +473,9 @@ function asInt(fl: GlslFlattener, expr: wgsir.Expr): string {
     return fl.expr(expr, wgsir.i32);
   }
   if (wgsir.isVectorType(type)) {
-    return scalarOf(type) === wgsir.i32 ? fl.expr(expr) : `ivec${vectorSize(type)}(${fl.expr(expr)})`;
+    return scalarOf(type) === wgsir.i32
+      ? fl.expr(expr)
+      : `ivec${vectorSize(type)}(${fl.expr(expr)})`;
   }
   return `int(${fl.expr(expr)})`;
 }
@@ -434,7 +495,10 @@ function flipUniform(fl: GlslFlattener, texture: wgsir.Expr): string | undefined
   ) {
     return undefined;
   }
-  const helper = fl.helper(info, () => new Helper(`${info.name}_flipY`, (name) => `uniform bool ${name};`));
+  const helper = fl.helper(
+    info,
+    () => new Helper(`${info.name}_flipY`, (name) => `uniform bool ${name};`),
+  );
   info.flipName = fl.nameOf(helper);
   return info.flipName;
 }
@@ -444,16 +508,26 @@ function flippedCoords(fl: GlslFlattener, texture: wgsir.Expr, coords: string): 
   if (flip === undefined) {
     return coords;
   }
-  const helper = fl.helper('flipYConditionally', () =>
-    new Helper('flipYConditionally', (name) => `vec2 ${name}(vec2 coords, bool flip) {
+  const helper = fl.helper(
+    'flipYConditionally',
+    () =>
+      new Helper(
+        'flipYConditionally',
+        (name) => `vec2 ${name}(vec2 coords, bool flip) {
   return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
-}`),
+}`,
+      ),
   );
   return `${fl.nameOf(helper)}(${coords}, ${flip})`;
 }
 
 /** `texture()` and friends take array layers as the last coordinate */
-function sampleCoords(fl: GlslFlattener, kind: number, args: readonly wgsir.Expr[], texture: wgsir.Expr) {
+function sampleCoords(
+  fl: GlslFlattener,
+  kind: number,
+  args: readonly wgsir.Expr[],
+  texture: wgsir.Expr,
+) {
   const coords = flippedCoords(fl, texture, fl.expr(args[2] as wgsir.Expr, wgsir.f32));
   if (isArrayed(kind)) {
     return { coords: `vec3(${coords}, ${fl.expr(args[3] as wgsir.Expr)})`, rest: args.slice(4) };
@@ -468,9 +542,9 @@ function sampling(name: string, glslName: string, extra: number): Lowering {
     checkSampled(kind, name);
     const textureName = fl.sampledTexture(texture, sampler);
     const { coords, rest } = sampleCoords(fl, kind, args, texture);
-    const params = rest.slice(0, extra).map((arg) =>
-      name === 'textureSampleGrad' ? fl.expr(arg, wgsir.f32) : asFloat(fl, arg),
-    );
+    const params = rest
+      .slice(0, extra)
+      .map((arg) => (name === 'textureSampleGrad' ? fl.expr(arg, wgsir.f32) : asFloat(fl, arg)));
     // The offset comes last in WGSL, and so it does in GLSL, except that the bias goes after it
     const offset = rest[extra];
     const withOffset = (offsetCode: string) =>
@@ -508,10 +582,15 @@ table.set('textureLoad', (fl, _type, args) => {
   const level = asInt(fl, args[isArrayed(kind) ? 3 : 2] as wgsir.Expr);
   const flip = flipUniform(fl, texture);
   if (flip !== undefined) {
-    const helper = fl.helper('flipTexelYConditionally', () =>
-      new Helper('flipTexelYConditionally', (name) => `ivec2 ${name}(ivec2 coords, ivec2 size, bool flip) {
+    const helper = fl.helper(
+      'flipTexelYConditionally',
+      () =>
+        new Helper(
+          'flipTexelYConditionally',
+          (name) => `ivec2 ${name}(ivec2 coords, ivec2 size, bool flip) {
   return (flip ? ivec2(coords.x, ((size.y - 1) - coords.y)) : coords);
-}`),
+}`,
+        ),
     );
     coords = `${fl.nameOf(helper)}(${coords}, textureSize(${textureName}, ${level}).xy, ${flip})`;
   }

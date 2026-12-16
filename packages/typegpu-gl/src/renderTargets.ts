@@ -46,7 +46,9 @@ export interface TextureTarget {
   readonly size: readonly [number, number];
 }
 
-export function textureTarget(view: Exclude<WebGLAttachmentView, WebGLRenderContext>): TextureTarget {
+export function textureTarget(
+  view: Exclude<WebGLAttachmentView, WebGLRenderContext>,
+): TextureTarget {
   const texture = view instanceof WebGLTextureImpl ? view : view.texture;
   if (view instanceof WebGLTextureImpl && !texture.usableAsRender) {
     throw new Error("Texture is not usable as a render target. Add .$usage('render').");

@@ -36,7 +36,9 @@ function setup(gl: WebGL2RenderingContext) {
       { pos: d.vec2f(0, 1), color: d.vec4f(0, 0, 1, 1) },
     ])
     .$usage('vertex');
-  const cells = root.createBuffer(d.arrayOf(d.vec2i, 2), [d.vec2i(1, 2), d.vec2i(3, 4)]).$usage('vertex');
+  const cells = root
+    .createBuffer(d.arrayOf(d.vec2i, 2), [d.vec2i(1, 2), d.vec2i(3, 4)])
+    .$usage('vertex');
   const pipeline = root
     .createRenderPipeline({
       vertex,
@@ -72,11 +74,15 @@ describe('TgpuRootWebGL - vertex buffers', () => {
     const { pipeline, vertices } = setup(gl);
     pipeline.draw(3, 2);
     pipeline.draw(3, 2);
-    expect(vi.mocked(gl.bufferData).mock.calls.filter(([target]) => target === gl.ARRAY_BUFFER)).toHaveLength(2);
+    expect(
+      vi.mocked(gl.bufferData).mock.calls.filter(([target]) => target === gl.ARRAY_BUFFER),
+    ).toHaveLength(2);
 
     vertices.patch({ 0: { pos: d.vec2f(5, 5) } });
     pipeline.draw(3, 2);
-    const uploads = vi.mocked(gl.bufferData).mock.calls.filter(([target]) => target === gl.ARRAY_BUFFER);
+    const uploads = vi
+      .mocked(gl.bufferData)
+      .mock.calls.filter(([target]) => target === gl.ARRAY_BUFFER);
     expect(uploads).toHaveLength(3);
     expect([...new Float32Array((uploads[2]?.[1] as Uint8Array).buffer, 0, 2)]).toEqual([5, 5]);
   });
@@ -89,7 +95,10 @@ describe('TgpuRootWebGL - vertex buffers', () => {
     const source = vi.mocked(gl.shaderSource).mock.calls[0]?.[1] ?? '';
     expect(source).toContain('uniform uint instanceBase;');
     expect(source).toContain('(uint(gl_InstanceID) + instanceBase)');
-    expect(gl.uniform1ui).toHaveBeenCalledWith(expect.objectContaining({ name: 'instanceBase' }), 1);
+    expect(gl.uniform1ui).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'instanceBase' }),
+      1,
+    );
   });
 
   it('draws indexed with u16 and u32 indices, from the first index and base vertex', ({ gl }) => {
@@ -99,13 +108,36 @@ describe('TgpuRootWebGL - vertex buffers', () => {
 
     pipeline.withIndexBuffer(u16, 1).drawIndexed(3, 1, 0);
     expect(gl.drawElements).toHaveBeenLastCalledWith(gl.TRIANGLES, 3, gl.UNSIGNED_SHORT, 2);
-    expect(gl.bufferData).toHaveBeenCalledWith(gl.ELEMENT_ARRAY_BUFFER, expect.any(Uint8Array), gl.DYNAMIC_DRAW);
+    expect(gl.bufferData).toHaveBeenCalledWith(
+      gl.ELEMENT_ARRAY_BUFFER,
+      expect.any(Uint8Array),
+      gl.DYNAMIC_DRAW,
+    );
 
     pipeline.withIndexBuffer(u32).drawIndexed(2, 4, 1, 1, 0);
-    expect(gl.drawElementsInstanced).toHaveBeenLastCalledWith(gl.TRIANGLES, 2, gl.UNSIGNED_INT, 4, 4);
+    expect(gl.drawElementsInstanced).toHaveBeenLastCalledWith(
+      gl.TRIANGLES,
+      2,
+      gl.UNSIGNED_INT,
+      4,
+      4,
+    );
     // The base vertex moves the per-vertex attributes, not the per-instance ones
-    expect(gl.vertexAttribPointer).toHaveBeenLastCalledWith(locationOf(gl, 'color'), 4, gl.UNSIGNED_BYTE, true, 12, 20);
-    expect(gl.vertexAttribIPointer).toHaveBeenLastCalledWith(locationOf(gl, 'cell'), 2, gl.INT, 8, 0);
+    expect(gl.vertexAttribPointer).toHaveBeenLastCalledWith(
+      locationOf(gl, 'color'),
+      4,
+      gl.UNSIGNED_BYTE,
+      true,
+      12,
+      20,
+    );
+    expect(gl.vertexAttribIPointer).toHaveBeenLastCalledWith(
+      locationOf(gl, 'cell'),
+      2,
+      gl.INT,
+      8,
+      0,
+    );
   });
 
   it('adds the base vertex to vertex_index', ({ gl }) => {
@@ -136,10 +168,12 @@ describe('TgpuRootWebGL - vertex buffers', () => {
     const buffer = root.createBuffer(d.disarrayOf(d.unorm10_10_10_2, 3)).$usage('vertex');
     root
       .createRenderPipeline({
-        vertex: tgpu.vertexFn({ in: { v: d.vec4f }, out: { position: d.builtin.position } })(({ v }) => {
-          'use gpu';
-          return { position: v };
-        }),
+        vertex: tgpu.vertexFn({ in: { v: d.vec4f }, out: { position: d.builtin.position } })(
+          ({ v }) => {
+            'use gpu';
+            return { position: v };
+          },
+        ),
         fragment: () => {
           'use gpu';
           return d.vec4f(1);
@@ -148,7 +182,14 @@ describe('TgpuRootWebGL - vertex buffers', () => {
       })
       .with(layout, buffer)
       .draw(3);
-    expect(gl.vertexAttribPointer).toHaveBeenCalledWith(0, 4, gl.UNSIGNED_INT_2_10_10_10_REV, true, 4, 0);
+    expect(gl.vertexAttribPointer).toHaveBeenCalledWith(
+      0,
+      4,
+      gl.UNSIGNED_INT_2_10_10_10_REV,
+      true,
+      4,
+      0,
+    );
   });
 
   it('deletes its GL buffers when destroyed, and with the root', ({ gl }) => {
@@ -171,10 +212,12 @@ describe('TgpuRootWebGL - vertex buffer errors', () => {
     return {
       layout,
       descriptor: {
-        vertex: tgpu.vertexFn({ in: { v: d.vec4f }, out: { position: d.builtin.position } })(({ v }) => {
-          'use gpu';
-          return { position: v };
-        }),
+        vertex: tgpu.vertexFn({ in: { v: d.vec4f }, out: { position: d.builtin.position } })(
+          ({ v }) => {
+            'use gpu';
+            return { position: v };
+          },
+        ),
         fragment: () => {
           'use gpu';
           return d.vec4f(1);
@@ -223,21 +266,27 @@ describe('TgpuRootWebGL - vertex buffer errors', () => {
       `[Error: Missing vertex buffer for layout 'layout'. Please provide it using pipeline.with(layout, buffer).]`,
     );
     const buffer = root.createBuffer(d.disarrayOf(d.float32x4, 3)).$usage('vertex');
-    // oxlint-disable-next-line typescript/no-explicit-any -- drawIndexed without an index buffer
-    expect(() => (pipeline.with(layout, buffer) as any).drawIndexed(3)).toThrowErrorMatchingInlineSnapshot(
+    // drawIndexed without an index buffer, which the types don't allow
+    const withoutIndices = pipeline.with(layout, buffer) as unknown as {
+      drawIndexed(count: number): void;
+    };
+    expect(() => withoutIndices.drawIndexed(3)).toThrowErrorMatchingInlineSnapshot(
       `[Error: No index buffer was set for this draw call. Call .withIndexBuffer() first.]`,
     );
     const notVertex = root.createBuffer(d.disarrayOf(d.float32x4, 3));
     // The types require the usage, the root checks it anyway
-    // oxlint-disable-next-line typescript/no-explicit-any -- a buffer without the vertex usage
-    expect(() => pipeline.with(layout, notVertex as any).draw(3)).toThrowErrorMatchingInlineSnapshot(
+    expect(() =>
+      pipeline.with(layout, notVertex as unknown as typeof buffer).draw(3),
+    ).toThrowErrorMatchingInlineSnapshot(
       `[Error: buffer:<unnamed> is used as a vertex buffer, but it doesn't have the 'vertex' usage. Call .$usage('vertex') when creating the buffer.]`,
     );
   });
 
   it('rejects indirect buffers and bind groups', ({ gl }) => {
     const root = initWithGL({ gl });
-    expect(() => root.createBuffer(d.arrayOf(d.u32, 4)).$usage('indirect')).toThrowErrorMatchingInlineSnapshot(
+    expect(() =>
+      root.createBuffer(d.arrayOf(d.u32, 4)).$usage('indirect'),
+    ).toThrowErrorMatchingInlineSnapshot(
       `[WebGLFallbackUnsupportedError: WebGL fallback does not support 'the 'indirect' buffer usage'. Use WebGPU for full TypeGPU functionality.]`,
     );
     const pipeline = root.createRenderPipeline(plain(d.float32x4).descriptor);

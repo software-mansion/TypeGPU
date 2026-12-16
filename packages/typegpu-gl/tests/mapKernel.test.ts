@@ -19,7 +19,9 @@ function problemOf(run: () => unknown): string {
 }
 
 describe('map kernel analysis', () => {
-  it('accepts writes at global_invocation_id.x, directly or through lets, calls and pointers', ({ gl }) => {
+  it('accepts writes at global_invocation_id.x, directly or through lets, calls and pointers', ({
+    gl,
+  }) => {
     const root = initWithGL({ gl });
     const out = root.createMutable(d.arrayOf(d.vec3f, 64));
     const input = root.createReadonly(d.arrayOf(d.f32, 64));
@@ -50,7 +52,9 @@ describe('map kernel analysis', () => {
     expect(fragment).toContain('outElement.x = (outElement.x * by);');
   });
 
-  it('accepts the callback of a guarded pipeline, and packs 4, 2 or 1 elements into a texel', ({ gl }) => {
+  it('accepts the callback of a guarded pipeline, and packs 4, 2 or 1 elements into a texel', ({
+    gl,
+  }) => {
     const root = initWithGL({ gl });
     const strides = ([d.u32, d.vec2i, d.vec4f] as const).map((schema) => {
       const out = root.createMutable(d.arrayOf(schema as d.AnyWgslData, 64));
@@ -134,7 +138,9 @@ describe('map kernel analysis', () => {
     const structs = root.createMutable(d.arrayOf(S, 64));
     const shared = tgpu.workgroupVar(d.arrayOf(d.f32, 64));
     const problem = (body: (input: GidIn) => undefined) =>
-      problemOf(() => resolveGlslMapKernel([tgpu.computeFn({ in: gidIn, workgroupSize: [64] })(body)]));
+      problemOf(() =>
+        resolveGlslMapKernel([tgpu.computeFn({ in: gidIn, workgroupSize: [64] })(body)]),
+      );
 
     expect(
       problem(({ gid }) => {
@@ -154,7 +160,7 @@ describe('map kernel analysis', () => {
       problem(({ gid }) => {
         'use gpu';
         shared.$[0] = 1;
-        out.$[gid.x] = shared.$[0] as number;
+        out.$[gid.x] = shared.$[0];
       }),
     ).toBe("it uses workgroup memory ('shared')");
     expect(
@@ -169,7 +175,9 @@ describe('map kernel analysis', () => {
         'use gpu';
         structs.$[gid.x] = S({ a: 1 });
       }),
-    ).toBe("the elements of 'structs' are struct S, only f32, i32, u32 and vectors of them are supported");
+    ).toBe(
+      "the elements of 'structs' are struct S, only f32, i32, u32 and vectors of them are supported",
+    );
     expect(
       problem(({ gid }) => {
         'use gpu';
@@ -180,7 +188,9 @@ describe('map kernel analysis', () => {
 });
 
 describe('map-style compute pipelines', () => {
-  it('render into a texture laid out like the data texture, which then takes its place', ({ gl }) => {
+  it('render into a texture laid out like the data texture, which then takes its place', ({
+    gl,
+  }) => {
     const root = initWithGL({ gl });
     // 1500 f32s, 375 texels in one row
     const out = root.createMutable(d.arrayOf(d.f32, 1500));
@@ -196,13 +206,32 @@ describe('map-style compute pipelines', () => {
     const buffer = out.buffer as unknown as { dataTexture: WebGLTexture };
     const target = () => vi.mocked(gl.framebufferTexture2D).mock.lastCall?.[3];
     const first = target();
-    expect(gl.framebufferTexture2D).toHaveBeenLastCalledWith(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, first, 0);
+    expect(gl.framebufferTexture2D).toHaveBeenLastCalledWith(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      first,
+      0,
+    );
     expect(buffer.dataTexture).toBe(first);
     expect(gl.viewport).toHaveBeenLastCalledWith(0, 0, 375, 1);
     expect(gl.drawArrays).toHaveBeenCalledExactlyOnceWith(gl.TRIANGLES, 0, 3);
-    expect(gl.uniform1ui).toHaveBeenCalledWith(expect.objectContaining({ name: 'invocationCount' }), 192);
+    expect(gl.uniform1ui).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'invocationCount' }),
+      192,
+    );
     // The previous contents were uploaded, once
-    expect(gl.texImage2D).toHaveBeenCalledWith(gl.TEXTURE_2D, 0, gl.RGBA32UI, 375, 1, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, expect.any(Uint32Array));
+    expect(gl.texImage2D).toHaveBeenCalledWith(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA32UI,
+      375,
+      1,
+      0,
+      gl.RGBA_INTEGER,
+      gl.UNSIGNED_INT,
+      expect.any(Uint32Array),
+    );
 
     // Ping-pong: the next dispatch renders into the texture that was the data texture before
     vi.mocked(gl.texImage2D).mockClear();
@@ -232,7 +261,15 @@ describe('map-style compute pipelines', () => {
     });
 
     expect(await out.read()).toEqual([0, 10, 20, 30, 5, 6]);
-    expect(gl.readPixels).toHaveBeenCalledExactlyOnceWith(0, 0, 2, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, expect.any(Uint32Array));
+    expect(gl.readPixels).toHaveBeenCalledExactlyOnceWith(
+      0,
+      0,
+      2,
+      1,
+      gl.RGBA_INTEGER,
+      gl.UNSIGNED_INT,
+      expect.any(Uint32Array),
+    );
     // A partial write keeps what the GPU wrote around it
     out.patch({ 1: 7 });
     expect(await out.read()).toEqual([0, 7, 20, 30, 5, 6]);

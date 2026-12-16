@@ -51,7 +51,9 @@ export function resolveGlsl(...args: Parameters<typeof resolveGlslImpl>): GlslSt
   return stages;
 }
 
-export function resolveGlslMapKernel(...args: Parameters<typeof resolveGlslMapKernelImpl>): GlslMapKernel {
+export function resolveGlslMapKernel(
+  ...args: Parameters<typeof resolveGlslMapKernelImpl>
+): GlslMapKernel {
   const kernel = resolveGlslMapKernelImpl(...args);
   recordStages(kernel.vertex, kernel.fragment);
   return kernel;
@@ -148,7 +150,13 @@ export function compileRecorded(): CompilationFailure[] | undefined {
     const errors = results[i] as string[];
     if (errors.length === 0) return [];
     const shader = shaders[i] as { vertex?: string; fragment?: string };
-    return [{ test: entry.test, errors, source: [shader.vertex, shader.fragment].filter(Boolean).join('\n// ---\n') }];
+    return [
+      {
+        test: entry.test,
+        errors,
+        source: [shader.vertex, shader.fragment].filter(Boolean).join('\n// ---\n'),
+      },
+    ];
   });
 }
 
@@ -163,11 +171,24 @@ export function runPage(binary: string, html: string): unknown {
     writeFileSync(file, html);
     const dom = execFileSync(
       binary,
-      ['--headless', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--dump-dom', `file://${file}`],
-      { encoding: 'utf8', timeout: 60_000, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] },
+      [
+        '--headless',
+        '--use-angle=swiftshader',
+        '--enable-unsafe-swiftshader',
+        '--dump-dom',
+        `file://${file}`,
+      ],
+      {
+        encoding: 'utf8',
+        timeout: 60_000,
+        maxBuffer: 256 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
     );
     const json = dom.slice(dom.indexOf('<body>') + 6, dom.lastIndexOf('</body>')).trim();
-    return JSON.parse(json.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&'));
+    return JSON.parse(
+      json.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&'),
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

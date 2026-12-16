@@ -20,8 +20,10 @@ describe('builtins', () => {
       const angle = std.atan2(a.y, a.x) + std.inverseSqrt(t) + std.round(t) + std.saturate(t);
       const blended = std.mix(a, b, t) + std.faceForward(a, b, a) + std.fma(a, b, a);
       const derivatives = std.dpdx(t) + std.dpdyFine(t) + std.fwidthCoarse(t);
-      const counted = std.countOneBits(bits.x) + std.reverseBits(bits.y) + std.countLeadingZeros(bits.x);
-      const extracted = std.extractBits(n, 2, 3) + std.insertBits(n, 1, 0, 4) + std.firstLeadingBit(n);
+      const counted =
+        std.countOneBits(bits.x) + std.reverseBits(bits.y) + std.countLeadingZeros(bits.x);
+      const extracted =
+        std.extractBits(n, 2, 3) + std.insertBits(n, 1, 0, 4) + std.firstLeadingBit(n);
       const packed = std.pack4x8unorm(d.vec4f(t)) + std.pack2x16float(d.vec2f(t));
       const quantized = std.quantizeToF16(t) + std.ldexp(t, n) + std.sign(d.f32(n));
       return d.vec4f(
@@ -42,7 +44,10 @@ describe('builtins', () => {
   });
 
   it('emits polyfills once, and only when they are used', () => {
-    const bits = tgpu.fn([d.u32, d.u32], d.u32)((a, b) => {
+    const bits = tgpu.fn(
+      [d.u32, d.u32],
+      d.u32,
+    )((a, b) => {
       'use gpu';
       return std.countOneBits(a) + std.countOneBits(b) + std.pack4xU8(d.vec4u(a));
     });
@@ -55,7 +60,10 @@ describe('builtins', () => {
   });
 
   it('lowers modf and frexp to helpers returning the WGSL result struct', () => {
-    const split = tgpu.fn([d.vec2f], d.vec2f)((v) => {
+    const split = tgpu.fn(
+      [d.vec2f],
+      d.vec2f,
+    )((v) => {
       'use gpu';
       const parts = std.modf(v);
       const exp = std.frexp(v.x);
@@ -113,7 +121,10 @@ describe('arrays', () => {
   it('passes and returns sized arrays, and builds their zero value', () => {
     const Weights = d.arrayOf(d.f32, 4);
 
-    const normalize = tgpu.fn([Weights], Weights)((weights) => {
+    const normalize = tgpu.fn(
+      [Weights],
+      Weights,
+    )((weights) => {
       'use gpu';
       const result = Weights();
       let sum = d.f32(0);
@@ -145,7 +156,10 @@ describe('arrays', () => {
 
 describe('boolean vectors', () => {
   it('uses not() and the comparison functions on vectors', () => {
-    const outside = tgpu.fn([d.vec2i, d.vec2i], d.vec2i)((a, b) => {
+    const outside = tgpu.fn(
+      [d.vec2i, d.vec2i],
+      d.vec2i,
+    )((a, b) => {
       'use gpu';
       const notLess = std.not(std.lt(a, b));
       return std.select(a, b, notLess);
@@ -237,7 +251,10 @@ describe('per-stage tree shaking', () => {
 describe('identifier hygiene', () => {
   it('renames what GLSL reserves', () => {
     const Hit = d.struct({ input: d.f32, sample: d.f32, output: d.f32 });
-    const texture = tgpu.fn([d.f32], Hit)((my__value) => {
+    const texture = tgpu.fn(
+      [d.f32],
+      Hit,
+    )((my__value) => {
       'use gpu';
       const gl_hit = Hit({ input: my__value, sample: 1, output: 2 });
       return gl_hit;
@@ -331,12 +348,18 @@ describe('namespaces', () => {
   it('forgets the names of a resolution that failed half-way', () => {
     const Boid = d.struct({ pos: d.vec3f });
     const scale = tgpu.const(d.f32, 2);
-    const makeBoid = tgpu.fn([], Boid)(() => {
+    const makeBoid = tgpu.fn(
+      [],
+      Boid,
+    )(() => {
       'use gpu';
       return Boid({ pos: d.vec3f(scale.$) });
     });
     const counter = tgpu.workgroupVar(d.atomic(d.u32));
-    const bump = tgpu.fn([], Boid)(() => {
+    const bump = tgpu.fn(
+      [],
+      Boid,
+    )(() => {
       'use gpu';
       // Everything `makeBoid` needs is named and flattened before the atomic throws
       const boid = makeBoid();
@@ -345,7 +368,9 @@ describe('namespaces', () => {
     });
     const names = tgpu['~unstable'].namespace();
 
-    expect(() => tgpu.resolve([bump], { ...glOptions(), names })).toThrow(WebGLFallbackUnsupportedError);
+    expect(() => tgpu.resolve([bump], { ...glOptions(), names })).toThrow(
+      WebGLFallbackUnsupportedError,
+    );
     // None of it was emitted, so all of it is declared, under its own names
     expect(tgpu.resolve([makeBoid], { ...glOptions(), names })).toMatchInlineSnapshot(`
       "const float scale = 2.0;

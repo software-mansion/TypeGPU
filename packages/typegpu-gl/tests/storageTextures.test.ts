@@ -17,12 +17,19 @@ describe('read-only storage buffers as data textures', () => {
   it('rewrites loads into texel fetches, pointers into word offsets', ({ gl }) => {
     const root = initWithGL({ gl });
     const boids = root.createReadonly(d.arrayOf(Boid, 4));
-    const fragment = tgpu.fragmentFn({ in: { position: d.builtin.position }, out: d.vec4f })(({ position }) => {
+    const fragment = tgpu.fragmentFn({ in: { position: d.builtin.position }, out: d.vec4f })(({
+      position,
+    }) => {
       'use gpu';
       const i = d.u32(position.x);
       // An implicit pointer into the buffer
       const boid = boids.$[i] as d.Infer<typeof Boid>;
-      return d.vec4f(boid.pos.x + (boids.$[i + 1] as d.Infer<typeof Boid>).vel.y, d.f32(boid.id), (boids.$[0] as d.Infer<typeof Boid>).m.columns[1].z, 1);
+      return d.vec4f(
+        boid.pos.x + (boids.$[i + 1] as d.Infer<typeof Boid>).vel.y,
+        d.f32(boid.id),
+        (boids.$[0] as d.Infer<typeof Boid>).m.columns[1].z,
+        1,
+      );
     });
 
     expect(resolveGlsl([fragment]).fragment).toMatchInlineSnapshot(`
@@ -73,10 +80,18 @@ describe('read-only storage buffers as data textures', () => {
     const root = initWithGL({ gl });
     const Item = d.struct({ m: d.mat2x2f, values: d.arrayOf(d.f32, 3), flag: d.i32 });
     const items = root.createReadonly(d.arrayOf(Item, 0 as number));
-    const fn = tgpu.fn([d.u32], d.f32)((i) => {
+    const fn = tgpu.fn(
+      [d.u32],
+      d.f32,
+    )((i) => {
       'use gpu';
       const item = Item(items.$[i] as d.Infer<typeof Item>);
-      return item.m.columns[1].x + (item.values[2] as number) + d.f32(item.flag) + d.f32(std.arrayLength(items.$));
+      return (
+        item.m.columns[1].x +
+        (item.values[2] as number) +
+        d.f32(item.flag) +
+        d.f32(std.arrayLength(items.$))
+      );
     });
     const { fragment, manifest } = resolveGlsl([
       tgpu.fragmentFn({ out: d.vec4f })(() => {
@@ -92,9 +107,7 @@ describe('read-only storage buffers as data textures', () => {
       'return Item(mat2(uintBitsToFloat(uvec2(itemsWord(offset), itemsWord((offset + 1u)))), uintBitsToFloat(uvec2(itemsWord((offset + 2u)), itemsWord((offset + 3u))))), itemsLoad_1((offset + 4u)), int(itemsWord((offset + 7u))));',
     );
     expect(fragment).toContain('uniform uint itemsLength;');
-    expect(manifest.arrayLengths).toEqual([
-      expect.objectContaining({ offset: 0, stride: 32 }),
-    ]);
+    expect(manifest.arrayLengths).toEqual([expect.objectContaining({ offset: 0, stride: 32 })]);
     expect(manifest.dataTextures).toHaveLength(1);
   });
 
@@ -117,7 +130,16 @@ describe('read-only storage buffers as data textures', () => {
     pipeline.draw(3);
     const uploads = vi.mocked(gl.texImage2D).mock.calls;
     expect(uploads).toHaveLength(1);
-    expect(uploads[0]?.slice(0, 8)).toEqual([gl.TEXTURE_2D, 0, gl.RGBA32UI, 2, 1, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT]);
+    expect(uploads[0]?.slice(0, 8)).toEqual([
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA32UI,
+      2,
+      1,
+      0,
+      gl.RGBA_INTEGER,
+      gl.UNSIGNED_INT,
+    ]);
     expect([...(uploads[0]?.[8] as Uint32Array)]).toEqual([1, 2, 3, 4, 5, 6, 0, 0]);
     expect(gl.texParameteri).toHaveBeenCalledWith(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     expect(gl.uniform1i).toHaveBeenCalledWith(expect.objectContaining({ name: 'data' }), 0);

@@ -128,7 +128,12 @@ describe('render targets', () => {
     pipeline.withColorAttachment({ view: target.createView('render') }).draw(3);
     const pixels = replay.read(target);
     expectRun(replay);
-    for (const [x, y] of [[0, 0], [3, 0], [0, 1], [2, 1]] as const) {
+    for (const [x, y] of [
+      [0, 0],
+      [3, 0],
+      [0, 1],
+      [2, 1],
+    ] as const) {
       expect(pixels.at(x, y)).toEqual([x + 0.5, y + 0.5, 0, 1]);
     }
   });
@@ -149,9 +154,7 @@ describe('render targets', () => {
         return d.vec4f(1, 0, 0, 1);
       },
     });
-    pipeline
-      .withColorAttachment({ view: context, clearValue: [0, 0, 1, 1] })
-      .draw(3);
+    pipeline.withColorAttachment({ view: context, clearValue: [0, 0, 1, 1] }).draw(3);
     const pixels = replay.read(canvas);
     expectRun(replay);
     expect(pixels.at(0, 0)).toEqual([255, 0, 0, 255]);
@@ -200,7 +203,10 @@ describe('render targets', () => {
       out: { color: d.vec4f, mask: d.location(2, d.vec4f) },
     })(({ position }) => {
       'use gpu';
-      return { color: d.vec4f(position.x / 2, position.y / 2, position.z, 1), mask: d.vec4f(0.5, 0, 0, 0) };
+      return {
+        color: d.vec4f(position.x / 2, position.y / 2, position.z, 1),
+        mask: d.vec4f(0.5, 0, 0, 0),
+      };
     });
     // Two triangles: the near one (z = 0.25) covers the top, the far one (z = 0.75), drawn after
     // it, everything
@@ -208,8 +214,12 @@ describe('render targets', () => {
       vertex: ({ $vertexIndex: v }) => {
         'use gpu';
         const pos = [
-          d.vec3f(-1, 0, 0.25), d.vec3f(3, 0, 0.25), d.vec3f(-1, 2, 0.25),
-          d.vec3f(-1, -1, 0.75), d.vec3f(3, -1, 0.75), d.vec3f(-1, 3, 0.75),
+          d.vec3f(-1, 0, 0.25),
+          d.vec3f(3, 0, 0.25),
+          d.vec3f(-1, 2, 0.25),
+          d.vec3f(-1, -1, 0.75),
+          d.vec3f(3, -1, 0.75),
+          d.vec3f(-1, 3, 0.75),
         ];
         return { $position: d.vec4f(pos[v] as d.v3f, 1) };
       },
@@ -218,7 +228,12 @@ describe('render targets', () => {
     });
     pipeline
       .withColorAttachment({ color: { view: context }, mask: { view: mask } })
-      .withDepthStencilAttachment({ view: depth, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' })
+      .withDepthStencilAttachment({
+        view: depth,
+        depthClearValue: 1,
+        depthLoadOp: 'clear',
+        depthStoreOp: 'store',
+      })
       .draw(6);
     const pixels = [replay.read(canvas), replay.read(mask)];
     expectRun(replay);
@@ -257,7 +272,12 @@ describe('render targets', () => {
 
     ramp
       .withColorAttachment({ color: { view: color } })
-      .withDepthStencilAttachment({ view: depth, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' })
+      .withDepthStencilAttachment({
+        view: depth,
+        depthClearValue: 1,
+        depthLoadOp: 'clear',
+        depthStoreOp: 'store',
+      })
       .draw(3);
     plane
       .withColorAttachment({ view: color, loadOp: 'load' })
@@ -274,15 +294,19 @@ describe('render targets', () => {
   });
 });
 
-
 // ---------------------------------------------------------------------------------------------
 // WGSL semantics, for the builtins TypeGPU can't run on the CPU yet
 // ---------------------------------------------------------------------------------------------
 
 const u32 = (x: number) => x >>> 0;
 const i32 = (x: number) => x | 0;
-const countOneBits = (x: number) => [...u32(x).toString(2)].filter((b) => b === '1').length;
-const reverseBits = (x: number) => u32(Number.parseInt([...u32(x).toString(2).padStart(32, '0')].toReversed().join(''), 2));
+const countOneBits = (x: number) =>
+  u32(x)
+    .toString(2)
+    .split('')
+    .filter((b) => b === '1').length;
+const reverseBits = (x: number) =>
+  u32(Number.parseInt(u32(x).toString(2).padStart(32, '0').split('').toReversed().join(''), 2));
 const countLeadingZeros = (x: number) => Math.clz32(x);
 const countTrailingZeros = (x: number) => (u32(x) === 0 ? 32 : 31 - Math.clz32(u32(x) & -u32(x)));
 const firstLeadingBitU = (x: number) => (u32(x) === 0 ? -1 : 31 - Math.clz32(x));
@@ -335,7 +359,10 @@ describe('features the old fallback could not do', () => {
   test('arrays as arguments and return values, and arrays of arrays', () => {
     const Weights = d.arrayOf(d.f32, 4);
     const Grid = d.arrayOf(d.arrayOf(d.f32, 3), 2);
-    const normalize = tgpu.fn([Weights], Weights)((weights) => {
+    const normalize = tgpu.fn(
+      [Weights],
+      Weights,
+    )((weights) => {
       'use gpu';
       const result = Weights();
       let sum = d.f32(0);
@@ -347,12 +374,16 @@ describe('features the old fallback could not do', () => {
       }
       return result;
     });
-    const transposeSum = tgpu.fn([Grid], d.arrayOf(d.f32, 3))((grid) => {
+    const transposeSum = tgpu.fn(
+      [Grid],
+      d.arrayOf(d.f32, 3),
+    )((grid) => {
       'use gpu';
       const sums = d.arrayOf(d.f32, 3)();
       for (let row = 0; row < 2; row++) {
         for (let col = 0; col < 3; col++) {
-          sums[col] = (sums[col] as number) + ((grid[row] as number[])[col] as number) * d.f32(row + 1);
+          sums[col] =
+            (sums[col] as number) + ((grid[row] as number[])[col] as number) * d.f32(row + 1);
         }
       }
       return sums;
@@ -366,7 +397,12 @@ describe('features the old fallback could not do', () => {
       ]);
       grid[1] = [d.f32(i), 0, 1];
       const sums = transposeSum(grid);
-      return d.vec4f((w[0] as number) + (w[3] as number), sums[0] as number, sums[1] as number, sums[2] as number);
+      return d.vec4f(
+        (w[0] as number) + (w[3] as number),
+        sums[0] as number,
+        sums[1] as number,
+        sums[2] as number,
+      );
     };
     differential(compute, 4);
   });
@@ -383,7 +419,8 @@ describe('features the old fallback could not do', () => {
       const unsigned = std.select(d.vec2u(1, 2), d.vec2u(30, 40), d.vec2b(i > 1, i === 3));
       const floats = std.select(d.vec4f(0.25), d.vec4f(0.75), std.ge(d.vec4f(a), d.vec4f(1.5)));
       const scalar = std.select(d.f32(10), d.f32(20), i > 1);
-      const flags = d.f32(std.any(eq)) + 2 * d.f32(std.all(ge)) + 4 * d.f32(std.allEq(a, d.vec4i(0, 1, 2, 3)));
+      const flags =
+        d.f32(std.any(eq)) + 2 * d.f32(std.all(ge)) + 4 * d.f32(std.allEq(a, d.vec4i(0, 1, 2, 3)));
       return d.vec4f(
         d.f32(picked.x + picked.y * 2 + picked.z * 3 + picked.w * 4),
         d.f32(unsigned.x + unsigned.y * 100),
@@ -401,8 +438,14 @@ describe('features the old fallback could not do', () => {
     const compute = (i: number) => {
       'use gpu';
       const values = [
-        d.u32(0), d.u32(1), d.u32(0x80000000), d.u32(0xdeadbeef),
-        d.u32(0x00f0f0f0), d.u32(12345678), d.u32(0xffffffff), d.u32(0x7fffffff),
+        d.u32(0),
+        d.u32(1),
+        d.u32(0x80000000),
+        d.u32(0xdeadbeef),
+        d.u32(0x00f0f0f0),
+        d.u32(12345678),
+        d.u32(0xffffffff),
+        d.u32(0x7fffffff),
       ];
       const x = values[i % 8] as number;
       const op = d.u32(i / 8);
@@ -436,19 +479,34 @@ describe('features the old fallback could not do', () => {
             : op === 2
               ? [firstLeadingBitU(x), firstLeadingBitI(x)]
               : [firstTrailingBit(x), countOneBits(x) * 100 + countOneBits(~x)];
-      return [...halves(a as number), ...halves(b as number)];
+      return [...halves(a), ...halves(b)];
     };
     expectCases(gpuCases(compute, 32), expected, 0);
   });
 
   test('extractBits and insertBits', () => {
     const inputs = bitInputs;
-    const fields = [[0, 8], [4, 8], [28, 4], [31, 1], [0, 32], [16, 20], [32, 0], [8, 0]] as const;
+    const fields = [
+      [0, 8],
+      [4, 8],
+      [28, 4],
+      [31, 1],
+      [0, 32],
+      [16, 20],
+      [32, 0],
+      [8, 0],
+    ] as const;
     const compute = (i: number) => {
       'use gpu';
       const values = [
-        d.u32(0), d.u32(1), d.u32(0x80000000), d.u32(0xdeadbeef),
-        d.u32(0x00f0f0f0), d.u32(12345678), d.u32(0xffffffff), d.u32(0x7fffffff),
+        d.u32(0),
+        d.u32(1),
+        d.u32(0x80000000),
+        d.u32(0xdeadbeef),
+        d.u32(0x00f0f0f0),
+        d.u32(12345678),
+        d.u32(0xffffffff),
+        d.u32(0x7fffffff),
       ];
       const offsets = [d.u32(0), 4, 28, 31, 0, 16, 32, 8];
       const counts = [d.u32(8), 8, 4, 1, 32, 20, 0, 0];
@@ -480,7 +538,9 @@ describe('features the old fallback could not do', () => {
     const compute = (i: number) => {
       'use gpu';
       const values = [
-        d.vec4f(0, 0.25, 0.5, 1), d.vec4f(-1, -0.5, 0.5, 1), d.vec4f(2, -2, 0.1, 0.8),
+        d.vec4f(0, 0.25, 0.5, 1),
+        d.vec4f(-1, -0.5, 0.5, 1),
+        d.vec4f(2, -2, 0.1, 0.8),
         d.vec4f(0.31, 0.62, 0.01, 0.97),
       ];
       // Away from x.5 after scaling: the CPU rounds in double precision, the GPU in single
@@ -496,10 +556,15 @@ describe('features the old fallback could not do', () => {
         unpacked = std.unpack4x8snorm(packed);
       } else if (op === 2) {
         packed = std.pack2x16unorm(v.xy);
-        unpacked = d.vec4f(std.unpack2x16unorm(packed), std.unpack2x16snorm(std.pack2x16snorm(v.zw)));
+        unpacked = d.vec4f(
+          std.unpack2x16unorm(packed),
+          std.unpack2x16snorm(std.pack2x16snorm(v.zw)),
+        );
       } else {
         packed = std.pack4xI8(d.vec4i(v * 100));
-        unpacked = d.vec4f(std.unpack4xI8(packed)) + d.vec4f(std.unpack4xU8(std.pack4xU8Clamp(d.vec4u(std.abs(v) * 200))));
+        unpacked =
+          d.vec4f(std.unpack4xI8(packed)) +
+          d.vec4f(std.unpack4xU8(std.pack4xU8Clamp(d.vec4u(std.abs(v) * 200))));
       }
       return d.vec4f(d.f32(packed % 65536), unpacked.x, unpacked.y, unpacked.z + unpacked.w * 1000);
     };
@@ -515,7 +580,12 @@ describe('features the old fallback could not do', () => {
       const parts = std.modf(x);
       const exp = std.frexp(x);
       const vec = std.frexp(d.vec2f(x, x * 2));
-      return d.vec4f(parts.fract, parts.whole, exp.fract, d.f32(exp.exp) + d.f32(vec.exp.y - vec.exp.x) * 1000);
+      return d.vec4f(
+        parts.fract,
+        parts.whole,
+        exp.fract,
+        d.f32(exp.exp) + d.f32(vec.exp.y - vec.exp.x) * 1000,
+      );
     };
     const expected = (i: number) => {
       const x = Math.fround(inputs[i] as number);
@@ -591,9 +661,9 @@ describe('WGSL semantics GLSL leaves undefined or spells differently', () => {
       const v = d.vec3f(1, -1, 2);
       const mv = m.mul(v);
       const vm = v.mul(m);
-      const column = m.columns[1] as d.v3f;
+      const column = m.columns[1];
       const product = d.mat2x2f(1, 2, 3, 4).mul(d.vec2f(t, 1));
-      return d.vec4f(mv.x + mv.y * 10, vm.z, column.y, product.y + std.transpose(m).columns[0]!.y);
+      return d.vec4f(mv.x + mv.y * 10, vm.z, column.y, product.y + std.transpose(m).columns[0].y);
     };
     differential(compute, 3, 1e-5);
 
@@ -689,7 +759,12 @@ describe('more of the language', () => {
       // The target has a side effect, so it's evaluated once
       values[next()]! %= 4;
       values[next()]! %= 4;
-      return d.vec4f(x, d.f32(n), d.f32(s), d.f32(values[0]! + values[1]! * 10 + values[2]! * 100) + d.f32(counter.$) * 1000);
+      return d.vec4f(
+        x,
+        d.f32(n),
+        d.f32(s),
+        d.f32(values[0]! + values[1]! * 10 + values[2]! * 100) + d.f32(counter.$) * 1000,
+      );
     };
     const expected = (i: number) => {
       const x = (i - 7.5) % 2;
@@ -701,7 +776,12 @@ describe('more of the language', () => {
   });
 
   test('uniforms holding structs, arrays and matrices, uploaded leaf by leaf', () => {
-    const Light = d.struct({ color: d.vec3f, intensity: d.f32, offsets: d.arrayOf(d.vec2i, 2), id: d.u32 });
+    const Light = d.struct({
+      color: d.vec3f,
+      intensity: d.f32,
+      offsets: d.arrayOf(d.vec2i, 2),
+      id: d.u32,
+    });
     const Scene = d.struct({
       lights: d.arrayOf(Light, 2),
       transform: d.mat3x3f,
@@ -714,8 +794,18 @@ describe('more of the language', () => {
     const data = (k: number) =>
       Scene({
         lights: [
-          Light({ color: d.vec3f(0.1, 0.2, 0.3), intensity: 2 * k, offsets: [d.vec2i(-1, 2), d.vec2i(3, -4)], id: 7 }),
-          Light({ color: d.vec3f(0.4, 0.5, 0.6), intensity: 3, offsets: [d.vec2i(5, 6), d.vec2i(-7, 8 * k)], id: 9 }),
+          Light({
+            color: d.vec3f(0.1, 0.2, 0.3),
+            intensity: 2 * k,
+            offsets: [d.vec2i(-1, 2), d.vec2i(3, -4)],
+            id: 7,
+          }),
+          Light({
+            color: d.vec3f(0.4, 0.5, 0.6),
+            intensity: 3,
+            offsets: [d.vec2i(5, 6), d.vec2i(-7, 8 * k)],
+            id: 9,
+          }),
         ],
         transform: d.mat3x3f(1, 2, 3, 4, 5, 6, 7, 8, 9 * k),
         small: d.mat2x2f(10, 20, 30, 40 * k),
@@ -736,13 +826,21 @@ describe('more of the language', () => {
       }
       if (i < 4) {
         const offset = light.offsets[1] as d.v2i;
-        return d.vec4f(d.f32(offset.x), d.f32(offset.y), d.f32(light.id), d.f32(light.offsets[0]!.x));
+        return d.vec4f(
+          d.f32(offset.x),
+          d.f32(offset.y),
+          d.f32(light.id),
+          d.f32(light.offsets[0]!.x),
+        );
       }
       if (i === 4) {
-        return d.vec4f(scene.transform.columns[0] as d.v3f, scene.transform.columns[2]!.z);
+        return d.vec4f(scene.transform.columns[0], scene.transform.columns[2].z);
       }
       if (i === 5) {
-        return d.vec4f(scene.transform.columns[1] as d.v3f, scene.small.columns[1]!.y + scene.small.columns[0]!.y);
+        return d.vec4f(
+          scene.transform.columns[1],
+          scene.small.columns[1].y + scene.small.columns[0].y,
+        );
       }
       if (i === 6) {
         const row = scene.grid[1] as number[];
@@ -830,7 +928,10 @@ describe('more of the language', () => {
   test('module-scope constants and private variables', () => {
     const weights = tgpu.const(d.arrayOf(d.f32, 4), [0.5, 1.5, 2.5, 3.5]);
     const Pair = d.struct({ a: d.f32, b: d.vec2f });
-    const pairs = tgpu.const(d.arrayOf(Pair, 2), [Pair({ a: 1, b: d.vec2f(2, 3) }), Pair({ a: 4, b: d.vec2f(5, 6) })]);
+    const pairs = tgpu.const(d.arrayOf(Pair, 2), [
+      Pair({ a: 1, b: d.vec2f(2, 3) }),
+      Pair({ a: 4, b: d.vec2f(5, 6) }),
+    ]);
     const total = tgpu.privateVar(d.f32, 100);
     const compute = (i: number) => {
       'use gpu';
@@ -848,9 +949,13 @@ describe('the root', () => {
     const { replay, root } = setup();
     // Top row red and green, bottom row blue and white
     const uploaded = root.createTexture({ size: [2, 2], format: 'rgba8unorm' }).$usage('sampled');
-    uploaded.write(new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]));
+    uploaded.write(
+      new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]),
+    );
     // Rendered: red on top, blue at the bottom
-    const rendered = root.createTexture({ size: [2, 2], format: 'rgba8unorm' }).$usage('sampled', 'render');
+    const rendered = root
+      .createTexture({ size: [2, 2], format: 'rgba8unorm' })
+      .$usage('sampled', 'render');
     root
       .createRenderPipeline({
         vertex: fullscreen,
@@ -915,7 +1020,14 @@ describe('the root', () => {
       vertex: ({ $vertexIndex: v, $instanceIndex: instance }) => {
         'use gpu';
         // A quad (two triangles) per column
-        const corners = [d.vec2f(0, -1), d.vec2f(1, -1), d.vec2f(0, 1), d.vec2f(0, 1), d.vec2f(1, -1), d.vec2f(1, 1)];
+        const corners = [
+          d.vec2f(0, -1),
+          d.vec2f(1, -1),
+          d.vec2f(0, 1),
+          d.vec2f(0, 1),
+          d.vec2f(1, -1),
+          d.vec2f(1, 1),
+        ];
         const corner = corners[v] as d.v2f;
         const x = (d.f32(instance) + corner.x) / 2 - 1;
         return { $position: d.vec4f(x, corner.y, 0, 1), id: instance, tint: d.f32(instance) / 4 };
@@ -969,9 +1081,15 @@ describe('numeric builtins and fragment-stage details', () => {
       const u = d.u32(i);
       return d.vec4f(
         std.round(x) + std.sign(x) * 10 + d.f32(std.abs(n)) * 100,
-        std.clamp(x, -1, 1) + std.saturate(x) * 2 + std.step(0.5, x) * 4 + std.smoothstep(0, 4, x) * 8,
+        std.clamp(x, -1, 1) +
+          std.saturate(x) * 2 +
+          std.step(0.5, x) * 4 +
+          std.smoothstep(0, 4, x) * 8,
         std.fma(x, 2, 1) + std.fract(x) + std.atan2(x, 2),
-        d.f32(std.sign(u)) + d.f32(std.abs(u)) * 2 + d.f32(std.sign(n)) * 10 + std.exp2(std.log2(std.abs(x) + 1)),
+        d.f32(std.sign(u)) +
+          d.f32(std.abs(u)) * 2 +
+          d.f32(std.sign(n)) * 10 +
+          std.exp2(std.log2(std.abs(x) + 1)),
       );
     };
     differential(compute, 6, 1e-5);
@@ -1002,7 +1120,12 @@ describe('numeric builtins and fragment-stage details', () => {
     const expected = (i: number) => {
       const x = Math.fround(inputs[i] as number);
       const a = u32(0x01020304 * (i + 1));
-      return [Math.trunc(x) + Math.fround(x * 2 ** (i - 2)) * 1000, Math.f16round(x), dot4(a, 0xfffefdfc, false), dot4(a, 0xfffefdfc, true)];
+      return [
+        Math.trunc(x) + Math.fround(x * 2 ** (i - 2)) * 1000,
+        Math.f16round(x),
+        dot4(a, 0xfffefdfc, false),
+        dot4(a, 0xfffefdfc, true),
+      ];
     };
     expectCases(gpuCases(compute, inputs.length), expected, 1e-7);
   });
@@ -1011,8 +1134,12 @@ describe('numeric builtins and fragment-stage details', () => {
     const { replay, root } = setup();
     // Both textures have a red top row and a blue bottom row
     const uploaded = root.createTexture({ size: [2, 2], format: 'rgba8unorm' }).$usage('sampled');
-    uploaded.write(new Uint8Array([255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255]));
-    const rendered = root.createTexture({ size: [2, 2], format: 'rgba8unorm' }).$usage('sampled', 'render');
+    uploaded.write(
+      new Uint8Array([255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255]),
+    );
+    const rendered = root
+      .createTexture({ size: [2, 2], format: 'rgba8unorm' })
+      .$usage('sampled', 'render');
     root
       .createRenderPipeline({
         vertex: fullscreen,
@@ -1066,8 +1193,12 @@ describe('numeric builtins and fragment-stage details', () => {
       'use gpu';
       // Counter-clockwise in the left half, clockwise in the right half
       const pos = [
-        d.vec2f(-1, -1), d.vec2f(0, -1), d.vec2f(-1, 3),
-        d.vec2f(0, -1), d.vec2f(0, 3), d.vec2f(2, -1),
+        d.vec2f(-1, -1),
+        d.vec2f(0, -1),
+        d.vec2f(-1, 3),
+        d.vec2f(0, -1),
+        d.vec2f(0, 3),
+        d.vec2f(2, -1),
       ];
       return { $position: d.vec4f(pos[v] as d.v2f, 0, 1) };
     };
@@ -1151,7 +1282,13 @@ describe('vertex and index buffers', () => {
       .$usage('vertex');
 
     const vertex = tgpu.vertexFn({
-      in: { corner: d.vec2f, column: d.f32, values: d.vec2i, shade: d.vec4f, instance: d.builtin.instanceIndex },
+      in: {
+        corner: d.vec2f,
+        column: d.f32,
+        values: d.vec2i,
+        shade: d.vec4f,
+        instance: d.builtin.instanceIndex,
+      },
       out: {
         position: d.builtin.position,
         values: d.interpolate('flat', d.vec2i),
@@ -1164,7 +1301,11 @@ describe('vertex and index buffers', () => {
       return { position: d.vec4f(x, corner.y, 0, 1), values, shade: shade.x, instance };
     });
     const fragment = tgpu.fragmentFn({
-      in: { values: d.interpolate('flat', d.vec2i), shade: d.f32, instance: d.interpolate('flat', d.u32) },
+      in: {
+        values: d.interpolate('flat', d.vec2i),
+        shade: d.f32,
+        instance: d.interpolate('flat', d.u32),
+      },
       out: d.vec4f,
     })(({ values, shade, instance }) => {
       'use gpu';
@@ -1271,7 +1412,14 @@ describe('vertex and index buffers', () => {
     const Vertex = d.unstruct({ corner: d.float32x2, id: d.float32 });
     const layout = tgpu.vertexLayout((n) => d.disarrayOf(Vertex, n));
     // Two vertices that must not be drawn, then a quad that covers the target
-    const corners = [d.vec2f(9, 9), d.vec2f(9, 9), d.vec2f(-1, -1), d.vec2f(1, -1), d.vec2f(-1, 1), d.vec2f(1, 1)];
+    const corners = [
+      d.vec2f(9, 9),
+      d.vec2f(9, 9),
+      d.vec2f(-1, -1),
+      d.vec2f(1, -1),
+      d.vec2f(-1, 1),
+      d.vec2f(1, 1),
+    ];
     const buffer = root
       .createBuffer(
         d.disarrayOf(Vertex, 6),
@@ -1312,7 +1460,12 @@ describe('vertex and index buffers', () => {
     expectRun(replay);
 
     for (const image of pixels) {
-      for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
+      for (const [x, y] of [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+        [1, 1],
+      ] as const) {
         expect(image.at(x, y)).toEqual([1, 1, 0, 1]);
       }
     }
@@ -1323,23 +1476,29 @@ describe('vertex and index buffers', () => {
     const layout = tgpu.vertexLayout((n) => d.arrayOf(d.vec4f, n));
     const buffer = root.createBuffer(d.arrayOf(d.vec4f, 3)).$usage('vertex');
     const pipeline = root.createRenderPipeline({
-      vertex: tgpu.vertexFn({ in: { color: d.vec4f, index: d.builtin.vertexIndex }, out: { position: d.builtin.position, color: d.vec4f } })(
-        ({ color, index }) => {
-          'use gpu';
-          const pos = [d.vec2f(-1, -1), d.vec2f(3, -1), d.vec2f(-1, 3)];
-          return { position: d.vec4f(pos[index] as d.v2f, 0, 1), color };
-        },
-      ),
+      vertex: tgpu.vertexFn({
+        in: { color: d.vec4f, index: d.builtin.vertexIndex },
+        out: { position: d.builtin.position, color: d.vec4f },
+      })(({ color, index }) => {
+        'use gpu';
+        const pos = [d.vec2f(-1, -1), d.vec2f(3, -1), d.vec2f(-1, 3)];
+        return { position: d.vec4f(pos[index] as d.v2f, 0, 1), color };
+      }),
       fragment: tgpu.fragmentFn({ in: { color: d.vec4f }, out: d.vec4f })(({ color }) => {
         'use gpu';
         return color;
       }),
       attribs: { color: layout.attrib },
     });
-    const targets = [0, 1].map(() => root.createTexture({ size: [1, 1], format: 'rgba32float' }).$usage('render'));
+    const targets = [0, 1].map(() =>
+      root.createTexture({ size: [1, 1], format: 'rgba32float' }).$usage('render'),
+    );
 
     buffer.write(Array.from({ length: 3 }, () => d.vec4f(1, 2, 3, 4)));
-    pipeline.with(layout, buffer).withColorAttachment({ view: targets[0]!.createView('render') }).draw(3);
+    pipeline
+      .with(layout, buffer)
+      .withColorAttachment({ view: targets[0]!.createView('render') })
+      .draw(3);
     buffer.write(Array.from({ length: 3 }, () => d.vec4f(5, 6, 7, 8)));
     pipeline.withColorAttachment({ view: targets[1]!.createView('render') }).draw(3);
     const pixels = targets.map((target) => replay.read(target));
@@ -1351,7 +1510,13 @@ describe('vertex and index buffers', () => {
 });
 
 describe('read-only storage buffers', () => {
-  const Particle = d.struct({ pos: d.vec3f, vel: d.vec2f, id: d.u32, charge: d.i32, frame: d.mat2x2f });
+  const Particle = d.struct({
+    pos: d.vec3f,
+    vel: d.vec2f,
+    id: d.u32,
+    charge: d.i32,
+    frame: d.mat2x2f,
+  });
   const particleAt = (i: number) => ({
     pos: d.vec3f(i, -i, i / 4),
     vel: d.vec2f(i * 2, 0.5 - i),
@@ -1374,7 +1539,12 @@ describe('read-only storage buffers', () => {
         'use gpu';
         const p = particles.$[start.$ + d.u32($position.x)] as d.Infer<typeof Particle>;
         // Read through an implicit pointer, a whole matrix, and members of an indexed element
-        return d.vec4f(p.pos.z + p.vel.y, d.f32(p.id - 3_999_990_000), d.f32(p.charge), p.frame.columns[1].y);
+        return d.vec4f(
+          p.pos.z + p.vel.y,
+          d.f32(p.id - 3_999_990_000),
+          d.f32(p.charge),
+          p.frame.columns[1].y,
+        );
       },
     });
     const targets = [200, 2992].map((first) => {
@@ -1395,12 +1565,25 @@ describe('read-only storage buffers', () => {
 
   test('loads whole structs with arrays inside, and fixed array lengths', () => {
     const { replay, root } = setup();
-    const Item = d.struct({ m: d.mat3x3f, values: d.arrayOf(d.f32, 5), flag: d.i32, tail: d.vec3u });
+    const Item = d.struct({
+      m: d.mat3x3f,
+      values: d.arrayOf(d.f32, 5),
+      flag: d.i32,
+      tail: d.vec3u,
+    });
     const items = root.createReadonly(d.arrayOf(Item, 2), [
-      { m: d.mat3x3f(1, 2, 3, 4, 5, 6, 7, 8, 9), values: [10, 20, 30, 40, 50], flag: -7, tail: d.vec3u(1, 2, 3) },
+      {
+        m: d.mat3x3f(1, 2, 3, 4, 5, 6, 7, 8, 9),
+        values: [10, 20, 30, 40, 50],
+        flag: -7,
+        tail: d.vec3u(1, 2, 3),
+      },
       { m: d.mat3x3f(), values: [0.5, 1.5, 2.5, 3.5, 4.5], flag: 7, tail: d.vec3u(4, 5, 6) },
     ]);
-    const sum = tgpu.fn([d.u32], d.vec4f)((i) => {
+    const sum = tgpu.fn(
+      [d.u32],
+      d.vec4f,
+    )((i) => {
       'use gpu';
       const item = Item(items.$[i]);
       let total = d.f32(0);
@@ -1434,7 +1617,10 @@ describe('read-only storage buffers', () => {
 
   test('uploads the data texture again after a write', () => {
     const { replay, root } = setup();
-    const values = root.createReadonly(d.arrayOf(d.vec4i, 2), [d.vec4i(1, 2, 3, 4), d.vec4i(-1, -2, -3, -4)]);
+    const values = root.createReadonly(d.arrayOf(d.vec4i, 2), [
+      d.vec4i(1, 2, 3, 4),
+      d.vec4i(-1, -2, -3, -4),
+    ]);
     const pipeline = root.createRenderPipeline({
       vertex: fullscreen,
       fragment: ({ $position }) => {
@@ -1442,46 +1628,75 @@ describe('read-only storage buffers', () => {
         return d.vec4f(values.$[d.u32($position.x)] as d.v4i);
       },
     });
-    const targets = [0, 1].map(() => root.createTexture({ size: [2, 1], format: 'rgba32float' }).$usage('render'));
+    const targets = [0, 1].map(() =>
+      root.createTexture({ size: [2, 1], format: 'rgba32float' }).$usage('render'),
+    );
     pipeline.withColorAttachment({ view: targets[0]!.createView('render') }).draw(3);
     values.write([d.vec4i(5, 6, 7, 8), d.vec4i(-2_000_000_000, 0, 9, 10)]);
     pipeline.withColorAttachment({ view: targets[1]!.createView('render') }).draw(3);
     const pixels = targets.map((target) => replay.read(target));
     expectRun(replay);
 
-    expect([pixels[0]?.at(0, 0), pixels[0]?.at(1, 0)]).toEqual([[1, 2, 3, 4], [-1, -2, -3, -4]]);
-    expect([pixels[1]?.at(0, 0), pixels[1]?.at(1, 0)]).toEqual([[5, 6, 7, 8], [-2_000_000_000, 0, 9, 10]]);
+    expect([pixels[0]?.at(0, 0), pixels[0]?.at(1, 0)]).toEqual([
+      [1, 2, 3, 4],
+      [-1, -2, -3, -4],
+    ]);
+    expect([pixels[1]?.at(0, 0), pixels[1]?.at(1, 0)]).toEqual([
+      [5, 6, 7, 8],
+      [-2_000_000_000, 0, 9, 10],
+    ]);
   });
 });
 
 describe('map-style compute', () => {
   /** Element values computed from the index, the same function on the GPU and the CPU */
   const values = {
-    f32: tgpu.fn([d.u32], d.f32)((i) => {
+    f32: tgpu.fn(
+      [d.u32],
+      d.f32,
+    )((i) => {
       'use gpu';
       return d.f32(i) * 0.75 - 100;
     }),
-    vec2f: tgpu.fn([d.u32], d.vec2f)((i) => {
+    vec2f: tgpu.fn(
+      [d.u32],
+      d.vec2f,
+    )((i) => {
       'use gpu';
       return d.vec2f(d.f32(i) / 4, -d.f32(i % 7));
     }),
-    vec3f: tgpu.fn([d.u32], d.vec3f)((i) => {
+    vec3f: tgpu.fn(
+      [d.u32],
+      d.vec3f,
+    )((i) => {
       'use gpu';
       return d.vec3f(d.f32(i), 0.5, -d.f32(i) * 2);
     }),
-    vec4f: tgpu.fn([d.u32], d.vec4f)((i) => {
+    vec4f: tgpu.fn(
+      [d.u32],
+      d.vec4f,
+    )((i) => {
       'use gpu';
       return d.vec4f(d.f32(i % 3), d.f32(i), 1.25, d.f32(i) - 2000);
     }),
-    u32: tgpu.fn([d.u32], d.u32)((i) => {
+    u32: tgpu.fn(
+      [d.u32],
+      d.u32,
+    )((i) => {
       'use gpu';
       return i * 3 + 4_000_000_000;
     }),
-    i32: tgpu.fn([d.u32], d.i32)((i) => {
+    i32: tgpu.fn(
+      [d.u32],
+      d.i32,
+    )((i) => {
       'use gpu';
       return 5 - d.i32(i) * 3;
     }),
-    vec4u: tgpu.fn([d.u32], d.vec4u)((i) => {
+    vec4u: tgpu.fn(
+      [d.u32],
+      d.vec4u,
+    )((i) => {
       'use gpu';
       return d.vec4u(i, i + 1, i * 2, 7);
     }),
@@ -1506,19 +1721,20 @@ describe('map-style compute', () => {
     const reads = (Object.keys(values) as (keyof typeof values)[]).map((key) => {
       const out = root.createMutable(d.arrayOf(schemas[key] as d.AnyWgslData, count));
       const value = values[key] as unknown as (i: number) => never;
-      const main = tgpu.computeFn({ in: { gid: d.builtin.globalInvocationId }, workgroupSize: [64] })(
-        ({ gid }) => {
-          'use gpu';
-          out.$[gid.x] = value(gid.x);
-        },
-      );
+      const main = tgpu.computeFn({
+        in: { gid: d.builtin.globalInvocationId },
+        workgroupSize: [64],
+      })(({ gid }) => {
+        'use gpu';
+        out.$[gid.x] = value(gid.x);
+      });
       root.createComputePipeline({ compute: main }).dispatchWorkgroups(Math.ceil(count / 64));
       return { key, value, contents: replay.readBuffer(out) };
     });
     expectRun(replay);
 
     for (const { key, value, contents } of reads) {
-      const actual = (contents.value as unknown[]).map(plain);
+      const actual = contents.value.map(plain);
       const expected = Array.from({ length: count }, (_, i) => plain(value(i)));
       expect(actual, key).toEqual(expected);
     }
@@ -1532,18 +1748,23 @@ describe('map-style compute', () => {
       Array.from({ length: count }, (_, i) => i),
     );
     const offset = root.createUniform(d.f32, 1);
-    const scale = root.createReadonly(d.arrayOf(d.f32, count), Array.from({ length: count }, (_, i) => i % 4));
+    const scale = root.createReadonly(
+      d.arrayOf(d.f32, count),
+      Array.from({ length: count }, (_, i) => i % 4),
+    );
     const step = tgpu.fn([d.u32])((i) => {
       'use gpu';
       // Through a pointer to the invocation's own element, read before it's written
       const element = out.$[i] as number;
       out.$[i] = element * (scale.$[i] as number) + offset.$;
     });
-    const main = tgpu.computeFn({ in: { gid: d.builtin.globalInvocationId }, workgroupSize: [16] })(({ gid }) => {
-      'use gpu';
-      const index = gid.x;
-      step(index);
-    });
+    const main = tgpu.computeFn({ in: { gid: d.builtin.globalInvocationId }, workgroupSize: [16] })(
+      ({ gid }) => {
+        'use gpu';
+        const index = gid.x;
+        step(index);
+      },
+    );
     const pipeline = root.createComputePipeline({ compute: main });
     pipeline.dispatchWorkgroups(4); // 64 of the 100
     const once = replay.readBuffer(out);
@@ -1553,7 +1774,9 @@ describe('map-style compute', () => {
     expectRun(replay);
 
     const stepOf = (x: number, i: number, add: number) => x * (i % 4) + add;
-    expect(once.value).toEqual(Array.from({ length: count }, (_, i) => (i < 64 ? stepOf(i, i, 1) : i)));
+    expect(once.value).toEqual(
+      Array.from({ length: count }, (_, i) => (i < 64 ? stepOf(i, i, 1) : i)),
+    );
     expect(twice.value).toEqual(
       Array.from({ length: count }, (_, i) => {
         const first = i < 64 ? stepOf(i, i, 1) : i;
@@ -1590,7 +1813,7 @@ describe('map-style compute', () => {
     expectRun(replay);
 
     const expected = (i: number) => [...values.vec2f(i).add(d.vec2f(1000, 0))];
-    expect((contents.value as d.v2f[]).map(plain)).toEqual(Array.from({ length: count }, (_, i) => expected(i)));
+    expect(contents.value.map(plain)).toEqual(Array.from({ length: count }, (_, i) => expected(i)));
     for (let x = 0; x < 8; x++) {
       expectClose(pixels.at(x, 0), [...expected(x * 211), x * 211, 1]);
     }

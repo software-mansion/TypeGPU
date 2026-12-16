@@ -446,9 +446,25 @@ describe('TgpuRootWebGL - render targets', () => {
       .draw(3);
 
     const [rawAlbedo, rawNormal] = vi.mocked(gl.createTexture).mock.results.map((r) => r.value);
-    expect(gl.framebufferTexture2D).toHaveBeenCalledWith(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, rawAlbedo, 0);
-    expect(gl.framebufferTexture2D).toHaveBeenCalledWith(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + 2, gl.TEXTURE_2D, rawNormal, 0);
-    expect(gl.drawBuffers).toHaveBeenCalledWith([gl.COLOR_ATTACHMENT0, gl.NONE, gl.COLOR_ATTACHMENT0 + 2]);
+    expect(gl.framebufferTexture2D).toHaveBeenCalledWith(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      rawAlbedo,
+      0,
+    );
+    expect(gl.framebufferTexture2D).toHaveBeenCalledWith(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0 + 2,
+      gl.TEXTURE_2D,
+      rawNormal,
+      0,
+    );
+    expect(gl.drawBuffers).toHaveBeenCalledWith([
+      gl.COLOR_ATTACHMENT0,
+      gl.NONE,
+      gl.COLOR_ATTACHMENT0 + 2,
+    ]);
     // Only the target that isn't loaded is cleared, through its draw buffer
     expect(gl.clearBufferfv).toHaveBeenCalledTimes(1);
     expect(gl.clearBufferfv).toHaveBeenCalledWith(gl.COLOR, 0, [1, 0, 0, 1]);
@@ -482,11 +498,22 @@ describe('TgpuRootWebGL - render targets', () => {
 
     pipeline
       .withColorAttachment({ albedo: { view: albedo }, normal: { view: normal } })
-      .withDepthStencilAttachment({ view: depth, depthClearValue: 0.75, depthLoadOp: 'clear', depthStoreOp: 'store' })
+      .withDepthStencilAttachment({
+        view: depth,
+        depthClearValue: 0.75,
+        depthLoadOp: 'clear',
+        depthStoreOp: 'store',
+      })
       .draw(3);
 
     const rawDepth = vi.mocked(gl.createTexture).mock.results[2]?.value;
-    expect(gl.framebufferTexture2D).toHaveBeenCalledWith(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, rawDepth, 0);
+    expect(gl.framebufferTexture2D).toHaveBeenCalledWith(
+      gl.FRAMEBUFFER,
+      gl.DEPTH_ATTACHMENT,
+      gl.TEXTURE_2D,
+      rawDepth,
+      0,
+    );
     expect(gl.clearBufferfv).toHaveBeenCalledWith(gl.DEPTH, 0, [0.75]);
     expect(gl.enable).toHaveBeenCalledWith(gl.DEPTH_TEST);
     expect(gl.depthFunc).toHaveBeenCalledWith(gl.LESS);
@@ -512,7 +539,10 @@ describe('TgpuRootWebGL - render targets', () => {
     expect(gl.enable).not.toHaveBeenCalledWith(gl.DEPTH_TEST);
   });
 
-  it('draws to a canvas next to other targets through a stand-in texture', ({ gl, createHTMLCanvas }) => {
+  it('draws to a canvas next to other targets through a stand-in texture', ({
+    gl,
+    createHTMLCanvas,
+  }) => {
     const root = initWithGL({ gl });
     const { normal, depth } = targets(root);
     const canvas = createHTMLCanvas({ width: 8, height: 4 });
@@ -529,7 +559,18 @@ describe('TgpuRootWebGL - render targets', () => {
       .draw(3);
 
     expect(gl.readBuffer).toHaveBeenCalledWith(gl.COLOR_ATTACHMENT0);
-    expect(gl.blitFramebuffer).toHaveBeenCalledWith(0, 0, 8, 4, 0, 0, 8, 4, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    expect(gl.blitFramebuffer).toHaveBeenCalledWith(
+      0,
+      0,
+      8,
+      4,
+      0,
+      0,
+      8,
+      4,
+      gl.COLOR_BUFFER_BIT,
+      gl.NEAREST,
+    );
     const bitmaprenderer = canvas.getContext('bitmaprenderer') as ImageBitmapRenderingContext;
     expect(bitmaprenderer.transferFromImageBitmap).toHaveBeenCalledOnce();
   });
@@ -541,15 +582,23 @@ describe('TgpuRootWebGL - render targets', () => {
     expect(() =>
       // oxlint-disable-next-line typescript/no-explicit-any
       pipeline.withColorAttachment({ albedo: { view: albedo } } as any).draw(3),
-    ).toThrowErrorMatchingInlineSnapshot(`[Error: A color attachment by the name of 'normal' was not provided to the shader.]`);
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[Error: A color attachment by the name of 'normal' was not provided to the shader.]`,
+    );
   });
 
   it('throws for blend states that differ between targets', ({ gl }) => {
     const root = initWithGL({ gl });
     const additive = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: {} } as const;
     expect(() =>
-      root.createRenderPipeline({ vertex, fragment: gBuffer, targets: { albedo: { blend: additive } } }),
-    ).toThrowErrorMatchingInlineSnapshot(`[WebGLFallbackUnsupportedError: WebGL fallback does not support 'different blend states for different color targets' (WebGL 2 blends every draw buffer the same way). Use WebGPU for full TypeGPU functionality.]`);
+      root.createRenderPipeline({
+        vertex,
+        fragment: gBuffer,
+        targets: { albedo: { blend: additive } },
+      }),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[WebGLFallbackUnsupportedError: WebGL fallback does not support 'different blend states for different color targets' (WebGL 2 blends every draw buffer the same way). Use WebGPU for full TypeGPU functionality.]`,
+    );
   });
 
   it('draws instances', ({ gl }) => {

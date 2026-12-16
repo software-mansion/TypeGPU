@@ -56,7 +56,11 @@ function createMockWebGL2(canvas: OffscreenCanvas) {
   };
 
   const mockProgram = () => {
-    const p = { _type: 'program', _id: nextResourceId++, _shaders: [] as { _shaderType: number; _source: string }[] };
+    const p = {
+      _type: 'program',
+      _id: nextResourceId++,
+      _shaders: [] as { _shaderType: number; _source: string }[],
+    };
     programs.push(p as unknown as WebGLProgram);
     return p as unknown as WebGLProgram;
   };
@@ -244,7 +248,8 @@ function createMockWebGL2(canvas: OffscreenCanvas) {
     ),
     // Programs the root links are compiled for real at the end of the test file
     linkProgram: vi.fn((program: { _shaders: { _shaderType: number; _source: string }[] }) => {
-      const source = (type: number) => program._shaders.find((s) => s._shaderType === type)?._source;
+      const source = (type: number) =>
+        program._shaders.find((s) => s._shaderType === type)?._source;
       recordStages(source(0x8b31 /* VERTEX_SHADER */), source(0x8b30 /* FRAGMENT_SHADER */));
     }),
     getProgramParameter: vi.fn((_program: WebGLProgram, pname: number) => {

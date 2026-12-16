@@ -40,7 +40,8 @@ export interface MapKernel {
   readonly workgroupSize: readonly [number, number, number];
 }
 
-const writtenBy = (v: wgsir.GlobalVarDecl) => v[3] === 'storage' && v[4] !== undefined && v[4] !== 'read';
+const writtenBy = (v: wgsir.GlobalVarDecl) =>
+  v[3] === 'storage' && v[4] !== undefined && v[4] !== 'read';
 
 /** Barriers, atomics and storage textures have no fragment-stage counterpart */
 const rejectedBuiltins: Record<string, string> = {
@@ -87,7 +88,10 @@ class MapKernelAnalysis {
   run(): MapKernel {
     const entry = this.#entry;
     const invocationId = entry[3].find((param) =>
-      param[3].some((a) => typeof a === 'object' && a[0] === wgsir.builtinKind && a[1] === 'global_invocation_id'),
+      param[3].some(
+        (a) =>
+          typeof a === 'object' && a[0] === wgsir.builtinKind && a[1] === 'global_invocation_id',
+      ),
     );
     this.#fn({ fn: entry, indices: new Set(), invocationId, ownPointers: new Set() });
 
@@ -102,9 +106,11 @@ class MapKernelAnalysis {
     const output = [...this.#outputs][0] as wgsir.GlobalVarDecl;
     const array = output[1];
     if (typeof array !== 'object' || array[0] !== wgsir.arrayKind) {
-      this.#fail(`'${output[2] ?? '<unnamed>'}' is not an array, so every invocation writes the same value`);
+      this.#fail(
+        `'${output[2] ?? '<unnamed>'}' is not an array, so every invocation writes the same value`,
+      );
     }
-    const element = array[1] as wgsir.TypeNode;
+    const element = array[1];
     const scalar = wgsir.getScalarBasis(element);
     if (
       !(scalar === wgsir.f32 || scalar === wgsir.i32 || scalar === wgsir.u32) ||
@@ -115,9 +121,9 @@ class MapKernelAnalysis {
       );
     }
     const size = sizeOf(element);
-    const workgroupSize = entry[5].find((a) => typeof a === 'object' && a[0] === wgsir.workgroupSizeKind) as
-      | readonly [number, number, number?, number?]
-      | undefined;
+    const workgroupSize = entry[5].find(
+      (a) => typeof a === 'object' && a[0] === wgsir.workgroupSizeKind,
+    ) as readonly [number, number, number?, number?] | undefined;
     return {
       entry,
       output,
@@ -158,7 +164,11 @@ class MapKernelAnalysis {
           expr[3][2] === 0
         );
       case wgsir.constructKind:
-        return expr[1] === wgsir.u32 && expr[2].length === 1 && this.#isIndex(ctx, expr[2][0] as wgsir.Expr);
+        return (
+          expr[1] === wgsir.u32 &&
+          expr[2].length === 1 &&
+          this.#isIndex(ctx, expr[2][0] as wgsir.Expr)
+        );
     }
     return false;
   }
@@ -167,7 +177,10 @@ class MapKernelAnalysis {
    * The buffer and index of a place in a written buffer: `buffer[index]...`, or a pointer to
    * the invocation's own element. `undefined` if the place isn't in a written buffer.
    */
-  #placeIn(ctx: Context, expr: wgsir.Expr): { output: wgsir.GlobalVarDecl; own: boolean } | undefined {
+  #placeIn(
+    ctx: Context,
+    expr: wgsir.Expr,
+  ): { output: wgsir.GlobalVarDecl; own: boolean } | undefined {
     let current = expr;
     let top: wgsir.Expr | undefined;
     for (;;) {
@@ -186,17 +199,17 @@ class MapKernelAnalysis {
           current = current[2];
           continue;
         case wgsir.globalVarKind: {
-          const decl = current as wgsir.GlobalVarDecl;
+          const decl = current;
           if (!writtenBy(decl)) return undefined;
           // The index applied to the buffer itself is the last one met on the way down
-          const index = top !== undefined && top[2] === decl ? (top as wgsir.IndexNode)[3] : undefined;
+          const index =
+            top !== undefined && top[2] === decl ? (top as wgsir.IndexNode)[3] : undefined;
           return { output: decl, own: index !== undefined && this.#isIndex(ctx, index) };
         }
       }
       return undefined;
     }
   }
-
 
   #write(ctx: Context, target: wgsir.Expr, statement: string) {
     const place = this.#placeIn(ctx, target);
@@ -217,7 +230,12 @@ class MapKernelAnalysis {
   /** Checks the index expressions inside a place (they're reads) */
   #indicesOf(ctx: Context, place: wgsir.Expr) {
     let current = place;
-    while (current[0] === wgsir.memberKind || current[0] === wgsir.swizzleKind || current[0] === wgsir.indexKind || current[0] === wgsir.derefKind) {
+    while (
+      current[0] === wgsir.memberKind ||
+      current[0] === wgsir.swizzleKind ||
+      current[0] === wgsir.indexKind ||
+      current[0] === wgsir.derefKind
+    ) {
       if (current[0] === wgsir.indexKind) this.#expr(ctx, current[3]);
       current = current[2];
     }
@@ -238,7 +256,11 @@ class MapKernelAnalysis {
       case wgsir.incrementKind:
       case wgsir.decrementKind:
         this.#read(ctx, statement[1]);
-        this.#write(ctx, statement[1], `${describe(statement[1])}${statement[0] === wgsir.incrementKind ? '++' : '--'}`);
+        this.#write(
+          ctx,
+          statement[1],
+          `${describe(statement[1])}${statement[0] === wgsir.incrementKind ? '++' : '--'}`,
+        );
         return;
       case wgsir.letKind:
       case wgsir.constKind:
@@ -246,7 +268,12 @@ class MapKernelAnalysis {
         const decl = statement as wgsir.LocalDecl;
         const init = decl[3];
         const type = decl[1];
-        if (typeof type === 'object' && type[0] === wgsir.ptrKind && type[1] === 'storage' && init !== undefined) {
+        if (
+          typeof type === 'object' &&
+          type[0] === wgsir.ptrKind &&
+          type[1] === 'storage' &&
+          init !== undefined
+        ) {
           const place = this.#placeIn(ctx, init);
           if (place !== undefined) {
             if (!place.own) {
@@ -339,9 +366,11 @@ class MapKernelAnalysis {
         if (expr[0] === wgsir.indexKind) this.#expr(ctx, expr[3]);
         return;
       case wgsir.globalVarKind: {
-        const decl = expr as wgsir.GlobalVarDecl;
-        if (decl[3] === 'workgroup') this.#fail(`it uses workgroup memory ('${decl[2] ?? '<unnamed>'}')`);
-        if (typeof decl[1] === 'object' && decl[1][0] === wgsir.atomicKind) this.#fail('it uses atomics');
+        const decl = expr;
+        if (decl[3] === 'workgroup')
+          this.#fail(`it uses workgroup memory ('${decl[2] ?? '<unnamed>'}')`);
+        if (typeof decl[1] === 'object' && decl[1][0] === wgsir.atomicKind)
+          this.#fail('it uses atomics');
         if (writtenBy(decl)) this.#read(ctx, expr);
         return;
       }
@@ -362,7 +391,8 @@ class MapKernelAnalysis {
         const name = expr[2];
         if (name.startsWith('atomic')) this.#fail(`it uses atomics ('${name}'${this.#where(ctx)})`);
         const rejected = rejectedBuiltins[name];
-        if (rejected !== undefined) this.#fail(`it uses ${rejected} ('${name}'${this.#where(ctx)})`);
+        if (rejected !== undefined)
+          this.#fail(`it uses ${rejected} ('${name}'${this.#where(ctx)})`);
         for (const arg of expr[3]) this.#expr(ctx, arg);
         return;
       }
@@ -379,8 +409,14 @@ class MapKernelAnalysis {
           const arg = args[i];
           if (arg === undefined) return;
           if (this.#isIndex(ctx, arg)) indices.add(param);
-          if (typeof param[1] === 'object' && param[1][0] === wgsir.ptrKind && param[1][1] === 'storage') {
-            this.#fail(`it passes a pointer into a storage buffer to '${callee[2] ?? '<unnamed>'}'${this.#where(ctx)}`);
+          if (
+            typeof param[1] === 'object' &&
+            param[1][0] === wgsir.ptrKind &&
+            param[1][1] === 'storage'
+          ) {
+            this.#fail(
+              `it passes a pointer into a storage buffer to '${callee[2] ?? '<unnamed>'}'${this.#where(ctx)}`,
+            );
           }
         });
         this.#fn({ fn: callee, indices, invocationId: undefined, ownPointers: new Set() });
@@ -398,7 +434,9 @@ class MapKernelAnalysis {
       if (!Array.isArray(node) || seen.has(node)) return;
       seen.add(node);
       if (node[0] === wgsir.globalVarKind && writtenBy(node as unknown as wgsir.GlobalVarDecl)) {
-        this.#fail(`it uses '${node[2] ?? '<unnamed>'}' in raw WGSL code${this.#where(ctx)}, which can't be checked`);
+        this.#fail(
+          `it uses '${node[2] ?? '<unnamed>'}' in raw WGSL code${this.#where(ctx)}, which can't be checked`,
+        );
       }
       if (node[0] === wgsir.globalVarKind && node[3] === 'workgroup') {
         this.#fail(`it uses workgroup memory ('${node[2] ?? '<unnamed>'}')`);
@@ -435,7 +473,8 @@ export function typeName(type: wgsir.TypeNode): string {
   if (scalar !== undefined) return scalar;
   if (typeof type === 'object') {
     const t = type as readonly unknown[];
-    if (wgsir.isVectorType(type)) return `vec${(t[0] as number) - wgsir.vec2Kind + 2}<${typeName(t[1] as wgsir.TypeNode)}>`;
+    if (wgsir.isVectorType(type))
+      return `vec${(t[0] as number) - wgsir.vec2Kind + 2}<${typeName(t[1] as wgsir.TypeNode)}>`;
     if (wgsir.isMatrixType(type)) {
       const index = (t[0] as number) - wgsir.mat2x2Kind;
       return `mat${Math.floor(index / 3) + 2}x${(index % 3) + 2}<${typeName(t[1] as wgsir.TypeNode)}>`;
@@ -443,7 +482,7 @@ export function typeName(type: wgsir.TypeNode): string {
     if (t[0] === wgsir.structKind) return `struct ${String(t[1])}`;
     if (t[0] === wgsir.arrayKind) {
       const element = typeName(t[1] as wgsir.TypeNode);
-      return t[2] ? `array<${element}, ${String(t[2])}>` : `array<${element}>`;
+      return t[2] ? `array<${element}, ${t[2] as number}>` : `array<${element}>`;
     }
   }
   return describeType(type);
@@ -520,9 +559,33 @@ const lit = (value: number): wgsir.Expr => [wgsir.literalKind, u32, value];
 export function lowerMapKernel(module: wgsir.Module, kernel: MapKernel): LoweredMapKernel {
   const { output, elementType, stride, entry } = kernel;
   const hint = output[2] ?? 'buffer';
-  const element: wgsir.GlobalVarDecl = [wgsir.globalVarKind, elementType, `${hint}Element`, 'private', undefined, undefined, []];
-  const previous: wgsir.GlobalVarDecl = [wgsir.globalVarKind, output[1], `${hint}Previous`, 'storage', 'read', undefined, []];
-  const invocationCount: wgsir.GlobalVarDecl = [wgsir.globalVarKind, u32, 'invocationCount', 'uniform', undefined, undefined, []];
+  const element: wgsir.GlobalVarDecl = [
+    wgsir.globalVarKind,
+    elementType,
+    `${hint}Element`,
+    'private',
+    undefined,
+    undefined,
+    [],
+  ];
+  const previous: wgsir.GlobalVarDecl = [
+    wgsir.globalVarKind,
+    output[1],
+    `${hint}Previous`,
+    'storage',
+    'read',
+    undefined,
+    [],
+  ];
+  const invocationCount: wgsir.GlobalVarDecl = [
+    wgsir.globalVarKind,
+    u32,
+    'invocationCount',
+    'uniform',
+    undefined,
+    undefined,
+    [],
+  ];
 
   const affected = new Map<object, boolean>();
   const isAffected = (node: unknown): boolean => {
@@ -554,7 +617,11 @@ export function lowerMapKernel(module: wgsir.Module, kernel: MapKernel): Lowered
     rebuilt.set(node, copy);
     for (const child of node) copy.push(rewrite(child));
     // Pointers into the buffer now point to the private variable
-    if (node[0] === wgsir.addressOfKind || node[0] === wgsir.letKind || node[0] === wgsir.constKind) {
+    if (
+      node[0] === wgsir.addressOfKind ||
+      node[0] === wgsir.letKind ||
+      node[0] === wgsir.constKind
+    ) {
       copy[1] = toPrivate(copy[1] as wgsir.TypeNode);
     }
     return copy;
@@ -579,7 +646,10 @@ export function lowerMapKernel(module: wgsir.Module, kernel: MapKernel): Lowered
       case 'workgroup_id':
         return vec([wgsir.binaryKind, u32, '/', i, lit(sizeX)]);
     }
-    throw new MapKernelError(entry[2] ?? '<unnamed>', `its '${builtin?.[1] ?? param[2]}' input has no counterpart in a fragment pass`);
+    throw new MapKernelError(
+      entry[2] ?? '<unnamed>',
+      `its '${builtin?.[1] ?? param[2]}' input has no counterpart in a fragment pass`,
+    );
   });
 
   const perTexel = 16 / stride;
@@ -598,10 +668,19 @@ export function lowerMapKernel(module: wgsir.Module, kernel: MapKernel): Lowered
     const pack: wgsir.Stmt[] = [];
     for (let c = 0; c < words; c++) {
       const component: wgsir.Expr =
-        words === 1 ? element : [wgsir.indexKind, wgsir.getScalarBasis(elementType) as wgsir.TypeNode, element, lit(c)];
+        words === 1
+          ? element
+          : [wgsir.indexKind, wgsir.getScalarBasis(elementType) as wgsir.TypeNode, element, lit(c)];
       const asBits: wgsir.Expr =
-        wgsir.getScalarBasis(elementType) === u32 ? component : [wgsir.builtinCallKind, u32, 'bitcast', [component]];
-      pack.push([wgsir.assignKind, '=', [wgsir.indexKind, u32, bits, lit(lane * words + c)], asBits]);
+        wgsir.getScalarBasis(elementType) === u32
+          ? component
+          : [wgsir.builtinCallKind, u32, 'bitcast', [component]];
+      pack.push([
+        wgsir.assignKind,
+        '=',
+        [wgsir.indexKind, u32, bits, lit(lane * words + c)],
+        asBits,
+      ]);
     }
     statements.push([
       wgsir.blockKind,
@@ -619,9 +698,22 @@ export function lowerMapKernel(module: wgsir.Module, kernel: MapKernel): Lowered
     ]);
   }
   statements.push([wgsir.returnKind, bits]);
-  const main: wgsir.FnDecl = [wgsir.fnKind, vec4u, 'mapMain', [texel], [wgsir.blockKind, statements], [], []];
+  const main: wgsir.FnDecl = [
+    wgsir.fnKind,
+    vec4u,
+    'mapMain',
+    [texel],
+    [wgsir.blockKind, statements],
+    [],
+    [],
+  ];
 
-  return { module: { ...module, roots: [main], template: undefined }, main, previous, invocationCount };
+  return {
+    module: { ...module, roots: [main], template: undefined },
+    main,
+    previous,
+    invocationCount,
+  };
 }
 
 /** A copy of the expression with one node replaced */

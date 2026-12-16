@@ -6,11 +6,23 @@ import { it } from './utils/extendedTest.ts';
 
 describe('GLSL type names', () => {
   it('spells out scalar, vector and matrix types', () => {
-    const types = tgpu.fn([d.f32, d.u32, d.i32, d.bool, d.vec2f, d.vec3u, d.vec4i, d.vec2b, d.mat2x2f, d.mat3x3f, d.mat4x4f])(
-      () => {},
-    );
+    const types = tgpu.fn([
+      d.f32,
+      d.u32,
+      d.i32,
+      d.bool,
+      d.vec2f,
+      d.vec3u,
+      d.vec4i,
+      d.vec2b,
+      d.mat2x2f,
+      d.mat3x3f,
+      d.mat4x4f,
+    ])(() => {});
 
-    expect(tgpu.resolve([types], glOptions())).toMatchInlineSnapshot(`"void types(float _arg_0, uint _arg_1, int _arg_2, bool _arg_3, vec2 _arg_4, uvec3 _arg_5, ivec4 _arg_6, bvec2 _arg_7, mat2 _arg_8, mat3 _arg_9, mat4 _arg_10) {}"`);
+    expect(tgpu.resolve([types], glOptions())).toMatchInlineSnapshot(
+      `"void types(float _arg_0, uint _arg_1, int _arg_2, bool _arg_3, vec2 _arg_4, uvec3 _arg_5, ivec4 _arg_6, bvec2 _arg_7, mat2 _arg_8, mat3 _arg_9, mat4 _arg_10) {}"`,
+    );
   });
 });
 
@@ -537,7 +549,9 @@ describe('GlslGenerator - standard function calls', () => {
       return std.select(0, 1, cond);
     }
 
-    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`[Error: GLSL select() with scalar branches requires a scalar boolean condition]`);
+    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(
+      `[Error: GLSL select() with scalar branches requires a scalar boolean condition]`,
+    );
   });
 
   it('translates `saturate(v)` to `clamp(v, 0.0, 1.0)`', () => {
@@ -1431,8 +1445,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       };
     });
 
-    expect(() => resolveGlsl([vertFn]).vertex)
-      .toThrowErrorMatchingInlineSnapshot(`
+    expect(() => resolveGlsl([vertFn]).vertex).toThrowErrorMatchingInlineSnapshot(`
         [Error: Resolution of the following tree failed:
         - <root>
         - vertexFn:vertFn: Duplicate object property key found: 'uv: d.vec2f(1, 2)' and '[getKey()]: d.vec2f(3, 4)'.]
@@ -1514,7 +1527,9 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       }"
     `);
     expect(warnSpy).toHaveBeenCalledOnce();
-    expect(warnSpy.mock.calls[0]?.[1]).toContain('The generated shader will evaluate them in declaration order.');
+    expect(warnSpy.mock.calls[0]?.[1]).toContain(
+      'The generated shader will evaluate them in declaration order.',
+    );
   });
 });
 

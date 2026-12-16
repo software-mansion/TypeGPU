@@ -36,8 +36,9 @@ export const DATA_TEXTURE_ATTRIBUTE = 'webgl_data_texture';
 export function isDataTexture(decl: wgsir.Expr): boolean {
   return (
     decl[0] === wgsir.globalVarKind &&
-    (decl as wgsir.GlobalVarDecl)[6].some(
-      (a) => typeof a === 'object' && a[0] === wgsir.attributeKind && a[1] === DATA_TEXTURE_ATTRIBUTE,
+    decl[6].some(
+      (a) =>
+        typeof a === 'object' && a[0] === wgsir.attributeKind && a[1] === DATA_TEXTURE_ATTRIBUTE,
     )
   );
 }

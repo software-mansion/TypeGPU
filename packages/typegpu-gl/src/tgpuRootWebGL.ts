@@ -86,7 +86,12 @@ export interface TgpuWebGLRenderPipeline {
   /** Binds a buffer to the attributes of a vertex layout */
   with(vertexLayout: VertexLayout, buffer: unknown): this;
   withIndexBuffer(buffer: unknown, offsetElements?: number, sizeElements?: number): this;
-  draw(vertexCount: number, instanceCount?: number, firstVertex?: number, firstInstance?: number): void;
+  draw(
+    vertexCount: number,
+    instanceCount?: number,
+    firstVertex?: number,
+    firstInstance?: number,
+  ): void;
   drawIndexed(
     indexCount: number,
     instanceCount?: number,
@@ -136,7 +141,10 @@ function vertexAttributes(
   descriptor: TgpuRenderPipeline.Descriptor,
 ): VertexAttribute[] {
   const attribs = descriptor.attribs;
-  const byLocation = new Map<number, { format: GPUVertexFormat; offset: number; layout: VertexLayout }>();
+  const byLocation = new Map<
+    number,
+    { format: GPUVertexFormat; offset: number; layout: VertexLayout }
+  >();
   const shellIn = (descriptor.vertex as { shell?: { in?: Record<string, unknown> } }).shell?.in;
   if (shellIn !== undefined && inputs.length > 0) {
     // oxlint-disable-next-line typescript/no-explicit-any -- the shell's input record
@@ -144,7 +152,11 @@ function vertexAttributes(
     connected.bufferDefinitions.forEach((definition, i) => {
       const layout = connected.usedVertexLayouts[i] as unknown as VertexLayout;
       for (const attribute of definition.attributes) {
-        byLocation.set(attribute.shaderLocation, { format: attribute.format, offset: attribute.offset, layout });
+        byLocation.set(attribute.shaderLocation, {
+          format: attribute.format,
+          offset: attribute.offset,
+          layout,
+        });
       }
     });
   }
@@ -161,7 +173,9 @@ function vertexAttributes(
       }
     }
     if (attrib === undefined) {
-      throw new Error(`An attribute by the name of '${key ?? '<unnamed>'}' was not provided to the shader.`);
+      throw new Error(
+        `An attribute by the name of '${key ?? '<unnamed>'}' was not provided to the shader.`,
+      );
     }
     const { layout, format, offset } = attrib;
     if (layout.stride > 255) {
@@ -535,9 +549,7 @@ export interface WebGLPipelineState {
   readonly topology: number;
   readonly cullFace: number | undefined;
   readonly frontFace: number;
-  readonly depth:
-    | { compare: number; write: boolean; bias: number; slopeScale: number }
-    | undefined;
+  readonly depth: { compare: number; write: boolean; bias: number; slopeScale: number } | undefined;
 }
 
 const topologies: Record<GPUPrimitiveTopology, keyof WebGL2RenderingContext> = {
@@ -585,7 +597,9 @@ function colorTargets(
 ): ColorTarget[] {
   return outputs.map(({ location, key }) => {
     const state = (
-      key === undefined ? targets : (targets as Record<string, GPUColorTargetState> | undefined)?.[key]
+      key === undefined
+        ? targets
+        : (targets as Record<string, GPUColorTargetState> | undefined)?.[key]
     ) as Partial<GPUColorTargetState> | undefined;
     return {
       location,
@@ -677,7 +691,9 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
       );
     }
     if (!(buffer instanceof WebGLBufferImpl)) {
-      throw new WebGLFallbackUnsupportedError('vertex buffers that were not created by the WebGL root');
+      throw new WebGLFallbackUnsupportedError(
+        'vertex buffers that were not created by the WebGL root',
+      );
     }
     this.#vertexBuffers.set(vertexLayout, buffer);
     return this;
@@ -685,7 +701,9 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
 
   withIndexBuffer(buffer: unknown, offsetElements = 0, sizeElements?: number): this {
     if (!(buffer instanceof WebGLBufferImpl)) {
-      throw new WebGLFallbackUnsupportedError('index buffers that were not created by the WebGL root');
+      throw new WebGLFallbackUnsupportedError(
+        'index buffers that were not created by the WebGL root',
+      );
     }
     const element = (buffer.dataType as { elementType?: { type?: string } }).elementType?.type;
     if (element !== 'u16' && element !== 'u32') {
@@ -710,14 +728,18 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
       if (attachment === null) {
         // Without attachments, a single output goes to the root's own canvas, like before
         if (key === undefined) continue;
-        throw new Error(`A color attachment by the name of '${key}' was not provided to the shader.`);
+        throw new Error(
+          `A color attachment by the name of '${key}' was not provided to the shader.`,
+        );
       }
       const isSingle = 'view' in attachment && !(key !== undefined && key in attachment);
       const matching = isSingle
         ? (attachment as WebGLColorAttachment)
         : (attachment as Record<string, WebGLColorAttachment>)[key ?? ''];
       if (matching === undefined) {
-        throw new Error(`A color attachment by the name of '${key}' was not provided to the shader.`);
+        throw new Error(
+          `A color attachment by the name of '${key}' was not provided to the shader.`,
+        );
       }
       result[location] = matching;
     }
@@ -736,7 +758,13 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     });
   }
 
-  drawIndexed(indexCount: number, instanceCount = 1, firstIndex = 0, baseVertex = 0, firstInstance = 0): void {
+  drawIndexed(
+    indexCount: number,
+    instanceCount = 1,
+    firstIndex = 0,
+    baseVertex = 0,
+    firstInstance = 0,
+  ): void {
     const gl = this.#gl;
     const index = this.#indexBuffer;
     if (index === undefined) {
@@ -754,7 +782,13 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
       if (instanceCount === 1) {
         gl.drawElements(this.#state.topology, indexCount, index.type, offset);
       } else {
-        gl.drawElementsInstanced(this.#state.topology, indexCount, index.type, offset, instanceCount);
+        gl.drawElementsInstanced(
+          this.#state.topology,
+          indexCount,
+          index.type,
+          offset,
+          instanceCount,
+        );
       }
     });
   }
@@ -841,7 +875,8 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
 
     for (const attachment of attachments) {
       if (attachment === undefined || isRenderContext(attachment.view)) continue;
-      const texture = attachment.view instanceof WebGLTextureImpl ? attachment.view : attachment.view.texture;
+      const texture =
+        attachment.view instanceof WebGLTextureImpl ? attachment.view : attachment.view.texture;
       // WebGL stores rows bottom-up, so samples of what's rendered here are flipped
       texture.needsYFlipWhenSampling = true;
     }
@@ -864,7 +899,11 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
       const drawBuffer = only !== undefined && isRenderContext(only.view) ? 0 : location;
       gl.clearBufferfv(gl.COLOR, drawBuffer, colorOf(attachment.clearValue));
     });
-    if (depthAttachment && depthAttachment.depthLoadOp !== 'load' && !depthAttachment.depthReadOnly) {
+    if (
+      depthAttachment &&
+      depthAttachment.depthLoadOp !== 'load' &&
+      !depthAttachment.depthReadOnly
+    ) {
       gl.depthMask(true);
       gl.clearBufferfv(gl.DEPTH, 0, [depthAttachment.depthClearValue ?? 1]);
     }
@@ -1075,7 +1114,12 @@ class WebGLStorageImpl<TData extends d.AnyWgslData> implements BufferView {
         },
         codegenMode: {
           getBaseSnippet(trackingProxy) {
-            return snip(trackingProxy, this.buffer.dataType, this.resourceType, /* possibleSideEffects */ false);
+            return snip(
+              trackingProxy,
+              this.buffer.dataType,
+              this.resourceType,
+              /* possibleSideEffects */ false,
+            );
           },
         },
       },
@@ -1316,7 +1360,11 @@ export class TgpuRootWebGL {
       throw new Error('Internal error, a render pipeline without a vertex or a fragment stage.');
     }
 
-    if (!this.#hasFirstProvokingVertex && !this.#warnedAboutProvokingVertex && manifest.hasFlatVaryings) {
+    if (
+      !this.#hasFirstProvokingVertex &&
+      !this.#warnedAboutProvokingVertex &&
+      manifest.hasFlatVaryings
+    ) {
       this.#warnedAboutProvokingVertex = true;
       console.warn(
         "WebGL fallback: WEBGL_provoking_vertex isn't available, so 'flat' varyings (including integer ones) take their value from the last vertex of a primitive instead of the first.",
@@ -1372,7 +1420,8 @@ export class TgpuRootWebGL {
       this.#gl.deleteProgram(program);
     }
     this.#programCache.clear();
-    for (const buffer of [...this.#buffers]) {
+    // Destroyed buffers remove themselves from the set, which iteration tolerates
+    for (const buffer of this.#buffers) {
       buffer.destroy();
     }
     this.#buffers.clear();

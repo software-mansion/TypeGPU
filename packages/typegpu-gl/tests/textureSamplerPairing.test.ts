@@ -27,13 +27,18 @@ describe('TgpuRootWebGL - texture/sampler pairing', () => {
     pipeline.draw(3);
 
     // GLSL combines textures with samplers, so the texture is declared once per sampler
-    const fragment = vi.mocked(gl.shaderSource).mock.calls.map((call) => call[1]).at(-1);
+    const fragment = vi
+      .mocked(gl.shaderSource)
+      .mock.calls.map((call) => call[1])
+      .at(-1);
     expect(fragment).toContain('uniform highp sampler2D tex;');
     expect(fragment).toContain('uniform highp sampler2D tex_1;');
 
     const [rawTexture] = vi.mocked(gl.createTexture).mock.results.map((r) => r.value);
     const [rawLinear, rawNearest] = vi.mocked(gl.createSampler).mock.results.map((r) => r.value);
-    expect(vi.mocked(gl.bindTexture).mock.calls.filter(([, raw]) => raw === rawTexture)).toHaveLength(2);
+    expect(
+      vi.mocked(gl.bindTexture).mock.calls.filter(([, raw]) => raw === rawTexture),
+    ).toHaveLength(2);
     expect(gl.bindSampler).toHaveBeenCalledWith(0, rawLinear);
     expect(gl.bindSampler).toHaveBeenCalledWith(1, rawNearest);
   });

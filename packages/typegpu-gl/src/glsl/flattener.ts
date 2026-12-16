@@ -62,7 +62,17 @@ function indent(depth: number): string {
   return INDENTS[depth] as string;
 }
 
-const matrixNames = ['mat2', 'mat2x3', 'mat2x4', 'mat3x2', 'mat3', 'mat3x4', 'mat4x2', 'mat4x3', 'mat4'];
+const matrixNames = [
+  'mat2',
+  'mat2x3',
+  'mat2x4',
+  'mat3x2',
+  'mat3',
+  'mat3x4',
+  'mat4x2',
+  'mat4x3',
+  'mat4',
+];
 
 /** `vec`, `ivec`, `uvec` or `bvec`. Abstract and f16 vectors are float vectors. */
 function vectorPrefix(scalar: wgsir.TypeNode | undefined): string {
@@ -122,12 +132,12 @@ function structOf(type: wgsir.TypeNode): wgsir.StructTypeNode | undefined {
   let current = type;
   while (typeof current === 'object') {
     if (current[0] === wgsir.structKind) {
-      return current as wgsir.StructTypeNode;
+      return current;
     }
     if (current[0] === wgsir.ptrKind) {
-      current = current[2] as wgsir.TypeNode;
+      current = current[2];
     } else if (current[0] === wgsir.intrinsicTypeKind) {
-      current = current[1] as wgsir.TypeNode;
+      current = current[1];
     } else {
       return undefined;
     }
@@ -518,14 +528,14 @@ export class GlslFlattener {
       case wgsir.vec4Kind:
         return `${vectorPrefix(type[1])}${kind - wgsir.vec2Kind + 2}`;
       case wgsir.structKind:
-        return this.nameOf(type as wgsir.StructTypeNode);
+        return this.nameOf(type);
       case wgsir.intrinsicTypeKind:
         // GLSL has no predeclared result structs, so they're declared like any other struct
-        return this.typeName(type[1] as wgsir.TypeNode);
+        return this.typeName(type[1]);
       case wgsir.arrayKind:
-        return `${this.#elementTypeName(type as wgsir.ArrayTypeNode)}[${type[2]}]`;
+        return `${this.#elementTypeName(type)}[${type[2]}]`;
       case wgsir.externalNameKind:
-        return type[1] as string;
+        return type[1];
       case wgsir.texture2dKind:
       case wgsir.texture2dArrayKind:
       case wgsir.texture3dKind:
@@ -564,21 +574,24 @@ export class GlslFlattener {
     if (typeof element !== 'object' || element[0] !== wgsir.arrayKind) {
       return this.typeName(element);
     }
-    return this.nameOf(this.#arrayWrapper(element as wgsir.ArrayTypeNode));
+    return this.nameOf(this.#arrayWrapper(element));
   }
 
   #arrayWrapper(array: wgsir.ArrayTypeNode): Helper {
     const inner = this.typeName(array);
     return this.helper(`array:${inner}`, () => {
       const hint = `${this.#elementTypeName(array).replace(/\W/g, '')}_array${array[2]}`;
-      return new Helper(hint, (name, fl) => `struct ${name} {\n  ${fl.declarator(array, 'v')};\n};`);
+      return new Helper(
+        hint,
+        (name, fl) => `struct ${name} {\n  ${fl.declarator(array, 'v')};\n};`,
+      );
     });
   }
 
   /** `T name`, or `T name[N]` for arrays */
   declarator(type: wgsir.TypeNode, name: string): string {
     if (typeof type === 'object' && type[0] === wgsir.arrayKind) {
-      return `${this.#elementTypeName(type as wgsir.ArrayTypeNode)} ${name}[${type[2]}]`;
+      return `${this.#elementTypeName(type)} ${name}[${type[2]}]`;
     }
     return `${this.typeName(type)} ${name}`;
   }
@@ -610,12 +623,12 @@ export class GlslFlattener {
       return `${this.typeName(type)}(0)`;
     }
     if (kind === wgsir.arrayKind) {
-      const element = type[1] as wgsir.TypeNode;
+      const element = type[1];
       let zero = this.zeroValue(element);
       if (typeof element === 'object' && element[0] === wgsir.arrayKind) {
-        zero = `${this.nameOf(this.#arrayWrapper(element as wgsir.ArrayTypeNode))}(${zero})`;
+        zero = `${this.nameOf(this.#arrayWrapper(element))}(${zero})`;
       }
-      return `${this.typeName(type)}(${Array.from({ length: type[2] as number }, () => zero).join(', ')})`;
+      return `${this.typeName(type)}(${Array.from({ length: type[2] }, () => zero).join(', ')})`;
     }
     if (kind === wgsir.structKind || kind === wgsir.intrinsicTypeKind) {
       const struct = structOf(type) as wgsir.StructTypeNode;
@@ -705,18 +718,18 @@ export class GlslFlattener {
    */
   #uniformLeaves(type: wgsir.TypeNode, path: string, offset: number): UniformLeaf[] {
     if (typeof type === 'object' && type[0] === wgsir.arrayKind) {
-      const element = type[1] as wgsir.TypeNode;
+      const element = type[1];
       const stride = roundUp(sizeOf(element), alignOf(element));
       const wrapped = typeof element === 'object' && element[0] === wgsir.arrayKind ? '.v' : '';
       const leaves: UniformLeaf[] = [];
-      for (let i = 0; i < (type[2] as number); i++) {
+      for (let i = 0; i < type[2]; i++) {
         leaves.push(
           ...this.#uniformLeaves(element, `${path}[${i}]${wrapped}`, offset + i * stride),
         );
       }
       return leaves;
     }
-    const struct = typeof type === 'object' && type[0] === wgsir.structKind ? (type as wgsir.StructTypeNode) : undefined;
+    const struct = typeof type === 'object' && type[0] === wgsir.structKind ? type : undefined;
     if (struct) {
       const leaves: UniformLeaf[] = [];
       let memberOffset = 0;
@@ -940,8 +953,14 @@ export class GlslFlattener {
             const T = this.typeName(type);
             const R = this.typeName(valueType);
             const inner = this.#arithmetic(binaryOp, type, lhs, rhs, 'target', 'value') as string;
-            const helper = this.helper(`assign${op}:${T}:${R}`, () =>
-              new Helper('assign', (name) => `void ${name}(inout ${T} target, ${R} value) {\n  target = ${inner};\n}`),
+            const helper = this.helper(
+              `assign${op}:${T}:${R}`,
+              () =>
+                new Helper(
+                  'assign',
+                  (name) =>
+                    `void ${name}(inout ${T} target, ${R} value) {\n  target = ${inner};\n}`,
+                ),
             );
             return `${pre}${this.nameOf(helper)}(${lhsCode}, ${rhsCode});`;
           }
@@ -1072,7 +1091,8 @@ export class GlslFlattener {
     // A default clause with an empty body does nothing in a C-style switch, and every switch in
     // the IR has one, because WGSL requires it
     const clauses = statement[2].filter(
-      ([selectors, block]) => !(selectors.length === 1 && selectors[0] === undefined && block[1].length === 0),
+      ([selectors, block]) =>
+        !(selectors.length === 1 && selectors[0] === undefined && block[1].length === 0),
     );
     for (const [selectors, block] of clauses) {
       for (const selector of selectors) {
@@ -1106,7 +1126,11 @@ export class GlslFlattener {
           return [expr[0], expr[1], hoist(expr[2]), expr[3]] as wgsir.Expr;
         case wgsir.indexKind: {
           const index = expr[3];
-          if (index[0] === wgsir.literalKind || index[0] === wgsir.globalConstKind || index[0] === wgsir.constKind) {
+          if (
+            index[0] === wgsir.literalKind ||
+            index[0] === wgsir.globalConstKind ||
+            index[0] === wgsir.constKind
+          ) {
             return [expr[0], expr[1], hoist(expr[2]), index];
           }
           const object = hoist(expr[2]);
@@ -1130,7 +1154,7 @@ export class GlslFlattener {
    * @param expected The type the value is converted to (e.g. the type of the variable it's
    *   assigned to). WGSL converts abstract numbers implicitly, GLSL has to spell them out right.
    */
-  expr(expr: wgsir.Expr, expected?: wgsir.TypeNode | undefined): string {
+  expr(expr: wgsir.Expr, expected?: wgsir.TypeNode): string {
     switch (expr[0]) {
       case wgsir.literalKind: {
         const type = expr[1];
@@ -1216,7 +1240,10 @@ export class GlslFlattener {
       case wgsir.globalVarKind: {
         const type = expr[1];
         if (type === wgsir.sampler || type === wgsir.samplerComparison) {
-          unsupported('samplers outside of texture sampling', 'GLSL combines samplers with textures');
+          unsupported(
+            'samplers outside of texture sampling',
+            'GLSL combines samplers with textures',
+          );
         }
         return this.nameOf(expr);
       }
@@ -1248,7 +1275,7 @@ export class GlslFlattener {
       this.expr(arg, struct ? struct[2][i]?.[1] : (element as wgsir.TypeNode | undefined)),
     );
     if (typeof element === 'object' && element[0] === wgsir.arrayKind) {
-      const wrapper = this.nameOf(this.#arrayWrapper(element as wgsir.ArrayTypeNode));
+      const wrapper = this.nameOf(this.#arrayWrapper(element));
       list = list.map((arg) => `${wrapper}(${arg})`);
     }
     return `${this.typeName(type)}(${list.join(', ')})`;
@@ -1280,7 +1307,9 @@ export class GlslFlattener {
         if (wgsir.getScalarBasis(type) === wgsir.bool) {
           // WGSL's `&` and `|` on bools evaluate both sides, GLSL only has bitwise operators on
           // integers
-          const int = vector ? `ivec${(type as wgsir.VectorTypeNode)[0] - wgsir.vec2Kind + 2}` : 'int';
+          const int = vector
+            ? `ivec${(type as wgsir.VectorTypeNode)[0] - wgsir.vec2Kind + 2}`
+            : 'int';
           return `${this.typeName(type)}(${int}(${lhsCode}) ${op} ${int}(${rhsCode}))`;
         }
         break;
@@ -1308,9 +1337,12 @@ export class GlslFlattener {
     const lhsType = wgsir.typeOf(lhs);
     const rhsType = wgsir.typeOf(rhs);
     // WGSL splats a scalar operand of a vector operation, the helpers take two vectors
-    const lhsValue = () => (lhsType === type || isAbstract(lhsType) ? lhsCode : `${this.typeName(type)}(${lhsCode})`);
-    const rhsValue = () => (rhsType === type || isAbstract(rhsType) ? rhsCode : `${this.typeName(type)}(${rhsCode})`);
-    const constant = rhs[0] === wgsir.literalKind && typeof rhs[2] === 'number' ? rhs[2] : undefined;
+    const lhsValue = () =>
+      lhsType === type || isAbstract(lhsType) ? lhsCode : `${this.typeName(type)}(${lhsCode})`;
+    const rhsValue = () =>
+      rhsType === type || isAbstract(rhsType) ? rhsCode : `${this.typeName(type)}(${rhsCode})`;
+    const constant =
+      rhs[0] === wgsir.literalKind && typeof rhs[2] === 'number' ? rhs[2] : undefined;
 
     if (op === '%' && !isIntegerScalar(scalar)) {
       // WGSL's remainder truncates, GLSL's `mod` floors
@@ -1328,7 +1360,10 @@ export class GlslFlattener {
       }
       return `${this.nameOf(this.#integerDivision(op, type))}(${lhsValue()}, ${rhsValue()})`;
     }
-    if ((op === '<<' || op === '>>') && !(constant !== undefined && constant >= 0 && constant < 32)) {
+    if (
+      (op === '<<' || op === '>>') &&
+      !(constant !== undefined && constant >= 0 && constant < 32)
+    ) {
       // WGSL shifts by the amount modulo 32, GLSL leaves shifts by 32 or more undefined
       const mask = wgsir.isVectorType(rhsType) ? `${this.typeName(rhsType)}(31u)` : '31u';
       return `(${lhsCode} ${op} (${rhsCode} & ${mask}))`;
@@ -1342,7 +1377,11 @@ export class GlslFlattener {
     const hint = op === '/' ? 'divideInt' : 'remainderInt';
     return this.helper(`${hint}:${T}`, () => {
       if (!wgsir.isVectorType(type)) {
-        return new Helper(hint, (name) => `${T} ${name}(${T} a, ${T} b) {\n  ${integerDivision(op, T as 'int' | 'uint')}\n}`);
+        return new Helper(
+          hint,
+          (name) =>
+            `${T} ${name}(${T} a, ${T} b) {\n  ${integerDivision(op, T as 'int' | 'uint')}\n}`,
+        );
       }
       const scalarHelper = this.#integerDivision(op, wgsir.getScalarBasis(type) as wgsir.TypeNode);
       return new Helper(hint, (name, fl) => {
@@ -1357,13 +1396,17 @@ export class GlslFlattener {
 
   #remainder(type: wgsir.TypeNode): Helper {
     const typeName = this.typeName(type);
-    return this.helper(`remainder:${typeName}`, () =>
-      new Helper('remainder', (name) =>
-        `${typeName} ${name}(${typeName} x, ${typeName} y) {
+    return this.helper(
+      `remainder:${typeName}`,
+      () =>
+        new Helper(
+          'remainder',
+          (name) =>
+            `${typeName} ${name}(${typeName} x, ${typeName} y) {
   ${typeName} truncDiv = (sign((x / y)) * floor(abs((x / y))));
   return (x - (y * truncDiv));
 }`,
-      ),
+        ),
     );
   }
 
@@ -1380,7 +1423,7 @@ export class GlslFlattener {
       return name;
     }
     if (info.sampler === undefined || info.sampler === sampler) {
-      info.sampler = sampler as wgsir.GlobalVarDecl;
+      info.sampler = sampler;
       return name;
     }
     let aliases = this.#samplerAliases.get(info);
@@ -1396,7 +1439,7 @@ export class GlslFlattener {
         this.textures.set(alias as Helper, {
           node: info.node,
           name: aliasName,
-          sampler: sampler as wgsir.GlobalVarDecl,
+          sampler: sampler,
           get flipName() {
             return info.flipName;
           },
@@ -1421,9 +1464,9 @@ function isPlace(expr: wgsir.Expr): boolean {
     case wgsir.memberKind:
     case wgsir.swizzleKind:
     case wgsir.derefKind:
-      return isPlace(expr[2] as wgsir.Expr);
+      return isPlace(expr[2]);
     case wgsir.indexKind:
-      return isPlace(expr[2] as wgsir.Expr) && isPlace(expr[3] as wgsir.Expr);
+      return isPlace(expr[2]) && isPlace(expr[3]);
     case wgsir.literalKind:
       return true;
   }
@@ -1504,7 +1547,7 @@ export function alignOf(type: wgsir.TypeNode, attributes?: readonly wgsir.Attrib
     return alignOf([(wgsir.vec2Kind + rows) as typeof wgsir.vec2Kind, type[1] ?? wgsir.f32]);
   }
   if (type[0] === wgsir.arrayKind) {
-    return alignOf(type[1] as wgsir.TypeNode);
+    return alignOf(type[1]);
   }
   if (type[0] === wgsir.structKind) {
     let alignment = 1;
@@ -1530,17 +1573,21 @@ export function sizeOf(type: wgsir.TypeNode, attributes?: readonly wgsir.Attribu
   if (wgsir.isMatrixType(type)) {
     const index = type[0] - wgsir.mat2x2Kind;
     const columns = Math.floor(index / 3) + 2;
-    const column: wgsir.TypeNode = [(wgsir.vec2Kind + (index % 3)) as typeof wgsir.vec2Kind, type[1] ?? wgsir.f32];
+    const column: wgsir.TypeNode = [
+      (wgsir.vec2Kind + (index % 3)) as typeof wgsir.vec2Kind,
+      type[1] ?? wgsir.f32,
+    ];
     return columns * roundUp(sizeOf(column), alignOf(column));
   }
   if (type[0] === wgsir.arrayKind) {
-    const element = type[1] as wgsir.TypeNode;
-    return (type[2] as number) * roundUp(sizeOf(element), alignOf(element));
+    const element = type[1];
+    return type[2] * roundUp(sizeOf(element), alignOf(element));
   }
   if (type[0] === wgsir.structKind) {
     let offset = 0;
     for (const [, member, memberAttributes] of type[2] as wgsir.StructMemberNode[]) {
-      offset = roundUp(offset, alignOf(member, memberAttributes)) + sizeOf(member, memberAttributes);
+      offset =
+        roundUp(offset, alignOf(member, memberAttributes)) + sizeOf(member, memberAttributes);
     }
     return roundUp(offset, alignOf(type));
   }

@@ -237,7 +237,7 @@ class StageLowering {
 
           const struct =
             typeof returnType === 'object' && returnType[0] === wgsir.structKind
-              ? (returnType as wgsir.StructTypeNode)
+              ? returnType
               : undefined;
           if (struct === undefined) {
             const target = this.#output(stage, returnType, entry[6], 'out', undefined);
@@ -333,10 +333,7 @@ class StageLowering {
     }
 
     // A struct of inputs is put together from its members
-    const struct =
-      typeof type === 'object' && type[0] === wgsir.structKind
-        ? (type as wgsir.StructTypeNode)
-        : undefined;
+    const struct = typeof type === 'object' && type[0] === wgsir.structKind ? type : undefined;
     if (struct === undefined) {
       throw new Error(`Internal error, an entry function input without a location or a builtin.`);
     }

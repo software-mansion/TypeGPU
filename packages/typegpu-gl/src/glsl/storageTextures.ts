@@ -91,10 +91,13 @@ interface Place {
 }
 
 function structOf(type: wgsir.TypeNode): wgsir.StructTypeNode | undefined {
-  return typeof type === 'object' && type[0] === wgsir.structKind ? (type as wgsir.StructTypeNode) : undefined;
+  return typeof type === 'object' && type[0] === wgsir.structKind ? type : undefined;
 }
 
-function memberOffset(struct: wgsir.StructTypeNode, name: string): { offset: number; type: wgsir.TypeNode } {
+function memberOffset(
+  struct: wgsir.StructTypeNode,
+  name: string,
+): { offset: number; type: wgsir.TypeNode } {
   let offset = 0;
   for (const [memberName, type, attributes] of struct[2]) {
     offset = roundUp(offset, alignOf(type, attributes));
@@ -108,9 +111,16 @@ function stride(element: wgsir.TypeNode): number {
   return roundUp(sizeOf(element), alignOf(element));
 }
 
-function columnInfo(type: wgsir.MatrixTypeNode): { columns: number; column: wgsir.TypeNode; stride: number } {
+function columnInfo(type: wgsir.MatrixTypeNode): {
+  columns: number;
+  column: wgsir.TypeNode;
+  stride: number;
+} {
   const index = type[0] - wgsir.mat2x2Kind;
-  const column: wgsir.TypeNode = [(wgsir.vec2Kind + (index % 3)) as typeof wgsir.vec2Kind, type[1] ?? wgsir.f32];
+  const column: wgsir.TypeNode = [
+    (wgsir.vec2Kind + (index % 3)) as typeof wgsir.vec2Kind,
+    type[1] ?? wgsir.f32,
+  ];
   return { columns: Math.floor(index / 3) + 2, column, stride: stride(column) };
 }
 
@@ -134,7 +144,10 @@ class StorageLowering {
   readonly #loadFns = new Map<wgsir.GlobalVarDecl, Map<string, wgsir.FnDecl>>();
   readonly #lengths = new Map<wgsir.GlobalVarDecl, ArrayLengthInfo>();
   /** Pointers into a buffer, and the `u32` word offsets that replace them */
-  readonly #pointers = new Map<object, { storage: wgsir.GlobalVarDecl; offset: wgsir.LetDecl; type: wgsir.TypeNode }>();
+  readonly #pointers = new Map<
+    object,
+    { storage: wgsir.GlobalVarDecl; offset: wgsir.LetDecl; type: wgsir.TypeNode }
+  >();
 
   /** Whether a node reaches one of the buffers, and so has to be rebuilt */
   readonly #affected = new Map<object, boolean>();
@@ -161,7 +174,8 @@ class StorageLowering {
     // A cycle (a raw declaration names itself) doesn't make anything affected by itself
     this.#affected.set(node, false);
     const affected =
-      this.#storages.has(node as unknown as wgsir.GlobalVarDecl) || node.some((child) => this.#isAffected(child));
+      this.#storages.has(node as unknown as wgsir.GlobalVarDecl) ||
+      node.some((child) => this.#isAffected(child));
     this.#affected.set(node, affected);
     return affected;
   }
@@ -189,7 +203,7 @@ class StorageLowering {
     if (typeof node !== 'object') return undefined;
     switch (node[0]) {
       case wgsir.globalVarKind:
-        if (this.#storages.has(node as wgsir.GlobalVarDecl)) {
+        if (this.#storages.has(node)) {
           // A load of the whole buffer
           return this.#load(this.#place(node as wgsir.Expr) as Place);
         }
@@ -199,7 +213,7 @@ class StorageLowering {
       case wgsir.derefKind:
       case wgsir.letKind:
       case wgsir.paramKind: {
-        if (node[0] === wgsir.letKind && this.#pointerLet(node as wgsir.LetDecl)) {
+        if (node[0] === wgsir.letKind && this.#pointerLet(node)) {
           return this.#pointers.get(node)?.offset;
         }
         const place = this.#place(node as wgsir.Expr);
@@ -208,7 +222,7 @@ class StorageLowering {
       case wgsir.assignKind:
       case wgsir.incrementKind:
       case wgsir.decrementKind: {
-        const target = (node[0] === wgsir.assignKind ? node[2] : node[1]) as wgsir.Expr | undefined;
+        const target = node[0] === wgsir.assignKind ? node[2] : node[1];
         if (target !== undefined && this.#place(target) !== undefined) {
           return unsupported(
             'writing to storage buffers outside of map-style compute pipelines',
@@ -219,11 +233,11 @@ class StorageLowering {
       }
       case wgsir.builtinCallKind:
         if (node[2] === 'arrayLength') {
-          return this.#arrayLength(node as wgsir.BuiltinCallNode);
+          return this.#arrayLength(node);
         }
         return undefined;
       case wgsir.addressOfKind:
-        if (this.#place(node[2] as wgsir.Expr) === undefined) return undefined;
+        if (this.#place(node[2]) === undefined) return undefined;
         return unsupported(
           'pointers to read-only storage buffers, other than in a let',
           'they are lowered to textures in WebGL',
@@ -236,7 +250,7 @@ class StorageLowering {
           'loads from them are rewritten into texture fetches, which raw code can not be',
         );
       case wgsir.fnKind:
-        if ((node as wgsir.FnDecl)[3].some((param) => this.#storagePointer(param[1]))) {
+        if (node[3].some((param) => this.#storagePointer(param[1]))) {
           return unsupported('pointers to read-only storage buffers as function parameters');
         }
         return undefined;
@@ -256,7 +270,9 @@ class StorageLowering {
     const target = init[0] === wgsir.addressOfKind ? init[2] : init;
     const place = this.#place(target);
     if (place === undefined) {
-      return unsupported('a pointer to a read-only storage buffer that is not a place in the buffer');
+      return unsupported(
+        'a pointer to a read-only storage buffer that is not a place in the buffer',
+      );
     }
     const offset: wgsir.LetDecl = [wgsir.letKind, u32, decl[2], this.#wordOffset(place)];
     this.#pointers.set(decl, { storage: place.storage, offset, type: place.type });
@@ -267,13 +283,19 @@ class StorageLowering {
   #place(expr: wgsir.Expr): Place | undefined {
     switch (expr[0]) {
       case wgsir.globalVarKind:
-        if (!this.#storages.has(expr as wgsir.GlobalVarDecl)) return undefined;
-        return { storage: expr as wgsir.GlobalVarDecl, base: undefined, bytes: 0, dynamic: [], type: expr[1] };
+        if (!this.#storages.has(expr)) return undefined;
+        return { storage: expr, base: undefined, bytes: 0, dynamic: [], type: expr[1] };
       case wgsir.letKind: {
-        if (!this.#pointerLet(expr as wgsir.LetDecl)) return undefined;
+        if (!this.#pointerLet(expr)) return undefined;
         const pointer = this.#pointers.get(expr);
         if (pointer === undefined) return undefined;
-        return { storage: pointer.storage, base: pointer.offset, bytes: 0, dynamic: [], type: pointer.type };
+        return {
+          storage: pointer.storage,
+          base: pointer.offset,
+          bytes: 0,
+          dynamic: [],
+          type: pointer.type,
+        };
       }
       case wgsir.derefKind:
         return this.#place(expr[2]);
@@ -290,7 +312,7 @@ class StorageLowering {
         const container = inner.type;
         let elementStride: number;
         if (typeof container === 'object' && container[0] === wgsir.arrayKind) {
-          elementStride = stride(container[1] as wgsir.TypeNode);
+          elementStride = stride(container[1]);
         } else if (wgsir.isVectorType(container)) {
           elementStride = 4;
         } else if (wgsir.isMatrixType(container)) {
@@ -319,14 +341,24 @@ class StorageLowering {
   }
 
   #load(place: Place): wgsir.Expr {
-    return [wgsir.callKind, place.type, this.#loadFn(place.storage, place.type), [this.#wordOffset(place)]];
+    return [
+      wgsir.callKind,
+      place.type,
+      this.#loadFn(place.storage, place.type),
+      [this.#wordOffset(place)],
+    ];
   }
 
   #arrayLength(call: wgsir.BuiltinCallNode): wgsir.Expr {
     const pointer = call[3][0] as wgsir.Expr;
     const place = this.#place(pointer[0] === wgsir.addressOfKind ? pointer[2] : pointer);
     if (place === undefined) {
-      return [wgsir.builtinCallKind, call[1], 'arrayLength', [this.#rewrite(pointer) as wgsir.Expr]];
+      return [
+        wgsir.builtinCallKind,
+        call[1],
+        'arrayLength',
+        [this.#rewrite(pointer) as wgsir.Expr],
+      ];
     }
     const array = place.type as wgsir.ArrayTypeNode;
     if (array[2] !== 0) {
@@ -336,7 +368,15 @@ class StorageLowering {
     if (info === undefined) {
       info = {
         storage: place.storage,
-        uniform: [wgsir.globalVarKind, u32, `${place.storage[2] ?? 'buffer'}Length`, 'uniform', undefined, undefined, []],
+        uniform: [
+          wgsir.globalVarKind,
+          u32,
+          `${place.storage[2] ?? 'buffer'}Length`,
+          'uniform',
+          undefined,
+          undefined,
+          [],
+        ],
         offset: place.bytes,
         stride: stride(array[1]),
       };
@@ -386,7 +426,15 @@ class StorageLowering {
         'textureLoad',
         [this.#texture(storage), coords, [wgsir.literalKind, wgsir.i32, 0]],
       ];
-      fn = [wgsir.fnKind, vec4u, `${storage[2] ?? 'buffer'}Texel`, [t], [wgsir.blockKind, [[wgsir.returnKind, load]]], [], []];
+      fn = [
+        wgsir.fnKind,
+        vec4u,
+        `${storage[2] ?? 'buffer'}Texel`,
+        [t],
+        [wgsir.blockKind, [[wgsir.returnKind, load]]],
+        [],
+        [],
+      ];
       this.#texelFns.set(storage, fn);
     }
     return fn;
@@ -403,7 +451,12 @@ class StorageLowering {
         'texel',
         [wgsir.callKind, vec4u, this.#texelFn(storage), [[wgsir.binaryKind, u32, '>>', w, lit(2)]]],
       ];
-      const component: wgsir.Expr = [wgsir.indexKind, u32, texel, [wgsir.binaryKind, u32, '&', w, lit(3)]];
+      const component: wgsir.Expr = [
+        wgsir.indexKind,
+        u32,
+        texel,
+        [wgsir.binaryKind, u32, '&', w, lit(3)],
+      ];
       fn = [
         wgsir.fnKind,
         u32,
@@ -432,18 +485,30 @@ class StorageLowering {
       const at = (words: number): wgsir.Expr => (words === 0 ? w : add(w, lit(words)));
       let body: wgsir.Stmt[];
       if (typeof type === 'object' && type[0] === wgsir.arrayKind) {
-        body = this.#arrayLoad(storage, type as wgsir.ArrayTypeNode, w);
+        body = this.#arrayLoad(storage, type, w);
       } else {
         body = [[wgsir.returnKind, this.#value(storage, type, at)]];
       }
-      fn = [wgsir.fnKind, type, `${storage[2] ?? 'buffer'}Load`, [w], [wgsir.blockKind, body], [], []];
+      fn = [
+        wgsir.fnKind,
+        type,
+        `${storage[2] ?? 'buffer'}Load`,
+        [w],
+        [wgsir.blockKind, body],
+        [],
+        [],
+      ];
       byType.set(key, fn);
     }
     return fn;
   }
 
   /** A whole array, element by element in a loop (they can be large) */
-  #arrayLoad(storage: wgsir.GlobalVarDecl, type: wgsir.ArrayTypeNode, w: wgsir.ParamDecl): wgsir.Stmt[] {
+  #arrayLoad(
+    storage: wgsir.GlobalVarDecl,
+    type: wgsir.ArrayTypeNode,
+    w: wgsir.ParamDecl,
+  ): wgsir.Stmt[] {
     if (type[2] === 0) {
       return unsupported('loading a whole runtime-sized array', 'WGSL does not allow it either');
     }
@@ -463,15 +528,27 @@ class StorageLowering {
         i,
         [wgsir.binaryKind, wgsir.bool, '<', i, lit(type[2])],
         [wgsir.incrementKind, i],
-        [wgsir.blockKind, [[wgsir.assignKind, '=', [wgsir.indexKind, element, result, i], elementLoad]]],
+        [
+          wgsir.blockKind,
+          [[wgsir.assignKind, '=', [wgsir.indexKind, element, result, i], elementLoad]],
+        ],
       ],
       [wgsir.returnKind, result],
     ];
   }
 
   /** The expression that puts together a value of the type from the words at `at(0)` onwards */
-  #value(storage: wgsir.GlobalVarDecl, type: wgsir.TypeNode, at: (words: number) => wgsir.Expr): wgsir.Expr {
-    const word = (words: number): wgsir.Expr => [wgsir.callKind, u32, this.#wordFn(storage), [at(words)]];
+  #value(
+    storage: wgsir.GlobalVarDecl,
+    type: wgsir.TypeNode,
+    at: (words: number) => wgsir.Expr,
+  ): wgsir.Expr {
+    const word = (words: number): wgsir.Expr => [
+      wgsir.callKind,
+      u32,
+      this.#wordFn(storage),
+      [at(words)],
+    ];
     const fromBits = (bits: wgsir.Expr, to: wgsir.TypeNode): wgsir.Expr => {
       const scalar = wgsir.getScalarBasis(to);
       return scalar === u32 ? bits : [wgsir.builtinCallKind, to, 'bitcast', [bits]];
@@ -497,7 +574,8 @@ class StorageLowering {
         this.#texelFn(storage),
         [[wgsir.binaryKind, u32, '>>', at(0), lit(2)]],
       ];
-      const bits: wgsir.Expr = size === 4 ? texel : [wgsir.swizzleKind, [wgsir.vec3Kind, u32], texel, 'xyz'];
+      const bits: wgsir.Expr =
+        size === 4 ? texel : [wgsir.swizzleKind, [wgsir.vec3Kind, u32], texel, 'xyz'];
       return fromBits(bits, type);
     }
     if (wgsir.isMatrixType(type)) {
@@ -525,7 +603,11 @@ class StorageLowering {
   }
 
   /** Arrays (inside structs) are loaded by their own function, everything else inline */
-  #loadOrValue(storage: wgsir.GlobalVarDecl, type: wgsir.TypeNode, at: (words: number) => wgsir.Expr): wgsir.Expr {
+  #loadOrValue(
+    storage: wgsir.GlobalVarDecl,
+    type: wgsir.TypeNode,
+    at: (words: number) => wgsir.Expr,
+  ): wgsir.Expr {
     if (typeof type === 'object' && type[0] === wgsir.arrayKind) {
       return [wgsir.callKind, type, this.#loadFn(storage, type), [at(0)]];
     }

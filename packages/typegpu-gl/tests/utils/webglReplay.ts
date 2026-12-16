@@ -86,7 +86,7 @@ function encode(value: unknown): Encoded {
     return { $t: value.constructor.name, d: values };
   }
   if (Array.isArray(value)) return value.map(encode);
-  throw new Error(`Can't record ${String(value)} as a WebGL argument.`);
+  throw new Error(`Can't record ${Object.prototype.toString.call(value)} as a WebGL argument.`);
 }
 
 export interface Pixels {
@@ -250,7 +250,8 @@ export function createReplay({ width = 1, height = 1 } = {}): Replay {
       width,
       height,
       at,
-      normalized: (x, y) => at(x, y).map((v) => (float ? v : v / 255)) as [number, number, number, number],
+      normalized: (x, y) =>
+        at(x, y).map((v) => (float ? v : v / 255)) as [number, number, number, number],
       fill(data) {
         pixels = data;
       },
@@ -303,7 +304,9 @@ export function createReplay({ width = 1, height = 1 } = {}): Replay {
       const target = view as unknown as DataTextureOwner;
       const buffer = target.buffer ?? target;
       if (buffer.dataTexture === undefined || buffer.dataTextureSize === undefined) {
-        throw new Error('Only buffers made by the WebGL root, read on the GPU before, can be read back.');
+        throw new Error(
+          'Only buffers made by the WebGL root, read on the GPU before, can be read back.',
+        );
       }
       const [width, height] = buffer.dataTextureSize;
       record('#readUintTexture', [buffer.dataTexture, width, height]);
@@ -319,7 +322,8 @@ export function createReplay({ width = 1, height = 1 } = {}): Replay {
       });
       return {
         get value(): T {
-          if (!filled) throw new Error('The buffer is only known once the recording has been replayed.');
+          if (!filled)
+            throw new Error('The buffer is only known once the recording has been replayed.');
           return value as T;
         },
       };
@@ -340,7 +344,11 @@ export function createReplay({ width = 1, height = 1 } = {}): Replay {
   };
 }
 
-const replayPage = (width: number, height: number, calls: Call[]) => `<!doctype html><html><body><script>
+const replayPage = (
+  width: number,
+  height: number,
+  calls: Call[],
+) => `<!doctype html><html><body><script>
 const calls = ${JSON.stringify(calls).replaceAll('</', '<\\/')};
 const canvas = new OffscreenCanvas(${width}, ${height});
 const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true });

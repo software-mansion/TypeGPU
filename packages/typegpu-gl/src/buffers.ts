@@ -22,7 +22,10 @@ export interface BufferView {
 }
 
 export interface BufferHooks {
-  createView(buffer: WebGLBufferImpl<d.AnyWgslData>, usage: 'uniform' | 'readonly' | 'mutable'): BufferView;
+  createView(
+    buffer: WebGLBufferImpl<d.AnyWgslData>,
+    usage: 'uniform' | 'readonly' | 'mutable',
+  ): BufferView;
   /** Called when the buffer starts or stops owning GL objects that the root has to delete */
   track(buffer: WebGLBufferImpl<d.AnyWgslData>, ownsGlObjects: boolean): void;
 }
@@ -239,7 +242,17 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
       const data = new Uint32Array(width * height * 4);
       data.set(new Uint32Array(this.arrayBuffer));
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, width, height, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, data);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA32UI,
+        width,
+        height,
+        0,
+        gl.RGBA_INTEGER,
+        gl.UNSIGNED_INT,
+        data,
+      );
       entry.version = this.#version;
     }
   }
@@ -271,10 +284,26 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
       gl.bindTexture(gl.TEXTURE_2D, raw);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, width, height, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, null);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA32UI,
+        width,
+        height,
+        0,
+        gl.RGBA_INTEGER,
+        gl.UNSIGNED_INT,
+        null,
+      );
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.#spare.framebuffer);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.#spare.raw, 0);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      this.#spare.raw,
+      0,
+    );
     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
     return [width, height];
   }
@@ -308,7 +337,9 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
     gl.pixelStorei(gl.PACK_ALIGNMENT, 4);
     gl.readPixels(0, 0, width, height, gl.RGBA_INTEGER, gl.UNSIGNED_INT, texels);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    new Uint8Array(this.#arrayBuffer).set(new Uint8Array(texels.buffer, 0, this.#arrayBuffer.byteLength));
+    new Uint8Array(this.#arrayBuffer).set(
+      new Uint8Array(texels.buffer, 0, this.#arrayBuffer.byteLength),
+    );
   }
 
   destroy(): void {
