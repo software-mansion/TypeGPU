@@ -8,6 +8,7 @@ import {
   type ResolutionCtxImpl,
   type ResolutionCtxImplOptions,
 } from '../../resolutionCtx.ts';
+import { getName } from '../../shared/meta.ts';
 import { $internal, $resolve } from '../../shared/symbols.ts';
 import {
   isBindGroupLayout,
@@ -215,7 +216,7 @@ function closureOf(
     seen.add(record);
     stack.push(...record.deps);
   }
-  return [...seen].sort((a, b) => (order.get(a) as number) - (order.get(b) as number));
+  return [...seen].toSorted((a, b) => (order.get(a) as number) - (order.get(b) as number));
 }
 
 interface BindingFacts {
@@ -269,7 +270,9 @@ function entryPointsOf(records: readonly DeclarationRecord[]): TgpuLink['entryPo
     const attributes = decl[5];
     if (attributes.includes(wgsir.vertex)) result.push({ stage: 'vertex', record });
     else if (attributes.includes(wgsir.fragment)) result.push({ stage: 'fragment', record });
-    else if (attributes.some((a) => a === wgsir.compute || (a as readonly unknown[])[0] === wgsir.compute))
+    else if (
+      attributes.some((a) => a === wgsir.compute || (a as readonly unknown[])[0] === wgsir.compute)
+    )
       result.push({ stage: 'compute', record });
   }
   return result;
@@ -303,10 +306,7 @@ export function link(items: ResolvableObject[], options: TgpuLinkOptions = {}): 
   state.records = new Map();
   const generated = new Map<ResolvableObject, Generated>();
   const holder: { ctx?: ResolutionCtxImpl } = {};
-  const result = generateWith(
-    linkItem(items, generated, holder),
-    ctxOptions(options, items, ns),
-  );
+  const result = generateWith(linkItem(items, generated, holder), ctxOptions(options, items, ns));
   const flat = wgslTarget.flatten(result.module, state);
 
   const byId = new Map<object, DeclarationRecord>();
@@ -338,7 +338,7 @@ export function link(items: ResolvableObject[], options: TgpuLinkOptions = {}): 
         rootRecords.push(root as DeclarationRecord);
         fromRecords.push(root as DeclarationRecord);
       } else {
-        throw new Error(`${String(root)} is not part of this link`);
+        throw new Error(`${getName(root) ?? '<unnamed>'} is not part of this link`);
       }
     }
     const declarations = closureOf(rootRecords, order).filter((r) => !isDirective(r));
@@ -502,12 +502,11 @@ export function linker(options: TgpuLinkOptions = {}): TgpuLinker {
       // Published: from here on, nothing throws
       table = result.table;
       root ??= opts.root;
-      const { roots, directives: hoisted, fresh } = drainRecords(
-        state,
-        flat.declarations,
-        byId,
-        records,
-      );
+      const {
+        roots,
+        directives: hoisted,
+        fresh,
+      } = drainRecords(state, flat.declarations, byId, records);
       for (const directive of hoisted) {
         if (!directives.includes(directive)) directives.push(directive);
       }

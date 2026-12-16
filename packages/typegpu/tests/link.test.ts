@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect } from 'vitest';
-import { d, std, tgpu } from 'typegpu';
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
 /**
@@ -25,7 +25,7 @@ function validateWgsl(code: string): boolean {
     return true;
   } catch (error) {
     const stderr = (error as { stderr?: Buffer }).stderr?.toString() ?? String(error);
-    throw new Error(`Naga rejected:\n${code}\n\n${stderr}`);
+    throw new Error(`Naga rejected:\n${code}\n\n${stderr}`, { cause: error });
   } finally {
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
@@ -67,8 +67,8 @@ describe('tgpu.link: projections', () => {
     in: { vertexIndex: d.builtin.vertexIndex },
     out: { outPos: d.builtin.position, uv: d.vec2f },
   })(({ vertexIndex }) => {
-    const pos = [d.vec2f(-1, 1), d.vec2f(-1, -1), d.vec2f(1, -1)];
-    return { outPos: d.vec4f(pos[vertexIndex], 0, 1), uv: pos[vertexIndex] };
+    const uv = d.vec2f(d.f32(vertexIndex), 1);
+    return { outPos: d.vec4f(uv, 0, 1), uv };
   });
 
   const fragA = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({ uv }) => {
@@ -81,7 +81,7 @@ describe('tgpu.link: projections', () => {
     return d.vec4f(uv, time.$, 1);
   });
 
-  function setup(root: Parameters<Parameters<typeof it>[1]>[0]['root']) {
+  function setup(root: TgpuRoot) {
     const timeUniform = root.createUniform(d.f32);
     const resolutionUniform = root.createUniform(d.vec2f);
     const pipelines = [fragA, fragB, fragC].map((fragment) =>
@@ -106,8 +106,8 @@ describe('tgpu.link: projections', () => {
       }
 
       @vertex fn mainVertex(@builtin(vertex_index) vertexIndex: u32) -> mainVertex_Output {
-        let pos = array<vec2f, 3>(vec2f(-1, 1), vec2f(-1), vec2f(1, -1));
-        return mainVertex_Output(vec4f(pos[vertexIndex], 0f, 1f), pos[vertexIndex]);
+        let uv = vec2f(f32(vertexIndex), 1f);
+        return mainVertex_Output(vec4f(uv, 0f, 1f), uv);
       }
 
       @group(0) @binding(0) var<uniform> resolutionUniform: vec2f;
@@ -151,9 +151,7 @@ describe('tgpu.link: projections', () => {
     const { pipelines } = setup(root);
     const linked = tgpu['~unstable'].link(pipelines);
     // B uses everything the link uses, so a resolve of B alone numbers the same way
-    expect(linked.output([pipelines[1] as never]).code).toBe(
-      tgpu.resolve([pipelines[1] as never]),
-    );
+    expect(linked.output([pipelines[1] as never]).code).toBe(tgpu.resolve([pipelines[1] as never]));
   });
 
   it('exposes records with identity and direct dependencies', ({ root }) => {
@@ -242,8 +240,8 @@ describe('tgpu.link: projections', () => {
       }
 
       @vertex fn mainVertex(@builtin(vertex_index) vertexIndex: u32) -> mainVertex_Output {
-        let pos = array<vec2f, 3>(vec2f(-1, 1), vec2f(-1), vec2f(1, -1));
-        return mainVertex_Output(vec4f(pos[vertexIndex], 0f, 1f), pos[vertexIndex]);
+        let uv = vec2f(f32(vertexIndex), 1f);
+        return mainVertex_Output(vec4f(uv, 0f, 1f), uv);
       }"
     `);
     expect(stages.vertex?.catchall).toBeUndefined();
@@ -423,7 +421,12 @@ describe('tgpu.linker: incremental linking', () => {
   });
 
   it('reserves identifiers a template declares literally (V28)', () => {
-    const helper = tgpu.fn([], d.f32)(() => 1).$name('helper');
+    const helper = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => 1)
+      .$name('helper');
     const linker = tgpu['~unstable'].linker();
     const host = linker.describe([], {
       template: 'fn helper() -> f32 { return 2.0; }\nfn useIt() -> f32 { return gen(); }',
