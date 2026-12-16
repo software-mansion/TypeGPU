@@ -604,11 +604,36 @@
           </p>
           <p class="why">
             The reference port keeps the old snippet wrapper around every node, so each expression
-            exists twice. Generation is about 90% of a resolve and allocates about 25 MB for the
-            large workload. In 23 synthetic prototypes with identical output, nodes-only generation
-            allocated 21% less. Side tables keyed by node were the slowest design measured, and a
-            separate comptime evaluator pass lost to folding during the walk. __LEAN_RESULT__
+            exists twice. In 23 synthetic prototypes with identical output, nodes-only generation
+            allocated 21% less, and we expected the wrappers to be the main cost. On the real
+            generator they are about 5.5% of allocation and 4% of CPU. Drop them for simplicity and
+            expect little speed from that alone. Side tables keyed by node were the slowest design
+            measured, and a separate comptime evaluator pass lost to folding during the walk.
           </p>
+          <p class="why">
+            Generation is 75% to 90% of a resolve, and the cost sits in the machinery around the
+            walk. Ten changes there cut generation time by 29% on Node and 46% on Bun and allocation
+            by 35%, with identical output. The rules they give:
+          </p>
+          <ul>
+            <li>
+              Do not memoize values that are created per use: swizzles, vector instances, value
+              proxies. 2,100 cache entries per resolve were never hit.
+            </li>
+            <li>
+              Make conversion a lookup keyed by the combination of types. Return the input when
+              nothing needs converting, which is the common case.
+            </li>
+            <li>
+              Dispatch std calls without closures, <code>.map</code> or <code>.every</code>, and
+              create small lists at their final length. This counts twice as much on Bun.
+            </li>
+            <li>Create one <code>.$</code> proxy per resource, not one per access.</li>
+            <li>
+              Do not model values as Array subclasses on hot paths. <code>map</code> on a vector
+              instance builds another vector.
+            </li>
+          </ul>
           <p class="why">
             We first patched bind group numbers into a shared attribute node at the end of a
             resolve. Review showed two bindings landing on the same
@@ -662,6 +687,13 @@
             equivalently. Raw nodes need a language tag: <code>@typegpu/three</code> passes GLSL
             through <code>rawCodeSnippet</code> and templates, while <code>tgpu.fn</code> bodies are
             WGSL, and the GLSL flattener had to guess.
+          </p>
+          <p class="why">
+            Even without the parser, tokenize raw text once. The reference port has three separate
+            scanners over raw WGSL: one finds externals, one binds struct names in function headers,
+            one hoists directives. Every review round fooled one of them with a comment, a compact
+            header, or a parameter named like a struct. One tokenizer that knows comments and tells
+            a type position from a member access would serve all three.
           </p>
         </div>
 
@@ -760,6 +792,14 @@
                   </td>
                 </tr>
                 <tr>
+                  <td>The same review again, round 3</td>
+                  <td>
+                    12 more, 2 of them also on main. 28 of the 29 earlier findings stayed fixed. The
+                    new ones sit in the same three places: nested resolves over cached items,
+                    directives in raw text, and struct names matched by text in raw headers.
+                  </td>
+                </tr>
+                <tr>
                   <td>Parser fuzzing with Naga on both sides of a round trip</td>
                   <td>4 parser bugs in 15,000 programs.</td>
                 </tr>
@@ -805,7 +845,8 @@
                 <td class="num">23 designs</td>
                 <td>One typed walk returning nodes, host values boxed</td>
                 <td>
-                  21% less allocation than snippet wrappers. Timing differences were within noise.
+                  21% less allocation than snippet wrappers in synthetic generators, 5.5% on the
+                  real one. Timing differences were within noise.
                 </td>
               </tr>
               <tr>
@@ -856,12 +897,13 @@
               </tr>
               <tr>
                 <td>Resolve hot paths</td>
-                <td class="num">17 changes tried</td>
-                <td>5 kept</td>
+                <td class="num">30 changes tried</td>
+                <td>15 kept</td>
                 <td>
                   Source-node field instead of a WeakMap: −18% on Node. Loop-based source-map strip:
-                  −20% on Bun. 12 rejected, including array join and name lookups by WeakMap or node
-                  property.
+                  −20% on Bun. No memoization of per-use values, cached conversions and closure-free
+                  std dispatch: see step 4. Rejected: array join, name lookups by WeakMap or node
+                  property, growing small lists with <code>push</code>.
                 </td>
               </tr>
             </tbody>
@@ -1266,9 +1308,9 @@
                 <td>Explicit declarations are roots</td>
               </tr>
               <tr>
-                <td>Kept snippet wrappers around nodes</td>
-                <td>Two representations per expression, most of the allocation</td>
-                <td>Nodes flow through generation</td>
+                <td>Assumed the snippet wrappers were the cost of generation</td>
+                <td>Synthetic prototypes said 21% of allocation. The real generator said 5.5%.</td>
+                <td>Profile the real generator before choosing what to redesign</td>
               </tr>
               <tr>
                 <td>Raw nodes without a language</td>
@@ -1322,6 +1364,14 @@
             <code>-sin(a)</code> and <code>-(sin(a))</code>, <code>&amp;x</code> and
             <code>(&amp;x)</code>, <code>i &lt; n</code> and <code>(i &lt; n)</code>. Neither a
             printing rule nor a different IR shape could tell them apart.
+          </li>
+          <li>
+            <strong>Shared namespaces have no written semantics.</strong> What a second resolve in a
+            namespace returns, what a nested resolve may emit, and whether binding numbers carry
+            over were defined by two tests on main. Reviews found more than twenty variants that
+            behave differently, several of them broken on main as well. Write these rules down
+            before building the cache and the naming state. Every later fix was a patch to an
+            unstated contract.
           </li>
           <li>
             <strong>Hidden raw WGSL.</strong> Three library functions written as strings did not
