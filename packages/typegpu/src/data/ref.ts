@@ -11,12 +11,13 @@ import {
   $internal,
   $ownSnippet,
   $resolve,
+  $transient,
 } from '../shared/symbols.ts';
 import type {
   ComptimeValue,
   DualFn,
   ResolutionCtx,
-  SelfResolvable,
+  TransientResolvable,
   WithComptimeValue,
 } from '../types.ts';
 import { UnknownData } from './dataTypes.ts';
@@ -197,10 +198,15 @@ export function INTERNAL_createRef<T>(value: T): ref<T> {
  * generating shader code can check if the value of a snippet is
  * an instance of `RefOperator`, and act accordingly.
  */
-export class RefOperator implements SelfResolvable, WithComptimeValue {
+export class RefOperator implements TransientResolvable, WithComptimeValue {
   readonly [$internal]: true;
+  declare [$transient]: true;
   readonly snippet: Snippet;
   readonly ptrType: Ptr;
+
+  static {
+    RefOperator.prototype[$transient] = true;
+  }
 
   constructor(snippet: Snippet, ptrType: Ptr) {
     this[$internal] = true;

@@ -20,11 +20,11 @@ import {
   type ComptimeValue,
   getOwnSnippet,
   type ResolutionCtx,
-  type SelfResolvable,
+  type TransientResolvable,
   type WithComptimeValue,
 } from '../types.ts';
 import { WgslTypeError } from '../errors.ts';
-import { $comptimeValueOf, $internal, $resolve } from '../shared/symbols.ts';
+import { $comptimeValueOf, $internal, $resolve, $transient } from '../shared/symbols.ts';
 import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
 import { stringifySnippet } from './stringifySnippet.ts';
@@ -109,14 +109,19 @@ export function coerceToSnippet(value: unknown): Snippet {
  * Defers resolution. Stores array elements as snippets so the
  * generator can access them when needed.
  */
-export class ArrayExpression implements SelfResolvable, WithComptimeValue {
+export class ArrayExpression implements TransientResolvable, WithComptimeValue {
   readonly [$internal] = true;
+  declare [$transient]: true;
   readonly type: WgslArray<AnyWgslData>;
   readonly elements: Snippet[];
 
   constructor(type: WgslArray<AnyWgslData>, elements: Snippet[]) {
     this.type = type;
     this.elements = elements;
+  }
+
+  static {
+    ArrayExpression.prototype[$transient] = true;
   }
 
   toString(): string {

@@ -1,6 +1,6 @@
-import { $internal, $resolve } from '../shared/symbols.ts';
+import { $internal, $resolve, $transient } from '../shared/symbols.ts';
 import { numericLiteralToSnippet } from '../tgsl/generationHelpers.ts';
-import type { ResolutionCtx, SelfResolvable } from '../types.ts';
+import type { ResolutionCtx, TransientResolvable } from '../types.ts';
 import { bool, f16, f32, i32, u32 } from './numeric.ts';
 import { type ResolvedSnippet } from './snippet.ts';
 import { WORKAROUND_getSchema, type BaseData, type VecKind } from './wgslTypes.ts';
@@ -10,10 +10,11 @@ type ElementSchema<S> = BaseData & ((v?: S) => S);
 const XYZW = ['x', 'y', 'z', 'w'];
 const RGBA = ['r', 'g', 'b', 'a'];
 
-export abstract class VecBase<S> extends Array implements SelfResolvable {
+export abstract class VecBase<S> extends Array implements TransientResolvable {
   abstract readonly [$internal]: {
     elementSchema: ElementSchema<S>;
   };
+  declare [$transient]: true;
   abstract get kind(): VecKind;
 
   abstract get _Vec2(): new (x: S, y: S) => Vec2<S>;
@@ -21,6 +22,8 @@ export abstract class VecBase<S> extends Array implements SelfResolvable {
   abstract get _Vec4(): new (x: S, y: S, z: S, w: S) => Vec4<S>;
 
   static {
+    VecBase.prototype[$transient] = true;
+
     // Defining 4-length swizzles
     for (let e0 = 0; e0 < 4; e0++) {
       for (let e1 = 0; e1 < 4; e1++) {

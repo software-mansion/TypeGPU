@@ -73,7 +73,13 @@ import type {
   ShaderStage,
   Wgsl,
 } from './types.ts';
-import { CodegenState, isSelfResolvable, NormalState, type FunctionArgument } from './types.ts';
+import {
+  CodegenState,
+  isSelfResolvable,
+  isTransient,
+  NormalState,
+  type FunctionArgument,
+} from './types.ts';
 import type { WgslEnableExtension } from './wgslExtensions.ts';
 import { getName, hasTinyestMetadata, isNamable, setName } from './shared/meta.ts';
 import { FuncParameterType } from 'tinyest';
@@ -1074,6 +1080,18 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           return provideCtx(this, () => this._getOrInstantiate(item));
         } finally {
           this.popMode('codegen');
+        }
+      }
+
+      if (isTransient(item)) {
+        // A new instance for every use, so there'd be nothing to reuse
+        try {
+          return item[$resolve](this);
+        } catch (err) {
+          if (err instanceof ResolutionError) {
+            throw err.appendToTrace(item);
+          }
+          throw new ResolutionError(err, [item]);
         }
       }
 

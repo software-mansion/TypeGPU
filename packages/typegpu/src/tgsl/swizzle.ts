@@ -23,12 +23,12 @@ import {
 } from '../data/vector.ts';
 import { isVec, type BaseData } from '../data/wgslTypes.ts';
 import { invariant } from '../errors.ts';
-import { $comptimeValueOf, $internal, $resolve } from '../shared/symbols.ts';
+import { $comptimeValueOf, $internal, $resolve, $transient } from '../shared/symbols.ts';
 import {
   asComptime,
   type ComptimeValue,
   type ResolutionCtx,
-  type SelfResolvable,
+  type TransientResolvable,
   type WithComptimeValue,
 } from '../types.ts';
 
@@ -36,8 +36,9 @@ import {
  * Intermediate representation for vector swizzle access.
  * Vector swizzles create a new vector unless they are assigned to.
  */
-export class Swizzle implements SelfResolvable, WithComptimeValue {
+export class Swizzle implements TransientResolvable, WithComptimeValue {
   readonly [$internal] = true;
+  declare [$transient]: true;
   readonly base: Snippet;
   readonly components: string;
   readonly dataType: BaseData;
@@ -57,6 +58,10 @@ export class Swizzle implements SelfResolvable, WithComptimeValue {
         : base.origin === 'constant' || base.origin === 'constant-immutable-def'
           ? 'constant'
           : 'runtime';
+  }
+
+  static {
+    Swizzle.prototype[$transient] = true;
   }
 
   toString(): string {

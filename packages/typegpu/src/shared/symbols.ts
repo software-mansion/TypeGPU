@@ -31,6 +31,13 @@ export const $comptimeValueOf = Symbol(`typegpu:${version}:$comptimeValueOf`);
 export const $resolve = Symbol(`typegpu:${version}:$resolve`);
 
 /**
+ * Marks self-resolvable values that are created anew for (almost) every use in a shader, like
+ * vector instances or swizzles. They resolve to an expression, never to a declaration, so
+ * resolution doesn't memoize them.
+ */
+export const $transient = Symbol(`typegpu:${version}:$transient`);
+
+/**
  * A way for a schema to provide casting behavior, without the need to be explicitly
  * callable by the end-user (e.g. vertex formats)
  */

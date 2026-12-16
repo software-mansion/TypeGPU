@@ -1,6 +1,12 @@
 import type { Snippet } from '../data/snippet.ts';
 import { getGPUValue } from '../getGPUValue.ts';
-import { $comptimeValueOf, $internal, $ownSnippet, $resolve } from '../shared/symbols.ts';
+import {
+  $comptimeValueOf,
+  $internal,
+  $ownSnippet,
+  $resolve,
+  $transient,
+} from '../shared/symbols.ts';
 import { accessIndex } from '../tgsl/accessIndex.ts';
 import { accessProp } from '../tgsl/accessProp.ts';
 import {
@@ -40,6 +46,7 @@ export const valueProxyHandler: ProxyHandler<ValueProxyTarget> = {
       return new Proxy(
         {
           [$internal]: true,
+          [$transient]: true,
           [$resolve]: (ctx) => ctx.resolveSnippet(accessed),
           [$ownSnippet]: accessed,
           [$comptimeValueOf]: runtimeOnly,
@@ -58,6 +65,7 @@ export const valueProxyHandler: ProxyHandler<ValueProxyTarget> = {
     return new Proxy(
       {
         [$internal]: true,
+        [$transient]: true,
         [$resolve]: (ctx) => ctx.resolveSnippet(accessed),
         [$ownSnippet]: accessed,
         [$comptimeValueOf]: runtimeOnly,

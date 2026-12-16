@@ -43,6 +43,7 @@ import {
   $internal,
   $ownSnippet,
   $resolve,
+  $transient,
 } from './shared/symbols.ts';
 import type { TgpuBindGroupLayout, TgpuLayoutEntry } from './tgpuBindGroupLayout.ts';
 import type { WgslEnableExtension } from './wgslExtensions.ts';
@@ -431,6 +432,18 @@ export interface SelfResolvable {
 
 export function isSelfResolvable(value: unknown): value is SelfResolvable {
   return !!(value as SelfResolvable)?.[$resolve];
+}
+
+/**
+ * A value that resolves to an expression and is created anew for (almost) every use, see
+ * {@link $transient}.
+ */
+export interface TransientResolvable extends SelfResolvable {
+  readonly [$transient]: true;
+}
+
+export function isTransient(value: unknown): value is TransientResolvable {
+  return (value as TransientResolvable)?.[$transient] === true;
 }
 
 export interface WithGPUValue<T> {

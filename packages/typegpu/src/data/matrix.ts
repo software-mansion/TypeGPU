@@ -3,10 +3,10 @@ import { comptime } from '../core/function/comptime.ts';
 import { callableSchema } from '../core/function/createCallableSchema.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
 import { $repr } from '../shared/symbols.ts';
-import { $internal, $resolve } from '../shared/symbols.ts';
+import { $internal, $resolve, $transient } from '../shared/symbols.ts';
 import { numericLiteralToSnippet } from '../tgsl/generationHelpers.ts';
 import { builtinCall, exprOf } from '../tgsl/irBuilders.ts';
-import type { ResolutionCtx, SelfResolvable } from '../types.ts';
+import type { ResolutionCtx, TransientResolvable } from '../types.ts';
 import { f32 } from './numeric.ts';
 import type { ResolvedSnippet, Snippet } from './snippet.ts';
 import { typeNodeOf } from './wgsirNode.ts';
@@ -44,6 +44,12 @@ type vBase = {
 
 export abstract class MatBase<TColumn> implements NumberArrayView {
   abstract readonly [$internal]: true;
+  declare [$transient]: true;
+
+  static {
+    MatBase.prototype[$transient] = true;
+  }
+
   abstract readonly columns: readonly TColumn[];
 
   abstract readonly length: number;
@@ -136,7 +142,7 @@ const VALID_MAT2x2_ELEMENTS = [0, 1, 2, 3];
 
 abstract class mat2x2Impl<TColumn extends v2f>
   extends MatBase<TColumn>
-  implements mat2x2<TColumn>, SelfResolvable
+  implements mat2x2<TColumn>, TransientResolvable
 {
   public readonly [$internal] = true;
   public readonly columns: readonly [TColumn, TColumn];
@@ -218,7 +224,7 @@ const VALID_MAT3x3_ELEMENTS = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 
 abstract class mat3x3Impl<TColumn extends v3f>
   extends MatBase<TColumn>
-  implements mat3x3<TColumn>, SelfResolvable
+  implements mat3x3<TColumn>, TransientResolvable
 {
   public readonly [$internal] = true;
   public readonly columns: readonly [TColumn, TColumn, TColumn];
@@ -357,7 +363,7 @@ const VALID_MAT4x4_ELEMENTS = Array.from({ length: 16 }, (_, i) => i);
 
 abstract class mat4x4Impl<TColumn extends v4f>
   extends MatBase<TColumn>
-  implements mat4x4<TColumn>, SelfResolvable
+  implements mat4x4<TColumn>, TransientResolvable
 {
   public readonly [$internal] = true;
   public readonly columns: readonly [TColumn, TColumn, TColumn, TColumn];
