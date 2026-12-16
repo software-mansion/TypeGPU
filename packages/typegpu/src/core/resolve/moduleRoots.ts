@@ -10,7 +10,7 @@ import * as wgsir from '../../wgsir/index.ts';
  */
 export function rootsSnippet(
   nodes: readonly wgsir.Node[],
-  template?: wgsir.RawParts | undefined,
+  template?: wgsir.RawParts,
 ): ResolvedSnippet {
   const statements: wgsir.Stmt[] = [];
   for (const node of nodes) {
@@ -36,7 +36,7 @@ export function moduleOf(node: wgsir.Node, enables: readonly string[]): wgsir.Mo
   };
 
   if (typeof node === 'object' && node[0] === wgsir.blockKind) {
-    for (const statement of (node as wgsir.BlockNode)[1]) {
+    for (const statement of node[1]) {
       if (typeof statement !== 'object') {
         continue;
       }

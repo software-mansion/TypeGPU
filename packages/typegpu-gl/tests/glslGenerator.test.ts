@@ -618,14 +618,22 @@ describe('GlslGenerator - operator', () => {
     }
 
     expect(tgpu.resolve([foo], glOptions())).toMatchInlineSnapshot(`
-      "float remainder(float x, float y) {
+      "int remainderInt(int a, int b) {
+        if (((b == 0) || ((a == (-2147483647 - 1)) && (b == -1)))) {
+          return 0;
+        }
+        uint m = (((a < 0) ? (uint(-(a + 1)) + 1u) : uint(a)) % ((b < 0) ? (uint(-(b + 1)) + 1u) : uint(b)));
+        return ((a < 0) ? -int(m) : int(m));
+      }
+
+      float remainder(float x, float y) {
         float truncDiv = (sign((x / y)) * floor(abs((x / y))));
         return (x - (y * truncDiv));
       }
 
       float foo() {
         int value = 2;
-        int rem = (value % 5);
+        int rem = remainderInt(value, 5);
         return remainder(float((1 + rem)), 0.5);
       }"
     `);

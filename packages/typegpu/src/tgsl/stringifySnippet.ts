@@ -66,30 +66,30 @@ export function describeNode(node: wgsir.Node): string {
 
   switch (node[0]) {
     case wgsir.literalKind: {
-      const [, type, value] = node as wgsir.LiteralNode;
+      const [, type, value] = node;
       return typeof value === 'boolean'
         ? String(value)
         : `${value}${literalSuffixes[type as number] ?? ''}`;
     }
     case wgsir.constructKind: {
-      const [, type, args] = node as wgsir.ConstructNode;
+      const [, type, args] = node;
       return `${describeNode(type)}(${describeArgs(args)})`;
     }
     case wgsir.unaryKind: {
-      const [, , op, operand] = node as wgsir.UnaryNode;
+      const [, , op, operand] = node;
       return `${op}(${describeNode(operand)})`;
     }
     case wgsir.binaryKind: {
-      const [, , op, lhs, rhs] = node as wgsir.BinaryNode;
+      const [, , op, lhs, rhs] = node;
       return `(${describeNode(lhs)} ${op} ${describeNode(rhs)})`;
     }
     case wgsir.callKind: {
-      const [, , callee, args] = node as wgsir.CallNode;
+      const [, , callee, args] = node;
       const name = callee[0] === wgsir.externalNameKind ? callee[1] : (callee[2] ?? '<unnamed>');
       return `${name}(${describeArgs(args)})`;
     }
     case wgsir.builtinCallKind: {
-      const [, , name, args] = node as wgsir.BuiltinCallNode;
+      const [, , name, args] = node;
       return `${name}(${describeArgs(args)})`;
     }
     case wgsir.memberKind:
@@ -98,19 +98,17 @@ export function describeNode(node: wgsir.Node): string {
       return `${describeNode(object)}.${member}`;
     }
     case wgsir.indexKind: {
-      const [, , object, index] = node as wgsir.IndexNode;
+      const [, , object, index] = node;
       return `${describeNode(object)}[${describeNode(index)}]`;
     }
     case wgsir.addressOfKind:
-      return `(&${describeNode((node as wgsir.AddressOfNode)[2])})`;
+      return `(&${describeNode(node[2])})`;
     case wgsir.derefKind:
-      return `(*${describeNode((node as wgsir.DerefNode)[2])})`;
+      return `(*${describeNode(node[2])})`;
     case wgsir.rawExprKind:
-      return (node as wgsir.RawExprNode)[2]
-        .map((part) => (typeof part === 'string' ? part : describeNode(part)))
-        .join('');
+      return node[2].map((part) => (typeof part === 'string' ? part : describeNode(part))).join('');
     case wgsir.assignKind: {
-      const [, op, lhs, rhs] = node as wgsir.AssignNode;
+      const [, op, lhs, rhs] = node;
       return `${lhs === undefined ? '_' : describeNode(lhs)} ${op} ${describeNode(rhs)}`;
     }
   }

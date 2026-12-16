@@ -88,10 +88,10 @@ export const interpolateKind = 515;
 export const builtinKind = 516;
 export const invariant = 517;
 
-// e.g. [groupKind, 0], the index is -1 until the generator has seen every bind group layout
-// used by the module, and patches it in at the end of generation.
+// e.g. [groupKind, 0], or [groupKind, -1] when the index depends on the module (see
+// `Module.bindings`)
 export const groupKind = 518;
-// e.g. [bindingKind, 2]
+// e.g. [bindingKind, 2], or [bindingKind, -1] when the index depends on the module
 export const bindingKind = 519;
 // Shader stage attributes of entry functions.
 export const vertex = 520;
@@ -272,9 +272,11 @@ export type IRNode = readonly [/*kind*/ number, ...unknown[]] | /*kind*/ number;
 
 export type ScalarTypeNode = typeof f32 | typeof u32 | typeof i32 | typeof f16 | typeof bool;
 
+// Parsed constructors carry their inferred basis even when abstract. An omitted
+// basis is the shorthand used by generators that leave inference to the target.
 export type VectorTypeNode = readonly [
   typeof vec2Kind | typeof vec3Kind | typeof vec4Kind,
-  ScalarTypeNode?,
+  (ScalarTypeNode | typeof abstractInt | typeof abstractFloat)?,
 ];
 
 export type MatrixTypeNode = readonly [
@@ -289,13 +291,14 @@ export type MatrixTypeNode = readonly [
     | typeof mat4x3Kind
     | typeof mat4x4Kind
   ),
-  (typeof f32 | typeof f16)?,
+  (typeof f32 | typeof f16 | typeof abstractFloat)?,
 ];
 
 export type AbstractTypeNode =
   | typeof abstractInt
   | typeof abstractFloat
-  | readonly [typeof vec2Kind | typeof vec3Kind | typeof vec4Kind];
+  | readonly [VectorTypeNode[0], (typeof abstractInt | typeof abstractFloat)?]
+  | readonly [MatrixTypeNode[0], (typeof abstractFloat)?];
 
 export type StructMemberNode = readonly [
   name: string,
@@ -427,7 +430,7 @@ export type AttributeNode =
   | readonly [typeof builtinKind, name: string]
   | typeof invariant
   | GroupAttributeNode
-  | readonly [typeof bindingKind, index: number]
+  | BindingAttributeNode
   | typeof vertex
   | typeof fragment
   | typeof compute
@@ -435,10 +438,15 @@ export type AttributeNode =
   | readonly [typeof workgroupSizeKind, x: number, y?: number, z?: number];
 
 /**
- * The index is -1 until the generator has seen every bind group layout used by the module,
- * and patches it in at the end of generation. Variables of the same bind group share the node.
+ * An index of -1 means that the index depends on the module the node ends up in, and the module
+ * maps the node to it (`Module.bindings`). TypeGPU numbers bind groups only once it has seen
+ * every bind group layout that a module uses, while the declarations that carry these nodes are
+ * cached and can end up in several modules. Variables of the same bind group share the node.
  */
 export type GroupAttributeNode = readonly [typeof groupKind, index: number];
+
+/** An index of -1 works like it does for {@link GroupAttributeNode}. */
+export type BindingAttributeNode = readonly [typeof bindingKind, index: number];
 
 /**
  * Returns the IR node attached to a schema (or any other value) under the `'~wgsir'` key.
@@ -531,7 +539,19 @@ export type AssignmentOperator =
   | '<<='
   | '>>=';
 
-export type LiteralNode = readonly [typeof literalKind, type: TypeNode, value: number | boolean];
+/**
+ * `value` is the JS numeric approximation or the boolean value. For parsed
+ * numbers that can lose precision (including AbstractInt outside the safe
+ * integer range), `wgsl` holds the authoritative unsigned token, suffix
+ * included. Negation is a separate unary expression. Preserve the token
+ * when copying, and drop it when changing the type or value.
+ */
+export type LiteralNode = readonly [
+  typeof literalKind,
+  type: TypeNode,
+  value: number | boolean,
+  wgsl?: string,
+];
 export type ConstructNode = readonly [typeof constructKind, type: TypeNode, args: readonly Expr[]];
 export type UnaryNode = readonly [
   typeof unaryKind,
@@ -809,6 +829,11 @@ export interface Module {
    * Whatever its parts reference becomes part of the module, just like with roots.
    */
   readonly template?: RawParts | undefined;
+  /**
+   * The indices of the `@group` and `@binding` attributes with an index of -1, keyed by the
+   * attribute node. Bind group numbers belong to a module, not to the declarations it contains.
+   */
+  readonly bindings?: ReadonlyMap<GroupAttributeNode | BindingAttributeNode, number> | undefined;
 }
 
 // ---------------------------------------------------------------------------------------------

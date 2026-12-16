@@ -9,31 +9,12 @@ import {
   type FlattenState,
 } from 'typegpu/~internal';
 import { DEV } from '../env.ts';
-import { WebGLFallbackUnsupportedError } from '../errors.ts';
 import { builtinCall } from './builtins.ts';
+import { Helper, unsupported } from './helper.ts';
 import { isReservedInGlsl, isReservedMemberName } from './names.ts';
+import { integerDivision } from './polyfills.ts';
 
-/**
- * A module-scope declaration that doesn't exist in the IR: polyfills, the uniforms the
- * flattener adds for textures, the inputs and outputs of a shader stage.
- */
-export class Helper {
-  readonly hint: string;
-  /** The GLSL code of the declaration. It can name other declarations through `fl.nameOf`. */
-  readonly code: (name: string, fl: GlslFlattener) => string;
-  /** A name that's already reserved, instead of one made up from the hint */
-  readonly fixedName: string | undefined;
-
-  constructor(
-    hint: string,
-    code: (name: string, fl: GlslFlattener) => string,
-    fixedName?: string | undefined,
-  ) {
-    this.hint = hint;
-    this.code = code;
-    this.fixedName = fixedName;
-  }
-}
+export { Helper, unsupported };
 
 type Decl = wgsir.GlobalDecl | Helper;
 
@@ -136,10 +117,6 @@ function isIntegerScalar(type: wgsir.TypeNode | undefined): boolean {
   return type === wgsir.i32 || type === wgsir.u32 || type === wgsir.abstractInt;
 }
 
-export function unsupported(construct: string, reason?: string): never {
-  throw new WebGLFallbackUnsupportedError(construct, reason);
-}
-
 /** The struct a member access reads from, seeing through pointers and intrinsic types */
 function structOf(type: wgsir.TypeNode): wgsir.StructTypeNode | undefined {
   let current = type;
@@ -195,6 +172,7 @@ export class GlslFlattener {
 
   readonly uniforms: UniformInfo[] = [];
   readonly textures = new Map<object, TextureInfo>();
+  readonly #samplerAliases = new Map<TextureInfo, Map<wgsir.Expr, Helper>>();
 
   constructor(state: FlattenState, reserved: Iterable<string> = []) {
     this.#state = state;
@@ -902,7 +880,31 @@ export class GlslFlattener {
           return `${pre}${this.expr(statement[3])};`;
         }
         const lhsCode = this.expr(lhs);
-        return `${pre}${lhsCode} ${statement[1]} ${this.expr(statement[3], wgsir.typeOf(lhs))};`;
+        const op = statement[1];
+        const rhs = statement[3];
+        const rhsCode = this.expr(rhs, wgsir.typeOf(lhs));
+        if (op.length === 2 || op.length === 3) {
+          // Compound assignments whose operator is lowered to something else
+          const binaryOp = op.slice(0, -1);
+          const type = wgsir.typeOf(lhs);
+          const lowered = this.#arithmetic(binaryOp, type, lhs, rhs, lhsCode, rhsCode);
+          if (lowered !== undefined) {
+            if (isPlace(lhs)) {
+              return `${pre}${lhsCode} = ${lowered};`;
+            }
+            // The target is evaluated once, by passing it to a helper as an `inout` parameter
+            const rhsType = wgsir.typeOf(rhs);
+            const valueType = isAbstract(rhsType) ? type : rhsType;
+            const T = this.typeName(type);
+            const R = this.typeName(valueType);
+            const inner = this.#arithmetic(binaryOp, type, lhs, rhs, 'target', 'value') as string;
+            const helper = this.helper(`assign${op}:${T}:${R}`, () =>
+              new Helper('assign', (name) => `void ${name}(inout ${T} target, ${R} value) {\n  target = ${inner};\n}`),
+            );
+            return `${pre}${this.nameOf(helper)}(${lhsCode}, ${rhsCode});`;
+          }
+        }
+        return `${pre}${lhsCode} ${op} ${rhsCode};`;
       }
 
       case wgsir.incrementKind:
@@ -1239,19 +1241,75 @@ export class GlslFlattener {
           return `${this.typeName(type)}(${int}(${lhsCode}) ${op} ${int}(${rhsCode}))`;
         }
         break;
-      case '%': {
-        const scalar = wgsir.getScalarBasis(type);
-        if (!isIntegerScalar(scalar)) {
-          // WGSL's remainder truncates, GLSL's `mod` floors
-          const remainder = this.nameOf(this.#remainder(type));
-          const lhsValue = lhsType === type ? lhsCode : `${this.typeName(type)}(${lhsCode})`;
-          const rhsValue = rhsType === type || isAbstract(rhsType) ? rhsCode : `${this.typeName(type)}(${rhsCode})`;
-          return `${remainder}(${lhsValue}, ${rhsValue})`;
-        }
-        break;
-      }
+    }
+    const lowered = this.#arithmetic(op, type, lhs, rhs, lhsCode, rhsCode);
+    if (lowered !== undefined) {
+      return lowered;
     }
     return expr[5] === true ? `${lhsCode} ${op} ${rhsCode}` : `(${lhsCode} ${op} ${rhsCode})`;
+  }
+
+  /**
+   * `/`, `%`, `<<` and `>>`, where WGSL defines what GLSL doesn't, or spells it differently.
+   * `undefined` when the operator means the same in GLSL.
+   */
+  #arithmetic(
+    op: string,
+    type: wgsir.TypeNode,
+    lhs: wgsir.Expr,
+    rhs: wgsir.Expr,
+    lhsCode: string,
+    rhsCode: string,
+  ): string | undefined {
+    const scalar = wgsir.getScalarBasis(type);
+    const lhsType = wgsir.typeOf(lhs);
+    const rhsType = wgsir.typeOf(rhs);
+    // WGSL splats a scalar operand of a vector operation, the helpers take two vectors
+    const lhsValue = () => (lhsType === type || isAbstract(lhsType) ? lhsCode : `${this.typeName(type)}(${lhsCode})`);
+    const rhsValue = () => (rhsType === type || isAbstract(rhsType) ? rhsCode : `${this.typeName(type)}(${rhsCode})`);
+    const constant = rhs[0] === wgsir.literalKind && typeof rhs[2] === 'number' ? rhs[2] : undefined;
+
+    if (op === '%' && !isIntegerScalar(scalar)) {
+      // WGSL's remainder truncates, GLSL's `mod` floors
+      return `${this.nameOf(this.#remainder(type))}(${lhsValue()}, ${rhsValue()})`;
+    }
+    if ((op === '/' || op === '%') && (scalar === wgsir.i32 || scalar === wgsir.u32)) {
+      // Dividing by a constant other than 0 (and -1 for ints) is defined in GLSL, except for
+      // remainders of negative ints
+      const safe =
+        constant !== undefined &&
+        constant !== 0 &&
+        (scalar === wgsir.u32 || (op === '/' && constant !== -1));
+      if (safe) {
+        return undefined;
+      }
+      return `${this.nameOf(this.#integerDivision(op, type))}(${lhsValue()}, ${rhsValue()})`;
+    }
+    if ((op === '<<' || op === '>>') && !(constant !== undefined && constant >= 0 && constant < 32)) {
+      // WGSL shifts by the amount modulo 32, GLSL leaves shifts by 32 or more undefined
+      const mask = wgsir.isVectorType(rhsType) ? `${this.typeName(rhsType)}(31u)` : '31u';
+      return `(${lhsCode} ${op} (${rhsCode} & ${mask}))`;
+    }
+    return undefined;
+  }
+
+  #integerDivision(op: '/' | '%', type: wgsir.TypeNode): Helper {
+    const T = this.typeName(type);
+    // Not `remainder`, which is the name the float helper has always had
+    const hint = op === '/' ? 'divideInt' : 'remainderInt';
+    return this.helper(`${hint}:${T}`, () => {
+      if (!wgsir.isVectorType(type)) {
+        return new Helper(hint, (name) => `${T} ${name}(${T} a, ${T} b) {\n  ${integerDivision(op, T as 'int' | 'uint')}\n}`);
+      }
+      const scalarHelper = this.#integerDivision(op, wgsir.getScalarBasis(type) as wgsir.TypeNode);
+      return new Helper(hint, (name, fl) => {
+        const scalarName = fl.nameOf(scalarHelper);
+        const components = ['x', 'y', 'z', 'w']
+          .slice(0, type[0] - wgsir.vec2Kind + 2)
+          .map((c) => `${scalarName}(a.${c}, b.${c})`);
+        return `${T} ${name}(${T} a, ${T} b) {\n  return ${T}(${components.join(', ')});\n}`;
+      });
+    });
   }
 
   #remainder(type: wgsir.TypeNode): Helper {
@@ -1266,20 +1324,67 @@ export class GlslFlattener {
     );
   }
 
-  /** Remembers which sampler a texture is sampled with, see `TextureInfo.sampler` */
-  pairSampler(texture: wgsir.Expr, sampler: wgsir.Expr | undefined) {
+  /**
+   * The name to sample a texture by with a sampler. GLSL combines both in one uniform, which the
+   * root binds to a texture unit with the sampler. The first sampler a texture is sampled with
+   * pairs with the texture's own uniform, every other one gets another uniform for the same
+   * texture (on a texture unit of its own), see `TextureInfo.sampler`.
+   */
+  sampledTexture(texture: wgsir.Expr, sampler: wgsir.Expr | undefined): string {
+    const name = this.expr(texture);
     const info = this.textures.get(texture);
     if (info === undefined || sampler === undefined || sampler[0] !== wgsir.globalVarKind) {
-      return;
+      return name;
     }
-    if (info.sampler !== undefined && info.sampler !== sampler) {
-      unsupported(
-        `sampling the texture '${info.name}' with more than one sampler`,
-        'GLSL combines each texture with a single sampler',
-      );
+    if (info.sampler === undefined || info.sampler === sampler) {
+      info.sampler = sampler as wgsir.GlobalVarDecl;
+      return name;
     }
-    info.sampler = sampler as wgsir.GlobalVarDecl;
+    let aliases = this.#samplerAliases.get(info);
+    if (aliases === undefined) {
+      aliases = new Map();
+      this.#samplerAliases.set(info, aliases);
+    }
+    let alias = aliases.get(sampler);
+    if (alias === undefined) {
+      const type = this.typeName(wgsir.typeOf(texture));
+      alias = new Helper(info.name, (aliasName) => {
+        // Rendered textures are flipped through the flag of the texture's own uniform
+        this.textures.set(alias as Helper, {
+          node: info.node,
+          name: aliasName,
+          sampler: sampler as wgsir.GlobalVarDecl,
+          get flipName() {
+            return info.flipName;
+          },
+          set flipName(value) {
+            info.flipName = value;
+          },
+        });
+        return `uniform ${type} ${aliasName};`;
+      });
+      aliases.set(sampler, alias);
+    }
+    return this.nameOf(alias);
   }
+}
+
+/**
+ * Whether an assignment target can be written twice in GLSL (`x = f(x, y)` for `x op= y`)
+ * without evaluating anything twice that has side effects
+ */
+function isPlace(expr: wgsir.Expr): boolean {
+  switch (expr[0]) {
+    case wgsir.memberKind:
+    case wgsir.swizzleKind:
+    case wgsir.derefKind:
+      return isPlace(expr[2] as wgsir.Expr);
+    case wgsir.indexKind:
+      return isPlace(expr[2] as wgsir.Expr) && isPlace(expr[3] as wgsir.Expr);
+    case wgsir.literalKind:
+      return true;
+  }
+  return wgsir.isValueDecl(expr as wgsir.IRNode);
 }
 
 const comparisonFunctions = {

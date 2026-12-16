@@ -113,3 +113,26 @@ export function insertBits(T: string): string {
   ${T} mask = ${T}((0xFFFFFFFFu >> (32u - c)) << o);
   return (e & ~mask) | ((newbits << o) & mask);`;
 }
+
+const INT_MIN = '(-2147483647 - 1)';
+
+/** The magnitude of an int as a uint, which is exact for the smallest int too */
+const magnitude = (x: string) => `((${x} < 0) ? (uint(-(${x} + 1)) + 1u) : uint(${x}))`;
+
+/**
+ * WGSL's integer `/` and `%`, which GLSL ES 3.00 leaves undefined for a zero divisor, and (for
+ * `%`) for negative operands. WGSL divides by zero into the dividend (and a remainder of 0), the
+ * smallest int divided by -1 is itself, and remainders take the sign of the dividend.
+ */
+export function integerDivision(op: '/' | '%', T: 'int' | 'uint'): string {
+  if (T === 'uint') {
+    return op === '/' ? 'return ((b == 0u) ? a : (a / b));' : 'return ((b == 0u) ? 0u : (a % b));';
+  }
+  const special = op === '/' ? 'a' : '0';
+  const result = op === '/' ? '((a < 0) != (b < 0))' : '(a < 0)';
+  return `if (((b == 0) || ((a == ${INT_MIN}) && (b == -1)))) {
+    return ${special};
+  }
+  uint m = (${magnitude('a')} ${op} ${magnitude('b')});
+  return (${result} ? -int(m) : int(m));`;
+}

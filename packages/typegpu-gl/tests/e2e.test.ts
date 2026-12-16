@@ -7,7 +7,10 @@ import { canReplay, createReplay, type Replay } from './utils/webglReplay.ts';
 // is compared with what the same TypeGPU functions compute on the CPU, where they can run there.
 
 if (!canReplay) {
-  console.warn('No headless Chromium found, the pixel checks in e2e.test.ts are skipped.');
+  // Not through console.warn, which vitest doesn't show for a file whose tests are all skipped
+  process.stderr.write(
+    'WARNING: No headless Chromium found (see tests/utils/glslCompiler.ts), the pixel checks in e2e.test.ts are skipped.\n',
+  );
 }
 
 const test = it.skipIf(!canReplay);
@@ -68,7 +71,7 @@ function expectCases(
     try {
       expectClose(pixel, expected(i), tolerance);
     } catch (error) {
-      throw new Error(`case ${i}: ${(error as Error).message}`);
+      throw new Error(`case ${i}: ${(error as Error).message}`, { cause: error });
     }
   });
 }
@@ -186,6 +189,44 @@ describe('render targets', () => {
     expect(pixels[2]?.at(0, 1)).toEqual([0, 0, 255, 255]);
   });
 
+  test('draws to a canvas and a texture at once, with a gap between locations and a depth test', () => {
+    const { replay, root } = setup();
+    const canvas = replay.createCanvas(2, 2);
+    const context = root.configureContext({ canvas });
+    const mask = root.createTexture({ size: [2, 2], format: 'r8unorm' }).$usage('render');
+    const depth = root.createTexture({ size: [2, 2], format: 'depth32float' }).$usage('render');
+    const fragment = tgpu.fragmentFn({
+      in: { position: d.builtin.position },
+      out: { color: d.vec4f, mask: d.location(2, d.vec4f) },
+    })(({ position }) => {
+      'use gpu';
+      return { color: d.vec4f(position.x / 2, position.y / 2, position.z, 1), mask: d.vec4f(0.5, 0, 0, 0) };
+    });
+    // Two triangles: the near one (z = 0.25) covers the top, the far one (z = 0.75), drawn after
+    // it, everything
+    const pipeline = root.createRenderPipeline({
+      vertex: ({ $vertexIndex: v }) => {
+        'use gpu';
+        const pos = [
+          d.vec3f(-1, 0, 0.25), d.vec3f(3, 0, 0.25), d.vec3f(-1, 2, 0.25),
+          d.vec3f(-1, -1, 0.75), d.vec3f(3, -1, 0.75), d.vec3f(-1, 3, 0.75),
+        ];
+        return { $position: d.vec4f(pos[v] as d.v3f, 1) };
+      },
+      fragment,
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    });
+    pipeline
+      .withColorAttachment({ color: { view: context }, mask: { view: mask } })
+      .withDepthStencilAttachment({ view: depth, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' })
+      .draw(6);
+    const pixels = [replay.read(canvas), replay.read(mask)];
+    expectRun(replay);
+    expect(pixels[0]?.at(0, 0)).toEqual([64, 64, 64, 255]);
+    expect(pixels[0]?.at(1, 1)).toEqual([191, 191, 191, 255]);
+    expect(pixels[1]?.at(1, 0)).toEqual([128, 0, 0, 255]);
+  });
+
   test('tests and writes depth, including frag_depth', () => {
     const { replay, root } = setup();
     const color = root.createTexture({ size: [4, 1], format: 'rgba8unorm' }).$usage('render');
@@ -269,7 +310,7 @@ function insertBits(e: number, newbits: number, offset: number, count: number) {
   return u32((u32(e) & ~mask) | ((u32(newbits) << o) & mask));
 }
 /** A u32 as two exact floats, the high and the low 16 bits */
-const halves = (x: number) => [Math.floor(u32(x) / 65536), u32(x) % 65536];
+const halves = (x: number) => [u32(x) >>> 16, u32(x) & 0xffff];
 
 describe('features the old fallback could not do', () => {
   test('d.ref arguments become inout parameters', () => {
@@ -488,5 +529,595 @@ describe('features the old fallback could not do', () => {
       return [x - whole, whole, x === 0 ? 0 : fract, exp + (x === 0 ? 0 : 1) * 1000];
     };
     expectCases(gpuCases(compute, inputs.length), expected, 1e-6);
+  });
+});
+
+describe('WGSL semantics GLSL leaves undefined or spells differently', () => {
+  test('integer remainder, division and shifts', () => {
+    // WGSL defines what GLSL ES 3.00 leaves undefined: negative remainders truncate, division by
+    // zero gives the dividend (remainder 0), and shift amounts are taken modulo 32
+    const intOps = tgpu.fn([d.i32, d.i32, d.u32], d.vec4f)`(a: i32, b: i32, s: u32) -> vec4f {
+      let q = a / b;
+      let r = a % b;
+      let left = u32(a) << s;
+      let right = a >> s;
+      return vec4f(f32(q), f32(r), f32(left & 0xffffu), f32(right));
+    }`;
+    const cases = [
+      [7, 2, 1],
+      [-7, 2, 3],
+      [7, -2, 31],
+      [-7, -2, 32],
+      [5, 0, 33],
+      [-5, 0, 36],
+      [-2147483648, -1, 0],
+      [123456, 7, 40],
+    ] as const;
+    const compute = (i: number) => {
+      'use gpu';
+      const as = [d.i32(7), -7, 7, -7, 5, -5, -2147483648, 123456];
+      const bs = [d.i32(2), 2, -2, -2, 0, 0, -1, 7];
+      const ss = [d.u32(1), 3, 31, 32, 33, 36, 0, 40];
+      return intOps(as[i] as number, bs[i] as number, ss[i] as number);
+    };
+    const expected = (i: number) => {
+      const [a, b, s] = cases[i] as readonly [number, number, number];
+      const overflow = a === -2147483648 && b === -1;
+      const q = b === 0 ? a : overflow ? a : Math.trunc(a / b);
+      const r = b === 0 || overflow ? 0 : a % b;
+      return [q, r, u32(a << (s % 32)) & 0xffff, a >> (s % 32)];
+    };
+    expectCases(gpuCases(compute, cases.length), expected, 0);
+  });
+
+  test('float remainder truncates, like WGSL', () => {
+    const compute = (i: number) => {
+      'use gpu';
+      const xs = [d.f32(7.5), -7.5, 7.5, -7.5, 0.35];
+      const ys = [d.f32(2), 2, -2, -2, 0.1];
+      const x = xs[i] as number;
+      const y = ys[i] as number;
+      const v = d.vec2f(x, -x) % d.vec2f(y);
+      return d.vec4f(x % y, v.x, v.y, std.fract(-x));
+    };
+    differential(compute, 5, 1e-5);
+  });
+
+  test('matrices: products, indexing, transpose and determinant', () => {
+    const compute = (i: number) => {
+      'use gpu';
+      const t = d.f32(i);
+      const m = d.mat3x3f(1, 2, 3, 4, 5 + t, 6, 7, 8, 10);
+      const v = d.vec3f(1, -1, 2);
+      const mv = m.mul(v);
+      const vm = v.mul(m);
+      const column = m.columns[1] as d.v3f;
+      const product = d.mat2x2f(1, 2, 3, 4).mul(d.vec2f(t, 1));
+      return d.vec4f(mv.x + mv.y * 10, vm.z, column.y, product.y + std.transpose(m).columns[0]!.y);
+    };
+    differential(compute, 3, 1e-5);
+
+    // determinant has no CPU implementation yet
+    const determinant = (i: number) => {
+      'use gpu';
+      const t = d.f32(i);
+      return d.vec4f(
+        std.determinant(d.mat2x2f(1, t, 3, 4)),
+        std.determinant(d.mat3x3f(2, 0, 0, t, 3, 0, 1, 1, 4)),
+        std.determinant(d.mat4x4f(1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 3, 0, t, 0, 0, 4)),
+        0,
+      );
+    };
+    expectCases(gpuCases(determinant, 3), (i) => [4 - 3 * i, 24, 24, 0]);
+  });
+
+  test('switch, loops with continue and break, early returns', () => {
+    const classify = (n: number) => {
+      'use gpu';
+      let acc = d.i32(0);
+      for (let k = d.i32(0); k < 10; k++) {
+        if (k === n) {
+          continue;
+        }
+        if (k > 6) {
+          break;
+        }
+        switch (k % 3) {
+          case 0:
+            acc += 1;
+            break;
+          case 1:
+          case 2:
+            acc += 10;
+            break;
+          default:
+            acc += 1000;
+        }
+      }
+      let w = d.i32(0);
+      while (w * w < n * 7) {
+        w += 1;
+      }
+      if (n === 3) {
+        return d.vec4f(d.f32(acc), d.f32(w), -1, -1);
+      }
+      return d.vec4f(d.f32(acc), d.f32(w), 0, 1);
+    };
+    const compute = (i: number) => {
+      'use gpu';
+      return classify(d.i32(i));
+    };
+    differential(compute, 6);
+  });
+
+  test('names that GLSL reserves or predefines', () => {
+    const texture = (input: number) => {
+      'use gpu';
+      const sample = input * 2;
+      const mix = sample + 1;
+      const output = d.vec2f(mix, sample);
+      const active = output.x - output.y;
+      return active;
+    };
+    const compute = (i: number) => {
+      'use gpu';
+      const filter = d.f32(i);
+      const common = texture(filter);
+      return d.vec4f(common, filter, texture(common), 1);
+    };
+    differential(compute, 3);
+  });
+});
+
+describe('more of the language', () => {
+  test('compound assignments of lowered operators', () => {
+    const counter = tgpu.privateVar(d.i32, 0);
+    const next = () => {
+      'use gpu';
+      counter.$ += 1;
+      return counter.$ - 1;
+    };
+    const compute = (i: number) => {
+      'use gpu';
+      let x = d.f32(i) - 7.5;
+      x %= 2;
+      let n = d.i32(i) - 5;
+      n %= 3;
+      let s = d.u32(0xf0000000);
+      s >>= d.u32(i) + 30;
+      const values = [d.i32(-9), -9, -9];
+      // The target has a side effect, so it's evaluated once
+      values[next()]! %= 4;
+      values[next()]! %= 4;
+      return d.vec4f(x, d.f32(n), d.f32(s), d.f32(values[0]! + values[1]! * 10 + values[2]! * 100) + d.f32(counter.$) * 1000);
+    };
+    const expected = (i: number) => {
+      const x = (i - 7.5) % 2;
+      const n = (i - 5) % 3;
+      const s = 0xf0000000 >>> ((i + 30) % 32);
+      return [x, n, s, -1 + -10 + -900 + 2000];
+    };
+    expectCases(gpuCases(compute, 4), expected, 0);
+  });
+
+  test('uniforms holding structs, arrays and matrices, uploaded leaf by leaf', () => {
+    const Light = d.struct({ color: d.vec3f, intensity: d.f32, offsets: d.arrayOf(d.vec2i, 2), id: d.u32 });
+    const Scene = d.struct({
+      lights: d.arrayOf(Light, 2),
+      transform: d.mat3x3f,
+      small: d.mat2x2f,
+      grid: d.arrayOf(d.arrayOf(d.f32, 3), 2),
+      scale: d.vec3f,
+      time: d.f32,
+      flags: d.vec4u,
+    });
+    const data = (k: number) =>
+      Scene({
+        lights: [
+          Light({ color: d.vec3f(0.1, 0.2, 0.3), intensity: 2 * k, offsets: [d.vec2i(-1, 2), d.vec2i(3, -4)], id: 7 }),
+          Light({ color: d.vec3f(0.4, 0.5, 0.6), intensity: 3, offsets: [d.vec2i(5, 6), d.vec2i(-7, 8 * k)], id: 9 }),
+        ],
+        transform: d.mat3x3f(1, 2, 3, 4, 5, 6, 7, 8, 9 * k),
+        small: d.mat2x2f(10, 20, 30, 40 * k),
+        grid: [
+          [1, 2, 3],
+          [4, 5, 6 * k],
+        ],
+        scale: d.vec3f(7, 8, 9),
+        time: 11 * k,
+        flags: d.vec4u(1, 2, 3, 0xffff * k),
+      });
+
+    const read = (scene: d.Infer<typeof Scene>, i: number) => {
+      'use gpu';
+      const light = scene.lights[i % 2] as d.Infer<typeof Light>;
+      if (i < 2) {
+        return d.vec4f(light.color, light.intensity);
+      }
+      if (i < 4) {
+        const offset = light.offsets[1] as d.v2i;
+        return d.vec4f(d.f32(offset.x), d.f32(offset.y), d.f32(light.id), d.f32(light.offsets[0]!.x));
+      }
+      if (i === 4) {
+        return d.vec4f(scene.transform.columns[0] as d.v3f, scene.transform.columns[2]!.z);
+      }
+      if (i === 5) {
+        return d.vec4f(scene.transform.columns[1] as d.v3f, scene.small.columns[1]!.y + scene.small.columns[0]!.y);
+      }
+      if (i === 6) {
+        const row = scene.grid[1] as number[];
+        return d.vec4f(scene.grid[0]![2]!, row[0]!, row[2]!, scene.time);
+      }
+      if (i === 7) {
+        return d.vec4f(scene.scale, scene.time);
+      }
+      return d.vec4f(scene.flags);
+    };
+
+    const { replay, root } = setup();
+    const scene = root.createUniform(Scene, data(1));
+    const count = 9;
+    const target = root.createTexture({ size: [count, 1], format: 'rgba32float' }).$usage('render');
+    const second = root.createTexture({ size: [count, 1], format: 'rgba32float' }).$usage('render');
+    const pipeline = root.createRenderPipeline({
+      vertex: fullscreen,
+      fragment: ({ $position }) => {
+        'use gpu';
+        return read(scene.$, d.u32($position.x));
+      },
+    });
+    pipeline.withColorAttachment({ view: target }).draw(3);
+    scene.write(data(2));
+    pipeline.withColorAttachment({ view: second }).draw(3);
+    const pixels = [replay.read(target), replay.read(second)];
+    expectRun(replay);
+    pixels.forEach((image, k) => {
+      expectCases(
+        Array.from({ length: count }, (_, i) => image.at(i, 0)),
+        (i) => [...read(data(k + 1), i)],
+      );
+    });
+  });
+
+  test('functions implemented in WGSL, called from TypeScript ones', () => {
+    const triple = tgpu.fn([d.i32], d.i32)`(x: i32) -> i32 { return x * 3; }`;
+    const shade = tgpu.fn([d.vec2f, d.f32], d.vec4f)`(uv: vec2f, t: f32) -> vec4f {
+      var acc = vec4f(uv, t, 1.0);
+      for (var i = 0u; i < 3u; i++) {
+        if (i == 1u) {
+          continue;
+        }
+        acc.x += f32(i) * 0.5;
+      }
+      let m = select(1.0, 2.0, t > 0.5);
+      let arr = array<f32, 3>(1.0, 2.0, 3.0);
+      var v: vec3<f32> = vec3<f32>(arr[1], clamp(t, 0.0, 1.0), 0.0);
+      v.z = dot(v.xy, vec2f(1.0, 2.0));
+      let bits = vec2u(7u, 1u) << vec2u(1u, 4u);
+      return vec4f(acc.x * m, v.y + f32(bits.y), v.z, acc.w + f32(triple(i32(t * 2.0))));
+    }`.$uses({ triple });
+
+    const compute = (i: number) => {
+      'use gpu';
+      const t = d.f32(i) * 0.4;
+      return shade(d.vec2f(t, 1), t) + d.vec4f(0, 0, 0, d.f32(triple(d.i32(i))));
+    };
+    // The same in plain JS
+    const expected = (i: number) => {
+      const t = Math.fround(i * 0.4);
+      const accX = t + 1; // i = 0 and i = 2 add 0 and 1
+      const m = t > 0.5 ? 2 : 1;
+      const y = Math.min(Math.max(t, 0), 1);
+      return [accX * m, y + 16, 2 + y * 2, 1 + Math.trunc(t * 2) * 3 + i * 3];
+    };
+    expectCases(gpuCases(compute, 4), expected);
+  });
+
+  test('dot on float and integer vectors', () => {
+    const compute = (i: number) => {
+      'use gpu';
+      const t = d.f32(i);
+      return d.vec4f(
+        std.dot(d.vec3f(t, 2, 3), d.vec3f(4, 5, t)),
+        d.f32(std.dot(d.vec2i(d.i32(i), -3), d.vec2i(7, d.i32(i)))),
+        d.f32(std.dot(d.vec4u(d.u32(i), 1, 2, 3), d.vec4u(5))),
+        std.length(d.vec2f(3, t)),
+      );
+    };
+    differential(compute, 4);
+  });
+
+  test('module-scope constants and private variables', () => {
+    const weights = tgpu.const(d.arrayOf(d.f32, 4), [0.5, 1.5, 2.5, 3.5]);
+    const Pair = d.struct({ a: d.f32, b: d.vec2f });
+    const pairs = tgpu.const(d.arrayOf(Pair, 2), [Pair({ a: 1, b: d.vec2f(2, 3) }), Pair({ a: 4, b: d.vec2f(5, 6) })]);
+    const total = tgpu.privateVar(d.f32, 100);
+    const compute = (i: number) => {
+      'use gpu';
+      total.$ += weights.$[i % 4]!;
+      const pair = pairs.$[i % 2] as d.Infer<typeof Pair>;
+      return d.vec4f(weights.$[i % 4]!, total.$, pair.a, pair.b.y);
+    };
+    const expected = (i: number) => [0.5 + (i % 4), 100.5 + (i % 4), i % 2 ? 4 : 1, i % 2 ? 6 : 3];
+    expectCases(gpuCases(compute, 4), expected);
+  });
+});
+
+describe('the root', () => {
+  test('samples uploaded and rendered textures the same way up as WebGPU', () => {
+    const { replay, root } = setup();
+    // Top row red and green, bottom row blue and white
+    const uploaded = root.createTexture({ size: [2, 2], format: 'rgba8unorm' }).$usage('sampled');
+    uploaded.write(new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]));
+    // Rendered: red on top, blue at the bottom
+    const rendered = root.createTexture({ size: [2, 2], format: 'rgba8unorm' }).$usage('sampled', 'render');
+    root
+      .createRenderPipeline({
+        vertex: fullscreen,
+        fragment: ({ $position }) => {
+          'use gpu';
+          return std.select(d.vec4f(0, 0, 1, 1), d.vec4f(1, 0, 0, 1), $position.y < 1);
+        },
+      })
+      .withColorAttachment({ view: rendered })
+      .draw(3);
+
+    const nearest = root.createSampler({ magFilter: 'nearest', minFilter: 'nearest' });
+    const linear = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+    const uploadedView = uploaded.createView();
+    const renderedView = rendered.createView();
+    const target = root.createTexture({ size: [6, 1], format: 'rgba8unorm' }).$usage('render');
+    root
+      .createRenderPipeline({
+        vertex: fullscreen,
+        fragment: ({ $position }) => {
+          'use gpu';
+          const i = d.u32($position.x);
+          if (i === 0) {
+            return std.textureSample(uploadedView.$, nearest.$, d.vec2f(0.75, 0.25));
+          }
+          if (i === 1) {
+            return std.textureLoad(uploadedView.$, d.vec2u(0, 1), 0);
+          }
+          if (i === 2) {
+            return std.textureSample(renderedView.$, nearest.$, d.vec2f(0.25, 0.25));
+          }
+          if (i === 3) {
+            return std.textureLoad(renderedView.$, d.vec2i(1, 1), 0);
+          }
+          if (i === 4) {
+            return d.vec4f(d.vec2f(std.textureDimensions(renderedView.$)) / 4, 0, 1);
+          }
+          return std.textureSample(renderedView.$, linear.$, d.vec2f(0.5));
+        },
+      })
+      .withColorAttachment({ view: target })
+      .draw(3);
+    const pixels = replay.read(target);
+    const image = replay.read(rendered);
+    expectRun(replay);
+    expect(image.at(0, 0)).toEqual([255, 0, 0, 255]);
+    expect(image.at(1, 1)).toEqual([0, 0, 255, 255]);
+    expect([0, 1, 2, 3, 4, 5].map((x) => pixels.at(x, 0))).toEqual([
+      [0, 255, 0, 255],
+      [0, 0, 255, 255],
+      [255, 0, 0, 255],
+      [0, 0, 255, 255],
+      [128, 128, 0, 255],
+      [128, 0, 128, 255],
+    ]);
+  });
+
+  test('draws instances, with flat integer varyings', () => {
+    const { replay, root } = setup();
+    const target = root.createTexture({ size: [4, 1], format: 'rgba8unorm' }).$usage('render');
+    const pipeline = root.createRenderPipeline({
+      vertex: ({ $vertexIndex: v, $instanceIndex: instance }) => {
+        'use gpu';
+        // A quad (two triangles) per column
+        const corners = [d.vec2f(0, -1), d.vec2f(1, -1), d.vec2f(0, 1), d.vec2f(0, 1), d.vec2f(1, -1), d.vec2f(1, 1)];
+        const corner = corners[v] as d.v2f;
+        const x = (d.f32(instance) + corner.x) / 2 - 1;
+        return { $position: d.vec4f(x, corner.y, 0, 1), id: instance, tint: d.f32(instance) / 4 };
+      },
+      fragment: ({ id, tint }) => {
+        'use gpu';
+        return d.vec4f(d.f32(id) / 4, tint, d.f32(id % 2), 1);
+      },
+    });
+    pipeline.withColorAttachment({ view: target }).draw(6, 4);
+    const pixels = replay.read(target);
+    expectRun(replay);
+    expect([0, 1, 2, 3].map((x) => pixels.at(x, 0))).toEqual([
+      [0, 0, 0, 255],
+      [64, 64, 255, 255],
+      [128, 128, 0, 255],
+      [191, 191, 255, 255],
+    ]);
+  });
+
+  test('blends', () => {
+    const { replay, root } = setup();
+    const target = root.createTexture({ size: [1, 1], format: 'rgba8unorm' }).$usage('render');
+    const pipeline = root.createRenderPipeline({
+      vertex: fullscreen,
+      fragment: () => {
+        'use gpu';
+        return d.vec4f(1, 0, 0, 0.25);
+      },
+      targets: {
+        blend: {
+          color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
+          alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+        },
+      },
+    });
+    pipeline.withColorAttachment({ view: target, clearValue: [0, 0, 1, 1] }).draw(3);
+    const pixels = replay.read(target);
+    expectRun(replay);
+    expectClose(pixels.normalized(0, 0), [0.25, 0, 0.75, 1], 2 / 255);
+  });
+});
+
+describe('numeric builtins and fragment-stage details', () => {
+  test('numeric builtins against their CPU implementations', () => {
+    const compute = (i: number) => {
+      'use gpu';
+      const xs = [d.f32(2.5), -0.5, 3.5, -1.25, 0.75, 7];
+      const x = xs[i] as number;
+      const n = d.i32(x * 2);
+      const u = d.u32(i);
+      return d.vec4f(
+        std.round(x) + std.sign(x) * 10 + d.f32(std.abs(n)) * 100,
+        std.clamp(x, -1, 1) + std.saturate(x) * 2 + std.step(0.5, x) * 4 + std.smoothstep(0, 4, x) * 8,
+        std.fma(x, 2, 1) + std.fract(x) + std.atan2(x, 2),
+        d.f32(std.sign(u)) + d.f32(std.abs(u)) * 2 + d.f32(std.sign(n)) * 10 + std.exp2(std.log2(std.abs(x) + 1)),
+      );
+    };
+    differential(compute, 6, 1e-5);
+  });
+
+  test('numeric builtins without a CPU implementation', () => {
+    const compute = (i: number) => {
+      'use gpu';
+      const xs = [d.f32(2.5), -0.5, 65519, 1e-8, 0.1, -3.75];
+      const x = xs[i] as number;
+      const a = d.u32(0x01020304 * (i + 1));
+      const b = d.u32(0xfffefdfc);
+      return d.vec4f(
+        std.trunc(x) + std.ldexp(x, d.i32(i) - 2) * 1000,
+        std.quantizeToF16(x),
+        d.f32(std.dot4U8Packed(a, b)),
+        d.f32(std.dot4I8Packed(a, b)),
+      );
+    };
+    const bytes = (x: number, signed: boolean) =>
+      [0, 8, 16, 24].map((shift) => {
+        const byte = (u32(x) >>> shift) & 0xff;
+        return signed && byte >= 128 ? byte - 256 : byte;
+      });
+    const dot4 = (a: number, b: number, signed: boolean) =>
+      bytes(a, signed).reduce((sum, v, k) => sum + v * (bytes(b, signed)[k] as number), 0);
+    const inputs = [2.5, -0.5, 65519, 1e-8, 0.1, -3.75];
+    const expected = (i: number) => {
+      const x = Math.fround(inputs[i] as number);
+      const a = u32(0x01020304 * (i + 1));
+      return [Math.trunc(x) + Math.fround(x * 2 ** (i - 2)) * 1000, Math.f16round(x), dot4(a, 0xfffefdfc, false), dot4(a, 0xfffefdfc, true)];
+    };
+    expectCases(gpuCases(compute, inputs.length), expected, 1e-7);
+  });
+
+  test('texel offsets on rendered textures go the same way as on uploaded ones', () => {
+    const { replay, root } = setup();
+    // Both textures have a red top row and a blue bottom row
+    const uploaded = root.createTexture({ size: [2, 2], format: 'rgba8unorm' }).$usage('sampled');
+    uploaded.write(new Uint8Array([255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255]));
+    const rendered = root.createTexture({ size: [2, 2], format: 'rgba8unorm' }).$usage('sampled', 'render');
+    root
+      .createRenderPipeline({
+        vertex: fullscreen,
+        fragment: ({ $position }) => {
+          'use gpu';
+          return std.select(d.vec4f(0, 0, 1, 1), d.vec4f(1, 0, 0, 1), $position.y < 1);
+        },
+      })
+      .withColorAttachment({ view: rendered })
+      .draw(3);
+    const sampler = root.createSampler({ magFilter: 'nearest', minFilter: 'nearest' });
+    const uploadedView = uploaded.createView();
+    const renderedView = rendered.createView();
+    const target = root.createTexture({ size: [4, 1], format: 'rgba8unorm' }).$usage('render');
+    root
+      .createRenderPipeline({
+        vertex: fullscreen,
+        fragment: ({ $position }) => {
+          'use gpu';
+          const i = d.u32($position.x);
+          // From the top-left texel, one texel down
+          const uv = d.vec2f(0.25, 0.25);
+          if (i === 0) {
+            return std.textureSample(uploadedView.$, sampler.$, uv, d.vec2i(0, 1));
+          }
+          if (i === 1) {
+            return std.textureSample(renderedView.$, sampler.$, uv, d.vec2i(0, 1));
+          }
+          if (i === 2) {
+            return std.textureSampleLevel(renderedView.$, sampler.$, uv, 0, d.vec2i(0, 1));
+          }
+          return std.textureSample(renderedView.$, sampler.$, uv);
+        },
+      })
+      .withColorAttachment({ view: target })
+      .draw(3);
+    const pixels = replay.read(target);
+    expectRun(replay);
+    expect([0, 1, 2, 3].map((x) => pixels.at(x, 0))).toEqual([
+      [0, 0, 255, 255],
+      [0, 0, 255, 255],
+      [0, 0, 255, 255],
+      [255, 0, 0, 255],
+    ]);
+  });
+
+  test('front faces, culling and discard', () => {
+    const { replay, root } = setup();
+    const target = root.createTexture({ size: [2, 1], format: 'rgba8unorm' }).$usage('render');
+    const vertex = ({ $vertexIndex: v }: { $vertexIndex: number }) => {
+      'use gpu';
+      // Counter-clockwise in the left half, clockwise in the right half
+      const pos = [
+        d.vec2f(-1, -1), d.vec2f(0, -1), d.vec2f(-1, 3),
+        d.vec2f(0, -1), d.vec2f(0, 3), d.vec2f(2, -1),
+      ];
+      return { $position: d.vec4f(pos[v] as d.v2f, 0, 1) };
+    };
+    const facing = root.createRenderPipeline({
+      vertex,
+      fragment: ({ $frontFacing }) => {
+        'use gpu';
+        return std.select(d.vec4f(1, 0, 0, 1), d.vec4f(0, 1, 0, 1), $frontFacing);
+      },
+    });
+    const culled = root.createRenderPipeline({
+      vertex,
+      fragment: ({ $position }) => {
+        'use gpu';
+        if ($position.y > 100) {
+          std.discard();
+        }
+        return d.vec4f(1, 1, 1, 1);
+      },
+      primitive: { cullMode: 'back' },
+    });
+    const discarding = root.createRenderPipeline({
+      vertex: fullscreen,
+      fragment: ({ $position }) => {
+        'use gpu';
+        if ($position.x < 1) {
+          std.discard();
+        }
+        return d.vec4f(0, 0, 1, 1);
+      },
+    });
+    const second = root.createTexture({ size: [2, 1], format: 'rgba8unorm' }).$usage('render');
+    const third = root.createTexture({ size: [2, 1], format: 'rgba8unorm' }).$usage('render');
+    facing.withColorAttachment({ view: target }).draw(6);
+    culled.withColorAttachment({ view: second }).draw(6);
+    discarding.withColorAttachment({ view: third }).draw(3);
+    const pixels = [replay.read(target), replay.read(second), replay.read(third)];
+    expectRun(replay);
+    // WebGPU: counter-clockwise is the front face
+    expect([pixels[0]?.at(0, 0), pixels[0]?.at(1, 0)]).toEqual([
+      [0, 255, 0, 255],
+      [255, 0, 0, 255],
+    ]);
+    expect([pixels[1]?.at(0, 0), pixels[1]?.at(1, 0)]).toEqual([
+      [255, 255, 255, 255],
+      [0, 0, 0, 0],
+    ]);
+    expect([pixels[2]?.at(0, 0), pixels[2]?.at(1, 0)]).toEqual([
+      [0, 0, 0, 0],
+      [0, 0, 255, 255],
+    ]);
   });
 });

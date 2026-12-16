@@ -4,27 +4,38 @@ import { initWithGL } from '@typegpu/gl';
 import { it } from './utils/extendedTest.ts';
 
 describe('TgpuRootWebGL - texture/sampler pairing', () => {
-  it('throws when a texture is sampled by two different samplers', ({ gl }) => {
+  it('samples a texture with two different samplers, on two texture units', ({ gl }) => {
     const root = initWithGL({ gl });
     const texture = root.createTexture({ size: [2, 2], format: 'rgba8unorm' }).$usage('sampled');
     const view = texture.createView().$name('tex');
     const linearSampler = root.createSampler({ magFilter: 'linear' }).$name('linearSampler');
     const nearestSampler = root.createSampler({ magFilter: 'nearest' }).$name('nearestSampler');
 
-    expect(() =>
-      root.createRenderPipeline({
-        vertex: () => {
-          'use gpu';
-          return { $position: d.vec4f(0, 0, 0, 1), uv: d.vec2f(0.5) };
-        },
-        fragment: ({ uv }) => {
-          'use gpu';
-          const a = std.textureSample(view.$, linearSampler.$, uv);
-          const b = std.textureSample(view.$, nearestSampler.$, uv);
-          return d.vec4f(a.rgb + b.rgb, 1);
-        },
-      }),
-    ).toThrowErrorMatchingInlineSnapshot(`[WebGLFallbackUnsupportedError: WebGL fallback does not support 'sampling the texture 'tex' with more than one sampler' (GLSL combines each texture with a single sampler). Use WebGPU for full TypeGPU functionality.]`);
+    const pipeline = root.createRenderPipeline({
+      vertex: () => {
+        'use gpu';
+        return { $position: d.vec4f(0, 0, 0, 1), uv: d.vec2f(0.5) };
+      },
+      fragment: ({ uv }) => {
+        'use gpu';
+        const a = std.textureSample(view.$, linearSampler.$, uv);
+        const b = std.textureSample(view.$, nearestSampler.$, uv);
+        return d.vec4f(a.rgb + b.rgb, 1);
+      },
+    });
+    vi.mocked(gl.bindTexture).mockClear();
+    pipeline.draw(3);
+
+    // GLSL combines textures with samplers, so the texture is declared once per sampler
+    const fragment = vi.mocked(gl.shaderSource).mock.calls.map((call) => call[1]).at(-1);
+    expect(fragment).toContain('uniform highp sampler2D tex;');
+    expect(fragment).toContain('uniform highp sampler2D tex_1;');
+
+    const [rawTexture] = vi.mocked(gl.createTexture).mock.results.map((r) => r.value);
+    const [rawLinear, rawNearest] = vi.mocked(gl.createSampler).mock.results.map((r) => r.value);
+    expect(vi.mocked(gl.bindTexture).mock.calls.filter(([, raw]) => raw === rawTexture)).toHaveLength(2);
+    expect(gl.bindSampler).toHaveBeenCalledWith(0, rawLinear);
+    expect(gl.bindSampler).toHaveBeenCalledWith(1, rawNearest);
   });
 
   it('allows a sampler to sample two different textures', ({ gl }) => {

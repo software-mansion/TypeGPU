@@ -15,6 +15,7 @@ import type {
 import { isBindGroup, isBindGroupLayout, TgpuBindGroupImpl } from '../../tgpuBindGroupLayout.ts';
 import type { LogGeneratorOptions } from '../../tgsl/consoleLog/types.ts';
 import type { ShaderTarget } from '../../wgsir/target.ts';
+import type { ShaderGeneratorClass } from '../../tgsl/shaderGenerator.ts';
 import { INTERNAL_createBuffer, type TgpuBuffer } from '../buffer/buffer.ts';
 import {
   isBufferBinding,
@@ -344,6 +345,7 @@ class TgpuRootImpl extends WithBindingImpl implements TgpuRoot, ExperimentalTgpu
   readonly device: GPUDevice;
   readonly nameRegistrySetting: 'random' | 'strict';
   readonly target: ShaderTarget | undefined;
+  readonly shaderGeneratorClass: ShaderGeneratorClass | undefined;
 
   #unwrappedBindGroupLayouts = new WeakMemo((key: TgpuBindGroupLayout) => key.unwrap(this));
   #unwrappedBindGroups = new WeakMemo((key: TgpuBindGroup) => key.unwrap(this));
@@ -360,6 +362,7 @@ class TgpuRootImpl extends WithBindingImpl implements TgpuRoot, ExperimentalTgpu
     ownDevice: boolean,
     logOptions: LogGeneratorOptions,
     target?: ShaderTarget,
+    shaderGeneratorClass?: ShaderGeneratorClass,
   ) {
     super(() => this, []);
 
@@ -367,6 +370,7 @@ class TgpuRootImpl extends WithBindingImpl implements TgpuRoot, ExperimentalTgpu
     this.nameRegistrySetting = nameRegistrySetting;
     this.#ownDevice = ownDevice;
     this.target = target;
+    this.shaderGeneratorClass = shaderGeneratorClass;
 
     this['~unstable'] = this;
     this[$soul] = {
@@ -375,7 +379,13 @@ class TgpuRootImpl extends WithBindingImpl implements TgpuRoot, ExperimentalTgpu
       nameRegistrySetting,
       logOptions,
       minify,
-      nonTransferablePriors: target ? ['target'] : undefined,
+      nonTransferablePriors:
+        target || shaderGeneratorClass
+          ? [
+              ...(target ? ['target'] : []),
+              ...(shaderGeneratorClass ? ['shaderGeneratorClass'] : []),
+            ]
+          : undefined,
       label: undefined,
     };
     this[$internal] = {
@@ -636,6 +646,14 @@ export type InitOptions = {
    * If not provided, WGSL is generated.
    */
   unstable_target?: ShaderTarget | undefined;
+  /**
+   * A custom IR generator class, instantiated for every resolution of the root's pipelines
+   * (e.g. a subclass of `WgslGenerator`). If not provided, the default generator is used.
+   *
+   * @deprecated Generators produce IR now, and no longer decide the output language. To generate
+   * a language other than WGSL, use `unstable_target` instead.
+   */
+  unstable_shaderGeneratorClass?: ShaderGeneratorClass | undefined;
   unstable_logOptions?: LogGeneratorOptions;
 };
 
@@ -660,6 +678,14 @@ export type InitFromDeviceOptions = {
    * If not provided, WGSL is generated.
    */
   unstable_target?: ShaderTarget | undefined;
+  /**
+   * A custom IR generator class, instantiated for every resolution of the root's pipelines
+   * (e.g. a subclass of `WgslGenerator`). If not provided, the default generator is used.
+   *
+   * @deprecated Generators produce IR now, and no longer decide the output language. To generate
+   * a language other than WGSL, use `unstable_target` instead.
+   */
+  unstable_shaderGeneratorClass?: ShaderGeneratorClass | undefined;
   unstable_logOptions?: LogGeneratorOptions;
 };
 
@@ -689,6 +715,7 @@ export async function init(options?: InitOptions): Promise<TgpuRoot> {
     unstable_minify: minify = false,
     unstable_logOptions: logOptions,
     unstable_target: target,
+    unstable_shaderGeneratorClass: shaderGeneratorClass,
   } = options ?? {};
   const { optionalFeatures, ...deviceDescriptor } = deviceOpt ?? {};
 
@@ -725,7 +752,15 @@ export async function init(options?: InitOptions): Promise<TgpuRoot> {
     requiredFeatures: availableFeatures,
   });
 
-  return new TgpuRootImpl(device, names, minify, true, logOptions ?? {}, target);
+  return new TgpuRootImpl(
+    device,
+    names,
+    minify,
+    true,
+    logOptions ?? {},
+    target,
+    shaderGeneratorClass,
+  );
 }
 
 /**
@@ -744,7 +779,16 @@ export function initFromDevice(options: InitFromDeviceOptions): TgpuRoot {
     unstable_minify: minify = false,
     unstable_logOptions: logOptions,
     unstable_target: target,
+    unstable_shaderGeneratorClass: shaderGeneratorClass,
   } = options ?? {};
 
-  return new TgpuRootImpl(device, names, minify, false, logOptions ?? {}, target);
+  return new TgpuRootImpl(
+    device,
+    names,
+    minify,
+    false,
+    logOptions ?? {},
+    target,
+    shaderGeneratorClass,
+  );
 }

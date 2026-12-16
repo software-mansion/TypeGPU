@@ -229,7 +229,7 @@ describe('IR purity', () => {
       const lights = lightsSlot.$;
       let acc = d.vec3f();
       for (let i = 0; i < 2; i++) {
-        const light = Light(lights[i]!);
+        const light = Light(lights[i]);
         acc += light.color.xyz * std.max(std.dot(n, light.dir), 0) * gain.$;
       }
       const copy = [d.vec3f(acc), tintSlot.$];

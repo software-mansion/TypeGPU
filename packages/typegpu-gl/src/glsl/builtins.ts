@@ -1,5 +1,6 @@
 import { wgsir } from 'typegpu/~internal';
-import { Helper, unsupported, type GlslFlattener } from './flattener.ts';
+import type { GlslFlattener } from './flattener.ts';
+import { Helper, unsupported } from './helper.ts';
 import {
   countLeadingZeros,
   countOneBits,
@@ -61,6 +62,10 @@ for (const [wgsl, glsl] of Object.entries({
 const scalarOf = (type: wgsir.TypeNode) => wgsir.getScalarBasis(type);
 const isUnsigned = (type: wgsir.TypeNode) => scalarOf(type) === wgsir.u32;
 const isScalar = (type: wgsir.TypeNode) => typeof type === 'number';
+const isIntegerScalarType = (type: wgsir.TypeNode) => {
+  const scalar = scalarOf(type);
+  return scalar === wgsir.i32 || scalar === wgsir.u32;
+};
 const vectorSize = (type: wgsir.TypeNode) =>
   wgsir.isVectorType(type) ? type[0] - wgsir.vec2Kind + 2 : 1;
 
@@ -83,6 +88,20 @@ for (const name of ['all', 'any']) {
     return isScalar(wgsir.typeOf(arg)) ? fl.expr(arg) : `${name}(${fl.expr(arg)})`;
   });
 }
+// GLSL's `dot` only takes float vectors
+table.set('dot', (fl, type, args) => {
+  if (!isIntegerScalarType(type)) {
+    return `dot(${argList(fl, args, type)})`;
+  }
+  const vector = wgsir.typeOf(args[0] as wgsir.Expr);
+  const V = fl.typeName(vector);
+  const T = fl.typeName(type);
+  const helper = fl.helper(`dot:${V}`, () => {
+    const products = ['x', 'y', 'z', 'w'].slice(0, vectorSize(vector)).map((c) => `(a.${c} * b.${c})`);
+    return new Helper('dot', (name) => `${T} ${name}(${V} a, ${V} b) {\n  return (${products.join(' + ')});\n}`);
+  });
+  return `${fl.nameOf(helper)}(${argList(fl, args, type)})`;
+});
 table.set('saturate', (fl, type, args) => `clamp(${argList(fl, args, type)}, 0.0, 1.0)`);
 table.set('fma', (fl, type, args) => {
   const [a, b, c] = args.map((arg) => fl.expr(arg, type));
@@ -442,21 +461,30 @@ function sampling(name: string, glslName: string, extra: number): Lowering {
     const [texture, sampler] = args as [wgsir.Expr, wgsir.Expr];
     const kind = textureKind(texture);
     checkSampled(kind, name);
-    const textureName = fl.expr(texture);
-    fl.pairSampler(texture, sampler);
+    const textureName = fl.sampledTexture(texture, sampler);
     const { coords, rest } = sampleCoords(fl, kind, args, texture);
     const params = rest.slice(0, extra).map((arg) =>
       name === 'textureSampleGrad' ? fl.expr(arg, wgsir.f32) : asFloat(fl, arg),
     );
-    // The offset comes last in WGSL, and so it does in GLSL, except that the bias goes after it.
-    // Offsets have to be constant expressions in GLSL, so they aren't flipped.
+    // The offset comes last in WGSL, and so it does in GLSL, except that the bias goes after it
     const offset = rest[extra];
-    const call =
-      offset === undefined
-        ? `${glslName}(${[textureName, coords, ...params].join(', ')})`
-        : name === 'textureSampleBias'
-          ? `${glslName}Offset(${[textureName, coords, fl.expr(offset), ...params].join(', ')})`
-          : `${glslName}Offset(${[textureName, coords, ...params, fl.expr(offset)].join(', ')})`;
+    const withOffset = (offsetCode: string) =>
+      name === 'textureSampleBias'
+        ? `${glslName}Offset(${[textureName, coords, offsetCode, ...params].join(', ')})`
+        : `${glslName}Offset(${[textureName, coords, ...params, offsetCode].join(', ')})`;
+    let call: string;
+    if (offset === undefined) {
+      call = `${glslName}(${[textureName, coords, ...params].join(', ')})`;
+    } else {
+      const offsetCode = fl.expr(offset);
+      const flip = flipUniform(fl, texture);
+      // In a flipped texture, rows go the other way. Offsets have to be constant expressions, so
+      // the flip picks between two calls, rather than flipping the offset.
+      call =
+        flip === undefined
+          ? withOffset(offsetCode)
+          : `(${flip} ? ${withOffset(`(${offsetCode} * ivec2(1, -1))`)} : ${withOffset(offsetCode)})`;
+    }
     return isDepth(kind) ? `${call}.x` : call;
   };
 }

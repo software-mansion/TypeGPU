@@ -1,11 +1,14 @@
-import type { TgpuLayoutEntry } from '../../tgpuBindGroupLayout.ts';
+import type { TgpuBindGroupLayout, TgpuLayoutEntry } from '../../tgpuBindGroupLayout.ts';
 import type { ShaderStage } from '../../types.ts';
+import type * as wgsir from '../../wgsir/index.ts';
 import { ALL_STAGES } from '../pipeline/webgpuLimitations.ts';
 import { Probe } from './probe.ts';
 
 export interface FixedBindingConfig {
   layoutEntry: TgpuLayoutEntry;
   resource: object;
+  /** The `@binding` attribute of the variable, mapped to an index by each module that uses it */
+  attribute: wgsir.BindingAttributeNode;
 }
 
 export interface BindingUse {
@@ -14,6 +17,13 @@ export interface BindingUse {
 }
 
 export const bindingUseProbe = new Probe<BindingUse>();
+
+/**
+ * Bind group layouts used by the generated code. A probe rather than a list kept by the
+ * resolution context, since probes are replayed when a cached item is reused by another
+ * resolution, and that resolution has to number the layout's bind group too.
+ */
+export const layoutUseProbe = new Probe<TgpuBindGroupLayout>();
 
 export function layoutEntryForUses(
   binding: FixedBindingConfig,

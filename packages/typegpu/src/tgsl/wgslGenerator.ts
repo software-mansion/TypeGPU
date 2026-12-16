@@ -1971,7 +1971,7 @@ Try 'return ${typeStr}(${str});' instead.
           const loopVarDecl = this._emitVarDecl(
             loopVarKind,
             originalLoopVarName,
-            concretize(elementType as wgsl.BaseData),
+            concretize(elementType),
             exprOf(this.ctx, tryConvertSnippet(this.ctx, elementSnippet, elementType, false)),
           );
 
@@ -1982,7 +1982,7 @@ Try 'return ${typeStr}(${str});' instead.
               ...this._blockStatement(blockified, {
                 [originalLoopVarName]: rsnip(
                   loopVarDecl,
-                  elementType as wgsl.BaseData,
+                  elementType,
                   elementSnippet.origin,
                   false,
                 ),
@@ -2278,7 +2278,7 @@ const localDeclKinds = {
 function blockOf(nodes: readonly wgsir.Stmt[]): wgsir.BlockNode {
   const [only] = nodes;
   if (nodes.length === 1 && typeof only === 'object' && only[0] === wgsir.blockKind) {
-    return only as wgsir.BlockNode;
+    return only;
   }
   return [wgsir.blockKind, nodes];
 }
@@ -2326,7 +2326,7 @@ function isBareReturn(node: wgsir.Stmt | undefined): boolean {
   return (
     typeof node === 'object' &&
     node[0] === wgsir.returnKind &&
-    (node as wgsir.ReturnNode)[1] === undefined
+    node[1] === undefined
   );
 }
 

@@ -414,6 +414,181 @@ describe('TgpuRootWebGL - textures', () => {
   });
 });
 
+describe('TgpuRootWebGL - render targets', () => {
+  const vertex = () => {
+    'use gpu';
+    return { $position: d.vec4f(0, 0, 0, 1) };
+  };
+  const gBuffer = tgpu.fragmentFn({
+    out: { albedo: d.vec4f, normal: d.location(2, d.vec4f), depth: d.builtin.fragDepth },
+  })(() => {
+    'use gpu';
+    return { albedo: d.vec4f(1), normal: d.vec4f(0, 0, 1, 0), depth: 0.5 };
+  });
+
+  function targets(root: ReturnType<typeof initWithGL>) {
+    const color = () => root.createTexture({ size: [8, 4], format: 'rgba8unorm' }).$usage('render');
+    return {
+      albedo: color(),
+      normal: color(),
+      depth: root.createTexture({ size: [8, 4], format: 'depth24plus' }).$usage('render'),
+    };
+  }
+
+  it('attaches each color target at the location of its output', ({ gl }) => {
+    const root = initWithGL({ gl });
+    const { albedo, normal } = targets(root);
+    const pipeline = root.createRenderPipeline({ vertex, fragment: gBuffer });
+
+    pipeline
+      .withColorAttachment({
+        albedo: { view: albedo, clearValue: [1, 0, 0, 1] },
+        normal: { view: normal.createView('render'), loadOp: 'load' },
+      })
+      .draw(3);
+
+    const [rawAlbedo, rawNormal] = vi.mocked(gl.createTexture).mock.results.map((r) => r.value);
+    expect(gl.framebufferTexture2D).toHaveBeenCalledWith(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, rawAlbedo, 0);
+    expect(gl.framebufferTexture2D).toHaveBeenCalledWith(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + 2, gl.TEXTURE_2D, rawNormal, 0);
+    expect(gl.drawBuffers).toHaveBeenCalledWith([gl.COLOR_ATTACHMENT0, gl.NONE, gl.COLOR_ATTACHMENT0 + 2]);
+    // Only the target that isn't loaded is cleared, through its draw buffer
+    expect(gl.clearBufferfv).toHaveBeenCalledTimes(1);
+    expect(gl.clearBufferfv).toHaveBeenCalledWith(gl.COLOR, 0, [1, 0, 0, 1]);
+    expect(gl.viewport).toHaveBeenLastCalledWith(0, 0, 8, 4);
+  });
+
+  it('only changes attachments when the targets change', ({ gl }) => {
+    const root = initWithGL({ gl });
+    const { albedo, normal } = targets(root);
+    const pipeline = root.createRenderPipeline({ vertex, fragment: gBuffer });
+    const attachments = { albedo: { view: albedo }, normal: { view: normal } };
+
+    pipeline.withColorAttachment(attachments).draw(3);
+    const attached = vi.mocked(gl.framebufferTexture2D).mock.calls.length;
+    pipeline.withColorAttachment(attachments).draw(3);
+    expect(gl.framebufferTexture2D).toHaveBeenCalledTimes(attached);
+    expect(gl.checkFramebufferStatus).toHaveBeenCalledTimes(1);
+
+    pipeline.withColorAttachment({ albedo: { view: normal }, normal: { view: albedo } }).draw(3);
+    expect(gl.framebufferTexture2D).toHaveBeenCalledTimes(attached + 2);
+  });
+
+  it('tests and writes depth with a depth attachment', ({ gl }) => {
+    const root = initWithGL({ gl });
+    const { albedo, normal, depth } = targets(root);
+    const pipeline = root.createRenderPipeline({
+      vertex,
+      fragment: gBuffer,
+      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+    });
+
+    pipeline
+      .withColorAttachment({ albedo: { view: albedo }, normal: { view: normal } })
+      .withDepthStencilAttachment({ view: depth, depthClearValue: 0.75, depthLoadOp: 'clear', depthStoreOp: 'store' })
+      .draw(3);
+
+    const rawDepth = vi.mocked(gl.createTexture).mock.results[2]?.value;
+    expect(gl.framebufferTexture2D).toHaveBeenCalledWith(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, rawDepth, 0);
+    expect(gl.clearBufferfv).toHaveBeenCalledWith(gl.DEPTH, 0, [0.75]);
+    expect(gl.enable).toHaveBeenCalledWith(gl.DEPTH_TEST);
+    expect(gl.depthFunc).toHaveBeenCalledWith(gl.LESS);
+    expect(gl.depthMask).toHaveBeenLastCalledWith(true);
+
+    // The fragment stage writes the depth too
+    const sources = vi.mocked(gl.shaderSource).mock.calls.map((call) => call[1]);
+    expect(sources.some((source) => source.includes('gl_FragDepth = '))).toBe(true);
+  });
+
+  it("doesn't test depth without a depth attachment", ({ gl }) => {
+    const root = initWithGL({ gl });
+    const pipeline = root.createRenderPipeline({
+      vertex,
+      fragment: () => {
+        'use gpu';
+        return d.vec4f(1);
+      },
+      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+    });
+    pipeline.draw(3);
+    expect(gl.disable).toHaveBeenCalledWith(gl.DEPTH_TEST);
+    expect(gl.enable).not.toHaveBeenCalledWith(gl.DEPTH_TEST);
+  });
+
+  it('draws to a canvas next to other targets through a stand-in texture', ({ gl, createHTMLCanvas }) => {
+    const root = initWithGL({ gl });
+    const { normal, depth } = targets(root);
+    const canvas = createHTMLCanvas({ width: 8, height: 4 });
+    const context = root.configureContext({ canvas });
+    const pipeline = root.createRenderPipeline({
+      vertex,
+      fragment: gBuffer,
+      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+    });
+
+    pipeline
+      .withColorAttachment({ albedo: { view: context }, normal: { view: normal } })
+      .withDepthStencilAttachment({ view: depth, depthLoadOp: 'clear', depthStoreOp: 'store' })
+      .draw(3);
+
+    expect(gl.readBuffer).toHaveBeenCalledWith(gl.COLOR_ATTACHMENT0);
+    expect(gl.blitFramebuffer).toHaveBeenCalledWith(0, 0, 8, 4, 0, 0, 8, 4, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    const bitmaprenderer = canvas.getContext('bitmaprenderer') as ImageBitmapRenderingContext;
+    expect(bitmaprenderer.transferFromImageBitmap).toHaveBeenCalledOnce();
+  });
+
+  it('throws for a missing color attachment', ({ gl }) => {
+    const root = initWithGL({ gl });
+    const { albedo } = targets(root);
+    const pipeline = root.createRenderPipeline({ vertex, fragment: gBuffer });
+    expect(() =>
+      // oxlint-disable-next-line typescript/no-explicit-any
+      pipeline.withColorAttachment({ albedo: { view: albedo } } as any).draw(3),
+    ).toThrowErrorMatchingInlineSnapshot(`[Error: A color attachment by the name of 'normal' was not provided to the shader.]`);
+  });
+
+  it('throws for blend states that differ between targets', ({ gl }) => {
+    const root = initWithGL({ gl });
+    const additive = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: {} } as const;
+    expect(() =>
+      root.createRenderPipeline({ vertex, fragment: gBuffer, targets: { albedo: { blend: additive } } }),
+    ).toThrowErrorMatchingInlineSnapshot(`[WebGLFallbackUnsupportedError: WebGL fallback does not support 'different blend states for different color targets' (WebGL 2 blends every draw buffer the same way). Use WebGPU for full TypeGPU functionality.]`);
+  });
+
+  it('draws instances', ({ gl }) => {
+    const root = initWithGL({ gl });
+    const pipeline = root.createRenderPipeline({
+      vertex,
+      fragment: () => {
+        'use gpu';
+        return d.vec4f(1);
+      },
+      primitive: { topology: 'triangle-strip', cullMode: 'back' },
+    });
+    pipeline.draw(4, 10, 2);
+    expect(gl.drawArraysInstanced).toHaveBeenCalledWith(gl.TRIANGLE_STRIP, 2, 4, 10);
+    expect(gl.cullFace).toHaveBeenCalledWith(gl.BACK);
+  });
+
+  it('deletes its framebuffer and stand-in texture on destroy', ({ gl, createHTMLCanvas }) => {
+    const root = initWithGL({ gl });
+    const { normal } = targets(root);
+    const context = root.configureContext({ canvas: createHTMLCanvas({ width: 8, height: 4 }) });
+    root
+      .createRenderPipeline({ vertex, fragment: gBuffer })
+      .withColorAttachment({ albedo: { view: context }, normal: { view: normal } })
+      .draw(3);
+    root.destroy();
+    const framebuffers = vi.mocked(gl.createFramebuffer).mock.results.map((r) => r.value);
+    const textures = vi.mocked(gl.createTexture).mock.results.map((r) => r.value);
+    for (const framebuffer of framebuffers) {
+      expect(gl.deleteFramebuffer).toHaveBeenCalledWith(framebuffer);
+    }
+    for (const texture of textures) {
+      expect(gl.deleteTexture).toHaveBeenCalledWith(texture);
+    }
+  });
+});
+
 // TODO: Track destroying buffers once buffers can be created
 // describe('TgpuRootWebGL - destroy', () => {
 //   it('destroys buffers on destroy()', ({ gl }) => {

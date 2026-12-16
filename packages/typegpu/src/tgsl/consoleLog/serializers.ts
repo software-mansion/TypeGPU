@@ -225,8 +225,8 @@ function createSerializerState() {
     const buffer = ctx.resolve(dataBufferSlot).value as wgsir.GlobalVarDecl;
     const blockIndex = ctx.resolve(dataBlockIndex).value as wgsir.GlobalVarDecl;
     const entryType = (buffer[1] as wgsir.ArrayTypeNode)[1] as wgsir.StructTypeNode;
-    const wordsType = (
-      entryType[2].find(([name]) => name === 'serializedData') as wgsir.StructMemberNode | undefined
+    const wordsType = entryType[2].find(
+      ([name]) => name === 'serializedData',
     )?.[1] as wgsir.TypeNode;
     const entry: wgsir.IndexNode = [wgsir.indexKind, entryType, buffer, blockIndex];
     return [

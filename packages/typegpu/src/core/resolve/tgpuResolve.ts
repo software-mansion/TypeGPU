@@ -59,6 +59,16 @@ export interface TgpuResolveOptions {
    * If not provided, WGSL is generated.
    */
   unstable_target?: ShaderTarget | undefined;
+  /**
+   * **NOTE: This is an unstable API and may change in the future.**
+   *
+   * A custom IR generator, used when resolving TypeGPU functions (e.g. a subclass of
+   * `WgslGenerator`). If not provided, the default generator is used.
+   *
+   * @deprecated Generators produce IR now, and no longer decide the output language. To generate
+   * a language other than WGSL, use `unstable_target` instead.
+   */
+  unstable_shaderGenerator?: ShaderGenerator | undefined;
 }
 
 export interface TgpuExtendedResolveOptions extends TgpuResolveOptions {
@@ -237,6 +247,7 @@ function templateInput(options: TgpuExtendedResolveOptions): GenerationInput {
       minify: unstable_minify ?? maybeRoot?.minify ?? false,
       enableExtensions,
       target: options.unstable_target,
+      generator: options.unstable_shaderGenerator,
       config,
       root: maybeRoot,
     },
@@ -277,6 +288,7 @@ function arrayInput(
       minify: unstable_minify ?? maybeRoot?.minify ?? false,
       enableExtensions,
       target: options?.unstable_target,
+      generator: options?.unstable_shaderGenerator,
       config,
       root: maybeRoot,
     },

@@ -991,6 +991,7 @@ class RenderPipelineCore implements SelfResolvable {
         minify: root.minify,
         enableExtensions,
         target: root.target,
+        generator: root.shaderGeneratorClass ? new root.shaderGeneratorClass() : undefined,
         root,
       }),
     );

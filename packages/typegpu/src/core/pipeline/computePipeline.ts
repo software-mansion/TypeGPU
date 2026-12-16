@@ -584,6 +584,9 @@ class ComputePipelineCore implements SelfResolvable {
         minify: this.root.minify,
         enableExtensions,
         target: this.root.target,
+        generator: this.root.shaderGeneratorClass
+          ? new this.root.shaderGeneratorClass()
+          : undefined,
         root: this.root,
       }),
     );

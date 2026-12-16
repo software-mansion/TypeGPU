@@ -24,6 +24,7 @@ import type {
 } from '../../tgpuBindGroupLayout.ts';
 import type { LogGeneratorOptions } from '../../tgsl/consoleLog/types.ts';
 import type { ShaderTarget } from '../../wgsir/target.ts';
+import type { ShaderGeneratorClass } from '../../tgsl/shaderGenerator.ts';
 import type { Unwrapper } from '../../unwrapper.ts';
 import type { TgpuBuffer } from '../buffer/buffer.ts';
 import type { TgpuMutable, TgpuReadonly, TgpuUniform } from '../buffer/bufferBinding.ts';
@@ -853,6 +854,7 @@ export interface TgpuRoot extends Unwrapper, WithBinding {
     | 'createTexture'
     | 'nameRegistrySetting'
     | 'target'
+    | 'shaderGeneratorClass'
     | 'pipe'
     | 'with'
   >;
@@ -863,6 +865,11 @@ export interface ExperimentalTgpuRoot
   readonly nameRegistrySetting: 'strict' | 'random';
   readonly minify: boolean;
   readonly target?: ShaderTarget | undefined;
+  /**
+   * @deprecated Generators produce IR now, and no longer decide the output language.
+   * See `target` instead.
+   */
+  readonly shaderGeneratorClass?: ShaderGeneratorClass | undefined;
 
   /** @deprecated Use `root.createTexture` instead. */
   createTexture<

@@ -12,21 +12,13 @@ export function array(
   return typeof type !== 'number' && (type[0] === ir.arrayKind || type[0] === ir.arrayExprKind);
 }
 
-// The IR spells both abstract vector types as [vecNKind]. Remember which
-// ones have a floating-point basis until an enclosing expression converts them.
-let floats: WeakSet<Type & object> | undefined;
 export function basis(t: Type): Type {
-  if (ir.isVectorType(t)) return t[1] ?? (floats?.has(t) ? ir.abstractFloat : ir.abstractInt);
+  if (ir.isVectorType(t)) return t[1] ?? ir.abstractInt;
   return ir.isMatrixType(t) ? (t[1] ?? ir.abstractFloat) : t;
 }
 
 export function shape(kind: number, scalar: Type): Type {
-  if (scalar === ir.abstractInt || scalar === ir.abstractFloat || scalar === ir.voidType) {
-    const t = [kind] as ir.VectorTypeNode | ir.MatrixTypeNode;
-    if (scalar === ir.abstractFloat) (floats ??= new WeakSet()).add(t);
-    return t;
-  }
-  return [kind, scalar] as ir.VectorTypeNode | ir.MatrixTypeNode;
+  return (scalar === ir.voidType ? [kind] : [kind, scalar]) as ir.VectorTypeNode | ir.MatrixTypeNode;
 }
 
 export function vector(size: number, scalar: Type): Type {
@@ -72,6 +64,7 @@ export function convert(expr: ir.Expr, to: Type): ir.Expr {
   if (b === ir.bool) return expr;
   if (
     expr[0] === ir.literalKind &&
+    expr[3] === undefined &&
     (ir.isScalarType(b) || b === ir.abstractFloat) &&
     (expr[1] === ir.abstractInt || (expr[1] === ir.abstractFloat && (b === ir.f32 || b === ir.f16)))
   ) {
@@ -80,7 +73,7 @@ export function convert(expr: ir.Expr, to: Type): ir.Expr {
   if (
     expr[0] === ir.constructKind &&
     (ir.isVectorType(expr[1]) || ir.isMatrixType(expr[1])) &&
-    expr[1][1] === undefined &&
+    ir.getScalarBasis(expr[1]) === undefined &&
     ir.isScalarType(b)
   ) {
     return [ir.constructKind, shape(expr[1][0], b), expr[2].map((x) => convert(x, b))];

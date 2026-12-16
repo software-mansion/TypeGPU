@@ -1,4 +1,5 @@
 import { tgpu, type ResolvableObject } from 'typegpu';
+import type { ShaderTarget } from 'typegpu/~internal';
 import { flattenGlslStages, glslTarget, type GlslStages } from './glsl/stages.ts';
 
 /**
@@ -17,4 +18,34 @@ export function glOptions() {
 export function resolveGlsl(items: ResolvableObject[]): GlslStages {
   const module = tgpu['~unstable'].resolveToIR(items, { unstable_target: glslTarget });
   return flattenGlslStages(module);
+}
+
+/**
+ * Flattens one stage of the module, the way {@link resolveGlsl} does.
+ */
+function stageTarget(stage: 'vertex' | 'fragment'): ShaderTarget {
+  return {
+    languageKey: 'glsl',
+    flatten(module, state) {
+      const code = flattenGlslStages(module, state)[stage];
+      if (code === undefined) {
+        throw new Error(`No ${stage} entry function was resolved`);
+      }
+      return { code, declarations: [] };
+    },
+  };
+}
+
+/**
+ * Resolution options for generating a GLSL vertex and fragment shader, one `tgpu.resolve` call
+ * each.
+ *
+ * @deprecated Use {@link resolveGlsl}, which generates both stages in one pass, along with what
+ * has to be bound to them.
+ */
+export function dualGlOptions() {
+  return {
+    vertex: { unstable_target: stageTarget('vertex') },
+    fragment: { unstable_target: stageTarget('fragment') },
+  };
 }

@@ -116,11 +116,23 @@ function shorthandSuffix(scalar: wgsir.TypeNode | undefined): string {
       return 'i';
     case wgsir.u32:
       return 'u';
+    case wgsir.abstractInt:
+    case wgsir.abstractFloat:
     case undefined:
       // Abstract, only valid in constructor position (`vec3(1, 2, 3)`)
       return '';
   }
   return `<${scalarName(scalar)}>`;
+}
+
+// An array's type is only spellable if its element type is, recursively.
+function needsInference(type: wgsir.TypeNode): boolean {
+  if (typeof type === 'number') return type === wgsir.abstractInt || type === wgsir.abstractFloat;
+  if (type[0] === wgsir.arrayKind || type[0] === wgsir.arrayExprKind) return needsInference(type[1]);
+  return (
+    type[0] === wgsir.intrinsicTypeKind ||
+    ((wgsir.isVectorType(type) || wgsir.isMatrixType(type)) && !wgsir.getScalarBasis(type))
+  );
 }
 
 /**
@@ -236,7 +248,7 @@ function typeName(type: wgsir.TypeNode, fl: WgslFlattener | undefined): string {
 /** A stateless description of an expression for error messages, e.g. the count of an array */
 function describeExpr(expr: wgsir.Expr): string {
   if (expr[0] === wgsir.literalKind) {
-    return literal(expr[1], expr[2]);
+    return expr[3] ?? literal(expr[1], expr[2]);
   }
   if (expr[0] === wgsir.externalValueKind) {
     return expr[2][1];
@@ -388,7 +400,7 @@ function isDeferred(expr: wgsir.Expr): boolean {
       // Bare pointers were spelled out by the standard library on the spot (`&${value}`)
       return false;
     }
-    node = node[2] as wgsir.Expr;
+    node = node[2];
   }
   const kind = node[0];
   return (
@@ -579,7 +591,7 @@ class WgslFlattener {
         } else {
           code += `var<${addressSpace}> `;
         }
-        code += `${name}: ${typeName(decl[1], this)}`;
+        code += decl[5] && needsInference(decl[1]) ? name : `${name}: ${typeName(decl[1], this)}`;
         code += decl[5] === undefined ? ';' : ` = ${this.expr(decl[5])};`;
         break;
       }
@@ -588,11 +600,9 @@ class WgslFlattener {
         this.#pending.set(decl, name);
         const type = decl[1];
         const init = this.expr(decl[3]);
-        // Abstract constants (e.g. `const N = 4;` in parsed WGSL) can't have their type spelled out
-        code =
-          type === wgsir.abstractInt || type === wgsir.abstractFloat
-            ? `const ${name} = ${init};`
-            : `const ${name}: ${typeName(type, this)} = ${init};`;
+        code = needsInference(type)
+          ? `const ${name} = ${init};`
+          : `const ${name}: ${typeName(type, this)} = ${init};`;
         break;
       }
       case wgsir.overrideKind: {
@@ -918,10 +928,15 @@ class WgslFlattener {
   expr(expr: wgsir.Expr): string {
     switch (expr[0]) {
       case wgsir.literalKind:
-        return literal(expr[1], expr[2]);
+        return expr[3] ?? literal(expr[1], expr[2]);
 
       case wgsir.constructKind:
-        return this.#withArgs(expr[1], expr[2]);
+        return this.#withArgs(
+          typeof expr[1] === 'object' && expr[1][0] === wgsir.arrayKind && needsInference(expr[1])
+            ? 'array'
+            : expr[1],
+          expr[2],
+        );
 
       case wgsir.unaryKind:
         // `-` and `!` used to be std functions, `~` was the only operator printed as is
@@ -1019,10 +1034,10 @@ class WgslFlattener {
     }
     if (typeof head === 'object') {
       if (head[0] === wgsir.fnKind || head[0] === wgsir.rawDeclKind) {
-        return this.nameOf(head as wgsir.FnDecl | wgsir.RawDecl);
+        return this.nameOf(head);
       }
       if (head[0] === wgsir.externalNameKind) {
-        return head[1] as string;
+        return head[1];
       }
     }
     return typeName(head as wgsir.TypeNode, this);

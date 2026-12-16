@@ -12,7 +12,7 @@ export function fail(source: string, pos: number, expected: string): never {
     'WGSL ' +
       lines.length +
       ':' +
-      ([...(lines.at(-1) as string)].length + 1) +
+      (Array.from(lines.at(-1) as string).length + 1) +
       ': expected ' +
       expected +
       ', found ' +
@@ -171,13 +171,26 @@ export function tokenize(input: string | ir.RawParts) {
       if (isHex && (fraction || exponent)) {
         const mantissa = source.slice(digits, mantissaEnd).replace('.', '');
         const power = exponent ? Number(source.slice(mantissaEnd + 1, end)) : 0;
-        value =
-          parseInt(mantissa, 16) * 2 ** (power - (fraction ? 4 * (mantissaEnd - point - 1) : 0));
+        // Remove trailing zeros before scaling. Otherwise the power alone
+        // can underflow even for exact values such as 0x1.0p-1074.
+        const significant = mantissa.replace(/0+$/, '');
+        const places = (fraction ? point : mantissaEnd) - digits - significant.length;
+        value = significant ? parseInt(significant, 16) * 2 ** (power + 4 * places) : 0;
       } else {
         value = Number(source.slice(start, end));
       }
       if (!Number.isFinite(value)) fail(source, start, 'a finite literal');
-      tokens.push({ text: '#', pos: start, node: [ir.literalKind, type, value] });
+      // Preserve wide integers even when Number happens to represent one
+      // exactly: its shortest decimal spelling may be a different integer.
+      // Long float tokens can also double-round when printed through JS.
+      const preserve =
+        type === ir.abstractInt
+          ? !Number.isSafeInteger(value)
+          : end - start > 15 && source.slice(start, end) !== String(value);
+      const node: ir.LiteralNode = preserve
+        ? [ir.literalKind, type, value, source.slice(start, i)]
+        : [ir.literalKind, type, value];
+      tokens.push({ text: '#', pos: start, node });
       continue;
     } else {
       const ch = source.charAt(i++);

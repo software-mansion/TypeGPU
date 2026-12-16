@@ -379,7 +379,8 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
       }
       result[location] = matching;
     }
-    return result;
+    // Without holes, which array methods skip
+    return Array.from(result);
   }
 
   draw(vertexCount: number, instanceCount = 1, firstVertex = 0): void {
