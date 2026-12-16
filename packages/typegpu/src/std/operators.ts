@@ -41,19 +41,26 @@ type Mat = AnyMatInstance;
 
 const getPrimitive = (t: BaseData): BaseData => ('primitive' in t ? (t.primitive as BaseData) : t);
 
+// Not a closure in the signature, which runs for every arithmetic operator in a shader
+function signatureFail(
+  lhs: BaseData,
+  rhs: BaseData,
+  restrict: BaseData[] | undefined,
+  msg: string,
+): never {
+  if (restrict) {
+    throw new SignatureNotSupportedError([lhs, rhs], restrict);
+  }
+  throw new Error(`Cannot apply operator to ${lhs.type} and ${rhs.type}: ${msg}`);
+}
+
 const makeBinarySignature =
   (opts?: { matVecProduct?: boolean; noMat?: boolean; restrict?: BaseData[] }) =>
   (lhs: BaseData, rhs: BaseData) => {
-    const { restrict } = opts ?? {};
-    const fail = (msg: string): never => {
-      if (restrict) {
-        throw new SignatureNotSupportedError([lhs, rhs], restrict);
-      }
-      throw new Error(`Cannot apply operator to ${lhs.type} and ${rhs.type}: ${msg}`);
-    };
+    const restrict = opts?.restrict;
 
     if (opts?.noMat && (isMat(lhs) || isMat(rhs))) {
-      return fail('matrices not supported');
+      return signatureFail(lhs, rhs, restrict, 'matrices not supported');
     }
     const lhsC = isVec(lhs) || isMat(lhs);
     const rhsC = isVec(rhs) || isMat(rhs);
@@ -61,7 +68,7 @@ const makeBinarySignature =
     if (!lhsC && !rhsC) {
       // scalar × scalar
       const unified = unify([lhs, rhs], restrict);
-      if (!unified) return fail('incompatible scalar types');
+      if (!unified) return signatureFail(lhs, rhs, restrict, 'incompatible scalar types');
       return { argTypes: unified, returnType: unified[0] };
     }
 
@@ -71,15 +78,23 @@ const makeBinarySignature =
         return { argTypes: [lhs, rhs], returnType: isVec(lhs) ? lhs : rhs };
       }
       // composite × composite (same kind)
-      if (lhs.type !== rhs.type) return fail('operands must have the same type');
+      if (lhs.type !== rhs.type) {
+        return signatureFail(lhs, rhs, restrict, 'operands must have the same type');
+      }
       return { argTypes: [lhs, rhs], returnType: lhs };
     }
 
     // scalar × composite
-    const [scalar, composite] = lhsC ? [rhs, lhs] : [lhs, rhs];
+    const scalar = lhsC ? rhs : lhs;
+    const composite = lhsC ? lhs : rhs;
     const unified = unify([scalar], [getPrimitive(composite)]);
     if (!unified) {
-      return fail(`scalar not convertible to ${getPrimitive(composite).type}`);
+      return signatureFail(
+        lhs,
+        rhs,
+        restrict,
+        `scalar not convertible to ${getPrimitive(composite).type}`,
+      );
     }
     return {
       argTypes: lhsC ? [lhs, unified[0]] : [unified[0], rhs],

@@ -76,3 +76,18 @@ export const mathToStd = new Map<AnyFn, DualFn<AnyFn>>([
 // deferring the array creation lets us handle console mocks
 export const supportedLogOps = () =>
   [console.log, console.debug, console.info, console.warn, console.error, console.clear] as const;
+
+/**
+ * Same as `supportedLogOps().includes(fn)`, without building the list for every call in a
+ * shader. The `console` methods are looked up each time, since they can be replaced.
+ */
+export function isSupportedLogOp(fn: unknown): boolean {
+  return (
+    fn === console.log ||
+    fn === console.debug ||
+    fn === console.info ||
+    fn === console.warn ||
+    fn === console.error ||
+    fn === console.clear
+  );
+}

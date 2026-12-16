@@ -66,7 +66,7 @@ import { isGenericFn } from '../core/function/tgpuFn.ts';
 import { rawTextMatches } from '../core/function/rawFnParts.ts';
 import type { AnyFn } from '../core/function/fnTypes.ts';
 import { AutoStruct } from '../data/autoStruct.ts';
-import { mathToStd, supportedLogOps } from './jsPolyfills.ts';
+import { isSupportedLogOp, mathToStd } from './jsPolyfills.ts';
 import type { ExternalMap } from '../core/resolve/externals.ts';
 import * as forOfUtils from './forOfUtils.ts';
 import { isTgpuRange } from '../std/range.ts';
@@ -560,7 +560,7 @@ export class WgslGenerator implements ShaderGenerator {
   public call(_callee: AnyFn, args: readonly Snippet[], calleeSnippet?: Snippet): Snippet {
     const callee = mathToStd.get(_callee) ?? _callee;
 
-    if (supportedLogOps().includes(callee)) {
+    if (isSupportedLogOp(callee)) {
       return this._generateLog(callee, args);
     }
 

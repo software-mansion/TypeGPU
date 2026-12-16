@@ -5,11 +5,12 @@ import {
   snip,
   type Snippet,
 } from '../../data/snippet.ts';
-import { type BaseData, isPtr } from '../../data/wgslTypes.ts';
+import type { BaseData } from '../../data/wgslTypes.ts';
 import { setName } from '../../shared/meta.ts';
 import { $gpuCallable } from '../../shared/symbols.ts';
 import { tryConvertSnippet } from '../../tgsl/conversion.ts';
-import { asComptime, type DualFn, NormalState, type ResolutionCtx } from '../../types.ts';
+import { type DualFn, NormalState, type ResolutionCtx } from '../../types.ts';
+import { anySideEffects, argDataTypes, comptimeValues } from './dualImpl.ts';
 import type { AnyFn } from './fnTypes.ts';
 
 type MapValueToDataType<T> = { [K in keyof T]: BaseData };
@@ -35,46 +36,36 @@ export function callableSchema<T extends AnyFn>(options: CallableSchemaOptions<T
   setName(impl, options.name);
   impl.toString = () => options.name;
   impl[$gpuCallable] = (ctx, args) => {
-    const argTypes = options.argTypes(
-      ...(args.map((s) => {
-        // Dereference implicit pointers
-        if (isPtr(s.dataType) && s.dataType.implicit) {
-          return s.dataType.inner;
-        }
-        return s.dataType;
-      }) as MapValueToDataType<Parameters<T>>),
-    );
+    const argTypes = options.argTypes(...(argDataTypes(args) as MapValueToDataType<Parameters<T>>));
 
-    const converted = args.map((s, idx) => {
-      const argType = argTypes[idx];
+    const converted: Snippet[] = [];
+    for (let i = 0; i < args.length; i++) {
+      const argType = argTypes[i];
       if (!argType) {
         throw new Error('Function called with invalid arguments');
       }
-      return tryConvertSnippet(ctx, s, argType, false);
-    }) as MapValueToSnippet<Parameters<T>>;
+      converted.push(tryConvertSnippet(ctx, args[i] as Snippet, argType, false));
+    }
 
-    let result: Snippet;
-    const comptimeArgs = converted.map((s) => asComptime(s));
-    if (comptimeArgs.every((s) => s !== undefined)) {
+    const possibleSideEffects = anySideEffects(args);
+    const comptimeArgs = comptimeValues(converted);
+    if (comptimeArgs) {
       ctx.pushMode(new NormalState());
       try {
-        result = snip(
-          options.normalImpl(...(comptimeArgs.map((s) => s.value) as never[])),
+        return snip(
+          options.normalImpl(...(comptimeArgs as never[])),
           options.schema(),
           // Functions give up ownership of their return value
           /* origin */ 'constant',
+          possibleSideEffects,
         );
       } finally {
         ctx.popMode('normal');
       }
-    } else {
-      result = options.codegenImpl(ctx, converted);
     }
 
-    if (!args.some((a) => a.possibleSideEffects)) {
-      return noSideEffects(result);
-    }
-    return result;
+    const result = options.codegenImpl(ctx, converted as MapValueToSnippet<Parameters<T>>);
+    return result.possibleSideEffects && !possibleSideEffects ? noSideEffects(result) : result;
   };
 
   return impl;

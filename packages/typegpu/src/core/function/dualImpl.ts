@@ -1,4 +1,4 @@
-import { type MapValueToSnippet, rsnip, snip } from '../../data/snippet.ts';
+import { type MapValueToSnippet, rsnip, snip, type Snippet } from '../../data/snippet.ts';
 import { setName } from '../../shared/meta.ts';
 import { $gpuCallable, $gpuCallableStrictSignature } from '../../shared/symbols.ts';
 import { tryConvertSnippet } from '../../tgsl/conversion.ts';
@@ -84,35 +84,31 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
       return typeof options.signature !== 'function' ? options.signature : undefined;
     },
   });
+  // Plain loops instead of `.map`, every operator and std function in a shader goes through here
   impl[$gpuCallable] = (ctx, args) => {
     const { argTypes, returnType } =
       typeof options.signature === 'function'
-        ? options.signature(
-            ...(args.map((s) => {
-              // Dereference implicit pointers
-              if (isPtr(s.dataType) && s.dataType.implicit) {
-                return s.dataType.inner;
-              }
-              return s.dataType;
-            }) as MapValueToDataType<Parameters<T>>),
-          )
+        ? options.signature(...(argDataTypes(args) as MapValueToDataType<Parameters<T>>))
         : options.signature;
 
-    const converted = args.map((s, idx) => {
-      const argType = argTypes[idx];
+    const converted: Snippet[] = [];
+    for (let i = 0; i < args.length; i++) {
+      const argType = argTypes[i];
       if (!argType) {
         throw new Error('Function called with invalid arguments');
       }
-      return tryConvertSnippet(ctx, s, argType, !options.ignoreImplicitCastWarning);
-    }) as MapValueToSnippet<Parameters<T>>;
+      converted.push(
+        tryConvertSnippet(ctx, args[i] as Snippet, argType, !options.ignoreImplicitCastWarning),
+      );
+    }
 
     if (!options.noComptime && typeof options.normalImpl === 'function') {
-      const comptimeArgs = converted.map((s) => asComptime(s));
-      if (comptimeArgs.every((s) => s !== undefined)) {
+      const comptimeArgs = comptimeValues(converted);
+      if (comptimeArgs) {
         ctx.pushMode(new NormalState());
         try {
           return snip(
-            options.normalImpl(...(comptimeArgs.map((s) => s.value) as never[])),
+            options.normalImpl(...(comptimeArgs as never[])),
             returnType,
             // Functions give up ownership of their return value
             /* origin */ 'constant',
@@ -131,14 +127,14 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
       }
     }
 
-    const possibleSideEffects = options.sideEffects || args.some((a) => a.possibleSideEffects);
+    const possibleSideEffects = options.sideEffects || anySideEffects(args);
 
     const concreteReturnType = concretize(returnType);
     const { codegenImpl } = options;
     return rsnip(
       typeof codegenImpl === 'string'
         ? builtinCall(ctx, codegenImpl, converted, concreteReturnType)
-        : codegenImpl(ctx, converted, concreteReturnType),
+        : codegenImpl(ctx, converted as MapValueToSnippet<Parameters<T>>, concreteReturnType),
       concreteReturnType,
       // Functions give up ownership of their return value
       /* origin */ 'runtime',
@@ -147,4 +143,40 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
   };
 
   return impl;
+}
+
+/**
+ * The types of the arguments as the signature sees them, with implicit pointers dereferenced.
+ */
+export function argDataTypes(args: readonly Snippet[]): BaseData[] {
+  const types: BaseData[] = [];
+  for (const arg of args) {
+    const dataType = arg.dataType as BaseData;
+    types.push(isPtr(dataType) && dataType.implicit ? dataType.inner : dataType);
+  }
+  return types;
+}
+
+/**
+ * @returns the comptime-known values of all the arguments, or `undefined` if any isn't known.
+ */
+export function comptimeValues(args: readonly Snippet[]): unknown[] | undefined {
+  const values: unknown[] = [];
+  for (const arg of args) {
+    const known = asComptime(arg);
+    if (known === undefined) {
+      return undefined;
+    }
+    values.push(known.value);
+  }
+  return values;
+}
+
+export function anySideEffects(args: readonly Snippet[]): boolean {
+  for (const arg of args) {
+    if (arg.possibleSideEffects) {
+      return true;
+    }
+  }
+  return false;
 }
