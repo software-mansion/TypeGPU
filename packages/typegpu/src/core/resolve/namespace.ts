@@ -126,6 +126,12 @@ export interface NamespaceOptions {
   names?: 'random' | 'strict' | undefined;
 }
 
+/**
+ * @deprecated Use a linker (`unstable_linker` from `typegpu`). A namespace only returns what a
+ * call was the first to emit, so the caller has to keep track of what's installed where, and
+ * calls that share one don't agree on `@group` and `@binding` numbers. A linker returns a record
+ * for every declaration (its name, its code and what it depends on), and owns those numbers.
+ */
 export function namespace(options?: NamespaceOptions): Namespace {
   const { names = 'strict' } = options ?? {};
   return { [$internal]: { ...generationScope(names)[$internal], sharedNames: sharedNames(names) } };

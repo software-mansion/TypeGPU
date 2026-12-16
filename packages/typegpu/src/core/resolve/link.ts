@@ -497,7 +497,8 @@ class LinkerImpl implements TgpuLinker {
         if (
           allLogs &&
           bindingNodes.has(binding.attribute) &&
-          (binding.resource === allLogs.dataBuffer || binding.resource === allLogs.indexBuffer)
+          (binding.resource === allLogs.dataBuffer.buffer ||
+            binding.resource === allLogs.indexBuffer.buffer)
         ) {
           logs = true;
         }

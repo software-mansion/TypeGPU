@@ -29,12 +29,13 @@ export interface TgpuResolveOptions {
   /**
    * The naming strategy used for generating identifiers for resolved externals and their dependencies.
    *
-   * ## Namespaces
-   * Each call to `tgpu.resolve` uses its own namespace by default, but a
-   * custom namespace can be created with `tgpu['~unstable'].namespace` and passed in.
+   * ## Namespaces (deprecated)
+   * Each call to `tgpu.resolve` names its declarations on its own by default. A namespace
+   * created with `tgpu['~unstable'].namespace` shares names between calls, which then only
+   * return the declarations they were the first to emit.
    *
-   * This allows tracking the behavior of the resolution process, as well as
-   * sharing state between calls to `tgpu.resolve`.
+   * To share names (and `@group`/`@binding` numbers) between several outputs, or to learn the
+   * name and the code of single declarations, use `unstable_link` or `unstable_linker` instead.
    *
    * @default 'strict'
    */

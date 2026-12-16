@@ -615,3 +615,230 @@ describe('tgpu.linker: catalogue', () => {
     `);
   });
 });
+
+describe('tgpu.linker: the rules together', () => {
+  const layoutA = tgpu.bindGroupLayout({ x: { uniform: d.u32 } });
+  const layoutB = tgpu.bindGroupLayout({ z: { uniform: d.u32 } });
+
+  it('describes an item that binds resources, with records for its variables', ({ root }) => {
+    const count = root.createUniform(d.u32).$name('count');
+    const total = tgpu
+      .fn(
+        [],
+        d.u32,
+      )(() => layoutA.$.x + count.$)
+      .$name('total');
+    const linker = unstable_linker();
+    const described = linker.describe([total]);
+
+    expect(described.entry?.name).toBe('total');
+    expect(described.entry?.deps.map((r) => r.code)).toEqual([
+      '@group(1) @binding(0) var<uniform> x: u32;',
+      '@group(0) @binding(0) var<uniform> count: u32;',
+    ]);
+    // The catch-all group comes first, then the layouts in the order they were used
+    expect(described.catchall?.[0]).toBe(0);
+    expect(described.usedBindGroupLayouts[1]).toBe(layoutA);
+    // Asking for the variable alone gives the record the function depends on
+    expect(linker.describe([count]).entry).toBe(described.entry?.deps[1]);
+    validateWgsl(linker.output([total]).code);
+  });
+
+  it('commits the numbers of a nested describe first', () => {
+    const linker = unstable_linker();
+    const inner = tgpu
+      .fn(
+        [],
+        d.u32,
+      )(() => layoutA.$.x)
+      .$name('inner');
+    const nested = tgpu.comptime(() => {
+      linker.describe([inner]);
+      return 0;
+    });
+    const outer = tgpu
+      .fn(
+        [],
+        d.u32,
+      )(() => layoutB.$.z + d.u32(nested()) + inner())
+      .$name('outer');
+
+    const described = linker.describe([outer]);
+    // The outer function reached layoutB first, but the nested request committed layoutA
+    // before the outer one was numbered
+    expect(linker.usedBindGroupLayouts).toEqual([layoutA, layoutB]);
+    expect(linker.records.map((r) => r.name)).toEqual(['x', 'inner', 'z', 'outer']);
+    expect(described.fresh.map((r) => r.name)).toEqual(['z', 'outer']);
+    expect(described.usedBindGroupLayouts).toEqual([layoutA, layoutB]);
+    expect(linker.recordOf(described.fresh[0]?.id as object)?.code).toBe(
+      '@group(1) @binding(0) var<uniform> z: u32;',
+    );
+    validateWgsl(linker.output([outer]).code);
+  });
+
+  it('keeps what a nested describe committed when the outer one fails', () => {
+    const linker = unstable_linker();
+    const inner = tgpu
+      .fn(
+        [],
+        d.u32,
+      )(() => layoutA.$.x)
+      .$name('inner');
+    let fail = true;
+    const nested = tgpu.comptime(() => {
+      linker.describe([inner]);
+      if (fail) throw new Error('nope');
+      return 0;
+    });
+    const outer = tgpu
+      .fn(
+        [],
+        d.u32,
+      )(() => layoutB.$.z + d.u32(nested()))
+      .$name('outer');
+
+    expect(() => linker.describe([outer])).toThrow();
+    expect(linker.records.map((r) => r.name)).toEqual(['x', 'inner']);
+    expect(linker.usedBindGroupLayouts).toEqual([layoutA]);
+    fail = false;
+    expect(linker.describe([outer]).fresh.map((r) => r.name)).toEqual(['z', 'outer']);
+    expect(linker.usedBindGroupLayouts).toEqual([layoutA, layoutB]);
+  });
+
+  it('includes a declaration whose name was asked for during generation', () => {
+    const linker = unstable_linker();
+    const helper = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => 1)
+      .$name('helper');
+    // What a host does to refer to a declaration from its own text: it asks for the name, and
+    // spells it out. No reference in the IR tells that `caller` needs `helper`.
+    const pasted = {
+      get $() {
+        const name = linker.describe([helper]).entry?.name;
+        return tgpu['~unstable'].rawCodeSnippet(`${name}()`, d.f32, 'runtime').$;
+      },
+    };
+    const caller = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => pasted.$ + 1)
+      .$name('caller');
+    const user = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => caller() * 2)
+      .$name('user');
+
+    const described = linker.describe([caller]);
+    expect(described.entry?.deps).toEqual([]);
+    expect(described.roots.map((r) => r.name)).toEqual(['caller', 'helper']);
+    expect(linker.output([caller]).code).toMatchInlineSnapshot(`
+      "fn helper() -> f32 {
+        return 1f;
+      }
+
+      fn caller() -> f32 {
+        return (helper() + 1f);
+      }"
+    `);
+    // `caller` is reused from the cache here, and still brings `helper` along
+    expect(linker.describe([user]).roots.map((r) => r.name)).toEqual(['user', 'helper']);
+    validateWgsl(linker.output([user]).code);
+  });
+
+  it('checks the single immediate for each output, not for the whole link', () => {
+    const a = tgpu['~unstable'].immediateVar(d.f32).$name('a');
+    const b = tgpu['~unstable'].immediateVar(d.f32).$name('b');
+    const readA = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => a.$)
+      .$name('readA');
+    const readB = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => b.$)
+      .$name('readB');
+
+    const linked = unstable_link([readA, readB]);
+    expect(linked.output([readA]).usedImmediate).toBe(a);
+    expect(linked.output([readB]).usedImmediate).toBe(b);
+    // Read off the declarations when the output is asked for by record
+    expect(linked.output(linked.rootsOf(readB)).usedImmediate).toBe(b);
+    expect(() => linked.code).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Cannot use both immediate variables 'a' and 'b' in a single shader. At most one immediate variable is allowed per output.]`,
+    );
+  });
+
+  it('gives complete outputs of a linker that grew over time', ({ root }) => {
+    const first = root.createUniform(d.u32).$name('first');
+    const second = root.createUniform(d.f32).$name('second');
+    const readFirst = tgpu
+      .fn(
+        [],
+        d.u32,
+      )(() => first.$ + layoutA.$.x)
+      .$name('readFirst');
+    const readSecond = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => second.$ + d.f32(readFirst()))
+      .$name('readSecond');
+    const linker = unstable_linker();
+    linker.describe([readFirst]);
+    const before = linker.output([readFirst]);
+    linker.describe([readSecond]);
+    const after = linker.output([readFirst]);
+
+    // The same text, whatever was added to the linker in between
+    expect(after.code).toBe(before.code);
+    expect(after.declarations).toEqual(before.declarations);
+    expect(linker.output([readSecond]).code).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> first: u32;
+
+      @group(1) @binding(0) var<uniform> x: u32;
+
+      fn readFirst() -> u32 {
+        return (first + x);
+      }
+
+      @group(0) @binding(1) var<uniform> second: f32;
+
+      fn readSecond() -> f32 {
+        return (second + f32(readFirst()));
+      }"
+    `);
+    // The catch-all group of an output is the linker's, with everything committed so far
+    expect(after.catchall).toBe(linker.catchall);
+    expect(Object.keys(linker.catchall?.[1].layout.entries ?? {})).toEqual(['0', '1']);
+    validateWgsl(linker.output([readSecond]).code);
+  });
+
+  it('reports the log resources of an output that is asked for by record', ({ root }) => {
+    const logging = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      console.log(d.u32(7));
+    });
+    const quiet = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      const x = d.u32(7);
+    });
+    const loud = root.createComputePipeline({ compute: logging });
+    const silent = root.createComputePipeline({ compute: quiet });
+    const linked = unstable_link([loud, silent]);
+
+    const [a, b] = linked.entryPoints;
+    expect(linked.output([loud]).logResources).toBeDefined();
+    expect(linked.output([silent]).logResources).toBeUndefined();
+    expect(linked.output([a?.record as DeclarationRecord]).logResources).toBeDefined();
+    expect(linked.output([b?.record as DeclarationRecord]).logResources).toBeUndefined();
+  });
+});

@@ -591,11 +591,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   get logResources(): LogResources | undefined {
-    return this.logResourcesFor(this.#topProbeFrame);
-  }
-
-  logResourcesFor(probes: ProbeSets): LogResources | undefined {
-    return this.#logGenerator.resourcesFor(probes.get(logUseProbe));
+    return this.#logGenerator.resourcesFor(this.#topProbeFrame.get(logUseProbe));
   }
 
   /**
