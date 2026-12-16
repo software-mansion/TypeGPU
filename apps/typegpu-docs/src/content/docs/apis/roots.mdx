@@ -142,11 +142,14 @@ Device limits can be raised the same way, with `requiredLimits` in the `device` 
 
 After `tgpu.init()` resolves, you can check which features are enabled using the `enabledFeatures` property on the root object:
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
 if (root.enabledFeatures.has('timestamp-query')) {
   console.log('Timestamp queries are available');
 }
-if (root.enabledFeatures.has('subgroup-operations')) {
+if (root.enabledFeatures.has('subgroups')) {
   console.log('Subgroup operations are enabled');
 }
 ```
@@ -190,7 +193,9 @@ When designing an architecture from scratch with TypeGPU in mind, passing a `roo
 
 You can copy and paste the utility below that implements a basic global cache for roots.
 
-```ts
+```ts twoslash
+import { tgpu, type TgpuRoot } from 'typegpu';
+// ---cut---
 // roots.ts
 
 const deviceToRootMap = new WeakMap<GPUDevice, TgpuRoot>();
