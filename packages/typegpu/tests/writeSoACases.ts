@@ -186,6 +186,34 @@ export function writeSoACases(mode: string) {
       expect(host.filter((b) => b !== 0xee).length).toBeGreaterThan(stride);
     });
 
+    it('writes from a startOffset with a column that ends mid-element', ({ root, device }) => {
+      const { schema, rows, columns } = dataFor(
+        layouts['many runs per element'] as Record<string, Field>,
+        40,
+      );
+      const stride = d.sizeOf(schema) / 40;
+      const asStructs = root.createBuffer(schema);
+      root.unwrap(asStructs);
+      asStructs.write(rows);
+      const expected = uploaded(device, asStructs);
+      const part = root.createBuffer(schema);
+      root.unwrap(part);
+      new Uint8Array(part.arrayBuffer).fill(0xee);
+      const points = (columns.points as Float32Array).subarray(4 * 36, 38 * 36 + 10);
+      common.writeSoA(
+        part,
+        { points, w: (columns.w as Float32Array).subarray(4) },
+        { startOffset: 4 * stride, endOffset: 40 * stride },
+      );
+      const host = new Uint8Array(part.arrayBuffer);
+      expect(host.every((b, i) => (i >= 4 * stride && b === expected[i]) || b === 0xee)).toBe(true);
+      expect(host.subarray(0, 4 * stride).every((b) => b === 0xee)).toBe(true);
+      const words = new Float32Array(part.arrayBuffer);
+      expect(words[(38 * stride + 48) / 4]).toBe((columns.points as Float32Array)[38 * 36 + 9]);
+      expect(words[(39 * stride + 192) / 4]).toBe((columns.w as Float32Array)[39]);
+      expect(host.subarray(39 * stride, 39 * stride + 192).every((b) => b === 0xee)).toBe(true);
+    });
+
     it('stops at an endOffset inside an element, like buffer.write', ({ root, device }) => {
       const { schema, rows, columns } = dataFor(
         { a: 'u32', b: { vec: 3, of: 'f32' }, c: 'u32' },
@@ -252,6 +280,15 @@ export function writeSoACases(mode: string) {
         common.writeSoA(buffer, { id: new Uint32Array(2), position: new Float32Array(6) }),
       ).toThrowErrorMatchingInlineSnapshot(
         `[Error: Field 'id' does not fit in the 16 bytes of the buffer]`,
+      );
+      expect(() =>
+        common.writeSoA(
+          buffer,
+          { id: new Uint32Array([7]), position: new Float32Array([42]) },
+          { endOffset: 32 },
+        ),
+      ).toThrowErrorMatchingInlineSnapshot(
+        `[Error: Field 'position' does not fit in the 16 bytes of the buffer]`,
       );
       expect(new Uint8Array(buffer.arrayBuffer)).toStrictEqual(before);
     });

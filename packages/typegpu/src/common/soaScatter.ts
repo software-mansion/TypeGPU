@@ -215,10 +215,13 @@ export function scatterSoA(
       dstBase,
       unit,
     };
-    if (
-      write.count > 0 &&
-      dstBase + (write.count - 1) * elementStride + field.span > target.byteLength
-    ) {
+    let end = write.count > 0 ? dstBase + (write.count - 1) * elementStride + field.span : 0;
+    if (write.count < elementCount) {
+      forEachPiece(write, write.count, elementStride, (_, t, len) => {
+        end = Math.max(end, t + len);
+      });
+    }
+    if (end > target.byteLength) {
       throw new Error(
         `Field '${field.key}' does not fit in the ${target.byteLength} bytes of the buffer`,
       );
