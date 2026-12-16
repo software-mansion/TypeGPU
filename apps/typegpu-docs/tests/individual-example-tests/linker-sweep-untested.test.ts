@@ -41,6 +41,7 @@ const untested = [
   'tests/prefix-scan',
   'tests/prng-cpu-gpu',
   'tests/sdf-docs-examples',
+  'tests/sort',
   'tests/texture-compose',
   'tests/texture-mipmaps',
   'tests/texture-write-3d',
