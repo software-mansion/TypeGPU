@@ -19,6 +19,7 @@ import {
 // Public API
 // ----------
 
+/*#__NO_SIDE_EFFECTS__*/
 export function lazy<T>(compute: () => T): TgpuLazy<T> {
   if (getResolutionCtx()) {
     throw new Error('Cannot create tgpu.lazy objects during shader resolution.');

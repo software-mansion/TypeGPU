@@ -122,6 +122,7 @@ export function fn<Args extends BaseData[] | [], Return extends BaseData>(
 
 export function fn<T extends AnyFn>(inner: T): TgpuGenericFn<T>;
 
+/*#__NO_SIDE_EFFECTS__*/
 export function fn<Args extends BaseData[] | [], Return extends BaseData = Void>(
   argTypesOrCallback: Args | AnyFn,
   returnType?: Return,

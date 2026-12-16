@@ -135,6 +135,19 @@ async function renderLoop() {
 
 The `querySet.available` property returns `true` once the last resolve has completed.
 
+### Resolving into your own encoder
+
+`querySet.resolve(encoder)` records the resolve into a [command encoder](/TypeGPU/apis/pipelines/#command-encoders-and-passes) instead of submitting it on its own, so it lands in the same command buffer as the passes it measures. Submit the encoder before calling `read()`:
+
+```ts
+const encoder = root.createCommandEncoder();
+// ...passes that write timestamps...
+querySet.resolve(encoder);
+encoder.submit();
+
+const timestamps: bigint[] = await querySet.read();
+```
+
 ## Combining `TgpuQuerySet` with performance callbacks
 
 You can use a custom query set and still attach a performance callback. TypeGPU will write to the indices you specify, then resolve and read the full set for the callback:

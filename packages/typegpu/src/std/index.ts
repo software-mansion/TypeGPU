@@ -119,6 +119,8 @@ export {
   atomicMin,
   atomicOr,
   atomicStore,
+  atomicStoreMax,
+  atomicStoreMin,
   atomicSub,
   atomicXor,
   // synchronization
