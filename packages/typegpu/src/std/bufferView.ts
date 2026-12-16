@@ -29,7 +29,7 @@ import { exprOf } from '../tgsl/irBuilders.ts';
 import { asComptime, type DualFn } from '../types.ts';
 import * as wgsir from '../wgsir/index.ts';
 import { stringifyType } from '../wgsir/flattenWgsl.ts';
-import { pointerBuiltin } from './codegen.ts';
+import { addressOfArg, pointerBuiltin } from './codegen.ts';
 
 // ----------
 // Public API
@@ -143,23 +143,15 @@ function createBufferViewFn(name: ViewFnName) {
     const size = sizeArg && tryConvertSnippet(ctx, sizeArg, indexTypeOf(sizeArg));
     assertViewFits(name, typeName, schema, buffer.dataType, offset, size);
 
-    // Raw code, because builtin calls can't have template arguments other than `bitcast`'s
-    // (which is the type of the call). The pointer argument is spelled `&x`, see `addressOfArg`.
-    const parts: (string | wgsir.Node)[] = [
-      `${name}<`,
-      typeNode,
-      '>(&',
-      exprOf(ctx, buffer),
-      ', ',
-      exprOf(ctx, offset),
-    ];
+    // The template argument (the viewed type) is what the resulting pointer points to, so it's
+    // not an operand of the call (see `builtinCallKind`)
+    const args: wgsir.Expr[] = [addressOfArg(ctx, buffer), exprOf(ctx, offset)];
     if (size) {
-      parts.push(', ', exprOf(ctx, size));
+      args.push(exprOf(ctx, size));
     }
-    parts.push(')');
 
     return rsnip(
-      [wgsir.rawExprKind, typeNodeOf(ptrType), parts],
+      [wgsir.builtinCallKind, typeNodeOf(ptrType), name, args],
       ptrType,
       buffer.origin,
       buffer.possibleSideEffects || offset.possibleSideEffects || !!size?.possibleSideEffects,

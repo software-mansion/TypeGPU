@@ -2297,8 +2297,8 @@ function singleStatementOf(statement: ResolvedStatement): wgsir.Stmt | undefined
 /**
  * Calls (and raw code) are valid expression statements as they are. A reference to a global
  * declaration (e.g. `layout.$.foo;`, or `declaration.$;` of `tgpu.declare`) only makes the
- * function depend on it. Anything else is printed followed by a `;`, as it always was, even
- * though WGSL doesn't allow most of them (e.g. `array<i32, 1>()[0i];`).
+ * function depend on it. Anything else becomes an expression statement, printed followed by a
+ * `;` as it always was, even though WGSL doesn't allow most of them (e.g. `array<i32, 1>()[0i];`).
  */
 function expressionStatementOf(node: wgsir.Node): wgsir.Stmt {
   const kind = wgsir.kindOf(node);
@@ -2319,7 +2319,7 @@ function expressionStatementOf(node: wgsir.Node): wgsir.Stmt {
   ) {
     return [wgsir.useKind, node as wgsir.GlobalDecl];
   }
-  return [wgsir.rawStmtKind, [node, ';']];
+  return [wgsir.exprStmtKind, node as wgsir.Expr];
 }
 
 function isBareReturn(node: wgsir.Stmt | undefined): boolean {

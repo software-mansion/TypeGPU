@@ -173,6 +173,11 @@ function leafSetter(type: wgsir.TypeNode, offset: number): UniformSetter {
   }
 
   const size = wgsir.isVectorType(type) ? type[0] - wgsir.vec2Kind + 2 : 1;
+  if (size === 1) {
+    const view = scalar === wgsir.f32 ? Float32Array : scalar === wgsir.i32 ? Int32Array : Uint32Array;
+    const method = scalar === wgsir.f32 ? 'uniform1f' : scalar === wgsir.i32 ? 'uniform1i' : 'uniform1ui';
+    return (gl, location, data) => gl[method](location, new view(data, offset, 1)[0]!);
+  }
   if (scalar === wgsir.f32) {
     const method = (['uniform1fv', 'uniform2fv', 'uniform3fv', 'uniform4fv'] as const)[size - 1]!;
     return (gl, location, data) => gl[method](location, new Float32Array(data, offset, size));

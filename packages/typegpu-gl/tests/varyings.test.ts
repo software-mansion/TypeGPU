@@ -1,16 +1,15 @@
 import { describe, expect, vi } from 'vitest';
 import { tgpu, d } from 'typegpu';
-import { dualGlOptions, initWithGL } from '@typegpu/gl';
+import { initWithGL } from '@typegpu/gl';
+import { resolveGlsl } from './utils/glslCompiler.ts';
 import { it } from './utils/extendedTest.ts';
 
 function resolveBothStages(
   vertex: Parameters<typeof tgpu.resolve>[0][number],
   fragment: Parameters<typeof tgpu.resolve>[0][number],
 ) {
-  return {
-    vertex: resolveGlsl([vertex, fragment]).vertex,
-    fragment: resolveGlsl([vertex, fragment]).fragment,
-  };
+  const { vertex: vertexCode, fragment: fragmentCode } = resolveGlsl([vertex, fragment]);
+  return { vertex: vertexCode, fragment: fragmentCode };
 }
 
 describe('GlslGenerator - varying interpolation qualifiers', () => {

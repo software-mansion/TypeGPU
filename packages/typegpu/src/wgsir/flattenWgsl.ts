@@ -384,6 +384,10 @@ function isDeferred(expr: wgsir.Expr): boolean {
     node[0] === wgsir.addressOfKind ||
     node[0] === wgsir.derefKind
   ) {
+    if (node[0] === wgsir.addressOfKind && node[3] === true) {
+      // Bare pointers were spelled out by the standard library on the spot (`&${value}`)
+      return false;
+    }
     node = node[2] as wgsir.Expr;
   }
   const kind = node[0];
@@ -813,7 +817,12 @@ class WgslFlattener {
       }
 
       case wgsir.commentKind:
-        return `${pre}// ${statement[1]}`;
+        return statement[2] === true
+          ? `${pre}/* ${statement[1]} */;`
+          : `${pre}// ${statement[1]}`;
+
+      case wgsir.exprStmtKind:
+        return `${pre}${this.expr(statement[1])};`;
 
       case wgsir.useKind:
         this.nameOf(statement[1]);
@@ -896,7 +905,9 @@ class WgslFlattener {
 
       case wgsir.unaryKind:
         // `-` and `!` used to be std functions, `~` was the only operator printed as is
-        return expr[2] === '~' ? `~${this.expr(expr[3])}` : `${expr[2]}(${this.expr(expr[3])})`;
+        return expr[2] === '~' || expr[4] === true
+          ? `${expr[2]}${this.expr(expr[3])}`
+          : `${expr[2]}(${this.expr(expr[3])})`;
 
       case wgsir.binaryKind: {
         const op = expr[2];
@@ -917,7 +928,11 @@ class WgslFlattener {
 
       case wgsir.builtinCallKind:
         return this.#withArgs(
-          expr[2] === 'bitcast' ? `bitcast<${typeName(expr[1], this)}>` : expr[2],
+          expr[2] === 'bitcast'
+            ? `bitcast<${typeName(expr[1], this)}>`
+            : expr[2] === 'bufferView' || expr[2] === 'bufferArrayView'
+              ? `${expr[2]}<${typeName((expr[1] as wgsir.PtrTypeNode)[2], this)}>`
+              : expr[2],
           expr[3],
         );
 
@@ -935,7 +950,7 @@ class WgslFlattener {
       }
 
       case wgsir.addressOfKind:
-        return `(&${this.expr(expr[2])})`;
+        return expr[3] === true ? `&${this.expr(expr[2])}` : `(&${this.expr(expr[2])})`;
 
       case wgsir.derefKind:
         return `(*${this.expr(expr[2])})`;

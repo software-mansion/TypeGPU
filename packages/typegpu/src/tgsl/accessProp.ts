@@ -62,12 +62,13 @@ export function accessProp(target: Snippet, propName: string): Snippet | undefin
       // origin doesn't tell us the address space (e.g. arrays reached through a pointer argument)
       const ptrType =
         createPtrFromOrigin(target.origin, target.dataType) ?? ptrStorage(target.dataType);
-      // Raw instead of an `addressOfKind` node, because those are spelled `(&x)`, and pointer
-      // arguments of builtins never had the parentheses (same as `addressOfArg` in std)
-      const addressOf: wgsir.RawExprNode = [
-        wgsir.rawExprKind,
+      // Bare, because this pointer argument was never spelled with parentheses, unlike the one
+      // made for `std.arrayLength(arr)` (same as `addressOfArg` in std)
+      const addressOf: wgsir.AddressOfNode = [
+        wgsir.addressOfKind,
         typeNodeOf(ptrType),
-        ['&', exprOf(ctx, target)],
+        exprOf(ctx, target),
+        true,
       ];
       return rsnip(
         [wgsir.builtinCallKind, wgsir.u32, 'arrayLength', [addressOf]],

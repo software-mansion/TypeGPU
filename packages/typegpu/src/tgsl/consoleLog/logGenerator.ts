@@ -39,9 +39,9 @@ const defaultOptions: Required<LogGeneratorOptions> = {
   messagePrefix: ' GPU ',
 };
 
-// Kept as a raw expression statement, so that the generated code shows where the log was
+// A comment, so that the generated code shows where the log was
 const fallbackSnippet = rsnip(
-  [wgsir.rawExprKind, wgsir.voidType, ['/* console.log() */']],
+  [wgsir.commentKind, 'console.log()', true],
   Void,
   /* origin */ 'runtime',
 );
@@ -50,8 +50,8 @@ export class LogGeneratorNullImpl implements LogGenerator {
   get logResources(): undefined {
     return undefined;
   }
-  generateLog(): Snippet {
-    if (DEV) {
+  generateLog(ctx: ResolutionCtx): Snippet {
+    if (DEV && ctx.languageKey === 'wgsl') {
       logger.warn('fallback', "'console.log' is only supported when resolving pipelines.");
     }
     return fallbackSnippet;

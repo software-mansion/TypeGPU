@@ -48,15 +48,15 @@ export function variadicBuiltin(name: string) {
  * `&value` passed to a builtin that takes a pointer (atomics, `bufferLength`, ...). If `value`
  * is already a pointer, it gets dereferenced first, which spells it `&(*p)`.
  *
- * This is raw code and not an `addressOfKind` node only because those are spelled with
- * parentheses (`(&x)`), and these arguments never had them.
+ * The node is marked as bare, because these arguments were never spelled with parentheses,
+ * unlike other pointers (`(&x)`).
  */
-export function addressOfArg(ctx: ResolutionCtx, value: Snippet): wgsir.RawExprNode {
+export function addressOfArg(ctx: ResolutionCtx, value: Snippet): wgsir.AddressOfNode {
   const ptrType = isPtr(value.dataType)
     ? value.dataType
     : (createPtrFromOrigin(value.origin, value.dataType as StorableData) ??
       ptrFn(value.dataType as StorableData));
-  return [wgsir.rawExprKind, typeNodeOf(ptrType), ['&', exprOf(ctx, derefSnippet(value))]];
+  return [wgsir.addressOfKind, typeNodeOf(ptrType), exprOf(ctx, derefSnippet(value)), true];
 }
 
 /**

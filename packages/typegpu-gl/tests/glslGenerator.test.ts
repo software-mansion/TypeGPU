@@ -1,51 +1,16 @@
 import { describe, expect, vi } from 'vitest';
 import { tgpu, d, std } from 'typegpu';
 import { glOptions, initWithGL } from '@typegpu/gl';
-import { resolveGlsl } from './utils/glslCompiler.ts';
-import { translateWgslTypeToGlsl } from '../src/glslGenerator.ts';
+import { resolveGlsl, skipGlslCompilation } from './utils/glslCompiler.ts';
 import { it } from './utils/extendedTest.ts';
 
-describe('translateWgslTypeToGlsl', () => {
-  it('translates scalar types', () => {
-    expect(translateWgslTypeToGlsl('f32')).toBe('float');
-    expect(translateWgslTypeToGlsl('u32')).toBe('uint');
-    expect(translateWgslTypeToGlsl('i32')).toBe('int');
-    expect(translateWgslTypeToGlsl('bool')).toBe('bool');
-  });
+describe('GLSL type names', () => {
+  it('spells out scalar, vector and matrix types', () => {
+    const types = tgpu.fn([d.f32, d.u32, d.i32, d.bool, d.vec2f, d.vec3u, d.vec4i, d.vec2b, d.mat2x2f, d.mat3x3f, d.mat4x4f])(
+      () => {},
+    );
 
-  it('translates float vector types', () => {
-    expect(translateWgslTypeToGlsl('vec2f')).toBe('vec2');
-    expect(translateWgslTypeToGlsl('vec3f')).toBe('vec3');
-    expect(translateWgslTypeToGlsl('vec4f')).toBe('vec4');
-  });
-
-  it('translates uint vector types', () => {
-    expect(translateWgslTypeToGlsl('vec2u')).toBe('uvec2');
-    expect(translateWgslTypeToGlsl('vec3u')).toBe('uvec3');
-    expect(translateWgslTypeToGlsl('vec4u')).toBe('uvec4');
-  });
-
-  it('translates int vector types', () => {
-    expect(translateWgslTypeToGlsl('vec2i')).toBe('ivec2');
-    expect(translateWgslTypeToGlsl('vec3i')).toBe('ivec3');
-    expect(translateWgslTypeToGlsl('vec4i')).toBe('ivec4');
-  });
-
-  it('translates bool vector types', () => {
-    expect(translateWgslTypeToGlsl('vec2<bool>')).toBe('bvec2');
-    expect(translateWgslTypeToGlsl('vec3<bool>')).toBe('bvec3');
-    expect(translateWgslTypeToGlsl('vec4<bool>')).toBe('bvec4');
-  });
-
-  it('translates matrix types', () => {
-    expect(translateWgslTypeToGlsl('mat2x2f')).toBe('mat2');
-    expect(translateWgslTypeToGlsl('mat3x3f')).toBe('mat3');
-    expect(translateWgslTypeToGlsl('mat4x4f')).toBe('mat4');
-  });
-
-  it('returns unknown types unchanged', () => {
-    expect(translateWgslTypeToGlsl('MyStruct')).toBe('MyStruct');
-    expect(translateWgslTypeToGlsl('unknown_type')).toBe('unknown_type');
+    expect(tgpu.resolve([types], glOptions())).toMatchInlineSnapshot(`"void types(float _arg_0, uint _arg_1, int _arg_2, bool _arg_3, vec2 _arg_4, uvec3 _arg_5, ivec4 _arg_6, bvec2 _arg_7, mat2 _arg_8, mat3 _arg_9, mat4 _arg_10) {}"`);
   });
 });
 
@@ -418,6 +383,8 @@ describe('GlslGenerator - standard function calls', () => {
   });
 
   it('translates textureLoad() to texelFetch()', () => {
+    // The texture is a raw snippet, declared outside of the generated code
+    skipGlslCompilation();
     const texture = tgpu['~unstable'].rawCodeSnippet('palette', d.texture2d(), 'handle');
 
     function loadTexel() {
@@ -433,6 +400,8 @@ describe('GlslGenerator - standard function calls', () => {
   });
 
   it('translates textureSample() to texture() with the combined sampler', () => {
+    // The texture is a raw snippet, declared outside of the generated code
+    skipGlslCompilation();
     const texture = tgpu['~unstable'].rawCodeSnippet('palette', d.texture2d(), 'handle');
     const sampler = tgpu['~unstable'].rawCodeSnippet('paletteSampler', d.sampler(), 'handle');
 
@@ -449,6 +418,8 @@ describe('GlslGenerator - standard function calls', () => {
   });
 
   it('combines coordinates and array index when sampling a 2d-array texture', () => {
+    // The texture is a raw snippet, declared outside of the generated code
+    skipGlslCompilation();
     const texture = tgpu['~unstable'].rawCodeSnippet('palette', d.texture2dArray(), 'handle');
     const sampler = tgpu['~unstable'].rawCodeSnippet('paletteSampler', d.sampler(), 'handle');
 
@@ -467,6 +438,8 @@ describe('GlslGenerator - standard function calls', () => {
   });
 
   it('preserves bias and offset when sampling a 2d-array texture', () => {
+    // The texture is a raw snippet, declared outside of the generated code
+    skipGlslCompilation();
     const texture = tgpu['~unstable'].rawCodeSnippet('palette', d.texture2dArray(), 'handle');
     const sampler = tgpu['~unstable'].rawCodeSnippet('paletteSampler', d.sampler(), 'handle');
 
@@ -490,6 +463,8 @@ describe('GlslGenerator - standard function calls', () => {
   });
 
   it('preserves level and offset when sampling a 2d-array texture', () => {
+    // The texture is a raw snippet, declared outside of the generated code
+    skipGlslCompilation();
     const texture = tgpu['~unstable'].rawCodeSnippet('palette', d.texture2dArray(), 'handle');
     const sampler = tgpu['~unstable'].rawCodeSnippet('paletteSampler', d.sampler(), 'handle');
 
@@ -1178,7 +1153,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       };
     });
 
-    expect(tgpu.resolve([vertFn], dualGlOptions().vertex)).toMatchInlineSnapshot(`
+    expect(resolveGlsl([vertFn]).vertex).toMatchInlineSnapshot(`
       "out vec2 vary_uv;
 
       void main() {
@@ -1218,7 +1193,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       };
     });
 
-    void tgpu.resolve([vertFn], dualGlOptions().vertex);
+    void resolveGlsl([vertFn]).vertex;
 
     expect(consoleLogSpy.mock.calls).toEqual([['fieldY'], ['fieldX']]);
   });
@@ -1259,7 +1234,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       };
     });
 
-    const result = tgpu.resolve([vertFn], dualGlOptions().vertex);
+    const result = resolveGlsl([vertFn]).vertex;
 
     expect(result).not.toContain('extra');
     expect(consoleLogSpy.mock.calls).toEqual([
@@ -1293,7 +1268,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       };
     });
 
-    void tgpu.resolve([vertFn], dualGlOptions().vertex);
+    void resolveGlsl([vertFn]).vertex;
 
     expect(warnSpy.mock.calls[0]).toMatchInlineSnapshot(`
       [
@@ -1318,7 +1293,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       };
     });
 
-    void tgpu.resolve([vertFn], dualGlOptions().vertex);
+    void resolveGlsl([vertFn]).vertex;
 
     expect(warnSpy).not.toHaveBeenCalled();
   });
@@ -1358,7 +1333,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       };
     });
 
-    void tgpu.resolve([vertFn], dualGlOptions().vertex);
+    void resolveGlsl([vertFn]).vertex;
 
     expect(consoleLogSpy.mock.calls).toEqual([['key1'], ['field1'], ['key2'], ['field2']]);
   });
@@ -1381,7 +1356,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       };
     });
 
-    expect(() => tgpu.resolve([vertFn], dualGlOptions().vertex))
+    expect(() => resolveGlsl([vertFn]).vertex)
       .toThrowErrorMatchingInlineSnapshot(`
         [Error: Resolution of the following tree failed:
         - <root>
@@ -1422,7 +1397,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       };
     });
 
-    expect(tgpu.resolve([vertFn], dualGlOptions().vertex)).toMatchInlineSnapshot(`
+    expect(resolveGlsl([vertFn]).vertex).toMatchInlineSnapshot(`
       "uint state;
 
       uint secondImpure() {

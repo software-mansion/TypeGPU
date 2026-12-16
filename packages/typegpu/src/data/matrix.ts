@@ -613,8 +613,8 @@ function components(
 function trig(ctx: ResolutionCtx, a: Snippet): [wgsir.Expr, wgsir.Expr, wgsir.Expr] {
   const cos = builtinCall(ctx, 'cos', [a], f32);
   const sin = builtinCall(ctx, 'sin', [a], f32);
-  // Not a unary node, those are spelled `-(x)`, and these matrices always had `-sin(a)` in them
-  const negSin: wgsir.RawExprNode = [wgsir.rawExprKind, wgsir.f32, ['-', sin]];
+  // Bare, because these matrices always had `-sin(a)` in them, not `-(sin(a))`
+  const negSin: wgsir.UnaryNode = [wgsir.unaryKind, wgsir.f32, '-', sin, true];
   return [cos, sin, negSin];
 }
 

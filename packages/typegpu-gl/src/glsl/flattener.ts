@@ -10,6 +10,7 @@ import {
   type FlattenedDeclaration,
   type FlattenState,
 } from 'typegpu/~internal';
+import { DEV } from '../env.ts';
 import { WebGLFallbackUnsupportedError } from '../errors.ts';
 import { builtinCall } from './builtins.ts';
 import { isReservedInGlsl, isReservedMemberName } from './names.ts';
@@ -70,6 +71,8 @@ export class Output {
   readonly emitted = new Set<Decl>();
   readonly declarations: FlattenedDeclaration[] = [];
 }
+
+let warnedAboutConsoleLog = false;
 
 const INDENTS: string[] = [''];
 
@@ -953,7 +956,17 @@ export class GlslFlattener {
           : `${pre}return ${this.expr(statement[1], this.#returnTypes.at(-1))};`;
 
       case wgsir.commentKind:
-        return `${pre}// ${statement[1]}`;
+        if (statement[2] !== true) {
+          return `${pre}// ${statement[1]}`;
+        }
+        // Only the `console.log` placeholder is a block comment
+        if (DEV && !warnedAboutConsoleLog) {
+          warnedAboutConsoleLog = true;
+          console.warn(
+            "WebGL fallback: 'console.log' isn't supported by WebGL 2, the call will be omitted.",
+          );
+        }
+        return `${pre}/* ${statement[1]} */;`;
 
       case wgsir.useKind:
         this.nameOf(statement[1]);

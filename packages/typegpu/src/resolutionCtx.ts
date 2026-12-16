@@ -404,9 +404,14 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   constructor(opts: ResolutionCtxImplOptions) {
     this.enableExtensions = opts.enableExtensions;
-    this.#logGenerator = opts.root ? new LogGeneratorImpl(opts.root) : new LogGeneratorNullImpl();
     this.#namespaceInternal = opts.namespace[$internal];
     this.#target = opts.target ?? wgslTarget;
+    // Logging goes through storage buffers, which only exist in WGSL. Other targets get the
+    // placeholder comment and decide themselves how to report it.
+    this.#logGenerator =
+      opts.root && this.#target.languageKey === 'wgsl'
+        ? new LogGeneratorImpl(opts.root)
+        : new LogGeneratorNullImpl();
     this.gen = opts.generator ?? new WgslGenerator();
     this.gen.initGenerator(this);
   }

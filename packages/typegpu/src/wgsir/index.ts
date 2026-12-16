@@ -123,6 +123,9 @@ export const literalKind = 768; // TAG_EXPR | 0 (and so on)
 // e.g. [constructKind, [vec3Kind, f32], [x, y, z]]
 export const constructKind = 769;
 // e.g. [unaryKind, f32, '-', x]
+// An optional trailing `true` asks for the operation to be printed without parentheses. Only the
+// rotation matrix helpers use it (`-sin(a)`), because that's how they were always printed.
+// e.g. [unaryKind, f32, '-', sinCall, true] for `-sin(a)`
 export const unaryKind = 770;
 // e.g. [binaryKind, f32, '+', lhs, rhs]
 // An optional trailing `true` asks for the operation to be printed without parentheses. Only the
@@ -133,8 +136,10 @@ export const binaryKind = 771;
 // e.g. [callKind, f32, [fnKind, ...], [a, b]]
 export const callKind = 772;
 // A call to a function built into WGSL, by its WGSL name.
-// `bitcast` takes its template argument from the node's type.
+// Template arguments are derived from the node's type: `bitcast<T>` takes the type itself,
+// `bufferView<T>` and `bufferArrayView<T>` take the type the resulting pointer points to.
 // e.g. [builtinCallKind, f32, 'sin', [x]]
+// or [builtinCallKind, [ptrKind, 'storage', Header, 'read_write'], 'bufferView', [[addressOfKind, ...], offset]]
 export const builtinCallKind = 773;
 // Access to a struct member. e.g. [memberKind, [vec3Kind, f32], boid, 'pos']
 export const memberKind = 774;
@@ -142,7 +147,11 @@ export const memberKind = 774;
 export const swizzleKind = 775;
 // Indexing into an array, vector or matrix. e.g. [indexKind, f32, arr, i]
 export const indexKind = 776;
-// e.g. [addressOfKind, [ptrKind, 'function', f32, 'read_write'], x] for `&x`
+// e.g. [addressOfKind, [ptrKind, 'function', f32, 'read_write'], x] for `(&x)`
+// An optional trailing `true` asks for the operation to be printed without parentheses. Pointer
+// arguments that the standard library passes to builtins use it (`atomicAdd(&x, 1u)`), because
+// that's how they were always printed, unlike pointers made by `d.ref` (`arrayLength((&x))`).
+// e.g. [addressOfKind, [ptrKind, 'storage', [atomicKind, u32], 'read_write'], x, true] for `&x`
 export const addressOfKind = 777;
 // e.g. [derefKind, f32, p] for `*p`
 export const derefKind = 778;
@@ -189,6 +198,9 @@ export const breakStmt = 1034;
 export const continueStmt = 1035;
 export const discardStmt = 1036;
 // A line comment. e.g. [commentKind, 'unrolled iteration #0']
+// An optional trailing `true` prints it as a block comment followed by an empty statement. Only the
+// `console.log` placeholder uses it, because that's how it was always printed.
+// e.g. [commentKind, 'console.log()', true] for `/* console.log() */;`
 export const commentKind = 1037;
 // Emits nothing, but makes the enclosing function depend on a declaration it doesn't reference
 // in any expression (e.g. `tgpu.declare`). e.g. [useKind, [rawDeclKind, ...]]
@@ -204,6 +216,11 @@ export const attributedStmtKind = 1042;
 // An empty line. Unrolled loop iterations that generated nothing used to leave one behind,
 // e.g. `// unrolled iteration #0`, an empty line, `// unrolled iteration #1`.
 export const blankLineStmt = 1043;
+// An expression evaluated for its side effects, e.g. [exprStmtKind, x] for `x;`.
+// Calls are valid statements on their own and don't need it. Generation wraps anything else
+// that's used as a statement (e.g. a comptime-known `1 + 2;`), which is printed as is even
+// though WGSL only allows calls as expression statements.
+export const exprStmtKind = 1044;
 
 // ---------------------------------------------------------------------------------------------
 // Declarations
@@ -518,6 +535,8 @@ export type UnaryNode = readonly [
   type: TypeNode,
   op: UnaryOperator,
   operand: Expr,
+  /** Printed without parentheses, see `unaryKind` */
+  bare?: boolean,
 ];
 export type BinaryNode = readonly [
   typeof binaryKind,
@@ -555,7 +574,13 @@ export type SwizzleNode = readonly [
   components: string,
 ];
 export type IndexNode = readonly [typeof indexKind, type: TypeNode, object: Expr, index: Expr];
-export type AddressOfNode = readonly [typeof addressOfKind, type: TypeNode, operand: Expr];
+export type AddressOfNode = readonly [
+  typeof addressOfKind,
+  type: TypeNode,
+  operand: Expr,
+  /** Printed without parentheses, see `addressOfKind` */
+  bare?: boolean,
+];
 export type DerefNode = readonly [typeof derefKind, type: TypeNode, operand: Expr];
 
 /**
@@ -630,7 +655,13 @@ export type SwitchNode = readonly [
   clauses: readonly SwitchClause[],
 ];
 export type ReturnNode = readonly [typeof returnKind, value?: Expr | undefined];
-export type CommentNode = readonly [typeof commentKind, text: string];
+export type CommentNode = readonly [
+  typeof commentKind,
+  text: string,
+  /** Printed as `/* text *\/;`, see `commentKind` */
+  block?: boolean,
+];
+export type ExprStmtNode = readonly [typeof exprStmtKind, expression: Expr];
 export type UseNode = readonly [typeof useKind, declaration: GlobalDecl];
 export type RawStmtNode = readonly [typeof rawStmtKind, parts: RawParts];
 export type BreakIfNode = readonly [typeof breakIfKind, condition: Expr];
@@ -651,6 +682,7 @@ export type Stmt =
   | typeof continueStmt
   | typeof discardStmt
   | typeof blankLineStmt
+  | ExprStmtNode
   | CommentNode
   | UseNode
   | RawStmtNode

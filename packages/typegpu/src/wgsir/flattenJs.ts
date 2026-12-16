@@ -8,6 +8,7 @@ import {
   pack,
   project,
   unpack,
+  type Boundary,
   type Place,
 } from './js/layout.ts';
 import { binary, builtin, cast } from './js/numeric.ts';
@@ -26,7 +27,12 @@ export interface JsOptions {
     | Record<string, ArrayBuffer | ArrayBufferView>
     | ReadonlyMap<ir.GlobalVarDecl, ArrayBuffer | ArrayBufferView>;
   overrides?: Record<string, number | boolean>;
+  /** Changes how vectors and matrices cross the boundary of exported functions.
+   * The emitted code sees `host` as `$host`. */
+  boundary?: Boundary & { host?: unknown };
 }
+
+export type { Boundary };
 
 type JsFunction = (...args: unknown[]) => unknown;
 type Bindings = Map<ir.ValueDecl, Place>;
@@ -74,8 +80,9 @@ function scratch(fn: ir.FnDecl, name: string) {
 }
 
 /**
- * Emit the body of a strict JS factory with arguments $buffers and $overrides.
+ * Emit the body of a strict JS factory with arguments $buffers, $overrides and $host.
  * $buffers maps emitted names to DataViews. $overrides holds scalar overrides.
+ * $host is `boundary.host`, for the code that the boundary hooks emit.
  * The returned object's keys are in names. Each instance has its own globals.
  * An invocation is synchronous and single-threaded, including workgroup state.
  * Expects valid, typed IR. This is a code generator, not a WGSL validator.
@@ -132,7 +139,9 @@ export function flattenJs(input: ir.Module, options: JsOptions = {}) {
           params.push(...ids);
           const arg = fresh('arg');
           args.push(arg);
-          inputs.push(...unpack(p[1], arg).map((x, i) => cast(at(values, i), x, exact)));
+          inputs.push(
+            ...unpack(p[1], arg, options.boundary).map((x, i) => cast(at(values, i), x, exact)),
+          );
         }
 
         // WGSL forbids recursion. The caller copies out every lane before
@@ -159,7 +168,7 @@ export function flattenJs(input: ir.Module, options: JsOptions = {}) {
         );
         const invoke = result.width === 1 ? '' : `${call}; `;
         const value = result.width
-          ? `return ${pack(decl[1], returns, !!options.typedArrays)};`
+          ? `return ${pack(decl[1], returns, !!options.typedArrays, options.boundary)};`
           : '';
         exports.push(`[${JSON.stringify(name)}](${args.join(', ')}) { ${invoke}${value} }`);
         break;
@@ -573,10 +582,12 @@ export function compileJs(module: ir.Module, options: JsOptions = {}) {
       ? new DataView(input.buffer, input.byteOffset, input.byteLength)
       : new DataView(input);
   }
-  const functions: Record<string, JsFunction> = new Function('$buffers', '$overrides', flat.code)(
-    views,
-    options.overrides ?? {},
-  );
+  const functions: Record<string, JsFunction> = new Function(
+    '$buffers',
+    '$overrides',
+    '$host',
+    flat.code,
+  )(views, options.overrides ?? {}, options.boundary?.host);
   function get(fn: ir.FnDecl): JsFunction {
     const name = flat.names.get(fn);
     const f = name && Object.hasOwn(functions, name) && functions[name];

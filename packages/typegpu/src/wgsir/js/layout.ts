@@ -196,40 +196,66 @@ export function accessLanes(place: Place, type: Layout, values?: string[]): stri
   ).flat();
 }
 
+/**
+ * How vectors and matrices cross the boundary of exported functions. Both hooks return JS
+ * source, and may return `undefined` to fall back to arrays of lanes (flat, column-major,
+ * no padding). Emitted code can refer to the factory's `$host` argument.
+ */
+export interface Boundary {
+  /** Expressions reading each lane of a vector or matrix argument. */
+  read?(type: ir.VectorTypeNode | ir.MatrixTypeNode, arg: string): string[] | undefined;
+  /** An expression building a vector or matrix return value out of its lanes. */
+  build?(type: ir.VectorTypeNode | ir.MatrixTypeNode, lanes: string[]): string | undefined;
+}
+
 // The JS boundary uses flat column-major matrices, arrays of elements and
 // objects with the original field names. Computed keys also work for __proto__.
-export function unpack(type: ir.TypeNode, arg: string): string[] {
+export function unpack(type: ir.TypeNode, arg: string, boundary?: Boundary): string[] {
   if (typeof type === 'object') {
     switch (type[0]) {
       case ir.intrinsicTypeKind:
-        return unpack(type[1], arg);
+        return unpack(type[1], arg, boundary);
       case ir.structKind:
-        return type[2].flatMap(([name, t]) => unpack(t, `${arg}[${JSON.stringify(name)}]`));
+        return type[2].flatMap(([name, t]) =>
+          unpack(t, `${arg}[${JSON.stringify(name)}]`, boundary),
+        );
       case ir.arrayKind:
-        return Array.from({ length: type[2] }, (_, i) => unpack(type[1], `${arg}[${i}]`)).flat();
+        return Array.from({ length: type[2] }, (_, i) =>
+          unpack(type[1], `${arg}[${i}]`, boundary),
+        ).flat();
     }
   }
   if (ir.isScalarType(type) || typeof type === 'number') return [arg];
+  const custom = (ir.isVectorType(type) || ir.isMatrixType(type)) && boundary?.read?.(type, arg);
+  if (custom) return custom;
   return Array.from({ length: layout(type).width }, (_, i) => `${arg}[${i}]`);
 }
 
-export function pack(type: ir.TypeNode, values: string[], typed: boolean): string {
+export function pack(
+  type: ir.TypeNode,
+  values: string[],
+  typed: boolean,
+  boundary?: Boundary,
+): string {
   if (typeof type === 'object') {
     switch (type[0]) {
       case ir.intrinsicTypeKind:
-        return pack(type[1], values, typed);
+        return pack(type[1], values, typed, boundary);
       case ir.structKind: {
         const fields = type[2].map(
-          ([name, t]) => `[${JSON.stringify(name)}]: ${pack(t, values, typed)}`,
+          ([name, t]) => `[${JSON.stringify(name)}]: ${pack(t, values, typed, boundary)}`,
         );
         return `{${fields.join(', ')}}`;
       }
       case ir.arrayKind:
-        return `[${Array.from({ length: type[2] }, () => pack(type[1], values, typed)).join(', ')}]`;
+        return `[${Array.from({ length: type[2] }, () => pack(type[1], values, typed, boundary)).join(', ')}]`;
     }
   }
   if (typeof type === 'number') return at(values.splice(0, 1));
-  const array = `[${values.splice(0, layout(type).width).join(', ')}]`;
+  const own = values.splice(0, layout(type).width);
+  const custom = (ir.isVectorType(type) || ir.isMatrixType(type)) && boundary?.build?.(type, own);
+  if (custom) return custom;
+  const array = `[${own.join(', ')}]`;
   const basis = ir.getScalarBasis(type);
   return typed && basis && basis !== ir.bool ? `new ${format(basis)}Array(${array})` : array;
 }

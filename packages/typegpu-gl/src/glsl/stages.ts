@@ -156,8 +156,12 @@ class StageLowering {
   hasFlatVaryings = false;
 
   readonly #fl: GlslFlattener;
-  /** Varying names by location, the same in both stages */
-  readonly #varyings = new Map<number, string>();
+  /**
+   * Varyings by location, the same in both stages. The qualifiers are decided by the stage that
+   * declares the varying first (the vertex stage), so a fragment input that leaves out
+   * `d.interpolate` still matches.
+   */
+  readonly #varyings = new Map<number, { name: string; qualifier: string }>();
 
   constructor(fl: GlslFlattener) {
     this.#fl = fl;
@@ -280,15 +284,17 @@ class StageLowering {
     hint: string,
   ): string {
     const fl = this.#fl;
-    let name = this.#varyings.get(location);
-    if (name === undefined) {
-      name = fl.reserveGlobal(`vary_${hint}`);
-      this.#varyings.set(location, name);
+    let varying = this.#varyings.get(location);
+    if (varying === undefined) {
+      varying = {
+        name: fl.reserveGlobal(`vary_${hint}`),
+        qualifier: this.#interpolation(type, attributes),
+      };
+      this.#varyings.set(location, varying);
     }
-    const qualifier = this.#interpolation(type, attributes);
+    const { name, qualifier } = varying;
     const direction = stage === 'vertex' ? 'out' : 'in';
-    const declared = name;
-    fl.nameOf(new Helper(declared, () => `${qualifier}${direction} ${fl.declarator(type, declared)};`, declared));
+    fl.nameOf(new Helper(name, () => `${qualifier}${direction} ${fl.declarator(type, name)};`, name));
     return name;
   }
 
@@ -303,6 +309,11 @@ class StageLowering {
     if (interpolate?.[1] === 'flat' || scalar === wgsir.i32 || scalar === wgsir.u32) {
       this.hasFlatVaryings = true;
       return 'flat ';
+    }
+    if (interpolate?.[2] === 'sample') {
+      console.warn(
+        "WebGL fallback: 'sample' interpolation sampling isn't supported by WebGL 2, falling back to 'center'.",
+      );
     }
     return interpolate?.[2] === 'centroid' ? 'centroid ' : '';
   }
