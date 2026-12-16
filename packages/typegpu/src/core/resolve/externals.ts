@@ -86,6 +86,7 @@ export const boundedPropChain = new RegExp(
  * @param ctx - The resolution context.
  * @param externalMap - The external map. Assumes that keys don't contain dots.
  * @param wgsl - The WGSL code.
+ * @param replace - Return false to keep a resolved name as text for the function's type binder.
  *
  * @returns The WGSL code split into parts, with the nodes of externals in place of their
  *   occurrences (property accesses past the external stay text).
@@ -94,6 +95,7 @@ export function replaceExternalsInWgsl(
   ctx: ResolutionCtx,
   externalMap: ExternalMap,
   wgsl: string,
+  replace?: (key: string, node: wgsir.Node) => boolean,
 ): wgsir.RawParts {
   const keys = Object.keys(externalMap);
   if (keys.length === 0) {
@@ -161,11 +163,17 @@ export function replaceExternalsInWgsl(
       // Raw text standing in for an identifier (e.g. `in.position` in raw entry functions)
       text += currentItem.value;
     } else {
-      if (text !== '') {
-        parts.push(text);
-        text = '';
+      const node = ctx.resolve(currentItem).value;
+      const key = match.slice(0, match.length - suffix.length);
+      if (replace && !replace(key, node)) {
+        text += key;
+      } else {
+        if (text !== '') {
+          parts.push(text);
+          text = '';
+        }
+        parts.push(node);
       }
-      parts.push(ctx.resolve(currentItem).value);
     }
     text += suffix;
     lastEnd = index + match.length;

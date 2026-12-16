@@ -39,6 +39,43 @@ describe('GlslGenerator', () => {
       }"
     `);
   });
+
+  const language = tgpu.comptime(() => std.getTargetShaderLanguage());
+  const variants = {
+    direct: () => {
+      'use gpu';
+      if (std.getTargetShaderLanguage() === 'wgsl') {
+        return 123;
+      }
+      return 456;
+    },
+    comptime: () => {
+      'use gpu';
+      if (language() === 'wgsl') {
+        return 123;
+      }
+      return 456;
+    },
+    lazy: () => {
+      'use gpu';
+      return isWgsl.$ ? 123 : 456;
+    },
+  };
+  const isWgsl = tgpu.lazy(() => std.getTargetShaderLanguage() === 'wgsl');
+
+  it.each(Object.keys(variants) as (keyof typeof variants)[])(
+    'generates code that checks the language again for another language in a shared namespace (%s)',
+    (variant) => {
+      const choose = tgpu.fn([], d.f32)(variants[variant]);
+      const wgslFirst = tgpu['~unstable'].namespace();
+      tgpu['~unstable'].resolveToIR([choose], { names: wgslFirst });
+      expect(tgpu.resolve([choose], { names: wgslFirst, ...glOptions() })).toContain('456.0');
+
+      const glslFirst = tgpu['~unstable'].namespace();
+      tgpu['~unstable'].resolveToIR([choose], { names: glslFirst, ...glOptions() });
+      expect(tgpu.resolve([choose], { names: glslFirst })).toContain('return 123f;');
+    },
+  );
 });
 
 describe('GlslGenerator - variable declarations', () => {

@@ -838,6 +838,8 @@ export interface Module {
    * Whatever its parts reference becomes part of the module, just like with roots.
    */
   readonly template?: RawParts | undefined;
+  /** Literal identifiers a raw template can still use after lowering its declarations. */
+  readonly fixedNames?: ReadonlyMap<GlobalDecl, string> | undefined;
   /**
    * The indices of the `@group` and `@binding` attributes with an index of -1, keyed by the
    * attribute node. Bind group numbers belong to a module, not to the declarations it contains.

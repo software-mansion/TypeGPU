@@ -2,6 +2,7 @@ import { describe, expect, vi } from 'vitest';
 import { it } from 'typegpu-testing-utility';
 import { expectDataTypeOf } from '../utils/parseResolved.ts';
 import { tgpu, d } from 'typegpu';
+import { dualImpl } from 'typegpu/~internal';
 
 describe('convertToCommonType', () => {
   it('converts identical types', () => {
@@ -262,5 +263,36 @@ describe('convertToCommonType', () => {
         a += 4u;
       }"
     `);
+  });
+});
+
+describe('conversion targets', () => {
+  it('follows a list of target types that was changed in place', () => {
+    const targets: d.AnyWgslData[] = [d.f32, d.f16];
+    const cast = dualImpl<(x: number) => number>({
+      name: 'cast',
+      normalImpl: 'not supported',
+      sideEffects: false,
+      signature: () => ({ argTypes: [targets], returnType: targets[0] as d.AnyWgslData }),
+      codegenImpl: (ctx, [arg]) => ctx.resolveSnippet(arg).value,
+    });
+    const toFloat = tgpu.fn(
+      [d.i32],
+      d.f32,
+    )((x) => {
+      'use gpu';
+      return cast(x);
+    });
+    expect(tgpu.resolve([toFloat])).toContain('return f32(x);');
+
+    targets.splice(0, 2, d.i32, d.u32);
+    const toInt = tgpu.fn(
+      [d.i32],
+      d.i32,
+    )((x) => {
+      'use gpu';
+      return cast(x);
+    });
+    expect(tgpu.resolve([toInt])).toContain('return x;');
   });
 });

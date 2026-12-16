@@ -1075,8 +1075,21 @@
           <li>Removed string-era code gives back about 1 kB.</li>
         </ul>
         <p id="bundle-growth">
-          Three rounds of review fixes and the caches from step 4 then added about 2.5 kB. A second
-          trim is in progress.
+          Four rounds of review fixes and the caches from step 4 then added about 2.5 kB, and a
+          second trim found only 50 bytes to remove:
+        </p>
+        <ul>
+          <li>
+            Claims, effect replay on cache hits and the recursion check per specialization: about
+            1.1 kB.
+          </li>
+          <li>Flattener support for claims, hoisted directives and lowering hooks: 0.7 kB.</li>
+          <li>Struct-name binding in raw headers and the raw token scanner: 0.7 kB.</li>
+          <li>Conversion cache, call dispatch and per-generator log caches: 0.5 kB.</li>
+        </ul>
+        <p>
+          Most of that is the price of shared namespaces, nested resolves and textual raw WGSL. A
+          design that specifies those up front, or drops some of them, does not pay it.
         </p>
         <p>
           The generator is the same size as on main. Formatting was a small part of it. Most of it
@@ -1087,8 +1100,10 @@
         </p>
         <p>
           The repo's per-export tree-shake report went from a median of +13.6% to +4.2% after four
-          fixes. All four were cases where a data-level module imported a resolution-only helper
-          directly instead of reaching it through the resolution context.
+          fixes in the first trim. All four were cases where a data-level module imported a
+          resolution-only helper directly instead of reaching it through the resolution context. It
+          is back at +7.9% now. Callable schemas such as <code>d.vec3f</code> import the conversion
+          code, so anything added there lands in every bundle that uses a schema.
         </p>
 
         <h3>Behaviour that changed</h3>

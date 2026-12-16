@@ -175,6 +175,52 @@ describe('opt-in WGSL lowering', () => {
     expect(code.trim()).toBe('fn sub()->u32{return x;}');
   });
 
+  it.each([false, true])(
+    'keeps literal template names in a fresh state (cached = %s)',
+    (cached) => {
+      const a = declare('alias T = u32; const x = 1u;');
+      const b = declare('a const y = x;').$uses({ a });
+      const generated = tgpu.const(d.u32, 2).$name('x');
+      const names = namespace({ names: 'random' });
+      const unstable_target = { ...wgslTarget, lowerRaw };
+      if (cached) tgpu.resolve([b], { names, unstable_target });
+      const module = resolveToIR({
+        names,
+        unstable_target,
+        externals: { b, generated },
+        template: '\nb fn read() -> T { return x + y + generated; }',
+      });
+      const { code } = wgslTarget.flatten(module, createFlattenState('random'));
+      expect(code).toContain('alias T = u32;');
+      expect(code).toContain('const x: u32 = 1u;');
+      expect(code).toContain('const y: u32 = x;');
+      expect(code).toContain('const x_0: u32 = 2u;');
+      expect(code).toContain('fn read() -> T { return x + y + x_0; }');
+    },
+  );
+
+  it('keeps a raw template bound when lowering without a namespace', () => {
+    const a = declare('const x = 1u;');
+    const input = resolveToIR({ externals: { a }, template: '\na fn read()->u32{return x;}' });
+    const module = lowerRaw(input);
+    expect(wgslTarget.flatten(module, createFlattenState('random')).code).toContain('const x:');
+  });
+
+  it('keeps names when replaying a declaration and a later raw template into one fresh state', () => {
+    const a = declare('const x = 1u;');
+    const names = namespace({ names: 'random' });
+    const first = tgpu.resolveWithContext([a], { names, ...structured });
+    const second = resolveToIR({
+      names,
+      unstable_target: { ...wgslTarget, lowerRaw },
+      externals: { a },
+      template: '\na fn read()->u32{return x;}',
+    });
+    const state = createFlattenState('random');
+    expect(wgslTarget.flatten(first.module, state).code).toBe(first.code);
+    expect(wgslTarget.flatten(second, state).code.trim()).toBe('fn read()->u32{return x;}');
+  });
+
   it('reserves literal names before allocating generated names and rolls back conflicts', () => {
     const names = namespace({ names: 'random' });
     const options = { names, ...structured };

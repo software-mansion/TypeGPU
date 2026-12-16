@@ -41,7 +41,7 @@ function flattenModule(
     // The standalone printer defaults to WGSL. A target borrowing it may use another
     // language for the template.
     if (template && (this?.languageKey ?? 'wgsl') === 'wgsl') {
-      template = flattener.hoistDirectives(template);
+      template = flattener.hoistDirectives(template, true);
     }
   } catch (error) {
     // Nothing of a failed flattening stays in `state`, so flattening again (e.g. after fixing
@@ -63,6 +63,9 @@ function flattenModule(
   for (let i = 0; i < declarations.length; i++) {
     code += `${i === 0 ? '' : '\n\n'}${(declarations[i] as FlattenedDeclaration).code}`;
   }
+  // Hoisting changes where the template prints, but it still belongs to the caller.
+  if (flattener.templateDirective !== undefined)
+    declarations.splice(flattener.templateDirective, 1);
   // The template follows the declarations without a separator, it brings its own whitespace
   code += template;
 
@@ -630,15 +633,16 @@ class WgslFlattener {
   #uniqueId = 0;
   /** How many of `declarations` are directives, which are kept at the front */
   #directives = 0;
+  templateDirective: number | undefined;
   #enabled: Set<string> | undefined;
   /** The stack of `#chain`, shared by all of its calls */
   readonly #links: unknown[] = [];
 
-  readonly #fixedNames: ReadonlyMap<wgsir.GlobalDecl, string> | undefined;
+  readonly #fixedNames: wgsir.Module['fixedNames'];
 
   constructor(state: FlattenState, module: wgsir.Module) {
     this.#state = state;
-    this.#fixedNames = state.lowered?.get(module)?.fixedNames;
+    this.#fixedNames = module.fixedNames;
     if (state.reserved || state.claims.length) {
       this.#claims = new ClaimedNames(
         state,
@@ -1512,7 +1516,7 @@ class WgslFlattener {
   // -------------------------------------------------------------------------------------------
 
   /** Move just the directive prefix, leaving the rest at the fragment's original position. */
-  hoistDirectives(code: string): string {
+  hoistDirectives(code: string, template = false): string {
     let end = 0;
     let prefix = '';
     const tokens = rawTokens(code);
@@ -1520,19 +1524,34 @@ class WgslFlattener {
       const kind = head[0];
       if (kind !== 'enable' && kind !== 'requires' && kind !== 'diagnostic') break;
       const names: string[] = [];
+      // Templates can be arbitrary text. Check the whole directive before moving
+      // or deduplicating anything, keeping one 'i' per identifier in the grammar.
+      let syntax = '';
       let trivia = code.slice(end, head.index);
       let last = head.index + kind.length;
       let next = tokens.next();
       while (!next.done && next.value[0] !== ';') {
         const token = next.value;
+        if (validateIdentifier(token[0]).success) {
+          names.push(token[0]);
+          syntax += 'i';
+        } else {
+          syntax += token[0];
+        }
         if (kind === 'enable') {
-          if (token[0] !== ',') names.push(token[0]);
           trivia += code.slice(last, token.index);
           last = token.index + token[0].length;
         }
         next = tokens.next();
       }
       if (next.done) break;
+      if (kind === 'diagnostic') {
+        if (
+          !/^\(i,i(?:\.i)?,?\)$/.test(syntax) ||
+          !/^(error|warning|info|off)$/.test(names[0] as string)
+        )
+          break;
+      } else if (!/^i(,i)*,?$/.test(syntax)) break;
       const start = end;
       end = next.value.index + 1;
       if (kind === 'enable') {
@@ -1553,6 +1572,7 @@ class WgslFlattener {
       prefix += code.slice(start, end);
     }
     if (prefix.trim()) {
+      if (template) this.templateDirective = this.#directives;
       this.declarations.splice(this.#directives++, 0, { name: undefined, code: prefix });
     }
     return code.slice(end);

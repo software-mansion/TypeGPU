@@ -17,7 +17,7 @@ export interface MarkedCode {
   readonly nodes: readonly wgsir.Node[];
 }
 
-export function markParts(parts: wgsir.RawParts): MarkedCode {
+export function markParts(parts: Iterable<string | wgsir.Node>): MarkedCode {
   const nodes: wgsir.Node[] = [];
   let text = '';
   for (const part of parts) {
@@ -89,20 +89,16 @@ export function pushParts(
   }
 }
 
-function collectStructs(type: wgsir.TypeNode, out: wgsir.TypeNode[]): void {
-  if (typeof type !== 'object') {
-    return;
-  }
-  switch (type[0]) {
-    case wgsir.structKind:
-      out.push(type);
-      return;
-    case wgsir.arrayKind:
-      collectStructs(type[1], out);
-      return;
-    case wgsir.ptrKind:
-      collectStructs(type[2], out);
-      return;
+/** Only inline snippets share their caller's source. Declarations remain opaque references. */
+function* inlineParts(parts: wgsir.RawParts): Generator<string | wgsir.Node> {
+  for (const part of parts) {
+    if (typeof part === 'object' && part[0] === wgsir.rawExprKind) {
+      yield* inlineParts(part[2]);
+    } else if (typeof part === 'object' && part[0] === wgsir.rawStmtKind) {
+      yield* inlineParts(part[1]);
+    } else {
+      yield part;
+    }
   }
 }
 
@@ -154,80 +150,59 @@ export function checkAndReturnType(
   name: string,
   wgslType: string | undefined,
   jsType: wgsir.TypeNode,
-  spelled?: Map<string, wgsir.Node>,
+  spelled: Map<string, wgsir.Node>,
 ): (string | wgsir.Node)[] {
   const jsParts = typeParts(ctx, jsType);
-  if (wgslType === undefined) {
-    return jsParts;
-  }
+  if (wgslType === undefined || (jsParts.length === 1 && jsParts[0] === wgslType)) return jsParts;
 
-  // Where each struct of the shell's type starts in its spelling
-  let jsText = '';
-  const jsStructsAt = new Map<number, wgsir.Node>();
-  for (const part of jsParts) {
-    if (typeof part === 'string') {
-      jsText += part;
+  // Normalize both sides into text interleaved with struct references. In particular,
+  // array<T, N> and an external containing the whole array type compare the same way.
+  const source = markParts(inlineParts(unmark(marked, wgslType)));
+  const actual: (string | wgsir.Node)[] = [];
+  for (const [word, index] of rawTokens(source.text)) {
+    if (index !== undefined) {
+      const part = source.nodes[Number(index)] as wgsir.Node;
+      if (wgsir.isType(part)) {
+        pushParts(actual, ...typeParts(ctx, part));
+      } else {
+        pushParts(
+          actual,
+          typeof part === 'object' && part[0] === wgsir.literalKind
+            ? ctx.describe(part)
+            : nameHintOf(part),
+        );
+      }
+      continue;
+    }
+
+    // Only a literal name at the shell's struct position can stand for that struct.
+    // In array<array,2> the first 'array' is part of the prefix.
+    const expected = jsParts[actual.length];
+    if (
+      typeof expected === 'object' &&
+      expected[0] === wgsir.structKind &&
+      actual.at(-1) === jsParts[actual.length - 1] &&
+      (word === expected[1] || spelled.get(word) === expected)
+    ) {
+      if (spelled.has(word) && spelled.get(word) !== expected) {
+        throw new Error('Two different structs in the WGSL signature are named ' + word + '.');
+      }
+      spelled.set(word, expected);
+      actual.push(expected);
     } else {
-      jsStructsAt.set(jsText.length, part);
-      jsText += compactType(ctx, part as wgsir.TypeNode);
+      pushParts(actual, word);
     }
   }
 
-  const wgslParts = unmark(marked, wgslType);
-  let wgslText = '';
-  let sameStructs = true;
-  const allExternalStructs = new Set<wgsir.Node>();
-  for (const part of wgslParts) {
-    if (typeof part === 'string') {
-      wgslText += part;
-    } else if (wgsir.isType(part)) {
-      const start = wgslText.length;
-      wgslText += compactType(ctx, part);
-      const externalStructs: wgsir.TypeNode[] = [];
-      collectStructs(part, externalStructs);
-      for (const struct of externalStructs) {
-        allExternalStructs.add(struct);
-      }
-      const shellStructs = [...jsStructsAt]
-        .filter(([at]) => at >= start && at < wgslText.length)
-        .map(([, struct]) => struct);
-      if (
-        shellStructs.length !== externalStructs.length ||
-        shellStructs.some((struct, i) => struct !== externalStructs[i])
-      ) {
-        sameStructs = false;
-      }
-    } else {
-      wgslText += nameHintOf(part);
-    }
-  }
-
-  if (wgslText !== jsText || !sameStructs) {
+  if (actual.length !== jsParts.length || actual.some((part, i) => part !== jsParts[i])) {
+    const describe = (part: string | wgsir.Node) =>
+      typeof part === 'string' ? part : compactType(ctx, part as wgsir.TypeNode);
     throw new Error(
-      `Type mismatch between TGPU shell and WGSL code string: ${name}, JS type "${jsText}", WGSL type "${wgslText}".`,
+      `Type mismatch between TGPU shell and WGSL code string: ${name}, JS type "${jsParts.map(describe).join('')}", WGSL type "${actual.map(describe).join('')}".`,
     );
-  }
-
-  if ([...jsStructsAt.values()].every((struct) => allExternalStructs.has(struct))) {
-    return wgslParts;
-  }
-  // Structs spelled out by name are only text in the header, the shell's type references them
-  if (spelled) {
-    for (const [at, struct] of jsStructsAt) {
-      if (!allExternalStructs.has(struct)) {
-        const id = jsText.slice(at).match(identifierAtStart)?.[0];
-        if (!id) continue;
-        if (spelled.has(id) && spelled.get(id) !== struct) {
-          throw new Error('Two different structs in the WGSL signature are named ' + id + '.');
-        }
-        spelled.set(id, struct);
-      }
-    }
   }
   return jsParts;
 }
-
-const identifierAtStart = /^[_\p{XID_Start}][\p{XID_Continue}]*/u;
 
 /**
  * Replaces the names of structs spelled out in a header (see `checkAndReturnType`) in the text
@@ -240,49 +215,35 @@ export function bindSpelledNames(
   params: readonly { identifier: string }[],
 ): wgsir.RawParts {
   if (!spelled.size) return parts;
+  // Snippets are pasted into the caller's lexical scope. A comment or a
+  // constructor call can span any number of snippet and external boundaries.
+  const marked = markParts(inlineParts(parts));
+  const tokens = [...rawTokens(marked.text)];
   const result: (string | wgsir.Node)[] = [];
-  let changed = false;
-  for (const part of parts) {
-    if (typeof part !== 'string') {
-      // Only inline snippets inherit the caller's types. Other callers can share the
-      // original snippet, so copy the path to each substitution.
-      let bound = part;
-      if (typeof part === 'object' && part[0] === wgsir.rawExprKind) {
-        const nested = bindSpelledNames(part[2], spelled, params);
-        if (nested !== part[2]) bound = [part[0], part[1], nested];
-      } else if (typeof part === 'object' && part[0] === wgsir.rawStmtKind) {
-        const nested = bindSpelledNames(part[1], spelled, params);
-        if (nested !== part[1]) bound = [part[0], nested];
-      }
-      if (bound !== part) changed = true;
-      result.push(bound);
-      continue;
+  let lastEnd = 0;
+  for (const [i, match] of tokens.entries()) {
+    const struct = spelled.get(match[0]);
+    if (!struct) continue;
+    // A bare value can shadow the struct. Only bind constructors, annotations,
+    // array element types and the store type in ptr<address_space, T, ...>.
+    const prev = tokens[i - 1]?.[0];
+    const next = tokens[i + 1]?.[0];
+    if (prev === '.' || next === '<') continue;
+    const call = next === '(';
+    const type =
+      prev === ':' ||
+      (prev === '<' && tokens[i - 2]?.[0] === 'array') ||
+      (prev === ',' && tokens[i - 4]?.[0] === 'ptr' && tokens[i - 3]?.[0] === '<');
+    if (!call && !type) continue;
+    if (call && params.some((param) => param.identifier === match[0])) {
+      throw new Error(`The parameter '${match[0]}' shadows the struct constructor.`);
     }
-    let lastEnd = 0;
-    const tokens = [...rawTokens(part)];
-    for (const [i, match] of tokens.entries()) {
-      const struct = spelled.get(match[0]);
-      if (!struct) continue;
-      // A bare value can shadow the struct. Only bind constructors, annotations,
-      // array element types and the store type in ptr<address_space, T, ...>.
-      const prev = tokens[i - 1]?.[0];
-      if (prev === '.') continue;
-      const call = tokens[i + 1]?.[0] === '(';
-      const type =
-        prev === ':' ||
-        (prev === '<' && tokens[i - 2]?.[0] === 'array') ||
-        (prev === ',' && tokens[i - 4]?.[0] === 'ptr' && tokens[i - 3]?.[0] === '<');
-      if (!call && !type) continue;
-      if (call && params.some((param) => param.identifier === match[0])) {
-        throw new Error(`The parameter '${match[0]}' shadows the struct constructor.`);
-      }
-      changed = true;
-      pushParts(result, part.slice(lastEnd, match.index), struct);
-      lastEnd = match.index + match[0].length;
-    }
-    pushParts(result, part.slice(lastEnd));
+    pushParts(result, ...unmark(marked, marked.text.slice(lastEnd, match.index)), struct);
+    lastEnd = match.index + match[0].length;
   }
-  return changed ? result : parts;
+  if (!lastEnd) return parts;
+  pushParts(result, ...unmark(marked, marked.text.slice(lastEnd)));
+  return result;
 }
 
 /**

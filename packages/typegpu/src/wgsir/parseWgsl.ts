@@ -67,7 +67,7 @@ export function lowerWgsl(module: ir.Module, state?: FlattenState): ir.Module {
 interface Fragment {
   roots: readonly ir.GlobalDecl[];
   enables: readonly string[];
-  scope: Scope;
+  scope: ReadonlyMap<string, ir.GlobalDecl>;
 }
 
 // A namespace deduplicates declarations by identity. Reuse an earlier copy
@@ -112,7 +112,6 @@ export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
 
 function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDecl): ir.Module {
   const cached = state && namespaces?.get(state);
-  let fixedNames: Map<ir.GlobalDecl, string> | undefined;
   const copies = new Map<unknown[], unknown>();
   const redirects = new Map<unknown, unknown>();
   const enables = [...module.enables];
@@ -124,7 +123,11 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
     return fragments.get(dep)?.roots ?? (decl ? [decl] : []);
   }
 
-  function parts(input: ir.RawParts, scope?: Map<string, ir.Node>, inDecl = false): ir.RawParts {
+  function parts(
+    input: ir.RawParts,
+    scope?: Map<string, ir.GlobalDecl>,
+    inDecl = false,
+  ): ir.RawParts {
     const result: (ir.Node | string)[] = [];
     for (const part of input) {
       if (anonymous(part) || (typeof part === 'object' && part[0] === ir.useKind)) {
@@ -195,7 +198,7 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
       case ir.rawDeclKind: {
         const node = value as unknown as ir.RawDecl;
         copy.push(ir.rawDeclKind, visit(node[1]), node[2], [copy]);
-        const scope = new Map<string, ir.Node>();
+        const scope = new Map<string, ir.GlobalDecl>();
         const source = parts(node[3], scope, true);
         copy[3] = source;
         let unit: ir.Module;
@@ -203,15 +206,15 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
           const parser = new Parser(source, scope);
           parser.lowerExpressions = true;
           unit = parser.module();
-          // A later raw fragment can still spell these names literally. Only
-          // pin declarations written here, not dependencies or template names.
-          if (state && anonymous(node) && node !== templateDecl) {
-            for (const [name, entry] of parser.globals) {
-              if (typeof name === 'string')
-                (fixedNames ??= new Map()).set(parser.resolve(entry), name);
-            }
-          }
           if (unit.roots.length !== 1 && node[3].includes(node)) parser.error('a declaration');
+          if (anonymous(node)) {
+            // Add only literal declarations to the scope inherited from nested
+            // fragments. A generated dependency's name hint isn't a binding.
+            for (const [name, entry] of parser.globals) {
+              if (typeof name === 'string') scope.set(name, parser.resolve(entry));
+            }
+            fragments.set(node, { roots: unit.roots, scope, enables: unit.enables });
+          }
         } catch (error) {
           if (error instanceof SyntaxError && node[2]) {
             throw new SyntaxError(`In '${node[2]}': ${error.message}`, { cause: error });
@@ -219,15 +222,6 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
           throw error;
         }
         enables.push(...unit.enables);
-        if (anonymous(node)) {
-          // A declaration fragment exposes both its own identifiers and those
-          // of any nested fragments. Never use a generated name hint as a key.
-          for (const d of unit.roots) {
-            const name = d[0] === ir.structKind ? d[1] : d[2];
-            if (typeof name === 'string') scope.set(name, d);
-          }
-          fragments.set(node, { roots: unit.roots, scope, enables: unit.enables });
-        }
         if (!unit.roots.length) {
           changed = true;
           copies.set(value, undefined);
@@ -237,7 +231,7 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
         break;
       }
       case ir.rawExprKind: {
-        const scope = new Map<string, ir.Node>();
+        const scope = new Map<string, ir.GlobalDecl>();
         const source = parts(value[2] as ir.RawParts, scope);
         if (value[1] === ir.voidType) {
           // The expression-statement printer would supply the terminator.
@@ -248,7 +242,7 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
         break;
       }
       case ir.rawStmtKind: {
-        const scope = new Map<string, ir.Node>();
+        const scope = new Map<string, ir.GlobalDecl>();
         parsed = parseRawStmt([ir.rawStmtKind, parts(value[1] as ir.RawParts, scope)], scope);
         break;
       }
@@ -315,10 +309,22 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
       }
     }
   }
-  const result =
-    template === undefined
-      ? { ...module, roots, enables }
-      : { ...module, roots, enables, template };
+  // Cached fragments skip parsing. Collect their literal names too, since this
+  // module or a later one in the same output can refer to them in raw text.
+  let fixedNames: Map<ir.GlobalDecl, string> | undefined;
+  if (state || template) {
+    for (const [node, fragment] of fragments) {
+      if (node === templateDecl) continue;
+      for (const [name, decl] of fragment.scope) (fixedNames ??= new Map()).set(decl, name);
+    }
+  }
+  const result = {
+    ...module,
+    roots,
+    enables,
+    ...(template && { template }),
+    ...(fixedNames && { fixedNames }),
+  };
   if (state && (fixedNames || enables.length > module.enables.length)) {
     (state.lowered ??= new WeakMap()).set(result, {
       fixedNames,

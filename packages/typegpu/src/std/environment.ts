@@ -1,5 +1,5 @@
 import { comptime } from '../core/function/comptime.ts';
-import { shaderStageSlot } from '../core/slot/internalSlots.ts';
+import { shaderStageSlot, targetLanguageSlot } from '../core/slot/internalSlots.ts';
 import { getExecMode, getResolutionCtx } from '../execMode.ts';
 import { $gpuCallable } from '../shared/symbols.ts';
 import { coerceToSnippet } from '../tgsl/generationHelpers.ts';
@@ -58,7 +58,7 @@ export const getTargetShaderLanguage = comptime((() => {
   if (!ctx) {
     return undefined;
   }
-  return getExecMode().type !== 'simulate' ? ctx.languageKey : undefined;
+  return getExecMode().type !== 'simulate' ? targetLanguageSlot.$ : undefined;
 }) as () => string | undefined);
 
 /**

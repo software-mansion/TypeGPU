@@ -324,15 +324,24 @@ function uniqueUndecorated(types: readonly BaseData[]): BaseData[] {
 /**
  * Operators and calls mostly convert one or two values, to a single target type or to one of a
  * fixed list of them. Those conversions only depend on the types involved, so they're computed once
- * per combination (`null` caches "no conversion"). A list of targets is keyed by identity, which
- * pays off for the module-level lists that std functions and index access restrict to. The results
- * are shared, callers must not modify them.
+ * per combination. A list of targets is keyed by identity, which pays off for the module-level
+ * lists that std functions and index access restrict to. Lists can be changed in place though
+ * (e.g. by a `dualImpl` signature), so a copy is kept to compare against. The results are shared,
+ * callers must not modify them.
  */
 const conversionCache = new WeakMap<
   BaseData,
-  WeakMap<object, WeakMap<object, ConversionResult | null>>
+  WeakMap<object, WeakMap<object, [ConversionResult | undefined, BaseData[] | undefined]>>
 >();
 const noType = {};
+
+function sameTypes(a: BaseData[], b: BaseData[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 function getCachedConversion(
   types: BaseData[],
@@ -357,12 +366,15 @@ function getCachedConversion(
     byTarget = new WeakMap();
     bySecond.set(second, byTarget);
   }
-  let result = byTarget.get(target);
-  if (result === undefined) {
-    result = computeBestConversion(types, targetTypes) ?? null;
-    byTarget.set(target, result);
+  let cached = byTarget.get(target);
+  if (cached === undefined || (cached[1] && !sameTypes(cached[1], target as BaseData[]))) {
+    cached = [
+      computeBestConversion(types, targetTypes),
+      target === targetTypes ? [...(target as BaseData[])] : undefined,
+    ];
+    byTarget.set(target, cached);
   }
-  return result ?? undefined;
+  return cached[0];
 }
 
 export function getBestConversion(

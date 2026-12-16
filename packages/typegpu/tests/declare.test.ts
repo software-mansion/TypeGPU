@@ -273,6 +273,38 @@ fn helper() -> i32 {
     expect(again).toContain('// half');
   });
 
+  it('excludes template directives from the list of generated declarations', () => {
+    const template = 'enable f16;\nconst X=1h;';
+    const result = tgpu.resolveWithContext({ externals: {}, template });
+    expect(result.code).toBe(template);
+    expect(result.declarations).toEqual([]);
+
+    const dep = tgpu['~unstable'].declare('enable f16; const X=1h;');
+    const diagnostic = 'diagnostic(off, derivative_uniformity);';
+    const mixed = tgpu.resolveWithContext({ externals: { dep }, template: diagnostic + '\ndep' });
+    expect(mixed.code).toContain('enable f16;\n\n' + diagnostic + '\n\n const X=1h;');
+    expect(mixed.declarations.map(({ code }) => code)).toEqual(['enable f16;', ' const X=1h;']);
+  });
+
+  it('leaves text that only starts like a directive untouched', () => {
+    const K = tgpu.const(d.f32, 1);
+    for (const prefix of [
+      'enable=1;enable=1;done',
+      'enable 3 of 3;',
+      'enable "something";',
+      'enable foo bar;',
+      'enable foo,,bar;',
+      'requires=1;',
+      'requires;',
+      'diagnostic print;',
+      'diagnostic(off);',
+      'diagnostic(off, x) extra;',
+    ]) {
+      const template = prefix + '\nK';
+      expect(tgpu.resolve({ externals: { K }, template })).toBe('const K: f32 = 1f;' + template);
+    }
+  });
+
   it('preserves comments when only some of the extensions were enabled before', () => {
     const decl = tgpu['~unstable'].declare('enable f16, /* feature */ subgroups, f16;');
     const code = tgpu.resolve([decl], { enableExtensions: ['f16', 'f16'] });

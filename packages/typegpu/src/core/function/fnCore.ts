@@ -170,18 +170,34 @@ export function createFnCore(
           parts,
         ];
 
-        const replacedImpl = markParts(
-          replaceExternalsInWgsl(ctx, mergeFunctionExternals(externals), implementation),
-        );
-
+        const spelled = new Map<string, wgsir.Node>();
         pushParts(parts, `${attributes}fn `, node);
         // Externals used to be declared the moment they were replaced in the code, before the
         // types in the header were resolved. Text before the parameter list (usually the
         // function's name) is also dropped from the output, but what it references still has
         // to be declared.
-        for (const external of replacedImpl.nodes) {
-          collectDeclarations(external, (decl) => pushParts(parts, [wgsir.useKind, decl]));
-        }
+        const replacedImpl = markParts(
+          replaceExternalsInWgsl(
+            ctx,
+            mergeFunctionExternals(externals),
+            implementation,
+            (key, external) => {
+              collectDeclarations(external, (decl) => pushParts(parts, [wgsir.useKind, decl]));
+              if (
+                functionType === 'normal' &&
+                typeof external === 'object' &&
+                external[0] === wgsir.structKind &&
+                !key.includes('.')
+              ) {
+                // Only explicit externals substitute everywhere. Automatic aliases can
+                // also be field names, parameters or locals, so bind them in context.
+                spelled.set(key, external);
+                return !!externals.userProvided && Object.hasOwn(externals.userProvided, key);
+              }
+              return true;
+            },
+          ),
+        );
 
         if (functionType !== 'normal' && entryInput) {
           const { dataSchema, positionalArgs } = entryInput;
@@ -234,7 +250,6 @@ export function createFnCore(
             );
           }
 
-          const spelled = new Map<string, wgsir.Node>();
           pushParts(parts, '(');
           for (const [i, argInfo] of providedArgs.args.entries()) {
             // An external can share its key with a parameter, and was always replaced in the

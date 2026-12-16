@@ -969,6 +969,137 @@ describe('nested resolves reusing cached code', () => {
       expect(code).toContain('fn h() -> array<u32, 2>');
     },
   );
+
+  it.for(['layout', 'buffer', 'immediate', 'layout after a failed generation'])(
+    'replays the resources of a helper that a cached caller made a nested resolve refer to (%s)',
+    (variant, { root }) => {
+      const names = tgpu['~unstable'].namespace();
+      const buffer = root.createUniform(d.u32);
+      const immediate = tgpu['~unstable'].immediateVar(d.u32);
+      const h = tgpu.fn(
+        [],
+        d.u32,
+      )(
+        variant === 'buffer'
+          ? () => {
+              'use gpu';
+              return buffer.$;
+            }
+          : variant === 'immediate'
+            ? () => {
+                'use gpu';
+                return immediate.$;
+              }
+            : () => {
+                'use gpu';
+                return A.$.a;
+              },
+      );
+      let prefix = '';
+      const sub = tgpu.comptime(() => {
+        prefix = tgpu.resolve({
+          names,
+          externals: { h },
+          template: 'fn sub() -> u32 { return h(); }',
+        });
+      });
+      const caller = tgpu.fn(
+        [],
+        d.u32,
+      )(() => {
+        'use gpu';
+        sub();
+        return 5;
+      });
+
+      // h is reached as a sibling of caller, so the nested resolve leaves it to this resolution
+      if (variant.endsWith('generation')) {
+        expect(() => tgpu.resolve([h, caller, Number.NaN as never], { names })).toThrow();
+      } else {
+        prepass([h, caller], names);
+      }
+      expect(prefix).toBe('fn sub() -> u32 { return h(); }');
+
+      const result = tgpu.resolveWithContext([caller], { names });
+      expect(result.code).toContain('fn h() -> u32');
+      if (variant === 'buffer') {
+        expect(result.catchall).toBeDefined();
+        expect(result.code).toMatch(/@group\(0\) @binding\(0\) var<uniform> buffer\w*: u32;/);
+      } else if (variant === 'immediate') {
+        expect(result.usedImmediate).toBe(immediate);
+      } else {
+        expect(result.usedBindGroupLayouts).toStrictEqual([A]);
+        expect(result.code).toContain('@group(0) @binding(0) var<uniform> a: u32;');
+      }
+    },
+  );
+
+  it.each(['prepass', 'failed generation'])(
+    'emits a helper that a cached lazy made a nested resolve refer to (%s)',
+    (variant) => {
+      const names = tgpu['~unstable'].namespace();
+      const Arr = d.arrayOf(d.u32, 2);
+      const h = tgpu.fn(
+        [],
+        Arr,
+      )(() => {
+        'use gpu';
+        return Arr();
+      });
+      const x = tgpu.lazy(() =>
+        tgpu['~unstable'].rawCodeSnippet(
+          tgpu.resolve({ names, externals: { h }, template: 'h()[0]' }),
+          d.u32,
+        ),
+      );
+      const f = () => {
+        'use gpu';
+        const n = h().length;
+        return x.$ + d.u32(n);
+      };
+      const g = () => {
+        'use gpu';
+        const m = h().length;
+        return 1 + x.$ + d.u32(m);
+      };
+
+      if (variant === 'prepass') {
+        prepass([f], names);
+      } else {
+        expect(() => tgpu.resolve([f, Number.NaN as never], { names })).toThrow();
+      }
+      const code = tgpu.resolve([g], { names });
+      expect(code).toContain('h()[0]');
+      expect(code).toContain('fn h() -> array<u32, 2>');
+    },
+  );
+
+  it('reuses the logs of a pipeline that a nested resolve generated first', ({ root }) => {
+    using _ = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const names = tgpu['~unstable'].namespace();
+    const inner = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      console.log('inner');
+    });
+    const p = root.createComputePipeline({ compute: inner });
+    let first: ReturnType<typeof tgpu.resolveWithContext> | undefined;
+    const sub = tgpu.comptime(() => {
+      first = tgpu.resolveWithContext([p], { names });
+    });
+    const outer = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      sub();
+      console.log('outer');
+    });
+    const q = root.createComputePipeline({ compute: outer });
+
+    const mid = tgpu.resolveWithContext([q], { names });
+    const last = tgpu.resolveWithContext([p], { names });
+    expect([...(first?.logResources?.logIdToMeta.keys() ?? [])]).toStrictEqual([1]);
+    expect([...(mid.logResources?.logIdToMeta.keys() ?? [])]).toStrictEqual([2]);
+    expect(last.code).toBe('');
+    expect([...(last.logResources?.logIdToMeta.keys() ?? [])]).toStrictEqual([1]);
+  });
 });
 
 describe('tgpu resolveWithContext', () => {

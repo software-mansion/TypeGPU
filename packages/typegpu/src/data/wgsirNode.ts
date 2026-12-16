@@ -96,35 +96,22 @@ export function defineLazyWgsirNode<T extends object>(
   Object.defineProperty(target, '~wgsir', {
     configurable: true,
     get(this: T & { [$cachedNode]?: CachedNode }) {
-      const cached = this[$cachedNode] ?? cachedNodesOfSealed.get(this);
+      let cached = this[$cachedNode] ?? cachedNodesOfSealed.get(this);
 
       if (cached === undefined) {
         const node = compute(this);
-        if (node !== undefined) {
-          const hinted = holdsStruct(node);
-          if (hinted) {
-            readFrame?.report(schemaReadProbe, this);
-          }
-          const entry: CachedNode = {
-            node,
-            generation: currentGeneration,
-            frame: hinted ? readFrameId : -1,
-          };
-          if (Object.isExtensible(this)) {
-            Object.defineProperty(this, $cachedNode, { value: entry });
-          } else {
-            cachedNodesOfSealed.set(this, entry);
-          }
+        if (node === undefined) {
+          return node;
         }
-        return node;
+        // -2 is no frame id, so a node with a struct in it is reported right below
+        cached = { node, generation: currentGeneration, frame: holdsStruct(node) ? -2 : -1 };
+        if (Object.isExtensible(this)) {
+          Object.defineProperty(this, $cachedNode, { value: cached });
+        } else {
+          cachedNodesOfSealed.set(this, cached);
+        }
       }
 
-      if (
-        (cached.frame === readFrameId || cached.frame === -1) &&
-        cached.generation === currentGeneration
-      ) {
-        return cached.node;
-      }
       if (cached.frame !== readFrameId && cached.frame !== -1) {
         cached.frame = readFrameId;
         readFrame?.report(schemaReadProbe, this);

@@ -8,10 +8,13 @@ import { createFlattenState, type FlattenState } from '../../wgsir/target.ts';
 
 type SlotToValueMap = Map<TgpuSlot<unknown>, unknown>;
 
-/** What an item resolved to for some slot values, reused by later resolutions of the namespace */
-export interface CachedResolve {
+/**
+ * What an item (or a lazy) resolved to for some slot values, reused by later resolutions of the
+ * namespace
+ */
+export interface CachedResolve<T = ResolvedSnippet> {
   readonly slotToValueMap: SlotToValueMap;
-  readonly result: ResolvedSnippet;
+  readonly result: T;
   /** The effects of its generation, replayed whenever it's reused */
   readonly probes?: ProbeSets | undefined;
   /**
@@ -49,7 +52,7 @@ export interface NamespaceInternal {
     // WeakMap because if the "lazy" does not exist anymore,
     // apart from this map, there is no way to access the cached value anyway.
     TgpuLazy<unknown>,
-    { slotToValueMap: SlotToValueMap; result: unknown }[]
+    CachedResolve<unknown>[]
   >;
 }
 

@@ -467,6 +467,53 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
     `);
   });
 
+  it('checks external array lengths in parameter and return types', () => {
+    const A = d.arrayOf(d.f32, 2);
+    for (const N of [
+      2,
+      tgpu.slot(2),
+      tgpu.lazy(() => 2),
+      tgpu['~unstable'].rawCodeSnippet('2', d.u32),
+    ]) {
+      const copy = tgpu.fn([A], A)('(a:array<f32,N>)->array<f32,N>{return a;}').$uses({ N });
+      expect(tgpu.resolve([copy])).toContain('(a: array<f32,2>) -> array<f32,2> {return a;}');
+    }
+
+    const read = tgpu.fn([A], d.f32)('(a:array<f32,N>)->f32{return a[1];}').$uses({ N: 3 });
+    expect(() => tgpu.resolve([read])).toThrow(/JS type "array<f32,2>", WGSL type "array<f32,3>"/);
+  });
+
+  it('checks nested type snippets without losing struct identity', () => {
+    const { rawCodeSnippet } = tgpu['~unstable'];
+    const inner = rawCodeSnippet('f32', d.f32);
+    const T = rawCodeSnippet('inner', d.f32).$uses({ inner });
+    const copy = tgpu.fn([d.f32], d.f32)('(x:T)->T{return x;}').$uses({ T });
+    expect(tgpu.resolve([copy])).toContain('(x: f32) -> f32 {return x;}');
+
+    const Pair = d.struct({ f: d.f32 }).$name('Pair');
+    const Other = d.struct({ f: d.f32 }).$name('Pair');
+    const A = rawCodeSnippet('array<Other, 2>', Other).$uses({ Other });
+    const read = tgpu
+      .fn(
+        [d.arrayOf(Pair, 2)],
+        d.f32,
+      )('(a:A){return a[1].f;}')
+      .$uses({ A });
+    expect(() => tgpu.resolve([read])).toThrow(/Type mismatch/);
+
+    const ScalarName = d.struct({ f: d.f32 }).$name('f32');
+    const wrong = tgpu
+      .fn([d.arrayOf(ScalarName, 2)])('(a:array<T,2>){}')
+      .$uses({ T: d.f32 });
+    expect(() => tgpu.resolve([wrong])).toThrow(/Type mismatch/);
+  });
+
+  it('ignores comments wrapping holes inside a type snippet', () => {
+    const T = tgpu['~unstable'].rawCodeSnippet('/* N */ f32', d.f32).$uses({ N: 2 });
+    const copy = tgpu.fn([d.f32], d.f32)('(x:T)->T{return x;}').$uses({ T });
+    expect(tgpu.resolve([copy])).toContain('(x: f32) -> f32 {return x;}');
+  });
+
   it('throws when parameter type mismatch', () => {
     const getColor = tgpu.fn([d.vec3f])(`(a: vec4f) {
       return;
@@ -599,6 +646,63 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
     const code = tgpu.resolve([first, second]);
     expect(code).toContain('fn first() -> Pair {return Pair(2.0);}');
     expect(code).toContain('fn second() -> Pair_1 {return Pair_1(2.0);}');
+  });
+
+  it('keeps comments open across external holes when binding constructors', () => {
+    const Pair = d.struct({ f: d.f32 }).$name('Pair');
+    const read = tgpu
+      .fn(
+        [d.arrayOf(Pair, 2), d.f32],
+        d.f32,
+      )('(p:array<Pair,2>,Pair:f32)->f32{/* N Pair(7) */ // N Pair(8)\nreturn Pair+p[0].f;}')
+      .$uses({ N: 1 });
+    expect(tgpu.resolve([read])).toContain('/* 1 Pair(7) */ // 1 Pair(8)\nreturn Pair+p[0].f;');
+  });
+
+  it('sees a constructor across inline snippets and holes in comments', () => {
+    const Pair = d.struct({ f: d.f32 }).$name('Pair');
+    const T = tgpu['~unstable'].rawCodeSnippet('Pair', Pair);
+    const make = tgpu.fn([], Pair)('()->Pair{return T /* N */ (2);}').$uses({ T, N: 1 });
+    expect(tgpu.resolve([make], { names: 'random' })).toMatch(
+      /-> (Pair_\d+) \{return \1 \/\* 1 \*\/ \(2\);}/,
+    );
+  });
+
+  it('binds automatic argument and return aliases inside snippets and leaves fields alone', () => {
+    const Pair = d.struct({ f: d.f32 }).$name('Pair');
+    const Input = d.struct({ S: d.f32 });
+    const s = tgpu['~unstable'].rawCodeSnippet('S(x. S)', Pair);
+    const make = tgpu.fn([Input], Pair)('(x: Input) -> S {return s;}').$uses({ s });
+    const read = tgpu
+      .fn(
+        [Pair, Input],
+        d.f32,
+      )('(p:S,x:Input){return s.f+x./* field */S;}')
+      .$uses({ s });
+    const code = tgpu.resolve([make, read], { names: 'random' });
+    expect(code).toMatch(/-> (Pair_\d+) \{return \1\(x\. S\);}/);
+    expect(code).toMatch(
+      /\(p: (Pair_\d+), x: Input_\d+\) -> f32 \{return \1\(x\. S\).f\+x\.\/\* field \*\/S;}/,
+    );
+  });
+
+  it('preserves explicit struct references in namespaces alongside automatic aliases', () => {
+    const Pair = d.struct({ f: d.f32 }).$name('Pair');
+    const make = tgpu.fn([], Pair)('() -> S {return ns.Pair(2);}').$uses({ ns: { Pair } });
+    expect(tgpu.resolve([make], { names: 'random' })).toMatch(/-> (Pair_\d+) \{return \1\(2\);}/);
+  });
+
+  it('keeps template heads distinct from struct names', () => {
+    const ArrayType = d.struct({ f: d.f32 }).$name('array');
+    const PtrType = d.struct({ f: d.f32 }).$name('ptr');
+    const make = tgpu.fn([], ArrayType)('()->array{var a:array<array,2>;return a[0];}');
+    const deref = tgpu.fn(
+      [],
+      PtrType,
+    )('()->ptr{var a:ptr;let p:ptr<function,ptr> = &a;return *p;}');
+    const code = tgpu.resolve([make, deref]);
+    expect(code).toContain('var a:array<array_1,2>');
+    expect(code).toContain('let p:ptr<function,ptr_1>');
   });
 
   it('keeps parameters and local values that shadow the name of a type', () => {
