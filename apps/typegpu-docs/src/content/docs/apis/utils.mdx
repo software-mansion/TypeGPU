@@ -820,7 +820,7 @@ const wgsl = tgpu.resolve([foo]);
 ```
 
 :::note
-There currently is no way to create a `rawCodeSnippet` that refers to an existing function.
+To refer to functions, structs, constants or variables that are already defined in the final shader, pass them in [`externalDefinitions`](/TypeGPU/apis/resolve/#external-definitions) instead.
 :::
 
 ### Which origin to choose?
