@@ -16,6 +16,8 @@ import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
 import type { SelfResolvable } from '../../types.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
+import { GpuOnlyAccessError } from '../../errors.ts';
+import { throwGpuOnlyAccess } from '../comptimeAccess.ts';
 
 interface SamplerInternals {
   readonly root?: ExperimentalTgpuRoot;
@@ -137,8 +139,12 @@ export class TgpuLaidOutSamplerImpl<
         },
         normalMode: {
           get() {
-            throw new Error(
-              'Direct access to sampler values is possible only as part of a compute dispatch or draw call.',
+            throwGpuOnlyAccess(
+              this,
+              () =>
+                new GpuOnlyAccessError(
+                  'Direct access to sampler values is possible only as part of a compute dispatch or draw call.',
+                ),
             );
           },
         },
@@ -203,8 +209,12 @@ class TgpuFixedSamplerImpl<T extends WgslSampler | WgslComparisonSampler> implem
         },
         normalMode: {
           get() {
-            throw new Error(
-              'Direct access to sampler values is possible only as part of a compute dispatch or draw call.',
+            throwGpuOnlyAccess(
+              this,
+              () =>
+                new GpuOnlyAccessError(
+                  'Direct access to sampler values is possible only as part of a compute dispatch or draw call.',
+                ),
             );
           },
         },

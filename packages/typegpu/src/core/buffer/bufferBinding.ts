@@ -11,6 +11,7 @@ import { isUsableAsStorage, isUsableAsUniform } from '../../types.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
 import { type BufferWriteOptions, type TgpuBuffer, type UniformFlag } from './buffer.ts';
+import { throwGpuOnlyAccess } from '../comptimeAccess.ts';
 
 // ----------
 // Public API
@@ -171,12 +172,16 @@ export class TgpuBufferBindingImpl<
         },
         normalMode: {
           get() {
-            throw new IllegalBufferAccessError(
-              isInsideTgpuFn()
-                ? `Cannot access ${String(
-                    this.buffer,
-                  )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call`
-                : '.$ is inaccessible during normal JS execution. Try `.read()`',
+            throwGpuOnlyAccess(
+              this,
+              () =>
+                new IllegalBufferAccessError(
+                  isInsideTgpuFn()
+                    ? `Cannot access ${String(
+                        this.buffer,
+                      )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call`
+                    : '.$ is inaccessible during normal JS execution. Try `.read()`',
+                ),
             );
           },
           set() {

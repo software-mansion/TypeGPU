@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, vi } from 'vitest';
-import { tgpu, d, type TgpuLazy } from 'typegpu';
+import { tgpu, d, type TgpuLazy, type TgpuUniform } from 'typegpu';
 import { mul } from 'typegpu/std';
 import { it } from 'typegpu-testing-utility';
 
@@ -242,6 +242,38 @@ describe('TgpuLazy', () => {
         foo_1();
       }"
     `);
+  });
+
+  it('keeps instances of itself computed during its own computation', ({ root }) => {
+    type Level = { own: TgpuUniform<d.F32>; child?: Level };
+
+    const levelSlot = tgpu.slot(0);
+    const compute = vi.fn((): Level => {
+      const level = levelSlot.$;
+      const own = root.createUniform(d.f32, level).$name(`level${level}`);
+      // Level 0 also needs the level 1 instance of itself
+      return level === 0 ? { own, child: levels.with(levelSlot, 1).$ } : { own };
+    });
+    const levels = tgpu.lazy(compute);
+    const level1 = levels.with(levelSlot, 1);
+
+    const main = tgpu.fn(
+      [],
+      d.f32,
+    )(() => {
+      'use gpu';
+      return levels.$.child!.own.$ + level1.$.own.$;
+    });
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> level1: f32;
+
+      fn main() -> f32 {
+        return (level1 + level1);
+      }"
+    `);
+    // Once for level 0, once for level 1
+    expect(compute).toHaveBeenCalledTimes(2);
   });
 
   it('can be resolved directly', () => {

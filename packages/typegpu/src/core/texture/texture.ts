@@ -55,6 +55,8 @@ import {
 } from './textureWrite.ts';
 import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
+import { GpuOnlyAccessError } from '../../errors.ts';
+import { throwGpuOnlyAccess } from '../comptimeAccess.ts';
 
 export type TextureInternals = {
   root: ExperimentalTgpuRoot;
@@ -811,8 +813,12 @@ class TgpuFixedTextureViewImpl<T extends WgslTexture | WgslStorageTexture>
       return this[$gpuValueOf];
     }
 
-    throw new Error(
-      'Direct access to texture view values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead',
+    throwGpuOnlyAccess(
+      this,
+      () =>
+        new GpuOnlyAccessError(
+          'Direct access to texture view values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead',
+        ),
     );
   }
 
@@ -911,10 +917,14 @@ export class TgpuLaidOutTextureViewImpl<T extends WgslTexture | WgslStorageTextu
       return this[$gpuValueOf];
     }
 
-    throw new Error(
-      `Accessed view '${
-        getName(this) ?? '<unnamed>'
-      }' outside of codegen mode. Direct access to texture views values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead`,
+    throwGpuOnlyAccess(
+      this,
+      () =>
+        new GpuOnlyAccessError(
+          `Accessed view '${
+            getName(this) ?? '<unnamed>'
+          }' outside of codegen mode. Direct access to texture views values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead`,
+        ),
     );
   }
 
