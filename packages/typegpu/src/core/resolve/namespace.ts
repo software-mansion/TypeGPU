@@ -21,8 +21,10 @@ export interface CachedResolve<T = ResolvedSnippet> {
 }
 
 /**
- * Names shared by every resolution of a `tgpu['~unstable'].namespace()`, so that identifiers never
- * clash and declarations that were already emitted aren't emitted again.
+ * Names shared by every resolution of a linker (or of a `tgpu['~unstable'].namespace()`), so that
+ * identifiers never clash and a declaration is spelled the same way everywhere. A resolution that
+ * starts while another one is generating (e.g. from a callback of the host) completes and commits
+ * first.
  */
 export interface SharedNames {
   /** What successful flattenings committed. Lowering reads and annotates it. */
@@ -103,6 +105,12 @@ function sharedNames(strategy: 'random' | 'strict'): SharedNames {
           // Set by lowering (during generation, before flattening begins)
           ...(state.lowered && { lowered: state.lowered }),
           aliasName: state.aliasName,
+          get targetData() {
+            return state.targetData;
+          },
+          set targetData(data) {
+            state.targetData = data;
+          },
         },
         commit() {
           for (const name of taken) state.takenGlobalNames.add(name);

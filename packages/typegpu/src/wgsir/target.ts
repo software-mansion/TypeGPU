@@ -51,6 +51,18 @@ export interface FlattenState {
     Module,
     { fixedNames: ReadonlyMap<GlobalDecl, string> | undefined; optionCount: number }
   >;
+  /**
+   * Set by a link for one flattening (see `core/resolve/link.ts`). Called once for every
+   * declaration the flattening emits, after its dependencies, with the declarations its code
+   * references directly (possibly itself, and ones that earlier flattenings into the same state
+   * emitted). Called last with `decl` undefined, for the module itself: the text of its template,
+   * and what its roots and its template reference. Flatteners skip the bookkeeping without it.
+   */
+  record?:
+    | ((decl: object | undefined, entry: FlattenedDeclaration, deps: readonly object[]) => void)
+    | undefined;
+  /** Kept per state by targets that create declarations of their own (GLSL helpers) */
+  targetData?: Map<unknown, unknown> | undefined;
 }
 
 /** A fresh state, for flattenings whose names aren't shared with later ones */

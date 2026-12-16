@@ -116,13 +116,13 @@ import { isAttribute } from './core/vertexLayout/connectAttributesToShader.ts';
  * explicitly imposed group indices, and they cannot collide), while the variables are cached in
  * a namespace and can end up in modules of other resolutions.
  */
-const layoutGroups = new WeakMap<TgpuBindGroupLayout, wgsir.GroupAttributeNode>();
+export const layoutGroups = new WeakMap<TgpuBindGroupLayout, wgsir.GroupAttributeNode>();
 
 /**
  * The `@group` attribute of the automatically generated catch-all bind group, which holds
  * resources that are used directly (without a layout). Each module maps it to an index.
  */
-const catchallGroup: wgsir.GroupAttributeNode = [wgsir.groupKind, -1];
+export const catchallGroup: wgsir.GroupAttributeNode = [wgsir.groupKind, -1];
 
 export type ResolutionCtxImplOptions = {
   readonly enableExtensions?: WgslEnableExtension[] | undefined;
@@ -140,6 +140,8 @@ export type ResolutionCtxImplOptions = {
   readonly root?: ExperimentalTgpuRoot | undefined;
   readonly namespace: Namespace;
   readonly minify: boolean;
+  /** Links check that a module has at most one immediate for each of their outputs instead */
+  readonly manyImmediates?: boolean | undefined;
 };
 
 class ItemStateStackImpl implements ItemStateStack {
@@ -463,9 +465,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   public expectedType: BaseData | undefined;
 
   #usedImmediate: TgpuImmediateVar | undefined;
+  readonly #manyImmediates: boolean | undefined;
 
   constructor(opts: ResolutionCtxImplOptions) {
     startGeneration();
+    this.#manyImmediates = opts.manyImmediates;
     if (opts.enableExtensions?.length) {
       this._itemStateStack.pushSlotBindings(
         opts.enableExtensions.map((name) => [extensionSlots[name], true]),
@@ -510,7 +514,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   /** Also called when a cached item that used `immediate` is reused */
   #useImmediate(immediate: TgpuImmediateVar): void {
-    if (this.#usedImmediate !== undefined && this.#usedImmediate !== immediate) {
+    if (
+      this.#usedImmediate !== undefined &&
+      this.#usedImmediate !== immediate &&
+      !this.#manyImmediates
+    ) {
       throw new Error(
         `Cannot use both immediate variables '${getName(this.#usedImmediate) ?? '<unnamed>'}' and '${
           getName(immediate) ?? '<unnamed>'
@@ -583,7 +591,27 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   get logResources(): LogResources | undefined {
-    return this.#logGenerator.resourcesFor(this.#topProbeFrame.get(logUseProbe));
+    return this.logResourcesFor(this.#topProbeFrame);
+  }
+
+  logResourcesFor(probes: ProbeSets): LogResources | undefined {
+    return this.#logGenerator.resourcesFor(probes.get(logUseProbe));
+  }
+
+  /**
+   * Runs `compute` in a probe frame of its own, and returns what was reported in it (it's
+   * reported to the enclosing frame too). Links use it to tell apart the effects of each item.
+   */
+  withOwnProbes<T>(compute: () => T): [T, ProbeSets] {
+    const probes = new ProbeFrame();
+    const prevProbeFrame = this.#topProbeFrame;
+    this.#topProbeFrame = probes;
+    try {
+      return [compute(), probes];
+    } finally {
+      this.#topProbeFrame = prevProbeFrame;
+      this.#reportAll(probes);
+    }
   }
 
   resolveFunction(options: ResolveFunctionOptions): { node: wgsir.FnDecl; returnType: BaseData } {
@@ -1372,35 +1400,19 @@ export type ResolvedDeclaration = FlattenedDeclaration;
 
 export type GenerationResult = Omit<ResolutionResult, 'code' | 'declarations'>;
 
-/**
- * Generates the IR module of `item`, without flattening it. Lowering annotates `flattenState`,
- * which the module is then flattened with (or a transaction over it, see `SharedNames`).
- */
-export function generate(
-  item: Wgsl,
-  options: ResolutionCtxImplOptions,
-  flattenState: FlattenState = flattenStateOf(options.namespace[$internal]),
-): GenerationResult {
-  const ctx = new ResolutionCtxImpl(options);
-  // A resolution can be nested in another one, whose frame stays the same
-  const outerReads = readNodesInto(ctx.rootProbes as ProbeFrame);
-  let snippet: ResolvedSnippet;
-  try {
-    snippet = options.config
-      ? ctx.withSlots(options.config(new ConfigurableImpl([])).bindings, () => ctx.resolve(item))
-      : ctx.resolve(item);
-    // Cached items don't read the schemas they use again, their probes do it for them: reading a
-    // node in a new resolution refreshes its name hint
-    for (const schema of ctx.rootProbes.get(schemaReadProbe)) {
-      wgsir.nodeOf(schema);
-    }
-  } finally {
-    readNodesInto(outerReads);
-  }
+/** Numbers the bind groups and automatic bindings of a module out of what generation reported */
+export type Numbering = (
+  probes: ProbeSets,
+  root: ExperimentalTgpuRoot | undefined,
+) => Pick<GenerationResult, 'usedBindGroupLayouts' | 'catchall'> & {
+  bindings: Map<wgsir.GroupAttributeNode | wgsir.BindingAttributeNode, number>;
+};
 
+/** The numbering of a single resolve. Links number on top of what they committed earlier. */
+export const numberBindings: Numbering = (probes, root) => {
   const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
   // Layouts and fixed bindings are collected through probes, which cover cached items too
-  const usedLayouts = ctx.rootProbes.get(layoutUseProbe);
+  const usedLayouts = probes.get(layoutUseProbe);
   const explicitLayouts = new Map<number, TgpuBindGroupLayout>();
   for (const layout of usedLayouts) {
     if (layout.index === undefined) {
@@ -1418,7 +1430,7 @@ export function generate(
 
   const automaticIds = naturalsExcept(takenIndices);
 
-  const bindingUses = [...ctx.rootProbes.get(bindingUseProbe)];
+  const bindingUses = [...probes.get(bindingUseProbe)];
   const fixedBindings = [...new Set(bindingUses.map((use) => use.binding))];
   // Bind group indices are only known now. The attributes of the variables stay as they are
   // (the variables are cached, and can be shared with other modules), the module maps them
@@ -1439,7 +1451,7 @@ export function generate(
       catchallIdx,
       new TgpuBindGroupImpl(
         // Undefined only in rootless `tgpu.resolve()`, where the group is never unwrapped
-        options.root as ExperimentalTgpuRoot,
+        root as ExperimentalTgpuRoot,
         catchallLayout,
         Object.fromEntries(
           // oxlint-disable-next-line typescript/no-explicit-any -- it's fine
@@ -1458,6 +1470,38 @@ export function generate(
     usedBindGroupLayouts[idx] = layout;
     bindings.set(layoutGroups.get(layout) as wgsir.GroupAttributeNode, idx);
   }
+
+  return { bindings, usedBindGroupLayouts, catchall };
+};
+
+/**
+ * Generates the IR module of `item`, without flattening it. Lowering annotates `flattenState`,
+ * which the module is then flattened with (or a transaction over it, see `SharedNames`).
+ */
+export function generate(
+  item: Wgsl,
+  options: ResolutionCtxImplOptions,
+  flattenState: FlattenState = flattenStateOf(options.namespace[$internal]),
+  numbering: Numbering = numberBindings,
+): GenerationResult {
+  const ctx = new ResolutionCtxImpl(options);
+  // A resolution can be nested in another one, whose frame stays the same
+  const outerReads = readNodesInto(ctx.rootProbes as ProbeFrame);
+  let snippet: ResolvedSnippet;
+  try {
+    snippet = options.config
+      ? ctx.withSlots(options.config(new ConfigurableImpl([])).bindings, () => ctx.resolve(item))
+      : ctx.resolve(item);
+    // Cached items don't read the schemas they use again, their probes do it for them: reading a
+    // node in a new resolution refreshes its name hint
+    for (const schema of ctx.rootProbes.get(schemaReadProbe)) {
+      wgsir.nodeOf(schema);
+    }
+  } finally {
+    readNodesInto(outerReads);
+  }
+
+  const { bindings, usedBindGroupLayouts, catchall } = numbering(ctx.rootProbes, options.root);
 
   const module: wgsir.Module = {
     ...moduleOf(

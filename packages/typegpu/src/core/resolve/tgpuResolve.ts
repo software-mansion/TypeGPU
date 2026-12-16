@@ -344,7 +344,7 @@ export function resolveWithGenerator(
  * Does not check recursively.
  * Throws an error if multiple roots are found.
  */
-function tryFindRoot(items: unknown[]): ExperimentalTgpuRoot | undefined {
+export function tryFindRoot(items: unknown[]): ExperimentalTgpuRoot | undefined {
   const buckets: Map<ExperimentalTgpuRoot, Set<unknown>> = new Map();
   for (const item of items) {
     const root = extractRoot(item);

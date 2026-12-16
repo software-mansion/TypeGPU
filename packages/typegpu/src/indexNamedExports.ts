@@ -182,3 +182,17 @@ export type { INTERNAL_GlobalExt } from './shared/meta.ts';
 /** @deprecated Use TgpuRenderPipeline.Descriptor */
 export type TgpuRenderPipelineDescriptor =
   import('./core/pipeline/renderPipeline.ts').TgpuRenderPipeline.Descriptor;
+
+// Unstable, and outside of `tgpu['~unstable']` so that bundlers that keep that whole object
+// (esbuild) can still drop them when unused
+export { link as unstable_link, linker as unstable_linker } from './core/resolve/link.ts';
+export type {
+  DeclarationRecord,
+  LinkDescription,
+  LinkerRequest,
+  LinkOutput,
+  LinkRoot,
+  TgpuLink,
+  TgpuLinker,
+  TgpuLinkOptions,
+} from './core/resolve/link.ts';

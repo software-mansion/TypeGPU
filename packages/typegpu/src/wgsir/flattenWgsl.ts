@@ -34,7 +34,8 @@ function flattenModule(
   let template = module.template ? flattener.raw(module.template) : '';
   // The standalone printer defaults to WGSL. A target borrowing it may use another
   // language for the template.
-  if (template && (this?.languageKey ?? 'wgsl') === 'wgsl') {
+  // A link hands the template back to its host as it is, apart from the declarations
+  if (template && (this?.languageKey ?? 'wgsl') === 'wgsl' && !state.record) {
     template = flattener.hoistDirectives(template, true);
   }
   // Caller-supplied extensions always print. A lowered module also carries
@@ -66,6 +67,7 @@ function flattenModule(
     code = `${enables}\n${code}`;
   }
 
+  state.record?.(undefined, { name: undefined, code: template }, flattener.rootDeps);
   return { code, declarations };
 }
 
@@ -612,10 +614,16 @@ class WgslFlattener {
   readonly #links: unknown[] = [];
 
   readonly #fixedNames: wgsir.Module['fixedNames'];
+  /**
+   * Only when `state.record` is set: what each declaration on the walk has referenced so far,
+   * below them what the roots and the template referenced
+   */
+  readonly #deps: wgsir.GlobalDecl[][] | undefined;
 
   constructor(state: FlattenState, module: wgsir.Module) {
     this.#state = state;
     this.#names = state.names;
+    if (state.record) this.#deps = [[]];
     this.#fixedNames = module.fixedNames;
     this.hasF16 = module.enables.includes('f16');
     this.bindings = module.bindings;
@@ -808,6 +816,7 @@ class WgslFlattener {
    * return ''.
    */
   nameOf(decl: wgsir.GlobalDecl): string {
+    this.#deps?.at(-1)?.push(decl);
     const known = this.#names.get(decl);
     if (known !== undefined) {
       return known;
@@ -825,6 +834,8 @@ class WgslFlattener {
     let name: string | undefined;
     let code: string;
     let directive = false;
+    const deps: wgsir.GlobalDecl[] | undefined = this.#deps && [];
+    if (deps) this.#deps?.push(deps);
     switch (decl[0]) {
       case wgsir.structKind: {
         name = reserved ?? this.#nameGlobal(decl[1]);
@@ -850,7 +861,10 @@ class WgslFlattener {
           this.#names.set(decl, '');
         }
         code = this.hoistDirectives(this.raw(decl[3]));
-        if (!code) return name ?? '';
+        if (!code) {
+          this.#record(decl, deps, { name, code });
+          return name ?? '';
+        }
         break;
       }
       case wgsir.globalVarKind: {
@@ -908,13 +922,31 @@ class WgslFlattener {
     }
 
     this.#names.set(decl, name ?? '');
+    const entry = { name, code };
     if (directive) {
       // Directives have to come before every declaration, wherever the walk reached them
-      this.declarations.splice(this.#directives++, 0, { name, code });
+      this.declarations.splice(this.#directives++, 0, entry);
     } else {
-      this.declarations.push({ name, code });
+      this.declarations.push(entry);
     }
+    this.#record(decl, deps, entry);
     return name ?? '';
+  }
+
+  #record(
+    decl: wgsir.GlobalDecl,
+    deps: wgsir.GlobalDecl[] | undefined,
+    entry: FlattenedDeclaration,
+  ): void {
+    if (deps) {
+      this.#deps?.pop();
+      this.#state.record?.(decl, entry, deps);
+    }
+  }
+
+  /** What the roots and the template referenced (only when `state.record` is set) */
+  get rootDeps(): wgsir.GlobalDecl[] {
+    return this.#deps?.[0] ?? [];
   }
 
   // -------------------------------------------------------------------------------------------
