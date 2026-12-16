@@ -27,11 +27,17 @@ describe('tgpu.immediateVar', () => {
       const names = tgpu['~unstable'].namespace();
       const a = tgpu['~unstable'].immediateVar(d.f32);
       const b = tgpu['~unstable'].immediateVar(d.f32);
-      const read = tgpu.fn([], d.f32)(() => {
+      const read = tgpu.fn(
+        [],
+        d.f32,
+      )(() => {
         'use gpu';
         return a.$;
       });
-      const both = tgpu.fn([], d.f32)(() => {
+      const both = tgpu.fn(
+        [],
+        d.f32,
+      )(() => {
         'use gpu';
         return read() + b.$;
       });

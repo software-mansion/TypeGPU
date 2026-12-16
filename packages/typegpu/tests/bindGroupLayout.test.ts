@@ -206,7 +206,9 @@ describe('TgpuBindGroupLayout', () => {
       const sum = first.$.a + second.$.b;
     });
 
-    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`[Error: Bind group layouts 'first' and 'second' are both used by the shader, and both have the group index 0 (set with '.$idx()').]`);
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Bind group layouts 'first' and 'second' are both used by the shader, and both have the group index 0 (set with '.$idx()').]`,
+    );
   });
 
   it('infers atomics as GPU atomic types in layout.$', () => {

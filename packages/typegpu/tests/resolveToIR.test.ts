@@ -62,7 +62,10 @@ describe('tgpu.resolveToIR', () => {
   it('reads the names of structs used by cached code again', () => {
     const names = tgpu['~unstable'].namespace();
     const S = d.struct({ f: d.f32 }).$name('Old');
-    const make = tgpu.fn([], S)(() => {
+    const make = tgpu.fn(
+      [],
+      S,
+    )(() => {
       'use gpu';
       return S();
     });
@@ -71,7 +74,11 @@ describe('tgpu.resolveToIR', () => {
 
     // Nothing was flattened yet, so the struct takes its current name
     expect(
-      tgpu.resolve({ names, externals: { make }, template: '\nfn entry() -> New {return make();}' }),
+      tgpu.resolve({
+        names,
+        externals: { make },
+        template: '\nfn entry() -> New {return make();}',
+      }),
     ).toMatchInlineSnapshot(`
       "struct New {
         f: f32,

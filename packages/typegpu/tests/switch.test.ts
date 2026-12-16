@@ -1380,6 +1380,38 @@ describe(`switch statement in 'use gpu' functions`, () => {
       `);
     });
 
+    it('does not strip when a snippet used by raw code in the remaining case may break', () => {
+      const stop = tgpu['~unstable'].rawCodeSnippet('break', d.Void);
+      const nested = tgpu['~unstable'].rawCodeSnippet('stmt', d.Void).$uses({ stmt: stop });
+      const state = tgpu.privateVar(d.u32);
+      const f = tgpu.fn([d.bool])((cond) => {
+        'use gpu';
+        switch (1) {
+          case 1:
+            if (cond) {
+              nested.$;
+            }
+            state.$++;
+            break;
+        }
+      });
+
+      expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
+        "var<private> state: u32;
+
+        fn f(cond: bool) {
+          switch 0u {
+            case default: {
+              if (cond) {
+                break;
+              }
+              state++;
+            }
+          }
+        }"
+      `);
+    });
+
     it('does not strip when discriminant has side effects', () => {
       const helper = () => {
         'use gpu';

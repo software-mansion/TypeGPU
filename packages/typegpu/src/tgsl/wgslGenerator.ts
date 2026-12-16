@@ -63,6 +63,7 @@ import { _ref, RefOperator } from '../data/ref.ts';
 import { constant } from '../core/constant/tgpuConstant.ts';
 import { unroll, UnrollableIterable } from '../core/unroll/tgpuUnroll.ts';
 import { isGenericFn } from '../core/function/tgpuFn.ts';
+import { rawTextMatches } from '../core/function/rawFnParts.ts';
 import type { AnyFn } from '../core/function/fnTypes.ts';
 import { AutoStruct } from '../data/autoStruct.ts';
 import { mathToStd, supportedLogOps } from './jsPolyfills.ts';
@@ -2373,7 +2374,7 @@ function containsBreak(node: wgsir.Stmt | undefined): boolean {
 }
 
 function rawTextMentionsBreak(parts: wgsir.RawParts): boolean {
-  return parts.some((part) => typeof part === 'string' && /\bbreak\b/.test(part));
+  return rawTextMatches(parts, /\bbreak\b/);
 }
 
 function isUndefinedSnippet(snippet: Snippet): boolean {

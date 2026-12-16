@@ -24,6 +24,25 @@ Read `src/wgsir/index.ts`, every kind has a comment with an example. The essenti
 - Nodes are mutable while generation runs (they're plain arrays, the `readonly` in the types is for consumers). A `letKind` local is patched in place into a `varKind` when it turns out to be modified.
 - Bind group numbers belong to a module, not to the declarations in it (declarations are cached in a namespace and can end up in modules of several resolutions). Variables of a bind group layout share one `[groupKind, -1]` node per layout, automatic bindings get `[groupKind, -1]`/`[bindingKind, -1]` nodes, and `Module.bindings` maps those nodes to the module's indices. Resolution collects the layouts and automatic bindings a module uses through probes (`layoutUseProbe`, `bindingUseProbe`), since probes are replayed when a cached item is reused.
 
+## Caching: generation is a function of its inputs plus replayable effects
+
+A resolved item is memoized in the namespace (per slot values) and returned as is by later resolutions, even nested ones and ones with other options, without generating it again. So **generation of a memoized item is a pure function of its inputs (the item and the slot values it read) plus a list of replayable effects.** Anything generation would otherwise write to the resolution context or to global state has to be one of:
+
+- a probe payload (`ctx.report`), which is recorded with the cached item and reported again on every cache hit; whatever depends on it is computed from the root probe frame at the end of `generate`, or checked in `ctx.report` when it has to fail eagerly,
+- or part of the cache key, when the cached code itself depends on it.
+
+| Effect | How |
+| --- | --- |
+| Bind group layouts used | `layoutUseProbe`, numbered in `generate` |
+| Catch-all bindings used | `bindingUseProbe`, numbered in `generate` |
+| `tgpu['~unstable'].declare` roots | `explicitRootProbe`, extra module roots |
+| Schemas whose nodes were read (struct name hints) | `schemaReadProbe` reported by the node getter (`readNodesInto`), the nodes are read again at the end of `generate` |
+| The immediate variable | `immediateUseProbe`, the at-most-one check runs in `ctx.report` |
+| `console.log` IDs and metadata | `logUseProbe`; the log generator (one per namespace and root, or the placeholder one) is part of the cache key, since the cached code calls its buffers |
+| Declarations a resolution reached (nested resolves) | collected on every hit and miss into `ctx.claimed`, see `FlattenState.claims` |
+
+Everything else the context keeps (scopes, slot bindings, modes, varying locations, the expected type) is scoped and restored before the item's resolution returns. Recursion detection looks at functions whose resolution is in progress, not at what's cached. Schema validation (`assertRepresentable`) only runs when a schema is first resolved in a namespace; its only option-dependent part (`d.buffer` sizes without `f16`) is checked again by the flattener.
+
 ## Snippets
 
 - `snip(value, dataType, origin, sideEffects)` holds a **JS value** (comptime-known, or something that still has to be resolved). Strings are never code anymore.

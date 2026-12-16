@@ -190,4 +190,63 @@ fn helper() -> i32 {
       }"
     `);
   });
+
+  it('puts directives first, even when the function using them was folded away', () => {
+    const Pair = d.arrayOf(d.f32, 2);
+    const enable = tgpu['~unstable'].declare('enable f16;');
+    const diagnostic = tgpu['~unstable'].declare('diagnostic(off, derivative_uniformity);');
+    const helper = tgpu.fn(
+      [],
+      Pair,
+    )(() => {
+      'use gpu';
+      enable.$;
+      diagnostic.$;
+      return Pair();
+    });
+    const run = () => {
+      'use gpu';
+      return d.f16(helper().length);
+    };
+
+    expect(tgpu.resolve([run])).toMatchInlineSnapshot(`
+      "enable f16;
+
+      diagnostic(off, derivative_uniformity);
+
+      fn run() -> f16 {
+        return 2h;
+      }"
+    `);
+  });
+
+  it('puts directives first when the function using them is called after other code', () => {
+    const K = tgpu.const(d.f32, 1);
+    const enable = tgpu['~unstable'].declare('enable f16;');
+    const helper = () => {
+      'use gpu';
+      enable.$;
+      return d.f16(K.$);
+    };
+    const run = () => {
+      'use gpu';
+      const k = K.$;
+      return helper() + d.f16(k);
+    };
+
+    expect(tgpu.resolve([run])).toMatchInlineSnapshot(`
+      "enable f16;
+
+      const K: f32 = 1f;
+
+      fn helper() -> f16 {
+        return f16(K);
+      }
+
+      fn run() -> f16 {
+        const k = K;
+        return (helper() + f16(k));
+      }"
+    `);
+  });
 });

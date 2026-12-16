@@ -1036,9 +1036,8 @@ describe('tgsl fn when using plugin', () => {
     });
 
     expect(tgpu.resolve([rec], { names })).toContain('return 1i;');
-    expect(() =>
-      tgpu.resolve([rec], { names, config: (cfg) => cfg.with(flag, true) }),
-    ).toThrowErrorMatchingInlineSnapshot(`
+    expect(() => tgpu.resolve([rec], { names, config: (cfg) => cfg.with(flag, true) }))
+      .toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
       - fn:rec

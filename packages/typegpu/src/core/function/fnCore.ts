@@ -19,6 +19,7 @@ import { extractArgs } from './extractArgs.ts';
 import {
   checkAndReturnType,
   describeMarked,
+  bindSpelledNames,
   isArgUsedInBody,
   markParts,
   pushParts,
@@ -233,6 +234,7 @@ export function createFnCore(
             );
           }
 
+          const spelled = new Map<string, wgsir.Node>();
           pushParts(parts, '(');
           for (const [i, argInfo] of providedArgs.args.entries()) {
             // An external can share its key with a parameter, and was always replaced in the
@@ -248,6 +250,7 @@ export function createFnCore(
                 `parameter ${describeMarked(ctx, replacedImpl, argInfo.identifier)}`,
                 argInfo.type,
                 ctx.resolve(argTypes[i]).value as wgsir.TypeNode,
+                spelled,
               ),
             );
           }
@@ -265,6 +268,7 @@ export function createFnCore(
                 'return type',
                 providedArgs.ret?.type,
                 ctx.resolve(returnType).value as wgsir.TypeNode,
+                spelled,
               ),
               ' ',
             );
@@ -272,7 +276,10 @@ export function createFnCore(
 
           pushParts(
             parts,
-            ...unmark(replacedImpl, replacedImpl.text.slice(providedArgs.range.end)),
+            ...bindSpelledNames(
+              unmark(replacedImpl, replacedImpl.text.slice(providedArgs.range.end)),
+              spelled,
+            ),
           );
         }
 

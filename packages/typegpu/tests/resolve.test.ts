@@ -521,7 +521,7 @@ describe('tgpu resolve - nesting', () => {
     });
 
     const result = tgpu.resolveWithContext([main], { names });
-    // Like before names were handed out by flattening, the nested resolve emits nothing
+    // The outer resolve has reached everything the nested one needs, so it emits all of it (main did the same)
     expect(nested).toBe('');
     expect(result.code).toMatchInlineSnapshot(`
       "@group(0) @binding(0) var<uniform> b: u32;
@@ -589,7 +589,10 @@ describe('tgpu resolve - nesting', () => {
     const names = tgpu['~unstable'].namespace();
     const K = tgpu.const(d.f32, 2);
     const Pair = d.arrayOf(d.f32, 2);
-    const pair = tgpu.fn([], Pair)(() => {
+    const pair = tgpu.fn(
+      [],
+      Pair,
+    )(() => {
       'use gpu';
       return Pair([K.$, 1]);
     });

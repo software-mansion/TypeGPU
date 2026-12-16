@@ -144,6 +144,7 @@ export function typeParts(ctx: ResolutionCtx, type: wgsir.TypeNode): (string | w
  *
  * @param wgslType The type in the header, whitespace already stripped, or `undefined` if the
  *   header doesn't specify it.
+ * @param spelled Collects the structs that the header spells out by name, by name.
  * @returns The type to put in the header.
  */
 export function checkAndReturnType(
@@ -152,6 +153,7 @@ export function checkAndReturnType(
   name: string,
   wgslType: string | undefined,
   jsType: wgsir.TypeNode,
+  spelled?: Map<string, wgsir.Node>,
 ): (string | wgsir.Node)[] {
   const jsParts = typeParts(ctx, jsType);
   if (wgslType === undefined) {
@@ -173,7 +175,7 @@ export function checkAndReturnType(
   const wgslParts = unmark(marked, wgslType);
   let wgslText = '';
   let sameStructs = true;
-  let externalStructCount = 0;
+  const allExternalStructs = new Set<wgsir.Node>();
   for (const part of wgslParts) {
     if (typeof part === 'string') {
       wgslText += part;
@@ -182,7 +184,9 @@ export function checkAndReturnType(
       wgslText += compactType(ctx, part);
       const externalStructs: wgsir.TypeNode[] = [];
       collectStructs(part, externalStructs);
-      externalStructCount += externalStructs.length;
+      for (const struct of externalStructs) {
+        allExternalStructs.add(struct);
+      }
       const shellStructs = [...jsStructsAt]
         .filter(([at]) => at >= start && at < wgslText.length)
         .map(([, struct]) => struct);
@@ -203,14 +207,89 @@ export function checkAndReturnType(
     );
   }
 
+  if ([...jsStructsAt.values()].every((struct) => allExternalStructs.has(struct))) {
+    return wgslParts;
+  }
   // Structs spelled out by name are only text in the header, the shell's type references them
-  return externalStructCount === jsStructsAt.size ? wgslParts : jsParts;
+  if (spelled) {
+    for (const [at, struct] of jsStructsAt) {
+      if (!allExternalStructs.has(struct)) {
+        spelled.set(jsText.slice(at).match(identifierAtStart)?.[0] ?? '', struct);
+      }
+    }
+  }
+  return jsParts;
+}
+
+const identifierAtStart = /^[_\p{XID_Start}][\p{XID_Continue}]*/u;
+
+/**
+ * Replaces the names of structs spelled out in a header (see `checkAndReturnType`) in the text
+ * parts of the body by the structs, so that the header and the body (e.g. a constructor call)
+ * keep referring to the same struct when the flattener renames it.
+ */
+export function bindSpelledNames(
+  parts: (string | wgsir.Node)[],
+  spelled: ReadonlyMap<string, wgsir.Node>,
+): (string | wgsir.Node)[] {
+  const names = [...spelled.keys()].filter((name) => name !== '').join('|');
+  if (names === '') {
+    return parts;
+  }
+  // Like externals, only whole identifiers that aren't accessed members
+  const pattern = new RegExp(`(?<![\\p{XID_Continue}.])(?:${names})(?![\\p{XID_Continue}])`, 'gu');
+  const result: (string | wgsir.Node)[] = [];
+  for (const part of parts) {
+    if (typeof part !== 'string') {
+      result.push(part);
+      continue;
+    }
+    let lastEnd = 0;
+    for (const match of part.matchAll(pattern)) {
+      pushParts(result, part.slice(lastEnd, match.index), spelled.get(match[0]) as wgsir.Node);
+      lastEnd = match.index + match[0].length;
+    }
+    pushParts(result, part.slice(lastEnd));
+  }
+  return result;
 }
 
 /**
- * Whether the identifier appears in the text of the code (not counting externals, which have
- * already been replaced by nodes).
+ * Whether the identifier appears in the code, including the text of raw code inserted into it
+ * (e.g. a `rawCodeSnippet` external, whose text used to be pasted in before this check).
  */
 export function isArgUsedInBody(argName: string, marked: MarkedCode): boolean {
-  return new RegExp(`\\b${argName}\\b`).test(marked.text);
+  const pattern = new RegExp(`\\b${argName}\\b`);
+  return pattern.test(marked.text) || rawTextMatches(marked.nodes, pattern);
+}
+
+/**
+ * Whether `pattern` matches a text part of raw code, or of raw code nested in it (snippets
+ * using other snippets). Declarations are only referenced by the code, their text isn't part of
+ * it.
+ */
+export function rawTextMatches(
+  parts: wgsir.RawParts,
+  pattern: RegExp,
+  visited = new Set<object>(),
+): boolean {
+  for (const part of parts) {
+    if (typeof part === 'string') {
+      if (pattern.test(part)) {
+        return true;
+      }
+    } else if (typeof part === 'object' && !visited.has(part)) {
+      visited.add(part);
+      const nested =
+        part[0] === wgsir.rawExprKind
+          ? part[2]
+          : part[0] === wgsir.rawStmtKind
+            ? part[1]
+            : undefined;
+      if (nested !== undefined && rawTextMatches(nested, pattern, visited)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }

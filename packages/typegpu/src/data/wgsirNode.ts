@@ -8,8 +8,29 @@ import type { Probe } from '../core/resolve/probe.ts';
 interface CachedNode {
   readonly node: wgsir.TypeNode;
   generation: number;
-  /** The id of the frame the node was last read in, see `readNodesInto` */
+  /**
+   * The id of the frame the node was last read in, see `readNodesInto`. Nodes without a struct
+   * in them have no name hint to refresh, so they're never reported (-1).
+   */
   frame: number;
+}
+
+function holdsStruct(node: wgsir.TypeNode): boolean {
+  let type = node;
+  while (typeof type === 'object') {
+    const kind = type[0];
+    if (kind === wgsir.structKind) {
+      return true;
+    }
+    if (kind === wgsir.arrayKind || kind === wgsir.arrayExprKind || kind === wgsir.atomicKind) {
+      type = type[1];
+    } else if (kind === wgsir.ptrKind) {
+      type = type[2];
+    } else {
+      return false;
+    }
+  }
+  return false;
 }
 
 /**
@@ -78,10 +99,17 @@ export function defineLazyWgsirNode<T extends object>(
       const cached = this[$cachedNode] ?? cachedNodesOfSealed.get(this);
 
       if (cached === undefined) {
-        readFrame?.report(schemaReadProbe, this);
         const node = compute(this);
         if (node !== undefined) {
-          const entry: CachedNode = { node, generation: currentGeneration, frame: readFrameId };
+          const hinted = holdsStruct(node);
+          if (hinted) {
+            readFrame?.report(schemaReadProbe, this);
+          }
+          const entry: CachedNode = {
+            node,
+            generation: currentGeneration,
+            frame: hinted ? readFrameId : -1,
+          };
           if (Object.isExtensible(this)) {
             Object.defineProperty(this, $cachedNode, { value: entry });
           } else {
@@ -91,10 +119,13 @@ export function defineLazyWgsirNode<T extends object>(
         return node;
       }
 
-      if (cached.frame === readFrameId && cached.generation === currentGeneration) {
+      if (
+        (cached.frame === readFrameId || cached.frame === -1) &&
+        cached.generation === currentGeneration
+      ) {
         return cached.node;
       }
-      if (cached.frame !== readFrameId) {
+      if (cached.frame !== readFrameId && cached.frame !== -1) {
         cached.frame = readFrameId;
         readFrame?.report(schemaReadProbe, this);
       }

@@ -564,6 +564,27 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
     `);
   });
 
+  it('renames a struct spelled out in a compact header in the body too', () => {
+    const Pair = d.struct({ f: d.f32 }).$name('Pair');
+    const make = tgpu.fn([], Pair)('()->Pair{return Pair(2.0);}');
+
+    expect(tgpu.resolve([make], { names: 'random' })).toMatch(
+      /^struct (Pair_\d+) \{\n {2}f: f32,\n\}\n\nfn make_\d+\(\) -> \1 \{return \1\(2\.0\);\}$/,
+    );
+
+    // Another struct already took the name
+    const names = tgpu['~unstable'].namespace();
+    const Other = d.struct({ g: d.u32 }).$name('Pair');
+    tgpu.resolve([Other], { names });
+    expect(tgpu.resolve([make], { names })).toMatchInlineSnapshot(`
+      "struct Pair_1 {
+        f: f32,
+      }
+
+      fn make() -> Pair_1 {return Pair_1(2.0);}"
+    `);
+  });
+
   it('throws when an external struct in the header is a different struct with the same name', () => {
     const Pair = d.struct({ f: d.f32 }).$name('Pair');
     const Impostor = d.struct({ f: d.f32 }).$name('Pair');

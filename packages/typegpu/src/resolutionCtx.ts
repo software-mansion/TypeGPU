@@ -53,11 +53,7 @@ import {
   type TgpuBindGroupLayout,
   type TgpuLayoutEntry,
 } from './tgpuBindGroupLayout.ts';
-import {
-  LogGeneratorImpl,
-  logUseProbe,
-  nullLogGenerator,
-} from './tgsl/consoleLog/logGenerator.ts';
+import { LogGeneratorImpl, logUseProbe, nullLogGenerator } from './tgsl/consoleLog/logGenerator.ts';
 import type { LogGenerator, LogResources, SupportedLogOp } from './tgsl/consoleLog/types.ts';
 import { getBestConversion } from './tgsl/conversion.ts';
 import { coerceToSnippet, concretize, numericLiteralToSnippet } from './tgsl/generationHelpers.ts';
@@ -567,9 +563,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         const { dataSchema, positionalArgs } = options.entryInput;
         const firstParam = options.params[0];
 
-        const structArg = dataSchema
-          ? createArgument('_arg_0', dataSchema)
-          : undefined;
+        const structArg = dataSchema ? createArgument('_arg_0', dataSchema) : undefined;
 
         if (structArg) {
           args.push(structArg);
@@ -969,7 +963,10 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
     try {
       for (const instance of instances) {
-        if (this.#slotsHaveValues(instance.slotToValueMap) && this.#logsTheSameWay(instance.probes)) {
+        if (
+          this.#slotsHaveValues(instance.slotToValueMap) &&
+          this.#logsTheSameWay(instance.probes)
+        ) {
           if (instance.probes) {
             this.#reportAll(instance.probes);
           }

@@ -533,6 +533,9 @@ function isValidIdentifier(id: string): boolean {
   return isPlainIdentifier(id) || validateIdentifier(id).success;
 }
 
+/** Raw declarations (`tgpu['~unstable'].declare`) that are directives */
+const rawDirective = /^\s*(?:enable|requires|diagnostic)\b/;
+
 /** Whether a global declaration declares an identifier (see `nameOf`) */
 function declaresName(decl: wgsir.GlobalDecl): boolean {
   switch (decl[0]) {
@@ -611,6 +614,8 @@ class WgslFlattener {
   readonly #localSuffixLog: (string | number)[] = [];
   /** Suffix counter of the 'random' strategy */
   #uniqueId = 0;
+  /** How many of `declarations` are directives, which are kept at the front */
+  #directives = 0;
   /** The stack of `#chain`, shared by all of its calls */
   readonly #links: unknown[] = [];
 
@@ -837,6 +842,7 @@ class WgslFlattener {
 
     let name: string | undefined;
     let code: string;
+    let directive = false;
     switch (decl[0]) {
       case wgsir.structKind: {
         name = reserved ?? this.#nameGlobal(decl[1]);
@@ -862,6 +868,7 @@ class WgslFlattener {
           this.#names.set(decl, '');
         }
         code = this.raw(decl[3]);
+        directive = rawDirective.test(code);
         break;
       }
       case wgsir.globalVarKind: {
@@ -912,13 +919,19 @@ class WgslFlattener {
           decl[1] === 'diagnostic'
             ? `diagnostic(${decl[2].join(', ')});`
             : `${decl[1]} ${decl[2].join(', ')};`;
+        directive = true;
         break;
       default:
         throw new Error(`Not a global declaration: ${(decl as wgsir.IRNode[])[0]}`);
     }
 
     this.#names.set(decl, name ?? '');
-    this.declarations.push({ name, code });
+    if (directive) {
+      // Directives have to come before every declaration, wherever the walk reached them
+      this.declarations.splice(this.#directives++, 0, { name, code });
+    } else {
+      this.declarations.push({ name, code });
+    }
     return name ?? '';
   }
 
