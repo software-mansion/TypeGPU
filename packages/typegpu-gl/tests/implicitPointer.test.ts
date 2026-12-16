@@ -195,7 +195,7 @@ describe('implicit pointers in GLSL', () => {
       };
 
       float bar() {
-        Boid boid = Boid();
+        Boid boid = Boid(vec3(0), vec3(0));
         boid.pos.x = 1.0;
         return boid.pos.x;
       }"
@@ -224,13 +224,16 @@ describe('implicit pointers in GLSL', () => {
         vec3 vel;
       };
 
-      Boid boids[16][16];
+      struct Boid_array16 {
+        Boid v[16];
+      };
+
+      Boid_array16 boids[16];
 
       void bar(int index) {
         int idx2 = 4;
         int idx = index;
-        int idx_1 = idx2;
-        boids[idx][idx_1].pos.x = 1.0;
+        boids[idx].v[idx2].pos.x = 1.0;
       }
 
       void main() {

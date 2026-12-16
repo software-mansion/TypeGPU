@@ -92,12 +92,14 @@ export class Parser {
   tokens: Token[];
   uses: Set<ir.GlobalDecl>;
   pos = 0;
-  outer: Scope | undefined;
+  outer: Pick<Scope, 'get'> | undefined;
   globals = new Map<string | ir.Node, Global>();
   scopes: Map<string, ir.Node>[] = [];
   result: ir.TypeNode = ir.voidType;
+  // Single-declaration parsing leaves holes opaque, e.g. embedded GLSL from three.js.
+  lowerExpressions = false;
 
-  constructor(source: string | ir.RawParts, scope?: Scope) {
+  constructor(source: string | ir.RawParts, scope?: Pick<Scope, 'get'>) {
     ({ source: this.source, tokens: this.tokens, uses: this.uses } = tokenize(source));
     this.outer = scope;
   }
@@ -564,6 +566,17 @@ export class Parser {
     }
   }
 
+  rawExpression(type: ir.TypeNode): ir.Expr {
+    const expression = this.expression();
+    this.expect('');
+    if (expression[1] === ir.voidType && type !== ir.voidType) {
+      if (expression[0] === ir.externalValueKind)
+        return [ir.externalValueKind, type, expression[2]];
+      if (expression[0] === ir.callKind) return [ir.callKind, type, expression[2], expression[3]];
+    }
+    return types.convert(expression, type);
+  }
+
   primary(): ir.Expr {
     const token = this.token;
     if (this.take('(')) {
@@ -577,6 +590,12 @@ export class Parser {
     const hole = this.take('$');
     const name = hole ? '$' : this.name();
     const ref = this.lookup(hole ? (token.node as ir.Node) : name);
+    if (this.lowerExpressions && typeof ref === 'object' && ref[0] === ir.rawExprKind) {
+      // One rawCodeSnippet can refer to different locals at different use sites.
+      const nested = new Parser(ref[2], { get: (id) => this.lookup(id) });
+      nested.lowerExpressions = true;
+      return nested.rawExpression(ref[1]);
+    }
     if (ref !== undefined && ir.isExpr(ref)) return ref;
     if (this.text !== '(' && this.text !== '<T') {
       if (ref === undefined || (typeof ref === 'object' && ref[0] === ir.externalNameKind)) {

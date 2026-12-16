@@ -1,3 +1,4 @@
+import type * as tinyest from 'tinyest';
 import { undecorate } from './dataTypes.ts';
 import type { UnknownData } from './dataTypes.ts';
 import { DEV } from '../shared/env.ts';
@@ -139,6 +140,11 @@ class SnippetImpl implements Snippet {
   readonly dataType: BaseData | UnknownData;
   readonly origin: Origin;
   readonly possibleSideEffects: boolean;
+  /**
+   * The JS expression that first produced this snippet, for error messages (see `setSourceNode`).
+   * It's set for every generated expression, and a field is much cheaper than a WeakMap for that.
+   */
+  sourceNode: tinyest.Expression | undefined;
 
   constructor(
     value: unknown,
@@ -150,6 +156,7 @@ class SnippetImpl implements Snippet {
     this.dataType = dataType;
     this.origin = origin;
     this.possibleSideEffects = possibleSideEffects;
+    this.sourceNode = undefined;
   }
 }
 
@@ -204,9 +211,6 @@ export function snip(
 
 /**
  * Creates a resolved snippet, i.e. one whose value is an IR node.
- *
- * Raw expressions that don't have a type yet (the result of `stitch`) get the IR type
- * of `dataType` filled in.
  */
 export function rsnip(
   node: wgsir.Node,
@@ -214,11 +218,7 @@ export function rsnip(
   origin: Origin,
   possibleSideEffects: boolean = true,
 ): ResolvedSnippet {
-  const type = undecorate(dataType);
-  if (typeof node === 'object' && node[0] === wgsir.rawExprKind && node[1] === undefined) {
-    (node as unknown as [number, wgsir.TypeNode | undefined])[1] = wgsir.nodeOf(type);
-  }
-  return new ResolvedSnippetImpl(node, type, origin, possibleSideEffects);
+  return new ResolvedSnippetImpl(node, undecorate(dataType), origin, possibleSideEffects);
 }
 
 export function withDataType(

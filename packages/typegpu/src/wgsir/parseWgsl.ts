@@ -1,13 +1,30 @@
 import * as ir from './index.ts';
 import { anonymous } from './parse/lexer.ts';
 import { Parser, type Scope } from './parse/parser.ts';
-import { convert } from './parse/types.ts';
+import type { FlattenState } from './target.ts';
 
 export type { Scope } from './parse/parser.ts';
 
 /** Parse a translation unit. Every source declaration becomes a root, in source order. */
 export function parseWgsl(source: string | ir.RawParts, options?: { scope?: Scope }): ir.Module {
   return new Parser(source, options?.scope).module();
+}
+
+/**
+ * Which supplied names would be looked up outside this WGSL translation unit?
+ * Local bindings, member names and comments don't count. An external can
+ * shadow a predeclared name such as sin. No external values are evaluated.
+ */
+export function findWgslExternals(source: string, candidates: Iterable<string>): Set<string> {
+  const names = new Set(candidates);
+  const used = new Set<string>();
+  new Parser(source, {
+    get(name) {
+      if (names.has(name)) used.add(name);
+      return undefined;
+    },
+  }).module();
+  return used;
 }
 
 /** Parse one declaration. Use parseWgsl for a snippet containing several declarations. */
@@ -19,19 +36,7 @@ export function parseRawDecl(node: ir.RawDecl, scope?: Scope): ir.GlobalDecl {
 }
 
 export function parseRawExpr(node: ir.RawExprNode, scope?: Scope): ir.Expr {
-  const parser = new Parser(node[2], scope);
-  const expression = parser.expression();
-  parser.expect('');
-  if (
-    expression[1] === ir.voidType &&
-    node[1] !== ir.voidType &&
-    (expression[0] === ir.externalValueKind || expression[0] === ir.callKind)
-  ) {
-    return expression[0] === ir.externalValueKind
-      ? [ir.externalValueKind, node[1], expression[2]]
-      : [ir.callKind, node[1], expression[2], expression[3]];
-  }
-  return convert(expression, node[1]);
+  return new Parser(node[2], scope).rawExpression(node[1]);
 }
 
 /** A sequence of statements is returned as a block. */
@@ -46,32 +51,56 @@ export function parseRawStmt(node: ir.RawStmtNode, scope?: Scope): ir.Stmt {
 }
 
 /**
- * Copy the graph, parsing raw nodes in dependency order. A module template
- * can be an arbitrary fragment, so retain its text and lower its holes.
- * Name hints need not be unique. Only holes bind across raw snippet boundaries.
+ * For targets that need a fully structured module. The resolve template must
+ * be a WGSL translation unit. Use lowerRaw for arbitrary text templates.
+ *
+ * @example
+ * tgpu.resolve([fn], { unstable_target: { ...wgslTarget, lowerRaw: lowerWgsl } })
  */
-export function lowerRaw(module: ir.Module): ir.Module {
-  const copies = new Map<unknown, unknown>();
+export function lowerWgsl(module: ir.Module, state?: FlattenState): ir.Module {
+  if (!module.template) return lowerRaw(module, state);
+  const fragment: ir.RawDecl = [ir.rawDeclKind, ir.voidType, undefined, module.template];
+  return lowerRaw({ roots: [...module.roots, fragment], enables: module.enables }, state);
+}
+
+interface Fragment {
+  roots: readonly ir.GlobalDecl[];
+  scope: Scope;
+}
+
+// A namespace deduplicates declarations by identity. Reuse an earlier copy
+// only once the target has actually emitted it, never after a failed parse.
+type Copies = WeakMap<object, { node: object; fragment: Fragment | undefined }>;
+let namespaces: WeakMap<FlattenState, Copies> | undefined;
+
+/** Copy the graph, parsing raw nodes but retaining the text of arbitrary templates. */
+export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
+  let emitted = state && namespaces?.get(state);
+  if (state && !emitted) {
+    emitted = new WeakMap();
+    (namespaces ??= new WeakMap()).set(state, emitted);
+  }
+  const copies = new Map<object, unknown>();
   const redirects = new Map<unknown, unknown>();
   const enables = [...module.enables];
-  const extra = new Map<ir.GlobalDecl, readonly ir.GlobalDecl[]>();
-  const fragments = new Map<ir.GlobalDecl, readonly ir.GlobalDecl[]>();
+  const fragments = new Map<object, Fragment>();
 
-  function parts(input: ir.RawParts, scope?: Map<string, ir.Node>): ir.RawParts {
+  function declarations(dep: ir.GlobalDecl): readonly ir.GlobalDecl[] {
+    const decl = visit(dep) as ir.GlobalDecl | undefined;
+    return fragments.get(dep)?.roots ?? (decl ? [decl] : []);
+  }
+
+  function parts(input: ir.RawParts, scope?: Map<string, ir.Node>, inDecl = false): ir.RawParts {
     const result: (ir.Node | string)[] = [];
     for (const part of input) {
       if (anonymous(part) || (typeof part === 'object' && part[0] === ir.useKind)) {
         const dep = part[0] === ir.useKind ? part[1] : part;
-        const decl = visit(dep) as ir.GlobalDecl | undefined;
-        // A tgpu.declare fragment spells out its own identifiers. These are
-        // the only dependency names that can be looked up as literal text.
-        if (scope) {
-          for (const d of fragments.get(dep) ?? []) {
-            const name = d[0] === ir.structKind ? d[1] : d[2];
-            if (typeof name === 'string') scope.set(name, d);
-          }
-        }
-        if (decl) result.push([ir.useKind, decl]);
+        for (const d of declarations(dep)) result.push([ir.useKind, d]);
+        const fragment = fragments.get(dep);
+        if (scope && fragment) for (const [name, node] of fragment.scope) scope.set(name, node);
+      } else if (inDecl && typeof part === 'object' && part[0] === ir.rawExprKind) {
+        // Defer parsing until the enclosing function's parameters and locals are in scope.
+        result.push([ir.rawExprKind, visit(part[1]) as ir.TypeNode, parts(part[2], scope, true)]);
       } else result.push(visit(part) as ir.Node | string);
     }
     return result;
@@ -80,6 +109,11 @@ export function lowerRaw(module: ir.Module): ir.Module {
   function visit(value: unknown): unknown {
     if (!Array.isArray(value)) return value;
     if (copies.has(value)) return copies.get(value);
+    const previous = emitted?.get(value);
+    if (previous && state?.names.has(previous.node)) {
+      if (previous.fragment) fragments.set(value, previous.fragment);
+      return previous.node;
+    }
     // Publish a shell before visiting operands. In particular a raw function
     // contains itself at the position of its name.
     const copy: unknown[] = [];
@@ -90,35 +124,55 @@ export function lowerRaw(module: ir.Module): ir.Module {
         const node = value as unknown as ir.RawDecl;
         copy.push(ir.rawDeclKind, visit(node[1]), node[2], [copy]);
         const scope = new Map<string, ir.Node>();
-        const source = parts(node[3], scope);
+        const source = parts(node[3], scope, true);
         copy[3] = source;
-        const parser = new Parser(source, scope);
-        const unit = parser.module();
+        let unit: ir.Module;
+        try {
+          const parser = new Parser(source, scope);
+          parser.lowerExpressions = true;
+          unit = parser.module();
+          if (unit.roots.length !== 1 && node[3].includes(node)) parser.error('a declaration');
+        } catch (error) {
+          if (error instanceof SyntaxError && node[2]) {
+            throw new SyntaxError(`In '${node[2]}': ${error.message}`, { cause: error });
+          }
+          throw error;
+        }
         enables.push(...unit.enables);
-        if (anonymous(node)) fragments.set(node, unit.roots);
-        if (unit.roots.length !== 1 && node[3].includes(node)) {
-          parser.error('a declaration');
+        if (anonymous(node)) {
+          // A declaration fragment exposes both its own identifiers and those
+          // of any nested fragments. Never use a generated name hint as a key.
+          for (const d of unit.roots) {
+            const name = d[0] === ir.structKind ? d[1] : d[2];
+            if (typeof name === 'string') scope.set(name, d);
+          }
+          fragments.set(node, { roots: unit.roots, scope });
         }
         if (!unit.roots.length) {
           copies.set(value, undefined);
           return undefined;
         }
         parsed = unit.roots[0] as ir.GlobalDecl;
-        if (unit.roots.length > 1) extra.set(parsed, unit.roots.slice(1));
         break;
       }
       case ir.useKind: {
-        const decl = visit(value[1]) as ir.GlobalDecl | undefined;
-        if (decl) copy.push(ir.useKind, decl);
-        else copy.push(ir.blockKind, []);
+        const deps = declarations(value[1]);
+        if (deps.length === 1) copy.push(ir.useKind, deps[0]);
+        else
+          copy.push(
+            ir.blockKind,
+            deps.map((d) => [ir.useKind, d]),
+          );
         return copy;
       }
       case ir.rawExprKind: {
         const scope = new Map<string, ir.Node>();
-        parsed = parseRawExpr(
-          [ir.rawExprKind, visit(value[1]) as ir.TypeNode, parts(value[2], scope)],
-          scope,
-        );
+        const parser = new Parser(parts(value[2], scope), scope);
+        // A void snippet can be a comment used as an expression statement.
+        parsed =
+          value[1] === ir.voidType && !parser.text
+            ? ir.blankLineStmt
+            : parser.rawExpression(visit(value[1]) as ir.TypeNode);
         break;
       }
       case ir.rawStmtKind: {
@@ -135,19 +189,8 @@ export function lowerRaw(module: ir.Module): ir.Module {
     return parsed;
   }
 
-  const roots: ir.GlobalDecl[] = [];
-  for (const root of module.roots) {
-    const decl = visit(root) as ir.GlobalDecl | undefined;
-    if (!decl) continue;
-    roots.push(decl);
-    const rest = extra.get(decl);
-    if (rest) {
-      roots.push(...rest);
-      extra.delete(decl);
-    }
-  }
+  const roots = module.roots.flatMap(declarations);
   const template = module.template && parts(module.template);
-  for (const rest of extra.values()) roots.push(...rest);
 
   // Back edges in mutually recursive declarations may still point at an
   // unfinished shell. Patch just the copies, never the input graph.
@@ -162,5 +205,16 @@ export function lowerRaw(module: ir.Module): ir.Module {
   }
   patch(roots);
   patch(template);
+  if (emitted) {
+    for (const [original, copy] of copies) {
+      if (
+        Array.isArray(copy) &&
+        typeof copy[0] === 'number' &&
+        (copy[0] === ir.structKind || copy[0] >= ir.globalVarKind)
+      ) {
+        emitted.set(original, { node: copy, fragment: fragments.get(original) });
+      }
+    }
+  }
   return template === undefined ? { roots, enables } : { roots, enables, template };
 }

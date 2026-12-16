@@ -21,7 +21,7 @@ Read `src/wgsir/index.ts`, every kind has a comment with an example. The essenti
 - Expressions are `[kind, type, ...operands]`. The type node is always at index 1 (`typeOf(expr)`).
 - **References are node identity.** A use of a local variable, parameter, global variable or constant is the declaration node itself in expression position. A call's callee is the function's declaration node. A struct type is the struct's node. Nobody but the flattener deals with names. `nameHint`s are suggestions.
 - A module (`Module`) is only its roots. Declarations are discovered by following references, so there is no `addDeclaration`.
-- Nodes are mutable while generation runs (they're plain arrays, the `readonly` in the types is for consumers). Three things are patched in place: a `letKind` local becomes `varKind` when it turns out to be modified, a `[groupKind, -1]` attribute gets its index once all bind group layouts are known, and a raw expression built by `stitch` gets its type filled in by `rsnip`.
+- Nodes are mutable while generation runs (they're plain arrays, the `readonly` in the types is for consumers). Two things are patched in place: a `letKind` local becomes `varKind` when it turns out to be modified and a `[groupKind, -1]` attribute gets its index once all bind group layouts are known.
 
 ## Snippets
 
@@ -32,7 +32,7 @@ Read `src/wgsir/index.ts`, every kind has a comment with an example. The essenti
   - comptime-known vectors, matrices, structs and arrays → `constructKind` nodes,
   - schemas → their type node (`typeNodeOf(schema)` from `src/data/wgsirNode.ts`, which is what to call directly when you just need the type),
   - functions → their `fnKind` (or `rawDeclKind`) node, variables and constants → their declaration node, which doubles as the reference.
-- `stitch` builds a typeless `rawExprKind` node out of a template. It exists so that the port can go step by step, and for genuinely raw code. **New code must build structured nodes.** `src/tgsl/irBuilders.ts` has snippet-level builders (`builtinCall`, `binaryOp`, `unaryOp`, `construct`, `exprOf`).
+- Code that TypeGPU generates itself is always structured IR, raw nodes only ever hold code the user wrote (`tests/internal/irPurity.test.ts` checks it). `src/tgsl/irBuilders.ts` has snippet-level builders (`builtinCall`, `binaryOp`, `unaryOp`, `construct`, `exprOf`).
 
 ## Flattening rules that generation can rely on
 
@@ -40,17 +40,19 @@ The WGSL flattener prints nodes canonically. Generation shapes the IR, it never 
 
 | Node | WGSL |
 | --- | --- |
-| `builtinCallKind` | `name(a, b)`, and `bitcast<T>(a)` with `T` being the node's type |
+| `builtinCallKind` | `name(a, b)`, `bitcast<T>(a)` with `T` being the node's type, `bufferView<T>(a, b)` and `bufferArrayView<T>(a, b, c)` with `T` being what the node's pointer type points to |
 | `constructKind` | `T(a, b)` |
-| `binaryKind` | `(lhs op rhs)`, including `&&` and `\|\|` (the old generator hardcoded those parentheses) |
-| `unaryKind` | `-(x)`, `!(x)`, `~(x)` |
+| `binaryKind` | `(lhs op rhs)`, including `&&` and `\|\|` (the old generator hardcoded those parentheses), `lhs op rhs` when flagged `bare` |
+| `unaryKind` | `-(x)`, `!(x)`, `~x`, and `-x` when flagged `bare` |
 | `memberKind`, `swizzleKind` | `obj.name` |
 | `indexKind` | `obj[index]` |
-| `addressOfKind`, `derefKind` | `(&x)`, `(*x)` |
+| `addressOfKind`, `derefKind` | `(&x)`, `(*x)`, and `&x` when the address-of is flagged `bare` |
 | `callKind` | `name(a, b)` |
 | `literalKind` | same spelling as the old `numericLiteral` (`1f`, `2u`, `3i`, `1.5`, `1e-7f`, `true`) |
 
 The old code printed `-(x)` (`std.neg`) and `!(x)` (`std.not` and the `!` operator), so that's the canonical form of unary operators.
+
+The `bare` flags exist only to reproduce legacy text: `-sin(a)` in the rotation helpers, `&x` in pointer arguments that std passes to builtins, and the conditions of `for ... of` loops and `isCloseTo`. Nothing else should set them.
 
 Statements are printed one per line with 2-space indentation, blocks as `{` ... `}`. Locals are printed without a type annotation (`let x = init;`).
 

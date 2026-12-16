@@ -26,6 +26,7 @@ import {
 import * as wgsir from '../../wgsir/index.ts';
 import { collectDeclarations } from '../resolve/moduleRoots.ts';
 import type { Implementation, SeparatedEntryArgs } from './fnTypes.ts';
+import { irBuilderOf } from './irImplementation.ts';
 
 export type FnExternals = {
   /**
@@ -107,6 +108,13 @@ export function createFnCore(
       returnType: BaseData | undefined,
       entryInput?: SeparatedEntryArgs,
     ): ResolvedSnippet {
+      const irBuilder = irBuilderOf(implementation);
+      if (irBuilder) {
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- library functions have shells
+        const signature = { nameHint: getName(this), argTypes, returnType: returnType!, entryInput };
+        return rsnip(irBuilder(ctx, signature), returnType ?? Void, /* origin */ 'runtime');
+      }
+
       if (typeof implementation === 'string') {
         if (!returnType) {
           throw new Error('Explicit return type is required for string implementation');

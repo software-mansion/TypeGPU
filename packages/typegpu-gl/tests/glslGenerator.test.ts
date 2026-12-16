@@ -1,7 +1,7 @@
 import { describe, expect, vi } from 'vitest';
 import { tgpu, d, std } from 'typegpu';
 import { glOptions, initWithGL } from '@typegpu/gl';
-import { resolveGlsl, skipGlslCompilation } from './utils/glslCompiler.ts';
+import { resolveGlsl, declareForGlslCompilation } from './utils/glslCompiler.ts';
 import { it } from './utils/extendedTest.ts';
 
 describe('GLSL type names', () => {
@@ -95,10 +95,18 @@ describe('GlslGenerator - variable declarations', () => {
     }
 
     expect(tgpu.resolve([foo], glOptions())).toMatchInlineSnapshot(`
-      "void foo() {
+      "struct float_array2 {
+        float v[2];
+      };
+
+      struct float_array2_array2 {
+        float_array2 v[2];
+      };
+
+      void foo() {
         float arr1[2] = float[2](0.0, 0.0);
-        float arr2[2][2] = float[2][2](float[2](0.0, 0.0), float[2](0.0, 0.0));
-        float arr3[2][2][2] = float[2][2][2](float[2][2](float[2](0.0, 0.0), float[2](0.0, 0.0)), float[2][2](float[2](0.0, 0.0), float[2](0.0, 0.0)));
+        float_array2 arr2[2] = float_array2[2](float_array2(float[2](0.0, 0.0)), float_array2(float[2](0.0, 0.0)));
+        float_array2_array2 arr3[2] = float_array2_array2[2](float_array2_array2(float_array2[2](float_array2(float[2](0.0, 0.0)), float_array2(float[2](0.0, 0.0)))), float_array2_array2(float_array2[2](float_array2(float[2](0.0, 0.0)), float_array2(float[2](0.0, 0.0)))));
       }"
     `);
   });
@@ -384,7 +392,7 @@ describe('GlslGenerator - standard function calls', () => {
 
   it('translates textureLoad() to texelFetch()', () => {
     // The texture is a raw snippet, declared outside of the generated code
-    skipGlslCompilation();
+    declareForGlslCompilation('uniform highp sampler2D palette;');
     const texture = tgpu['~unstable'].rawCodeSnippet('palette', d.texture2d(), 'handle');
 
     function loadTexel() {
@@ -401,7 +409,7 @@ describe('GlslGenerator - standard function calls', () => {
 
   it('translates textureSample() to texture() with the combined sampler', () => {
     // The texture is a raw snippet, declared outside of the generated code
-    skipGlslCompilation();
+    declareForGlslCompilation('uniform highp sampler2D palette;');
     const texture = tgpu['~unstable'].rawCodeSnippet('palette', d.texture2d(), 'handle');
     const sampler = tgpu['~unstable'].rawCodeSnippet('paletteSampler', d.sampler(), 'handle');
 
@@ -419,7 +427,7 @@ describe('GlslGenerator - standard function calls', () => {
 
   it('combines coordinates and array index when sampling a 2d-array texture', () => {
     // The texture is a raw snippet, declared outside of the generated code
-    skipGlslCompilation();
+    declareForGlslCompilation('uniform highp sampler2DArray palette;');
     const texture = tgpu['~unstable'].rawCodeSnippet('palette', d.texture2dArray(), 'handle');
     const sampler = tgpu['~unstable'].rawCodeSnippet('paletteSampler', d.sampler(), 'handle');
 
@@ -439,7 +447,7 @@ describe('GlslGenerator - standard function calls', () => {
 
   it('preserves bias and offset when sampling a 2d-array texture', () => {
     // The texture is a raw snippet, declared outside of the generated code
-    skipGlslCompilation();
+    declareForGlslCompilation('uniform highp sampler2DArray palette;');
     const texture = tgpu['~unstable'].rawCodeSnippet('palette', d.texture2dArray(), 'handle');
     const sampler = tgpu['~unstable'].rawCodeSnippet('paletteSampler', d.sampler(), 'handle');
 
@@ -464,7 +472,7 @@ describe('GlslGenerator - standard function calls', () => {
 
   it('preserves level and offset when sampling a 2d-array texture', () => {
     // The texture is a raw snippet, declared outside of the generated code
-    skipGlslCompilation();
+    declareForGlslCompilation('uniform highp sampler2DArray palette;');
     const texture = tgpu['~unstable'].rawCodeSnippet('palette', d.texture2dArray(), 'handle');
     const sampler = tgpu['~unstable'].rawCodeSnippet('paletteSampler', d.sampler(), 'handle');
 
@@ -482,7 +490,7 @@ describe('GlslGenerator - standard function calls', () => {
 
     expect(tgpu.resolve([sampleTextureArrayAtLevel], glOptions())).toMatchInlineSnapshot(`
       "vec4 sampleTextureArrayAtLevel() {
-        return textureLodOffset(palette, vec3(vec2(0.25, 0.75), 2), 1, ivec2(1, -1));
+        return textureLodOffset(palette, vec3(vec2(0.25, 0.75), 2), 1.0, ivec2(1, -1));
       }"
     `);
   });
@@ -529,13 +537,7 @@ describe('GlslGenerator - standard function calls', () => {
       return std.select(0, 1, cond);
     }
 
-    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - fn*:foo
-      - fn*:foo()
-      - fn:select: GLSL select() with scalar branches requires a scalar boolean condition]
-    `);
+    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`[Error: GLSL select() with scalar branches requires a scalar boolean condition]`);
   });
 
   it('translates `saturate(v)` to `clamp(v, 0.0, 1.0)`', () => {
@@ -930,12 +932,21 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
     expect(result.code).not.toMatch(/\bvec4f\s*\(/);
 
     expect(result.code).toMatchInlineSnapshot(`
-      "struct vertFn_Output {
+      "#version 300 es
+      precision highp float;
+      precision highp int;
+
+      struct vertFn_Output {
         vec4 pos;
       };
 
-      void main() {
+      vertFn_Output vertFn() {
         return vertFn_Output(vec4(0, 0, 0, 1));
+      }
+
+      void main() {
+        vertFn_Output result = vertFn();
+        gl_Position = result.pos;
       }"
     `);
   });
@@ -961,16 +972,27 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
     const result = resolveGlsl([vertFn]).vertex;
 
     expect(result).toMatchInlineSnapshot(`
-      "out vec2 vary_uv;
+      "#version 300 es
+      precision highp float;
+      precision highp int;
 
-      void main() {
+      struct vertFn_Output {
+        vec4 position;
+        vec2 uv;
+      };
+
+      vertFn_Output vertFn() {
         vec4 position = vec4(0);
         vec2 uv = vec2(0);
-        {
-          gl_Position = position;
-          vary_uv = uv;
-          return;
-        }
+        return vertFn_Output(position, uv);
+      }
+
+      out vec2 vary_uv;
+
+      void main() {
+        vertFn_Output result = vertFn();
+        gl_Position = result.position;
+        vary_uv = result.uv;
       }"
     `);
   });
@@ -985,17 +1007,29 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
     const result = resolveGlsl([vertFn]).vertex;
 
     expect(result).toMatchInlineSnapshot(`
-      "out float vary_t;
+      "#version 300 es
+      precision highp float;
+      precision highp int;
+
+      struct vertFn_Output {
+        vec4 position;
+        float t;
+        uint id;
+      };
+
+      vertFn_Output vertFn() {
+        return vertFn_Output(vec4(0), 0.0, 1u);
+      }
+
+      out float vary_t;
 
       flat out uint vary_id;
 
       void main() {
-        {
-          gl_Position = vec4(0);
-          vary_t = 0.0;
-          vary_id = 1u;
-          return;
-        }
+        vertFn_Output result = vertFn();
+        gl_Position = result.position;
+        vary_t = result.t;
+        vary_id = result.id;
       }"
     `);
   });
@@ -1020,6 +1054,17 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       precision highp float;
       precision highp int;
 
+      struct VertexOut {
+        vec4 position;
+        int t;
+        float s;
+        uint id;
+      };
+
+      VertexOut vertex() {
+        return VertexOut(vec4(0, 0, 0, 1), 0, 0.5, 1u);
+      }
+
       flat out int vary_t;
 
       out float vary_s;
@@ -1027,23 +1072,15 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       flat out uint vary_id;
 
       void main() {
-        {
-          gl_Position = vec4(0, 0, 0, 1);
-          vary_t = 0;
-          vary_s = 0.5;
-          vary_id = 1u;
-          return;
-        }
-      }
-
-      ",
+        VertexOut result = vertex();
+        gl_Position = result.position;
+        vary_t = result.t;
+        vary_s = result.s;
+        vary_id = result.id;
+      }",
         "#version 300 es
       precision highp float;
       precision highp int;
-
-
-
-      layout(location=0) out vec4 _fragColor;
 
       struct FragmentIn {
         int t;
@@ -1051,15 +1088,20 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
         uint id;
       };
 
+      vec4 fragment(FragmentIn _arg_0) {
+        return vec4(float(_arg_0.t), _arg_0.s, float(_arg_0.id), 1.0);
+      }
+
       flat in int vary_t;
 
       in float vary_s;
 
       flat in uint vary_id;
 
+      layout(location=0) out vec4 _fragColor;
+
       void main() {
-        FragmentIn _arg_0 = FragmentIn(vary_t, vary_s, vary_id);
-        _fragColor = vec4(float(_arg_0.t), _arg_0.s, float(_arg_0.id), 1.0);
+        _fragColor = fragment(FragmentIn(vary_t, vary_s, vary_id));
       }",
       ]
     `);
@@ -1078,32 +1120,41 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
     expect(result.code).not.toMatch(/\bvec4f\s*\(/);
 
     expect(result.code).toMatchInlineSnapshot(`
-      "layout(location=0) out vec4 _fragColor;
+      "#version 300 es
+      precision highp float;
+      precision highp int;
+
+      vec4 fragFn() {
+        return vec4(1, 0, 0, 1);
+      }
+
+      layout(location=0) out vec4 _fragColor;
 
       void main() {
-        _fragColor = vec4(1, 0, 0, 1);
+        _fragColor = fragFn();
       }"
     `);
   });
 
-  it('fails when defining a global constant starting with gl_', () => {
+  // `gl_` and `__` are reserved in GLSL, so names that use them are changed, like any other
+  // name that clashes with the language
+  it('renames a global constant starting with gl_', () => {
     const constant = tgpu.const(d.vec3f, d.vec3f(1, 2, 3)).$name('gl_color');
     function foo() {
       'use gpu';
       return d.vec3f(constant.$);
     }
 
-    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - fn*:foo
-      - fn*:foo()
-      - const:gl_color.$
-      - const:gl_color: User-defined constants cannot start with 'gl_']
+    expect(tgpu.resolve([foo], glOptions())).toMatchInlineSnapshot(`
+      "const vec3 _gl_color = vec3(1, 2, 3);
+
+      vec3 foo() {
+        return _gl_color;
+      }"
     `);
   });
 
-  it('fails when defining a global variable starting with gl_', () => {
+  it('renames a global variable starting with gl_', () => {
     const globalVar = tgpu.privateVar(d.vec3f).$name('gl_color');
 
     function foo() {
@@ -1111,28 +1162,27 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       return d.vec3f(globalVar.$);
     }
 
-    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - fn*:foo
-      - fn*:foo()
-      - var:gl_color.$
-      - var:gl_color: User-defined variables cannot start with 'gl_']
+    expect(tgpu.resolve([foo], glOptions())).toMatchInlineSnapshot(`
+      "vec3 _gl_color;
+
+      vec3 foo() {
+        return _gl_color;
+      }"
     `);
   });
 
-  it('fails when defining a local variable starting with gl_', () => {
+  it('renames a local variable starting with gl_', () => {
     function foo() {
       'use gpu';
       const gl_color = d.vec4f(1, 0, 0, 1);
       return gl_color;
     }
 
-    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - fn*:foo
-      - fn*:foo(): User-defined variables cannot start with 'gl_']
+    expect(tgpu.resolve([foo], glOptions())).toMatchInlineSnapshot(`
+      "vec4 foo() {
+        vec4 _gl_color = vec4(1, 0, 0, 1);
+        return _gl_color;
+      }"
     `);
   });
 
@@ -1154,14 +1204,25 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
     });
 
     expect(resolveGlsl([vertFn]).vertex).toMatchInlineSnapshot(`
-      "out vec2 vary_uv;
+      "#version 300 es
+      precision highp float;
+      precision highp int;
+
+      struct vertFn_Output {
+        vec4 position;
+        vec2 uv;
+      };
+
+      vertFn_Output vertFn() {
+        return vertFn_Output(vec4(0, 0, 0, 1), vec2(1, 2));
+      }
+
+      out vec2 vary_uv;
 
       void main() {
-        {
-          gl_Position = vec4(0, 0, 0, 1);
-          vary_uv = vec2(1, 2);
-          return;
-        }
+        vertFn_Output result = vertFn();
+        gl_Position = result.position;
+        vary_uv = result.uv;
       }"
     `);
   });
@@ -1272,6 +1333,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
 
     expect(warnSpy.mock.calls[0]).toMatchInlineSnapshot(`
       [
+        "⚠️ [suspicious] ",
         "Object property 'extra: impure()' in '{ position: d.vec4f(), extra: impure() }' does not exist on type 'struct:vertFn_Output'.
       The generated shader will omit it, so its runtime side effects will not occur.",
       ]
@@ -1364,7 +1426,9 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       `);
   });
 
-  it('emits properties in source order in entry point return', () => {
+  // Struct values are built with a constructor, which evaluates its arguments in declaration
+  // order, the same as in WGSL
+  it('warns when properties with side effects are out of declaration order in entry point return', () => {
     using warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     const state = tgpu.privateVar(d.u32);
@@ -1398,32 +1462,45 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
     });
 
     expect(resolveGlsl([vertFn]).vertex).toMatchInlineSnapshot(`
-      "uint state;
+      "#version 300 es
+      precision highp float;
+      precision highp int;
 
-      uint secondImpure() {
-        state = 2u;
-        return state;
-      }
+      uint state;
 
       uint firstImpure() {
         state = 1u;
         return state;
       }
 
-      flat out uint vary_second;
+      uint secondImpure() {
+        state = 2u;
+        return state;
+      }
+
+      struct vertFn_Output {
+        vec4 position;
+        uint first;
+        uint second;
+      };
+
+      vertFn_Output vertFn() {
+        return vertFn_Output(vec4(0), firstImpure(), secondImpure());
+      }
 
       flat out uint vary_first;
 
+      flat out uint vary_second;
+
       void main() {
-        {
-          gl_Position = vec4(0);
-          vary_second = secondImpure();
-          vary_first = firstImpure();
-          return;
-        }
+        vertFn_Output result = vertFn();
+        gl_Position = result.position;
+        vary_first = result.first;
+        vary_second = result.second;
       }"
     `);
-    expect(warnSpy).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledOnce();
+    expect(warnSpy.mock.calls[0]?.[1]).toContain('The generated shader will evaluate them in declaration order.');
   });
 });
 
@@ -1526,8 +1603,7 @@ describe('GlslGenerator - GL syntax', () => {
               break;
           }
           switch (value) {
-            default:
-              break;
+
           }
           switch (value) {
 

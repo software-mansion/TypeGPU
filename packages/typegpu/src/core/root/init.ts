@@ -1,4 +1,4 @@
-import { type AnyComputeBuiltin, builtin } from '../../builtin.ts';
+import type { AnyComputeBuiltin } from '../../builtin.ts';
 import { INTERNAL_createQuerySet, type TgpuQuerySet } from '../querySet/querySet.ts';
 import type { AnyData } from '../../data/dataTypes.ts';
 import type { AnyWgslData, BaseData, v3u } from '../../data/wgslTypes.ts';
@@ -24,7 +24,7 @@ import {
   type TgpuReadonly,
   type TgpuUniform,
 } from '../buffer/bufferBinding.ts';
-import { computeFn } from '../function/tgpuComputeFn.ts';
+import { createGuardedComputeMain } from './guardedComputeMain.ts';
 import { fn } from '../function/tgpuFn.ts';
 import {
   INTERNAL_createComputePipeline,
@@ -293,17 +293,7 @@ class WithBindingImpl implements WithBinding {
 
     const sizeUniform = root.createUniform(vec3u);
 
-    // WGSL instead of JS because we do not run unplugin
-    // before shipping the typegpu package
-    const mainCompute = computeFn({
-      workgroupSize,
-      in: { id: builtin.globalInvocationId },
-    })`{
-  if (any(in.id >= sizeUniform)) {
-    return;
-  }
-  wrappedCallback(in.id.x, in.id.y, in.id.z);
-}`.$uses({ sizeUniform, wrappedCallback });
+    const mainCompute = createGuardedComputeMain(workgroupSize, sizeUniform, wrappedCallback);
 
     // NOTE: in certain setups, unplugin can run on package typegpu, so we have to avoid auto-naming triggering here
     const pipeline = (() => this.createComputePipeline({ compute: mainCompute }))();

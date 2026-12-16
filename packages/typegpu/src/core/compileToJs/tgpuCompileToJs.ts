@@ -36,10 +36,11 @@ export interface CompileToJsOptions {
    * How vectors and matrices cross the boundary of the compiled function.
    * - `'typegpu'`: arguments and results are TypeGPU instances (`d.vec3f(...)`, `d.mat4x4f(...)`),
    *   just like when calling the function directly. Every vector or matrix in the result is a new
-   *   instance.
-   * - `'arrays'`: arguments are anything indexable (arrays, typed arrays, TypeGPU vectors), and
-   *   results are plain arrays. Matrices are flat, column-major, without padding
-   *   (a `mat3x3f` is 9 numbers). Cheaper, since no TypeGPU instances are created.
+   *   instance, which costs about as much as a small function body. Vector arguments can also be
+   *   plain arrays.
+   * - `'arrays'`: arguments are arrays or typed arrays, and results are plain arrays. Matrices are
+   *   flat, column-major, without padding (a `mat3x3f` is 9 numbers). The fastest option, as long
+   *   as the arguments aren't TypeGPU instances (reading those by index is slow).
    * @default 'typegpu'
    */
   vectors?: 'typegpu' | 'arrays';
@@ -66,7 +67,9 @@ const typegpuSchemas = {
   mat4x4f,
 };
 
-let typegpuClasses: Record<string, unknown> | undefined;
+type VectorFactory = (...lanes: unknown[]) => unknown;
+
+let typegpuFactories: Record<string, VectorFactory> | undefined;
 
 function typegpuKey(type: wgsir.VectorTypeNode | wgsir.MatrixTypeNode): string | undefined {
   const suffix = { [wgsir.f32]: 'f', [wgsir.f16]: 'h', [wgsir.i32]: 'i', [wgsir.u32]: 'u' }[
@@ -82,32 +85,81 @@ function typegpuKey(type: wgsir.VectorTypeNode | wgsir.MatrixTypeNode): string |
 }
 
 /**
+ * Creates vectors without running their constructor, which casts every component through the
+ * element schema and costs more than the rest of a small compiled function. The lanes coming out
+ * of the JS target already have the right type. If the shortcut doesn't produce the same object
+ * as the constructor (e.g. the vector classes changed), it falls back to the constructor.
+ */
+function vectorFactory(Class: new (...lanes: unknown[]) => unknown): VectorFactory {
+  const reference = new Class(1, 2, 3, 4) as unknown[] & Record<string, unknown>;
+  const n = reference.length;
+  const fields = Array.from({ length: n }, (_, i) => `e${i}`);
+  // One function per class, so that the property stores stay monomorphic. The compiled function
+  // itself is made with `new Function` too, so this doesn't add a requirement.
+  // oxlint-disable-next-line typescript-eslint/no-implied-eval
+  const fast = new Function(
+    'Class',
+    `return (${fields.join(', ')}) => {
+      const v = Reflect.construct(Array, [${n}], Class);
+      ${fields.map((f) => `v.${f} = ${f};`).join(' ')}
+      return v;
+    };`,
+  )(Class) as VectorFactory;
+
+  const candidate = fast(...reference) as unknown[] & Record<string, unknown>;
+  const same =
+    Object.getPrototypeOf(candidate) === Object.getPrototypeOf(reference) &&
+    candidate.length === n &&
+    JSON.stringify(Object.keys(candidate)) === JSON.stringify(Object.keys(reference)) &&
+    reference.every((x, i) => candidate[i] === x && candidate[`e${i}`] === x);
+
+  return same ? fast : (...lanes) => new Class(...lanes);
+}
+
+/**
  * Vectors and matrices cross the boundary as TypeGPU instances. The classes are taken from
  * instances, and only once a function is compiled, so that importing this module costs nothing.
  */
-function typegpuBoundary(): Boundary & { host: unknown } {
-  typegpuClasses ??= Object.fromEntries(
-    Object.entries(typegpuSchemas).map(([key, schema]) => [key, schema().constructor]),
+function typegpuBoundary(exact: boolean): Boundary & { host: unknown } {
+  typegpuFactories ??= Object.fromEntries(
+    Object.entries(typegpuSchemas).map(([key, schema]) => {
+      const Class = schema().constructor as new (...lanes: unknown[]) => unknown;
+      return [
+        key,
+        key.startsWith('mat') ? (...lanes: unknown[]) => new Class(...lanes) : vectorFactory(Class),
+      ];
+    }),
   );
 
   return {
-    host: typegpuClasses,
+    host: typegpuFactories,
     read(type, arg) {
-      // Vectors can be indexed like arrays. A matrix's numeric indices include the padding of
-      // its columns (a mat3x3f has 12 of them), so read its columns instead.
-      if (!wgsir.isMatrixType(type) || typegpuKey(type) === undefined) {
+      // Vector components live in own fields (e0, e1, ...). Their numeric indices and x/y/z/w are
+      // getters on the prototype, which V8 handles as slow element accessors. Plain arrays still
+      // work, through the fallback. A matrix's numeric indices also include the padding of its
+      // columns (a mat3x3f has 12 of them), so its columns are read instead.
+      if (wgsir.isVectorType(type)) {
+        return Array.from(
+          { length: type[0] - wgsir.vec2Kind + 2 },
+          (_, i) => `(${arg}.e${i} ?? ${arg}[${i}])`,
+        );
+      }
+      if (typegpuKey(type) === undefined) {
         return undefined;
       }
       const columns = Math.floor((type[0] - wgsir.mat2x2Kind) / 3) + 2;
       const rows = ((type[0] - wgsir.mat2x2Kind) % 3) + 2;
       return Array.from(
         { length: columns * rows },
-        (_, i) => `${arg}.columns[${Math.floor(i / rows)}][${i % rows}]`,
+        (_, i) => `${arg}.columns[${Math.floor(i / rows)}].e${i % rows}`,
       );
     },
     build(type, lanes) {
       const key = typegpuKey(type);
-      return key && `new $host.${key}(${lanes.join(', ')})`;
+      // Without exactF32, f32 lanes are doubles, but a vec3f only ever holds f32 values
+      const values =
+        !exact && type[1] === wgsir.f32 ? lanes.map((x) => `Math.fround(${x})`) : lanes;
+      return key && `$host.${key}(${values.join(', ')})`;
     },
   };
 }
@@ -211,9 +263,12 @@ export function compileToJs(
   try {
     module = lowerRaw(resolveToIR([fn]));
   } catch (error) {
-    throw new Error(`compileToJs couldn't generate code for '${name}': ${(error as Error).message}`, {
-      cause: error,
-    });
+    throw new Error(
+      `compileToJs couldn't generate code for '${name}': ${(error as Error).message}`,
+      {
+        cause: error,
+      },
+    );
   }
 
   const problems = findGpuOnlyUses(module);
@@ -234,10 +289,11 @@ export function compileToJs(
     );
   }
 
+  const exact = options.exactF32 ?? true;
   try {
     return compileJs(module, {
-      exactF32: options.exactF32 ?? true,
-      ...(options.vectors === 'arrays' ? {} : { boundary: typegpuBoundary() }),
+      exactF32: exact,
+      ...(options.vectors === 'arrays' ? {} : { boundary: typegpuBoundary(exact) }),
     }).get(root);
   } catch (error) {
     throw new Error(`compileToJs couldn't compile '${name}': ${(error as Error).message}`, {

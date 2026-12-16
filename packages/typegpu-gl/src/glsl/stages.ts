@@ -1,6 +1,5 @@
 import {
   createFlattenState,
-  parseWgsl,
   wgsir,
   type FlattenResult,
   type FlattenState,
@@ -56,26 +55,17 @@ export const glslTarget: ShaderTarget = {
   flatten(module: wgsir.Module, state: FlattenState): FlattenResult {
     const fl = new GlslFlattener(state);
     const output = fl.beginOutput();
-    for (const root of rootsOf(module)) {
+    for (const root of module.roots) {
       fl.nameOf(root);
     }
+    // Like in WGSL, the template follows the declarations as is, and brings its own whitespace
+    const template = module.template ? fl.raw(module.template) : '';
     return {
-      code: output.declarations.map((decl) => decl.code).join('\n\n'),
+      code: output.declarations.map((decl) => decl.code).join('\n\n') + template,
       declarations: output.declarations,
     };
   },
 };
-
-/**
- * The template of `tgpu.resolve` is WGSL written by the user, so its declarations are parsed and
- * flattened like everything else.
- */
-function rootsOf(module: wgsir.Module): readonly wgsir.GlobalDecl[] {
-  if (module.template === undefined) {
-    return module.roots;
-  }
-  return [...module.roots, ...parseWgsl(module.template).roots];
-}
 
 /**
  * Flattens the vertex and the fragment entry function of a module into a pair of shaders that
@@ -96,15 +86,17 @@ export function flattenGlslStages(
 
   let vertex: string | undefined;
   let fragment: string | undefined;
-  for (const root of rootsOf(module)) {
-    if (root[0] !== wgsir.fnKind) {
+  for (const root of module.roots) {
+    // Entry functions written in WGSL are only recognizable once parsed
+    const fn = root[0] === wgsir.rawDeclKind ? fl.lowerDecl(root) : root;
+    if (fn[0] !== wgsir.fnKind) {
       continue;
     }
-    if (root[5].includes(wgsir.vertex)) {
-      vertex = lowering.stage(root, 'vertex');
-    } else if (root[5].includes(wgsir.fragment)) {
-      fragment = lowering.stage(root, 'fragment');
-    } else if (root[5].includes(wgsir.compute)) {
+    if (fn[5].includes(wgsir.vertex)) {
+      vertex = lowering.stage(root, fn, 'vertex');
+    } else if (fn[5].includes(wgsir.fragment)) {
+      fragment = lowering.stage(root, fn, 'fragment');
+    } else if (fn[5].includes(wgsir.compute)) {
       unsupported('compute shaders', 'WebGL 2 only has vertex and fragment shaders');
     }
   }
@@ -167,10 +159,11 @@ class StageLowering {
     this.#fl = fl;
   }
 
-  stage(entry: wgsir.FnDecl, stage: Stage): string {
+  /** `root` is the entry function as found in the module, and `entry` its parsed form */
+  stage(root: wgsir.GlobalDecl, entry: wgsir.FnDecl, stage: Stage): string {
     const fl = this.#fl;
     const output = fl.beginOutput();
-    const entryName = fl.nameOf(entry);
+    const entryName = fl.nameOf(root);
 
     const main = new Helper(
       'main',
@@ -228,7 +221,7 @@ class StageLowering {
       const index = location[1];
       if (stage === 'vertex') {
         const name = fl.reserveGlobal(`_in_${hint}`);
-        fl.nameOf(new Helper(name, () => `layout(location = ${index}) in ${fl.declarator(type, name)};`, name));
+        fl.nameOf(new Helper(name, () => `layout(location=${index}) in ${fl.declarator(type, name)};`, name));
         this.vertexInputs.push({ location: index, name, type });
         return name;
       }
@@ -271,7 +264,7 @@ class StageLowering {
       return this.#varying(stage, index, type, attributes, hint);
     }
     const name = fl.reserveGlobal('_fragColor');
-    fl.nameOf(new Helper(name, () => `layout(location = ${index}) out ${fl.declarator(type, name)};`, name));
+    fl.nameOf(new Helper(name, () => `layout(location=${index}) out ${fl.declarator(type, name)};`, name));
     this.fragmentOutputs.push({ location: index, name, type });
     return name;
   }

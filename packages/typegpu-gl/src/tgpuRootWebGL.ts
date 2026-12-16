@@ -172,22 +172,19 @@ function leafSetter(type: wgsir.TypeNode, offset: number): UniformSetter {
     };
   }
 
-  const size = wgsir.isVectorType(type) ? type[0] - wgsir.vec2Kind + 2 : 1;
+  const size = wgsir.isVectorType(type) ? ((type[0] - wgsir.vec2Kind + 2) as 2 | 3 | 4) : 1;
+  const [View, suffix] =
+    scalar === wgsir.f32
+      ? [Float32Array, 'f' as const]
+      : scalar === wgsir.i32
+        ? [Int32Array, 'i' as const]
+        : [Uint32Array, 'ui' as const];
   if (size === 1) {
-    const view = scalar === wgsir.f32 ? Float32Array : scalar === wgsir.i32 ? Int32Array : Uint32Array;
-    const method = scalar === wgsir.f32 ? 'uniform1f' : scalar === wgsir.i32 ? 'uniform1i' : 'uniform1ui';
-    return (gl, location, data) => gl[method](location, new view(data, offset, 1)[0]!);
+    const method = `uniform1${suffix}` as const;
+    return (gl, location, data) => gl[method](location, new View(data, offset, 1)[0] ?? 0);
   }
-  if (scalar === wgsir.f32) {
-    const method = (['uniform1fv', 'uniform2fv', 'uniform3fv', 'uniform4fv'] as const)[size - 1]!;
-    return (gl, location, data) => gl[method](location, new Float32Array(data, offset, size));
-  }
-  if (scalar === wgsir.i32) {
-    const method = (['uniform1iv', 'uniform2iv', 'uniform3iv', 'uniform4iv'] as const)[size - 1]!;
-    return (gl, location, data) => gl[method](location, new Int32Array(data, offset, size));
-  }
-  const method = (['uniform1uiv', 'uniform2uiv', 'uniform3uiv', 'uniform4uiv'] as const)[size - 1]!;
-  return (gl, location, data) => gl[method](location, new Uint32Array(data, offset, size));
+  const method = `uniform${size}${suffix}v` as const;
+  return (gl, location, data) => gl[method](location, new View(data, offset, size));
 }
 
 class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {

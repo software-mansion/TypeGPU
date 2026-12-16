@@ -153,22 +153,24 @@ describe('GlslGenerator - uniform resolution', () => {
       return timeAlias.$ * time;
     }
 
-    expect(tgpu.resolve([vertexHelper], glOptions())).toMatchInlineSnapshot(`
-      "uniform float time;
+    const vertex = tgpu.vertexFn({ out: { pos: d.builtin.position, t: d.f32 } })(() => {
+      'use gpu';
+      return { pos: d.vec4f(), t: vertexHelper() };
+    });
+    const fragment = tgpu.fragmentFn({ in: { t: d.f32 }, out: d.vec4f })(({ t }) => {
+      'use gpu';
+      return d.vec4f(t, fragmentHelper(), 0, 1);
+    });
 
-      float vertexHelper() {
-        return (time * 2.0);
-      }"
-    `);
-
-    expect(tgpu.resolve([fragmentHelper], glOptions())).toMatchInlineSnapshot(`
-      "uniform float time;
-
-      float fragmentHelper() {
-        float time_1 = 10.5;
-        return (time * time_1);
-      }"
-    `);
+    // Both stages are named in one pass, so the vertex stage claims `time` for the uniform
+    // first, and the local in the fragment stage gets another name
+    const { vertex: vertexGlsl, fragment: fragmentGlsl } = resolveGlsl([vertex, fragment]);
+    expect(vertexGlsl).toContain('uniform float time;');
+    expect(fragmentGlsl).toContain('uniform float time;');
+    expect(fragmentGlsl).toContain(`float fragmentHelper() {
+  float time_1 = 10.5;
+  return (time * time_1);
+}`);
   });
 
   it('emits a vec3f uniform as vec3', ({ gl }) => {

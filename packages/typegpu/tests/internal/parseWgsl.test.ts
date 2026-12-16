@@ -955,3 +955,27 @@ it('parses extension attributes, subgroup_size and blend_src', () => {
   ]);
   expect(fn![6]).toEqual([[ir.attributeKind, 'blend_src', [literal(ir.abstractInt, 0)]]]);
 });
+
+it('resolves expression holes in the lexical scope at each occurrence', () => {
+  const x: ir.RawExprNode = [ir.rawExprKind, ir.f32, ['x']];
+  const f = raw(
+    'f',
+    ir.f32,
+    'fn ',
+    '(x: f32) -> f32 { { let x = ',
+    x,
+    '; _ = ',
+    x,
+    '; } return ',
+    x,
+    '; }',
+  );
+  const direct = parseRawDecl(f) as ir.FnDecl;
+  expect((direct[4][1].at(-1) as ir.ReturnNode)[1]).toBe(x);
+  const fn = lowerRaw({ roots: [f], enables: [] }).roots[0] as ir.FnDecl;
+  const [nested, ret] = fn[4][1];
+  const [local, assign] = (nested as ir.BlockNode)[1];
+  expect((local as ir.LetDecl)[3]).toBe(fn[3][0]);
+  expect((assign as ir.AssignNode)[3]).toBe(local);
+  expect((ret as ir.ReturnNode)[1]).toBe(fn[3][0]);
+});

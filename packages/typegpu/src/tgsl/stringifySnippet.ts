@@ -4,22 +4,24 @@ import { stringifyNode } from '../shared/tseynit.ts';
 import { stringifyType } from '../wgsir/flattenWgsl.ts';
 import * as wgsir from '../wgsir/index.ts';
 
+/** Every snippet is created by `snip` or `rsnip`, which give it this field. */
+type WithSourceNode = { sourceNode: tinyest.Expression | undefined };
+
 /**
- * The JS expression that first produced a given snippet.
+ * Remembers the JS expression that first produced a given snippet.
  * Snippets can be shared (e.g. every reference to a variable returns the same snippet),
  * so only the first, most specific node is remembered.
  */
-const sourceNodes = new WeakMap<Snippet, tinyest.Expression>();
-
 export function setSourceNode(snippet: Snippet, node: tinyest.Expression): Snippet {
-  if (!sourceNodes.has(snippet)) {
-    sourceNodes.set(snippet, node);
+  const target = snippet as unknown as WithSourceNode;
+  if (target.sourceNode === undefined) {
+    target.sourceNode = node;
   }
   return snippet;
 }
 
 export function getSourceNode(snippet: Snippet): tinyest.Expression | undefined {
-  return sourceNodes.get(snippet);
+  return (snippet as unknown as WithSourceNode).sourceNode;
 }
 
 /**

@@ -21,7 +21,7 @@ interface Recorded {
 }
 
 const recorded: Recorded[] = [];
-const skipped = new Set<string>();
+const externs = new Map<string, string>();
 
 function currentTest(): string {
   return expect.getState().currentTestName ?? '<outside of a test>';
@@ -35,9 +35,12 @@ export function recordDeclarations(code: string) {
   recorded.push({ test: currentTest(), declarations: code });
 }
 
-/** For tests whose GLSL refers to things declared elsewhere (e.g. raw code snippets) */
-export function skipGlslCompilation() {
-  skipped.add(currentTest());
+/**
+ * For tests whose GLSL refers to things declared outside of it (e.g. raw code snippets): the
+ * declarations are put in front of it when compiling.
+ */
+export function declareForGlslCompilation(code: string) {
+  externs.set(currentTest(), code);
 }
 
 /** `resolveGlsl` that also compiles what it returns */
@@ -60,8 +63,8 @@ function findHeadlessShell(): string | undefined {
     if (!existsSync(cache)) continue;
     const versions = readdirSync(cache)
       .filter((dir) => dir.startsWith('chromium_headless_shell-'))
-      .sort()
-      .reverse();
+      .toSorted()
+      .toReversed();
     for (const version of versions) {
       for (const platform of readdirSync(join(cache, version))) {
         const binary = join(cache, version, platform, 'chrome-headless-shell');
@@ -112,7 +115,7 @@ export interface CompilationFailure {
  */
 export function compileRecorded(): CompilationFailure[] | undefined {
   const binary = findHeadlessShell();
-  const batch = recorded.splice(0).filter((entry) => !skipped.has(entry.test));
+  const batch = recorded.splice(0);
   if (binary === undefined || batch.length === 0) {
     return binary === undefined ? undefined : [];
   }
@@ -124,7 +127,10 @@ export function compileRecorded(): CompilationFailure[] | undefined {
     // Declarations alone are put in a fragment shader. A user function can be called `main` in
     // a stage-less resolution, so it's renamed out of the way of the shader's own `main()`.
     const declarations = entry.declarations.replaceAll(/\bmain\b/g, 'main_');
-    return { fragment: `${GLSL_HEADER}${declarations}\n\nvoid main() {}` };
+    const extern = externs.get(entry.test);
+    return {
+      fragment: `${GLSL_HEADER}${extern ? `${extern}\n\n` : ''}${declarations}\n\nvoid main() {}`,
+    };
   });
 
   const dir = mkdtempSync(join(tmpdir(), 'typegpu-gl-'));

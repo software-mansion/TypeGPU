@@ -20,7 +20,15 @@ export { resolveWithGenerator } from './core/resolve/tgpuResolve.ts';
 export * as wgsir from './wgsir/index.ts';
 export { flattenWgsl, wgslTarget } from './wgsir/flattenWgsl.ts';
 export { createFlattenState } from './wgsir/target.ts';
-export { parseRawDecl, parseRawExpr, parseRawStmt, parseWgsl } from './wgsir/parseWgsl.ts';
+export {
+  findWgslExternals,
+  lowerRaw,
+  lowerWgsl,
+  parseRawDecl,
+  parseRawExpr,
+  parseRawStmt,
+  parseWgsl,
+} from './wgsir/parseWgsl.ts';
 export { bannedTokens, builtins, sanitizePrimer, templateEnumerants } from './nameUtils.ts';
 export type {
   FlattenedDeclaration,

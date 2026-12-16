@@ -582,6 +582,7 @@ export function compileJs(module: ir.Module, options: JsOptions = {}) {
       ? new DataView(input.buffer, input.byteOffset, input.byteLength)
       : new DataView(input);
   }
+  // oxlint-disable-next-line typescript-eslint/no-implied-eval -- this is a compiler
   const functions: Record<string, JsFunction> = new Function(
     '$buffers',
     '$overrides',

@@ -24,14 +24,7 @@ describe('TgpuRootWebGL - texture/sampler pairing', () => {
           return d.vec4f(a.rgb + b.rgb, 1);
         },
       }),
-    ).toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - renderPipeline:fakePipeline
-      - renderPipelineCore
-      - autoFragmentFn
-      - fn:textureSample: WebGL fallback does not support sampling the same texture with multiple samplers in one pipeline ('tex').]
-    `);
+    ).toThrowErrorMatchingInlineSnapshot(`[WebGLFallbackUnsupportedError: WebGL fallback does not support 'sampling the texture 'tex' with more than one sampler' (GLSL combines each texture with a single sampler). Use WebGPU for full TypeGPU functionality.]`);
   });
 
   it('allows a sampler to sample two different textures', ({ gl }) => {
@@ -133,9 +126,7 @@ describe('TgpuRootWebGL - texture/sampler pairing', () => {
       precision highp float;
       precision highp int;
 
-
-
-      uniform sampler2D viewA;
+      uniform highp sampler2D viewA;
 
       uniform bool viewA_flipY;
 
@@ -143,23 +134,26 @@ describe('TgpuRootWebGL - texture/sampler pairing', () => {
         return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
       }
 
-      uniform sampler2D viewB;
+      uniform highp sampler2D viewB;
 
       uniform bool viewB_flipY;
-
-      layout(location=0) out vec4 _fragColor;
 
       struct FragmentIn {
         vec2 uv;
       };
 
-      in vec2 vary_uv;
-
-      void main() {
-        FragmentIn _arg_0 = FragmentIn(vary_uv);
+      vec4 fragment(FragmentIn _arg_0) {
         vec4 a = texture(viewA, flipYConditionally(_arg_0.uv, viewA_flipY));
         vec4 b = texture(viewB, flipYConditionally(_arg_0.uv, viewB_flipY));
-        _fragColor = vec4(((a.rgb * 0.5) + (b.rgb * 0.5)), 1.0);
+        return vec4(((a.rgb * 0.5) + (b.rgb * 0.5)), 1.0);
+      }
+
+      in vec2 vary_uv;
+
+      layout(location=0) out vec4 _fragColor;
+
+      void main() {
+        _fragColor = fragment(FragmentIn(vary_uv));
       }"
     `); // fragment shader
   });

@@ -445,16 +445,18 @@ function sampling(name: string, glslName: string, extra: number): Lowering {
     const textureName = fl.expr(texture);
     fl.pairSampler(texture, sampler);
     const { coords, rest } = sampleCoords(fl, kind, args, texture);
-    // The level of detail, the bias or the two gradients come before the offset in WGSL, and
-    // after it in GLSL. Offsets have to be constant expressions in GLSL, so they aren't flipped.
     const params = rest.slice(0, extra).map((arg) =>
       name === 'textureSampleGrad' ? fl.expr(arg, wgsir.f32) : asFloat(fl, arg),
     );
+    // The offset comes last in WGSL, and so it does in GLSL, except that the bias goes after it.
+    // Offsets have to be constant expressions in GLSL, so they aren't flipped.
     const offset = rest[extra];
     const call =
       offset === undefined
         ? `${glslName}(${[textureName, coords, ...params].join(', ')})`
-        : `${glslName}Offset(${[textureName, coords, fl.expr(offset), ...params].join(', ')})`;
+        : name === 'textureSampleBias'
+          ? `${glslName}Offset(${[textureName, coords, fl.expr(offset), ...params].join(', ')})`
+          : `${glslName}Offset(${[textureName, coords, ...params, fl.expr(offset)].join(', ')})`;
     return isDepth(kind) ? `${call}.x` : call;
   };
 }

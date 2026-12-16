@@ -2,8 +2,6 @@ import {
   bannedTokens,
   builtins,
   parseRawDecl,
-  parseRawExpr,
-  parseRawStmt,
   sanitizePrimer,
   templateEnumerants,
   wgsir,
@@ -182,7 +180,7 @@ export class GlslFlattener {
   readonly #flattened = new Map<Decl, { name: string; code: string; deps: Decl[] }>();
   readonly #depStack: Decl[][] = [];
   readonly #helpers = new Map<unknown, Helper>();
-  readonly #lowered = new WeakMap<object, wgsir.Node>();
+  readonly #lowered = new WeakMap<wgsir.RawDecl, wgsir.GlobalDecl>();
   readonly #memberNames = new Map<wgsir.StructTypeNode, Map<string, string>>();
 
   readonly #localNames = new Map<object, string>();
@@ -231,8 +229,9 @@ export class GlslFlattener {
   }
 
   #uniqueName(hint: string | undefined, local: boolean): string {
-    // `gl_` and `__` are reserved prefixes in GLSL, and suffixes can't make a name valid again
-    let base = sanitizePrimer(hint).replace(/_{2,}/g, '_');
+    // `gl_` and `__` are reserved in GLSL, and suffixes can't make a name valid again. Leading
+    // underscores are dropped first, since WGSL rejects `__` there too (e.g. `__frexp_result_f32`).
+    let base = sanitizePrimer(hint?.replace(/^__+/, '').replace(/_{2,}/g, '_'));
     if (base.startsWith('gl_')) {
       base = `_${base}`;
     }
@@ -388,7 +387,7 @@ export class GlslFlattener {
           hint = decl[1];
           break;
         case wgsir.rawDeclKind: {
-          const lowered = this.#lowerDecl(decl);
+          const lowered = this.lowerDecl(decl);
           // A raw declaration that doesn't name itself through a hole is referenced by the name
           // spelled out in its code, so that name has to stay as it is
           if (!decl[3].includes(decl)) {
@@ -416,16 +415,16 @@ export class GlslFlattener {
   }
 
   // -------------------------------------------------------------------------------------------
-  // Raw WGSL
+  // Raw code
   // -------------------------------------------------------------------------------------------
 
   /**
-   * Code the user wrote in WGSL (functions implemented in WGSL, `tgpu.declare`, raw snippets) is
+   * Declarations the user wrote in WGSL (functions implemented in WGSL, `tgpu.declare`) are
    * parsed into IR on demand. The holes in it are the original nodes, so references between raw
    * and generated code keep working, and so do the resources the root looks up by node.
    */
-  #lowerDecl(decl: wgsir.RawDecl): wgsir.GlobalDecl {
-    let lowered = this.#lowered.get(decl) as wgsir.GlobalDecl | undefined;
+  lowerDecl(decl: wgsir.RawDecl): wgsir.GlobalDecl {
+    let lowered = this.#lowered.get(decl);
     if (lowered === undefined) {
       lowered = parseRawDecl(decl);
       this.#lowered.set(decl, lowered);
@@ -433,13 +432,32 @@ export class GlslFlattener {
     return lowered;
   }
 
-  #lowerExpr(expr: wgsir.RawExprNode): wgsir.Expr {
-    let lowered = this.#lowered.get(expr) as wgsir.Expr | undefined;
-    if (lowered === undefined) {
-      lowered = parseRawExpr(expr);
-      this.#lowered.set(expr, lowered);
+  /**
+   * Raw expressions and statements (`rawCodeSnippet`, the template of `tgpu.resolve`) are code
+   * in the target language, with holes for what they refer to. `@typegpu/three` passes GLSL that
+   * three.js generated through them. Only the holes are flattened.
+   */
+  raw(parts: wgsir.RawParts): string {
+    let result = '';
+    for (const part of parts) {
+      if (typeof part === 'string') {
+        result += part;
+        continue;
+      }
+      const kind = typeof part === 'number' ? part : part[0];
+      if (kind < wgsir.TAG_ATTRIBUTE) {
+        result += this.typeName(part as wgsir.TypeNode);
+      } else if (kind < wgsir.TAG_STMT) {
+        result += this.expr(part as wgsir.Expr);
+      } else if (kind < wgsir.TAG_DECL) {
+        result += this.#inlineStmt(part as wgsir.Stmt);
+      } else if (kind <= wgsir.paramKind) {
+        result += this.expr(part as wgsir.LocalDecl);
+      } else {
+        result += this.nameOf(part as wgsir.GlobalDecl);
+      }
     }
-    return lowered;
+    return result;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -610,7 +628,7 @@ export class GlslFlattener {
       case wgsir.fnKind:
         return this.fn(decl, name);
       case wgsir.rawDeclKind: {
-        const lowered = this.#lowerDecl(decl);
+        const lowered = this.lowerDecl(decl);
         // The parsed declaration is flattened under the identity (and name) of the raw node
         return this.#declaration(lowered, name);
       }
@@ -973,7 +991,7 @@ export class GlslFlattener {
         return '';
 
       case wgsir.rawStmtKind:
-        return this.#stmtBody(parseRawStmt(statement), depth);
+        return `${pre}${this.raw(statement[1])}`;
 
       // Checked by WGSL at shader creation, there's nothing to check at runtime
       case wgsir.constAssertKind:
@@ -982,6 +1000,11 @@ export class GlslFlattener {
       case wgsir.attributedStmtKind:
         // The only statement attributes are diagnostics, which GLSL doesn't have
         return this.#stmtBody(statement[2], depth);
+
+      case wgsir.exprStmtKind: {
+        const code = this.expr(statement[1]);
+        return code === '' ? '' : `${pre}${code};`;
+      }
 
       case wgsir.callKind:
       case wgsir.builtinCallKind:
@@ -1002,7 +1025,11 @@ export class GlslFlattener {
     const pre = indent(depth);
     const casePre = indent(depth + 1);
     let code = `${pre}switch (${this.expr(statement[1])}) {\n`;
-    const clauses = statement[2];
+    // A default clause with an empty body does nothing in a C-style switch, and every switch in
+    // the IR has one, because WGSL requires it
+    const clauses = statement[2].filter(
+      ([selectors, block]) => !(selectors.length === 1 && selectors[0] === undefined && block[1].length === 0),
+    );
     for (const [selectors, block] of clauses) {
       for (const selector of selectors) {
         code +=
@@ -1093,7 +1120,7 @@ export class GlslFlattener {
           callee[0] === wgsir.fnKind
             ? callee[3]
             : callee[0] === wgsir.rawDeclKind
-              ? ((this.#lowerDecl(callee) as wgsir.FnDecl)[3] ?? [])
+              ? ((this.lowerDecl(callee) as wgsir.FnDecl)[3] ?? [])
               : [];
         const args = expr[3].map((arg, i) => this.expr(arg, params[i]?.[1]));
         const name = callee[0] === wgsir.externalNameKind ? callee[1] : this.nameOf(callee);
@@ -1123,7 +1150,7 @@ export class GlslFlattener {
         return this.expr(expr[2], expected);
 
       case wgsir.rawExprKind:
-        return this.expr(this.#lowerExpr(expr), expected);
+        return this.raw(expr[2]);
 
       case wgsir.externalValueKind:
         return expr[2][1];

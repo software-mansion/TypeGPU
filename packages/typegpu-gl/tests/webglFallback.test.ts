@@ -356,7 +356,7 @@ describe('TgpuRootWebGL - textures', () => {
     expect(gl.bindSampler).toHaveBeenCalledWith(0, expect.anything());
     expect(gl.uniform1i).toHaveBeenCalledWith(expect.anything(), 0);
     const sources = vi.mocked(gl.shaderSource).mock.calls.map((call) => call[1]);
-    expect(sources.some((source) => source.includes('uniform sampler2D'))).toBe(true);
+    expect(sources.some((source) => source.includes('uniform highp sampler2D'))).toBe(true);
     expect(sources.some((source) => source.includes('texture('))).toBe(true);
   });
 

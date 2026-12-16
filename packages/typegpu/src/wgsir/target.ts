@@ -52,5 +52,11 @@ export function createFlattenState(strategy: 'strict' | 'random'): FlattenState 
 export interface ShaderTarget {
   /** e.g. 'wgsl' or 'glsl' */
   readonly languageKey: string;
+  /**
+   * Optional pass after generation, including for resolveToIR. Targets that need
+   * structured WGSL can supply lowerWgsl from typegpu/~internal. The default
+   * WGSL target accepts raw text and has no dependency on the parser.
+   */
+  lowerRaw?(module: Module, state: FlattenState): Module;
   flatten(module: Module, state: FlattenState): FlattenResult;
 }

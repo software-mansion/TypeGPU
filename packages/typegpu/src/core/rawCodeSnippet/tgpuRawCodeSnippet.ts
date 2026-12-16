@@ -1,4 +1,4 @@
-import type { AnyData } from '../../data/dataTypes.ts';
+import { type AnyData, undecorate } from '../../data/dataTypes.ts';
 import { type Origin, rsnip, snip } from '../../data/snippet.ts';
 import * as wgsir from '../../wgsir/index.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
@@ -113,12 +113,12 @@ class TgpuRawCodeSnippetImpl<TDataType extends BaseData> implements TgpuRawCodeS
             this.#expression,
           );
 
-          // The type is filled in by `rsnip`
-          const node = [
+          const node: wgsir.RawExprNode = [
             wgsir.rawExprKind,
-            undefined,
+            // Only `undefined` for schemas without a WGSL representation
+            wgsir.nodeOf(undecorate(this.dataType)) as wgsir.TypeNode,
             replacedExpression,
-          ] as unknown as wgsir.RawExprNode;
+          ];
           return rsnip(node, this.dataType, this.origin, this.possibleSideEffects);
         },
       }),

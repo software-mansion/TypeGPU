@@ -30,36 +30,33 @@ describe('bind group layouts', () => {
     const pipeline = createPipeline(root);
 
     expect(resolveGlsl([pipeline]).vertex).toMatchInlineSnapshot(`
-      "out vec2 vary_uv;
+      "#version 300 es
+      precision highp float;
+      precision highp int;
+
+      struct VertexOut {
+        vec4 position;
+        vec2 uv;
+      };
+
+      VertexOut vertex() {
+        return VertexOut(vec4(0, 0, 0, 1), vec2(0.5));
+      }
+
+      out vec2 vary_uv;
 
       void main() {
-        {
-          gl_Position = vec4(0, 0, 0, 1);
-          vary_uv = vec2(0.5);
-          return;
-        }
-      }
-
-      uniform sampler2D uTexture;
-
-      uniform bool uTexture_flipY;
-
-      vec2 flipYConditionally(vec2 coords, bool flip) {
-        return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
-      }
-
-      struct Params {
-        vec4 tint;
-      };
-
-      uniform Params params;
-
-      "
+        VertexOut result = vertex();
+        gl_Position = result.position;
+        vary_uv = result.uv;
+      }"
     `);
     expect(resolveGlsl([pipeline]).fragment).toMatchInlineSnapshot(`
-      "
+      "#version 300 es
+      precision highp float;
+      precision highp int;
 
-      uniform sampler2D uTexture;
+      uniform highp sampler2D uTexture;
 
       uniform bool uTexture_flipY;
 
@@ -72,19 +69,22 @@ describe('bind group layouts', () => {
       };
 
       uniform Params params;
-
-      layout(location=0) out vec4 _fragColor;
 
       struct FragmentIn {
         vec2 uv;
       };
 
+      vec4 fragment(FragmentIn _arg_0) {
+        vec4 color = texture(uTexture, flipYConditionally(_arg_0.uv, uTexture_flipY));
+        return (color * params.tint);
+      }
+
       in vec2 vary_uv;
 
+      layout(location=0) out vec4 _fragColor;
+
       void main() {
-        FragmentIn _arg_0 = FragmentIn(vary_uv);
-        vec4 color = texture(uTexture, flipYConditionally(_arg_0.uv, uTexture_flipY));
-        _fragColor = (color * params.tint);
+        _fragColor = fragment(FragmentIn(vary_uv));
       }"
     `);
   });
@@ -151,48 +151,54 @@ describe('fixed resources', () => {
     const pipeline = createPipeline(root);
 
     expect(resolveGlsl([pipeline]).vertex).toMatchInlineSnapshot(`
-      "out vec2 vary_uv;
+      "#version 300 es
+      precision highp float;
+      precision highp int;
+
+      struct VertexOut {
+        vec4 position;
+        vec2 uv;
+      };
+
+      VertexOut vertex() {
+        return VertexOut(vec4(0, 0, 0, 1), vec2(0.5));
+      }
+
+      out vec2 vary_uv;
 
       void main() {
-        {
-          gl_Position = vec4(0, 0, 0, 1);
-          vary_uv = vec2(0.5);
-          return;
-        }
-      }
-
-      uniform sampler2D view;
-
-      uniform bool view_flipY;
-
-      vec2 flipYConditionally(vec2 coords, bool flip) {
-        return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
-      }
-
-      "
+        VertexOut result = vertex();
+        gl_Position = result.position;
+        vary_uv = result.uv;
+      }"
     `);
     expect(resolveGlsl([pipeline]).fragment).toMatchInlineSnapshot(`
-      "
+      "#version 300 es
+      precision highp float;
+      precision highp int;
 
-      uniform sampler2D view;
+      uniform highp sampler2D view;
 
       uniform bool view_flipY;
 
       vec2 flipYConditionally(vec2 coords, bool flip) {
         return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
       }
-
-      layout(location=0) out vec4 _fragColor;
 
       struct FragmentIn {
         vec2 uv;
       };
 
+      vec4 fragment(FragmentIn _arg_0) {
+        return texture(view, flipYConditionally(_arg_0.uv, view_flipY));
+      }
+
       in vec2 vary_uv;
 
+      layout(location=0) out vec4 _fragColor;
+
       void main() {
-        FragmentIn _arg_0 = FragmentIn(vary_uv);
-        _fragColor = texture(view, flipYConditionally(_arg_0.uv, view_flipY));
+        _fragColor = fragment(FragmentIn(vary_uv));
       }"
     `);
   });

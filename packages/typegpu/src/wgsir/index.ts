@@ -589,10 +589,6 @@ export type DerefNode = readonly [typeof derefKind, type: TypeNode, operand: Exp
  */
 export type RawParts = readonly (string | Node)[];
 
-/**
- * `type` is `undefined` only while the node is being built (see `stitch`), whoever wraps
- * the node in a snippet fills it in.
- */
 export type RawExprNode = readonly [typeof rawExprKind, type: TypeNode, parts: RawParts];
 
 /** Declarations that are valid in expression position, as references to the declared value. */
