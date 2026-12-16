@@ -73,13 +73,17 @@ interface Fragment {
 // only once the target has actually emitted it, never after a failed parse.
 type Copies = WeakMap<
   object,
-  { node: object; fragment: Fragment | undefined } | { original: object }
+  { node: object; fragment: Fragment | undefined } | { original: ir.GlobalDecl; key: object }
 >;
 let namespaces: WeakMap<FlattenState, Copies> | undefined;
 
 function createNamespaceCopies(state: FlattenState): Copies {
   const entries: Copies = new WeakMap();
   (namespaces ??= new WeakMap()).set(state, entries);
+  state.claimSource = (decl) => {
+    const entry = entries.get(decl);
+    return entry && 'original' in entry ? entry : undefined;
+  };
   // Consult committed names lazily so resolveToIR and failed flattenings
   // cannot suppress a later emission when switching targets.
   state.aliasName = (decl) => {
@@ -267,10 +271,23 @@ export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
         (original[0] === ir.structKind || original[0] >= ir.globalVarKind)
       ) {
         const fragment = fragments.get(original);
+        const previous = fragment && entries.get(original);
+        const oldRoots = previous && 'fragment' in previous ? previous.fragment?.roots : undefined;
         entries.set(original, { node: copy, fragment });
-        for (const root of fragment?.roots ?? [copy]) {
+        for (const [i, root] of (fragment?.roots ?? [copy]).entries()) {
           // A fragment can also list dependencies already owned by another declaration.
-          if (!entries.has(root)) entries.set(root, { original });
+          if (entries.has(root)) continue;
+          // A fresh lowering must find the same reservation, even when a fragment
+          // expands into several globals with distinct names.
+          const prior = oldRoots?.[i];
+          const source = prior && state.claimSource?.(prior);
+          entries.set(
+            root,
+            source ?? {
+              original: original as unknown as ir.GlobalDecl,
+              key: fragment ? {} : original,
+            },
+          );
         }
       }
     }

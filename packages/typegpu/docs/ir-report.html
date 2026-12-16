@@ -1,455 +1,1529 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Implementing WGSIR</title>
-<meta name="claude:search" content="Engineering report on rebuilding TypeGPU's shader generation around an intermediate representation (WGSIR). It lays out the recommended implementation order, the IR's shape, measured alternatives for each design decision, performance and bundle-size results against main, and the mistakes to avoid. A long single-page technical document with tables and code samples.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<style>
-:root {
-  /* Layout: one reading column (max 46rem) with a sticky section list beside it on wide screens. */
-  --bg: #f7f7f9;
-  --surface: #ffffff;
-  --ink: #1c1b22;
-  --muted: #5d5b6b;
-  --line: #dddbe6;
-  --accent: #5b3fd6;
-  --accent-soft: #ece8fb;
-  --good: #19794a;
-  --warn: #a15c00;
-  --bad: #b3261e;
-  --code-bg: #f0eff5;
-  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #131217;
-    --surface: #1b1a21;
-    --ink: #e9e7f1;
-    --muted: #a09db0;
-    --line: #2f2d3a;
-    --accent: #a593ff;
-    --accent-soft: #272243;
-    --good: #5fd39a;
-    --warn: #f0b45a;
-    --bad: #ff8a80;
-    --code-bg: #23212b;
-  }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #131217;
-  --surface: #1b1a21;
-  --ink: #e9e7f1;
-  --muted: #a09db0;
-  --line: #2f2d3a;
-  --accent: #a593ff;
-  --accent-soft: #272243;
-  --good: #5fd39a;
-  --warn: #f0b45a;
-  --bad: #ff8a80;
-  --code-bg: #23212b;
-}
-* { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--ink);
-  font-family: var(--font-body);
-  font-size: 16px;
-  line-height: 1.6;
-}
-.page {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2.5rem;
-  max-width: 68rem;
-  margin: 0 auto;
-  padding: 2.5rem 1.25rem 5rem;
-}
-@media (min-width: 62rem) {
-  .page { grid-template-columns: 13rem minmax(0, 46rem); }
-  nav.toc { position: sticky; top: 1.5rem; align-self: start; max-height: calc(100vh - 3rem); overflow-y: auto; }
-}
-nav.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.15rem; font-size: 0.875rem; }
-nav.toc a { display: block; padding: 0.25rem 0.5rem; border-radius: 4px; color: var(--muted); text-decoration: none; }
-nav.toc a:hover, nav.toc a:focus-visible { color: var(--ink); background: var(--accent-soft); outline: none; }
-nav.toc .toc-title { font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 0 0.5rem 0.4rem; }
-main { min-width: 0; }
-header.doc h1 { font-size: 2rem; line-height: 1.15; font-weight: 600; margin: 0 0 0.5rem; text-wrap: balance; }
-header.doc p.lede { font-size: 1.0625rem; color: var(--muted); margin: 0 0 1rem; }
-header.doc .meta { font-size: 0.8125rem; color: var(--muted); font-family: var(--font-mono); }
-h2 { font-size: 1.375rem; font-weight: 600; line-height: 1.25; margin: 3rem 0 0.75rem; padding-top: 1rem; border-top: 1px solid var(--line); text-wrap: balance; }
-h3 { font-size: 1.0625rem; font-weight: 600; margin: 1.75rem 0 0.4rem; text-wrap: balance; }
-p { margin: 0 0 0.9rem; }
-ul, ol { margin: 0 0 0.9rem; padding-left: 1.25rem; }
-li { margin-bottom: 0.3rem; }
-a { color: var(--accent); }
-a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-code { font-family: var(--font-mono); font-size: 0.875em; background: var(--code-bg); padding: 0.08em 0.3em; border-radius: 3px; }
-pre { font-family: var(--font-mono); font-size: 0.8125rem; line-height: 1.5; background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.85rem 1rem; overflow-x: auto; margin: 0 0 1rem; }
-pre code { background: none; padding: 0; font-size: inherit; }
-.table-wrap { overflow-x: auto; margin: 0 0 1rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
-table { border-collapse: collapse; width: 100%; font-size: 0.875rem; }
-th, td { text-align: left; vertical-align: top; padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--line); }
-tr:last-child td { border-bottom: none; }
-th { font-weight: 600; font-size: 0.8125rem; color: var(--muted); background: var(--bg); white-space: nowrap; }
-td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.good { color: var(--good); font-weight: 500; }
-.warn { color: var(--warn); font-weight: 500; }
-.bad { color: var(--bad); font-weight: 500; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); gap: 0.75rem; margin: 1.25rem 0 1rem; }
-.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 0.75rem 0.9rem; }
-.tile .k { font-size: 0.75rem; color: var(--muted); }
-.tile .v { font-size: 1.375rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.3; }
-.tile .d { font-size: 0.8125rem; color: var(--muted); }
-.pipeline { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.5rem; margin: 1rem 0 1.25rem; font-size: 0.8125rem; }
-.pipeline .box { flex: 1 1 8.5rem; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 0.6rem 0.75rem; }
-.pipeline .box b { display: block; font-size: 0.875rem; }
-.pipeline .box.ir { border-color: var(--accent); background: var(--accent-soft); }
-.pipeline .arrow { align-self: center; color: var(--muted); font-family: var(--font-mono); }
-.step { border-left: 3px solid var(--accent); padding: 0.1rem 0 0.1rem 1rem; margin: 1.5rem 0; }
-.step h3 { margin-top: 0; }
-.step .n { font-family: var(--font-mono); font-size: 0.75rem; color: var(--accent); }
-.why { color: var(--muted); font-size: 0.9375rem; }
-.note { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 0.75rem 1rem; margin: 0 0 1rem; font-size: 0.9375rem; }
-footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); font-size: 0.8125rem; color: var(--muted); }
-</style>
-</head>
-<body>
-<div class="page">
-<nav class="toc" aria-label="Sections">
-  <div class="toc-title">Sections</div>
-  <ol>
-    <li><a href="#verdict">Verdict</a></li>
-    <li><a href="#architecture">Architecture</a></li>
-    <li><a href="#ir">The IR</a></li>
-    <li><a href="#plan">Implementation plan</a></li>
-    <li><a href="#decisions">Decisions and alternatives</a></li>
-    <li><a href="#results">Results against main</a></li>
-    <li><a href="#capabilities">What the IR enabled</a></li>
-    <li><a href="#mistakes">Mistakes to avoid</a></li>
-    <li><a href="#hurdles">Hurdles</a></li>
-    <li><a href="#open">Open problems</a></li>
-    <li><a href="#map">Reference map</a></li>
-  </ol>
-</nav>
-<main>
-<header class="doc">
-  <h1>Implementing WGSIR</h1>
-  <p class="lede">How to rebuild TypeGPU's shader generation around an intermediate representation, based on a complete reference port: what to build, in which order, which designs were measured against each other, and what to do differently.</p>
-  <div class="meta">Reference implementation: branch <code>typegpu-ir-scaffold</code> · compared with <code>main</code> at 26b847dc5 · 2026-12-16</div>
-</header>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementing WGSIR</title>
+    <meta
+      name="claude:search"
+      content="Engineering report on rebuilding TypeGPU's shader generation around an intermediate representation (WGSIR). It lays out the recommended implementation order, the IR's shape, measured alternatives for each design decision, performance and bundle-size results against main, and the mistakes to avoid. A long single-page technical document with tables and code samples."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        /* Layout: one reading column (max 46rem) with a sticky section list beside it on wide screens. */
+        --bg: #f7f7f9;
+        --surface: #ffffff;
+        --ink: #1c1b22;
+        --muted: #5d5b6b;
+        --line: #dddbe6;
+        --accent: #5b3fd6;
+        --accent-soft: #ece8fb;
+        --good: #19794a;
+        --warn: #a15c00;
+        --bad: #b3261e;
+        --code-bg: #f0eff5;
+        --font-body: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+        --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          color-scheme: dark;
+          --bg: #131217;
+          --surface: #1b1a21;
+          --ink: #e9e7f1;
+          --muted: #a09db0;
+          --line: #2f2d3a;
+          --accent: #a593ff;
+          --accent-soft: #272243;
+          --good: #5fd39a;
+          --warn: #f0b45a;
+          --bad: #ff8a80;
+          --code-bg: #23212b;
+        }
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --bg: #131217;
+        --surface: #1b1a21;
+        --ink: #e9e7f1;
+        --muted: #a09db0;
+        --line: #2f2d3a;
+        --accent: #a593ff;
+        --accent-soft: #272243;
+        --good: #5fd39a;
+        --warn: #f0b45a;
+        --bad: #ff8a80;
+        --code-bg: #23212b;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        -webkit-text-size-adjust: 100%;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--font-body);
+        font-size: 16px;
+        line-height: 1.6;
+      }
+      .page {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2.5rem;
+        max-width: 68rem;
+        margin: 0 auto;
+        padding: 2.5rem 1.25rem 5rem;
+      }
+      @media (min-width: 62rem) {
+        .page {
+          grid-template-columns: 13rem minmax(0, 46rem);
+        }
+        nav.toc {
+          position: sticky;
+          top: 1.5rem;
+          align-self: start;
+          max-height: calc(100vh - 3rem);
+          overflow-y: auto;
+        }
+      }
+      nav.toc ol {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 0.15rem;
+        font-size: 0.875rem;
+      }
+      nav.toc a {
+        display: block;
+        padding: 0.25rem 0.5rem;
+        border-radius: 4px;
+        color: var(--muted);
+        text-decoration: none;
+      }
+      nav.toc a:hover,
+      nav.toc a:focus-visible {
+        color: var(--ink);
+        background: var(--accent-soft);
+        outline: none;
+      }
+      nav.toc .toc-title {
+        font-size: 0.75rem;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--muted);
+        padding: 0 0.5rem 0.4rem;
+      }
+      main {
+        min-width: 0;
+      }
+      header.doc h1 {
+        font-size: 2rem;
+        line-height: 1.15;
+        font-weight: 600;
+        margin: 0 0 0.5rem;
+        text-wrap: balance;
+      }
+      header.doc p.lede {
+        font-size: 1.0625rem;
+        color: var(--muted);
+        margin: 0 0 1rem;
+      }
+      header.doc .meta {
+        font-size: 0.8125rem;
+        color: var(--muted);
+        font-family: var(--font-mono);
+      }
+      h2 {
+        font-size: 1.375rem;
+        font-weight: 600;
+        line-height: 1.25;
+        margin: 3rem 0 0.75rem;
+        padding-top: 1rem;
+        border-top: 1px solid var(--line);
+        text-wrap: balance;
+      }
+      h3 {
+        font-size: 1.0625rem;
+        font-weight: 600;
+        margin: 1.75rem 0 0.4rem;
+        text-wrap: balance;
+      }
+      p {
+        margin: 0 0 0.9rem;
+      }
+      ul,
+      ol {
+        margin: 0 0 0.9rem;
+        padding-left: 1.25rem;
+      }
+      li {
+        margin-bottom: 0.3rem;
+      }
+      a {
+        color: var(--accent);
+      }
+      a:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      code {
+        font-family: var(--font-mono);
+        font-size: 0.875em;
+        background: var(--code-bg);
+        padding: 0.08em 0.3em;
+        border-radius: 3px;
+      }
+      pre {
+        font-family: var(--font-mono);
+        font-size: 0.8125rem;
+        line-height: 1.5;
+        background: var(--code-bg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 0.85rem 1rem;
+        overflow-x: auto;
+        margin: 0 0 1rem;
+      }
+      pre code {
+        background: none;
+        padding: 0;
+        font-size: inherit;
+      }
+      .table-wrap {
+        overflow-x: auto;
+        margin: 0 0 1rem;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--surface);
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 0.875rem;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 0.5rem 0.7rem;
+        border-bottom: 1px solid var(--line);
+      }
+      tr:last-child td {
+        border-bottom: none;
+      }
+      th {
+        font-weight: 600;
+        font-size: 0.8125rem;
+        color: var(--muted);
+        background: var(--bg);
+        white-space: nowrap;
+      }
+      td.num,
+      th.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .good {
+        color: var(--good);
+        font-weight: 500;
+      }
+      .warn {
+        color: var(--warn);
+        font-weight: 500;
+      }
+      .bad {
+        color: var(--bad);
+        font-weight: 500;
+      }
+      .tiles {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+        gap: 0.75rem;
+        margin: 1.25rem 0 1rem;
+      }
+      .tile {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 0.75rem 0.9rem;
+      }
+      .tile .k {
+        font-size: 0.75rem;
+        color: var(--muted);
+      }
+      .tile .v {
+        font-size: 1.375rem;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.3;
+      }
+      .tile .d {
+        font-size: 0.8125rem;
+        color: var(--muted);
+      }
+      .pipeline {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: stretch;
+        gap: 0.5rem;
+        margin: 1rem 0 1.25rem;
+        font-size: 0.8125rem;
+      }
+      .pipeline .box {
+        flex: 1 1 8.5rem;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 0.6rem 0.75rem;
+      }
+      .pipeline .box b {
+        display: block;
+        font-size: 0.875rem;
+      }
+      .pipeline .box.ir {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+      }
+      .pipeline .arrow {
+        align-self: center;
+        color: var(--muted);
+        font-family: var(--font-mono);
+      }
+      .step {
+        border-left: 3px solid var(--accent);
+        padding: 0.1rem 0 0.1rem 1rem;
+        margin: 1.5rem 0;
+      }
+      .step h3 {
+        margin-top: 0;
+      }
+      .step .n {
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        color: var(--accent);
+      }
+      .why {
+        color: var(--muted);
+        font-size: 0.9375rem;
+      }
+      .note {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 0.75rem 1rem;
+        margin: 0 0 1rem;
+        font-size: 0.9375rem;
+      }
+      footer {
+        margin-top: 3rem;
+        padding-top: 1rem;
+        border-top: 1px solid var(--line);
+        font-size: 0.8125rem;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <nav class="toc" aria-label="Sections">
+        <div class="toc-title">Sections</div>
+        <ol>
+          <li><a href="#verdict">Verdict</a></li>
+          <li><a href="#architecture">Architecture</a></li>
+          <li><a href="#ir">The IR</a></li>
+          <li><a href="#plan">Implementation plan</a></li>
+          <li><a href="#decisions">Decisions and alternatives</a></li>
+          <li><a href="#results">Results against main</a></li>
+          <li><a href="#capabilities">What the IR enabled</a></li>
+          <li><a href="#mistakes">Mistakes to avoid</a></li>
+          <li><a href="#hurdles">Hurdles</a></li>
+          <li><a href="#open">Open problems</a></li>
+          <li><a href="#map">Reference map</a></li>
+        </ol>
+      </nav>
+      <main>
+        <header class="doc">
+          <h1>Implementing WGSIR</h1>
+          <p class="lede">
+            How to rebuild TypeGPU's shader generation around an intermediate representation, based
+            on a complete reference port: what to build, in which order, which designs were measured
+            against each other, and what to do differently.
+          </p>
+          <div class="meta">
+            Reference implementation: branch <code>typegpu-ir-scaffold</code> · compared with
+            <code>main</code> at 26b847dc5 · 2026-12-16
+          </div>
+        </header>
 
-<h2 id="verdict">Verdict</h2>
-<p>The split works. Generation produces an IR and knows nothing about names, formatting or declaration lists. Flatteners turn the IR into WGSL, GLSL, JavaScript and WebAssembly. The public API is unchanged, resolve is faster than <code>main</code>, and the WebGL fallback does things the old one could not. The reference port also carries compromises that exist only to reproduce the old output byte for byte. Those are the main thing to leave behind.</p>
+        <h2 id="verdict">Verdict</h2>
+        <p>
+          The split works. Generation produces an IR and knows nothing about names, formatting or
+          declaration lists. Flatteners turn the IR into WGSL, GLSL, JavaScript and WebAssembly. The
+          public API is unchanged, resolve is faster than <code>main</code>, and the WebGL fallback
+          does things the old one could not. The reference port also carries compromises that exist
+          only to reproduce the old output byte for byte. Those are the main thing to leave behind.
+        </p>
 
-<div class="tiles">
-  <div class="tile"><div class="k">Resolve time, 255 functions</div><div class="v good">−15% / −37%</div><div class="d">Node / Bun, against main</div></div>
-  <div class="tile"><div class="k">Resolve bundle, brotli</div><div class="v warn">+7.2%</div><div class="d">+5.4 kB, esbuild, against main</div></div>
-  <div class="tile"><div class="k">Tests passing</div><div class="v">__TESTS__</div><div class="d">__TESTS_D__</div></div>
-  <div class="tile"><div class="k">Stable API diff</div><div class="v good">0</div><div class="d">entry-point <code>.d.ts</code> byte-identical</div></div>
-  <div class="tile"><div class="k">Targets</div><div class="v">4 + parser</div><div class="d">WGSL, GLSL, JS, WASM</div></div>
-</div>
+        <div class="tiles">
+          <div class="tile">
+            <div class="k">Resolve time, 255 functions</div>
+            <div class="v good">−15% / −37%</div>
+            <div class="d">Node / Bun, against main</div>
+          </div>
+          <div class="tile">
+            <div class="k">Resolve bundle, brotli</div>
+            <div class="v warn">+7.2%</div>
+            <div class="d">+5.4 kB, esbuild, against main</div>
+          </div>
+          <div class="tile">
+            <div class="k">Tests passing</div>
+            <div class="v">__TESTS__</div>
+            <div class="d">__TESTS_D__</div>
+          </div>
+          <div class="tile">
+            <div class="k">Stable API diff</div>
+            <div class="v good">0</div>
+            <div class="d">entry-point <code>.d.ts</code> byte-identical</div>
+          </div>
+          <div class="tile">
+            <div class="k">Targets</div>
+            <div class="v">4 + parser</div>
+            <div class="d">WGSL, GLSL, JS, WASM</div>
+          </div>
+        </div>
 
-<h2 id="architecture">Architecture</h2>
-<div class="pipeline" role="img" aria-label="tinyest AST and resources go through generation into an IR module, which is optionally lowered by the WGSL parser and then flattened to WGSL, GLSL, JavaScript or WebAssembly">
-  <div class="box"><b>Input</b>tinyest AST, resources, slots, user WGSL</div>
-  <div class="arrow">→</div>
-  <div class="box"><b>Generation</b>types, conversions, comptime folding, std</div>
-  <div class="arrow">→</div>
-  <div class="box ir"><b>IR module</b>roots, enables, template, binding table</div>
-  <div class="arrow">→</div>
-  <div class="box"><b>Lowering</b>optional: parse raw WGSL into nodes</div>
-  <div class="arrow">→</div>
-  <div class="box"><b>Flattening</b>discovery, names, order, text or bytes</div>
-</div>
-<ul>
-  <li><strong>Generation</strong> never builds a string of code, never invents an identifier, never indents, and keeps no list of declarations.</li>
-  <li><strong>Flattening</strong> owns reachability, names, declaration order, formatting and anything specific to the target language.</li>
-  <li><strong>A target</strong> is <code>{ languageKey, flatten(module, state), lowerRaw? }</code>. Naming state lives in the namespace, so several resolves can share it.</li>
-</ul>
+        <h2 id="architecture">Architecture</h2>
+        <div
+          class="pipeline"
+          role="img"
+          aria-label="tinyest AST and resources go through generation into an IR module, which is optionally lowered by the WGSL parser and then flattened to WGSL, GLSL, JavaScript or WebAssembly"
+        >
+          <div class="box"><b>Input</b>tinyest AST, resources, slots, user WGSL</div>
+          <div class="arrow">→</div>
+          <div class="box"><b>Generation</b>types, conversions, comptime folding, std</div>
+          <div class="arrow">→</div>
+          <div class="box ir"><b>IR module</b>roots, enables, template, binding table</div>
+          <div class="arrow">→</div>
+          <div class="box"><b>Lowering</b>optional: parse raw WGSL into nodes</div>
+          <div class="arrow">→</div>
+          <div class="box"><b>Flattening</b>discovery, names, order, text or bytes</div>
+        </div>
+        <ul>
+          <li>
+            <strong>Generation</strong> never builds a string of code, never invents an identifier,
+            never indents, and keeps no list of declarations.
+          </li>
+          <li>
+            <strong>Flattening</strong> owns reachability, names, declaration order, formatting and
+            anything specific to the target language.
+          </li>
+          <li>
+            <strong>A target</strong> is
+            <code>{ languageKey, flatten(module, state), lowerRaw? }</code>. Naming state lives in
+            the namespace, so several resolves can share it.
+          </li>
+        </ul>
 
-<h2 id="ir">The IR</h2>
-<p>A node is a bare number or a tuple whose first element is a numeric kind. Kinds sit in tagged ranges, so a category check is one comparison.</p>
-<pre><code>// types 256+, attributes 512+, expressions 768+, statements 1024+, declarations 1280+
+        <h2 id="ir">The IR</h2>
+        <p>
+          A node is a bare number or a tuple whose first element is a numeric kind. Kinds sit in
+          tagged ranges, so a category check is one comparison.
+        </p>
+        <pre><code>// types 256+, attributes 512+, expressions 768+, statements 1024+, declarations 1280+
 [vec3Kind, f32]                                   // a type
 [binaryKind, f32, '*', a, b]                      // expression: type is always at index 1
 [letKind, f32, 'speed', init]                     // local declaration, 'speed' is a hint
 [fnKind, returnType, 'update', params, body, attributes, returnAttributes]
 [returnKind, [binaryKind, f32, '+', speed, [literalKind, f32, 1]]]
 //                                  ^^^^^ a reference IS the declaration node</code></pre>
-<div class="table-wrap"><table>
-  <thead><tr><th>Rule</th><th>Consequence</th></tr></thead>
-  <tbody>
-    <tr><td>References are node identity</td><td>No symbol tables in generation. Names exist only after flattening. A use of a local, parameter, global, function or struct is that declaration's node.</td></tr>
-    <tr><td>A module is its roots</td><td><code>{ roots, enables, template?, bindings }</code>. Declarations are found by reachability, so there is no <code>addDeclaration</code> and unused declarations disappear.</td></tr>
-    <tr><td>Expressions carry their type</td><td><code>typeOf(expr) = expr[1]</code>. Every target needs it. Omitting derivable types saved about 5% heap in prototypes and cost every consumer a type inference.</td></tr>
-    <tr><td>Per-resolve facts live on the module</td><td>Bind group and binding numbers are a table on the module keyed by attribute node, because declarations are memoized across resolves and numbers are not.</td></tr>
-    <tr><td>Raw nodes hold user-written text</td><td><code>parts: (string | Node)[]</code>. Only a text target of the same language can print them. Everything else needs the parser.</td></tr>
-  </tbody>
-</table></div>
-<p>The reference set is 105 kinds: 47 types, 13 attributes, 13 expressions, 21 statements, 11 declarations. Builtins are WGSL-name strings on one <code>builtinCallKind</code>. A numeric builtin table cost 743 bytes with no consistent speedup.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Rule</th>
+                <th>Consequence</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>References are node identity</td>
+                <td>
+                  No symbol tables in generation. Names exist only after flattening. A use of a
+                  local, parameter, global, function or struct is that declaration's node.
+                </td>
+              </tr>
+              <tr>
+                <td>A module is its roots</td>
+                <td>
+                  <code>{ roots, enables, template?, bindings }</code>. Declarations are found by
+                  reachability, so there is no <code>addDeclaration</code> and unused declarations
+                  disappear.
+                </td>
+              </tr>
+              <tr>
+                <td>Expressions carry their type</td>
+                <td>
+                  <code>typeOf(expr) = expr[1]</code>. Every target needs it. Omitting derivable
+                  types saved about 5% heap in prototypes and cost every consumer a type inference.
+                </td>
+              </tr>
+              <tr>
+                <td>Per-resolve facts live on the module</td>
+                <td>
+                  Bind group and binding numbers are a table on the module keyed by attribute node,
+                  because declarations are memoized across resolves and numbers are not.
+                </td>
+              </tr>
+              <tr>
+                <td>Raw nodes hold user-written text</td>
+                <td>
+                  <code>parts: (string | Node)[]</code>. Only a text target of the same language can
+                  print them. Everything else needs the parser.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The reference set is 105 kinds: 47 types, 13 attributes, 13 expressions, 21 statements, 11
+          declarations. Builtins are WGSL-name strings on one <code>builtinCallKind</code>. A
+          numeric builtin table cost 743 bytes with no consistent speedup.
+        </p>
 
-<h2 id="plan">Implementation plan</h2>
-<p>The order below is the order we would build it in a second time. Each step names the rule and the evidence behind it.</p>
+        <h2 id="plan">Implementation plan</h2>
+        <p>
+          The order below is the order we would build it in a second time. Each step names the rule
+          and the evidence behind it.
+        </p>
 
-<div class="step">
-  <div class="n">Step 1</div>
-  <h3>Decide that output may change once</h3>
-  <p>Accept one snapshot update for names, declaration order, parentheses and blank lines, then freeze the new output.</p>
-  <p class="why">The reference port kept thousands of inline snapshots byte-identical. That was a useful acceptance test, and it is also where most of the ugliness comes from: a flattener rule that defers some operands to copy the old lazy name order, and formatting flags in the IR (<code>bare</code> on three node kinds, <code>blankLineStmt</code>, <code>compactSignature</code>, a block-comment flag). Each flag exists because one IR shape had two historical spellings. One of the 14 review findings came straight from them: a <code>bare</code> node changes meaning when nested.</p>
-</div>
+        <div class="step">
+          <div class="n">Step 1</div>
+          <h3>Decide that output may change once</h3>
+          <p>
+            Accept one snapshot update for names, declaration order, parentheses and blank lines,
+            then freeze the new output.
+          </p>
+          <p class="why">
+            The reference port kept thousands of inline snapshots byte-identical. That was a useful
+            acceptance test, and it is also where most of the ugliness comes from: a flattener rule
+            that defers some operands to copy the old lazy name order, and formatting flags in the
+            IR (<code>bare</code> on three node kinds, <code>blankLineStmt</code>,
+            <code>compactSignature</code>, a block-comment flag). Each flag exists because one IR
+            shape had two historical spellings. One of the 14 review findings came straight from
+            them: a <code>bare</code> node changes meaning when nested.
+          </p>
+        </div>
 
-<div class="step">
-  <div class="n">Step 2</div>
-  <h3>Specify the IR from the WGSL grammar, and write the parser early</h3>
-  <p>Cover the whole language up front: directives, aliases, <code>const_assert</code>, attributes with expression arguments, symbolic array lengths, expression statements, abstract composites, exact wide literals.</p>
-  <p class="why">We designed the node set from what the generator emits. The parser then had to retrofit seven kinds, and review found two more gaps (abstract <code>vec2(1, 2)</code> could not be typed, integers above 2<sup>53</sup> were rounded). A parser plus a WGSL printer gives a round-trip test for the IR itself. Fuzzing 15,000 random programs through parse, flatten, parse with Naga validating both sides found four parser bugs in minutes.</p>
-</div>
+        <div class="step">
+          <div class="n">Step 2</div>
+          <h3>Specify the IR from the WGSL grammar, and write the parser early</h3>
+          <p>
+            Cover the whole language up front: directives, aliases, <code>const_assert</code>,
+            attributes with expression arguments, symbolic array lengths, expression statements,
+            abstract composites, exact wide literals.
+          </p>
+          <p class="why">
+            We designed the node set from what the generator emits. The parser then had to retrofit
+            seven kinds, and review found two more gaps (abstract <code>vec2(1, 2)</code> could not
+            be typed, integers above 2<sup>53</sup> were rounded). A parser plus a WGSL printer
+            gives a round-trip test for the IR itself. Fuzzing 15,000 random programs through parse,
+            flatten, parse with Naga validating both sides found four parser bugs in minutes.
+          </p>
+        </div>
 
-<div class="step">
-  <div class="n">Step 3</div>
-  <h3>Build the linker before the generator</h3>
-  <p>One target-independent pass produces an ordered declaration list and a name table. Text targets share it and only print types, expressions and statements themselves.</p>
-  <ul>
-    <li>Discovery: iterative, dependencies first, with an explicit stack.</li>
-    <li>Global names: reserve external and raw identifiers first, then a counter per hint.</li>
-    <li>Local names: per function, avoiding only the globals that function references.</li>
-    <li>State: stage new names in a per-call overlay and commit when printing succeeds.</li>
-    <li>Text: plain <code>+=</code> per declaration, one join at the end.</li>
-  </ul>
-  <p class="why">Measured over 27 prototypes on a 255-function module. Same speed as the reference flattener (1.00 ms against 1.02 ms on Node). Survives a 10,000-function call chain where recursive emission overflows at 4,000. Swapping two roots changes 0 lines instead of 1,936. A global that collides with a common local hint renames 4 locals instead of 1,020. Per-hint counters name 5,000 same-hint locals in 1.02 ms against 777 ms when retrying from 1. Array join, chunk lists and a document tree were no faster than <code>+=</code>.</p>
-</div>
+        <div class="step">
+          <div class="n">Step 3</div>
+          <h3>Build the linker before the generator</h3>
+          <p>
+            One target-independent pass produces an ordered declaration list and a name table. Text
+            targets share it and only print types, expressions and statements themselves.
+          </p>
+          <ul>
+            <li>Discovery: iterative, dependencies first, with an explicit stack.</li>
+            <li>
+              Global names: reserve external and raw identifiers first, then a counter per hint.
+            </li>
+            <li>Local names: per function, avoiding only the globals that function references.</li>
+            <li>State: stage new names in a per-call overlay and commit when printing succeeds.</li>
+            <li>Text: plain <code>+=</code> per declaration, one join at the end.</li>
+          </ul>
+          <p class="why">
+            Measured over 27 prototypes on a 255-function module. Same speed as the reference
+            flattener (1.00 ms against 1.02 ms on Node). The prototype survives a 10,000-function
+            call chain where recursive emission overflows at 4,000. Through the public API the
+            limit is still generation, which recurses per call: 139 nested functions on the branch,
+            129 on main. Swapping two roots changes 0 lines instead of 1,936. A global that collides with a common local hint renames 4 locals instead of
+            1,020. Per-hint counters name 5,000 same-hint locals in 1.02 ms against 777 ms when
+            retrying from 1. Array join, chunk lists and a document tree were no faster than
+            <code>+=</code>.
+          </p>
+        </div>
 
-<div class="step">
-  <div class="n">Step 4</div>
-  <h3>Generate nodes, and never patch a node that can outlive the resolve</h3>
-  <p>One typed walk over the AST returns IR nodes for ordinary expressions and boxes only values that need JavaScript semantics (slots, schemas, functions, captured objects). Derive origin and side effects from the node when a decision needs them.</p>
-  <p class="why">The reference port keeps the old snippet wrapper around every node, so each expression exists twice. Generation is about 90% of a resolve and allocates about 25 MB for the large workload. In 23 synthetic prototypes with identical output, nodes-only generation allocated 21% less. Side tables keyed by node were the slowest design measured, and a separate comptime evaluator pass lost to folding during the walk. __LEAN_RESULT__</p>
-  <p class="why">We first patched bind group numbers into a shared attribute node at the end of a resolve. Review showed two bindings landing on the same <code>@group/@binding</code> once a memoized function was reused by a second resolve. The fix was the binding table on the module. The only in-place patch left is <code>let</code> to <code>var</code> on a local, which belongs to one function.</p>
-</div>
+        <div class="step">
+          <div class="n">Step 4</div>
+          <h3>Generate nodes, and keep memoized generation pure</h3>
+          <p>
+            One typed walk over the AST returns IR nodes for ordinary expressions and boxes only
+            values that need JavaScript semantics (slots, schemas, functions, captured objects).
+            Derive origin and side effects from the node when a decision needs them.
+          </p>
+          <p class="why">
+            The reference port keeps the old snippet wrapper around every node, so each expression
+            exists twice. Generation is about 90% of a resolve and allocates about 25 MB for the
+            large workload. In 23 synthetic prototypes with identical output, nodes-only generation
+            allocated 21% less. Side tables keyed by node were the slowest design measured, and a
+            separate comptime evaluator pass lost to folding during the walk. __LEAN_RESULT__
+          </p>
+          <p class="why">
+            We first patched bind group numbers into a shared attribute node at the end of a
+            resolve. Review showed two bindings landing on the same
+            <code>@group/@binding</code> once a memoized function was reused by a second resolve.
+            The fix was the binding table on the module. The only in-place patch left is
+            <code>let</code> to <code>var</code> on a local, which belongs to one function.
+          </p>
+          <p class="why">
+            The second review found the same class of bug six more times. A function generated once
+            is reused by later resolves, and anything generation did on the side is skipped on
+            reuse: registering a bind group layout, reporting a schema read, marking an immediate as
+            used, wiring console.log. The rule that fixed all of them: generating a memoized item is
+            a pure function of its inputs, plus a list of effects recorded with the cache entry and
+            replayed on every hit. Design that list first. Whatever the cache key does not cover
+            (slots, the log generator, the root) must be in the key.
+          </p>
+          <p class="why">
+            Nested resolves need one more split. A resolve that runs inside another, on the same
+            namespace, must be able to name a declaration without emitting it. The namespace keeps
+            "named" and "emitted" apart, and the outer resolve claims what it has reached so the
+            nested one leaves those declarations to it.
+          </p>
+        </div>
 
-<div class="step">
-  <div class="n">Step 5</div>
-  <h3>Describe the standard library as data</h3>
-  <p>A std function is a builtin name, a signature rule and a CPU implementation. Keep a callback only for the few with dependent signatures.</p>
-  <p class="why">After the port, 133 of about 160 std code generators are a single string such as <code>'sin'</code>. Library functions written as WGSL strings were the main source of raw nodes: across 63 docs examples the count went from 269 to 7 once console.log serializers, the guarded compute entry and <code>fullScreenTriangle</code> were authored as IR. The 7 left are WGSL the example authors wrote.</p>
-</div>
+        <div class="step">
+          <div class="n">Step 5</div>
+          <h3>Describe the standard library as data</h3>
+          <p>
+            A std function is a builtin name, a signature rule and a CPU implementation. Keep a
+            callback only for the few with dependent signatures.
+          </p>
+          <p class="why">
+            After the port, 133 of about 160 std code generators are a single string such as
+            <code>'sin'</code>. Library functions written as WGSL strings were the main source of
+            raw nodes: across 63 docs examples the count went from 269 to 7 once console.log
+            serializers, the guarded compute entry and <code>fullScreenTriangle</code> were authored
+            as IR. The 7 left are WGSL the example authors wrote.
+          </p>
+        </div>
 
-<div class="step">
-  <div class="n">Step 6</div>
-  <h3>Treat user WGSL as an optional parse</h3>
-  <p>Keep raw nodes for text the user supplies, tag them with their language, and let a target bring the parser through a <code>lowerRaw</code> hook.</p>
-  <p class="why">The hook costs 61 bytes when unused and about 25.6 kB minified when used. All 266 WGSL-implemented functions in the docs lower to structured IR and print back equivalently. Raw nodes need a language tag: <code>@typegpu/three</code> passes GLSL through <code>rawCodeSnippet</code> and templates, while <code>tgpu.fn</code> bodies are WGSL, and the GLSL flattener had to guess.</p>
-</div>
+        <div class="step">
+          <div class="n">Step 6</div>
+          <h3>Treat user WGSL as an optional parse</h3>
+          <p>
+            Keep raw nodes for text the user supplies, tag them with their language, and let a
+            target bring the parser through a <code>lowerRaw</code> hook.
+          </p>
+          <p class="why">
+            The hook costs 61 bytes when unused and about 25.6 kB minified when used. All 266
+            WGSL-implemented functions in the docs lower to structured IR and print back
+            equivalently. Raw nodes need a language tag: <code>@typegpu/three</code> passes GLSL
+            through <code>rawCodeSnippet</code> and templates, while <code>tgpu.fn</code> bodies are
+            WGSL, and the GLSL flattener had to guess.
+          </p>
+        </div>
 
-<div class="step">
-  <div class="n">Step 7</div>
-  <h3>Give non-WGSL targets what they all need</h3>
-  <ul>
-    <li>A pass that makes abstract numerics concrete. GLSL, JS and WASM each re-implemented it.</li>
-    <li>Explicit evaluation order for struct construction. Today source order is lost and core warns.</li>
-    <li>Entry-point inputs and outputs as nodes, so stage lowering does not dig through member attributes.</li>
-    <li>A source reference on nodes. Errors raised while flattening have no resolution trace.</li>
-    <li>One host-value boundary and one "can this run on the CPU" analysis shared by CPU targets.</li>
-    <li>Capability flags on the target, so core never checks <code>languageKey === 'wgsl'</code>.</li>
-  </ul>
-</div>
+        <div class="step">
+          <div class="n">Step 7</div>
+          <h3>Give non-WGSL targets what they all need</h3>
+          <ul>
+            <li>
+              A pass that makes abstract numerics concrete. GLSL, JS and WASM each re-implemented
+              it.
+            </li>
+            <li>
+              Explicit evaluation order for struct construction. Today source order is lost and core
+              warns.
+            </li>
+            <li>
+              Entry-point inputs and outputs as nodes, so stage lowering does not dig through member
+              attributes.
+            </li>
+            <li>
+              A source reference on nodes. Errors raised while flattening have no resolution trace.
+            </li>
+            <li>
+              One host-value boundary and one "can this run on the CPU" analysis shared by CPU
+              targets.
+            </li>
+            <li>
+              Capability flags on the target, so core never checks
+              <code>languageKey === 'wgsl'</code>.
+            </li>
+          </ul>
+        </div>
 
-<div class="step">
-  <div class="n">Step 8</div>
-  <h3>Put new capabilities behind their own entry points and watch size from day one</h3>
-  <p class="why">A method on <code>tgpu['~unstable']</code> cannot be tree-shaken. Hanging <code>compileToJs</code> there added 48 kB to every bundle. The CPU compilers now live in their own entry, <code>typegpu/cpu</code>, and cost nothing unless imported. Nobody measured bundle size during the port, and the repo's tree-shake report later showed 337 of 360 per-export bundles larger. Run the size check with every checkpoint.</p>
-</div>
+        <div class="step">
+          <div class="n">Step 8</div>
+          <h3>Put new capabilities behind their own entry points and watch size from day one</h3>
+          <p class="why">
+            A method on <code>tgpu['~unstable']</code> cannot be tree-shaken. Hanging
+            <code>compileToJs</code> there added 48 kB to every bundle. The CPU compilers now live
+            in their own entry, <code>typegpu/cpu</code>, and cost nothing unless imported. Nobody
+            measured bundle size during the port, and the repo's tree-shake report later showed 337
+            of 360 per-export bundles larger. Run the size check with every checkpoint.
+          </p>
+        </div>
 
-<div class="step">
-  <div class="n">Step 9</div>
-  <h3>Verify with real compilers and an outside reviewer</h3>
-  <div class="table-wrap"><table>
-    <thead><tr><th>Check</th><th>What it caught</th></tr></thead>
-    <tbody>
-      <tr><td>Type checker as progress meter</td><td>403 errors after the contract commit, 0 after the port. Parallel work stayed coordinated.</td></tr>
-      <tr><td>Existing inline snapshots</td><td>Every difference in names and order against the old generator.</td></tr>
-      <tr><td>Compile and link every GLSL output in headless Chromium</td><td>A wrong argument order that text snapshots had accepted.</td></tr>
-      <tr><td>Replay the real WebGL root and read pixels back</td><td>10 bugs that compiled fine: clip-space depth, flipped <code>position.y</code>, integer <code>%</code> on negatives, shifts of 32 or more, missing <code>dot</code>.</td></tr>
-      <tr><td>Independent differential review against main</td><td>14 confirmed bugs in a fully green suite, 4 of them high severity.</td></tr>
-      <tr><td>Fuzzing with Naga</td><td>4 parser bugs.</td></tr>
-    </tbody>
-  </table></div>
-</div>
+        <div class="step">
+          <div class="n">Step 9</div>
+          <h3>Verify with real compilers and an outside reviewer</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Check</th>
+                  <th>What it caught</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Type checker as progress meter</td>
+                  <td>
+                    403 errors after the contract commit, 0 after the port. Parallel work stayed
+                    coordinated.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Existing inline snapshots</td>
+                  <td>Every difference in names and order against the old generator.</td>
+                </tr>
+                <tr>
+                  <td>Compile and link every GLSL output in headless Chromium</td>
+                  <td>A wrong argument order that text snapshots had accepted.</td>
+                </tr>
+                <tr>
+                  <td>Replay the real WebGL root and read pixels back</td>
+                  <td>
+                    10 bugs that compiled fine: clip-space depth, flipped <code>position.y</code>,
+                    integer <code>%</code> on negatives, shifts of 32 or more, missing
+                    <code>dot</code>.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Pixel check of compute kernels against the CPU result</td>
+                  <td>A texture unit that was never bound. Every text and link check had passed.</td>
+                </tr>
+                <tr>
+                  <td>Independent differential review against main, round 1</td>
+                  <td>14 confirmed bugs in a fully green suite, 4 of them high severity.</td>
+                </tr>
+                <tr>
+                  <td>The same review after the fixes, round 2</td>
+                  <td>
+                    15 more, most of them state that leaks between resolves: memoized items skipping
+                    per-resolve effects, nested resolves, lowering that broke binding identity.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Parser fuzzing with Naga on both sides of a round trip</td>
+                  <td>4 parser bugs in 15,000 programs.</td>
+                </tr>
+                <tr>
+                  <td>Differential fuzzing of the CPU targets against the direct call</td>
+                  <td>
+                    2,750 mismatches and 31 WASM compile failures in 25,765 programs, from a handful
+                    of root causes. 0 after the fixes.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Differential shader fuzzing against main</td>
+                  <td>1,527 generated shaders, byte-identical output.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
 
-<h2 id="decisions">Decisions and the alternatives measured</h2>
-<div class="table-wrap"><table>
-  <thead><tr><th>Decision</th><th>Explored</th><th>Chosen</th><th>Evidence</th></tr></thead>
-  <tbody>
-    <tr><td>Node shape</td><td class="num">68 prototypes</td><td>Tuples with numeric kinds, type at index 1, identity references</td><td>0.82 ms build, 3.31 ms flatten, 2,771 KiB heap, 933 B brotli. Objects: 23% less heap, 144 B more. Wrapper references: 51% more heap.</td></tr>
-    <tr><td>Generation shape</td><td class="num">23 designs</td><td>One typed walk returning nodes, host values boxed</td><td>21% less allocation than snippet wrappers. Timing differences were within noise.</td></tr>
-    <tr><td>Discovery, order, naming, text</td><td class="num">27 strategies</td><td>Iterative dependency-first linker, per-hint counters, <code>+=</code></td><td>See step 3. Cost: about 29% more allocation than the reference flattener.</td></tr>
-    <tr><td>Parser structure</td><td class="num">8 variants</td><td>Grammar-shaped recursive descent, token objects, lazy keyword set</td><td>24,962 B minified, 8,306 B brotli, about 152,000 small shaders per second. The keyword set alone was +61% throughput. Precedence climbing accepted invalid operator chains.</td></tr>
-    <tr><td>Bind group numbering</td><td class="num">3 options</td><td>Binding table on the module</td><td>Patch with save and restore still mutates returned modules. Not memoizing re-emits declarations under new names.</td></tr>
-    <tr><td>Optional parsing</td><td class="num">5 options</td><td>Hook on the target</td><td>+61 B in a plain resolve bundle with esbuild and Rolldown.</td></tr>
-    <tr><td>JS returns for vectors and structs</td><td class="num">4 options</td><td>Inline small callees, scratch array otherwise</td><td>1.5× to 5.8× over object-allocating vectors on kernels.</td></tr>
-    <tr><td>WASM returns</td><td class="num">2 options</td><td>Multi-value inside WASM, out pointers across the JS boundary</td><td>Multi-value 1.59× faster inside, out pointers 4.22× faster across repeated JS calls.</td></tr>
-    <tr><td>Resolve hot paths</td><td class="num">17 changes tried</td><td>5 kept</td><td>Source-node field instead of a WeakMap: −18% on Node. Loop-based source-map strip: −20% on Bun. 12 rejected, including array join and name lookups by WeakMap or node property.</td></tr>
-  </tbody>
-</table></div>
+        <h2 id="decisions">Decisions and the alternatives measured</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Decision</th>
+                <th>Explored</th>
+                <th>Chosen</th>
+                <th>Evidence</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Node shape</td>
+                <td class="num">68 prototypes</td>
+                <td>Tuples with numeric kinds, type at index 1, identity references</td>
+                <td>
+                  0.82 ms build, 3.31 ms flatten, 2,771 KiB heap, 933 B brotli. Objects: 23% less
+                  heap, 144 B more. Wrapper references: 51% more heap.
+                </td>
+              </tr>
+              <tr>
+                <td>Generation shape</td>
+                <td class="num">23 designs</td>
+                <td>One typed walk returning nodes, host values boxed</td>
+                <td>
+                  21% less allocation than snippet wrappers. Timing differences were within noise.
+                </td>
+              </tr>
+              <tr>
+                <td>Discovery, order, naming, text</td>
+                <td class="num">27 strategies</td>
+                <td>Iterative dependency-first linker, per-hint counters, <code>+=</code></td>
+                <td>See step 3. Cost: about 29% more allocation than the reference flattener.</td>
+              </tr>
+              <tr>
+                <td>Parser structure</td>
+                <td class="num">8 variants</td>
+                <td>Grammar-shaped recursive descent, token objects, lazy keyword set</td>
+                <td>
+                  24,962 B minified, 8,306 B brotli, about 152,000 small shaders per second. The
+                  keyword set alone was +61% throughput. Precedence climbing accepted invalid
+                  operator chains.
+                </td>
+              </tr>
+              <tr>
+                <td>Bind group numbering</td>
+                <td class="num">3 options</td>
+                <td>Binding table on the module</td>
+                <td>
+                  Patch with save and restore still mutates returned modules. Not memoizing re-emits
+                  declarations under new names.
+                </td>
+              </tr>
+              <tr>
+                <td>Optional parsing</td>
+                <td class="num">5 options</td>
+                <td>Hook on the target</td>
+                <td>+61 B in a plain resolve bundle with esbuild and Rolldown.</td>
+              </tr>
+              <tr>
+                <td>JS returns for vectors and structs</td>
+                <td class="num">4 options</td>
+                <td>Inline small callees, scratch array otherwise</td>
+                <td>1.5× to 5.8× over object-allocating vectors on kernels.</td>
+              </tr>
+              <tr>
+                <td>WASM returns</td>
+                <td class="num">2 options</td>
+                <td>Multi-value inside WASM, out pointers across the JS boundary</td>
+                <td>
+                  Multi-value 1.59× faster inside, out pointers 4.22× faster across repeated JS
+                  calls.
+                </td>
+              </tr>
+              <tr>
+                <td>Resolve hot paths</td>
+                <td class="num">17 changes tried</td>
+                <td>5 kept</td>
+                <td>
+                  Source-node field instead of a WeakMap: −18% on Node. Loop-based source-map strip:
+                  −20% on Bun. 12 rejected, including array join and name lookups by WeakMap or node
+                  property.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
-<h2 id="results">Results against main</h2>
-<h3>Resolve time</h3>
-<p>Interleaved fresh processes, eight rounds, same session. Output is byte-identical.</p>
-<div class="table-wrap"><table>
-  <thead><tr><th>Workload</th><th>Runtime</th><th class="num">main</th><th class="num">IR</th><th class="num">Change</th></tr></thead>
-  <tbody>
-    <tr><td>Procedural, 255 functions</td><td>Node</td><td class="num">11.90 ms</td><td class="num">10.10 ms</td><td class="num good">−15%</td></tr>
-    <tr><td>Procedural, 255 functions</td><td>Bun</td><td class="num">15.18 ms</td><td class="num">9.64 ms</td><td class="num good">−37%</td></tr>
-    <tr><td>Particles pipeline</td><td>Node</td><td class="num">0.281 ms</td><td class="num">0.218 ms</td><td class="num good">−22%</td></tr>
-    <tr><td>Particles pipeline</td><td>Bun</td><td class="num">0.349 ms</td><td class="num">0.211 ms</td><td class="num good">−39%</td></tr>
-    <tr><td>Allocation, procedural</td><td>Node</td><td class="num">28.30 MB</td><td class="num">25.35 MB</td><td class="num good">−10%</td></tr>
-  </tbody>
-</table></div>
-<p>Generation takes about 90% of a resolve and flattening about 10% on both runtimes.</p>
+        <h2 id="results">Results against main</h2>
+        <h3>Resolve time</h3>
+        <p>Interleaved fresh processes, eight rounds, same session. Output is byte-identical.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Workload</th>
+                <th>Runtime</th>
+                <th class="num">main</th>
+                <th class="num">IR</th>
+                <th class="num">Change</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Procedural, 255 functions</td>
+                <td>Node</td>
+                <td class="num">11.90 ms</td>
+                <td class="num">10.10 ms</td>
+                <td class="num good">−15%</td>
+              </tr>
+              <tr>
+                <td>Procedural, 255 functions</td>
+                <td>Bun</td>
+                <td class="num">15.18 ms</td>
+                <td class="num">9.64 ms</td>
+                <td class="num good">−37%</td>
+              </tr>
+              <tr>
+                <td>Particles pipeline</td>
+                <td>Node</td>
+                <td class="num">0.281 ms</td>
+                <td class="num">0.218 ms</td>
+                <td class="num good">−22%</td>
+              </tr>
+              <tr>
+                <td>Particles pipeline</td>
+                <td>Bun</td>
+                <td class="num">0.349 ms</td>
+                <td class="num">0.211 ms</td>
+                <td class="num good">−39%</td>
+              </tr>
+              <tr>
+                <td>Allocation, procedural</td>
+                <td>Node</td>
+                <td class="num">28.30 MB</td>
+                <td class="num">25.35 MB</td>
+                <td class="num good">−10%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Generation takes about 90% of a resolve and flattening about 10% on both runtimes.</p>
 
-<h3>Bundle size</h3>
-<p>Minified and brotli bytes. "All exports" re-exports the main, <code>data</code> and <code>std</code> entries.</p>
-<div class="table-wrap"><table>
-  <thead><tr><th>Bundle</th><th>Bundler</th><th class="num">main, brotli</th><th class="num">IR, brotli</th><th class="num">Change</th><th class="num">Change, minified</th></tr></thead>
-  <tbody>
-    <tr><td>Resolve a lit surface</td><td>esbuild</td><td class="num">74,523</td><td class="num">79,912</td><td class="num warn">+5,389</td><td class="num">+11,357</td></tr>
-    <tr><td>Resolve a lit surface</td><td>Rolldown</td><td class="num">43,621</td><td class="num">49,363</td><td class="num warn">+5,742</td><td class="num">+13,808</td></tr>
-    <tr><td>Data struct</td><td>esbuild</td><td class="num">15,722</td><td class="num">16,229</td><td class="num">+507</td><td class="num">+1,430</td></tr>
-    <tr><td>Data struct</td><td>Rolldown</td><td class="num">14,659</td><td class="num">15,174</td><td class="num">+515</td><td class="num">+1,521</td></tr>
-    <tr><td>All exports</td><td>esbuild</td><td class="num">80,963</td><td class="num">86,407</td><td class="num warn">+5,444</td><td class="num">+10,219</td></tr>
-    <tr><td>All exports</td><td>Rolldown</td><td class="num">77,928</td><td class="num">83,312</td><td class="num warn">+5,384</td><td class="num">+9,924</td></tr>
-  </tbody>
-</table></div>
-<p>Where the 5.4 kB on the resolve path comes from, by marginal brotli cost per module:</p>
-<ul>
-  <li>The flattener: about 4.3 kB. Roughly 0.8 kB of it only reproduces the old output (deferred operand order, <code>bare</code> handling, legacy switch layout).</li>
-  <li>IR plumbing: about 1.1 kB for lazy schema nodes, module roots and IR-authored library functions.</li>
-  <li>Raw function header handling: 0.6 kB.</li>
-  <li>Code that builds IR compresses worse than the template strings it replaced: about 0.5 kB.</li>
-  <li>Removed string-era code gives back about 1 kB.</li>
-</ul>
-<p>The generator is the same size as on main. Formatting was a small part of it. Most of it interprets the JavaScript AST, checks types and reports errors, and the port kept all of that. A from-scratch generator that drops the snippet layer is where size can come back. Optional pieces cost nothing unless imported: parser about 8.3 kB brotli, JS and WASM compilers about 24.6 kB together behind <code>typegpu/cpu</code>.</p>
-<p>The repo's per-export tree-shake report went from a median of +13.6% to +4.2% after four fixes. All four were cases where a data-level module imported a resolution-only helper directly instead of reaching it through the resolution context.</p>
+        <h3>Bundle size</h3>
+        <p>
+          Minified and brotli bytes. "All exports" re-exports the main, <code>data</code> and
+          <code>std</code> entries.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Bundle</th>
+                <th>Bundler</th>
+                <th class="num">main, brotli</th>
+                <th class="num">IR, brotli</th>
+                <th class="num">Change</th>
+                <th class="num">Change, minified</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Resolve a lit surface</td>
+                <td>esbuild</td>
+                <td class="num">74,523</td>
+                <td class="num">79,912</td>
+                <td class="num warn">+5,389</td>
+                <td class="num">+11,357</td>
+              </tr>
+              <tr>
+                <td>Resolve a lit surface</td>
+                <td>Rolldown</td>
+                <td class="num">43,621</td>
+                <td class="num">49,363</td>
+                <td class="num warn">+5,742</td>
+                <td class="num">+13,808</td>
+              </tr>
+              <tr>
+                <td>Data struct</td>
+                <td>esbuild</td>
+                <td class="num">15,722</td>
+                <td class="num">16,229</td>
+                <td class="num">+507</td>
+                <td class="num">+1,430</td>
+              </tr>
+              <tr>
+                <td>Data struct</td>
+                <td>Rolldown</td>
+                <td class="num">14,659</td>
+                <td class="num">15,174</td>
+                <td class="num">+515</td>
+                <td class="num">+1,521</td>
+              </tr>
+              <tr>
+                <td>All exports</td>
+                <td>esbuild</td>
+                <td class="num">80,963</td>
+                <td class="num">86,407</td>
+                <td class="num warn">+5,444</td>
+                <td class="num">+10,219</td>
+              </tr>
+              <tr>
+                <td>All exports</td>
+                <td>Rolldown</td>
+                <td class="num">77,928</td>
+                <td class="num">83,312</td>
+                <td class="num warn">+5,384</td>
+                <td class="num">+9,924</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Where the 5.4 kB on the resolve path comes from, by marginal brotli cost per module:</p>
+        <ul>
+          <li>
+            The flattener: about 4.3 kB. Roughly 0.8 kB of it only reproduces the old output
+            (deferred operand order, <code>bare</code> handling, legacy switch layout).
+          </li>
+          <li>
+            IR plumbing: about 1.1 kB for lazy schema nodes, module roots and IR-authored library
+            functions.
+          </li>
+          <li>Raw function header handling: 0.6 kB.</li>
+          <li>
+            Code that builds IR compresses worse than the template strings it replaced: about 0.5
+            kB.
+          </li>
+          <li>Removed string-era code gives back about 1 kB.</li>
+        </ul>
+        <p>
+          The generator is the same size as on main. Formatting was a small part of it. Most of it
+          interprets the JavaScript AST, checks types and reports errors, and the port kept all of
+          that. A from-scratch generator that drops the snippet layer is where size can come back.
+          Optional pieces cost nothing unless imported: parser about 8.3 kB brotli, JS and WASM
+          compilers about 24.6 kB together behind <code>typegpu/cpu</code>.
+        </p>
+        <p>
+          The repo's per-export tree-shake report went from a median of +13.6% to +4.2% after four
+          fixes. All four were cases where a data-level module imported a resolution-only helper
+          directly instead of reaching it through the resolution context.
+        </p>
 
-<h3>Behaviour that changed</h3>
-<ul>
-  <li>Declarations that nothing references are not emitted. <code>tgpu.declare</code> is always emitted when reached.</li>
-  <li><code>discard;;</code> is now <code>discard;</code>.</li>
-  <li>Declaration order follows IR references. A ternary lowered to <code>select(f, t, cond)</code> declares the false branch's dependencies first.</li>
-  <li>Unstruct declarations lost a stray blank line.</li>
-  <li>A nested <code>tgpu.resolve</code> cannot ask what name the outer resolve gave a resource. Refer to it by identity with <code>rawCodeSnippet(...).$uses({ x })</code>. With a shared namespace, whichever resolve flattens a resource first declares it.</li>
-  <li>The f16 console.log serializers print <code>0.</code> where they printed <code>0.0</code>.</li>
-</ul>
-<p>Nine pre-existing snapshots outside <code>@typegpu/gl</code> changed, all for the reasons above. The removed unstable options <code>unstable_shaderGenerator</code> and <code>unstable_shaderGeneratorClass</code>, and <code>dualGlOptions</code> in <code>@typegpu/gl</code>, remain as deprecated shims.</p>
+        <h3>Behaviour that changed</h3>
+        <ul>
+          <li>
+            Declarations that nothing references are not emitted. <code>tgpu.declare</code> is
+            always emitted when reached.
+          </li>
+          <li><code>discard;;</code> is now <code>discard;</code>.</li>
+          <li>
+            Declaration order follows IR references. A ternary lowered to
+            <code>select(f, t, cond)</code> declares the false branch's dependencies first.
+          </li>
+          <li>Unstruct declarations lost a stray blank line.</li>
+          <li>
+            A nested <code>tgpu.resolve</code> that shares the outer namespace still returns only
+            what the outer resolve has not reached. Names can differ from main, because the nested
+            resolve now names things before the outer one does.
+          </li>
+          <li>
+            The f16 console.log serializers print <code>0.</code> where they printed
+            <code>0.0</code>.
+          </li>
+        </ul>
+        <p>
+          Nine pre-existing snapshots outside <code>@typegpu/gl</code> changed, all for the reasons
+          above. The removed unstable options <code>unstable_shaderGenerator</code> and
+          <code>unstable_shaderGeneratorClass</code>, and <code>dualGlOptions</code> in
+          <code>@typegpu/gl</code>, remain as deprecated shims.
+        </p>
 
-<h2 id="capabilities">What the IR enabled</h2>
-<h3>WebGL fallback</h3>
-<p>The old fallback subclassed the WGSL generator with 13 overrides and leaked WGSL wherever a hook was missing. The new one is a flattener with zero generation hooks. Every node becomes GLSL or throws an error naming it.</p>
-<div class="table-wrap"><table>
-  <thead><tr><th>Feature</th><th>Before</th><th>Now</th></tr></thead>
-  <tbody>
-    <tr><td>Builtins</td><td>Partial, packing polyfills only</td><td>One table, polyfills emitted on demand (bit ops, packing, <code>modf</code>, <code>frexp</code>, integer division rules)</td></tr>
-    <tr><td>Pointers and <code>d.ref</code></td><td>Unsupported</td><td><code>inout</code> parameters and aliases</td></tr>
-    <tr><td>Arrays</td><td>Invalid GLSL for nested arrays and zero values</td><td>Sized parameters and returns, wrapper structs for arrays of arrays</td></tr>
-    <tr><td>Boolean vectors, <code>select</code></td><td><code>!</code> and <code>==</code> on vectors</td><td>Component-wise functions</td></tr>
-    <tr><td>Render targets</td><td>Location 0</td><td>Multiple targets, depth, <code>frag_depth</code>, instancing, blending and depth state</td></tr>
-    <tr><td>Tree shaking</td><td>Both stages carried everything</td><td>Per stage, from one module and one naming pass</td></tr>
-    <tr><td>WGSL-implemented functions</td><td>WGSL pasted into GLSL</td><td>Parsed, then flattened</td></tr>
-    <tr><td>Uniforms</td><td>Floats, float vectors, matrices</td><td>Any host-shareable type, uploaded leaf by leaf</td></tr>
-    <tr><td>Vertex and index buffers</td><td>Unsupported</td><td>Vertex layouts, instanced step mode, indexed draws</td></tr>
-    <tr><td>Storage buffers</td><td>Unsupported</td><td>Read-only storage lowered to <code>texelFetch</code> from data textures</td></tr>
-    <tr><td>Compute</td><td>Unsupported</td><td>Kernels that write only their own element run as a fragment pass</td></tr>
-    <tr><td>Validation</td><td>None</td><td>Compiled, linked and pixel-checked in headless Chromium</td></tr>
-  </tbody>
-</table></div>
-<p>Compute works through an analysis written as a plain function over IR: every storage write must be indexed by <code>global_invocation_id.x</code>, followed through <code>let</code>s, calls and pointer parameters. Node identity makes "is this the written buffer" an <code>===</code>, and calls point at their callee's declaration, so the cross-function check is a walk. Rejections quote the offending write. Results are compared with the same function called on the CPU for seven element types, 2,500 elements each.</p>
-<p>That analysis also showed what the IR lacks for this kind of work: source locations, links from a <code>let</code> to its uses, a generic child visitor and copy-on-write rewriter in the IR package, and a read, write or address tag on accesses. Positional tuples made hand-written walks fragile.</p>
+        <h2 id="capabilities">What the IR enabled</h2>
+        <h3>WebGL fallback</h3>
+        <p>
+          The old fallback subclassed the WGSL generator with 13 overrides and leaked WGSL wherever
+          a hook was missing. The new one is a flattener with zero generation hooks. Every node
+          becomes GLSL or throws an error naming it.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Feature</th>
+                <th>Before</th>
+                <th>Now</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Builtins</td>
+                <td>Partial, packing polyfills only</td>
+                <td>
+                  One table, polyfills emitted on demand (bit ops, packing, <code>modf</code>,
+                  <code>frexp</code>, integer division rules)
+                </td>
+              </tr>
+              <tr>
+                <td>Pointers and <code>d.ref</code></td>
+                <td>Unsupported</td>
+                <td><code>inout</code> parameters and aliases</td>
+              </tr>
+              <tr>
+                <td>Arrays</td>
+                <td>Invalid GLSL for nested arrays and zero values</td>
+                <td>Sized parameters and returns, wrapper structs for arrays of arrays</td>
+              </tr>
+              <tr>
+                <td>Boolean vectors, <code>select</code></td>
+                <td><code>!</code> and <code>==</code> on vectors</td>
+                <td>Component-wise functions</td>
+              </tr>
+              <tr>
+                <td>Render targets</td>
+                <td>Location 0</td>
+                <td>
+                  Multiple targets, depth, <code>frag_depth</code>, instancing, blending and depth
+                  state
+                </td>
+              </tr>
+              <tr>
+                <td>Tree shaking</td>
+                <td>Both stages carried everything</td>
+                <td>Per stage, from one module and one naming pass</td>
+              </tr>
+              <tr>
+                <td>WGSL-implemented functions</td>
+                <td>WGSL pasted into GLSL</td>
+                <td>Parsed, then flattened</td>
+              </tr>
+              <tr>
+                <td>Uniforms</td>
+                <td>Floats, float vectors, matrices</td>
+                <td>Any host-shareable type, uploaded leaf by leaf</td>
+              </tr>
+              <tr>
+                <td>Vertex and index buffers</td>
+                <td>Unsupported</td>
+                <td>Vertex layouts, instanced step mode, indexed draws</td>
+              </tr>
+              <tr>
+                <td>Storage buffers</td>
+                <td>Unsupported</td>
+                <td>Read-only storage lowered to <code>texelFetch</code> from data textures</td>
+              </tr>
+              <tr>
+                <td>Compute</td>
+                <td>Unsupported</td>
+                <td>Kernels that write only their own element run as a fragment pass</td>
+              </tr>
+              <tr>
+                <td>Validation</td>
+                <td>None</td>
+                <td>Compiled, linked and pixel-checked in headless Chromium</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Compute works through an analysis written as a plain function over IR: every storage write
+          must be indexed by <code>global_invocation_id.x</code>, followed through
+          <code>let</code>s, calls and pointer parameters. Node identity makes "is this the written
+          buffer" an <code>===</code>, and calls point at their callee's declaration, so the
+          cross-function check is a walk. Rejections quote the offending write. Results are compared
+          with the same function called on the CPU for seven element types, 2,500 elements each.
+        </p>
+        <p>
+          That analysis also showed what the IR lacks for this kind of work: source locations, links
+          from a <code>let</code> to its uses, a generic child visitor and copy-on-write rewriter in
+          the IR package, and a read, write or address tag on accesses. Positional tuples made
+          hand-written walks fragile.
+        </p>
 
-<h3>Running shader functions on the CPU</h3>
-<p><code>unstable_compileToJs(fn)</code> and <code>unstable_compileToWasm(fn)</code> from <code>typegpu/cpu</code> return a function with the same signature that follows WGSL semantics: f32 rounding and integer wrapping. Median nanoseconds per call on Node, including conversion of TypeGPU vector instances:</p>
-<div class="table-wrap"><table>
-  <thead><tr><th>Workload</th><th class="num">Direct call</th><th class="num">JS</th><th class="num">WASM</th></tr></thead>
-  <tbody>
-    <tr><td>Ray-sphere shading</td><td class="num">3,995</td><td class="num">112</td><td class="num">109</td></tr>
-    <tr><td>32-iteration vec3 loop</td><td class="num">125,920</td><td class="num">653</td><td class="num">529</td></tr>
-    <tr><td>Three mat4 × vec4</td><td class="num">13,597</td><td class="num">160</td><td class="num">139</td></tr>
-    <tr><td>128 transforms in one call</td><td class="num">1,223,570</td><td class="num">2,738</td><td class="num">914</td></tr>
-  </tbody>
-</table></div>
-<p>Textures, samplers, derivatives, atomics and buffers are rejected with one error listing every offender. Buffers are out because a resource has no identity that survives across resolutions.</p>
+        <h3>Running shader functions on the CPU</h3>
+        <p>
+          <code>unstable_compileToJs(fn)</code> and <code>unstable_compileToWasm(fn)</code> from
+          <code>typegpu/cpu</code> return a function with the same signature that follows WGSL
+          semantics: f32 rounding and integer wrapping. Median nanoseconds per call on Node,
+          including conversion of TypeGPU vector instances:
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Workload</th>
+                <th class="num">Direct call</th>
+                <th class="num">JS</th>
+                <th class="num">WASM</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Ray-sphere shading</td>
+                <td class="num">3,995</td>
+                <td class="num">112</td>
+                <td class="num">109</td>
+              </tr>
+              <tr>
+                <td>32-iteration vec3 loop</td>
+                <td class="num">125,920</td>
+                <td class="num">653</td>
+                <td class="num">529</td>
+              </tr>
+              <tr>
+                <td>Three mat4 × vec4</td>
+                <td class="num">13,597</td>
+                <td class="num">160</td>
+                <td class="num">139</td>
+              </tr>
+              <tr>
+                <td>128 transforms in one call</td>
+                <td class="num">1,223,570</td>
+                <td class="num">2,738</td>
+                <td class="num">914</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Textures, samplers, derivatives, atomics and buffers are rejected with one error listing
+          every offender. Buffers are out because a resource has no identity that survives across
+          resolutions.
+        </p>
 
-<h3>Also new</h3>
-<ul>
-  <li><code>tgpu['~unstable'].resolveToIR(...)</code> returns the module.</li>
-  <li><code>findWgslExternals</code> finds free identifiers by parsing. The current regex disagreed on 1 of 610 inputs, a match inside a comment.</li>
-  <li>Analyses over IR are ordinary functions: reachability, raw-node detection, CPU capability.</li>
-</ul>
+        <h3>Also new</h3>
+        <ul>
+          <li><code>tgpu['~unstable'].resolveToIR(...)</code> returns the module.</li>
+          <li>
+            <code>findWgslExternals</code> finds free identifiers by parsing. The current regex
+            disagreed on 1 of 610 inputs, a match inside a comment.
+          </li>
+          <li>
+            Analyses over IR are ordinary functions: reachability, raw-node detection, CPU
+            capability.
+          </li>
+        </ul>
 
-<h2 id="mistakes">Mistakes to avoid</h2>
-<div class="table-wrap"><table>
-  <thead><tr><th>What we did</th><th>What it cost</th><th>Do instead</th></tr></thead>
-  <tbody>
-    <tr><td>Reproduced old output exactly</td><td>Formatting flags in the IR, a deferred-operand rule in the flattener, a precedence bug</td><td>One printer driven by operator precedence. One snapshot update.</td></tr>
-    <tr><td>Patched shared nodes at the end of a resolve</td><td>Duplicate binding coordinates across resolves</td><td>Per-resolve facts in module tables</td></tr>
-    <tr><td>Cached struct nodes on schemas forever</td><td>Stale names after <code>$name</code>, frozen schemas threw</td><td>Refresh hints once per resolution, cache outside the schema when it is frozen</td></tr>
-    <tr><td>Dropped everything unreachable</td><td>A <code>tgpu.declare</code> vanished when its user was folded away</td><td>Explicit declarations are roots</td></tr>
-    <tr><td>Kept snippet wrappers around nodes</td><td>Two representations per expression, most of the allocation</td><td>Nodes flow through generation</td></tr>
-    <tr><td>Raw nodes without a language</td><td>Targets guess whether text is WGSL or target code</td><td>Language tag on raw nodes</td></tr>
-    <tr><td>Recursive flattening and naming by retry</td><td>Stack overflow on long chains, cubic naming for repeated hints</td><td>Explicit stack, per-hint counters</td></tr>
-    <tr><td>Committed naming state during a flatten</td><td>A failed resolve corrupts the namespace for the retry</td><td>Overlay, commit on success</td></tr>
-    <tr><td>Library functions as WGSL strings</td><td>269 raw nodes in the docs examples</td><td>Author them as IR or plugin-processed source</td></tr>
-    <tr><td>New APIs on <code>tgpu['~unstable']</code></td><td>48 kB in every bundle</td><td>Separate entry points</td></tr>
-    <tr><td>console.log lowered to a comment for non-pipeline resolves</td><td>CPU targets cannot print arguments</td><td>A node that keeps its arguments</td></tr>
-    <tr><td>Benchmarked with three sequential processes on a busy machine</td><td>A 42% "regression" that was noise</td><td>Interleaved fresh-process A/B runs, phase timers in the harness</td></tr>
-  </tbody>
-</table></div>
+        <h2 id="mistakes">Mistakes to avoid</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>What we did</th>
+                <th>What it cost</th>
+                <th>Do instead</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Reproduced old output exactly</td>
+                <td>
+                  Formatting flags in the IR, a deferred-operand rule in the flattener, a precedence
+                  bug
+                </td>
+                <td>One printer driven by operator precedence. One snapshot update.</td>
+              </tr>
+              <tr>
+                <td>Patched shared nodes at the end of a resolve</td>
+                <td>Duplicate binding coordinates across resolves</td>
+                <td>Per-resolve facts in module tables</td>
+              </tr>
+              <tr>
+                <td>Let memoized generation have side effects</td>
+                <td>
+                  Layouts, schema reads, immediates and logging missing when a cached function is
+                  reused
+                </td>
+                <td>Pure generation plus effects recorded with the cache entry and replayed</td>
+              </tr>
+              <tr>
+                <td>One "seen" set for naming and emitting</td>
+                <td>Nested resolves emitted or dropped the outer resolve's declarations</td>
+                <td>Separate named from emitted, let the outer resolve claim what it reached</td>
+              </tr>
+              <tr>
+                <td>Cached struct nodes on schemas forever</td>
+                <td>Stale names after <code>$name</code>, frozen schemas threw</td>
+                <td>
+                  Refresh hints once per resolution, cache outside the schema when it is frozen
+                </td>
+              </tr>
+              <tr>
+                <td>Dropped everything unreachable</td>
+                <td>A <code>tgpu.declare</code> vanished when its user was folded away</td>
+                <td>Explicit declarations are roots</td>
+              </tr>
+              <tr>
+                <td>Kept snippet wrappers around nodes</td>
+                <td>Two representations per expression, most of the allocation</td>
+                <td>Nodes flow through generation</td>
+              </tr>
+              <tr>
+                <td>Raw nodes without a language</td>
+                <td>Targets guess whether text is WGSL or target code</td>
+                <td>Language tag on raw nodes</td>
+              </tr>
+              <tr>
+                <td>Recursive flattening and naming by retry</td>
+                <td>Stack overflow on long chains, cubic naming for repeated hints</td>
+                <td>Explicit stack, per-hint counters</td>
+              </tr>
+              <tr>
+                <td>Committed naming state during a flatten</td>
+                <td>A failed resolve corrupts the namespace for the retry</td>
+                <td>Overlay, commit on success</td>
+              </tr>
+              <tr>
+                <td>Library functions as WGSL strings</td>
+                <td>269 raw nodes in the docs examples</td>
+                <td>Author them as IR or plugin-processed source</td>
+              </tr>
+              <tr>
+                <td>New APIs on <code>tgpu['~unstable']</code></td>
+                <td>48 kB in every bundle</td>
+                <td>Separate entry points</td>
+              </tr>
+              <tr>
+                <td>console.log lowered to a comment for non-pipeline resolves</td>
+                <td>CPU targets cannot print arguments</td>
+                <td>A node that keeps its arguments</td>
+              </tr>
+              <tr>
+                <td>Benchmarked with three sequential processes on a busy machine</td>
+                <td>A 42% "regression" that was noise</td>
+                <td>Interleaved fresh-process A/B runs, phase timers in the harness</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
-<h2 id="hurdles">Hurdles</h2>
-<ul>
-  <li><strong>The old name order was an accident.</strong> Some operands were resolved lazily, so globals got their names after the callee or the local being declared. Copying that took one deferral rule applied in eight places and was the largest single cost of byte compatibility.</li>
-  <li><strong>The old output had two spellings for one operation.</strong> <code>-sin(a)</code> and <code>-(sin(a))</code>, <code>&amp;x</code> and <code>(&amp;x)</code>, <code>i &lt; n</code> and <code>(i &lt; n)</code>. Neither a printing rule nor a different IR shape could tell them apart.</li>
-  <li><strong>Hidden raw WGSL.</strong> Three library functions written as strings did not show up in a grep for raw producers. Counting raw nodes in real examples found them.</li>
-  <li><strong>A cross-cutting refactor in parallel.</strong> It worked by committing a contract first (IR spec, snippet bridge, interfaces, file ownership) and letting the type checker report progress. Files with one owner were still edited by three people. A heads-up channel was missing.</li>
-  <li><strong>Forward references in the parser.</strong> Typing <code>later().field</code> without a second pass needed an index of top-level token ranges resolved on demand.</li>
-  <li><strong>WGSL operator precedence is a partial order.</strong> A precedence table accepts chains the grammar forbids.</li>
-  <li><strong>TypeGPU's padded matrices.</strong> <code>mat3x3f</code> exposes 12 numeric slots, which broke both CPU targets at the call boundary.</li>
-  <li><strong>GLSL ES 3.00 rules the IR does not model.</strong> No arrays of arrays, no implicit int to float, scalar-only <code>!</code>, constant texture offsets.</li>
-  <li><strong>Operational slips.</strong> A scoped snapshot update run from the repository root rewrote six unrelated test files. Restored from git. Scope such runs to the package directory.</li>
-</ul>
+        <h2 id="hurdles">Hurdles</h2>
+        <ul>
+          <li>
+            <strong>The old name order was an accident.</strong> Some operands were resolved lazily,
+            so globals got their names after the callee or the local being declared. Copying that
+            took one deferral rule applied in eight places and was the largest single cost of byte
+            compatibility.
+          </li>
+          <li>
+            <strong>The old output had two spellings for one operation.</strong>
+            <code>-sin(a)</code> and <code>-(sin(a))</code>, <code>&amp;x</code> and
+            <code>(&amp;x)</code>, <code>i &lt; n</code> and <code>(i &lt; n)</code>. Neither a
+            printing rule nor a different IR shape could tell them apart.
+          </li>
+          <li>
+            <strong>Hidden raw WGSL.</strong> Three library functions written as strings did not
+            show up in a grep for raw producers. Counting raw nodes in real examples found them.
+          </li>
+          <li>
+            <strong>A cross-cutting refactor in parallel.</strong> It worked by committing a
+            contract first (IR spec, snippet bridge, interfaces, file ownership) and letting the
+            type checker report progress. Files with one owner were still edited by three people. A
+            heads-up channel was missing.
+          </li>
+          <li>
+            <strong>Forward references in the parser.</strong> Typing
+            <code>later().field</code> without a second pass needed an index of top-level token
+            ranges resolved on demand.
+          </li>
+          <li>
+            <strong>WGSL operator precedence is a partial order.</strong> A precedence table accepts
+            chains the grammar forbids.
+          </li>
+          <li>
+            <strong>TypeGPU's padded matrices.</strong> <code>mat3x3f</code> exposes 12 numeric
+            slots, which broke both CPU targets at the call boundary.
+          </li>
+          <li>
+            <strong>GLSL ES 3.00 rules the IR does not model.</strong> No arrays of arrays, no
+            implicit int to float, scalar-only <code>!</code>, constant texture offsets.
+          </li>
+          <li>
+            <strong>Operational slips.</strong> A scoped snapshot update run from the repository
+            root rewrote six unrelated test files. Restored from git. Scope such runs to the package
+            directory.
+          </li>
+        </ul>
 
-<h2 id="open">Open problems in the reference implementation</h2>
-__OPEN__
+        <h2 id="open">Open problems in the reference implementation</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Area</th>
+                <th>Problem</th>
+                <th>On main too</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Namespaces</td>
+                <td>
+                  Bind group and binding numbers are not kept across sequential resolves that share
+                  a namespace. The second resolve references a resource the first one declared and
+                  numbers its own groups from zero.
+                </td>
+                <td>Yes</td>
+              </tr>
+              __OPEN_CLAIMS__
+              <tr>
+                <td>Generation</td>
+                <td>
+                  Recursive per call, so a chain of about 139 nested functions overflows the stack
+                  (129 on main).
+                </td>
+                <td>Yes</td>
+              </tr>
+              <tr>
+                <td>Generation</td>
+                <td>
+                  Struct construction loses the source order of its fields, so side effects in
+                  arguments can reorder. Core warns.
+                </td>
+                <td>Yes</td>
+              </tr>
+              <tr>
+                <td>Generation</td>
+                <td>
+                  <code>arrayLength</code> of a fixed-size array folds to a constant whose node type
+                  and snippet type disagree.
+                </td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>Generation</td>
+                <td>
+                  When a helper function is folded away, its <code>tgpu.declare</code>s are emitted
+                  and the helper is not. Main emitted both.
+                </td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>Flattening</td>
+                <td>Errors raised while flattening carry no resolution trace.</td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>Flattening</td>
+                <td>
+                  Formatting flags and the deferred-operand naming rule exist only for byte
+                  compatibility with the old output.
+                </td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>Flattening</td>
+                <td>
+                  <code>describeNode</code>, used for error messages, is a second WGSL printer.
+                </td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>Raw code</td>
+                <td>
+                  Raw nodes have no language tag. A raw function header written in compact form is
+                  accepted in cases main rejected.
+                </td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>Targets</td>
+                <td>Each non-WGSL target makes abstract numerics concrete on its own.</td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>CPU targets</td>
+                <td>
+                  No buffers, textures or samplers. console.log outside a pipeline is a comment node
+                  without arguments.
+                </td>
+                <td>New</td>
+              </tr>
+              <tr>
+                <td>WebGL</td>
+                <td>
+                  Compute is limited to one-dimensional dispatch, one written buffer and scalar or
+                  vector elements. No writable storage outside that pattern, no atomics.
+                </td>
+                <td>New</td>
+              </tr>
+              <tr>
+                <td>Output</td>
+                <td>
+                  The f16 console.log serializers print <code>0.</code> where main printed
+                  <code>0.0</code>.
+                </td>
+                <td>No</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        __OPEN_REVIEW3__
 
-<h2 id="map">Reference map</h2>
-<div class="table-wrap"><table>
-  <thead><tr><th>Piece</th><th>Where</th></tr></thead>
-  <tbody>
-    <tr><td>IR definition</td><td><code>packages/typegpu/src/wgsir/index.ts</code>, <code>target.ts</code></td></tr>
-    <tr><td>WGSL flattener</td><td><code>src/wgsir/flattenWgsl.ts</code></td></tr>
-    <tr><td>WGSL parser and lowering</td><td><code>src/wgsir/parseWgsl.ts</code>, <code>src/wgsir/parse/</code></td></tr>
-    <tr><td>JS and WASM targets</td><td><code>src/wgsir/flattenJs.ts</code>, <code>js/</code>, <code>flattenWasm.ts</code>, <code>wasm/</code>, <code>cpuBoundary.ts</code></td></tr>
-    <tr><td>CPU compile APIs</td><td><code>src/cpu/index.ts</code>, <code>src/core/compileCpu/</code>, <code>compileToJs/</code>, <code>compileToWasm/</code></td></tr>
-    <tr><td>Generation</td><td><code>src/tgsl/wgslGenerator.ts</code>, <code>src/tgsl/irBuilders.ts</code>, <code>src/data/snippet.ts</code>, <code>src/resolutionCtx.ts</code></td></tr>
-    <tr><td>Std as data</td><td><code>src/std/codegen.ts</code>, <code>src/core/function/dualImpl.ts</code>, <code>irImplementation.ts</code></td></tr>
-    <tr><td>GLSL flattener and WebGL root</td><td><code>packages/typegpu-gl/src/glsl/</code>, <code>tgpuRootWebGL.ts</code>, <code>renderTargets.ts</code></td></tr>
-    <tr><td>Pixel-level test harness</td><td><code>packages/typegpu-gl/tests/utils/webglReplay.ts</code>, <code>tests/e2e.test.ts</code></td></tr>
-    <tr><td>Contract used during the port</td><td><code>packages/typegpu/docs/ir-port.md</code>, <code>docs/ir.md</code></td></tr>
-  </tbody>
-</table></div>
+        <h2 id="map">Reference map</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Piece</th>
+                <th>Where</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>IR definition</td>
+                <td><code>packages/typegpu/src/wgsir/index.ts</code>, <code>target.ts</code></td>
+              </tr>
+              <tr>
+                <td>WGSL flattener</td>
+                <td><code>src/wgsir/flattenWgsl.ts</code></td>
+              </tr>
+              <tr>
+                <td>WGSL parser and lowering</td>
+                <td><code>src/wgsir/parseWgsl.ts</code>, <code>src/wgsir/parse/</code></td>
+              </tr>
+              <tr>
+                <td>JS and WASM targets</td>
+                <td>
+                  <code>src/wgsir/flattenJs.ts</code>, <code>js/</code>,
+                  <code>flattenWasm.ts</code>, <code>wasm/</code>, <code>cpuBoundary.ts</code>
+                </td>
+              </tr>
+              <tr>
+                <td>CPU compile APIs</td>
+                <td>
+                  <code>src/cpu/index.ts</code>, <code>src/core/compileCpu/</code>,
+                  <code>compileToJs/</code>, <code>compileToWasm/</code>
+                </td>
+              </tr>
+              <tr>
+                <td>Generation</td>
+                <td>
+                  <code>src/tgsl/wgslGenerator.ts</code>, <code>src/tgsl/irBuilders.ts</code>,
+                  <code>src/data/snippet.ts</code>, <code>src/resolutionCtx.ts</code>
+                </td>
+              </tr>
+              <tr>
+                <td>Std as data</td>
+                <td>
+                  <code>src/std/codegen.ts</code>, <code>src/core/function/dualImpl.ts</code>,
+                  <code>irImplementation.ts</code>
+                </td>
+              </tr>
+              <tr>
+                <td>GLSL flattener and WebGL root</td>
+                <td>
+                  <code>packages/typegpu-gl/src/glsl/</code>, <code>tgpuRootWebGL.ts</code>,
+                  <code>renderTargets.ts</code>
+                </td>
+              </tr>
+              <tr>
+                <td>Pixel-level test harness</td>
+                <td>
+                  <code>packages/typegpu-gl/tests/utils/webglReplay.ts</code>,
+                  <code>tests/e2e.test.ts</code>
+                </td>
+              </tr>
+              <tr>
+                <td>Contract used during the port</td>
+                <td><code>packages/typegpu/docs/ir-port.md</code>, <code>docs/ir.md</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
-<footer>
-  Benchmarks ran on an Apple M5 Pro with Node 26.15 and Bun, on a machine shared with other jobs. Differences under about 5% are not meaningful.
-</footer>
-</main>
-</div>
-</body>
+        <footer>
+          Benchmarks ran on an Apple M5 Pro with Node 26.15 and Bun, on a machine shared with other
+          jobs. Differences under about 5% are not meaningful.
+        </footer>
+      </main>
+    </div>
+  </body>
 </html>

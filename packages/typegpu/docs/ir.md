@@ -22,7 +22,7 @@ Kinds are plain numbers rather than string literals. This was benchmarked on a s
 - Minified + brotli'd output was 20-25% smaller with rolldown and rollup+terser, which inline the constants. esbuild only inlines them when the module defining them is imported directly, not through an `export * as` re-export, so internal code should import `src/wgsir/index.ts` directly. A `#wgsir` subpath import was considered and dropped: it would require bundlers and test runners to support `imports`, and inside the monorepo the built `dist` would resolve it to the source.
 - Allocating nodes cost the same either way.
 
-Kinds are grouped into blocks of 32 under a tag: types live in `TAG_TYPE` (256-511), attributes in `TAG_ATTRIBUTE` (512-767).
+Kinds are grouped into blocks of 32 under a tag: types live in `TAG_TYPE` (256-511), attributes in `TAG_ATTRIBUTE` (512-767), expressions in `TAG_EXPR` (768-1023), statements in `TAG_STMT` (1024-1279) and declarations in `TAG_DECL` (1280-1535).
 
 Operands that are WGSL tokens (address spaces, access modes, texel formats, builtin names, interpolation types) are kept as strings in their WGSL spelling. They appear once per node, so the benefits above don't really apply to them.
 
@@ -91,3 +91,53 @@ WGSL doesn't allow these particular types to be spelled out either, so the flatt
 ### Schemas without a node
 
 `d.u16` only exists for index buffers and has no WGSL type, so it has no node. `AutoStruct` has no node either, since its members keep being added while a shader is generated. Reading a node early would freeze its member list (`completeStruct` caches itself).
+
+## Beyond types
+
+The sections above describe type nodes, which is where the IR started. It now covers the whole language. The working rules for generation and flattening are in [`ir-port.md`](./ir-port.md), and [`ir-report.html`](./ir-report.html) explains how we would build the system again from scratch. The short version:
+
+### Expressions, statements and declarations
+
+```ts
+[binaryKind, f32, '*', a, b] // an expression, its type is always at index 1
+[letKind, f32, 'speed', init] // a local declaration, 'speed' is a name hint
+[fnKind, returnType, 'update', params, body, attributes, returnAttributes]
+```
+
+`typeOf(expr)` is `expr[1]`. Builtin calls are one kind (`builtinCallKind`) with the WGSL name of the builtin as a string operand.
+
+### References are node identity
+
+A use of a local, a parameter, a global, a function or a struct is that declaration's node. There are no identifiers in the IR, only name hints. Generation never asks for a unique name, and never keeps a list of declarations.
+
+### A module is its roots
+
+```ts
+interface Module {
+  roots: readonly GlobalDecl[];
+  enables: readonly string[]; // e.g. ['f16']
+  template?: RawParts; // the `template` of `tgpu.resolve`
+  bindings: ...; // group and binding indices, keyed by attribute node
+}
+```
+
+Declarations are found by walking from the roots, so a declaration that nothing references is never emitted. `tgpu.declare` contributes roots of its own. Bind group and binding indices differ between resolves while declarations are memoized across them, which is why the indices live in a table on the module and not in the nodes.
+
+### Flattening
+
+A target is `{ languageKey, flatten(module, state), lowerRaw? }` (`src/wgsir/target.ts`). Flattening discovers declarations, picks names from the hints, orders declarations and prints them. Naming state lives in the namespace, so several resolves can share it.
+
+| Target | Where |
+| --- | --- |
+| WGSL | `src/wgsir/flattenWgsl.ts` |
+| GLSL ES 3.00 | `packages/typegpu-gl/src/glsl/` |
+| JavaScript | `src/wgsir/flattenJs.ts`, exposed as `unstable_compileToJs` in `typegpu/cpu` |
+| WebAssembly | `src/wgsir/flattenWasm.ts`, exposed as `unstable_compileToWasm` in `typegpu/cpu` |
+
+### Raw nodes
+
+WGSL written by the user (`tgpu.fn` with a string body, `tgpu.declare`, `rawCodeSnippet`, templates) is kept as raw nodes: `parts: (string | Node)[]`, where the nodes are the externals it references. The WGSL flattener prints them as they are. Every other target needs them parsed, which `lowerWgsl` from `src/wgsir/parseWgsl.ts` does when it's passed as the target's `lowerRaw`. The parser isn't bundled unless it's imported.
+
+### Reading the IR
+
+`tgpu['~unstable'].resolveToIR(...)` returns the module that a resolve would flatten.

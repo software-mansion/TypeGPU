@@ -6,12 +6,12 @@ import {
   validateIdentifier,
 } from '../nameUtils.ts';
 import * as wgsir from './index.ts';
-import type {
-  Claim,
-  FlattenedDeclaration,
-  FlattenResult,
-  FlattenState,
-  ShaderTarget,
+import {
+  ClaimedNames,
+  type FlattenedDeclaration,
+  type FlattenResult,
+  type FlattenState,
+  type ShaderTarget,
 } from './target.ts';
 
 /**
@@ -575,10 +575,7 @@ class WgslFlattener {
   readonly #names = new Map<object, string>();
   /** Names this flattening added to `state.takenGlobalNames`, given back by `rollback` */
   readonly #takenNames: string[] = [];
-  /** Names given to claimed declarations (see `FlattenState.claims`), go to `state.reserved` */
-  readonly #reserved = new Map<object, string>();
-  /** Pairs of a claim and a declaration of it that this flattening named */
-  readonly #claimed: (Claim | wgsir.GlobalDecl)[] = [];
+  readonly #claims: ClaimedNames | undefined;
   readonly #localNames = new Map<object, string>();
   /**
    * Names of the locals in every block that's open, across all functions being flattened
@@ -621,6 +618,11 @@ class WgslFlattener {
 
   constructor(state: FlattenState, hasF16: boolean, bindings: wgsir.Module['bindings']) {
     this.#state = state;
+    if (state.reserved || state.claims.length) {
+      this.#claims = new ClaimedNames(state, (decl) =>
+        declaresName(decl) ? this.#nameGlobal(nameHintOf(decl)) : '',
+      );
+    }
     this.hasF16 = hasF16;
     this.bindings = bindings;
   }
@@ -632,16 +634,7 @@ class WgslFlattener {
     for (const [decl, name] of this.#names) {
       names.set(decl, name);
     }
-    if (this.#reserved.size > 0) {
-      const reserved = (state.reserved ??= new WeakMap());
-      for (const [decl, name] of this.#reserved) {
-        reserved.set(decl, name);
-      }
-      const claimed = this.#claimed;
-      for (let i = 0; i < claimed.length; i += 2) {
-        (claimed[i] as Claim).named.push(claimed[i + 1] as wgsir.GlobalDecl);
-      }
-    }
+    this.#claims?.commit();
   }
 
   /** Gives back the global names this flattening took, after it failed */
@@ -824,21 +817,9 @@ class WgslFlattener {
       return known;
     }
 
-    // Only namespaces that had nested resolutions have names reserved
-    let reserved: string | undefined;
-    if (state.reserved !== undefined || state.claims.length > 0) {
-      reserved = this.#reserved.get(decl) ?? state.reserved?.get(decl);
-      const claim = state.claims.find((c) => c.decls.has(decl));
-      if (claim !== undefined) {
-        // An enclosing resolution emits it, with its own bind group indices
-        if (reserved === undefined) {
-          reserved = declaresName(decl) ? this.#nameGlobal(nameHintOf(decl)) : '';
-          this.#reserved.set(decl, reserved);
-          this.#claimed.push(claim, decl);
-        }
-        return reserved;
-      }
-    }
+    const reservation = this.#claims?.lookup(decl);
+    if (reservation?.claimed) return reservation.name;
+    const reserved = reservation?.name;
 
     let name: string | undefined;
     let code: string;
@@ -1156,9 +1137,7 @@ class WgslFlattener {
       }
 
       case wgsir.commentKind:
-        return statement[2] === true
-          ? `${pre}/* ${statement[1]} */;`
-          : `${pre}// ${statement[1]}`;
+        return statement[2] === true ? `${pre}/* ${statement[1]} */;` : `${pre}// ${statement[1]}`;
 
       case wgsir.exprStmtKind:
         return `${pre}${this.expr(statement[1])};`;

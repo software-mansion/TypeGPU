@@ -1827,7 +1827,13 @@ Try 'return ${typeStr}(${str});' instead.
         const bodyBlock = this._block(blockifySingleStatement(body), /* allowInlining */ false);
         return {
           nodes: [
-            [wgsir.forKind, initStatement, conditionExpr, updateStatement, blockOf(bodyBlock.nodes)],
+            [
+              wgsir.forKind,
+              initStatement,
+              conditionExpr,
+              updateStatement,
+              blockOf(bodyBlock.nodes),
+            ],
           ],
           definesInNearestScope: false,
         };
@@ -2328,11 +2334,7 @@ function expressionStatementOf(node: wgsir.Node): wgsir.Stmt {
 }
 
 function isBareReturn(node: wgsir.Stmt | undefined): boolean {
-  return (
-    typeof node === 'object' &&
-    node[0] === wgsir.returnKind &&
-    node[1] === undefined
-  );
+  return typeof node === 'object' && node[0] === wgsir.returnKind && node[1] === undefined;
 }
 
 /**

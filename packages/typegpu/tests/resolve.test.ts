@@ -1,5 +1,6 @@
 import { describe, expect, vi } from 'vitest';
 import { tgpu, d, type Configurable, type ResolvableObject } from 'typegpu';
+import { lowerWgsl, wgslTarget } from 'typegpu/~internal';
 import { it } from 'typegpu-testing-utility';
 
 describe('tgpu resolve', () => {
@@ -624,6 +625,124 @@ describe('tgpu resolve - nesting', () => {
       }"
     `);
   });
+});
+
+describe('nested resolves with WGSL lowering', () => {
+  const structured = { unstable_target: { ...wgslTarget, lowerRaw: lowerWgsl } };
+
+  it('leaves a raw function and its bind group to the outer resolve', () => {
+    const A = tgpu.bindGroupLayout({ a: { uniform: d.u32 } });
+    const B = tgpu.bindGroupLayout({ b: { uniform: d.u32 } });
+    const readA = tgpu.fn([], d.u32)`() { return A.$.a; }`.$uses({ A });
+    const options = { names: tgpu['~unstable'].namespace(), ...structured };
+    let nested: string | undefined;
+    const nest = tgpu.comptime(() => {
+      nested = tgpu.resolve([readA], options);
+    });
+    const main = () => {
+      'use gpu';
+      const bValue = B.$.b + 1;
+      const aValue = readA();
+      nest();
+      return bValue + aValue;
+    };
+
+    const result = tgpu.resolveWithContext([main], options);
+    expect(nested).toBe('');
+    expect(result.usedBindGroupLayouts).toStrictEqual([B, A]);
+    expect(result.code).toContain('@group(1) @binding(0) var<uniform> a: u32;');
+    expect(result.declarations.map((d) => d.name)).toEqual(['b', 'a', 'readA', 'main']);
+    expect(tgpu.resolve([readA], { names: options.names })).toBe('');
+  });
+
+  it('keeps the automatic binding of a copied caller in the outer resolve', ({ root }) => {
+    const first = root.createUniform(d.u32);
+    const second = root.createUniform(d.u32);
+    const raw = tgpu.fn([], d.u32)`() { return second; }`.$uses({ second });
+    const readSecond = () => {
+      'use gpu';
+      return raw();
+    };
+    const options = { names: tgpu['~unstable'].namespace(), ...structured };
+    let nested: string | undefined;
+    const nest = tgpu.comptime(() => {
+      nested = tgpu.resolve([readSecond], options);
+    });
+    const main = () => {
+      'use gpu';
+      const x = first.$ + 1;
+      const y = readSecond();
+      nest();
+      return x + y;
+    };
+
+    const result = tgpu.resolveWithContext([main], options);
+    expect(nested).toBe('');
+    expect(result.code).toContain('@group(0) @binding(1) var<uniform> second: u32;');
+    expect(result.declarations.map((d) => d.name)).toEqual([
+      'first',
+      'second',
+      'raw',
+      'readSecond',
+      'main',
+    ]);
+    expect(tgpu.resolve([readSecond], options)).toBe('');
+  });
+
+  it('reserves separate names for the roots of a claimed fragment', () => {
+    const constants = tgpu['~unstable'].declare('const a = 1u; const b = 2u;');
+    const sum = tgpu.fn([], d.u32)`constants () { return a + b; }`.$uses({ constants });
+    const options = { names: tgpu['~unstable'].namespace(), ...structured };
+    let nested: string | undefined;
+    const nest = tgpu.comptime(() => {
+      nested = tgpu.resolve([sum], options);
+    });
+    const main = () => {
+      'use gpu';
+      const n = sum();
+      nest();
+      return n;
+    };
+
+    const result = tgpu.resolveWithContext([main], options);
+    expect(nested).toBe('');
+    expect(result.declarations.map((d) => d.name)).toEqual(['a', 'b', 'sum', 'main']);
+    expect(tgpu.resolve([constants], { names: options.names })).toBe('');
+  });
+
+  it.each([
+    [true, true],
+    [true, false],
+    [false, true],
+  ])(
+    'emits a folded raw call under its reserved name (outer lowering %s, nested lowering %s)',
+    (outer, inner) => {
+      const names = tgpu['~unstable'].namespace();
+      const pair = tgpu.fn([], d.arrayOf(d.f32, 2))`() { return array<f32, 2>(2, 1); }`;
+      let nested: string | undefined;
+      const nest = tgpu.comptime(() => {
+        nested = tgpu.resolve({
+          names,
+          template: 'fn usePair() -> f32 { return pair()[0]; }',
+          externals: { pair },
+          ...(inner ? structured : {}),
+        });
+        return 0;
+      });
+      const main = () => {
+        'use gpu';
+        const n = pair().length;
+        return n + nest();
+      };
+
+      const result = tgpu.resolveWithContext([main], { names, ...(outer ? structured : {}) });
+      expect(nested).toContain('return pair()[0');
+      expect(nested).not.toContain('fn pair');
+      expect(result.declarations.map((d) => d.name)).toEqual(['main', 'pair']);
+      expect(tgpu.resolve([pair], { names, ...structured })).toBe('');
+      expect(tgpu.resolve([pair], { names })).toBe('');
+    },
+  );
 });
 
 describe('tgpu resolveWithContext', () => {

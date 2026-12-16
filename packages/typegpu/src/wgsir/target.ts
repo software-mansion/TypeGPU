@@ -39,6 +39,8 @@ export interface FlattenState {
   readonly names: WeakMap<object, string>;
   /** Name already emitted for the other representation of a raw or lowered declaration. */
   aliasName?(decl: GlobalDecl): string | undefined;
+  /** Lowering can give one claimed declaration several separately named roots. */
+  claimSource?(decl: GlobalDecl): { original: GlobalDecl; key: object } | undefined;
   /**
    * Names given to declarations that are claimed (see `claims`) but haven't been emitted yet.
    * The resolution that claimed them emits them under that name. Created on first use.
@@ -66,6 +68,39 @@ export interface Claim {
 
 export function createFlattenState(strategy: 'strict' | 'random'): FlattenState {
   return { strategy, takenGlobalNames: new Set(), names: new WeakMap(), claims: [] };
+}
+
+/** Reservations made during one flattening. Publish them only if the flattening succeeds. */
+export class ClaimedNames {
+  readonly #pending = new Map<object, { name: string; claim: Claim; original: GlobalDecl }>();
+  readonly #state: FlattenState;
+  readonly #makeName: (decl: GlobalDecl) => string;
+
+  constructor(state: FlattenState, makeName: (decl: GlobalDecl) => string) {
+    this.#state = state;
+    this.#makeName = makeName;
+  }
+
+  lookup(decl: GlobalDecl) {
+    const source = this.#state.claimSource?.(decl);
+    const original = source?.original ?? decl;
+    const key = source?.key ?? decl;
+    const reserved = this.#pending.get(key)?.name ?? this.#state.reserved?.get(key);
+    const claim = this.#state.claims.find((c) => c.decls.has(original));
+    if (!claim) return { claimed: false, name: reserved } as const;
+
+    // The enclosing resolution emits the original, with its own bindings and lowering pass.
+    const name = reserved ?? this.#makeName(decl);
+    if (reserved === undefined) this.#pending.set(key, { name, claim, original });
+    return { claimed: true, name } as const;
+  }
+
+  commit(): void {
+    for (const [key, { name, claim, original }] of this.#pending) {
+      (this.#state.reserved ??= new WeakMap()).set(key, name);
+      claim.named.push(original);
+    }
+  }
 }
 
 /**

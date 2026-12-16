@@ -345,6 +345,109 @@ describe('uniforms', () => {
 });
 
 describe('namespaces', () => {
+  it('only reserves names the outer resolve has reached', () => {
+    const options = { ...glOptions(), names: tgpu['~unstable'].namespace() };
+    const first = tgpu.const(d.bool, true).$name('flag');
+    const second = tgpu.const(d.bool, false).$name('flag');
+    let nested: string | undefined;
+    const nest = tgpu.comptime(() => {
+      nested = tgpu.resolve({
+        ...options,
+        template: '\n#define BOTH (first && second)',
+        externals: { first, second },
+      });
+    });
+    const main = () => {
+      'use gpu';
+      const flag = true;
+      const value = first.$ && flag;
+      nest();
+      return value;
+    };
+
+    const result = tgpu.resolveWithContext([main], options);
+    expect(nested).toBe('const bool flag_1 = false;\n#define BOTH (flag && flag_1)');
+    expect(result.declarations.map((d) => d.name)).toEqual(['flag', 'main']);
+    expect(result.code).toContain('flag && flag_2');
+  });
+
+  it('leaves a shared function and its bind group to the outer resolve', () => {
+    const A = tgpu.bindGroupLayout({ a: { uniform: d.u32 } });
+    const B = tgpu.bindGroupLayout({ b: { uniform: d.u32 } });
+    const readA = tgpu.fn([], d.u32)`() { return A.$.a; }`.$uses({ A });
+    const options = { ...glOptions(), names: tgpu['~unstable'].namespace() };
+    let nested: string | undefined;
+    const nest = tgpu.comptime(() => {
+      nested = tgpu.resolve([readA], options);
+    });
+    const main = () => {
+      'use gpu';
+      const bValue = B.$.b + 1;
+      const aValue = readA();
+      nest();
+      return bValue + aValue;
+    };
+
+    const result = tgpu.resolveWithContext([main], options);
+    expect(nested).toBe('');
+    expect(result.usedBindGroupLayouts).toStrictEqual([B, A]);
+    expect(result.declarations.map((d) => d.name)).toEqual(['b', 'a', 'readA', 'main']);
+    expect(tgpu.resolve([readA], options)).toBe('');
+  });
+
+  it('leaves both WebGL uniforms in the outer resolve', ({ gl }) => {
+    const root = initWithGL({ gl });
+    const first = root.createUniform(d.u32);
+    const second = root.createUniform(d.u32);
+    const readSecond = () => {
+      'use gpu';
+      return second.$;
+    };
+    const options = { ...glOptions(), names: tgpu['~unstable'].namespace() };
+    let nested: string | undefined;
+    const nest = tgpu.comptime(() => {
+      nested = tgpu.resolve([readSecond], options);
+    });
+    const main = () => {
+      'use gpu';
+      const x = first.$ + 1;
+      const y = readSecond();
+      nest();
+      return x + y;
+    };
+
+    const result = tgpu.resolveWithContext([main], options);
+    expect(nested).toBe('');
+    expect(result.declarations.map((d) => d.name)).toEqual([
+      'first',
+      'second',
+      'readSecond',
+      'main',
+    ]);
+    expect(result.code).toContain('uniform uint first;');
+    expect(result.code).toContain('uniform uint second;');
+  });
+
+  it('emits a folded call under the name used by a nested resolve', () => {
+    const options = { ...glOptions(), names: tgpu['~unstable'].namespace() };
+    const Pair = d.arrayOf(d.f32, 2);
+    const pair = tgpu.fn([], Pair)(() => Pair([2, 1]));
+    let nested: string | undefined;
+    const nest = tgpu.comptime(() => {
+      nested = tgpu.resolve({ ...options, template: '#define GET_PAIR pair', externals: { pair } });
+      return 0;
+    });
+    const main = () => {
+      'use gpu';
+      const n = pair().length;
+      return n + nest();
+    };
+
+    const result = tgpu.resolveWithContext([main], options);
+    expect(nested).toBe('#define GET_PAIR pair');
+    expect(result.declarations.map((d) => d.name)).toEqual(['main', 'pair']);
+  });
+
   it('forgets the names of a resolution that failed half-way', () => {
     const Boid = d.struct({ pos: d.vec3f });
     const scale = tgpu.const(d.f32, 2);
