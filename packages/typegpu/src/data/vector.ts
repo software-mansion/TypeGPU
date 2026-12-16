@@ -287,6 +287,7 @@ function makeVecSchema<TValue, S extends number | boolean>(
   const componentCount = length as 2 | 3 | 4;
 
   const cpuConstruct = (...args: (S | AnyVecInstance)[]): TValue => {
+    // oxlint-disable-next-line unicorn/no-new-array -- exact length up front, push over-allocates
     const values = new Array<S>(args.length);
 
     let j = 0;

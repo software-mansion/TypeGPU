@@ -529,6 +529,7 @@ export function convertToCommonType<T extends Snippet[]>(
   // Plain loops instead of `.map`: this runs for most expressions, and `.map` is measurably
   // slower on JavaScriptCore. The arrays are created with their final length, since growing an
   // empty array allocates room for more elements than these ever have.
+  // oxlint-disable-next-line unicorn/no-new-array -- exact length up front, push over-allocates
   const types = new Array<BaseData>(values.length);
   for (let i = 0; i < values.length; i++) {
     const dataType = (values[i] as Snippet).dataType;
@@ -566,6 +567,7 @@ Consider using explicit conversions instead.`,
     );
   }
 
+  // oxlint-disable-next-line unicorn/no-new-array -- exact length up front, push over-allocates
   const converted = new Array<Snippet>(values.length);
   for (let i = 0; i < values.length; i++) {
     const action = conversion.actions[i];

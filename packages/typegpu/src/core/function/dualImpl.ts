@@ -93,6 +93,7 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
         ? options.signature(...(argDataTypes(args) as MapValueToDataType<Parameters<T>>))
         : options.signature;
 
+    // oxlint-disable-next-line unicorn/no-new-array -- exact length up front, push over-allocates
     const converted = new Array<Snippet>(args.length);
     for (let i = 0; i < args.length; i++) {
       const argType = argTypes[i];
@@ -154,6 +155,7 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
  * The types of the arguments as the signature sees them, with implicit pointers dereferenced.
  */
 export function argDataTypes(args: readonly Snippet[]): BaseData[] {
+  // oxlint-disable-next-line unicorn/no-new-array -- exact length up front, push over-allocates
   const types = new Array<BaseData>(args.length);
   for (let i = 0; i < args.length; i++) {
     const dataType = (args[i] as Snippet).dataType as BaseData;
@@ -166,6 +168,7 @@ export function argDataTypes(args: readonly Snippet[]): BaseData[] {
  * @returns the comptime-known values of all the arguments, or `undefined` if any isn't known.
  */
 export function comptimeValues(args: readonly Snippet[]): unknown[] | undefined {
+  // oxlint-disable-next-line unicorn/no-new-array -- exact length up front, push over-allocates
   const values = new Array<unknown>(args.length);
   for (let i = 0; i < args.length; i++) {
     const known = asComptime(args[i] as Snippet);

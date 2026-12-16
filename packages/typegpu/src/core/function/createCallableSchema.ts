@@ -38,6 +38,7 @@ export function callableSchema<T extends AnyFn>(options: CallableSchemaOptions<T
   impl[$gpuCallable] = (ctx, args) => {
     const argTypes = options.argTypes(...(argDataTypes(args) as MapValueToDataType<Parameters<T>>));
 
+    // oxlint-disable-next-line unicorn/no-new-array -- exact length up front, push over-allocates
     const converted = new Array<Snippet>(args.length);
     for (let i = 0; i < args.length; i++) {
       const argType = argTypes[i];

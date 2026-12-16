@@ -17,7 +17,9 @@ import {
   type WithOwnSnippet,
 } from '../types.ts';
 
-type ValueProxyTarget = SelfResolvable & WithOwnSnippet & WithComptimeValue;
+type ValueProxyTarget = SelfResolvable &
+  WithOwnSnippet &
+  WithComptimeValue & { readonly [$transient]?: true };
 
 export const valueProxyHandler: ProxyHandler<ValueProxyTarget> = {
   get(target, prop) {

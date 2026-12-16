@@ -44,10 +44,9 @@ type vBase = {
 
 export abstract class MatBase<TColumn> implements NumberArrayView {
   abstract readonly [$internal]: true;
-  declare [$transient]: true;
-
   static {
-    MatBase.prototype[$transient] = true;
+    // Declared on the implementations, the public matrix types don't have it
+    (MatBase.prototype as { [$transient]?: true })[$transient] = true;
   }
 
   abstract readonly columns: readonly TColumn[];
@@ -145,6 +144,8 @@ abstract class mat2x2Impl<TColumn extends v2f>
   implements mat2x2<TColumn>, TransientResolvable
 {
   public readonly [$internal] = true;
+  // Set on the prototype of MatBase
+  declare readonly [$transient]: true;
   public readonly columns: readonly [TColumn, TColumn];
   public readonly length = 4;
   public abstract readonly kind: string;
@@ -227,6 +228,8 @@ abstract class mat3x3Impl<TColumn extends v3f>
   implements mat3x3<TColumn>, TransientResolvable
 {
   public readonly [$internal] = true;
+  // Set on the prototype of MatBase
+  declare readonly [$transient]: true;
   public readonly columns: readonly [TColumn, TColumn, TColumn];
   public readonly length = 12;
   public abstract readonly kind: string;
@@ -366,6 +369,8 @@ abstract class mat4x4Impl<TColumn extends v4f>
   implements mat4x4<TColumn>, TransientResolvable
 {
   public readonly [$internal] = true;
+  // Set on the prototype of MatBase
+  declare readonly [$transient]: true;
   public readonly columns: readonly [TColumn, TColumn, TColumn, TColumn];
   public abstract readonly kind: string;
 

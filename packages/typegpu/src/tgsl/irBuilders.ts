@@ -29,6 +29,7 @@ function exprsOf(ctx: ResolutionCtx, snippets: readonly (Snippet | undefined)[])
       count++;
     }
   }
+  // oxlint-disable-next-line unicorn/no-new-array -- exact length up front, push over-allocates
   const result = new Array<wgsir.Expr>(count);
   let i = 0;
   for (const snippet of snippets) {

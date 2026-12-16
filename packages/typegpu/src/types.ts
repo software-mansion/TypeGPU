@@ -443,7 +443,7 @@ export interface TransientResolvable extends SelfResolvable {
 }
 
 export function isTransient(value: unknown): value is TransientResolvable {
-  return (value as TransientResolvable)?.[$transient] === true;
+  return !!(value as Partial<TransientResolvable> | undefined)?.[$transient];
 }
 
 export interface WithGPUValue<T> {

@@ -122,6 +122,7 @@ export abstract class VecBase<S> extends Array implements TransientResolvable {
 
     // Reading the components once, `every` and `map` on the vector itself go through the
     // component getters, and `map` would create another vector (Array species) for its result
+    // oxlint-disable-next-line unicorn/no-new-array -- exact length up front, push over-allocates
     const components = new Array<number>(this.length);
     let allZero = true;
     let allEqual = true;
@@ -137,7 +138,9 @@ export abstract class VecBase<S> extends Array implements TransientResolvable {
     }
 
     if (allEqual) {
-      return ctx.gen.typeInstantiation(vecSchema, [numericLiteralToSnippet(components[0])]);
+      return ctx.gen.typeInstantiation(vecSchema, [
+        numericLiteralToSnippet(components[0] as number),
+      ]);
     }
 
     return ctx.gen.typeInstantiation(
