@@ -162,7 +162,7 @@ for (const encoding of ['utf-8', 'utf-16']) {
       frame('{"jsonrpc":"2.0","method":"notification"}'),
       request('unknown', {}),
       request('transform', {}),
-      request('transform', { content: source }),
+      request('transform', { projectHandle: 'p', content: source }),
       request('closeProject', { projectHandle: 'p' }),
     ].join('');
     const { status, stdout, stderr } = spawnSync(process.execPath, ['dist/main.js'], { input });

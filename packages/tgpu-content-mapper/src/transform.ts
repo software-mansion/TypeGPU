@@ -12,18 +12,17 @@ import {
   type Span,
   type TSType,
 } from 'oxc-parser';
+import type { Mapping, Output } from 'tsflavor';
 import { abstractInt, Scalars } from './scalars.ts';
 
 // Oxc's native bindings can transfer an AST directly instead of serializing
 // every node to JSON. Use the standard API on platforms without raw transfer.
-const parseOptions = { lang: 'ts', experimentalRawTransfer: rawTransferSupported() } as const;
+const experimentalRawTransfer = rawTransferSupported();
 
-export type Mapping = [generated: number, size: number, original: number, length: number, kind: 0];
-export type Output = { text: string; mappings: Mapping[] };
-
-export function transform(source: string): Output {
+export function transform(source: string, lang: 'ts' | 'tsx' = 'ts'): Output {
   if (source.includes('use gpu')) {
-    const { program } = parseSync('shader.ts', source, parseOptions);
+    const options = { lang, experimentalRawTransfer };
+    const { program } = parseSync('shader.' + lang, source, options);
     if (program.body.length) return new Mapper(source, program).run(program);
   }
   // A fatal parse error leaves no AST. Preserve the source for TS recovery.

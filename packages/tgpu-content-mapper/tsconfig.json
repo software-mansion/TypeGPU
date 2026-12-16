@@ -13,5 +13,5 @@
     "emitDeclarationOnly": false,
     "noEmitOnError": true
   },
-  "include": ["src/main.ts"]
+  "include": ["src/main.ts", "src/flavor.ts"]
 }

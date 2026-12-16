@@ -597,6 +597,9 @@ importers:
       oxc-parser:
         specifier: 0.150.0
         version: 0.150.0
+      tsflavor:
+        specifier: workspace:*
+        version: link:../tsflavor
       typegpu:
         specifier: workspace:*
         version: link:../typegpu
@@ -610,6 +613,12 @@ importers:
       ts-native:
         specifier: npm:typescript@7.1.1-rc
         version: typescript@7.1.1-rc
+      unplugin-typegpu:
+        specifier: workspace:*
+        version: link:../unplugin-typegpu
+      vite:
+        specifier: 8.1.6
+        version: 8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1)
 
   packages/tgpu-dev-cli:
     dependencies:
@@ -705,6 +714,25 @@ importers:
         specifier: npm:tsover@^6.0.2
         version: tsover@6.0.2
     publishDirectory: dist
+
+  packages/tsflavor:
+    dependencies:
+      magic-string:
+        specifier: ^0.30.21
+        version: 0.30.21
+      oxc-parser:
+        specifier: 0.150.0
+        version: 0.150.0
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.10.0
+      ts-native:
+        specifier: npm:typescript@7.1.1-rc
+        version: typescript@7.1.1-rc
+      vite:
+        specifier: 8.1.6
+        version: 8.1.6(@types/node@24.10.0)(jiti@2.6.1)(terser@5.51.2)(tsx@4.20.6)(yaml@2.9.1)
 
   packages/typegpu:
     dependencies:

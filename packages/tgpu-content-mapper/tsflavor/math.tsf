@@ -1,0 +1,22 @@
+import { d } from 'typegpu';
+
+const bar = 123;
+
+@@typegpu export function hello() {
+  return 1 + bar;
+}
+
+@@typegpu
+export function squared(v: d.vecBase) {
+  return v * v;
+}
+
+export const twice = @@typegpu (x: number) => x * 2;
+
+export function legacy(v: d.v3f) {
+  'use gpu';
+  return v + 1;
+}
+
+// Ordinary CPU code keeps regular TypeScript inference.
+export const cpu = (x: number) => x * 2;

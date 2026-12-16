@@ -1,5 +1,7 @@
 # Type-checking .tgpu files
 
+For the **tsflavor** experiment with `@@typegpu`, TSX and Vite, see the [tsflavor guide](../tsflavor/README.md) and [example project](tsflavor/tsconfig.json). Both experiments use the same shader type projection.
+
 This experiment runs a [TypeScript Content Mapper](https://github.com/microsoft/TypeScript/tree/v7.1-rc/tsc/internal/contentmapper) on TypeScript files with a `.tgpu` extension. Only functions with a `'use gpu'` directive get shader operators and numeric inference. The example uses stock TypeScript 7.1.1-rc, installed as `ts-native` alongside the workspace's `tsover`.
 
 ## Try it
@@ -90,7 +92,7 @@ The signature of `twice` is `function twice<T extends number>(x: T): Concrete<T>
 
 ## How it works
 
-1. [The Node process](src/protocol.ts) handles framed JSON-RPC requests over stdio. It requests UTF-16 offsets to match JavaScript strings and the Oxc bindings. It also supports hosts that require UTF-8 byte offsets.
+1. [The Node process](../tsflavor/src/protocol.ts) handles framed JSON-RPC requests over stdio. It requests UTF-16 offsets to match JavaScript strings and the Oxc bindings. It also supports hosts that require UTF-8 byte offsets.
 2. [The transformer](src/transform.ts) skips parsing when the directive text is absent. Otherwise it walks the TypeScript AST from `oxc-parser`. On supported platforms Oxc transfers the AST directly, avoiding an extra JSON round trip. It projects `const p = m * v` as `const p = __tgpu.materialize(__tgpu.binary(m, '*', v))`. The original names and operators keep their source mappings. Numeric expressions like `1.0` map to string-keyed properties like `__tgpuLiterals['1.0']` so hovers preserve the original spelling. Literal tuple indices and property keys keep their spelling.
 3. [TypeGPU's type-only scalar aliases](../typegpu/src/data/numeric.ts) coexist with schema values. For example, `d.f32` in a type position describes a scalar value and `d.F32` describes its schema. CPU schema calls still return JavaScript numbers.
 4. [Schema projections](src/index.d.ts) recover types through constructors, vector components, nested structs, arrays, bind-group layouts, `.$` resources, and `tgpu.fn` shells. [Operator declarations](src/operators.d.ts) check operand shapes and infer results. [Standard library declarations](src/builtins.d.ts) cover numeric and vector operations, selection, bitcasts, packing, atomics, derivatives, subgroups, and selected texture overloads. Other functions keep their existing TypeScript signatures.

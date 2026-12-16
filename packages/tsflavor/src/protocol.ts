@@ -1,5 +1,14 @@
 import { readSync, writeFileSync } from 'node:fs';
-import { transform, type Output } from './transform.ts';
+import type { Output, Diagnostic } from './index.ts';
+
+export type Transform = (
+  source: string,
+  fileName: string,
+) => Output & {
+  diagnostics?: Diagnostic[];
+  extension?: '.ts' | '.tsx';
+};
+type OpenProject = (configFileName: string, options: unknown) => Transform;
 
 // TypeScript 7.1 Content Mappers use JSON-RPC framed with UTF-8 byte lengths,
 // independent of the coordinate space negotiated for source mappings.
@@ -63,10 +72,18 @@ function byteOffsets(text: string) {
   };
 }
 
-function toUtf8(source: string, result: Output) {
-  if (source.length === Buffer.byteLength(source)) return;
+function toUtf8(source: string, result: ReturnType<Transform>) {
+  if (
+    source.length === Buffer.byteLength(source) &&
+    result.text.length === Buffer.byteLength(result.text)
+  )
+    return;
   const src = byteOffsets(source),
     dst = byteOffsets(result.text);
+  for (const d of result.diagnostics ?? []) {
+    d.length = src(d.start + d.length) - src(d.start);
+    d.start = src(d.start);
+  }
   for (const m of result.mappings) {
     const length = src(m[2] + m[3]) - src(m[2]);
     m[0] = dst(m[0]);
@@ -78,11 +95,26 @@ function toUtf8(source: string, result: Output) {
 type Request = {
   id?: string | number | null;
   method: string;
-  params?: { positionEncodings?: string[]; content?: string };
+  params?: {
+    positionEncodings?: string[];
+    content?: string;
+    projectHandle?: string;
+    fileName?: string;
+    configFileName?: string;
+    options?: unknown;
+  };
 };
 
 class Session {
   private utf8 = false;
+  private projects = new Map<string, Transform>();
+  private openProject: OpenProject;
+  private diagnosticSource: string;
+
+  constructor(diagnosticSource: string, openProject: OpenProject) {
+    this.diagnosticSource = diagnosticSource;
+    this.openProject = openProject;
+  }
 
   handle(body: string) {
     let request: Request;
@@ -96,6 +128,7 @@ class Session {
     }
     const { id, method, params } = request;
     if (id === undefined) return;
+    const handle = params?.projectHandle ?? '';
     switch (method) {
       case 'initialize': {
         const encodings = params?.positionEncodings ?? [];
@@ -105,19 +138,33 @@ class Session {
         }
         return {
           id,
-          result: { positionEncoding: this.utf8 ? 'utf-8' : 'utf-16', diagnosticSource: 'tgpu' },
+          result: {
+            positionEncoding: this.utf8 ? 'utf-8' : 'utf-16',
+            diagnosticSource: this.diagnosticSource,
+          },
         };
       }
       case 'openProject':
+        try {
+          this.projects.set(
+            handle,
+            this.openProject(params?.configFileName ?? '', params?.options),
+          );
+        } catch (error) {
+          return { id, error: { code: -32602, message: String(error) } };
+        }
         return { id, result: {} };
       case 'closeProject':
+        this.projects.delete(handle);
         return { id, result: null };
       case 'transform': {
         const source = params?.content;
         if (typeof source !== 'string')
           return { id, error: { code: -32602, message: 'Missing content' } };
         try {
-          const output = transform(source);
+          const transform = this.projects.get(handle);
+          if (!transform) return { id, error: { code: -32602, message: 'Unknown project' } };
+          const output = transform(source, params?.fileName ?? '');
           if (this.utf8) toUtf8(source, output);
           return { id, result: { extension: '.ts', ...output } };
         } catch (error) {
@@ -130,8 +177,8 @@ class Session {
   }
 }
 
-export function serve() {
-  const session = new Session();
+export function serve(diagnosticSource: string, openProject: OpenProject) {
+  const session = new Session(diagnosticSource, openProject);
   for (const body of messages()) {
     const response = session.handle(body);
     if (!response) continue;

@@ -1,0 +1,22 @@
+{
+  "contentMappers": [
+    {
+      "package": "tsflavor",
+      "options": {
+        "flavors": { "typegpu": "@typegpu/content-mapper/$tsflavor" }
+      }
+    }
+  ],
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "target": "esnext",
+    "jsx": "preserve",
+    "strict": true,
+    "skipLibCheck": true,
+    "types": ["@webgpu/types"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "include": ["*.tsf", "*.tsfx", "main.ts"]
+}

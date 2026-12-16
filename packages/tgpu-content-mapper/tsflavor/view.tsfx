@@ -1,0 +1,30 @@
+/** @jsxRuntime classic */
+/** @jsx h */
+import { d, std, tgpu } from 'typegpu';
+import { cpu, squared, twice } from './math.tsf';
+
+function h(tag: string, _props: unknown, child: number) {
+  return `<${tag}>${child}</${tag}>`;
+}
+
+declare global {
+  namespace JSX {
+    interface IntrinsicElements {
+      output: {};
+    }
+  }
+}
+
+export const label = <output>{cpu(21)}</output>;
+
+@@typegpu
+export function shade(v: d.v3f, model: d.m3x3f) {
+  const bias = 1.1;
+  const count = 1.0;
+  const projected = model * v;
+  const power = squared(projected);
+  const gain = twice(std.length(power));
+  return gain + bias * d.f32(count);
+}
+
+export const attenuate = tgpu.fn([d.f16], d.f16)(@@typegpu (x) => x * 0.5);

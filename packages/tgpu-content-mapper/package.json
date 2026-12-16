@@ -5,23 +5,29 @@
   "type": "module",
   "exports": {
     ".": "./src/index.d.ts",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./$tsflavor": "./dist/flavor.js"
   },
   "scripts": {
-    "build": "node node_modules/ts-native/bin/tsc -p tsconfig.json",
+    "build": "pnpm --filter tsflavor run build && node node_modules/ts-native/bin/tsc -p tsconfig.json",
     "generate": "node scripts/conversions.mjs --write",
     "check": "pnpm run build && node node_modules/ts-native/bin/tsc --runExternalCode -p example",
-    "test": "pnpm run check && node --test tests/mapper.mjs && node tests/shaders.mjs && node tests/hover.mjs",
-    "bench": "pnpm run build && node scripts/bench.mjs"
+    "test": "pnpm run check && node --test tests/mapper.mjs && node tests/shaders.mjs && node tests/hover.mjs && pnpm run check:flavor",
+    "bench": "pnpm run build && node scripts/bench.mjs",
+    "test:flavor": "pnpm run build && pnpm run check:flavor",
+    "check:flavor": "node node_modules/ts-native/bin/tsc --runExternalCode -p tsflavor && node tests/flavor.mjs"
   },
   "dependencies": {
     "oxc-parser": "0.150.0",
+    "tsflavor": "workspace:*",
     "typegpu": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:types",
     "jiti": "catalog:build",
-    "ts-native": "npm:typescript@7.1.1-rc"
+    "ts-native": "npm:typescript@7.1.1-rc",
+    "unplugin-typegpu": "workspace:*",
+    "vite": "8.1.6"
   },
   "typescript": {
     "contentMapper": {
