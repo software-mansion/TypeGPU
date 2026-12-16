@@ -26,6 +26,18 @@ const shade = tgpu.fn([Surface], d.vec4f)((surface) => {
   return d.vec4f(std.mix(surface.color * 0.1, surface.color, light), 1);
 });
 export const wgsl = tgpu.resolve([shade]);`,
+  // The same shader through a link, for what the linker costs when it is used
+  link: `import tgpu, { unstable_link } from 'typegpu';
+import * as d from 'typegpu/data';
+import * as std from 'typegpu/std';
+const Surface = d.struct({ normal: d.vec3f, color: d.vec3f });
+const shade = tgpu.fn([Surface], d.vec4f)((surface) => {
+  'use gpu';
+  const n = std.normalize(surface.normal);
+  const light = std.max(0, std.dot(n, d.vec3f(0, 0.6, 0.8)));
+  return d.vec4f(std.mix(surface.color * 0.1, surface.color, light), 1);
+});
+export const wgsl = unstable_link([shade]).output([shade]).code;`,
   data: `import * as d from 'typegpu/data';
 export const Particle = d.struct({ position: d.vec3f, velocity: d.vec3f, age: d.f32 });`,
   all: `export * from 'typegpu';
@@ -114,7 +126,7 @@ await run('bundle', async (dir) => {
           import {pathToFileURL} from 'node:url';
           const mod = await import(pathToFileURL(process.argv[1]));
           const name = process.argv[2];
-          if (name==='resolve') {
+          if (name==='resolve' || name==='link') {
             if (!mod.wgsl?.includes('normalize(')) throw Error('Missing transformed shader');
             console.log(mod.wgsl);
           }

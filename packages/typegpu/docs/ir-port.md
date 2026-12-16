@@ -37,33 +37,33 @@ A resolved item is memoized in the namespace (per slot values) and returned as i
 | Catch-all bindings used | `bindingUseProbe`, numbered in `generate` |
 | `tgpu['~unstable'].declare` roots | `explicitRootProbe`, extra module roots |
 | Schemas whose nodes were read (struct name hints) | `schemaReadProbe` reported by the node getter (`readNodesInto`), the nodes are read again at the end of `generate` |
-| The immediate variable | `immediateUseProbe`, the at-most-one check runs in `ctx.report` |
+| The immediate variable | `immediateUseProbe`, the at-most-one check runs in `ctx.report`. A link checks it for each of its outputs instead (`manyImmediates`) |
 | `console.log` IDs and metadata | `logUseProbe`; the log generator (one per namespace and root, or the placeholder one) is part of the cache key, since the cached code calls its buffers. Such items are cached per generator (`NamespaceInternal.loggingResolves`), so they go away with the root even if the item outlives it. The serializers (shared functions specialized per data buffer) resolve the buffer through a reference that reports a log use, so their specializations are cached with the generator too |
-| Declarations a resolution reached (nested resolves) | every hit and miss is added to `ctx.claimed`; a hit also stands for what its generation reached (`CachedResolve.deps`, the cached items it reached directly), expanded only when a nested flattening asks, see `FlattenState.claims` |
-| Declarations a nested resolve named (it left them for the claiming resolution to emit) | `explicitRootProbe`, reported in the frame of the item being generated when the nested flattening succeeds (`Claim.addRoot`), so every resolution reusing that item emits them. The probes of the cached item that supplied the declaration (`ClaimedDecls.get`) are replayed into the same frame, since the reusing resolution may not reach it otherwise (its bindings, its immediate) |
+| Declarations described while an item is being generated (a `describe` nested in a request of the same linker) | `explicitRootProbe`, reported by the linker in the frame of the item being generated, so every request that reuses the item lists them in its `roots` |
+| WGSL extensions (`std.extensionEnabled`) | one slot per extension (`extensionSlots`), bound at the bottom of the context's stack for the enabled ones, so reading one makes it part of the key |
 | The target language (`std.getTargetShaderLanguage()`) | `targetLanguageSlot`, bound at the bottom of the context's stack when it isn't `'wgsl'`, so reading it makes it part of the key (also from a lazy or comptime) |
 | Varying locations (`ctx.varyingLocations`, read by vertex and fragment functions) | `varyingLocationsSlot`, bound by the render pipeline (`withVaryingLocations`). Each pipeline makes a fresh assignment object, so the slot compares by content: a pipeline with the same assignment reuses the entry functions, one with another assignment (e.g. its fragment function puts a varying at a custom location) generates them again |
 
-A name a nested flattening gave a claimed declaration (`FlattenState.reserved`) is kept apart from emission (`FlattenState.names`): it stays reserved if the claiming resolution fails or never flattens (e.g. `resolveToIR`), and every later nested flattening that reaches the declaration while it's claimed reports it to its claiming resolution again, until some resolution emits it.
+Nested resolutions claim nothing. A resolution that starts while another one of the same linker (or namespace) is generating runs to completion and commits its names first. The outer one then finds those declarations named and doesn't emit them again. A linker records them as roots of the outer request (the row above), since the outer code may spell out a name it asked for. A namespace doesn't, so text that pastes the output of a nested resolve gets its declarations wherever it was pasted.
 
 ### Where results are memoized, and what a reuse has to bring back
 
 Every place that hands out a result computed earlier has to replay (or be keyed by) every effect its computation had. Columns are effects, `-` means the computation can't have it.
 
-| Memoized | Key | Probes (layouts, bindings, immediate, logs, roots, schema reads) | Reached items (claims) | Slots, stage, language, varying locations | Log generator |
-| --- | --- | --- | --- | --- | --- |
-| Items (`memoizedResolves`) | item, slot values | replayed (`#reportAll`) | the instance, expanded through `deps` | key | partition (`loggingResolves`) |
-| Lazies (`memoizedLazy`) | lazy, slot values | own frame, replayed on every hit (`#reuse`) | its `deps` | key | partition (`loggingLazy`) |
-| Comptime results | not memoized, runs on every call | goes to the item calling it | same | same | same |
-| Shell-less repository | function, argument types | - (creating the shell-less function generates nothing, it's resolved as an item) | - | - | - |
-| Schema nodes (`$cachedNode`) | schema, global | `schemaReadProbe` from the getter, name hints refreshed in `generate` | - | - (language independent) | - |
-| Conversions (`getBestConversion`) | types, target type or list | - (pure) | - | - | - |
-| `.$` proxies | resource | - (transient, resolve the resource as an item) | - | - | - |
-| Log generators | namespace, root | - | - | - | it's the key |
+| Memoized | Key | Probes (layouts, bindings, immediate, logs, roots, schema reads) | Slots, stage, language, extensions, varying locations | Log generator |
+| --- | --- | --- | --- | --- |
+| Items (`memoizedResolves`) | item, slot values | replayed (`#reportAll`) | key | partition (`loggingResolves`) |
+| Lazies (`memoizedLazy`) | lazy, slot values | - (a lazy computes in normal mode, what it resolves goes through items) | key | - |
+| Comptime results | not memoized, runs on every call | goes to the item calling it | same | same |
+| Shell-less repository | function, argument types | - (creating the shell-less function generates nothing, it's resolved as an item) | - | - |
+| Schema nodes (`$cachedNode`) | schema, global | `schemaReadProbe` from the getter, name hints refreshed in `generate` | - (language independent) | - |
+| Conversions (`getBestConversion`) | types, target type or list | - (pure) | - | - |
+| `.$` proxies | resource | - (transient, resolve the resource as an item) | - | - |
+| Log generators | namespace, root | - | - | it's the key |
 
-Items and lazies are both stored by `#store`: an entry whose probes include a log use goes into the partition of the context's log generator. A lazy only gets one when a nested resolution in its computation named a declaration this resolution claimed, i.e. one it had generated with its own generator: another root's resolution would otherwise reuse the entry, replay that log use and get the first root's log ids in its `logResources`.
+An item whose probes include a log use goes into the partition of the context's log generator, so that another root's resolution doesn't reuse it and get the first root's log ids.
 
-One known open cell: `std.extensionEnabled` reads `enableExtensions`, which is not part of the key, so a plain resolve after an `f16` prepass in the same namespace prints the `f16` branch without `enable f16` (found by the namespace study, see `ir-notes/research/namespaces.md`). Two more things are read outside the key on purpose: the null log generator reads `ctx.languageKey` for a DEV-only warning, which doesn't change the cached code, and `opts.generator` (a test-only shader generator override) isn't part of the key.
+Two things are read outside the key on purpose: the null log generator reads `ctx.languageKey` for a DEV-only warning, which doesn't change the cached code, and `opts.generator` (a test-only shader generator override) isn't part of the key. Nothing enforces that generation reads options only through slots.
 
 Everything else the context keeps (scopes, slot bindings including the varying locations, modes, the expected type) is scoped and restored before the item's resolution returns. Recursion detection looks at functions whose generation is in progress, not at what's cached: reusing a cached specialization is never recursion, and generating a function again while it's in progress is, unless a slot it has read so far has another value now (another specialization, e.g. `fn.with(flag, false)` called by `fn.with(flag, true)`). Schema validation (`assertRepresentable`) only runs when a schema is first resolved in a namespace; its only option-dependent part (`d.buffer` sizes without `f16`) is checked again by the flattener.
 
