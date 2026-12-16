@@ -31,14 +31,21 @@ export class ProbeFrame implements ProbeSets {
   }
 
   report<T>(probe: Probe<T>, payload: T): void {
-    const transforms = this.#transforms.get(probe) ?? [];
-    const transformed = transforms.reduceRight<unknown>(
-      (acc, transform) => transform(acc),
-      payload,
-    );
+    // Called for every payload of a cached item that's reused, so no allocations unless needed
+    let transformed: unknown = payload;
+    const transforms = this.#transforms.get(probe);
+    if (transforms !== undefined) {
+      for (let i = transforms.length - 1; i >= 0; i--) {
+        transformed = (transforms[i] as Transform)(transformed);
+      }
+    }
 
-    const payloads = this.#payloads.get(probe) ?? new Set();
-    this.#payloads.set(probe, payloads.add(transformed));
+    const payloads = this.#payloads.get(probe);
+    if (payloads === undefined) {
+      this.#payloads.set(probe, new Set([transformed]));
+    } else {
+      payloads.add(transformed);
+    }
   }
 
   withTransform<T, R>(probe: Probe<T>, transform: (payload: T) => T, callback: () => R): R {

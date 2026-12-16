@@ -31,14 +31,13 @@ import {
   isWgslStruct,
   type U32,
   type Void,
-  type WgslArray,
 } from '../../data/wgslTypes.ts';
 import { getName } from '../../shared/meta.ts';
 import type { ResolutionCtx, SelfResolvable } from '../../types.ts';
 import { typeNodeOf } from '../../data/wgsirNode.ts';
 import * as wgsir from '../../wgsir/index.ts';
 import { irImplementation } from '../../core/function/irImplementation.ts';
-import type { LogGeneratorOptions, SerializedLogCallData } from './types.ts';
+import type { LogGeneratorOptions } from './types.ts';
 
 // ------------------
 // IR building blocks
@@ -277,7 +276,7 @@ function getSerializerState() {
  * Otherwise, a new function is generated.
  *
  * @param dataType - The WGSL data type descriptor to return a serializer for
- * @param dataBuffer - A buffer to store serialized log call data (a necessary external for the returned function)
+ * @param dataBuffer - Resolves to the buffer that stores serialized log call data (a necessary external for the returned function), see `LogGeneratorImpl`
  */
 function getSerializer<T extends BaseData>(
   dataType: T,
@@ -326,12 +325,9 @@ function getSerializer<T extends BaseData>(
  * Creates a compound serializer TGPU function that serializes multiple arguments of different types to the data buffer.
  *
  * @param dataTypes - Array of WGSL data types that define the types of arguments to be serialized
- * @param dataBuffer - A buffer to store serialized log call data (a necessary external for the returned function)
+ * @param dataBuffer - Resolves to the buffer that stores serialized log call data (a necessary external for the returned function), see `LogGeneratorImpl`
  */
-function createCompoundSerializer(
-  dataTypes: BaseData[],
-  dataBuffer: SelfResolvable,
-) {
+function createCompoundSerializer(dataTypes: BaseData[], dataBuffer: SelfResolvable) {
   const serializers = dataTypes.map((arg) => getSerializer(arg, dataBuffer));
 
   // serializer0(_arg_0); serializer1(_arg_1); ...
@@ -350,7 +346,7 @@ function createCompoundSerializer(
  *
  * @param id - Identifier for this logging function instance
  * @param dataTypes - Array of WGSL data types that will be logged by this function
- * @param dataBuffer - Mutable buffer array to store serialized log call data
+ * @param dataBuffer - Resolves to the mutable buffer array that stores serialized log call data
  * @param indexBuffer - Atomic counter buffer to track the next available log data slot
  * @param logOptions - Configuration options
  */

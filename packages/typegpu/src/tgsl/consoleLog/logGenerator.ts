@@ -103,7 +103,6 @@ export class LogGeneratorImpl implements LogGenerator {
       const dataBuffer = this.#root
         .createMutable(arrayOf(SerializedLogData, this.#options.logCountLimit))
         .$name('dataBuffer');
-      const generator = this;
       this.#buffers = {
         dataBuffer,
         indexBuffer: this.#root.createMutable(atomic(u32)).$name('indexBuffer'),
@@ -112,11 +111,11 @@ export class LogGeneratorImpl implements LogGenerator {
         // are cached with this generator (and go away with its root), like the code calling them.
         dataBufferRef: {
           [$internal]: true,
-          [$resolve](ctx: ResolutionCtx) {
-            ctx.report(logUseProbe, { generator });
+          [$resolve]: (ctx: ResolutionCtx) => {
+            ctx.report(logUseProbe, { generator: this });
             return ctx.resolve(dataBuffer);
           },
-          toString: () => `${dataBuffer}`,
+          toString: () => 'dataBuffer',
         },
       };
     }

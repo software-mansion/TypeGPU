@@ -985,7 +985,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     (this.#deps ??= []).push(instance);
   }
 
-  #assertNotRecursive(item: object): void {
+  #assertNotRecursive(item: { toString(): string }): void {
     const active = this.#activeFunctionResolves.get(item);
     if (active === undefined) {
       return;
@@ -1000,7 +1000,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         }
       }
       if (sameSpecialization) {
-        throw new Error(`Recursive function ${item} detected. Recursion is not allowed on the GPU.`);
+        throw new Error(
+          `Recursive function ${item} detected. Recursion is not allowed on the GPU.`,
+        );
       }
     }
   }
