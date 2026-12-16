@@ -36,7 +36,9 @@ function roundUp(n: number, align: number) {
 function sequence(element: Layout, count: number, vector = false): Layout {
   const stride = roundUp(element.size, element.align);
   return {
-    element, count, stride,
+    element,
+    count,
+    stride,
     align: vector ? element.align * (count === 3 ? 4 : count) : element.align,
     size: stride * count,
     width: element.width * count,
@@ -54,14 +56,16 @@ export function layout(type: ir.TypeNode): Layout {
   }
   if (ir.isMatrixType(type)) {
     const index = type[0] - ir.mat2x2Kind;
-    const column = sequence(layout(type[1] ?? ir.abstractFloat), index % 3 + 2, true);
+    const column = sequence(layout(type[1] ?? ir.abstractFloat), (index % 3) + 2, true);
     return sequence(column, Math.floor(index / 3) + 2);
   }
   if (typeof type === 'object') {
     switch (type[0]) {
       case ir.intrinsicTypeKind:
-      case ir.atomicKind: return layout(type[1]);
-      case ir.arrayKind: return sequence(layout(type[1]), type[2]);
+      case ir.atomicKind:
+        return layout(type[1]);
+      case ir.arrayKind:
+        return sequence(layout(type[1]), type[2]);
       case ir.structKind: {
         let align = 1;
         let size = 0;
@@ -84,10 +88,14 @@ export function layout(type: ir.TypeNode): Layout {
         }
         return { fields, align, size: roundUp(size, align), width };
       }
-      case ir.arrayExprKind: throw new Error('Resolve override-sized arrays before flattening to JS');
-      case ir.externalNameKind: throw new Error(`Unresolved external type ${type[1]}`);
-      case ir.ptrKind: throw new Error('A pointer cannot be copied as a JS value');
-      case ir.bufferKind: throw new Error('Untyped buffer views are not available on the CPU');
+      case ir.arrayExprKind:
+        throw new Error('Resolve override-sized arrays before flattening to JS');
+      case ir.externalNameKind:
+        throw new Error(`Unresolved external type ${type[1]}`);
+      case ir.ptrKind:
+        throw new Error('A pointer cannot be copied as a JS value');
+      case ir.bufferKind:
+        throw new Error('Untyped buffer views are not available on the CPU');
     }
   }
   throw new Error('Textures and samplers are not available on the CPU');
@@ -95,7 +103,7 @@ export function layout(type: ir.TypeNode): Layout {
 
 export function lanes(type: Layout): Scalar[] {
   if (type.scalar) return [type.scalar];
-  if (type.fields) return type.fields.flatMap(f => lanes(f.type));
+  if (type.fields) return type.fields.flatMap((f) => lanes(f.type));
   if (!type.element) return [];
   if (!type.count) throw new Error('Cannot copy a runtime-sized array by value');
   return Array(type.count).fill(lanes(type.element)).flat();
@@ -110,8 +118,10 @@ export type Place =
 
 export function project(base: Place, start: number, offset: number, width: number): Place {
   switch (base.kind) {
-    case 'local': return { kind: 'local', values: base.values.slice(start, start + width) };
-    case 'choice': return { ...base, choices: base.choices.map(p => project(p, start, offset, width)) };
+    case 'local':
+      return { kind: 'local', values: base.values.slice(start, start + width) };
+    case 'choice':
+      return { ...base, choices: base.choices.map((p) => project(p, start, offset, width)) };
     default: {
       const by = base.kind === 'buffer' ? offset : start;
       return by ? { ...base, offset: `(${base.offset} + ${by})` } : base;
@@ -120,7 +130,8 @@ export function project(base: Place, start: number, offset: number, width: numbe
 }
 
 export function index(base: Place, type: Layout, i: string | number): Place {
-  if (!type.element || !type.stride || type.count === undefined) throw new Error('Expected an indexable value');
+  if (!type.element || !type.stride || type.count === undefined)
+    throw new Error('Expected an indexable value');
   const width = type.element.width;
   if (typeof i === 'number') return project(base, i * width, i * type.stride, width);
   if (base.kind === 'array' || base.kind === 'buffer') {
@@ -128,18 +139,24 @@ export function index(base: Place, type: Layout, i: string | number): Place {
     return { ...base, offset: `(${base.offset} + ${i} * ${stride})` };
   }
   return {
-    kind: 'choice', index: i,
+    kind: 'choice',
+    index: i,
     choices: Array.from({ length: type.count }, (_, n) => index(base, type, n)),
   };
 }
 
-function format(scalar: Scalar) {
+export function format(scalar: Scalar) {
   switch (scalar) {
-    case ir.f16: return 'Float16';
-    case ir.f32: return 'Float32';
-    case ir.i32: return 'Int32';
-    case ir.u32: return 'Uint32';
-    default: throw new Error('Buffer members must be host-shareable');
+    case ir.f16:
+      return 'Float16';
+    case ir.f32:
+      return 'Float32';
+    case ir.i32:
+      return 'Int32';
+    case ir.u32:
+      return 'Uint32';
+    default:
+      throw new Error('Buffer members must be host-shareable');
   }
 }
 
@@ -147,9 +164,9 @@ function format(scalar: Scalar) {
 // already been evaluated, even when multiple lanes alias the same variable.
 function access(place: Place, scalar: Scalar, value?: string): string {
   if (place.kind === 'choice') {
-    return place.choices.map(p => access(p, scalar, value)).reduceRight(
-      (rest, expr, i) => `(${place.index} === ${i} ? ${expr} : ${rest})`,
-    );
+    return place.choices
+      .map((p) => access(p, scalar, value))
+      .reduceRight((rest, expr, i) => `(${place.index} === ${i} ? ${expr} : ${rest})`);
   }
   if (place.kind === 'buffer') {
     const method = value === undefined ? 'get' : 'set';
@@ -163,8 +180,12 @@ function access(place: Place, scalar: Scalar, value?: string): string {
 export function accessLanes(place: Place, type: Layout, values?: string[]): string[] {
   if (type.scalar) return [access(place, type.scalar, values?.[0])];
   if (type.fields) {
-    return type.fields.flatMap(f =>
-      accessLanes(project(place, f.start, f.offset, f.type.width), f.type, values?.slice(f.start, f.start + f.type.width)),
+    return type.fields.flatMap((f) =>
+      accessLanes(
+        project(place, f.start, f.offset, f.type.width),
+        f.type,
+        values?.slice(f.start, f.start + f.type.width),
+      ),
     );
   }
   const element = type.element;
@@ -180,9 +201,12 @@ export function accessLanes(place: Place, type: Layout, values?: string[]): stri
 export function unpack(type: ir.TypeNode, arg: string): string[] {
   if (typeof type === 'object') {
     switch (type[0]) {
-      case ir.intrinsicTypeKind: return unpack(type[1], arg);
-      case ir.structKind: return type[2].flatMap(([name, t]) => unpack(t, `${arg}[${JSON.stringify(name)}]`));
-      case ir.arrayKind: return Array.from({ length: type[2] }, (_, i) => unpack(type[1], `${arg}[${i}]`)).flat();
+      case ir.intrinsicTypeKind:
+        return unpack(type[1], arg);
+      case ir.structKind:
+        return type[2].flatMap(([name, t]) => unpack(t, `${arg}[${JSON.stringify(name)}]`));
+      case ir.arrayKind:
+        return Array.from({ length: type[2] }, (_, i) => unpack(type[1], `${arg}[${i}]`)).flat();
     }
   }
   if (ir.isScalarType(type) || typeof type === 'number') return [arg];
@@ -192,12 +216,16 @@ export function unpack(type: ir.TypeNode, arg: string): string[] {
 export function pack(type: ir.TypeNode, values: string[], typed: boolean): string {
   if (typeof type === 'object') {
     switch (type[0]) {
-      case ir.intrinsicTypeKind: return pack(type[1], values, typed);
+      case ir.intrinsicTypeKind:
+        return pack(type[1], values, typed);
       case ir.structKind: {
-        const fields = type[2].map(([name, t]) => `[${JSON.stringify(name)}]: ${pack(t, values, typed)}`);
+        const fields = type[2].map(
+          ([name, t]) => `[${JSON.stringify(name)}]: ${pack(t, values, typed)}`,
+        );
         return `{${fields.join(', ')}}`;
       }
-      case ir.arrayKind: return `[${Array.from({ length: type[2] }, () => pack(type[1], values, typed)).join(', ')}]`;
+      case ir.arrayKind:
+        return `[${Array.from({ length: type[2] }, () => pack(type[1], values, typed)).join(', ')}]`;
     }
   }
   if (typeof type === 'number') return at(values.splice(0, 1));

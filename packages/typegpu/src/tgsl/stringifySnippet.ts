@@ -83,8 +83,7 @@ export function describeNode(node: wgsir.Node): string {
     }
     case wgsir.callKind: {
       const [, , callee, args] = node as wgsir.CallNode;
-      const name =
-        callee[0] === wgsir.externalNameKind ? callee[1] : (callee[2] ?? '<unnamed>');
+      const name = callee[0] === wgsir.externalNameKind ? callee[1] : (callee[2] ?? '<unnamed>');
       return `${name}(${describeArgs(args)})`;
     }
     case wgsir.builtinCallKind: {

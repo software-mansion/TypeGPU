@@ -67,7 +67,9 @@ export function concrete(t: Type): Type {
 // type here. For instance, converting the operands of 3 / 2 to f32 would
 // change the result. Never rewrite a declaration shared by other references.
 export function convert(expr: ir.Expr, to: Type): ir.Expr {
+  if (expr[1] === to) return expr;
   const b = basis(to);
+  if (b === ir.bool) return expr;
   if (
     expr[0] === ir.literalKind &&
     (ir.isScalarType(b) || b === ir.abstractFloat) &&
@@ -97,8 +99,8 @@ function shared(a: Type, b: Type): Type {
 
 export function infer(args: ir.Expr[], float = false, count = args.length): Type {
   let type: Type = float ? ir.abstractFloat : ir.abstractInt;
-  for (let i = 0; i < count; i++) type = shared(type, basis(args[i]![1]));
-  for (let i = 0; i < count; i++) args[i] = convert(args[i]!, type);
+  for (let i = 0; i < count; i++) type = shared(type, basis((args[i] as ir.Expr)[1]));
+  for (let i = 0; i < count; i++) args[i] = convert(args[i] as ir.Expr, type);
   return type;
 }
 
@@ -185,19 +187,30 @@ export function index(obj: ir.Expr, at: ir.Expr): ir.IndexNode {
 // Fold common integer counts. Keep the expression for overrides, calls,
 // and cases where JavaScript arithmetic would lose information.
 export function integer(expr: ir.Expr): number | undefined {
+  return fold(expr);
+}
+
+function fold(expr: ir.Expr, values?: Map<ir.Expr, number | undefined>): number | undefined {
   switch (expr[0]) {
     case ir.globalConstKind:
-    case ir.constKind:
-      return integer(expr[3]);
+    case ir.constKind: {
+      // Reusing a constant twice at each step must not double the work.
+      values ??= new Map();
+      if (values.has(expr)) return values.get(expr);
+      values.set(expr, undefined);
+      const value = fold(expr[3], values);
+      values.set(expr, value);
+      return value;
+    }
     case ir.literalKind:
       return typeof expr[2] === 'number' && Number.isSafeInteger(expr[2]) ? expr[2] : undefined;
     case ir.unaryKind: {
-      const n = integer(expr[3]);
+      const n = fold(expr[3], values);
       return n !== undefined && expr[2] === '-' ? -n : undefined;
     }
     case ir.binaryKind: {
-      const a = integer(expr[3]);
-      const b = integer(expr[4]);
+      const a = fold(expr[3], values);
+      const b = fold(expr[4], values);
       if (a === undefined || b === undefined) return undefined;
       let n: number;
       switch (expr[2]) {

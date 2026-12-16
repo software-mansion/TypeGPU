@@ -587,7 +587,7 @@ describe('flattenWgsl', () => {
           let c = vec3f(a, 1f, 2f);
           let neg = -(a);
           let not = !((a > 0f));
-          let inv = ~(1u);
+          let inv = ~1u;
           let sum = ((a + 1f) * a);
           let logic = ((a > 0f) && (a < 1f));
           let either = ((a == 0f) || (a != 1f));
@@ -682,6 +682,7 @@ describe('flattenWgsl', () => {
           block(y),
           block(),
           [W.commentKind, 'a comment'],
+          W.blankLineStmt,
           [W.useKind, rawFn],
           [W.rawStmtKind, ['rawFn(', x, ');']],
           [
@@ -689,14 +690,16 @@ describe('flattenWgsl', () => {
             x,
             [
               [[u(0), u(1)], block(assign(x, u(1)), W.breakStmt)],
-              [[u(2)], block()],
+              // Statements that emit nothing still take up a line in cases
+              [[u(2)], block([W.useKind, rawFn])],
+              [[undefined], block()],
             ],
           ],
           [
             W.switchKind,
             n,
             [
-              [[u(0)], block(W.breakStmt)],
+              [[u(0)], block()],
               [[undefined, u(1)], block(assign(x, u(2)))],
             ],
           ],
@@ -761,10 +764,12 @@ describe('flattenWgsl', () => {
             let y = x;
           }
           // a comment
+
           rawFn(x);
           switch x {
             case 0u, 1u: {
               x = 1u;
+              break;
             }
             case 2u: {
 
@@ -989,6 +994,48 @@ describe('flattenWgsl', () => {
           let mesh = (&mesh_1);
           let local = (&scratch);
           fill((&packet));
+        }"
+      `);
+    });
+
+    it('defers references to globals in every operation that combines operands', () => {
+      const vec3i: W.VectorTypeNode = [W.vec3Kind, W.i32];
+      const getter = (name: string) =>
+        fn(name, [], [[W.returnKind, lit(W.i32, 0)]], { returnType: W.i32 });
+      const [getA, getB, getC] = [getter('getA'), getter('getB'), getter('getC')];
+      const source = globalConst(vec3i, 'source', [W.constructKind, vec3i, []]);
+      const k = globalConst(W.i32, 'k', lit(W.i32, 1));
+      const m = globalConst(W.i32, 'm', lit(W.i32, 2));
+      const main = fn(
+        'main',
+        [],
+        [
+          let_(W.i32, 'el', [
+            W.indexKind,
+            W.i32,
+            [W.swizzleKind, vec3i, source, 'zyx'],
+            call(getA, [], W.i32),
+          ]),
+          let_(W.i32, 'sum', bin('+', k, call(getB, [], W.i32), W.i32)),
+          let_(W.i32, 'mx', [W.builtinCallKind, W.i32, 'max', [m, call(getC, [], W.i32)]]),
+        ],
+      );
+
+      const result = flattenWgsl({ roots: [main], enables: [] }, createFlattenState('strict'));
+      expect(result.declarations.map((d) => d.name)).toStrictEqual([
+        'getA',
+        'source',
+        'getB',
+        'k',
+        'getC',
+        'm',
+        'main',
+      ]);
+      expect(result.declarations.at(-1)?.code).toMatchInlineSnapshot(`
+        "fn main() {
+          let el = source.zyx[getA()];
+          let sum = (k + getB());
+          let mx = max(m, getC());
         }"
       `);
     });

@@ -14,7 +14,7 @@ export function parseRawDecl(node: ir.RawDecl, scope?: Scope): ir.GlobalDecl {
   const parser = new Parser(node[3], scope);
   const module = parser.module();
   if (module.roots.length !== 1 || module.enables.length) parser.error('one declaration');
-  return module.roots[0]!;
+  return module.roots[0] as ir.GlobalDecl;
 }
 
 export function parseRawExpr(node: ir.RawExprNode, scope?: Scope): ir.Expr {
@@ -26,7 +26,9 @@ export function parseRawExpr(node: ir.RawExprNode, scope?: Scope): ir.Expr {
     node[1] !== ir.voidType &&
     (expression[0] === ir.externalValueKind || expression[0] === ir.callKind)
   ) {
-    return Object.assign([...expression], { 1: node[1] }) as unknown as ir.Expr;
+    return expression[0] === ir.externalValueKind
+      ? [ir.externalValueKind, node[1], expression[2]]
+      : [ir.callKind, node[1], expression[2], expression[3]];
   }
   return convert(expression, node[1]);
 }
@@ -38,7 +40,7 @@ export function parseRawStmt(node: ir.RawStmtNode, scope?: Scope): ir.Stmt {
   const out: ir.Stmt[] = [];
   parser.statements(out);
   parser.expect('');
-  return out.length === 1 ? out[0]! : [ir.blockKind, out];
+  return out.length === 1 ? (out[0] as ir.Stmt) : [ir.blockKind, out];
 }
 
 /**
@@ -50,7 +52,7 @@ export function lowerRaw(module: ir.Module): ir.Module {
   const copies = new Map<unknown, unknown>();
   const redirects = new Map<unknown, unknown>();
   const enables = [...module.enables];
-  const extra: ir.GlobalDecl[] = [];
+  const extra = new Map<ir.GlobalDecl, readonly ir.GlobalDecl[]>();
 
   function visit(value: unknown): unknown {
     if (!Array.isArray(value)) return value;
@@ -67,12 +69,22 @@ export function lowerRaw(module: ir.Module): ir.Module {
         const parser = new Parser(visit(node[3]) as ir.RawParts);
         const unit = parser.module();
         enables.push(...unit.enables);
-        if (!unit.roots.length || (unit.roots.length > 1 && node[3].includes(node))) {
+        if (unit.roots.length !== 1 && node[3].includes(node)) {
           parser.error('a declaration');
         }
-        parsed = unit.roots[0]!;
-        extra.push(...unit.roots.slice(1));
+        if (!unit.roots.length) {
+          copies.set(value, undefined);
+          return undefined;
+        }
+        parsed = unit.roots[0] as ir.GlobalDecl;
+        if (unit.roots.length > 1) extra.set(parsed, unit.roots.slice(1));
         break;
+      }
+      case ir.useKind: {
+        const decl = visit(value[1]) as ir.GlobalDecl | undefined;
+        if (decl) copy.push(ir.useKind, decl);
+        else copy.push(ir.blockKind, []);
+        return copy;
       }
       case ir.rawExprKind:
         parsed = parseRawExpr([
@@ -93,9 +105,19 @@ export function lowerRaw(module: ir.Module): ir.Module {
     return parsed;
   }
 
-  const roots = module.roots.map((root) => visit(root) as ir.GlobalDecl);
+  const roots: ir.GlobalDecl[] = [];
+  for (const root of module.roots) {
+    const decl = visit(root) as ir.GlobalDecl | undefined;
+    if (!decl) continue;
+    roots.push(decl);
+    const rest = extra.get(decl);
+    if (rest) {
+      roots.push(...rest);
+      extra.delete(decl);
+    }
+  }
   const template = visit(module.template) as ir.RawParts | undefined;
-  roots.push(...extra);
+  for (const rest of extra.values()) roots.push(...rest);
 
   // Back edges in mutually recursive declarations may still point at an
   // unfinished shell. Patch just the copies, never the input graph.

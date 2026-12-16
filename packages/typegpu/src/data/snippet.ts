@@ -139,25 +139,27 @@ class SnippetImpl implements Snippet {
   readonly dataType: BaseData | UnknownData;
   readonly origin: Origin;
   readonly possibleSideEffects: boolean;
-  /**
-   * IR nodes are plain tuples and numbers, so they can't be told apart from comptime-known
-   * JS values by looking at the value alone.
-   */
-  readonly resolved: boolean;
 
   constructor(
     value: unknown,
     dataType: BaseData | UnknownData,
     origin: Origin,
     possibleSideEffects: boolean,
-    resolved: boolean,
   ) {
     this.value = value;
     this.dataType = dataType;
     this.origin = origin;
     this.possibleSideEffects = possibleSideEffects;
-    this.resolved = resolved;
   }
+}
+
+/**
+ * IR nodes are plain tuples and numbers, so they can't be told apart from comptime-known
+ * JS values by looking at the value alone. The class of the snippet is what tells them apart.
+ */
+class ResolvedSnippetImpl extends SnippetImpl {
+  declare readonly value: wgsir.Node;
+  declare readonly dataType: BaseData;
 }
 
 export function isSnippet(value: unknown): value is Snippet {
@@ -172,7 +174,7 @@ export function isSnippetNumeric(snippet: Snippet) {
  * Whether the snippet's value is IR (see {@link rsnip}), as opposed to a JS value.
  */
 export function isResolved(snippet: Snippet): snippet is ResolvedSnippet {
-  return (snippet as SnippetImpl).resolved;
+  return snippet instanceof ResolvedSnippetImpl;
 }
 
 /**
@@ -197,7 +199,6 @@ export function snip(
     undecorate(dataType as BaseData),
     origin,
     possibleSideEffects,
-    /* resolved */ false,
   );
 }
 
@@ -217,7 +218,7 @@ export function rsnip(
   if (typeof node === 'object' && node[0] === wgsir.rawExprKind && node[1] === undefined) {
     (node as unknown as [number, wgsir.TypeNode | undefined])[1] = wgsir.nodeOf(type);
   }
-  return new SnippetImpl(node, type, origin, possibleSideEffects, /* resolved */ true) as ResolvedSnippet;
+  return new ResolvedSnippetImpl(node, type, origin, possibleSideEffects);
 }
 
 export function withDataType(
@@ -226,12 +227,11 @@ export function withDataType(
 ): ResolvedSnippet;
 export function withDataType(dataType: BaseData | UnknownData, snippet: Snippet): Snippet;
 export function withDataType(dataType: BaseData | UnknownData, snippet: Snippet): Snippet {
-  return new SnippetImpl(
+  return new (snippet.constructor as typeof SnippetImpl)(
     snippet.value,
     dataType,
     snippet.origin,
     snippet.possibleSideEffects,
-    (snippet as SnippetImpl).resolved,
   );
 }
 
@@ -240,26 +240,19 @@ export function withDataType(dataType: BaseData | UnknownData, snippet: Snippet)
  * remaining properties taken from `snippet`.
  */
 export function withValue(value: unknown, snippet: Snippet): Snippet {
-  return new SnippetImpl(
-    value,
-    snippet.dataType,
-    snippet.origin,
-    snippet.possibleSideEffects,
-    /* resolved */ false,
-  );
+  return new SnippetImpl(value, snippet.dataType, snippet.origin, snippet.possibleSideEffects);
 }
 
 /**
  * @returns a resolved snippet holding `node`, with the remaining properties taken from `snippet`.
  */
 export function withNode(node: wgsir.Node, snippet: Snippet): ResolvedSnippet {
-  return new SnippetImpl(
+  return new ResolvedSnippetImpl(
     node,
-    snippet.dataType,
+    snippet.dataType as BaseData,
     snippet.origin,
     snippet.possibleSideEffects,
-    /* resolved */ true,
-  ) as ResolvedSnippet;
+  );
 }
 
 export function withSideEffects(
@@ -268,12 +261,11 @@ export function withSideEffects(
 ): ResolvedSnippet;
 export function withSideEffects(possibleSideEffects: boolean, snippet: Snippet): Snippet;
 export function withSideEffects(possibleSideEffects: boolean, snippet: Snippet): Snippet {
-  return new SnippetImpl(
+  return new (snippet.constructor as typeof SnippetImpl)(
     snippet.value,
     snippet.dataType,
     snippet.origin,
     possibleSideEffects,
-    (snippet as SnippetImpl).resolved,
   );
 }
 

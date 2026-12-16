@@ -39,12 +39,7 @@ import { powOperator } from '../std/numeric.ts';
 import { add, div, mul, neg, sub } from '../std/operators.ts';
 import { eq, ne, lt, le, gt, ge, not } from '../std/boolean.ts';
 
-import {
-  asComptime,
-  isConstant,
-  isGPUCallable,
-  type ResolutionCtx,
-} from '../types.ts';
+import { asComptime, isConstant, isGPUCallable, type ResolutionCtx } from '../types.ts';
 import { convertStructValues, convertToCommonType, tryConvertSnippet } from './conversion.ts';
 import {
   ArrayExpression,
@@ -1394,13 +1389,7 @@ The generated shader will evaluate them in declaration order.`,
       // Assignments are statements in WGSL, so the statement generator uses this node as is
       exprType === NODE.assignmentExpr
         ? [wgsir.assignKind, wgslOp as wgsir.AssignmentOperator, lhsNode, rhsNode]
-        : [
-            wgsir.binaryKind,
-            typeNodeOf(type),
-            wgslOp as wgsir.BinaryOperator,
-            lhsNode,
-            rhsNode,
-          ],
+        : [wgsir.binaryKind, typeNodeOf(type), wgslOp as wgsir.BinaryOperator, lhsNode, rhsNode],
       type as wgsl.BaseData,
       // Result of an operation, so not a reference to anything
       /* origin */ 'runtime',
@@ -2192,12 +2181,7 @@ ${stringifyNode(statement)}`);
     }
 
     const expr = this._expression(statement);
-    if (
-      expr.value === undefined ||
-      expr.value === null ||
-      // Nothing to execute at runtime
-      (!expr.possibleSideEffects && asComptime(expr) !== undefined)
-    ) {
+    if (expr.value === undefined || expr.value === null) {
       return { nodes: [], definesInNearestScope: false };
     }
     return {

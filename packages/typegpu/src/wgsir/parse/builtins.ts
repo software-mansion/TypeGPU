@@ -6,7 +6,7 @@ import { basis, concrete, infer, shape, unwrap, vector, rows } from './types.ts'
 const groups = {
   same: 'abs clamp max min sign select',
   first:
-    'countLeadingZeros countOneBits countTrailingZeros extractBits firstLeadingBit firstTrailingBit insertBits reverseBits dpdx dpdxCoarse dpdxFine dpdy dpdyCoarse dpdyFine fwidth fwidthCoarse fwidthFine subgroupAdd subgroupExclusiveAdd subgroupInclusiveAdd subgroupAnd subgroupBroadcast subgroupBroadcastFirst subgroupMax subgroupMin subgroupMul subgroupExclusiveMul subgroupInclusiveMul subgroupOr subgroupShuffle subgroupShuffleDown subgroupShuffleUp subgroupShuffleXor subgroupXor quadBroadcast quadSwapDiagonal quadSwapX quadSwapY',
+    'countLeadingZeros countOneBits countTrailingZeros extractBits firstLeadingBit firstTrailingBit insertBits reverseBits subgroupAdd subgroupExclusiveAdd subgroupInclusiveAdd subgroupAnd subgroupBroadcast subgroupBroadcastFirst subgroupMax subgroupMin subgroupMul subgroupExclusiveMul subgroupInclusiveMul subgroupOr subgroupShuffle subgroupShuffleDown subgroupShuffleUp subgroupShuffleXor subgroupXor quadBroadcast quadSwapDiagonal quadSwapX quadSwapY',
   float:
     'acos acosh asin asinh atan atanh atan2 ceil cos cosh cross degrees exp exp2 faceForward floor fma fract inverseSqrt ldexp log log2 mix normalize pow radians reflect refract round saturate sin sinh smoothstep sqrt step tan tanh trunc',
   scalar: 'determinant distance dot length',
@@ -20,7 +20,8 @@ const groups = {
   vec2f: 'unpack2x16snorm unpack2x16unorm unpack2x16float',
   vec4f: 'unpack4x8snorm unpack4x8unorm',
   vec4u: 'unpack4xU8 subgroupBallot',
-  special: 'unpack4xI8 dot4I8Packed transpose textureDimensions modf frexp quantizeToF16',
+  f32: 'dpdx dpdxCoarse dpdxFine dpdy dpdyCoarse dpdyFine fwidth fwidthCoarse fwidthFine quantizeToF16',
+  special: 'unpack4xI8 dot4I8Packed transpose textureDimensions modf frexp',
 };
 
 type Rule = keyof typeof groups;
@@ -63,13 +64,16 @@ function sample(name: string, args: ir.Expr[]): ir.TypeNode {
 
 export function builtin(name: string, args: ir.Expr[]): ir.TypeNode | undefined {
   const t = args[0]?.[1] ?? ir.voidType;
-  switch (lookup(name)) {
+  const rule = lookup(name);
+  switch (rule) {
     case 'u32':
       return ir.u32;
     case 'bool':
       return ir.bool;
     case 'void':
       return ir.voidType;
+    case 'f32':
+      return ir.isVectorType(t) ? shape(t[0], ir.f32) : ir.f32;
     case 'vec2f':
       return [ir.vec2Kind, ir.f32];
     case 'vec4f':
@@ -103,7 +107,7 @@ export function builtin(name: string, args: ir.Expr[]): ir.TypeNode | undefined 
     case 'float': {
       if (t === ir.voidType || t === ir.bool) return t;
       const count = name === 'ldexp' ? 1 : name === 'select' ? 2 : args.length;
-      const base = infer(args, lookup(name) === 'float', Math.min(count, args.length));
+      const base = infer(args, rule === 'float', Math.min(count, args.length));
       return ir.isVectorType(t) ? shape(t[0], base) : base;
     }
     case 'special':
@@ -112,8 +116,6 @@ export function builtin(name: string, args: ir.Expr[]): ir.TypeNode | undefined 
           return ir.i32;
         case 'unpack4xI8':
           return [ir.vec4Kind, ir.i32];
-        case 'quantizeToF16':
-          return ir.isVectorType(t) ? shape(t[0], ir.f32) : ir.f32;
         case 'textureDimensions': {
           const k = ir.kindOf(t);
           if (k === ir.texture1dKind || k === ir.textureStorage1dKind) return ir.u32;

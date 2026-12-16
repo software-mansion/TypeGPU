@@ -365,13 +365,19 @@ function attributes(attribs: readonly wgsir.AttributeNode[], fl: WgslFlattener):
 
 /**
  * The single-pass generator resolved most expressions on the spot, but references to global
- * values (and pointers to them) stayed unresolved until the enclosing call, constructor or local
- * declaration was put together, which named the callee (or the constructed type, or the local)
- * first. Mirroring that keeps the names, and the order of declarations, the same.
+ * values (and pointers to them) stayed unresolved until the enclosing expression or declaration
+ * was put together. So whenever operands are combined, the ones that aren't deferred come first,
+ * then the callee of a call (or the constructed type, or the name of a local declaration), and
+ * the deferred ones last. Mirroring that keeps the names, and the order of declarations, the same.
  */
 function isDeferred(expr: wgsir.Expr): boolean {
   let node = expr;
-  while (node[0] === wgsir.addressOfKind || node[0] === wgsir.derefKind) {
+  // Swizzles were kept as objects until used, pointers were too
+  while (
+    node[0] === wgsir.swizzleKind ||
+    node[0] === wgsir.addressOfKind ||
+    node[0] === wgsir.derefKind
+  ) {
     node = node[2] as wgsir.Expr;
   }
   const kind = node[0];
@@ -608,23 +614,13 @@ class WgslFlattener {
     }
 
     const statements = decl[4][1];
-    let body = '';
-    for (let i = 0; i < statements.length; i++) {
-      const statement = statements[i] as wgsir.Stmt;
-      // A trailing `return;` in the function body is redundant
-      if (
-        i === statements.length - 1 &&
-        typeof statement === 'object' &&
-        statement[0] === wgsir.returnKind &&
-        statement[1] === undefined
-      ) {
-        break;
-      }
-      const line = this.#stmt(statement, 1);
-      if (line !== '') {
-        body += `${line}\n`;
-      }
-    }
+    const last = statements[statements.length - 1];
+    // A trailing `return;` in the function body is redundant
+    const end =
+      typeof last === 'object' && last[0] === wgsir.returnKind && last[1] === undefined
+        ? statements.length - 1
+        : statements.length;
+    const body = this.#lines(statements, 1, end);
 
     let paramList = '';
     for (let i = 0; i < params.length; i++) {
@@ -651,9 +647,10 @@ class WgslFlattener {
     return body === '' ? '' : `{\n${body}${indent(depth)}}`;
   }
 
-  #lines(statements: readonly wgsir.Stmt[], depth: number): string {
+  #lines(statements: readonly wgsir.Stmt[], depth: number, end = statements.length): string {
     let body = '';
-    for (const statement of statements) {
+    for (let i = 0; i < end; i++) {
+      const statement = statements[i] as wgsir.Stmt;
       if (statement === wgsir.blankLineStmt) {
         body += '\n';
         continue;
@@ -717,8 +714,17 @@ class WgslFlattener {
       }
 
       case wgsir.assignKind: {
-        const lhs = statement[2] === undefined ? '_' : this.expr(statement[2]);
-        return `${pre}${lhs} ${statement[1]} ${this.expr(statement[3])};`;
+        const target = statement[2];
+        const value = statement[3];
+        if (target === undefined) {
+          return `${pre}_ ${statement[1]} ${this.expr(value)};`;
+        }
+        if (isDeferred(target) && !isDeferred(value)) {
+          const valueCode = this.expr(value);
+          return `${pre}${this.expr(target)} ${statement[1]} ${valueCode};`;
+        }
+        const targetCode = this.expr(target);
+        return `${pre}${targetCode} ${statement[1]} ${this.expr(value)};`;
       }
 
       case wgsir.incrementKind:
@@ -826,11 +832,9 @@ class WgslFlattener {
     const selectorCode = isDeferred(selector) ? undefined : this.expr(selector);
 
     const tests: (string | undefined)[] = [];
-    let hasDefault = false;
     for (const [caseSelectors] of clauses) {
       for (const caseSelector of caseSelectors) {
         if (caseSelector === undefined) {
-          hasDefault = true;
           tests.push('default');
         } else {
           tests.push(isDeferred(caseSelector) ? undefined : this.expr(caseSelector));
@@ -842,13 +846,9 @@ class WgslFlattener {
     for (const [, block] of clauses) {
       const mark = this.#openLocals.length;
       const statements = block[1];
-      // WGSL cases don't fall through, so a trailing `break;` is redundant
-      const end =
-        statements[statements.length - 1] === wgsir.breakStmt
-          ? statements.length - 1
-          : statements.length;
       let body = '';
-      for (let i = 0; i < end; i++) {
+      // Unlike in blocks, statements that emit nothing still take up a line
+      for (let i = 0; i < statements.length; i++) {
         body += `${i === 0 ? '' : '\n'}${this.#stmt(statements[i] as wgsir.Stmt, depth + 2)}`;
       }
       bodies.push(body);
@@ -865,10 +865,6 @@ class WgslFlattener {
         testList += testList === '' ? test : `, ${test}`;
       }
       code += `${i === 0 ? '' : '\n'}${casePre}case ${testList}: {\n${bodies[i]}\n${casePre}}`;
-    }
-    if (!hasDefault) {
-      // WGSL requires a default clause
-      code += `${code === '' ? '' : '\n'}${casePre}case default: {\n\n${casePre}}`;
     }
 
     return `${pre}switch ${selectorCode ?? this.expr(selector)} {\n${code}\n${pre}}`;
@@ -887,28 +883,41 @@ class WgslFlattener {
         return this.#withArgs(expr[1], expr[2]);
 
       case wgsir.unaryKind:
-        return `${expr[2]}(${this.expr(expr[3])})`;
+        // `-` and `!` used to be std functions, `~` was the only operator printed as is
+        return expr[2] === '~' ? `~${this.expr(expr[3])}` : `${expr[2]}(${this.expr(expr[3])})`;
 
       case wgsir.binaryKind: {
         const op = expr[2];
-        const lhs = this.expr(expr[3]);
-        const rhs = this.expr(expr[4]);
+        let lhs: string;
+        let rhs: string;
+        if (isDeferred(expr[3]) && !isDeferred(expr[4])) {
+          rhs = this.expr(expr[4]);
+          lhs = this.expr(expr[3]);
+        } else {
+          lhs = this.expr(expr[3]);
+          rhs = this.expr(expr[4]);
+        }
         return expr[5] === true ? `${lhs} ${op} ${rhs}` : `(${lhs} ${op} ${rhs})`;
       }
 
       case wgsir.callKind:
         return this.#withArgs(expr[2], expr[3]);
 
-      case wgsir.builtinCallKind: {
-        const name = expr[2] === 'bitcast' ? `bitcast<${typeName(expr[1], this)}>` : expr[2];
-        return `${name}(${this.#list(expr[3])})`;
-      }
+      case wgsir.builtinCallKind:
+        return this.#withArgs(
+          expr[2] === 'bitcast' ? `bitcast<${typeName(expr[1], this)}>` : expr[2],
+          expr[3],
+        );
 
       case wgsir.memberKind:
       case wgsir.swizzleKind:
         return `${this.expr(expr[2])}.${expr[3]}`;
 
       case wgsir.indexKind: {
+        if (isDeferred(expr[2]) && !isDeferred(expr[3])) {
+          const index = this.expr(expr[3]);
+          return `${this.expr(expr[2])}[${index}]`;
+        }
         const object = this.expr(expr[2]);
         return `${object}[${this.expr(expr[3])}]`;
       }
@@ -957,7 +966,10 @@ class WgslFlattener {
   }
 
   /** The callee (or constructed type) of a call, after the arguments that aren't deferred */
-  #head(head: wgsir.CallNode[2] | wgsir.TypeNode): string {
+  #head(head: wgsir.CallNode[2] | wgsir.TypeNode | string): string {
+    if (typeof head === 'string') {
+      return head;
+    }
     if (typeof head === 'object') {
       if (head[0] === wgsir.fnKind || head[0] === wgsir.rawDeclKind) {
         return this.nameOf(head as wgsir.FnDecl | wgsir.RawDecl);
@@ -970,7 +982,10 @@ class WgslFlattener {
   }
 
   /** `head(args)`, see `isDeferred` for the order */
-  #withArgs(head: wgsir.CallNode[2] | wgsir.TypeNode, args: readonly wgsir.Expr[]): string {
+  #withArgs(
+    head: wgsir.CallNode[2] | wgsir.TypeNode | string,
+    args: readonly wgsir.Expr[],
+  ): string {
     let deferred = false;
     for (const arg of args) {
       if (isDeferred(arg)) {

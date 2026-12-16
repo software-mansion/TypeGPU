@@ -1,6 +1,6 @@
 import { describe, expect, vi } from 'vitest';
 import { tgpu, d } from 'typegpu';
-import { snip, makeResolvable, makeDereferenceable } from 'typegpu/~internal';
+import { snip, makeResolvable, makeDereferenceable, wgsir } from 'typegpu/~internal';
 import { it } from 'typegpu-testing-utility';
 
 describe('makeDereferenceable', () => {
@@ -17,9 +17,14 @@ describe('makeDereferenceable', () => {
           resolve(ctx) {
             spy();
 
-            const name = ctx.makeUniqueIdentifier('intensity', 'global');
-            ctx.addDeclaration(`@group(0) @binding(0) var<uniform> ${name}: f32;`);
-            return snip(name, d.f32, /* origin */ 'uniform');
+            return ctx.gen.declareGlobalVar({
+              scope: 'uniform',
+              nameHint: 'intensity',
+              dataType: d.f32,
+              init: undefined,
+              group: [wgsir.groupKind, 0],
+              binding: 0,
+            });
           },
         },
       ),

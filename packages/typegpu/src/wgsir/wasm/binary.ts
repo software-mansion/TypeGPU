@@ -1,6 +1,12 @@
 // A Code fragment is a sequence of instructions in execution order. Expressions
 // leave one scalar on the operand stack. Statements leave the stack unchanged.
 export type Code = number[];
+export function required<T>(value: T | undefined): T {
+  if (value === undefined)
+    throw new Error('Missing operand or layout information in Wasm lowering');
+  return value;
+}
+
 export const I32 = 0x7f;
 export const F32 = 0x7d;
 export const F64 = 0x7c;
@@ -35,8 +41,11 @@ export function f(n: number): Code {
 export const get = (index: number): Code => [0x20, ...u(index)];
 export const set = (index: number): Code => [0x21, ...u(index)];
 export const choose = (cond: Code, yes: Code, no: Code): Code => [...yes, ...no, ...cond, 0x1b];
-export const mem = (opcode: number, offset = 0, alignment = 2): Code =>
-  [opcode, alignment, ...u(offset)];
+export const mem = (opcode: number, offset = 0, alignment = 2): Code => [
+  opcode,
+  alignment,
+  ...u(offset),
+];
 
 function sized(bytes: Code): Code {
   return [...u(bytes.length), ...bytes];
@@ -59,8 +68,8 @@ export interface Body {
 
 function body(fn: Body, imports: number): Code {
   const groups: Code[] = [];
-  for (let j = 0; j < fn.locals.length;) {
-    const type = fn.locals[j]!;
+  for (let j = 0; j < fn.locals.length; ) {
+    const type = required(fn.locals[j]);
     let count = 1;
     while (fn.locals[j + count] === type) count++;
     groups.push([...u(count), type]);
@@ -94,7 +103,7 @@ export function encode(
 ): Uint8Array<ArrayBuffer> {
   const types: Code[] = [];
   const indices = new Map<string, number>();
-  function signature({params, results}: Pick<Body, 'params' | 'results'>): Code {
+  function signature({ params, results }: Pick<Body, 'params' | 'results'>): Code {
     const type = [0x60, ...sized(params), ...sized(results)];
     const key = type.join();
     let index = indices.get(key);
@@ -105,7 +114,12 @@ export function encode(
     return u(index);
   }
   const ns = imports.length;
-  const external = imports.map(fn => [...name(fn.module), ...name(fn.field), 0, ...signature(fn)]);
+  const external = imports.map((fn) => [
+    ...name(fn.module),
+    ...name(fn.field),
+    0,
+    ...signature(fn),
+  ]);
   const defined = functions.map(signature);
   const exposed = [...exports].map(([key, index]) => [...name(key), 0, ...u(ns + index)]);
   exposed.push([...name('memory'), 2, 0], [...name('__stack'), 3, 0]);
@@ -113,7 +127,14 @@ export function encode(
   if (pages > 65536) throw new Error('Wasm memory exceeds 4 GiB');
   const section = (id: number, bytes: Code) => [id, ...sized(bytes)];
   return new Uint8Array([
-    0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+    0,
+    0x61,
+    0x73,
+    0x6d,
+    1,
+    0,
+    0,
+    0,
     ...section(1, list(types)),
     ...section(2, list(external)),
     ...section(3, list(defined)),
@@ -121,6 +142,6 @@ export function encode(
     ...section(6, [1, I32, 1, ...i(stackBase), 0x0b]),
     ...section(7, list(exposed)),
     ...(start === undefined ? [] : section(8, u(ns + start))),
-    ...section(10, list(functions.map(fn => body(fn, ns)))),
+    ...section(10, list(functions.map((fn) => body(fn, ns)))),
   ]);
 }

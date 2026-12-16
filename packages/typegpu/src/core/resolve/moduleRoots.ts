@@ -53,7 +53,7 @@ export function moduleOf(node: wgsir.Node, enables: readonly string[]): wgsir.Mo
   return template === undefined ? { roots, enables } : { roots, enables, template };
 }
 
-function isGlobalDecl(node: wgsir.IRNode): node is wgsir.GlobalDecl {
+export function isGlobalDecl(node: wgsir.IRNode): node is wgsir.GlobalDecl {
   if (typeof node !== 'object') {
     return false;
   }

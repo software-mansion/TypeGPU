@@ -83,11 +83,7 @@ describe('generationHelpers', () => {
         rsnip([wgsir.memberKind, wgsir.f32, foo, 'foo'], f32, /* origin */ 'local-def'),
       );
       expect(accessProp(target, 'bar')).toStrictEqual(
-        rsnip(
-          [wgsir.memberKind, typeNodeOf(vec3f), foo, 'bar'],
-          vec3f,
-          /* origin */ 'local-def',
-        ),
+        rsnip([wgsir.memberKind, typeNodeOf(vec3f), foo, 'bar'], vec3f, /* origin */ 'local-def'),
       );
       expect(accessProp(target, 'notfound')).toStrictEqual(undefined);
     });

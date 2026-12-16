@@ -695,9 +695,9 @@ describe('holes and graph lowering', () => {
       undefined,
       x,
     ]);
-    expect(parseRawStmt([ir.rawStmtKind, ['let a = x; _ = a;']], new Map([['x', x]]))[0]).toBe(
-      ir.blockKind,
-    );
+    expect(
+      ir.kindOf(parseRawStmt([ir.rawStmtKind, ['let a = x; _ = a;']], new Map([['x', x]]))),
+    ).toBe(ir.blockKind);
   });
 
   it('binds the declaration hole and preserves hints even for unnamed declarations', () => {
@@ -847,6 +847,58 @@ describe('syntax errors', () => {
   it('reports line and column after comments, CRLF and non-ASCII identifiers', () => {
     expect(() => parseWgsl('fn f() {\r\n  // ᚠ\r\n  let 𐐀 = ;\r\n}')).toThrow(
       'WGSL 3:11: expected',
+    );
+  });
+});
+
+describe('integration cases', () => {
+  it('round-trips diagnostics, aliases, expression-sized arrays and external values', () => {
+    const module = parseWgsl(`
+      requires pointer_composite_access;
+      diagnostic(off, derivative_uniformity);
+      alias Color = vec4f;
+      const lanes = 4;
+      const_assert lanes > 1;
+      @id(9) override width: u32 = 8u;
+      var<workgroup> samples: array<f32, width>;
+      @compute @workgroup_size(width)
+      fn worker() {
+        const_assert lanes == 4;
+        @diagnostic(off, derivative_uniformity) if externalFlag { samples[0] = 1f; }
+      }
+    `);
+    const { code } = flattenWgsl(module, createFlattenState('strict'));
+    expect(parseWgsl(code)).toStrictEqual(module);
+  });
+
+  it('preserves local annotations on whole integer expressions through flattening', () => {
+    const module = parseWgsl('fn half() -> f32 { let x: f32 = 3 / 2; return x; }');
+    const { code } = flattenWgsl(module, createFlattenState('strict'));
+    expect(parseWgsl(code)).toStrictEqual(module);
+    expect(code).toContain('f32((3 / 2))');
+  });
+
+  it('accepts diagnostic controls at compound-statement boundaries', () => {
+    const [branch, loop] = body(`
+      if true @diagnostic(off, derivative_uniformity) { return; }
+      loop @diagnostic(off, derivative_uniformity) {
+        continuing @diagnostic(off, derivative_uniformity) { break if true; }
+      }
+    `);
+    expect((branch as ir.IfNode)[2][1][0]).toMatchObject({ 0: ir.attributedStmtKind });
+    expect(loop).toMatchObject({ 0: ir.attributedStmtKind, 2: { 0: ir.loopKind } });
+  });
+
+  it('retains declaration order through empty, directive-only and multiple-declaration fragments', () => {
+    const make = (text: string): ir.RawDecl => [ir.rawDeclKind, ir.voidType, undefined, [text]];
+    const roots = [
+      make('/* nothing */'),
+      make('enable f16;'),
+      make('const a=1; const b=a;'),
+      make('const c=2;'),
+    ];
+    expect(lowerRaw({ roots, enables: [] })).toStrictEqual(
+      parseWgsl('enable f16; const a=1; const b=a; const c=2;'),
     );
   });
 });

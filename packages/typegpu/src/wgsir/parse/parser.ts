@@ -71,7 +71,10 @@ function composite(name: string): ir.TypeNode | undefined {
   const suffix = name.slice(vec ? 4 : 6);
   if (!suffix) return types.shape(kind, ir.voidType);
   if (suffix === 'h' || suffix === 'f' || (vec && (suffix === 'i' || suffix === 'u'))) {
-    return types.shape(kind, suffix === 'h' ? ir.f16 : simple[suffix + '32']!);
+    return types.shape(
+      kind,
+      suffix === 'h' ? ir.f16 : (simple[suffix + '32'] as ir.ScalarTypeNode),
+    );
   }
 }
 
@@ -81,7 +84,8 @@ function declaredType(node: ir.Node): ir.TypeNode | undefined {
 }
 
 const keywords =
-  ' alias break case const const_assert continue continuing default diagnostic discard else enable false fn for if let loop override requires return struct switch true var while ';
+  'alias break case const const_assert continue continuing default diagnostic discard else enable false fn for if let loop override requires return struct switch true var while';
+let reserved: Set<string> | undefined;
 
 export class Parser {
   source: string;
@@ -97,12 +101,16 @@ export class Parser {
     this.outer = scope;
   }
 
+  get token() {
+    return this.tokens[this.pos] as Token;
+  }
+
   get text() {
-    return this.tokens[this.pos]!.text;
+    return this.token.text;
   }
 
   error(expected: string, pos = this.pos): never {
-    fail(this.source, this.tokens[pos]!.pos, expected);
+    fail(this.source, (this.tokens[pos] as Token).pos, expected);
   }
 
   take(text: string) {
@@ -115,13 +123,18 @@ export class Parser {
     if (!this.take(text)) this.error(text === '' ? 'end of input' : text === 'T>' ? '>' : text);
   }
 
+  word() {
+    if (!identifier(this.text)) this.error('identifier');
+    return (this.tokens[this.pos++] as Token).text;
+  }
+
   name() {
     const name = this.text;
     if (
       !identifier(name) ||
       name === '_' ||
       name.startsWith('__') ||
-      keywords.includes(' ' + name + ' ')
+      (reserved ??= new Set(keywords.split(' '))).has(name)
     ) {
       this.error('identifier');
     }
@@ -143,7 +156,7 @@ export class Parser {
   lookup(key: string | ir.Node): ir.Node | undefined {
     if (typeof key === 'string') {
       for (let i = this.scopes.length - 1; i >= 0; i--) {
-        const node = this.scopes[i]!.get(key);
+        const node = this.scopes[i]?.get(key);
         if (node !== undefined) return node;
       }
     }
@@ -152,7 +165,7 @@ export class Parser {
   }
 
   bind(name: string, node: ir.Node) {
-    const scope = this.scopes.at(-1)!;
+    const scope = this.scopes.at(-1) as Map<string, ir.Node>;
     if (scope.has(name)) this.error('a fresh name, got ' + name);
     scope.set(name, node);
   }
@@ -170,7 +183,7 @@ export class Parser {
         roots.push([ir.directiveKind, directive, this.diagnostic()]);
         this.expect(';');
       } else {
-        const names = this.list(';', () => this.name());
+        const names = this.list(';', () => this.word());
         if (directive === 'enable') enables.push(...names);
         else roots.push([ir.directiveKind, directive, names]);
       }
@@ -180,7 +193,7 @@ export class Parser {
       if (this.take(';')) continue;
       const start = this.pos;
       while (this.take('@')) {
-        if (!this.take('diagnostic')) this.name();
+        this.word();
         if (this.text === '(') this.skip('(', ')');
       }
       const kind = this.text;
@@ -191,7 +204,7 @@ export class Parser {
       if (kind === 'var' && this.text === '<T') this.skip('<T', 'T>');
       const entry: Global = { start, end: 0, name: undefined };
       if (kind !== 'const_assert') {
-        const hole = this.tokens[this.pos]!.node;
+        const hole = this.token.node;
         if (this.text === '$' && typeof hole === 'object' && hole[0] === ir.rawDeclKind) {
           this.pos++;
           entry.name = hole[2];
@@ -274,7 +287,7 @@ export class Parser {
       ];
       entry.decl = fn;
       this.scopes.push(new Map());
-      for (const p of params) this.bind(p[2]!, p);
+      for (const p of params) this.bind(p[2] as string, p);
       attrs.push(...this.attrs());
       this.expect('{');
       this.statements(body);
@@ -292,7 +305,7 @@ export class Parser {
         name,
         this.list('}', (): ir.StructMemberNode => {
           const a = this.attrs();
-          const field = this.name();
+          const field = this.word();
           this.expect(':');
           return [field, this.type(), a];
         }),
@@ -316,17 +329,31 @@ export class Parser {
     const [type, init] = this.initializer(keyword);
     this.expect(';');
     if (keyword === 'override') return [ir.overrideKind, type, name, init, attrs];
-    if (keyword === 'const') return [ir.globalConstKind, type, name, init!];
+    if (keyword === 'const') return [ir.globalConstKind, type, name, init as ir.Expr];
     return [ir.globalVarKind, type, name, space ?? 'handle', mode, init, attrs];
   }
 
   initializer(keyword: string): [ir.TypeNode, ir.Expr | undefined] {
     const annotated = this.take(':') ? this.type() : undefined;
     const expr = this.take('=') ? this.expression() : undefined;
-    if (!expr && (!annotated || keyword === 'let' || keyword === 'const'))
-      this.error('an initializer');
-    const t = annotated ?? (keyword === 'const' ? expr![1] : types.concrete(expr![1]));
-    return [t, expr && types.convert(expr, t)];
+    if (!expr) {
+      if (!annotated || keyword === 'let' || keyword === 'const') this.error('an initializer');
+      return [annotated, undefined];
+    }
+    const t = annotated ?? (keyword === 'const' ? expr[1] : types.concrete(expr[1]));
+    const value = types.convert(expr, t);
+    // The flattener omits local type annotations. Preserve the conversion of
+    // a whole abstract expression, e.g. let x: f32 = 3 / 2.
+    if (
+      annotated &&
+      value === expr &&
+      (keyword === 'let' || keyword === 'var' || keyword === 'const')
+    ) {
+      const base = types.basis(expr[1]);
+      if (base === ir.abstractInt || base === ir.abstractFloat)
+        return [t, [ir.constructKind, t, [expr]]];
+    }
+    return [t, value];
   }
 
   assertion(): ir.ConstAssertNode {
@@ -337,9 +364,9 @@ export class Parser {
 
   diagnostic() {
     this.expect('(');
-    const severity = this.name();
+    const severity = this.word();
     this.expect(',');
-    const rule = this.name() + (this.take('.') ? '.' + this.name() : '');
+    const rule = this.word() + (this.take('.') ? '.' + this.word() : '');
     this.take(',');
     this.expect(')');
     return [severity, rule];
@@ -348,7 +375,7 @@ export class Parser {
   attrs(): ir.AttributeNode[] {
     const result: ir.AttributeNode[] = [];
     while (this.take('@')) {
-      const name = this.take('diagnostic') ? 'diagnostic' : this.name();
+      const name = this.word();
       const kind = Object.hasOwn(attributes, name) ? attributes[name] : undefined;
       if (name === 'diagnostic') {
         result.push([ir.attributeKind, name, this.diagnostic()]);
@@ -359,16 +386,19 @@ export class Parser {
         kind === ir.invariant
       ) {
         result.push(kind);
-      } else if (name === 'must_use') {
+      } else if (name === 'must_use' || name === 'const') {
         result.push([ir.attributeKind, name, []]);
+      } else if (!kind && !['builtin', 'interpolate', 'id', 'blend_src', 'subgroup_size'].includes(name)) {
+        const args = this.take('(') ? this.list(')', () => this.expression(), true) : [];
+        result.push([ir.attributeKind, name, args]);
       } else {
         this.expect('(');
         if (name === 'builtin' || name === 'interpolate') {
-          const values = this.list(')', () => this.name());
+          const values = this.list(')', () => this.word());
           if (values.length > (name === 'builtin' ? 1 : 2)) this.error('fewer attribute arguments');
           result.push(
             name === 'builtin'
-              ? [ir.builtinKind, values[0]!]
+              ? [ir.builtinKind, values[0] as string]
               : [
                   ir.interpolateKind,
                   ...(values as [ir.InterpolationType, ir.InterpolationSampling?]),
@@ -400,9 +430,9 @@ export class Parser {
   }
 
   type(): ir.TypeNode {
-    const token = this.tokens[this.pos]!;
+    const token = this.token;
     if (this.take('$')) {
-      const node = this.lookup(token.node!);
+      const node = this.lookup(token.node as ir.Node);
       return (node !== undefined && declaredType(node)) || this.error('a type hole', this.pos - 1);
     }
     const name = this.name();
@@ -440,7 +470,7 @@ export class Parser {
     } else if (shape && typeof shape !== 'number' && shape[1] === undefined) {
       t = types.shape(shape[0], this.type());
     } else if (Object.hasOwn(textures, name)) {
-      const kind = textures[name]!;
+      const kind = textures[name] as number;
       if (kind >= ir.textureStorage1dKind) {
         const format = this.name();
         this.expect(',');
@@ -513,12 +543,12 @@ export class Parser {
       const x = this.unary();
       if (op === '&') return [ir.addressOfKind, types.pointer(x), x];
       if (op === '*') return [ir.derefKind, types.unwrap(x[1]), x];
-      return [ir.unaryKind, x[1], op, x];
+      return [ir.unaryKind, op === '!' && !ir.isVectorType(x[1]) ? ir.bool : x[1], op, x];
     }
     let x = this.primary();
     for (;;) {
       if (this.take('.')) {
-        x = types.member(x, this.name());
+        x = types.member(x, this.word());
       } else if (this.take('[')) {
         x = types.index(x, this.expression());
         this.expect(']');
@@ -527,7 +557,7 @@ export class Parser {
   }
 
   primary(): ir.Expr {
-    const token = this.tokens[this.pos]!;
+    const token = this.token;
     if (this.take('(')) {
       const expr = this.expression();
       this.expect(')');
@@ -538,7 +568,7 @@ export class Parser {
       return [ir.literalKind, ir.bool, token.text === 'true'];
     const hole = this.take('$');
     const name = hole ? '$' : this.name();
-    const ref = this.lookup(hole ? token.node! : name);
+    const ref = this.lookup(hole ? (token.node as ir.Node) : name);
     if (ref !== undefined && ir.isExpr(ref)) return ref;
     if (this.text !== '(' && this.text !== '<T') {
       if (ref === undefined || (typeof ref === 'object' && ref[0] === ir.externalNameKind)) {
@@ -561,21 +591,21 @@ export class Parser {
     }
     this.expect('(');
     const args = this.list(')', () => this.expression(), true);
-    if (templated) {
+    if (templated && type !== undefined) {
       const ptr = args[0]?.[1];
       if (name !== 'bitcast') {
         type =
           typeof ptr === 'object' && ptr[0] === ir.ptrKind
-            ? [ir.ptrKind, ptr[1], type!, ptr[3]]
+            ? [ir.ptrKind, ptr[1], type, ptr[3]]
             : ir.voidType;
       }
-      return [ir.builtinCallKind, type!, name, args];
+      return [ir.builtinCallKind, type, name, args];
     }
     if (typeof ref === 'object' && (ref[0] === ir.fnKind || ref[0] === ir.rawDeclKind)) {
       if (ref[0] === ir.fnKind) {
         for (let i = 0; i < args.length; i++) {
           const param = ref[3][i];
-          if (param) args[i] = types.convert(args[i]!, param[1]);
+          if (param) args[i] = types.convert(args[i] as ir.Expr, param[1]);
         }
       }
       return [ir.callKind, ref[1], ref, args];
@@ -597,7 +627,7 @@ export class Parser {
           : typeof type === 'object' && type[0] === ir.structKind
             ? type[2][i]?.[1]
             : types.basis(type);
-        if (expected !== undefined) args[i] = types.convert(args[i]!, expected);
+        if (expected !== undefined) args[i] = types.convert(args[i] as ir.Expr, expected);
       }
       return [ir.constructKind, type, args];
     }
@@ -614,7 +644,8 @@ export class Parser {
   }
 
   statements(out: ir.Stmt[], loop = false, continuing = false) {
-    while (this.text && this.text !== '}' && !(loop && this.text === 'continuing')) {
+    while (this.text && this.text !== '}') {
+      if (loop && this.text === 'continuing') break;
       if (this.take(';')) continue;
       const stmt = this.statement(continuing);
       out.push(stmt);
@@ -623,13 +654,15 @@ export class Parser {
   }
 
   block(continuing = false): ir.BlockNode {
+    const attrs = this.text === '@' ? this.attrs() : undefined;
     this.expect('{');
     const out: ir.Stmt[] = [];
     this.scopes.push(new Map());
     this.statements(out, false, continuing);
     this.scopes.pop();
     this.expect('}');
-    return [ir.blockKind, out];
+    const block: ir.BlockNode = [ir.blockKind, out];
+    return attrs ? [ir.blockKind, [[ir.attributedStmtKind, attrs, block]]] : block;
   }
 
   conditional(): ir.IfNode {
@@ -665,6 +698,7 @@ export class Parser {
       return [ir.forKind, init, condition, update, body];
     }
     if (this.take('loop')) {
+      const attrs = this.attrs();
       this.expect('{');
       this.scopes.push(new Map());
       const body: ir.Stmt[] = [];
@@ -673,14 +707,15 @@ export class Parser {
       const tail = this.take('continuing') ? this.block(true) : undefined;
       this.expect('}');
       this.scopes.pop();
-      return [ir.loopKind, [ir.blockKind, body], tail];
+      const stmt: ir.LoopNode = [ir.loopKind, [ir.blockKind, body], tail];
+      return attrs.length ? [ir.attributedStmtKind, attrs, stmt] : stmt;
     }
     if (this.take('switch')) {
       const selector = this.expression();
       const clauses: ir.SwitchClause[] = [];
       const attrs = this.attrs();
       this.expect('{');
-      do {
+      while (!this.take('}')) {
         const selectors: (ir.Expr | undefined)[] = [];
         if (this.take('default')) selectors.push(undefined);
         else {
@@ -689,11 +724,11 @@ export class Parser {
             selectors.push(
               this.take('default') ? undefined : types.convert(this.expression(), selector[1]),
             );
-          } while (this.take(',') && this.text !== ':' && this.text !== '{');
+          } while (this.take(',') && this.text !== ':' && this.text !== '{' && this.text !== '@');
         }
         this.take(':');
         clauses.push([selectors, this.block()]);
-      } while (!this.take('}'));
+      }
       const stmt: ir.SwitchNode = [ir.switchKind, selector, clauses];
       return attrs.length ? [ir.attributedStmtKind, attrs, stmt] : stmt;
     }
@@ -726,7 +761,7 @@ export class Parser {
       const local: ir.LocalDecl =
         word === 'var'
           ? [ir.varKind, type, name, init]
-          : [word === 'let' ? ir.letKind : ir.constKind, type, name, init!];
+          : [word === 'let' ? ir.letKind : ir.constKind, type, name, init as ir.Expr];
       this.bind(name, local);
       return local;
     }

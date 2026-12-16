@@ -12,7 +12,7 @@ export function fail(source: string, pos: number, expected: string): never {
     'WGSL ' +
       lines.length +
       ':' +
-      ([...lines.at(-1)!].length + 1) +
+      ([...(lines.at(-1) as string)].length + 1) +
       ': expected ' +
       expected +
       ', found ' +
@@ -38,7 +38,7 @@ function letter(c: number) {
 
 // Only leave the ASCII fast path for identifiers containing non-ASCII characters.
 function unicode(s: string, i: number, first: boolean) {
-  const point = s.codePointAt(i)!;
+  const point = s.codePointAt(i) as number;
   return (first ? /\p{XID_Start}/u : /\p{XID_Continue}/u).test(String.fromCodePoint(point))
     ? point > 65535
       ? 2
@@ -104,7 +104,7 @@ export function tokenize(input: string | ir.RawParts) {
       continue;
     }
     if (c === 0 && holes.has(i)) {
-      tokens.push({ text: '$', pos: i, node: holes.get(i)! });
+      tokens.push({ text: '$', pos: i, node: holes.get(i) as ir.Node });
       i++;
       continue;
     }
@@ -139,11 +139,13 @@ export function tokenize(input: string | ir.RawParts) {
       const suffix = source[i];
       let type: ir.TypeNode = fraction || exponent ? ir.abstractFloat : ir.abstractInt;
       const end = i;
+      if (!isHex && !fraction && !exponent && c === 48 && point > start + 1) {
+        fail(source, start + 1, 'no leading zero');
+      }
       if ((!isHex || exponent) && (suffix === 'h' || suffix === 'f')) {
         type = suffix === 'f' ? ir.f32 : ir.f16;
         i++;
       } else if (!fraction && !exponent) {
-        if (!isHex && c === 48 && point > start + 1) fail(source, start + 1, 'no leading zero');
         if (suffix === 'i' || suffix === 'u') {
           type = suffix === 'i' ? ir.i32 : ir.u32;
           i++;
@@ -162,11 +164,11 @@ export function tokenize(input: string | ir.RawParts) {
       tokens.push({ text: '#', pos: start, node: [ir.literalKind, type, value] });
       continue;
     } else {
-      const ch = source[i++]!;
+      const ch = source.charAt(i++);
       if (!'(){}[];:,.@+-*/%&|^~!<>='.includes(ch)) fail(source, start, 'a token');
       if (ch === '>' && pending.at(-1) === depth) {
         pending.pop();
-        tokens[pending.pop()!]!.text = '<T';
+        (tokens[pending.pop() as number] as Token).text = '<T';
         tokens.push({ text: 'T>', pos: start });
         continue;
       }
@@ -178,11 +180,11 @@ export function tokenize(input: string | ir.RawParts) {
       }
       if (ch === '(' || ch === '[') depth++;
       if (ch === ')' || ch === ']' || (c === n && (c === 38 || c === 124))) {
-        while (pending.length && pending.at(-1)! >= depth) pending.length -= 2;
+        while (pending.length && (pending.at(-1) as number) >= depth) pending.length -= 2;
         if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
       }
       if (ch === '<' && i === start + 1 && tokens.length) {
-        const prev = tokens[tokens.length - 1]!.text;
+        const prev = (tokens[tokens.length - 1] as Token).text;
         if (identifier(prev) || prev === '$') pending.push(tokens.length, depth);
       }
       if (ch === ';' || ch === '{' || ch === ':' || (ch === '=' && n !== 61)) {
