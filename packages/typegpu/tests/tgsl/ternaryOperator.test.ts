@@ -234,9 +234,9 @@ describe('ternary operator', () => {
     });
 
     expect(tgpu.resolve([myFn])).toMatchInlineSnapshot(`
-      "const RotLut2Gpu: array<u32, 2> = array<u32, 2>(10u, 20u);
+      "const RotLut3Gpu: array<u32, 3> = array<u32, 3>(30u, 40u, 50u);
 
-      const RotLut3Gpu: array<u32, 3> = array<u32, 3>(30u, 40u, 50u);
+      const RotLut2Gpu: array<u32, 2> = array<u32, 2>(10u, 20u);
 
       fn myFn(r: u32, bitU: u32) -> u32 {
         return select(RotLut3Gpu[bitU], RotLut2Gpu[bitU], (r == 2u));

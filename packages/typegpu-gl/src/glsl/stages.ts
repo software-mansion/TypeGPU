@@ -1,0 +1,309 @@
+import {
+  createFlattenState,
+  parseWgsl,
+  wgsir,
+  type FlattenResult,
+  type FlattenState,
+  type ShaderTarget,
+} from 'typegpu/~internal';
+import {
+  GlslFlattener,
+  Helper,
+  unsupported,
+  type Output,
+  type TextureInfo,
+  type UniformInfo,
+} from './flattener.ts';
+
+/** Prepended to both stages. Precision of samplers is spelled out where they're declared. */
+export const GLSL_HEADER = `#version 300 es
+precision highp float;
+precision highp int;
+
+`;
+
+export interface GlslStages {
+  /** The complete vertex shader, if the module has a vertex entry function */
+  readonly vertex: string | undefined;
+  /** The complete fragment shader, if the module has a fragment entry function */
+  readonly fragment: string | undefined;
+  readonly manifest: GlslManifest;
+}
+
+/** Everything a WebGL root needs to know to bind resources to a program made of the stages */
+export interface GlslManifest {
+  readonly uniforms: readonly UniformInfo[];
+  /** Texture uniforms, with the samplers they're sampled with */
+  readonly textures: readonly TextureInfo[];
+  readonly vertexInputs: readonly StageIO[];
+  readonly fragmentOutputs: readonly StageIO[];
+  /** Whether a varying is `flat`, which takes the value of the provoking vertex */
+  readonly hasFlatVaryings: boolean;
+}
+
+export interface StageIO {
+  readonly location: number;
+  readonly name: string;
+  readonly type: wgsir.TypeNode;
+}
+
+/**
+ * Flattens a module into GLSL as a stage-less collection of declarations, for `tgpu.resolve`.
+ * Entry functions are flattened like any other function.
+ */
+export const glslTarget: ShaderTarget = {
+  languageKey: 'glsl',
+  flatten(module: wgsir.Module, state: FlattenState): FlattenResult {
+    const fl = new GlslFlattener(state);
+    const output = fl.beginOutput();
+    for (const root of rootsOf(module)) {
+      fl.nameOf(root);
+    }
+    return {
+      code: output.declarations.map((decl) => decl.code).join('\n\n'),
+      declarations: output.declarations,
+    };
+  },
+};
+
+/**
+ * The template of `tgpu.resolve` is WGSL written by the user, so its declarations are parsed and
+ * flattened like everything else.
+ */
+function rootsOf(module: wgsir.Module): readonly wgsir.GlobalDecl[] {
+  if (module.template === undefined) {
+    return module.roots;
+  }
+  return [...module.roots, ...parseWgsl(module.template).roots];
+}
+
+/**
+ * Flattens the vertex and the fragment entry function of a module into a pair of shaders that
+ * link together. Both stages are named in one pass, so they agree on the names of everything they
+ * share, and each stage only contains what its entry function reaches.
+ *
+ * The entry functions themselves are flattened as ordinary functions, and called from a `main()`
+ * that reads the stage's inputs, and writes its outputs. Varyings are matched by location, so the
+ * stages agree on them by construction.
+ */
+export function flattenGlslStages(
+  module: wgsir.Module,
+  state: FlattenState = createFlattenState('strict'),
+): GlslStages {
+  // `main` is the entry point of GLSL, and belongs to the function written below
+  const fl = new GlslFlattener(state, ['main']);
+  const lowering = new StageLowering(fl);
+
+  let vertex: string | undefined;
+  let fragment: string | undefined;
+  for (const root of rootsOf(module)) {
+    if (root[0] !== wgsir.fnKind) {
+      continue;
+    }
+    if (root[5].includes(wgsir.vertex)) {
+      vertex = lowering.stage(root, 'vertex');
+    } else if (root[5].includes(wgsir.fragment)) {
+      fragment = lowering.stage(root, 'fragment');
+    } else if (root[5].includes(wgsir.compute)) {
+      unsupported('compute shaders', 'WebGL 2 only has vertex and fragment shaders');
+    }
+  }
+
+  return {
+    vertex,
+    fragment,
+    manifest: {
+      uniforms: fl.uniforms,
+      textures: [...fl.textures.values()],
+      vertexInputs: lowering.vertexInputs,
+      fragmentOutputs: lowering.fragmentOutputs,
+      hasFlatVaryings: lowering.hasFlatVaryings,
+    },
+  };
+}
+
+type Stage = 'vertex' | 'fragment';
+
+function attributeOf<K extends number>(
+  attributes: readonly wgsir.AttributeNode[],
+  kind: K,
+): Extract<wgsir.AttributeNode, readonly [K, ...unknown[]]> | undefined {
+  return attributes.find((a) => typeof a === 'object' && a[0] === kind) as
+    | Extract<wgsir.AttributeNode, readonly [K, ...unknown[]]>
+    | undefined;
+}
+
+const builtinInputs: Record<Stage, Record<string, string>> = {
+  vertex: {
+    vertex_index: 'uint(gl_VertexID)',
+    // WebGL 2 has no base instance, so this matches WGSL as long as the first instance is 0
+    instance_index: 'uint(gl_InstanceID)',
+  },
+  fragment: {
+    position: 'gl_FragCoord',
+    front_facing: 'gl_FrontFacing',
+  },
+};
+
+const builtinOutputs: Record<Stage, Record<string, string>> = {
+  vertex: { position: 'gl_Position' },
+  fragment: { frag_depth: 'gl_FragDepth' },
+};
+
+class StageLowering {
+  readonly vertexInputs: StageIO[] = [];
+  readonly fragmentOutputs: StageIO[] = [];
+  hasFlatVaryings = false;
+
+  readonly #fl: GlslFlattener;
+  /** Varying names by location, the same in both stages */
+  readonly #varyings = new Map<number, string>();
+
+  constructor(fl: GlslFlattener) {
+    this.#fl = fl;
+  }
+
+  stage(entry: wgsir.FnDecl, stage: Stage): string {
+    const fl = this.#fl;
+    const output = fl.beginOutput();
+    const entryName = fl.nameOf(entry);
+
+    const main = new Helper(
+      'main',
+      () =>
+        fl.inFunction(() => {
+          const args = entry[3].map((param) => this.#input(stage, param[1], param[3]));
+          const call = `${entryName}(${args.join(', ')})`;
+          const returnType = entry[1];
+          if (returnType === wgsir.voidType) {
+            return `void main() {\n  ${call};\n}`;
+          }
+
+          const struct =
+            typeof returnType === 'object' && returnType[0] === wgsir.structKind
+              ? (returnType as wgsir.StructTypeNode)
+              : undefined;
+          if (struct === undefined) {
+            const target = this.#output(stage, returnType, entry[6], 'out');
+            return `void main() {\n  ${target} = ${call};\n}`;
+          }
+
+          const result = fl.freshLocal('result');
+          let body = `  ${fl.typeName(returnType)} ${result} = ${call};\n`;
+          for (const [memberName, type, attributes] of struct[2]) {
+            const target = this.#output(stage, type, attributes, memberName);
+            body += `  ${target} = ${result}.${fl.memberName(struct, memberName)};\n`;
+          }
+          return `void main() {\n${body}}`;
+        }),
+      'main',
+    );
+    fl.nameOf(main);
+
+    return this.#source(output);
+  }
+
+  #source(output: Output): string {
+    return `${GLSL_HEADER}${output.declarations.map((decl) => decl.code).join('\n\n')}`;
+  }
+
+  /** The value passed to the entry function for one of its parameters */
+  #input(stage: Stage, type: wgsir.TypeNode, attributes: readonly wgsir.AttributeNode[], hint = 'in'): string {
+    const fl = this.#fl;
+    const builtin = attributeOf(attributes, wgsir.builtinKind);
+    if (builtin !== undefined) {
+      const input = builtinInputs[stage][builtin[1]];
+      if (input === undefined) {
+        unsupported(`the '${builtin[1]}' builtin as a ${stage} input`);
+      }
+      return input;
+    }
+
+    const location = attributeOf(attributes, wgsir.locationKind);
+    if (location !== undefined) {
+      const index = location[1];
+      if (stage === 'vertex') {
+        const name = fl.reserveGlobal(`_in_${hint}`);
+        fl.nameOf(new Helper(name, () => `layout(location = ${index}) in ${fl.declarator(type, name)};`, name));
+        this.vertexInputs.push({ location: index, name, type });
+        return name;
+      }
+      return this.#varying(stage, index, type, attributes, hint);
+    }
+
+    // A struct of inputs is put together from its members
+    const struct =
+      typeof type === 'object' && type[0] === wgsir.structKind ? (type as wgsir.StructTypeNode) : undefined;
+    if (struct === undefined) {
+      throw new Error(`Internal error, an entry function input without a location or a builtin.`);
+    }
+    const members = struct[2].map(([name, memberType, memberAttributes]) =>
+      this.#input(stage, memberType, memberAttributes, name),
+    );
+    return `${fl.typeName(type)}(${members.join(', ')})`;
+  }
+
+  /** What an output of the entry function is assigned to */
+  #output(stage: Stage, type: wgsir.TypeNode, attributes: readonly wgsir.AttributeNode[], hint: string): string {
+    const fl = this.#fl;
+    const builtin = attributeOf(attributes, wgsir.builtinKind);
+    if (builtin !== undefined) {
+      const output = builtinOutputs[stage][builtin[1]];
+      if (output === undefined) {
+        unsupported(`the '${builtin[1]}' builtin as a ${stage} output`);
+      }
+      if (output === 'gl_Position' && attributes.includes(wgsir.invariant)) {
+        fl.nameOf(fl.helper('invariant', () => new Helper('invariant', () => 'invariant gl_Position;', '')));
+      }
+      return output;
+    }
+
+    const location = attributeOf(attributes, wgsir.locationKind);
+    if (location === undefined) {
+      throw new Error(`Internal error, an entry function output without a location or a builtin.`);
+    }
+    const index = location[1];
+    if (stage === 'vertex') {
+      return this.#varying(stage, index, type, attributes, hint);
+    }
+    const name = fl.reserveGlobal('_fragColor');
+    fl.nameOf(new Helper(name, () => `layout(location = ${index}) out ${fl.declarator(type, name)};`, name));
+    this.fragmentOutputs.push({ location: index, name, type });
+    return name;
+  }
+
+  #varying(
+    stage: Stage,
+    location: number,
+    type: wgsir.TypeNode,
+    attributes: readonly wgsir.AttributeNode[],
+    hint: string,
+  ): string {
+    const fl = this.#fl;
+    let name = this.#varyings.get(location);
+    if (name === undefined) {
+      name = fl.reserveGlobal(`vary_${hint}`);
+      this.#varyings.set(location, name);
+    }
+    const qualifier = this.#interpolation(type, attributes);
+    const direction = stage === 'vertex' ? 'out' : 'in';
+    const declared = name;
+    fl.nameOf(new Helper(declared, () => `${qualifier}${direction} ${fl.declarator(type, declared)};`, declared));
+    return name;
+  }
+
+  /** Both stages read the qualifiers from their own attributes, WGSL requires them to match */
+  #interpolation(type: wgsir.TypeNode, attributes: readonly wgsir.AttributeNode[]): string {
+    const interpolate = attributeOf(attributes, wgsir.interpolateKind);
+    if (interpolate?.[1] === 'linear') {
+      unsupported('linear interpolation', 'GLSL ES 3.00 has no noperspective qualifier');
+    }
+    const scalar = wgsir.getScalarBasis(type);
+    // Integers can't be interpolated, WGSL requires `flat` for them too
+    if (interpolate?.[1] === 'flat' || scalar === wgsir.i32 || scalar === wgsir.u32) {
+      this.hasFlatVaryings = true;
+      return 'flat ';
+    }
+    return interpolate?.[2] === 'centroid' ? 'centroid ' : '';
+  }
+}

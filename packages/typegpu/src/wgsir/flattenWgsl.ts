@@ -268,11 +268,17 @@ function literal(type: wgsir.TypeNode, value: number | boolean): string {
       return `${value}i`;
   }
 
-  // Picking the shorter of the two spellings
-  const exp = value.toExponential();
+  // Picking the shorter of the two spellings. The exponential one is at least 4 characters long
+  // (`1e+5`), so it's only worth computing for longer decimals.
   const decimal =
     type === wgsir.abstractFloat && Number.isInteger(value) ? `${value}.` : `${value}`;
-  const base = exp.length < decimal.length ? exp : decimal;
+  let base = decimal;
+  if (decimal.length > 4) {
+    const exp = value.toExponential();
+    if (exp.length < decimal.length) {
+      base = exp;
+    }
+  }
 
   switch (type) {
     case wgsir.f32:
@@ -454,7 +460,13 @@ class WgslFlattener {
     // Locals only clash with the visible locals of their own function, while globals avoid the
     // locals of every function on the stack, since they might be referenced from any of them.
     const openLocals = this.#openLocals;
-    return local ? openLocals.lastIndexOf(name) >= this.#fnStart : openLocals.indexOf(name) !== -1;
+    const start = local ? this.#fnStart : 0;
+    for (let i = openLocals.length - 1; i >= start; i--) {
+      if (openLocals[i] === name) {
+        return true;
+      }
+    }
+    return false;
   }
 
   #uniqueName(hint: string | undefined, local: boolean): string {

@@ -51,9 +51,21 @@ export function identifier(text: string) {
   return letter(c) || c > 127;
 }
 
+// tgpu.declare has no name to insert into the text. A raw function, even
+// an unnamed one, has a self hole where the flattener will write its name.
+export function anonymous(part: string | ir.Node): part is ir.RawDecl {
+  return (
+    typeof part === 'object' &&
+    part[0] === ir.rawDeclKind &&
+    part[2] === undefined &&
+    !part[3].includes(part)
+  );
+}
+
 export function tokenize(input: string | ir.RawParts) {
   const tokens: Token[] = [];
   const holes = new Map<number, ir.Node>();
+  const uses = new Set<ir.GlobalDecl>();
   let source = '';
   if (typeof input === 'string') {
     source = input;
@@ -61,6 +73,10 @@ export function tokenize(input: string | ir.RawParts) {
     for (const part of input) {
       if (typeof part === 'string') {
         source += part;
+      } else if (typeof part === 'object' && part[0] === ir.useKind) {
+        uses.add(part[1]);
+      } else if (anonymous(part)) {
+        uses.add(part);
       } else {
         holes.set(source.length, part);
         source += '\0';
@@ -194,5 +210,5 @@ export function tokenize(input: string | ir.RawParts) {
     tokens.push({ text: source.slice(start, i), pos: start });
   }
   tokens.push({ text: '', pos: i });
-  return { source, tokens };
+  return { source, tokens, uses };
 }

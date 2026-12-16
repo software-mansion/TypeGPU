@@ -144,7 +144,7 @@ describe('gravity example', () => {
 
       @fragment fn mainFragment(_arg_0: mainFragment_Input) -> @location(0) vec4f {
         if ((_arg_0.destroyed == 1u)) {
-          discard;;
+          discard;
         }
         let lightColor = vec3f(1, 0.8999999761581421, 0.8999999761581421);
         let textureColor = textureSample(celestialBodyTextures, sampler_1, _arg_0.uv, _arg_0.sphereTextureIndex).rgb;

@@ -1,4 +1,5 @@
 import * as ir from './index.ts';
+import { anonymous } from './parse/lexer.ts';
 import { Parser, type Scope } from './parse/parser.ts';
 import { convert } from './parse/types.ts';
 
@@ -38,6 +39,7 @@ export function parseRawStmt(node: ir.RawStmtNode, scope?: Scope): ir.Stmt {
   const parser = new Parser(node[1], scope);
   parser.scopes.push(new Map());
   const out: ir.Stmt[] = [];
+  for (const dep of parser.uses) out.push([ir.useKind, dep]);
   parser.statements(out);
   parser.expect('');
   return out.length === 1 ? (out[0] as ir.Stmt) : [ir.blockKind, out];
@@ -53,6 +55,27 @@ export function lowerRaw(module: ir.Module): ir.Module {
   const redirects = new Map<unknown, unknown>();
   const enables = [...module.enables];
   const extra = new Map<ir.GlobalDecl, readonly ir.GlobalDecl[]>();
+  const fragments = new Map<ir.GlobalDecl, readonly ir.GlobalDecl[]>();
+
+  function parts(input: ir.RawParts, scope?: Map<string, ir.Node>): ir.RawParts {
+    const result: (ir.Node | string)[] = [];
+    for (const part of input) {
+      if (anonymous(part) || (typeof part === 'object' && part[0] === ir.useKind)) {
+        const dep = part[0] === ir.useKind ? part[1] : part;
+        const decl = visit(dep) as ir.GlobalDecl | undefined;
+        // A tgpu.declare fragment spells out its own identifiers. These are
+        // the only dependency names that can be looked up as literal text.
+        if (scope) {
+          for (const d of fragments.get(dep) ?? []) {
+            const name = d[0] === ir.structKind ? d[1] : d[2];
+            if (typeof name === 'string') scope.set(name, d);
+          }
+        }
+        if (decl) result.push([ir.useKind, decl]);
+      } else result.push(visit(part) as ir.Node | string);
+    }
+    return result;
+  }
 
   function visit(value: unknown): unknown {
     if (!Array.isArray(value)) return value;
@@ -65,10 +88,14 @@ export function lowerRaw(module: ir.Module): ir.Module {
     switch (value[0]) {
       case ir.rawDeclKind: {
         const node = value as unknown as ir.RawDecl;
-        copy.push(ir.rawDeclKind, visit(node[1]), node[2], []);
-        const parser = new Parser(visit(node[3]) as ir.RawParts);
+        copy.push(ir.rawDeclKind, visit(node[1]), node[2], [copy]);
+        const scope = new Map<string, ir.Node>();
+        const source = parts(node[3], scope);
+        copy[3] = source;
+        const parser = new Parser(source, scope);
         const unit = parser.module();
         enables.push(...unit.enables);
+        if (anonymous(node)) fragments.set(node, unit.roots);
         if (unit.roots.length !== 1 && node[3].includes(node)) {
           parser.error('a declaration');
         }
@@ -86,16 +113,19 @@ export function lowerRaw(module: ir.Module): ir.Module {
         else copy.push(ir.blockKind, []);
         return copy;
       }
-      case ir.rawExprKind:
-        parsed = parseRawExpr([
-          ir.rawExprKind,
-          visit(value[1]) as ir.TypeNode,
-          visit(value[2]) as ir.RawParts,
-        ]);
+      case ir.rawExprKind: {
+        const scope = new Map<string, ir.Node>();
+        parsed = parseRawExpr(
+          [ir.rawExprKind, visit(value[1]) as ir.TypeNode, parts(value[2], scope)],
+          scope,
+        );
         break;
-      case ir.rawStmtKind:
-        parsed = parseRawStmt([ir.rawStmtKind, visit(value[1]) as ir.RawParts]);
+      }
+      case ir.rawStmtKind: {
+        const scope = new Map<string, ir.Node>();
+        parsed = parseRawStmt([ir.rawStmtKind, parts(value[1], scope)], scope);
         break;
+      }
       default:
         for (const child of value) copy.push(visit(child));
         return copy;
@@ -116,7 +146,7 @@ export function lowerRaw(module: ir.Module): ir.Module {
       extra.delete(decl);
     }
   }
-  const template = visit(module.template) as ir.RawParts | undefined;
+  const template = module.template && parts(module.template);
   for (const rest of extra.values()) roots.push(...rest);
 
   // Back edges in mutually recursive declarations may still point at an

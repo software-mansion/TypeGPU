@@ -137,7 +137,7 @@ describe('box raytracing example', () => {
         let ray = Ray(_arg_0.rayWorldOrigin, (uniforms.invViewMatrix * vec4f(normalize(vec3f(viewCoords, 1f)), 0f)).xyz);
         let bigBoxIntersection = getBoxIntersection(AxisAlignedBounds((-1f * halfBoxSize3), (vec3f(7) + halfBoxSize3)), ray);
         if (!(bigBoxIntersection.intersects)) {
-          discard;;
+          discard;
           return vec4f();
         }
         var density = 0f;
@@ -167,7 +167,7 @@ describe('box raytracing example', () => {
         if (intersectionFound) {
           return (min(density, 1f) * vec4f(min(corrected, vec3f(1)), 1f));
         }
-        discard;;
+        discard;
         return vec4f();
       }"
     `);

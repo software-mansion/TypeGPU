@@ -116,11 +116,7 @@ test('std.typeOf of a struct', () => {
 
   const code = tgpu.resolve([fn]);
   expect(code).toMatchInlineSnapshot(`
-    "struct Schema {
-      prop: u32,
-    }
-
-    fn fn_1() -> bool {
+    "fn fn_1() -> bool {
       return true;
     }"
   `);

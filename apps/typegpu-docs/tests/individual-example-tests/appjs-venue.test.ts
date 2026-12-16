@@ -284,7 +284,7 @@ describe('app.js venue example', () => {
       @fragment fn fragment(_arg_0: FragmentIn) -> FragmentOut {
         let color = textureSample(tileAtlasView, tileSampler, _arg_0.uv, _arg_0.layer);
         if ((color.a <= 0f)) {
-          discard;;
+          discard;
         }
         return FragmentOut(vec4f((color.rgb * color.a), color.a), vec4f(), vec4f());
       }

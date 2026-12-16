@@ -1,28 +1,20 @@
-import { CrossShaderStageState, GlslGenerator } from './glslGenerator.ts';
+import { tgpu, type ResolvableObject } from 'typegpu';
+import { flattenGlslStages, glslTarget, type GlslStages } from './glsl/stages.ts';
 
+/**
+ * Options for `tgpu.resolve` that make it output GLSL ES 3.00 instead of WGSL. Meant for
+ * resolving functions, constants and structs. Pipelines and entry functions go through
+ * {@link resolveGlsl}, which also writes their `main()`.
+ */
 export function glOptions() {
-  return {
-    unstable_shaderGenerator: new GlslGenerator('neutral', new CrossShaderStageState()),
-  };
+  return { unstable_target: glslTarget };
 }
 
 /**
- * Resolution options for generating a matching pair of GLSL vertex and fragment shaders.
- *
- * The vertex stage has to be resolved before the fragment stage, as the fragment inputs
- * reuse what the vertex stage decided about the varyings between them (e.g. their
- * interpolation qualifiers). A fragment stage resolved on its own derives them from its
- * own input schema instead.
+ * Generates a pair of GLSL ES 3.00 shaders out of a render pipeline (or a vertex and a fragment
+ * function), along with what has to be bound to them.
  */
-export function dualGlOptions() {
-  const sharedState = new CrossShaderStageState();
-
-  return {
-    vertex: {
-      unstable_shaderGenerator: new GlslGenerator('vertex', sharedState),
-    },
-    fragment: {
-      unstable_shaderGenerator: new GlslGenerator('fragment', sharedState),
-    },
-  };
+export function resolveGlsl(items: ResolvableObject[]): GlslStages {
+  const module = tgpu['~unstable'].resolveToIR(items, { unstable_target: glslTarget });
+  return flattenGlslStages(module);
 }

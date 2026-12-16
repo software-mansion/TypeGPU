@@ -902,3 +902,56 @@ describe('integration cases', () => {
     );
   });
 });
+
+it('preserves zero-width dependencies from raw TypeGPU function headers and tgpu.declare', () => {
+  const declaration: ir.RawDecl = [
+    ir.rawDeclKind,
+    ir.voidType,
+    undefined,
+    ['var<private> factor: f32;'],
+  ];
+  const other = raw('other', ir.f32, 'fn ', '() -> f32 { return 1f; }');
+  const fn = raw(
+    undefined,
+    ir.f32,
+    'fn ',
+    [ir.useKind, declaration],
+    [ir.useKind, other],
+    '() -> f32 { ',
+    declaration,
+    ' return factor * ',
+    other,
+    '(); }',
+  );
+  const direct = parseRawDecl(fn) as ir.FnDecl;
+  expect(direct[4][1].slice(0, 2)).toEqual([
+    [ir.useKind, declaration],
+    [ir.useKind, other],
+  ]);
+  const lowered = lowerRaw({ roots: [fn], enables: [] });
+  const body = (lowered.roots[0] as ir.FnDecl)[4][1];
+  expect(body[0]).toEqual([
+    ir.useKind,
+    [ir.globalVarKind, ir.f32, 'factor', 'private', undefined, undefined, []],
+  ]);
+  const product = (body[2] as ir.ReturnNode)[1] as ir.BinaryNode;
+  expect(product[3]).toBe((body[0] as ir.UseNode)[1]);
+  const call = product[4] as ir.CallNode;
+  expect(call[2]).toBe((body[1] as ir.UseNode)[1]);
+  expect(call[2][0]).toBe(ir.fnKind);
+  expect(flattenWgsl(lowered, createFlattenState('strict')).code).toContain(
+    'var<private> factor: f32;',
+  );
+});
+
+it('parses extension attributes, subgroup_size and blend_src', () => {
+  const [fn] = parseWgsl(
+    '@extension @vendor(1, 2) @subgroup_size(32) fn f() -> @blend_src(0) vec4f { return vec4f(0); }',
+  ).roots as ir.FnDecl[];
+  expect(fn![5]).toEqual([
+    [ir.attributeKind, 'extension', []],
+    [ir.attributeKind, 'vendor', [literal(ir.abstractInt, 1), literal(ir.abstractInt, 2)]],
+    [ir.attributeKind, 'subgroup_size', [literal(ir.abstractInt, 32)]],
+  ]);
+  expect(fn![6]).toEqual([[ir.attributeKind, 'blend_src', [literal(ir.abstractInt, 0)]]]);
+});

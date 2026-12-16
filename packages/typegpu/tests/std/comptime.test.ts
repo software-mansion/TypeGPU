@@ -66,9 +66,7 @@ describe('isKnownAtComptime', () => {
     };
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
-      "@group(0) @binding(0) var<storage, read> items: array<u32>;
-
-      fn f() -> i32 {
+      "fn f() -> i32 {
         return -7;
       }"
     `);

@@ -90,6 +90,7 @@ let reserved: Set<string> | undefined;
 export class Parser {
   source: string;
   tokens: Token[];
+  uses: Set<ir.GlobalDecl>;
   pos = 0;
   outer: Scope | undefined;
   globals = new Map<string | ir.Node, Global>();
@@ -97,7 +98,7 @@ export class Parser {
   result: ir.TypeNode = ir.voidType;
 
   constructor(source: string | ir.RawParts, scope?: Scope) {
-    ({ source: this.source, tokens: this.tokens } = tokenize(source));
+    ({ source: this.source, tokens: this.tokens, uses: this.uses } = tokenize(source));
     this.outer = scope;
   }
 
@@ -223,6 +224,7 @@ export class Parser {
       entries.push(entry);
     }
     for (const entry of entries) roots.push(this.resolve(entry));
+    if (this.uses.size && !roots.some((root) => root[0] === ir.fnKind)) roots.unshift(...this.uses);
     return { roots, enables };
   }
 
@@ -276,6 +278,9 @@ export class Parser {
       const returns = arrow ? this.attrs() : [];
       this.result = arrow ? this.type() : ir.voidType;
       const body: ir.Stmt[] = [];
+      // fnCore places dependencies before the parameter list. They emit no
+      // text, and belong to the function even if its body never names them.
+      for (const dep of this.uses) body.push([ir.useKind, dep]);
       const fn: ir.FnDecl = [
         ir.fnKind,
         this.result,
@@ -388,7 +393,10 @@ export class Parser {
         result.push(kind);
       } else if (name === 'must_use' || name === 'const') {
         result.push([ir.attributeKind, name, []]);
-      } else if (!kind && !['builtin', 'interpolate', 'id', 'blend_src', 'subgroup_size'].includes(name)) {
+      } else if (
+        !kind &&
+        !['builtin', 'interpolate', 'id', 'blend_src', 'subgroup_size'].includes(name)
+      ) {
         const args = this.take('(') ? this.list(')', () => this.expression(), true) : [];
         result.push([ir.attributeKind, name, args]);
       } else {

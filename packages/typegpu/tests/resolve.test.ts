@@ -154,7 +154,6 @@ fn main() {
         color: vec4f,
         colorHDR: vec4f,
         position2d: vec2f,
-
       }fn foo() { var v: VertexInfo; }"
     `);
   });
@@ -179,7 +178,6 @@ fn main() {
         colorHDR: vec4f,
         position2d: vec2f,
         extra: array<vec4f, 16>,
-
       }fn foo() { var v: VertexInfo; }"
     `);
   });
@@ -215,13 +213,11 @@ fn main() {
         a: f32,
         b: vec4f,
         c: vec2f,
-
       }
 
       struct More {
         a: f32,
         b: vec4f,
-
       }
 
       struct VertexInfo {
@@ -230,7 +226,6 @@ fn main() {
         position2d: vec2f,
         extra: Extra,
         more: array<More, 16>,
-
       }fn foo() { var v: VertexInfo; }"
     `);
   });
@@ -422,37 +417,20 @@ describe('tgpu resolve - nesting', () => {
     `);
   });
 
-  it('should allow for nested use with a shared namespace', () => {
-    const namespace = tgpu['~unstable'].namespace();
-
-    const getGeneratedName = tgpu.comptime((resource: ResolvableObject) => {
-      const { code, declarations } = tgpu.resolveWithContext({
-        template: `resource`,
-        externals: { resource },
-        names: namespace,
-      });
-
-      if (declarations.length > 0) {
-        throw new Error(`Cannot get generated name of something that hasn't been resolved yet.`);
-      }
-
-      return code;
-    });
-
-    const comment = tgpu.comptime((msg: string) =>
-      tgpu['~unstable'].rawCodeSnippet(`// ${msg}`, d.Void),
-    );
-
+  it('names nothing during generation, so a nested resolve refers to resources through `$uses`', () => {
+    // Names only exist after flattening, which means a nested `tgpu.resolve` cannot ask
+    // for "the name that the outer resolve gave to X". Referring to X by identity works.
     const FLAG = tgpu.const(d.bool, false).$name('flag');
+    const comment = tgpu['~unstable'].rawCodeSnippet('// FLAG', d.Void).$uses({ FLAG });
 
     function foo() {
       'use gpu';
       const flag = true;
       const a = FLAG.$ && flag;
-      comment(getGeneratedName(FLAG)).$;
+      comment.$;
     }
 
-    expect(tgpu.resolve([foo], { names: namespace })).toMatchInlineSnapshot(`
+    expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "const flag_1: bool = false;
 
       fn foo() {
@@ -460,6 +438,30 @@ describe('tgpu resolve - nesting', () => {
         let a = (flag_1 && flag);
         // flag_1;
       }"
+    `);
+  });
+
+  it('declares a resource in whichever resolve of a shared namespace flattens it first', () => {
+    const namespace = tgpu['~unstable'].namespace();
+    const FLAG = tgpu.const(d.bool, false).$name('flag');
+
+    let nested = '';
+    const recordName = tgpu.comptime((resource: ResolvableObject) => {
+      nested = tgpu.resolve({ template: 'resource', externals: { resource }, names: namespace });
+    });
+
+    function foo() {
+      'use gpu';
+      recordName(FLAG);
+      return FLAG.$;
+    }
+
+    const code = tgpu.resolve({ template: 'foo', externals: { foo }, names: namespace });
+    expect(nested).toMatchInlineSnapshot(`"const flag: bool = false;flag"`);
+    expect(code).toMatchInlineSnapshot(`
+      "fn foo() -> bool {
+        return flag;
+      }foo"
     `);
   });
 });
