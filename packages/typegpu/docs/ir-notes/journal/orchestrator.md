@@ -120,7 +120,7 @@
 - Sixth review (GPT) was cut off by its provider's content filter after the raw generators: 10,400 new raw-function cases, 0 violations of "byte-identical for every input main accepts"; 1,800 extended cases with 150 whitespace-only differences (a declare that prints nothing no longer leaves blank lines); 6 `boundary` differences where the branch is right and main is not (external vs. same-named entry parameter). Relaunched the unfinished half (round-5 repros, 500 templates) on Opus.
 - Journals, research reports, reviews and bench scripts copied into `packages/typegpu/docs/ir-notes/` with local paths replaced, because the scratch directory is not durable.
 
-## 06:28–06:50 Wrap-up
+## 06:28–06:40 Wrap-up
 
 - Sixth verification finished (Opus, after the GPT run died on a provider content filter): all 12 round-5 findings verified; 18 template outputs differ, all from directive hoisting, main's output is the questionable one in each. Recorded as behaviour changes.
 - Re-ran on the final code (e0513182d source): declaration comparison against the merge-base build (entry files and public data types identical; additions all unstable; `WgslGenerator`/`ShaderGenerator` internal contract changed shape), docs build (760 pages, pass).
