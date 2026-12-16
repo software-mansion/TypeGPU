@@ -21,6 +21,7 @@ import {
   type TgpuSlot,
 } from './core/slot/slotTypes.ts';
 import {
+  extensionSlots,
   shaderStageSlot,
   targetLanguageSlot,
   varyingLocationsSlot,
@@ -495,7 +496,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   #topProbeFrame: ProbeFrame = new ProbeFrame();
 
-  public readonly enableExtensions: WgslEnableExtension[] | undefined;
   public expectedType: BaseData | undefined;
 
   #usedImmediate: TgpuImmediateVar | undefined;
@@ -509,7 +509,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   constructor(opts: ResolutionCtxImplOptions) {
     startGeneration();
-    this.enableExtensions = opts.enableExtensions;
+    if (opts.enableExtensions?.length) {
+      this._itemStateStack.pushSlotBindings(
+        opts.enableExtensions.map((name) => [extensionSlots[name], true]),
+      );
+    }
     this.#namespaceInternal = opts.namespace[$internal];
     this.#target = opts.target ?? wgslTarget;
     const languageKey = this.#target.languageKey;
@@ -532,7 +536,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   get languageKey(): string {
-    return this.#target.languageKey;
+    return this.readSlot(targetLanguageSlot);
   }
 
   describe(node: wgsir.Node): string {
@@ -1407,7 +1411,7 @@ function checkRepresentable(ctx: ResolutionCtx, data: AnyData, checked: Set<obje
       assertRepresentable(ctx, data.inner as AnyData, checked);
       return;
     case 'buffer':
-      if (data.byteSize % 4 !== 0 && !ctx.enableExtensions?.includes('f16')) {
+      if (data.byteSize % 4 !== 0 && !ctx.readSlot(extensionSlots.f16)) {
         throw new Error(
           `d.${data} needs the 'f16' extension, without it buffer sizes have to be a multiple of 4.`,
         );

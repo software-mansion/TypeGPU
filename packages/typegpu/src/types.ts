@@ -46,7 +46,6 @@ import {
   $transient,
 } from './shared/symbols.ts';
 import type { TgpuBindGroupLayout, TgpuLayoutEntry } from './tgpuBindGroupLayout.ts';
-import type { WgslEnableExtension } from './wgslExtensions.ts';
 import type { Infer } from './shared/repr.ts';
 import type { ShaderGenerator } from './tgsl/shaderGenerator.ts';
 import type { StorageFlag } from './extension.ts';
@@ -290,7 +289,7 @@ export interface ResolutionCtx {
   };
 
   readonly mode: ExecState;
-  readonly enableExtensions: WgslEnableExtension[] | undefined;
+  readSlot<T>(slot: TgpuSlot<T>): T;
   readonly gen: ShaderGenerator;
   /**
    * The key of the shader language that the IR will ultimately be flattened to (e.g. 'wgsl').

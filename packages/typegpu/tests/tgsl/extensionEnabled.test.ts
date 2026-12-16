@@ -30,3 +30,30 @@ describe('extension based pruning', () => {
     `);
   });
 });
+
+it('specializes a cached caller on the extensions its helper read', () => {
+  const names = tgpu['~unstable'].namespace();
+  const pick = tgpu.fn(
+    [],
+    d.f32,
+  )(() => {
+    'use gpu';
+    if (std.extensionEnabled('f16')) {
+      return 1;
+    }
+    return 2;
+  });
+  const caller = tgpu.fn(
+    [],
+    d.f32,
+  )(() => {
+    'use gpu';
+    return pick();
+  });
+  const extensions: 'f16'[] = ['f16'];
+  tgpu['~unstable'].resolveToIR([caller], { names, enableExtensions: extensions });
+  extensions.pop();
+  expect(tgpu.resolve([caller], { names, enableExtensions: extensions })).toContain('return 2f;');
+  expect(tgpu.resolve([caller], { names, enableExtensions: ['f16'] })).toContain('return 1f;');
+  expect(tgpu.resolve([caller], { names })).toBe('');
+});

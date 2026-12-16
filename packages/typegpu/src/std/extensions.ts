@@ -1,4 +1,5 @@
 import { comptime } from '../core/function/comptime.ts';
+import { extensionSlots } from '../core/slot/internalSlots.ts';
 import { getResolutionCtx } from '../execMode.ts';
 import { type WgslEnableExtension, wgslEnableExtensions } from '../wgslExtensions.ts';
 
@@ -16,5 +17,5 @@ export const extensionEnabled = comptime((extensionName: WgslEnableExtension): b
     );
   }
 
-  return (resolutionCtx.enableExtensions ?? []).includes(extensionName);
+  return extensionSlots[extensionName].$;
 });
