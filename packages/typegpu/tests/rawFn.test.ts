@@ -568,7 +568,10 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
     const Pair = d.struct({ f: d.f32 }).$name('Pair');
     const Impostor = d.struct({ f: d.f32 }).$name('Pair');
     const readPair = tgpu
-      .fn([d.arrayOf(Pair, 2)], d.f32)('(a: array<Impostor,2>) -> f32 {return a[1].f;}')
+      .fn(
+        [d.arrayOf(Pair, 2)],
+        d.f32,
+      )('(a: array<Impostor,2>) -> f32 {return a[1].f;}')
       .$uses({ Impostor });
 
     expect(() => tgpu.resolve([readPair])).toThrow(/Type mismatch between TGPU shell and WGSL/);

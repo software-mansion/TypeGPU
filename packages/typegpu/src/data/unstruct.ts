@@ -2,6 +2,7 @@ import { getName, setName } from '../shared/meta.ts';
 import { $internal } from '../shared/symbols.ts';
 import type { AnyData, Unstruct } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
+import { looseMemberSchema } from './vertexFormatData.ts';
 import { defineLazyWgsirNode, structNodeOf } from './wgsirNode.ts';
 
 // ----------
@@ -66,6 +67,10 @@ const UnstructImpl = {
 Object.setPrototypeOf(UnstructImpl, Function.prototype);
 
 // Unstructs resolve to regular WGSL structs, with vertex formats replaced by their WGSL types
-defineLazyWgsirNode(UnstructImpl as unknown as Unstruct, (unstruct) =>
-  structNodeOf(getName(unstruct), unstruct.propTypes),
-);
+defineLazyWgsirNode(UnstructImpl as unknown as Unstruct, (unstruct) => {
+  const propTypes: Record<string, unknown> = {};
+  for (const [key, prop] of Object.entries(unstruct.propTypes)) {
+    propTypes[key] = looseMemberSchema(prop);
+  }
+  return structNodeOf(getName(unstruct), propTypes);
+});

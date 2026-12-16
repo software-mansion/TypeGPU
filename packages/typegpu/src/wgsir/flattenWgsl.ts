@@ -358,8 +358,7 @@ function attributes(attribs: readonly wgsir.AttributeNode[], fl: WgslFlattener):
         if (index === undefined) {
           throw new Error('Internal error, the module has no bind group index for an attribute.');
         }
-        result +=
-          attrib[0] === wgsir.groupKind ? `@group(${index}) ` : `@binding(${index}) `;
+        result += attrib[0] === wgsir.groupKind ? `@group(${index}) ` : `@binding(${index}) `;
         break;
       }
       case wgsir.workgroupSizeKind:
@@ -559,6 +558,9 @@ function isValidIdentifier(id: string): boolean {
 // Flattening
 // ---------------------------------------------------------------------------------------------
 
+/** How many open locals make looking names up in a map worth it, see `#openIndex` */
+const INDEX_LOCALS_FROM = 32;
+
 class WgslFlattener {
   readonly declarations: FlattenedDeclaration[] = [];
   readonly #state: FlattenState;
@@ -582,9 +584,16 @@ class WgslFlattener {
    * Leaving a block truncates the array back to where it was when entering it.
    */
   readonly #openLocals: string[] = [];
-  /** The index of the innermost occurrence of each name in `#openLocals` */
-  readonly #openIndex = new Map<string, number>();
-  /** For each entry of `#openLocals`, the index of the previous occurrence of its name, or -1 */
+  /**
+   * The index of the innermost occurrence of each name in `#openLocals`, kept only while there
+   * are many open locals. Scanning the usual handful is faster than keeping a map up to date,
+   * but scanning thousands for every new local is quadratic.
+   */
+  #openIndex: Map<string, number> | undefined;
+  /**
+   * While `#openIndex` exists: for each entry of `#openLocals`, the index of the previous
+   * occurrence of its name, or -1
+   */
   readonly #shadowed: number[] = [];
   /** Where the locals of the innermost function being flattened start in `#openLocals` */
   #fnStart = 0;
@@ -643,32 +652,63 @@ class WgslFlattener {
     }
     // Locals only clash with the visible locals of their own function, while globals avoid the
     // locals of every function on the stack, since they might be referenced from any of them.
-    const index = this.#openIndex.get(name);
-    return index !== undefined && (!local || index >= this.#fnStart);
+    const start = local ? this.#fnStart : 0;
+    const openIndex = this.#openIndex;
+    if (openIndex !== undefined) {
+      const index = openIndex.get(name);
+      return index !== undefined && index >= start;
+    }
+    const openLocals = this.#openLocals;
+    for (let i = openLocals.length - 1; i >= start; i--) {
+      if (openLocals[i] === name) {
+        return true;
+      }
+    }
+    return false;
   }
 
   #openLocal(name: string): void {
     const openLocals = this.#openLocals;
-    this.#shadowed.push(this.#openIndex.get(name) ?? -1);
-    this.#openIndex.set(name, openLocals.length);
-    openLocals.push(name);
+    const openIndex = this.#openIndex;
+    if (openIndex !== undefined) {
+      this.#shadowed.push(openIndex.get(name) ?? -1);
+      openIndex.set(name, openLocals.length);
+      openLocals.push(name);
+    } else if (openLocals.push(name) >= INDEX_LOCALS_FROM) {
+      const index = new Map<string, number>();
+      const shadowed = this.#shadowed;
+      for (let i = 0; i < openLocals.length; i++) {
+        const local = openLocals[i] as string;
+        shadowed.push(index.get(local) ?? -1);
+        index.set(local, i);
+      }
+      this.#openIndex = index;
+    }
   }
 
   /** Takes the locals declared since `#openLocals` had the length `mark` out of scope */
   #closeLocals(mark: number): void {
     const openLocals = this.#openLocals;
-    const shadowed = this.#shadowed;
     const openIndex = this.#openIndex;
-    for (let i = openLocals.length - 1; i >= mark; i--) {
-      const previous = shadowed[i] as number;
-      if (previous === -1) {
-        openIndex.delete(openLocals[i] as string);
+    if (openIndex !== undefined) {
+      const shadowed = this.#shadowed;
+      if (mark < INDEX_LOCALS_FROM / 2) {
+        // Back to scanning
+        this.#openIndex = undefined;
+        shadowed.length = 0;
       } else {
-        openIndex.set(openLocals[i] as string, previous);
+        for (let i = openLocals.length - 1; i >= mark; i--) {
+          const previous = shadowed[i] as number;
+          if (previous === -1) {
+            openIndex.delete(openLocals[i] as string);
+          } else {
+            openIndex.set(openLocals[i] as string, previous);
+          }
+        }
+        shadowed.length = mark;
       }
     }
     openLocals.length = mark;
-    shadowed.length = mark;
 
     const log = this.#localSuffixLog;
     while (log.length > 0 && (log[log.length - 3] as number) >= mark) {

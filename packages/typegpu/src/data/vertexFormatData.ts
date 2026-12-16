@@ -117,6 +117,15 @@ export const formatToWGSLType = {
 
 export const packedFormats = new Set(Object.keys(formatToWGSLType));
 
+/**
+ * Loose schemas accept vertex attributes (e.g. `layout.attrib`) in place of members, which stand
+ * for the WGSL type of their format. Anything else is returned as is.
+ */
+export function looseMemberSchema(value: unknown): unknown {
+  const format = (value as { format?: unknown } | undefined)?.format;
+  return typeof format === 'string' ? formatToWGSLType[format as VertexFormat] : value;
+}
+
 // Vertex formats are seen by shaders as their corresponding WGSL types
 defineLazyWgsirNode(
   TgpuVertexFormatDataImpl.prototype as TgpuVertexFormatDataImpl<VertexFormat>,

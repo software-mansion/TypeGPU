@@ -5,7 +5,7 @@ import { type ResolvedSnippet, rsnip, type Snippet } from '../../data/snippet.ts
 import { exprOf } from '../../tgsl/irBuilders.ts';
 import { typeNodeOf } from '../../data/wgsirNode.ts';
 import { type BaseData, isWgslData, isWgslStruct, Void } from '../../data/wgslTypes.ts';
-import { bannedTokens, validateIdentifier } from '../../nameUtils.ts';
+import { validateIdentifier } from '../../nameUtils.ts';
 import { getFunctionMetadata, getName } from '../../shared/meta.ts';
 import { $getNameForward } from '../../shared/symbols.ts';
 import type { ResolutionCtx, ShaderStage } from '../../types.ts';
@@ -143,7 +143,7 @@ export function createFnCore(
                 `Invalid argument name "${arg.schemaKey}"${result.error ? `: ${result.error}` : ''}`,
               );
             }
-            if (bannedTokens.has(arg.schemaKey)) {
+            if (ctx.isIdentifierBanned(arg.schemaKey)) {
               throw new Error(
                 `Invalid argument name "${arg.schemaKey}", the identifier is a reserved keyword.`,
               );

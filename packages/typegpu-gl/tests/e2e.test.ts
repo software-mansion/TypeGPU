@@ -1121,3 +1121,231 @@ describe('numeric builtins and fragment-stage details', () => {
     ]);
   });
 });
+
+describe('vertex and index buffers', () => {
+  test('reads per-vertex and per-instance attributes, from the first instance', () => {
+    const { replay, root } = setup();
+    const target = root.createTexture({ size: [4, 1], format: 'rgba32float' }).$usage('render');
+    const Corner = d.unstruct({ corner: d.float32x2 });
+    const Instance = d.unstruct({ column: d.float32, values: d.sint16x2, shade: d.unorm8x4 });
+    const corners = tgpu.vertexLayout((n) => d.disarrayOf(Corner, n));
+    const instances = tgpu.vertexLayout((n) => d.disarrayOf(Instance, n), 'instance');
+
+    const cornerBuffer = root
+      .createBuffer(d.disarrayOf(Corner, 4), [
+        { corner: d.vec2f(0, -1) },
+        { corner: d.vec2f(1, -1) },
+        { corner: d.vec2f(0, 1) },
+        { corner: d.vec2f(1, 1) },
+      ])
+      .$usage('vertex');
+    const instanceBuffer = root
+      .createBuffer(
+        d.disarrayOf(Instance, 4),
+        Array.from({ length: 4 }, (_, k) => ({
+          column: k,
+          values: d.vec2i(-3 * k, 1000 + k),
+          shade: d.vec4f((k * 50) / 255, 0, 0, 1),
+        })),
+      )
+      .$usage('vertex');
+
+    const vertex = tgpu.vertexFn({
+      in: { corner: d.vec2f, column: d.f32, values: d.vec2i, shade: d.vec4f, instance: d.builtin.instanceIndex },
+      out: {
+        position: d.builtin.position,
+        values: d.interpolate('flat', d.vec2i),
+        shade: d.f32,
+        instance: d.interpolate('flat', d.u32),
+      },
+    })(({ corner, column, values, shade, instance }) => {
+      'use gpu';
+      const x = -1 + (column + corner.x) * 0.5;
+      return { position: d.vec4f(x, corner.y, 0, 1), values, shade: shade.x, instance };
+    });
+    const fragment = tgpu.fragmentFn({
+      in: { values: d.interpolate('flat', d.vec2i), shade: d.f32, instance: d.interpolate('flat', d.u32) },
+      out: d.vec4f,
+    })(({ values, shade, instance }) => {
+      'use gpu';
+      return d.vec4f(shade, d.f32(values.x), d.f32(values.y), d.f32(instance));
+    });
+
+    root
+      .createRenderPipeline({
+        vertex,
+        fragment,
+        attribs: { corner: corners.attrib.corner, ...instances.attrib },
+        primitive: { topology: 'triangle-strip' },
+      })
+      .with(corners, cornerBuffer)
+      .with(instances, instanceBuffer)
+      .withColorAttachment({ view: target.createView('render'), clearValue: [9, 9, 9, 9] })
+      .draw(4, 3, 0, 1);
+    const pixels = replay.read(target);
+    expectRun(replay);
+
+    expect(pixels.at(0, 0)).toEqual([9, 9, 9, 9]);
+    for (const k of [1, 2, 3]) {
+      expectClose(pixels.at(k, 0), [(k * 50) / 255, -3 * k, 1000 + k, k]);
+    }
+  });
+
+  test('reads normalized, packed, half-float and 8-bit integer formats', () => {
+    const { replay, root } = setup();
+    const target = root.createTexture({ size: [4, 1], format: 'rgba32float' }).$usage('render');
+    const Vertex = d.unstruct({
+      corner: d.float32x2,
+      signedPair: d.snorm16x2,
+      packed: d.unorm10_10_10_2,
+      half: d.float16x4,
+      bytes: d.uint8x4,
+    });
+    const layout = tgpu.vertexLayout((n) => d.disarrayOf(Vertex, n));
+    const value = {
+      signedPair: d.vec2f(-0.5, 1),
+      packed: d.vec4f(1, 0.5, 0, 1),
+      half: d.vec4h(1.5, -2, 0.25, 65504),
+      bytes: d.vec4u(1, 2, 250, 255),
+    };
+    const buffer = root
+      .createBuffer(
+        d.disarrayOf(Vertex, 3),
+        [d.vec2f(-1, -1), d.vec2f(3, -1), d.vec2f(-1, 3)].map((corner) => ({ corner, ...value })),
+      )
+      .$usage('vertex');
+
+    const vertex = tgpu.vertexFn({
+      in: { corner: d.vec2f, signedPair: d.vec2f, packed: d.vec4f, half: d.vec4f, bytes: d.vec4u },
+      out: {
+        position: d.builtin.position,
+        signedPair: d.vec2f,
+        packed: d.vec4f,
+        half: d.vec4f,
+        bytes: d.interpolate('flat', d.vec4u),
+      },
+    })(({ corner, signedPair, packed, half, bytes }) => {
+      'use gpu';
+      return { position: d.vec4f(corner, 0, 1), signedPair, packed, half, bytes };
+    });
+    const fragment = tgpu.fragmentFn({
+      in: {
+        position: d.builtin.position,
+        signedPair: d.vec2f,
+        packed: d.vec4f,
+        half: d.vec4f,
+        bytes: d.interpolate('flat', d.vec4u),
+      },
+      out: d.vec4f,
+    })(({ position, signedPair, packed, half, bytes }) => {
+      'use gpu';
+      const column = d.u32(position.x);
+      if (column === 0) {
+        return d.vec4f(signedPair, 0, 0);
+      }
+      if (column === 1) {
+        return packed;
+      }
+      if (column === 2) {
+        return half;
+      }
+      return d.vec4f(bytes);
+    });
+
+    root
+      .createRenderPipeline({ vertex, fragment, attribs: layout.attrib })
+      .with(layout, buffer)
+      .withColorAttachment({ view: target.createView('render') })
+      .draw(3);
+    const pixels = replay.read(target);
+    expectRun(replay);
+
+    expectClose(pixels.at(0, 0), [-0.5, 1, 0, 0], 1e-4);
+    expectClose(pixels.at(1, 0), [1, 0.5, 0, 1], 1e-3);
+    expect(pixels.at(2, 0)).toEqual([1.5, -2, 0.25, 65504]);
+    expect(pixels.at(3, 0)).toEqual([1, 2, 250, 255]);
+  });
+
+  test('draws indexed, with an index offset, a base vertex and both index formats', () => {
+    const { replay, root } = setup();
+    const Vertex = d.unstruct({ corner: d.float32x2, id: d.float32 });
+    const layout = tgpu.vertexLayout((n) => d.disarrayOf(Vertex, n));
+    // Two vertices that must not be drawn, then a quad that covers the target
+    const corners = [d.vec2f(9, 9), d.vec2f(9, 9), d.vec2f(-1, -1), d.vec2f(1, -1), d.vec2f(-1, 1), d.vec2f(1, 1)];
+    const buffer = root
+      .createBuffer(
+        d.disarrayOf(Vertex, 6),
+        corners.map((corner, id) => ({ corner, id })),
+      )
+      .$usage('vertex');
+    const u16 = root.createBuffer(d.arrayOf(d.u16, 7), [9999, 0, 1, 2, 2, 1, 3]).$usage('index');
+    const u32 = root.createBuffer(d.arrayOf(d.u32, 8), [7, 7, 2, 3, 4, 4, 3, 5]).$usage('index');
+
+    const vertex = tgpu.vertexFn({
+      in: { corner: d.vec2f, id: d.f32, index: d.builtin.vertexIndex },
+      out: { position: d.builtin.position, matches: d.f32 },
+    })(({ corner, id, index }) => {
+      'use gpu';
+      // vertex_index is the index read plus the base vertex, the id is where the vertex is stored
+      return { position: d.vec4f(corner, 0, 1), matches: std.select(0, 1, d.f32(index) === id) };
+    });
+    const fragment = tgpu.fragmentFn({ in: { matches: d.f32 }, out: d.vec4f })(({ matches }) => {
+      'use gpu';
+      return d.vec4f(matches, 1, 0, 1);
+    });
+    const pipeline = root
+      .createRenderPipeline({ vertex, fragment, attribs: layout.attrib })
+      .with(layout, buffer);
+
+    const targets = [0, 1].map(() =>
+      root.createTexture({ size: [2, 2], format: 'rgba32float' }).$usage('render'),
+    );
+    pipeline
+      .withIndexBuffer(u16, 1)
+      .withColorAttachment({ view: targets[0]!.createView('render') })
+      .drawIndexed(6, 1, 0, 2);
+    pipeline
+      .withIndexBuffer(u32)
+      .withColorAttachment({ view: targets[1]!.createView('render') })
+      .drawIndexed(6, 1, 2);
+    const pixels = targets.map((target) => replay.read(target));
+    expectRun(replay);
+
+    for (const image of pixels) {
+      for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
+        expect(image.at(x, y)).toEqual([1, 1, 0, 1]);
+      }
+    }
+  });
+
+  test('uploads a vertex buffer again after it was written', () => {
+    const { replay, root } = setup();
+    const layout = tgpu.vertexLayout((n) => d.arrayOf(d.vec4f, n));
+    const buffer = root.createBuffer(d.arrayOf(d.vec4f, 3)).$usage('vertex');
+    const pipeline = root.createRenderPipeline({
+      vertex: tgpu.vertexFn({ in: { color: d.vec4f, index: d.builtin.vertexIndex }, out: { position: d.builtin.position, color: d.vec4f } })(
+        ({ color, index }) => {
+          'use gpu';
+          const pos = [d.vec2f(-1, -1), d.vec2f(3, -1), d.vec2f(-1, 3)];
+          return { position: d.vec4f(pos[index] as d.v2f, 0, 1), color };
+        },
+      ),
+      fragment: tgpu.fragmentFn({ in: { color: d.vec4f }, out: d.vec4f })(({ color }) => {
+        'use gpu';
+        return color;
+      }),
+      attribs: { color: layout.attrib },
+    });
+    const targets = [0, 1].map(() => root.createTexture({ size: [1, 1], format: 'rgba32float' }).$usage('render'));
+
+    buffer.write(Array.from({ length: 3 }, () => d.vec4f(1, 2, 3, 4)));
+    pipeline.with(layout, buffer).withColorAttachment({ view: targets[0]!.createView('render') }).draw(3);
+    buffer.write(Array.from({ length: 3 }, () => d.vec4f(5, 6, 7, 8)));
+    pipeline.withColorAttachment({ view: targets[1]!.createView('render') }).draw(3);
+    const pixels = targets.map((target) => replay.read(target));
+    expectRun(replay);
+
+    expect(pixels[0]?.at(0, 0)).toEqual([1, 2, 3, 4]);
+    expect(pixels[1]?.at(0, 0)).toEqual([5, 6, 7, 8]);
+  });
+});

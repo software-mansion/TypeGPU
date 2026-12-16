@@ -297,6 +297,16 @@ export interface ResolutionCtx {
   readonly languageKey: string;
 
   /**
+   * A WGSL-like spelling of IR (a type or an expression), for error messages.
+   *
+   * This and `isIdentifierBanned` are reached through the context, rather than imported where
+   * they're needed (schemas, std), so that the spelling and the reserved words, which are shared
+   * with the flattener, only get bundled together with resolution.
+   */
+  describe(node: wgsir.Node): string;
+  isIdentifierBanned(identifier: string): boolean;
+
+  /**
    * Used by `typedExpression` to signal downstream
    * expression resolution what type is expected of them.
    *

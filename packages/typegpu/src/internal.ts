@@ -30,6 +30,7 @@ export {
   parseWgsl,
 } from './wgsir/parseWgsl.ts';
 export { bannedTokens, builtins, sanitizePrimer, templateEnumerants } from './nameUtils.ts';
+export { connectAttributesToShader } from './core/vertexLayout/connectAttributesToShader.ts';
 export type {
   FlattenedDeclaration,
   FlattenResult,

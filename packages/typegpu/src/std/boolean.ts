@@ -54,7 +54,6 @@ import { binaryOp, builtinCall, construct, exprOf, unaryOp } from '../tgsl/irBui
 import { stringifySnippet } from '../tgsl/stringifySnippet.ts';
 import { typeNodeOf } from '../data/wgsirNode.ts';
 import * as wgsir from '../wgsir/index.ts';
-import { stringifyType } from '../wgsir/flattenWgsl.ts';
 import { infix } from './codegen.ts';
 
 function correspondingBooleanVectorSchema(dataType: BaseData) {
@@ -493,8 +492,8 @@ export const select = dualImpl({
       );
     }
     if (f.dataType !== t.dataType) {
-      const fStr = stringifyType(typeNodeOf(f.dataType));
-      const tStr = stringifyType(typeNodeOf(t.dataType));
+      const fStr = ctx.describe(typeNodeOf(f.dataType));
+      const tStr = ctx.describe(typeNodeOf(t.dataType));
       throw new Error(
         `'${result}' is invalid, std.select requires both branches to be the same type, got [${fStr}, ${tStr}].`,
       );

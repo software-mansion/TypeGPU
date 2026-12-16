@@ -28,7 +28,6 @@ import { tryConvertSnippet } from '../tgsl/conversion.ts';
 import { exprOf } from '../tgsl/irBuilders.ts';
 import { asComptime, type DualFn } from '../types.ts';
 import * as wgsir from '../wgsir/index.ts';
-import { stringifyType } from '../wgsir/flattenWgsl.ts';
 import { addressOfArg, pointerBuiltin } from './codegen.ts';
 
 // ----------
@@ -124,7 +123,7 @@ function createBufferViewFn(name: ViewFnName) {
     const schema = unwrapViewSchema(name, schemaArg);
     const typeNode = typeNodeOf(schema);
     // Only for error messages
-    const typeName = stringifyType(typeNode);
+    const typeName = ctx.describe(typeNode);
     assertViewable(name, typeName, schema);
     const buffer = derefSnippet(bufferArg);
     assertBuffer(name, buffer.dataType);

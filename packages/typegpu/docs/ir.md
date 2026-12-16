@@ -30,7 +30,7 @@ Operands that are WGSL tokens (address spaces, access modes, texel formats, buil
 
 Every TypeGPU schema with a WGSL representation carries its type node under the `'~wgsir'` key, readable through `wgsir.nodeOf(schema)`. The key is intentionally left out of the public schema types.
 
-Schemas that only depend on scalars (scalars, vectors, matrices, textures, samplers, buffers) get a plain property. Schemas that depend on other schemas (structs, arrays, atomics, pointers, decorated schemas, loose schemas) get a non-enumerable getter that computes the node on first access and caches it. Computing it lazily means struct names have usually been assigned by then, and caching it means each struct has exactly one node.
+Schemas that only depend on scalars (scalars, vectors, matrices, textures, samplers, buffers) get a plain property. Schemas that depend on other schemas (structs, arrays, atomics, pointers, decorated schemas, loose schemas) get a non-enumerable getter that computes the node on first access and caches it. Computing it lazily means struct names have usually been assigned by then, and caching it means each struct has exactly one node (see below for how later names are picked up).
 
 Loose schemas get the node of the WGSL type they resolve to (an `unstruct` is a struct, a `disarray` is an array, `unorm8x4` is `vec4<f32>`).
 
@@ -42,16 +42,21 @@ There is no "decorated" type in the IR. Attributes aren't part of a type in WGSL
 
 Struct nodes are `[structKind, nameHint, members]`. Just like for TypeGPU structs, the name is only a suggestion. Members typed as a struct reference that struct's node directly, and the flattening process replaces each distinct struct node with a unique name of its choosing (ideally based on `nameHint`).
 
-The name hint is read once, when the struct's node is first computed, and the node is cached from then on. Naming a struct after anything has read its node (directly, or through a schema that contains it) doesn't update the hint, including in the nodes of schemas that contain it:
+The node is cached, so each struct has exactly one node, but its name hint isn't frozen: the first time each resolution reads the node of a schema (directly, or through a schema that contains it), the hint is read from the schema again and written into the cached node. Naming a struct after its node was read therefore still takes effect in the next resolution, including in the nodes of schemas that contain it:
 
 ```ts
 // An inline struct isn't auto-named
 const Particles = d.arrayOf(d.struct({ pos: d.vec3f }), 16);
-wgsir.nodeOf(Particles); // also computes, and caches, the node of the struct
-Particles.elementType.$name('Particle'); // too late, the hint stays `undefined`
+wgsir.nodeOf(Particles); // also computes, and caches, the node of the struct (hint `undefined`)
+Particles.elementType.$name('Particle');
+tgpu.resolve([Particles]); // the cached node's hint is now `Particle`
 ```
 
-Likewise, the members are read once from the props object passed to `d.struct`, so mutating that object afterwards doesn't update the node. Auto-naming happens right where a struct is defined, so in practice only structs named manually after their node was read are affected.
+This means the hint of a node can change after the node was handed out (e.g. in a module returned by `resolveToIR`), when the struct is renamed and resolved again. A namespace that already flattened the struct keeps the name it gave it.
+
+Frozen schemas can't hold their cached node, so it's kept in a `WeakMap` for them.
+
+The members, on the other hand, are read once from the props object passed to `d.struct`, so mutating that object afterwards doesn't update the node.
 
 ### External names
 

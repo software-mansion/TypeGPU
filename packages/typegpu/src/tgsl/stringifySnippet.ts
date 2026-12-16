@@ -1,5 +1,6 @@
 import type * as tinyest from 'tinyest';
 import { isResolved, type Snippet } from '../data/snippet.ts';
+import { getResolutionCtx } from '../execMode.ts';
 import { stringifyNode } from '../shared/tseynit.ts';
 import { stringifyType } from '../wgsir/flattenWgsl.ts';
 import * as wgsir from '../wgsir/index.ts';
@@ -33,7 +34,12 @@ export function stringifySnippet(snippet: Snippet): string {
   if (node !== undefined) {
     return stringifyNode(node);
   }
-  return isResolved(snippet) ? describeNode(snippet.value) : String(snippet.value);
+  if (!isResolved(snippet)) {
+    return String(snippet.value);
+  }
+  // IR only exists while resolving. Going through the context keeps `describeNode` (and the
+  // flattener's spelling of types) out of bundles that don't resolve.
+  return getResolutionCtx()?.describe(snippet.value) ?? '<code>';
 }
 
 const literalSuffixes: Partial<Record<number, string>> = {

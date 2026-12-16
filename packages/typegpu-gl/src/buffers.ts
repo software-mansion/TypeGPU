@@ -165,12 +165,11 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
         `Cannot pass ${String(this)} to as('${usage}'), as it is not allowed to be used as ${required}. To allow it, call .$usage('${required}') when creating the buffer.`,
       );
     }
-    let view = this.#views.get(usage);
-    if (view === undefined) {
-      view = this.#hooks.createView(this as WebGLBufferImpl<d.AnyWgslData>, usage);
-      this.#views.set(usage, view);
+    // Not through a local variable, which the TypeGPU plugin would name the view after
+    if (!this.#views.has(usage)) {
+      this.#views.set(usage, this.#hooks.createView(this as WebGLBufferImpl<d.AnyWgslData>, usage));
     }
-    return view;
+    return this.#views.get(usage) as BufferView;
   }
 
   /**

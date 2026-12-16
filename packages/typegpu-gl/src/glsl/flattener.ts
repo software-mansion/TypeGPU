@@ -1439,7 +1439,7 @@ export function describeType(type: wgsir.TypeNode): string {
 // WGSL memory layout, the one TypeGPU writes buffers in (`d.sizeOf`, `d.alignmentOf`)
 // ---------------------------------------------------------------------------------------------
 
-function roundUp(value: number, alignment: number): number {
+export function roundUp(value: number, alignment: number): number {
   return Math.ceil(value / alignment) * alignment;
 }
 
@@ -1448,7 +1448,7 @@ function attribute(attributes: readonly wgsir.AttributeNode[] | undefined, kind:
   return found ? (found as readonly [number, number])[1] : undefined;
 }
 
-function alignOf(type: wgsir.TypeNode, attributes?: readonly wgsir.AttributeNode[]): number {
+export function alignOf(type: wgsir.TypeNode, attributes?: readonly wgsir.AttributeNode[]): number {
   const custom = attribute(attributes, wgsir.alignKind);
   if (custom !== undefined) {
     return custom;
@@ -1477,7 +1477,7 @@ function alignOf(type: wgsir.TypeNode, attributes?: readonly wgsir.AttributeNode
   return 4;
 }
 
-function sizeOf(type: wgsir.TypeNode, attributes?: readonly wgsir.AttributeNode[]): number {
+export function sizeOf(type: wgsir.TypeNode, attributes?: readonly wgsir.AttributeNode[]): number {
   const custom = attribute(attributes, wgsir.sizeKind);
   if (custom !== undefined) {
     return custom;

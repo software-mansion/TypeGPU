@@ -81,6 +81,8 @@ import { minify } from './minify.ts';
 import * as wgsir from './wgsir/index.ts';
 import type { FlattenedDeclaration, ShaderTarget } from './wgsir/target.ts';
 import { wgslTarget } from './wgsir/flattenWgsl.ts';
+import { describeNode } from './tgsl/stringifySnippet.ts';
+import { bannedTokens } from './nameUtils.ts';
 import { explicitRootProbe, moduleOf } from './core/resolve/moduleRoots.ts';
 import { isAttribute } from './core/vertexLayout/connectAttributesToShader.ts';
 
@@ -381,6 +383,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
    * The set is NOT cleared after the resolution finishes.
    */
   readonly #startedFunctionResolves: WeakSet<object> = new WeakSet();
+  /**
+   * Schemas already checked by `assertRepresentable` in this context. Schemas can share
+   * subtrees, and some checks depend on the context's extensions.
+   */
+  readonly #representableSchemas = new Set<object>();
   readonly #logGenerator: LogGenerator;
 
   readonly gen: ShaderGenerator;
@@ -418,6 +425,14 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   get languageKey(): string {
     return this.#target.languageKey;
+  }
+
+  describe(node: wgsir.Node): string {
+    return describeNode(node);
+  }
+
+  isIdentifierBanned(identifier: string): boolean {
+    return bannedTokens.has(identifier);
   }
 
   registerImmediate(immediate: TgpuImmediateVar): void {
@@ -926,7 +941,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       let result: ResolvedSnippet;
       try {
         if (isData(item)) {
-          assertRepresentable(this, item);
+          assertRepresentable(this, item, this.#representableSchemas);
           // The data type is arbitrary, as we're resolving a schema
           result = rsnip(typeNodeOf(item), Void, /* origin */ 'runtime');
         } else if (isLazy(item) || isSlot(item)) {
@@ -1101,18 +1116,25 @@ export class ResolutionCtxImpl implements ResolutionCtx {
  * Throws for schemas that have an IR type node, but can't be spelled out in a shader
  * (e.g. abstract structs), or that need an extension.
  */
-function assertRepresentable(ctx: ResolutionCtx, data: AnyData): void {
+function assertRepresentable(ctx: ResolutionCtx, data: AnyData, checked: Set<object>): void {
+  if (!checked.has(data)) {
+    checkRepresentable(ctx, data, checked);
+    checked.add(data);
+  }
+}
+
+function checkRepresentable(ctx: ResolutionCtx, data: AnyData, checked: Set<object>): void {
   if (isLooseData(data)) {
     if (data.type === 'unstruct') {
       for (const prop of Object.values(data.propTypes)) {
         if (!isAttribute(prop)) {
-          assertRepresentable(ctx, prop as AnyData);
+          assertRepresentable(ctx, prop as AnyData, checked);
         }
       }
     } else if (data.type === 'disarray' || data.type === 'loose-decorated') {
       const inner = data.type === 'disarray' ? data.elementType : data.inner;
       if (!isAttribute(inner)) {
-        assertRepresentable(ctx, inner as AnyData);
+        assertRepresentable(ctx, inner as AnyData, checked);
       }
     }
     return;
@@ -1124,16 +1146,16 @@ function assertRepresentable(ctx: ResolutionCtx, data: AnyData): void {
         throw new Error('Cannot resolve abstract struct types to WGSL.');
       }
       for (const prop of Object.values(data.propTypes)) {
-        assertRepresentable(ctx, prop as AnyData);
+        assertRepresentable(ctx, prop as AnyData, checked);
       }
       return;
     case 'array':
-      assertRepresentable(ctx, data.elementType as AnyData);
+      assertRepresentable(ctx, data.elementType as AnyData, checked);
       return;
     case 'atomic':
     case 'decorated':
     case 'ptr':
-      assertRepresentable(ctx, data.inner as AnyData);
+      assertRepresentable(ctx, data.inner as AnyData, checked);
       return;
     case 'buffer':
       if (data.byteSize % 4 !== 0 && !ctx.enableExtensions?.includes('f16')) {

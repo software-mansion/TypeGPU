@@ -182,6 +182,20 @@ fn main() {
     `);
   });
 
+  it('should resolve vertex attributes inside loose schemas to the types of their formats', () => {
+    const layout = tgpu.vertexLayout(d.disarrayOf(d.float32x2));
+    // Not allowed by the types, but worked in JS
+    const attrib = layout.attrib as unknown as d.AnyData;
+    const VertexInfo = d.unstruct({ v: attrib, arr: d.disarrayOf(attrib, 2) });
+
+    expect(tgpu.resolve([VertexInfo])).toMatchInlineSnapshot(`
+      "struct VertexInfo {
+        v: vec2f,
+        arr: array<vec2f, 2>,
+      }"
+    `);
+  });
+
   it('should resolve an unstruct with a complex nested structure', () => {
     const Extra = d.unstruct({
       a: d.snorm8,

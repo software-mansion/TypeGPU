@@ -29,7 +29,6 @@ import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
 import { stringifySnippet } from './stringifySnippet.ts';
 import { typeNodeOf } from '../data/wgsirNode.ts';
-import { stringifyType } from '../wgsir/flattenWgsl.ts';
 
 export function numericLiteralToSnippet(value: number): Snippet {
   if (value >= 2 ** 63 || value < -(2 ** 63)) {
@@ -142,7 +141,7 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
       // We check if there are no references among the elements
       if (isStoredInMemory(elem) && !isNaturallyEphemeral(elem.dataType)) {
         const snippetStr = stringifySnippet(elem);
-        const snippetType = stringifyType(typeNodeOf(concretize(elem.dataType as BaseData)));
+        const snippetType = ctx.describe(typeNodeOf(concretize(elem.dataType as BaseData)));
         throw new WgslTypeError(
           `'${snippetStr}' reference cannot be used in an array constructor.\n-----\nTry '${snippetType}(${snippetStr})' or 'arrayOf(${snippetType}, count)([...])' to copy the value instead.\n-----`,
         );

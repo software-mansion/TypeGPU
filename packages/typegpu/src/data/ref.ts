@@ -1,5 +1,4 @@
 import * as wgsir from '../wgsir/index.ts';
-import { stringifyType } from '../wgsir/flattenWgsl.ts';
 import { getResolutionCtx } from '../execMode.ts';
 import { exprOf } from '../tgsl/irBuilders.ts';
 import { concretize } from '../tgsl/generationHelpers.ts';
@@ -80,7 +79,7 @@ export const _ref = (() => {
     }
 
     if (value.origin === 'constant-immutable-def' || value.origin === 'runtime-immutable-def') {
-      const typeStr = stringifyType(typeNodeOf(value.dataType));
+      const typeStr = ctx.describe(typeNodeOf(value.dataType));
       throw new WgslTypeError(
         `d.ref(${stringifySnippet(value)}) is illegal, cannot take a reference to a constant.
 -----
@@ -90,7 +89,7 @@ export const _ref = (() => {
     }
 
     if (isStoredInMemory(value) && isNaturallyEphemeral(value.dataType)) {
-      const typeStr = stringifyType(typeNodeOf(value.dataType));
+      const typeStr = ctx.describe(typeNodeOf(value.dataType));
       throw new WgslTypeError(
         `d.ref(${stringifySnippet(value)}) is illegal, cannot take a reference to a scalar value.
 -----

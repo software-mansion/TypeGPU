@@ -194,7 +194,10 @@ describe('TgpuRootWebGL - vertex buffer errors', () => {
 
   it('rejects strides over 255 bytes', ({ gl }) => {
     const root = initWithGL({ gl });
-    const Big = d.struct({ v: d.vec4f, pad: d.arrayOf(d.vec4f, 16) });
+    const Big = d.struct({
+      v: d.vec4f,
+      ...Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`pad${i}`, d.vec4f])),
+    });
     const layout = tgpu.vertexLayout((n) => d.arrayOf(Big, n));
     expect(() =>
       root.createRenderPipeline({ ...plain(d.vec4f).descriptor, attribs: { v: layout.attrib.v } }),
@@ -216,7 +219,7 @@ describe('TgpuRootWebGL - vertex buffer errors', () => {
     const { layout, descriptor } = plain(d.float32x4);
     const pipeline = root.createRenderPipeline(descriptor);
     expect(() => pipeline.draw(3)).toThrowErrorMatchingInlineSnapshot(
-      `[Error: Missing vertex buffer for layout '<unnamed>'. Please provide it using pipeline.with(layout, buffer).]`,
+      `[Error: Missing vertex buffer for layout 'layout'. Please provide it using pipeline.with(layout, buffer).]`,
     );
     const buffer = root.createBuffer(d.disarrayOf(d.float32x4, 3)).$usage('vertex');
     expect(() => pipeline.with(layout, buffer).drawIndexed(3)).toThrowErrorMatchingInlineSnapshot(

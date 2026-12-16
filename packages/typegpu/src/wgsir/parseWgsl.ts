@@ -216,7 +216,8 @@ export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
       }
     }
   }
-  const lowered: ir.Module = template === undefined ? { roots, enables } : { roots, enables, template };
+  const lowered: ir.Module =
+    template === undefined ? { roots, enables } : { roots, enables, template };
   if (!module.bindings) return lowered;
   // The copies of attributes need their indices too
   const bindings = new Map<ir.GroupAttributeNode | ir.BindingAttributeNode, number>();

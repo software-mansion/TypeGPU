@@ -19,7 +19,15 @@ import {
   type TgpuVertexFn,
   type TextureProps,
 } from 'typegpu';
-import { getName, makeDereferenceable, makeResolvable, setName, snip, wgsir } from 'typegpu/~internal';
+import {
+  connectAttributesToShader,
+  getName,
+  makeDereferenceable,
+  makeResolvable,
+  setName,
+  snip,
+  wgsir,
+} from 'typegpu/~internal';
 
 import {
   checkVertexFormat,
@@ -98,29 +106,56 @@ interface VertexAttribute {
   readonly info: VertexFormatInfo;
 }
 
-/** The attribute in `attribs` that feeds each vertex input, see `connectAttributesToShader` */
+/**
+ * The attribute in `attribs` that feeds each vertex input. Functions made with `tgpu.vertexFn`
+ * are matched the way WebGPU pipelines are (`connectAttributesToShader`, which gives each
+ * attribute the location of its input). The parameters of their entry function are named after
+ * the local bindings, not the attribute keys, and unused ones are left out, so the location is
+ * what ties the two together. Inputs of plain 'use gpu' functions are members of a struct named
+ * after the attribute keys.
+ */
 function vertexAttributes(
   inputs: readonly StageIO[],
-  attribs: TgpuRenderPipeline.Descriptor['attribs'],
+  descriptor: TgpuRenderPipeline.Descriptor,
 ): VertexAttribute[] {
+  const attribs = descriptor.attribs;
+  const byLocation = new Map<number, { format: GPUVertexFormat; offset: number; layout: VertexLayout }>();
+  const shellIn = (descriptor.vertex as { shell?: { in?: Record<string, unknown> } }).shell?.in;
+  if (shellIn !== undefined && inputs.length > 0) {
+    // oxlint-disable-next-line typescript/no-explicit-any -- the shell's input record
+    const connected = connectAttributesToShader(shellIn as any, attribs ?? {});
+    connected.bufferDefinitions.forEach((definition, i) => {
+      const layout = connected.usedVertexLayouts[i] as unknown as VertexLayout;
+      for (const attribute of definition.attributes) {
+        byLocation.set(attribute.shaderLocation, { format: attribute.format, offset: attribute.offset, layout });
+      }
+    });
+  }
+
   return inputs.map(({ location, type, key }) => {
-    const record = attribs as Record<string, unknown> | undefined;
-    const attrib = (
-      key === undefined || (record !== undefined && typeof record.format === 'string') ? record : record?.[key]
-    ) as { format: GPUVertexFormat; offset: number; _layout: VertexLayout } | undefined;
-    if (attrib === undefined || typeof attrib.format !== 'string') {
+    let attrib = byLocation.get(location);
+    if (attrib === undefined && shellIn === undefined) {
+      const record = attribs as Record<string, unknown> | undefined;
+      const found = (
+        key === undefined || typeof record?.format === 'string' ? record : record?.[key]
+      ) as { format: GPUVertexFormat; offset: number; _layout: VertexLayout } | undefined;
+      if (found !== undefined && typeof found.format === 'string') {
+        attrib = { format: found.format, offset: found.offset, layout: found._layout };
+      }
+    }
+    if (attrib === undefined) {
       throw new Error(`An attribute by the name of '${key ?? '<unnamed>'}' was not provided to the shader.`);
     }
-    const layout = attrib._layout;
+    const { layout, format, offset } = attrib;
     if (layout.stride > 255) {
       throw new WebGLFallbackUnsupportedError(
         `a vertex layout with a stride of ${layout.stride} bytes`,
         'WebGL 2 strides are at most 255 bytes',
       );
     }
-    const info = vertexFormatInfo(attrib.format);
-    checkVertexFormat(attrib.format, info, type, key);
-    return { location, layout, offset: attrib.offset, info };
+    const info = vertexFormatInfo(format);
+    checkVertexFormat(format, info, type, key);
+    return { location, layout, offset, info };
   });
 }
 
@@ -381,7 +416,7 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     this.#vertexBaseLocation = manifest.vertexBaseName
       ? gl.getUniformLocation(program, manifest.vertexBaseName)
       : null;
-    this.#attributes = vertexAttributes(manifest.vertexInputs, descriptor.attribs);
+    this.#attributes = vertexAttributes(manifest.vertexInputs, descriptor);
 
     const blends = this.#colorTargets.map((target) => target.blend);
     if (blends.some((blend) => !sameBlendState(blend, blends[0]))) {
@@ -900,8 +935,9 @@ export class TgpuRootWebGL {
     initial?: BufferInitialData<TData>,
   ): WebGLUniform<TData> {
     // Not tracked by the root: there's nothing to delete, its data only lives on the CPU
-    const buffer = new WebGLBufferImpl(this.#gl, typeSchema, initial, this.#bufferHooks);
-    return buffer.$usage('uniform').as('uniform') as WebGLUniformImpl<TData>;
+    return new WebGLBufferImpl(this.#gl, typeSchema, initial, this.#bufferHooks)
+      .$usage('uniform')
+      .as('uniform') as WebGLUniformImpl<TData>;
   }
 
   createMutable(): never {
