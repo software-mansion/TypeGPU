@@ -1,0 +1,88 @@
+# Porting TypeGPU to the IR (working contract)
+
+This is the working contract for everyone porting a part of TypeGPU to the IR-based architecture. It complements `docs/ir.md`, which explains the IR itself.
+
+## Target architecture
+
+```
+tinyest AST + resources  ──(generation: src/tgsl, src/core, src/std)──►  IR module  ──(flattening: src/wgsir/flattenWgsl.ts)──►  WGSL
+                                                                                    └─(other targets: GLSL, JS, WASM)
+```
+
+- **Generation** produces IR nodes (`src/wgsir/index.ts`) and nothing else. It never builds strings of code, never invents identifiers, never indents anything, and it doesn't keep a list of declarations.
+- **Flattening** turns a module into text. It owns names (uniqueness, reserved words, sanitizing), formatting (indentation, parentheses, literal spelling), and the order of declarations.
+- The only strings of code left in generation are the ones the user gave us (WGSL function bodies, `tgpu.resolve` templates, `tgpu.declare`, `rawCodeSnippet`). Those become raw nodes (`rawExprKind`, `rawStmtKind`, `rawDeclKind`), whose `parts` alternate between literal text and IR nodes.
+
+## The IR in one screen
+
+Read `src/wgsir/index.ts`, every kind has a comment with an example. The essentials:
+
+- A node is a bare number or a tuple `[kind, ...operands]`. Compare kinds with `===` against the exported constants, and use the range helpers (`isExpr`, `isValueDecl`, `isLocalDecl`, `isType`, ...).
+- Expressions are `[kind, type, ...operands]`. The type node is always at index 1 (`typeOf(expr)`).
+- **References are node identity.** A use of a local variable, parameter, global variable or constant is the declaration node itself in expression position. A call's callee is the function's declaration node. A struct type is the struct's node. Nobody but the flattener deals with names. `nameHint`s are suggestions.
+- A module (`Module`) is only its roots. Declarations are discovered by following references, so there is no `addDeclaration`.
+- Nodes are mutable while generation runs (they're plain arrays, the `readonly` in the types is for consumers). Three things are patched in place: a `letKind` local becomes `varKind` when it turns out to be modified, a `[groupKind, -1]` attribute gets its index once all bind group layouts are known, and a raw expression built by `stitch` gets its type filled in by `rsnip`.
+
+## Snippets
+
+- `snip(value, dataType, origin, sideEffects)` holds a **JS value** (comptime-known, or something that still has to be resolved). Strings are never code anymore.
+- `rsnip(node, dataType, origin, sideEffects)` holds **IR**. `isResolved(snippet)` tells them apart, `asComptime` relies on it. Use `withNode(node, snippet)` to swap the node of a snippet.
+- `ctx.resolve(item, schema?)` and `ctx.resolveSnippet(snippet)` return resolved snippets:
+  - numbers and booleans → `literalKind` nodes (through `ctx.gen.numericLiteral`),
+  - comptime-known vectors, matrices, structs and arrays → `constructKind` nodes,
+  - schemas → their type node (`typeNodeOf(schema)` from `src/data/wgsirNode.ts`, which is what to call directly when you just need the type),
+  - functions → their `fnKind` (or `rawDeclKind`) node, variables and constants → their declaration node, which doubles as the reference.
+- `stitch` builds a typeless `rawExprKind` node out of a template. It exists so that the port can go step by step, and for genuinely raw code. **New code must build structured nodes.** `src/tgsl/irBuilders.ts` has snippet-level builders (`builtinCall`, `binaryOp`, `unaryOp`, `construct`, `exprOf`).
+
+## Flattening rules that generation can rely on
+
+The WGSL flattener prints nodes canonically. Generation shapes the IR, it never asks for a particular formatting.
+
+| Node | WGSL |
+| --- | --- |
+| `builtinCallKind` | `name(a, b)`, and `bitcast<T>(a)` with `T` being the node's type |
+| `constructKind` | `T(a, b)` |
+| `binaryKind` | `(lhs op rhs)` for arithmetic, comparison, bitwise and shift operators, `lhs op rhs` for `&&` and `\|\|` (same as the old `emitBinaryOp`) |
+| `unaryKind` | `-(x)`, `!(x)`, `~(x)` |
+| `memberKind`, `swizzleKind` | `obj.name` |
+| `indexKind` | `obj[index]` |
+| `addressOfKind`, `derefKind` | `(&x)`, `(*x)` |
+| `callKind` | `name(a, b)` |
+| `literalKind` | same spelling as the old `numericLiteral` (`1f`, `2u`, `3i`, `1.5`, `1e-7f`, `true`) |
+
+The old code printed `-(x)` (`std.neg`) and `!(x)` (`std.not` and the `!` operator), so that's the canonical form of unary operators.
+
+Statements are printed one per line with 2-space indentation, blocks as `{` ... `}`. Locals are printed without a type annotation (`let x = init;`).
+
+The old single-pass generator at commit `7036dcd12` (`git show 7036dcd12:packages/typegpu/src/tgsl/wgslGenerator.ts`, same for `resolutionCtx.ts`, `core/resolve/resolveData.ts`, `core/function/fnCore.ts`) is the specification for both the text that has to come out and the order in which names are handed out. **The existing inline snapshots are the acceptance test, don't update them (`vitest -u` is off limits).** If a snapshot can't be reproduced, write down why in your journal instead.
+
+### Name order
+
+Names used to be handed out during resolution, in the order resources were first resolved, and locals avoided every global name taken *so far*. To reproduce that, the WGSL flattener is a demand-driven depth-first walk from the roots that does what resolution used to do, in the same order:
+
+- A global declaration gets its name the moment the walk first reaches a reference to it. The walk then flattens that declaration completely (so its own dependencies get named and emitted first), pushes it to the output, and returns to where it was.
+- Within an expression, operands are walked before the operation's own references (the arguments of a call are walked before its callee is named).
+- Inside a function: the name of the function, then the body (statement by statement), then the parameter types, then the return type.
+- Locals keep their hint when it's a valid identifier that isn't banned, isn't a global name taken so far, and isn't taken by a visible block of the same function. Otherwise they get a suffix (`x_1`), same as the old `makeUniqueIdentifier(primer, 'block')`.
+
+## Who owns what
+
+Several people are porting in parallel in the same checkout. Stay inside your files. If you need a change in somebody else's file, make it only if it's a few lines of obvious plumbing, use small targeted edits (never rewrite a whole file you don't own), and log it in your journal.
+
+| Area | Files |
+| --- | --- |
+| Flattener | `src/wgsir/flattenWgsl.ts` (new), `src/wgsir/target.ts`, `tests/internal/flattenWgsl.test.ts` (new) |
+| Generator, expressions | `src/tgsl/wgslGenerator.ts` from the top through `emitBinaryOp` (identifiers, calls, `_expression`, global const/var declarations, `typeInstantiation`, `numericLiteral`, binary and assignment expressions), `src/tgsl/{accessProp,accessIndex,accessStructProp,swizzle,conversion,generationHelpers,infixDispatch,stringifySnippet,jsPolyfills,makeDereferenceable,makeResolvable,shellless,irBuilders}.ts`, `src/data/**` |
+| Generator, statements | `src/tgsl/wgslGenerator.ts` from `_return` to the end, plus `_block`, `_omittedParams`, `_blockStatement`, `refVariable`, `_emitVarDecl`, `_emitSwitchStatement`, `functionDefinition`, `src/tgsl/forOfUtils.ts`, `src/core/unroll/**`, `src/tgsl/consoleLog/**` |
+| Resolution | `src/resolutionCtx.ts`, `src/types.ts`, `src/core/resolve/**`, `src/core/function/**`, `src/core/{variable,constant,declare,rawCodeSnippet,buffer,texture,sampler,slot,immediate,pipeline,root,simulate}/**`, `src/tgpuBindGroupLayout.ts`, `src/internal.ts`, `tests/utils/**`, `packages/typegpu-testing-utility/**` |
+| Standard library | `src/std/**` |
+
+`packages/typegpu-gl` is out of scope for now (it will be rewritten as a flattener afterwards), it's expected not to compile.
+
+## Working agreements
+
+- Type-check with `pnpm exec tsc --noEmit -p packages/typegpu/tsconfig.json` from the repo root. The tree starts with ~400 errors, your part is done when none of them are in your files.
+- Run tests from the repo root: `pnpm vitest run --project=!browser packages/typegpu/tests/<file>` (the whole suite takes ~20 s: `pnpm vitest run --project=!browser`). Tests only start passing once the flattener, the generator and resolution are all ported, so type errors or failures coming from files you don't own may just mean they're still being ported. Wait a few minutes and re-run rather than fixing them yourself.
+- Follow the code style of the repo. Comments explain the non-obvious *why*, in plain language, no AI-sounding prose. No leftover commented-out code.
+- Don't commit, don't push, don't run `git stash` / `git checkout` / `git reset` (others have uncommitted work in this checkout).
+- Keep a journal of hurdles and surprises (things that were hard to express in the IR, old behavior that depended on strings, places where the IR made things simpler, anything that should be designed differently in a from-scratch implementation) in the file you were given. Keep entries short and concrete.

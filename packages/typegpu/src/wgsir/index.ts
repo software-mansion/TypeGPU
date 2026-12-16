@@ -86,6 +86,146 @@ export const interpolateKind = 515;
 export const builtinKind = 516;
 export const invariant = 517;
 
+// e.g. [groupKind, 0], the index is -1 until the generator has seen every bind group layout
+// used by the module, and patches it in at the end of generation.
+export const groupKind = 518;
+// e.g. [bindingKind, 2]
+export const bindingKind = 519;
+// Shader stage attributes of entry functions.
+export const vertex = 520;
+export const fragment = 521;
+export const compute = 522;
+// e.g. [workgroupSizeKind, 8, 8, 1]
+export const workgroupSizeKind = 523;
+
+// ---------------------------------------------------------------------------------------------
+// Expressions
+//
+// Every expression node is `[kind, type, ...operands]`. The type of the value the expression
+// evaluates to is always at index 1, so consumers never have to infer types (`typeOf(expr)`).
+//
+// A *reference* to a value (a local variable, a parameter, a global variable or constant) is the
+// declaration node itself, used in expression position. Value declarations also keep their type
+// at index 1, so `typeOf` works on them as well. There are no names in references, only node
+// identity. Names are invented by flatteners.
+// ---------------------------------------------------------------------------------------------
+export const TAG_EXPR = 768;
+
+// e.g. [literalKind, f32, 1.5] or [literalKind, bool, true]
+export const literalKind = 768; // TAG_EXPR | 0 (and so on)
+// A value constructor or conversion, e.g. `vec3f(1, 2, 3)`, `Boid(pos, vel)`, `array<f32, 2>(a, b)`
+// or `f32(x)`. The constructed type is the node's type.
+// e.g. [constructKind, [vec3Kind, f32], [x, y, z]]
+export const constructKind = 769;
+// e.g. [unaryKind, f32, '-', x]
+export const unaryKind = 770;
+// e.g. [binaryKind, f32, '+', lhs, rhs]
+export const binaryKind = 771;
+// A call to a user-defined function. The callee is the function's declaration node.
+// e.g. [callKind, f32, [fnKind, ...], [a, b]]
+export const callKind = 772;
+// A call to a function built into WGSL, by its WGSL name.
+// `bitcast` takes its template argument from the node's type.
+// e.g. [builtinCallKind, f32, 'sin', [x]]
+export const builtinCallKind = 773;
+// Access to a struct member. e.g. [memberKind, [vec3Kind, f32], boid, 'pos']
+export const memberKind = 774;
+// A vector swizzle (including single components). e.g. [swizzleKind, [vec2Kind, f32], v, 'xy']
+export const swizzleKind = 775;
+// Indexing into an array, vector or matrix. e.g. [indexKind, f32, arr, i]
+export const indexKind = 776;
+// e.g. [addressOfKind, [ptrKind, 'function', f32, 'read_write'], x] for `&x`
+export const addressOfKind = 777;
+// e.g. [derefKind, f32, p] for `*p`
+export const derefKind = 778;
+// Target-language code with holes. `parts` alternate between literal text (strings) and IR
+// nodes (expressions, types, declarations) that get flattened in place.
+// Only the target the text was written for can flatten it. Every other consumer has to
+// parse the text into proper nodes first (see `parseWgsl`).
+// e.g. [rawExprKind, f32, ['my_fn(', x, ')']]
+export const rawExprKind = 779;
+
+// ---------------------------------------------------------------------------------------------
+// Statements
+//
+// Besides the kinds below, these are valid in statement position:
+// - local declarations (`letKind`, `varKind`, `constKind`),
+// - calls (`callKind`, `builtinCallKind`) and `rawExprKind`, as expression statements.
+// ---------------------------------------------------------------------------------------------
+export const TAG_STMT = 1024;
+
+// e.g. [blockKind, [stmt, stmt, ...]]
+export const blockKind = 1024; // TAG_STMT | 0 (and so on)
+// e.g. [assignKind, '+=', lhs, rhs]. An `undefined` lhs is a phony assignment (`_ = rhs;`).
+export const assignKind = 1025;
+// e.g. [incrementKind, i] for `i++;`
+export const incrementKind = 1026;
+// e.g. [decrementKind, i] for `i--;`
+export const decrementKind = 1027;
+// e.g. [ifKind, cond, thenBlock, elseBlock | elseIf | undefined]
+export const ifKind = 1028;
+// e.g. [forKind, init | undefined, cond | undefined, update | undefined, bodyBlock]
+export const forKind = 1029;
+// e.g. [whileKind, cond, bodyBlock]
+export const whileKind = 1030;
+// e.g. [loopKind, bodyBlock, continuingBlock | undefined]
+export const loopKind = 1031;
+// e.g. [switchKind, selector, [[[case0, case1], block], [[undefined], defaultBlock]]]
+// An `undefined` case selector is `default`.
+export const switchKind = 1032;
+// e.g. [returnKind, value | undefined]
+export const returnKind = 1033;
+export const breakStmt = 1034;
+export const continueStmt = 1035;
+export const discardStmt = 1036;
+// A line comment. e.g. [commentKind, 'unrolled iteration #0']
+export const commentKind = 1037;
+// Emits nothing, but makes the enclosing function depend on a declaration it doesn't reference
+// in any expression (e.g. `tgpu.declare`). e.g. [useKind, [rawDeclKind, ...]]
+export const useKind = 1038;
+// Raw target-language statement(s), see `rawExprKind`. e.g. [rawStmtKind, ['foo(', x, ');']]
+export const rawStmtKind = 1039;
+// Only valid at the end of a `continuing` block. e.g. [breakIfKind, cond]
+export const breakIfKind = 1040;
+
+// ---------------------------------------------------------------------------------------------
+// Declarations
+//
+// Every declaration is `[kind, type, nameHint, ...]`. `type` is the type of the declared value
+// (the return type for functions). `nameHint` is only a suggestion, flatteners invent unique
+// names for each distinct declaration node.
+//
+// Module-scope declarations aren't listed anywhere. They're discovered by following references
+// from the roots of a module.
+// ---------------------------------------------------------------------------------------------
+export const TAG_DECL = 1280;
+
+// Keep letKind..overrideKind contiguous, `isValueDecl` relies on a range check.
+// Keep letKind..constKind contiguous, `isLocalDecl` relies on a range check.
+// e.g. [letKind, f32, 'x', init]
+export const letKind = 1280; // TAG_DECL | 0 (and so on)
+// e.g. [varKind, f32, 'x', init | undefined]
+export const varKind = 1281;
+// A function-scope `const`. e.g. [constKind, f32, 'x', init]
+export const constKind = 1282;
+// e.g. [paramKind, f32, 'x', attributes]
+export const paramKind = 1283;
+// e.g. [globalVarKind, Boid, 'boids', 'storage', 'read_write', undefined, [[groupKind, 0], [bindingKind, 1]]]
+// The address space is 'handle' for textures and samplers (which is omitted in WGSL).
+export const globalVarKind = 1284;
+// A module-scope `const`. e.g. [globalConstKind, f32, 'PI', init]
+export const globalConstKind = 1285;
+// e.g. [overrideKind, f32, 'gain', init | undefined, attributes]
+export const overrideKind = 1286;
+// e.g. [fnKind, returnType, 'main', params, bodyBlock, attributes, returnAttributes]
+export const fnKind = 1296; // TAG_DECL | 16 (and so on)
+// A module-scope declaration given as target-language code with holes, see `rawExprKind`.
+// If the declaration declares something that can be referenced (e.g. a function implemented in
+// WGSL), the declaration node appears among its own parts, in place of the declared name.
+// `type` is the type of the declared value (the return type for functions), or `voidType`.
+// e.g. [rawDeclKind, f32, 'add', ['fn ', <the node itself>, '(a: f32, b: f32) -> f32 { return a + b; }']]
+export const rawDeclKind = 1297;
+
 export type IRNode = readonly [/*kind*/ number, ...unknown[]] | /*kind*/ number;
 
 export type ScalarTypeNode = typeof f32 | typeof u32 | typeof i32 | typeof f16 | typeof bool;
@@ -242,7 +382,19 @@ export type AttributeNode =
   | readonly [typeof alignKind | typeof sizeKind | typeof locationKind, value: number]
   | readonly [typeof interpolateKind, type: InterpolationType, sampling?: InterpolationSampling]
   | readonly [typeof builtinKind, name: string]
-  | typeof invariant;
+  | typeof invariant
+  | GroupAttributeNode
+  | readonly [typeof bindingKind, index: number]
+  | typeof vertex
+  | typeof fragment
+  | typeof compute
+  | readonly [typeof workgroupSizeKind, x: number, y?: number, z?: number];
+
+/**
+ * The index is -1 until the generator has seen every bind group layout used by the module,
+ * and patches it in at the end of generation. Variables of the same bind group share the node.
+ */
+export type GroupAttributeNode = readonly [typeof groupKind, index: number];
 
 /**
  * Returns the IR node attached to a schema (or any other value) under the `'~wgsir'` key.
@@ -294,4 +446,335 @@ export function getScalarBasis(typeNode: IRNode): ScalarTypeNode | undefined {
   }
 
   return undefined;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Expressions
+// ---------------------------------------------------------------------------------------------
+
+export type UnaryOperator = '-' | '!' | '~';
+
+export type BinaryOperator =
+  | '+'
+  | '-'
+  | '*'
+  | '/'
+  | '%'
+  | '=='
+  | '!='
+  | '<'
+  | '<='
+  | '>'
+  | '>='
+  | '&&'
+  | '||'
+  | '&'
+  | '|'
+  | '^'
+  | '<<'
+  | '>>';
+
+export type AssignmentOperator =
+  | '='
+  | '+='
+  | '-='
+  | '*='
+  | '/='
+  | '%='
+  | '&='
+  | '|='
+  | '^='
+  | '<<='
+  | '>>=';
+
+export type LiteralNode = readonly [typeof literalKind, type: TypeNode, value: number | boolean];
+export type ConstructNode = readonly [typeof constructKind, type: TypeNode, args: readonly Expr[]];
+export type UnaryNode = readonly [
+  typeof unaryKind,
+  type: TypeNode,
+  op: UnaryOperator,
+  operand: Expr,
+];
+export type BinaryNode = readonly [
+  typeof binaryKind,
+  type: TypeNode,
+  op: BinaryOperator,
+  lhs: Expr,
+  rhs: Expr,
+];
+export type CallNode = readonly [
+  typeof callKind,
+  type: TypeNode,
+  callee: FnDecl | RawDecl | ExternalNameNode,
+  args: readonly Expr[],
+];
+export type BuiltinCallNode = readonly [
+  typeof builtinCallKind,
+  type: TypeNode,
+  /** The name of the builtin function in WGSL, e.g. 'textureSampleLevel' */
+  name: string,
+  args: readonly Expr[],
+];
+export type MemberNode = readonly [
+  typeof memberKind,
+  type: TypeNode,
+  object: Expr,
+  member: string,
+];
+export type SwizzleNode = readonly [
+  typeof swizzleKind,
+  type: TypeNode,
+  object: Expr,
+  /** e.g. 'x', 'xyz' or 'rgba' */
+  components: string,
+];
+export type IndexNode = readonly [typeof indexKind, type: TypeNode, object: Expr, index: Expr];
+export type AddressOfNode = readonly [typeof addressOfKind, type: TypeNode, operand: Expr];
+export type DerefNode = readonly [typeof derefKind, type: TypeNode, operand: Expr];
+
+/**
+ * Literal text (strings) interleaved with IR nodes that get flattened in place.
+ * Bare-number nodes (e.g. `f32`) are nodes, never literal numbers.
+ */
+export type RawParts = readonly (string | Node)[];
+
+/**
+ * `type` is `undefined` only while the node is being built (see `stitch`), whoever wraps
+ * the node in a snippet fills it in.
+ */
+export type RawExprNode = readonly [typeof rawExprKind, type: TypeNode, parts: RawParts];
+
+/** Declarations that are valid in expression position, as references to the declared value. */
+export type ValueDecl = LocalDecl | ParamDecl | GlobalVarDecl | GlobalConstDecl | OverrideDecl;
+
+export type Expr =
+  | LiteralNode
+  | ConstructNode
+  | UnaryNode
+  | BinaryNode
+  | CallNode
+  | BuiltinCallNode
+  | MemberNode
+  | SwizzleNode
+  | IndexNode
+  | AddressOfNode
+  | DerefNode
+  | RawExprNode
+  | ValueDecl;
+
+// ---------------------------------------------------------------------------------------------
+// Statements
+// ---------------------------------------------------------------------------------------------
+
+export type BlockNode = readonly [typeof blockKind, statements: readonly Stmt[]];
+export type AssignNode = readonly [
+  typeof assignKind,
+  op: AssignmentOperator,
+  /** `undefined` is a phony assignment (`_ = rhs;`) */
+  lhs: Expr | undefined,
+  rhs: Expr,
+];
+export type IncrementNode = readonly [typeof incrementKind, target: Expr];
+export type DecrementNode = readonly [typeof decrementKind, target: Expr];
+export type IfNode = readonly [
+  typeof ifKind,
+  condition: Expr,
+  then: BlockNode,
+  otherwise?: BlockNode | IfNode | undefined,
+];
+export type ForNode = readonly [
+  typeof forKind,
+  init: Stmt | undefined,
+  condition: Expr | undefined,
+  update: Stmt | undefined,
+  body: BlockNode,
+];
+export type WhileNode = readonly [typeof whileKind, condition: Expr, body: BlockNode];
+export type LoopNode = readonly [
+  typeof loopKind,
+  body: BlockNode,
+  continuing?: BlockNode | undefined,
+];
+/** An `undefined` selector is `default` */
+export type SwitchClause = readonly [selectors: readonly (Expr | undefined)[], body: BlockNode];
+export type SwitchNode = readonly [
+  typeof switchKind,
+  selector: Expr,
+  clauses: readonly SwitchClause[],
+];
+export type ReturnNode = readonly [typeof returnKind, value?: Expr | undefined];
+export type CommentNode = readonly [typeof commentKind, text: string];
+export type UseNode = readonly [typeof useKind, declaration: GlobalDecl];
+export type RawStmtNode = readonly [typeof rawStmtKind, parts: RawParts];
+export type BreakIfNode = readonly [typeof breakIfKind, condition: Expr];
+
+export type Stmt =
+  | BlockNode
+  | AssignNode
+  | IncrementNode
+  | DecrementNode
+  | IfNode
+  | ForNode
+  | WhileNode
+  | LoopNode
+  | SwitchNode
+  | ReturnNode
+  | typeof breakStmt
+  | typeof continueStmt
+  | typeof discardStmt
+  | CommentNode
+  | UseNode
+  | RawStmtNode
+  | BreakIfNode
+  | LocalDecl
+  // expression statements
+  | CallNode
+  | BuiltinCallNode
+  | RawExprNode;
+
+// ---------------------------------------------------------------------------------------------
+// Declarations
+// ---------------------------------------------------------------------------------------------
+
+export type LetDecl = readonly [
+  typeof letKind,
+  type: TypeNode,
+  nameHint: string | undefined,
+  init: Expr,
+];
+export type VarDecl = readonly [
+  typeof varKind,
+  type: TypeNode,
+  nameHint: string | undefined,
+  init: Expr | undefined,
+];
+export type ConstDecl = readonly [
+  typeof constKind,
+  type: TypeNode,
+  nameHint: string | undefined,
+  init: Expr,
+];
+export type LocalDecl = LetDecl | VarDecl | ConstDecl;
+
+export type ParamDecl = readonly [
+  typeof paramKind,
+  type: TypeNode,
+  nameHint: string | undefined,
+  attributes: readonly AttributeNode[],
+];
+
+export type GlobalVarDecl = readonly [
+  typeof globalVarKind,
+  type: TypeNode,
+  nameHint: string | undefined,
+  /** `undefined` and 'handle' are both spelled as a plain `var` in WGSL */
+  addressSpace: AddressSpace | undefined,
+  access: AccessMode | undefined,
+  init: Expr | undefined,
+  attributes: readonly AttributeNode[],
+];
+
+export type GlobalConstDecl = readonly [
+  typeof globalConstKind,
+  type: TypeNode,
+  nameHint: string | undefined,
+  init: Expr,
+];
+
+export type OverrideDecl = readonly [
+  typeof overrideKind,
+  type: TypeNode,
+  nameHint: string | undefined,
+  init: Expr | undefined,
+  attributes: readonly AttributeNode[],
+];
+
+export type FnDecl = readonly [
+  typeof fnKind,
+  returnType: TypeNode,
+  nameHint: string | undefined,
+  params: readonly ParamDecl[],
+  body: BlockNode,
+  /** e.g. [compute, [workgroupSizeKind, 8, 8]] */
+  attributes: readonly AttributeNode[],
+  returnAttributes: readonly AttributeNode[],
+];
+
+export type RawDecl = readonly [
+  typeof rawDeclKind,
+  type: TypeNode,
+  nameHint: string | undefined,
+  /** Contains the declaration node itself wherever the declared name is spelled out */
+  parts: RawParts,
+];
+
+/**
+ * Everything that ends up as a module-scope declaration.
+ * Struct types are declarations too, they're discovered through type positions.
+ */
+export type GlobalDecl =
+  | FnDecl
+  | RawDecl
+  | GlobalVarDecl
+  | GlobalConstDecl
+  | OverrideDecl
+  | StructTypeNode;
+
+export type Decl = GlobalDecl | LocalDecl | ParamDecl;
+
+/** Anything that can be flattened in place inside of raw code (see `RawParts`). */
+export type Node = Expr | TypeNode | Decl;
+
+// ---------------------------------------------------------------------------------------------
+// Module
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * A module is defined by its roots, i.e. the declarations that were asked for (entry functions,
+ * or whatever was passed to `tgpu.resolve`). Everything else is discovered by following
+ * references from the roots, so declarations that aren't reachable don't exist.
+ */
+export interface Module {
+  readonly roots: readonly GlobalDecl[];
+  /** e.g. ['f16'] for `enable f16;` */
+  readonly enables: readonly string[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------------------------
+
+export function kindOf(node: IRNode): number {
+  return typeof node === 'number' ? node : node[0];
+}
+
+/** Whether the node is a declaration that can be referenced in expression position. */
+export function isValueDecl(node: IRNode): node is ValueDecl {
+  return typeof node === 'object' && node[0] >= letKind && node[0] <= overrideKind;
+}
+
+export function isLocalDecl(node: IRNode): node is LocalDecl {
+  return typeof node === 'object' && node[0] >= letKind && node[0] <= constKind;
+}
+
+/** Whether the node is valid in expression position (including references). */
+export function isExpr(node: IRNode): node is Expr {
+  if (typeof node !== 'object') {
+    return false;
+  }
+  const kind = node[0];
+  return (kind >= TAG_EXPR && kind < TAG_STMT) || (kind >= letKind && kind <= overrideKind);
+}
+
+export function isType(node: IRNode): node is TypeNode {
+  const kind = typeof node === 'number' ? node : node[0];
+  return kind >= TAG_TYPE && kind < TAG_ATTRIBUTE;
+}
+
+/**
+ * The type of the value an expression evaluates to. For references to variables,
+ * that's the store type of the variable (not a WGSL reference type).
+ */
+export function typeOf(expr: Expr): TypeNode {
+  return expr[1];
 }

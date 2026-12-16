@@ -52,6 +52,8 @@ import type { StorageFlag } from './extension.ts';
 import type { TgpuBufferBinding } from './core/buffer/bufferBinding.ts';
 import type { ShelllessRepository } from './tgsl/shellless.ts';
 import type { SupportedLogOp } from './tgsl/consoleLog/types.ts';
+import type * as wgsir from './wgsir/index.ts';
+import { isResolved } from './data/snippet.ts';
 
 export type ResolvableObject =
   | SelfResolvable
@@ -85,7 +87,10 @@ export type ShaderStage = 'compute' | 'vertex' | 'fragment';
 export interface ResolveFunctionOptions {
   functionType: 'normal' | ShaderStage;
   workgroupSize?: readonly number[] | undefined;
-  name: string;
+  /**
+   * Only a suggestion, the flattener gives each function a unique name.
+   */
+  nameHint: string | undefined;
   /**
    * `Void` marks an argument omitted at the call site (passed as `undefined`), in which
    * case the parameter's default value is used. Same goes for parameters past the end.
@@ -114,7 +119,10 @@ export type ItemLayer = {
 export type FunctionArgumentAccess = () => Snippet | undefined;
 
 export interface FunctionArgument {
-  name: string;
+  /**
+   * The parameter's declaration. References to the argument in the function body are this very node.
+   */
+  node: wgsir.ParamDecl;
   access: FunctionArgumentAccess;
   decoratedType: BaseData;
   used: boolean;
@@ -137,13 +145,10 @@ export type FunctionScopeLayer = {
    */
   reportedReturnTypes: Set<BaseData>;
   /**
-   * Maps variables to their modifier placeholders
+   * Local declarations that were emitted as `let`, but have to become `var` if they
+   * turn out to be modified later on in the function (their kind is flipped in place).
    */
-  placeholderForVariable: Map<Snippet, string>;
-  /**
-   * Local variables that need `var` modifier.
-   */
-  modifiedVariables: Set<Snippet>;
+  deferredLocals: Set<wgsir.LocalDecl>;
 };
 
 export type SlotBindingLayer = {
@@ -153,7 +158,6 @@ export type SlotBindingLayer = {
 
 export type BlockScopeLayer = {
   type: 'blockScope';
-  takenLocalIdentifiers: Set<string>;
   declarations: Map<string, Snippet>;
   externals: Map<string, Snippet>;
 };
@@ -284,10 +288,13 @@ export interface ResolutionCtx {
     itemStateStack: ItemStateStack;
   };
 
-  readonly pre: string;
   readonly mode: ExecState;
   readonly enableExtensions: WgslEnableExtension[] | undefined;
   readonly gen: ShaderGenerator;
+  /**
+   * The key of the shader language that the IR will ultimately be flattened to (e.g. 'wgsl').
+   */
+  readonly languageKey: string;
 
   /**
    * Used by `typedExpression` to signal downstream
@@ -304,20 +311,11 @@ export interface ResolutionCtx {
   readonly shelllessRepo: ShelllessRepository;
 
   /**
-   * Adds a module-scope declaration to the resolution output.
-   * @param declaration - The WGSL code of the declaration.
-   * @param name - The identifier the declaration declares (a fn, struct, var,
-   *   const or alias name), if it declares one. Reported back to the caller
-   *   through `ResolutionResult.declarations`.
+   * Reserves a bind group number for `layout`. The returned attribute node is shared by every
+   * variable of that layout, and its index is patched in at the end of the resolution process,
+   * once every used layout is known.
    */
-  addDeclaration(declaration: string, name?: string): void;
-  withResetIndentLevel<T>(callback: () => T): T;
-
-  /**
-   * Reserves a bind group number, and returns a placeholder that will be replaced
-   * with a concrete number at the end of the resolution process.
-   */
-  allocateLayoutEntry(layout: TgpuBindGroupLayout): string;
+  allocateLayoutEntry(layout: TgpuBindGroupLayout): wgsir.GroupAttributeNode;
 
   /**
    * Reserves a spot in the catch-all bind group, without the indirection of a bind-group.
@@ -327,7 +325,7 @@ export interface ResolutionCtx {
     layoutEntry: TgpuLayoutEntry,
     resource: object,
   ): {
-    group: string;
+    group: wgsir.GroupAttributeNode;
     binding: number;
   };
 
@@ -349,7 +347,13 @@ export interface ResolutionCtx {
   unwrap<T>(eventual: Eventual<T>): T;
 
   /**
-   * Returns the snippet representing `item`.
+   * Returns the snippet representing `item`, whose value is an IR node:
+   * - an expression for values (literals, constructors, references to variables and constants),
+   * - a type node for schemas,
+   * - a declaration node for functions and other module-scope declarations.
+   *
+   * Resolving a resource doesn't register its declaration anywhere. A declaration is part of
+   * the module as long as something reachable from the module's roots references its node.
    *
    * @param item The value to resolve
    * @param schema Additional information about the item's data type
@@ -357,12 +361,13 @@ export interface ResolutionCtx {
   resolve(item: unknown, schema?: BaseData | UnknownData): ResolvedSnippet;
 
   /**
-   * Equivalent to `snip(ctx.resolve(snippet.value, snippet.dataType).value, snippet.dataType, snippet.origin, snippet.possibleSideEffects)`.
+   * Returns `snippet` as is if it's already resolved (see `isResolved`), otherwise it's equivalent to
+   * `rsnip(ctx.resolve(snippet.value, snippet.dataType).value, snippet.dataType, snippet.origin, snippet.possibleSideEffects)`.
    */
   resolveSnippet(snippet: Snippet): ResolvedSnippet;
 
   resolveFunction(options: ResolveFunctionOptions): {
-    code: string;
+    node: wgsir.FnDecl;
     returnType: BaseData;
   };
 
@@ -381,49 +386,11 @@ export interface ResolutionCtx {
   withRenamed<T>(item: object, name: string | undefined, callback: () => T): T;
 
   /**
-   * @param primer The basis for the unique identifier. Depending on the strategy, or
-   *               the names already taken, this may be modified to ensure uniqueness.
-   * @param scope The scope in which to generate the identifier. 'global' means
-   *              the identifier is meant to be unique across the entire program, while
-   *              'block' means it cannot shadow any existing identifiers visible from
-   *              within the current block. After the block is popped, any identifiers
-   *              defined within it are no longer visible.
-   * @returns an identifier that is unique within the given scope
-   */
-  makeUniqueIdentifier(primer: string | undefined, scope: 'global' | 'block'): string;
-
-  /**
    * Registers the use of an immediate variable in the current resolution.
    * At most one `var<immediate>` is allowed per resolution.
    * @throws When a different immediate variable has already been registered.
    */
   registerImmediate(immediate: TgpuImmediateVar): void;
-
-  isIdentifierBanned(name: string): boolean;
-
-  /**
-   * @param name The name to check.
-   * @param scope The scope in which we want to place the identifier.
-   */
-  isIdentifierTaken(name: string, scope: 'global' | 'block'): boolean;
-
-  /**
-   * Makes sure the given identifier cannot be generated by {@link makeUniqueIdentifier}
-   * within the given scope.
-   * @param name The name to reserve
-   * @param scope See {@link makeUniqueIdentifier} for a description of the scope parameter.
-   */
-  reserveIdentifier(name: string, scope: 'global' | 'block'): void;
-
-  indent(): string;
-  dedent(): string;
-  /**
-   * Returns a version of `code` with one level of indentation less.
-   *
-   * @note If a line has no indentation, it will be kept as is, which
-   * can cause some lines to dedent and some to be left as they are.
-   */
-  getDedented(code: string): string;
 
   pushBlockScope(): void;
   popBlockScope(): void;
@@ -442,8 +409,8 @@ export interface ResolutionCtx {
 }
 
 /**
- * Houses a method on the symbol '$resolve` that returns a
- * code string representing it, as opposed to offloading the
+ * Houses a method on the symbol '$resolve` that returns the
+ * IR representing it, as opposed to offloading the
  * resolution to another mechanism.
  */
 export interface SelfResolvable {
@@ -515,11 +482,11 @@ export type DualFn<T extends AnyFn> = T & GPUCallable<Parameters<T>>;
  * or `undefined` if it is only known at runtime.
  */
 export function asComptime(snippet: Snippet): Snippet | undefined {
-  const { value } = snippet;
-  if (typeof value === 'string' && snippet.dataType !== UnknownData) {
-    // Resolved WGSL code
+  if (isResolved(snippet)) {
+    // IR, only known at runtime
     return undefined;
   }
+  const { value } = snippet;
 
   const getter = (value as WithComptimeValue | undefined)?.[$comptimeValueOf];
   if (!getter) {

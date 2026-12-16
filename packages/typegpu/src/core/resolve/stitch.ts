@@ -1,26 +1,43 @@
 import { isSnippet, type Snippet } from '../../data/snippet.ts';
 import { getResolutionCtx } from '../../execMode.ts';
 import type { ResolutionCtx } from '../../types.ts';
+import * as wgsir from '../../wgsir/index.ts';
 
 type ValueOrArray<T> = T | readonly T[];
 
-function resolvePart(ctx: ResolutionCtx, part: Snippet | string | number) {
-  return isSnippet(part) ? ctx.resolveSnippet(part).value : part;
+function pushPart(
+  ctx: ResolutionCtx,
+  parts: (string | wgsir.Node)[],
+  part: Snippet | string | number,
+) {
+  if (isSnippet(part)) {
+    parts.push(ctx.resolveSnippet(part).value);
+  } else {
+    // Numbers are stringified, because bare numbers in `parts` are IR nodes
+    parts.push(String(part));
+  }
 }
 
 /**
  * "The reverse of snipping"
- * Injects resolved snippets into a template string.
+ * Builds a raw expression out of a WGSL template, with resolved snippets in place of the holes.
+ *
+ * The result has no type yet, `rsnip` fills it in.
+ *
+ * Raw expressions can only be flattened to WGSL. Prefer building proper IR nodes wherever
+ * the shape of the code is known, so that other targets can consume it.
  */
 export function stitch(
   strings: TemplateStringsArray,
   ...snippets: ValueOrArray<Snippet | string | number | undefined>[]
-) {
+): wgsir.RawExprNode {
   const ctx = getResolutionCtx() as ResolutionCtx;
 
-  let result = '';
+  const parts: (string | wgsir.Node)[] = [];
   for (let i = 0; i < strings.length; ++i) {
-    result += strings[i];
+    if (strings[i] !== '') {
+      parts.push(strings[i] as string);
+    }
     const snippet = snippets[i];
     if (Array.isArray(snippet)) {
       // Joining the defined elements with ', '
@@ -29,12 +46,15 @@ export function stitch(
         if (element === undefined) {
           continue;
         }
-        result += (first ? '' : ', ') + resolvePart(ctx, element);
+        if (!first) {
+          parts.push(', ');
+        }
+        pushPart(ctx, parts, element);
         first = false;
       }
-    } else if (snippet) {
-      result += resolvePart(ctx, snippet as Snippet | string | number);
+    } else if (snippet !== undefined && snippet !== '') {
+      pushPart(ctx, parts, snippet as Snippet | string | number);
     }
   }
-  return result;
+  return [wgsir.rawExprKind, undefined as unknown as wgsir.TypeNode, parts];
 }

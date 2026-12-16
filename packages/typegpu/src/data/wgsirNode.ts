@@ -106,3 +106,15 @@ export function attributeNodeOf(attrib: AnyAttribute): wgsir.AttributeNode {
       return assertExhaustive(attrib, 'attributeNodeOf');
   }
 }
+
+/**
+ * Returns the IR type node of a schema, or throws if the schema has no WGSL representation.
+ * Attributes of decorated schemas aren't part of the node, see {@link attributesOf}.
+ */
+export function typeNodeOf(schema: unknown): wgsir.TypeNode {
+  const node = wgsir.nodeOf(schema);
+  if (node === undefined) {
+    throw new Error(`'${String(schema)}' has no WGSL representation`);
+  }
+  return node;
+}

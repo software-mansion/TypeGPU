@@ -9,10 +9,14 @@ import type {
   ShaderStage,
 } from '../types.ts';
 import type { AnyFn } from '../core/function/fnTypes.ts';
+import type * as wgsir from '../wgsir/index.ts';
 
 export interface FunctionDefinitionOptions {
   readonly functionType: 'normal' | ShaderStage;
-  readonly name: string;
+  /**
+   * Only a suggestion, the flattener gives each function a unique name.
+   */
+  readonly nameHint: string | undefined;
   readonly workgroupSize?: readonly number[] | undefined;
   readonly args: readonly FunctionArgument[];
   readonly body: Block;
@@ -34,38 +38,40 @@ export interface OmittedParam {
 }
 
 export interface ConstantDefinitionOptions {
-  readonly id: string;
+  readonly nameHint: string | undefined;
   readonly dataType: BaseData;
   readonly init: Snippet;
 }
 
 export interface VariableDefinitionOptions {
   readonly scope: VariableScope | BindableBufferUsage | 'handle' | 'immediate';
-  readonly id: string;
+  readonly nameHint: string | undefined;
   readonly dataType: BaseData;
   readonly init: Snippet | undefined;
-  readonly group?: string | undefined;
+  readonly group?: wgsir.GroupAttributeNode | undefined;
   readonly binding?: number | undefined;
 }
 
 export interface ResolvedStatement {
-  code: string;
   /**
-   * True if the statement (or statements) in `code` define variables that would
-   * be scoped to the nearest block.
+   * The statements to append to the enclosing block. Empty if the source statement only had
+   * an effect at comptime (e.g. it defined an alias).
+   */
+  nodes: readonly wgsir.Stmt[];
+  /**
+   * True if the statements define variables that would be scoped to the nearest block.
    */
   definesInNearestScope: boolean;
   /**
-   * If not undefined, the execution of the statement (or statements) in `code`
-   * *ends* in a control flow statement that will always cause the subsequent
-   * statements to not be executed.
+   * If not undefined, the execution of the statements *ends* in a control flow statement
+   * that will always cause the subsequent statements to not be executed.
    *
-   * For example, statements with code set to `return;`, `break;` and  `continue;`
-   * will have this field set to 'return', 'break' and 'continue' respectively.
-   * So will any sequence of statements that end with them, or `return value;`
+   * For example, `return;`, `break;` and  `continue;` will have this field set to 'return',
+   * 'break' and 'continue' respectively. So will any sequence of statements that end with
+   * them, or `return value;`
    *
    * However, the statement `if (cond) { return; }` has `endsWithControlFlow` set to `undefined`,
-   * because it's not guaranteed that including this code in a sequence will cause all
+   * because it's not guaranteed that including it in a sequence will cause all
    * subsequent statements to be unreachable.
    */
   endsWithControlFlow?: 'return' | 'break' | 'continue' | undefined;
@@ -81,68 +87,26 @@ export interface ShaderGeneratorClass<T extends ShaderGenerator = ShaderGenerato
 }
 
 /**
- * Binary operators that can appear in WGSL
- */
-export type BinaryOperator =
-  | '='
-  | '^'
-  | '|'
-  | '&'
-  | '*'
-  | '/'
-  | '%'
-  | '+'
-  | '-'
-  | '<<'
-  | '>>'
-  | '<'
-  | '>'
-  | '<='
-  | '>='
-  | '=='
-  | '!='
-  | '&&'
-  | '||'
-  | '+='
-  | '-='
-  | '*='
-  | '/='
-  | '%='
-  | '<<='
-  | '>>='
-  | '&='
-  | '|='
-  | '^=';
-
-/**
- * Represents generators that, once instantiated, will generate `wgsl` (as opposed to e.g. `glsl`)
- */
-export type WgslGeneratorClass = ShaderGeneratorClass<ShaderGenerator & { languageKey: 'wgsl' }>;
-
-/**
  * **NOTE: This is an unstable API and may change in the future.**
  *
- * An interface meant to be used by other systems to generate snippets of
- * shader code in the target language (WGSL, GLSL, etc.).
+ * Turns TypeGPU constructs ('use gpu' function bodies, resources) into IR. It knows nothing
+ * about the language the IR ends up being flattened to, about names, or about formatting.
  */
 export interface ShaderGenerator {
-  readonly languageKey: string;
-
   initGenerator(ctx: ResolutionCtx): void;
 
+  /** @returns a snippet holding a `GlobalConstDecl` node (a reference to the constant) */
   declareGlobalConst(options: ConstantDefinitionOptions): ResolvedSnippet;
+  /** @returns a snippet holding a `GlobalVarDecl` node (a reference to the variable) */
   declareGlobalVar(options: VariableDefinitionOptions): ResolvedSnippet;
-  functionDefinition(options: FunctionDefinitionOptions): string;
+  functionDefinition(options: FunctionDefinitionOptions): wgsir.FnDecl;
 
+  /** @returns a snippet holding a `ConstructNode` */
   typeInstantiation(schema: BaseData, args: readonly Snippet[]): ResolvedSnippet;
+  /** @returns a snippet holding a `LiteralNode` */
   numericLiteral(value: number, schema: BaseData): ResolvedSnippet;
   /**
    * Can be used to call arbitrary helper functions during shader generation, e.g. for polifylls.
    */
   call(callee: AnyFn, args: readonly Snippet[]): Snippet;
-
-  // `emit*` methods, responsible only for combining pieces into valid shader code.
-  emitTypeAnnotation(schema: BaseData): string;
-  emitCall(name: string, templateParams: readonly Snippet[], args: readonly Snippet[]): string;
-  emitBinaryOp(lhs: Snippet, op: BinaryOperator, rhs: Snippet): string;
 }

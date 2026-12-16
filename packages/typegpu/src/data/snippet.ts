@@ -1,6 +1,7 @@
 import { undecorate } from './dataTypes.ts';
 import type { UnknownData } from './dataTypes.ts';
 import { DEV } from '../shared/env.ts';
+import * as wgsir from '../wgsir/index.ts';
 import { type BaseData, isNumericSchema } from './wgslTypes.ts';
 
 export type Origin =
@@ -122,8 +123,12 @@ export interface Snippet {
   readonly possibleSideEffects: boolean;
 }
 
+/**
+ * A snippet whose value is IR, as opposed to a JS value known at comptime (or a value that still
+ * has to be resolved). Create these with {@link rsnip}.
+ */
 export interface ResolvedSnippet extends Snippet {
-  readonly value: string;
+  readonly value: wgsir.Node;
   readonly dataType: BaseData;
 }
 
@@ -134,17 +139,24 @@ class SnippetImpl implements Snippet {
   readonly dataType: BaseData | UnknownData;
   readonly origin: Origin;
   readonly possibleSideEffects: boolean;
+  /**
+   * IR nodes are plain tuples and numbers, so they can't be told apart from comptime-known
+   * JS values by looking at the value alone.
+   */
+  readonly resolved: boolean;
 
   constructor(
     value: unknown,
     dataType: BaseData | UnknownData,
     origin: Origin,
     possibleSideEffects: boolean,
+    resolved: boolean,
   ) {
     this.value = value;
     this.dataType = dataType;
     this.origin = origin;
     this.possibleSideEffects = possibleSideEffects;
+    this.resolved = resolved;
   }
 }
 
@@ -156,24 +168,24 @@ export function isSnippetNumeric(snippet: Snippet) {
   return isNumericSchema(snippet.dataType);
 }
 
-export function snip(
-  value: string,
-  dataType: BaseData,
-  origin: Origin,
-  possibleSideEffects?: boolean,
-): ResolvedSnippet;
-export function snip(
-  value: unknown,
-  dataType: BaseData | UnknownData,
-  origin: Origin,
-  possibleSideEffects?: boolean,
-): Snippet;
+/**
+ * Whether the snippet's value is IR (see {@link rsnip}), as opposed to a JS value.
+ */
+export function isResolved(snippet: Snippet): snippet is ResolvedSnippet {
+  return (snippet as SnippetImpl).resolved;
+}
+
+/**
+ * Creates a snippet holding a JS value, either one known at comptime (a number, a vector
+ * instance, a schema, ...), or something that still has to go through `ctx.resolve`.
+ * Strings are never code. For IR, use {@link rsnip}.
+ */
 export function snip(
   value: unknown,
   dataType: BaseData | UnknownData,
   origin: Origin,
   possibleSideEffects: boolean = true,
-): Snippet | ResolvedSnippet {
+): Snippet {
   if (DEV && isSnippet(value)) {
     // An early error, but not worth checking every time in production
     throw new Error('Cannot nest snippets');
@@ -185,7 +197,27 @@ export function snip(
     undecorate(dataType as BaseData),
     origin,
     possibleSideEffects,
+    /* resolved */ false,
   );
+}
+
+/**
+ * Creates a resolved snippet, i.e. one whose value is an IR node.
+ *
+ * Raw expressions that don't have a type yet (the result of `stitch`) get the IR type
+ * of `dataType` filled in.
+ */
+export function rsnip(
+  node: wgsir.Node,
+  dataType: BaseData,
+  origin: Origin,
+  possibleSideEffects: boolean = true,
+): ResolvedSnippet {
+  const type = undecorate(dataType);
+  if (typeof node === 'object' && node[0] === wgsir.rawExprKind && node[1] === undefined) {
+    (node as unknown as [number, wgsir.TypeNode | undefined])[1] = wgsir.nodeOf(type);
+  }
+  return new SnippetImpl(node, type, origin, possibleSideEffects, /* resolved */ true) as ResolvedSnippet;
 }
 
 export function withDataType(
@@ -194,13 +226,40 @@ export function withDataType(
 ): ResolvedSnippet;
 export function withDataType(dataType: BaseData | UnknownData, snippet: Snippet): Snippet;
 export function withDataType(dataType: BaseData | UnknownData, snippet: Snippet): Snippet {
-  return new SnippetImpl(snippet.value, dataType, snippet.origin, snippet.possibleSideEffects);
+  return new SnippetImpl(
+    snippet.value,
+    dataType,
+    snippet.origin,
+    snippet.possibleSideEffects,
+    (snippet as SnippetImpl).resolved,
+  );
 }
 
-export function withValue(value: string, snippet: Snippet): ResolvedSnippet;
-export function withValue(value: unknown, snippet: Snippet): Snippet;
+/**
+ * @returns a snippet holding the JS value `value` (not IR, see {@link withNode}), with the
+ * remaining properties taken from `snippet`.
+ */
 export function withValue(value: unknown, snippet: Snippet): Snippet {
-  return new SnippetImpl(value, snippet.dataType, snippet.origin, snippet.possibleSideEffects);
+  return new SnippetImpl(
+    value,
+    snippet.dataType,
+    snippet.origin,
+    snippet.possibleSideEffects,
+    /* resolved */ false,
+  );
+}
+
+/**
+ * @returns a resolved snippet holding `node`, with the remaining properties taken from `snippet`.
+ */
+export function withNode(node: wgsir.Node, snippet: Snippet): ResolvedSnippet {
+  return new SnippetImpl(
+    node,
+    snippet.dataType,
+    snippet.origin,
+    snippet.possibleSideEffects,
+    /* resolved */ true,
+  ) as ResolvedSnippet;
 }
 
 export function withSideEffects(
@@ -209,7 +268,13 @@ export function withSideEffects(
 ): ResolvedSnippet;
 export function withSideEffects(possibleSideEffects: boolean, snippet: Snippet): Snippet;
 export function withSideEffects(possibleSideEffects: boolean, snippet: Snippet): Snippet {
-  return new SnippetImpl(snippet.value, snippet.dataType, snippet.origin, possibleSideEffects);
+  return new SnippetImpl(
+    snippet.value,
+    snippet.dataType,
+    snippet.origin,
+    possibleSideEffects,
+    (snippet as SnippetImpl).resolved,
+  );
 }
 
 export function noSideEffects(snippet: ResolvedSnippet): ResolvedSnippet;
