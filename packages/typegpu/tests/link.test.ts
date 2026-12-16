@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect } from 'vitest';
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuRoot, unstable_link, unstable_linker } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
 /**
@@ -95,7 +95,7 @@ describe('tgpu.link: projections', () => {
 
   it('produces one complete module per pipeline, agreeing on names and bindings', ({ root }) => {
     const { pipelines } = setup(root);
-    const linked = tgpu['~unstable'].link(pipelines);
+    const linked = unstable_link(pipelines);
     const outputs = pipelines.map((p) => linked.output([p]));
 
     // B's projection: the shared vertex function, both uniforms, its own fragment function
@@ -149,14 +149,14 @@ describe('tgpu.link: projections', () => {
 
   it('matches a separate resolve when the numbering happens to coincide', ({ root }) => {
     const { pipelines } = setup(root);
-    const linked = tgpu['~unstable'].link(pipelines);
+    const linked = unstable_link(pipelines);
     // B uses everything the link uses, so a resolve of B alone numbers the same way
     expect(linked.output([pipelines[1] as never]).code).toBe(tgpu.resolve([pipelines[1] as never]));
   });
 
   it('exposes records with identity and direct dependencies', ({ root }) => {
     const { pipelines } = setup(root);
-    const linked = tgpu['~unstable'].link(pipelines);
+    const linked = unstable_link(pipelines);
 
     const [vertex, fragment] = linked.rootsOf(pipelines[1] as never);
     expect(vertex?.name).toBe('mainVertex');
@@ -196,7 +196,7 @@ describe('tgpu.link: projections', () => {
       const x = layoutB.$.b + pinned.$.p;
     });
 
-    const linked = tgpu['~unstable'].link([useA, useB]);
+    const linked = unstable_link([useA, useB]);
     const a = linked.output([useA]);
     const b = linked.output([useB]);
 
@@ -221,14 +221,14 @@ describe('tgpu.link: projections', () => {
       const x = two.$.two;
     });
 
-    expect(() => tgpu['~unstable'].link([useOne, useTwo])).toThrowErrorMatchingInlineSnapshot(
+    expect(() => unstable_link([useOne, useTwo])).toThrowErrorMatchingInlineSnapshot(
       `[Error: Bind group layouts 'one' and 'two' are both used by the shader, and both have the group index 0 (set with '.$idx()').]`,
     );
   });
 
   it('projects a render pipeline into one module per stage', ({ root }) => {
     const { pipelines } = setup(root);
-    const linked = tgpu['~unstable'].link([pipelines[1] as never]);
+    const linked = unstable_link([pipelines[1] as never]);
     const stages = Object.fromEntries(
       linked.entryPoints.map(({ stage, record }) => [stage, linked.output([record])]),
     );
@@ -256,7 +256,7 @@ describe('tgpu.link: projections', () => {
   it('prints the enables of the link in every output, never inside a record', () => {
     const half = tgpu.fn([], d.f16)(() => d.f16(1));
     const full = tgpu.fn([], d.f32)(() => 1);
-    const linked = tgpu['~unstable'].link([half, full], { enableExtensions: ['f16'] });
+    const linked = unstable_link([half, full], { enableExtensions: ['f16'] });
 
     expect(linked.header).toBe('enable f16;\n');
     expect(linked.output([full]).code).toMatchInlineSnapshot(`
@@ -283,7 +283,7 @@ describe('tgpu.linker: incremental linking', () => {
   };
 
   it('keeps group numbers given earlier (V23)', () => {
-    const linker = tgpu['~unstable'].linker();
+    const linker = unstable_linker();
     const first = linker.describe([readA]);
     const second = linker.describe([readB]);
 
@@ -314,7 +314,7 @@ describe('tgpu.linker: incremental linking', () => {
       const v = layoutB.$.z;
       return v + readA();
     };
-    const linker = tgpu['~unstable'].linker();
+    const linker = unstable_linker();
     linker.describe([readA]);
     const second = linker.describe([readBFirst]);
 
@@ -348,7 +348,7 @@ describe('tgpu.linker: incremental linking', () => {
       'use gpu';
       return second.$ + d.f32(readFirst());
     };
-    const linker = tgpu['~unstable'].linker();
+    const linker = unstable_linker();
     const a = linker.describe([readFirst]);
     const b = linker.describe([readBoth]);
 
@@ -369,12 +369,12 @@ describe('tgpu.linker: incremental linking', () => {
       'use gpu';
       return late.$.w + readA();
     };
-    const linker = tgpu['~unstable'].linker();
+    const linker = unstable_linker();
     linker.describe([readA]);
     const before = [...linker.records];
 
     expect(() => linker.describe([readLate])).toThrowErrorMatchingInlineSnapshot(
-      `[Error: Bind group layout 'late' has the group index 0 (set with '.$idx()'), which was already given to 'layoutA' by earlier code of this link.]`,
+      `[Error: Bind group layouts 'layoutA' and 'late' are both used by the shader, and both have the group index 0 (set with '.$idx()').]`,
     );
     expect(linker.records).toEqual(before);
     expect(linker.usedBindGroupLayouts).toEqual([layoutA]);
@@ -384,7 +384,7 @@ describe('tgpu.linker: incremental linking', () => {
   });
 
   it('is idempotent: describing again returns the same records and commits nothing', () => {
-    const linker = tgpu['~unstable'].linker();
+    const linker = unstable_linker();
     linker.describe([readB]);
     const again = linker.describe([readB]);
     const helper = linker.describe([readA]);
@@ -400,7 +400,7 @@ describe('tgpu.linker: incremental linking', () => {
   it('owns enables: never inside a record, reported once in the header (V26)', () => {
     const half = tgpu.fn([], d.f16)(() => d.f16(1));
     const half2 = tgpu.fn([], d.f16)(() => d.f16(2));
-    const linker = tgpu['~unstable'].linker({ enableExtensions: ['f16'] });
+    const linker = unstable_linker({ enableExtensions: ['f16'] });
     linker.describe([half]);
     linker.describe([half2]);
 
@@ -427,7 +427,7 @@ describe('tgpu.linker: incremental linking', () => {
         d.f32,
       )(() => 1)
       .$name('helper');
-    const linker = tgpu['~unstable'].linker();
+    const linker = unstable_linker();
     const host = linker.describe([], {
       template: 'fn helper() -> f32 { return 2.0; }\nfn useIt() -> f32 { return gen(); }',
       externals: { gen: helper },
@@ -461,7 +461,7 @@ describe('tgpu.linker: incremental linking', () => {
     });
     // A linker is bound to its options, and its generation cache is its own: no other
     // resolve with other extensions can warm it
-    const plain = tgpu['~unstable'].linker();
+    const plain = unstable_linker();
     tgpu['~unstable'].resolveToIR([pick], { enableExtensions: ['f16'] });
     expect(plain.describe([pick]).roots[0]?.code).not.toContain('return 1f');
   });

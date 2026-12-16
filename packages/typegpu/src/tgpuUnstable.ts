@@ -4,7 +4,6 @@ export { declare } from './core/declare/tgpuDeclare.ts';
 export { immediateVar } from './core/immediate/immediateVar.ts';
 export { rawCodeSnippet } from './core/rawCodeSnippet/tgpuRawCodeSnippet.ts';
 export { namespace } from './core/resolve/namespace.ts';
-export { link, linker } from './core/resolve/link.ts';
 export { resolveToIR } from './core/resolve/tgpuResolve.ts';
 export { simulate } from './core/simulate/tgpuSimulate.ts';
 

@@ -1,4 +1,4 @@
-import { tgpu, common, d } from 'typegpu';
+import { tgpu, common, d, unstable_link } from 'typegpu';
 import { resolutionAccess, timeAccess } from './consts.ts';
 import {
   mainFragment1,
@@ -103,7 +103,7 @@ export const controls = defineControls({
     onButtonClick() {
       // One naming and numbering pass, then a complete module per pipeline
       const variants = pipelines.slice(1);
-      const linked = tgpu['~unstable'].link(variants);
+      const linked = unstable_link(variants);
       for (const pipeline of variants) {
         root.device.createShaderModule({ code: linked.output([pipeline]).code });
       }

@@ -636,12 +636,10 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     const probes = new ProbeFrame();
     const prevProbeFrame = this.#topProbeFrame;
     this.#topProbeFrame = probes;
-    const prevReads = readNodesInto(probes);
     try {
       return [compute(), probes];
     } finally {
       this.#topProbeFrame = prevProbeFrame;
-      readNodesInto(prevReads);
       this.#reportAll(probes);
     }
   }
@@ -1522,12 +1520,13 @@ export function numberBindings(
       continue;
     }
     if (taken.has(layout.index)) {
-      let other: unknown;
-      for (const [key, idx] of groups) if (idx === layout.index) other = key;
+      // In a link, the other one may be the catch-all group, numbered by earlier code
+      let other = 'the catch-all group';
+      for (const [key, idx] of groups) {
+        if (idx === layout.index && key !== catchallGroup) other = getName(key) ?? '<unnamed>';
+      }
       throw new Error(
-        other === catchallGroup || committed?.groups.has(other as TgpuBindGroupLayout)
-          ? `Bind group layout '${getName(layout) ?? '<unnamed>'}' has the group index ${layout.index} (set with '.$idx()'), which was already given to ${other === catchallGroup ? 'the automatic catch-all group' : `'${getName(other) ?? '<unnamed>'}'`} by earlier code of this link.`
-          : `Bind group layouts '${getName(other) ?? '<unnamed>'}' and '${getName(layout) ?? '<unnamed>'}' are both used by the shader, and both have the group index ${layout.index} (set with '.$idx()').`,
+        `Bind group layouts '${other}' and '${getName(layout) ?? '<unnamed>'}' are both used by the shader, and both have the group index ${layout.index} (set with '.$idx()').`,
       );
     }
     groups.set(layout, layout.index);
