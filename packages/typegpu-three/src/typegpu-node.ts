@@ -286,7 +286,7 @@ class TgpuFnNode<T> extends THREE.Node {
     builder: THREE.NodeBuilder,
     output: string | null | undefined,
   ): string | null | undefined {
-    const { description, entry, dependencies } = this.#describe(builder);
+    const { description, entry, dependencies, nodeFunction } = this.#describe(builder);
     const catalogue = catalogueOf(builder);
     // Bridge variables are found in the declarations the function needs, so a helper that was
     // generated for another node (and reused) still gets its values assigned
@@ -315,7 +315,17 @@ class TgpuFnNode<T> extends THREE.Node {
     }
 
     const name = entry.name as string;
-    return output === 'property' ? name : `${name}()`;
+    if (output === 'property') {
+      return name;
+    }
+    if (nodeFunction.type === 'void') {
+      // A call of a void function is a statement. Like Three's own void expressions, it goes
+      // into the flow, or nothing calls it (a stack, for one, drops the snippet of its nodes).
+      // @ts-expect-error: it's there
+      builder.addLineFlowCode(`${name}()`, this);
+      return '';
+    }
+    return `${name}()`;
   }
 }
 

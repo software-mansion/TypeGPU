@@ -323,8 +323,45 @@ describe.each(['wgsl', 'glsl'] as const)('installation (%s)', (backend) => {
 
     const node = toTSL(V);
     expect(node.getNodeType(builder)).toBe('void');
-    expect(node.build(builder)).toBe('V()');
+    // Like Three's own void expressions, the call is a statement in the flow, not a value
+    expect(node.build(builder, 'void')).toBe('');
     expect(declared(codes(builder), 'V')).toBe(1);
+    expect(flow(builder)).toMatch(/^\s*\w+ = 1\.0;\n\s*V\(\);\n$/);
+  });
+
+  it('calls a void function placed on a TSL stack', () => {
+    const x = fromTSL(TSL.nodeObject(new FloatNode()), d.f32);
+    const sink = tgpu.privateVar(d.f32).$name('sink');
+    const V = tgpu
+      .fn([])(() => {
+        'use gpu';
+        sink.$ = x.$;
+      })
+      .$name('V');
+    const R = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => {
+        'use gpu';
+        return sink.$;
+      })
+      .$name('R');
+    const builder = makeBuilder(backend);
+
+    // What `Fn(() => { toTSL(V).toStack(); return toTSL(R); })` builds
+    const stack = new THREE.StackNode();
+    // @ts-expect-error -- @types/three does not declare addToStack
+    stack.addToStack(toTSL(V));
+    stack.outputNode = toTSL(R);
+    const result = stack.build(builder, 'float');
+
+    // V() writes `sink`, so it has to be called, and before R() reads it
+    expect(flow(builder)).toMatch(/^\s*\w+ = 1\.0;\n\s*V\(\);\n$/);
+    expect(result).toBe('R()');
+    expect(declared(codes(builder), 'V')).toBe(1);
+    expect(declared(codes(builder), 'R')).toBe(1);
+    expect(codes(builder).match(/^(?:var<private> sink:|\w+ sink;)/gm)).toHaveLength(1);
   });
 
   it('produces these builder strings', () => {
