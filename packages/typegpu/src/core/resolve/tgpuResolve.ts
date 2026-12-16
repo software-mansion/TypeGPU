@@ -22,7 +22,8 @@ import { isComparisonSampler, isSampler } from '../sampler/sampler.ts';
 import { isTexture, isTextureView, type TgpuTextureViewSoul } from '../texture/texture.ts';
 import { replaceExternalsInWgsl } from './externals.ts';
 import { rootsSnippet } from './moduleRoots.ts';
-import { type Namespace, namespace } from './namespace.ts';
+import type { Namespace } from './namespace.ts';
+import { generationScope } from './scope.ts';
 
 export interface TgpuResolveOptions {
   /**
@@ -243,7 +244,7 @@ function templateInput(options: TgpuExtendedResolveOptions): GenerationInput {
   return {
     item,
     options: {
-      namespace: typeof names === 'string' ? namespace({ names }) : names,
+      namespace: typeof names === 'string' ? generationScope(names) : names,
       minify: unstable_minify ?? maybeRoot?.minify ?? false,
       enableExtensions,
       target: options.unstable_target,
@@ -284,7 +285,7 @@ function arrayInput(
   return {
     item,
     options: {
-      namespace: typeof names === 'string' ? namespace({ names }) : names,
+      namespace: typeof names === 'string' ? generationScope(names) : names,
       minify: unstable_minify ?? maybeRoot?.minify ?? false,
       enableExtensions,
       target: options?.unstable_target,

@@ -96,7 +96,12 @@ import { AutoStruct } from './data/autoStruct.ts';
 import { EntryInputRouter } from './core/function/entryInputRouter.ts';
 import { minify } from './minify.ts';
 import * as wgsir from './wgsir/index.ts';
-import type { FlattenedDeclaration, ShaderTarget } from './wgsir/target.ts';
+import {
+  createFlattenState,
+  type FlattenedDeclaration,
+  type FlattenState,
+  type ShaderTarget,
+} from './wgsir/target.ts';
 import { wgslTarget } from './wgsir/flattenWgsl.ts';
 import { describeNode } from './tgsl/stringifySnippet.ts';
 import { bannedTokens } from './nameUtils.ts';
@@ -1364,11 +1369,15 @@ export type ResolvedDeclaration = FlattenedDeclaration;
 export type GenerationResult = Omit<ResolutionResult, 'code' | 'declarations'>;
 
 /**
- * Generates the IR module of `item`, without flattening it.
+ * Generates the IR module of `item`, without flattening it. Lowering annotates `flattenState`,
+ * which the module is then flattened with (or a transaction over it, see `SharedNames`).
  */
-export function generate(item: Wgsl, options: ResolutionCtxImplOptions): GenerationResult {
+export function generate(
+  item: Wgsl,
+  options: ResolutionCtxImplOptions,
+  flattenState: FlattenState = flattenStateOf(options.namespace[$internal]),
+): GenerationResult {
   const ctx = new ResolutionCtxImpl(options);
-  const flattenState = options.namespace[$internal].flattenState;
   // A resolution can be nested in another one, whose frame stays the same
   const outerReads = readNodesInto(ctx.rootProbes as ProbeFrame);
   let snippet: ResolvedSnippet;
@@ -1464,10 +1473,19 @@ export function generate(item: Wgsl, options: ResolutionCtxImplOptions): Generat
   };
 }
 
+function flattenStateOf(namespace: NamespaceInternal): FlattenState {
+  return namespace.sharedNames?.state ?? createFlattenState(namespace.strategy);
+}
+
 export function resolve(item: Wgsl, options: ResolutionCtxImplOptions): ResolutionResult {
-  const generated = generate(item, options);
+  const shared = options.namespace[$internal].sharedNames;
+  const state = flattenStateOf(options.namespace[$internal]);
+  const generated = generate(item, options, state);
   const target = options.target ?? wgslTarget;
-  const flattened = target.flatten(generated.module, options.namespace[$internal].flattenState);
+  // Begun after generation, which can resolve (and commit) nested resolutions of the namespace
+  const transaction = shared?.begin();
+  const flattened = target.flatten(generated.module, transaction?.state ?? state);
+  transaction?.commit();
 
   let code = flattened.code;
   let declarations = flattened.declarations;

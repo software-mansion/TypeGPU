@@ -2,6 +2,25 @@ import { describe, expect, it } from 'vitest';
 import * as W from '../../src/wgsir/index.ts';
 import { flattenWgsl, stringifyType, wgslTarget } from '../../src/wgsir/flattenWgsl.ts';
 import { createFlattenState, type FlattenState } from '../../src/wgsir/target.ts';
+import { namespace } from '../../src/core/resolve/namespace.ts';
+import { $internal } from '../../src/shared/symbols.ts';
+
+/** The naming state of a namespace, and a flattening into it that commits only if it succeeds */
+function sharedState() {
+  const shared = namespace()[$internal].sharedNames;
+  if (!shared) throw new Error('A namespace shares names');
+  const state = shared.state as FlattenState & {
+    takenGlobalNames: Set<string>;
+    names: WeakMap<object, string>;
+  };
+  const flattenInto = (roots: W.GlobalDecl[]) => {
+    const transaction = shared.begin();
+    const code = flatten(roots, transaction.state);
+    transaction.commit();
+    return code;
+  };
+  return { state, flattenInto };
+}
 import { bannedTokens, builtins, templateEnumerants } from '../../src/nameUtils.ts';
 
 // -- Builders, so that the IR below stays readable
@@ -1499,9 +1518,10 @@ describe('flattenWgsl (robustness)', () => {
     });
   });
 
-  describe('failed flattenings', () => {
+  // Failed flattenings are dropped by namespaces (a fresh state is simply discarded)
+  describe('failed flattenings into a namespace', () => {
     it('leave nothing behind in the naming state', () => {
-      const state = createFlattenState('strict');
+      const { state, flattenInto } = sharedState();
       const A = globalConst(W.i32, 'A', i32(1));
       const broken = fn(
         'f',
@@ -1514,14 +1534,14 @@ describe('flattenWgsl (robustness)', () => {
           returnType: W.i32,
         },
       );
-      expect(() => flatten([A, broken], state)).toThrow(/Finite Math Assumption/);
+      expect(() => flattenInto([A, broken])).toThrow(/Finite Math Assumption/);
       expect([...state.takenGlobalNames]).toStrictEqual([]);
       expect(state.names.has(A)).toBe(false);
       expect(state.names.has(broken)).toBe(false);
 
       // Retrying (with the cause fixed) gives what a first attempt would have
       const fixed = fn('f', [], [[W.returnKind, A]], { returnType: W.i32 });
-      expect(flatten([A, fixed], state)).toMatchInlineSnapshot(`
+      expect(flattenInto([A, fixed])).toMatchInlineSnapshot(`
         "const A: i32 = 1i;
 
         fn f() -> i32 {
@@ -1532,9 +1552,9 @@ describe('flattenWgsl (robustness)', () => {
     });
 
     it('keep what earlier flattenings into the same state committed', () => {
-      const state = createFlattenState('strict');
+      const { state, flattenInto } = sharedState();
       const A = globalConst(W.i32, 'A', i32(1));
-      flatten([A], state);
+      flattenInto([A]);
       const B = globalConst(W.i32, 'B', i32(2));
       const broken = fn(
         'f',
@@ -1547,7 +1567,7 @@ describe('flattenWgsl (robustness)', () => {
           returnType: W.i32,
         },
       );
-      expect(() => flatten([broken], state)).toThrow(/Finite Math Assumption/);
+      expect(() => flattenInto([broken])).toThrow(/Finite Math Assumption/);
       expect([...state.takenGlobalNames]).toStrictEqual(['A']);
       expect(state.names.get(A)).toBe('A');
       expect(state.names.has(B)).toBe(false);

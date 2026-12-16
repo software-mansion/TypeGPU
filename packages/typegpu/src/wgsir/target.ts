@@ -24,23 +24,28 @@ export interface FlattenResult {
 }
 
 /**
- * Naming state that outlives a single flattening. It lives in a `tgpu.namespace()`, so that
- * modules flattened into the same namespace never produce clashing identifiers, and
- * declarations that were already emitted for a previous module aren't emitted again.
+ * Naming state of a flattening. A fresh one for a one-off resolution, or, for a namespace of the
+ * user's, one that reads through to the names earlier flattenings committed (see `SharedNames`).
  */
 export interface FlattenState {
   readonly strategy: 'strict' | 'random';
+  /** For a flattening into a namespace: the state of the namespace it commits to */
+  readonly scope?: object;
   /** Identifiers taken by global declarations */
-  readonly takenGlobalNames: Set<string>;
+  readonly takenGlobalNames: { has(name: string): boolean; add(name: string): unknown };
   /**
    * The unique name of each global declaration node that has been emitted.
    * Nodes without a name of their own (e.g. raw declarations that declare nothing) map to ''.
    */
-  readonly names: WeakMap<object, string>;
+  readonly names: {
+    get(decl: object): string | undefined;
+    has(decl: object): boolean;
+    set(decl: object, name: string): unknown;
+  };
   /** Name already emitted for the other representation of a raw or lowered declaration. */
   aliasName?(decl: GlobalDecl): string | undefined;
-  /** WGSL extensions committed by successful flattenings in this namespace. */
-  enabled?: Set<string>;
+  /** WGSL extensions printed by earlier flattenings (only in a namespace of the user's) */
+  enabled?: { has(extension: string): boolean; add(extension: string): unknown };
   /** Literal names and the boundary between caller options and parsed enables. */
   lowered?: WeakMap<
     Module,
@@ -48,8 +53,12 @@ export interface FlattenState {
   >;
 }
 
-export function createFlattenState(strategy: 'strict' | 'random'): FlattenState {
-  return { strategy, takenGlobalNames: new Set(), names: new WeakMap() };
+/** A fresh state, for flattenings whose names aren't shared with later ones */
+export function createFlattenState(strategy: 'strict' | 'random'): FlattenState & {
+  readonly takenGlobalNames: Set<string>;
+  readonly names: Map<object, string>;
+} {
+  return { strategy, takenGlobalNames: new Set(), names: new Map() };
 }
 
 /**

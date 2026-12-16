@@ -162,13 +162,10 @@ export class GlslFlattener {
   #output = new Output();
 
   /**
-   * Names of the declarations reached by this flattener. They only go to `state.names` once the
-   * whole flattening succeeded (see {@link run}), so a flattening that throws half-way doesn't
-   * leave `state` claiming declarations were emitted that the caller never got.
+   * Names of the declarations reached by this flattener, for every output it emits into. They go
+   * to `state.names` once the whole flattening succeeded (see {@link run}).
    */
   readonly #names = new Map<Decl, string>();
-  /** Names this flattener added to `state.takenGlobalNames`, given back if it fails */
-  readonly #takenNames: string[] = [];
   /** Flattened declarations, with the declarations they reached in the order they reached them */
   readonly #flattened = new Map<Decl, { name: string; code: string; deps: Decl[] }>();
   readonly #depStack: Decl[][] = [];
@@ -197,22 +194,11 @@ export class GlslFlattener {
 
   /**
    * Runs a flattening. If it succeeds, the names of what it emitted are recorded in `state`, for
-   * later flattenings into the same namespace. If it throws, the global names it took are given
-   * back, so flattening again (e.g. after fixing what made it throw) gives the same names as a
-   * first attempt would have, like the WGSL flattener does.
+   * later flattenings into the same namespace. A namespace flattens into a transaction that it
+   * drops when flattening throws, like for the WGSL flattener.
    */
   run<T>(flatten: () => T): T {
-    let result: T;
-    try {
-      result = flatten();
-    } catch (error) {
-      const taken = this.#state.takenGlobalNames;
-      for (const name of this.#takenNames) {
-        taken.delete(name);
-      }
-      this.#takenNames.length = 0;
-      throw error;
-    }
+    const result = flatten();
     const names = this.#state.names;
     for (const [decl, name] of this.#names) {
       names.set(decl, name);
@@ -221,12 +207,8 @@ export class GlslFlattener {
   }
 
   #takeGlobal(name: string): void {
-    const taken = this.#state.takenGlobalNames;
     // Names spelled out by raw code may have been taken by an earlier flattening already
-    if (!taken.has(name)) {
-      taken.add(name);
-      this.#takenNames.push(name);
-    }
+    this.#state.takenGlobalNames.add(name);
   }
 
   /** Starts emitting declarations into a new output, and returns it */

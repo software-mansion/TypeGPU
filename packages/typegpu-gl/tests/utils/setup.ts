@@ -6,7 +6,7 @@ import { compileRecorded, recordDeclarations } from './glslCompiler.ts';
 const flatten = glslTarget.flatten;
 (glslTarget as { flatten: typeof flatten }).flatten = (module, state) => {
   const result = flatten(module, state);
-  recordDeclarations(result.code, state);
+  recordDeclarations(result.code, state.scope ?? state);
   return result;
 };
 
