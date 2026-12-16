@@ -12,6 +12,7 @@ import {
 } from '../../tgpuBindGroupLayout.ts';
 import { LogGeneratorImpl } from '../../tgsl/consoleLog/logGenerator.ts';
 import type { LogResources } from '../../tgsl/consoleLog/types.ts';
+import type { ShaderGenerator } from '../../tgsl/shaderGenerator.ts';
 import type { ResolvableObject, SelfResolvable } from '../../types.ts';
 import type { WgslEnableExtension } from '../../wgslExtensions.ts';
 import type { TgpuImmediateVar } from '../immediate/immediateVar.ts';
@@ -57,6 +58,11 @@ export interface TgpuLinkOptions {
   names?: 'strict' | 'random' | undefined;
   enableExtensions?: WgslEnableExtension[] | undefined;
   config?: ((cfg: Configurable) => Configurable) | undefined;
+  /**
+   * Creates the code generator of each request (a generator serves one resolution). On the
+   * string generator this is what decides the language, e.g. GLSL with `@typegpu/gl`.
+   */
+  unstable_shaderGenerator?: (() => ShaderGenerator) | undefined;
 }
 
 /** A complete, self-contained module produced from a link */
@@ -329,6 +335,7 @@ class LinkerImpl implements TgpuLinker {
         minify: false,
         enableExtensions: this.#options.enableExtensions,
         root: root ?? this.#root,
+        shaderGenerator: this.#options.unstable_shaderGenerator?.(),
         link: this.#hooks(journal),
       });
       const generated = new Map<ResolvableObject, { frame: EntryFrame; probes: ProbeSets }>();

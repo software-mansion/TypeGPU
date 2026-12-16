@@ -1,0 +1,388 @@
+/**
+ * Exactly-once installation of TypeGPU declarations in the final builder strings, across the
+ * orders in which Three.js may inspect and build `toTSL` nodes.
+ */
+import * as THREE from 'three/webgpu';
+import * as TSL from 'three/tsl';
+import WGSLNodeBuilder from 'three/src/renderers/webgpu/nodes/WGSLNodeBuilder.js';
+// @ts-expect-error -- @types/three does not declare the WebGL fallback node builder.
+import GLSLNodeBuilder from 'three/src/renderers/webgl-fallback/nodes/GLSLNodeBuilder.js';
+import { describe, expect, it } from 'vitest';
+import { d, std, tgpu } from 'typegpu';
+import { fromTSL, toTSL } from '@typegpu/three';
+
+type Backend = 'wgsl' | 'glsl';
+
+class FloatNode extends THREE.Node {
+  generateCount = 0;
+  readonly #value: string;
+
+  constructor(value = '1.0') {
+    super('float');
+    this.#value = value;
+  }
+
+  getNodeType() {
+    return 'float';
+  }
+
+  generate() {
+    this.generateCount += 1;
+    return this.#value;
+  }
+}
+
+function makeBuilder(backend: Backend, stage: 'vertex' | 'fragment' = 'fragment') {
+  const renderer = {
+    backend: backend === 'wgsl' ? { isWebGPUBackend: true } : { isWebGLBackend: true },
+    hasFeature: () => false,
+  } as unknown as THREE.Renderer;
+  const builder =
+    backend === 'wgsl'
+      ? Object.assign(new WGSLNodeBuilder(), { renderer })
+      : (new GLSLNodeBuilder(undefined, renderer) as THREE.NodeBuilder);
+  builder.setShaderStage(stage);
+  builder.setBuildStage('generate');
+  return builder as THREE.NodeBuilder;
+}
+
+const codes = (builder: THREE.NodeBuilder, stage: 'vertex' | 'fragment' = 'fragment') =>
+  builder.getCodes(stage);
+const flow = (builder: THREE.NodeBuilder) =>
+  (builder as unknown as { flow: { code: string } }).flow.code;
+
+/** How many times `name` is declared (a struct or a function) */
+function declared(code: string, name: string): number {
+  return (
+    code.match(new RegExp(`^(?:struct ${name}\\b|fn ${name}\\(|\\w+ ${name}\\()`, 'gm'))?.length ??
+    0
+  );
+}
+
+/** Where `name` is declared, for checking that GLSL declares before use */
+function declIndex(code: string, name: string): number {
+  return code.search(new RegExp(`^(?:struct ${name}\\b|fn ${name}\\(|\\w+ ${name}\\()`, 'm'));
+}
+
+/** A and B share H → S, and H reads one TSL value through a bridge variable */
+function sharedFixture() {
+  const x = fromTSL(TSL.nodeObject(new FloatNode('7.0')), d.f32);
+  const S = d.struct({ v: d.f32 }).$name('S');
+  const H = tgpu
+    .fn(
+      [],
+      S,
+    )(() => {
+      'use gpu';
+      return S({ v: x.$ });
+    })
+    .$name('H');
+  const A = tgpu
+    .fn(
+      [],
+      d.f32,
+    )(() => {
+      'use gpu';
+      return H().v + 1;
+    })
+    .$name('A');
+  const B = tgpu
+    .fn(
+      [],
+      d.f32,
+    )(() => {
+      'use gpu';
+      return H().v + 2;
+    })
+    .$name('B');
+  return { x, S, H, A, B, nodeA: toTSL(A), nodeB: toTSL(B), nodeH: toTSL(H) };
+}
+
+describe.each(['wgsl', 'glsl'] as const)('installation (%s)', (backend) => {
+  it('inspecting A only, then building B, installs S, H and B, but not A', () => {
+    const f = sharedFixture();
+    const builder = makeBuilder(backend);
+
+    f.nodeA.getNodeType(builder);
+    expect(f.nodeB.build(builder)).toBe('B()');
+
+    const code = codes(builder);
+    expect(declared(code, 'S')).toBe(1);
+    expect(declared(code, 'H')).toBe(1);
+    expect(declared(code, 'B')).toBe(1);
+    expect(declared(code, 'A')).toBe(0);
+    expect(declIndex(code, 'S')).toBeLessThan(declIndex(code, 'H'));
+    expect(declIndex(code, 'H')).toBeLessThan(declIndex(code, 'B'));
+    // B's call reads the bridge variable H reads, so it has to be assigned before it
+    expect(flow(builder)).toMatch(/= 7\.0;/);
+  });
+
+  it('exposing H directly afterwards installs nothing new, then A adds only A', () => {
+    const f = sharedFixture();
+    const builder = makeBuilder(backend);
+
+    f.nodeA.getNodeType(builder);
+    f.nodeB.build(builder);
+    const before = codes(builder);
+
+    expect(f.nodeH.build(builder)).toBe('H()');
+    expect(codes(builder)).toBe(before);
+
+    expect(f.nodeA.build(builder)).toBe('A()');
+    const code = codes(builder);
+    expect(code.startsWith(before)).toBe(true);
+    for (const name of ['S', 'H', 'A', 'B']) {
+      expect(declared(code, name), name).toBe(1);
+    }
+  });
+
+  it('gives the same declarations in the reverse order', () => {
+    const f = sharedFixture();
+    const builder = makeBuilder(backend);
+
+    f.nodeB.getNodeType(builder);
+    f.nodeA.build(builder);
+    f.nodeH.build(builder);
+    f.nodeB.build(builder);
+
+    const code = codes(builder);
+    for (const name of ['S', 'H', 'A', 'B']) {
+      expect(declared(code, name), name).toBe(1);
+    }
+    expect(declIndex(code, 'A')).toBeLessThan(declIndex(code, 'B'));
+  });
+
+  it('builds the same function twice, through one node and through two', () => {
+    const f = sharedFixture();
+    const builder = makeBuilder(backend);
+
+    f.nodeB.build(builder);
+    f.nodeB.build(builder);
+    toTSL(f.B).build(builder);
+
+    const code = codes(builder);
+    expect(declared(code, 'B')).toBe(1);
+    expect(declared(code, 'H')).toBe(1);
+  });
+
+  it('installs everything again in a second shader stage', () => {
+    const f = sharedFixture();
+    const builder = makeBuilder(backend);
+
+    f.nodeB.build(builder);
+    builder.setShaderStage('vertex');
+    f.nodeA.build(builder);
+
+    const fragment = codes(builder, 'fragment');
+    const vertex = codes(builder, 'vertex');
+    expect(declared(fragment, 'A')).toBe(0);
+    expect(declared(vertex, 'B')).toBe(0);
+    for (const code of [fragment, vertex]) {
+      expect(declared(code, 'S')).toBe(1);
+      expect(declared(code, 'H')).toBe(1);
+    }
+  });
+
+  it('installs everything again for a second builder', () => {
+    const f = sharedFixture();
+    const first = makeBuilder(backend);
+    const second = makeBuilder(backend);
+
+    f.nodeB.build(first);
+    f.nodeB.build(second);
+    expect(codes(second)).toBe(codes(first));
+  });
+
+  it('assigns the bridge variable of a cached helper before every caller (no dependency leak)', () => {
+    const f = sharedFixture();
+    const builder = makeBuilder(backend);
+
+    f.nodeB.build(builder);
+    f.nodeA.build(builder);
+
+    // One assignment before the call of B, another one before the call of A
+    expect(flow(builder).match(/= 7\.0;/g)).toHaveLength(2);
+  });
+
+  it('assigns the bridge variable of a helper first reached while only inspecting another node', () => {
+    const f = sharedFixture();
+    const builder = makeBuilder(backend);
+
+    f.nodeA.getNodeType(builder);
+    f.nodeB.build(builder);
+
+    expect(flow(builder).match(/= 7\.0;/g)).toHaveLength(1);
+  });
+
+  it('declares a nested toTSL function before the function that reads it', () => {
+    const f = sharedFixture();
+    const innerAccessor = fromTSL(f.nodeH, d.f32);
+    // Reads H itself, and the result of the toTSL node of H
+    const outer = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => {
+        'use gpu';
+        return innerAccessor.$ + H2().v;
+      })
+      .$name('outer');
+    const H2 = f.H;
+    const builder = makeBuilder(backend);
+
+    expect(toTSL(outer).build(builder)).toBe('outer()');
+
+    const code = codes(builder);
+    for (const name of ['S', 'H', 'outer']) {
+      expect(declared(code, name), name).toBe(1);
+    }
+    expect(declIndex(code, 'H')).toBeLessThan(declIndex(code, 'outer'));
+  });
+
+  it('nests a toTSL node whose function the outer one reached first', () => {
+    const f = sharedFixture();
+    const innerAccessor = fromTSL(f.nodeH, d.f32);
+    const outer = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => {
+        'use gpu';
+        const first = f.H().v;
+        return first + innerAccessor.$;
+      })
+      .$name('outer');
+    const builder = makeBuilder(backend);
+
+    expect(() => toTSL(outer).build(builder)).not.toThrow();
+    const code = codes(builder);
+    for (const name of ['S', 'H', 'outer']) {
+      expect(declared(code, name), name).toBe(1);
+    }
+    expect(declIndex(code, 'H')).toBeLessThan(declIndex(code, 'outer'));
+  });
+
+  it('leaves nothing of a nested describe that failed and was caught', () => {
+    const fail = tgpu.comptime(() => {
+      throw new Error('inner failure');
+    });
+    const f = sharedFixture();
+
+    class CatchingNode extends THREE.Node {
+      getNodeType() {
+        return 'float';
+      }
+
+      generate(builder: THREE.NodeBuilder) {
+        const throwingInner = toTSL(
+          tgpu
+            .fn(
+              [],
+              d.f32,
+            )(() => {
+              'use gpu';
+              fail();
+              return f.H().v;
+            })
+            .$name('broken'),
+        );
+        expect(() => throwingInner.getNodeType(builder)).toThrow('inner failure');
+        return '2.0';
+      }
+    }
+
+    const catching = fromTSL(TSL.nodeObject(new CatchingNode()), d.f32);
+    const outer = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => {
+        'use gpu';
+        return catching.$ + f.H().v;
+      })
+      .$name('outer');
+    const builder = makeBuilder(backend);
+
+    toTSL(outer).build(builder);
+    const code = codes(builder);
+    expect(declared(code, 'broken')).toBe(0);
+    expect(declared(code, 'outer')).toBe(1);
+    expect(declared(code, 'H')).toBe(1);
+  });
+
+  it('calls a void function as a statement', () => {
+    const x = fromTSL(TSL.nodeObject(new FloatNode()), d.f32);
+    const sink = tgpu.privateVar(d.f32).$name('sink');
+    const V = tgpu
+      .fn([])(() => {
+        'use gpu';
+        sink.$ = x.$;
+      })
+      .$name('V');
+    const builder = makeBuilder(backend);
+
+    const node = toTSL(V);
+    expect(node.getNodeType(builder)).toBe('void');
+    expect(node.build(builder)).toBe('V()');
+    expect(declared(codes(builder), 'V')).toBe(1);
+  });
+
+  it('produces these builder strings', () => {
+    const f = sharedFixture();
+    const builder = makeBuilder(backend);
+
+    f.nodeA.getNodeType(builder);
+    const calls = [f.nodeB.build(builder), f.nodeH.build(builder), f.nodeA.build(builder)];
+    expect({ calls, codes: codes(builder), flow: flow(builder) }).toMatchSnapshot();
+  });
+
+  it('installs once when Three builds the node inside a sub-build', () => {
+    const f = sharedFixture();
+    const builder = makeBuilder(backend);
+
+    // What `Fn` sub-builds do to the nodes in their chain during setup
+    (builder.getDataFromNode(f.nodeB, 'any' as 'vertex') as { subBuilds?: Set<string> }).subBuilds =
+      new Set(['velocity']);
+    f.nodeB.build(builder);
+    TSL.subBuild(f.nodeB, 'velocity').build(builder);
+
+    const code = codes(builder);
+    expect(declared(code, 'B')).toBe(1);
+    expect(declared(code, 'H')).toBe(1);
+  });
+});
+
+describe('installation (glsl helpers)', () => {
+  it('declares a GLSL helper shared by two functions once', () => {
+    const x = fromTSL(TSL.nodeObject(new FloatNode()), d.f32);
+    const A = tgpu
+      .fn(
+        [],
+        d.vec3i,
+      )(() => {
+        'use gpu';
+        return std.select(d.vec3i(1), d.vec3i(2), d.vec3b(x.$ > 0, true, false));
+      })
+      .$name('A');
+    const B = tgpu
+      .fn(
+        [],
+        d.vec3i,
+      )(() => {
+        'use gpu';
+        return std.select(d.vec3i(3), d.vec3i(4), d.vec3b(x.$ < 0, false, true));
+      })
+      .$name('B');
+    const builder = makeBuilder('glsl');
+
+    toTSL(A).build(builder);
+    toTSL(B).build(builder);
+
+    const code = codes(builder);
+    // The namespace path declared `select_1` for A and `select_2` for B. Main's GLSL generator
+    // lowers a vector select to `mix` and declares no helper at all, so at most one.
+    expect(code.match(/^ivec3 select\w*\(/gm)?.length ?? 0).toBeLessThanOrEqual(1);
+    expect(declared(code, 'A')).toBe(1);
+    expect(declared(code, 'B')).toBe(1);
+  });
+});

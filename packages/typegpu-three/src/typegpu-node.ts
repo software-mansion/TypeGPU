@@ -6,85 +6,107 @@ import * as TSL from 'three/tsl';
 import {
   tgpu,
   d,
-  type Namespace,
+  unstable_linker,
+  type DeclarationRecord,
+  type LinkDescription,
   type RawCodeSnippetOrigin,
+  type TgpuLinker,
   type TgpuVar,
-  type ResolvedDeclaration,
 } from 'typegpu';
 import { glOptions } from '@typegpu/gl';
+
+type ShaderStage = 'vertex' | 'fragment' | 'compute' | null;
 
 /**
  * State held by the node, used during shader generation.
  */
 interface TgpuFnNodeData extends THREE.NodeData {
-  custom: {
+  custom?: {
+    description: LinkDescription;
+    entry: DeclarationRecord;
     nodeFunction: NodeFunction;
-    priorCode: THREE.Node;
-    functionId: string;
     dependencies: TSLAccessor<d.AnyWgslData, THREE.Node>[];
   };
+  tgpuAnalyzed?: boolean;
 }
 
-abstract class StageData {
-  declare readonly type: 'analyze' | 'generate';
-  readonly stage: 'vertex' | 'fragment' | 'compute' | null;
-  readonly namespace: Namespace;
-
-  constructor(stage: 'vertex' | 'fragment' | 'compute' | null) {
-    this.stage = stage;
-    this.namespace = tgpu['~unstable'].namespace();
-  }
-}
-
-class GenerateStageData extends StageData {
-  readonly type = 'generate';
+/**
+ * The TypeGPU declarations of one shader stage of one builder. Every declaration is linked
+ * once, and installed through one canonical code node, so Three.js puts each of them in the
+ * stage exactly once, after its dependencies, whichever node builds it first.
+ */
+class StageCatalogue {
+  readonly linker: TgpuLinker;
   /**
-   * Keeping track of all declarations resolved by a
-   * specific builder, this helps to find the declaration
-   * of a function that might have been previously used
-   * transitively, but then is passed directly into toTSL
+   * Generates functions for the analysis pass, where TSL values are placeholders. Its own
+   * linker, so that helpers shared by many nodes are generated once per stage there too, and
+   * nothing of it ends up in the shader.
    */
-  existingDeclarations: ResolvedDeclaration[];
+  readonly analysis: TgpuLinker;
+  readonly #includes = new WeakMap<DeclarationRecord, THREE.Node>();
+  /** The records of bridge variables, and the TSL values that are assigned to them */
+  readonly #bridges = new Map<DeclarationRecord, TSLAccessor<d.AnyWgslData, THREE.Node>>();
 
-  constructor(stage: 'vertex' | 'fragment' | 'compute' | null) {
-    super(stage);
-    this.existingDeclarations = [];
-  }
-}
-
-class AnalyzeStageData extends StageData {
-  readonly type = 'analyze';
-}
-
-class BuilderData {
-  generateStageDataMap: Map<'vertex' | 'fragment' | 'compute' | null, GenerateStageData>;
-  analyzeStageDataMap: Map<'vertex' | 'fragment' | 'compute' | null, AnalyzeStageData>;
-
-  constructor() {
-    this.generateStageDataMap = new Map();
-    this.analyzeStageDataMap = new Map();
+  constructor(webgl: boolean) {
+    // One GLSL generator per request, since a generator serves one resolution
+    const options = webgl
+      ? { unstable_shaderGenerator: () => glOptions().unstable_shaderGenerator }
+      : {};
+    this.linker = unstable_linker(options);
+    this.analysis = unstable_linker(options);
   }
 
-  getGenerateStageData(stage: 'vertex' | 'fragment' | 'compute' | null): GenerateStageData {
-    let stageData = this.generateStageDataMap.get(stage);
-    if (!stageData) {
-      stageData = new GenerateStageData(stage);
-      this.generateStageDataMap.set(stage, stageData);
+  include(record: DeclarationRecord): THREE.Node {
+    let node = this.#includes.get(record);
+    if (!node) {
+      node = TSL.code(
+        record.code,
+        record.deps.map((dep) => this.include(dep)),
+      );
+      this.#includes.set(record, node);
     }
-    return stageData;
+    return node;
   }
 
-  getAnalyzeStageData(stage: 'vertex' | 'fragment' | 'compute' | null): AnalyzeStageData {
-    let stageData = this.analyzeStageDataMap.get(stage);
-    if (!stageData) {
-      stageData = new AnalyzeStageData(stage);
-      this.analyzeStageDataMap.set(stage, stageData);
+  addBridge(accessor: TSLAccessor<d.AnyWgslData, THREE.Node>, variable: TgpuVar<'private'>) {
+    // Described while the function that reads the variable is being generated. This commits
+    // first, and the function's record gets the variable as a dependency.
+    const record = this.linker.describe([variable]).entry;
+    if (record) this.#bridges.set(record, accessor);
+  }
+
+  /** The bridge variables `roots` read, directly or through their dependencies */
+  bridgesOf(roots: readonly DeclarationRecord[]) {
+    const bridges: [DeclarationRecord, TSLAccessor<d.AnyWgslData, THREE.Node>][] = [];
+    const seen = new Set<DeclarationRecord>();
+    const stack = [...roots];
+    while (stack.length > 0) {
+      const record = stack.pop() as DeclarationRecord;
+      if (seen.has(record)) continue;
+      seen.add(record);
+      const accessor = this.#bridges.get(record);
+      if (accessor) bridges.push([record, accessor]);
+      stack.push(...record.deps);
     }
-    return stageData;
+    return bridges;
   }
 }
 
-const builderDataMap = new WeakMap<THREE.NodeBuilder, BuilderData>();
+const catalogues = new WeakMap<THREE.NodeBuilder, Map<ShaderStage, StageCatalogue>>();
+
+function catalogueOf(builder: THREE.NodeBuilder): StageCatalogue {
+  let stages = catalogues.get(builder);
+  if (!stages) {
+    stages = new Map();
+    catalogues.set(builder, stages);
+  }
+  let catalogue = stages.get(builder.shaderStage);
+  if (!catalogue) {
+    catalogue = new StageCatalogue(isWebGL(builder));
+    stages.set(builder.shaderStage, catalogue);
+  }
+  return catalogue;
+}
 
 function isVaryingNode(node: THREE.Node): node is VaryingNode {
   return (node as { isVaryingNode?: boolean }).isVaryingNode === true;
@@ -152,7 +174,8 @@ function getResourceOutput(dataType: d.AnyWgslData): string | undefined {
 
 interface TgpuFnNodeContext {
   readonly builder: THREE.NodeBuilder;
-  readonly stageData: StageData;
+  /** `undefined` while analyzing, which generates code only to reach the TSL values */
+  readonly catalogue: StageCatalogue | undefined;
   readonly dependencies: TSLAccessor<d.AnyWgslData, THREE.Node>[];
 }
 
@@ -204,104 +227,37 @@ class TgpuFnNode<T> extends THREE.Node {
   }
 
   getNodeType(builder: THREE.NodeBuilder) {
-    return this.#getNodeFunction(builder).type;
+    return this.#describe(builder).nodeFunction.type;
   }
 
-  #getNodeFunction(builder: THREE.NodeBuilder) {
-    const webgl = isWebGL(builder);
+  #describe(builder: THREE.NodeBuilder) {
     const nodeData = builder.getDataFromNode(this) as TgpuFnNodeData;
-    let builderData = builderDataMap.get(builder);
-
-    if (!builderData) {
-      builderData = new BuilderData();
-      builderDataMap.set(builder, builderData);
-    }
-
-    const stageData = builderData.getGenerateStageData(builder.shaderStage);
-
     if (!nodeData.custom) {
       const ctx: TgpuFnNodeContext = {
         builder,
-        stageData,
+        catalogue: catalogueOf(builder),
         dependencies: [],
       };
-
-      const resolved = withGeneratingFnNodeCtx(ctx, () => {
-        const { code, declarations } = tgpu.resolveWithContext([this.#impl], {
-          names: stageData.namespace,
-          ...(webgl ? glOptions() : {}),
-        });
-
-        // Resolving this.#impl as second time in the same
-        // namespace resolved to only its identifier
-        const functionId = tgpu.resolve({
-          names: stageData.namespace,
-          template: 'impl',
-          externals: { impl: this.#impl },
-          ...(webgl ? glOptions() : {}),
-        });
-
-        return {
-          code,
-          declarations,
-          functionId,
-        };
-      });
-
-      stageData.existingDeclarations.push(...resolved.declarations);
-
-      // Extracting the function code
-      const fnDeclaration = stageData.existingDeclarations.find(
-        (decl) => decl.name === resolved.functionId,
-      )?.code;
-
-      if (!fnDeclaration) {
-        throw new Error(
-          `[@typegpu/three] Internal error, function declaration wasn't found in the generated shader code.`,
-        );
+      const description = withGeneratingFnNodeCtx(ctx, () =>
+        ctx.catalogue?.linker.describe([this.#impl]),
+      ) as LinkDescription;
+      const entry = description.entry;
+      if (!entry) {
+        throw new Error('[@typegpu/three] Internal error, the function has no declaration.');
       }
+      const code = entry.code;
 
       nodeData.custom = {
-        functionId: resolved.functionId,
+        description,
+        entry,
         nodeFunction: builder.parser.parseFunction(
           // TODO: Upstream a fix to Three.js that accepts functions with no return type
-          webgl ? fnDeclaration : forceExplicitVoidReturn(fnDeclaration),
+          isWebGL(builder) ? code : forceExplicitVoidReturn(code),
         ),
-        // Including code that was resolved before the function as another node
-        // that this node depends on
-        priorCode: TSL.code(resolved.code),
         dependencies: ctx.dependencies,
       };
     }
-
-    return nodeData.custom.nodeFunction;
-  }
-
-  #analyzeFunction(builder: THREE.NodeBuilder) {
-    const webgl = isWebGL(builder);
-    let builderData = builderDataMap.get(builder);
-
-    if (!builderData) {
-      builderData = new BuilderData();
-      builderDataMap.set(builder, builderData);
-    }
-
-    const stageData = builderData.getAnalyzeStageData(builder.shaderStage);
-
-    const ctx: TgpuFnNodeContext = {
-      builder,
-      stageData,
-      dependencies: [],
-    };
-
-    withGeneratingFnNodeCtx(ctx, () =>
-      tgpu.resolve({
-        names: stageData.namespace,
-        template: 'impl',
-        externals: { impl: this.#impl },
-        ...(webgl ? glOptions() : {}),
-      }),
-    );
+    return nodeData.custom;
   }
 
   /**
@@ -310,48 +266,50 @@ class TgpuFnNode<T> extends THREE.Node {
    */
   analyze(builder: THREE.NodeBuilder, output?: THREE.Node | null) {
     super.analyze(builder, output);
-    this.#analyzeFunction(builder); // making sure it will find all TSL accessors
+
+    const nodeData = builder.getDataFromNode(this) as TgpuFnNodeData;
+    if (nodeData.tgpuAnalyzed) {
+      return;
+    }
+    nodeData.tgpuAnalyzed = true;
+    // Generating the function makes it reach every TSL value it reads. The result is thrown
+    // away (the values are placeholders), so it doesn't touch the stage's catalogue.
+    const ctx: TgpuFnNodeContext = { builder, catalogue: undefined, dependencies: [] };
+    const analysis = catalogueOf(builder).analysis;
+    withGeneratingFnNodeCtx(ctx, () => analysis.describe([this.#impl]));
   }
 
   generate(
     builder: THREE.NodeBuilder,
     output: string | null | undefined,
   ): string | null | undefined {
-    const webgl = isWebGL(builder);
-    this.#getNodeFunction(builder); // making sure the node function exists
+    const { description, entry, dependencies } = this.#describe(builder);
+    const catalogue = catalogueOf(builder);
+    // Bridge variables are found in the declarations the function needs, so a helper that was
+    // generated for another node (and reused) still gets its values assigned
+    const bridges = catalogue.bridgesOf(description.roots);
 
-    const nodeData = builder.getDataFromNode(this) as TgpuFnNodeData;
-    const builderData = builderDataMap.get(builder) as BuilderData;
-    const stageData = builderData.getGenerateStageData(builder.shaderStage);
-
-    // Building dependencies
-    const uniqueDeps = [...new Set(nodeData.custom.dependencies)];
-    for (const dep of uniqueDeps) {
+    for (const dep of new Set([...dependencies, ...bridges.map(([, accessor]) => accessor)])) {
       TSLAccessor.buildAccessorNode(dep, builder);
     }
-    nodeData.custom.priorCode.build(builder);
-
-    for (const dep of uniqueDeps) {
-      const bridgeVar = TSLAccessor.getBridgeVar(dep, builder);
-      if (!bridgeVar) {
-        continue;
+    if (!isWebGL(builder)) {
+      for (const extension of catalogue.linker.enables) {
+        // @ts-expect-error -- @types/three does not declare enableDirective
+        builder.enableDirective(extension);
       }
-
-      const varValue = dep.node.build(builder);
-
-      const code = tgpu.resolve({
-        names: stageData.namespace,
-        // oxlint-disable-next-line typescript/no-base-to-string
-        template: `$var$ = ${varValue};\n`,
-        externals: { $var$: bridgeVar },
-        ...(webgl ? glOptions() : {}),
-      });
-
-      // @ts-expect-error: it's there
-      builder.addLineFlowCode(code, this);
+    }
+    for (const root of description.roots) {
+      catalogue.include(root).build(builder);
     }
 
-    return output === 'property' ? nodeData.custom.functionId : `${nodeData.custom.functionId}()`;
+    for (const [variable, accessor] of bridges) {
+      const value = accessor.node.build(builder) as string;
+      // @ts-expect-error: it's there
+      builder.addLineFlowCode(`${variable.name} = ${value};\n`, this);
+    }
+
+    const name = entry.name as string;
+    return output === 'property' ? name : `${name}()`;
   }
 }
 
@@ -422,16 +380,6 @@ export class TSLAccessor<T extends d.AnyWgslData, TNode extends THREE.Node> {
     return { kind: 'bridge' };
   }
 
-  /**
-   * Returns the private variable used to pass a TSL value into a TypeGPU function.
-   */
-  static getBridgeVar<T extends d.AnyWgslData, TNode extends THREE.Node>(
-    accessor: TSLAccessor<T, TNode>,
-    builder: THREE.NodeBuilder,
-  ): TgpuVar<'private', T> | undefined {
-    return TSLAccessor.#classify(accessor, builder).kind === 'bridge' ? accessor.#var : undefined;
-  }
-
   static buildAccessorNode(
     accessor: TSLAccessor<d.AnyWgslData, THREE.Node>,
     builder: THREE.NodeBuilder,
@@ -499,7 +447,7 @@ export class TSLAccessor<T extends d.AnyWgslData, TNode extends THREE.Node> {
       );
     }
 
-    if (ctx.stageData.type === 'analyze') {
+    if (!ctx.catalogue) {
       this.node.traverse((node: THREE.Node) => {
         node.analyze(ctx.builder);
       });
@@ -520,6 +468,7 @@ export class TSLAccessor<T extends d.AnyWgslData, TNode extends THREE.Node> {
     const access = TSLAccessor.#classify(this, ctx.builder);
 
     if (access.kind === 'bridge') {
+      ctx.catalogue.addBridge(this, this.#var);
       return this.#var.$;
     }
 
