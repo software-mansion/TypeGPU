@@ -321,12 +321,59 @@ function uniqueUndecorated(types: readonly BaseData[]): BaseData[] {
   return result;
 }
 
+/**
+ * Operators and calls mostly convert one or two values, with no or a single target type. Those
+ * conversions only depend on the types involved, so they're computed once per combination
+ * (`null` caches "no conversion"). The results are shared, callers must not modify them.
+ */
+const conversionCache = new WeakMap<
+  BaseData,
+  WeakMap<object, WeakMap<object, ConversionResult | null>>
+>();
+const noType = {};
+
+function getCachedConversion(
+  types: BaseData[],
+  targetTypes: BaseData[] | undefined,
+): ConversionResult | undefined {
+  const first = types[0] as BaseData;
+  const second = types[1] ?? noType;
+  const target = targetTypes ? (targetTypes[0] as BaseData) : noType;
+
+  let bySecond = conversionCache.get(first);
+  if (!bySecond) {
+    bySecond = new WeakMap();
+    conversionCache.set(first, bySecond);
+  }
+  let byTarget = bySecond.get(second);
+  if (!byTarget) {
+    byTarget = new WeakMap();
+    bySecond.set(second, byTarget);
+  }
+  let result = byTarget.get(target);
+  if (result === undefined) {
+    result = computeBestConversion(types, targetTypes) ?? null;
+    byTarget.set(target, result);
+  }
+  return result ?? undefined;
+}
+
 export function getBestConversion(
   types: BaseData[],
   targetTypes?: BaseData[],
 ): ConversionResult | undefined {
   if (types.length === 0) return undefined;
 
+  if (types.length <= 2 && (targetTypes === undefined || targetTypes.length === 1)) {
+    return getCachedConversion(types, targetTypes);
+  }
+  return computeBestConversion(types, targetTypes);
+}
+
+function computeBestConversion(
+  types: BaseData[],
+  targetTypes: BaseData[] | undefined,
+): ConversionResult | undefined {
   const uniqueTargetTypes = uniqueUndecorated(targetTypes || types);
 
   const explicitResult = findBestType(types, uniqueTargetTypes, false);
