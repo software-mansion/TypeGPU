@@ -126,3 +126,11 @@
 - Re-ran on the final code (e0513182d source): declaration comparison against the merge-base build (entry files and public data types identical; additions all unstable; `WgslGenerator`/`ShaderGenerator` internal contract changed shape), docs build (760 pages, pass).
 - Hurdle: the "entry .d.ts identical" check is weak on its own, because entry files only re-export. The checker-based type dump from the final-checks agent is the stronger evidence, and the report now names the one internal contract that changed.
 - Not run at any point: browser tests (the configured provider opens the system browser, no headless mode).
+
+## 09:45–11:00 Namespace study (after the port)
+
+- Asked what namespaces are for and what could supersede them. Three surveys in parallel (usage, internals, prior art), then four prototypes in separate worktrees (catalogue and Three port, nested rule, effects from the IR, projections and binding ownership). Synthesis in `research/namespaces.md`.
+- Hurdle: I briefed "generation reuse as a global invisible cache" as part of the design. Two prototypes independently showed it is wrong (stale JavaScript captures; Three's generation reads builder state). A brief that states a hypothesis as the design gets it tested only if the task says "say where the brief is wrong". It did, and that sentence paid for itself.
+- Hurdle: the catalogue and projection prototypes each built a linker with a different half of the rules. Splitting one object across two parallel prototypes gives two incompatible halves. The combined implementation is still owed.
+- Hurdle: four prototypes measuring on one machine at once. Default-path timings had spreads of 1 to 90%. Only the interleaved, same-process comparisons are quoted.
+- Three new defects of the reference port came out of the internals survey (extension cache key, language-blind emitted set, unreserved template names). They are in the report's open problems. The contract doc claimed "no open cells" and was wrong.

@@ -369,6 +369,7 @@
           <li><a href="#decisions">Decisions and alternatives</a></li>
           <li><a href="#results">Results against main</a></li>
           <li><a href="#capabilities">What the IR enabled</a></li>
+          <li><a href="#namespaces">Replacing namespaces</a></li>
           <li><a href="#mistakes">Mistakes to avoid</a></li>
           <li><a href="#hurdles">Hurdles</a></li>
           <li><a href="#open">Open problems</a></li>
@@ -1424,6 +1425,164 @@
           </li>
         </ul>
 
+        <h2 id="namespaces">Replacing namespaces</h2>
+        <p>
+          A follow-up study asked what shared namespaces are for and what the IR lets us build
+          instead. Three surveys and four prototypes are in
+          <code>ir-notes/research/namespaces.md</code>. The prototypes are separate local branches
+          and have not been combined.
+        </p>
+        <h3>What namespaces are for</h3>
+        <p>
+          One consumer needs sharing: <code>@typegpu/three</code>. Three assembles a shader from
+          many nodes, so each declaration must be installed once, names must not clash, and the
+          integration must learn the identifier and the text of a specific function. The API for
+          that last need, <code>ns.on('name')</code>, was removed as unused. Since then the
+          integration resolves a one-identifier template a second time and relies on the cache hit
+          printing only the name. Pipelines create a fresh namespace per resolve and share nothing.
+          The WebGL path on main needs the opposite of a namespace: two complete outputs that agree
+          on names.
+        </p>
+        <p>
+          A namespace stores three facts as one: that a specialization was generated, what a
+          declaration is called, and whether its text is already in some output. On main the first
+          and third were the same thing. The IR separates them, and claims, effect replay, the
+          rollback overlay and lowering aliases all manage the gap. That is about 800 lines, 1.8 to
+          2.0 kB brotli on the default path, and 22 of the 65 confirmed review findings.
+        </p>
+        <h3>What to build instead: a linker</h3>
+        <p>
+          A link returns declaration records. A long-lived linker is an append-only catalogue of
+          them. It has no set of emitted declarations. The host owns installation.
+        </p>
+        <pre><code>interface DeclarationRecord {
+  id: object;                  // the declaration's IR node
+  name: string | undefined;    // final spelling
+  code: string;                // this declaration alone
+  deps: DeclarationRecord[];   // direct dependencies
+}
+
+const linked = link([vertex, fragA, fragB], { target });   // one shot, always complete
+linked.output([vertex, fragA]).code;                        // a complete module for a subset,
+linked.output([vertex, fragB]).code;                        // same names and bindings
+
+const linker = createLinker({ target });                    // replaces the namespace
+const a = linker.describe(fnA);                             // { entry, roots, enables, ... }
+a.entry.name;                                               // the identifier
+linker.describe(helper).entry === a.entry.deps[0];          // first reached as a dependency
+linker.describe(fnA).entry === a.entry;                     // asking again changes nothing</code></pre>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Rule</th>
+                <th>What the prototypes found</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <code>describe</code> is idempotent and never consumes. A name is given at first
+                  commit and kept.
+                </td>
+                <td>Held.</td>
+              </tr>
+              <tr>
+                <td>
+                  The host installs. For Three: one code node per record, with its dependencies as
+                  includes.
+                </td>
+                <td>
+                  Exactly-once in 14 scenarios on WGSL and on the WebGL path. Five of them fail on
+                  the current integration.
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  A call that starts while another is generating completes and commits first.
+                  Nothing depends on what the outer call had reached.
+                </td>
+                <td>
+                  The whole claims machinery deleted, 271 lines. Fixes two bugs in the Three
+                  integration. New rule: never paste a nested result into outer code, ask for the
+                  name.
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  The linker owns module-level facts. Pins first, then the catch-all group, then
+                  layouts in first-use order. Fixed at first commit. A late conflicting pin throws
+                  before anything is committed.
+                </td>
+                <td>
+                  Fixes binding numbers across sequential resolves. New rule: the one-immediate
+                  check is per output.
+                </td>
+              </tr>
+              <tr>
+                <td>Generation reuse is an invisible cache.</td>
+                <td>
+                  Only within a session with a fixed capture environment. A global cache returned
+                  stale JavaScript captures in five tests.
+                </td>
+              </tr>
+              <tr>
+                <td>What a cached item uses is derived from the IR.</td>
+                <td>
+                  All six probes and their replay deleted. Explicit roots still need a recorded
+                  edge. As a separate walk it was slower and larger. Fold it into discovery.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Prototype</th>
+                <th>Measured</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Catalogue and the Three port</td>
+                <td>
+                  <code>typegpu-node.ts</code> 611 to 540 lines, no template tricks, no analyze
+                  namespace. 120 lines of linker and 30 in the flatteners. No existing test changed.
+                </td>
+              </tr>
+              <tr>
+                <td>Nested rule</td>
+                <td>
+                  Resolve bundle 382 B brotli smaller with esbuild, 637 B with Rolldown. The default
+                  path uses a throwaway flatten state.
+                </td>
+              </tr>
+              <tr>
+                <td>Effects from the IR</td>
+                <td>
+                  170 fewer lines. Cold resolve of a small pipeline 8.94 to 10.76 µs, 200 B brotli
+                  larger.
+                </td>
+              </tr>
+              <tr>
+                <td>Projections and binding ownership</td>
+                <td>
+                  A vertex function with six fragment variants: 0.135 ms as one link, 0.294 ms as
+                  six resolves. All seven disco modules pass Naga, where five failed. 144 to 201 B
+                  brotli when unused.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Not verified: a shader assembled, compiled or rendered by Three. The scenarios check the
+          builder's code slots. The four prototypes also still have to become one implementation:
+          the catalogue rejects bindings, and the projection linker does not handle nested calls.
+        </p>
+
         <h2 id="mistakes">Mistakes to avoid</h2>
         <div class="table-wrap">
           <table>
@@ -1537,7 +1696,7 @@
             over were defined by two tests on main. Reviews found more than twenty variants that
             behave differently, several of them broken on main as well. Write these rules down
             before building the cache and the naming state. Every later fix was a patch to an
-            unstated contract.
+            unstated contract. <a href="#namespaces">Replacing namespaces</a> proposes the rules.
           </li>
           <li>
             <strong>Hidden raw WGSL.</strong> Three library functions written as strings did not
@@ -1589,9 +1748,28 @@
                 <td>
                   Bind group and binding numbers are not kept across sequential resolves that share
                   a namespace. The second resolve references a resource the first one declared and
-                  numbers its own groups from zero, so joined outputs can collide. A fix needs the
-                  flattener to report which attributes it printed and the namespace to keep the
-                  committed numbers.
+                  numbers its own groups from zero, so joined outputs can collide. A prototype
+                  linker that fixes numbers at first commit solves it, see
+                  <a href="#namespaces">Replacing namespaces</a>.
+                </td>
+                <td>Yes</td>
+              </tr>
+              <tr>
+                <td>Namespaces</td>
+                <td>
+                  <code>std.extensionEnabled</code> reads an option that is not part of the cache
+                  key. A plain resolve after an <code>f16</code> prepass in the same namespace
+                  prints the <code>f16</code> branch without <code>enable f16</code>. Fixed on a
+                  prototype branch.
+                </td>
+                <td>Likely</td>
+              </tr>
+              <tr>
+                <td>Namespaces</td>
+                <td>
+                  Resolving to GLSL after WGSL in one namespace omits what the WGSL resolve emitted.
+                  Names a template declares literally are not reserved, so a generated
+                  <code>helper</code> collides with a template's <code>fn helper</code>.
                 </td>
                 <td>Yes</td>
               </tr>
