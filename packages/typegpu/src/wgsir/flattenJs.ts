@@ -367,7 +367,9 @@ export function flattenJs(input: ir.Module, options: JsOptions = {}) {
           throw new Error(`Unresolved external value ${e[2][1]}`);
         case ir.literalKind: {
           const value = ir.literalValue(e);
-          return [cast(at(lanes(layout(type))), Object.is(value, -0) ? '-0' : String(value), exact)];
+          return [
+            cast(at(lanes(layout(type))), Object.is(value, -0) ? '-0' : String(value), exact),
+          ];
         }
         case ir.constructKind: {
           const values = e[2].flatMap(expression);

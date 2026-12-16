@@ -99,7 +99,13 @@ function createMockWebGL2(canvas: OffscreenCanvas) {
 
     // Buffer constants
     UNIFORM_BUFFER: 35345,
+    ARRAY_BUFFER: 34962,
+    ELEMENT_ARRAY_BUFFER: 34963,
     DYNAMIC_DRAW: 35048,
+    BYTE: 5120,
+    SHORT: 5122,
+    INT: 5124,
+    UNSIGNED_INT_2_10_10_10_REV: 33640,
 
     // Shader constants
     VERTEX_SHADER: 35633,
@@ -182,6 +188,9 @@ function createMockWebGL2(canvas: OffscreenCanvas) {
     SRGB8_ALPHA8: 35907,
     RGBA16F: 34842,
     RGBA32F: 34836,
+    RGBA32UI: 36208,
+    RGBA32I: 36226,
+    RGBA_INTEGER: 36249,
     UNSIGNED_BYTE: 5121,
     HALF_FLOAT: 5131,
     FLOAT: 5126,
@@ -203,6 +212,12 @@ function createMockWebGL2(canvas: OffscreenCanvas) {
     bindBuffer: vi.fn(),
     bindBufferBase: vi.fn(),
     bufferData: vi.fn(),
+    bufferSubData: vi.fn(),
+    enableVertexAttribArray: vi.fn(),
+    disableVertexAttribArray: vi.fn(),
+    vertexAttribPointer: vi.fn(),
+    vertexAttribIPointer: vi.fn(),
+    vertexAttribDivisor: vi.fn(),
 
     createVertexArray: vi.fn(mockVertexArray),
     deleteVertexArray: vi.fn(),
@@ -279,6 +294,7 @@ function createMockWebGL2(canvas: OffscreenCanvas) {
     texStorage2D: vi.fn(),
     texParameteri: vi.fn(),
     texSubImage2D: vi.fn(),
+    texImage2D: vi.fn(),
     pixelStorei: vi.fn(),
     generateMipmap: vi.fn(),
 
@@ -314,6 +330,9 @@ function createMockWebGL2(canvas: OffscreenCanvas) {
     clearBufferfv: vi.fn(),
     drawArrays: vi.fn(),
     drawArraysInstanced: vi.fn(),
+    drawElements: vi.fn(),
+    drawElementsInstanced: vi.fn(),
+    readPixels: vi.fn(),
   };
 
   return gl;

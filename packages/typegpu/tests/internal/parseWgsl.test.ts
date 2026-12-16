@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as ir from '../../src/wgsir/index.ts';
+import { compileJs } from '../../src/wgsir/flattenJs.ts';
+import { instantiateWasm } from '../../src/wgsir/flattenWasm.ts';
 import { flattenWgsl } from '../../src/wgsir/flattenWgsl.ts';
 import { createFlattenState } from '../../src/wgsir/target.ts';
 import {
@@ -953,6 +955,26 @@ describe('integration cases', () => {
     expect(code).toContain('let b: array<f32, 2> = a;');
     expect(code).toContain('var c: array<u32, 2> = a;');
     expect(code).toContain('const d: array<i32, 2> = a;');
+  });
+
+  it('keeps canonical decimal and exponential float spellings structurally equivalent', () => {
+    roundTrip('const a = 0.000123456789012345; const b = vec2(9007199254740991, 0.5);');
+  });
+
+  it('uses integer lanes for abstract vectors nested in arrays on CPU targets', () => {
+    const module = parseWgsl(`
+      const a = array(vec2(1,2), vec2(3,4));
+      fn test() -> i32 { return a[1].y; }
+    `);
+    const fn = module.roots[1] as ir.FnDecl;
+    expect(compileJs(module).get(fn)()).toBe(4);
+    expect(instantiateWasm(module).get(fn)()).toBe(4);
+  });
+
+  it('reports unsupported wide integers instead of silently rounding them on CPU targets', () => {
+    const module = parseWgsl('fn test() -> bool { return 9007199254740993 != 9007199254740992; }');
+    expect(() => compileJs(module)).toThrow(/safe integer range/);
+    expect(() => instantiateWasm(module)).toThrow(/safe integer range/);
   });
 
   it('infers a common basis recursively for nested array elements', () => {

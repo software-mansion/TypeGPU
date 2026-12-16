@@ -16,7 +16,14 @@ import {
 } from '../resolve/externals.ts';
 import { ResolvableString } from '../resolve/resolvableString.ts';
 import { extractArgs } from './extractArgs.ts';
-import { checkAndReturnType, isArgUsedInBody, markParts, pushParts, unmark } from './rawFnParts.ts';
+import {
+  checkAndReturnType,
+  describeMarked,
+  isArgUsedInBody,
+  markParts,
+  pushParts,
+  unmark,
+} from './rawFnParts.ts';
 import * as wgsir from '../../wgsir/index.ts';
 import { collectDeclarations } from '../resolve/moduleRoots.ts';
 import type { Implementation, SeparatedEntryArgs } from './fnTypes.ts';
@@ -228,12 +235,16 @@ export function createFnCore(
 
           pushParts(parts, '(');
           for (const [i, argInfo] of providedArgs.args.entries()) {
+            // An external can share its key with a parameter, and was always replaced in the
+            // parameter's name too (the name becomes the external's)
             pushParts(
               parts,
-              `${i === 0 ? '' : ', '}${argInfo.identifier}: `,
+              i === 0 ? '' : ', ',
+              ...unmark(replacedImpl, argInfo.identifier),
+              ': ',
               ...checkAndReturnType(
                 replacedImpl,
-                `parameter ${argInfo.identifier}`,
+                `parameter ${describeMarked(replacedImpl, argInfo.identifier)}`,
                 argInfo.type,
                 ctx.resolve(argTypes[i]).value as wgsir.TypeNode,
               ),

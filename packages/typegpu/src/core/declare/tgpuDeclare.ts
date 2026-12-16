@@ -2,6 +2,7 @@ import { rsnip, snip } from '../../data/snippet.ts';
 import { Void } from '../../data/wgslTypes.ts';
 import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
 import { type ExternalMap, replaceExternalsInWgsl } from '../resolve/externals.ts';
+import { explicitRootProbe } from '../resolve/moduleRoots.ts';
 import type { InferGPU } from '../../data/index.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
@@ -72,6 +73,7 @@ export class TgpuDeclareImpl implements TgpuDeclare {
             undefined,
             replacedDeclaration,
           ];
+          ctx.report(explicitRootProbe, node);
           return rsnip(node, Void, /* origin */ 'constant');
         },
       }),

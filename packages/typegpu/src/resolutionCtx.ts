@@ -31,7 +31,7 @@ import {
   type Snippet,
 } from './data/snippet.ts';
 import { type BaseData, isPtr, isVoid, isWgslArray, isWgslStruct, Void } from './data/wgslTypes.ts';
-import { attributesOf, typeNodeOf } from './data/wgsirNode.ts';
+import { attributesOf, startGeneration, typeNodeOf } from './data/wgsirNode.ts';
 import { invariant, MissingSlotValueError, ResolutionError, WgslTypeError } from './errors.ts';
 import { provideCtx, topLevelState } from './execMode.ts';
 import { naturalsExcept } from './shared/generators.ts';
@@ -81,7 +81,7 @@ import { minify } from './minify.ts';
 import * as wgsir from './wgsir/index.ts';
 import type { FlattenedDeclaration, ShaderTarget } from './wgsir/target.ts';
 import { wgslTarget } from './wgsir/flattenWgsl.ts';
-import { moduleOf } from './core/resolve/moduleRoots.ts';
+import { explicitRootProbe, moduleOf } from './core/resolve/moduleRoots.ts';
 import { isAttribute } from './core/vertexLayout/connectAttributesToShader.ts';
 
 /**
@@ -402,6 +402,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   #usedImmediate: TgpuImmediateVar | undefined;
 
   constructor(opts: ResolutionCtxImplOptions) {
+    startGeneration();
     this.enableExtensions = opts.enableExtensions;
     this.#namespaceInternal = opts.namespace[$internal];
     this.#target = opts.target ?? wgslTarget;
@@ -1249,7 +1250,11 @@ export function generate(item: Wgsl, options: ResolutionCtxImplOptions): Generat
   }
 
   const module: wgsir.Module = {
-    ...moduleOf(snippet.value, options.enableExtensions ?? []),
+    ...moduleOf(
+      snippet.value,
+      options.enableExtensions ?? [],
+      ctx.rootProbes.get(explicitRootProbe),
+    ),
     bindings,
   };
   return {

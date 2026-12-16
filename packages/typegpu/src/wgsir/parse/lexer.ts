@@ -185,10 +185,12 @@ export function tokenize(input: string | ir.RawParts) {
       // Preserve wide integers even when Number happens to represent one
       // exactly: its shortest decimal spelling may be a different integer.
       // Long float tokens can also double-round when printed through JS.
-      const preserve =
-        type === ir.abstractInt
-          ? !Number.isSafeInteger(value)
-          : end - start > 15 && source.slice(start, end) !== String(value);
+      let preserve = type === ir.abstractInt && !Number.isSafeInteger(value);
+      if (type !== ir.abstractInt && end - start > 15) {
+        // Both decimal and exponential spellings can come from the printer.
+        const text = source.slice(start, end);
+        preserve = text !== String(value) && text !== value + '.' && text !== value.toExponential();
+      }
       const node: ir.LiteralNode = preserve
         ? [ir.literalKind, type, value, source.slice(start, i)]
         : [ir.literalKind, type, value];

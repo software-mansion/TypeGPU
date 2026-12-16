@@ -50,6 +50,16 @@ export function unmark(marked: MarkedCode, text: string): (string | wgsir.Node)[
 }
 
 /**
+ * A readable version of (a piece of) marked text, for error messages.
+ */
+export function describeMarked(marked: MarkedCode, text: string): string {
+  return text.replace(markerRegex, (_, idx: string) => {
+    const node = marked.nodes[Number(idx)] as wgsir.Node;
+    return wgsir.isType(node) ? stringifyType(node).replace(/\s/g, '') : nameHintOf(node);
+  });
+}
+
+/**
  * Appends `parts` to `target`, merging adjacent pieces of text.
  */
 export function pushParts(

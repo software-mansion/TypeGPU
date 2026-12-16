@@ -541,19 +541,22 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
 
   it('matches structs spelled out by name inside compound header types', () => {
     const Pair = d.struct({ f: d.f32 }).$name('Pair');
-    const read = tgpu.fn([d.arrayOf(Pair, 2)], d.f32)('(a: array<Pair,2>) -> f32 {return a[1].f;}');
+    const readPair = tgpu.fn(
+      [d.arrayOf(Pair, 2)],
+      d.f32,
+    )('(a: array<Pair,2>) -> f32 {return a[1].f;}');
     const readPtr = tgpu.fn(
       [d.ptrFn(Pair)],
       d.f32,
     )('(a: ptr<function, Pair>) -> f32 {return (*a).f;}');
     const make = tgpu.fn([], Pair)('()->Pair{return Pair(1.0);}');
 
-    expect(tgpu.resolve([read, readPtr, make])).toMatchInlineSnapshot(`
+    expect(tgpu.resolve([readPair, readPtr, make])).toMatchInlineSnapshot(`
       "struct Pair {
         f: f32,
       }
 
-      fn read_1(a: array<Pair,2>) -> f32 {return a[1].f;}
+      fn readPair(a: array<Pair,2>) -> f32 {return a[1].f;}
 
       fn readPtr(a: ptr<function,Pair>) -> f32 {return (*a).f;}
 
@@ -564,11 +567,22 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
   it('throws when an external struct in the header is a different struct with the same name', () => {
     const Pair = d.struct({ f: d.f32 }).$name('Pair');
     const Impostor = d.struct({ f: d.f32 }).$name('Pair');
-    const read = tgpu
+    const readPair = tgpu
       .fn([d.arrayOf(Pair, 2)], d.f32)('(a: array<Impostor,2>) -> f32 {return a[1].f;}')
       .$uses({ Impostor });
 
-    expect(() => tgpu.resolve([read])).toThrow(/Type mismatch between TGPU shell and WGSL/);
+    expect(() => tgpu.resolve([readPair])).toThrow(/Type mismatch between TGPU shell and WGSL/);
+  });
+
+  it('replaces an external that shares its key with a parameter in the parameter list too', () => {
+    const ext = tgpu.const(d.f32, 2).$name('v');
+    const f = tgpu.fn([d.f32], d.f32)('(a: f32) {return a;}').$uses({ a: ext });
+
+    expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
+      "const v: f32 = 2f;
+
+      fn f(v: f32) -> f32 {return v;}"
+    `);
   });
 
   it('names resolved externals', () => {

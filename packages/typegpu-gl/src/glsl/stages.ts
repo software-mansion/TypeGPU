@@ -201,7 +201,8 @@ class StageLowering {
       'main',
       () =>
         fl.inFunction(() => {
-          const args = entry[3].map((param) => this.#input(stage, param[1], param[3]));
+          // Inputs are separate parameters, named after the members of the input struct
+          const args = entry[3].map((param) => this.#input(stage, param[1], param[3], param[2], param[2]));
           const call = `${entryName}(${args.join(', ')})`;
           const returnType = entry[1];
           if (returnType === wgsir.voidType) {

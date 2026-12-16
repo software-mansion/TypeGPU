@@ -9,9 +9,6 @@
 import {
   tgpu,
   d,
-  patchArrayBuffer,
-  readFromArrayBuffer,
-  writeToArrayBuffer,
   type BufferInitialData,
   type BufferWriteOptions,
   type TgpuBuffer,
@@ -24,6 +21,14 @@ import {
 } from 'typegpu';
 import { getName, makeDereferenceable, makeResolvable, setName, snip, wgsir } from 'typegpu/~internal';
 
+import {
+  checkVertexFormat,
+  vertexFormatInfo,
+  WebGLBufferImpl,
+  type BufferHooks,
+  type BufferView,
+  type VertexFormatInfo,
+} from './buffers.ts';
 import { WebGLFallbackUnsupportedError } from './errors.ts';
 import { resolveGlsl } from './glOptions.ts';
 import type { GlslManifest, StageIO } from './glsl/stages.ts';
@@ -66,7 +71,70 @@ export interface TgpuWebGLRenderPipeline {
     attachment: WebGLColorAttachment | Record<string, WebGLColorAttachment>,
   ): this;
   withDepthStencilAttachment(attachment: WebGLDepthStencilAttachment): this;
-  draw(vertexCount: number, instanceCount?: number, firstVertex?: number): void;
+  /** Binds a buffer to the attributes of a vertex layout */
+  with(vertexLayout: VertexLayout, buffer: unknown): this;
+  withIndexBuffer(buffer: unknown, offsetElements?: number, sizeElements?: number): this;
+  draw(vertexCount: number, instanceCount?: number, firstVertex?: number, firstInstance?: number): void;
+  drawIndexed(
+    indexCount: number,
+    instanceCount?: number,
+    firstIndex?: number,
+    baseVertex?: number,
+    firstInstance?: number,
+  ): void;
+}
+
+/** The part of `TgpuVertexLayout` the WebGL root needs */
+interface VertexLayout {
+  readonly resourceType: 'vertex-layout';
+  readonly stride: number;
+  readonly stepMode: 'vertex' | 'instance';
+}
+
+interface VertexAttribute {
+  readonly location: number;
+  readonly layout: VertexLayout;
+  readonly offset: number;
+  readonly info: VertexFormatInfo;
+}
+
+/** The attribute in `attribs` that feeds each vertex input, see `connectAttributesToShader` */
+function vertexAttributes(
+  inputs: readonly StageIO[],
+  attribs: TgpuRenderPipeline.Descriptor['attribs'],
+): VertexAttribute[] {
+  return inputs.map(({ location, type, key }) => {
+    const record = attribs as Record<string, unknown> | undefined;
+    const attrib = (
+      key === undefined || (record !== undefined && typeof record.format === 'string') ? record : record?.[key]
+    ) as { format: GPUVertexFormat; offset: number; _layout: VertexLayout } | undefined;
+    if (attrib === undefined || typeof attrib.format !== 'string') {
+      throw new Error(`An attribute by the name of '${key ?? '<unnamed>'}' was not provided to the shader.`);
+    }
+    const layout = attrib._layout;
+    if (layout.stride > 255) {
+      throw new WebGLFallbackUnsupportedError(
+        `a vertex layout with a stride of ${layout.stride} bytes`,
+        'WebGL 2 strides are at most 255 bytes',
+      );
+    }
+    const info = vertexFormatInfo(attrib.format);
+    checkVertexFormat(attrib.format, info, type, key);
+    return { location, layout, offset: attrib.offset, info };
+  });
+}
+
+function isVertexLayout(value: unknown): value is VertexLayout {
+  return (value as VertexLayout | undefined)?.resourceType === 'vertex-layout';
+}
+
+interface IndexBuffer {
+  readonly buffer: WebGLBufferImpl<d.AnyWgslData>;
+  /** `UNSIGNED_SHORT` or `UNSIGNED_INT` */
+  readonly type: number;
+  readonly bytesPerIndex: 2 | 4;
+  readonly offsetElements: number;
+  readonly sizeElements: number | undefined;
 }
 
 interface WebGLUniform<TData extends d.AnyWgslData = d.AnyWgslData> {
@@ -76,8 +144,8 @@ interface WebGLUniform<TData extends d.AnyWgslData = d.AnyWgslData> {
 
   readonly $: d.InferGPU<TData>;
 
-  /** @internal The latest ArrayBuffer representation of the written data */
-  readonly buffer: ArrayBuffer;
+  /** @internal The buffer the uniform is a view of */
+  readonly buffer: object;
 }
 
 // ----------
@@ -284,6 +352,11 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
   #vao: WebGLVertexArrayObject;
   /** The height of the target, for the fragment stage's `position` builtin */
   #targetHeightLocation: WebGLUniformLocation | null;
+  #instanceBaseLocation: WebGLUniformLocation | null;
+  #vertexBaseLocation: WebGLUniformLocation | null;
+  #attributes: VertexAttribute[];
+  readonly #vertexBuffers = new Map<VertexLayout, WebGLBufferImpl<d.AnyWgslData>>();
+  #indexBuffer: IndexBuffer | undefined;
 
   constructor(
     gl: WebGL2RenderingContext,
@@ -302,6 +375,13 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     this.#targetHeightLocation = manifest.targetHeightName
       ? gl.getUniformLocation(program, manifest.targetHeightName)
       : null;
+    this.#instanceBaseLocation = manifest.instanceBaseName
+      ? gl.getUniformLocation(program, manifest.instanceBaseName)
+      : null;
+    this.#vertexBaseLocation = manifest.vertexBaseName
+      ? gl.getUniformLocation(program, manifest.vertexBaseName)
+      : null;
+    this.#attributes = vertexAttributes(manifest.vertexInputs, descriptor.attribs);
 
     const blends = this.#colorTargets.map((target) => target.blend);
     if (blends.some((blend) => !sameBlendState(blend, blends[0]))) {
@@ -360,6 +440,39 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     return this;
   }
 
+  with(vertexLayout: unknown, buffer?: unknown): this {
+    if (!isVertexLayout(vertexLayout)) {
+      throw new WebGLFallbackUnsupportedError(
+        'pipeline.with() for anything but vertex layouts',
+        'resources are bound to WebGL pipelines by the shader that uses them',
+      );
+    }
+    if (!(buffer instanceof WebGLBufferImpl)) {
+      throw new WebGLFallbackUnsupportedError('vertex buffers that were not created by the WebGL root');
+    }
+    this.#vertexBuffers.set(vertexLayout, buffer);
+    return this;
+  }
+
+  withIndexBuffer(buffer: unknown, offsetElements = 0, sizeElements?: number): this {
+    if (!(buffer instanceof WebGLBufferImpl)) {
+      throw new WebGLFallbackUnsupportedError('index buffers that were not created by the WebGL root');
+    }
+    const element = (buffer.dataType as { elementType?: { type?: string } }).elementType?.type;
+    if (element !== 'u16' && element !== 'u32') {
+      throw new Error('Index buffers must hold an array of u16 or u32.');
+    }
+    const gl = this.#gl;
+    this.#indexBuffer = {
+      buffer,
+      type: element === 'u16' ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT,
+      bytesPerIndex: element === 'u16' ? 2 : 4,
+      offsetElements,
+      sizeElements,
+    };
+    return this;
+  }
+
   /** The attachment of each color target, by location */
   #colorAttachments(): (WebGLColorAttachment | undefined)[] {
     const attachment = this.#colorAttachment;
@@ -383,7 +496,75 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     return Array.from(result);
   }
 
-  draw(vertexCount: number, instanceCount = 1, firstVertex = 0): void {
+  draw(vertexCount: number, instanceCount = 1, firstVertex = 0, firstInstance = 0): void {
+    const gl = this.#gl;
+    this.#execute(0, firstInstance, () => {
+      if (instanceCount === 1) {
+        gl.drawArrays(this.#state.topology, firstVertex, vertexCount);
+      } else {
+        gl.drawArraysInstanced(this.#state.topology, firstVertex, vertexCount, instanceCount);
+      }
+    });
+  }
+
+  drawIndexed(indexCount: number, instanceCount = 1, firstIndex = 0, baseVertex = 0, firstInstance = 0): void {
+    const gl = this.#gl;
+    const index = this.#indexBuffer;
+    if (index === undefined) {
+      throw new Error('No index buffer was set for this draw call. Call .withIndexBuffer() first.');
+    }
+    if (index.sizeElements !== undefined && firstIndex + indexCount > index.sizeElements) {
+      throw new Error(
+        `The draw reads indices up to ${firstIndex + indexCount}, past the ${index.sizeElements} given to .withIndexBuffer().`,
+      );
+    }
+    this.#execute(baseVertex, firstInstance, () => {
+      // The element array buffer is part of the vertex array, which is bound by now
+      index.buffer.bindAs('index');
+      const offset = (index.offsetElements + firstIndex) * index.bytesPerIndex;
+      if (instanceCount === 1) {
+        gl.drawElements(this.#state.topology, indexCount, index.type, offset);
+      } else {
+        gl.drawElementsInstanced(this.#state.topology, indexCount, index.type, offset, instanceCount);
+      }
+    });
+  }
+
+  /**
+   * Points the attributes at their buffers. WebGL 2 has neither a base vertex for indexed draws
+   * nor a first instance, so the attributes start that many elements later instead, and the
+   * shader adds them to `vertex_index` and `instance_index` through uniforms.
+   */
+  #bindAttributes(baseVertex: number, firstInstance: number): void {
+    const gl = this.#gl;
+    for (const { location, layout, offset, info } of this.#attributes) {
+      const buffer = this.#vertexBuffers.get(layout);
+      if (buffer === undefined) {
+        throw new Error(
+          `Missing vertex buffer for layout '${getName(layout) ?? '<unnamed>'}'. Please provide it using pipeline.with(layout, buffer).`,
+        );
+      }
+      buffer.bindAs('vertex');
+      const instanced = layout.stepMode === 'instance';
+      const start = offset + (instanced ? firstInstance : baseVertex) * layout.stride;
+      if (start < 0) {
+        throw new WebGLFallbackUnsupportedError(
+          'a negative base vertex that reaches before the start of a vertex buffer',
+        );
+      }
+      const type = gl[info.type] as number;
+      gl.enableVertexAttribArray(location);
+      if (info.integer) {
+        gl.vertexAttribIPointer(location, info.size, type, layout.stride, start);
+      } else {
+        gl.vertexAttribPointer(location, info.size, type, info.normalized, layout.stride, start);
+      }
+      gl.vertexAttribDivisor(location, instanced ? 1 : 0);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  }
+
+  #execute(baseVertex: number, firstInstance: number, emit: () => void): void {
     const gl = this.#gl;
     const targets = this.#targets;
     const attachments = this.#colorAttachments();
@@ -463,10 +644,17 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
 
     gl.useProgram(this.#program);
     gl.bindVertexArray(this.#vao);
+    this.#bindAttributes(baseVertex, firstInstance);
+    if (this.#instanceBaseLocation !== null) {
+      gl.uniform1ui(this.#instanceBaseLocation, firstInstance);
+    }
+    if (this.#vertexBaseLocation !== null) {
+      gl.uniform1i(this.#vertexBaseLocation, baseVertex);
+    }
 
     // Upload current uniform values
     for (const b of this.#uniformBindings) {
-      b.set(gl, b.location, b.uniform.buffer);
+      b.set(gl, b.location, b.uniform.data);
     }
     if (this.#targetHeightLocation !== null) {
       gl.uniform1f(this.#targetHeightLocation, size[1]);
@@ -483,12 +671,12 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
       }
     }
 
-    if (instanceCount === 1) {
-      gl.drawArrays(this.#state.topology, firstVertex, vertexCount);
-    } else {
-      gl.drawArraysInstanced(this.#state.topology, firstVertex, vertexCount, instanceCount);
-    }
+    emit();
 
+    // The vertex array is shared by every pipeline of the root
+    for (const { location } of this.#attributes) {
+      gl.disableVertexAttribArray(location);
+    }
     gl.bindVertexArray(null);
 
     if (viaStandIn && canvas !== undefined) {
@@ -556,13 +744,9 @@ interface RootTargets {
   readonly canvasStandIn: CanvasStandIn;
 }
 
-class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TData> {
+class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TData>, BufferView {
   readonly resourceType = 'uniform' as const;
-
-  readonly #initial: BufferInitialData<TData> | undefined;
-
-  readonly dataType: TData;
-  readonly buffer: ArrayBuffer;
+  readonly buffer: WebGLBufferImpl<TData>;
 
   declare readonly $: d.InferGPU<TData>;
 
@@ -571,14 +755,14 @@ class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TDat
       makeResolvable(WebGLUniformImpl.prototype, {
         resolve(ctx) {
           return declareResource(ctx, this, {
-            nameHint: getName(this),
+            nameHint: getName(this) ?? getName(this.buffer),
             dataType: this.dataType,
             scope: 'uniform',
             init: undefined,
           });
         },
         asString() {
-          return `uniform:${getName(this) ?? '<unnamed>'}`;
+          return `uniform:${getName(this) ?? getName(this.buffer) ?? '<unnamed>'}`;
         },
       }),
       {
@@ -598,18 +782,17 @@ class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TDat
     );
   }
 
-  constructor(dataType: TData, initial?: BufferInitialData<TData>) {
-    this.dataType = dataType;
-    this.#initial = initial;
-    this.buffer = new ArrayBuffer(d.sizeOf(dataType));
+  constructor(buffer: WebGLBufferImpl<TData>) {
+    this.buffer = buffer;
+  }
 
-    if (this.#initial !== undefined) {
-      const initialData =
-        typeof this.#initial === 'function'
-          ? (this.#initial as (buffer: this) => d.InferInput<TData>)(this)
-          : (this.#initial as d.InferInput<TData>);
-      writeToArrayBuffer(this.buffer, this.dataType, initialData);
-    }
+  get dataType(): TData {
+    return this.buffer.dataType;
+  }
+
+  /** @internal The latest data, laid out like a WGSL uniform buffer */
+  get data(): ArrayBuffer {
+    return this.buffer.arrayBuffer;
   }
 
   $name(label: string) {
@@ -618,15 +801,15 @@ class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TDat
   }
 
   write(data: d.InferInput<TData>, options?: BufferWriteOptions): void {
-    writeToArrayBuffer(this.buffer, this.dataType, data, options);
+    this.buffer.write(data, options);
   }
 
   public patch(data: d.InferPatch<TData>): void {
-    patchArrayBuffer(this.buffer, this.dataType, data);
+    this.buffer.patch(data);
   }
 
   public clear(): void {
-    new Uint8Array(this.buffer).fill(0);
+    this.buffer.clear();
   }
 
   copyFrom(_srcBuffer: TgpuBuffer<d.MemIdentity<TData>>): void {
@@ -634,7 +817,7 @@ class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TDat
   }
 
   read(): Promise<d.Infer<TData>> {
-    return Promise.resolve(readFromArrayBuffer(this.buffer, this.dataType));
+    return this.buffer.read();
   }
 
   destroy() {
@@ -646,7 +829,7 @@ export class TgpuRootWebGL {
   #gl: WebGL2RenderingContext;
   #offscreen: OffscreenCanvas;
   readonly #targets: RootTargets;
-  #buffers: WebGLBuffer[] = [];
+  readonly #buffers = new Set<WebGLBufferImpl<d.AnyWgslData>>();
   readonly #textures = new Set<WebGLTextureImpl>();
   // Native handles only, so the root doesn't keep sampler wrappers alive.
   readonly #rawSamplers = new Set<WebGLSampler>();
@@ -691,15 +874,34 @@ export class TgpuRootWebGL {
     this.#hasFirstProvokingVertex = !!provokingVertex;
   }
 
-  createBuffer(_typeSchema: d.AnyWgslData, _initial?: unknown): never {
-    throw new WebGLFallbackUnsupportedError('createBuffer');
+  createBuffer<TData extends d.AnyWgslData>(
+    typeSchema: TData,
+    initial?: BufferInitialData<TData>,
+  ): WebGLBufferImpl<TData> {
+    return new WebGLBufferImpl(this.#gl, typeSchema, initial, this.#bufferHooks);
   }
+
+  readonly #bufferHooks: BufferHooks = {
+    createView: (buffer, usage) => {
+      if (usage === 'uniform') {
+        return new WebGLUniformImpl(buffer);
+      }
+      throw new WebGLFallbackUnsupportedError(`buffer.as('${usage}')`);
+    },
+    // Only buffers that own GL objects are kept by the root, to be deleted with it
+    track: (buffer, owns) => {
+      if (owns) this.#buffers.add(buffer);
+      else this.#buffers.delete(buffer);
+    },
+  };
 
   createUniform<TData extends d.AnyWgslData>(
     typeSchema: TData,
     initial?: BufferInitialData<TData>,
   ): WebGLUniform<TData> {
-    return new WebGLUniformImpl(typeSchema, initial);
+    // Not tracked by the root: there's nothing to delete, its data only lives on the CPU
+    const buffer = new WebGLBufferImpl(this.#gl, typeSchema, initial, this.#bufferHooks);
+    return buffer.$usage('uniform').as('uniform') as WebGLUniformImpl<TData>;
   }
 
   createMutable(): never {
@@ -844,10 +1046,10 @@ export class TgpuRootWebGL {
       this.#gl.deleteProgram(program);
     }
     this.#programCache.clear();
-    for (const buf of this.#buffers) {
-      this.#gl.deleteBuffer(buf);
+    for (const buffer of [...this.#buffers]) {
+      buffer.destroy();
     }
-    this.#buffers = [];
+    this.#buffers.clear();
     for (const texture of this.#textures) {
       texture.destroy();
     }

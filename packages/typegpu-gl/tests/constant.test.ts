@@ -1,7 +1,18 @@
 import { expect } from 'vitest';
 import { tgpu, d } from 'typegpu';
+import { lowerWgsl } from 'typegpu/~internal';
 import { glOptions } from '@typegpu/gl';
 import { test } from './utils/extendedTest.ts';
+
+test('lowered global vectors retain their inferred integer or float basis', () => {
+  const code = tgpu.resolve({
+    template: 'const a = vec2(1,2); const b = vec2(1.5,2.5);',
+    externals: {},
+    unstable_target: { ...glOptions().unstable_target, lowerRaw: lowerWgsl },
+  });
+  expect(code).toContain('const ivec2 a = ivec2(1, 2);');
+  expect(code).toContain('const vec2 b = vec2(1.5, 2.5);');
+});
 
 test('constant with a scalar value', () => {
   const FOO = tgpu.const(d.f32, 123.5);

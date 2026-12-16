@@ -2335,7 +2335,9 @@ function isBareReturn(node: wgsir.Stmt | undefined): boolean {
 }
 
 /**
- * Whether there's a `break` anywhere in the statement, including nested loops.
+ * Whether there's a `break` anywhere in the statement, including nested loops. Raw code is
+ * opaque, so it counts as breaking whenever its text spells `break` (that's how the old
+ * generator checked the whole consequent).
  */
 function containsBreak(node: wgsir.Stmt | undefined): boolean {
   if (node === wgsir.breakStmt) {
@@ -2357,9 +2359,21 @@ function containsBreak(node: wgsir.Stmt | undefined): boolean {
       return containsBreak(node[1]) || containsBreak(node[2]);
     case wgsir.switchKind:
       return node[2].some(([, body]) => containsBreak(body));
+    case wgsir.attributedStmtKind:
+      return containsBreak(node[2]);
+    case wgsir.rawStmtKind:
+      return rawTextMentionsBreak(node[1]);
+    case wgsir.rawExprKind:
+      return rawTextMentionsBreak(node[2]);
+    case wgsir.exprStmtKind:
+      return node[1][0] === wgsir.rawExprKind && rawTextMentionsBreak(node[1][2]);
     default:
       return false;
   }
+}
+
+function rawTextMentionsBreak(parts: wgsir.RawParts): boolean {
+  return parts.some((part) => typeof part === 'string' && /\bbreak\b/.test(part));
 }
 
 function isUndefinedSnippet(snippet: Snippet): boolean {

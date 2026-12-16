@@ -20,10 +20,11 @@ export interface BufferView {
   readonly buffer: WebGLBufferImpl<d.AnyWgslData>;
 }
 
-export type BufferViewFactory = (
-  buffer: WebGLBufferImpl<d.AnyWgslData>,
-  usage: 'uniform' | 'readonly' | 'mutable',
-) => BufferView;
+export interface BufferHooks {
+  createView(buffer: WebGLBufferImpl<d.AnyWgslData>, usage: 'uniform' | 'readonly' | 'mutable'): BufferView;
+  /** Called when the buffer starts or stops owning GL objects that the root has to delete */
+  track(buffer: WebGLBufferImpl<d.AnyWgslData>, ownsGlObjects: boolean): void;
+}
 
 /**
  * A TypeGPU buffer for the WebGL fallback. The data lives on the CPU (`arrayBuffer`), laid out the
@@ -46,7 +47,7 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
   usableAsIndirect = false;
 
   readonly #gl: WebGL2RenderingContext;
-  readonly #createView: BufferViewFactory;
+  readonly #hooks: BufferHooks;
   readonly #views = new Map<string, BufferView>();
   /** Bumped by every change to the data, so whatever was made from it knows when it's stale */
   #version = 0;
@@ -61,13 +62,13 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
     gl: WebGL2RenderingContext,
     dataType: TData,
     initial: BufferInitialData<TData> | undefined,
-    createView: BufferViewFactory,
+    hooks: BufferHooks,
   ) {
-    if (initial !== undefined && typeof initial === 'object' && isGPUBuffer(initial)) {
+    if (isGPUBuffer(initial)) {
       throw new WebGLFallbackUnsupportedError('creating a buffer from a GPUBuffer');
     }
     this.#gl = gl;
-    this.#createView = createView;
+    this.#hooks = hooks;
     this.dataType = dataType;
     // Like WebGPU buffers, sizes are rounded up to 4 bytes
     this.arrayBuffer = new ArrayBuffer(Math.ceil(d.sizeOf(dataType) / 4) * 4);
@@ -166,7 +167,7 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
     }
     let view = this.#views.get(usage);
     if (view === undefined) {
-      view = this.#createView(this as WebGLBufferImpl<d.AnyWgslData>, usage);
+      view = this.#hooks.createView(this as WebGLBufferImpl<d.AnyWgslData>, usage);
       this.#views.set(usage, view);
     }
     return view;
@@ -191,6 +192,7 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
       if (!raw) throw new Error('Failed to create a WebGL buffer');
       entry = { raw, version: -1 };
       this.#glBuffers.set(usage, entry);
+      this.#hooks.track(this as WebGLBufferImpl<d.AnyWgslData>, true);
     }
     gl.bindBuffer(target, entry.raw);
     if (entry.version !== this.#version) {
@@ -206,6 +208,7 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
       this.#gl.deleteBuffer(raw);
     }
     this.#glBuffers.clear();
+    this.#hooks.track(this as WebGLBufferImpl<d.AnyWgslData>, false);
   }
 
   toString(): string {
@@ -213,7 +216,7 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
   }
 }
 
-function isGPUBuffer(value: object): boolean {
+function isGPUBuffer(value: unknown): boolean {
   return typeof GPUBuffer !== 'undefined' && value instanceof GPUBuffer;
 }
 

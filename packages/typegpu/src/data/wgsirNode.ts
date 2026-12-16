@@ -4,13 +4,36 @@ import type { AnyAttribute } from './attributes.ts';
 import { isLooseDecorated } from './dataTypes.ts';
 import { isDecorated } from './wgslTypes.ts';
 
+interface CachedNode {
+  readonly node: wgsir.TypeNode;
+  generation: number;
+}
+
+const $cachedNode = Symbol('typegpu:wgsir-node');
+/** For schemas that can't hold the cache themselves (e.g. frozen ones) */
+const cachedNodesOfSealed = new WeakMap<object, CachedNode>();
+
+let currentGeneration = 0;
+
+/**
+ * Called by every resolution before generating anything, so that name hints of lazily computed
+ * nodes are read from their schemas again (see {@link defineLazyWgsirNode}).
+ */
+export function startGeneration(): void {
+  currentGeneration++;
+}
+
 /**
  * Defines a lazily computed `'~wgsir'` getter on `target` (an instance or a shared prototype).
  *
- * Used by schemas whose IR depends on other schemas (e.g. structs, arrays, pointers). Computing
- * the node on first access means that struct name hints have already been assigned by then. The
- * node is then cached on the instance, unless it couldn't be computed (e.g. a nested schema has
- * no IR representation), in which case `undefined` is returned.
+ * Used by schemas whose IR depends on other schemas (e.g. structs, arrays, pointers). The node
+ * is computed on first access and cached, so that each schema has exactly one node, unless it
+ * couldn't be computed (e.g. a nested schema has no IR representation), in which case
+ * `undefined` is returned.
+ *
+ * Structs can be named after their node was first computed, so the first access during each
+ * resolution computes the node again and copies the name hint into the cached node. Computing it
+ * reads the nodes of nested schemas, which refreshes them too.
  *
  * The property is non-enumerable and intentionally left out of the public schema types.
  */
@@ -20,12 +43,38 @@ export function defineLazyWgsirNode<T extends object>(
 ): void {
   Object.defineProperty(target, '~wgsir', {
     configurable: true,
-    get(this: T) {
-      const node = compute(this);
-      if (node !== undefined) {
-        Object.defineProperty(this, '~wgsir', { value: node, configurable: true });
+    get(this: T & { [$cachedNode]?: CachedNode }) {
+      const cached = this[$cachedNode] ?? cachedNodesOfSealed.get(this);
+
+      if (cached === undefined) {
+        const node = compute(this);
+        if (node !== undefined) {
+          const entry: CachedNode = { node, generation: currentGeneration };
+          if (Object.isExtensible(this)) {
+            Object.defineProperty(this, $cachedNode, { value: entry });
+          } else {
+            cachedNodesOfSealed.set(this, entry);
+          }
+        }
+        return node;
       }
-      return node;
+
+      if (cached.generation !== currentGeneration) {
+        cached.generation = currentGeneration;
+        const fresh = compute(this);
+        const node = cached.node;
+        if (
+          fresh !== undefined &&
+          typeof node === 'object' &&
+          node[0] === wgsir.structKind &&
+          typeof fresh === 'object' &&
+          fresh[0] === wgsir.structKind
+        ) {
+          // Nodes are mutable while generating, the readonly is for consumers
+          (node as unknown as unknown[])[1] = fresh[1];
+        }
+      }
+      return cached.node;
     },
   });
 }

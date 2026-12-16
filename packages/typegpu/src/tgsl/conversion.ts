@@ -434,10 +434,14 @@ export function convertToCommonType<T extends Snippet[]>(
   restrictTo?: BaseData[],
   verbose = true,
 ): T | undefined {
-  const types = values.map((value) => value.dataType);
-
-  if (types.some((type) => type === UnknownData)) {
-    return undefined;
+  // Plain loops instead of `.map`: this runs for most expressions, and `.map` is measurably
+  // slower on JavaScriptCore.
+  const types: BaseData[] = [];
+  for (const value of values) {
+    if (value.dataType === UnknownData) {
+      return undefined;
+    }
+    types.push(value.dataType);
   }
 
   // Calling convertToCommonType with an empty restrictTo array
@@ -449,7 +453,7 @@ export function convertToCommonType<T extends Snippet[]>(
     "Internal error, expected 'restrictTo' to not be an empty array.",
   );
 
-  const conversion = getBestConversion(types as BaseData[], restrictTo);
+  const conversion = getBestConversion(types, restrictTo);
   if (!conversion) {
     return undefined;
   }
@@ -464,11 +468,15 @@ Consider using explicit conversions instead.`,
     );
   }
 
-  return values.map((value, index) => {
-    const action = conversion.actions[index];
+  const converted: Snippet[] = [];
+  for (let i = 0; i < values.length; i++) {
+    const action = conversion.actions[i];
     invariant(action, 'Action should not be undefined');
-    return applyActionToSnippet(ctx, value, action, conversion.targetType, verbose);
-  }) as T;
+    converted.push(
+      applyActionToSnippet(ctx, values[i] as Snippet, action, conversion.targetType, verbose),
+    );
+  }
+  return converted as T;
 }
 
 export function tryConvertSnippet(

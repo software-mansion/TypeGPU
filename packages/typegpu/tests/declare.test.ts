@@ -106,6 +106,37 @@ struct Output {
     `);
   });
 
+  it('keeps a declaration whose only user was folded away', () => {
+    const A = d.arrayOf(d.f32, 2);
+    const decl = tgpu['~unstable'].declare('const K = 9;');
+    const assertion = tgpu['~unstable'].declare('const_assert K == 9;');
+    const k = tgpu['~unstable'].rawCodeSnippet('K', d.i32);
+    const h = tgpu.fn(
+      [],
+      A,
+    )(() => {
+      'use gpu';
+      decl.$;
+      assertion.$;
+      return A();
+    });
+    const run = () => {
+      'use gpu';
+      // The length is known at compile time, so the call to `h` is dropped
+      return h().length + k.$;
+    };
+
+    expect(tgpu.resolve([run])).toMatchInlineSnapshot(`
+      "fn run() -> i32 {
+        return (2i + K);
+      }
+
+      const K = 9;
+
+      const_assert K == 9;"
+    `);
+  });
+
   it('is a noop in JS', () => {
     const declaration = tgpu['~unstable'].declare('@group(0) @binding(0) var<uniform> val: f32;');
 

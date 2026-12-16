@@ -298,7 +298,7 @@ export type AbstractTypeNode =
   | typeof abstractInt
   | typeof abstractFloat
   | readonly [VectorTypeNode[0], (typeof abstractInt | typeof abstractFloat)?]
-  | readonly [MatrixTypeNode[0], (typeof abstractFloat)?];
+  | readonly [MatrixTypeNode[0], typeof abstractFloat?];
 
 export type StructMemberNode = readonly [
   name: string,

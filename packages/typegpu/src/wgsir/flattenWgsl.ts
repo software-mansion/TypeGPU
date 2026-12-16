@@ -418,6 +418,119 @@ function isDeferred(expr: wgsir.Expr): boolean {
   );
 }
 
+// Positions of an operand, other than the operand of a binary operator, where a bare operation
+// can't stay bare (see `needsParens`)
+/** The operand of `-x`, `!x`, `~x`, `&x` or `*x` */
+const PREFIX = 'prefix';
+/** The object of `x.member`, `x.xyz` or `x[i]` */
+const POSTFIX = 'postfix';
+
+const LOGICAL = 1;
+const RELATIONAL = 2;
+const SHIFT = 3;
+const ADDITIVE = 4;
+const MULTIPLICATIVE = 5;
+/** How tightly each binary operator binds in WGSL. Bitwise operators are missing (0). */
+const binaryLevels: Record<string, number> = {
+  '||': LOGICAL,
+  '&&': LOGICAL,
+  '<': RELATIONAL,
+  '>': RELATIONAL,
+  '<=': RELATIONAL,
+  '>=': RELATIONAL,
+  '==': RELATIONAL,
+  '!=': RELATIONAL,
+  '<<': SHIFT,
+  '>>': SHIFT,
+  '+': ADDITIVE,
+  '-': ADDITIVE,
+  '*': MULTIPLICATIVE,
+  '/': MULTIPLICATIVE,
+  '%': MULTIPLICATIVE,
+};
+
+/**
+ * Whether `op` can be printed without parentheses as an operand of `parent`, following the
+ * WGSL grammar: `a * b + c`, `a + b < c` and `a < b && c` are fine, but `a + b * c` would read
+ * differently, and WGSL doesn't allow mixing some operators at all (`a & b + c`, `a << b * c`,
+ * `a && b || c`).
+ */
+function fitsBare(op: string, parent: string, left: boolean): boolean {
+  if (parent === PREFIX || parent === POSTFIX) {
+    return false;
+  }
+  const inner = binaryLevels[op] ?? 0;
+  switch (binaryLevels[parent] ?? 0) {
+    case LOGICAL:
+      return inner >= RELATIONAL || (left && op === parent);
+    case RELATIONAL:
+      return inner >= SHIFT;
+    case SHIFT:
+      return false;
+    case ADDITIVE:
+      return inner === MULTIPLICATIVE || (left && inner === ADDITIVE);
+    case MULTIPLICATIVE:
+      return left && inner === MULTIPLICATIVE;
+  }
+  // `a & b & c`, `a | b | c` and `a ^ b ^ c` are the only chains of bitwise operators
+  return left && op === parent;
+}
+
+/**
+ * Whether `operand` has to be parenthesized in the given position. Bare operations (see
+ * `binaryKind`) are only a preference of the generator, honored where they keep the meaning of
+ * the tree: everywhere a whole expression goes (statements, arguments, indices, initializers,
+ * `for` headers), and as an operand of an operator that binds looser.
+ *
+ * @param parent The binary operator `operand` is an operand of, `PREFIX` or `POSTFIX`.
+ */
+function needsParens(operand: wgsir.Expr, parent: string, left: boolean): boolean {
+  switch (operand[0]) {
+    case wgsir.binaryKind:
+      return operand[5] === true && !fitsBare(operand[2], parent, left);
+    case wgsir.unaryKind:
+      // `~x` was always bare. Prefix operators bind tighter than any binary operator.
+      return (operand[4] === true || operand[2] === '~') && parent === POSTFIX;
+    case wgsir.addressOfKind:
+      return operand[3] === true && parent === POSTFIX;
+  }
+  return false;
+}
+
+/**
+ * The first operand (the left operand, or the first argument) of an operation or a call, if it
+ * is an operation or a call too. That's how long chains like `max(max(max(a, b), c), d)` or
+ * `a + b + c + d` are shaped, and `#chain` flattens them without recursing into it. Such an
+ * operand is never deferred, so it's always the first thing flattened.
+ */
+function chainedOperand(expr: wgsir.Expr): wgsir.Expr | undefined {
+  let first: wgsir.Expr | undefined;
+  switch (expr[0]) {
+    case wgsir.binaryKind:
+      first = expr[3];
+      break;
+    case wgsir.callKind:
+    case wgsir.builtinCallKind:
+      first = expr[3][0];
+      break;
+    case wgsir.constructKind:
+      first = expr[2][0];
+      break;
+    default:
+      return undefined;
+  }
+  if (first === undefined) {
+    return undefined;
+  }
+  const kind = first[0];
+  return kind === wgsir.binaryKind ||
+    kind === wgsir.callKind ||
+    kind === wgsir.builtinCallKind ||
+    kind === wgsir.constructKind
+    ? first
+    : undefined;
+}
+
 /**
  * Whether the identifier is a valid ASCII identifier, checked without the regexes of
  * `validateIdentifier` (the common case). `sanitizePrimer` leaves these as they are.
@@ -490,6 +603,8 @@ class WgslFlattener {
   readonly #localSuffixLog: (string | number)[] = [];
   /** Suffix counter of the 'random' strategy */
   #uniqueId = 0;
+  /** The stack of `#chain`, shared by all of its calls */
+  readonly #links: unknown[] = [];
 
   constructor(state: FlattenState, hasF16: boolean, bindings: wgsir.Module['bindings']) {
     this.#state = state;
@@ -1022,10 +1137,58 @@ class WgslFlattener {
   // Expressions
   // -------------------------------------------------------------------------------------------
 
-  expr(expr: wgsir.Expr): string {
+  /**
+   * @param parens Whether a bare operation has to be parenthesized after all, because of where
+   *   it is (see `needsParens`).
+   * @param first For `#chain`: the first operand of an operation or a call, already flattened.
+   * @param builtinHead For `#chain`: the callee of a builtin call, already spelled.
+   */
+  expr(
+    expr: wgsir.Expr,
+    parens = false,
+    first: string | undefined = undefined,
+    builtinHead: string | undefined = undefined,
+  ): string {
+    const kind = expr[0];
+    if (
+      first === undefined &&
+      (kind === wgsir.binaryKind ||
+        kind === wgsir.callKind ||
+        kind === wgsir.builtinCallKind ||
+        kind === wgsir.constructKind) &&
+      chainedOperand(expr) !== undefined
+    ) {
+      return this.#chain(expr, parens);
+    }
+
     switch (expr[0]) {
       case wgsir.literalKind:
         return expr[3] ?? literal(expr[1], expr[2]);
+
+      case wgsir.binaryKind: {
+        const op = expr[2];
+        const lhsNode = expr[3];
+        const rhsNode = expr[4];
+        let lhs: string;
+        let rhs: string;
+        if (first !== undefined) {
+          lhs = first;
+          rhs = this.expr(rhsNode, needsParens(rhsNode, op, false));
+        } else if (isDeferred(lhsNode) && !isDeferred(rhsNode)) {
+          rhs = this.expr(rhsNode, needsParens(rhsNode, op, false));
+          lhs = this.expr(lhsNode, needsParens(lhsNode, op, true));
+        } else {
+          lhs = this.expr(lhsNode, needsParens(lhsNode, op, true));
+          rhs = this.expr(rhsNode, needsParens(rhsNode, op, false));
+        }
+        return expr[5] === true && !parens ? `${lhs} ${op} ${rhs}` : `(${lhs} ${op} ${rhs})`;
+      }
+
+      case wgsir.callKind:
+        return this.#withArgs(expr[2], expr[3], first);
+
+      case wgsir.builtinCallKind:
+        return this.#withArgs(builtinHead ?? this.#builtinHead(expr), expr[3], first);
 
       case wgsir.constructKind:
         return this.#withArgs(
@@ -1033,59 +1196,47 @@ class WgslFlattener {
             ? 'array'
             : expr[1],
           expr[2],
+          first,
         );
 
-      case wgsir.unaryKind:
-        // `-` and `!` used to be std functions, `~` was the only operator printed as is
-        return expr[2] === '~' || expr[4] === true
-          ? `${expr[2]}${this.expr(expr[3])}`
-          : `${expr[2]}(${this.expr(expr[3])})`;
-
-      case wgsir.binaryKind: {
+      case wgsir.unaryKind: {
         const op = expr[2];
-        let lhs: string;
-        let rhs: string;
-        if (isDeferred(expr[3]) && !isDeferred(expr[4])) {
-          rhs = this.expr(expr[4]);
-          lhs = this.expr(expr[3]);
-        } else {
-          lhs = this.expr(expr[3]);
-          rhs = this.expr(expr[4]);
+        // `-` and `!` used to be std functions, `~` was the only operator printed as is
+        if (op !== '~' && expr[4] !== true) {
+          return `${op}(${this.expr(expr[3])})`;
         }
-        return expr[5] === true ? `${lhs} ${op} ${rhs}` : `(${lhs} ${op} ${rhs})`;
+        const operand = this.expr(expr[3], needsParens(expr[3], PREFIX, false));
+        // `-` before `-1i` or `-x` would make the `--` token
+        if (op === '-' && operand.charCodeAt(0) === 45 /* - */) {
+          return parens ? `(-(${operand}))` : `-(${operand})`;
+        }
+        return parens ? `(${op}${operand})` : `${op}${operand}`;
       }
-
-      case wgsir.callKind:
-        return this.#withArgs(expr[2], expr[3]);
-
-      case wgsir.builtinCallKind:
-        return this.#withArgs(
-          expr[2] === 'bitcast'
-            ? `bitcast<${typeName(expr[1], this)}>`
-            : expr[2] === 'bufferView' || expr[2] === 'bufferArrayView'
-              ? `${expr[2]}<${typeName((expr[1] as wgsir.PtrTypeNode)[2], this)}>`
-              : expr[2],
-          expr[3],
-        );
 
       case wgsir.memberKind:
       case wgsir.swizzleKind:
-        return `${this.expr(expr[2])}.${expr[3]}`;
+        return `${this.expr(expr[2], needsParens(expr[2], POSTFIX, true))}.${expr[3]}`;
 
       case wgsir.indexKind: {
+        const objectParens = needsParens(expr[2], POSTFIX, true);
         if (isDeferred(expr[2]) && !isDeferred(expr[3])) {
           const index = this.expr(expr[3]);
-          return `${this.expr(expr[2])}[${index}]`;
+          return `${this.expr(expr[2], objectParens)}[${index}]`;
         }
-        const object = this.expr(expr[2]);
+        const object = this.expr(expr[2], objectParens);
         return `${object}[${this.expr(expr[3])}]`;
       }
 
-      case wgsir.addressOfKind:
-        return expr[3] === true ? `&${this.expr(expr[2])}` : `(&${this.expr(expr[2])})`;
+      case wgsir.addressOfKind: {
+        const operand = this.expr(expr[2], needsParens(expr[2], PREFIX, false));
+        // `&` before `&x` would make the `&&` token
+        return expr[3] === true && !parens && operand.charCodeAt(0) !== 38 /* & */
+          ? `&${operand}`
+          : `(&${operand})`;
+      }
 
       case wgsir.derefKind:
-        return `(*${this.expr(expr[2])})`;
+        return `(*${this.expr(expr[2], needsParens(expr[2], PREFIX, false))})`;
 
       case wgsir.rawExprKind:
         return this.raw(expr[2]);
@@ -1115,11 +1266,55 @@ class WgslFlattener {
     throw new Error(`Not an expression: ${(expr as wgsir.IRNode[])[0]}`);
   }
 
-  #list(exprs: readonly wgsir.Expr[]): string {
-    let result = '';
-    for (let i = 0; i < exprs.length; i++) {
-      result +=
-        i === 0 ? this.expr(exprs[i] as wgsir.Expr) : `, ${this.expr(exprs[i] as wgsir.Expr)}`;
+  /**
+   * Operations and calls, flattened with a loop down their first operands instead of
+   * recursion, so that long left-deep chains (e.g. `std.max` with thousands of arguments, which
+   * becomes `max(max(max(a, b), c), ...)`) don't overflow the stack.
+   */
+  #chain(expr: wgsir.Expr, parens: boolean): string {
+    // Triples of a link, whether it needs parentheses and the callee of a builtin call. The
+    // callee is spelled on the way down, since a template argument (e.g. `bitcast<T>`) used to
+    // be spelled before the arguments.
+    const links = this.#links;
+    const bottom = links.length;
+    let node = expr;
+    let nodeParens = parens;
+    let head = node[0] === wgsir.builtinCallKind ? this.#builtinHead(node) : undefined;
+    for (;;) {
+      const first = chainedOperand(node);
+      if (first === undefined) {
+        break;
+      }
+      links.push(node, nodeParens, head);
+      nodeParens = node[0] === wgsir.binaryKind ? needsParens(first, node[2], true) : false;
+      node = first;
+      head = node[0] === wgsir.builtinCallKind ? this.#builtinHead(node) : undefined;
+    }
+
+    let code = this.expr(node, nodeParens, undefined, head);
+    while (links.length > bottom) {
+      head = links.pop() as string | undefined;
+      nodeParens = links.pop() as boolean;
+      node = links.pop() as wgsir.Expr;
+      code = this.expr(node, nodeParens, code, head);
+    }
+    return code;
+  }
+
+  /** The spelling of the callee of a builtin call */
+  #builtinHead(expr: wgsir.BuiltinCallNode): string {
+    return expr[2] === 'bitcast'
+      ? `bitcast<${typeName(expr[1], this)}>`
+      : expr[2] === 'bufferView' || expr[2] === 'bufferArrayView'
+        ? `${expr[2]}<${typeName((expr[1] as wgsir.PtrTypeNode)[2], this)}>`
+        : expr[2];
+  }
+
+  /** @param first The flattened first argument, if it was flattened already */
+  #list(exprs: readonly wgsir.Expr[], first: string | undefined): string {
+    let result = first ?? (exprs.length === 0 ? '' : this.expr(exprs[0] as wgsir.Expr));
+    for (let i = 1; i < exprs.length; i++) {
+      result += `, ${this.expr(exprs[i] as wgsir.Expr)}`;
     }
     return result;
   }
@@ -1144,6 +1339,7 @@ class WgslFlattener {
   #withArgs(
     head: wgsir.CallNode[2] | wgsir.TypeNode | string,
     args: readonly wgsir.Expr[],
+    first: string | undefined,
   ): string {
     let deferred = false;
     for (const arg of args) {
@@ -1154,13 +1350,14 @@ class WgslFlattener {
     }
 
     if (!deferred) {
-      const list = this.#list(args);
+      const list = this.#list(args, first);
       return `${this.#head(head)}(${list})`;
     }
 
     const codes: string[] = [];
-    for (const arg of args) {
-      codes.push(isDeferred(arg) ? '' : this.expr(arg));
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as wgsir.Expr;
+      codes.push(i === 0 && first !== undefined ? first : isDeferred(arg) ? '' : this.expr(arg));
     }
     const headCode = this.#head(head);
     for (let i = 0; i < args.length; i++) {

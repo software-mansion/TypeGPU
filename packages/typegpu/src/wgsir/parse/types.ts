@@ -18,7 +18,9 @@ export function basis(t: Type): Type {
 }
 
 export function shape(kind: number, scalar: Type): Type {
-  return (scalar === ir.voidType ? [kind] : [kind, scalar]) as ir.VectorTypeNode | ir.MatrixTypeNode;
+  return (scalar === ir.voidType ? [kind] : [kind, scalar]) as
+    | ir.VectorTypeNode
+    | ir.MatrixTypeNode;
 }
 
 export function vector(size: number, scalar: Type): Type {
