@@ -1,15 +1,6 @@
 import { type ResolvedSnippet, rsnip } from '../../data/snippet.ts';
 import { Void } from '../../data/wgslTypes.ts';
 import * as wgsir from '../../wgsir/index.ts';
-import { Probe } from './probe.ts';
-
-/**
- * Declarations that become part of the module as soon as generation reaches them, even if
- * nothing ends up referencing them (`tgpu['~unstable'].declare` is documented as included
- * whenever something that uses it is resolved, and the use can be folded away, e.g. in
- * `fnUsingDeclare().length`). A probe, so that it's replayed when a cached item is reused.
- */
-export const explicitRootProbe = new Probe<wgsir.GlobalDecl>();
 
 /**
  * Resources that stand for several declarations at once (the array passed to `tgpu.resolve`,

@@ -1,26 +1,8 @@
 import { it } from 'typegpu-testing-utility';
 import { describe, expect } from 'vitest';
 import { d, tgpu } from '../../src/index.js';
-import { bindingUseProbe } from '../../src/core/resolve/bindingUse.ts';
-import type { Namespace } from '../../src/core/resolve/namespace.ts';
-import { getName } from '../../src/shared/meta.ts';
-import { $internal } from '../../src/shared/symbols.ts';
-
-/**
- * Lists the binding uses recorded in each cached instance of `item`,
- * which is exactly what gets replayed when the item is a cache hit.
- */
-function cachedBindingUses(names: Namespace, item: object) {
-  const instances = names[$internal].memoizedResolves.get(item) ?? [];
-  return instances.map((instance) =>
-    [...(instance.probes?.get(bindingUseProbe) ?? [])].map(
-      (use) => `${getName(use.binding.resource)} @ ${use.entryStage}`,
-    ),
-  );
-}
-
-describe('bindingUseProbe', () => {
-  it('replays stage-less uses when a utility first used by a vertex shader is reused by a regular function', ({
+describe('binding visibility', () => {
+  it('includes stage-less uses when a utility first used by a vertex shader is reused by a regular function', ({
     root,
   }) => {
     const scale = root.createUniform(d.f32);
@@ -49,32 +31,20 @@ describe('bindingUseProbe', () => {
     const names = tgpu['~unstable'].namespace();
     const { catchall } = tgpu.resolveWithContext([main, helper], { names });
 
-    expect(cachedBindingUses(names, util)).toMatchInlineSnapshot(`
-      [
-        [
-          "scale @ none",
-        ],
-      ]
-    `);
-    expect(cachedBindingUses(names, main)).toMatchInlineSnapshot(`
-      [
-        [
-          "scale @ vertex",
-        ],
-      ]
-    `);
-    expect(cachedBindingUses(names, helper)).toMatchInlineSnapshot(`
-      [
-        [
-          "scale @ none",
-        ],
-      ]
-    `);
+    expect(tgpu.resolveWithContext([util], { names }).catchall?.[1].layout.entries).toStrictEqual({
+      0: { uniform: d.f32 },
+    });
+    expect(tgpu.resolveWithContext([main], { names }).catchall?.[1].layout.entries).toStrictEqual({
+      0: { uniform: d.f32, visibility: ['vertex'] },
+    });
+    expect(tgpu.resolveWithContext([helper], { names }).catchall?.[1].layout.entries).toStrictEqual(
+      { 0: { uniform: d.f32 } },
+    );
 
     expect(catchall?.[1].layout.entries).toStrictEqual({ 0: { uniform: d.f32 } });
   });
 
-  it('assigns the vertex stage when the cached utility is replayed inside a vertex shader', ({
+  it('assigns the vertex stage when the cached utility is reached inside a vertex shader', ({
     root,
   }) => {
     const scale = root.createUniform(d.f32);
@@ -103,27 +73,15 @@ describe('bindingUseProbe', () => {
     const names = tgpu['~unstable'].namespace();
     const { catchall } = tgpu.resolveWithContext([helper, main], { names });
 
-    expect(cachedBindingUses(names, util)).toMatchInlineSnapshot(`
-      [
-        [
-          "scale @ none",
-        ],
-      ]
-    `);
-    expect(cachedBindingUses(names, helper)).toMatchInlineSnapshot(`
-      [
-        [
-          "scale @ none",
-        ],
-      ]
-    `);
-    expect(cachedBindingUses(names, main)).toMatchInlineSnapshot(`
-      [
-        [
-          "scale @ vertex",
-        ],
-      ]
-    `);
+    expect(tgpu.resolveWithContext([util], { names }).catchall?.[1].layout.entries).toStrictEqual({
+      0: { uniform: d.f32 },
+    });
+    expect(tgpu.resolveWithContext([helper], { names }).catchall?.[1].layout.entries).toStrictEqual(
+      { 0: { uniform: d.f32 } },
+    );
+    expect(tgpu.resolveWithContext([main], { names }).catchall?.[1].layout.entries).toStrictEqual({
+      0: { uniform: d.f32, visibility: ['vertex'] },
+    });
     expect(catchall?.[1].layout.entries).toStrictEqual({ 0: { uniform: d.f32 } });
   });
 
@@ -148,20 +106,12 @@ describe('bindingUseProbe', () => {
     const names = tgpu['~unstable'].namespace();
     const { catchall } = tgpu.resolveWithContext([main, main], { names });
 
-    expect(cachedBindingUses(names, util)).toMatchInlineSnapshot(`
-      [
-        [
-          "scale @ none",
-        ],
-      ]
-    `);
-    expect(cachedBindingUses(names, main)).toMatchInlineSnapshot(`
-      [
-        [
-          "scale @ vertex",
-        ],
-      ]
-    `);
+    expect(tgpu.resolveWithContext([util], { names }).catchall?.[1].layout.entries).toStrictEqual({
+      0: { uniform: d.f32 },
+    });
+    expect(tgpu.resolveWithContext([main], { names }).catchall?.[1].layout.entries).toStrictEqual({
+      0: { uniform: d.f32, visibility: ['vertex'] },
+    });
     expect(catchall?.[1].layout.entries).toStrictEqual({
       0: { uniform: d.f32, visibility: ['vertex'] },
     });

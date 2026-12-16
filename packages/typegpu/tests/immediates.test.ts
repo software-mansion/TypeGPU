@@ -45,11 +45,7 @@ describe('tgpu.immediateVar', () => {
 
       expect(tgpu.resolveWithContext([read], { names }).usedImmediate).toBe(a);
       expect(() => tgpu.resolveWithContext([both], { names })).toThrowErrorMatchingInlineSnapshot(`
-        [Error: Resolution of the following tree failed:
-        - <root>
-        - fn:both
-        - immediateVar:b.$
-        - immediateVar:b: Cannot use both immediate variables 'a' and 'b' in a single shader. At most one immediate variable is allowed per resolution.]
+        [Error: Cannot use both immediate variables 'a' and 'b' in a single shader. At most one immediate variable is allowed per resolution.]
       `);
     });
 
@@ -133,11 +129,7 @@ describe('tgpu.immediateVar', () => {
       const fn1 = tgpu.fn([], d.f32)(() => first.$ + second.$);
 
       expect(() => tgpu.resolve([fn1])).toThrowErrorMatchingInlineSnapshot(`
-        [Error: Resolution of the following tree failed:
-        - <root>
-        - fn:fn1
-        - immediateVar:second.$
-        - immediateVar:second: Cannot use both immediate variables 'first' and 'second' in a single shader. At most one immediate variable is allowed per resolution.]
+        [Error: Cannot use both immediate variables 'first' and 'second' in a single shader. At most one immediate variable is allowed per resolution.]
       `);
     });
 

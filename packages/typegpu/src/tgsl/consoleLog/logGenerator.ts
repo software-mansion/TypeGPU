@@ -1,6 +1,6 @@
 import type { TgpuMutable } from '../../core/buffer/bufferBinding.ts';
 import type { TgpuRoot } from '../../core/root/rootTypes.ts';
-import { shaderStageSlot } from '../../core/slot/internalSlots.ts';
+import { loggerSlot, shaderStageSlot } from '../../core/slot/internalSlots.ts';
 import { arrayOf } from '../../data/array.ts';
 import { atomic } from '../../data/atomic.ts';
 import { UnknownData, unptr } from '../../data/dataTypes.ts';
@@ -30,13 +30,11 @@ import {
   type LogGeneratorOptions,
   type LogMeta,
   type LogResources,
-  type LogUse,
   type SerializedLogCallData,
   type SupportedLogOp,
 } from './types.ts';
-import { Probe } from '../../core/resolve/probe.ts';
 
-export const logUseProbe = new Probe<LogUse>();
+import { logSites } from '../../core/resolve/bindingUse.ts';
 
 const defaultOptions: Required<LogGeneratorOptions> = {
   logCountLimit: 64,
@@ -59,7 +57,6 @@ class LogGeneratorNullImpl implements LogGenerator {
     if (DEV && ctx.languageKey === 'wgsl') {
       logger.warn('fallback', "'console.log' is only supported when resolving pipelines.");
     }
-    ctx.report(logUseProbe, { generator: this });
     return fallbackSnippet;
   }
 }
@@ -68,7 +65,7 @@ class LogGeneratorNullImpl implements LogGenerator {
 export const nullLogGenerator: LogGenerator = new LogGeneratorNullImpl();
 
 /**
- * One per root and namespace, so that log IDs are unique and buffers shared across every module
+ * One per root and generation session, so that log IDs are unique and buffers shared across every module
  * of the namespace (cached code that logs can end up in several of them).
  */
 export class LogGeneratorImpl implements LogGenerator {
@@ -79,7 +76,6 @@ export class LogGeneratorImpl implements LogGenerator {
     | {
         indexBuffer: TgpuMutable<Atomic<U32>>;
         dataBuffer: TgpuMutable<WgslArray<SerializedLogCallData>>;
-        /** What the serializers are specialized with, see `#getBuffers` */
         dataBufferRef: SelfResolvable;
       }
     | undefined;
@@ -106,13 +102,12 @@ export class LogGeneratorImpl implements LogGenerator {
       this.#buffers = {
         dataBuffer,
         indexBuffer: this.#root.createMutable(atomic(u32)).$name('indexBuffer'),
-        // The serializers are shared functions, specialized for each data buffer with a slot.
-        // Resolving the buffer through this reports a log use, so that those specializations
-        // are cached with this generator (and go away with its root), like the code calling them.
+        // Shared serializer functions specialize on this buffer. Put those
+        // specializations in the weak logger partition as well.
         dataBufferRef: {
           [$internal]: true,
-          [$resolve]: (ctx: ResolutionCtx) => {
-            ctx.report(logUseProbe, { generator: this });
+          [$resolve](ctx) {
+            ctx.readSlot(loggerSlot);
             return ctx.resolve(dataBuffer);
           },
           toString: () => 'dataBuffer',
@@ -164,13 +159,9 @@ export class LogGeneratorImpl implements LogGenerator {
       this.#options,
     );
 
+    const callee = ctx.resolve(logFn).value as wgsir.FnDecl | wgsir.RawDecl;
     const functionSnippet = rsnip(
-      [
-        wgsir.callKind,
-        wgsir.voidType,
-        ctx.resolve(logFn).value as wgsir.FnDecl | wgsir.RawDecl,
-        concreteArgs.map((arg) => exprOf(ctx, arg)),
-      ],
+      [wgsir.callKind, wgsir.voidType, callee, concreteArgs.map((arg) => exprOf(ctx, arg))],
       Void,
       /* origin */ 'runtime',
     );
@@ -181,18 +172,12 @@ export class LogGeneratorImpl implements LogGenerator {
         e?.dataType === UnknownData ? (e?.value as string) : (e?.dataType as AnyWgslData),
       ),
     };
-    ctx.report(logUseProbe, { generator: this, id, meta });
+    logSites.set(callee, { id, meta });
 
     return functionSnippet;
   }
 
-  resourcesFor(uses: Iterable<LogUse>): LogResources | undefined {
-    const logIdToMeta = new Map<number, LogMeta>();
-    for (const use of uses) {
-      if (use.id !== undefined) {
-        logIdToMeta.set(use.id, use.meta as LogMeta);
-      }
-    }
+  resourcesFor(logIdToMeta: Map<number, LogMeta>): LogResources | undefined {
     if (logIdToMeta.size === 0) {
       return undefined;
     }

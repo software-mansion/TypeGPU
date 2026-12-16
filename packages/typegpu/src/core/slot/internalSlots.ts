@@ -7,6 +7,8 @@ export const extensionSlots = Object.fromEntries(
   wgslEnableExtensions.map((name) => [name, slot(false)]),
 ) as Record<WgslEnableExtension, ReturnType<typeof slot<boolean>>>;
 
+// A null logger still specializes code, since it produces a placeholder.
+export const loggerSlot = slot<object | null>(null);
 export const shaderStageSlot = slot<ShaderStage | null>(null);
 /** Read through a slot, so that cached code that checked the language depends on it */
 export const targetLanguageSlot = slot('wgsl');

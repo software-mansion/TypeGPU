@@ -1,3 +1,4 @@
+import { immediates } from '../resolve/bindingUse.ts';
 import { writeToArrayBuffer } from '../../data/dataIO.ts';
 import { undecorate } from '../../data/dataTypes.ts';
 import { sizeOf } from '../../data/sizeOf.ts';
@@ -190,13 +191,14 @@ class TgpuImmediateVarImpl<TDataType extends BaseData> implements TgpuImmediateV
           return `immediateVar:${getName(this) ?? '<unnamed>'}`;
         },
         resolve(ctx) {
-          ctx.registerImmediate(this);
-          return ctx.gen.declareGlobalVar({
+          const result = ctx.gen.declareGlobalVar({
             scope: 'immediate',
             nameHint: getName(this),
             dataType: this[$soul].dataType,
             init: undefined,
           });
+          if (typeof result.value === 'object') immediates.set(result.value, this);
+          return result;
         },
       }),
       {

@@ -7,9 +7,9 @@ import type { TgpuFn } from './core/function/tgpuFn.ts';
 import type { TgpuFragmentFn } from './core/function/tgpuFragmentFn.ts';
 import type { SeparatedEntryArgs } from './core/function/fnTypes.ts';
 import type { TgpuVertexFn } from './core/function/tgpuVertexFn.ts';
+import type { TgpuImmediateVar } from './core/immediate/immediateVar.ts';
 import type { TgpuComputePipeline } from './core/pipeline/computePipeline.ts';
 import type { TgpuRenderPipeline } from './core/pipeline/renderPipeline.ts';
-import type { Probe } from './core/resolve/probe.ts';
 import type { TgpuSampler } from './core/sampler/sampler.ts';
 import {
   type Eventual,
@@ -23,7 +23,6 @@ import {
 } from './core/slot/slotTypes.ts';
 import type { TgpuExternalTexture } from './core/texture/externalTexture.ts';
 import type { TgpuTexture, TgpuTextureView } from './core/texture/texture.ts';
-import type { TgpuImmediateVar } from './core/immediate/immediateVar.ts';
 import type { TgpuVar } from './core/variable/tgpuVariable.ts';
 import { type AnyData, UnknownData } from './data/dataTypes.ts';
 import { withValue } from './data/snippet.ts';
@@ -341,11 +340,9 @@ export interface ResolutionCtx {
 
   withSlots<T>(pairs: SlotValuePair[], callback: () => T): T;
 
-  report<T>(probe: Probe<T>, payload: T): void;
+  includeRoot(decl: wgsir.GlobalDecl): void;
 
-  withProbeTransform<T, R>(probe: Probe<T>, transform: (payload: T) => T, callback: () => R): R;
-
-  withShaderStage<T>(stage: ShaderStage, callback: () => T): T;
+  withShaderStage(stage: ShaderStage, callback: () => ResolvedSnippet): ResolvedSnippet;
 
   pushMode(state: ExecState): void;
   popMode(expected?: ExecMode): void;
@@ -394,13 +391,6 @@ export interface ResolutionCtx {
    * @param name the temporary name to assign to the item (if missing, just returns `callback()`)
    */
   withRenamed<T>(item: object, name: string | undefined, callback: () => T): T;
-
-  /**
-   * Registers the use of an immediate variable in the current resolution.
-   * At most one `var<immediate>` is allowed per resolution.
-   * @throws When a different immediate variable has already been registered.
-   */
-  registerImmediate(immediate: TgpuImmediateVar): void;
 
   pushBlockScope(): void;
   popBlockScope(): void;

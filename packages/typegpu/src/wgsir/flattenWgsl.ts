@@ -387,7 +387,7 @@ function attributes(attribs: readonly wgsir.AttributeNode[], fl: WgslFlattener):
  * then the callee of a call (or the constructed type, or the name of a local declaration), and
  * the deferred ones last. Mirroring that keeps the names, and the order of declarations, the same.
  */
-function isDeferred(expr: wgsir.Expr): boolean {
+export function isDeferred(expr: wgsir.Expr): boolean {
   let node = expr;
   // Swizzles were kept as objects until used, pointers were too
   while (

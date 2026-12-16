@@ -1,79 +1,23 @@
+import { getName } from '../shared/meta.ts';
 import * as wgsir from '../wgsir/index.ts';
 import { assertExhaustive } from '../shared/utilityTypes.ts';
 import type { AnyAttribute } from './attributes.ts';
 import { isLooseDecorated } from './dataTypes.ts';
 import { isDecorated } from './wgslTypes.ts';
-import type { Probe } from '../core/resolve/probe.ts';
 
-interface CachedNode {
-  readonly node: wgsir.TypeNode;
-  generation: number;
-  /**
-   * The id of the frame the node was last read in, see `readNodesInto`. Nodes without a struct
-   * in them have no name hint to refresh, so they're never reported (-1).
-   */
-  frame: number;
-}
+// Decorated types can share their inner struct's node. Only its original schema owns the hint.
+const structSchemas = new WeakMap<wgsir.StructTypeNode, object>();
 
-function holdsStruct(node: wgsir.TypeNode): boolean {
-  let type = node;
-  while (typeof type === 'object') {
-    const kind = type[0];
-    if (kind === wgsir.structKind) {
-      return true;
-    }
-    if (kind === wgsir.arrayKind || kind === wgsir.arrayExprKind || kind === wgsir.atomicKind) {
-      type = type[1];
-    } else if (kind === wgsir.ptrKind) {
-      type = type[2];
-    } else {
-      return false;
-    }
+export function refreshHint(node: wgsir.StructTypeNode): void {
+  const schema = structSchemas.get(node);
+  if (schema) {
+    (node as unknown as unknown[])[1] = getName(schema);
   }
-  return false;
-}
-
-/**
- * The probe frame of the item being generated (`ProbeFrame` of the resolution context), which
- * collects every schema whose lazily computed node was read. Typed structurally, so that schemas
- * don't depend on resolution code.
- */
-interface SchemaReads {
-  report(probe: Probe<object>, payload: object): void;
-}
-
-/**
- * Schemas read while generating an item. Replayed when the cached item is reused, so that the
- * resolution reusing it reads them again (refreshing their name hints, see
- * {@link defineLazyWgsirNode}) even though it never generates the code that read them.
- */
-export const schemaReadProbe = {} as Probe<object>;
-
-let readFrame: SchemaReads | undefined;
-/** Changes with every call of `readNodesInto`, so that each schema is reported once per frame */
-let readFrameId = 0;
-
-/** Reports reads of lazily computed nodes to `frame` from now on, returns the previous frame */
-export function readNodesInto(frame: SchemaReads | undefined): SchemaReads | undefined {
-  const previous = readFrame;
-  readFrame = frame;
-  readFrameId++;
-  return previous;
 }
 
 const $cachedNode = Symbol('typegpu:wgsir-node');
 /** For schemas that can't hold the cache themselves (e.g. frozen ones) */
-const cachedNodesOfSealed = new WeakMap<object, CachedNode>();
-
-let currentGeneration = 0;
-
-/**
- * Called by every resolution before generating anything, so that name hints of lazily computed
- * nodes are read from their schemas again (see {@link defineLazyWgsirNode}).
- */
-export function startGeneration(): void {
-  currentGeneration++;
-}
+const cachedNodesOfSealed = new WeakMap<object, wgsir.TypeNode>();
 
 /**
  * Defines a lazily computed `'~wgsir'` getter on `target` (an instance or a shared prototype).
@@ -83,9 +27,7 @@ export function startGeneration(): void {
  * couldn't be computed (e.g. a nested schema has no IR representation), in which case
  * `undefined` is returned.
  *
- * Structs can be named after their node was first computed, so the first access during each
- * resolution computes the node again and copies the name hint into the cached node. Computing it
- * reads the nodes of nested schemas, which refreshes them too.
+ * The module walk refreshes struct hints, even when generation was cached.
  *
  * The property is non-enumerable and intentionally left out of the public schema types.
  */
@@ -95,43 +37,21 @@ export function defineLazyWgsirNode<T extends object>(
 ): void {
   Object.defineProperty(target, '~wgsir', {
     configurable: true,
-    get(this: T & { [$cachedNode]?: CachedNode }) {
-      let cached = this[$cachedNode] ?? cachedNodesOfSealed.get(this);
-
-      if (cached === undefined) {
-        const node = compute(this);
-        if (node === undefined) {
-          return node;
+    get(this: T & { [$cachedNode]?: wgsir.TypeNode }) {
+      const cached = this[$cachedNode] ?? cachedNodesOfSealed.get(this);
+      if (cached !== undefined) return cached;
+      const node = compute(this);
+      if (node !== undefined) {
+        if (typeof node === 'object' && node[0] === wgsir.structKind && !structSchemas.has(node)) {
+          structSchemas.set(node, this);
         }
-        // -2 is no frame id, so a node with a struct in it is reported right below
-        cached = { node, generation: currentGeneration, frame: holdsStruct(node) ? -2 : -1 };
         if (Object.isExtensible(this)) {
-          Object.defineProperty(this, $cachedNode, { value: cached });
+          Object.defineProperty(this, $cachedNode, { value: node });
         } else {
-          cachedNodesOfSealed.set(this, cached);
+          cachedNodesOfSealed.set(this, node);
         }
       }
-
-      if (cached.frame !== readFrameId && cached.frame !== -1) {
-        cached.frame = readFrameId;
-        readFrame?.report(schemaReadProbe, this);
-      }
-      if (cached.generation !== currentGeneration) {
-        cached.generation = currentGeneration;
-        const fresh = compute(this);
-        const node = cached.node;
-        if (
-          fresh !== undefined &&
-          typeof node === 'object' &&
-          node[0] === wgsir.structKind &&
-          typeof fresh === 'object' &&
-          fresh[0] === wgsir.structKind
-        ) {
-          // Nodes are mutable while generating, the readonly is for consumers
-          (node as unknown as unknown[])[1] = fresh[1];
-        }
-      }
-      return cached.node;
+      return node;
     },
   });
 }
