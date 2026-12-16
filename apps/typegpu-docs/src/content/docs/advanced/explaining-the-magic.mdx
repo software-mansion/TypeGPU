@@ -105,7 +105,10 @@ While this is completely optional, a name can make debugging easier, and it also
 
 `unplugin-typegpu` traverses the AST of each bundled file, and matches most common patterns where a default name for a resource (recognized by constructor name) can be inferred.
 
-```js
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
 const counter = root.createMutable(d.vec2u); // can be named 'counter'
 
 const incrementBy = {
@@ -115,7 +118,9 @@ const incrementBy = {
 
 The matched resource is only wrapped in the autonaming function if the method `$name` was not called before:
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 const main = () => {
   const myConst = tgpu.const(d.u32, 2).$name('incrementValue');
   const otherConst = tgpu.const(d.u32, 2);
@@ -139,7 +144,10 @@ This is also the reason why we cannot just export a function like `tgpu.name`.
 Not all resources can be named by the unplugin. 
 The most popular case where a name is not assigned is when a resource is returned from a function.
 Such resources are named 'item' in the resolved WGSL.
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
 const createBuffer = () => {
   return root.createBuffer(d.u32);
 }
@@ -176,7 +184,9 @@ This section is more technical to explain our design choices.
 During tinyest generation, tinyest-for-wgsl also remembers all variables introduced into the scope. This lets it return a set of variables that reference outer scope.
 Externals are immediately flattened, which means that the prop accesses are 'squashed' into identifiers:
 
-```ts
+```ts twoslash
+const ext = { p: 1 };
+// ---cut---
 const fn = () => {
   'use gpu';
   const a = 1; // no externals introduced
@@ -217,8 +227,11 @@ const externals = {
 There are two important reasons why we need to delay the external computation and cannot just generate entries like `"ext.p1.p2": ext.p1.p2`.
 
 The first reason is externals recapture:
-```ts
-let buffer;
+```ts twoslash
+import { tgpu, d, type TgpuMutable } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
+let buffer: TgpuMutable<d.U32>;
 let pipeline;
 const computeFn = tgpu.computeFn({ workgroupSize: [1] })(() => { 
   'use gpu'; buffer.$ += 1; 
@@ -258,7 +271,10 @@ The following code assumes that `helperAccess.$` is actually called in our inter
 This may happen for example if we included the entire prop chain in externals,
 and then iterated over external values during resolution.
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const expect = (value: string) => ({ toMatchInlineSnapshot(snapshot: string) {} });
+// ---cut---
 const helper = () => {
   'use gpu';
   return 2;
@@ -286,7 +302,10 @@ expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
 ```
 
 This situation can occur even when pruning externals at `.$`:
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const helperAccess = tgpu.accessor(d.u32);
+// ---cut---
 const ctx = {
   get helper() {
     return helperAccess.$;
