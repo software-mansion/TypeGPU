@@ -1,4 +1,4 @@
-import type { TgpuTexture } from 'typegpu';
+import { d, readFromArrayBuffer, type TgpuTexture } from 'typegpu';
 import { findHeadlessShell, runPage } from './glslCompiler.ts';
 
 /**
@@ -102,8 +102,25 @@ export interface Pixels {
   normalized(x: number, y: number): [number, number, number, number];
 }
 
-interface PendingRead extends Pixels {
+interface PendingRead {
   fill(data: number[]): void;
+}
+
+/** The contents of a buffer, read back from its data texture */
+export interface BufferContents<T> {
+  /** The values, decoded like `buffer.read()` would */
+  readonly value: T;
+}
+
+/** The parts of a WebGL root's buffer (or a view of it) that are read back */
+interface DataTextureOwner<T> {
+  readonly buffer?: DataTextureOwner<T>;
+  readonly dataType: d.AnyWgslData;
+  readonly dataTexture?: unknown;
+  readonly dataTextureSize?: readonly [number, number];
+  readonly arrayBuffer?: ArrayBuffer;
+  /** For inference only */
+  readonly read?: () => Promise<T>;
 }
 
 export interface ReplayResult {
@@ -118,6 +135,11 @@ export interface Replay {
   createCanvas(width: number, height: number): HTMLCanvasElement;
   /** Reads a texture (its first mip level) back, as it is at this point of the recording */
   read(texture: TgpuTexture | HTMLCanvasElement): Pixels;
+  /**
+   * Reads a storage buffer back from its data texture, as it is at this point of the recording
+   * (`buffer.read()` would read back too, but the recording can't answer `readPixels`)
+   */
+  readBuffer<T>(buffer: DataTextureOwner<T>): BufferContents<T>;
   /** Replays everything recorded so far, and fills in the pixels read */
   run(): ReplayResult;
 }
@@ -214,7 +236,7 @@ export function createReplay({ width = 1, height = 1 } = {}): Replay {
 
   const canvases = new Map<object, number>();
 
-  function pendingRead(width: number, height: number, flipY: boolean, float: boolean): PendingRead {
+  function pendingRead(width: number, height: number, flipY: boolean, float: boolean): Pixels {
     let pixels: number[] | undefined;
     const at = (x: number, y: number): [number, number, number, number] => {
       if (pixels === undefined) {
@@ -227,7 +249,7 @@ export function createReplay({ width = 1, height = 1 } = {}): Replay {
       const start = (row * width + x) * 4;
       return pixels.slice(start, start + 4) as [number, number, number, number];
     };
-    const read: PendingRead = {
+    const read: Pixels & PendingRead = {
       width,
       height,
       at,
@@ -278,6 +300,31 @@ export function createReplay({ width = 1, height = 1 } = {}): Replay {
       record('#readTexture', [texture.raw, texture.width, texture.height, float]);
       // What WebGL rendered is stored bottom-up, what was uploaded is top-down
       return pendingRead(texture.width, texture.height, texture.needsYFlipWhenSampling, float);
+    },
+
+    readBuffer<T>(target: DataTextureOwner<T>) {
+      const buffer = target.buffer ?? target;
+      if (buffer.dataTexture === undefined || buffer.dataTextureSize === undefined) {
+        throw new Error('Only buffers made by the WebGL root, read on the GPU before, can be read back.');
+      }
+      const [width, height] = buffer.dataTextureSize;
+      record('#readUintTexture', [buffer.dataTexture, width, height]);
+      let value: T | undefined;
+      let filled = false;
+      reads.push({
+        fill(data) {
+          const bytes = new Uint8Array(new Uint32Array(data).buffer);
+          const size = Math.ceil(d.sizeOf(buffer.dataType) / 4) * 4;
+          value = readFromArrayBuffer(bytes.slice(0, size).buffer, buffer.dataType) as T;
+          filled = true;
+        },
+      });
+      return {
+        get value(): T {
+          if (!filled) throw new Error('The buffer is only known once the recording has been replayed.');
+          return value as T;
+        },
+      };
     },
 
     run() {
@@ -350,6 +397,21 @@ function run() {
           return;
         }
         reads.push([...image.data]);
+        return;
+      }
+      case '#readUintTexture': {
+        const [texture, width, height] = args;
+        const previous = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+        const framebuffer = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
+        gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        const data = new Uint32Array(width * height * 4);
+        gl.readPixels(0, 0, width, height, gl.RGBA_INTEGER, gl.UNSIGNED_INT, data);
+        reads.push([...data]);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, previous);
+        gl.deleteFramebuffer(framebuffer);
+        const error = gl.getError();
+        if (error !== gl.NO_ERROR) errors.push(where + ': GL error ' + error + ' while reading the buffer back');
         return;
       }
       case '#readTexture': {

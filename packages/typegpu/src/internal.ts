@@ -31,6 +31,7 @@ export {
 } from './wgsir/parseWgsl.ts';
 export { bannedTokens, builtins, sanitizePrimer, templateEnumerants } from './nameUtils.ts';
 export { connectAttributesToShader } from './core/vertexLayout/connectAttributesToShader.ts';
+export { createGuardedComputeMain } from './core/root/guardedComputeMain.ts';
 export type {
   FlattenedDeclaration,
   FlattenResult,

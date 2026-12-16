@@ -1453,3 +1453,146 @@ describe('read-only storage buffers', () => {
     expect([pixels[1]?.at(0, 0), pixels[1]?.at(1, 0)]).toEqual([[5, 6, 7, 8], [-2_000_000_000, 0, 9, 10]]);
   });
 });
+
+describe('map-style compute', () => {
+  /** Element values computed from the index, the same function on the GPU and the CPU */
+  const values = {
+    f32: tgpu.fn([d.u32], d.f32)((i) => {
+      'use gpu';
+      return d.f32(i) * 0.75 - 100;
+    }),
+    vec2f: tgpu.fn([d.u32], d.vec2f)((i) => {
+      'use gpu';
+      return d.vec2f(d.f32(i) / 4, -d.f32(i % 7));
+    }),
+    vec3f: tgpu.fn([d.u32], d.vec3f)((i) => {
+      'use gpu';
+      return d.vec3f(d.f32(i), 0.5, -d.f32(i) * 2);
+    }),
+    vec4f: tgpu.fn([d.u32], d.vec4f)((i) => {
+      'use gpu';
+      return d.vec4f(d.f32(i % 3), d.f32(i), 1.25, d.f32(i) - 2000);
+    }),
+    u32: tgpu.fn([d.u32], d.u32)((i) => {
+      'use gpu';
+      return i * 3 + 4_000_000_000;
+    }),
+    i32: tgpu.fn([d.u32], d.i32)((i) => {
+      'use gpu';
+      return 5 - d.i32(i) * 3;
+    }),
+    vec4u: tgpu.fn([d.u32], d.vec4u)((i) => {
+      'use gpu';
+      return d.vec4u(i, i + 1, i * 2, 7);
+    }),
+  } as const;
+  const schemas = {
+    f32: d.f32,
+    vec2f: d.vec2f,
+    vec3f: d.vec3f,
+    vec4f: d.vec4f,
+    u32: d.u32,
+    i32: d.i32,
+    vec4u: d.vec4u,
+  } as const;
+
+  const plain = (value: unknown): unknown =>
+    typeof value === 'number' ? value : [...(value as Iterable<number>)];
+
+  test('computes every element like the CPU does, for scalar and vector elements across rows', () => {
+    const { replay, root } = setup();
+    // 2500 elements are 1-10 KiB of texels per buffer, several rows of 1024 texels for most
+    const count = 2500;
+    const reads = (Object.keys(values) as (keyof typeof values)[]).map((key) => {
+      const out = root.createMutable(d.arrayOf(schemas[key] as d.AnyWgslData, count));
+      const value = values[key] as unknown as (i: number) => never;
+      const main = tgpu.computeFn({ in: { gid: d.builtin.globalInvocationId }, workgroupSize: [64] })(
+        ({ gid }) => {
+          'use gpu';
+          out.$[gid.x] = value(gid.x);
+        },
+      );
+      root.createComputePipeline({ compute: main }).dispatchWorkgroups(Math.ceil(count / 64));
+      return { key, value, contents: replay.readBuffer(out) };
+    });
+    expectRun(replay);
+
+    for (const { key, value, contents } of reads) {
+      const actual = (contents.value as unknown[]).map(plain);
+      const expected = Array.from({ length: count }, (_, i) => plain(value(i)));
+      expect(actual, key).toEqual(expected);
+    }
+  });
+
+  test('keeps the elements a dispatch does not reach, and reads its own element back', () => {
+    const { replay, root } = setup();
+    const count = 100;
+    const out = root.createMutable(
+      d.arrayOf(d.f32, count),
+      Array.from({ length: count }, (_, i) => i),
+    );
+    const offset = root.createUniform(d.f32, 1);
+    const scale = root.createReadonly(d.arrayOf(d.f32, count), Array.from({ length: count }, (_, i) => i % 4));
+    const step = tgpu.fn([d.u32])((i) => {
+      'use gpu';
+      // Through a pointer to the invocation's own element, read before it's written
+      const element = out.$[i] as number;
+      out.$[i] = element * (scale.$[i] as number) + offset.$;
+    });
+    const main = tgpu.computeFn({ in: { gid: d.builtin.globalInvocationId }, workgroupSize: [16] })(({ gid }) => {
+      'use gpu';
+      const index = gid.x;
+      step(index);
+    });
+    const pipeline = root.createComputePipeline({ compute: main });
+    pipeline.dispatchWorkgroups(4); // 64 of the 100
+    const once = replay.readBuffer(out);
+    offset.write(2);
+    pipeline.dispatchWorkgroups(2); // 32, ping-ponged on the GPU
+    const twice = replay.readBuffer(out);
+    expectRun(replay);
+
+    const stepOf = (x: number, i: number, add: number) => x * (i % 4) + add;
+    expect(once.value).toEqual(Array.from({ length: count }, (_, i) => (i < 64 ? stepOf(i, i, 1) : i)));
+    expect(twice.value).toEqual(
+      Array.from({ length: count }, (_, i) => {
+        const first = i < 64 ? stepOf(i, i, 1) : i;
+        return i < 32 ? stepOf(first, i, 2) : first;
+      }),
+    );
+  });
+
+  test('runs guarded pipelines, and render pipelines read what they wrote', () => {
+    const { replay, root } = setup();
+    const count = 1500; // vec2f: 2 per texel, 750 texels
+    const out = root.createMutable(d.arrayOf(d.vec2f, count));
+    root
+      .createGuardedComputePipeline((x) => {
+        'use gpu';
+        out.$[x] = values.vec2f(x) + d.vec2f(1000, 0);
+      })
+      .dispatchThreads(count);
+
+    const target = root.createTexture({ size: [8, 1], format: 'rgba32float' }).$usage('render');
+    root
+      .createRenderPipeline({
+        vertex: fullscreen,
+        fragment: ({ $position }) => {
+          'use gpu';
+          const i = d.u32($position.x) * 211;
+          return d.vec4f(out.$[i] as d.v2f, d.f32(i), 1);
+        },
+      })
+      .withColorAttachment({ view: target.createView('render') })
+      .draw(3);
+    const contents = replay.readBuffer(out);
+    const pixels = replay.read(target);
+    expectRun(replay);
+
+    const expected = (i: number) => [...values.vec2f(i).add(d.vec2f(1000, 0))];
+    expect((contents.value as d.v2f[]).map(plain)).toEqual(Array.from({ length: count }, (_, i) => expected(i)));
+    for (let x = 0; x < 8; x++) {
+      expectClose(pixels.at(x, 0), [...expected(x * 211), x * 211, 1]);
+    }
+  });
+});

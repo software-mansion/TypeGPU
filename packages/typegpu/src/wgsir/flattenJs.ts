@@ -1,5 +1,6 @@
 import type { Boundary } from './cpuBoundary.ts';
 import * as ir from './index.ts';
+import { abstractArithmetic } from './js/abstract.ts';
 import {
   accessLanes,
   at,
@@ -97,6 +98,7 @@ export function flattenJs(input: ir.Module, options: JsOptions = {}) {
   const taken = new Set<string>();
   const globals: Bindings = new Map();
   const helpers = new Set<string>();
+  const fold = abstractArithmetic();
   const exports: string[] = [];
   let serial = 0;
   const fresh = (hint = 't') => `$${identifier(hint)}$${serial++}`;
@@ -236,8 +238,17 @@ export function flattenJs(input: ir.Module, options: JsOptions = {}) {
         }
         case ir.indexKind: {
           const base = place(e[2]);
+          const shape = layout(storeType(e[2]));
           const i = e[3][0] === ir.literalKind ? Number(e[3][2]) : at(expression(e[3]));
-          return index(base, layout(storeType(e[2])), i);
+          // Trap before a dynamic index can select the last scalarized lane
+          // or address a neighboring field of the same buffer.
+          if (typeof i !== 'number' || !shape.count) {
+            const limit = !shape.count && base.kind === 'buffer'
+              ? `Math.floor((${base.name}.byteLength - ${base.offset}) / ${shape.stride})`
+              : shape.count;
+            emit(`if (${i} < 0 || ${i} >= ${limit}) throw new RangeError("Index out of bounds");`);
+          }
+          return index(base, shape, i);
         }
         default:
           return local(expression(e));
@@ -356,6 +367,10 @@ export function flattenJs(input: ir.Module, options: JsOptions = {}) {
 
     function expression(e: ir.Expr): string[] {
       const type = e[1];
+      if (e[0] === ir.binaryKind || e[0] === ir.unaryKind) {
+        const values = fold(e);
+        if (values) return values.map((x) => (Object.is(x, -0) ? '-0' : String(x)));
+      }
       if (ir.isValueDecl(e) && e[0] !== ir.varKind && e[0] !== ir.globalVarKind && !pointer(type)) {
         const p = place(e);
         if (p.kind === 'local') return p.values;

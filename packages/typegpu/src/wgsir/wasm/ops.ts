@@ -202,9 +202,10 @@ function frexp(ctx: Ops, values: Code[]): Code[] {
       0x6b,
     ];
     const fraction = [...word, ...i(0x807fffff), 0x71, ...i(0x3f000000), 0x72, 0xbe];
-    const zero = [...x, ...f(0), 0x5b];
-    exponents.push(choose(zero, i(0), exponent));
-    return choose(zero, x, fraction);
+    // Preserve zero and non-finite inputs with exponent zero on both CPU targets.
+    const split = ctx.temp(ir.bool, [...x, ...f(0), 0x5c, ...x, 0x8b, ...f(Infinity), 0x5d, 0x71]);
+    exponents.push(choose(split, exponent, i(0)));
+    return choose(split, fraction, x);
   });
   return [...fractions, ...exponents];
 }
@@ -237,10 +238,11 @@ export function builtin(
   const [a, b = [], c = []] = args;
   if (!a) throw new Error(`Builtin '${name}' is not available on the CPU`);
   const ft = (x: Code) => ctx.temp(ir.f32, x);
+  const length = (v: Code[]) => (v.length === 1 ? [...at(v, 0), 0x8b] : sqrt(dot(v, v)));
   switch (name) {
     case 'modf': {
       const whole = a.map((x) => ft([...x, 0x8f]));
-      return [...a.map((x, j) => [...sub(x, at(whole, j)), ...x, 0x98]), ...whole];
+      return [...a.map((x, j) => sub(x, at(whole, j))), ...whole];
     }
     case 'frexp':
       return frexp(ctx, a);
@@ -263,10 +265,10 @@ export function builtin(
         return sub(mul(at(a, p), at(b, q)), mul(at(a, q), at(b, p)));
       });
     case 'length':
-      return [sqrt(dot(a, a))];
+      return [length(a)];
     case 'distance': {
       const d = a.map((x, j) => ft(sub(x, at(b, j))));
-      return [sqrt(dot(d, d))];
+      return [length(d)];
     }
     case 'normalize': {
       const length = ft(sqrt(dot(a, a)));

@@ -243,8 +243,9 @@ export function createFnCore(
               ...unmark(replacedImpl, argInfo.identifier),
               ': ',
               ...checkAndReturnType(
+                ctx,
                 replacedImpl,
-                `parameter ${describeMarked(replacedImpl, argInfo.identifier)}`,
+                `parameter ${describeMarked(ctx, replacedImpl, argInfo.identifier)}`,
                 argInfo.type,
                 ctx.resolve(argTypes[i]).value as wgsir.TypeNode,
               ),
@@ -259,6 +260,7 @@ export function createFnCore(
               parts,
               ' -> ',
               ...checkAndReturnType(
+                ctx,
                 replacedImpl,
                 'return type',
                 providedArgs.ret?.type,

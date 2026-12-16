@@ -111,7 +111,7 @@ class MapKernelAnalysis {
       !(typeof element === 'number' || wgsir.isVectorType(element))
     ) {
       this.#fail(
-        `the elements of '${output[2] ?? '<unnamed>'}' are ${describeType(element)}, only f32, i32, u32 and vectors of them are supported`,
+        `the elements of '${output[2] ?? '<unnamed>'}' are ${typeName(element)}, only f32, i32, u32 and vectors of them are supported`,
       );
     }
     const size = sizeOf(element);
@@ -419,6 +419,36 @@ const scalarSuffix = new Map<unknown, string>([
   [wgsir.f32, 'f'],
 ]);
 
+const scalarNames = new Map<unknown, string>([
+  [wgsir.f32, 'f32'],
+  [wgsir.i32, 'i32'],
+  [wgsir.u32, 'u32'],
+  [wgsir.f16, 'f16'],
+  [wgsir.bool, 'bool'],
+  [wgsir.abstractInt, 'abstract-int'],
+  [wgsir.abstractFloat, 'abstract-float'],
+]);
+
+/** A type, spelled like WGSL */
+export function typeName(type: wgsir.TypeNode): string {
+  const scalar = scalarNames.get(type);
+  if (scalar !== undefined) return scalar;
+  if (typeof type === 'object') {
+    const t = type as readonly unknown[];
+    if (wgsir.isVectorType(type)) return `vec${(t[0] as number) - wgsir.vec2Kind + 2}<${typeName(t[1] as wgsir.TypeNode)}>`;
+    if (wgsir.isMatrixType(type)) {
+      const index = (t[0] as number) - wgsir.mat2x2Kind;
+      return `mat${Math.floor(index / 3) + 2}x${(index % 3) + 2}<${typeName(t[1] as wgsir.TypeNode)}>`;
+    }
+    if (t[0] === wgsir.structKind) return `struct ${String(t[1])}`;
+    if (t[0] === wgsir.arrayKind) {
+      const element = typeName(t[1] as wgsir.TypeNode);
+      return t[2] ? `array<${element}, ${String(t[2])}>` : `array<${element}>`;
+    }
+  }
+  return describeType(type);
+}
+
 export function describe(expr: wgsir.Expr): string {
   switch (expr[0]) {
     case wgsir.literalKind:
@@ -450,7 +480,7 @@ export function describe(expr: wgsir.Expr): string {
     case wgsir.builtinCallKind:
       return `${expr[2]}(${expr[3].map(describe).join(', ')})`;
     case wgsir.constructKind:
-      return `${describeType(expr[1])}(${expr[2].map(describe).join(', ')})`;
+      return `${typeName(expr[1])}(${expr[2].map(describe).join(', ')})`;
   }
   return '…';
 }

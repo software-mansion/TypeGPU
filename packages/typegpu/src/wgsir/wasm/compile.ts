@@ -1,4 +1,5 @@
 import * as ir from '../index.ts';
+import { abstractArithmetic } from '../js/abstract.ts';
 import type { WasmBuffer } from '../flattenWasm.ts';
 import {
   type Body,
@@ -77,6 +78,7 @@ export function compile(
   const locals: number[] = [];
   const code: Code = [];
   const places = new Map<ir.Expr, Place>();
+  const fold = abstractArithmetic();
   let frameSize = 0;
   let frame: number | undefined;
 
@@ -354,6 +356,10 @@ export function compile(
   }
   function expr(e: ir.Expr, expected?: Scalar): Code[] {
     const t = basis(e[1], expected);
+    if (e[0] === ir.binaryKind || e[0] === ir.unaryKind) {
+      const values = fold(e);
+      if (values) return values.map((x) => constant(t, x));
+    }
     switch (e[0]) {
       case ir.literalKind:
         return [constant(t, Number(ir.literalValue(e)))];

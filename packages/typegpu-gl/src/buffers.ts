@@ -33,12 +33,14 @@ export interface BufferHooks {
  * after a write:
  * - a GL buffer (`ARRAY_BUFFER` or `ELEMENT_ARRAY_BUFFER`) for vertex and index usage,
  * - uniform values for `.as('uniform')`,
- * - a data texture for `.as('readonly')` (see `dataTextures.ts`).
+ * - a data texture for `.as('readonly')` and `.as('mutable')` (see `glsl/storageTextures.ts`),
+ *   which map-style compute pipelines render the buffer's next contents into, after which the
+ *   CPU copy is read back when it's next needed.
  */
 export class WebGLBufferImpl<TData extends d.AnyWgslData> {
   readonly resourceType = 'buffer' as const;
   readonly dataType: TData;
-  readonly arrayBuffer: ArrayBuffer;
+  readonly #arrayBuffer: ArrayBuffer;
   readonly initial: d.InferInput<TData> | undefined;
   readonly usages: Usage[] = [];
   usableAsUniform = false;
@@ -58,6 +60,13 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
    */
   readonly #glBuffers = new Map<'vertex' | 'index', { raw: WebGLBuffer; version: number }>();
   #dataTexture: { raw: WebGLTexture; version: number } | undefined;
+  /**
+   * What map-style compute passes render into: a texture laid out like the data texture, which
+   * then takes its place (and the old one becomes the next spare).
+   */
+  #spare: { raw: WebGLTexture; framebuffer: WebGLFramebuffer } | undefined;
+  /** Whether a compute pass wrote the data texture since the CPU copy was last read back */
+  #cpuStale = false;
   #destroyed = false;
 
   constructor(
@@ -73,15 +82,24 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
     this.#hooks = hooks;
     this.dataType = dataType;
     // Like WebGPU buffers, sizes are rounded up to 4 bytes
-    this.arrayBuffer = new ArrayBuffer(Math.ceil(d.sizeOf(dataType) / 4) * 4);
+    this.#arrayBuffer = new ArrayBuffer(Math.ceil(d.sizeOf(dataType) / 4) * 4);
     if (initial !== undefined) {
       const data =
         typeof initial === 'function'
           ? (initial as (buffer: this) => d.InferInput<TData>)(this)
           : (initial as d.InferInput<TData>);
       this.initial = data;
-      writeToArrayBuffer(this.arrayBuffer, dataType, data);
+      writeToArrayBuffer(this.#arrayBuffer, dataType, data);
     }
+  }
+
+  /**
+   * The data, laid out like a GPU buffer. It's the source of truth, except after a map-style
+   * compute pass wrote the buffer on the GPU, when it's read back first.
+   */
+  get arrayBuffer(): ArrayBuffer {
+    this.#syncCpu();
+    return this.#arrayBuffer;
   }
 
   get version(): number {
@@ -147,12 +165,6 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
 
   copyFrom(source: { arrayBuffer: ArrayBuffer }): void {
     new Uint8Array(this.arrayBuffer).set(new Uint8Array(source.arrayBuffer));
-    this.#version++;
-  }
-
-  /** @internal Replaces the CPU copy, e.g. with what a map-style compute pass computed */
-  overwrite(bytes: Uint8Array): void {
-    new Uint8Array(this.arrayBuffer).set(bytes.subarray(0, this.arrayBuffer.byteLength));
     this.#version++;
   }
 
@@ -223,15 +235,80 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
       gl.bindTexture(gl.TEXTURE_2D, entry.raw);
     }
     if (entry.version !== this.#version) {
-      const texels = Math.max(1, Math.ceil(this.arrayBuffer.byteLength / 16));
-      const width = Math.min(texels, DATA_TEXTURE_WIDTH);
-      const height = Math.ceil(texels / DATA_TEXTURE_WIDTH);
+      const [width, height] = this.dataTextureSize;
       const data = new Uint32Array(width * height * 4);
       data.set(new Uint32Array(this.arrayBuffer));
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, width, height, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, data);
       entry.version = this.#version;
     }
+  }
+
+  /** The size of the data texture, in texels */
+  get dataTextureSize(): readonly [number, number] {
+    const texels = Math.max(1, Math.ceil(this.#arrayBuffer.byteLength / 16));
+    return [Math.min(texels, DATA_TEXTURE_WIDTH), Math.ceil(texels / DATA_TEXTURE_WIDTH)];
+  }
+
+  /** @internal The current data texture, for tests */
+  get dataTexture(): WebGLTexture | undefined {
+    return this.#dataTexture?.raw;
+  }
+
+  /**
+   * @internal Binds a framebuffer to render the buffer's next contents into, a texture laid out
+   * like its data texture. {@link finishGpuWrite} makes that texture the data texture.
+   */
+  beginGpuWrite(): readonly [number, number] {
+    const gl = this.#gl;
+    const [width, height] = this.dataTextureSize;
+    if (this.#spare === undefined) {
+      const raw = gl.createTexture();
+      const framebuffer = gl.createFramebuffer();
+      if (!raw || !framebuffer) throw new Error('Failed to create a WebGL texture');
+      this.#spare = { raw, framebuffer };
+      this.#hooks.track(this as WebGLBufferImpl<d.AnyWgslData>, true);
+      gl.bindTexture(gl.TEXTURE_2D, raw);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, width, height, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, null);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.#spare.framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.#spare.raw, 0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    return [width, height];
+  }
+
+  /** @internal The texture rendered into since {@link beginGpuWrite} is the buffer's data now */
+  finishGpuWrite(): void {
+    const spare = this.#spare;
+    const current = this.#dataTexture;
+    if (spare === undefined || current === undefined) {
+      throw new Error('Internal error, a GPU write to a buffer without a data texture.');
+    }
+    [current.raw, spare.raw] = [spare.raw, current.raw];
+    this.#version++;
+    current.version = this.#version;
+    this.#cpuStale = true;
+  }
+
+  /** Reads what compute passes wrote back into the CPU copy */
+  #syncCpu(): void {
+    if (!this.#cpuStale) return;
+    this.#cpuStale = false;
+    const gl = this.#gl;
+    const texture = this.#dataTexture;
+    const spare = this.#spare;
+    if (texture === undefined || spare === undefined) return;
+    const [width, height] = this.dataTextureSize;
+    const texels = new Uint32Array(width * height * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, spare.framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture.raw, 0);
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.pixelStorei(gl.PACK_ALIGNMENT, 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA_INTEGER, gl.UNSIGNED_INT, texels);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    new Uint8Array(this.#arrayBuffer).set(new Uint8Array(texels.buffer, 0, this.#arrayBuffer.byteLength));
   }
 
   destroy(): void {
@@ -245,6 +322,12 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
       this.#gl.deleteTexture(this.#dataTexture.raw);
       this.#dataTexture = undefined;
     }
+    if (this.#spare !== undefined) {
+      this.#gl.deleteTexture(this.#spare.raw);
+      this.#gl.deleteFramebuffer(this.#spare.framebuffer);
+      this.#spare = undefined;
+    }
+    this.#cpuStale = false;
     this.#hooks.track(this as WebGLBufferImpl<d.AnyWgslData>, false);
   }
 

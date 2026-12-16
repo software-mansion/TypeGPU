@@ -179,6 +179,7 @@ function createMockWebGL2(canvas: OffscreenCanvas) {
     REPEAT: 10497,
     MIRRORED_REPEAT: 33648,
     UNPACK_ALIGNMENT: 3317,
+    PACK_ALIGNMENT: 3333,
     RED: 6403,
     RG: 33319,
     RGBA: 6408,

@@ -1,4 +1,4 @@
-import { stringifyType } from '../../wgsir/flattenWgsl.ts';
+import type { ResolutionCtx } from '../../types.ts';
 import * as wgsir from '../../wgsir/index.ts';
 
 /**
@@ -52,11 +52,20 @@ export function unmark(marked: MarkedCode, text: string): (string | wgsir.Node)[
 /**
  * A readable version of (a piece of) marked text, for error messages.
  */
-export function describeMarked(marked: MarkedCode, text: string): string {
+export function describeMarked(ctx: ResolutionCtx, marked: MarkedCode, text: string): string {
   return text.replace(markerRegex, (_, idx: string) => {
     const node = marked.nodes[Number(idx)] as wgsir.Node;
-    return wgsir.isType(node) ? stringifyType(node).replace(/\s/g, '') : nameHintOf(node);
+    return wgsir.isType(node) ? compactType(ctx, node) : nameHintOf(node);
   });
+}
+
+/**
+ * A type spelled without whitespace, the way raw function headers have always been printed.
+ * The spelling goes through the context (see `ResolutionCtx.describe`), so it's only bundled
+ * together with resolution.
+ */
+function compactType(ctx: ResolutionCtx, type: wgsir.TypeNode): string {
+  return ctx.describe(type).replace(/\s/g, '');
 }
 
 /**
@@ -107,24 +116,24 @@ function nameHintOf(node: wgsir.Node): string {
  * A type as spelled in a raw function's header: without whitespace (that's how the header has
  * always been printed), with structs left as nodes so that the flattener names them.
  */
-export function typeParts(type: wgsir.TypeNode): (string | wgsir.Node)[] {
+export function typeParts(ctx: ResolutionCtx, type: wgsir.TypeNode): (string | wgsir.Node)[] {
   if (typeof type === 'object') {
     switch (type[0]) {
       case wgsir.structKind:
         return [type];
       case wgsir.arrayKind: {
         const parts: (string | wgsir.Node)[] = ['array<'];
-        pushParts(parts, ...typeParts(type[1]), type[2] === 0 ? '>' : `,${type[2]}>`);
+        pushParts(parts, ...typeParts(ctx, type[1]), type[2] === 0 ? '>' : `,${type[2]}>`);
         return parts;
       }
       case wgsir.ptrKind: {
         const parts: (string | wgsir.Node)[] = [`ptr<${type[1]},`];
-        pushParts(parts, ...typeParts(type[2]), type[1] === 'storage' ? `,${type[3]}>` : '>');
+        pushParts(parts, ...typeParts(ctx, type[2]), type[1] === 'storage' ? `,${type[3]}>` : '>');
         return parts;
       }
     }
   }
-  return [stringifyType(type).replace(/\s/g, '')];
+  return [compactType(ctx, type)];
 }
 
 /**
@@ -138,12 +147,13 @@ export function typeParts(type: wgsir.TypeNode): (string | wgsir.Node)[] {
  * @returns The type to put in the header.
  */
 export function checkAndReturnType(
+  ctx: ResolutionCtx,
   marked: MarkedCode,
   name: string,
   wgslType: string | undefined,
   jsType: wgsir.TypeNode,
 ): (string | wgsir.Node)[] {
-  const jsParts = typeParts(jsType);
+  const jsParts = typeParts(ctx, jsType);
   if (wgslType === undefined) {
     return jsParts;
   }
@@ -156,7 +166,7 @@ export function checkAndReturnType(
       jsText += part;
     } else {
       jsStructsAt.set(jsText.length, part);
-      jsText += stringifyType(part as wgsir.TypeNode).replace(/\s/g, '');
+      jsText += compactType(ctx, part as wgsir.TypeNode);
     }
   }
 
@@ -169,7 +179,7 @@ export function checkAndReturnType(
       wgslText += part;
     } else if (wgsir.isType(part)) {
       const start = wgslText.length;
-      wgslText += stringifyType(part).replace(/\s/g, '');
+      wgslText += compactType(ctx, part);
       const externalStructs: wgsir.TypeNode[] = [];
       collectStructs(part, externalStructs);
       externalStructCount += externalStructs.length;

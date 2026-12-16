@@ -1,6 +1,12 @@
 import { tgpu, type ResolvableObject } from 'typegpu';
 import type { ShaderTarget } from 'typegpu/~internal';
-import { flattenGlslStages, glslTarget, type GlslStages } from './glsl/stages.ts';
+import {
+  flattenGlslMapKernel,
+  flattenGlslStages,
+  glslTarget,
+  type GlslMapKernel,
+  type GlslStages,
+} from './glsl/stages.ts';
 
 /**
  * Options for `tgpu.resolve` that make it output GLSL ES 3.00 instead of WGSL. Meant for
@@ -18,6 +24,15 @@ export function glOptions() {
 export function resolveGlsl(items: ResolvableObject[]): GlslStages {
   const module = tgpu['~unstable'].resolveToIR(items, { unstable_target: glslTarget });
   return flattenGlslStages(module);
+}
+
+/**
+ * Generates the fragment pass that runs a map-style compute pipeline (or compute entry function),
+ * see `glsl/mapKernel.ts`.
+ */
+export function resolveGlslMapKernel(items: ResolvableObject[]): GlslMapKernel {
+  const module = tgpu['~unstable'].resolveToIR(items, { unstable_target: glslTarget });
+  return flattenGlslMapKernel(module);
 }
 
 /**

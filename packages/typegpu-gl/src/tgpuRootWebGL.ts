@@ -1,9 +1,10 @@
 /**
  * WebGL 2 fallback backend for TypeGPU.
  *
- * Provides a limited implementation of TgpuRoot that uses WebGL 2 instead of WebGPU.
- * Only render pipelines with vertex + fragment shaders are supported.
- * Compute operations, storage buffers, etc. throw WebGLFallbackUnsupportedError.
+ * Provides a limited implementation of TgpuRoot that uses WebGL 2 instead of WebGPU: render
+ * pipelines, vertex and index buffers, uniforms, storage buffers (read through data textures) and
+ * map-style compute pipelines (run as fragment passes). Whatever has no WebGL 2 counterpart throws
+ * WebGLFallbackUnsupportedError.
  */
 
 import {
@@ -12,6 +13,8 @@ import {
   type BufferInitialData,
   type BufferWriteOptions,
   type TgpuBuffer,
+  type TgpuComputeFn,
+  type TgpuComputePipeline,
   type TgpuFixedSampler,
   type TgpuRenderPipeline,
   type TgpuRoot,
@@ -21,6 +24,7 @@ import {
 } from 'typegpu';
 import {
   connectAttributesToShader,
+  createGuardedComputeMain,
   getName,
   makeDereferenceable,
   makeResolvable,
@@ -38,8 +42,8 @@ import {
   type VertexFormatInfo,
 } from './buffers.ts';
 import { WebGLFallbackUnsupportedError } from './errors.ts';
-import { resolveGlsl } from './glOptions.ts';
-import type { GlslManifest, StageIO } from './glsl/stages.ts';
+import { resolveGlsl, resolveGlslMapKernel } from './glOptions.ts';
+import type { GlslManifest, GlslMapKernel, StageIO } from './glsl/stages.ts';
 import {
   blendState,
   CanvasStandIn,
@@ -90,6 +94,19 @@ export interface TgpuWebGLRenderPipeline {
     baseVertex?: number,
     firstInstance?: number,
   ): void;
+}
+
+/**
+ * A compute pipeline whose entry function only writes the element of one storage buffer at its
+ * own `global_invocation_id.x` (see `glsl/mapKernel.ts`), run as a fragment pass.
+ */
+export interface TgpuWebGLComputePipeline {
+  /** Only one-dimensional dispatches (and workgroups) have a fragment-pass counterpart */
+  dispatchWorkgroups(x: number, y?: number, z?: number): void;
+}
+
+export interface TgpuWebGLGuardedComputePipeline {
+  dispatchThreads(x?: number): void;
 }
 
 /** The part of `TgpuVertexLayout` the WebGL root needs */
@@ -399,6 +416,110 @@ class ProgramBindings {
         gl.uniform1i(binding.flipLocation, binding.view.texture.needsYFlipWhenSampling ? 1 : 0);
       }
     }
+  }
+}
+
+/**
+ * Runs a map kernel: one fragment per texel of the written buffer's data texture, rendered into a
+ * texture laid out the same way, which then becomes the data texture (see
+ * `WebGLBufferImpl.beginGpuWrite`). The data stays on the GPU until the CPU needs it.
+ */
+class TgpuWebGLComputePipelineImpl implements TgpuWebGLComputePipeline {
+  readonly #gl: WebGL2RenderingContext;
+  readonly #program: WebGLProgram;
+  readonly #vao: WebGLVertexArrayObject;
+  readonly #bindings: ProgramBindings;
+  readonly #output: WebGLBufferImpl<d.AnyWgslData>;
+  readonly #workgroupSize: number;
+  readonly #invocationCountLocation: WebGLUniformLocation | null;
+
+  constructor(
+    gl: WebGL2RenderingContext,
+    program: WebGLProgram,
+    kernel: GlslMapKernel,
+    vao: WebGLVertexArrayObject,
+  ) {
+    this.#gl = gl;
+    this.#program = program;
+    this.#vao = vao;
+    const entry = kernel.kernel.entry[2] ?? '<unnamed>';
+    const output = storageBufferOf(kernel.kernel.output);
+    if (output === undefined) {
+      throw new WebGLFallbackUnsupportedError(
+        `running compute entry '${entry}' as a map`,
+        'the buffer it writes has to be created by the WebGL root, bind group layouts have nothing bound to them',
+      );
+    }
+    const [x, y, z] = kernel.kernel.workgroupSize;
+    if (y !== 1 || z !== 1) {
+      throw new WebGLFallbackUnsupportedError(
+        `running compute entry '${entry}' as a map`,
+        `its workgroup size is (${x}, ${y}, ${z}), only one-dimensional workgroups can be run as a fragment pass`,
+      );
+    }
+    this.#output = output;
+    this.#workgroupSize = x;
+    this.#invocationCountLocation = kernel.invocationCountName
+      ? gl.getUniformLocation(program, kernel.invocationCountName)
+      : null;
+    // The stand-in for the buffer's previous contents is the buffer's own data texture
+    this.#bindings = new ProgramBindings(gl, program, kernel.manifest, (node) =>
+      node === kernel.previous ? output : storageBufferOf(node),
+    );
+  }
+
+  dispatchWorkgroups(x: number, y = 1, z = 1): void {
+    if (y !== 1 || z !== 1) {
+      throw new WebGLFallbackUnsupportedError(
+        'dispatching workgroups in more than one dimension',
+        'a map-style compute pipeline runs one invocation per element of a buffer',
+      );
+    }
+    this.dispatchInvocations(x * this.#workgroupSize);
+  }
+
+  /** @internal */
+  dispatchInvocations(count: number): void {
+    const gl = this.#gl;
+    const output = this.#output;
+    gl.useProgram(this.#program);
+    // The program reads the elements it doesn't write from the current data texture, unless the
+    // GLSL compiler noticed it doesn't need to. It has to exist either way, to be swapped.
+    output.bindDataTexture();
+    // Before the textures are bound: making the target binds it to the active texture unit, which
+    // would be a feedback loop if the program samples that unit
+    const [width, height] = output.beginGpuWrite();
+    this.#bindings.apply(gl);
+    if (this.#invocationCountLocation !== null) {
+      gl.uniform1ui(this.#invocationCountLocation, count);
+    }
+    gl.viewport(0, 0, width, height);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.colorMask(true, true, true, true);
+    gl.bindVertexArray(this.#vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    output.finishGpuWrite();
+  }
+}
+
+class TgpuWebGLGuardedComputePipelineImpl implements TgpuWebGLGuardedComputePipeline {
+  readonly #pipeline: TgpuWebGLComputePipelineImpl;
+  readonly #size: WebGLUniformImpl<d.Vec3u>;
+
+  constructor(pipeline: TgpuWebGLComputePipelineImpl, size: WebGLUniformImpl<d.Vec3u>) {
+    this.#pipeline = pipeline;
+    this.#size = size;
+  }
+
+  dispatchThreads(x = 1): void {
+    this.#size.write(d.vec3u(x, 1, 1));
+    this.#pipeline.dispatchInvocations(x);
   }
 }
 
@@ -1050,7 +1171,6 @@ export class TgpuRootWebGL {
         return new WebGLUniformImpl(buffer);
       }
       return new WebGLStorageImpl(buffer, usage);
-      throw new WebGLFallbackUnsupportedError(`buffer.as('${usage}')`);
     },
     // Only buffers that own GL objects are kept by the root, to be deleted with it
     track: (buffer, owns) => {
@@ -1095,12 +1215,43 @@ export class TgpuRootWebGL {
     throw new WebGLFallbackUnsupportedError('createBindGroup');
   }
 
-  createComputePipeline(): never {
-    throw new WebGLFallbackUnsupportedError('createComputePipeline');
+  /**
+   * Compute pipelines whose entry function only writes the element of a storage buffer at its
+   * own `global_invocation_id.x` run as fragment passes (see `glsl/mapKernel.ts`), others throw.
+   */
+  createComputePipeline(descriptor: TgpuComputePipeline.Descriptor): TgpuWebGLComputePipeline {
+    return this.#computePipeline(descriptor.compute);
   }
 
-  createGuardedComputePipeline(): never {
-    throw new WebGLFallbackUnsupportedError('createGuardedComputePipeline');
+  /** One-dimensional guarded pipelines, `(x) => { buffer.$[x] = ... }` */
+  createGuardedComputePipeline(callback: (x: number) => void): TgpuWebGLGuardedComputePipeline {
+    if (callback.length > 1) {
+      throw new WebGLFallbackUnsupportedError(
+        'guarded compute pipelines with more than one dimension',
+        'a map-style compute pipeline runs one invocation per element of a buffer',
+      );
+    }
+    const wrappedCallback = tgpu.fn([d.u32, d.u32, d.u32])(callback as (...args: number[]) => void);
+    if (getName(wrappedCallback) === undefined) {
+      wrappedCallback.$name('wrappedCallback');
+    }
+    const size = this.createUniform(d.vec3u) as WebGLUniformImpl<d.Vec3u>;
+    const main = createGuardedComputeMain(d.vec3u(256, 1, 1), size, wrappedCallback);
+    return new TgpuWebGLGuardedComputePipelineImpl(this.#computePipeline(main), size);
+  }
+
+  #computePipeline(compute: TgpuComputeFn): TgpuWebGLComputePipelineImpl {
+    if (!this.#vao) throw new Error('Cannot create a pipeline on a destroyed WebGL root');
+    const fakeRoot = tgpu.initFromDevice({ device: {} as GPUDevice });
+    const fakePipeline = fakeRoot.createComputePipeline({ compute });
+    const kernel = resolveGlslMapKernel([fakePipeline]);
+    const key = kernel.vertex + '\0' + kernel.fragment;
+    let program = this.#programCache.get(key);
+    if (!program) {
+      program = linkProgram(this.#gl, kernel.vertex, kernel.fragment);
+      this.#programCache.set(key, program);
+    }
+    return new TgpuWebGLComputePipelineImpl(this.#gl, program, kernel, this.#vao);
   }
 
   createCommandEncoder(): never {

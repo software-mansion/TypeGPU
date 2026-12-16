@@ -17,7 +17,7 @@ export function cast(type: Scalar, value: string, exact: boolean, from?: Scalar)
     case ir.u32:
       return float ? `(Math.max(0, Math.min(4294967295, ${value})) >>> 0)` : `(${value} >>> 0)`;
     case ir.bool:
-      return `!!(${value})`;
+      return float ? `(${value} !== 0)` : `!!(${value})`;
     case ir.f16:
       return `Math.f16round(${value})`;
     case ir.f32:
@@ -106,7 +106,7 @@ function determinant(a: string[], n: number, math: ReturnType<typeof arithmetic>
 const helpers = {
   round: `function $round(x) {
   const n = Math.floor(x);
-  return x - n === 0.5 ? n + (n & 1) : Math.round(x);
+  return x - n === 0.5 && !(n & 1) ? n : Math.round(x);
 }`,
   countOneBits: `function $countOneBits(x) {
   x -= (x >>> 1) & 0x55555555;
@@ -131,7 +131,7 @@ const helpers = {
   return (x & ~mask) | ((bits << offset) & mask);
 }`,
   exponent: `function $exponent(x) {
-  if (x === 0) return 0;
+  if (x === 0 || !Number.isFinite(x)) return 0;
   const e = Math.floor(Math.log2(Math.abs(x)));
   return Math.abs(x) < 2 ** e ? e : e + 1;
 }`,
@@ -206,7 +206,6 @@ const mathNames = new Set([
   'max',
   'min',
   'pow',
-  'sign',
   'sin',
   'sinh',
   'sqrt',
@@ -302,6 +301,8 @@ export function builtin(ctx: Context, node: ir.BuiltinCallNode, args: string[][]
     switch (name) {
       case 'select':
         return `(${z} ? ${y} : ${x})`;
+      case 'sign':
+        return `(Math.sign(${x}) || 0)`;
       case 'clamp':
         return round(clamp(x, y, z));
       case 'saturate':
@@ -317,17 +318,19 @@ export function builtin(ctx: Context, node: ir.BuiltinCallNode, args: string[][]
         return mul(mul(t, t), sub('3', mul('2', t)));
       }
       case 'fma':
-        return round(`(${x} * ${y} + ${z})`);
+        // WGSL permits an unfused multiply and add. Match scalar Wasm.
+        return add(mul(x, y), z);
       case 'degrees':
-        return mul(x, '(180 / Math.PI)');
+        return mul(x, round('(180 / Math.PI)'));
       case 'radians':
-        return mul(x, '(Math.PI / 180)');
+        return mul(x, round('(Math.PI / 180)'));
       case 'inverseSqrt':
         return op('/', '1', round(`Math.sqrt(${x})`));
       case 'exp2':
         return round(`(2 ** ${x})`);
       case 'ldexp':
-        return round(`(${x} * 2 ** ${y})`);
+        // Keep the f64 scale finite and nonzero even for extreme i32 exponents.
+        return round(`(${x} * 2 ** ${clamp(y, -512, 512)})`);
       case 'quantizeToF16':
         return `Math.f16round(${x})`;
       case 'countLeadingZeros':
