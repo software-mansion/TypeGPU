@@ -443,17 +443,14 @@ describe('tgpu resolve - nesting', () => {
   it('should allow for nested use with a shared namespace', () => {
     const namespace = tgpu['~unstable'].namespace();
 
+    const nestedDeclarations: string[] = [];
     const getGeneratedName = tgpu.comptime((resource: ResolvableObject) => {
       const { code, declarations } = tgpu.resolveWithContext({
         template: `resource`,
         externals: { resource },
         names: namespace,
       });
-
-      if (declarations.length > 0) {
-        throw new Error(`Cannot get generated name of something that hasn't been resolved yet.`);
-      }
-
+      nestedDeclarations.push(...declarations.map((d) => d.code));
       return code;
     });
 
@@ -470,18 +467,20 @@ describe('tgpu resolve - nesting', () => {
       comment(getGeneratedName(FLAG)).$;
     }
 
-    // Names are handed out by flattening: the nested resolve names FLAG (which the outer one
-    // has already reached, so it's left for the outer one to emit) before the outer resolve
-    // names the local
+    // A nested resolve completes and commits first: it emits FLAG, even though the outer
+    // resolve has reached it, and the outer one finds FLAG already emitted. The nested text
+    // is spliced into the outer function here (as a comment), so the declaration of `flag`
+    // ends up inside the comment and the outer output is invalid on its own and when joined.
+    // Embedding a nested resolve's text is not supported: a name has to be asked for without
+    // emitting (a non-consuming lookup), see the prototype report.
     expect(tgpu.resolve([foo], { names: namespace })).toMatchInlineSnapshot(`
-      "const flag: bool = false;
-
-      fn foo() {
+      "fn foo() {
         const flag_1 = true;
         let a = (flag && flag_1);
-        // flag;
+        // const flag: bool = false;flag;
       }"
     `);
+    expect(nestedDeclarations).toStrictEqual(['const flag: bool = false;']);
   });
 
   it('declares a resource that the outer resolve has not reached yet in the nested resolve', () => {
@@ -508,7 +507,7 @@ describe('tgpu resolve - nesting', () => {
     `);
   });
 
-  it('leaves what the outer resolve has reached to the outer resolve, with its bind groups', () => {
+  it('emits what the outer resolve has reached in the nested resolve, numbering bind groups per resolve', () => {
     const A = tgpu.bindGroupLayout({ a: { uniform: d.u32 } });
     const B = tgpu.bindGroupLayout({ b: { uniform: d.u32 } });
     const readA = () => {
@@ -530,16 +529,20 @@ describe('tgpu resolve - nesting', () => {
     });
 
     const result = tgpu.resolveWithContext([main], { names });
-    // The outer resolve has reached everything the nested one needs, so it emits all of it (main did the same)
-    expect(nested).toBe('');
-    expect(result.code).toMatchInlineSnapshot(`
-      "@group(0) @binding(0) var<uniform> b: u32;
-
-      @group(1) @binding(0) var<uniform> a: u32;
+    // The nested resolve completes first and emits what it reaches, with its own group numbers
+    expect(nested).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> a: u32;
 
       fn readA() -> u32 {
         return a;
-      }
+      }"
+    `);
+    // The outer one leaves out what was emitted, but numbers its layouts by itself: A is reported
+    // at index 1 while the nested output declared it at 0, and joined, `a` and `b` collide on
+    // @group(0) @binding(0). Group numbers have to be owned by the namespace (pinned on first
+    // commit) for joined outputs to agree, see the prototype report.
+    expect(result.code).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> b: u32;
 
       @compute @workgroup_size(1) fn main() {
         let y = (b + 1u);
@@ -550,7 +553,7 @@ describe('tgpu resolve - nesting', () => {
     expect(result.usedBindGroupLayouts).toStrictEqual([B, A]);
   });
 
-  it('leaves what the outer resolve has reached to the outer resolve, with its automatic bind group', ({
+  it('emits what the outer resolve has reached in the nested resolve, with its own automatic bind group', ({
     root,
   }) => {
     const first = root.createUniform(d.u32);
@@ -574,16 +577,18 @@ describe('tgpu resolve - nesting', () => {
     });
 
     const result = tgpu.resolveWithContext([main], { names });
-    expect(nested?.code).toBe('');
-    expect(nested?.declarations).toStrictEqual([]);
-    expect(result.code).toMatchInlineSnapshot(`
-      "@group(0) @binding(0) var<uniform> first: u32;
-
-      @group(0) @binding(1) var<uniform> second: u32;
+    expect(nested?.code).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> second: u32;
 
       fn readSecond() -> u32 {
         return second;
-      }
+      }"
+    `);
+    expect(nested?.declarations.map((d) => d.name)).toStrictEqual(['second', 'readSecond']);
+    // Joined, `first` and `second` collide on @group(0) @binding(0), and the outer catch-all
+    // group puts `second` at binding 1, where nothing declares it
+    expect(result.code).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> first: u32;
 
       @compute @workgroup_size(1) fn main() {
         let y = (first + 1u);
@@ -594,7 +599,7 @@ describe('tgpu resolve - nesting', () => {
     expect(Object.keys(result.catchall?.[1].layout.entries ?? {})).toStrictEqual(['0', '1']);
   });
 
-  it('emits what a nested resolve refers to even if the outer module ends up not referencing it', () => {
+  it('emits what a nested resolve refers to in the nested resolve, even if the outer resolve reached it', () => {
     const names = tgpu['~unstable'].namespace();
     const K = tgpu.const(d.f32, 2);
     const Pair = d.arrayOf(d.f32, 2);
@@ -619,17 +624,17 @@ describe('tgpu resolve - nesting', () => {
     };
 
     const code = tgpu.resolve([main], { names });
-    expect(nested).toBe('pair');
+    expect(nested).toMatchInlineSnapshot(`
+      "const K: f32 = 2f;
+
+      fn pair() -> array<f32, 2> {
+        return array<f32, 2>(K, 1f);
+      }pair"
+    `);
     expect(code).toMatchInlineSnapshot(`
       "fn main() -> i32 {
         const n = 2;
         return (n + 0i);
-      }
-
-      const K: f32 = 2f;
-
-      fn pair() -> array<f32, 2> {
-        return array<f32, 2>(K, 1f);
       }"
     `);
   });
@@ -638,7 +643,7 @@ describe('tgpu resolve - nesting', () => {
 describe('nested resolves with WGSL lowering', () => {
   const structured = { unstable_target: { ...wgslTarget, lowerRaw: lowerWgsl } };
 
-  it('leaves a raw function and its bind group to the outer resolve', () => {
+  it('emits a raw function and its bind group in the nested resolve', () => {
     const A = tgpu.bindGroupLayout({ a: { uniform: d.u32 } });
     const B = tgpu.bindGroupLayout({ b: { uniform: d.u32 } });
     const readA = tgpu.fn([], d.u32)`() { return A.$.a; }`.$uses({ A });
@@ -656,14 +661,16 @@ describe('nested resolves with WGSL lowering', () => {
     };
 
     const result = tgpu.resolveWithContext([main], options);
-    expect(nested).toBe('');
+    expect(nested).toContain('@group(0) @binding(0) var<uniform> a: u32;');
+    expect(nested).toContain('fn readA() -> u32');
+    // Joined, `a` (nested) and `b` (outer) collide on @group(0) @binding(0), and A is reported at 1
     expect(result.usedBindGroupLayouts).toStrictEqual([B, A]);
-    expect(result.code).toContain('@group(1) @binding(0) var<uniform> a: u32;');
-    expect(result.declarations.map((d) => d.name)).toEqual(['b', 'a', 'readA', 'main']);
+    expect(result.code).toContain('@group(0) @binding(0) var<uniform> b: u32;');
+    expect(result.declarations.map((d) => d.name)).toEqual(['b', 'main']);
     expect(tgpu.resolve([readA], { names: options.names })).toBe('');
   });
 
-  it('keeps the automatic binding of a copied caller in the outer resolve', ({ root }) => {
+  it('emits the automatic binding of a copied caller in the nested resolve', ({ root }) => {
     const first = root.createUniform(d.u32);
     const second = root.createUniform(d.u32);
     const raw = tgpu.fn([], d.u32)`() { return second; }`.$uses({ second });
@@ -685,19 +692,15 @@ describe('nested resolves with WGSL lowering', () => {
     };
 
     const result = tgpu.resolveWithContext([main], options);
-    expect(nested).toBe('');
-    expect(result.code).toContain('@group(0) @binding(1) var<uniform> second: u32;');
-    expect(result.declarations.map((d) => d.name)).toEqual([
-      'first',
-      'second',
-      'raw',
-      'readSecond',
-      'main',
-    ]);
+    // Joined, `second` (nested) and `first` (outer) collide on @group(0) @binding(0)
+    expect(nested).toContain('@group(0) @binding(0) var<uniform> second: u32;');
+    expect(result.code).toContain('@group(0) @binding(0) var<uniform> first: u32;');
+    expect(result.declarations.map((d) => d.name)).toEqual(['first', 'main']);
+    expect(Object.keys(result.catchall?.[1].layout.entries ?? {})).toStrictEqual(['0', '1']);
     expect(tgpu.resolve([readSecond], options)).toBe('');
   });
 
-  it('reserves separate names for the roots of a claimed fragment', () => {
+  it('emits every root of a fragment in the nested resolve', () => {
     const constants = tgpu['~unstable'].declare('const a = 1u; const b = 2u;');
     const sum = tgpu.fn([], d.u32)`constants () { return a + b; }`.$uses({ constants });
     const options = { names: tgpu['~unstable'].namespace(), ...structured };
@@ -713,8 +716,16 @@ describe('nested resolves with WGSL lowering', () => {
     };
 
     const result = tgpu.resolveWithContext([main], options);
-    expect(nested).toBe('');
-    expect(result.declarations.map((d) => d.name)).toEqual(['a', 'b', 'sum', 'main']);
+    expect(nested).toMatchInlineSnapshot(`
+      "const a: u32 = 1u;
+
+      const b: u32 = 2u;
+
+      fn sum() -> u32 {
+        return (a + b);
+      }"
+    `);
+    expect(result.declarations.map((d) => d.name)).toEqual(['main']);
     expect(tgpu.resolve([constants], { names: options.names })).toBe('');
   });
 
@@ -723,7 +734,7 @@ describe('nested resolves with WGSL lowering', () => {
     [true, false],
     [false, true],
   ])(
-    'emits a folded raw call under its reserved name (outer lowering %s, nested lowering %s)',
+    'emits a folded raw call in the nested resolve (outer lowering %s, nested lowering %s)',
     (outer, inner) => {
       const names = tgpu['~unstable'].namespace();
       const pair = tgpu.fn([], d.arrayOf(d.f32, 2))`() { return array<f32, 2>(2, 1); }`;
@@ -745,8 +756,8 @@ describe('nested resolves with WGSL lowering', () => {
 
       const result = tgpu.resolveWithContext([main], { names, ...(outer ? structured : {}) });
       expect(nested).toContain('return pair()[0');
-      expect(nested).not.toContain('fn pair');
-      expect(result.declarations.map((d) => d.name)).toEqual(['main', 'pair']);
+      expect(nested).toMatch(/^fn pair\(\)/);
+      expect(result.declarations.map((d) => d.name)).toEqual(['main']);
       expect(tgpu.resolve([pair], { names, ...structured })).toBe('');
       expect(tgpu.resolve([pair], { names })).toBe('');
     },
@@ -760,7 +771,7 @@ describe('nested resolves reusing cached code', () => {
     tgpu['~unstable'].resolveToIR(items as never, { names });
 
   it.each(['plain', 'deeper', 'raw'])(
-    'leaves the dependencies of a cached function to the outer resolve (%s)',
+    'emits the dependencies of a cached function in the nested resolve (%s)',
     (variant) => {
       const names = tgpu['~unstable'].namespace();
       const readA = () => {
@@ -792,15 +803,17 @@ describe('nested resolves reusing cached code', () => {
       });
 
       const result = tgpu.resolveWithContext([main], { names });
-      expect(nested).toBe('');
+      expect(nested).toContain('@group(0) @binding(0) var<uniform> a: u32;');
+      expect(nested).toContain('fn readA() -> u32');
+      // Joined, `a` and `b` collide on @group(0) @binding(0)
       expect(result.usedBindGroupLayouts).toStrictEqual([B, A]);
       expect(result.code).toContain('@group(0) @binding(0) var<uniform> b: u32;');
-      expect(result.code).toContain('@group(1) @binding(0) var<uniform> a: u32;');
-      expect(result.code).toContain('fn readA() -> u32');
+      expect(result.code).not.toContain('var<uniform> a');
+      expect(result.code).not.toContain('fn readA');
     },
   );
 
-  it('leaves the automatic bindings of a cached function to the outer resolve', ({ root }) => {
+  it('emits the automatic bindings of a cached function in the nested resolve', ({ root }) => {
     const names = tgpu['~unstable'].namespace();
     const first = root.createUniform(d.u32);
     const second = root.createUniform(d.u32);
@@ -827,12 +840,15 @@ describe('nested resolves reusing cached code', () => {
     });
 
     const result = tgpu.resolveWithContext([main], { names });
-    expect(nested).toBe('');
+    // Joined, `second` and `first` collide on @group(0) @binding(0)
+    expect(nested).toContain('@group(0) @binding(0) var<uniform> second: u32;');
     expect(result.code).toContain('@group(0) @binding(0) var<uniform> first: u32;');
-    expect(result.code).toContain('@group(0) @binding(1) var<uniform> second: u32;');
+    expect(result.code).not.toContain('var<uniform> second');
   });
 
-  it('leaves the dependencies of a cached function to the outer render pipeline', ({ root }) => {
+  it('emits the dependencies of a cached function in a nested resolve under a render pipeline', ({
+    root,
+  }) => {
     const names = tgpu['~unstable'].namespace();
     const readA = () => {
       'use gpu';
@@ -862,13 +878,14 @@ describe('nested resolves reusing cached code', () => {
     });
 
     const result = tgpu.resolveWithContext([pipeline], { names });
-    expect(nested).toBe('');
+    // Joined, `a` and `b` collide on @group(0) @binding(0)
+    expect(nested).toContain('@group(0) @binding(0) var<uniform> a: u32;');
     expect(result.code).toContain('@group(0) @binding(0) var<uniform> b: u32;');
-    expect(result.code).toContain('@group(1) @binding(0) var<uniform> a: u32;');
+    expect(result.code).not.toContain('var<uniform> a');
   });
 
   it.each(['structured', 'raw'])(
-    'emits a folded %s helper that a cached caller made a nested resolve refer to',
+    'splices a folded %s helper into the caller when a nested resolve text is embedded (invalid)',
     (variant) => {
       const names = tgpu['~unstable'].namespace();
       const Arr = d.arrayOf(d.u32, 2);
@@ -893,15 +910,17 @@ describe('nested resolves reusing cached code', () => {
       };
 
       const module = prepass([f], names);
-      expect(module.roots).toHaveLength(2);
+      // Nothing makes h a root of f any more
+      expect(module.roots).toHaveLength(1);
 
+      // The nested resolve emitted h into the text that the comptime embeds in f, so the
+      // declaration of h sits inside an expression: invalid WGSL
       const code = tgpu.resolve([f], { names });
-      expect(code).toContain('return (h()[0] + u32(n));');
-      expect(code).toMatch(/fn h\(\) ?-> ?array<u32, ?2>/);
+      expect(code).toMatch(/return \(fn h\(\) ?-> ?array<u32, ?2>/);
     },
   );
 
-  it('emits a helper whose name was reserved earlier for a different caller', () => {
+  it('leaves out a helper that a discarded nested resolve emitted for a different caller (invalid)', () => {
     const names = tgpu['~unstable'].namespace();
     const Arr = d.arrayOf(d.u32, 2);
     const h = tgpu.fn(
@@ -926,15 +945,16 @@ describe('nested resolves reusing cached code', () => {
       return expression().$ * d.u32(n);
     };
 
-    // Reserves the name of h without emitting anything
+    // The nested resolve in the prepass emits h into text that only f's cached IR holds
     prepass([f], names);
     const code = tgpu.resolve([g], { names });
     expect(code).toContain('return (h()[0] * u32(n));');
-    expect(code).toContain('fn h() -> array<u32, 2>');
+    // h was emitted (consumed) by the earlier nested resolve, so g's output calls an undeclared h
+    expect(code).not.toContain('fn h()');
   });
 
   it.each(['generation', 'flattening'])(
-    'emits a helper named by a nested resolve when retrying after a failed %s',
+    'splices a helper emitted by a nested resolve into the caller when retrying after a failed %s (invalid)',
     (failure) => {
       const names = tgpu['~unstable'].namespace();
       const Arr = d.arrayOf(d.u32, 2);
@@ -972,14 +992,15 @@ describe('nested resolves reusing cached code', () => {
         tgpu['~unstable'].resolveToIR([broken as never], { names, enableExtensions: ['f16'] });
       }
       expect(() => tgpu.resolve([f, broken as never], { names })).toThrow();
+      // The nested resolve committed h while the outer one was generating. The outer failure
+      // doesn't undo it, and the text with h's declaration is baked into f's cached IR
       const code = tgpu.resolve([f], { names });
-      expect(code).toContain('return (h()[0] + u32(n));');
-      expect(code).toContain('fn h() -> array<u32, 2>');
+      expect(code).toContain('return (fn h() -> array<u32, 2> {');
     },
   );
 
   it.for(['layout', 'buffer', 'immediate', 'layout after a failed generation'])(
-    'replays the resources of a helper that a cached caller made a nested resolve refer to (%s)',
+    'emits a helper with its resources in the nested resolve that refers to it (%s)',
     (variant, { root }) => {
       const names = tgpu['~unstable'].namespace();
       const buffer = root.createUniform(d.u32);
@@ -1020,30 +1041,32 @@ describe('nested resolves reusing cached code', () => {
         return 5;
       });
 
-      // h is reached as a sibling of caller, so the nested resolve leaves it to this resolution
+      // h is reached as a sibling of caller, but the nested resolve completes first and emits it
       if (variant.endsWith('generation')) {
         expect(() => tgpu.resolve([h, caller, Number.NaN as never], { names })).toThrow();
       } else {
         prepass([h, caller], names);
       }
-      expect(prefix).toBe('fn sub() -> u32 { return h(); }');
-
-      const result = tgpu.resolveWithContext([caller], { names });
-      expect(result.code).toContain('fn h() -> u32');
+      expect(prefix).toMatch(/fn h\(\) -> u32 \{[^]*\}fn sub\(\) -> u32 \{ return h\(\); \}$/);
       if (variant === 'buffer') {
-        expect(result.catchall).toBeDefined();
-        expect(result.code).toMatch(/@group\(0\) @binding\(0\) var<uniform> buffer\w*: u32;/);
+        expect(prefix).toMatch(/@group\(0\) @binding\(0\) var<uniform> buffer\w*: u32;/);
       } else if (variant === 'immediate') {
-        expect(result.usedImmediate).toBe(immediate);
+        expect(prefix).toMatch(/var<immediate> immediate\w*: u32;/);
       } else {
-        expect(result.usedBindGroupLayouts).toStrictEqual([A]);
-        expect(result.code).toContain('@group(0) @binding(0) var<uniform> a: u32;');
+        expect(prefix).toContain('@group(0) @binding(0) var<uniform> a: u32;');
       }
+
+      // caller itself doesn't reference h, so its output has neither h nor h's resources
+      const result = tgpu.resolveWithContext([caller], { names });
+      expect(result.code).not.toContain('fn h()');
+      expect(result.catchall).toBeUndefined();
+      expect(result.usedImmediate).toBeUndefined();
+      expect(result.usedBindGroupLayouts).toStrictEqual([]);
     },
   );
 
   it.each(['prepass', 'failed generation'])(
-    'emits a helper that a cached lazy made a nested resolve refer to (%s)',
+    'splices a helper emitted by a nested resolve in a cached lazy into the caller (%s, invalid)',
     (variant) => {
       const names = tgpu['~unstable'].namespace();
       const Arr = d.arrayOf(d.u32, 2);
@@ -1077,8 +1100,8 @@ describe('nested resolves reusing cached code', () => {
         expect(() => tgpu.resolve([f, Number.NaN as never], { names })).toThrow();
       }
       const code = tgpu.resolve([g], { names });
-      expect(code).toContain('h()[0]');
-      expect(code).toContain('fn h() -> array<u32, 2>');
+      // The lazy's cached text carries h's declaration into the middle of an expression
+      expect(code).toContain('return ((1u + fn h() -> array<u32, 2> {');
     },
   );
 
@@ -1109,7 +1132,7 @@ describe('nested resolves reusing cached code', () => {
     expect([...(last.logResources?.logIdToMeta.keys() ?? [])]).toStrictEqual([1]);
   });
 
-  it('computes a lazy again for another root when its nested resolve named a helper that logs', ({
+  it('reuses a lazy for another root when its nested resolve emitted a helper that logs', ({
     root,
     device,
   }) => {
@@ -1129,7 +1152,7 @@ describe('nested resolves reusing cached code', () => {
         h();
       }),
     });
-    // The nested resolve shares the root of the first outer one, so it names that one's `h`
+    // The nested resolve shares the root of the first outer one, so it emits that one's `h`
     const x = tgpu.lazy(() => {
       tgpu.resolve([inner], { names });
       return 2;
@@ -1154,7 +1177,7 @@ describe('nested resolves reusing cached code', () => {
     tgpu.resolve([earlier], { names });
 
     expect(logIds(root)).toStrictEqual([1]);
-    // Not the id of `h` in the first root, which the nested resolve named
+    // Not the id of `h` in the first root, which the nested resolve emitted
     expect(logIds(otherRoot)).toStrictEqual([2]);
   });
 });

@@ -96,7 +96,7 @@ import { AutoStruct } from './data/autoStruct.ts';
 import { EntryInputRouter } from './core/function/entryInputRouter.ts';
 import { minify } from './minify.ts';
 import * as wgsir from './wgsir/index.ts';
-import type { Claim, FlattenedDeclaration, ShaderTarget } from './wgsir/target.ts';
+import type { FlattenedDeclaration, ShaderTarget } from './wgsir/target.ts';
 import { wgslTarget } from './wgsir/flattenWgsl.ts';
 import { describeNode } from './tgsl/stringifySnippet.ts';
 import { bannedTokens } from './nameUtils.ts';
@@ -407,45 +407,6 @@ function createArgumentPropAccess(
   };
 }
 
-/**
- * What a resolution has reached so far: every item it resolved, including cached ones, and what
- * those reached when they were generated. Only expanded when a nested flattening asks (see
- * `FlattenState.claims`), so that reusing cached code costs the same as before.
- */
-class ClaimedDecls {
-  readonly #reached: CachedResolve[] = [];
-  #expanded = 0;
-  readonly #visited = new Set<CachedResolve>();
-  readonly #decls = new Map<unknown, CachedResolve>();
-
-  add(instance: CachedResolve): void {
-    this.#reached.push(instance);
-  }
-
-  has(decl: object): boolean {
-    return this.get(decl) !== undefined;
-  }
-
-  /** A cached item that resolved to `decl`, if one was reached */
-  get(decl: object): CachedResolve | undefined {
-    const reached = this.#reached;
-    if (this.#expanded < reached.length) {
-      const pending = reached.slice(this.#expanded);
-      this.#expanded = reached.length;
-      for (let instance = pending.pop(); instance !== undefined; instance = pending.pop()) {
-        if (!this.#visited.has(instance)) {
-          this.#visited.add(instance);
-          this.#decls.set(instance.result.value, instance);
-          if (instance.deps !== undefined) {
-            pending.push(...instance.deps);
-          }
-        }
-      }
-    }
-    return this.#decls.get(decl);
-  }
-}
-
 /** `err` with `item` added to its resolution trace */
 function traced(err: unknown, item: unknown): ResolutionError {
   return err instanceof ResolutionError
@@ -473,8 +434,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
    * other specialization has been cached before doesn't matter.
    */
   readonly #activeFunctionResolves = new Map<object, ActiveResolve[]>();
-  /** The cached items reached so far by the item being generated, see `CachedResolve.deps` */
-  #deps: CachedResolve[] | undefined;
   /**
    * Schemas already checked by `assertRepresentable` in this context. Schemas can share
    * subtrees, and some checks depend on the context's extensions.
@@ -499,13 +458,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   public expectedType: BaseData | undefined;
 
   #usedImmediate: TgpuImmediateVar | undefined;
-
-  /**
-   * What every item resolved so far (including cache hits) resolved to. A resolution nested in
-   * this one (sharing the namespace) leaves those declarations for this one to emit, see
-   * `FlattenState.claims`.
-   */
-  readonly claimed = new ClaimedDecls();
 
   constructor(opts: ResolutionCtxImplOptions) {
     startGeneration();
@@ -994,14 +946,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
    * Caches `instance` of `key`. Code that logs calls the buffers of this context's log generator
    * (or holds its placeholder), so it's kept with the generator.
    */
-  #store<T>(
-    key: object,
-    instance: CachedResolve<T>,
-    shared: WeakMap<object, CachedResolve<T>[]>,
-    partitions: WeakMap<LogGenerator, WeakMap<object, CachedResolve<T>[]>>,
-  ): void {
-    let memoized = shared;
+  #store(key: object, instance: CachedResolve): void {
+    const namespace = this.#namespaceInternal;
+    let memoized = namespace.memoizedResolves;
     if (instance.probes?.get(logUseProbe).size) {
+      const partitions = namespace.loggingResolves;
       // Looked up every time, a nested resolution may have created it in the meantime
       memoized = partitions.get(this.#logGenerator) ?? new WeakMap();
       partitions.set(this.#logGenerator, memoized);
@@ -1014,54 +963,21 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     }
   }
 
-  /** Records that the item being generated reached `instance` */
-  #reached(instance: CachedResolve): void {
-    this.claimed.add(instance);
-    (this.#deps ??= []).push(instance);
-  }
-
-  /** Replays the effects of `instance`, which is being reused */
-  #reuse(instance: CachedResolve<unknown>): void {
-    if (instance.probes) {
-      this.#reportAll(instance.probes);
-    }
-    for (const dep of instance.deps ?? []) {
-      this.#reached(dep);
-    }
-  }
-
   /**
-   * Runs `compute` for an item or lazy about to be cached. What it reports and the cached items it
-   * reaches are collected (and reported to the enclosing item too), so that a reuse can replay them.
+   * Runs `compute` for an item about to be cached. What it reports is collected (and reported to
+   * the enclosing item too), so that a reuse can replay it.
    */
-  #collect<T>(compute: () => T): [T, ProbeFrame, CachedResolve[] | undefined] {
+  #collect<T>(compute: () => T): [T, ProbeFrame] {
     const probes = new ProbeFrame();
     const prevProbeFrame = this.#topProbeFrame;
     this.#topProbeFrame = probes;
     const prevReads = readNodesInto(probes);
-    const prevDeps = this.#deps;
-    this.#deps = undefined;
     try {
-      return [compute(), probes, this.#deps];
+      return [compute(), probes];
     } finally {
       this.#topProbeFrame = prevProbeFrame;
       readNodesInto(prevReads);
       this.#reportAll(probes);
-      this.#deps = prevDeps;
-    }
-  }
-
-  /**
-   * A nested flattening named `decl`, which this resolution reached (see `Claim.addRoot`). The
-   * item being generated now needs it as a root, along with whatever generating it reported
-   * (bindings, the immediate...), since it may be reused without whatever reached `decl` here.
-   */
-  addRoot(decl: wgsir.GlobalDecl): void {
-    this.report(explicitRootProbe, decl);
-    const instance = this.claimed.get(decl);
-    if (instance) {
-      this.#reuse(instance);
-      this.#reached(instance);
     }
   }
 
@@ -1088,17 +1004,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   _getOrCompute<T>(lazy: TgpuLazy<T>): T {
-    const namespace = this.#namespaceInternal;
+    const memoized = this.#namespaceInternal.memoizedLazy;
 
     this._itemStateStack.pushItem();
 
     try {
-      const instance =
-        this.#findCached(namespace.memoizedLazy.get(lazy)) ??
-        this.#findCached(namespace.loggingLazy.get(this.#logGenerator)?.get(lazy));
+      const instance = this.#findCached(memoized.get(lazy));
       if (instance) {
-        // e.g. a nested resolve in the computation named a declaration
-        this.#reuse(instance);
         return instance.result as T;
       }
 
@@ -1106,15 +1018,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       // Getting out of codegen or simulation mode so we can execute JS normally.
       this.pushMode(new NormalState());
 
-      let collected: [T, ProbeFrame, CachedResolve[] | undefined];
+      let result: T;
       try {
-        collected = this.#collect(() => lazy[$internal].compute());
+        result = lazy[$internal].compute();
       } finally {
         this.popMode('normal');
-      }
-      const [result, probes, deps] = collected;
-      for (const dep of deps ?? []) {
-        this.#reached(dep);
       }
 
       // We know which slots the item used while resolving
@@ -1123,12 +1031,12 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         slotToValueMap.set(usedSlot, this._itemStateStack.readSlot(usedSlot));
       }
 
-      this.#store(
-        lazy,
-        { slotToValueMap, result, probes: probes.isEmpty ? undefined : probes, deps },
-        namespace.memoizedLazy,
-        namespace.loggingLazy,
-      );
+      const instances = memoized.get(lazy);
+      if (instances === undefined) {
+        memoized.set(lazy, [{ slotToValueMap, result }]);
+      } else {
+        instances.push({ slotToValueMap, result });
+      }
       return result;
     } catch (err) {
       throw traced(err, lazy);
@@ -1166,7 +1074,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         if (cached.probes) {
           this.#reportAll(cached.probes);
         }
-        this.#reached(cached);
         return cached.result;
       }
 
@@ -1177,7 +1084,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         this.#activeFunctionResolves.set(item, active);
       }
       let memoize = true;
-      let collected: [ResolvedSnippet, ProbeFrame, CachedResolve[] | undefined];
+      let collected: [ResolvedSnippet, ProbeFrame];
       try {
         collected = this.#collect(() => {
           if (isData(item)) {
@@ -1212,12 +1119,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           this.#activeFunctionResolves.get(item)?.pop();
         }
       }
-      const [result, probes, deps] = collected;
+      const [result, probes] = collected;
 
       if (!memoize) {
-        for (const dep of deps ?? []) {
-          this.#reached(dep);
-        }
         return result;
       }
 
@@ -1231,10 +1135,8 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         slotToValueMap,
         result,
         probes: probes.isEmpty ? undefined : probes,
-        deps,
       };
-      this.#store(item, instance, namespace.memoizedResolves, namespace.loggingResolves);
-      this.#reached(instance);
+      this.#store(item, instance);
 
       return result;
     } catch (err) {
@@ -1467,12 +1369,6 @@ export type GenerationResult = Omit<ResolutionResult, 'code' | 'declarations'>;
 export function generate(item: Wgsl, options: ResolutionCtxImplOptions): GenerationResult {
   const ctx = new ResolutionCtxImpl(options);
   const flattenState = options.namespace[$internal].flattenState;
-  const claim: Claim = {
-    decls: ctx.claimed,
-    // Reported in the frame of the item being generated, so that it's replayed with it
-    addRoot: (decl) => ctx.addRoot(decl),
-  };
-  flattenState.claims.push(claim);
   // A resolution can be nested in another one, whose frame stays the same
   const outerReads = readNodesInto(ctx.rootProbes as ProbeFrame);
   let snippet: ResolvedSnippet;
@@ -1486,7 +1382,6 @@ export function generate(item: Wgsl, options: ResolutionCtxImplOptions): Generat
       wgsir.nodeOf(schema);
     }
   } finally {
-    flattenState.claims.splice(flattenState.claims.indexOf(claim), 1);
     readNodesInto(outerReads);
   }
 
@@ -1555,7 +1450,7 @@ export function generate(item: Wgsl, options: ResolutionCtxImplOptions): Generat
     ...moduleOf(
       snippet.value,
       options.enableExtensions ?? [],
-      // Includes what the output of a nested resolution refers to
+      // Includes folded `tgpu.declare`s
       ctx.rootProbes.get(explicitRootProbe),
     ),
     bindings,

@@ -19,7 +19,7 @@ export {
 export { resolveWithGenerator } from './core/resolve/tgpuResolve.ts';
 export * as wgsir from './wgsir/index.ts';
 export { flattenWgsl, wgslTarget } from './wgsir/flattenWgsl.ts';
-export { ClaimedNames, createFlattenState } from './wgsir/target.ts';
+export { createFlattenState } from './wgsir/target.ts';
 export {
   findWgslExternals,
   lowerRaw,

@@ -32,8 +32,22 @@ export function recordStages(vertex: string | undefined, fragment: string | unde
   recorded.push({ test: currentTest(), vertex, fragment });
 }
 
-export function recordDeclarations(code: string) {
-  recorded.push({ test: currentTest(), declarations: code });
+const joined = new WeakMap<object, Recorded>();
+
+/**
+ * Outputs flattened with the same `state` (a shared namespace) are only valid together: they
+ * are compiled as one shader, joined in the order the flattenings finished (a nested resolve
+ * finishes before the one it's nested in).
+ */
+export function recordDeclarations(code: string, state?: object) {
+  const earlier = state && joined.get(state);
+  if (earlier && earlier.test === currentTest()) {
+    earlier.declarations = `${earlier.declarations}\n\n${code}`;
+    return;
+  }
+  const entry: Recorded = { test: currentTest(), declarations: code };
+  if (state) joined.set(state, entry);
+  recorded.push(entry);
 }
 
 /**

@@ -1,7 +1,6 @@
 import {
   bannedTokens,
   builtins,
-  ClaimedNames,
   parseRawDecl,
   sanitizePrimer,
   templateEnumerants,
@@ -168,7 +167,6 @@ export class GlslFlattener {
    * leave `state` claiming declarations were emitted that the caller never got.
    */
   readonly #names = new Map<Decl, string>();
-  readonly #claims: ClaimedNames | undefined;
   /** Names this flattener added to `state.takenGlobalNames`, given back if it fails */
   readonly #takenNames: string[] = [];
   /** Flattened declarations, with the declarations they reached in the order they reached them */
@@ -194,9 +192,6 @@ export class GlslFlattener {
 
   constructor(state: FlattenState, reserved: Iterable<string> = []) {
     this.#state = state;
-    if (state.reserved || state.claims.length) {
-      this.#claims = new ClaimedNames(state, (decl) => this.#nameGlobal(decl));
-    }
     this.#reserved = new Set(reserved);
   }
 
@@ -222,7 +217,6 @@ export class GlslFlattener {
     for (const [decl, name] of this.#names) {
       names.set(decl, name);
     }
-    this.#claims?.commit();
     return result;
   }
 
@@ -372,10 +366,7 @@ export class GlslFlattener {
       return earlier;
     }
 
-    const reservation =
-      this.#claims && !(decl instanceof Helper) ? this.#claims.lookup(decl) : undefined;
-    if (reservation?.claimed) return reservation.name;
-    const name = reservation?.name ?? this.#nameGlobal(decl);
+    const name = this.#nameGlobal(decl);
     this.#names.set(decl, name);
     const deps: Decl[] = [];
     this.#depStack.push(deps);

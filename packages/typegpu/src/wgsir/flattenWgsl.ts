@@ -7,13 +7,7 @@ import {
 } from '../nameUtils.ts';
 import * as wgsir from './index.ts';
 import { rawTokens } from './rawTokens.ts';
-import {
-  ClaimedNames,
-  type FlattenedDeclaration,
-  type FlattenResult,
-  type FlattenState,
-  type ShaderTarget,
-} from './target.ts';
+import type { FlattenedDeclaration, FlattenResult, FlattenState, ShaderTarget } from './target.ts';
 
 /**
  * Flattens an IR module into WGSL.
@@ -561,22 +555,6 @@ function isValidIdentifier(id: string): boolean {
   return isPlainIdentifier(id) || validateIdentifier(id).success;
 }
 
-/** Whether a global declaration declares an identifier (see `nameOf`) */
-function declaresName(decl: wgsir.GlobalDecl): boolean {
-  switch (decl[0]) {
-    case wgsir.rawDeclKind:
-      return decl[3].includes(decl);
-    case wgsir.constAssertKind:
-    case wgsir.directiveKind:
-      return false;
-  }
-  return true;
-}
-
-function nameHintOf(decl: wgsir.GlobalDecl): string | undefined {
-  return decl[0] === wgsir.structKind ? decl[1] : (decl as wgsir.FnDecl)[2];
-}
-
 // ---------------------------------------------------------------------------------------------
 // Flattening
 // ---------------------------------------------------------------------------------------------
@@ -600,7 +578,6 @@ class WgslFlattener {
   readonly #names = new Map<object, string>();
   /** Names this flattening added to `state.takenGlobalNames`, given back by `rollback` */
   readonly #takenNames: string[] = [];
-  readonly #claims: ClaimedNames | undefined;
   readonly #localNames = new Map<object, string>();
   /**
    * Names of the locals in every block that's open, across all functions being flattened
@@ -648,14 +625,6 @@ class WgslFlattener {
   constructor(state: FlattenState, module: wgsir.Module) {
     this.#state = state;
     this.#fixedNames = module.fixedNames;
-    if (state.reserved || state.claims.length) {
-      this.#claims = new ClaimedNames(
-        state,
-        (decl) =>
-          this.#fixedNames?.get(decl) ??
-          (declaresName(decl) ? this.#nameGlobal(nameHintOf(decl)) : ''),
-      );
-    }
     this.hasF16 = module.enables.includes('f16');
     this.bindings = module.bindings;
     if (module.enables.length) this.#enabled = new Set(module.enables);
@@ -667,8 +636,6 @@ class WgslFlattener {
     const state = this.#state;
     for (const [decl, name] of this.#fixedNames) {
       if (state.names.has(decl)) continue;
-      const source = state.claimSource?.(decl);
-      if (source && state.reserved?.has(source.key)) continue;
       if (state.takenGlobalNames.has(name)) {
         throw new Error(`Raw WGSL identifier '${name}' is already taken in this namespace.`);
       }
@@ -684,7 +651,6 @@ class WgslFlattener {
     for (const [decl, name] of this.#names) {
       names.set(decl, name);
     }
-    this.#claims?.commit();
     if (this.#enabled) {
       for (const extension of this.#enabled) (state.enabled ??= new Set()).add(extension);
     }
@@ -877,9 +843,7 @@ class WgslFlattener {
       return alias;
     }
 
-    const reservation = this.#claims?.lookup(decl);
-    if (reservation?.claimed) return reservation.name;
-    const reserved = reservation?.name ?? this.#fixedNames?.get(decl);
+    const reserved = this.#fixedNames?.get(decl);
 
     let name: string | undefined;
     let code: string;

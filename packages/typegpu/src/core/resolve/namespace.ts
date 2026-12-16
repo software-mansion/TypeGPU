@@ -17,11 +17,6 @@ export interface CachedResolve<T = ResolvedSnippet> {
   readonly result: T;
   /** The effects of its generation, replayed whenever it's reused */
   readonly probes?: ProbeSets | undefined;
-  /**
-   * The cached items its generation reached directly (reused or generated). A resolution that
-   * reuses this one has reached all of them too, see `FlattenState.claims`.
-   */
-  readonly deps?: readonly CachedResolve[] | undefined;
 }
 
 export interface NamespaceInternal {
@@ -54,11 +49,6 @@ export interface NamespaceInternal {
     object,
     CachedResolve<unknown>[]
   >;
-  /**
-   * Like `loggingResolves`, for lazies whose computation reached code that logs (a nested
-   * resolution named a declaration this one had generated with its generator)
-   */
-  readonly loggingLazy: WeakMap<LogGenerator, WeakMap<object, CachedResolve<unknown>[]>>;
 }
 
 export interface Namespace {
@@ -76,7 +66,6 @@ class NamespaceImpl implements Namespace {
       memoizedResolves: new WeakMap(),
       loggingResolves: new WeakMap(),
       memoizedLazy: new WeakMap(),
-      loggingLazy: new WeakMap(),
       logGenerators: new WeakMap(),
     };
   }

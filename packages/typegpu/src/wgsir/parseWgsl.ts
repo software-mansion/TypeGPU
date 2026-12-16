@@ -78,18 +78,13 @@ interface Fragment {
 // only once the target has actually emitted it, never after a failed parse.
 type Copies = WeakMap<
   object,
-  | { node: object | undefined; fragment: Fragment | undefined }
-  | { original: ir.GlobalDecl; key: object }
+  { node: object | undefined; fragment: Fragment | undefined } | { original: ir.GlobalDecl }
 >;
 let namespaces: WeakMap<FlattenState, Copies> | undefined;
 
 function createNamespaceCopies(state: FlattenState): Copies {
   const entries: Copies = new WeakMap();
   (namespaces ??= new WeakMap()).set(state, entries);
-  state.claimSource = (decl) => {
-    const entry = entries.get(decl);
-    return entry && 'original' in entry ? entry : undefined;
-  };
   // Consult committed names lazily so resolveToIR and failed flattenings
   // cannot suppress a later emission when switching targets.
   state.aliasName = (decl) => {
@@ -355,25 +350,13 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
         (original[0] === ir.structKind || original[0] >= ir.globalVarKind)
       ) {
         const fragment = fragments.get(original);
-        const previous = fragment && entries.get(original);
-        const oldRoots = previous && 'fragment' in previous ? previous.fragment?.roots : undefined;
         entries.set(original, { node: copy, fragment });
         const roots = fragment?.roots ?? [copy as unknown as ir.GlobalDecl];
-        for (const [i, root] of roots.entries()) {
+        for (const root of roots) {
           // A parent enters copies before its dependencies. Only the fragment
           // that defines a root can alias it to an earlier raw emission.
           if (fragment?.imports.has(root) || entries.has(root)) continue;
-          // A fresh lowering must find the same reservation, even when a fragment
-          // expands into several globals with distinct names.
-          const prior = oldRoots?.[i];
-          const source = prior && state.claimSource?.(prior);
-          entries.set(
-            root,
-            source ?? {
-              original: original as unknown as ir.GlobalDecl,
-              key: fragment ? {} : original,
-            },
-          );
+          entries.set(root, { original: original as unknown as ir.GlobalDecl });
         }
       }
     }
