@@ -204,8 +204,14 @@ type GenerationInput = {
 };
 
 function templateInput(options: TgpuExtendedResolveOptions): GenerationInput {
-  const { template, externals, names = 'strict', unstable_minify, config, enableExtensions } =
-    options;
+  const {
+    template,
+    externals,
+    names = 'strict',
+    unstable_minify,
+    config,
+    enableExtensions,
+  } = options;
 
   if (DEV && !template) {
     logger.warn(
@@ -297,10 +303,7 @@ function resolveFromArray(
  * does, but without flattening it to a shader language.
  */
 export function resolveToIR(options: TgpuExtendedResolveOptions): wgsir.Module;
-export function resolveToIR(
-  items: ResolvableObject[],
-  options?: TgpuResolveOptions,
-): wgsir.Module;
+export function resolveToIR(items: ResolvableObject[], options?: TgpuResolveOptions): wgsir.Module;
 export function resolveToIR(
   arg0: TgpuExtendedResolveOptions | ResolvableObject[],
   options?: TgpuResolveOptions,

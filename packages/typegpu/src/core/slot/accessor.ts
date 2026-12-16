@@ -179,7 +179,12 @@ function createUnvalidatedAccessorSnippet(accessor: AccessorBase<BaseData, unkno
 
   if (isTgpuFn(value) || hasTinyestMetadata(value)) {
     const fn = ctx.resolve(value);
-    return rsnip(callNode(ctx, value, []), fn.dataType, /* origin */ 'runtime', fn.possibleSideEffects);
+    return rsnip(
+      callNode(ctx, value, []),
+      fn.dataType,
+      /* origin */ 'runtime',
+      fn.possibleSideEffects,
+    );
   }
 
   ctx.pushMode(new NormalState());

@@ -16,13 +16,7 @@ import {
 } from '../resolve/externals.ts';
 import { ResolvableString } from '../resolve/resolvableString.ts';
 import { extractArgs } from './extractArgs.ts';
-import {
-  checkAndReturnType,
-  isArgUsedInBody,
-  markParts,
-  pushParts,
-  unmark,
-} from './rawFnParts.ts';
+import { checkAndReturnType, isArgUsedInBody, markParts, pushParts, unmark } from './rawFnParts.ts';
 import * as wgsir from '../../wgsir/index.ts';
 import { collectDeclarations } from '../resolve/moduleRoots.ts';
 import type { Implementation, SeparatedEntryArgs } from './fnTypes.ts';
@@ -110,10 +104,10 @@ export function createFnCore(
     ): ResolvedSnippet {
       const irBuilder = irBuilderOf(implementation);
       if (irBuilder) {
-        // oxlint-disable-next-line typescript/no-non-null-assertion -- library functions have shells
         const signature = {
           nameHint: getName(this),
           argTypes,
+          // oxlint-disable-next-line typescript/no-non-null-assertion -- library functions have shells
           returnType: returnType!,
           entryInput,
         };

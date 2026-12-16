@@ -563,12 +563,7 @@ export type BuiltinCallNode = readonly [
   name: string,
   args: readonly Expr[],
 ];
-export type MemberNode = readonly [
-  typeof memberKind,
-  type: TypeNode,
-  object: Expr,
-  member: string,
-];
+export type MemberNode = readonly [typeof memberKind, type: TypeNode, object: Expr, member: string];
 export type SwizzleNode = readonly [
   typeof swizzleKind,
   type: TypeNode,
