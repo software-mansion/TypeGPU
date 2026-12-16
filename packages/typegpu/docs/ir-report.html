@@ -898,6 +898,15 @@
                   </td>
                 </tr>
                 <tr>
+                  <td>A sixth pass: round-5 repros and 3,200 generated templates</td>
+                  <td>
+                    All 12 round-5 findings verified. Names and declaration order match main in
+                    every valid case. 18 outputs differ, all from directive hoisting, and in each
+                    the output of main is the questionable one. They are listed under behaviour that
+                    changed.
+                  </td>
+                </tr>
+                <tr>
                   <td>Parser fuzzing with Naga on both sides of a round trip</td>
                   <td>4 parser bugs in 15,000 programs.</td>
                 </tr>
@@ -1223,6 +1232,14 @@
           <li>
             A <code>tgpu.declare</code> that prints nothing no longer leaves blank lines in the
             output.
+          </li>
+          <li>
+            Directives are hoisted to the top and <code>enable</code>s are deduplicated. Main
+            printed a template's leading directive after the declarations it depends on, which is
+            invalid WGSL: 2,099 of 3,200 generated templates fail validation on main for that reason
+            and pass on the branch. In 12 generated cases main's output was valid only because a
+            preceding line comment swallowed the directive. The branch keeps the directive active.
+            Comments next to a hoisted directive can end up in a different place.
           </li>
         </ul>
         <p>
@@ -1690,8 +1707,9 @@
           <li>
             <strong>Raw WGSL functions: not trustworthy yet.</strong> Rounds 4 and 5 found ten
             regressions with a fresh namespace, several introduced by the previous round's fixes.
-            All ten are fixed, and the fixes pass 10,400 new differential cases against main without
-            a difference. Raw functions still deserve the least trust of anything here.
+            All ten are fixed and independently re-verified, and the fixes pass 10,400 new
+            differential cases against main without a difference. Raw functions still deserve the
+            least trust of anything here.
           </li>
           <li>
             <strong>Shared namespaces, nested resolves, prepasses: a list of known traps.</strong>
