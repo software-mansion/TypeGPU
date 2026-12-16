@@ -35,6 +35,7 @@
     "./data": "./src/data/index.ts",
     "./std": "./src/std/index.ts",
     "./common": "./src/common/index.ts",
+    "./cpu": "./src/cpu/index.ts",
     "./~internal": "./src/internal.ts",
     "./$built$": {
       "types": "./dist/index.d.ts",
@@ -51,6 +52,10 @@
     "./common/$built$": {
       "types": "./dist/common/index.d.ts",
       "default": "./dist/common/index.js"
+    },
+    "./cpu/$built$": {
+      "types": "./dist/cpu/index.d.ts",
+      "default": "./dist/cpu/index.js"
     },
     "./~internal/$built$": {
       "types": "./dist/internal.d.ts",
@@ -77,6 +82,10 @@
       "./common": {
         "types": "./dist/common/index.d.ts",
         "default": "./dist/common/index.js"
+      },
+      "./cpu": {
+        "types": "./dist/cpu/index.d.ts",
+        "default": "./dist/cpu/index.js"
       },
       "./~internal": {
         "types": "./dist/internal.d.ts",

@@ -1,6 +1,6 @@
 import { describe, expect, vi } from 'vitest';
 import { d, std, tgpu } from 'typegpu';
-import { glOptions, initWithGL } from '@typegpu/gl';
+import { glOptions, initWithGL, WebGLFallbackUnsupportedError } from '@typegpu/gl';
 import { resolveGlsl } from './utils/glslCompiler.ts';
 import { it } from './utils/extendedTest.ts';
 
@@ -324,5 +324,39 @@ describe('uniforms', () => {
     expect(names).toEqual(
       expect.arrayContaining(['light.direction', 'light.cell', 'light.basis', 'light.weights[0]']),
     );
+  });
+});
+
+describe('namespaces', () => {
+  it('forgets the names of a resolution that failed half-way', () => {
+    const Boid = d.struct({ pos: d.vec3f });
+    const scale = tgpu.const(d.f32, 2);
+    const makeBoid = tgpu.fn([], Boid)(() => {
+      'use gpu';
+      return Boid({ pos: d.vec3f(scale.$) });
+    });
+    const counter = tgpu.workgroupVar(d.atomic(d.u32));
+    const bump = tgpu.fn([], Boid)(() => {
+      'use gpu';
+      // Everything `makeBoid` needs is named and flattened before the atomic throws
+      const boid = makeBoid();
+      std.atomicAdd(counter.$, 1);
+      return boid;
+    });
+    const names = tgpu['~unstable'].namespace();
+
+    expect(() => tgpu.resolve([bump], { ...glOptions(), names })).toThrow(WebGLFallbackUnsupportedError);
+    // None of it was emitted, so all of it is declared, under its own names
+    expect(tgpu.resolve([makeBoid], { ...glOptions(), names })).toMatchInlineSnapshot(`
+      "const float scale = 2.0;
+
+      struct Boid {
+        vec3 pos;
+      };
+
+      Boid makeBoid() {
+        return Boid(vec3(scale));
+      }"
+    `);
   });
 });

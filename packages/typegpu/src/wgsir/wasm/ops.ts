@@ -271,8 +271,8 @@ export function builtin(
       return [length(d)];
     }
     case 'normalize': {
-      const length = ft(sqrt(dot(a, a)));
-      return a.map((x) => div(x, length));
+      const len = ft(length(a));
+      return a.map((x) => div(x, len));
     }
     case 'reflect': {
       const k = ft(mul(f(2), dot(a, b)));

@@ -1,7 +1,6 @@
 import { wgsir } from 'typegpu/~internal';
 import type { GlslFlattener } from './flattener.ts';
-import { Helper, unsupported } from './helper.ts';
-import { isDataTexture } from './storageTextures.ts';
+import { Helper, isDataTexture, unsupported } from './helper.ts';
 import {
   countLeadingZeros,
   countOneBits,

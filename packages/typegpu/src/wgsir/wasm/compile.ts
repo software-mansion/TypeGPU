@@ -356,9 +356,14 @@ export function compile(
   }
   function expr(e: ir.Expr, expected?: Scalar): Code[] {
     const t = basis(e[1], expected);
-    if (e[0] === ir.binaryKind || e[0] === ir.unaryKind) {
+    const source = ir.isVectorType(e[1]) ? e[1][1] : e[1];
+    if (source === ir.abstractInt || source === ir.abstractFloat) {
       const values = fold(e);
       if (values) return values.map((x) => constant(t, x));
+      // Unfolded integer operations must still precede conversion to float.
+      if (source === ir.abstractInt && floating(t)) {
+        return expr(e, ir.i32).map((v) => convert(v, ir.i32, t));
+      }
     }
     switch (e[0]) {
       case ir.literalKind:
@@ -371,7 +376,7 @@ export function compile(
         const [, , op, a, b] = e;
         const operand =
           ir.getScalarBasis(a[1]) ??
-          ir.getScalarBasis(b[1]) ??
+          (op === '<<' || op === '>>' ? t : ir.getScalarBasis(b[1])) ??
           (a[1] === ir.abstractFloat || b[1] === ir.abstractFloat
             ? ir.f32
             : t === ir.bool

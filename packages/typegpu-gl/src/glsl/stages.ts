@@ -14,8 +14,8 @@ import {
   type UniformInfo,
 } from './flattener.ts';
 import { analyzeMapKernel, lowerMapKernel, type MapKernel } from './mapKernel.ts';
+import { DATA_TEXTURE_WIDTH } from './helper.ts';
 import {
-  DATA_TEXTURE_WIDTH,
   lowerReadonlyStorage,
   type ArrayLengthInfo,
   type DataTextureInfo,
@@ -87,16 +87,18 @@ export const glslTarget: ShaderTarget = {
   flatten(input: wgsir.Module, state: FlattenState): FlattenResult {
     const { module } = lowerReadonlyStorage(input);
     const fl = new GlslFlattener(state);
-    const output = fl.beginOutput();
-    for (const root of module.roots) {
-      fl.nameOf(root);
-    }
-    // Like in WGSL, the template follows the declarations as is, and brings its own whitespace
-    const template = module.template ? fl.raw(module.template) : '';
-    return {
-      code: output.declarations.map((decl) => decl.code).join('\n\n') + template,
-      declarations: output.declarations,
-    };
+    return fl.run(() => {
+      const output = fl.beginOutput();
+      for (const root of module.roots) {
+        fl.nameOf(root);
+      }
+      // Like in WGSL, the template follows the declarations as is, and brings its own whitespace
+      const template = module.template ? fl.raw(module.template) : '';
+      return {
+        code: output.declarations.map((decl) => decl.code).join('\n\n') + template,
+        declarations: output.declarations,
+      };
+    });
   },
 };
 
@@ -116,44 +118,46 @@ export function flattenGlslStages(
   const { module, dataTextures, arrayLengths } = lowerReadonlyStorage(input);
   // `main` is the entry point of GLSL, and belongs to the function written below
   const fl = new GlslFlattener(state, ['main']);
-  const lowering = new StageLowering(fl);
+  return fl.run(() => {
+    const lowering = new StageLowering(fl);
 
-  let vertex: string | undefined;
-  let fragment: string | undefined;
-  for (const root of module.roots) {
-    // Entry functions written in WGSL are only recognizable once parsed
-    const fn = root[0] === wgsir.rawDeclKind ? fl.lowerDecl(root) : root;
-    if (fn[0] !== wgsir.fnKind) {
-      continue;
+    let vertex: string | undefined;
+    let fragment: string | undefined;
+    for (const root of module.roots) {
+      // Entry functions written in WGSL are only recognizable once parsed
+      const fn = root[0] === wgsir.rawDeclKind ? fl.lowerDecl(root) : root;
+      if (fn[0] !== wgsir.fnKind) {
+        continue;
+      }
+      if (fn[5].includes(wgsir.vertex)) {
+        vertex = lowering.stage(root, fn, 'vertex');
+      } else if (fn[5].includes(wgsir.fragment)) {
+        fragment = lowering.stage(root, fn, 'fragment');
+      } else if (fn[5].includes(wgsir.compute)) {
+        unsupported(
+          'compute shaders in render pipelines',
+          'WebGL 2 only has vertex and fragment shaders, map-style compute pipelines are run separately',
+        );
+      }
     }
-    if (fn[5].includes(wgsir.vertex)) {
-      vertex = lowering.stage(root, fn, 'vertex');
-    } else if (fn[5].includes(wgsir.fragment)) {
-      fragment = lowering.stage(root, fn, 'fragment');
-    } else if (fn[5].includes(wgsir.compute)) {
-      unsupported(
-        'compute shaders in render pipelines',
-        'WebGL 2 only has vertex and fragment shaders, map-style compute pipelines are run separately',
-      );
-    }
-  }
 
-  return {
-    vertex,
-    fragment,
-    manifest: {
-      uniforms: fl.uniforms,
-      textures: [...fl.textures.values()],
-      vertexInputs: lowering.vertexInputs,
-      fragmentOutputs: lowering.fragmentOutputs,
-      hasFlatVaryings: lowering.hasFlatVaryings,
-      targetHeightName: lowering.targetHeightName,
-      instanceBaseName: lowering.instanceBaseName,
-      vertexBaseName: lowering.vertexBaseName,
-      dataTextures,
-      arrayLengths,
-    },
-  };
+    return {
+      vertex,
+      fragment,
+      manifest: {
+        uniforms: fl.uniforms,
+        textures: [...fl.textures.values()],
+        vertexInputs: lowering.vertexInputs,
+        fragmentOutputs: lowering.fragmentOutputs,
+        hasFlatVaryings: lowering.hasFlatVaryings,
+        targetHeightName: lowering.targetHeightName,
+        instanceBaseName: lowering.instanceBaseName,
+        vertexBaseName: lowering.vertexBaseName,
+        dataTextures,
+        arrayLengths,
+      },
+    };
+  });
 }
 
 type Stage = 'vertex' | 'fragment';
@@ -181,7 +185,9 @@ const builtinInputs: Record<Stage, Record<string, string>> = {
  * the other, so depths (and `position.z` in the fragment stage) come out the same as in WebGPU.
  */
 function remapDepth(target: string): string {
-  return target === 'gl_Position' ? '  gl_Position.z = ((2.0 * gl_Position.z) - gl_Position.w);\n' : '';
+  return target === 'gl_Position'
+    ? '  gl_Position.z = ((2.0 * gl_Position.z) - gl_Position.w);\n'
+    : '';
 }
 
 const builtinOutputs: Record<Stage, Record<string, string>> = {
@@ -220,7 +226,9 @@ class StageLowering {
       () =>
         fl.inFunction(() => {
           // Inputs are separate parameters, named after the members of the input struct
-          const args = entry[3].map((param) => this.#input(stage, param[1], param[3], param[2], param[2]));
+          const args = entry[3].map((param) =>
+            this.#input(stage, param[1], param[3], param[2], param[2]),
+          );
           const call = `${entryName}(${args.join(', ')})`;
           const returnType = entry[1];
           if (returnType === wgsir.voidType) {
@@ -271,7 +279,10 @@ class StageLowering {
     if (builtin !== undefined && stage === 'fragment' && builtin[1] === 'position') {
       // GL counts rows from the bottom of the target, WebGPU from the top
       const height = fl.nameOf(
-        fl.helper('targetHeight', () => new Helper('targetHeight', (name) => `uniform float ${name};`)),
+        fl.helper(
+          'targetHeight',
+          () => new Helper('targetHeight', (name) => `uniform float ${name};`),
+        ),
       );
       this.targetHeightName = height;
       return `vec4(gl_FragCoord.x, (${height} - gl_FragCoord.y), gl_FragCoord.zw)`;
@@ -279,7 +290,10 @@ class StageLowering {
     if (builtin !== undefined && stage === 'vertex' && builtin[1] === 'instance_index') {
       // WebGL 2 has no base instance, the root sets the first instance of each draw
       const base = fl.nameOf(
-        fl.helper('instanceBase', () => new Helper('instanceBase', (name) => `uniform uint ${name};`)),
+        fl.helper(
+          'instanceBase',
+          () => new Helper('instanceBase', (name) => `uniform uint ${name};`),
+        ),
       );
       this.instanceBaseName = base;
       return `(uint(gl_InstanceID) + ${base})`;
@@ -305,7 +319,13 @@ class StageLowering {
       const index = location[1];
       if (stage === 'vertex') {
         const name = fl.reserveGlobal(`_in_${hint}`);
-        fl.nameOf(new Helper(name, () => `layout(location=${index}) in ${fl.declarator(type, name)};`, name));
+        fl.nameOf(
+          new Helper(
+            name,
+            () => `layout(location=${index}) in ${fl.declarator(type, name)};`,
+            name,
+          ),
+        );
         this.vertexInputs.push({ location: index, name, type, key });
         return name;
       }
@@ -314,7 +334,9 @@ class StageLowering {
 
     // A struct of inputs is put together from its members
     const struct =
-      typeof type === 'object' && type[0] === wgsir.structKind ? (type as wgsir.StructTypeNode) : undefined;
+      typeof type === 'object' && type[0] === wgsir.structKind
+        ? (type as wgsir.StructTypeNode)
+        : undefined;
     if (struct === undefined) {
       throw new Error(`Internal error, an entry function input without a location or a builtin.`);
     }
@@ -340,7 +362,9 @@ class StageLowering {
         unsupported(`the '${builtin[1]}' builtin as a ${stage} output`);
       }
       if (output === 'gl_Position' && attributes.includes(wgsir.invariant)) {
-        fl.nameOf(fl.helper('invariant', () => new Helper('invariant', () => 'invariant gl_Position;', '')));
+        fl.nameOf(
+          fl.helper('invariant', () => new Helper('invariant', () => 'invariant gl_Position;', '')),
+        );
       }
       return output;
     }
@@ -354,7 +378,9 @@ class StageLowering {
       return this.#varying(stage, index, type, attributes, hint);
     }
     const name = fl.reserveGlobal('_fragColor');
-    fl.nameOf(new Helper(name, () => `layout(location=${index}) out ${fl.declarator(type, name)};`, name));
+    fl.nameOf(
+      new Helper(name, () => `layout(location=${index}) out ${fl.declarator(type, name)};`, name),
+    );
     this.fragmentOutputs.push({ location: index, name, type, key });
     return name;
   }
@@ -377,7 +403,9 @@ class StageLowering {
     }
     const { name, qualifier } = varying;
     const direction = stage === 'vertex' ? 'out' : 'in';
-    fl.nameOf(new Helper(name, () => `${qualifier}${direction} ${fl.declarator(type, name)};`, name));
+    fl.nameOf(
+      new Helper(name, () => `${qualifier}${direction} ${fl.declarator(type, name)};`, name),
+    );
     return name;
   }
 
@@ -429,50 +457,52 @@ export function flattenGlslMapKernel(
   state: FlattenState = createFlattenState('strict'),
 ): GlslMapKernel {
   const fl = new GlslFlattener(state, ['main']);
-  let entry: wgsir.FnDecl | undefined;
-  for (const root of input.roots) {
-    const fn = root[0] === wgsir.rawDeclKind ? fl.lowerDecl(root) : root;
-    if (fn[0] === wgsir.fnKind && fn[5].includes(wgsir.compute)) {
-      entry = fn;
+  return fl.run(() => {
+    let entry: wgsir.FnDecl | undefined;
+    for (const root of input.roots) {
+      const fn = root[0] === wgsir.rawDeclKind ? fl.lowerDecl(root) : root;
+      if (fn[0] === wgsir.fnKind && fn[5].includes(wgsir.compute)) {
+        entry = fn;
+      }
     }
-  }
-  if (entry === undefined) {
-    throw new Error('Internal error, a compute pipeline without a compute entry function.');
-  }
-  const kernel = analyzeMapKernel(entry);
-  const lowered = lowerMapKernel(input, kernel);
-  const { module, dataTextures, arrayLengths } = lowerReadonlyStorage(lowered.module);
+    if (entry === undefined) {
+      throw new Error('Internal error, a compute pipeline without a compute entry function.');
+    }
+    const kernel = analyzeMapKernel(entry);
+    const lowered = lowerMapKernel(input, kernel);
+    const { module, dataTextures, arrayLengths } = lowerReadonlyStorage(lowered.module);
 
-  const output = fl.beginOutput();
-  const main = module.roots[0] as wgsir.GlobalDecl;
-  const helper = new Helper(
-    'main',
-    () => {
-      const mapMain = fl.nameOf(main);
-      const color = fl.reserveGlobal('_texel');
-      fl.nameOf(new Helper(color, () => `layout(location=0) out uvec4 ${color};`, color));
-      const shift = Math.log2(DATA_TEXTURE_WIDTH);
-      return `void main() {\n  ${color} = ${mapMain}(((uint(gl_FragCoord.y) << ${shift}u) + uint(gl_FragCoord.x)));\n}`;
-    },
-    'main',
-  );
-  fl.nameOf(helper);
-  const invocationCountName = fl.uniforms.find((u) => u.node === lowered.invocationCount)?.name;
+    const output = fl.beginOutput();
+    const main = module.roots[0] as wgsir.GlobalDecl;
+    const helper = new Helper(
+      'main',
+      () => {
+        const mapMain = fl.nameOf(main);
+        const color = fl.reserveGlobal('_texel');
+        fl.nameOf(new Helper(color, () => `layout(location=0) out uvec4 ${color};`, color));
+        const shift = Math.log2(DATA_TEXTURE_WIDTH);
+        return `void main() {\n  ${color} = ${mapMain}(((uint(gl_FragCoord.y) << ${shift}u) + uint(gl_FragCoord.x)));\n}`;
+      },
+      'main',
+    );
+    fl.nameOf(helper);
+    const invocationCountName = fl.uniforms.find((u) => u.node === lowered.invocationCount)?.name;
 
-  return {
-    vertex: FULLSCREEN_VERTEX,
-    fragment: `${GLSL_HEADER}${output.declarations.map((decl) => decl.code).join('\n\n')}`,
-    manifest: {
-      uniforms: fl.uniforms,
-      textures: [...fl.textures.values()],
-      vertexInputs: [],
-      fragmentOutputs: [],
-      hasFlatVaryings: false,
-      dataTextures,
-      arrayLengths,
-    },
-    kernel,
-    previous: lowered.previous,
-    invocationCountName,
-  };
+    return {
+      vertex: FULLSCREEN_VERTEX,
+      fragment: `${GLSL_HEADER}${output.declarations.map((decl) => decl.code).join('\n\n')}`,
+      manifest: {
+        uniforms: fl.uniforms,
+        textures: [...fl.textures.values()],
+        vertexInputs: [],
+        fragmentOutputs: [],
+        hasFlatVaryings: false,
+        dataTextures,
+        arrayLengths,
+      },
+      kernel,
+      previous: lowered.previous,
+      invocationCountName,
+    };
+  });
 }

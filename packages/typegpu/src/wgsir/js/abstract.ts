@@ -32,31 +32,49 @@ export function abstractArithmetic() {
         const [, , op, left, right] = e;
         const a = fold(left);
         // The shift count is a concrete u32 even for an abstract result.
-        const b = (op === '<<' || op === '>>') && right[0] === ir.literalKind
-          ? [Number(ir.literalValue(right))]
-          : fold(right);
+        const b =
+          (op === '<<' || op === '>>') && right[0] === ir.literalKind
+            ? [Number(ir.literalValue(right))]
+            : fold(right);
         if (!a || !b) return;
-        const result = [];
+        const result: number[] = [];
         for (let j = 0; j < Math.max(a.length, b.length); j++) {
-          const x = a[j % a.length]!;
-          const y = b[j % b.length]!;
-          switch (op) {
-            case '+': result.push(x + y); break;
-            case '-': result.push(x - y); break;
-            case '*': result.push(x * y); break;
-            case '/': result.push(type === ir.abstractInt ? Math.trunc(x / y) : x / y); break;
-            case '%': result.push(type === ir.abstractInt ? x % y : x - y * Math.trunc(x / y)); break;
-            case '<<': result.push(x * 2 ** y); break;
-            case '>>': result.push(Math.floor(x / 2 ** y)); break;
-            case '&': result.push(Number(BigInt(x) & BigInt(y))); break;
-            case '|': result.push(Number(BigInt(x) | BigInt(y))); break;
-            case '^': result.push(Number(BigInt(x) ^ BigInt(y))); break;
-            default: return;
-          }
+          const x = a[a.length === 1 ? 0 : j];
+          const y = b[b.length === 1 ? 0 : j];
+          if (x === undefined || y === undefined) return;
+          const value = calculate(op, x, y, type === ir.abstractInt);
+          if (value === undefined) return;
+          result.push(value);
         }
         return result;
       }
     }
   }
   return fold;
+}
+
+function calculate(op: ir.BinaryOperator, x: number, y: number, integer: boolean) {
+  switch (op) {
+    case '+':
+      return x + y;
+    case '-':
+      return x - y;
+    case '*':
+      return x * y;
+    case '/':
+      return integer ? Math.trunc(x / y) : x / y;
+    case '%':
+      return integer ? x % y : x - y * Math.trunc(x / y);
+    // JS bitwise operators on numbers would narrow AbstractInt to 32 bits.
+    case '<<':
+      return x * 2 ** y;
+    case '>>':
+      return Math.floor(x / 2 ** y);
+    case '&':
+      return Number(BigInt(x) & BigInt(y));
+    case '|':
+      return Number(BigInt(x) | BigInt(y));
+    case '^':
+      return Number(BigInt(x) ^ BigInt(y));
+  }
 }

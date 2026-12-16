@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lowerRaw } from '../../src/wgsir/parseWgsl.ts';
+import { lowerRaw, parseWgsl } from '../../src/wgsir/parseWgsl.ts';
 import * as ir from '../../src/wgsir/index.ts';
 import {
   flattenWasm,
@@ -588,6 +588,28 @@ describe('Wasm builtins', () => {
     expect(evaluate(builtin(f32, name, lit(x, f32)))).toBeCloseTo(y, 5);
   });
 
+  it('uses absolute value for scalar lengths and distances without squaring', () => {
+    expect(evaluate(builtin(f32, 'length', lit(-(2 ** -149), f32)))).toBe(2 ** -149);
+    expect(evaluate(builtin(f32, 'distance', lit(0, f32), lit(2 ** 100, f32)))).toBe(2 ** 100);
+  });
+
+  it('materializes abstract arithmetic only after evaluating the expression', () => {
+    const module = parseWgsl(`
+      fn test() -> vec4f {
+        const x = vec2(5, -3) / vec2(2);
+        return vec4f(x, 16777217.0 - 16777216.0, f32((~3) & 7));
+      }
+    `);
+    expect(instantiateWasm(module).exports.test!()).toEqual([2, -1, 1, 4]);
+  });
+
+  it('uses integer opcodes for abstract builtin results and signed shifts', () => {
+    const module = parseWgsl(`
+      fn test() -> vec2f { return vec2f(min(3, 5) / 2, (-4) >> (1u + 0u)); }
+    `);
+    expect(instantiateWasm(module).exports.test!()).toEqual([1, -2]);
+  });
+
   it('compares vector and scalar builtin results with JS references', () => {
     const a = make(v3, lit(1), lit(2), lit(2)),
       b = make(v3, lit(0), lit(1), lit(0));
@@ -725,6 +747,10 @@ it('handles multi-field numeric builtins and signed packed integer dot products'
     ],
   ];
   expect(evaluate(builtin(parts, 'frexp', x))).toEqual({ fract: [-0.9375, 0.5], exp: [3, -148] });
+  expect(evaluate(builtin(parts, 'frexp', make(v2, lit(Infinity, f32), lit(NaN, f32))))).toEqual({
+    fract: [Infinity, NaN],
+    exp: [0, 0],
+  });
   expect(evaluate(builtin(f32, 'ldexp', lit(0.5, f32), lit(-148)))).toBe(2 ** -149);
   expect(evaluate(builtin(f32, 'ldexp', lit(-0.75, f32), lit(3)))).toBe(-6);
   const split: T = [
@@ -739,6 +765,7 @@ it('handles multi-field numeric builtins and signed packed integer dot products'
     ],
   ];
   expect(evaluate(builtin(split, 'modf', lit(-3.75, f32)))).toEqual({ fract: -0.75, whole: -3 });
+  expect(evaluate(builtin(split, 'modf', lit(-1, f32)))).toEqual({ fract: 0, whole: -1 });
   expect(evaluate(builtin(i32, 'dot4I8Packed', lit(0x0102ff00, u32), lit(0x01020304, u32)))).toBe(
     2,
   );

@@ -8,7 +8,7 @@ import {
 } from 'typegpu';
 import { getName, setName, wgsir } from 'typegpu/~internal';
 import { WebGLFallbackUnsupportedError } from './errors.ts';
-import { DATA_TEXTURE_WIDTH } from './glsl/storageTextures.ts';
+import { DATA_TEXTURE_WIDTH } from './glsl/helper.ts';
 
 type Usage = 'uniform' | 'storage' | 'vertex' | 'index' | 'indirect';
 

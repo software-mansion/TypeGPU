@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { d, std, tgpu, unstable_compileToJs as compileToJs } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
+import { unstable_compileToJs as compileToJs } from 'typegpu/cpu';
 import { cpuCases } from './utils/cpuCases.ts';
 
 describe('compileToJs, compared with calling the function directly', () => {

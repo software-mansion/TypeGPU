@@ -243,9 +243,10 @@ export function flattenJs(input: ir.Module, options: JsOptions = {}) {
           // Trap before a dynamic index can select the last scalarized lane
           // or address a neighboring field of the same buffer.
           if (typeof i !== 'number' || !shape.count) {
-            const limit = !shape.count && base.kind === 'buffer'
-              ? `Math.floor((${base.name}.byteLength - ${base.offset}) / ${shape.stride})`
-              : shape.count;
+            const limit =
+              !shape.count && base.kind === 'buffer'
+                ? `Math.floor((${base.name}.byteLength - ${base.offset}) / ${shape.stride})`
+                : shape.count;
             emit(`if (${i} < 0 || ${i} >= ${limit}) throw new RangeError("Index out of bounds");`);
           }
           return index(base, shape, i);

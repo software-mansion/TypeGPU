@@ -522,6 +522,22 @@ describe('JS builtins', () => {
     expect(flattenJs(mod(fn('empty', [], voidType))).code).not.toContain('$round');
   });
 
+  it('rounds angle factors and the unfused fma product to f32', () => {
+    expect(value(builtin(f32, 'degrees', f(9)))).toBe(Math.fround(9 * Math.fround(180 / Math.PI)));
+    expect(value(builtin(f32, 'radians', f(27)))).toBe(
+      Math.fround(27 * Math.fround(Math.PI / 180)),
+    );
+    expect(value(builtin(f32, 'fma', f(4097), f(4097), f(-16785408)))).toBe(0);
+  });
+
+  it('matches Wasm for signed zero and non-finite numeric inputs', () => {
+    expect(value(builtin(f32, 'round', f(-0.5)))).toBe(-0);
+    expect(value(builtin(f32, 'sign', f(-0)))).toBe(0);
+    expect(value(builtin(f32, 'sign', f(NaN)))).toBe(0);
+    expect(value(make(bool, f(NaN)))).toBe(true);
+    expect(value(builtin(f32, 'ldexp', f(-0), lit(2147483647)))).toBe(-0);
+  });
+
   it('supports intrinsic result structs', () => {
     const pair = (key: string, t: ir.TypeNode): ir.TypeNode => [
       ir.intrinsicTypeKind,
@@ -541,6 +557,10 @@ describe('JS builtins', () => {
     expect(value(builtin(pair('exp', [ir.vec2Kind, i32]), 'frexp', vec(12, -0.25)))).toEqual({
       fract: [0.75, -0.5],
       exp: [4, -1],
+    });
+    expect(value(builtin(pair('exp', [ir.vec2Kind, i32]), 'frexp', vec(Infinity, NaN)))).toEqual({
+      fract: [Infinity, NaN],
+      exp: [0, 0],
     });
   });
 
@@ -623,6 +643,23 @@ it('indexes a storage pointer passed to a parsed helper, including arrayLength',
   const data = new Int32Array([1, 2, 3]);
   compileJs(parsed, { buffers: { data } }).functions.main!();
   expect([...data]).toEqual([1, 2, 8]);
+});
+
+it('traps out-of-bounds indices before reading or writing a different element', () => {
+  const { functions } = compileJs(
+    parseWgsl(`
+    fn read(i: i32) -> i32 { return vec2i(1, 2)[i]; }
+    fn write(i: i32) { var a: array<i32, 70>; a[i] = 1; }
+  `),
+  );
+  expect(() => functions.read!(-1)).toThrow(RangeError);
+  expect(() => functions.write!(70)).toThrow(RangeError);
+  expect(functions.read!(1)).toBe(2);
+});
+
+it('keeps abstract shifts wider than 32 bits until conversion', () => {
+  const module = parseWgsl('fn test() -> f32 { return f32(1 << 32u); }');
+  expect(compileJs(module).functions.test!()).toBe(2 ** 32);
 });
 
 it('preserves index evaluation order when a compound assignment calls a function', () => {

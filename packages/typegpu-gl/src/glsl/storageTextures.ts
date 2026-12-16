@@ -1,6 +1,6 @@
 import { wgsir } from 'typegpu/~internal';
 import { alignOf, roundUp, sizeOf } from './flattener.ts';
-import { unsupported } from './helper.ts';
+import { DATA_TEXTURE_ATTRIBUTE, DATA_TEXTURE_WIDTH, unsupported } from './helper.ts';
 
 /**
  * Read-only storage buffers as data textures.
@@ -21,12 +21,7 @@ import { unsupported } from './helper.ts';
  * much easier on the tree than while printing it.
  */
 
-/** Texels per row of a data texture. A power of two, so the shader splits indices with masks. */
-export const DATA_TEXTURE_WIDTH = 1024;
 const WIDTH_BITS = Math.log2(DATA_TEXTURE_WIDTH);
-
-/** Marks the texture variable of a data texture (no Y flip, no sampler) */
-export const DATA_TEXTURE_ATTRIBUTE = 'webgl_data_texture';
 
 export interface DataTextureInfo {
   /** The storage buffer variable the texture stands in for */
@@ -47,15 +42,6 @@ export interface LoweredStorage {
   readonly module: wgsir.Module;
   readonly dataTextures: readonly DataTextureInfo[];
   readonly arrayLengths: readonly ArrayLengthInfo[];
-}
-
-export function isDataTexture(decl: wgsir.Expr): boolean {
-  return (
-    decl[0] === wgsir.globalVarKind &&
-    (decl as wgsir.GlobalVarDecl)[6].some(
-      (a) => typeof a === 'object' && a[0] === wgsir.attributeKind && a[1] === DATA_TEXTURE_ATTRIBUTE,
-    )
-  );
 }
 
 type Node = unknown;

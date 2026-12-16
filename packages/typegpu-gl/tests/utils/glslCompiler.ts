@@ -4,7 +4,8 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect } from 'vitest';
 import { resolveGlsl as resolveGlslImpl, type GlslStages } from '../../src/index.ts';
-import { GLSL_HEADER } from '../../src/glsl/stages.ts';
+import { resolveGlslMapKernel as resolveGlslMapKernelImpl } from '../../src/glOptions.ts';
+import { GLSL_HEADER, type GlslMapKernel } from '../../src/glsl/stages.ts';
 
 /**
  * Every piece of GLSL the tests produce is compiled (and pairs of stages linked) by a real
@@ -48,6 +49,12 @@ export function resolveGlsl(...args: Parameters<typeof resolveGlslImpl>): GlslSt
   const stages = resolveGlslImpl(...args);
   recordStages(stages.vertex, stages.fragment);
   return stages;
+}
+
+export function resolveGlslMapKernel(...args: Parameters<typeof resolveGlslMapKernelImpl>): GlslMapKernel {
+  const kernel = resolveGlslMapKernelImpl(...args);
+  recordStages(kernel.vertex, kernel.fragment);
+  return kernel;
 }
 
 /** The headless shell that Playwright installs, or one given through `CHROME_HEADLESS_SHELL` */

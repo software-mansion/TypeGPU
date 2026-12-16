@@ -151,8 +151,14 @@ export class GlslFlattener {
   readonly #reserved: ReadonlySet<string>;
   #output = new Output();
 
-  /** Names of the declarations reached by this flattener */
+  /**
+   * Names of the declarations reached by this flattener. They only go to `state.names` once the
+   * whole flattening succeeded (see {@link run}), so a flattening that throws half-way doesn't
+   * leave `state` claiming declarations were emitted that the caller never got.
+   */
   readonly #names = new Map<Decl, string>();
+  /** Names this flattener added to `state.takenGlobalNames`, given back if it fails */
+  readonly #takenNames: string[] = [];
   /** Flattened declarations, with the declarations they reached in the order they reached them */
   readonly #flattened = new Map<Decl, { name: string; code: string; deps: Decl[] }>();
   readonly #depStack: Decl[][] = [];
@@ -177,6 +183,40 @@ export class GlslFlattener {
   constructor(state: FlattenState, reserved: Iterable<string> = []) {
     this.#state = state;
     this.#reserved = new Set(reserved);
+  }
+
+  /**
+   * Runs a flattening. If it succeeds, the names of what it emitted are recorded in `state`, for
+   * later flattenings into the same namespace. If it throws, the global names it took are given
+   * back, so flattening again (e.g. after fixing what made it throw) gives the same names as a
+   * first attempt would have, like the WGSL flattener does.
+   */
+  run<T>(flatten: () => T): T {
+    let result: T;
+    try {
+      result = flatten();
+    } catch (error) {
+      const taken = this.#state.takenGlobalNames;
+      for (const name of this.#takenNames) {
+        taken.delete(name);
+      }
+      this.#takenNames.length = 0;
+      throw error;
+    }
+    const names = this.#state.names;
+    for (const [decl, name] of this.#names) {
+      names.set(decl, name);
+    }
+    return result;
+  }
+
+  #takeGlobal(name: string): void {
+    const taken = this.#state.takenGlobalNames;
+    // Names spelled out by raw code may have been taken by an earlier flattening already
+    if (!taken.has(name)) {
+      taken.add(name);
+      this.#takenNames.push(name);
+    }
   }
 
   /** Starts emitting declarations into a new output, and returns it */
@@ -257,7 +297,7 @@ export class GlslFlattener {
   /** A global name that's taken from the start, e.g. the inputs and outputs of a stage */
   reserveGlobal(hint: string): string {
     const name = this.#uniqueName(hint, false);
-    this.#state.takenGlobalNames.add(name);
+    this.#takeGlobal(name);
     return name;
   }
 
@@ -324,7 +364,6 @@ export class GlslFlattener {
     this.#depStack.pop();
 
     this.#flattened.set(decl, { name, code, deps });
-    this.#state.names.set(decl, name);
     this.#output.emitted.add(decl);
     if (code !== '') {
       this.#output.declarations.push({ name: name === '' ? undefined : name, code });
@@ -371,7 +410,7 @@ export class GlslFlattener {
           if (!decl[3].includes(decl)) {
             const fixed = (lowered as { 2?: unknown })[2];
             if (typeof fixed === 'string') {
-              this.#state.takenGlobalNames.add(fixed);
+              this.#takeGlobal(fixed);
               return fixed;
             }
             return '';
@@ -388,7 +427,7 @@ export class GlslFlattener {
       }
     }
     const name = this.#uniqueName(hint, false);
-    this.#state.takenGlobalNames.add(name);
+    this.#takeGlobal(name);
     return name;
   }
 

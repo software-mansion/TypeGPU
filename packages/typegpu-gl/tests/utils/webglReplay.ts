@@ -113,14 +113,11 @@ export interface BufferContents<T> {
 }
 
 /** The parts of a WebGL root's buffer (or a view of it) that are read back */
-interface DataTextureOwner<T> {
-  readonly buffer?: DataTextureOwner<T>;
+interface DataTextureOwner {
+  readonly buffer?: DataTextureOwner;
   readonly dataType: d.AnyWgslData;
   readonly dataTexture?: unknown;
   readonly dataTextureSize?: readonly [number, number];
-  readonly arrayBuffer?: ArrayBuffer;
-  /** For inference only */
-  readonly read?: () => Promise<T>;
 }
 
 export interface ReplayResult {
@@ -139,7 +136,7 @@ export interface Replay {
    * Reads a storage buffer back from its data texture, as it is at this point of the recording
    * (`buffer.read()` would read back too, but the recording can't answer `readPixels`)
    */
-  readBuffer<T>(buffer: DataTextureOwner<T>): BufferContents<T>;
+  readBuffer<T>(buffer: { read(): Promise<T> }): BufferContents<T>;
   /** Replays everything recorded so far, and fills in the pixels read */
   run(): ReplayResult;
 }
@@ -302,7 +299,8 @@ export function createReplay({ width = 1, height = 1 } = {}): Replay {
       return pendingRead(texture.width, texture.height, texture.needsYFlipWhenSampling, float);
     },
 
-    readBuffer<T>(target: DataTextureOwner<T>) {
+    readBuffer<T>(view: { read(): Promise<T> }) {
+      const target = view as unknown as DataTextureOwner;
       const buffer = target.buffer ?? target;
       if (buffer.dataTexture === undefined || buffer.dataTextureSize === undefined) {
         throw new Error('Only buffers made by the WebGL root, read on the GPU before, can be read back.');

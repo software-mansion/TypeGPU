@@ -1,3 +1,4 @@
+import { wgsir } from 'typegpu/~internal';
 import { WebGLFallbackUnsupportedError } from '../errors.ts';
 import type { GlslFlattener } from './flattener.ts';
 
@@ -21,4 +22,22 @@ export class Helper {
 
 export function unsupported(construct: string, reason?: string): never {
   throw new WebGLFallbackUnsupportedError(construct, reason);
+}
+
+/**
+ * Texels per row of the data textures that storage buffers are read through (see
+ * `storageTextures.ts`). A power of two, so the shader splits indices with masks.
+ */
+export const DATA_TEXTURE_WIDTH = 1024;
+
+/** Marks the texture variable of a data texture (no Y flip, no sampler) */
+export const DATA_TEXTURE_ATTRIBUTE = 'webgl_data_texture';
+
+export function isDataTexture(decl: wgsir.Expr): boolean {
+  return (
+    decl[0] === wgsir.globalVarKind &&
+    (decl as wgsir.GlobalVarDecl)[6].some(
+      (a) => typeof a === 'object' && a[0] === wgsir.attributeKind && a[1] === DATA_TEXTURE_ATTRIBUTE,
+    )
+  );
 }

@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { d, std, tgpu } from 'typegpu';
 import {
-  d,
-  std,
-  tgpu,
   unstable_compileToJs as compileToJs,
   unstable_compileToWasm as compileToWasm,
-} from 'typegpu';
+} from 'typegpu/cpu';
 import { cpuCases, expectClose } from './utils/cpuCases.ts';
 
 describe.each([false, true])(

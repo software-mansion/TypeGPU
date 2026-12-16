@@ -122,6 +122,10 @@ export const sandboxModulesAtom = atom(
         import: { reroute: 'typegpu/src/std/index.ts' },
         typeDef: { reroute: 'typegpu/src/std/index.ts' },
       },
+      'typegpu/cpu': {
+        import: { reroute: 'typegpu/src/cpu/index.ts' },
+        typeDef: { reroute: 'typegpu/src/cpu/index.ts' },
+      },
 
       // Three.js, for examples of @typegpu/three
       three: {
