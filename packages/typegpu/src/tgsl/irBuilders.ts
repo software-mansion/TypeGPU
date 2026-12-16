@@ -1,4 +1,4 @@
-import type { Snippet } from '../data/snippet.ts';
+import { isResolved, type Snippet } from '../data/snippet.ts';
 import { typeNodeOf } from '../data/wgsirNode.ts';
 import type { BaseData } from '../data/wgslTypes.ts';
 import type { ResolutionCtx } from '../types.ts';
@@ -14,7 +14,10 @@ import * as wgsir from '../wgsir/index.ts';
  * The IR expression that `snippet` evaluates to.
  */
 export function exprOf(ctx: ResolutionCtx, snippet: Snippet): wgsir.Expr {
-  return ctx.resolveSnippet(snippet).value as wgsir.Expr;
+  // Same node as `ctx.resolveSnippet(snippet).value`, without wrapping it in another snippet
+  return (
+    isResolved(snippet) ? snippet.value : ctx.resolve(snippet.value, snippet.dataType).value
+  ) as wgsir.Expr;
 }
 
 function exprsOf(ctx: ResolutionCtx, snippets: readonly (Snippet | undefined)[]): wgsir.Expr[] {
@@ -22,7 +25,7 @@ function exprsOf(ctx: ResolutionCtx, snippets: readonly (Snippet | undefined)[])
   for (const snippet of snippets) {
     // Omitted optional arguments are skipped
     if (snippet !== undefined) {
-      result.push(ctx.resolveSnippet(snippet).value as wgsir.Expr);
+      result.push(exprOf(ctx, snippet));
     }
   }
   return result;
