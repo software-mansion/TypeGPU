@@ -48,6 +48,7 @@ import type { TgpuBindGroupLayout, TgpuLayoutEntry } from './tgpuBindGroupLayout
 import type { WgslEnableExtension } from './wgslExtensions.ts';
 import type { Infer } from './shared/repr.ts';
 import type { ShaderGenerator } from './tgsl/shaderGenerator.ts';
+import type { Namespace } from './core/resolve/namespace.ts';
 import type { StorageFlag } from './extension.ts';
 import type { TgpuBufferBinding } from './core/buffer/bufferBinding.ts';
 import type { ShelllessRepository } from './tgsl/shellless.ts';
@@ -199,9 +200,9 @@ export interface ItemStateStack {
  * This is the default mode, where resources are acted upon
  * by code either:
  * - Not wrapped inside any of our execution-altering APIs
- * like tgpu.resolve or tgpu.simulate.
+ *   like tgpu.resolve.
  * - Inside tgpu.lazy definitions, where we're taking a break
- *   from codegen/simulation to create resources on-demand.
+ *   from codegen to create resources on-demand.
  *
  * ```ts
  * const count = tgpu.privateVar(d.f32);
@@ -223,26 +224,8 @@ export interface ItemStateStack {
  * // The following is running in `codegen` mode
  * console.log(foo()); // Prints `foo_0()`
  * ```
- *
- * ## Simulate mode
- * Callbacks passed to `tgpu.simulate()` are executed in this mode. Each 'simulation'
- * is isolated, and does not share state with other simulations (even nested ones).
- * Variables and buffers can be accessed and mutated directly, and their state
- * is returned at the end of the simulation.
- *
- * ```ts
- * const var = tgpu.privateVar(d.f32, 0);
- *
- * const result = tgpu.simulate(() => {
- *   // This is running in `simulate` mode
- *   var.$ += 1; // Direct access is legal
- *   return var.$; // Returns 1
- * });
- *
- * console.log(result.value); // Prints 1
- * ```
  */
-export type ExecMode = 'normal' | 'codegen' | 'simulate';
+export type ExecMode = 'normal' | 'codegen';
 
 export class NormalState {
   readonly type = 'normal' as const;
@@ -252,27 +235,7 @@ export class CodegenState {
   readonly type = 'codegen' as const;
 }
 
-export class SimulationState {
-  readonly type = 'simulate' as const;
-  readonly buffers: Map<TgpuBuffer<BaseData>, unknown>;
-  readonly vars: {
-    private: Map<TgpuVar, unknown>;
-    workgroup: Map<TgpuVar, unknown>;
-  };
-
-  constructor(
-    buffers: Map<TgpuBuffer<BaseData>, unknown>,
-    vars: {
-      private: Map<TgpuVar, unknown>;
-      workgroup: Map<TgpuVar, unknown>;
-    },
-  ) {
-    this.buffers = buffers;
-    this.vars = vars;
-  }
-}
-
-export type ExecState = NormalState | CodegenState | SimulationState;
+export type ExecState = NormalState | CodegenState;
 
 /**
  * Passed into each resolvable item. All items in a tree share a resolution ctx,
@@ -288,6 +251,10 @@ export interface ResolutionCtx {
   readonly mode: ExecState;
   readonly enableExtensions: WgslEnableExtension[] | undefined;
   readonly gen: ShaderGenerator;
+  /**
+   * The namespace this resolution memoizes items and takes identifiers in.
+   */
+  readonly namespace: Namespace;
 
   /**
    * Used by `typedExpression` to signal downstream

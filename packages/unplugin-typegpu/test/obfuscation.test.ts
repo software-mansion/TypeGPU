@@ -350,7 +350,7 @@ describe('obfuscate', () => {
       [
         "a",
         [
-          109,
+          110,
           "b",
           [
             1,
@@ -383,7 +383,7 @@ describe('obfuscate', () => {
       [
         "a",
         [
-          108,
+          109,
           [
             [
               "prop",
@@ -411,7 +411,7 @@ describe('obfuscate', () => {
       [
         "a",
         [
-          108,
+          109,
           [
             [
               "prop",

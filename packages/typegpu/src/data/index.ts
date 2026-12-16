@@ -231,11 +231,4 @@ export type {
   BuiltinWorkgroupId,
   BuiltinWorkgroupIndex,
 } from '../builtin.ts';
-export type {
-  Infer,
-  InferGPU,
-  InferInput,
-  InferPartial,
-  InferPatch,
-  MemIdentity,
-} from '../shared/repr.ts';
+export type { Infer, InferGPU, InferInput, InferPatch, MemIdentity } from '../shared/repr.ts';

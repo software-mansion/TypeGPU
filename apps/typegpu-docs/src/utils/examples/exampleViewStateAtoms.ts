@@ -24,3 +24,5 @@ export const exampleFullscreenAtom = atomWithSearchParams('full', false, {
 });
 
 export const tsoverUsedAtom = atomWithStorage('tsover-used', true, undefined, storageOptions);
+
+export const gpuProfilerAtom = atomWithStorage('gpu-profiler', false, undefined, storageOptions);

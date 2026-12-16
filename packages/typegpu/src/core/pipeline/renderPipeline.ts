@@ -634,8 +634,8 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
 
   withTimestampWrites(options: {
     querySet: TgpuQuerySet<'timestamp'> | GPUQuerySet;
-    beginningOfPassWriteIndex?: number;
-    endOfPassWriteIndex?: number;
+    beginningOfPassWriteIndex?: number | undefined;
+    endOfPassWriteIndex?: number | undefined;
   }): this {
     const internals = this[$internal];
 

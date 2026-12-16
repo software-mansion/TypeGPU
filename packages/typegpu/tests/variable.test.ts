@@ -127,7 +127,7 @@ var<private> x: array<s, 2> = array<s, 2>(s(1u, vec2i(2, 3)), s(4u, vec2i(5, 6))
   it('should throw an error when trying to access variable outside of a function', () => {
     const x = tgpu.privateVar(d.u32, 2);
     expect(() => x.$).toThrowErrorMatchingInlineSnapshot(
-      `[Error: TypeGPU variables are inaccessible during normal JS execution. If you wanted to simulate GPU behavior, try \`tgpu.simulate()\`]`,
+      `[Error: TypeGPU variables are inaccessible during normal JS execution]`,
     );
   });
 
@@ -141,36 +141,7 @@ var<private> x: array<s, 2> = array<s, 2>(s(1u, vec2i(2, 3)), s(4u, vec2i(5, 6))
     });
     expect(() => foo()).toThrowErrorMatchingInlineSnapshot(`
       [Error: Execution of the following tree failed:
-      - fn:foo: Cannot access variable 'x'. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation]
+      - fn:foo: Cannot access variable 'x'. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call]
     `);
-  });
-
-  describe('simulate mode', () => {
-    it('simulates variable incrementing', () => {
-      const counter = tgpu.privateVar(d.f32, 0);
-
-      const result = tgpu['~unstable'].simulate(() => {
-        counter.$ += 1;
-        counter.$ += 2;
-        counter.$ += 3;
-        return counter.$;
-      });
-
-      expect(result.value).toEqual(6);
-    });
-
-    it('does not keep state between simulations', () => {
-      const counter = tgpu.privateVar(d.f32, 0);
-
-      const fn = () => ++counter.$;
-
-      const result1 = tgpu['~unstable'].simulate(fn);
-      const result2 = tgpu['~unstable'].simulate(fn);
-      const result3 = tgpu['~unstable'].simulate(fn);
-
-      expect(result1.value).toEqual(1);
-      expect(result2.value).toEqual(1);
-      expect(result3.value).toEqual(1);
-    });
   });
 });

@@ -1,6 +1,7 @@
 import type { TgpuBuffer } from './core/buffer/buffer.ts';
 import type { TgpuSlot } from './core/slot/slotTypes.ts';
 import type { TgpuVertexLayout } from './core/vertexLayout/vertexLayout.ts';
+import { UnknownData } from './data/dataTypes.ts';
 import type { BaseData } from './data/wgslTypes.ts';
 import { getName, hasTinyestMetadata } from './shared/meta.ts';
 import { DEV } from './shared/env.ts';
@@ -226,13 +227,36 @@ export class WgslForbiddenStatementError extends Error {
   }
 }
 
+export function typeName(type: BaseData | UnknownData): string {
+  return type === UnknownData ? 'unknown' : type.type;
+}
+
+function typeList(types: (BaseData | UnknownData)[]): string {
+  return types.map(typeName).join(', ');
+}
+
 export class SignatureNotSupportedError extends Error {
-  constructor(actual: BaseData[], candidates: BaseData[]) {
-    super(
-      `Unsupported data types: ${actual
-        .map((a) => a.type)
-        .join(', ')}. Supported types are: ${candidates.map((r) => r.type).join(', ')}.`,
-    );
+  /**
+   * @param actual The argument types that were passed in.
+   * @param candidates The types that the function accepts.
+   * @param unsupported Which of the `actual` types aren't supported on their own.
+   *   When given, the message points out the culprits, or explains that the
+   *   arguments can't be used together if all of them are supported on their own.
+   */
+  constructor(
+    actual: (BaseData | UnknownData)[],
+    candidates: BaseData[],
+    unsupported?: (BaseData | UnknownData)[],
+  ) {
+    let message: string;
+    if (unsupported && unsupported.length === 0 && actual.length > 1) {
+      message = `Data types ${typeList(actual)} cannot be used together, because they have no common type. Use arguments of the same type.`;
+    } else {
+      const culprits = unsupported && unsupported.length > 0 ? unsupported : actual;
+      message = `Unsupported data types: ${typeList(culprits)}.`;
+    }
+
+    super(`${message} Supported types are: ${typeList(candidates)}.`);
 
     // Set the prototype explicitly.
     Object.setPrototypeOf(this, SignatureNotSupportedError.prototype);

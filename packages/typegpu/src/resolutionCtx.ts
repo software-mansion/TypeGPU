@@ -429,6 +429,7 @@ function createArgumentPropAccess(
 }
 
 export class ResolutionCtxImpl implements ResolutionCtx {
+  readonly namespace: Namespace;
   readonly #namespaceInternal: NamespaceInternal;
 
   private readonly _indentController = new IndentController();
@@ -483,6 +484,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   constructor(opts: ResolutionCtxImplOptions) {
     this.enableExtensions = opts.enableExtensions;
     this.#logGenerator = opts.root ? new LogGeneratorImpl(opts.root) : new LogGeneratorNullImpl();
+    this.namespace = opts.namespace;
     this.#namespaceInternal = opts.namespace[$internal];
     this.gen = opts.shaderGenerator ?? new WgslGenerator();
     this.gen.initGenerator(this);
@@ -1032,7 +1034,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       }
 
       // If we got here, no item with the given slot-to-value combo exists in cache yet
-      // Getting out of codegen or simulation mode so we can execute JS normally.
+      // Getting out of codegen mode so we can execute JS normally.
       this.pushMode(new NormalState());
 
       let result: T;

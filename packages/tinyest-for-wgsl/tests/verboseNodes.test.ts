@@ -74,7 +74,7 @@ describe('verbose nodes', () => {
 
       expect(params).toMatchInlineSnapshot(`[]`);
       expect(JSON.stringify(body)).toMatchInlineSnapshot(
-        `"[0,[[13,[108,[["a",[9,"a"]],["b",[9,"c"]]]],[9,"obj"]],[10,[1,[9,"a"],"+",[9,"c"]]]]]"`,
+        `"[0,[[13,[109,[["a",[9,"a"]],["b",[9,"c"]]]],[9,"obj"]],[10,[1,[9,"a"],"+",[9,"c"]]]]]"`,
       );
       expect(externalNames).toMatchInlineSnapshot(`
         Map {

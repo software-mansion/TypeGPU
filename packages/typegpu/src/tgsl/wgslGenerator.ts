@@ -47,6 +47,7 @@ import {
   coerceToSnippet,
   concretize,
   numericLiteralToSnippet,
+  TemplateLiteralExpression,
 } from './generationHelpers.ts';
 import { Swizzle } from './swizzle.ts';
 import { accessIndex } from './accessIndex.ts';
@@ -54,6 +55,7 @@ import { accessProp } from './accessProp.ts';
 import type {
   ShaderGenerator,
   ConstantDefinitionOptions,
+  FunctionDeclarationOptions,
   FunctionDefinitionOptions,
   OmittedParam,
   VariableDefinitionOptions,
@@ -1089,6 +1091,31 @@ The generated shader will evaluate them in declaration order.`,
       return snip(expression[1], UnknownData, /* origin */ 'constant', false);
     }
 
+    if (expression[0] === NODE.templateLiteral) {
+      const [_, quasis, expressions] = expression;
+      const expressionsSnippets = expressions.map((expr) => this._expression(expr));
+      const allConstant = expressionsSnippets.every((value) => value.origin === 'constant');
+
+      const quasisSnippets = quasis.map((quasi) =>
+        snip(quasi, UnknownData, /* origin */ 'constant', false),
+      );
+
+      const values = quasisSnippets.flatMap((quasi, i) => {
+        const expr = expressionsSnippets[i];
+        if (expr) {
+          return [quasi, expr];
+        }
+        return [quasi];
+      });
+
+      return snip(
+        new TemplateLiteralExpression(values),
+        UnknownData,
+        /* origin */ allConstant ? 'constant' : 'runtime',
+        values.some((v) => v.possibleSideEffects),
+      );
+    }
+
     if (expression[0] === NODE.preUpdate) {
       throw new Error('Cannot use pre-updates in TypeGPU functions.');
     }
@@ -1142,6 +1169,10 @@ The generated shader will evaluate them in declaration order.`,
     );
 
     return snip(options.id, options.dataType, options.scope);
+  }
+
+  public declareFunction(options: FunctionDeclarationOptions): void {
+    this.ctx.addDeclaration(options.code, options.id);
   }
 
   public functionDefinition(options: FunctionDefinitionOptions): string {

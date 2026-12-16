@@ -19,6 +19,7 @@ import type {
   AutoStruct,
   ResolutionCtx,
   FunctionDefinitionOptions,
+  FunctionDeclarationOptions,
   ConstantDefinitionOptions,
   VariableDefinitionOptions,
   Origin,
@@ -274,14 +275,17 @@ export function translateWgslTypeToGlsl(wgslType: string): string {
 function resolveStruct(ctx: ResolutionCtx, struct: d.WgslStruct) {
   const id = ctx.makeUniqueIdentifier(getName(struct), 'global');
 
-  ctx.addDeclaration(`\
+  ctx.addDeclaration(
+    `\
 struct ${id} {
 ${Object.entries(struct.propTypes)
   .map(
     ([prop, type]) => `  ${ctx.resolve(type).value} ${prop}${resolveArraySizeSuffix(ctx, type)};\n`,
   )
   .join('')}\
-};`);
+};`,
+    id,
+  );
 
   return id;
 }
@@ -398,6 +402,12 @@ export class CrossShaderStageState {
     this.varyingQualifiers = new Map();
   }
 }
+
+/**
+ * The shader stage each namespace was used to emit. Each stage is a separate GLSL shader,
+ * so a second stage resolved in the same namespace would leave out anything memoized there.
+ */
+const namespaceToEmittedStageMap = new WeakMap<ResolutionCtx['namespace'], 'vertex' | 'fragment'>();
 
 const ctxToCrossShaderStageStateMap = new WeakMap<ResolutionCtx, CrossShaderStageState>();
 
@@ -611,13 +621,31 @@ export class GlslGenerator extends WgslGenerator {
   }
 
   override initGenerator(ctx: ResolutionCtx): void {
+    const stage = this.#shaderStageToEmit;
+    // Checked before initializing, so that the generator can be retried with another namespace.
+    const otherStage =
+      stage === 'neutral' ? undefined : namespaceToEmittedStageMap.get(ctx.namespace);
+    if (otherStage !== undefined) {
+      throw new Error(
+        `The ${stage} stage can't be resolved in a namespace that was already used to emit a ${otherStage} stage. ` +
+          `Each stage is a separate GLSL shader, so it would leave out anything the ${otherStage} stage already emitted. ` +
+          'Resolve each stage in its own namespace.',
+      );
+    }
+
     super.initGenerator(ctx);
     ctxToCrossShaderStageStateMap.set(ctx, this.#crossShaderStageState);
+
+    if (stage !== 'neutral') {
+      namespaceToEmittedStageMap.set(ctx.namespace, stage);
+    }
 
     // Reserving GLSL keywords
     for (const keyword of reservedKeywords) {
       ctx.reserveIdentifier(keyword, 'global');
     }
+    // Entry functions are declared as `main`
+    ctx.reserveIdentifier('main', 'global');
 
     // Reserving any identifiers produced by previous shader stages
     for (const id of this.#crossShaderStageState.globalIdentifierMap.values()) {
@@ -650,6 +678,7 @@ export class GlslGenerator extends WgslGenerator {
 
     this.ctx.addDeclaration(
       `const ${typeStr} ${options.id}${resolveArraySizeSuffix(this.ctx, options.dataType)} = ${initStr};`,
+      options.id,
     );
 
     return snip(options.id, options.dataType, 'constant-immutable-def');
@@ -676,8 +705,8 @@ export class GlslGenerator extends WgslGenerator {
           flipId = this.ctx.makeUniqueIdentifier(`${options.id}_flipY`, 'global');
           this.#crossShaderStageState.textureFlipIdentifiers.set(options.id, flipId);
         }
-        this.ctx.addDeclaration(`uniform ${glslType} ${options.id};`);
-        this.ctx.addDeclaration(`uniform bool ${flipId};`);
+        this.ctx.addDeclaration(`uniform ${glslType} ${options.id};`, options.id);
+        this.ctx.addDeclaration(`uniform bool ${flipId};`, flipId);
         return snip(options.id, options.dataType, 'handle');
       }
 
@@ -696,6 +725,7 @@ export class GlslGenerator extends WgslGenerator {
 
     this.ctx.addDeclaration(
       options.init ? `${pre} = ${this.ctx.resolveSnippet(options.init).value};` : `${pre};`,
+      options.id,
     );
 
     return snip(options.id, options.dataType, options.scope);
@@ -1389,6 +1419,19 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
     return `${this.ctx.pre}{\n${lines.join('\n')}\n${this.ctx.pre}}`;
   }
 
+  override declareFunction(options: FunctionDeclarationOptions): void {
+    if (options.functionType === 'normal') {
+      super.declareFunction(options);
+      return;
+    }
+
+    // Entry functions that aren't part of the emitted stage generate no code, so there's
+    // nothing to declare. The one that is gets declared as `main`.
+    if (options.functionType === this.#shaderStageToEmit) {
+      this.ctx.addDeclaration(options.code, 'main');
+    }
+  }
+
   override functionDefinition(options: FunctionDefinitionOptions): string {
     const lastFunctionType = this.#functionType;
     const lastEntryFnState = this.#entryFnState;
@@ -1424,20 +1467,23 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
           const glslType = this.ctx.resolve(undecorateDataType(dataType)).value;
           if (options.functionType === 'fragment') {
             // Fragment color outputs keep location=N since they target draw buffers.
-            this.ctx.addDeclaration(`layout(location=0) out ${glslType} ${varName};`);
+            this.ctx.addDeclaration(`layout(location=0) out ${glslType} ${varName};`, varName);
           } else {
             // Varyings (vertex -> fragment) in GLSL ES 3.00 are matched by name,
             // so we don't emit layout(location=N) qualifiers here.
             const qualifier =
               this.#crossShaderStageState.varyingQualifiers.get(varName) ??
               GlslGenerator.#interpolationQualifier(dataType);
-            this.ctx.addDeclaration(`${qualifier}out ${glslType} ${varName};`);
+            this.ctx.addDeclaration(`${qualifier}out ${glslType} ${varName};`, varName);
           }
         }
 
         // Fragment color output
         if (entryFnState.fragColorName) {
-          this.ctx.addDeclaration(`layout(location=0) out vec4 ${entryFnState.fragColorName};`);
+          this.ctx.addDeclaration(
+            `layout(location=0) out vec4 ${entryFnState.fragColorName};`,
+            entryFnState.fragColorName,
+          );
         }
 
         // --- Emit input-side setup: declare layout(location) in vars, and initialize
@@ -1457,7 +1503,10 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
           const glslType = this.ctx.resolve(undecorateDataType(propType)).value;
           if (stage === 'vertex') {
             const inName = this.ctx.makeUniqueIdentifier(`_in_${prop}`, 'global');
-            this.ctx.addDeclaration(`layout(location=${location ?? 0}) in ${glslType} ${inName};`);
+            this.ctx.addDeclaration(
+              `layout(location=${location ?? 0}) in ${glslType} ${inName};`,
+              inName,
+            );
             return inName;
           }
           const inName = this.#vertexOutPropToVarMap[prop];
@@ -1467,7 +1516,7 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
           const qualifier =
             this.#crossShaderStageState.varyingQualifiers.get(inName) ??
             GlslGenerator.#interpolationQualifier(propType);
-          this.ctx.addDeclaration(`${qualifier}in ${glslType} ${inName};`);
+          this.ctx.addDeclaration(`${qualifier}in ${glslType} ${inName};`, inName);
           return inName;
         };
 

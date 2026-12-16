@@ -94,10 +94,6 @@ function computeMLOfStruct(struct: WgslStruct): SchemaMemoryLayout {
   let prefixEnd = false;
 
   for (const property of Object.values(struct.propTypes)) {
-    if (Number.isNaN(size)) {
-      throw new Error('Only the last property of a struct can be unbounded');
-    }
-
     const prevSize = size;
     size = roundUp(size, alignmentOf(property));
 
@@ -105,10 +101,6 @@ function computeMLOfStruct(struct: WgslStruct): SchemaMemoryLayout {
 
     const propLayout = getMemoryLayout(property);
     size += propLayout.size;
-
-    if (Number.isNaN(size) && undecorate(property).type !== 'array') {
-      throw new Error('Cannot nest unbounded struct within another struct');
-    }
 
     if (prefixEnd) {
       continue;

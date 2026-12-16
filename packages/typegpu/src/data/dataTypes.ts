@@ -7,8 +7,6 @@ import type {
   InferInputRecord,
   InferPatch,
   InferPatchRecord,
-  InferPartial,
-  InferPartialRecord,
   InferRecord,
   IsValidVertexSchema,
   MemIdentityRecord,
@@ -19,7 +17,6 @@ import type {
   $invalidSchemaReason,
   $memIdent,
   $repr,
-  $reprPartial,
   $reprPatch,
   $validVertexSchema,
 } from '../shared/symbols.ts';
@@ -50,7 +47,6 @@ export interface Disarray<out TElement extends wgsl.BaseData = wgsl.BaseData>
   // Type-tokens, not available at runtime
   readonly [$repr]: Infer<TElement>[];
   readonly [$inRepr]: readonly InferInput<TElement>[] | wgsl.TypedArrayFor<TElement>;
-  readonly [$reprPartial]: { idx: number; value: InferPartial<TElement> }[] | undefined;
   readonly [$reprPatch]:
     | Record<number, InferPatch<TElement>>
     | InferInput<TElement>[]
@@ -84,7 +80,6 @@ export interface Unstruct<
   readonly [$inRepr]: Prettify<InferInputRecord<TProps>>;
   readonly [$gpuRepr]: Prettify<InferGPURecord<TProps>>;
   readonly [$memIdent]: Unstruct<Prettify<MemIdentityRecord<TProps>>>;
-  readonly [$reprPartial]: Prettify<Partial<InferPartialRecord<TProps>>> | undefined;
   readonly [$reprPatch]: Prettify<Partial<InferPatchRecord<TProps>>> | undefined;
   readonly [$validVertexSchema]: {
     [K in keyof TProps]: IsValidVertexSchema<TProps[K]>;

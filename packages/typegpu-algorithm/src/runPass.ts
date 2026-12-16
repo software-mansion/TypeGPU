@@ -13,8 +13,18 @@ export interface DispatchStep {
   workgroups: [number, number, number];
 }
 
-export function bindPass(pipeline: TgpuComputePipeline, pass: RunPass): TgpuComputePipeline {
-  return pipeline.with(pass as TgpuComputePass);
+/** Sets the pipeline on a TypeGPU pass, so dispatches create no bound pipeline */
+export function dispatch(
+  pipeline: TgpuComputePipeline,
+  pass: RunPass,
+  workgroups: readonly [number, number, number],
+): void {
+  if ('resourceType' in pass && pass.resourceType === 'compute-pass') {
+    pass.setPipeline(pipeline);
+    pass.dispatchWorkgroups(...workgroups);
+  } else {
+    pipeline.with(pass as GPUComputePassEncoder).dispatchWorkgroups(...workgroups);
+  }
 }
 
 const noop = () => {};
@@ -61,7 +71,7 @@ export function stepRunner(device: GPUDevice, steps: DispatchStep[]) {
     run(options?: RunOptions): void {
       const recording = beginRunPass(device, options);
       for (const step of steps) {
-        bindPass(step.pipeline, recording.pass).dispatchWorkgroups(...step.workgroups);
+        dispatch(step.pipeline, recording.pass, step.workgroups);
       }
       recording.finish();
     },

@@ -582,7 +582,7 @@ describe('transpileBabelFn and transpileAcornFn', () => {
         ]),
       );
       expect(JSON.stringify(body)).toMatchInlineSnapshot(
-        `"[0,[[13,[108,[["x","x"],["position","pos"]]],"source"],[10,[1,[1,"x","+","pos"],"+","position"]]]]"`,
+        `"[0,[[13,[109,[["x","x"],["position","pos"]]],"source"],[10,[1,[1,"x","+","pos"],"+","position"]]]]"`,
       );
     }),
   );

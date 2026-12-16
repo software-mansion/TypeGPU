@@ -294,3 +294,27 @@ If you accidentally pass the wrong type of resource, the TypeScript compiler wil
     - `GPUSampler` - raw WebGPU samplers created *without* a `compare` function.
 - **External Texture** bindings:
   - `GPUExternalTexture` - imported with `device.importExternalTexture(...)`.
+
+### Typing bind groups
+
+Given a `TgpuBindGroupLayout`, you can extract the type of resources needed to create a bind group, as well as the type of the resulting bind group.
+
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+import type { ExtractBindGroupInputFromLayout, TgpuBindGroup } from 'typegpu';
+
+const root = await tgpu.init();
+// ---cut---
+const layout = tgpu.bindGroupLayout({
+  camera: { uniform: d.mat4x4f },
+  lights: { storage: d.arrayOf(d.vec4f, 16) },
+});
+
+type Entries = (typeof layout)['entries'];
+type Resources = ExtractBindGroupInputFromLayout<Entries>;
+type BindGroup = TgpuBindGroup<Entries>;
+
+function createSceneBindGroup(resources: Resources): BindGroup {
+  return root.createBindGroup(layout, resources);
+}
+```
