@@ -70,7 +70,7 @@ import { type DualFn, asComptime } from '../types.ts';
  * the check would always yield `false`. Remove the check, and if the side effect itself is
  * needed, run it as a separate statement.
  */
-export const isKnownAtComptime = /* @__PURE__ */ (() => {
+export const isKnownAtComptime = /*#__PURE__*/ (() => {
   const impl = ((_value: unknown) => true) as DualFn<(value: unknown) => boolean>;
   impl.toString = () => 'isKnownAtComptime';
   setName(impl, 'isKnownAtComptime');
