@@ -1,5 +1,6 @@
 import type { ResolutionCtx } from '../../types.ts';
 import * as wgsir from '../../wgsir/index.ts';
+import { rawTokens } from '../../wgsir/rawTokens.ts';
 
 /**
  * Raw WGSL functions are parsed as text (see `extractArgs`), but after their externals are
@@ -214,7 +215,12 @@ export function checkAndReturnType(
   if (spelled) {
     for (const [at, struct] of jsStructsAt) {
       if (!allExternalStructs.has(struct)) {
-        spelled.set(jsText.slice(at).match(identifierAtStart)?.[0] ?? '', struct);
+        const id = jsText.slice(at).match(identifierAtStart)?.[0];
+        if (!id) continue;
+        if (spelled.has(id) && spelled.get(id) !== struct) {
+          throw new Error('Two different structs in the WGSL signature are named ' + id + '.');
+        }
+        spelled.set(id, struct);
       }
     }
   }
@@ -229,29 +235,54 @@ const identifierAtStart = /^[_\p{XID_Start}][\p{XID_Continue}]*/u;
  * keep referring to the same struct when the flattener renames it.
  */
 export function bindSpelledNames(
-  parts: (string | wgsir.Node)[],
+  parts: wgsir.RawParts,
   spelled: ReadonlyMap<string, wgsir.Node>,
-): (string | wgsir.Node)[] {
-  const names = [...spelled.keys()].filter((name) => name !== '').join('|');
-  if (names === '') {
-    return parts;
-  }
-  // Like externals, only whole identifiers that aren't accessed members
-  const pattern = new RegExp(`(?<![\\p{XID_Continue}.])(?:${names})(?![\\p{XID_Continue}])`, 'gu');
+  params: readonly { identifier: string }[],
+): wgsir.RawParts {
+  if (!spelled.size) return parts;
   const result: (string | wgsir.Node)[] = [];
+  let changed = false;
   for (const part of parts) {
     if (typeof part !== 'string') {
-      result.push(part);
+      // Only inline snippets inherit the caller's types. Other callers can share the
+      // original snippet, so copy the path to each substitution.
+      let bound = part;
+      if (typeof part === 'object' && part[0] === wgsir.rawExprKind) {
+        const nested = bindSpelledNames(part[2], spelled, params);
+        if (nested !== part[2]) bound = [part[0], part[1], nested];
+      } else if (typeof part === 'object' && part[0] === wgsir.rawStmtKind) {
+        const nested = bindSpelledNames(part[1], spelled, params);
+        if (nested !== part[1]) bound = [part[0], nested];
+      }
+      if (bound !== part) changed = true;
+      result.push(bound);
       continue;
     }
     let lastEnd = 0;
-    for (const match of part.matchAll(pattern)) {
-      pushParts(result, part.slice(lastEnd, match.index), spelled.get(match[0]) as wgsir.Node);
+    const tokens = [...rawTokens(part)];
+    for (const [i, match] of tokens.entries()) {
+      const struct = spelled.get(match[0]);
+      if (!struct) continue;
+      // A bare value can shadow the struct. Only bind constructors, annotations,
+      // array element types and the store type in ptr<address_space, T, ...>.
+      const prev = tokens[i - 1]?.[0];
+      if (prev === '.') continue;
+      const call = tokens[i + 1]?.[0] === '(';
+      const type =
+        prev === ':' ||
+        (prev === '<' && tokens[i - 2]?.[0] === 'array') ||
+        (prev === ',' && tokens[i - 4]?.[0] === 'ptr' && tokens[i - 3]?.[0] === '<');
+      if (!call && !type) continue;
+      if (call && params.some((param) => param.identifier === match[0])) {
+        throw new Error(`The parameter '${match[0]}' shadows the struct constructor.`);
+      }
+      changed = true;
+      pushParts(result, part.slice(lastEnd, match.index), struct);
       lastEnd = match.index + match[0].length;
     }
     pushParts(result, part.slice(lastEnd));
   }
-  return result;
+  return changed ? result : parts;
 }
 
 /**

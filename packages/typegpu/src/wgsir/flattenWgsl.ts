@@ -6,6 +6,7 @@ import {
   validateIdentifier,
 } from '../nameUtils.ts';
 import * as wgsir from './index.ts';
+import { rawTokens } from './rawTokens.ts';
 import {
   ClaimedNames,
   type FlattenedDeclaration,
@@ -23,21 +24,38 @@ import {
  * order in which the single-pass generator used to hand out names and emit declarations, and
  * the generated code has to stay byte-identical to what it produced.
  */
-export function flattenWgsl(module: wgsir.Module, state: FlattenState): FlattenResult {
-  const flattener = new WgslFlattener(state, module.enables.includes('f16'), module.bindings);
+function flattenModule(
+  this: ShaderTarget | void,
+  module: wgsir.Module,
+  state: FlattenState,
+): FlattenResult {
+  const flattener = new WgslFlattener(state, module);
 
   let template: string;
   try {
+    flattener.reserveFixedNames();
     for (const root of module.roots) {
       flattener.nameOf(root);
     }
     template = module.template ? flattener.raw(module.template) : '';
+    // The standalone printer defaults to WGSL. A target borrowing it may use another
+    // language for the template.
+    if (template && (this?.languageKey ?? 'wgsl') === 'wgsl') {
+      template = flattener.hoistDirectives(template);
+    }
   } catch (error) {
     // Nothing of a failed flattening stays in `state`, so flattening again (e.g. after fixing
     // what made it throw) gives the same names as a first attempt would have
     flattener.rollback();
     throw error;
   }
+  // Caller-supplied extensions always print. A lowered module also carries
+  // fragment enables so it can still be flattened in a fresh namespace.
+  const lowered = state.lowered?.get(module);
+  const extensions =
+    lowered && state.enabled
+      ? module.enables.filter((ext, i) => i < lowered.optionCount || !state.enabled?.has(ext))
+      : module.enables;
   flattener.commit();
 
   const declarations = flattener.declarations;
@@ -48,9 +66,9 @@ export function flattenWgsl(module: wgsir.Module, state: FlattenState): FlattenR
   // The template follows the declarations without a separator, it brings its own whitespace
   code += template;
 
-  if (module.enables.length > 0) {
+  if (extensions.length > 0) {
     let enables = '';
-    for (const extension of module.enables) {
+    for (const extension of new Set(extensions)) {
       enables += `enable ${extension};\n`;
     }
     code = `${enables}\n${code}`;
@@ -58,6 +76,8 @@ export function flattenWgsl(module: wgsir.Module, state: FlattenState): FlattenR
 
   return { code, declarations };
 }
+
+export const flattenWgsl: ShaderTarget['flatten'] = flattenModule;
 
 export const wgslTarget: ShaderTarget = {
   languageKey: 'wgsl',
@@ -533,9 +553,6 @@ function isValidIdentifier(id: string): boolean {
   return isPlainIdentifier(id) || validateIdentifier(id).success;
 }
 
-/** Raw declarations (`tgpu['~unstable'].declare`) that are directives */
-const rawDirective = /^\s*(?:enable|requires|diagnostic)\b/;
-
 /** Whether a global declaration declares an identifier (see `nameOf`) */
 function declaresName(decl: wgsir.GlobalDecl): boolean {
   switch (decl[0]) {
@@ -613,18 +630,42 @@ class WgslFlattener {
   #uniqueId = 0;
   /** How many of `declarations` are directives, which are kept at the front */
   #directives = 0;
+  #enabled: Set<string> | undefined;
   /** The stack of `#chain`, shared by all of its calls */
   readonly #links: unknown[] = [];
 
-  constructor(state: FlattenState, hasF16: boolean, bindings: wgsir.Module['bindings']) {
+  readonly #fixedNames: ReadonlyMap<wgsir.GlobalDecl, string> | undefined;
+
+  constructor(state: FlattenState, module: wgsir.Module) {
     this.#state = state;
+    this.#fixedNames = state.lowered?.get(module)?.fixedNames;
     if (state.reserved || state.claims.length) {
-      this.#claims = new ClaimedNames(state, (decl) =>
-        declaresName(decl) ? this.#nameGlobal(nameHintOf(decl)) : '',
+      this.#claims = new ClaimedNames(
+        state,
+        (decl) =>
+          this.#fixedNames?.get(decl) ??
+          (declaresName(decl) ? this.#nameGlobal(nameHintOf(decl)) : ''),
       );
     }
-    this.hasF16 = hasF16;
-    this.bindings = bindings;
+    this.hasF16 = module.enables.includes('f16');
+    this.bindings = module.bindings;
+    if (module.enables.length) this.#enabled = new Set(module.enables);
+  }
+
+  /** Reserve before generated names, with the same rollback as ordinary names. */
+  reserveFixedNames(): void {
+    if (!this.#fixedNames) return;
+    const state = this.#state;
+    for (const [decl, name] of this.#fixedNames) {
+      if (state.names.has(decl)) continue;
+      const source = state.claimSource?.(decl);
+      if (source && state.reserved?.has(source.key)) continue;
+      if (state.takenGlobalNames.has(name)) {
+        throw new Error(`Raw WGSL identifier '${name}' is already taken in this namespace.`);
+      }
+      state.takenGlobalNames.add(name);
+      this.#takenNames.push(name);
+    }
   }
 
   /** Records the names of the declarations emitted by this flattening in `state` */
@@ -635,6 +676,9 @@ class WgslFlattener {
       names.set(decl, name);
     }
     this.#claims?.commit();
+    if (this.#enabled) {
+      for (const extension of this.#enabled) (state.enabled ??= new Set()).add(extension);
+    }
   }
 
   /** Gives back the global names this flattening took, after it failed */
@@ -812,14 +856,21 @@ class WgslFlattener {
    */
   nameOf(decl: wgsir.GlobalDecl): string {
     const state = this.#state;
-    const known = this.#names.get(decl) ?? state.names.get(decl) ?? state.aliasName?.(decl);
+    const known = this.#names.get(decl) ?? state.names.get(decl);
     if (known !== undefined) {
       return known;
+    }
+    // When raw WGSL came first, retain every parsed root for future cache hits,
+    // including directives with no name of their own.
+    const alias = state.aliasName?.(decl);
+    if (alias !== undefined) {
+      this.#names.set(decl, alias);
+      return alias;
     }
 
     const reservation = this.#claims?.lookup(decl);
     if (reservation?.claimed) return reservation.name;
-    const reserved = reservation?.name;
+    const reserved = reservation?.name ?? this.#fixedNames?.get(decl);
 
     let name: string | undefined;
     let code: string;
@@ -848,8 +899,8 @@ class WgslFlattener {
         } else {
           this.#names.set(decl, '');
         }
-        code = this.raw(decl[3]);
-        directive = rawDirective.test(code);
+        code = this.hoistDirectives(this.raw(decl[3]));
+        if (!code) return name ?? '';
         break;
       }
       case wgsir.globalVarKind: {
@@ -1459,6 +1510,53 @@ class WgslFlattener {
   // -------------------------------------------------------------------------------------------
   // Raw code
   // -------------------------------------------------------------------------------------------
+
+  /** Move just the directive prefix, leaving the rest at the fragment's original position. */
+  hoistDirectives(code: string): string {
+    let end = 0;
+    let prefix = '';
+    const tokens = rawTokens(code);
+    for (const head of tokens) {
+      const kind = head[0];
+      if (kind !== 'enable' && kind !== 'requires' && kind !== 'diagnostic') break;
+      const names: string[] = [];
+      let trivia = code.slice(end, head.index);
+      let last = head.index + kind.length;
+      let next = tokens.next();
+      while (!next.done && next.value[0] !== ';') {
+        const token = next.value;
+        if (kind === 'enable') {
+          if (token[0] !== ',') names.push(token[0]);
+          trivia += code.slice(last, token.index);
+          last = token.index + token[0].length;
+        }
+        next = tokens.next();
+      }
+      if (next.done) break;
+      const start = end;
+      end = next.value.index + 1;
+      if (kind === 'enable') {
+        const enabled = (this.#enabled ??= new Set());
+        const fresh = names.filter((name) => {
+          if (enabled.has(name) || (this.#state.lowered && this.#state.enabled?.has(name)))
+            return false;
+          enabled.add(name);
+          return true;
+        });
+        if (fresh.length !== names.length) {
+          // Keep even comments inside a repeated enable.
+          prefix += trivia + code.slice(last, end - 1);
+          if (fresh.length) prefix += 'enable ' + fresh.join(', ') + ';';
+          continue;
+        }
+      }
+      prefix += code.slice(start, end);
+    }
+    if (prefix.trim()) {
+      this.declarations.splice(this.#directives++, 0, { name: undefined, code: prefix });
+    }
+    return code.slice(end);
+  }
 
   /**
    * Text parts are copied as is, nodes are flattened in place: types as their names, global

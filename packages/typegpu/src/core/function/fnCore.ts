@@ -279,6 +279,7 @@ export function createFnCore(
             ...bindSpelledNames(
               unmark(replacedImpl, replacedImpl.text.slice(providedArgs.range.end)),
               spelled,
+              providedArgs.args,
             ),
           );
         }

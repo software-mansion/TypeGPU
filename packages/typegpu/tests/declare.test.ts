@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { d, tgpu } from 'typegpu';
+import { wgslTarget } from '../src/wgsir/flattenWgsl.ts';
 
 describe('tgpu.declare', () => {
   it('should inject provided declaration when resolving a function', () => {
@@ -218,6 +219,78 @@ fn helper() -> i32 {
         return 2h;
       }"
     `);
+  });
+
+  it('moves comments with directives reached through a folded call', () => {
+    const Pair = d.arrayOf(d.f32, 2);
+    const half = '// use half floats\nenable f16;';
+    const rule = '/* /* inner */ ; */ diagnostic(off, derivative_uniformity);';
+    const enable = tgpu['~unstable'].declare(half);
+    const diagnostic = tgpu['~unstable'].declare(rule);
+    const helper = tgpu.fn(
+      [],
+      Pair,
+    )(() => {
+      'use gpu';
+      enable.$;
+      diagnostic.$;
+      return Pair();
+    });
+    const run = () => {
+      'use gpu';
+      return d.f16(helper().length);
+    };
+
+    expect(tgpu.resolve([run])).toContain(half + '\n\n' + rule + '\n\nfn run');
+  });
+
+  it('moves only leading directives from mixed declarations', () => {
+    const K = tgpu.const(d.f32, 1);
+    const first = tgpu['~unstable'].declare('enable /* ; */ f16; // keep\nconst qq=1;');
+    const second = tgpu['~unstable'].declare(
+      '/* feature */ requires readonly_and_readwrite_storage_textures;\ndiagnostic(off, derivative_uniformity); const rr=2;',
+    );
+    const { declarations } = tgpu.resolveWithContext([K, first, second]);
+    expect(declarations.map(({ code }) => code)).toEqual([
+      'enable /* ; */ f16;',
+      '/* feature */ requires readonly_and_readwrite_storage_textures;\ndiagnostic(off, derivative_uniformity);',
+      'const K: f32 = 1f;',
+      ' // keep\nconst qq=1;',
+      ' const rr=2;',
+    ]);
+  });
+
+  it('hoists template directives before dependencies and emits each enable once', () => {
+    const f = tgpu.fn([], d.f16)('(){return 1h;}');
+    const template =
+      '\n// half\nenable f16;\ndiagnostic(off, derivative_uniformity);\nfn g()->f16{return f();}';
+    const code = tgpu.resolve({ externals: { f }, template });
+    expect(code).toBe(
+      '\n// half\nenable f16;\ndiagnostic(off, derivative_uniformity);\n\nfn f() -> f16 {return 1h;}\nfn g()->f16{return f();}',
+    );
+    const again = tgpu.resolve({ externals: { f }, template, enableExtensions: ['f16'] });
+    expect(again.match(/enable f16;/g)).toHaveLength(1);
+    expect(again).toContain('// half');
+  });
+
+  it('preserves comments when only some of the extensions were enabled before', () => {
+    const decl = tgpu['~unstable'].declare('enable f16, /* feature */ subgroups, f16;');
+    const code = tgpu.resolve([decl], { enableExtensions: ['f16', 'f16'] });
+    expect(code.match(/f16/g)).toHaveLength(1);
+    expect(code).toContain('/* feature */');
+    expect(code).toContain('enable subgroups;');
+  });
+
+  it('leaves a non-WGSL template in place even when reusing the WGSL printer', () => {
+    const f = tgpu.fn([])('(){}');
+    const template = '\nenable f16;\nf()';
+    expect(
+      tgpu.resolve({
+        externals: { f },
+        template,
+        unstable_target: { ...wgslTarget, languageKey: 'other' },
+      }),
+    ).toBe('fn f() {}' + template);
   });
 
   it('puts directives first when the function using them is called after other code', () => {
