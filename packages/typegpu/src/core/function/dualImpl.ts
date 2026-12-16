@@ -84,21 +84,26 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
       return typeof options.signature !== 'function' ? options.signature : undefined;
     },
   });
-  // Plain loops instead of `.map`, every operator and std function in a shader goes through here
+  // Plain loops instead of `.map`, every operator and std function in a shader goes through here.
+  // The arrays are created with their final length, since growing an empty array allocates
+  // room for more elements than these ever have.
   impl[$gpuCallable] = (ctx, args) => {
     const { argTypes, returnType } =
       typeof options.signature === 'function'
         ? options.signature(...(argDataTypes(args) as MapValueToDataType<Parameters<T>>))
         : options.signature;
 
-    const converted: Snippet[] = [];
+    const converted = new Array<Snippet>(args.length);
     for (let i = 0; i < args.length; i++) {
       const argType = argTypes[i];
       if (!argType) {
         throw new Error('Function called with invalid arguments');
       }
-      converted.push(
-        tryConvertSnippet(ctx, args[i] as Snippet, argType, !options.ignoreImplicitCastWarning),
+      converted[i] = tryConvertSnippet(
+        ctx,
+        args[i] as Snippet,
+        argType,
+        !options.ignoreImplicitCastWarning,
       );
     }
 
@@ -149,10 +154,10 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
  * The types of the arguments as the signature sees them, with implicit pointers dereferenced.
  */
 export function argDataTypes(args: readonly Snippet[]): BaseData[] {
-  const types: BaseData[] = [];
-  for (const arg of args) {
-    const dataType = arg.dataType as BaseData;
-    types.push(isPtr(dataType) && dataType.implicit ? dataType.inner : dataType);
+  const types = new Array<BaseData>(args.length);
+  for (let i = 0; i < args.length; i++) {
+    const dataType = (args[i] as Snippet).dataType as BaseData;
+    types[i] = isPtr(dataType) && dataType.implicit ? dataType.inner : dataType;
   }
   return types;
 }
@@ -161,13 +166,13 @@ export function argDataTypes(args: readonly Snippet[]): BaseData[] {
  * @returns the comptime-known values of all the arguments, or `undefined` if any isn't known.
  */
 export function comptimeValues(args: readonly Snippet[]): unknown[] | undefined {
-  const values: unknown[] = [];
-  for (const arg of args) {
-    const known = asComptime(arg);
+  const values = new Array<unknown>(args.length);
+  for (let i = 0; i < args.length; i++) {
+    const known = asComptime(args[i] as Snippet);
     if (known === undefined) {
       return undefined;
     }
-    values.push(known.value);
+    values[i] = known.value;
   }
   return values;
 }

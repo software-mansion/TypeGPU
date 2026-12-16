@@ -38,13 +38,13 @@ export function callableSchema<T extends AnyFn>(options: CallableSchemaOptions<T
   impl[$gpuCallable] = (ctx, args) => {
     const argTypes = options.argTypes(...(argDataTypes(args) as MapValueToDataType<Parameters<T>>));
 
-    const converted: Snippet[] = [];
+    const converted = new Array<Snippet>(args.length);
     for (let i = 0; i < args.length; i++) {
       const argType = argTypes[i];
       if (!argType) {
         throw new Error('Function called with invalid arguments');
       }
-      converted.push(tryConvertSnippet(ctx, args[i] as Snippet, argType, false));
+      converted[i] = tryConvertSnippet(ctx, args[i] as Snippet, argType, false);
     }
 
     const possibleSideEffects = anySideEffects(args);

@@ -21,11 +21,19 @@ export function exprOf(ctx: ResolutionCtx, snippet: Snippet): wgsir.Expr {
 }
 
 function exprsOf(ctx: ResolutionCtx, snippets: readonly (Snippet | undefined)[]): wgsir.Expr[] {
-  const result: wgsir.Expr[] = [];
+  // Omitted optional arguments are skipped. Counted first, since growing an empty array
+  // allocates room for far more arguments than calls have.
+  let count = 0;
   for (const snippet of snippets) {
-    // Omitted optional arguments are skipped
     if (snippet !== undefined) {
-      result.push(exprOf(ctx, snippet));
+      count++;
+    }
+  }
+  const result = new Array<wgsir.Expr>(count);
+  let i = 0;
+  for (const snippet of snippets) {
+    if (snippet !== undefined) {
+      result[i++] = exprOf(ctx, snippet);
     }
   }
   return result;

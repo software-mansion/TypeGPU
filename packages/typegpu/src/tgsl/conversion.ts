@@ -520,13 +520,15 @@ export function convertToCommonType<T extends Snippet[]>(
   verbose = true,
 ): T | undefined {
   // Plain loops instead of `.map`: this runs for most expressions, and `.map` is measurably
-  // slower on JavaScriptCore.
-  const types: BaseData[] = [];
-  for (const value of values) {
-    if (value.dataType === UnknownData) {
+  // slower on JavaScriptCore. The arrays are created with their final length, since growing an
+  // empty array allocates room for more elements than these ever have.
+  const types = new Array<BaseData>(values.length);
+  for (let i = 0; i < values.length; i++) {
+    const dataType = (values[i] as Snippet).dataType;
+    if (dataType === UnknownData) {
       return undefined;
     }
-    types.push(value.dataType);
+    types[i] = dataType;
   }
 
   // Calling convertToCommonType with an empty restrictTo array
@@ -557,12 +559,16 @@ Consider using explicit conversions instead.`,
     );
   }
 
-  const converted: Snippet[] = [];
+  const converted = new Array<Snippet>(values.length);
   for (let i = 0; i < values.length; i++) {
     const action = conversion.actions[i];
     invariant(action, 'Action should not be undefined');
-    converted.push(
-      applyActionToSnippet(ctx, values[i] as Snippet, action, conversion.targetType, verbose),
+    converted[i] = applyActionToSnippet(
+      ctx,
+      values[i] as Snippet,
+      action,
+      conversion.targetType,
+      verbose,
     );
   }
   return converted as T;
