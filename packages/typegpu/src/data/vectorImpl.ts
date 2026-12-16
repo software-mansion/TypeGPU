@@ -120,17 +120,29 @@ export abstract class VecBase<S> extends Array implements TransientResolvable {
     // oxlint-disable-next-line typescript-eslint(no-explicit-any)
     const vecSchema = WORKAROUND_getSchema(this as any);
 
-    if (this.every((e) => !e)) {
+    // Reading the components once, `every` and `map` on the vector itself go through the
+    // component getters, and `map` would create another vector (Array species) for its result
+    const components = new Array<number>(this.length);
+    let allZero = true;
+    let allEqual = true;
+    for (let i = 0; i < components.length; i++) {
+      const component = this[i] as number;
+      components[i] = component;
+      allZero &&= !component;
+      allEqual &&= component === components[0];
+    }
+
+    if (allZero) {
       return ctx.gen.typeInstantiation(vecSchema, []);
     }
 
-    if (this.every((e) => this[0] === e)) {
-      return ctx.gen.typeInstantiation(vecSchema, [numericLiteralToSnippet(this[0])]);
+    if (allEqual) {
+      return ctx.gen.typeInstantiation(vecSchema, [numericLiteralToSnippet(components[0])]);
     }
 
     return ctx.gen.typeInstantiation(
       vecSchema,
-      this.map((e) => numericLiteralToSnippet(e)),
+      components.map((e) => numericLiteralToSnippet(e)),
     );
   }
 

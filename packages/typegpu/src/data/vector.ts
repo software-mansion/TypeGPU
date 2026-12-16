@@ -287,7 +287,7 @@ function makeVecSchema<TValue, S extends number | boolean>(
   const componentCount = length as 2 | 3 | 4;
 
   const cpuConstruct = (...args: (S | AnyVecInstance)[]): TValue => {
-    const values: S[] = Array.from({ length: args.length });
+    const values = new Array<S>(args.length);
 
     let j = 0;
     for (const arg of args) {
