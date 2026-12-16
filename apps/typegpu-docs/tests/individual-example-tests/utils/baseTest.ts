@@ -9,6 +9,7 @@ import {
   testExampleShaderGeneration,
   waitForExpectedCalls,
 } from './testUtils.ts';
+import { installSweepHooks, runSweep, sweepMode, writeSweep } from './linkerSweep.ts';
 
 export interface ExampleTestConfig {
   category: string;
@@ -41,7 +42,14 @@ export async function runExampleTest(
   const html = await import(urls.html);
   document.body.innerHTML = html.default;
 
-  const example = await testExampleShaderGeneration(urls.ts, config.controlTriggers);
+  const sweep = sweepMode ? installSweepHooks(device) : undefined;
+  let example;
+  try {
+    example = await testExampleShaderGeneration(urls.ts, config.controlTriggers);
+  } catch (error) {
+    sweep?.uninstall();
+    throw error;
+  }
 
   const cleanup = async () => {
     if (typeof example?.onCleanup === 'function') {
@@ -57,7 +65,24 @@ export async function runExampleTest(
 
     // Extracted before the cleanup runs.
     shaderCodes = extractShaderCodes(device, config.expectedCalls);
+
+    if (sweep) {
+      sweep.uninstall();
+      const dump = runSweep(`${config.category}/${config.name}`, sweep.captured, device as never);
+      writeSweep(dump);
+      if (sweepMode === 'strict') {
+        const failed = dump.results.filter((r) => !r.ok);
+        if (dump.error || failed.length > 0) {
+          throw new Error(
+            `Linker sweep failed for ${config.name}:\n${dump.error ?? ''}${failed
+              .map((r) => `check ${r.check} ${r.pipeline ?? r.stage ?? ''}: ${r.detail}`)
+              .join('\n')}`,
+          );
+        }
+      }
+    }
   } catch (error) {
+    sweep?.uninstall();
     // The original failure takes precedence, so a cleanup failure is only logged.
     await cleanup().catch((cleanupError: unknown) => {
       console.warn(`Example cleanup failed for '${config.name}':`, cleanupError);
