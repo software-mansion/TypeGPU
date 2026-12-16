@@ -1,23 +1,19 @@
 import { it } from 'vitest';
-import { d, tgpu } from 'typegpu';
-import { resolveGlsl } from '@typegpu/gl';
-it('x', () => {
-const v1 = tgpu.vertexFn({
-  in: { pos: d.vec2f, color: d.vec4f },
-  out: { position: d.builtin.position },
-})(({ pos: p, color }) => {
+import { d, std, tgpu } from 'typegpu';
+import { resolveGlsl, initWithGL } from '@typegpu/gl';
+it('x', ({}) => {
+const Boid = d.struct({ pos: d.vec3f, vel: d.vec2f, id: d.u32, m: d.mat3x3f });
+const root = initWithGL({ gl: { canvas: { transferToImageBitmap() {} }, getExtension: () => null, createVertexArray: () => ({}), createFramebuffer: () => ({}), createTexture: () => ({}) } as any });
+const boids = root.createReadonly(d.arrayOf(Boid, 0 as any));
+const fixed = root.createReadonly(d.arrayOf(d.i32, 4));
+const f = tgpu.fragmentFn({ in: { position: d.builtin.position }, out: d.vec4f })(({ position }) => {
   'use gpu';
-  return { position: d.vec4f(p, color.x, 1) };
+  const i = d.u32(position.x);
+  const b = boids.$[i];
+  const n = std.arrayLength(boids.$);
+  const all = fixed.$;
+  return d.vec4f(b.pos.x + boids.$[i + 1].vel.y, d.f32(n), d.f32(all[2] + fixed.$[i]), boids.$[0].m.columns[1].z);
 });
-const v2 = tgpu.vertexFn({
-  in: { pos: d.vec2f, color: d.vec4f },
-  out: { position: d.builtin.position },
-})((input) => {
-  'use gpu';
-  return { position: d.vec4f(input.pos, input.color.x, 1) };
-});
-for (const v of [v1, v2]) {
-const r = resolveGlsl([v]);
-process.stderr.write(r.vertex + JSON.stringify(r.manifest.vertexInputs) + "\n");
-}
+const r = resolveGlsl([f]);
+process.stderr.write(r.fragment + "\n");
 });

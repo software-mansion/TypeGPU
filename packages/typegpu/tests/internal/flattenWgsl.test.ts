@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as W from '../../src/wgsir/index.ts';
 import { flattenWgsl, stringifyType, wgslTarget } from '../../src/wgsir/flattenWgsl.ts';
 import { createFlattenState, type FlattenState } from '../../src/wgsir/target.ts';
+import { bannedTokens, builtins, templateEnumerants } from '../../src/nameUtils.ts';
 
 // -- Builders, so that the IR below stays readable
 
@@ -1263,5 +1264,407 @@ describe('flattenWgsl', () => {
         declarations: [],
       });
     });
+  });
+});
+
+/** A small deterministic PRNG (mulberry32), so that failures can be reproduced by seed */
+function prng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Random programs made of functions, nested blocks, locals and global constants whose hints
+ * clash a lot, and the names the legacy rule gives them, computed by a straightforward model:
+ * - a local gets the smallest free suffix among the names visible in the open blocks of its
+ *   own function, global names taken so far and reserved words,
+ * - a global avoids global names, reserved words and the open locals of every function on the
+ *   stack (a function reached from a body is flattened in the middle of it).
+ */
+function randomNamingCase(seed: number) {
+  const random = prng(seed);
+  // Some programs have large blocks, with enough locals open at once to be looked up in a map
+  // instead of scanned (and back)
+  const maxStatements = seed % 4 === 3 ? 300 : seed % 2 === 1 ? 40 : 6;
+  let budget = seed % 4 === 3 ? 1000 : 300;
+  const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)] as T;
+  const hints = ['x', 'x', 'x', 'x_1', 'x_2', 'y', 'y', 'v', 'sin', 'loop', 'x_1_1'];
+
+  let nextId = 0;
+  const globals: W.GlobalConstDecl[] = [];
+  for (let i = 0, count = 1 + Math.floor(random() * 4); i < count; i++) {
+    globals.push([W.globalConstKind, W.i32, pick(hints), [W.literalKind, W.i32, nextId++]]);
+  }
+
+  const fns: W.FnDecl[] = [];
+  const fnIds = new Map<W.FnDecl, number>();
+  const localIds = new Map<object, number>();
+  const statements = (depth: number): W.Stmt[] => {
+    const result: W.Stmt[] = [];
+    for (let i = 0, count = Math.floor(random() * maxStatements); i < count && budget > 0; i++) {
+      budget--;
+      const r = random();
+      if (r < 0.2 && depth < 4) {
+        result.push([W.blockKind, statements(depth + 1)]);
+      } else if (r < 0.3 && fns.length > 0) {
+        result.push([W.exprStmtKind, [W.callKind, W.voidType, pick(fns), []]]);
+      } else {
+        const r2 = random();
+        const init: W.Expr =
+          r2 < 0.2
+            ? pick(globals)
+            : r2 < 0.35 && fns.length > 0
+              ? [W.callKind, W.i32, pick(fns), []]
+              : [W.literalKind, W.i32, 0];
+        const local: W.LetDecl = [W.letKind, W.i32, pick(hints), init];
+        const id = nextId++;
+        localIds.set(local, id);
+        result.push([W.commentKind, `L${id}`], local);
+      }
+    }
+    return result;
+  };
+  for (let i = 0, count = 1 + Math.floor(random() * 6); i < count; i++) {
+    const params: W.ParamDecl[] = [];
+    for (let p = 0, pc = Math.floor(random() * 3); p < pc; p++) {
+      params.push([W.paramKind, W.i32, pick(hints), []]);
+    }
+    const id = nextId++;
+    // Every function returns an i32, so it can initialize locals
+    const decl: W.FnDecl = [
+      W.fnKind,
+      W.i32,
+      pick(hints),
+      params,
+      [
+        W.blockKind,
+        [[W.commentKind, `F${id}`], ...statements(0), [W.returnKind, [W.literalKind, W.i32, 0]]],
+      ],
+      [],
+      [],
+    ];
+    fns.push(decl);
+    fnIds.set(decl, id);
+  }
+
+  // Two modules flattened into the same state
+  const roots = [...fns, ...globals].filter(() => random() < 0.5);
+  const split = Math.floor(random() * (roots.length + 1));
+  const modules = [roots.slice(0, split), roots.slice(split)];
+
+  // -- The model
+  const expected = new Map<string, string>();
+  const reserved = (name: string) =>
+    bannedTokens.has(name) || builtins.has(name) || templateEnumerants.has(name);
+  const takenGlobal = new Set<string>();
+  const emitted = new Map<object, string>();
+  const open: string[] = [];
+  let fnStart = 0;
+  const unique = (base: string, isTaken: (name: string) => boolean) => {
+    if (!isTaken(base)) return base;
+    for (let k = 1; ; k++) {
+      if (!isTaken(`${base}_${k}`)) return `${base}_${k}`;
+    }
+  };
+  const takenByGlobal = (name: string) =>
+    reserved(name) || takenGlobal.has(name) || open.includes(name);
+  const takenByLocal = (name: string) =>
+    reserved(name) || takenGlobal.has(name) || open.indexOf(name, fnStart) !== -1;
+  let maxOpen = 0;
+  const nameLocal = (hint: string, key: string) => {
+    const name = unique(hint, takenByLocal);
+    maxOpen = Math.max(maxOpen, open.push(name));
+    expected.set(key, name);
+  };
+  const nameOf = (decl: W.FnDecl | W.GlobalConstDecl) => {
+    if (emitted.has(decl)) return;
+    const name = unique(decl[2] as string, takenByGlobal);
+    takenGlobal.add(name);
+    emitted.set(decl, name);
+    if (decl[0] === W.globalConstKind) {
+      expected.set(`G${(decl[3] as W.LiteralNode)[2]}`, name);
+      return;
+    }
+    const id = fnIds.get(decl) as number;
+    expected.set(`F${id}`, name);
+    const prevStart = fnStart;
+    fnStart = open.length;
+    decl[3].forEach((p, i) => nameLocal(p[2] as string, `F${id}P${i}`));
+    walk(decl[4][1]);
+    open.length = fnStart;
+    fnStart = prevStart;
+  };
+  const walk = (stmts: readonly W.Stmt[]) => {
+    for (const stmt of stmts) {
+      if (typeof stmt !== 'object') continue;
+      if (stmt[0] === W.blockKind) {
+        const mark = open.length;
+        walk(stmt[1]);
+        open.length = mark;
+      } else if (stmt[0] === W.exprStmtKind) {
+        nameOf((stmt[1] as W.CallNode)[2] as W.FnDecl);
+      } else if (stmt[0] === W.letKind) {
+        const init = stmt[3] as W.Expr;
+        const key = `L${localIds.get(stmt)}`;
+        if (init[0] === W.globalConstKind) {
+          // References to globals are deferred, the local is named first
+          nameLocal(stmt[2] as string, key);
+          nameOf(init);
+        } else {
+          if (init[0] === W.callKind) nameOf(init[2] as W.FnDecl);
+          nameLocal(stmt[2] as string, key);
+        }
+      }
+    }
+  };
+  for (const module of modules) {
+    for (const root of module) nameOf(root as W.FnDecl | W.GlobalConstDecl);
+  }
+
+  return { modules, expected, maxOpen };
+}
+
+/** The names in flattened code, keyed like the model's: `G<id>`, `F<id>`, `F<id>P<i>`, `L<id>` */
+function namesInCode(code: string): Map<string, string> {
+  const names = new Map<string, string>();
+  const lines = code.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string;
+    let match = /^const (\S+): i32 = (\d+)i;$/.exec(line);
+    if (match) {
+      names.set(`G${match[2]}`, match[1] as string);
+      continue;
+    }
+    match = /^fn (\S+)\((.*)\) -> i32 \{$/.exec(line);
+    if (match) {
+      const id = (/\/\/ F(\d+)/.exec(lines[i + 1] as string) as RegExpExecArray)[1];
+      names.set(`F${id}`, match[1] as string);
+      if (match[2] !== '') {
+        (match[2] as string).split(', ').forEach((p, j) => {
+          names.set(`F${id}P${j}`, p.split(':')[0] as string);
+        });
+      }
+      continue;
+    }
+    match = /^\s*\/\/ (L\d+)$/.exec(line);
+    if (match) {
+      names.set(match[1] as string, (/let (\S+) =/.exec(lines[i + 1] as string) as RegExpExecArray)[1] as string);
+    }
+  }
+  return names;
+}
+
+describe('flattenWgsl (robustness)', () => {
+  const i32 = (value: number) => lit(W.i32, value);
+  /** The returned expression of `fn f() -> i32` */
+  const emit = (expr: W.Expr) =>
+    (flatten([fn('f', [], [[W.returnKind, expr]], { returnType: W.i32 })]).split('\n')[1] as string)
+      .trim()
+      .replace(/^return |;$/g, '');
+
+  describe('naming', () => {
+    it('names like the legacy rule on random programs', () => {
+      for (let seed = 0; seed < 1000; seed++) {
+        const { modules, expected } = randomNamingCase(seed);
+        const state = createFlattenState('strict');
+        let code = '';
+        for (const roots of modules) {
+          code += `${flattenWgsl({ roots, enables: [] }, state).code}\n`;
+        }
+        expect({ seed, names: namesInCode(code) }).toStrictEqual({ seed, names: expected });
+      }
+    });
+
+    it('names thousands of locals with the same hint in linear time', () => {
+      const count = 5000;
+      const locals = Array.from({ length: count }, () => let_(W.i32, 'x', i32(0)));
+      const inner = Array.from({ length: count }, () => let_(W.i32, 'x', i32(0)));
+      const code = flatten([fn('f', [], [...locals, block(...inner), let_(W.i32, 'x', i32(0))])]);
+      const names = [...code.matchAll(/let (\S+) =/g)].map((match) => match[1]);
+      expect(names.slice(0, 3)).toStrictEqual(['x', 'x_1', 'x_2']);
+      expect(names[count - 1]).toBe(`x_${count - 1}`);
+      // The block's locals continue after the ones outside, and their names are free again after it
+      expect(names[count]).toBe(`x_${count}`);
+      expect(names[2 * count - 1]).toBe(`x_${2 * count - 1}`);
+      expect(names[2 * count]).toBe(`x_${count}`);
+    });
+  });
+
+  describe('failed flattenings', () => {
+    it('leave nothing behind in the naming state', () => {
+      const state = createFlattenState('strict');
+      const A = globalConst(W.i32, 'A', i32(1));
+      const broken = fn('f', [], [[W.returnKind, A], [W.returnKind, lit(W.f32, Infinity)]], {
+        returnType: W.i32,
+      });
+      expect(() => flatten([A, broken], state)).toThrow(/Finite Math Assumption/);
+      expect([...state.takenGlobalNames]).toStrictEqual([]);
+      expect(state.names.has(A)).toBe(false);
+      expect(state.names.has(broken)).toBe(false);
+
+      // Retrying (with the cause fixed) gives what a first attempt would have
+      const fixed = fn('f', [], [[W.returnKind, A]], { returnType: W.i32 });
+      expect(flatten([A, fixed], state)).toMatchInlineSnapshot(`
+        "const A: i32 = 1i;
+
+        fn f() -> i32 {
+          return A;
+        }"
+      `);
+      expect([...state.takenGlobalNames]).toStrictEqual(['A', 'f']);
+    });
+
+    it('keep what earlier flattenings into the same state committed', () => {
+      const state = createFlattenState('strict');
+      const A = globalConst(W.i32, 'A', i32(1));
+      flatten([A], state);
+      const B = globalConst(W.i32, 'B', i32(2));
+      const broken = fn('f', [], [[W.returnKind, B], [W.returnKind, lit(W.f32, NaN)]], {
+        returnType: W.i32,
+      });
+      expect(() => flatten([broken], state)).toThrow(/Finite Math Assumption/);
+      expect([...state.takenGlobalNames]).toStrictEqual(['A']);
+      expect(state.names.get(A)).toBe('A');
+      expect(state.names.has(B)).toBe(false);
+    });
+  });
+
+  describe('bare operations', () => {
+    const bare = (op: W.BinaryOperator, lhs: W.Expr, rhs: W.Expr): W.BinaryNode => [
+      W.binaryKind,
+      W.i32,
+      op,
+      lhs,
+      rhs,
+      true,
+    ];
+    const paren = (op: W.BinaryOperator, lhs: W.Expr, rhs: W.Expr): W.BinaryNode => [
+      W.binaryKind,
+      W.i32,
+      op,
+      lhs,
+      rhs,
+    ];
+    const neg = (operand: W.Expr): W.UnaryNode => [W.unaryKind, W.i32, '-', operand, true];
+
+    it('stay bare as operands of operators that bind looser', () => {
+      expect(emit(bare('+', bare('*', i32(1), i32(2)), i32(3)))).toBe('1i * 2i + 3i');
+      expect(emit(bare('+', i32(1), bare('*', i32(2), i32(3))))).toBe('1i + 2i * 3i');
+      expect(emit(bare('-', bare('-', i32(1), i32(2)), i32(3)))).toBe('1i - 2i - 3i');
+      expect(emit(bare('<', bare('+', i32(1), i32(2)), bare('<<', i32(2), i32(3))))).toBe(
+        '1i + 2i < 2i << 3i',
+      );
+      expect(emit(bare('&&', bare('<', i32(1), i32(2)), bare('&&', i32(2), i32(3))))).toBe(
+        '1i < 2i && (2i && 3i)',
+      );
+      expect(emit(bare('&', bare('&', i32(1), i32(2)), i32(3)))).toBe('1i & 2i & 3i');
+      expect(emit(paren('*', neg(i32(1)), i32(2)))).toBe('(-1i * 2i)');
+    });
+
+    it('get parentheses where they would change the meaning of the tree', () => {
+      expect(emit(paren('*', bare('+', i32(1), i32(2)), i32(3)))).toBe('((1i + 2i) * 3i)');
+      expect(emit(bare('-', i32(1), bare('-', i32(2), i32(3))))).toBe('1i - (2i - 3i)');
+      expect(emit(bare('*', i32(1), bare('*', i32(2), i32(3))))).toBe('1i * (2i * 3i)');
+      expect(emit(bare('<', bare('<', i32(1), i32(2)), i32(3)))).toBe('(1i < 2i) < 3i');
+      expect(emit(bare('||', bare('&&', i32(1), i32(2)), i32(3)))).toBe('(1i && 2i) || 3i');
+      expect(emit(bare('&', bare('+', i32(1), i32(2)), i32(3)))).toBe('(1i + 2i) & 3i');
+      expect(emit(bare('<<', bare('*', i32(1), i32(2)), i32(3)))).toBe('(1i * 2i) << 3i');
+      expect(emit(bare('&', i32(1), bare('&', i32(2), i32(3))))).toBe('1i & (2i & 3i)');
+      expect(emit(neg(bare('+', i32(1), i32(2))))).toBe('-(1i + 2i)');
+      expect(emit([W.unaryKind, W.i32, '~', bare('+', i32(1), i32(2))])).toBe('~(1i + 2i)');
+      expect(emit([W.swizzleKind, W.i32, bare('+', i32(1), i32(2)), 'x'])).toBe('(1i + 2i).x');
+      expect(emit([W.memberKind, W.i32, neg(i32(1)), 'x'])).toBe('(-1i).x');
+      expect(emit([W.indexKind, W.i32, bare('+', i32(1), i32(2)), i32(0)])).toBe(
+        '(1i + 2i)[0i]',
+      );
+      expect(emit([W.derefKind, W.i32, bare('+', i32(1), i32(2))])).toBe('(*(1i + 2i))');
+    });
+
+    it('never glue to the operator before them', () => {
+      expect(emit(neg(i32(-1)))).toBe('-(-1i)');
+      expect(emit(neg(neg(i32(1))))).toBe('-(-1i)');
+      expect(emit(bare('-', i32(1), neg(i32(1))))).toBe('1i - -1i');
+      const x = var_(W.i32, 'x', i32(0));
+      const ptr: W.PtrTypeNode = [W.ptrKind, 'function', W.i32, 'read_write'];
+      const addr = (operand: W.Expr): W.AddressOfNode => [W.addressOfKind, ptr, operand, true];
+      expect(
+        flatten([
+          fn('f', [], [x, [W.exprStmtKind, [W.builtinCallKind, W.voidType, 'g', [addr(addr(x))]]]]),
+        ]),
+      ).toContain('g(&(&x));');
+    });
+
+    it('stay bare where a whole expression goes', () => {
+      const x = var_(W.i32, 'x', i32(0));
+      const sum = bare('+', x, i32(1));
+      expect(
+        flatten([
+          fn('f', [], [
+            x,
+            assign(x, sum),
+            [W.exprStmtKind, [W.builtinCallKind, W.voidType, 'g', [sum, [W.indexKind, W.i32, x, sum]]]],
+            [W.forKind, undefined, bare('<', x, i32(4)), undefined, block()],
+          ]),
+        ]),
+      ).toMatchInlineSnapshot(`
+        "fn f() {
+          var x = 0i;
+          x = x + 1i;
+          g(x + 1i, x[x + 1i]);
+          for (; x < 4i; ) {}
+        }"
+      `);
+    });
+  });
+
+  describe('long chains', () => {
+    it('flattens left-deep chains of any length without overflowing the stack', () => {
+      let calls: W.Expr = i32(0);
+      let sums: W.Expr = i32(0);
+      let expectedCalls = '0i';
+      let expectedSums = '0i';
+      for (let k = 1; k <= 20_000; k++) {
+        calls = [W.builtinCallKind, W.i32, 'max', [calls, i32(k % 10)]];
+        expectedCalls = `max(${expectedCalls}, ${k % 10}i)`;
+        // Every other one bare, which `a + b + c` allows on the left
+        sums = [W.binaryKind, W.i32, '+', sums, i32(k % 10), k % 2 === 0];
+        expectedSums =
+          k % 2 === 0 ? `${expectedSums} + ${k % 10}i` : `(${expectedSums} + ${k % 10}i)`;
+      }
+      expect(emit(calls) === expectedCalls).toBe(true);
+      expect(emit(sums) === expectedSums).toBe(true);
+    });
+
+    it('names and emits declarations in a chain in the same order as recursion would', () => {
+      const helper = (name: string) => fn(name, [], [[W.returnKind, i32(0)]], { returnType: W.i32 });
+      const k = globalConst(W.i32, 'k', i32(1));
+      // max(max(...max(h0(), k)..., k), h_n()) with the global deferred in every link
+      let chain: W.Expr = [W.callKind, W.i32, helper('h'), []];
+      for (let n = 1; n <= 100; n++) {
+        chain = [
+          W.builtinCallKind,
+          W.i32,
+          'max',
+          [chain, n % 2 === 0 ? k : [W.callKind, W.i32, helper('h'), []]],
+        ];
+      }
+      const code = flatten([fn('main', [], [[W.returnKind, chain]], { returnType: W.i32 })]);
+      // The innermost helper first, then the others in argument order, the deferred `k` right
+      // after the second link's callee was spelled
+      expect(code.split('\n\n').map((decl) => decl.split(/[ (:]/)[1])).toStrictEqual([
+        'h',
+        'h_1',
+        'k',
+        ...Array.from({ length: 49 }, (_, i) => `h_${i + 2}`),
+        'main',
+      ]);
+    });
+  });
   });
 });

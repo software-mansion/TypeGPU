@@ -26,12 +26,11 @@ describe('TgpuRootWebGL - unsupported operations throw', () => {
     );
   });
 
-  it('throws WebGLFallbackUnsupportedError for createReadonly', ({ gl }) => {
+  it('creates read-only storage buffers, which shaders read through textures', async ({ gl }) => {
     const root = initWithGL({ gl });
 
-    expect(() => root.createReadonly(d.f32)).toThrowErrorMatchingInlineSnapshot(
-      `[WebGLFallbackUnsupportedError: WebGL fallback does not support 'createReadonly'. Use WebGPU for full TypeGPU functionality.]`,
-    );
+    const readonly = root.createReadonly(d.f32, 1);
+    expect(await readonly.read()).toBe(1);
   });
 
   it('throws WebGLFallbackUnsupportedError for createQuerySet', ({ gl }) => {

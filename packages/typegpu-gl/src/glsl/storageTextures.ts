@@ -23,7 +23,7 @@ import { unsupported } from './helper.ts';
 
 /** Texels per row of a data texture. A power of two, so the shader splits indices with masks. */
 export const DATA_TEXTURE_WIDTH = 1024;
-const WIDTH_BITS = 10;
+const WIDTH_BITS = Math.log2(DATA_TEXTURE_WIDTH);
 
 /** Marks the texture variable of a data texture (no Y flip, no sampler) */
 export const DATA_TEXTURE_ATTRIBUTE = 'webgl_data_texture';
@@ -221,6 +221,7 @@ class StorageLowering {
         }
         return undefined;
       case wgsir.addressOfKind:
+        if (this.#place(node[2] as wgsir.Expr) === undefined) return undefined;
         return unsupported(
           'pointers to read-only storage buffers, other than in a let',
           'they are lowered to textures in WebGL',
@@ -306,16 +307,13 @@ class StorageLowering {
   }
 
   #wordOffset(place: Place): wgsir.Expr {
-    let offset: wgsir.Expr | undefined = place.base;
-    const constant = place.bytes / 4;
-    if (constant !== 0 || offset === undefined) {
-      offset = offset === undefined ? lit(constant) : add(offset, lit(constant));
-    }
+    const terms: wgsir.Expr[] = [];
+    if (place.base !== undefined) terms.push(place.base);
+    if (place.bytes !== 0) terms.push(lit(place.bytes / 4));
     for (const [index, bytes] of place.dynamic) {
-      const term = bytes === 4 ? asU32(index) : mul(asU32(index), lit(bytes / 4));
-      offset = place.bytes === 0 && offset[0] === wgsir.literalKind && offset[2] === 0 && place.base === undefined ? term : add(offset, term);
+      terms.push(bytes === 4 ? asU32(index) : mul(asU32(index), lit(bytes / 4)));
     }
-    return offset;
+    return terms.length === 0 ? lit(0) : terms.reduce((sum, term) => add(sum, term));
   }
 
   #load(place: Place): wgsir.Expr {
@@ -454,7 +452,7 @@ class StorageLowering {
       wgsir.callKind,
       element,
       this.#loadFn(storage, element),
-      [add(w, mul(i, lit(stride(element) / 4)))],
+      [add(w, stride(element) === 4 ? i : mul(i, lit(stride(element) / 4)))],
     ];
     return [
       result,

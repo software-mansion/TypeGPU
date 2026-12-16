@@ -8,6 +8,7 @@ import {
 } from 'typegpu';
 import { getName, setName, wgsir } from 'typegpu/~internal';
 import { WebGLFallbackUnsupportedError } from './errors.ts';
+import { DATA_TEXTURE_WIDTH } from './glsl/storageTextures.ts';
 
 type Usage = 'uniform' | 'storage' | 'vertex' | 'index' | 'indirect';
 
@@ -56,6 +57,7 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
    * to any other target, so a buffer used both ways has two.
    */
   readonly #glBuffers = new Map<'vertex' | 'index', { raw: WebGLBuffer; version: number }>();
+  #dataTexture: { raw: WebGLTexture; version: number } | undefined;
   #destroyed = false;
 
   constructor(
@@ -200,6 +202,38 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
     }
   }
 
+  /**
+   * @internal Binds the buffer's data as an RGBA32UI texture (see `glsl/storageTextures.ts`) to
+   * the active texture unit, uploading it first if it changed.
+   */
+  bindDataTexture(): void {
+    const gl = this.#gl;
+    let entry = this.#dataTexture;
+    if (entry === undefined) {
+      const raw = gl.createTexture();
+      if (!raw) throw new Error('Failed to create a WebGL texture');
+      entry = { raw, version: -1 };
+      this.#dataTexture = entry;
+      this.#hooks.track(this as WebGLBufferImpl<d.AnyWgslData>, true);
+      gl.bindTexture(gl.TEXTURE_2D, raw);
+      // Integer textures can't be filtered, and the default filter needs mipmaps
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D, entry.raw);
+    }
+    if (entry.version !== this.#version) {
+      const texels = Math.max(1, Math.ceil(this.arrayBuffer.byteLength / 16));
+      const width = Math.min(texels, DATA_TEXTURE_WIDTH);
+      const height = Math.ceil(texels / DATA_TEXTURE_WIDTH);
+      const data = new Uint32Array(width * height * 4);
+      data.set(new Uint32Array(this.arrayBuffer));
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, width, height, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, data);
+      entry.version = this.#version;
+    }
+  }
+
   destroy(): void {
     if (this.#destroyed) return;
     this.#destroyed = true;
@@ -207,6 +241,10 @@ export class WebGLBufferImpl<TData extends d.AnyWgslData> {
       this.#gl.deleteBuffer(raw);
     }
     this.#glBuffers.clear();
+    if (this.#dataTexture !== undefined) {
+      this.#gl.deleteTexture(this.#dataTexture.raw);
+      this.#dataTexture = undefined;
+    }
     this.#hooks.track(this as WebGLBufferImpl<d.AnyWgslData>, false);
   }
 

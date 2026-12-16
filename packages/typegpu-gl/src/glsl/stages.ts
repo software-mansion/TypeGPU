@@ -13,6 +13,7 @@ import {
   type TextureInfo,
   type UniformInfo,
 } from './flattener.ts';
+import { lowerReadonlyStorage, type ArrayLengthInfo, type DataTextureInfo } from './storageTextures.ts';
 
 /** Prepended to both stages. Precision of samplers is spelled out where they're declared. */
 export const GLSL_HEADER = `#version 300 es
@@ -53,6 +54,10 @@ export interface GlslManifest {
    * by the base vertex of an indexed draw, and WebGL 2 doesn't
    */
   readonly vertexBaseName?: string | undefined;
+  /** Read-only storage buffers, read through textures (see `storageTextures.ts`) */
+  readonly dataTextures: readonly DataTextureInfo[];
+  /** Uniforms that hold the length of runtime-sized arrays in read-only storage buffers */
+  readonly arrayLengths: readonly ArrayLengthInfo[];
 }
 
 export interface StageIO {
@@ -73,7 +78,8 @@ export interface StageIO {
  */
 export const glslTarget: ShaderTarget = {
   languageKey: 'glsl',
-  flatten(module: wgsir.Module, state: FlattenState): FlattenResult {
+  flatten(input: wgsir.Module, state: FlattenState): FlattenResult {
+    const { module } = lowerReadonlyStorage(input);
     const fl = new GlslFlattener(state);
     const output = fl.beginOutput();
     for (const root of module.roots) {
@@ -98,9 +104,10 @@ export const glslTarget: ShaderTarget = {
  * stages agree on them by construction.
  */
 export function flattenGlslStages(
-  module: wgsir.Module,
+  input: wgsir.Module,
   state: FlattenState = createFlattenState('strict'),
 ): GlslStages {
+  const { module, dataTextures, arrayLengths } = lowerReadonlyStorage(input);
   // `main` is the entry point of GLSL, and belongs to the function written below
   const fl = new GlslFlattener(state, ['main']);
   const lowering = new StageLowering(fl);
@@ -134,6 +141,8 @@ export function flattenGlslStages(
       targetHeightName: lowering.targetHeightName,
       instanceBaseName: lowering.instanceBaseName,
       vertexBaseName: lowering.vertexBaseName,
+      dataTextures,
+      arrayLengths,
     },
   };
 }

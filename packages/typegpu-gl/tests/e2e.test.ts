@@ -1205,7 +1205,7 @@ describe('vertex and index buffers', () => {
     const value = {
       signedPair: d.vec2f(-0.5, 1),
       packed: d.vec4f(1, 0.5, 0, 1),
-      half: d.vec4h(1.5, -2, 0.25, 65504),
+      half: d.vec4f(1.5, -2, 0.25, 65504),
       bytes: d.vec4u(1, 2, 250, 255),
     };
     const buffer = root
@@ -1347,5 +1347,109 @@ describe('vertex and index buffers', () => {
 
     expect(pixels[0]?.at(0, 0)).toEqual([1, 2, 3, 4]);
     expect(pixels[1]?.at(0, 0)).toEqual([5, 6, 7, 8]);
+  });
+});
+
+describe('read-only storage buffers', () => {
+  const Particle = d.struct({ pos: d.vec3f, vel: d.vec2f, id: d.u32, charge: d.i32, frame: d.mat2x2f });
+  const particleAt = (i: number) => ({
+    pos: d.vec3f(i, -i, i / 4),
+    vel: d.vec2f(i * 2, 0.5 - i),
+    id: 4_000_000_000 - i,
+    charge: -i * 3,
+    frame: d.mat2x2f(i, 1, 2, -i),
+  });
+
+  test('reads structs from a buffer that spans several rows of its data texture', () => {
+    const { replay, root } = setup();
+    const count = 3000; // 80 bytes each, 15000 texels, 15 rows of 1024
+    const particles = root.createReadonly(
+      d.arrayOf(Particle, count),
+      Array.from({ length: count }, (_, i) => particleAt(i)),
+    );
+    const start = root.createUniform(d.u32);
+    const pipeline = root.createRenderPipeline({
+      vertex: fullscreen,
+      fragment: ({ $position }) => {
+        'use gpu';
+        const p = particles.$[start.$ + d.u32($position.x)];
+        // Read through an implicit pointer, a whole matrix, and members of an indexed element
+        return d.vec4f(p.pos.z + p.vel.y, d.f32(p.id - 3_999_990_000), d.f32(p.charge), p.frame.columns[1].y);
+      },
+    });
+    const targets = [200, 2992].map((first) => {
+      const target = root.createTexture({ size: [8, 1], format: 'rgba32float' }).$usage('render');
+      start.write(first);
+      pipeline.withColorAttachment({ view: target.createView('render') }).draw(3);
+      return { first, pixels: replay.read(target) };
+    });
+    expectRun(replay);
+
+    for (const { first, pixels } of targets) {
+      for (let x = 0; x < 8; x++) {
+        const i = first + x;
+        expectClose(pixels.at(x, 0), [i / 4 + 0.5 - i, 10_000 - i, -i * 3, -i]);
+      }
+    }
+  });
+
+  test('loads whole structs with arrays inside, and fixed array lengths', () => {
+    const { replay, root } = setup();
+    const Item = d.struct({ m: d.mat3x3f, values: d.arrayOf(d.f32, 5), flag: d.i32, tail: d.vec3u });
+    const items = root.createReadonly(d.arrayOf(Item, 2), [
+      { m: d.mat3x3f(1, 2, 3, 4, 5, 6, 7, 8, 9), values: [10, 20, 30, 40, 50], flag: -7, tail: d.vec3u(1, 2, 3) },
+      { m: d.mat3x3f(), values: [0.5, 1.5, 2.5, 3.5, 4.5], flag: 7, tail: d.vec3u(4, 5, 6) },
+    ]);
+    const sum = tgpu.fn([d.u32], d.vec4f)((i) => {
+      'use gpu';
+      const item = Item(items.$[i]);
+      let total = d.f32(0);
+      for (const value of item.values) {
+        total += value;
+      }
+      return d.vec4f(
+        total,
+        item.m.columns[2].y + d.f32(item.tail.z),
+        d.f32(item.flag),
+        d.f32(std.arrayLength(items.$)),
+      );
+    });
+    const target = root.createTexture({ size: [2, 1], format: 'rgba32float' }).$usage('render');
+    root
+      .createRenderPipeline({
+        vertex: fullscreen,
+        fragment: ({ $position }) => {
+          'use gpu';
+          return sum(d.u32($position.x));
+        },
+      })
+      .withColorAttachment({ view: target.createView('render') })
+      .draw(3);
+    const pixels = replay.read(target);
+    expectRun(replay);
+
+    expect(pixels.at(0, 0)).toEqual([150, 8 + 3, -7, 2]);
+    expect(pixels.at(1, 0)).toEqual([12.5, 0 + 6, 7, 2]);
+  });
+
+  test('uploads the data texture again after a write', () => {
+    const { replay, root } = setup();
+    const values = root.createReadonly(d.arrayOf(d.vec4i, 2), [d.vec4i(1, 2, 3, 4), d.vec4i(-1, -2, -3, -4)]);
+    const pipeline = root.createRenderPipeline({
+      vertex: fullscreen,
+      fragment: ({ $position }) => {
+        'use gpu';
+        return d.vec4f(values.$[d.u32($position.x)]);
+      },
+    });
+    const targets = [0, 1].map(() => root.createTexture({ size: [2, 1], format: 'rgba32float' }).$usage('render'));
+    pipeline.withColorAttachment({ view: targets[0]!.createView('render') }).draw(3);
+    values.write([d.vec4i(5, 6, 7, 8), d.vec4i(-2_000_000_000, 0, 9, 10)]);
+    pipeline.withColorAttachment({ view: targets[1]!.createView('render') }).draw(3);
+    const pixels = targets.map((target) => replay.read(target));
+    expectRun(replay);
+
+    expect([pixels[0]?.at(0, 0), pixels[0]?.at(1, 0)]).toEqual([[1, 2, 3, 4], [-1, -2, -3, -4]]);
+    expect([pixels[1]?.at(0, 0), pixels[1]?.at(1, 0)]).toEqual([[5, 6, 7, 8], [-2_000_000_000, 0, 9, 10]]);
   });
 });

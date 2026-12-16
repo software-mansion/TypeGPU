@@ -166,8 +166,8 @@ describe('TgpuRootWebGL - vertex buffers', () => {
 });
 
 describe('TgpuRootWebGL - vertex buffer errors', () => {
-  const plain = (format: d.AnyWgslData) => {
-    const layout = tgpu.vertexLayout((n) => d.disarrayOf(format as d.Unorm8x4, n));
+  const plain = (format: Parameters<typeof d.disarrayOf>[0]) => {
+    const layout = tgpu.vertexLayout((n) => d.disarrayOf(format, n));
     return {
       layout,
       descriptor: {
@@ -179,7 +179,8 @@ describe('TgpuRootWebGL - vertex buffer errors', () => {
           'use gpu';
           return d.vec4f(1);
         },
-        attribs: { v: layout.attrib },
+        // oxlint-disable-next-line typescript/no-explicit-any -- any format, checked at runtime
+        attribs: { v: layout.attrib as any },
       },
     };
   };
@@ -222,11 +223,14 @@ describe('TgpuRootWebGL - vertex buffer errors', () => {
       `[Error: Missing vertex buffer for layout 'layout'. Please provide it using pipeline.with(layout, buffer).]`,
     );
     const buffer = root.createBuffer(d.disarrayOf(d.float32x4, 3)).$usage('vertex');
-    expect(() => pipeline.with(layout, buffer).drawIndexed(3)).toThrowErrorMatchingInlineSnapshot(
+    // oxlint-disable-next-line typescript/no-explicit-any -- drawIndexed without an index buffer
+    expect(() => (pipeline.with(layout, buffer) as any).drawIndexed(3)).toThrowErrorMatchingInlineSnapshot(
       `[Error: No index buffer was set for this draw call. Call .withIndexBuffer() first.]`,
     );
     const notVertex = root.createBuffer(d.disarrayOf(d.float32x4, 3));
-    expect(() => pipeline.with(layout, notVertex).draw(3)).toThrowErrorMatchingInlineSnapshot(
+    // The types require the usage, the root checks it anyway
+    // oxlint-disable-next-line typescript/no-explicit-any -- a buffer without the vertex usage
+    expect(() => pipeline.with(layout, notVertex as any).draw(3)).toThrowErrorMatchingInlineSnapshot(
       `[Error: buffer:<unnamed> is used as a vertex buffer, but it doesn't have the 'vertex' usage. Call .$usage('vertex') when creating the buffer.]`,
     );
   });

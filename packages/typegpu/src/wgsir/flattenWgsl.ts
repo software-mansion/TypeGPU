@@ -79,7 +79,11 @@ function indent(depth: number): string {
   return INDENTS[depth] as string;
 }
 
-const sampledTextureNames = [
+/** Indexed by `kind - TAG_TYPE`, from `abstractInt` to `voidType` */
+const scalarNames = ['abstractInt', 'abstractFloat', 'f32', 'i32', 'u32', 'f16', 'bool', 'void'];
+
+/** Indexed by `kind - texture1dKind`: sampled, then depth textures, then `textureExternal` */
+const textureNames = [
   'texture_1d',
   'texture_2d',
   'texture_2d_array',
@@ -87,6 +91,12 @@ const sampledTextureNames = [
   'texture_cube',
   'texture_cube_array',
   'texture_multisampled_2d',
+  'texture_depth_2d',
+  'texture_depth_2d_array',
+  'texture_depth_cube',
+  'texture_depth_cube_array',
+  'texture_depth_multisampled_2d',
+  'texture_external',
 ];
 
 const storageTextureNames = [
@@ -97,22 +107,6 @@ const storageTextureNames = [
 ];
 
 const matrixSizes = ['2x2', '2x3', '2x4', '3x2', '3x3', '3x4', '4x2', '4x3', '4x4'];
-
-function scalarName(type: wgsir.TypeNode): string {
-  switch (type) {
-    case wgsir.f32:
-      return 'f32';
-    case wgsir.i32:
-      return 'i32';
-    case wgsir.u32:
-      return 'u32';
-    case wgsir.f16:
-      return 'f16';
-    case wgsir.bool:
-      return 'bool';
-  }
-  return typeName(type, undefined);
-}
 
 /** The suffix of vector and matrix shorthands (`vec3f`, `mat2x2h`) */
 function shorthandSuffix(scalar: wgsir.TypeNode | undefined): string {
@@ -131,7 +125,7 @@ function shorthandSuffix(scalar: wgsir.TypeNode | undefined): string {
       // Abstract, only valid in constructor position (`vec3(1, 2, 3)`)
       return '';
   }
-  return `<${scalarName(scalar)}>`;
+  return `<${typeName(scalar, undefined)}>`;
 }
 
 // An array's type is only spellable if its element type is, recursively.
@@ -150,43 +144,18 @@ function needsInference(type: wgsir.TypeNode): boolean {
  */
 function typeName(type: wgsir.TypeNode, fl: WgslFlattener | undefined): string {
   if (typeof type === 'number') {
-    switch (type) {
-      case wgsir.f32:
-        return 'f32';
-      case wgsir.i32:
-        return 'i32';
-      case wgsir.u32:
-        return 'u32';
-      case wgsir.f16:
-        return 'f16';
-      case wgsir.bool:
-        return 'bool';
-      case wgsir.abstractInt:
-      case wgsir.abstractFloat:
-      case wgsir.voidType: {
-        const name =
-          type === wgsir.abstractInt
-            ? 'abstractInt'
-            : type === wgsir.abstractFloat
-              ? 'abstractFloat'
-              : 'void';
-        if (fl) {
-          throw new Error(`${name} has no representation in WGSL`);
-        }
-        return name;
+    if (type >= wgsir.TAG_TYPE && type <= wgsir.voidType) {
+      const name = scalarNames[type - wgsir.TAG_TYPE] as string;
+      // Abstract types and `void` only exist in TypeGPU
+      if (fl && !wgsir.isScalarType(type)) {
+        throw new Error(`${name} has no representation in WGSL`);
       }
-      case wgsir.textureDepth2d:
-        return 'texture_depth_2d';
-      case wgsir.textureDepth2dArray:
-        return 'texture_depth_2d_array';
-      case wgsir.textureDepthCube:
-        return 'texture_depth_cube';
-      case wgsir.textureDepthCubeArray:
-        return 'texture_depth_cube_array';
-      case wgsir.textureDepthMultisampled2d:
-        return 'texture_depth_multisampled_2d';
-      case wgsir.textureExternal:
-        return 'texture_external';
+      return name;
+    }
+    if (type >= wgsir.textureDepth2d && type <= wgsir.textureExternal) {
+      return textureNames[type - wgsir.texture1dKind] as string;
+    }
+    switch (type) {
       case wgsir.sampler:
         return 'sampler';
       case wgsir.samplerComparison:
@@ -249,7 +218,7 @@ function typeName(type: wgsir.TypeNode, fl: WgslFlattener | undefined): string {
     return `mat${matrixSizes[kind - wgsir.mat2x2Kind]}${shorthandSuffix(type[1])}`;
   }
   if (kind >= wgsir.texture1dKind && kind <= wgsir.textureMultisampled2dKind) {
-    return `${sampledTextureNames[kind - wgsir.texture1dKind]}<${scalarName(type[1] as wgsir.TypeNode)}>`;
+    return `${textureNames[kind - wgsir.texture1dKind]}<${typeName(type[1] as wgsir.TypeNode, undefined)}>`;
   }
   throw new Error(`Unknown type node: ${kind}`);
 }
@@ -310,82 +279,69 @@ function literal(type: wgsir.TypeNode, value: number | boolean): string {
   return base;
 }
 
+/** Indexed by `kind - TAG_ATTRIBUTE`, from `alignKind` to `workgroupSizeKind` */
+const attributeNames = [
+  'align',
+  'size',
+  'location',
+  'interpolate',
+  'builtin',
+  'invariant',
+  'group',
+  'binding',
+  'vertex',
+  'fragment',
+  'compute',
+  'workgroup_size',
+];
+
+function attributeName(kind: number): string {
+  const name = attributeNames[kind - wgsir.TAG_ATTRIBUTE];
+  if (name === undefined) {
+    throw new Error(`Unknown attribute node: ${kind}`);
+  }
+  return name;
+}
+
 function attributes(attribs: readonly wgsir.AttributeNode[], fl: WgslFlattener): string {
   let result = '';
   for (const attrib of attribs) {
     if (typeof attrib === 'number') {
-      switch (attrib) {
-        case wgsir.invariant:
-          result += '@invariant ';
-          break;
-        case wgsir.vertex:
-          result += '@vertex ';
-          break;
-        case wgsir.fragment:
-          result += '@fragment ';
-          break;
-        case wgsir.compute:
-          result += '@compute ';
-          break;
-        default:
-          throw new Error(`Unknown attribute node: ${attrib}`);
-      }
+      // `@invariant`, `@vertex`, `@fragment` and `@compute` have no arguments
+      result += `@${attributeName(attrib)} `;
       continue;
     }
 
-    switch (attrib[0]) {
-      case wgsir.alignKind:
-        result += `@align(${attrib[1]}) `;
-        break;
-      case wgsir.sizeKind:
-        result += `@size(${attrib[1]}) `;
-        break;
-      case wgsir.locationKind:
-        result += `@location(${attrib[1]}) `;
-        break;
-      case wgsir.interpolateKind:
-        result +=
-          attrib[2] === undefined
-            ? `@interpolate(${attrib[1]}) `
-            : `@interpolate(${attrib[1]}, ${attrib[2]}) `;
-        break;
-      case wgsir.builtinKind:
-        result += `@builtin(${attrib[1]}) `;
-        break;
-      case wgsir.groupKind:
-      case wgsir.bindingKind: {
-        const index = attrib[1] >= 0 ? attrib[1] : fl.bindings?.get(attrib);
-        if (index === undefined) {
-          throw new Error('Internal error, the module has no bind group index for an attribute.');
-        }
-        result += attrib[0] === wgsir.groupKind ? `@group(${index}) ` : `@binding(${index}) `;
-        break;
+    const kind = attrib[0];
+    if (kind === wgsir.attributeKind) {
+      const args = attrib[2];
+      if (args.length === 0) {
+        result += `@${attrib[1]} `;
+        continue;
       }
-      case wgsir.workgroupSizeKind:
-        result +=
-          attrib[2] === undefined
-            ? `@workgroup_size(${attrib[1]}) `
-            : attrib[3] === undefined
-              ? `@workgroup_size(${attrib[1]}, ${attrib[2]}) `
-              : `@workgroup_size(${attrib[1]}, ${attrib[2]}, ${attrib[3]}) `;
-        break;
-      case wgsir.attributeKind: {
-        const args = attrib[2];
-        if (args.length === 0) {
-          result += `@${attrib[1]} `;
-          break;
-        }
-        let argList = '';
-        for (let i = 0; i < args.length; i++) {
-          const arg = args[i] as wgsir.Expr | string;
-          argList += `${i === 0 ? '' : ', '}${typeof arg === 'string' ? arg : fl.expr(arg)}`;
-        }
-        result += `@${attrib[1]}(${argList}) `;
-        break;
+      let argList = '';
+      for (let i = 0; i < args.length; i++) {
+        const arg = args[i] as wgsir.Expr | string;
+        argList += `${i === 0 ? '' : ', '}${typeof arg === 'string' ? arg : fl.expr(arg)}`;
       }
-      default:
-        throw new Error(`Unknown attribute node: ${(attrib as wgsir.IRNode[])[0]}`);
+      result += `@${attrib[1]}(${argList}) `;
+      continue;
     }
+
+    let argList: string | number | undefined;
+    if (kind === wgsir.groupKind || kind === wgsir.bindingKind) {
+      argList = attrib[1] >= 0 ? attrib[1] : fl.bindings?.get(attrib);
+      if (argList === undefined) {
+        throw new Error('Internal error, the module has no bind group index for an attribute.');
+      }
+    } else {
+      // The other arguments are numbers or WGSL tokens, the optional ones come last
+      argList = attrib[1];
+      for (let i = 2; i < attrib.length && attrib[i] !== undefined; i++) {
+        argList += `, ${attrib[i]}`;
+      }
+    }
+    result += `@${attributeName(kind)}(${argList}) `;
   }
   return result;
 }
@@ -475,6 +431,12 @@ function fitsBare(op: string, parent: string, left: boolean): boolean {
   return left && op === parent;
 }
 
+/** A cheap check before `needsParens`, for the operands of binary operations */
+function mayBeBare(expr: wgsir.Expr): boolean {
+  const kind = expr[0];
+  return kind === wgsir.binaryKind || kind === wgsir.unaryKind || kind === wgsir.addressOfKind;
+}
+
 /**
  * Whether `operand` has to be parenthesized in the given position. Bare operations (see
  * `binaryKind`) are only a preference of the generator, honored where they keep the meaning of
@@ -497,37 +459,48 @@ function needsParens(operand: wgsir.Expr, parent: string, left: boolean): boolea
 }
 
 /**
- * The first operand (the left operand, or the first argument) of an operation or a call, if it
- * is an operation or a call too. That's how long chains like `max(max(max(a, b), c), d)` or
- * `a + b + c + d` are shaped, and `#chain` flattens them without recursing into it. Such an
- * operand is never deferred, so it's always the first thing flattened.
+ * Operations and calls, whose first operand (the left operand, or the first argument) `#chain`
+ * flattens without recursing into it when it's one of them too. That's how long chains like
+ * `max(max(max(a, b), c), d)` or `a + b + c + d` are shaped. Such an operand is never deferred,
+ * so it's always the first thing flattened.
  */
-function chainedOperand(expr: wgsir.Expr): wgsir.Expr | undefined {
-  let first: wgsir.Expr | undefined;
-  switch (expr[0]) {
-    case wgsir.binaryKind:
-      first = expr[3];
-      break;
-    case wgsir.callKind:
-    case wgsir.builtinCallKind:
-      first = expr[3][0];
-      break;
-    case wgsir.constructKind:
-      first = expr[2][0];
-      break;
-    default:
-      return undefined;
-  }
-  if (first === undefined) {
-    return undefined;
-  }
-  const kind = first[0];
-  return kind === wgsir.binaryKind ||
+function isChainLink(expr: wgsir.Expr): boolean {
+  const kind = expr[0];
+  return (
+    kind === wgsir.binaryKind ||
     kind === wgsir.callKind ||
     kind === wgsir.builtinCallKind ||
     kind === wgsir.constructKind
-    ? first
-    : undefined;
+  );
+}
+
+/**
+ * How long a chain has to be for `#chain` to flatten it. Shorter ones (most of them) recurse,
+ * which is cheaper and stays well within the stack.
+ */
+const LONG_CHAIN = 64;
+
+/** Whether at least `LONG_CHAIN` chain links follow, see `isChainLink` */
+function isLongChain(expr: wgsir.Expr): boolean {
+  let node: wgsir.Expr | undefined = expr;
+  for (let i = 0; i < LONG_CHAIN; i++) {
+    node = chainedOperand(node);
+    if (node === undefined) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The first operand of a chain link (see `isChainLink`), if it's a chain link too */
+function chainedOperand(expr: wgsir.Expr): wgsir.Expr | undefined {
+  const first =
+    expr[0] === wgsir.binaryKind
+      ? expr[3]
+      : expr[0] === wgsir.constructKind
+        ? expr[2][0]
+        : (expr as wgsir.CallNode | wgsir.BuiltinCallNode)[3][0];
+  return first !== undefined && isChainLink(first) ? first : undefined;
 }
 
 /**
@@ -559,7 +532,7 @@ function isValidIdentifier(id: string): boolean {
 // ---------------------------------------------------------------------------------------------
 
 /** How many open locals make looking names up in a map worth it, see `#openIndex` */
-const INDEX_LOCALS_FROM = 32;
+const INDEX_LOCALS_FROM = 128;
 
 class WgslFlattener {
   readonly declarations: FlattenedDeclaration[] = [];
@@ -668,6 +641,14 @@ class WgslFlattener {
   }
 
   #openLocal(name: string): void {
+    if (this.#openIndex === undefined && this.#openLocals.length < INDEX_LOCALS_FROM - 1) {
+      this.#openLocals.push(name);
+    } else {
+      this.#openIndexedLocal(name);
+    }
+  }
+
+  #openIndexedLocal(name: string): void {
     const openLocals = this.#openLocals;
     const openIndex = this.#openIndex;
     if (openIndex !== undefined) {
@@ -688,6 +669,14 @@ class WgslFlattener {
 
   /** Takes the locals declared since `#openLocals` had the length `mark` out of scope */
   #closeLocals(mark: number): void {
+    if (this.#openIndex === undefined && this.#localSuffixLog.length === 0) {
+      this.#openLocals.length = mark;
+    } else {
+      this.#closeIndexedLocals(mark);
+    }
+  }
+
+  #closeIndexedLocals(mark: number): void {
     const openLocals = this.#openLocals;
     const openIndex = this.#openIndex;
     if (openIndex !== undefined) {
@@ -739,11 +728,11 @@ class WgslFlattener {
     let known = this.#globalSuffixes.get(base) ?? 0;
     let index = known;
     // Locals can also skip the suffixes taken by the earlier locals of their function
-    const localSuffixes = local ? (this.#localSuffixes ??= new Map()) : undefined;
-    const localSuffix = localSuffixes?.get(base) ?? 0;
+    const localSuffix = (local && this.#localSuffixes?.get(base)) || 0;
     if (localSuffix > index) {
       index = localSuffix;
     }
+    const start = index;
     let name: string;
     do {
       name = `${base}_${++index}`;
@@ -753,10 +742,11 @@ class WgslFlattener {
     } while (this.#isTaken(name, local));
     // A global name continues the run, the caller adds it to `takenGlobalNames`
     this.#globalSuffixes.set(base, !local && known === index - 1 ? index : known);
-    if (localSuffixes) {
-      // Every suffix up to `index` is taken while this local is in scope, the caller opens it
+    // Every suffix up to `index` is taken while this local is in scope (the caller opens it).
+    // Only worth remembering when some had to be skipped, which spares most functions the map.
+    if (local && index > start + 1) {
       this.#localSuffixLog.push(this.#openLocals.length, base, localSuffix);
-      localSuffixes.set(base, index);
+      (this.#localSuffixes ??= new Map()).set(base, index);
     }
     return name;
   }
@@ -1189,23 +1179,14 @@ class WgslFlattener {
     first: string | undefined = undefined,
     builtinHead: string | undefined = undefined,
   ): string {
-    const kind = expr[0];
-    if (
-      first === undefined &&
-      (kind === wgsir.binaryKind ||
-        kind === wgsir.callKind ||
-        kind === wgsir.builtinCallKind ||
-        kind === wgsir.constructKind) &&
-      chainedOperand(expr) !== undefined
-    ) {
-      return this.#chain(expr, parens);
-    }
-
     switch (expr[0]) {
       case wgsir.literalKind:
         return expr[3] ?? literal(expr[1], expr[2]);
 
       case wgsir.binaryKind: {
+        if (first === undefined && isChainLink(expr[3]) && isLongChain(expr)) {
+          return this.#chain(expr, parens);
+        }
         const op = expr[2];
         const lhsNode = expr[3];
         const rhsNode = expr[4];
@@ -1213,24 +1194,44 @@ class WgslFlattener {
         let rhs: string;
         if (first !== undefined) {
           lhs = first;
-          rhs = this.expr(rhsNode, needsParens(rhsNode, op, false));
+          rhs = this.expr(rhsNode, mayBeBare(rhsNode) && needsParens(rhsNode, op, false));
         } else if (isDeferred(lhsNode) && !isDeferred(rhsNode)) {
-          rhs = this.expr(rhsNode, needsParens(rhsNode, op, false));
-          lhs = this.expr(lhsNode, needsParens(lhsNode, op, true));
+          rhs = this.expr(rhsNode, mayBeBare(rhsNode) && needsParens(rhsNode, op, false));
+          lhs = this.expr(lhsNode, mayBeBare(lhsNode) && needsParens(lhsNode, op, true));
         } else {
-          lhs = this.expr(lhsNode, needsParens(lhsNode, op, true));
-          rhs = this.expr(rhsNode, needsParens(rhsNode, op, false));
+          lhs = this.expr(lhsNode, mayBeBare(lhsNode) && needsParens(lhsNode, op, true));
+          rhs = this.expr(rhsNode, mayBeBare(rhsNode) && needsParens(rhsNode, op, false));
         }
         return expr[5] === true && !parens ? `${lhs} ${op} ${rhs}` : `(${lhs} ${op} ${rhs})`;
       }
 
       case wgsir.callKind:
-        return this.#withArgs(expr[2], expr[3], first);
-
-      case wgsir.builtinCallKind:
-        return this.#withArgs(builtinHead ?? this.#builtinHead(expr), expr[3], first);
+      case wgsir.builtinCallKind: {
+        const args = expr[3];
+        if (
+          first === undefined &&
+          args.length > 0 &&
+          isChainLink(args[0] as wgsir.Expr) &&
+          isLongChain(expr)
+        ) {
+          return this.#chain(expr, parens);
+        }
+        return this.#withArgs(
+          expr[0] === wgsir.callKind ? expr[2] : (builtinHead ?? this.#builtinHead(expr)),
+          args,
+          first,
+        );
+      }
 
       case wgsir.constructKind:
+        if (
+          first === undefined &&
+          expr[2].length > 0 &&
+          isChainLink(expr[2][0] as wgsir.Expr) &&
+          isLongChain(expr)
+        ) {
+          return this.#chain(expr, parens);
+        }
         return this.#withArgs(
           typeof expr[1] === 'object' && expr[1][0] === wgsir.arrayKind && needsInference(expr[1])
             ? 'array'

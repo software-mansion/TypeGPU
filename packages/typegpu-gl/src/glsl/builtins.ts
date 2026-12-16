@@ -1,6 +1,7 @@
 import { wgsir } from 'typegpu/~internal';
 import type { GlslFlattener } from './flattener.ts';
 import { Helper, unsupported } from './helper.ts';
+import { isDataTexture } from './storageTextures.ts';
 import {
   countLeadingZeros,
   countOneBits,
@@ -426,7 +427,12 @@ function asInt(fl: GlslFlattener, expr: wgsir.Expr): string {
 function flipUniform(fl: GlslFlattener, texture: wgsir.Expr): string | undefined {
   const info = fl.textures.get(texture);
   const kind = textureKind(texture);
-  if (info === undefined || (kind !== wgsir.texture2dKind && kind !== wgsir.texture2dArrayKind)) {
+  if (
+    info === undefined ||
+    (kind !== wgsir.texture2dKind && kind !== wgsir.texture2dArrayKind) ||
+    // Only ever uploaded, rows top-down
+    isDataTexture(texture)
+  ) {
     return undefined;
   }
   const helper = fl.helper(info, () => new Helper(`${info.name}_flipY`, (name) => `uniform bool ${name};`));

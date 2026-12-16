@@ -232,17 +232,24 @@ function linkProgram(
 }
 
 interface UniformBinding {
-  uniform: WebGLUniformImpl<d.AnyWgslData>;
+  /** The latest data of the uniform, laid out like a WGSL uniform buffer */
+  data: () => ArrayBuffer;
   location: WebGLUniformLocation;
   set: (gl: WebGL2RenderingContext, location: WebGLUniformLocation, data: ArrayBuffer) => void;
 }
 
-interface TextureBinding {
-  view: WebGLTextureView;
-  sampler: WebGLSamplerImpl | undefined;
-  location: WebGLUniformLocation;
-  flipLocation: WebGLUniformLocation | null;
-}
+type TextureBinding =
+  | {
+      view: WebGLTextureView;
+      sampler: WebGLSamplerImpl | undefined;
+      location: WebGLUniformLocation;
+      flipLocation: WebGLUniformLocation | null;
+    }
+  | {
+      /** A read-only storage buffer, read through a data texture */
+      buffer: WebGLBufferImpl<d.AnyWgslData>;
+      location: WebGLUniformLocation;
+    };
 
 type UniformSetter = UniformBinding['set'];
 
@@ -438,17 +445,40 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     this.#uniformBindings = [];
     for (const info of manifest.uniforms) {
       const uniform = resourceOf(info.node);
-      // Uniforms declared through bind group layouts have nothing bound to them in WebGL
-      if (!(uniform instanceof WebGLUniformImpl)) continue;
+      const length = manifest.arrayLengths.find((entry) => entry.uniform === info.node);
+      let data: (() => ArrayBuffer) | undefined;
+      if (uniform instanceof WebGLUniformImpl) {
+        data = () => uniform.data;
+      } else if (length !== undefined) {
+        // The element count of a runtime-sized array, from the size of the buffer
+        const storage = resourceOf(length.storage);
+        if (!(storage instanceof WebGLReadonlyImpl)) continue;
+        const count = new Uint32Array(1);
+        data = () => {
+          count[0] = Math.floor((storage.buffer.arrayBuffer.byteLength - length.offset) / length.stride);
+          return count.buffer;
+        };
+      } else {
+        // Uniforms declared through bind group layouts have nothing bound to them in WebGL
+        continue;
+      }
       for (const leaf of info.leaves) {
         const location = gl.getUniformLocation(program, leaf.path);
         if (location === null) continue;
-        this.#uniformBindings.push({ uniform, location, set: leafSetter(leaf.type, leaf.offset) });
+        this.#uniformBindings.push({ data, location, set: leafSetter(leaf.type, leaf.offset) });
       }
     }
 
     this.#textureBindings = [];
     for (const info of manifest.textures) {
+      const dataTexture = manifest.dataTextures.find((entry) => entry.texture === info.node);
+      if (dataTexture !== undefined) {
+        const storage = resourceOf(dataTexture.storage);
+        const location = gl.getUniformLocation(program, info.name);
+        if (!(storage instanceof WebGLReadonlyImpl) || location === null) continue;
+        this.#textureBindings.push({ buffer: storage.buffer, location });
+        continue;
+      }
       const view = resourceOf(info.node);
       if (!(view instanceof WebGLTextureView)) continue;
       const location = gl.getUniformLocation(program, info.name);
@@ -689,7 +719,7 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
 
     // Upload current uniform values
     for (const b of this.#uniformBindings) {
-      b.set(gl, b.location, b.uniform.data);
+      b.set(gl, b.location, b.data());
     }
     if (this.#targetHeightLocation !== null) {
       gl.uniform1f(this.#targetHeightLocation, size[1]);
@@ -698,6 +728,12 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     for (let unit = 0; unit < this.#textureBindings.length; unit++) {
       const binding = this.#textureBindings[unit] as TextureBinding;
       gl.activeTexture(gl.TEXTURE0 + unit);
+      if ('buffer' in binding) {
+        binding.buffer.bindDataTexture();
+        gl.bindSampler(unit, null);
+        gl.uniform1i(binding.location, unit);
+        continue;
+      }
       gl.bindTexture(gl.TEXTURE_2D, binding.view.texture.raw);
       gl.bindSampler(unit, binding.sampler?.raw ?? null);
       gl.uniform1i(binding.location, unit);
@@ -860,6 +896,72 @@ class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TDat
   }
 }
 
+/**
+ * `buffer.as('readonly')`. Shaders declare a `var<storage, read>` for it, which the GLSL target
+ * turns into a data texture (see `glsl/storageTextures.ts`).
+ */
+class WebGLReadonlyImpl<TData extends d.AnyWgslData> implements BufferView {
+  readonly resourceType = 'readonly' as const;
+  readonly buffer: WebGLBufferImpl<TData>;
+
+  declare readonly $: d.InferGPU<TData>;
+
+  static {
+    makeDereferenceable(
+      makeResolvable(WebGLReadonlyImpl.prototype, {
+        resolve(ctx) {
+          return declareResource(ctx, this, {
+            nameHint: getName(this) ?? getName(this.buffer),
+            dataType: this.buffer.dataType,
+            scope: 'readonly',
+            init: undefined,
+          });
+        },
+        asString() {
+          return `readonly:${getName(this) ?? getName(this.buffer) ?? '<unnamed>'}`;
+        },
+      }),
+      {
+        normalMode: {
+          get() {
+            throw new Error('.$ is inaccessible during normal JS execution. Try `.read()`');
+          },
+        },
+        codegenMode: {
+          getBaseSnippet(trackingProxy) {
+            return snip(trackingProxy, this.buffer.dataType, 'readonly', /* possibleSideEffects */ false);
+          },
+        },
+      },
+    );
+  }
+
+  constructor(buffer: WebGLBufferImpl<TData>) {
+    this.buffer = buffer;
+  }
+
+  get dataType(): TData {
+    return this.buffer.dataType;
+  }
+
+  $name(label: string) {
+    setName(this, label);
+    return this;
+  }
+
+  write(data: d.InferInput<TData>, options?: BufferWriteOptions): void {
+    this.buffer.write(data, options);
+  }
+
+  patch(data: d.InferPatch<TData>): void {
+    this.buffer.patch(data);
+  }
+
+  read(): Promise<d.Infer<TData>> {
+    return this.buffer.read();
+  }
+}
+
 export class TgpuRootWebGL {
   #gl: WebGL2RenderingContext;
   #offscreen: OffscreenCanvas;
@@ -921,6 +1023,9 @@ export class TgpuRootWebGL {
       if (usage === 'uniform') {
         return new WebGLUniformImpl(buffer);
       }
+      if (usage === 'readonly') {
+        return new WebGLReadonlyImpl(buffer);
+      }
       throw new WebGLFallbackUnsupportedError(`buffer.as('${usage}')`);
     },
     // Only buffers that own GL objects are kept by the root, to be deleted with it
@@ -944,8 +1049,13 @@ export class TgpuRootWebGL {
     throw new WebGLFallbackUnsupportedError('createMutable');
   }
 
-  createReadonly(): never {
-    throw new WebGLFallbackUnsupportedError('createReadonly');
+  createReadonly<TData extends d.AnyWgslData>(
+    typeSchema: TData,
+    initial?: BufferInitialData<TData>,
+  ): WebGLReadonlyImpl<TData> {
+    return new WebGLBufferImpl(this.#gl, typeSchema, initial, this.#bufferHooks)
+      .$usage('storage')
+      .as('readonly') as WebGLReadonlyImpl<TData>;
   }
 
   createQuerySet(): never {
