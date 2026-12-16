@@ -820,6 +820,128 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
   });
 });
 
+describe('raw function external boundaries', () => {
+  const { declare, rawCodeSnippet } = tgpu['~unstable'];
+
+  it('keeps a body-only struct external out of a snippet with its own declaration', () => {
+    const Obj = d.struct({ x: d.f32 }).$name('Obj');
+    const helper = declare('fn samplePoint(x:f32)->vec2f{return vec2f(x+1);}');
+    const sample = rawCodeSnippet('helper samplePoint(2).x', d.f32).$uses({ helper });
+    const read = tgpu
+      .fn(
+        [],
+        d.f32,
+      )('(){let v=samplePoint(1);return sample+v.x;}')
+      .$uses({ samplePoint: Obj, sample });
+    expect(tgpu.resolve([read])).toContain('let v=Obj(1);return  samplePoint(2).x+v.x;');
+  });
+
+  it('lets a snippet use a declared alias even when the caller uses that spelling in its header', () => {
+    const Obj = d.struct({ x: d.f32 }).$name('Obj');
+    const D = declare('alias T=vec2f;');
+    const sample = rawCodeSnippet('D T(3,4).y', d.f32).$uses({ D });
+    const getValue = tgpu.fn([Obj], d.f32)('(p:T){return sample+T(p.x).x;}').$uses({ sample });
+    expect(tgpu.resolve([getValue])).toContain('(p: Obj) -> f32 {return  T(3,4).y+Obj(p.x).x;}');
+  });
+
+  it.each(['$T', 'Typ$e', '$'])('accepts the automatic struct alias %s', (alias) => {
+    const Pair = d.struct({ f: d.f32 }).$name('Pair');
+    const copy = tgpu.fn([Pair], Pair)(`(p:${alias}){return ${alias}(p.f);}`);
+    expect(tgpu.resolve([copy])).toContain('(p: Pair) -> Pair {return Pair(p.f);}');
+  });
+
+  it('does not declare a snippet result type just because the snippet was pasted', () => {
+    const Pair = d.struct({ f: d.f32 }).$name('Pair');
+    const Other = d.struct({ x: d.u32 }).$name('Pair');
+    const make = rawCodeSnippet('Pair(1)', Other);
+    const getPair = tgpu.fn([], Pair)('()->Pair{return make;}').$uses({ make });
+    expect(tgpu.resolve([getPair])).toBe(
+      'struct Pair {\n  f: f32,\n}\n\nfn getPair() -> Pair {return Pair(1);}',
+    );
+  });
+
+  it('keeps shadowing locals distinct when one already has a struct name suffix', () => {
+    const Pair = d.struct({ f: d.f32 }).$name('Pair');
+    const copy = tgpu.fn([Pair], Pair)('(p:Pair)->Pair{let Pair_1=p;let Pair=Pair_1;return Pair;}');
+    expect(tgpu.resolve([copy], { names: 'random' })).toContain(
+      'let Pair_1=p;let Pair=Pair_1;return Pair;',
+    );
+  });
+
+  it('substitutes automatic aliases in parameter names, local values and comments', () => {
+    const Pair = d.struct({ f: d.f32 }).$name('Pair');
+    const read = tgpu.fn([Pair], d.f32)('(S:S){/* S */ let n=S.f;{let S=n;_=S<1;}return n;}');
+    expect(tgpu.resolve([read])).toContain(
+      '(Pair: Pair) -> f32 {/* Pair */ let n=Pair.f;{let Pair=n;_=Pair<1;}return n;}',
+    );
+  });
+
+  it.each([
+    '(params){return x;}',
+    '(attr x:f32){return x;}',
+    'header{return x;}',
+    '(x:f32)->f32 body',
+    '(x:f32 start junk end){return x;}',
+  ])('expands snippets before reading the signature in %s', (source) => {
+    const params = rawCodeSnippet('x: f32', d.f32);
+    const copy = tgpu
+      .fn(
+        [d.f32],
+        d.f32,
+      )(source)
+      .$uses({
+        params,
+        attr: rawCodeSnippet('@location(0)', d.f32),
+        header: rawCodeSnippet('(params)->f32', d.f32).$uses({ params }),
+        body: rawCodeSnippet('{return x;}', d.f32),
+        start: rawCodeSnippet('/*', d.f32),
+        end: rawCodeSnippet('*/', d.f32),
+      });
+    expect(tgpu.resolve([copy])).toBe('fn copy(x: f32) -> f32 {return x;}');
+  });
+
+  it('keeps declarations as dependencies without adding tokens to the header', () => {
+    const D = declare('const K=1f;');
+    const getK = tgpu.fn([], d.f32)('(D)->f32 D {return K;}').$uses({ D });
+    expect(tgpu.resolve([getK])).toBe('const K=1f;\n\nfn getK() -> f32 {return K;}');
+  });
+
+  it('binds constructors across declarations in the body', () => {
+    const D = declare('const K=1f;');
+    const Pair = d.struct({ f: d.f32 }).$name('Pair');
+    const make = tgpu.fn([], Pair)('() -> S {return S D (K);}').$uses({ D });
+    expect(tgpu.resolve([make])).toContain('-> Pair {return Pair  (K);}');
+  });
+
+  it('handles large flat bodies with holes before and after a struct constructor', () => {
+    const Pair = d.struct({ f: d.f32 }).$name('Pair');
+    const updates = 'x+=N;'.repeat(70000);
+    const copy = tgpu
+      .fn(
+        [],
+        Pair,
+      )(`()->Pair{var x=0u;${updates}let p=Pair(f32(x));${updates}return p;}`)
+      .$uses({ N: 1 });
+    const code = tgpu.resolve([copy]);
+    expect(code).toContain(`${'x+=1;'.repeat(70000)}let p=Pair(f32(x));${'x+=1;'.repeat(70000)}`);
+  });
+
+  it('preserves marker-shaped text in comments with and without real holes', () => {
+    const plain = tgpu.fn([])('(){/* \ue0000\ue001 */}');
+    const read = tgpu.fn([], d.f32)('(){/* \ue0000\ue001 */return N;}').$uses({ N: 1 });
+    expect(tgpu.resolve([plain])).toContain('/* \ue0000\ue001 */');
+    expect(tgpu.resolve([read])).toContain('/* \ue0000\ue001 */return 1;');
+  });
+
+  it('associates annotations with their own parameter in a partial header', () => {
+    const Obj = d.struct({ x: d.f32 }).$name('Obj');
+    const read = tgpu.fn([Obj, d.f32], d.f32)('(p,x:f32){const y:f32=1;return p.x+x+y;}');
+    expect(tgpu.resolve([read])).toContain(
+      '(p: Obj, x: f32) -> f32 {const y:f32=1;return p.x+x+y;}',
+    );
+  });
+});
+
 describe('tgpu.computeFn with raw string WGSL implementation', () => {
   it('does not replace supposed input arg types in code', () => {
     const foo = tgpu.computeFn({

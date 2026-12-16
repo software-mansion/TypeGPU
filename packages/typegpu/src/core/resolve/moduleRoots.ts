@@ -34,7 +34,8 @@ export function rootsSnippet(
 /**
  * Builds the module out of whatever the top-level item resolved to. `explicitRoots` come
  * after the roots that `node` stands for, so that the ones that are referenced anyway keep
- * their place in the output.
+ * their place in the output. They also come after the declarations of a template (named in
+ * the order they occur in it, like resolution used to), which then have to be roots too.
  */
 export function moduleOf(
   node: wgsir.Node,
@@ -64,7 +65,11 @@ export function moduleOf(
   } else {
     collectDeclarations(node, visit);
   }
-  for (const decl of explicitRoots) {
+  const explicit = [...explicitRoots];
+  if (template && explicit.length > 0) {
+    collectDeclarations(template, visit);
+  }
+  for (const decl of explicit) {
     visit(decl);
   }
 

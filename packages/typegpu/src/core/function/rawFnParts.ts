@@ -1,64 +1,55 @@
+import type { BaseData } from '../../data/wgslTypes.ts';
+import { builtins } from '../../nameUtils.ts';
 import type { ResolutionCtx } from '../../types.ts';
 import * as wgsir from '../../wgsir/index.ts';
-import { rawTokens } from '../../wgsir/rawTokens.ts';
+import { rawHeader, rawTokens } from '../../wgsir/rawTokens.ts';
+import { collectDeclarations } from '../resolve/moduleRoots.ts';
 
-/**
- * Raw WGSL functions are parsed as text (see `extractArgs`), but after their externals are
- * replaced, they're text interleaved with IR nodes. Each node is put back into the text as a
- * marker made of private-use characters, which the parser treats like any other identifier
- * character, and markers are turned back into nodes when the pieces are reassembled.
- */
-const MARKER_START = '';
-const MARKER_END = '';
-const markerRegex = /(\d+)/g;
+type Parts = (string | wgsir.Node)[];
 
-export interface MarkedCode {
-  readonly text: string;
-  readonly nodes: readonly wgsir.Node[];
+// Unlike a raw function, a declare has no self reference and prints no name inline.
+function anonymous(node: wgsir.Node): node is wgsir.RawDecl {
+  return typeof node === 'object' && node[0] === wgsir.rawDeclKind && !node[3].includes(node);
 }
 
-export function markParts(parts: Iterable<string | wgsir.Node>): MarkedCode {
-  const nodes: wgsir.Node[] = [];
+/**
+ * Inline snippets contribute text to the same lexical scope as the caller.
+ * Only real holes have an entry at their offset. No user text (even a NUL
+ * inside a comment) can be mistaken for an external.
+ */
+export function rawSource(target: Parts, parts: wgsir.RawParts, keys: ReadonlyMap<number, string>) {
+  const deps = new Set<wgsir.GlobalDecl>();
   let text = '';
-  for (const part of parts) {
-    if (typeof part === 'string') {
-      text += part;
-    } else {
-      text += `${MARKER_START}${nodes.length}${MARKER_END}`;
-      nodes.push(part);
+  const holes = new Map<number, wgsir.Node>();
+  const names = new Map<number, string>();
+  function append(input: wgsir.RawParts) {
+    for (const [i, part] of input.entries()) {
+      if (typeof part === 'string') {
+        text += part;
+      } else if (typeof part === 'object' && part[0] === wgsir.rawExprKind) {
+        append(part[2]);
+      } else if (typeof part === 'object' && part[0] === wgsir.rawStmtKind) {
+        append(part[1]);
+      } else {
+        // Only dependencies in the expanded text count. A snippet's result
+        // type is metadata and by itself contributes no declaration.
+        collectDeclarations(part, (decl) => deps.add(decl));
+        if (anonymous(part)) continue;
+        const name = input === parts ? keys.get(i) : undefined;
+        if (name) names.set(text.length, name);
+        holes.set(text.length, part);
+        text += '\0';
+      }
     }
   }
-  return { text, nodes };
+  append(parts);
+  // The declaration order includes externals in the discarded header prefix,
+  // attributes and comments.
+  for (const dep of deps) pushParts(target, [wgsir.useKind, dep]);
+  return { text, holes, names, deps };
 }
 
-/**
- * Turns (a piece of) marked text back into raw parts.
- */
-export function unmark(marked: MarkedCode, text: string): (string | wgsir.Node)[] {
-  const parts: (string | wgsir.Node)[] = [];
-  let lastEnd = 0;
-  for (const match of text.matchAll(markerRegex)) {
-    if (match.index > lastEnd) {
-      parts.push(text.slice(lastEnd, match.index));
-    }
-    parts.push(marked.nodes[Number(match[1])] as wgsir.Node);
-    lastEnd = match.index + match[0].length;
-  }
-  if (lastEnd < text.length) {
-    parts.push(text.slice(lastEnd));
-  }
-  return parts;
-}
-
-/**
- * A readable version of (a piece of) marked text, for error messages.
- */
-export function describeMarked(ctx: ResolutionCtx, marked: MarkedCode, text: string): string {
-  return text.replace(markerRegex, (_, idx: string) => {
-    const node = marked.nodes[Number(idx)] as wgsir.Node;
-    return wgsir.isType(node) ? compactType(ctx, node) : nameHintOf(node);
-  });
-}
+type Source = ReturnType<typeof rawSource>;
 
 /**
  * A type spelled without whitespace, the way raw function headers have always been printed.
@@ -72,10 +63,7 @@ function compactType(ctx: ResolutionCtx, type: wgsir.TypeNode): string {
 /**
  * Appends `parts` to `target`, merging adjacent pieces of text.
  */
-export function pushParts(
-  target: (string | wgsir.Node)[],
-  ...parts: readonly (string | wgsir.Node)[]
-): void {
+export function pushParts(target: Parts, ...parts: readonly (string | wgsir.Node)[]): void {
   for (const part of parts) {
     if (part === '') {
       continue;
@@ -85,19 +73,6 @@ export function pushParts(
       target[target.length - 1] = last + part;
     } else {
       target.push(part);
-    }
-  }
-}
-
-/** Only inline snippets share their caller's source. Declarations remain opaque references. */
-function* inlineParts(parts: wgsir.RawParts): Generator<string | wgsir.Node> {
-  for (const part of parts) {
-    if (typeof part === 'object' && part[0] === wgsir.rawExprKind) {
-      yield* inlineParts(part[2]);
-    } else if (typeof part === 'object' && part[0] === wgsir.rawStmtKind) {
-      yield* inlineParts(part[1]);
-    } else {
-      yield part;
     }
   }
 }
@@ -113,18 +88,18 @@ function nameHintOf(node: wgsir.Node): string {
  * A type as spelled in a raw function's header: without whitespace (that's how the header has
  * always been printed), with structs left as nodes so that the flattener names them.
  */
-export function typeParts(ctx: ResolutionCtx, type: wgsir.TypeNode): (string | wgsir.Node)[] {
+function typeParts(ctx: ResolutionCtx, type: wgsir.TypeNode): Parts {
   if (typeof type === 'object') {
     switch (type[0]) {
       case wgsir.structKind:
         return [type];
       case wgsir.arrayKind: {
-        const parts: (string | wgsir.Node)[] = ['array<'];
+        const parts: Parts = ['array<'];
         pushParts(parts, ...typeParts(ctx, type[1]), type[2] === 0 ? '>' : `,${type[2]}>`);
         return parts;
       }
       case wgsir.ptrKind: {
-        const parts: (string | wgsir.Node)[] = [`ptr<${type[1]},`];
+        const parts: Parts = [`ptr<${type[1]},`];
         pushParts(parts, ...typeParts(ctx, type[2]), type[1] === 'storage' ? `,${type[3]}>` : '>');
         return parts;
       }
@@ -133,36 +108,26 @@ export function typeParts(ctx: ResolutionCtx, type: wgsir.TypeNode): (string | w
   return [compactType(ctx, type)];
 }
 
-/**
- * Checks that a type written in a raw WGSL header matches the type in the function's shell.
- * Types are compared by spelling. Structs (and other types) passed in as externals have to be
- * the same nodes as the structs at the same place in the shell's type, while structs spelled out
- * by name only have to match the name.
- *
- * @param wgslType The type in the header, whitespace already stripped, or `undefined` if the
- *   header doesn't specify it.
- * @param spelled Collects the structs that the header spells out by name, by name.
- * @returns The type to put in the header.
- */
-export function checkAndReturnType(
+/** Compare compact spelling, keeping each struct as a reference until flattening. */
+function checkType(
   ctx: ResolutionCtx,
-  marked: MarkedCode,
+  source: Source,
   name: string,
-  wgslType: string | undefined,
+  tokens: RegExpExecArray[],
   jsType: wgsir.TypeNode,
-  spelled: Map<string, wgsir.Node>,
-): (string | wgsir.Node)[] {
+  spelled: Map<string, wgsir.StructTypeNode>,
+): Parts {
   const jsParts = typeParts(ctx, jsType);
-  if (wgslType === undefined || (jsParts.length === 1 && jsParts[0] === wgslType)) return jsParts;
+  if (!tokens.length) return jsParts;
 
-  // Normalize both sides into text interleaved with struct references. In particular,
-  // array<T, N> and an external containing the whole array type compare the same way.
-  const source = markParts(inlineParts(unmark(marked, wgslType)));
-  const actual: (string | wgsir.Node)[] = [];
-  for (const [word, index] of rawTokens(source.text)) {
-    if (index !== undefined) {
-      const part = source.nodes[Number(index)] as wgsir.Node;
+  const actual: Parts = [];
+  for (const token of tokens) {
+    const word = token[0];
+    const part = source.holes.get(token.index);
+    if (part !== undefined) {
       if (wgsir.isType(part)) {
+        const key = source.names.get(token.index);
+        if (key && typeof part === 'object' && part[0] === wgsir.structKind) spelled.set(key, part);
         pushParts(actual, ...typeParts(ctx, part));
       } else {
         pushParts(
@@ -204,55 +169,139 @@ export function checkAndReturnType(
   return jsParts;
 }
 
-/**
- * Replaces the names of structs spelled out in a header (see `checkAndReturnType`) in the text
- * parts of the body by the structs, so that the header and the body (e.g. a constructor call)
- * keep referring to the same struct when the flattener renames it.
- */
-export function bindSpelledNames(
-  parts: wgsir.RawParts,
-  spelled: ReadonlyMap<string, wgsir.Node>,
-  params: readonly { identifier: string }[],
-): wgsir.RawParts {
-  if (!spelled.size) return parts;
-  // Snippets are pasted into the caller's lexical scope. A comment or a
-  // constructor call can span any number of snippet and external boundaries.
-  const marked = markParts(inlineParts(parts));
-  const tokens = [...rawTokens(marked.text)];
-  const result: (string | wgsir.Node)[] = [];
-  let lastEnd = 0;
-  for (const [i, match] of tokens.entries()) {
-    const struct = spelled.get(match[0]);
-    if (!struct) continue;
-    // A bare value can shadow the struct. Only bind constructors, annotations,
-    // array element types and the store type in ptr<address_space, T, ...>.
-    const prev = tokens[i - 1]?.[0];
-    const next = tokens[i + 1]?.[0];
-    if (prev === '.' || next === '<') continue;
-    const call = next === '(';
-    const type =
-      prev === ':' ||
-      (prev === '<' && tokens[i - 2]?.[0] === 'array') ||
-      (prev === ',' && tokens[i - 4]?.[0] === 'ptr' && tokens[i - 3]?.[0] === '<');
-    if (!call && !type) continue;
-    if (call && params.some((param) => param.identifier === match[0])) {
-      throw new Error(`The parameter '${match[0]}' shadows the struct constructor.`);
+/** Copy source ranges including holes inside comments, which the lexer skips. */
+export function copyRange(parts: Parts, source: Source, start = 0, end = source.text.length) {
+  const text = source.text.slice(start, end);
+  let pos = 0;
+  for (let i = text.indexOf('\0'); i >= 0; i = text.indexOf('\0', i + 1)) {
+    const node = source.holes.get(start + i);
+    if (node !== undefined) {
+      pushParts(parts, text.slice(pos, i), node);
+      pos = i + 1;
     }
-    pushParts(result, ...unmark(marked, marked.text.slice(lastEnd, match.index)), struct);
-    lastEnd = match.index + match[0].length;
   }
-  if (!lastEnd) return parts;
-  pushParts(result, ...unmark(marked, marked.text.slice(lastEnd)));
-  return result;
+  pushParts(parts, text.slice(pos));
 }
 
-/**
- * Whether the identifier appears in the code, including the text of raw code inserted into it
- * (e.g. a `rawCodeSnippet` external, whose text used to be pasted in before this check).
- */
-export function isArgUsedInBody(argName: string, marked: MarkedCode): boolean {
-  const pattern = new RegExp(`\\b${argName}\\b`);
-  return pattern.test(marked.text) || rawTextMatches(marked.nodes, pattern);
+export function appendRawFunction(
+  parts: Parts,
+  ctx: ResolutionCtx,
+  source: Source,
+  argTypes: readonly BaseData[],
+  returnType: BaseData | undefined,
+  automatic: ReadonlySet<string>,
+) {
+  const tokens = rawTokens(source.text);
+  const { args, type, body } = rawHeader(tokens);
+  if (body === undefined) throw new Error('Invalid wgsl code!');
+  if (args.length !== argTypes.length) {
+    throw new Error(
+      `WGSL implementation has ${args.length} arguments, while the shell has ${argTypes.length} arguments.`,
+    );
+  }
+
+  const spelled = new Map<string, wgsir.StructTypeNode>();
+  const params = new Set<string>();
+  pushParts(parts, '(');
+  for (const [i, arg] of args.entries()) {
+    if (i) pushParts(parts, ', ');
+    let name = '';
+    for (const token of arg.identifier) {
+      const part = source.holes.get(token.index);
+      name += part === undefined ? token[0] : (source.names.get(token.index) ?? nameHintOf(part));
+      pushParts(parts, part ?? token[0]);
+    }
+    params.add(name);
+    pushParts(
+      parts,
+      ': ',
+      ...checkType(
+        ctx,
+        source,
+        `parameter ${name}`,
+        arg.type,
+        ctx.resolve(argTypes[i]).value as wgsir.TypeNode,
+        spelled,
+      ),
+    );
+  }
+  pushParts(parts, ')');
+  if (returnType !== undefined) {
+    pushParts(
+      parts,
+      ' -> ',
+      ...checkType(
+        ctx,
+        source,
+        'return type',
+        type,
+        ctx.resolve(returnType).value as wgsir.TypeNode,
+        spelled,
+      ),
+    );
+  }
+  pushParts(parts, ' ');
+
+  if (!spelled.size) return copyRange(parts, source, body);
+
+  // A snippet can bring its own callable into scope via a declaration.
+  // Its literal references still belong to that declaration, even if a
+  // parameter type in the caller uses the same alias.
+  const declared = new Set<string>();
+  for (const dep of source.deps) {
+    if (!anonymous(dep)) continue;
+    const text = dep[3].map((part) => (typeof part === 'string' ? part : '\0')).join('');
+    let previous = '';
+    for (const [word] of rawTokens(text)) {
+      if (previous === 'fn' || previous === 'struct' || previous === 'alias') declared.add(word);
+      previous = word;
+    }
+  }
+
+  // The iterator is already past the opening brace. Look one token ahead
+  // for calls, and back as far as the 'ptr' in ptr<function,T>.
+  let start = body;
+  const prev: string[] = [];
+  const locals = new Set<string>();
+  let current = tokens.next();
+  while (!current.done) {
+    const token = current.value;
+    current = tokens.next();
+    const next = current.value?.[0];
+    const key = source.names.get(token.index);
+    const word = key ?? token[0];
+    const struct = spelled.get(word);
+    if (!key && (prev[0] === 'let' || prev[0] === 'var' || prev[0] === 'const')) {
+      // A local like Pair_1 may already occupy the name chosen for Pair.
+      locals.add(word.replace(/_\d+$/, ''));
+    }
+    if (struct && (key || !declared.has(word))) {
+      const memberOrTemplate = prev[0] === '.' || (next === '<' && builtins.has(word));
+      const call = next === '(';
+      const annotation =
+        prev[0] === ':' ||
+        (prev[0] === '<' && prev[1] === 'array') ||
+        (prev[0] === ',' && prev[2] === '<' && prev[3] === 'ptr');
+      if (!memberOrTemplate && call && params.has(word)) {
+        throw new Error(`The parameter '${word}' shadows the struct constructor.`);
+      }
+      // Automatic externals substitute directly like explicit ones, except
+      // in fields, template heads and names that would collide with locals.
+      const restore =
+        key &&
+        automatic.has(key) &&
+        (memberOrTemplate || (!call && !annotation && struct[1] && locals.has(struct[1])));
+      const bind = !key && !memberOrTemplate && (call || annotation);
+      if (restore || bind) {
+        copyRange(parts, source, start, token.index);
+        pushParts(parts, restore ? word : struct);
+        start = token.index + token[0].length;
+      }
+    }
+    prev.unshift(word);
+    if (prev.length > 4) prev.pop();
+  }
+  copyRange(parts, source, start);
 }
 
 /**

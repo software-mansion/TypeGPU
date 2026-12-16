@@ -1,5 +1,13 @@
 import { describe, expect, vi } from 'vitest';
-import { tgpu, d, common, type Configurable, type ResolvableObject, type TgpuRoot } from 'typegpu';
+import {
+  tgpu,
+  d,
+  common,
+  type Configurable,
+  type ResolvableObject,
+  type TgpuFn,
+  type TgpuRoot,
+} from 'typegpu';
 import { lowerWgsl, wgslTarget } from 'typegpu/~internal';
 import { it } from 'typegpu-testing-utility';
 
@@ -1688,5 +1696,75 @@ describe('tgpu resolveWithContext declarations', () => {
     const ambient = declarations.find((decl) => decl.name === 'ambient');
     expect(ambient?.code).toContain('@group(0)');
     expect(ambient?.code).not.toContain('#BIND_GROUP_LAYOUT');
+  });
+});
+
+describe('tgpu.resolve name order', () => {
+  it('names template references before declarations they bring along', () => {
+    const declare = tgpu['~unstable'].declare;
+    const A = tgpu.const(d.u32, 1).$name('size');
+    const B = tgpu.const(d.u32, 2).$name('size');
+    const D = declare('const y=B;').$uses({ B });
+    // `size_1` would shadow A if B took its name
+    expect(
+      tgpu.resolve({ externals: { A, D }, template: '\nfn fun(size_1:u32)->u32{return A+y;} D' }),
+    ).toBe(
+      'const size: u32 = 1u;\n\nconst size_1: u32 = 2u;\n\nconst y=size_1;\nfn fun(size_1:u32)->u32{return size+y;} ',
+    );
+
+    const F = tgpu.fn([], d.u32)('(){return 1u;}').$name('size');
+    const viaFn = tgpu.fn([], d.u32)('D () {return y;}').$uses({ D }).$name('f2');
+    expect(
+      tgpu.resolve({
+        externals: { F, viaFn },
+        template: '\nfn fun(size_1:u32)->u32{return F()+viaFn();}',
+      }),
+    ).toBe(
+      'fn size() -> u32 {return 1u;}\n\nconst size_1: u32 = 2u;\n\nconst y=size_1;\n\nfn f2() -> u32 {return y;}\nfn fun(size_1:u32)->u32{return size()+f2();}',
+    );
+
+    const G = tgpu.fn([], d.u32)('(){return 2u;}').$name('size');
+    const DD = declare('fn getSize()->u32{return G();}').$uses({ G });
+    expect(
+      tgpu.resolve({
+        externals: { F, DD },
+        template: '\nfn fun(size_1:u32)->u32{return F()+getSize();} DD',
+      }),
+    ).toBe(
+      'fn size() -> u32 {return 1u;}\n\nfn size_1() -> u32 {return 2u;}\n\nfn getSize()->u32{return size_1();}\nfn fun(size_1:u32)->u32{return size()+getSize();} ',
+    );
+  });
+
+  it('names an anonymous struct after the header on the first resolve', ({ root, device }) => {
+    // Built by a helper, so that the struct isn't named after a variable
+    const anon = () => d.struct({ x: d.f32 });
+    const cases: Record<string, (P: ReturnType<typeof anon>) => TgpuFn> = {
+      result: (P) => tgpu.fn([d.f32], P)('(item: f32) -> Pair {return Pair(item);}'),
+      explicit: (P) => tgpu.fn([], P)('()->Pair{return Pair(1);}').$uses({ Pair: P }),
+      argument: (P) => tgpu.fn([P], P)('(p:Pair)->Pair{return Pair(p.x);}'),
+      array: (P) =>
+        tgpu
+          .fn(
+            [],
+            d.arrayOf(P, 2),
+          )('()->array<Pair,2>{return array<Pair,2>();}')
+          .$uses({ Pair: P }),
+      nested: (P) => tgpu.fn([], P)('()->ns.P{return ns.P(1);}').$uses({ ns: { P } }),
+    };
+    for (const [key, make] of Object.entries(cases)) {
+      const fn = make(anon()).$name('make');
+      const first = tgpu.resolve([fn]);
+      expect(first, key).toBe(tgpu.resolve([fn]));
+      expect(first, key).toMatch(key === 'nested' ? /^struct ns_P \{/ : /^struct Pair \{/);
+    }
+
+    const make = tgpu.fn([d.f32], anon())('(item: f32) -> Pair {return Pair(item);}').$name('make');
+    const main = tgpu
+      .computeFn({ workgroupSize: [1] })('{_=make(1);}')
+      .$uses({ make });
+    root.createComputePipeline({ compute: main }).dispatchWorkgroups(1);
+    const code = (device.mock.createShaderModule.mock.calls[0] as { code: string }[])[0]?.code;
+    expect(code).toContain('struct Pair {');
+    expect(code).toContain('fn make(item: f32) -> Pair {return Pair(item);}');
   });
 });

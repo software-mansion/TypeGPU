@@ -104,6 +104,50 @@ describe('opt-in WGSL lowering', () => {
     },
   );
 
+  it.each([true, false])('emits an imported declaration once with lowering first = %s', (first) => {
+    const a = declare('const x = 1u;');
+    const b = declare('a const z = x;').$uses({ a });
+    const names = namespace();
+    expect(tgpu.resolve([a], { names, ...(first ? structured : {}) })).toContain('const x');
+    const next = tgpu.resolve([b], { names, ...(first ? {} : structured) });
+    expect(next).toMatch(/const z(: u32)? = x;/);
+    expect(next).not.toContain('const x');
+  });
+
+  it.each([true, false])(
+    'links a sibling constant in standalone lowering (forward = %s)',
+    (forward) => {
+      const a = declare('const x = 1u;');
+      const f = tgpu.fn([], d.u32)`() { return x; }`.$name('f');
+      const module = lowerRaw(resolveToIR(forward ? [f, a] : [a, f]));
+      const { code } = wgslTarget.flatten(module, createFlattenState('random'));
+      expect(code).toMatch(/const (\w+): u32 = 1u;.*return \1;/s);
+      expect(compileJs(module).functions.f!()).toBe(1);
+    },
+  );
+
+  it.each([true, false])('infers the type of a sibling constant (forward = %s)', (forward) => {
+    const a = declare('const x = 1u;');
+    const y = declare('const y = x;');
+    const { code, module } = tgpu.resolveWithContext(forward ? [y, a] : [a, y], structured);
+    expect(code).toContain('const y: u32 = x;');
+    expect((module.roots[forward ? 0 : 1] as ir.GlobalConstDecl)[3]).toBe(
+      module.roots[forward ? 1 : 0],
+    );
+  });
+
+  it('resolves a literal name in an imported fragment back to its parent', () => {
+    const y = declare('const y = x;');
+    const parent = declare('y const x = 1u;').$uses({ y });
+    expect(tgpu.resolve([parent], structured)).toContain('const y: u32 = x;');
+  });
+
+  it('still rejects a void initializer from a sibling function', () => {
+    const a = declare('fn noop() {}');
+    const y = declare('const y = noop();');
+    expect(() => tgpu.resolve([a, y], structured)).toThrow('void has no representation in WGSL');
+  });
+
   it.each([
     'enable f16;',
     'enable f16; diagnostic(off, derivative_uniformity);',

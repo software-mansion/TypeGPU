@@ -95,6 +95,11 @@ export function stringifyType(type: wgsir.TypeNode): string {
   return typeName(type, undefined);
 }
 
+/** Whether `code` is more than whitespace and comments */
+function hasTokens(code: string): boolean {
+  return !rawTokens(code).next().done;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Spelling of types and literals
 // ---------------------------------------------------------------------------------------------
@@ -1517,6 +1522,10 @@ class WgslFlattener {
 
   /** Move just the directive prefix, leaving the rest at the fragment's original position. */
   hoistDirectives(code: string, template = false): string {
+    // A template's directives only have to move when a declaration precedes them, the
+    // template stays as written otherwise (comments and directives can come first).
+    if (template && this.declarations.every((d, i) => i < this.#directives || !hasTokens(d.code)))
+      return code;
     let end = 0;
     let prefix = '';
     const tokens = rawTokens(code);
@@ -1571,11 +1580,25 @@ class WgslFlattener {
       }
       prefix += code.slice(start, end);
     }
+    let rest = code.slice(end);
+    if (template) {
+      // The rest of a template is appended to the last declaration as is. Keep the line break
+      // the moved directives held, so that a trailing line comment can't swallow the code.
+      if (
+        /[\n\r\v\f\u0085\u2028\u2029]/.test(code.slice(0, end)) &&
+        !/^\s*[\n\r\v\f\u0085\u2028\u2029]/.test(rest)
+      )
+        rest = `\n${rest}`;
+    } else if (end && !hasTokens(rest)) {
+      // Comments after the directives stay with them, as written
+      prefix += rest;
+      rest = '';
+    }
     if (prefix.trim()) {
       if (template) this.templateDirective = this.#directives;
       this.declarations.splice(this.#directives++, 0, { name: undefined, code: prefix });
     }
-    return code.slice(end);
+    return rest;
   }
 
   /**

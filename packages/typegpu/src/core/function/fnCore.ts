@@ -15,18 +15,8 @@ import {
   mergeFunctionExternals,
 } from '../resolve/externals.ts';
 import { ResolvableString } from '../resolve/resolvableString.ts';
-import { extractArgs } from './extractArgs.ts';
-import {
-  checkAndReturnType,
-  describeMarked,
-  bindSpelledNames,
-  isArgUsedInBody,
-  markParts,
-  pushParts,
-  unmark,
-} from './rawFnParts.ts';
+import { appendRawFunction, rawSource, copyRange, pushParts } from './rawFnParts.ts';
 import * as wgsir from '../../wgsir/index.ts';
-import { collectDeclarations } from '../resolve/moduleRoots.ts';
 import type { Implementation, SeparatedEntryArgs } from './fnTypes.ts';
 import { irBuilderOf } from './irImplementation.ts';
 
@@ -161,7 +151,30 @@ export function createFnCore(
           });
         }
 
-        // The declaration references itself wherever its name is spelled out
+        // Remember the spelling of direct struct references. Only those that
+        // occur in a type in the expanded header can bind names in snippets.
+        const keys = new Map<number, string>();
+        const automatic = new Set<string>();
+        const replacedImpl = replaceExternalsInWgsl(
+          ctx,
+          mergeFunctionExternals(externals),
+          implementation,
+          (key, external, index) => {
+            if (
+              typeof external === 'object' &&
+              external[0] === wgsir.structKind &&
+              !key.includes('.')
+            ) {
+              keys.set(index, key);
+              if (!externals.userProvided || !Object.hasOwn(externals.userProvided, key)) {
+                automatic.add(key);
+              }
+            }
+          },
+        );
+
+        // Read the return type after replacing externals. They can name an
+        // anonymous return struct ('-> Pair'), and reading its node fixes the name hint.
         const parts: (string | wgsir.Node)[] = [];
         const node: wgsir.RawDecl = [
           wgsir.rawDeclKind,
@@ -169,45 +182,18 @@ export function createFnCore(
           getName(this),
           parts,
         ];
-
-        const spelled = new Map<string, wgsir.Node>();
         pushParts(parts, `${attributes}fn `, node);
-        // Externals used to be declared the moment they were replaced in the code, before the
-        // types in the header were resolved. Text before the parameter list (usually the
-        // function's name) is also dropped from the output, but what it references still has
-        // to be declared.
-        const replacedImpl = markParts(
-          replaceExternalsInWgsl(
-            ctx,
-            mergeFunctionExternals(externals),
-            implementation,
-            (key, external) => {
-              collectDeclarations(external, (decl) => pushParts(parts, [wgsir.useKind, decl]));
-              if (
-                functionType === 'normal' &&
-                typeof external === 'object' &&
-                external[0] === wgsir.structKind &&
-                !key.includes('.')
-              ) {
-                // Only explicit externals substitute everywhere. Automatic aliases can
-                // also be field names, parameters or locals, so bind them in context.
-                spelled.set(key, external);
-                return !!externals.userProvided && Object.hasOwn(externals.userProvided, key);
-              }
-              return true;
-            },
-          ),
-        );
+        const source = rawSource(parts, replacedImpl, keys);
 
         if (functionType !== 'normal' && entryInput) {
           const { dataSchema, positionalArgs } = entryInput;
           const params: (string | wgsir.Node)[][] = [];
-          if (dataSchema && isArgUsedInBody('in', replacedImpl)) {
+          if (dataSchema && /\bin\b/.test(source.text)) {
             params.push(['in: ', ctx.resolve(dataSchema).value]);
           }
           for (const a of positionalArgs) {
             const argName = a.schemaKey;
-            if (isArgUsedInBody(argName, replacedImpl)) {
+            if (new RegExp(`\\b${argName}\\b`).test(source.text)) {
               params.push([
                 `${getAttributesString(a.type)}${argName}: `,
                 ctx.resolve(a.type).value,
@@ -240,62 +226,15 @@ export function createFnCore(
             pushParts(parts, ' ');
           }
 
-          pushParts(parts, ...unmark(replacedImpl, replacedImpl.text));
+          copyRange(parts, source);
         } else {
-          const providedArgs = extractArgs(replacedImpl.text);
-
-          if (providedArgs.args.length !== argTypes.length) {
-            throw new Error(
-              `WGSL implementation has ${providedArgs.args.length} arguments, while the shell has ${argTypes.length} arguments.`,
-            );
-          }
-
-          pushParts(parts, '(');
-          for (const [i, argInfo] of providedArgs.args.entries()) {
-            // An external can share its key with a parameter, and was always replaced in the
-            // parameter's name too (the name becomes the external's)
-            pushParts(
-              parts,
-              i === 0 ? '' : ', ',
-              ...unmark(replacedImpl, argInfo.identifier),
-              ': ',
-              ...checkAndReturnType(
-                ctx,
-                replacedImpl,
-                `parameter ${describeMarked(ctx, replacedImpl, argInfo.identifier)}`,
-                argInfo.type,
-                ctx.resolve(argTypes[i]).value as wgsir.TypeNode,
-                spelled,
-              ),
-            );
-          }
-          pushParts(parts, ')');
-
-          if (returnType === Void) {
-            pushParts(parts, ' ');
-          } else {
-            pushParts(
-              parts,
-              ' -> ',
-              ...checkAndReturnType(
-                ctx,
-                replacedImpl,
-                'return type',
-                providedArgs.ret?.type,
-                ctx.resolve(returnType).value as wgsir.TypeNode,
-                spelled,
-              ),
-              ' ',
-            );
-          }
-
-          pushParts(
+          appendRawFunction(
             parts,
-            ...bindSpelledNames(
-              unmark(replacedImpl, replacedImpl.text.slice(providedArgs.range.end)),
-              spelled,
-              providedArgs.args,
-            ),
+            ctx,
+            source,
+            argTypes,
+            returnType === Void ? undefined : returnType,
+            automatic,
           );
         }
 

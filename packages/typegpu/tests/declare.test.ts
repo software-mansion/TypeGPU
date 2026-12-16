@@ -354,4 +354,31 @@ fn helper() -> i32 {
       }"
     `);
   });
+
+  it('leaves a template in place when only comments and directives come before it', () => {
+    const fn = '\nenable f16; D fn demo()->f16{return 1h;}\nfn outer()->f16{return demo();}';
+    for (const text of [
+      '// shader',
+      '/* shader */',
+      'diagnostic(off,derivative_uniformity); // shader',
+      'enable f16; // shader',
+    ]) {
+      const D = tgpu['~unstable'].declare(text);
+      expect(tgpu.resolve({ externals: { D }, template: fn })).toBe(text + fn.replace('D', ''));
+    }
+  });
+
+  it('keeps the line break of hoisted template directives', () => {
+    const K = tgpu.const(d.f16, 1).$name('K');
+    for (const text of ['// shader', 'diagnostic(off,derivative_uniformity); // shader']) {
+      const D = tgpu['~unstable'].declare(text);
+      const code = tgpu.resolve({
+        externals: { K, D },
+        template: '\nenable f16; K D fn demo()->f16{return K;}\nfn outer()->f16{return demo();}',
+      });
+      // A trailing line comment can't reach `fn demo`
+      expect(code).toContain('\n K  fn demo()->f16{return K;}\nfn outer');
+      expect(code.split('\n').filter((line) => line.includes('//'))).toEqual([text]);
+    }
+  });
 });

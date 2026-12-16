@@ -4,6 +4,7 @@ import { getName, hasTinyestMetadata, isNamable, setName } from '../../shared/me
 import { logger } from '../../tgpuLogger.ts';
 import { isWgsl, type ResolutionCtx } from '../../types.ts';
 import type { FnExternals } from '../function/fnCore.ts';
+import { rawHeader, rawTokens } from '../../wgsir/rawTokens.ts';
 import type * as wgsir from '../../wgsir/index.ts';
 import { ResolvableString } from './resolvableString.ts';
 
@@ -46,16 +47,22 @@ export function addArgTypesToExternals(
   argTypes: unknown[],
   core: { setExternals: (key: 'args', externals: ExternalMap) => void },
 ) {
-  const argTypeNames = [...implementation.matchAll(/:\s*(?<arg>.*?)\s*[,)]/g)].map(
-    (found) => found?.[1],
-  );
-
-  const args = Object.fromEntries(
-    argTypes.flatMap((argType, i) => {
-      const argTypeName = argTypeNames?.[i];
-      return isWgslStruct(argType) && argTypeName !== undefined ? [[argTypeName, argType]] : [];
-    }),
-  );
+  if (!argTypes.some(isWgslStruct)) return;
+  const header = rawHeader(rawTokens(implementation));
+  const args: ExternalMap = {};
+  for (const [i, arg] of header.args.entries()) {
+    // Only a bare type spelling is an automatic external. A compound type
+    // or a type containing comments still goes through signature checking.
+    const name = arg.type[0]?.[0];
+    if (
+      isWgslStruct(argTypes[i]) &&
+      name &&
+      arg.type.length === 1 &&
+      implementation.slice(arg.colon + 1, arg.end).trim() === name
+    ) {
+      args[name] = argTypes[i];
+    }
+  }
 
   core.setExternals('args', args);
 }
@@ -86,7 +93,7 @@ export const boundedPropChain = new RegExp(
  * @param ctx - The resolution context.
  * @param externalMap - The external map. Assumes that keys don't contain dots.
  * @param wgsl - The WGSL code.
- * @param replace - Return false to keep a resolved name as text for the function's type binder.
+ * @param visit - Observe each external and its position in the resulting parts.
  *
  * @returns The WGSL code split into parts, with the nodes of externals in place of their
  *   occurrences (property accesses past the external stay text).
@@ -95,7 +102,7 @@ export function replaceExternalsInWgsl(
   ctx: ResolutionCtx,
   externalMap: ExternalMap,
   wgsl: string,
-  replace?: (key: string, node: wgsir.Node) => boolean,
+  visit?: (key: string, node: wgsir.Node, index: number) => void,
 ): wgsir.RawParts {
   const keys = Object.keys(externalMap);
   if (keys.length === 0) {
@@ -164,16 +171,12 @@ export function replaceExternalsInWgsl(
       text += currentItem.value;
     } else {
       const node = ctx.resolve(currentItem).value;
-      const key = match.slice(0, match.length - suffix.length);
-      if (replace && !replace(key, node)) {
-        text += key;
-      } else {
-        if (text !== '') {
-          parts.push(text);
-          text = '';
-        }
-        parts.push(node);
+      if (text !== '') {
+        parts.push(text);
+        text = '';
       }
+      visit?.(match.slice(0, match.length - suffix.length), node, parts.length);
+      parts.push(node);
     }
     text += suffix;
     lastEnd = index + match.length;

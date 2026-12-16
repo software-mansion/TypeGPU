@@ -742,6 +742,28 @@
             header, or a parameter named like a struct. One tokenizer that knows comments and tells
             a type position from a member access would serve all three.
           </p>
+          <p class="why">
+            The deeper cause: raw WGSL refers to generated declarations by the name the author
+            expects. <code>'(p: Pair) -> Pair { return Pair(p.f); }'</code> works on main because
+            names exist during generation, so header text is compared with the resolved name and the
+            body is left alone. With names assigned at flatten time, the port has to decide from
+            text which <code>Pair</code> means the struct, in the header, in the body and inside
+            inserted snippets. That binder was rewritten in every review round and still produced
+            the only default-path regressions. Two ways out, to decide before writing any of it:
+          </p>
+          <ul>
+            <li>
+              Parse raw functions always. The parser is 8.3 kB brotli, about what the port added to
+              the resolve bundle in total, and it replaces the header extractor, the binder, the
+              token scanner and the directive scanner. The cost is that user WGSL is reprinted and
+              loses its comments and formatting.
+            </li>
+            <li>
+              Keep text, and stop guessing: a struct is referenced from raw WGSL only through an
+              explicit or automatic external, checked when names are known. This changes behaviour
+              for code that relies on a coincidence of names.
+            </li>
+          </ul>
         </div>
 
         <div class="step">
@@ -852,7 +874,16 @@
                     12 more, 1 of them a regression on the default path: a raw function header with
                     an external array length. The rest need a shared namespace with a prepass, the
                     internal extension API, or opt-in lowering. All 41 earlier findings stayed
-                    fixed. The differential fuzz, 8,003 shaders by now, never found a difference.
+                    fixed.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Round 5, pointed at raw WGSL functions with a fresh namespace</td>
+                  <td>
+                    12 more, 9 of them regressions on the default path, 2 of which return valid WGSL
+                    that computes a different result. Most sit in code that earlier fixes had added.
+                    Functions written in JavaScript stayed clean: 12,792 fuzzed shaders are
+                    byte-identical to main.
                   </td>
                 </tr>
                 <tr>
@@ -1628,14 +1659,26 @@
           </table>
         </div>
         <p>
-          Four independent review rounds confirmed 14, 15, 12 and 12 issues. Every round verified
-          the earlier fixes and then found about as many new problems, always in the same places:
-          resolves that share a namespace or run inside each other, cache hits that skip an effect,
-          and raw WGSL handled as text. Ordinary single resolves were clean from the second round
-          on: generated shaders are byte-identical to main across 8,003 fuzzed programs. Treat the
-          reference implementation as correct for single resolves and pipelines, and as a list of
-          known traps for the rest.
+          Five independent review rounds confirmed 14, 15, 12, 12 and 12 issues. Every round
+          verified the earlier fixes and then found about as many new problems. The count did not
+          converge. What the rounds agree on is where the problems are:
         </p>
+        <ul>
+          <li>
+            <strong>Functions written in JavaScript: clean since round two.</strong> 12,792 fuzzed
+            shaders, 300 integration outputs and every docs example are byte-identical to main.
+          </li>
+          <li>
+            <strong>Raw WGSL functions: not trustworthy yet.</strong> Rounds 4 and 5 found ten
+            regressions with a fresh namespace, several introduced by the previous round's fixes.
+            __R5_STATUS__
+          </li>
+          <li>
+            <strong>Shared namespaces, nested resolves, prepasses: a list of known traps.</strong>
+            Each fix closed one combination of cache, effect and naming state.
+          </li>
+          <li><strong>Opt-in lowering:</strong> two or three findings per round, all fixed.</li>
+        </ul>
 
         <h2 id="map">Reference map</h2>
         <div class="table-wrap">

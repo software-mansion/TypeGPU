@@ -41,7 +41,10 @@ export function parseRawExpr(node: ir.RawExprNode, scope?: Scope): ir.Expr {
 
 /** A sequence of statements is returned as a block. */
 export function parseRawStmt(node: ir.RawStmtNode, scope?: Scope): ir.Stmt {
-  const parser = new Parser(node[1], scope);
+  return parseStatements(new Parser(node[1], scope));
+}
+
+function parseStatements(parser: Parser): ir.Stmt {
   parser.scopes.push(new Map());
   const out: ir.Stmt[] = [];
   for (const dep of parser.uses) out.push([ir.useKind, dep]);
@@ -66,6 +69,7 @@ export function lowerWgsl(module: ir.Module, state?: FlattenState): ir.Module {
 
 interface Fragment {
   roots: readonly ir.GlobalDecl[];
+  imports: ReadonlySet<ir.GlobalDecl>;
   enables: readonly string[];
   scope: ReadonlyMap<string, ir.GlobalDecl>;
 }
@@ -116,11 +120,67 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
   const redirects = new Map<unknown, unknown>();
   const enables = [...module.enables];
   const fragments = new Map<object, Fragment>();
+  const globals = new Map<string, () => ir.GlobalDecl>();
+  const pending = new Map<ir.RawDecl, ReturnType<typeof indexFragment>>();
   let changed = false;
 
-  function declarations(dep: ir.GlobalDecl): readonly ir.GlobalDecl[] {
+  function parserFor(source: ir.RawParts, scope: Map<string, ir.GlobalDecl>) {
+    return new Parser(source, { get: (name) => scope.get(name) ?? globals.get(name)?.() });
+  }
+
+  function indexFragment(node: ir.RawDecl) {
+    const scope = new Map<string, ir.GlobalDecl>();
+    const parser = parserFor(inlineStatements(node[3]), scope);
+    parser.lowerExpressions = true;
+    parser.lowerHole = (hole) => lowerHole(hole, scope);
+    const index = parser.indexModule();
+    // Either a forward reference or the root walk can reach this fragment first.
+    // An import may itself refer to another declaration in this fragment.
+    const imports = parser.uses;
+    function bindImports() {
+      if (!imports.size || parser.uses !== imports) return;
+      parser.uses = new Set();
+      for (const dep of imports) {
+        for (const d of declarations(dep, scope)) parser.uses.add(d);
+      }
+    }
+    if (anonymous(node)) {
+      for (const [name, entry] of parser.globals) {
+        if (typeof name === 'string')
+          globals.set(name, () => {
+            bindImports();
+            return parser.resolve(entry);
+          });
+      }
+    }
+    return { parser, index, scope, bindImports };
+  }
+
+  function declarations(
+    dep: ir.GlobalDecl,
+    scope?: Map<string, ir.GlobalDecl>,
+  ): readonly ir.GlobalDecl[] {
     const decl = visit(dep) as ir.GlobalDecl | undefined;
-    return fragments.get(dep)?.roots ?? (decl ? [decl] : []);
+    const fragment = fragments.get(dep);
+    if (scope && fragment) for (const [name, node] of fragment.scope) scope.set(name, node);
+    return fragment?.roots ?? (decl ? [decl] : []);
+  }
+
+  // A nested statement gets its semicolon and lexical scope from the caller.
+  function inlineStatements(input: ir.RawParts): ir.RawParts {
+    return input.flatMap((part) =>
+      typeof part === 'object' && part[0] === ir.rawExprKind && part[1] === ir.voidType
+        ? inlineStatements(part[2])
+        : [part],
+    );
+  }
+
+  function lowerHole(hole: ir.Node, scope: Map<string, ir.GlobalDecl>): ir.Node {
+    if (typeof hole === 'object' && hole[0] === ir.rawExprKind) {
+      // Parse the expression with the enclosing function's parameters and locals in scope.
+      return [ir.rawExprKind, visit(hole[1]) as ir.TypeNode, parts(hole[2], scope, true)];
+    }
+    return visit(hole) as ir.Node;
   }
 
   function parts(
@@ -129,23 +189,12 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
     inDecl = false,
   ): ir.RawParts {
     const result: (ir.Node | string)[] = [];
-    for (const part of input) {
+    for (const part of scope ? inlineStatements(input) : input) {
       if (anonymous(part) || (typeof part === 'object' && part[0] === ir.useKind)) {
         const dep = part[0] === ir.useKind ? part[1] : part;
-        for (const d of declarations(dep)) result.push([ir.useKind, d]);
-        const fragment = fragments.get(dep);
-        if (scope && fragment) for (const [name, node] of fragment.scope) scope.set(name, node);
-      } else if (
-        scope &&
-        typeof part === 'object' &&
-        part[0] === ir.rawExprKind &&
-        part[1] === ir.voidType
-      ) {
-        // A nested statement gets its semicolon and lexical scope from the caller.
-        result.push(...parts(part[2], scope, inDecl));
-      } else if (inDecl && typeof part === 'object' && part[0] === ir.rawExprKind) {
-        // Defer parsing until the enclosing function's parameters and locals are in scope.
-        result.push([ir.rawExprKind, visit(part[1]) as ir.TypeNode, parts(part[2], scope, true)]);
+        for (const d of declarations(dep, scope)) result.push([ir.useKind, d]);
+      } else if (scope && inDecl && typeof part !== 'string') {
+        result.push(lowerHole(part, scope));
       } else result.push(visit(part) as ir.Node | string);
     }
     return result;
@@ -178,9 +227,16 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
     return copies.get(value);
   }
 
-  function start(value: unknown[], stack: unknown[][]) {
+  function cachedCopy(value: object) {
     const previous = cached?.get(value);
     if (previous && 'node' in previous && (!previous.node || state?.names.has(previous.node))) {
+      return previous;
+    }
+  }
+
+  function start(value: unknown[], stack: unknown[][]) {
+    const previous = cachedCopy(value);
+    if (previous) {
       if (previous.fragment) {
         fragments.set(value, previous.fragment);
         enables.push(...previous.fragment.enables);
@@ -198,14 +254,11 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
       case ir.rawDeclKind: {
         const node = value as unknown as ir.RawDecl;
         copy.push(ir.rawDeclKind, visit(node[1]), node[2], [copy]);
-        const scope = new Map<string, ir.GlobalDecl>();
-        const source = parts(node[3], scope, true);
-        copy[3] = source;
         let unit: ir.Module;
         try {
-          const parser = new Parser(source, scope);
-          parser.lowerExpressions = true;
-          unit = parser.module();
+          const { parser, index, scope, bindImports } = pending.get(node) ?? indexFragment(node);
+          bindImports();
+          unit = parser.module(index);
           if (unit.roots.length !== 1 && node[3].includes(node)) parser.error('a declaration');
           if (anonymous(node)) {
             // Add only literal declarations to the scope inherited from nested
@@ -213,7 +266,12 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
             for (const [name, entry] of parser.globals) {
               if (typeof name === 'string') scope.set(name, parser.resolve(entry));
             }
-            fragments.set(node, { roots: unit.roots, scope, enables: unit.enables });
+            fragments.set(node, {
+              roots: unit.roots,
+              imports: parser.uses,
+              scope,
+              enables: unit.enables,
+            });
           }
         } catch (error) {
           if (error instanceof SyntaxError && node[2]) {
@@ -235,15 +293,15 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
         const source = parts(value[2] as ir.RawParts, scope);
         if (value[1] === ir.voidType) {
           // The expression-statement printer would supply the terminator.
-          parsed = parseRawStmt([ir.rawStmtKind, [...source, '\n;']], scope);
+          parsed = parseStatements(parserFor([...source, '\n;'], scope));
           if (typeof parsed === 'object' && parsed[0] === ir.blockKind && !parsed[1].length)
             parsed = ir.blankLineStmt;
-        } else parsed = new Parser(source, scope).rawExpression(visit(value[1]) as ir.TypeNode);
+        } else parsed = parserFor(source, scope).rawExpression(visit(value[1]) as ir.TypeNode);
         break;
       }
       case ir.rawStmtKind: {
         const scope = new Map<string, ir.GlobalDecl>();
-        parsed = parseRawStmt([ir.rawStmtKind, parts(value[1] as ir.RawParts, scope)], scope);
+        parsed = parseStatements(parserFor(parts(value[1] as ir.RawParts, scope), scope));
         break;
       }
       default:
@@ -255,7 +313,16 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
     redirects.set(copy, parsed);
   }
 
-  const roots = module.roots.flatMap(declarations);
+  // Index literal names before following references, including imports that
+  // refer back to a declaration in their parent. Name hints aren't bindings.
+  for (const root of module.roots) {
+    if (!anonymous(root)) continue;
+    const scope = cachedCopy(root)?.fragment?.scope;
+    if (scope) {
+      for (const [name, decl] of scope) globals.set(name, () => decl);
+    } else pending.set(root, indexFragment(root));
+  }
+  const roots = module.roots.flatMap((root) => declarations(root));
   const template = module.template && parts(module.template);
   if (!changed && !template) return module;
 
@@ -291,9 +358,11 @@ function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDec
         const previous = fragment && entries.get(original);
         const oldRoots = previous && 'fragment' in previous ? previous.fragment?.roots : undefined;
         entries.set(original, { node: copy, fragment });
-        for (const [i, root] of (fragment?.roots ?? [copy]).entries()) {
-          // A fragment can also list dependencies already owned by another declaration.
-          if (entries.has(root)) continue;
+        const roots = fragment?.roots ?? [copy as unknown as ir.GlobalDecl];
+        for (const [i, root] of roots.entries()) {
+          // A parent enters copies before its dependencies. Only the fragment
+          // that defines a root can alias it to an earlier raw emission.
+          if (fragment?.imports.has(root) || entries.has(root)) continue;
           // A fresh lowering must find the same reservation, even when a fragment
           // expands into several globals with distinct names.
           const prior = oldRoots?.[i];

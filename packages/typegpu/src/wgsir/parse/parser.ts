@@ -98,6 +98,7 @@ export class Parser {
   result: ir.TypeNode = ir.voidType;
   // Single-declaration parsing leaves holes opaque, e.g. embedded GLSL from three.js.
   lowerExpressions = false;
+  lowerHole?: (node: ir.Node) => ir.Node;
 
   constructor(source: string | ir.RawParts, scope?: Pick<Scope, 'get'>) {
     ({ source: this.source, tokens: this.tokens, uses: this.uses } = tokenize(source));
@@ -162,7 +163,8 @@ export class Parser {
       if (node !== undefined) return node;
     }
     const global = this.globals.get(key);
-    return global ? this.resolve(global) : typeof key === 'string' ? this.outer?.get(key) : key;
+    if (global) return this.resolve(global);
+    return typeof key === 'string' ? this.outer?.get(key) : (this.lowerHole?.(key) ?? key);
   }
 
   bind(
@@ -178,7 +180,7 @@ export class Parser {
   // Index declaration boundaries first. On a forward reference, parse the
   // referenced declaration immediately, with its own scope. No AST or fixups
   // are needed, even for an inferred type like const n = later().x.
-  module(): ir.Module {
+  indexModule() {
     const enables: string[] = [];
     const roots: ir.GlobalDecl[] = [];
     while (this.text === 'enable' || this.text === 'requires' || this.text === 'diagnostic') {
@@ -227,6 +229,10 @@ export class Parser {
       entry.end = this.pos;
       entries.push(entry);
     }
+    return { roots, enables, entries };
+  }
+
+  module({ roots, enables, entries } = this.indexModule()): ir.Module {
     for (const entry of entries) roots.push(this.resolve(entry));
     if (this.uses.size && !roots.some((root) => root[0] === ir.fnKind)) roots.unshift(...this.uses);
     return { roots, enables };
