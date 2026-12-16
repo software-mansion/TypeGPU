@@ -722,8 +722,12 @@ export type GlobalDecl =
 
 export type Decl = GlobalDecl | LocalDecl | ParamDecl;
 
-/** Anything that can be flattened in place inside of raw code (see `RawParts`). */
-export type Node = Expr | TypeNode | Decl;
+/**
+ * Anything that can be flattened in place inside of raw code (see `RawParts`), and anything
+ * a resolved snippet can hold. Statements are included, because some JS expressions are
+ * statements in WGSL (e.g. assignments).
+ */
+export type Node = Expr | TypeNode | Decl | Stmt;
 
 // ---------------------------------------------------------------------------------------------
 // Module
@@ -738,6 +742,11 @@ export interface Module {
   readonly roots: readonly GlobalDecl[];
   /** e.g. ['f16'] for `enable f16;` */
   readonly enables: readonly string[];
+  /**
+   * Raw code that is placed after all declarations as is (the `template` of `tgpu.resolve`).
+   * Whatever its parts reference becomes part of the module, just like with roots.
+   */
+  readonly template?: RawParts | undefined;
 }
 
 // ---------------------------------------------------------------------------------------------
