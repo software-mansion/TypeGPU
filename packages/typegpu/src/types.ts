@@ -295,7 +295,8 @@ export interface ResolutionCtx {
     resource: object,
   ): {
     group: string;
-    binding: number;
+    /** A placeholder when resolving for a linker, which numbers bindings when it commits */
+    binding: number | string;
   };
 
   withSlots<T>(pairs: SlotValuePair[], callback: () => T): T;

@@ -54,7 +54,7 @@ export interface VariableDefinitionOptions {
   readonly dataType: BaseData;
   readonly init: Snippet | undefined;
   readonly group?: string | undefined;
-  readonly binding?: number | undefined;
+  readonly binding?: number | string | undefined;
 }
 
 export interface ResolvedStatement {

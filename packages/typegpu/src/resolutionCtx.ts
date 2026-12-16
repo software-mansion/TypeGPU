@@ -7,6 +7,14 @@ import {
   layoutEntryForUses,
 } from './core/resolve/bindingUse.ts';
 import { type Probe, ProbeFrame, type ProbeSets } from './core/resolve/probe.ts';
+import {
+  type CapturedDeclaration,
+  type EntryFrame,
+  type LinkEntry,
+  type LinkHooks,
+  layoutUseProbe,
+  newFrame,
+} from './core/resolve/linkCapture.ts';
 import { ConfigurableImpl } from './core/root/configurableImpl.ts';
 import type { Configurable, ExperimentalTgpuRoot } from './core/root/rootTypes.ts';
 import {
@@ -101,6 +109,8 @@ export type ResolutionCtxImplOptions = {
   readonly root?: ExperimentalTgpuRoot | undefined;
   readonly namespace: Namespace;
   readonly minify: boolean;
+  /** Set by a linker: capture declarations per cache entry, journal the namespace */
+  readonly link?: LinkHooks | undefined;
 };
 
 class ItemStateStackImpl implements ItemStateStack {
@@ -476,6 +486,10 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   #usedImmediate: TgpuImmediateVar | undefined;
 
+  readonly #link: LinkHooks | undefined;
+  /** The entries being generated, innermost last (only with link hooks) */
+  readonly #entryFrames: EntryFrame[] = [];
+
   /**
    * A counter used to generate unique identifiers for globally-scoped definitions in the 'random' strategy.
    */
@@ -483,7 +497,10 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   constructor(opts: ResolutionCtxImplOptions) {
     this.enableExtensions = opts.enableExtensions;
-    this.#logGenerator = opts.root ? new LogGeneratorImpl(opts.root) : new LogGeneratorNullImpl();
+    this.#link = opts.link;
+    this.#logGenerator =
+      opts.link?.logGenerator(opts.root) ??
+      (opts.root ? new LogGeneratorImpl(opts.root) : new LogGeneratorNullImpl());
     this.namespace = opts.namespace;
     this.#namespaceInternal = opts.namespace[$internal];
     this.gen = opts.shaderGenerator ?? new WgslGenerator();
@@ -491,6 +508,12 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   registerImmediate(immediate: TgpuImmediateVar): void {
+    if (this.#link) {
+      // A linker checks the single immediate for each output instead
+      const frame = this.#entryFrames.at(-1);
+      if (frame) frame.immediate = immediate;
+      return;
+    }
     if (this.#usedImmediate !== undefined && this.#usedImmediate !== immediate) {
       throw new Error(
         `Cannot use both immediate variables '${getName(this.#usedImmediate) ?? '<unnamed>'}' and '${
@@ -553,7 +576,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       }
       // Fall through if no block scope is present, treating as global.
     }
-    this.#namespaceInternal.takenGlobalIdentifiers.add(name);
+    const taken = this.#namespaceInternal.takenGlobalIdentifiers;
+    if (this.#link && !taken.has(name)) {
+      this.#link.journal.names.push(name);
+    }
+    taken.add(name);
   }
 
   get pre(): string {
@@ -859,6 +886,45 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   addDeclaration(declaration: string, name?: string): void {
     this._declarations.push({ name, code: declaration });
+    if (this.#link) {
+      const frame = this.#entryFrames.at(-1);
+      const captured: CapturedDeclaration = {
+        name,
+        code: declaration,
+        seq: this.#link.nextSeq(),
+        immediate: frame?.immediate,
+      };
+      frame?.own.push(captured);
+    }
+  }
+
+  /**
+   * Runs `callback` in an entry frame and a probe frame of its own, and returns what it reached.
+   * Everything is also reported to the enclosing frames, as if nothing happened.
+   */
+  captureLink<T>(callback: () => T): { value: T; frame: EntryFrame; probes: ProbeSets } {
+    const frame = newFrame();
+    const probes = new ProbeFrame();
+    const prevProbeFrame = this.#topProbeFrame;
+    this.#entryFrames.push(frame);
+    this.#topProbeFrame = probes;
+    try {
+      return { value: callback(), frame, probes };
+    } finally {
+      this.#topProbeFrame = prevProbeFrame;
+      this.#reportAll(probes);
+      this.#entryFrames.pop();
+      this.#mergeFrame(frame);
+    }
+  }
+
+  /** Hands what a frame that didn't become a cache entry reached to the enclosing frame */
+  #mergeFrame(frame: EntryFrame) {
+    const parent = this.#entryFrames.at(-1);
+    if (parent) {
+      parent.own.push(...frame.own);
+      parent.reached.push(...frame.reached);
+    }
   }
 
   get declarations(): readonly ResolvedDeclaration[] {
@@ -866,6 +932,10 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   allocateLayoutEntry(layout: TgpuBindGroupLayout): string {
+    if (this.#link) {
+      this.report(layoutUseProbe, layout);
+      return this.#link.layoutPlaceholder(layout);
+    }
     const memoMap = this.bindGroupLayoutsToPlaceholderMap;
     let placeholderKey = memoMap.get(layout);
 
@@ -880,11 +950,14 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   allocateFixedEntry(
     layoutEntry: TgpuLayoutEntry,
     resource: object,
-  ): { group: string; binding: number } {
-    const binding = this.fixedBindings.length;
+  ): { group: string; binding: number | string } {
     const config: FixedBindingConfig = { layoutEntry, resource };
-    this.fixedBindings.push(config);
     this.report(bindingUseProbe, { binding: config, entryStage: 'none' });
+    if (this.#link) {
+      return { group: CATCHALL_BIND_GROUP_IDX_MARKER, binding: this.#link.fixedPlaceholder(config) };
+    }
+    const binding = this.fixedBindings.length;
+    this.fixedBindings.push(config);
 
     return {
       group: CATCHALL_BIND_GROUP_IDX_MARKER,
@@ -1042,8 +1115,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         slotToValueMap.set(usedSlot, this._itemStateStack.readSlot(usedSlot));
       }
 
-      instances.push({ slotToValueMap, result });
+      const instance = { slotToValueMap, result };
+      instances.push(instance);
       this.#namespaceInternal.memoizedLazy.set(lazy, instances);
+      this.#link?.journal.undo.push(() => {
+        const idx = instances.indexOf(instance);
+        if (idx !== -1) instances.splice(idx, 1);
+      });
       return result;
     } catch (err) {
       if (err instanceof ResolutionError) {
@@ -1071,6 +1149,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           if (instance.probes) {
             this.#reportAll(instance.probes);
           }
+          if (instance.link) {
+            this.#entryFrames.at(-1)?.reached.push(instance.link);
+          }
           return instance.result;
         }
       }
@@ -1079,6 +1160,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       const probes = new ProbeFrame();
       const prevProbeFrame = this.#topProbeFrame;
       this.#topProbeFrame = probes;
+      const frame = this.#link ? newFrame() : undefined;
+      if (frame) this.#entryFrames.push(frame);
+      let entry: LinkEntry | undefined;
       let result: ResolvedSnippet;
       try {
         if (isData(item)) {
@@ -1105,9 +1189,20 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         } else {
           throw new TypeError(`Unresolvable internal value: ${safeStringify(item)}`);
         }
+        if (frame) {
+          entry = { own: frame.own, reached: frame.reached, committed: false };
+        }
       } finally {
         this.#topProbeFrame = prevProbeFrame;
         this.#reportAll(probes);
+        if (frame) {
+          this.#entryFrames.pop();
+          if (entry) {
+            this.#entryFrames.at(-1)?.reached.push(entry);
+          } else {
+            this.#mergeFrame(frame);
+          }
+        }
       }
 
       // We know which slots the item used while resolving
@@ -1116,8 +1211,22 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         slotToValueMap.set(usedSlot, this._itemStateStack.readSlot(usedSlot));
       }
 
-      instances.push({ slotToValueMap, result, probes: probes.isEmpty ? undefined : probes });
+      const instance = {
+        slotToValueMap,
+        result,
+        probes: probes.isEmpty ? undefined : probes,
+        link: entry,
+      };
+      instances.push(instance);
       this.#namespaceInternal.memoizedResolves.set(item, instances);
+      if (entry && this.#link) {
+        const committedEntry = entry;
+        this.#link.journal.entries.push(entry);
+        this.#link.journal.undo.push(() => {
+          const idx = instances.indexOf(instance);
+          if (idx !== -1 && !committedEntry.committed) instances.splice(idx, 1);
+        });
+      }
 
       return result;
     } catch (err) {

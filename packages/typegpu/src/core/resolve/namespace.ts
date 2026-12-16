@@ -2,6 +2,7 @@ import type { ResolvedSnippet } from '../../data/snippet.ts';
 import { $internal } from '../../shared/symbols.ts';
 import { ShelllessRepository } from '../../tgsl/shellless.ts';
 import type { TgpuLazy, TgpuSlot } from '../slot/slotTypes.ts';
+import type { LinkEntry } from './linkCapture.ts';
 import type { ProbeSets } from './probe.ts';
 
 type SlotToValueMap = Map<TgpuSlot<unknown>, unknown>;
@@ -19,7 +20,13 @@ export interface NamespaceInternal {
     // WeakMap because if the item does not exist anymore,
     // apart from this map, there is no way to access the cached value anyway.
     object,
-    { slotToValueMap: SlotToValueMap; result: ResolvedSnippet; probes?: ProbeSets | undefined }[]
+    {
+      slotToValueMap: SlotToValueMap;
+      result: ResolvedSnippet;
+      probes?: ProbeSets | undefined;
+      /** Only in a linker's namespace */
+      link?: LinkEntry | undefined;
+    }[]
   >;
 
   memoizedLazy: WeakMap<
