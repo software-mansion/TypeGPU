@@ -19,16 +19,18 @@ import {
   type TgpuSlot,
 } from './core/slot/slotTypes.ts';
 import { shaderStageSlot } from './core/slot/internalSlots.ts';
-import { isData, UnknownData } from './data/dataTypes.ts';
+import { type AnyData, isData, isLooseData, UnknownData } from './data/dataTypes.ts';
 import { bool } from './data/numeric.ts';
 import {
+  isResolved,
   type Origin,
   type ResolvedSnippet,
+  rsnip,
   snip,
   type Snippet,
-  withValue,
 } from './data/snippet.ts';
 import { type BaseData, isPtr, isVoid, isWgslArray, isWgslStruct, Void } from './data/wgslTypes.ts';
+import { attributesOf, typeNodeOf } from './data/wgsirNode.ts';
 import { invariant, MissingSlotValueError, ResolutionError, WgslTypeError } from './errors.ts';
 import { provideCtx, topLevelState } from './execMode.ts';
 import { naturalsExcept } from './shared/generators.ts';
@@ -74,29 +76,27 @@ import { isTgpuFn } from './core/function/tgpuFn.ts';
 import type { IOData } from './core/function/fnTypes.ts';
 import { AutoStruct } from './data/autoStruct.ts';
 import { EntryInputRouter } from './core/function/entryInputRouter.ts';
-import {
-  validateIdentifier,
-  sanitizePrimer,
-  bannedTokens,
-  builtins,
-  templateEnumerants,
-} from './nameUtils.ts';
 import { minify } from './minify.ts';
+import * as wgsir from './wgsir/index.ts';
+import type { FlattenedDeclaration, ShaderTarget } from './wgsir/target.ts';
+import { wgslTarget } from './wgsir/flattenWgsl.ts';
+import { moduleOf } from './core/resolve/moduleRoots.ts';
+import { isAttribute } from './core/vertexLayout/connectAttributesToShader.ts';
 
-/**
- * Inserted into bind group entry definitions that belong
- * to the automatically generated catch-all bind group.
- *
- * A non-occupied group index can only be determined after
- * every resource has been resolved, so this acts as a placeholder
- * to be replaced with an actual numeric index at the very end
- * of the resolution process.
- */
-const CATCHALL_BIND_GROUP_IDX_MARKER = '#CATCHALL#';
+type MutableGroupAttribute = [typeof wgsir.groupKind, index: number];
 
 export type ResolutionCtxImplOptions = {
   readonly enableExtensions?: WgslEnableExtension[] | undefined;
-  readonly shaderGenerator?: ShaderGenerator | undefined;
+  /**
+   * The language the IR is flattened to.
+   * @default wgslTarget
+   */
+  readonly target?: ShaderTarget | undefined;
+  /**
+   * Replaces the IR generator. Only meant for test utilities that inspect the snippets
+   * produced during generation by subclassing `WgslGenerator`.
+   */
+  readonly generator?: ShaderGenerator | undefined;
   readonly config?: ((cfg: Configurable) => Configurable) | undefined;
   readonly root?: ExperimentalTgpuRoot | undefined;
   readonly namespace: Namespace;
@@ -171,8 +171,7 @@ class ItemStateStackImpl implements ItemStateStack {
       externalMap,
       externalSnippets: new Map(),
       reportedReturnTypes: new Set(),
-      placeholderForVariable: new Map(),
-      modifiedVariables: new Set(),
+      deferredLocals: new Set(),
     };
 
     this._stack.push(scope);
@@ -182,7 +181,6 @@ class ItemStateStackImpl implements ItemStateStack {
   pushBlockScope() {
     this._stack.push({
       type: 'blockScope',
-      takenLocalIdentifiers: new Set(),
       declarations: new Map(),
       externals: new Map(),
     });
@@ -266,47 +264,6 @@ class ItemStateStackImpl implements ItemStateStack {
     return undefined;
   }
 
-  /**
-   * Returns whether the given identifier is taken in any block scope up to the nearest function scope.
-   */
-  isIdentifierTakenLocally(id: string): boolean {
-    for (let i = this._stack.length - 1; i >= 0; --i) {
-      const layer = this._stack[i];
-
-      if (layer?.type === 'functionScope') {
-        // Since functions cannot access resources from the calling scope, we
-        // return early here.
-        return false;
-      }
-
-      if (layer?.type === 'blockScope') {
-        if (layer.takenLocalIdentifiers.has(id)) {
-          return true;
-        }
-      }
-    }
-
-    return false;
-  }
-
-  /**
-   * Returns whether the given identifier is taken in any block scope on the stack.
-   *
-   * This is useful when resolving a global identifier for the first time within a nested function.
-   */
-  isIdentifierTakenInCallStack(id: string): boolean {
-    for (let i = this._stack.length - 1; i >= 0; --i) {
-      const layer = this._stack[i];
-      if (layer?.type === 'blockScope') {
-        if (layer.takenLocalIdentifiers.has(id)) {
-          return true;
-        }
-      }
-    }
-
-    return false;
-  }
-
   defineBlockVariable(id: string, snippet: Snippet): void {
     if (snippet.dataType === UnknownData) {
       throw Error(`Tried to define variable '${id}' of unknown type`);
@@ -349,64 +306,32 @@ class ItemStateStackImpl implements ItemStateStack {
   }
 }
 
-const INDENT = [
-  '', // 0
-  '  ', // 1
-  '    ', // 2
-  '      ', // 3
-  '        ', // 4
-  '          ', // 5
-  '            ', // 6
-  '              ', // 7
-  '                ', // 8
-];
-
-const N = INDENT.length - 1;
-
-export class IndentController {
-  identLevel = 0;
-
-  get pre(): string {
-    return (
-      INDENT[this.identLevel] ??
-      (INDENT[N] as string).repeat(this.identLevel / N) + INDENT[this.identLevel % N]
-    );
-  }
-
-  indent(): string {
-    const str = this.pre;
-    this.identLevel++;
-    return str;
-  }
-
-  dedent(): string {
-    this.identLevel--;
-    return this.pre;
-  }
-
-  withResetLevel<T>(callback: () => T): T {
-    const savedLevel = this.identLevel;
-    this.identLevel = 0;
-    try {
-      return callback();
-    } finally {
-      this.identLevel = savedLevel;
-    }
-  }
+/**
+ * The parameter's type isn't known before the body is generated when it's an auto-struct
+ * (its members are collected while generating), so it gets patched in afterwards.
+ */
+function paramNodeOf(nameHint: string, type: BaseData): wgsir.ParamDecl {
+  return [
+    wgsir.paramKind,
+    type instanceof AutoStruct ? (undefined as unknown as wgsir.TypeNode) : typeNodeOf(type),
+    nameHint,
+    attributesOf(type),
+  ];
 }
 
 function createArgument(
-  name: string,
+  nameHint: string,
   type: BaseData,
   origin: Origin = 'argument',
 ): FunctionArgument {
+  const node = paramNodeOf(nameHint, type);
   let used = false;
 
   return {
-    name,
+    node,
     access: () => {
       used = true;
-      return snip(name, type, origin, /* possibleSideEffects */ false);
+      return rsnip(node, type, origin, /* possibleSideEffects */ false);
     },
     decoratedType: type,
     get used() {
@@ -431,10 +356,8 @@ function createArgumentPropAccess(
 export class ResolutionCtxImpl implements ResolutionCtx {
   readonly #namespaceInternal: NamespaceInternal;
 
-  private readonly _indentController = new IndentController();
   private readonly _itemStateStack = new ItemStateStackImpl();
   readonly #modeStack: ExecState[] = [];
-  private readonly _declarations: ResolvedDeclaration[] = [];
   private _varyingLocations: Record<string, number> | undefined;
   /**
    * Holds a set of base (slot-less) functions that have started their resolution process.
@@ -447,6 +370,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   readonly #logGenerator: LogGenerator;
 
   readonly gen: ShaderGenerator;
+  readonly #target: ShaderTarget;
 
   get varyingLocations() {
     return this._varyingLocations;
@@ -458,13 +382,16 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   // -- Bindings
   /**
-   * A map from registered bind group layouts to random strings put in
-   * place of their group index. The whole tree has to be traversed to
-   * collect every use of a typed bind group layout, since they can be
-   * explicitly imposed group indices, and they cannot collide.
+   * The `@group` attribute shared by every variable of a bind group layout. The whole tree has
+   * to be traversed to collect every use of a bind group layout, since they can have explicitly
+   * imposed group indices, and they cannot collide. Until then, the index is -1.
    */
-  public readonly bindGroupLayoutsToPlaceholderMap = new Map<TgpuBindGroupLayout, string>();
-  private _nextFreeLayoutPlaceholderIdx = 0;
+  public readonly bindGroupLayoutGroups = new Map<TgpuBindGroupLayout, MutableGroupAttribute>();
+  /**
+   * The `@group` attribute of the automatically generated catch-all bind group, which holds
+   * resources that are used directly (without a layout). Its index is determined last.
+   */
+  public readonly catchallGroup: MutableGroupAttribute = [wgsir.groupKind, -1];
   public readonly fixedBindings: FixedBindingConfig[] = [];
   // --
 
@@ -475,17 +402,17 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   #usedImmediate: TgpuImmediateVar | undefined;
 
-  /**
-   * A counter used to generate unique identifiers for globally-scoped definitions in the 'random' strategy.
-   */
-  #lastUniqueId = 0;
-
   constructor(opts: ResolutionCtxImplOptions) {
     this.enableExtensions = opts.enableExtensions;
     this.#logGenerator = opts.root ? new LogGeneratorImpl(opts.root) : new LogGeneratorNullImpl();
     this.#namespaceInternal = opts.namespace[$internal];
-    this.gen = opts.shaderGenerator ?? new WgslGenerator();
+    this.#target = opts.target ?? wgslTarget;
+    this.gen = opts.generator ?? new WgslGenerator();
     this.gen.initGenerator(this);
+  }
+
+  get languageKey(): string {
+    return this.#target.languageKey;
   }
 
   registerImmediate(immediate: TgpuImmediateVar): void {
@@ -501,61 +428,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   get usedImmediate(): TgpuImmediateVar | undefined {
     return this.#usedImmediate;
-  }
-
-  isIdentifierBanned(name: string): boolean {
-    return bannedTokens.has(name);
-  }
-
-  isIdentifierTaken(name: string, scope: 'global' | 'block'): boolean {
-    return (
-      bannedTokens.has(name) ||
-      builtins.has(name) ||
-      templateEnumerants.has(name) ||
-      this.#namespaceInternal.takenGlobalIdentifiers.has(name) ||
-      (scope === 'block'
-        ? this._itemStateStack.isIdentifierTakenLocally(name)
-        : this._itemStateStack.isIdentifierTakenInCallStack(name))
-    );
-  }
-
-  makeUniqueIdentifier(primer: string = 'item', scope: 'global' | 'block'): string {
-    if (
-      scope === 'block' &&
-      validateIdentifier(primer).success &&
-      !this.isIdentifierTaken(primer, scope)
-    ) {
-      // Preserving local definitions as they are, provided they are valid and not already taken.
-      this.reserveIdentifier(primer, 'block');
-      return primer;
-    }
-
-    const base = sanitizePrimer(primer);
-    let index = 0;
-    const random = this.#namespaceInternal.strategy === 'random';
-    let name = random ? `${base}_${this.#lastUniqueId++}` : base;
-    while (this.isIdentifierTaken(name, scope)) {
-      name = random ? `${base}_${this.#lastUniqueId++}` : `${base}_${++index}`;
-    }
-
-    this.reserveIdentifier(name, scope);
-    return name;
-  }
-
-  reserveIdentifier(name: string, scope: 'global' | 'block'): void {
-    if (scope === 'block') {
-      const blockScope = this._itemStateStack.topBlockScope;
-      if (blockScope) {
-        blockScope.takenLocalIdentifiers.add(name);
-        return;
-      }
-      // Fall through if no block scope is present, treating as global.
-    }
-    this.#namespaceInternal.takenGlobalIdentifiers.add(name);
-  }
-
-  get pre(): string {
-    return this._indentController.pre;
   }
 
   get topFunctionScope() {
@@ -574,22 +446,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   get blockDepth(): number {
     return this._itemStateStack.blockDepth;
-  }
-
-  indent(): string {
-    return this._indentController.indent();
-  }
-
-  dedent(): string {
-    return this._indentController.dedent();
-  }
-
-  getDedented(code: string): string {
-    return code.replaceAll(`\n${INDENT[1]}`, '\n').replaceAll(new RegExp(`^${INDENT[1]}`, 'g'), '');
-  }
-
-  withResetIndentLevel<T>(callback: () => T): T {
-    return this._indentController.withResetLevel(callback);
   }
 
   getById(id: string): Snippet | null {
@@ -636,7 +492,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     return this.#logGenerator.logResources;
   }
 
-  resolveFunction(options: ResolveFunctionOptions): { code: string; returnType: BaseData } {
+  resolveFunction(options: ResolveFunctionOptions): { node: wgsir.FnDecl; returnType: BaseData } {
     try {
       const scope = this._itemStateStack.pushFunctionScope(
         options.functionType,
@@ -667,7 +523,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         const firstParam = options.params[0];
 
         const structArg = dataSchema
-          ? createArgument(this.makeUniqueIdentifier('_arg_0', 'block'), dataSchema)
+          ? createArgument('_arg_0', dataSchema)
           : undefined;
 
         if (structArg) {
@@ -679,7 +535,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           for (const { name, alias } of firstParam.props) {
             const argInfo = positionalArgs.find((a) => a.schemaKey === name);
             if (argInfo) {
-              const arg = createArgument(this.makeUniqueIdentifier(alias, 'block'), argInfo.type);
+              const arg = createArgument(alias, argInfo.type);
               args.push(arg);
               scope.argAccess[alias] = arg.access;
             } else if (structArg) {
@@ -690,17 +546,17 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           // Create named arg snippets, then a proxy for property access routing.
           const proxyEntries: Array<{ schemaKey: string; arg: FunctionArgumentAccess }> = [];
           for (const a of positionalArgs) {
-            const argName = this.makeUniqueIdentifier(a.schemaKey, 'block');
-            const arg = createArgument(argName, a.type);
+            const arg = createArgument(a.schemaKey, a.type);
             args.push(arg);
             proxyEntries.push({ schemaKey: a.schemaKey, arg: arg.access });
           }
           const router = new EntryInputRouter(structArg?.access, proxyEntries);
-          scope.argAccess[firstParam.name] = () => snip('N/A', router, 'argument');
+          // The router is never resolved itself, only its props are accessed
+          scope.argAccess[firstParam.name] = () => snip(router, router, 'argument');
         } else {
           // No first param: push positional args with schema key names.
           for (const a of positionalArgs) {
-            const argName = this.makeUniqueIdentifier(`_arg_${a.schemaKey}`, 'block');
+            const argName = `_arg_${a.schemaKey}`;
             const arg = createArgument(argName, a.type);
             args.push(arg);
             scope.argAccess[argName] = arg.access;
@@ -730,21 +586,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
           switch (astParam?.type) {
             case FuncParameterType.identifier: {
-              const arg = createArgument(
-                this.makeUniqueIdentifier(astParam.name, 'block'),
-                argType,
-                origin,
-              );
+              const arg = createArgument(astParam.name, argType, origin);
               args.push(arg);
               scope.argAccess[astParam.name] = arg.access;
               break;
             }
             case FuncParameterType.destructuredObject: {
-              const objArg = createArgument(
-                this.makeUniqueIdentifier(`_arg_${i}`, 'block'),
-                argType,
-                origin,
-              );
+              const objArg = createArgument(`_arg_${i}`, argType, origin);
               args.push(objArg);
               for (const { name, alias } of astParam.props) {
                 scope.argAccess[alias] = createArgumentPropAccess(objArg.access, name);
@@ -757,7 +605,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
               // have any properties anyway.
               if (!(argType instanceof AutoStruct)) {
                 args.push({
-                  name: this.makeUniqueIdentifier(`_arg_${i}`, 'block'),
+                  node: paramNodeOf(`_arg_${i}`, argType),
                   access: () => {
                     throw new Error(
                       `Unreachable: Accessing an argument that wasn't named in the function signature`,
@@ -787,9 +635,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
       let returnType: BaseData | undefined;
 
-      const code = this.gen.functionDefinition({
+      const node = this.gen.functionDefinition({
         functionType: options.functionType,
-        name: options.name,
+        nameHint: options.nameHint,
         workgroupSize: options.workgroupSize,
         args,
         body: options.body,
@@ -845,49 +693,39 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         throw new Error(`Failed to determine return type`);
       }
 
-      return {
-        code,
-        returnType,
-      };
+      for (const arg of args) {
+        if (arg.decoratedType instanceof AutoStruct) {
+          // Only complete now that the body has been generated
+          (arg.node as unknown as unknown[])[1] = typeNodeOf(arg.decoratedType.completeStruct);
+        }
+      }
+
+      return { node, returnType };
     } finally {
       this._itemStateStack.pop('blockScope');
       this._itemStateStack.pop('functionScope');
     }
   }
 
-  addDeclaration(declaration: string, name?: string): void {
-    this._declarations.push({ name, code: declaration });
-  }
-
-  get declarations(): readonly ResolvedDeclaration[] {
-    return this._declarations;
-  }
-
-  allocateLayoutEntry(layout: TgpuBindGroupLayout): string {
-    const memoMap = this.bindGroupLayoutsToPlaceholderMap;
-    let placeholderKey = memoMap.get(layout);
-
-    if (!placeholderKey) {
-      placeholderKey = `#BIND_GROUP_LAYOUT_${this._nextFreeLayoutPlaceholderIdx++}#`;
-      memoMap.set(layout, placeholderKey);
+  allocateLayoutEntry(layout: TgpuBindGroupLayout): wgsir.GroupAttributeNode {
+    let group = this.bindGroupLayoutGroups.get(layout);
+    if (!group) {
+      group = [wgsir.groupKind, -1];
+      this.bindGroupLayoutGroups.set(layout, group);
     }
-
-    return placeholderKey;
+    return group;
   }
 
   allocateFixedEntry(
     layoutEntry: TgpuLayoutEntry,
     resource: object,
-  ): { group: string; binding: number } {
+  ): { group: wgsir.GroupAttributeNode; binding: number } {
     const binding = this.fixedBindings.length;
     const config: FixedBindingConfig = { layoutEntry, resource };
     this.fixedBindings.push(config);
     this.report(bindingUseProbe, { binding: config, entryStage: 'none' });
 
-    return {
-      group: CATCHALL_BIND_GROUP_IDX_MARKER,
-      binding,
-    };
+    return { group: this.catchallGroup, binding };
   }
 
   /**
@@ -1080,8 +918,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       let result: ResolvedSnippet;
       try {
         if (isData(item)) {
-          // Ref is arbitrary, as we're resolving a schema
-          result = snip(this.gen.emitTypeAnnotation(item), Void, /* origin */ 'runtime');
+          assertRepresentable(this, item);
+          // The data type is arbitrary, as we're resolving a schema
+          result = rsnip(typeNodeOf(item), Void, /* origin */ 'runtime');
         } else if (isLazy(item) || isSlot(item)) {
           result = this.resolve(this.unwrap(item));
         } else if (isSelfResolvable(item)) {
@@ -1099,7 +938,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
             );
           }
 
-          return this.withResetIndentLevel(() => this.resolve(shellless));
+          return this.resolve(shellless);
         } else {
           throw new TypeError(`Unresolvable internal value: ${safeStringify(item)}`);
         }
@@ -1131,15 +970,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   resolve(item: unknown, schema?: BaseData | UnknownData): ResolvedSnippet {
     if (typeof item === 'string') {
-      if (!schema || schema === UnknownData) {
-        throw new Error(
-          `Strings cannot be injected into WGSL directly (tried to inject '${item}'). Look for TypeGPU APIs that cover your use-case, or resort to using tgpu['~unstable'].rawCodeSnippet for raw code injection.`,
-        );
-      }
-      // For example:
-      // () => { 'use gpu'; const color = d.vec3f(); return color; }
-      //                             snip('color', d.vec3f) ^^^^^
-      return snip(item, schema, /* origin */ 'runtime');
+      throw new Error(
+        `Strings cannot be injected into WGSL directly (tried to inject '${item}'). Look for TypeGPU APIs that cover your use-case, or resort to using tgpu['~unstable'].rawCodeSnippet for raw code injection.`,
+      );
     }
 
     if ((isTgpuFn(item) || isShelllessImpl(item)) && !isProviding(item)) {
@@ -1166,12 +999,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       if (this._itemStateStack.itemDepth === 0) {
         try {
           this.pushMode(new CodegenState());
-          const result = provideCtx(this, () => this._getOrInstantiate(item));
-          return snip(
-            `${this._declarations.map((decl) => decl.code).join('\n\n')}${result.value}`,
-            Void,
-            /* origin */ 'runtime', // arbitrary
-          );
+          return provideCtx(this, () => this._getOrInstantiate(item));
         } finally {
           this.popMode('codegen');
         }
@@ -1189,7 +1017,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     }
 
     if (typeof item === 'boolean') {
-      return snip(item ? 'true' : 'false', bool, /* origin */ 'constant', false);
+      return rsnip([wgsir.literalKind, wgsir.bool, item], bool, /* origin */ 'constant', false);
     }
 
     if (schema && isWgslArray(schema)) {
@@ -1232,7 +1060,17 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   resolveSnippet(snippet: Snippet): ResolvedSnippet {
-    return withValue(this.resolve(snippet.value, snippet.dataType).value, snippet);
+    if (isResolved(snippet)) {
+      return snippet;
+    }
+    const resolved = this.resolve(snippet.value, snippet.dataType);
+    return rsnip(
+      resolved.value,
+      // e.g. functions are passed around as snippets of unknown type
+      snippet.dataType === UnknownData ? resolved.dataType : snippet.dataType,
+      snippet.origin,
+      snippet.possibleSideEffects,
+    );
   }
 
   pushMode(mode: ExecState) {
@@ -1252,16 +1090,58 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 }
 
 /**
- * A single module-scope declaration emitted during resolution.
- *
- * @property name - The resolved identifier the declaration declares (a fn, struct, var, const or
- *   alias name), or `undefined` for declarations that don't declare a single identifier (e.g.
- *   `tgpu['~unstable'].declare`).
- * @property code - The WGSL code of the declaration.
+ * Throws for schemas that have an IR type node, but can't be spelled out in a shader
+ * (e.g. abstract structs), or that need an extension.
  */
-export interface ResolvedDeclaration {
-  name: string | undefined;
-  code: string;
+function assertRepresentable(ctx: ResolutionCtx, data: AnyData): void {
+  if (isLooseData(data)) {
+    if (data.type === 'unstruct') {
+      for (const prop of Object.values(data.propTypes)) {
+        if (!isAttribute(prop)) {
+          assertRepresentable(ctx, prop as AnyData);
+        }
+      }
+    } else if (data.type === 'disarray' || data.type === 'loose-decorated') {
+      const inner = data.type === 'disarray' ? data.elementType : data.inner;
+      if (!isAttribute(inner)) {
+        assertRepresentable(ctx, inner as AnyData);
+      }
+    }
+    return;
+  }
+
+  switch (data.type) {
+    case 'struct':
+      if (data[$internal].isAbstruct) {
+        throw new Error('Cannot resolve abstract struct types to WGSL.');
+      }
+      for (const prop of Object.values(data.propTypes)) {
+        assertRepresentable(ctx, prop as AnyData);
+      }
+      return;
+    case 'array':
+      assertRepresentable(ctx, data.elementType as AnyData);
+      return;
+    case 'atomic':
+    case 'decorated':
+    case 'ptr':
+      assertRepresentable(ctx, data.inner as AnyData);
+      return;
+    case 'buffer':
+      if (data.byteSize % 4 !== 0 && !ctx.enableExtensions?.includes('f16')) {
+        throw new Error(
+          `d.${data} needs the 'f16' extension, without it buffer sizes have to be a multiple of 4.`,
+        );
+      }
+      return;
+    case 'abstractInt':
+    case 'abstractFloat':
+    case 'void':
+    case 'u16':
+      throw new Error(`${data.type} has no representation in WGSL`);
+    default:
+      return;
+  }
 }
 
 /**
@@ -1278,6 +1158,7 @@ export interface ResolvedDeclaration {
  * @param catchall - Automatically constructed bind group for buffer usages and buffer bindings, preceded by its index.
  * @param logResources - Buffers and information about used console.logs needed to decode the raw data.
  * @param usedImmediate - The immediate variable used by the shader, if any.
+ * @param module - The IR module that `code` was flattened from.
  */
 export interface ResolutionResult {
   code: string;
@@ -1286,19 +1167,35 @@ export interface ResolutionResult {
   catchall: [number, TgpuBindGroup] | undefined;
   logResources: LogResources | undefined;
   usedImmediate: TgpuImmediateVar | undefined;
+  module: wgsir.Module;
 }
 
-export function resolve(item: Wgsl, options: ResolutionCtxImplOptions): ResolutionResult {
+/**
+ * A single module-scope declaration emitted during resolution.
+ *
+ * @property name - The resolved identifier the declaration declares (a fn, struct, var or const
+ *   name), or `undefined` for declarations that don't declare a single identifier (e.g.
+ *   `tgpu['~unstable'].declare`).
+ * @property code - The WGSL code of the declaration.
+ */
+export type ResolvedDeclaration = FlattenedDeclaration;
+
+export type GenerationResult = Omit<ResolutionResult, 'code' | 'declarations'>;
+
+/**
+ * Generates the IR module of `item`, without flattening it.
+ */
+export function generate(item: Wgsl, options: ResolutionCtxImplOptions): GenerationResult {
   const ctx = new ResolutionCtxImpl(options);
   const snippet = options.config
     ? ctx.withSlots(options.config(new ConfigurableImpl([])).bindings, () => ctx.resolve(item))
     : ctx.resolve(item);
-  let code = snippet.value;
 
-  const memoMap = ctx.bindGroupLayoutsToPlaceholderMap;
   const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
   const takenIndices = new Set<number>(
-    [...memoMap.keys()].map((layout) => layout.index).filter((v): v is number => v !== undefined),
+    [...ctx.bindGroupLayoutGroups.keys()]
+      .map((layout) => layout.index)
+      .filter((v): v is number => v !== undefined),
   );
 
   const automaticIds = naturalsExcept(takenIndices);
@@ -1309,17 +1206,13 @@ export function resolve(item: Wgsl, options: ResolutionCtxImplOptions): Resoluti
       [String(idx), layoutEntryForUses(binding, bindingUses)] as [string, TgpuLayoutEntry],
   );
 
-  // Bind group indices are only known now, so the same placeholder
-  // replacements applied to `code` are recorded and re-applied to each
-  // declaration's code.
-  const bindingReplacements: [placeholder: string, index: string][] = [];
-
+  // Bind group indices are only known now, so they're written into the `@group` attributes
+  // shared by the variables of each group.
   const createCatchallGroup = () => {
     const catchallIdx = automaticIds.next().value;
     const catchallLayout = bindGroupLayout(Object.fromEntries(layoutEntries));
     usedBindGroupLayouts[catchallIdx] = catchallLayout;
-    code = code.replaceAll(CATCHALL_BIND_GROUP_IDX_MARKER, String(catchallIdx));
-    bindingReplacements.push([CATCHALL_BIND_GROUP_IDX_MARKER, String(catchallIdx)]);
+    ctx.catchallGroup[1] = catchallIdx;
 
     return [
       catchallIdx,
@@ -1339,38 +1232,33 @@ export function resolve(item: Wgsl, options: ResolutionCtxImplOptions): Resoluti
   // the least swapped bind group (fixed and cannot be swapped).
   const catchall = layoutEntries.length > 0 ? createCatchallGroup() : undefined;
 
-  for (const [layout, placeholder] of memoMap.entries()) {
+  for (const [layout, group] of ctx.bindGroupLayoutGroups) {
     const idx = layout.index ?? automaticIds.next().value;
     usedBindGroupLayouts[idx] = layout;
-    code = code.replaceAll(placeholder, String(idx));
-    bindingReplacements.push([placeholder, String(idx)]);
+    group[1] = idx;
   }
 
-  if (options.enableExtensions && options.enableExtensions.length > 0) {
-    const extensions = options.enableExtensions.map((ext) => `enable ${ext};`);
-    code = `${extensions.join('\n')}\n\n${code}`;
-  }
+  return {
+    module: moduleOf(snippet.value, options.enableExtensions ?? []),
+    usedBindGroupLayouts,
+    catchall,
+    logResources: ctx.logResources,
+    usedImmediate: ctx.usedImmediate,
+  };
+}
 
-  let declarations = ctx.declarations.map(({ name, code: declarationCode }) => ({
-    name,
-    code: bindingReplacements.reduce(
-      (acc, [placeholder, idx]) => acc.replaceAll(placeholder, idx),
-      declarationCode,
-    ),
-  }));
+export function resolve(item: Wgsl, options: ResolutionCtxImplOptions): ResolutionResult {
+  const generated = generate(item, options);
+  const target = options.target ?? wgslTarget;
+  const flattened = target.flatten(generated.module, options.namespace[$internal].flattenState);
 
+  let code = flattened.code;
+  let declarations = flattened.declarations;
   if (options.minify) {
     code = minify(code);
     // TODO(#2804): remove this workaround
     declarations = declarations.map((entry) => ({ ...entry, code: minify(entry.code) }));
   }
 
-  return {
-    code,
-    declarations,
-    usedBindGroupLayouts,
-    catchall,
-    logResources: ctx.logResources,
-    usedImmediate: ctx.usedImmediate,
-  };
+  return { ...generated, code, declarations };
 }

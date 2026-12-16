@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { dualImpl, MissingCpuImplError } from '../../src/core/function/dualImpl.ts';
+import { snip } from '../../src/data/snippet.ts';
 import { getName } from '../../src/shared/meta.ts';
+import { binaryOp } from '../../src/tgsl/irBuilders.ts';
 import { tgpu, d } from '../../src/index.js';
 
 describe('dualImpl', () => {
@@ -8,7 +10,7 @@ describe('dualImpl', () => {
     const dual = dualImpl({
       normalImpl: () => {},
       signature: () => ({ argTypes: [], returnType: d.Void }),
-      codegenImpl: () => 'code',
+      codegenImpl: 'code',
       name: 'myDualImpl',
       sideEffects: false,
     });
@@ -19,7 +21,8 @@ describe('dualImpl', () => {
     const dual = dualImpl({
       normalImpl: (a: number) => a + 3,
       signature: (snippet) => ({ argTypes: [snippet], returnType: snippet }),
-      codegenImpl: (_ctx, [snippet]) => `(${snippet.value} + 3)`,
+      codegenImpl: (ctx, [snippet], returnType) =>
+        binaryOp(ctx, snippet, '+', snip(3, d.abstractInt, 'constant'), returnType),
       name: 'myDualImpl',
       sideEffects: false,
     });
@@ -39,7 +42,7 @@ describe('dualImpl', () => {
     const dual = dualImpl<(a: number) => number>({
       normalImpl: 'Not implemented yet.',
       signature: (snippet) => ({ argTypes: [snippet], returnType: snippet }),
-      codegenImpl: (_ctx, [snippet]) => `fallback(${snippet.value})`,
+      codegenImpl: 'fallback',
       name: 'myDualImpl',
       sideEffects: false,
     });
@@ -57,7 +60,7 @@ describe('dualImpl', () => {
     const dual = dualImpl<typeof f>({
       normalImpl: 'Not implemented yet.',
       signature: (snippet) => ({ argTypes: [snippet], returnType: snippet }),
-      codegenImpl: (_ctx, [snippet]) => `fallback(${snippet.value})`,
+      codegenImpl: 'fallback',
       name: 'myDualImpl',
       sideEffects: false,
     });
@@ -79,7 +82,7 @@ describe('dualImpl', () => {
         throw new MissingCpuImplError('Not implemented yet.');
       },
       signature: (snippet) => ({ argTypes: [snippet], returnType: snippet }),
-      codegenImpl: (_ctx, [snippet]) => `fallback(${snippet.value})`,
+      codegenImpl: 'fallback',
       name: 'myDualImpl',
       sideEffects: false,
     });
@@ -102,7 +105,8 @@ describe('dualImpl', () => {
         return 1 / a;
       },
       signature: (snippet) => ({ argTypes: [snippet], returnType: snippet }),
-      codegenImpl: (_ctx, [snippet]) => `(1 / ${snippet.value})`,
+      codegenImpl: (ctx, [snippet], returnType) =>
+        binaryOp(ctx, snip(1, d.abstractInt, 'constant'), '/', snippet, returnType),
       name: 'myDualImpl',
       sideEffects: false,
     });

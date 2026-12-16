@@ -1,9 +1,11 @@
 import { stripSourceMap, type Block, type SourceMap } from 'tinyest';
 import { getAttributesString } from '../../data/attributes.ts';
 import { undecorate } from '../../data/dataTypes.ts';
-import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
+import { type ResolvedSnippet, rsnip, type Snippet } from '../../data/snippet.ts';
+import { exprOf } from '../../tgsl/irBuilders.ts';
+import { typeNodeOf } from '../../data/wgsirNode.ts';
 import { type BaseData, isWgslData, isWgslStruct, Void } from '../../data/wgslTypes.ts';
-import { validateIdentifier } from '../../nameUtils.ts';
+import { bannedTokens, validateIdentifier } from '../../nameUtils.ts';
 import { getFunctionMetadata, getName } from '../../shared/meta.ts';
 import { $getNameForward } from '../../shared/symbols.ts';
 import type { ResolutionCtx, ShaderStage } from '../../types.ts';
@@ -14,6 +16,15 @@ import {
 } from '../resolve/externals.ts';
 import { ResolvableString } from '../resolve/resolvableString.ts';
 import { extractArgs } from './extractArgs.ts';
+import {
+  checkAndReturnType,
+  isArgUsedInBody,
+  markParts,
+  pushParts,
+  unmark,
+} from './rawFnParts.ts';
+import * as wgsir from '../../wgsir/index.ts';
+import { collectDeclarations } from '../resolve/moduleRoots.ts';
 import type { Implementation, SeparatedEntryArgs } from './fnTypes.ts';
 
 export type FnExternals = {
@@ -96,20 +107,18 @@ export function createFnCore(
       returnType: BaseData | undefined,
       entryInput?: SeparatedEntryArgs,
     ): ResolvedSnippet {
-      let attributes = '';
-      if (functionType === 'compute') {
-        attributes = `@compute @workgroup_size(${workgroupSize?.join(', ')}) `;
-      } else if (functionType === 'vertex') {
-        attributes = `@vertex `;
-      } else if (functionType === 'fragment') {
-        attributes = `@fragment `;
-      }
-
-      const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-
       if (typeof implementation === 'string') {
         if (!returnType) {
           throw new Error('Explicit return type is required for string implementation');
+        }
+
+        let attributes = '';
+        if (functionType === 'compute') {
+          attributes = `@compute @workgroup_size(${workgroupSize?.join(', ')}) `;
+        } else if (functionType === 'vertex') {
+          attributes = `@vertex `;
+        } else if (functionType === 'fragment') {
+          attributes = `@fragment `;
         }
 
         if (entryInput) {
@@ -120,7 +129,7 @@ export function createFnCore(
                 `Invalid argument name "${arg.schemaKey}"${result.error ? `: ${result.error}` : ''}`,
               );
             }
-            if (ctx.isIdentifierBanned(arg.schemaKey)) {
+            if (bannedTokens.has(arg.schemaKey)) {
               throw new Error(
                 `Invalid argument name "${arg.schemaKey}", the identifier is a reserved keyword.`,
               );
@@ -137,43 +146,72 @@ export function createFnCore(
           });
         }
 
-        const replacedImpl = replaceExternalsInWgsl(
-          ctx,
-          mergeFunctionExternals(externals),
-          implementation,
+        // The declaration references itself wherever its name is spelled out
+        const parts: (string | wgsir.Node)[] = [];
+        const node: wgsir.RawDecl = [
+          wgsir.rawDeclKind,
+          typeNodeOf(returnType),
+          getName(this),
+          parts,
+        ];
+
+        const replacedImpl = markParts(
+          replaceExternalsInWgsl(ctx, mergeFunctionExternals(externals), implementation),
         );
 
-        let header = '';
-        let body = '';
+        pushParts(parts, `${attributes}fn `, node);
+        // Externals used to be declared the moment they were replaced in the code, before the
+        // types in the header were resolved. Text before the parameter list (usually the
+        // function's name) is also dropped from the output, but what it references still has
+        // to be declared.
+        for (const external of replacedImpl.nodes) {
+          collectDeclarations(external, (decl) => pushParts(parts, [wgsir.useKind, decl]));
+        }
 
         if (functionType !== 'normal' && entryInput) {
           const { dataSchema, positionalArgs } = entryInput;
-          const parts: string[] = [];
+          const params: (string | wgsir.Node)[][] = [];
           if (dataSchema && isArgUsedInBody('in', replacedImpl)) {
-            parts.push(`in: ${ctx.resolve(dataSchema).value}`);
+            params.push(['in: ', ctx.resolve(dataSchema).value]);
           }
           for (const a of positionalArgs) {
             const argName = a.schemaKey;
             if (isArgUsedInBody(argName, replacedImpl)) {
-              parts.push(`${getAttributesString(a.type)}${argName}: ${ctx.resolve(a.type).value}`);
+              params.push([
+                `${getAttributesString(a.type)}${argName}: `,
+                ctx.resolve(a.type).value,
+              ]);
             }
           }
-          const input = `(${parts.join(', ')})`;
 
-          const attributes = isWgslData(returnType) ? getAttributesString(returnType) : '';
-          const output =
-            returnType !== Void
-              ? isWgslStruct(returnType)
-                ? ` -> ${ctx.resolve(returnType).value} `
-                : ` -> ${attributes !== '' ? attributes : '@location(0)'} ${
-                    ctx.resolve(returnType).value
-                  } `
-              : ' ';
+          pushParts(parts, '(');
+          for (const [i, param] of params.entries()) {
+            pushParts(parts, ...(i === 0 ? param : [', ', ...param]));
+          }
+          pushParts(parts, ')');
 
-          header = `${input}${output}`;
-          body = replacedImpl;
+          if (returnType !== Void) {
+            const returnTypeNode = ctx.resolve(returnType).value;
+            if (isWgslStruct(returnType)) {
+              pushParts(parts, ' -> ', returnTypeNode, ' ');
+            } else {
+              const returnAttributes = isWgslData(returnType)
+                ? getAttributesString(returnType)
+                : '';
+              pushParts(
+                parts,
+                ` -> ${returnAttributes !== '' ? returnAttributes : '@location(0)'} `,
+                returnTypeNode,
+                ' ',
+              );
+            }
+          } else {
+            pushParts(parts, ' ');
+          }
+
+          pushParts(parts, ...unmark(replacedImpl, replacedImpl.text));
         } else {
-          const providedArgs = extractArgs(replacedImpl);
+          const providedArgs = extractArgs(replacedImpl.text);
 
           if (providedArgs.args.length !== argTypes.length) {
             throw new Error(
@@ -181,31 +219,44 @@ export function createFnCore(
             );
           }
 
-          const input = providedArgs.args
-            .map(
-              (argInfo, i) =>
-                `${argInfo.identifier}: ${checkAndReturnType(
-                  ctx,
-                  `parameter ${argInfo.identifier}`,
-                  argInfo.type,
-                  argTypes[i],
-                )}`,
-            )
-            .join(', ');
+          pushParts(parts, '(');
+          for (const [i, argInfo] of providedArgs.args.entries()) {
+            pushParts(
+              parts,
+              `${i === 0 ? '' : ', '}${argInfo.identifier}: `,
+              ...checkAndReturnType(
+                replacedImpl,
+                `parameter ${argInfo.identifier}`,
+                argInfo.type,
+                ctx.resolve(argTypes[i]).value as wgsir.TypeNode,
+              ),
+            );
+          }
+          pushParts(parts, ')');
 
-          const output =
-            returnType === Void
-              ? ' '
-              : ` -> ${checkAndReturnType(ctx, 'return type', providedArgs.ret?.type, returnType)} `;
+          if (returnType === Void) {
+            pushParts(parts, ' ');
+          } else {
+            pushParts(
+              parts,
+              ' -> ',
+              ...checkAndReturnType(
+                replacedImpl,
+                'return type',
+                providedArgs.ret?.type,
+                ctx.resolve(returnType).value as wgsir.TypeNode,
+              ),
+              ' ',
+            );
+          }
 
-          header = `(${input})${output}`;
-
-          body = replacedImpl.slice(providedArgs.range.end);
+          pushParts(
+            parts,
+            ...unmark(replacedImpl, replacedImpl.text.slice(providedArgs.range.end)),
+          );
         }
 
-        ctx.addDeclaration(`${attributes}fn ${id}${header}${body}`, id);
-
-        return snip(id, returnType, /* origin */ 'runtime');
+        return rsnip(node, returnType, /* origin */ 'runtime');
       }
 
       // get data generated by the plugin
@@ -234,11 +285,9 @@ export function createFnCore(
         });
       }
 
-      // generate wgsl string
-
-      const { code, returnType: actualReturnType } = ctx.resolveFunction({
+      const { node, returnType: actualReturnType } = ctx.resolveFunction({
         functionType,
-        name: id,
+        nameHint: getName(this),
         workgroupSize,
         argTypes,
         entryInput,
@@ -248,38 +297,27 @@ export function createFnCore(
         externalMap: mergeFunctionExternals(externals),
       });
 
-      ctx.addDeclaration(code, id);
-
-      return snip(id, actualReturnType, /* origin */ 'runtime');
+      return rsnip(node, actualReturnType, /* origin */ 'runtime');
     },
   };
 
   return core;
 }
 
-function isArgUsedInBody(argName: string, body: string): boolean {
-  return new RegExp(`\\b${argName}\\b`).test(body);
-}
-
-function checkAndReturnType(
+/**
+ * A call to a function resource (`tgpu.fn`, a shell-less function, ...). Resolving the callee
+ * makes its declaration part of the module.
+ */
+export function callNode(
   ctx: ResolutionCtx,
-  name: string,
-  wgslType: string | undefined,
-  jsType: unknown,
-) {
-  const resolvedJsType = ctx.resolve(jsType).value.replace(/\s/g, '');
-
-  if (!wgslType) {
-    return resolvedJsType;
-  }
-
-  const resolvedWgslType = wgslType.replace(/\s/g, '');
-
-  if (resolvedWgslType !== resolvedJsType) {
-    throw new Error(
-      `Type mismatch between TGPU shell and WGSL code string: ${name}, JS type "${resolvedJsType}", WGSL type "${resolvedWgslType}".`,
-    );
-  }
-
-  return wgslType;
+  callee: unknown,
+  args: readonly Snippet[],
+): wgsir.CallNode {
+  const resolved = ctx.resolve(callee);
+  return [
+    wgsir.callKind,
+    typeNodeOf(resolved.dataType),
+    resolved.value as wgsir.FnDecl | wgsir.RawDecl,
+    args.map((arg) => exprOf(ctx, arg)),
+  ];
 }

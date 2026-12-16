@@ -1,10 +1,11 @@
-import { snip } from '../../data/snippet.ts';
+import { rsnip, snip } from '../../data/snippet.ts';
 import { Void } from '../../data/wgslTypes.ts';
 import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
 import { type ExternalMap, replaceExternalsInWgsl } from '../resolve/externals.ts';
 import type { InferGPU } from '../../data/index.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
+import * as wgsir from '../../wgsir/index.ts';
 
 // ----------
 // Public API
@@ -64,8 +65,14 @@ export class TgpuDeclareImpl implements TgpuDeclare {
             this.#declaration,
           );
 
-          ctx.addDeclaration(replacedDeclaration);
-          return snip('', Void, /* origin */ 'constant');
+          // Declares nothing that could be referenced, so the node doesn't appear among its parts
+          const node: wgsir.RawDecl = [
+            wgsir.rawDeclKind,
+            wgsir.voidType,
+            undefined,
+            replacedDeclaration,
+          ];
+          return rsnip(node, Void, /* origin */ 'constant');
         },
       }),
       {

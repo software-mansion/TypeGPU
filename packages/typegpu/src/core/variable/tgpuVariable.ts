@@ -104,14 +104,13 @@ class TgpuVarImpl<TScope extends VariableScope, TDataType extends BaseData> impl
           return `var:${getName(this) ?? '<unnamed>'}`;
         },
         resolve(ctx) {
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
           const init = this[$soul].initialValue
             ? snip(this[$soul].initialValue, this[$soul].dataType, 'constant')
             : undefined;
 
           return ctx.gen.declareGlobalVar({
             scope: this[$soul].scope,
-            id,
+            nameHint: getName(this),
             dataType: this[$soul].dataType,
             init,
           });

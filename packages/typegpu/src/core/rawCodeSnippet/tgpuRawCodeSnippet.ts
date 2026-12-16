@@ -1,5 +1,6 @@
 import type { AnyData } from '../../data/dataTypes.ts';
-import { type Origin, snip } from '../../data/snippet.ts';
+import { type Origin, rsnip, snip } from '../../data/snippet.ts';
+import * as wgsir from '../../wgsir/index.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
@@ -112,7 +113,13 @@ class TgpuRawCodeSnippetImpl<TDataType extends BaseData> implements TgpuRawCodeS
             this.#expression,
           );
 
-          return snip(replacedExpression, this.dataType, this.origin, this.possibleSideEffects);
+          // The type is filled in by `rsnip`
+          const node = [
+            wgsir.rawExprKind,
+            undefined,
+            replacedExpression,
+          ] as unknown as wgsir.RawExprNode;
+          return rsnip(node, this.dataType, this.origin, this.possibleSideEffects);
         },
       }),
       {

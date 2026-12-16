@@ -4,7 +4,9 @@ import type { TgpuQuerySet } from '../querySet/querySet.ts';
 import { isBuiltin } from '../../data/attributes.ts';
 import { type Disarray, getCustomLocation, type UndecorateRecord } from '../../data/dataTypes.ts';
 import { sizeOf } from '../../data/sizeOf.ts';
-import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
+import type { ResolvedSnippet } from '../../data/snippet.ts';
+import { rootsSnippet } from '../resolve/moduleRoots.ts';
+import type * as wgsir from '../../wgsir/index.ts';
 import { formatToWGSLType } from '../../data/vertexFormatData.ts';
 import {
   type AnyVecInstance,
@@ -14,7 +16,7 @@ import {
   type U16,
   type U32,
   type v4f,
-  Void,
+  type Void,
   type WgslArray,
   type WgslStruct,
 } from '../../data/wgslTypes.ts';
@@ -844,7 +846,7 @@ class RenderPipelineCore implements SelfResolvable {
     const { slotBindings } = this.options;
     const { vertex, fragment, attribs = {} } = this.options.descriptor ?? {};
     if (!vertex) {
-      return snip('', Void, /* origin */ 'runtime');
+      return rootsSnippet([]);
     }
     this.#latestAutoVertexIn = undefined;
     this.#latestAutoFragmentOut = undefined;
@@ -858,6 +860,7 @@ class RenderPipelineCore implements SelfResolvable {
 
     return ctx.withVaryingLocations(locations, () =>
       ctx.withSlots(slotBindings, () => {
+        const roots: wgsir.Node[] = [];
         let vertexOut: WgslStruct;
         if (typeof vertex === 'function') {
           const defaultAttribData = Object.fromEntries(
@@ -867,11 +870,13 @@ class RenderPipelineCore implements SelfResolvable {
             ]),
           );
           const autoFn = new AutoVertexFn(vertex, defaultAttribData, locations);
-          ctx.resolve(autoFn);
+          roots.push(ctx.resolve(autoFn).value);
           this.#latestAutoVertexIn = autoFn.autoIn.completeStruct.propTypes;
           vertexOut = autoFn.autoOut.completeStruct;
         } else {
-          vertexOut = ctx.resolve(vertex).dataType as WgslStruct;
+          const resolvedVertex = ctx.resolve(vertex);
+          roots.push(resolvedVertex.value);
+          vertexOut = resolvedVertex.dataType as WgslStruct;
         }
 
         if (fragment) {
@@ -880,12 +885,13 @@ class RenderPipelineCore implements SelfResolvable {
               Object.entries(vertexOut.propTypes).filter(([, dataType]) => !isBuiltin(dataType)),
             );
             const fragOut = ctx.resolve(new AutoFragmentFn(fragment, varyings, locations));
+            roots.push(fragOut.value);
             this.#latestAutoFragmentOut = fragOut.dataType;
           } else {
-            ctx.resolve(fragment);
+            roots.push(ctx.resolve(fragment).value);
           }
         }
-        return snip('', Void, /* origin */ 'runtime');
+        return rootsSnippet(roots);
       }),
     );
   }
@@ -984,7 +990,7 @@ class RenderPipelineCore implements SelfResolvable {
         namespace: ns,
         minify: root.minify,
         enableExtensions,
-        shaderGenerator: root.shaderGeneratorClass ? new root.shaderGeneratorClass() : undefined,
+        target: root.target,
         root,
       }),
     );

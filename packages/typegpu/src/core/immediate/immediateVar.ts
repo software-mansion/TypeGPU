@@ -191,11 +191,9 @@ class TgpuImmediateVarImpl<TDataType extends BaseData> implements TgpuImmediateV
         },
         resolve(ctx) {
           ctx.registerImmediate(this);
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-
           return ctx.gen.declareGlobalVar({
             scope: 'immediate',
-            id,
+            nameHint: getName(this),
             dataType: this[$soul].dataType,
             init: undefined,
           });

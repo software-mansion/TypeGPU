@@ -1,4 +1,7 @@
-import { stitch } from '../core/resolve/stitch.ts';
+import * as wgsir from '../wgsir/index.ts';
+import { stringifyType } from '../wgsir/flattenWgsl.ts';
+import { getResolutionCtx } from '../execMode.ts';
+import { exprOf } from '../tgsl/irBuilders.ts';
 import { concretize } from '../tgsl/generationHelpers.ts';
 import { stringifySnippet } from '../tgsl/stringifySnippet.ts';
 import { WgslTypeError } from '../errors.ts';
@@ -10,13 +13,21 @@ import {
   $ownSnippet,
   $resolve,
 } from '../shared/symbols.ts';
-import type { ComptimeValue, DualFn, SelfResolvable, WithComptimeValue } from '../types.ts';
+import type {
+  ComptimeValue,
+  DualFn,
+  ResolutionCtx,
+  SelfResolvable,
+  WithComptimeValue,
+} from '../types.ts';
 import { UnknownData } from './dataTypes.ts';
+import { typeNodeOf } from './wgsirNode.ts';
 import { createPtrFromOrigin, explicitFrom, ptrFn } from './ptr.ts';
 import {
   isAddressableOrigin,
   isStoredInMemory,
   type ResolvedSnippet,
+  rsnip,
   snip,
   type Snippet,
   withDataType,
@@ -69,7 +80,7 @@ export const _ref = (() => {
     }
 
     if (value.origin === 'constant-immutable-def' || value.origin === 'runtime-immutable-def') {
-      const typeStr = ctx.resolve(value.dataType).value;
+      const typeStr = stringifyType(typeNodeOf(value.dataType));
       throw new WgslTypeError(
         `d.ref(${stringifySnippet(value)}) is illegal, cannot take a reference to a constant.
 -----
@@ -79,7 +90,7 @@ export const _ref = (() => {
     }
 
     if (isStoredInMemory(value) && isNaturallyEphemeral(value.dataType)) {
-      const typeStr = ctx.resolve(value.dataType).value;
+      const typeStr = stringifyType(typeNodeOf(value.dataType));
       throw new WgslTypeError(
         `d.ref(${stringifySnippet(value)}) is illegal, cannot take a reference to a scalar value.
 -----
@@ -219,7 +230,7 @@ export class RefOperator implements SelfResolvable, WithComptimeValue {
     return { comptime: false };
   }
 
-  [$resolve](): ResolvedSnippet {
+  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
     if (!this.addressable) {
       const valueStr = stringifySnippet(this.snippet);
       throw new WgslTypeError(
@@ -229,8 +240,8 @@ export class RefOperator implements SelfResolvable, WithComptimeValue {
 -----`,
       );
     }
-    return snip(
-      stitch`(&${this.snippet})`,
+    return rsnip(
+      [wgsir.addressOfKind, typeNodeOf(this.ptrType), exprOf(ctx, this.snippet)],
       this.ptrType,
       this.snippet.origin,
       this.snippet.possibleSideEffects,
@@ -244,14 +255,20 @@ export function derefSnippet(snippet: Snippet): Snippet {
   }
 
   const innerType = snippet.dataType.inner;
+  const ctx = getResolutionCtx() as ResolutionCtx;
 
   if (snippet.value instanceof RefOperator) {
     // Dereferencing gives back the value the ref was created from, along with its origin.
     // For non-addressable refs (e.g. `d.ref(1)`), that makes the result a non-reference,
     // which in turn disallows mutating it (e.g. `d.ref(1).$ = 2`).
     const inner = snippet.value.snippet;
-    return snip(stitch`${inner}`, innerType, inner.origin, snippet.possibleSideEffects);
+    return rsnip(exprOf(ctx, inner), innerType, inner.origin, snippet.possibleSideEffects);
   }
 
-  return snip(stitch`(*${snippet})`, innerType, snippet.origin, snippet.possibleSideEffects);
+  return rsnip(
+    [wgsir.derefKind, typeNodeOf(innerType), exprOf(ctx, snippet)],
+    innerType,
+    snippet.origin,
+    snippet.possibleSideEffects,
+  );
 }

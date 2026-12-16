@@ -1,4 +1,3 @@
-import { stitch } from '../core/resolve/stitch.ts';
 import {
   mat4x4f,
   rotationX4,
@@ -13,6 +12,7 @@ import { mul } from './operators.ts';
 import { $gpuCallable } from '../shared/symbols.ts';
 import { vec3f } from '../data/vector.ts';
 import { f32 } from '../data/numeric.ts';
+import { binaryOp } from '../tgsl/irBuilders.ts';
 
 const gpuTranslation4 = translation4[$gpuCallable].bind(translation4);
 const gpuScaling4 = scaling4[$gpuCallable].bind(scaling4);
@@ -30,7 +30,8 @@ export const translate4 = dualImpl({
   name: 'translate4',
   normalImpl: (matrix: m4x4f, vector: v3f) => mul(translation4(vector), matrix),
   signature: { argTypes: [mat4x4f, vec3f], returnType: mat4x4f },
-  codegenImpl: (ctx, [matrix, vector]) => stitch`(${gpuTranslation4(ctx, [vector])} * ${matrix})`,
+  codegenImpl: (ctx, [matrix, vector]) =>
+    binaryOp(ctx, gpuTranslation4(ctx, [vector]), '*', matrix, mat4x4f),
   sideEffects: false,
 });
 
@@ -44,7 +45,8 @@ export const scale4 = dualImpl({
   name: 'scale4',
   normalImpl: (matrix: m4x4f, vector: v3f) => mul(scaling4(vector), matrix),
   signature: { argTypes: [mat4x4f, vec3f], returnType: mat4x4f },
-  codegenImpl: (ctx, [matrix, vector]) => stitch`(${gpuScaling4(ctx, [vector])} * ${matrix})`,
+  codegenImpl: (ctx, [matrix, vector]) =>
+    binaryOp(ctx, gpuScaling4(ctx, [vector]), '*', matrix, mat4x4f),
   sideEffects: false,
 });
 
@@ -60,7 +62,8 @@ export const rotateX4 = dualImpl({
   name: 'rotateX4',
   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationX4(angle), matrix),
   signature: rotateSignature,
-  codegenImpl: (ctx, [matrix, angle]) => stitch`(${gpuRotationX4(ctx, [angle])} * ${matrix})`,
+  codegenImpl: (ctx, [matrix, angle]) =>
+    binaryOp(ctx, gpuRotationX4(ctx, [angle]), '*', matrix, mat4x4f),
   sideEffects: false,
 });
 
@@ -74,7 +77,8 @@ export const rotateY4 = dualImpl({
   name: 'rotateY4',
   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationY4(angle), matrix),
   signature: rotateSignature,
-  codegenImpl: (ctx, [matrix, angle]) => stitch`(${gpuRotationY4(ctx, [angle])} * ${matrix})`,
+  codegenImpl: (ctx, [matrix, angle]) =>
+    binaryOp(ctx, gpuRotationY4(ctx, [angle]), '*', matrix, mat4x4f),
   sideEffects: false,
 });
 
@@ -88,6 +92,7 @@ export const rotateZ4 = dualImpl({
   name: 'rotateZ4',
   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationZ4(angle), matrix),
   signature: rotateSignature,
-  codegenImpl: (ctx, [matrix, angle]) => stitch`(${gpuRotationZ4(ctx, [angle])} * ${matrix})`,
+  codegenImpl: (ctx, [matrix, angle]) =>
+    binaryOp(ctx, gpuRotationZ4(ctx, [angle]), '*', matrix, mat4x4f),
   sideEffects: false,
 });

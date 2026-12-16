@@ -1,5 +1,4 @@
 import { dualImpl } from '../core/function/dualImpl.ts';
-import { stitch } from '../core/resolve/stitch.ts';
 import { bool, f16, f32, i32, u32 } from '../data/numeric.ts';
 import { isSnippetNumeric, snip } from '../data/snippet.ts';
 import {
@@ -42,6 +41,7 @@ import {
   type BaseData,
   isBool,
   isVecBool,
+  isVec,
   isVecInstance,
   type v2b,
   type v3b,
@@ -50,7 +50,12 @@ import {
 import { SignatureNotSupportedError, WgslTypeError } from '../errors.ts';
 import { unify } from '../tgsl/conversion.ts';
 import { cpuCopy } from './copy.ts';
-import { coerceToSnippet } from '../tgsl/generationHelpers.ts';
+import { binaryOp, builtinCall, construct, exprOf, unaryOp } from '../tgsl/irBuilders.ts';
+import { stringifySnippet } from '../tgsl/stringifySnippet.ts';
+import { typeNodeOf } from '../data/wgsirNode.ts';
+import * as wgsir from '../wgsir/index.ts';
+import { stringifyType } from '../wgsir/flattenWgsl.ts';
+import { infix } from './codegen.ts';
 
 function correspondingBooleanVectorSchema(dataType: BaseData) {
   if (dataType.type.includes('2')) {
@@ -75,7 +80,20 @@ export const allEq = dualImpl({
   name: 'allEq',
   signature: (...argTypes) => ({ argTypes, returnType: bool }),
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuAll(cpuEq(lhs, rhs)),
-  codegenImpl: (ctx, [lhs, rhs]) => stitch`all(${ctx.gen.emitBinaryOp(lhs, '==', rhs)})`,
+  codegenImpl: (ctx, [lhs, rhs]) => [
+    wgsir.builtinCallKind,
+    wgsir.bool,
+    'all',
+    [
+      binaryOp(
+        ctx,
+        lhs,
+        '==',
+        rhs,
+        isVec(lhs.dataType) ? correspondingBooleanVectorSchema(lhs.dataType) : bool,
+      ),
+    ],
+  ],
   sideEffects: false,
 });
 
@@ -101,7 +119,7 @@ export const eq = dualImpl({
     returnType: correspondingBooleanVectorSchema(argTypes[0]),
   }),
   normalImpl: cpuEq,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '==', rhs),
+  codegenImpl: infix('=='),
   sideEffects: false,
 });
 
@@ -120,7 +138,7 @@ export const ne = dualImpl({
     returnType: correspondingBooleanVectorSchema(argTypes[0]),
   }),
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuNot(cpuEq(lhs, rhs)),
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '!=', rhs),
+  codegenImpl: infix('!='),
   sideEffects: false,
 });
 
@@ -145,7 +163,7 @@ export const lt = dualImpl({
     returnType: correspondingBooleanVectorSchema(argTypes[0]),
   }),
   normalImpl: cpuLt,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '<', rhs),
+  codegenImpl: infix('<'),
   sideEffects: false,
 });
 
@@ -165,7 +183,7 @@ export const le = dualImpl({
   }),
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuOr(cpuLt(lhs, rhs), cpuEq(lhs, rhs)),
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '<=', rhs),
+  codegenImpl: infix('<='),
   sideEffects: false,
 });
 
@@ -185,7 +203,7 @@ export const gt = dualImpl({
   }),
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuAnd(cpuNot(cpuLt(lhs, rhs)), cpuNot(cpuEq(lhs, rhs))),
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '>', rhs),
+  codegenImpl: infix('>'),
   sideEffects: false,
 });
 
@@ -204,7 +222,7 @@ export const ge = dualImpl({
     returnType: correspondingBooleanVectorSchema(argTypes[0]),
   }),
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => cpuNot(cpuLt(lhs, rhs)),
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '>=', rhs),
+  codegenImpl: infix('>='),
   sideEffects: false,
 });
 
@@ -238,7 +256,7 @@ export const not = dualImpl({
     };
   },
   normalImpl: cpuNot,
-  codegenImpl: (_ctx, [arg]) => stitch`!(${arg})`,
+  codegenImpl: (ctx, [arg], returnType) => unaryOp(ctx, '!', arg, returnType),
   sideEffects: false,
 });
 
@@ -258,7 +276,7 @@ export const or = dualImpl({
   name: 'or',
   signature: (...argTypes) => ({ argTypes, returnType: argTypes[0] }),
   normalImpl: cpuOr,
-  codegenImpl: (_ctx, [lhs, rhs]) => stitch`(${lhs} | ${rhs})`,
+  codegenImpl: infix('|'),
   sideEffects: false,
 });
 
@@ -275,7 +293,7 @@ export const and = dualImpl({
   name: 'and',
   signature: (...argTypes) => ({ argTypes, returnType: argTypes[0] }),
   normalImpl: cpuAnd,
-  codegenImpl: (_ctx, [lhs, rhs]) => stitch`(${lhs} & ${rhs})`,
+  codegenImpl: infix('&'),
   sideEffects: false,
 });
 
@@ -299,7 +317,7 @@ export const all = dualImpl({
   name: 'all',
   signature: (...argTypes) => ({ argTypes, returnType: bool }),
   normalImpl: cpuAll,
-  codegenImpl: (_ctx, [value]) => stitch`all(${value})`,
+  codegenImpl: 'all',
   sideEffects: false,
 });
 
@@ -313,7 +331,7 @@ export const any = dualImpl({
   name: 'any',
   signature: (...argTypes) => ({ argTypes, returnType: bool }),
   normalImpl: (value: AnyBooleanVecInstance) => !cpuAll(cpuNot(value)),
-  codegenImpl: (_ctx, [arg]) => stitch`any(${arg})`,
+  codegenImpl: 'any',
   sideEffects: false,
 });
 
@@ -349,14 +367,51 @@ export const isCloseTo = dualImpl({
     return typeof componentResult === 'boolean' ? componentResult : all(componentResult);
   },
   // GPU implementation
-  codegenImpl: (_ctx, [lhs, rhs, precision = snip(0.01, f32, /* origin */ 'constant', false)]) => {
-    if (isSnippetNumeric(lhs) && isSnippetNumeric(rhs)) {
-      return stitch`(abs(f32(${lhs}) - f32(${rhs})) <= ${precision})`;
+  codegenImpl: (ctx, [lhs, rhs, precision = snip(0.01, f32, /* origin */ 'constant', false)]) => {
+    const lhsNumeric = isSnippetNumeric(lhs);
+    if (lhsNumeric !== isSnippetNumeric(rhs)) {
+      return [wgsir.literalKind, wgsir.bool, false];
     }
-    if (!isSnippetNumeric(lhs) && !isSnippetNumeric(rhs)) {
-      return stitch`all(abs(${lhs} - ${rhs}) <= ${_ctx.gen.typeInstantiation(lhs.dataType as BaseData, [coerceToSnippet(precision)])})`;
+    // The binary nodes ending in `true` are printed without parentheses, which is how this
+    // function was always spelled
+    if (lhsNumeric) {
+      // (abs(f32(lhs) - f32(rhs)) <= precision)
+      const diff: wgsir.BinaryNode = [
+        wgsir.binaryKind,
+        wgsir.f32,
+        '-',
+        construct(ctx, f32, [lhs]),
+        construct(ctx, f32, [rhs]),
+        true,
+      ];
+      return [
+        wgsir.binaryKind,
+        wgsir.bool,
+        '<=',
+        [wgsir.builtinCallKind, wgsir.f32, 'abs', [diff]],
+        exprOf(ctx, precision),
+      ];
     }
-    return 'false';
+    // all(abs(lhs - rhs) <= vecNf(precision))
+    const type = lhs.dataType as BaseData;
+    const typeNode = typeNodeOf(type);
+    const diff: wgsir.BinaryNode = [
+      wgsir.binaryKind,
+      typeNode,
+      '-',
+      exprOf(ctx, lhs),
+      exprOf(ctx, rhs),
+      true,
+    ];
+    const cmp: wgsir.BinaryNode = [
+      wgsir.binaryKind,
+      typeNodeOf(correspondingBooleanVectorSchema(type)),
+      '<=',
+      [wgsir.builtinCallKind, typeNode, 'abs', [diff]],
+      construct(ctx, type, [precision]),
+      true,
+    ];
+    return [wgsir.builtinCallKind, wgsir.bool, 'all', [cmp]];
   },
   sideEffects: false,
 });
@@ -427,8 +482,8 @@ export const select = dualImpl({
     return { argTypes: [uf, ut, cond], returnType: uf };
   },
   normalImpl: cpuSelect,
-  codegenImpl: (ctx, [f, t, cond]) => {
-    const result = ctx.gen.emitCall('select', [], [f, t, cond]);
+  codegenImpl: (ctx, [f, t, cond], returnType) => {
+    const result = `select(${stringifySnippet(f)}, ${stringifySnippet(t)}, ${stringifySnippet(cond)})`;
     if (
       !validSelectBranchTypes.includes(f.dataType as AnyWgslData) ||
       !validSelectBranchTypes.includes(t.dataType as AnyWgslData)
@@ -438,13 +493,13 @@ export const select = dualImpl({
       );
     }
     if (f.dataType !== t.dataType) {
-      const fStr = ctx.resolve(f.dataType);
-      const tStr = ctx.resolve(t.dataType);
+      const fStr = stringifyType(typeNodeOf(f.dataType));
+      const tStr = stringifyType(typeNodeOf(t.dataType));
       throw new Error(
-        `'${result}' is invalid, std.select requires both branches to be the same type, got [${fStr.value}, ${tStr.value}].`,
+        `'${result}' is invalid, std.select requires both branches to be the same type, got [${fStr}, ${tStr}].`,
       );
     }
-    return result;
+    return builtinCall(ctx, 'select', [f, t, cond], returnType);
   },
   sideEffects: false,
 });

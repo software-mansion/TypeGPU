@@ -13,7 +13,6 @@ import { $getNameForward, $internal, $providing, $resolve } from '../../shared/s
 import type { Prettify } from '../../shared/utilityTypes.ts';
 import type { DualFn, ResolutionCtx, SelfResolvable } from '../../types.ts';
 import { addArgTypesToExternals, addReturnTypeToExternals } from '../resolve/externals.ts';
-import { stitch } from '../resolve/stitch.ts';
 import {
   isAccessor,
   isMutableAccessor,
@@ -24,7 +23,7 @@ import {
   type TgpuSlot,
 } from '../slot/slotTypes.ts';
 import { dualImpl } from './dualImpl.ts';
-import { createFnCore, type FnCore } from './fnCore.ts';
+import { callNode, createFnCore, type FnCore } from './fnCore.ts';
 import type {
   AnyFn,
   Implementation,
@@ -275,8 +274,7 @@ function createFn<ImplSchema extends AnyFn>(
           throw new ExecutionError(err, [fn]);
         }
       }),
-    codegenImpl: (ctx, args) =>
-      ctx.withResetIndentLevel(() => stitch`${ctx.resolve(fn).value}(${args})`),
+    codegenImpl: (ctx, args) => callNode(ctx, fn, args),
     sideEffects: true,
   });
 
@@ -340,8 +338,7 @@ function createBoundFunction<ImplSchema extends AnyFn>(
       returnType: innerFn.shell.returnType,
     },
     normalImpl: innerFn,
-    codegenImpl: (ctx, args) =>
-      ctx.withResetIndentLevel(() => stitch`${ctx.resolve(fn).value}(${args})`),
+    codegenImpl: (ctx, args) => callNode(ctx, fn, args),
     sideEffects: true,
   });
 

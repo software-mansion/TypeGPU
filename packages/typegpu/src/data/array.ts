@@ -7,7 +7,7 @@ import { isWgslBuffer } from './buffer.ts';
 import { undecorate } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
 import { isRuntimeSized } from './sizeOf.ts';
-import { fallthroughCopyOrigin, snip } from './snippet.ts';
+import { fallthroughCopyOrigin, rsnip } from './snippet.ts';
 import type { AnyWgslData, Decorated, Location, WgslArray } from './wgslTypes.ts';
 import { isDecorated, isLocationAttrib } from './wgslTypes.ts';
 import { arrayNodeOf, defineLazyWgsirNode } from './wgsirNode.ts';
@@ -152,7 +152,7 @@ const WgslArrayImpl = {
 
     // `d.arrayOf(...)(otherArr)`.
     // We just let the argument resolve everything.
-    return snip(
+    return rsnip(
       ctx.resolveSnippet(arg).value,
       this as WgslArray,
       // A new array, so not a reference.

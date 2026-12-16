@@ -1,12 +1,15 @@
-import { stitch } from '../core/resolve/stitch.ts';
 import { isDisarray } from '../data/dataTypes.ts';
 import { MatrixColumnsAccess } from '../data/matrixColumnsAccess.ts';
 import { derefSnippet } from '../data/ref.ts';
-import { snip } from '../data/snippet.ts';
+import { rsnip, snip } from '../data/snippet.ts';
 import type { Origin, Snippet } from '../data/snippet.ts';
 import { vec2f, vec3f, vec4f } from '../data/vector.ts';
 import { type BaseData, isPtr, isVec, isWgslArray } from '../data/wgslTypes.ts';
-import { asComptime } from '../types.ts';
+import { typeNodeOf } from '../data/wgsirNode.ts';
+import { getResolutionCtx } from '../execMode.ts';
+import { asComptime, type ResolutionCtx } from '../types.ts';
+import * as wgsir from '../wgsir/index.ts';
+import { exprOf } from './irBuilders.ts';
 import { accessProp } from './accessProp.ts';
 import { ArrayExpression, coerceToSnippet } from './generationHelpers.ts';
 import { Swizzle } from './swizzle.ts';
@@ -16,6 +19,14 @@ const indexableTypeToResult = {
   mat3x3f: vec3f,
   mat4x4f: vec4f,
 } as const;
+
+/**
+ * `target[index]`, typed as `elementType`
+ */
+function indexNode(target: Snippet, index: Snippet, elementType: BaseData): wgsir.IndexNode {
+  const ctx = getResolutionCtx() as ResolutionCtx;
+  return [wgsir.indexKind, typeNodeOf(elementType), exprOf(ctx, target), exprOf(ctx, index)];
+}
 
 function deriveIndexAccessOrigin(targetOrigin: Origin, indexOrigin: Origin): Origin {
   if (targetOrigin === 'constant-immutable-def') {
@@ -49,11 +60,17 @@ export function accessIndex(target: Snippet, indexArg: Snippet | number): Snippe
 
     const origin = deriveIndexAccessOrigin(target.origin, index.origin);
     const knownTarget = knownIndex && asComptime(target);
-    return snip(
-      knownTarget && knownIndex
-        ? // oxlint-disable-next-line typescript/no-explicit-any -- it's fine, it's there
-          (knownTarget.value as any)[knownIndex.value as number]
-        : stitch`${target}[${index}]`,
+    if (knownTarget && knownIndex) {
+      return snip(
+        // oxlint-disable-next-line typescript/no-explicit-any -- it's fine, it's there
+        (knownTarget.value as any)[knownIndex.value as number],
+        elementType,
+        /* origin */ origin,
+        possibleSideEffects,
+      );
+    }
+    return rsnip(
+      indexNode(target, index, elementType),
       elementType,
       /* origin */ origin,
       possibleSideEffects,
@@ -69,8 +86,8 @@ export function accessIndex(target: Snippet, indexArg: Snippet | number): Snippe
       return snip(swizzle, swizzle.dataType, swizzle.origin, possibleSideEffects);
     }
 
-    return snip(
-      stitch`${target}[${index}]`,
+    return rsnip(
+      indexNode(target, index, target.dataType.primitive),
       target.dataType.primitive,
       deriveIndexAccessOrigin(target.origin, index.origin),
       possibleSideEffects,
@@ -90,8 +107,8 @@ export function accessIndex(target: Snippet, indexArg: Snippet | number): Snippe
         (target.value.matrix.dataType as BaseData).type as keyof typeof indexableTypeToResult
       ];
 
-    return snip(
-      stitch`${target.value.matrix}[${index}]`,
+    return rsnip(
+      indexNode(target.value.matrix, index, propType),
       propType,
       deriveIndexAccessOrigin(target.origin, index.origin),
       possibleSideEffects,

@@ -142,7 +142,6 @@ export class TgpuBufferBindingImpl<
         },
         resolve(ctx) {
           const dataType = this.buffer.dataType;
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
           const { group, binding } = ctx.allocateFixedEntry(
             this.resourceType === 'uniform'
               ? { uniform: dataType }
@@ -154,7 +153,7 @@ export class TgpuBufferBindingImpl<
             group,
             binding,
             scope: this.resourceType,
-            id,
+            nameHint: getName(this),
             dataType,
             init: undefined,
           });

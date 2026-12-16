@@ -1,11 +1,15 @@
-import { stitch } from '../core/resolve/stitch.ts';
 import { AutoStruct } from '../data/autoStruct.ts';
 import { EntryInputRouter } from '../core/function/entryInputRouter.ts';
 import { isUnstruct, UnknownData } from '../data/dataTypes.ts';
 import { MatrixColumnsAccess } from '../data/matrixColumnsAccess.ts';
 import { u32 } from '../data/numeric.ts';
 import { derefSnippet } from '../data/ref.ts';
-import { isSnippet, snip, type Snippet } from '../data/snippet.ts';
+import { createPtrFromOrigin, ptrStorage } from '../data/ptr.ts';
+import { isSnippet, rsnip, snip, type Snippet } from '../data/snippet.ts';
+import { typeNodeOf } from '../data/wgsirNode.ts';
+import { getResolutionCtx } from '../execMode.ts';
+import * as wgsir from '../wgsir/index.ts';
+import { exprOf } from './irBuilders.ts';
 import {
   type BaseData,
   isMat,
@@ -14,7 +18,7 @@ import {
   isWgslArray,
   isWgslStruct,
 } from '../data/wgslTypes.ts';
-import { asComptime } from '../types.ts';
+import { asComptime, type ResolutionCtx } from '../types.ts';
 import { coerceToSnippet, numericLiteralToSnippet } from './generationHelpers.ts';
 import { isValidSwizzle, Swizzle } from './swizzle.ts';
 import { InfixDispatch, type InfixOperatorName, infixOperators } from './infixDispatch.ts';
@@ -53,8 +57,20 @@ export function accessProp(target: Snippet, propName: string): Snippet | undefin
   if (isWgslArray(target.dataType) && propName === 'length') {
     if (target.dataType.elementCount === 0) {
       // Dynamically-sized array
-      return snip(
-        stitch`arrayLength(&${target})`,
+      const ctx = getResolutionCtx() as ResolutionCtx;
+      // Runtime-sized arrays can only live in storage buffers, so that's the fallback when the
+      // origin doesn't tell us the address space (e.g. arrays reached through a pointer argument)
+      const ptrType =
+        createPtrFromOrigin(target.origin, target.dataType) ?? ptrStorage(target.dataType);
+      // Raw instead of an `addressOfKind` node, because those are spelled `(&x)`, and pointer
+      // arguments of builtins never had the parentheses (same as `addressOfArg` in std)
+      const addressOf: wgsir.RawExprNode = [
+        wgsir.rawExprKind,
+        typeNodeOf(ptrType),
+        ['&', exprOf(ctx, target)],
+      ];
+      return rsnip(
+        [wgsir.builtinCallKind, wgsir.u32, 'arrayLength', [addressOf]],
         u32,
         /* origin */ 'runtime',
         target.possibleSideEffects,
@@ -82,8 +98,9 @@ export function accessProp(target: Snippet, propName: string): Snippet | undefin
     if (!result) {
       return undefined;
     }
-    return snip(
-      stitch`${target}.${result.prop}`,
+    const ctx = getResolutionCtx() as ResolutionCtx;
+    return rsnip(
+      [wgsir.memberKind, typeNodeOf(result.type), exprOf(ctx, target), result.prop],
       result.type,
       'argument',
       target.possibleSideEffects,

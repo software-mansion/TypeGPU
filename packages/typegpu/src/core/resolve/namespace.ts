@@ -3,15 +3,16 @@ import { $internal } from '../../shared/symbols.ts';
 import { ShelllessRepository } from '../../tgsl/shellless.ts';
 import type { TgpuLazy, TgpuSlot } from '../slot/slotTypes.ts';
 import type { ProbeSets } from './probe.ts';
+import { createFlattenState, type FlattenState } from '../../wgsir/target.ts';
 
 type SlotToValueMap = Map<TgpuSlot<unknown>, unknown>;
 
 export interface NamespaceInternal {
   /**
-   * Global identifiers taken by resolved items. Reserved WGSL words are checked separately,
-   * so that creating a namespace doesn't have to copy them.
+   * Names handed out by flattening, shared by every module flattened in this namespace, so that
+   * identifiers never clash and declarations aren't emitted twice.
    */
-  readonly takenGlobalIdentifiers: Set<string>;
+  readonly flattenState: FlattenState;
   readonly shelllessRepo: ShelllessRepository;
   readonly strategy: 'random' | 'strict';
 
@@ -40,7 +41,7 @@ class NamespaceImpl implements Namespace {
   constructor(strategy: 'random' | 'strict') {
     this[$internal] = {
       strategy,
-      takenGlobalIdentifiers: new Set(),
+      flattenState: createFlattenState(strategy),
       shelllessRepo: new ShelllessRepository(),
       memoizedResolves: new WeakMap(),
       memoizedLazy: new WeakMap(),

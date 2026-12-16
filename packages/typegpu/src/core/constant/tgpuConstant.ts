@@ -107,10 +107,8 @@ class TgpuConstImpl<TDataType extends BaseData> implements TgpuConst<TDataType> 
           return `const:${getName(this) ?? '<unnamed>'}`;
         },
         resolve(ctx) {
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-
           return ctx.gen.declareGlobalConst({
-            id,
+            nameHint: getName(this),
             dataType: this.dataType,
             init: snip(this[$soul].value, this.dataType, 'constant'),
           });

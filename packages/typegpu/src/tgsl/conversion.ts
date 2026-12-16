@@ -3,7 +3,7 @@ import { UnknownData } from '../data/dataTypes.ts';
 import { undecorate } from '../data/dataTypes.ts';
 import { derefSnippet, RefOperator } from '../data/ref.ts';
 import { schemaCallWrapperGPU } from '../data/schemaCallWrapper.ts';
-import { snip, withDataType, type Snippet } from '../data/snippet.ts';
+import { isResolved, rsnip, snip, withDataType, type Snippet } from '../data/snippet.ts';
 import {
   type AbstractFloat,
   type AnyWgslData,
@@ -28,6 +28,7 @@ import { logger } from '../tgpuLogger.ts';
 import type { ResolutionCtx } from '../types.ts';
 import { accessStructProp } from './accessStructProp.ts';
 import { stringifySnippet } from './stringifySnippet.ts';
+import { construct } from './irBuilders.ts';
 
 type ConversionAction = 'ref' | 'deref' | 'cast' | 'abstract-cast' | 'none';
 
@@ -349,13 +350,7 @@ function applyActionToSnippet(
           }
           return converted[0];
         });
-        const targetSnippet = ctx.resolve(targetType).value;
-        return snip(
-          `${targetSnippet}(${propSnips.map((snip) => snip.value).join(', ')})`,
-          targetType,
-          'runtime',
-          false,
-        );
+        return rsnip(construct(ctx, targetType, propSnips), targetType, 'runtime', false);
       }
       // Casting means calling the schema with the snippet as an argument.
       return schemaCallWrapperGPU(ctx, targetType, snippet);
@@ -469,12 +464,14 @@ export function tryConvertSnippet(
     const target = targets[0] as AnyWgslData;
 
     if (target === dataType) {
-      return snip(value, target, origin, possibleSideEffects);
+      return withDataType(target, snippet);
     }
 
     if (dataType === UnknownData) {
       // Commit unknown to the expected type.
-      return ctx.resolveSnippet(snip(value, target, origin, possibleSideEffects));
+      return isResolved(snippet)
+        ? withDataType(target, snippet)
+        : ctx.resolveSnippet(snip(value, target, origin, possibleSideEffects));
     }
   }
 

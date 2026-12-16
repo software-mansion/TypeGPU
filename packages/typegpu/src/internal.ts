@@ -7,8 +7,28 @@ export { UnknownData, unptr } from './data/dataTypes.ts';
 export { concretize } from './tgsl/generationHelpers.ts';
 export { getName, setName } from './shared/meta.ts';
 export { WgslGenerator } from './tgsl/wgslGenerator.ts';
-export { snip, withValue, withDataType, withSideEffects } from './data/snippet.ts';
+export {
+  snip,
+  rsnip,
+  isResolved,
+  withNode,
+  withValue,
+  withDataType,
+  withSideEffects,
+} from './data/snippet.ts';
+export { resolveWithGenerator } from './core/resolve/tgpuResolve.ts';
+export * as wgsir from './wgsir/index.ts';
+export { flattenWgsl, wgslTarget } from './wgsir/flattenWgsl.ts';
+export { createFlattenState } from './wgsir/target.ts';
+export type {
+  FlattenedDeclaration,
+  FlattenResult,
+  FlattenState,
+  ShaderTarget,
+} from './wgsir/target.ts';
+export { typeNodeOf, attributesOf } from './data/wgsirNode.ts';
 export { stringifyNode, stringifyObjectProperty } from './shared/tseynit.ts';
+export { describeNode } from './tgsl/stringifySnippet.ts';
 export { dualImpl } from './core/function/dualImpl.ts';
 export { getLogResources } from './core/pipeline/pipelineUtils.ts';
 export {
@@ -34,7 +54,6 @@ export type { AutoStruct } from './data/autoStruct.ts';
 export type {
   ShaderGenerator,
   ResolvedStatement,
-  BinaryOperator,
   ShaderGeneratorClass,
   FunctionDefinitionOptions,
   ConstantDefinitionOptions,

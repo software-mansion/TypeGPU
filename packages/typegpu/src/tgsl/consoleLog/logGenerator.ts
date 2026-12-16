@@ -1,12 +1,11 @@
 import type { TgpuMutable } from '../../core/buffer/bufferBinding.ts';
-import { stitch } from '../../core/resolve/stitch.ts';
 import type { TgpuRoot } from '../../core/root/rootTypes.ts';
 import { shaderStageSlot } from '../../core/slot/internalSlots.ts';
 import { arrayOf } from '../../data/array.ts';
 import { atomic } from '../../data/atomic.ts';
 import { UnknownData, unptr } from '../../data/dataTypes.ts';
 import { u32 } from '../../data/numeric.ts';
-import { snip, type Snippet } from '../../data/snippet.ts';
+import { rsnip, type Snippet } from '../../data/snippet.ts';
 import { struct } from '../../data/struct.ts';
 import {
   type AnyWgslData,
@@ -22,6 +21,8 @@ import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
 import { convertToCommonType } from '../conversion.ts';
 import { concretizeSnippet } from '../generationHelpers.ts';
+import { exprOf } from '../irBuilders.ts';
+import * as wgsir from '../../wgsir/index.ts';
 import { createLoggingFunction } from './serializers.ts';
 import {
   type LogGenerator,
@@ -38,7 +39,12 @@ const defaultOptions: Required<LogGeneratorOptions> = {
   messagePrefix: ' GPU ',
 };
 
-const fallbackSnippet = snip('/* console.log() */', Void, /* origin */ 'runtime');
+// Kept as a raw expression statement, so that the generated code shows where the log was
+const fallbackSnippet = rsnip(
+  [wgsir.rawExprKind, wgsir.voidType, ['/* console.log() */']],
+  Void,
+  /* origin */ 'runtime',
+);
 
 export class LogGeneratorNullImpl implements LogGenerator {
   get logResources(): undefined {
@@ -133,8 +139,13 @@ export class LogGeneratorImpl implements LogGenerator {
       this.#options,
     );
 
-    const functionSnippet = snip(
-      stitch`${ctx.resolve(logFn).value}(${concreteArgs})`,
+    const functionSnippet = rsnip(
+      [
+        wgsir.callKind,
+        wgsir.voidType,
+        ctx.resolve(logFn).value as wgsir.FnDecl | wgsir.RawDecl,
+        concreteArgs.map((arg) => exprOf(ctx, arg)),
+      ],
       Void,
       /* origin */ 'runtime',
     );

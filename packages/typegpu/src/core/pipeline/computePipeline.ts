@@ -1,8 +1,8 @@
 import type { AnyComputeBuiltin } from '../../builtin.ts';
 import type { TgpuQuerySet } from '../querySet/querySet.ts';
-import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
+import type { ResolvedSnippet } from '../../data/snippet.ts';
+import { rootsSnippet } from '../resolve/moduleRoots.ts';
 import type { AnyWgslData } from '../../data/wgslTypes.ts';
-import { Void } from '../../data/wgslTypes.ts';
 import { resolve } from '../../resolutionCtx.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
 import { getName, PERF, setName } from '../../shared/meta.ts';
@@ -472,16 +472,15 @@ class ComputePipelineCore implements SelfResolvable {
     return core;
   }
 
-  [$resolve](ctx: ResolutionCtx) {
+  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
     const descriptor = this.#descriptor;
     if (!descriptor) {
       // Precompiled pipelines have nothing to contribute to the shader
-      return snip('', Void, /* origin */ 'runtime');
+      return rootsSnippet([]);
     }
-    return ctx.withSlots(this.#slotBindings, () => {
-      ctx.resolve(descriptor.compute);
-      return snip('', Void, /* origin */ 'runtime');
-    });
+    return ctx.withSlots(this.#slotBindings, () =>
+      rootsSnippet([ctx.resolve(descriptor.compute).value]),
+    );
   }
 
   toString() {
@@ -584,9 +583,7 @@ class ComputePipelineCore implements SelfResolvable {
         namespace: ns,
         minify: this.root.minify,
         enableExtensions,
-        shaderGenerator: this.root.shaderGeneratorClass
-          ? new this.root.shaderGeneratorClass()
-          : undefined,
+        target: this.root.target,
         root: this.root,
       }),
     );

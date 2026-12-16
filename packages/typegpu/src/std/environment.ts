@@ -58,7 +58,7 @@ export const getTargetShaderLanguage = comptime((() => {
   if (!ctx) {
     return undefined;
   }
-  return getExecMode().type !== 'simulate' ? ctx.gen.languageKey : undefined;
+  return getExecMode().type !== 'simulate' ? ctx.languageKey : undefined;
 }) as () => string | undefined);
 
 /**

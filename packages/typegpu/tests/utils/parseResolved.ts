@@ -1,13 +1,17 @@
 import type * as tinyest from 'tinyest';
 import { NodeTypeCatalog as NODE } from 'tinyest';
 import { type Assertion, expect } from 'vitest';
-import { tgpu, d, type TgpuFn } from 'typegpu';
+import type { d, TgpuFn } from 'typegpu';
 import {
   type Snippet,
   UnknownData,
   type Origin,
   WgslGenerator,
   type FunctionDefinitionOptions,
+  resolveWithGenerator,
+  type wgsir,
+  isResolved,
+  describeNode,
 } from 'typegpu/~internal';
 
 class ExtractingGenerator extends WgslGenerator {
@@ -20,7 +24,7 @@ class ExtractingGenerator extends WgslGenerator {
     this.#fnDepth = 0;
   }
 
-  public functionDefinition(options: FunctionDefinitionOptions): string {
+  public functionDefinition(options: FunctionDefinitionOptions): wgsir.FnDecl {
     this.#fnDepth++;
     try {
       return super.functionDefinition(options);
@@ -29,7 +33,7 @@ class ExtractingGenerator extends WgslGenerator {
     }
   }
 
-  public _return(statement: tinyest.Return): string {
+  public _return(statement: tinyest.Return): wgsir.ReturnNode {
     if (this.#fnDepth === 1) {
       if (this.returnedSnippet) {
         throw new Error('Cannot inspect multiple return values');
@@ -52,7 +56,7 @@ class ExtractingGenerator extends WgslGenerator {
 export function extractSnippetFromFn(cb: TgpuFn | (() => unknown)): Snippet {
   const generator = new ExtractingGenerator();
 
-  tgpu.resolve([cb], { unstable_shaderGenerator: generator });
+  resolveWithGenerator([cb], generator);
 
   if (!generator.returnedSnippet) {
     throw new Error('Something must be returned to be inspected');
@@ -65,7 +69,9 @@ export function expectSnippetOf(
   cb: () => unknown,
 ): Assertion<[unknown, d.BaseData | UnknownData, Origin]> {
   const snippet = extractSnippetFromFn(cb);
-  return expect([snippet.value, snippet.dataType, snippet.origin]);
+  // IR is compared by its WGSL-like description, spelled with name hints
+  const value = isResolved(snippet) ? describeNode(snippet.value) : snippet.value;
+  return expect([value, snippet.dataType, snippet.origin]);
 }
 
 export function expectDataTypeOf(cb: () => unknown): Assertion<d.BaseData | UnknownData> {

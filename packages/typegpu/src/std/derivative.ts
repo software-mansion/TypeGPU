@@ -1,5 +1,4 @@
 import { dualImpl } from '../core/function/dualImpl.ts';
-import { stitch } from '../core/resolve/stitch.ts';
 import { f32 } from '../data/numeric.ts';
 import { vec2f, vec3f, vec4f } from '../data/vector.ts';
 import type { AnyFloat32VecInstance } from '../data/wgslTypes.ts';
@@ -16,7 +15,7 @@ export const dpdx = dualImpl<DerivativeSignature>({
   name: 'dpdx',
   normalImpl: derivativeNormalError,
   signature: derivativeSignature,
-  codegenImpl: (ctx, [value]) => ctx.gen.emitCall('dpdx', [], [value]),
+  codegenImpl: 'dpdx',
   sideEffects: false,
 });
 
@@ -24,7 +23,7 @@ export const dpdxCoarse = dualImpl<DerivativeSignature>({
   name: 'dpdxCoarse',
   normalImpl: derivativeNormalError,
   signature: derivativeSignature,
-  codegenImpl: (_ctx, [value]) => stitch`dpdxCoarse(${value})`,
+  codegenImpl: 'dpdxCoarse',
   sideEffects: false,
 });
 
@@ -32,7 +31,7 @@ export const dpdxFine = dualImpl<DerivativeSignature>({
   name: 'dpdxFine',
   normalImpl: derivativeNormalError,
   signature: derivativeSignature,
-  codegenImpl: (_ctx, [value]) => stitch`dpdxFine(${value})`,
+  codegenImpl: 'dpdxFine',
   sideEffects: false,
 });
 
@@ -40,7 +39,7 @@ export const dpdy = dualImpl<DerivativeSignature>({
   name: 'dpdy',
   normalImpl: derivativeNormalError,
   signature: derivativeSignature,
-  codegenImpl: (ctx, [value]) => ctx.gen.emitCall('dpdy', [], [value]),
+  codegenImpl: 'dpdy',
   sideEffects: false,
 });
 
@@ -48,7 +47,7 @@ export const dpdyCoarse = dualImpl<DerivativeSignature>({
   name: 'dpdyCoarse',
   normalImpl: derivativeNormalError,
   signature: derivativeSignature,
-  codegenImpl: (_ctx, [value]) => stitch`dpdyCoarse(${value})`,
+  codegenImpl: 'dpdyCoarse',
   sideEffects: false,
 });
 
@@ -56,7 +55,7 @@ export const dpdyFine = dualImpl<DerivativeSignature>({
   name: 'dpdyFine',
   normalImpl: derivativeNormalError,
   signature: derivativeSignature,
-  codegenImpl: (_ctx, [value]) => stitch`dpdyFine(${value})`,
+  codegenImpl: 'dpdyFine',
   sideEffects: false,
 });
 
@@ -64,7 +63,7 @@ export const fwidth = dualImpl<DerivativeSignature>({
   name: 'fwidth',
   normalImpl: derivativeNormalError,
   signature: derivativeSignature,
-  codegenImpl: (ctx, [value]) => ctx.gen.emitCall('fwidth', [], [value]),
+  codegenImpl: 'fwidth',
   sideEffects: false,
 });
 
@@ -72,7 +71,7 @@ export const fwidthCoarse = dualImpl<DerivativeSignature>({
   name: 'fwidthCoarse',
   normalImpl: derivativeNormalError,
   signature: derivativeSignature,
-  codegenImpl: (_ctx, [value]) => stitch`fwidthCoarse(${value})`,
+  codegenImpl: 'fwidthCoarse',
   sideEffects: false,
 });
 
@@ -80,6 +79,6 @@ export const fwidthFine = dualImpl<DerivativeSignature>({
   name: 'fwidthFine',
   normalImpl: derivativeNormalError,
   signature: derivativeSignature,
-  codegenImpl: (_ctx, [value]) => stitch`fwidthFine(${value})`,
+  codegenImpl: 'fwidthFine',
   sideEffects: false,
 });

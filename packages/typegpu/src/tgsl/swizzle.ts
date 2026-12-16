@@ -1,6 +1,8 @@
-import { stitch } from '../core/resolve/stitch.ts';
 import { bool, f16, f32, i32, u32 } from '../data/numeric.ts';
-import { snip } from '../data/snippet.ts';
+import { rsnip, snip } from '../data/snippet.ts';
+import { typeNodeOf } from '../data/wgsirNode.ts';
+import * as wgsir from '../wgsir/index.ts';
+import { exprOf } from './irBuilders.ts';
 import type { Origin, ResolvedSnippet, Snippet } from '../data/snippet.ts';
 import {
   vec2b,
@@ -79,13 +81,11 @@ export class Swizzle implements SelfResolvable, WithComptimeValue {
         snip(comptime.value, this.dataType, this.origin, this.base.possibleSideEffects),
       );
     }
-    return ctx.resolveSnippet(
-      snip(
-        stitch`${this.base}.${this.components}`,
-        this.dataType,
-        this.origin,
-        this.base.possibleSideEffects,
-      ),
+    return rsnip(
+      [wgsir.swizzleKind, typeNodeOf(this.dataType), exprOf(ctx, this.base), this.components],
+      this.dataType,
+      this.origin,
+      this.base.possibleSideEffects,
     );
   }
 }

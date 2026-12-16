@@ -1,10 +1,12 @@
-import { type MapValueToSnippet, snip } from '../../data/snippet.ts';
+import { type MapValueToSnippet, rsnip, snip } from '../../data/snippet.ts';
 import { setName } from '../../shared/meta.ts';
 import { $gpuCallable, $gpuCallableStrictSignature } from '../../shared/symbols.ts';
 import { tryConvertSnippet } from '../../tgsl/conversion.ts';
 import { concretize } from '../../tgsl/generationHelpers.ts';
+import { builtinCall } from '../../tgsl/irBuilders.ts';
 import { asComptime, type DualFn, NormalState, type ResolutionCtx } from '../../types.ts';
 import { type BaseData, isPtr } from '../../data/wgslTypes.ts';
+import type * as wgsir from '../../wgsir/index.ts';
 
 type MapValueToDataType<T> = { [K in keyof T]: BaseData };
 type AnyFn = (...args: never[]) => unknown;
@@ -12,11 +14,20 @@ type AnyFn = (...args: never[]) => unknown;
 interface DualImplOptions<T extends AnyFn> {
   readonly name: string | undefined;
   readonly normalImpl: T | string;
-  readonly codegenImpl: (
-    ctx: ResolutionCtx,
-    args: MapValueToSnippet<Parameters<T>>,
-    returnType: BaseData,
-  ) => string;
+  /**
+   * Builds the IR of a call made in shader code. The result can be any node that is valid in a
+   * resolved snippet (usually an expression, or a statement for things like `discard`).
+   *
+   * A string is a shorthand for calling the WGSL builtin function of that name with every
+   * argument that was passed (omitted optional arguments are skipped), e.g. `'sin'`.
+   */
+  readonly codegenImpl:
+    | string
+    | ((
+        ctx: ResolutionCtx,
+        args: MapValueToSnippet<Parameters<T>>,
+        returnType: BaseData,
+      ) => wgsir.Node);
   readonly signature:
     | {
         argTypes: (BaseData | BaseData[])[];
@@ -123,8 +134,11 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
     const possibleSideEffects = options.sideEffects || args.some((a) => a.possibleSideEffects);
 
     const concreteReturnType = concretize(returnType);
-    return snip(
-      options.codegenImpl(ctx, converted, concreteReturnType),
+    const { codegenImpl } = options;
+    return rsnip(
+      typeof codegenImpl === 'string'
+        ? builtinCall(ctx, codegenImpl, converted, concreteReturnType)
+        : codegenImpl(ctx, converted, concreteReturnType),
       concreteReturnType,
       // Functions give up ownership of their return value
       /* origin */ 'runtime',

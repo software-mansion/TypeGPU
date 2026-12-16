@@ -1,6 +1,5 @@
 import { dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
 import { warnIfNotUniformAligned } from '../core/pipeline/webgpuLimitations.ts';
-import { stitch } from '../core/resolve/stitch.ts';
 import { alignmentOf } from '../data/alignmentOf.ts';
 import { type buffer, isWgslBuffer, type WgslBuffer } from '../data/buffer.ts';
 import { undecorate, unptr } from '../data/dataTypes.ts';
@@ -10,7 +9,8 @@ import { strideOf } from '../data/schemaMemoryLayout.ts';
 import { createPtrFromOrigin } from '../data/ptr.ts';
 import { type _ref as ref, derefSnippet } from '../data/ref.ts';
 import { sizeOf } from '../data/sizeOf.ts';
-import { snip, type Snippet } from '../data/snippet.ts';
+import { rsnip, type Snippet } from '../data/snippet.ts';
+import { typeNodeOf } from '../data/wgsirNode.ts';
 import {
   type BaseData,
   isMat,
@@ -25,7 +25,11 @@ import { setName } from '../shared/meta.ts';
 import type { InferGPU } from '../shared/repr.ts';
 import { $gpuCallable } from '../shared/symbols.ts';
 import { tryConvertSnippet } from '../tgsl/conversion.ts';
+import { exprOf } from '../tgsl/irBuilders.ts';
 import { asComptime, type DualFn } from '../types.ts';
+import * as wgsir from '../wgsir/index.ts';
+import { stringifyType } from '../wgsir/flattenWgsl.ts';
+import { pointerBuiltin } from './codegen.ts';
 
 // ----------
 // Public API
@@ -93,7 +97,7 @@ export const bufferLength = dualImpl<(buffer: buffer) => number>({
     assertBuffer('bufferLength', buffer);
     return { argTypes: [buffer], returnType: u32 };
   },
-  codegenImpl: (_ctx, [buffer]) => stitch`bufferLength(&${derefSnippet(buffer)})`,
+  codegenImpl: pointerBuiltin('bufferLength'),
   sideEffects: false,
 });
 
@@ -118,7 +122,9 @@ function createBufferViewFn(name: ViewFnName) {
     }
 
     const schema = unwrapViewSchema(name, schemaArg);
-    const typeName = ctx.resolve(schema).value;
+    const typeNode = typeNodeOf(schema);
+    // Only for error messages
+    const typeName = stringifyType(typeNode);
     assertViewable(name, typeName, schema);
     const buffer = derefSnippet(bufferArg);
     assertBuffer(name, buffer.dataType);
@@ -137,8 +143,23 @@ function createBufferViewFn(name: ViewFnName) {
     const size = sizeArg && tryConvertSnippet(ctx, sizeArg, indexTypeOf(sizeArg));
     assertViewFits(name, typeName, schema, buffer.dataType, offset, size);
 
-    return snip(
-      stitch`${name}<${typeName}>(&${buffer}, ${[offset, size]})`,
+    // Raw code, because builtin calls can't have template arguments other than `bitcast`'s
+    // (which is the type of the call). The pointer argument is spelled `&x`, see `addressOfArg`.
+    const parts: (string | wgsir.Node)[] = [
+      `${name}<`,
+      typeNode,
+      '>(&',
+      exprOf(ctx, buffer),
+      ', ',
+      exprOf(ctx, offset),
+    ];
+    if (size) {
+      parts.push(', ', exprOf(ctx, size));
+    }
+    parts.push(')');
+
+    return rsnip(
+      [wgsir.rawExprKind, typeNodeOf(ptrType), parts],
       ptrType,
       buffer.origin,
       buffer.possibleSideEffects || offset.possibleSideEffects || !!size?.possibleSideEffects,

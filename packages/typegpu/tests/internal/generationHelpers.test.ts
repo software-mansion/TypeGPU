@@ -9,11 +9,21 @@ import { Swizzle } from '../../src/tgsl/swizzle.ts';
 import { accessIndex } from '../../src/tgsl/accessIndex.ts';
 import { accessProp } from '../../src/tgsl/accessProp.ts';
 import { UnknownData } from '../../src/data/dataTypes.ts';
-import { snip } from '../../src/data/snippet.ts';
+import { rsnip, snip } from '../../src/data/snippet.ts';
+import { typeNodeOf } from '../../src/data/wgsirNode.ts';
+import type { BaseData } from '../../src/data/wgslTypes.ts';
+import * as wgsir from '../../src/wgsir/index.ts';
 import { Void } from '../../src/data/wgslTypes.ts';
 import { INTERNAL_setCtx } from '../../src/execMode.ts';
 import { ResolutionCtxImpl } from '../../src/resolutionCtx.ts';
 import { namespace } from '../../src/core/resolve/namespace.ts';
+
+/**
+ * A reference to a parameter named `name`, typed as `schema`
+ */
+function param(name: string, schema: BaseData): wgsir.ParamDecl {
+  return [wgsir.paramKind, typeNodeOf(schema), name, []];
+}
 
 describe('generationHelpers', () => {
   beforeEach(() => {
@@ -67,18 +77,23 @@ describe('generationHelpers', () => {
     });
 
     it('should return struct property types', () => {
-      const target = snip('foo', MyStruct, 'local-def');
+      const foo = param('foo', MyStruct);
+      const target = rsnip(foo, MyStruct, 'local-def');
       expect(accessProp(target, 'foo')).toStrictEqual(
-        snip('foo.foo', f32, /* origin */ 'local-def'),
+        rsnip([wgsir.memberKind, wgsir.f32, foo, 'foo'], f32, /* origin */ 'local-def'),
       );
       expect(accessProp(target, 'bar')).toStrictEqual(
-        snip('foo.bar', vec3f, /* origin */ 'local-def'),
+        rsnip(
+          [wgsir.memberKind, typeNodeOf(vec3f), foo, 'bar'],
+          vec3f,
+          /* origin */ 'local-def',
+        ),
       );
       expect(accessProp(target, 'notfound')).toStrictEqual(undefined);
     });
 
     it('should return swizzle types on vectors', () => {
-      const target = snip('foo', vec4f, 'local-def');
+      const target = rsnip(param('foo', vec4f), vec4f, 'local-def');
 
       expect(accessProp(target, 'x')).toStrictEqual(
         snip(new Swizzle(target, 'x'), f32, /* origin */ 'local-def'),
@@ -92,8 +107,8 @@ describe('generationHelpers', () => {
     });
 
     it('should return undefined when applied to primitives or invalid', () => {
-      const target1 = snip('foo', u32, /* origin */ 'runtime');
-      const target2 = snip('foo', bool, /* origin */ 'runtime');
+      const target1 = rsnip(param('foo', u32), u32, /* origin */ 'runtime');
+      const target2 = rsnip(param('foo', bool), bool, /* origin */ 'runtime');
       expect(accessProp(target1, 'x')).toBe(undefined);
       expect(accessProp(target2, 'x')).toBe(undefined);
     });
@@ -101,37 +116,45 @@ describe('generationHelpers', () => {
 
   describe('accessIndex', () => {
     const arr = arrayOf(f32, 2);
-    const index = snip('0', u32, /* origin */ 'runtime');
+    const i = param('i', u32);
+    const index = rsnip(i, u32, /* origin */ 'runtime');
+
+    /**
+     * `foo[i]`, with `foo` typed as `schema`
+     */
+    function indexed(schema: BaseData, elementSchema: BaseData) {
+      return rsnip(
+        [wgsir.indexKind, typeNodeOf(elementSchema), param('foo', schema), i],
+        elementSchema,
+        'runtime',
+      );
+    }
 
     it('returns element type for arrays', () => {
-      const target = snip('foo', arr, /* origin */ 'runtime');
-      expect(accessIndex(target, index)).toStrictEqual(snip('foo[0]', f32, 'runtime'));
+      const target = rsnip(param('foo', arr), arr, /* origin */ 'runtime');
+      expect(accessIndex(target, index)).toStrictEqual(indexed(arr, f32));
     });
 
     it('returns vector component', () => {
-      const target1 = snip('foo', vec2i, /* origin */ 'runtime');
-      const target2 = snip('foo', vec4h, /* origin */ 'runtime');
-      expect(accessIndex(target1, index)).toStrictEqual(snip('foo[0]', i32, 'runtime'));
-      expect(accessIndex(target2, index)).toStrictEqual(snip('foo[0]', f16, 'runtime'));
+      const target1 = rsnip(param('foo', vec2i), vec2i, /* origin */ 'runtime');
+      const target2 = rsnip(param('foo', vec4h), vec4h, /* origin */ 'runtime');
+      expect(accessIndex(target1, index)).toStrictEqual(indexed(vec2i, i32));
+      expect(accessIndex(target2, index)).toStrictEqual(indexed(vec4h, f16));
     });
 
     it('returns matrix column type', () => {
-      const target1 = accessProp(snip('foo', mat2x2f, /* origin */ 'runtime'), 'columns');
-      const target2 = accessProp(snip('foo', mat3x3f, /* origin */ 'runtime'), 'columns');
-      const target3 = accessProp(snip('foo', mat4x4f, /* origin */ 'runtime'), 'columns');
-      expect(target1 && accessIndex(target1, index)).toStrictEqual(
-        snip('foo[0]', vec2f, 'runtime'),
-      );
-      expect(target2 && accessIndex(target2, index)).toStrictEqual(
-        snip('foo[0]', vec3f, 'runtime'),
-      );
-      expect(target3 && accessIndex(target3, index)).toStrictEqual(
-        snip('foo[0]', vec4f, 'runtime'),
-      );
+      const columnsOf = (schema: BaseData) =>
+        accessProp(rsnip(param('foo', schema), schema, /* origin */ 'runtime'), 'columns');
+      const target1 = columnsOf(mat2x2f);
+      const target2 = columnsOf(mat3x3f);
+      const target3 = columnsOf(mat4x4f);
+      expect(target1 && accessIndex(target1, index)).toStrictEqual(indexed(mat2x2f, vec2f));
+      expect(target2 && accessIndex(target2, index)).toStrictEqual(indexed(mat3x3f, vec3f));
+      expect(target3 && accessIndex(target3, index)).toStrictEqual(indexed(mat4x4f, vec4f));
     });
 
     it('returns undefined otherwise', () => {
-      const target = snip('foo', f32, /* origin */ 'runtime');
+      const target = rsnip(param('foo', f32), f32, /* origin */ 'runtime');
       expect(accessIndex(target, index)).toBe(undefined);
     });
   });

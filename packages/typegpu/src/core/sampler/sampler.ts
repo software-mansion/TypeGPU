@@ -116,14 +116,13 @@ export class TgpuLaidOutSamplerImpl<
           return `${this.resourceType}:${getName(this) ?? '<unnamed>'}`;
         },
         resolve(ctx) {
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
           const group = ctx.allocateLayoutEntry(this.#membership.layout);
 
           return ctx.gen.declareGlobalVar({
             group,
             binding: this.#membership.idx,
             scope: 'handle',
-            id,
+            nameHint: getName(this),
             dataType: this.schema,
             init: undefined,
           });
@@ -176,8 +175,6 @@ class TgpuFixedSamplerImpl<T extends WgslSampler | WgslComparisonSampler> implem
           return `${this.resourceType}:${getName(this) ?? '<unnamed>'}`;
         },
         resolve(ctx) {
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-
           const { group, binding } = ctx.allocateFixedEntry(
             this.schema.type === 'sampler_comparison'
               ? { sampler: 'comparison' }
@@ -189,7 +186,7 @@ class TgpuFixedSamplerImpl<T extends WgslSampler | WgslComparisonSampler> implem
             group,
             binding,
             scope: 'handle',
-            id,
+            nameHint: getName(this),
             dataType: this.schema,
             init: undefined,
           });

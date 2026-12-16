@@ -47,6 +47,8 @@ export const intrinsicTypeKind = 357;
 // Untyped bytes, viewed through `std.bufferView` and `std.bufferArrayView`.
 // e.g. [bufferKind, 1024], a byte size of 0 means a runtime-sized buffer
 export const bufferKind = 358;
+// Array with a count that depends on a pipeline override, e.g. [arrayExprKind, f32, capacity]
+export const arrayExprKind = 359;
 // e.g. [texture2dKind, f32]
 // Keep texture1dKind..textureMultisampled2dKind contiguous, so sampled textures can be told apart
 // with a range check.
@@ -97,6 +99,9 @@ export const fragment = 521;
 export const compute = 522;
 // e.g. [workgroupSizeKind, 8, 8, 1]
 export const workgroupSizeKind = 523;
+// Attributes without a dedicated kind, e.g. [attributeKind, 'id', [idExpr]]
+// or [attributeKind, 'diagnostic', ['off', 'derivative_uniformity']].
+export const attributeKind = 524;
 
 // ---------------------------------------------------------------------------------------------
 // Expressions
@@ -120,6 +125,9 @@ export const constructKind = 769;
 // e.g. [unaryKind, f32, '-', x]
 export const unaryKind = 770;
 // e.g. [binaryKind, f32, '+', lhs, rhs]
+// An optional trailing `true` asks for the operation to be printed without parentheses. Only the
+// conditions of `for ... of` loops use it, because that's how they were always printed.
+// e.g. [binaryKind, bool, '<', i, n, true] for `i < n`
 export const binaryKind = 771;
 // A call to a user-defined function. The callee is the function's declaration node.
 // e.g. [callKind, f32, [fnKind, ...], [a, b]]
@@ -144,6 +152,8 @@ export const derefKind = 778;
 // parse the text into proper nodes first (see `parseWgsl`).
 // e.g. [rawExprKind, f32, ['my_fn(', x, ')']]
 export const rawExprKind = 779;
+// A value defined outside the module, e.g. [externalValueKind, voidType, [externalNameKind, 'x']]
+export const externalValueKind = 780;
 
 // ---------------------------------------------------------------------------------------------
 // Statements
@@ -187,6 +197,13 @@ export const useKind = 1038;
 export const rawStmtKind = 1039;
 // Only valid at the end of a `continuing` block. e.g. [breakIfKind, cond]
 export const breakIfKind = 1040;
+// In either statement or module scope, e.g. [constAssertKind, condition]
+export const constAssertKind = 1041;
+// e.g. [attributedStmtKind, diagnostics, ifStmt]
+export const attributedStmtKind = 1042;
+// An empty line. Unrolled loop iterations that generated nothing used to leave one behind,
+// e.g. `// unrolled iteration #0`, an empty line, `// unrolled iteration #1`.
+export const blankLineStmt = 1043;
 
 // ---------------------------------------------------------------------------------------------
 // Declarations
@@ -225,6 +242,11 @@ export const fnKind = 1296; // TAG_DECL | 16 (and so on)
 // `type` is the type of the declared value (the return type for functions), or `voidType`.
 // e.g. [rawDeclKind, f32, 'add', ['fn ', <the node itself>, '(a: f32, b: f32) -> f32 { return a + b; }']]
 export const rawDeclKind = 1297;
+// e.g. [aliasKind, [vec3Kind, f32], 'Color']. References use the aliased type directly.
+export const aliasKind = 1298;
+// e.g. [directiveKind, 'requires', ['pointer_composite_access']]
+// or [directiveKind, 'diagnostic', ['off', 'derivative_uniformity']].
+export const directiveKind = 1299;
 
 export type IRNode = readonly [/*kind*/ number, ...unknown[]] | /*kind*/ number;
 
@@ -367,6 +389,7 @@ export type TypeNode =
   | MatrixTypeNode
   | StructTypeNode
   | ArrayTypeNode
+  | readonly [typeof arrayExprKind, elementType: TypeNode, count: Expr]
   | AtomicTypeNode
   | BufferTypeNode
   | PtrTypeNode
@@ -388,6 +411,7 @@ export type AttributeNode =
   | typeof vertex
   | typeof fragment
   | typeof compute
+  | readonly [typeof attributeKind, name: string, args: readonly (Expr | string)[]]
   | readonly [typeof workgroupSizeKind, x: number, y?: number, z?: number];
 
 /**
@@ -501,6 +525,8 @@ export type BinaryNode = readonly [
   op: BinaryOperator,
   lhs: Expr,
   rhs: Expr,
+  /** Printed without parentheses, see `binaryKind` */
+  bare?: boolean,
 ];
 export type CallNode = readonly [
   typeof callKind,
@@ -560,6 +586,7 @@ export type Expr =
   | AddressOfNode
   | DerefNode
   | RawExprNode
+  | readonly [typeof externalValueKind, type: TypeNode, name: ExternalNameNode]
   | ValueDecl;
 
 // ---------------------------------------------------------------------------------------------
@@ -607,6 +634,7 @@ export type CommentNode = readonly [typeof commentKind, text: string];
 export type UseNode = readonly [typeof useKind, declaration: GlobalDecl];
 export type RawStmtNode = readonly [typeof rawStmtKind, parts: RawParts];
 export type BreakIfNode = readonly [typeof breakIfKind, condition: Expr];
+export type ConstAssertNode = readonly [typeof constAssertKind, condition: Expr];
 
 export type Stmt =
   | BlockNode
@@ -622,10 +650,13 @@ export type Stmt =
   | typeof breakStmt
   | typeof continueStmt
   | typeof discardStmt
+  | typeof blankLineStmt
   | CommentNode
   | UseNode
   | RawStmtNode
   | BreakIfNode
+  | ConstAssertNode
+  | readonly [typeof attributedStmtKind, attributes: readonly AttributeNode[], statement: Stmt]
   | LocalDecl
   // expression statements
   | CallNode
@@ -714,6 +745,9 @@ export type RawDecl = readonly [
  */
 export type GlobalDecl =
   | FnDecl
+  | ConstAssertNode
+  | readonly [typeof aliasKind, type: TypeNode, nameHint: string | undefined]
+  | readonly [typeof directiveKind, name: 'requires' | 'diagnostic', args: readonly string[]]
   | RawDecl
   | GlobalVarDecl
   | GlobalConstDecl

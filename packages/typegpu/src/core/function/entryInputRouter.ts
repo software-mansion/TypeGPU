@@ -1,7 +1,7 @@
 import { type Snippet } from '../../data/snippet.ts';
-import { $internal, $repr } from '../../shared/symbols.ts';
+import { $comptimeValueOf, $internal, $repr } from '../../shared/symbols.ts';
 import { type BaseData, isWgslStruct } from '../../data/wgslTypes.ts';
-import type { FunctionArgumentAccess } from '../../types.ts';
+import { type FunctionArgumentAccess, runtimeOnly } from '../../types.ts';
 
 /**
  * Routes `(input) => { input.x }` style property access to the correct WGSL
@@ -29,6 +29,12 @@ export class EntryInputRouter implements BaseData {
   toString(): string {
     return 'entry-input-router';
   }
+
+  /**
+   * The router stands in for the entry function's input in its own snippet, and only its
+   * props are known (at runtime).
+   */
+  [$comptimeValueOf] = runtimeOnly;
 
   accessProp(propName: string): Snippet | { target: Snippet; prop: string } | undefined {
     const positionalEntry = this.positionalArgsMap.get(propName);

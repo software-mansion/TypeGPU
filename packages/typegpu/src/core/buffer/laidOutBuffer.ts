@@ -41,14 +41,13 @@ export class TgpuLaidOutBufferImpl<
           return `${this.usage}:${getName(this) ?? '<unnamed>'}`;
         },
         resolve(ctx) {
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
           const group = ctx.allocateLayoutEntry(this.#membership.layout);
 
           return ctx.gen.declareGlobalVar({
             group,
             binding: this.#membership.idx,
             scope: this.usage,
-            id,
+            nameHint: getName(this),
             dataType: this.dataType,
             init: undefined,
           });

@@ -1,9 +1,9 @@
 import { dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
-import { stitch } from '../core/resolve/stitch.ts';
 import { mat2x2f, mat3x3f, mat4x4f } from '../data/matrix.ts';
 import { clampScalar, smoothstepScalar } from '../data/numberOps.ts';
 import { abstractFloat, abstractInt, f16, f32, i32, u32 } from '../data/numeric.ts';
-import { type Snippet, snip, withValue } from '../data/snippet.ts';
+import { withValue } from '../data/snippet.ts';
+import { typeNodeOf } from '../data/wgsirNode.ts';
 import { abstruct } from '../data/struct.ts';
 import {
   vec2f,
@@ -58,7 +58,10 @@ import { SignatureNotSupportedError } from '../errors.ts';
 import type { Infer } from '../shared/repr.ts';
 import { assertExhaustive } from '../shared/utilityTypes.ts';
 import { unify } from '../tgsl/conversion.ts';
-import { asComptime, type ResolutionCtx } from '../types.ts';
+import { exprOf } from '../tgsl/irBuilders.ts';
+import { asComptime } from '../types.ts';
+import * as wgsir from '../wgsir/index.ts';
+import { infix, variadicBuiltin } from './codegen.ts';
 import { mul, sub } from './operators.ts';
 
 type NumVec = AnyNumericVecInstance;
@@ -104,19 +107,6 @@ function variadicReduce<T>(fn: (a: T, b: T) => T) {
   };
 }
 
-function variadicStitch(wrapper: string) {
-  return (
-    _ctx: ResolutionCtx,
-    [fst, ...rest]: readonly [fst: Snippet, ...rest: Snippet[]],
-  ): string => {
-    let acc = stitch`${fst}`;
-    for (const r of rest) {
-      acc = stitch`${wrapper}(${acc}, ${r})`;
-    }
-    return acc;
-  };
-}
-
 const anyFloatPrimitive = [f32, f16, abstractFloat];
 const anyFloatVec = [vec2f, vec3f, vec4f, vec2h, vec3h, vec4h];
 const anyFloat = [...anyFloatPrimitive, ...anyFloatVec];
@@ -137,7 +127,7 @@ export const abs = dualImpl({
   name: 'abs',
   signature: unaryIdentitySignature,
   normalImpl: cpuAbs,
-  codegenImpl: (_ctx, [value]) => stitch`abs(${value})`,
+  codegenImpl: 'abs',
   sideEffects: false,
 });
 
@@ -152,7 +142,7 @@ export const acos = dualImpl({
   name: 'acos',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuAcos,
-  codegenImpl: (_ctx, [value]) => stitch`acos(${value})`,
+  codegenImpl: 'acos',
   sideEffects: false,
 });
 
@@ -167,7 +157,7 @@ export const acosh = dualImpl({
   name: 'acosh',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuAcosh,
-  codegenImpl: (_ctx, [value]) => stitch`acosh(${value})`,
+  codegenImpl: 'acosh',
   sideEffects: false,
 });
 
@@ -182,7 +172,7 @@ export const asin = dualImpl({
   name: 'asin',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuAsin,
-  codegenImpl: (_ctx, [value]) => stitch`asin(${value})`,
+  codegenImpl: 'asin',
   sideEffects: false,
 });
 
@@ -197,7 +187,7 @@ export const asinh = dualImpl({
   name: 'asinh',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuAsinh,
-  codegenImpl: (_ctx, [value]) => stitch`asinh(${value})`,
+  codegenImpl: 'asinh',
   sideEffects: false,
 });
 
@@ -212,7 +202,7 @@ export const atan = dualImpl({
   name: 'atan',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuAtan,
-  codegenImpl: (_ctx, [value]) => stitch`atan(${value})`,
+  codegenImpl: 'atan',
   sideEffects: false,
 });
 
@@ -227,7 +217,7 @@ export const atanh = dualImpl({
   name: 'atanh',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuAtanh,
-  codegenImpl: (_ctx, [value]) => stitch`atanh(${value})`,
+  codegenImpl: 'atanh',
   sideEffects: false,
 });
 
@@ -243,7 +233,7 @@ export const atan2 = dualImpl({
   name: 'atan2',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuAtan2,
-  codegenImpl: (_ctx, [y, x]) => stitch`atan2(${y}, ${x})`,
+  codegenImpl: 'atan2',
   sideEffects: false,
 });
 
@@ -258,7 +248,7 @@ export const ceil = dualImpl({
   name: 'ceil',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuCeil,
-  codegenImpl: (_ctx, [value]) => stitch`ceil(${value})`,
+  codegenImpl: 'ceil',
   sideEffects: false,
 });
 
@@ -274,7 +264,7 @@ export const clamp = dualImpl({
   name: 'clamp',
   signature: variadicUnifySignature,
   normalImpl: cpuClamp,
-  codegenImpl: (_ctx, [value, low, high]) => stitch`clamp(${value}, ${low}, ${high})`,
+  codegenImpl: 'clamp',
   sideEffects: false,
 });
 
@@ -289,7 +279,7 @@ export const cos = dualImpl({
   name: 'cos',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuCos,
-  codegenImpl: (_ctx, [value]) => stitch`cos(${value})`,
+  codegenImpl: 'cos',
   sideEffects: false,
 });
 
@@ -304,7 +294,7 @@ export const cosh = dualImpl({
   name: 'cosh',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuCosh,
-  codegenImpl: (_ctx, [value]) => stitch`cosh(${value})`,
+  codegenImpl: 'cosh',
   sideEffects: false,
 });
 
@@ -319,7 +309,7 @@ export const countLeadingZeros = dualImpl<typeof cpuCountLeadingZeros>({
   signature: unifyRestrictedSignature(anyConcreteInteger),
   normalImpl:
     'CPU implementation for countLeadingZeros not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [value]) => stitch`countLeadingZeros(${value})`,
+  codegenImpl: 'countLeadingZeros',
   sideEffects: false,
 });
 
@@ -334,7 +324,7 @@ export const countOneBits = dualImpl<typeof cpuCountOneBits>({
   signature: unifyRestrictedSignature(anyConcreteInteger),
   normalImpl:
     'CPU implementation for countOneBits not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [value]) => stitch`countOneBits(${value})`,
+  codegenImpl: 'countOneBits',
   sideEffects: false,
 });
 
@@ -349,7 +339,7 @@ export const countTrailingZeros = dualImpl<typeof cpuCountTrailingZeros>({
   signature: unifyRestrictedSignature(anyConcreteInteger),
   normalImpl:
     'CPU implementation for countTrailingZeros not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [value]) => stitch`countTrailingZeros(${value})`,
+  codegenImpl: 'countTrailingZeros',
   sideEffects: false,
 });
 
@@ -361,7 +351,7 @@ export const cross = dualImpl({
     assertEqualKinds(a, b);
     return VectorOps.cross[a.kind](a, b);
   },
-  codegenImpl: (_ctx, [a, b]) => stitch`cross(${a}, ${b})`,
+  codegenImpl: 'cross',
   sideEffects: false,
 });
 
@@ -381,7 +371,7 @@ export const degrees = dualImpl<typeof cpuDegrees>({
   name: 'degrees',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuDegrees,
-  codegenImpl: (_ctx, [value]) => stitch`degrees(${value})`,
+  codegenImpl: 'degrees',
   sideEffects: false,
 });
 
@@ -395,7 +385,7 @@ export const determinant = dualImpl<(value: AnyMatInstance) => number>({
   },
   normalImpl:
     'CPU implementation for determinant not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [value]) => stitch`determinant(${value})`,
+  codegenImpl: 'determinant',
   sideEffects: false,
 });
 
@@ -423,7 +413,7 @@ export const distance = dualImpl({
     };
   },
   normalImpl: cpuDistance,
-  codegenImpl: (_ctx, [a, b]) => stitch`distance(${a}, ${b})`,
+  codegenImpl: 'distance',
   sideEffects: false,
 });
 
@@ -438,7 +428,7 @@ export const dot = dualImpl({
     assertEqualKinds(lhs, rhs);
     return VectorOps.dot[lhs.kind](lhs, rhs);
   },
-  codegenImpl: (_ctx, [lhs, rhs]) => stitch`dot(${lhs}, ${rhs})`,
+  codegenImpl: 'dot',
   sideEffects: false,
 });
 
@@ -447,7 +437,7 @@ export const dot4U8Packed = dualImpl<(e1: number, e2: number) => number>({
   signature: { argTypes: [u32, u32], returnType: u32 },
   normalImpl:
     'CPU implementation for dot4U8Packed not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [e1, e2]) => stitch`dot4U8Packed(${e1}, ${e2})`,
+  codegenImpl: 'dot4U8Packed',
   sideEffects: false,
 });
 
@@ -456,7 +446,7 @@ export const dot4I8Packed = dualImpl<(e1: number, e2: number) => number>({
   signature: { argTypes: [u32, u32], returnType: i32 },
   normalImpl:
     'CPU implementation for dot4I8Packed not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [e1, e2]) => stitch`dot4I8Packed(${e1}, ${e2})`,
+  codegenImpl: 'dot4I8Packed',
   sideEffects: false,
 });
 
@@ -471,7 +461,7 @@ export const exp = dualImpl({
   name: 'exp',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuExp,
-  codegenImpl: (_ctx, [value]) => stitch`exp(${value})`,
+  codegenImpl: 'exp',
   sideEffects: false,
 });
 
@@ -486,7 +476,7 @@ export const exp2 = dualImpl({
   name: 'exp2',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuExp2,
-  codegenImpl: (_ctx, [value]) => stitch`exp2(${value})`,
+  codegenImpl: 'exp2',
   sideEffects: false,
 });
 
@@ -514,7 +504,7 @@ export const extractBits = dualImpl<typeof cpuExtractBits>({
   },
   normalImpl:
     'CPU implementation for extractBits not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [e, offset, count]) => stitch`extractBits(${e}, ${offset}, ${count})`,
+  codegenImpl: 'extractBits',
   sideEffects: false,
 });
 
@@ -523,7 +513,7 @@ export const faceForward = dualImpl<<T extends AnyFloatVecInstance>(e1: T, e2: T
   signature: unifyRestrictedSignature(anyFloatVec),
   normalImpl:
     'CPU implementation for faceForward not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [e1, e2, e3]) => stitch`faceForward(${e1}, ${e2}, ${e3})`,
+  codegenImpl: 'faceForward',
   sideEffects: false,
 });
 
@@ -538,7 +528,7 @@ export const firstLeadingBit = dualImpl<typeof cpuFirstLeadingBit>({
   signature: unaryIdentitySignature,
   normalImpl:
     'CPU implementation for firstLeadingBit not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [value]) => stitch`firstLeadingBit(${value})`,
+  codegenImpl: 'firstLeadingBit',
   sideEffects: false,
 });
 
@@ -553,7 +543,7 @@ export const firstTrailingBit = dualImpl<typeof cpuFirstTrailingBit>({
   signature: unifyRestrictedSignature(anyConcreteInteger),
   normalImpl:
     'CPU implementation for firstTrailingBit not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [value]) => stitch`firstTrailingBit(${value})`,
+  codegenImpl: 'firstTrailingBit',
   sideEffects: false,
 });
 
@@ -568,7 +558,7 @@ export const floor = dualImpl({
   name: 'floor',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuFloor,
-  codegenImpl: (_ctx, [arg]) => stitch`floor(${arg})`,
+  codegenImpl: 'floor',
   sideEffects: false,
 });
 
@@ -589,7 +579,7 @@ export const fma = dualImpl({
   name: 'fma',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuFma,
-  codegenImpl: (_ctx, [e1, e2, e3]) => stitch`fma(${e1}, ${e2}, ${e3})`,
+  codegenImpl: 'fma',
   sideEffects: false,
 });
 
@@ -604,7 +594,7 @@ export const fract = dualImpl({
   name: 'fract',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuFract,
-  codegenImpl: (_ctx, [a]) => stitch`fract(${a})`,
+  codegenImpl: 'fract',
   sideEffects: false,
 });
 
@@ -638,7 +628,7 @@ export const frexp = dualImpl<FrexpOverload>({
 
     return { argTypes: [value], returnType };
   },
-  codegenImpl: (_ctx, [value]) => stitch`frexp(${value})`,
+  codegenImpl: 'frexp',
   sideEffects: false,
 });
 
@@ -672,8 +662,7 @@ export const insertBits = dualImpl<typeof cpuInsertBits>({
   },
   normalImpl:
     'CPU implementation for insertBits not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [e, newbits, offset, count]) =>
-    stitch`insertBits(${e}, ${newbits}, ${offset}, ${count})`,
+  codegenImpl: 'insertBits',
   sideEffects: false,
 });
 
@@ -693,7 +682,7 @@ export const inverseSqrt = dualImpl({
   name: 'inverseSqrt',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuInverseSqrt,
-  codegenImpl: (ctx, [value]) => ctx.gen.emitCall('inverseSqrt', [], [value]),
+  codegenImpl: 'inverseSqrt',
   sideEffects: false,
 });
 
@@ -734,7 +723,7 @@ export const ldexp = dualImpl<typeof cpuLdexp>({
   },
   normalImpl:
     'CPU implementation for ldexp not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [e1, e2]) => stitch`ldexp(${e1}, ${e2})`,
+  codegenImpl: 'ldexp',
   sideEffects: false,
 });
 
@@ -761,7 +750,7 @@ export const length = dualImpl({
     };
   },
   normalImpl: cpuLength,
-  codegenImpl: (_ctx, [arg]) => stitch`length(${arg})`,
+  codegenImpl: 'length',
   sideEffects: false,
 });
 
@@ -776,7 +765,7 @@ export const log = dualImpl({
   name: 'log',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuLog,
-  codegenImpl: (_ctx, [value]) => stitch`log(${value})`,
+  codegenImpl: 'log',
   sideEffects: false,
 });
 
@@ -791,7 +780,7 @@ export const log2 = dualImpl({
   name: 'log2',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuLog2,
-  codegenImpl: (_ctx, [value]) => stitch`log2(${value})`,
+  codegenImpl: 'log2',
   sideEffects: false,
 });
 
@@ -812,7 +801,7 @@ export const max = dualImpl({
   name: 'max',
   signature: variadicUnifySignature,
   normalImpl: variadicReduce(cpuMax) as VariadicOverload,
-  codegenImpl: variadicStitch('max'),
+  codegenImpl: variadicBuiltin('max'),
   sideEffects: false,
 });
 
@@ -828,7 +817,7 @@ export const min = dualImpl({
   name: 'min',
   signature: variadicUnifySignature,
   normalImpl: variadicReduce(cpuMin) as VariadicOverload,
-  codegenImpl: variadicStitch('min'),
+  codegenImpl: variadicBuiltin('min'),
   sideEffects: false,
 });
 
@@ -862,7 +851,7 @@ export const mix = dualImpl({
     return { argTypes: uargs, returnType: uargs[0] };
   },
   normalImpl: cpuMix,
-  codegenImpl: (_ctx, [e1, e2, e3]) => stitch`mix(${e1}, ${e2}, ${e3})`,
+  codegenImpl: 'mix',
   sideEffects: false,
 });
 
@@ -905,7 +894,7 @@ export const modf: ModfOverload = dualImpl<typeof cpuModf>({
   },
   normalImpl:
     'CPU implementation for modf not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [value]) => stitch`modf(${value})`,
+  codegenImpl: 'modf',
   sideEffects: false,
 });
 
@@ -917,7 +906,7 @@ export const normalize = dualImpl({
     const len = length(v);
     return generalizeFn((e) => e / len, [v]);
   },
-  codegenImpl: (_ctx, [value]) => stitch`normalize(${value})`,
+  codegenImpl: 'normalize',
   sideEffects: false,
 });
 
@@ -933,7 +922,7 @@ export const pow = dualImpl({
   name: 'pow',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: powCpu,
-  codegenImpl: (_ctx, [lhs, rhs]) => stitch`pow(${lhs}, ${rhs})`,
+  codegenImpl: 'pow',
   sideEffects: false,
 });
 
@@ -941,44 +930,43 @@ export const powOperator = dualImpl({
   name: 'pow',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: powCpu,
-  codegenImpl: (ctx, [lhs, rhs], returnType) => {
-    const call = (name: string, ...args: Snippet[]) =>
-      snip(
-        ctx.gen.emitCall(name, [], args),
-        returnType,
-        'runtime',
-        args.some((a) => a.possibleSideEffects),
-      );
+  codegenImpl: (ctx, [lhs, rhs], returnType): wgsir.Expr => {
+    const type = typeNodeOf(returnType);
+    const call = (name: string, ...args: wgsir.Expr[]): wgsir.Expr => [
+      wgsir.builtinCallKind,
+      type,
+      name,
+      args,
+    ];
 
     const exponent = (asComptime(rhs)?.value ?? NaN) as number | AnyFloatVecInstance;
     const k =
       isVecInstance(exponent) && exponent.every((e) => e === exponent[0]) ? exponent[0] : exponent;
-    if (typeof k !== 'number' || !Number.isInteger(k)) {
-      return ctx.gen.emitCall('pow', [], [lhs, rhs]);
-    }
-    if (lhs.possibleSideEffects) {
-      // The forms below repeat or drop the base, so only these evaluate it exactly once
-      return ctx.gen.emitCall('pow', [], [k % 2 === 0 ? call('abs', lhs) : lhs, rhs]);
-    }
-    if (k === 0) {
-      return ctx.resolveSnippet(
+    if (k === 0 && !lhs.possibleSideEffects) {
+      return exprOf(
+        ctx,
         withValue(
           generalizeFn(() => 1, [exponent]),
           rhs,
         ),
-      ).value;
+      );
+    }
+    const base = exprOf(ctx, lhs);
+    if (typeof k !== 'number' || !Number.isInteger(k)) {
+      return call('pow', base, exprOf(ctx, rhs));
+    }
+    if (lhs.possibleSideEffects) {
+      // The forms below repeat or drop the base, so only these evaluate it exactly once
+      return call('pow', k % 2 === 0 ? call('abs', base) : base, exprOf(ctx, rhs));
     }
     if (k === 1) {
-      return ctx.resolveSnippet(lhs).value;
+      return base;
     }
     if (k === 2) {
-      return ctx.gen.emitBinaryOp(lhs, '*', lhs);
+      return [wgsir.binaryKind, type, '*', base, base];
     }
-    const magnitude = call('pow', call('abs', lhs), rhs);
-    if (k % 2 === 0) {
-      return magnitude.value;
-    }
-    return ctx.gen.emitBinaryOp(call('sign', lhs), '*', magnitude);
+    const magnitude = call('pow', call('abs', base), exprOf(ctx, rhs));
+    return k % 2 === 0 ? magnitude : [wgsir.binaryKind, type, '*', call('sign', base), magnitude];
   },
   sideEffects: false,
 });
@@ -1001,7 +989,7 @@ export const quantizeToF16 = dualImpl<typeof cpuQuantizeToF16>({
   },
   normalImpl:
     'CPU implementation for quantizeToF16 not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [value]) => stitch`quantizeToF16(${value})`,
+  codegenImpl: 'quantizeToF16',
   sideEffects: false,
 });
 
@@ -1021,7 +1009,7 @@ export const radians = dualImpl({
   name: 'radians',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuRadians,
-  codegenImpl: (_ctx, [value]) => stitch`radians(${value})`,
+  codegenImpl: 'radians',
   sideEffects: false,
 });
 
@@ -1042,7 +1030,7 @@ export const reflect = dualImpl({
     assertEqualKinds(e1, e2);
     return sub(e1, mul(2 * dot(e2, e1), e2));
   },
-  codegenImpl: (_ctx, [e1, e2]) => stitch`reflect(${e1}, ${e2})`,
+  codegenImpl: 'reflect',
   sideEffects: false,
 });
 
@@ -1050,7 +1038,7 @@ export const refract = dualImpl<<T extends AnyFloatVecInstance>(e1: T, e2: T, e3
   name: 'refract',
   normalImpl:
     'CPU implementation for refract not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [e1, e2, e3]) => stitch`refract(${e1}, ${e2}, ${e3})`,
+  codegenImpl: 'refract',
   signature: (e1, e2, _e3) => ({
     argTypes: [e1, e2, isHalfPrecisionSchema(e1) ? f16 : f32],
     returnType: e1,
@@ -1068,7 +1056,7 @@ export const reverseBits = dualImpl<typeof cpuReverseBits>({
   signature: unifyRestrictedSignature(anyConcreteInteger),
   normalImpl:
     'CPU implementation for reverseBits not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [value]) => stitch`reverseBits(${value})`,
+  codegenImpl: 'reverseBits',
   sideEffects: false,
 });
 
@@ -1095,7 +1083,7 @@ export const round = dualImpl({
   name: 'round',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuRound,
-  codegenImpl: (_ctx, [value]) => stitch`round(${value})`,
+  codegenImpl: 'round',
   sideEffects: false,
 });
 
@@ -1110,7 +1098,7 @@ export const saturate = dualImpl({
   name: 'saturate',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuSaturate,
-  codegenImpl: (ctx, [value]) => ctx.gen.emitCall('saturate', [], [value]),
+  codegenImpl: 'saturate',
   sideEffects: false,
 });
 
@@ -1132,7 +1120,7 @@ export const sign = dualImpl({
     return { argTypes: [uarg], returnType: uarg };
   },
   normalImpl: cpuSign,
-  codegenImpl: (_ctx, [e]) => stitch`sign(${e})`,
+  codegenImpl: 'sign',
   sideEffects: false,
 });
 
@@ -1147,7 +1135,7 @@ export const sin = dualImpl({
   name: 'sin',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuSin,
-  codegenImpl: (_ctx, [value]) => stitch`sin(${value})`,
+  codegenImpl: 'sin',
   sideEffects: false,
 });
 
@@ -1162,7 +1150,7 @@ export const sinh = dualImpl({
   name: 'sinh',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuSinh,
-  codegenImpl: (_ctx, [value]) => stitch`sinh(${value})`,
+  codegenImpl: 'sinh',
   sideEffects: false,
 });
 
@@ -1178,7 +1166,7 @@ export const smoothstep = dualImpl({
   name: 'smoothstep',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuSmoothstep,
-  codegenImpl: (_ctx, [edge0, edge1, x]) => stitch`smoothstep(${edge0}, ${edge1}, ${x})`,
+  codegenImpl: 'smoothstep',
   sideEffects: false,
 });
 
@@ -1193,7 +1181,7 @@ export const sqrt = dualImpl({
   name: 'sqrt',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuSqrt,
-  codegenImpl: (_ctx, [value]) => stitch`sqrt(${value})`,
+  codegenImpl: 'sqrt',
   sideEffects: false,
 });
 
@@ -1214,7 +1202,7 @@ export const step = dualImpl({
   name: 'step',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuStep,
-  codegenImpl: (_ctx, [edge, x]) => stitch`step(${edge}, ${x})`,
+  codegenImpl: 'step',
   sideEffects: false,
 });
 
@@ -1234,7 +1222,7 @@ export const tan = dualImpl({
   name: 'tan',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuTan,
-  codegenImpl: (_ctx, [value]) => stitch`tan(${value})`,
+  codegenImpl: 'tan',
   sideEffects: false,
 });
 
@@ -1249,7 +1237,7 @@ export const tanh = dualImpl({
   name: 'tanh',
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl: cpuTanh,
-  codegenImpl: (_ctx, [value]) => stitch`tanh(${value})`,
+  codegenImpl: 'tanh',
   sideEffects: false,
 });
 
@@ -1316,7 +1304,7 @@ export const transpose = dualImpl({
   name: 'transpose',
   signature: unaryIdentitySignature,
   normalImpl: cpuTranspose,
-  codegenImpl: (_ctx, [e]) => stitch`transpose(${e})`,
+  codegenImpl: 'transpose',
   sideEffects: false,
 });
 
@@ -1331,7 +1319,7 @@ export const trunc = dualImpl<typeof cpuTrunc>({
   signature: unifyRestrictedSignature(anyFloat),
   normalImpl:
     'CPU implementation for trunc not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  codegenImpl: (_ctx, [value]) => stitch`trunc(${value})`,
+  codegenImpl: 'trunc',
   sideEffects: false,
 });
 
@@ -1357,6 +1345,6 @@ export const intdiv = dualImpl({
     return { argTypes: unified, returnType: unified[0] };
   },
   normalImpl: cpuIntdiv,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '/', rhs),
+  codegenImpl: infix('/'),
   sideEffects: false,
 });

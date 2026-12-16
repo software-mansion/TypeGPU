@@ -42,7 +42,7 @@ The WGSL flattener prints nodes canonically. Generation shapes the IR, it never 
 | --- | --- |
 | `builtinCallKind` | `name(a, b)`, and `bitcast<T>(a)` with `T` being the node's type |
 | `constructKind` | `T(a, b)` |
-| `binaryKind` | `(lhs op rhs)` for arithmetic, comparison, bitwise and shift operators, `lhs op rhs` for `&&` and `\|\|` (same as the old `emitBinaryOp`) |
+| `binaryKind` | `(lhs op rhs)`, including `&&` and `\|\|` (the old generator hardcoded those parentheses) |
 | `unaryKind` | `-(x)`, `!(x)`, `~(x)` |
 | `memberKind`, `swizzleKind` | `obj.name` |
 | `indexKind` | `obj[index]` |

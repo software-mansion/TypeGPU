@@ -1,0 +1,1033 @@
+import {
+  bannedTokens,
+  builtins,
+  sanitizePrimer,
+  templateEnumerants,
+  validateIdentifier,
+} from '../nameUtils.ts';
+import * as wgsir from './index.ts';
+import type { FlattenedDeclaration, FlattenResult, FlattenState, ShaderTarget } from './target.ts';
+
+/**
+ * Flattens an IR module into WGSL.
+ *
+ * The flattener is a demand-driven, depth-first walk from the roots of the module. A global
+ * declaration gets its name the moment the walk first reaches it, gets flattened completely (so
+ * that its own dependencies are emitted first), and is then pushed to the output. This is the
+ * order in which the single-pass generator used to hand out names and emit declarations, and
+ * the generated code has to stay byte-identical to what it produced.
+ */
+export function flattenWgsl(module: wgsir.Module, state: FlattenState): FlattenResult {
+  const flattener = new WgslFlattener(state, module.enables.includes('f16'));
+
+  for (const root of module.roots) {
+    flattener.nameOf(root);
+  }
+  const template = module.template ? flattener.raw(module.template) : '';
+
+  const declarations = flattener.declarations;
+  let code = '';
+  for (let i = 0; i < declarations.length; i++) {
+    code += `${i === 0 ? '' : '\n\n'}${(declarations[i] as FlattenedDeclaration).code}`;
+  }
+  // The template follows the declarations without a separator, it brings its own whitespace
+  code += template;
+
+  if (module.enables.length > 0) {
+    let enables = '';
+    for (const extension of module.enables) {
+      enables += `enable ${extension};\n`;
+    }
+    code = `${enables}\n${code}`;
+  }
+
+  return { code, declarations };
+}
+
+export const wgslTarget: ShaderTarget = {
+  languageKey: 'wgsl',
+  flatten: flattenWgsl,
+};
+
+/**
+ * Spells out a type for error messages. Unlike flattening, it doesn't need any state: structs
+ * print their name hint, and types that can't be spelled out in WGSL still get a readable name.
+ */
+export function stringifyType(type: wgsir.TypeNode): string {
+  return typeName(type, undefined);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Spelling of types and literals
+// ---------------------------------------------------------------------------------------------
+
+const INDENTS: string[] = [''];
+
+function indent(depth: number): string {
+  for (let i = INDENTS.length; i <= depth; i++) {
+    INDENTS.push(`${INDENTS[i - 1]}  `);
+  }
+  return INDENTS[depth] as string;
+}
+
+const sampledTextureNames = [
+  'texture_1d',
+  'texture_2d',
+  'texture_2d_array',
+  'texture_3d',
+  'texture_cube',
+  'texture_cube_array',
+  'texture_multisampled_2d',
+];
+
+const storageTextureNames = [
+  'texture_storage_1d',
+  'texture_storage_2d',
+  'texture_storage_2d_array',
+  'texture_storage_3d',
+];
+
+const matrixSizes = ['2x2', '2x3', '2x4', '3x2', '3x3', '3x4', '4x2', '4x3', '4x4'];
+
+function scalarName(type: wgsir.TypeNode): string {
+  switch (type) {
+    case wgsir.f32:
+      return 'f32';
+    case wgsir.i32:
+      return 'i32';
+    case wgsir.u32:
+      return 'u32';
+    case wgsir.f16:
+      return 'f16';
+    case wgsir.bool:
+      return 'bool';
+  }
+  return typeName(type, undefined);
+}
+
+/** The suffix of vector and matrix shorthands (`vec3f`, `mat2x2h`) */
+function shorthandSuffix(scalar: wgsir.TypeNode | undefined): string {
+  switch (scalar) {
+    case wgsir.f32:
+      return 'f';
+    case wgsir.f16:
+      return 'h';
+    case wgsir.i32:
+      return 'i';
+    case wgsir.u32:
+      return 'u';
+    case undefined:
+      // Abstract, only valid in constructor position (`vec3(1, 2, 3)`)
+      return '';
+  }
+  return `<${scalarName(scalar)}>`;
+}
+
+/**
+ * @param fl The flattener to name (and emit) structs with, or `undefined` for a stateless
+ *   spelling meant for humans.
+ */
+function typeName(type: wgsir.TypeNode, fl: WgslFlattener | undefined): string {
+  if (typeof type === 'number') {
+    switch (type) {
+      case wgsir.f32:
+        return 'f32';
+      case wgsir.i32:
+        return 'i32';
+      case wgsir.u32:
+        return 'u32';
+      case wgsir.f16:
+        return 'f16';
+      case wgsir.bool:
+        return 'bool';
+      case wgsir.abstractInt:
+      case wgsir.abstractFloat:
+      case wgsir.voidType: {
+        const name =
+          type === wgsir.abstractInt
+            ? 'abstractInt'
+            : type === wgsir.abstractFloat
+              ? 'abstractFloat'
+              : 'void';
+        if (fl) {
+          throw new Error(`${name} has no representation in WGSL`);
+        }
+        return name;
+      }
+      case wgsir.textureDepth2d:
+        return 'texture_depth_2d';
+      case wgsir.textureDepth2dArray:
+        return 'texture_depth_2d_array';
+      case wgsir.textureDepthCube:
+        return 'texture_depth_cube';
+      case wgsir.textureDepthCubeArray:
+        return 'texture_depth_cube_array';
+      case wgsir.textureDepthMultisampled2d:
+        return 'texture_depth_multisampled_2d';
+      case wgsir.textureExternal:
+        return 'texture_external';
+      case wgsir.sampler:
+        return 'sampler';
+      case wgsir.samplerComparison:
+        return 'sampler_comparison';
+    }
+    throw new Error(`Unknown type node: ${type}`);
+  }
+
+  const kind = type[0];
+  switch (kind) {
+    case wgsir.vec2Kind:
+    case wgsir.vec3Kind:
+    case wgsir.vec4Kind:
+      return `vec${kind - wgsir.vec2Kind + 2}${shorthandSuffix(type[1])}`;
+    case wgsir.structKind:
+      return fl ? fl.nameOf(type) : (type[1] ?? '<unnamed>');
+    case wgsir.arrayKind: {
+      const element = typeName(type[1], fl);
+      return type[2] === 0 ? `array<${element}>` : `array<${element}, ${type[2]}>`;
+    }
+    case wgsir.arrayExprKind: {
+      const element = typeName(type[1], fl);
+      return `array<${element}, ${fl ? fl.expr(type[2]) : describeExpr(type[2])}>`;
+    }
+    case wgsir.atomicKind:
+      return `atomic<${typeName(type[1], fl)}>`;
+    case wgsir.ptrKind:
+      // The access mode is only spelled out for storage pointers, the others have a fixed one
+      return type[1] === 'storage'
+        ? `ptr<storage, ${typeName(type[2], fl)}, ${type[3]}>`
+        : `ptr<${type[1]}, ${typeName(type[2], fl)}>`;
+    case wgsir.externalNameKind:
+      return type[1];
+    case wgsir.intrinsicTypeKind: {
+      const inner = typeName(type[1], undefined);
+      if (fl) {
+        throw new Error(
+          `The type '${inner}' cannot be spelled out in WGSL, it can only be inferred (e.g. 'let r = frexp(x);')`,
+        );
+      }
+      return inner;
+    }
+    case wgsir.bufferKind: {
+      const byteSize = type[1];
+      if (fl && byteSize % 4 !== 0 && !fl.hasF16) {
+        throw new Error(
+          `d.buffer(${byteSize}) needs the 'f16' extension, without it buffer sizes have to be a multiple of 4.`,
+        );
+      }
+      return byteSize === 0 ? 'buffer' : `buffer<${byteSize}>`;
+    }
+    case wgsir.textureStorage1dKind:
+    case wgsir.textureStorage2dKind:
+    case wgsir.textureStorage2dArrayKind:
+    case wgsir.textureStorage3dKind:
+      return `${storageTextureNames[kind - wgsir.textureStorage1dKind]}<${type[1]}, ${type[2]}>`;
+  }
+
+  if (kind >= wgsir.mat2x2Kind && kind <= wgsir.mat4x4Kind) {
+    return `mat${matrixSizes[kind - wgsir.mat2x2Kind]}${shorthandSuffix(type[1])}`;
+  }
+  if (kind >= wgsir.texture1dKind && kind <= wgsir.textureMultisampled2dKind) {
+    return `${sampledTextureNames[kind - wgsir.texture1dKind]}<${scalarName(type[1] as wgsir.TypeNode)}>`;
+  }
+  throw new Error(`Unknown type node: ${kind}`);
+}
+
+/** A stateless description of an expression for error messages, e.g. the count of an array */
+function describeExpr(expr: wgsir.Expr): string {
+  if (expr[0] === wgsir.literalKind) {
+    return literal(expr[1], expr[2]);
+  }
+  if (expr[0] === wgsir.externalValueKind) {
+    return expr[2][1];
+  }
+  if (wgsir.isValueDecl(expr)) {
+    return expr[2] ?? '<unnamed>';
+  }
+  return '...';
+}
+
+/** Same spelling as the single-pass generator used (`1f`, `2u`, `3i`, `1.5`, `1e-7f`, `true`) */
+function literal(type: wgsir.TypeNode, value: number | boolean): string {
+  if (typeof value === 'boolean') {
+    return value ? 'true' : 'false';
+  }
+
+  if (!Number.isFinite(value)) {
+    throw new Error(
+      `Value '${value}' (${stringifyType(type)}) cannot be resolved due to WGSL's Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). This value might be a result of a comptime-evaluated operation.`,
+    );
+  }
+
+  switch (type) {
+    case wgsir.abstractInt:
+      return `${value}`;
+    case wgsir.u32:
+      return `${value}u`;
+    case wgsir.i32:
+      return `${value}i`;
+  }
+
+  // Picking the shorter of the two spellings
+  const exp = value.toExponential();
+  const decimal =
+    type === wgsir.abstractFloat && Number.isInteger(value) ? `${value}.` : `${value}`;
+  const base = exp.length < decimal.length ? exp : decimal;
+
+  switch (type) {
+    case wgsir.f32:
+      return `${base}f`;
+    case wgsir.f16:
+      return `${base}h`;
+  }
+  return base;
+}
+
+function attributes(attribs: readonly wgsir.AttributeNode[], fl: WgslFlattener): string {
+  let result = '';
+  for (const attrib of attribs) {
+    if (typeof attrib === 'number') {
+      switch (attrib) {
+        case wgsir.invariant:
+          result += '@invariant ';
+          break;
+        case wgsir.vertex:
+          result += '@vertex ';
+          break;
+        case wgsir.fragment:
+          result += '@fragment ';
+          break;
+        case wgsir.compute:
+          result += '@compute ';
+          break;
+        default:
+          throw new Error(`Unknown attribute node: ${attrib}`);
+      }
+      continue;
+    }
+
+    switch (attrib[0]) {
+      case wgsir.alignKind:
+        result += `@align(${attrib[1]}) `;
+        break;
+      case wgsir.sizeKind:
+        result += `@size(${attrib[1]}) `;
+        break;
+      case wgsir.locationKind:
+        result += `@location(${attrib[1]}) `;
+        break;
+      case wgsir.interpolateKind:
+        result +=
+          attrib[2] === undefined
+            ? `@interpolate(${attrib[1]}) `
+            : `@interpolate(${attrib[1]}, ${attrib[2]}) `;
+        break;
+      case wgsir.builtinKind:
+        result += `@builtin(${attrib[1]}) `;
+        break;
+      case wgsir.groupKind:
+        if (attrib[1] < 0) {
+          throw new Error('Internal error, the bind group index was never assigned.');
+        }
+        result += `@group(${attrib[1]}) `;
+        break;
+      case wgsir.bindingKind:
+        result += `@binding(${attrib[1]}) `;
+        break;
+      case wgsir.workgroupSizeKind:
+        result +=
+          attrib[2] === undefined
+            ? `@workgroup_size(${attrib[1]}) `
+            : attrib[3] === undefined
+              ? `@workgroup_size(${attrib[1]}, ${attrib[2]}) `
+              : `@workgroup_size(${attrib[1]}, ${attrib[2]}, ${attrib[3]}) `;
+        break;
+      case wgsir.attributeKind: {
+        const args = attrib[2];
+        if (args.length === 0) {
+          result += `@${attrib[1]} `;
+          break;
+        }
+        let argList = '';
+        for (let i = 0; i < args.length; i++) {
+          const arg = args[i] as wgsir.Expr | string;
+          argList += `${i === 0 ? '' : ', '}${typeof arg === 'string' ? arg : fl.expr(arg)}`;
+        }
+        result += `@${attrib[1]}(${argList}) `;
+        break;
+      }
+      default:
+        throw new Error(`Unknown attribute node: ${(attrib as wgsir.IRNode[])[0]}`);
+    }
+  }
+  return result;
+}
+
+/**
+ * The single-pass generator resolved most expressions on the spot, but references to global
+ * values (and pointers to them) stayed unresolved until the enclosing call, constructor or local
+ * declaration was put together, which named the callee (or the constructed type, or the local)
+ * first. Mirroring that keeps the names, and the order of declarations, the same.
+ */
+function isDeferred(expr: wgsir.Expr): boolean {
+  let node = expr;
+  while (node[0] === wgsir.addressOfKind || node[0] === wgsir.derefKind) {
+    node = node[2] as wgsir.Expr;
+  }
+  const kind = node[0];
+  return (
+    kind === wgsir.globalVarKind || kind === wgsir.globalConstKind || kind === wgsir.overrideKind
+  );
+}
+
+/**
+ * Whether the identifier is a valid ASCII identifier, checked without the regexes of
+ * `validateIdentifier` (the common case). `sanitizePrimer` leaves these as they are.
+ */
+function isPlainIdentifier(id: string): boolean {
+  const length = id.length;
+  if (length === 0) {
+    return false;
+  }
+  for (let i = 0; i < length; i++) {
+    const c = id.charCodeAt(i);
+    const isLetter = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95; // a-z A-Z _
+    if (!isLetter && (i === 0 || c < 48 || c > 57)) {
+      return false;
+    }
+  }
+  // '_' and anything starting with '__' are reserved
+  return !(id.charCodeAt(0) === 95 && (length === 1 || id.charCodeAt(1) === 95));
+}
+
+function isValidIdentifier(id: string): boolean {
+  return isPlainIdentifier(id) || validateIdentifier(id).success;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Flattening
+// ---------------------------------------------------------------------------------------------
+
+class WgslFlattener {
+  readonly declarations: FlattenedDeclaration[] = [];
+  readonly #state: FlattenState;
+  readonly hasF16: boolean;
+
+  /** Global declarations that are being flattened right now, so they're not in `state` yet */
+  readonly #pending = new Map<object, string>();
+  readonly #localNames = new Map<object, string>();
+  /**
+   * Names of the locals in every block that's open, across all functions being flattened
+   * (a function reached from the body of another one is flattened in the middle of it).
+   * Leaving a block truncates the array back to where it was when entering it.
+   */
+  readonly #openLocals: string[] = [];
+  /** Where the locals of the innermost function being flattened start in `#openLocals` */
+  #fnStart = 0;
+  /** Suffix counter of the 'random' strategy */
+  #uniqueId = 0;
+
+  constructor(state: FlattenState, hasF16: boolean) {
+    this.#state = state;
+    this.hasF16 = hasF16;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Names
+  // -------------------------------------------------------------------------------------------
+
+  #isTaken(name: string, local: boolean): boolean {
+    if (
+      bannedTokens.has(name) ||
+      builtins.has(name) ||
+      templateEnumerants.has(name) ||
+      this.#state.takenGlobalNames.has(name)
+    ) {
+      return true;
+    }
+    // Locals only clash with the visible locals of their own function, while globals avoid the
+    // locals of every function on the stack, since they might be referenced from any of them.
+    const openLocals = this.#openLocals;
+    return local ? openLocals.lastIndexOf(name) >= this.#fnStart : openLocals.indexOf(name) !== -1;
+  }
+
+  #uniqueName(hint: string | undefined, local: boolean): string {
+    const base = hint !== undefined && isPlainIdentifier(hint) ? hint : sanitizePrimer(hint);
+    if (this.#state.strategy === 'random') {
+      let name = `${base}_${this.#uniqueId++}`;
+      while (this.#isTaken(name, local)) {
+        name = `${base}_${this.#uniqueId++}`;
+      }
+      return name;
+    }
+    let name = base;
+    let index = 0;
+    while (this.#isTaken(name, local)) {
+      name = `${base}_${++index}`;
+    }
+    return name;
+  }
+
+  #nameLocal(decl: wgsir.LocalDecl | wgsir.ParamDecl): string {
+    const hint = decl[2];
+    // Locals keep their hint when they can, even with the 'random' strategy
+    const name =
+      hint !== undefined && isValidIdentifier(hint) && !this.#isTaken(hint, true)
+        ? hint
+        : this.#uniqueName(hint, true);
+    this.#openLocals.push(name);
+    this.#localNames.set(decl, name);
+    return name;
+  }
+
+  #nameGlobal(hint: string | undefined): string {
+    const name = this.#uniqueName(hint, false);
+    this.#state.takenGlobalNames.add(name);
+    return name;
+  }
+
+  /**
+   * The name of a global declaration, emitting the declaration first if it hasn't been yet.
+   * Declarations without a name of their own (raw declarations that don't reference themselves)
+   * return ''.
+   */
+  nameOf(decl: wgsir.GlobalDecl): string {
+    const emitted = this.#state.names.get(decl);
+    if (emitted !== undefined) {
+      return emitted;
+    }
+    const pending = this.#pending.get(decl);
+    if (pending !== undefined) {
+      return pending;
+    }
+
+    let name: string | undefined;
+    let code: string;
+    switch (decl[0]) {
+      case wgsir.structKind: {
+        name = this.#nameGlobal(decl[1]);
+        this.#pending.set(decl, name);
+        code = `struct ${name} {\n`;
+        for (const member of decl[2]) {
+          code += `  ${attributes(member[2], this)}${member[0]}: ${typeName(member[1], this)},\n`;
+        }
+        code += '}';
+        break;
+      }
+      case wgsir.fnKind: {
+        name = this.#nameGlobal(decl[2]);
+        this.#pending.set(decl, name);
+        code = this.#fn(decl, name);
+        break;
+      }
+      case wgsir.rawDeclKind: {
+        if (decl[3].includes(decl)) {
+          name = this.#nameGlobal(decl[2]);
+          this.#pending.set(decl, name);
+        } else {
+          this.#pending.set(decl, '');
+        }
+        code = this.raw(decl[3]);
+        break;
+      }
+      case wgsir.globalVarKind: {
+        name = this.#nameGlobal(decl[2]);
+        this.#pending.set(decl, name);
+        const addressSpace = decl[3];
+        code = attributes(decl[6], this);
+        if (addressSpace === undefined || addressSpace === 'handle') {
+          code += 'var ';
+        } else if (decl[4] !== undefined && addressSpace === 'storage') {
+          code += `var<storage, ${decl[4]}> `;
+        } else {
+          code += `var<${addressSpace}> `;
+        }
+        code += `${name}: ${typeName(decl[1], this)}`;
+        code += decl[5] === undefined ? ';' : ` = ${this.expr(decl[5])};`;
+        break;
+      }
+      case wgsir.globalConstKind: {
+        name = this.#nameGlobal(decl[2]);
+        this.#pending.set(decl, name);
+        const type = decl[1];
+        const init = this.expr(decl[3]);
+        // Abstract constants (e.g. `const N = 4;` in parsed WGSL) can't have their type spelled out
+        code =
+          type === wgsir.abstractInt || type === wgsir.abstractFloat
+            ? `const ${name} = ${init};`
+            : `const ${name}: ${typeName(type, this)} = ${init};`;
+        break;
+      }
+      case wgsir.overrideKind: {
+        name = this.#nameGlobal(decl[2]);
+        this.#pending.set(decl, name);
+        code = `${attributes(decl[4], this)}override ${name}: ${typeName(decl[1], this)}`;
+        code += decl[3] === undefined ? ';' : ` = ${this.expr(decl[3])};`;
+        break;
+      }
+      case wgsir.aliasKind: {
+        name = this.#nameGlobal(decl[2]);
+        this.#pending.set(decl, name);
+        code = `alias ${name} = ${typeName(decl[1], this)};`;
+        break;
+      }
+      case wgsir.constAssertKind:
+        this.#pending.set(decl, '');
+        code = `const_assert ${this.expr(decl[1])};`;
+        break;
+      case wgsir.directiveKind:
+        code =
+          decl[1] === 'diagnostic'
+            ? `diagnostic(${decl[2].join(', ')});`
+            : `${decl[1]} ${decl[2].join(', ')};`;
+        break;
+      default:
+        throw new Error(`Not a global declaration: ${(decl as wgsir.IRNode[])[0]}`);
+    }
+
+    this.#pending.delete(decl);
+    this.#state.names.set(decl, name ?? '');
+    this.declarations.push({ name, code });
+    return name ?? '';
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Functions and statements
+  // -------------------------------------------------------------------------------------------
+
+  #fn(decl: wgsir.FnDecl, name: string): string {
+    const openLocals = this.#openLocals;
+    const prevFnStart = this.#fnStart;
+    this.#fnStart = openLocals.length;
+
+    // Same order as the single-pass generator: parameter names, the body, parameter types,
+    // and the return type last (it used to be inferred from the body).
+    const params = decl[3];
+    for (const param of params) {
+      this.#nameLocal(param);
+    }
+
+    const statements = decl[4][1];
+    let body = '';
+    for (let i = 0; i < statements.length; i++) {
+      const statement = statements[i] as wgsir.Stmt;
+      // A trailing `return;` in the function body is redundant
+      if (
+        i === statements.length - 1 &&
+        typeof statement === 'object' &&
+        statement[0] === wgsir.returnKind &&
+        statement[1] === undefined
+      ) {
+        break;
+      }
+      const line = this.#stmt(statement, 1);
+      if (line !== '') {
+        body += `${line}\n`;
+      }
+    }
+
+    let paramList = '';
+    for (let i = 0; i < params.length; i++) {
+      const param = params[i] as wgsir.ParamDecl;
+      paramList += `${i === 0 ? '' : ', '}${attributes(param[3], this)}${this.#localNames.get(param)}: ${typeName(param[1], this)}`;
+    }
+
+    const returnType = decl[1];
+    const head =
+      returnType === wgsir.voidType
+        ? `(${paramList}) `
+        : `(${paramList}) -> ${attributes(decl[6], this)}${typeName(returnType, this)} `;
+
+    openLocals.length = this.#fnStart;
+    this.#fnStart = prevFnStart;
+    return `${attributes(decl[5], this)}fn ${name}${head}${body === '' ? '{}' : `{\n${body}}`}`;
+  }
+
+  /** `{ ... }` at the given depth, or '' if the block is empty */
+  #block(block: wgsir.BlockNode, depth: number): string {
+    const mark = this.#openLocals.length;
+    const body = this.#lines(block[1], depth + 1);
+    this.#openLocals.length = mark;
+    return body === '' ? '' : `{\n${body}${indent(depth)}}`;
+  }
+
+  #lines(statements: readonly wgsir.Stmt[], depth: number): string {
+    let body = '';
+    for (const statement of statements) {
+      if (statement === wgsir.blankLineStmt) {
+        body += '\n';
+        continue;
+      }
+      const line = this.#stmt(statement, depth);
+      if (line !== '') {
+        body += `${line}\n`;
+      }
+    }
+    return body;
+  }
+
+  /** A statement without indentation and without the trailing ';', as in a `for` header */
+  #inlineStmt(statement: wgsir.Stmt): string {
+    return this.#stmt(statement, 0).slice(0, -1);
+  }
+
+  /**
+   * The statement indented to `depth`, without a trailing newline. Statements that emit
+   * nothing return ''.
+   */
+  #stmt(statement: wgsir.Stmt, depth: number): string {
+    const pre = indent(depth);
+
+    if (typeof statement === 'number') {
+      switch (statement) {
+        case wgsir.breakStmt:
+          return `${pre}break;`;
+        case wgsir.continueStmt:
+          return `${pre}continue;`;
+        case wgsir.discardStmt:
+          return `${pre}discard;`;
+        case wgsir.blankLineStmt:
+          return '';
+      }
+      throw new Error(`Not a statement: ${statement}`);
+    }
+
+    switch (statement[0]) {
+      case wgsir.letKind:
+      case wgsir.varKind:
+      case wgsir.constKind: {
+        const keyword =
+          statement[0] === wgsir.letKind ? 'let' : statement[0] === wgsir.varKind ? 'var' : 'const';
+        const init = statement[3];
+        if (init === undefined) {
+          const name = this.#nameLocal(statement);
+          return `${pre}${keyword} ${name}: ${typeName(statement[1], this)};`;
+        }
+        if (isDeferred(init)) {
+          const name = this.#nameLocal(statement);
+          return `${pre}${keyword} ${name} = ${this.expr(init)};`;
+        }
+        const initCode = this.expr(init);
+        return `${pre}${keyword} ${this.#nameLocal(statement)} = ${initCode};`;
+      }
+
+      case wgsir.blockKind: {
+        const block = this.#block(statement, depth);
+        return block === '' ? '' : `${pre}${block}`;
+      }
+
+      case wgsir.assignKind: {
+        const lhs = statement[2] === undefined ? '_' : this.expr(statement[2]);
+        return `${pre}${lhs} ${statement[1]} ${this.expr(statement[3])};`;
+      }
+
+      case wgsir.incrementKind:
+        return `${pre}${this.expr(statement[1])}++;`;
+
+      case wgsir.decrementKind:
+        return `${pre}${this.expr(statement[1])}--;`;
+
+      case wgsir.ifKind: {
+        let code = `${pre}if (${this.expr(statement[1])}) ${this.#block(statement[2], depth) || '{}'}`;
+        const otherwise = statement[3];
+        if (otherwise !== undefined) {
+          // The generator nests the `if` of a JS `else if` in a block, since that's how it was
+          // always printed, so only parsed WGSL gets here with an `if`.
+          const alternate =
+            otherwise[0] === wgsir.ifKind
+              ? this.#stmt(otherwise, depth).slice(pre.length)
+              : this.#block(otherwise, depth);
+          // An empty `else` is left out
+          if (alternate !== '') {
+            code += `\n${pre}else ${alternate}`;
+          }
+        }
+        return code;
+      }
+
+      case wgsir.forKind: {
+        // The init statement is scoped to the loop
+        const mark = this.#openLocals.length;
+        const init = statement[1] === undefined ? '' : this.#inlineStmt(statement[1]);
+        const condition = statement[2] === undefined ? '' : this.expr(statement[2]);
+        const update = statement[3] === undefined ? '' : this.#inlineStmt(statement[3]);
+        const body = this.#block(statement[4], depth);
+        this.#openLocals.length = mark;
+        return `${pre}for (${init}; ${condition}; ${update}) ${body || '{}'}`;
+      }
+
+      case wgsir.whileKind: {
+        const condition = this.expr(statement[1]);
+        return `${pre}while (${condition}) ${this.#block(statement[2], depth) || '{}'}`;
+      }
+
+      case wgsir.loopKind: {
+        // The continuing block sees the locals of the body
+        const mark = this.#openLocals.length;
+        let body = this.#lines(statement[1][1], depth + 1);
+        if (statement[2] !== undefined) {
+          const continuing = this.#block(statement[2], depth + 1);
+          body += `${indent(depth + 1)}continuing ${continuing || '{}'}\n`;
+        }
+        this.#openLocals.length = mark;
+        return body === '' ? `${pre}loop {}` : `${pre}loop {\n${body}${pre}}`;
+      }
+
+      case wgsir.switchKind:
+        return this.#switch(statement, depth);
+
+      case wgsir.returnKind:
+        return statement[1] === undefined
+          ? `${pre}return;`
+          : `${pre}return ${this.expr(statement[1])};`;
+
+      case wgsir.breakIfKind:
+        return `${pre}break if ${this.expr(statement[1])};`;
+
+      case wgsir.constAssertKind:
+        return `${pre}const_assert ${this.expr(statement[1])};`;
+
+      case wgsir.attributedStmtKind: {
+        const inner = this.#stmt(statement[2], depth);
+        return inner === ''
+          ? ''
+          : `${pre}${attributes(statement[1], this)}${inner.slice(pre.length)}`;
+      }
+
+      case wgsir.commentKind:
+        return `${pre}// ${statement[1]}`;
+
+      case wgsir.useKind:
+        this.nameOf(statement[1]);
+        return '';
+
+      case wgsir.rawStmtKind:
+        return `${pre}${this.raw(statement[1])}`;
+
+      case wgsir.callKind:
+      case wgsir.builtinCallKind:
+      case wgsir.rawExprKind: {
+        const code = this.expr(statement);
+        return code === '' ? '' : `${pre}${code};`;
+      }
+    }
+
+    throw new Error(`Not a statement: ${(statement as wgsir.IRNode[])[0]}`);
+  }
+
+  #switch(statement: wgsir.SwitchNode, depth: number): string {
+    const pre = indent(depth);
+    const casePre = indent(depth + 1);
+    const selector = statement[1];
+    const clauses = statement[2];
+
+    // The single-pass generator resolved deferred values last (see `isDeferred`): case
+    // selectors after all of the case bodies, and the switch selector after that.
+    const selectorCode = isDeferred(selector) ? undefined : this.expr(selector);
+
+    const tests: (string | undefined)[] = [];
+    let hasDefault = false;
+    for (const [caseSelectors] of clauses) {
+      for (const caseSelector of caseSelectors) {
+        if (caseSelector === undefined) {
+          hasDefault = true;
+          tests.push('default');
+        } else {
+          tests.push(isDeferred(caseSelector) ? undefined : this.expr(caseSelector));
+        }
+      }
+    }
+
+    const bodies: string[] = [];
+    for (const [, block] of clauses) {
+      const mark = this.#openLocals.length;
+      const statements = block[1];
+      // WGSL cases don't fall through, so a trailing `break;` is redundant
+      const end =
+        statements[statements.length - 1] === wgsir.breakStmt
+          ? statements.length - 1
+          : statements.length;
+      let body = '';
+      for (let i = 0; i < end; i++) {
+        body += `${i === 0 ? '' : '\n'}${this.#stmt(statements[i] as wgsir.Stmt, depth + 2)}`;
+      }
+      bodies.push(body);
+      this.#openLocals.length = mark;
+    }
+
+    let code = '';
+    let testIdx = 0;
+    for (let i = 0; i < clauses.length; i++) {
+      let testList = '';
+      for (const caseSelector of (clauses[i] as wgsir.SwitchClause)[0]) {
+        const test =
+          tests[testIdx++] ?? this.expr(caseSelector as wgsir.Expr /* deferred, never default */);
+        testList += testList === '' ? test : `, ${test}`;
+      }
+      code += `${i === 0 ? '' : '\n'}${casePre}case ${testList}: {\n${bodies[i]}\n${casePre}}`;
+    }
+    if (!hasDefault) {
+      // WGSL requires a default clause
+      code += `${code === '' ? '' : '\n'}${casePre}case default: {\n\n${casePre}}`;
+    }
+
+    return `${pre}switch ${selectorCode ?? this.expr(selector)} {\n${code}\n${pre}}`;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Expressions
+  // -------------------------------------------------------------------------------------------
+
+  expr(expr: wgsir.Expr): string {
+    switch (expr[0]) {
+      case wgsir.literalKind:
+        return literal(expr[1], expr[2]);
+
+      case wgsir.constructKind:
+        return this.#withArgs(expr[1], expr[2]);
+
+      case wgsir.unaryKind:
+        return `${expr[2]}(${this.expr(expr[3])})`;
+
+      case wgsir.binaryKind: {
+        const op = expr[2];
+        const lhs = this.expr(expr[3]);
+        const rhs = this.expr(expr[4]);
+        return expr[5] === true ? `${lhs} ${op} ${rhs}` : `(${lhs} ${op} ${rhs})`;
+      }
+
+      case wgsir.callKind:
+        return this.#withArgs(expr[2], expr[3]);
+
+      case wgsir.builtinCallKind: {
+        const name = expr[2] === 'bitcast' ? `bitcast<${typeName(expr[1], this)}>` : expr[2];
+        return `${name}(${this.#list(expr[3])})`;
+      }
+
+      case wgsir.memberKind:
+      case wgsir.swizzleKind:
+        return `${this.expr(expr[2])}.${expr[3]}`;
+
+      case wgsir.indexKind: {
+        const object = this.expr(expr[2]);
+        return `${object}[${this.expr(expr[3])}]`;
+      }
+
+      case wgsir.addressOfKind:
+        return `(&${this.expr(expr[2])})`;
+
+      case wgsir.derefKind:
+        return `(*${this.expr(expr[2])})`;
+
+      case wgsir.rawExprKind:
+        return this.raw(expr[2]);
+
+      case wgsir.externalValueKind:
+        return expr[2][1];
+
+      case wgsir.letKind:
+      case wgsir.varKind:
+      case wgsir.constKind:
+      case wgsir.paramKind: {
+        const name = this.#localNames.get(expr);
+        if (name === undefined) {
+          throw new Error(
+            `Internal error, '${expr[2] ?? '<unnamed>'}' is referenced before its declaration.`,
+          );
+        }
+        return name;
+      }
+
+      case wgsir.globalVarKind:
+      case wgsir.globalConstKind:
+      case wgsir.overrideKind:
+        return this.nameOf(expr);
+    }
+
+    throw new Error(`Not an expression: ${(expr as wgsir.IRNode[])[0]}`);
+  }
+
+  #list(exprs: readonly wgsir.Expr[]): string {
+    let result = '';
+    for (let i = 0; i < exprs.length; i++) {
+      result +=
+        i === 0 ? this.expr(exprs[i] as wgsir.Expr) : `, ${this.expr(exprs[i] as wgsir.Expr)}`;
+    }
+    return result;
+  }
+
+  /** The callee (or constructed type) of a call, after the arguments that aren't deferred */
+  #head(head: wgsir.CallNode[2] | wgsir.TypeNode): string {
+    if (typeof head === 'object') {
+      if (head[0] === wgsir.fnKind || head[0] === wgsir.rawDeclKind) {
+        return this.nameOf(head as wgsir.FnDecl | wgsir.RawDecl);
+      }
+      if (head[0] === wgsir.externalNameKind) {
+        return head[1] as string;
+      }
+    }
+    return typeName(head as wgsir.TypeNode, this);
+  }
+
+  /** `head(args)`, see `isDeferred` for the order */
+  #withArgs(head: wgsir.CallNode[2] | wgsir.TypeNode, args: readonly wgsir.Expr[]): string {
+    let deferred = false;
+    for (const arg of args) {
+      if (isDeferred(arg)) {
+        deferred = true;
+        break;
+      }
+    }
+
+    if (!deferred) {
+      const list = this.#list(args);
+      return `${this.#head(head)}(${list})`;
+    }
+
+    const codes: string[] = [];
+    for (const arg of args) {
+      codes.push(isDeferred(arg) ? '' : this.expr(arg));
+    }
+    const headCode = this.#head(head);
+    for (let i = 0; i < args.length; i++) {
+      if (isDeferred(args[i] as wgsir.Expr)) {
+        codes[i] = this.expr(args[i] as wgsir.Expr);
+      }
+    }
+    return `${headCode}(${codes.join(', ')})`;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Raw code
+  // -------------------------------------------------------------------------------------------
+
+  /**
+   * Text parts are copied as is, nodes are flattened in place: types as their names, global
+   * declarations as their names (emitted on demand), statements without indentation and without
+   * the trailing ';' (like the header of a `for` loop).
+   */
+  raw(parts: wgsir.RawParts): string {
+    let result = '';
+    for (const part of parts) {
+      if (typeof part === 'string') {
+        result += part;
+        continue;
+      }
+
+      const kind = typeof part === 'number' ? part : part[0];
+      if (kind < wgsir.TAG_ATTRIBUTE) {
+        result += typeName(part as wgsir.TypeNode, this);
+      } else if (kind < wgsir.TAG_STMT) {
+        result += this.expr(part as wgsir.Expr);
+      } else if (kind < wgsir.TAG_DECL) {
+        result += this.#inlineStmt(part as wgsir.Stmt);
+      } else if (kind <= wgsir.paramKind) {
+        // Locals in statement position would be declarations, here they're references
+        result += this.expr(part as wgsir.LocalDecl);
+      } else {
+        result += this.nameOf(part as wgsir.GlobalDecl);
+      }
+    }
+    return result;
+  }
+}

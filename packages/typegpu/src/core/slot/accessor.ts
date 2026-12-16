@@ -1,6 +1,6 @@
 import { type AnyData, isData, undecorate } from '../../data/dataTypes.ts';
 import { schemaCallWrapper } from '../../data/schemaCallWrapper.ts';
-import { isSnippet, type Origin, snip, type Snippet } from '../../data/snippet.ts';
+import { isSnippet, type Origin, rsnip, snip, type Snippet } from '../../data/snippet.ts';
 import { schemasEqualStructurally } from '../../data/schemasEqual.ts';
 import { arrayOf } from '../../data/array.ts';
 import { UnknownData } from '../../data/dataTypes.ts';
@@ -20,6 +20,7 @@ import {
 } from '../../shared/symbols.ts';
 import type { UnwrapRuntimeConstructor } from '../../tgpuBindGroupLayout.ts';
 import { getOwnSnippet, isGPUCallable, NormalState, type SelfResolvable } from '../../types.ts';
+import { callNode } from '../function/fnCore.ts';
 import { isTgpuFn } from '../function/tgpuFn.ts';
 import { getGpuValueRecursively } from '../valueProxyUtils.ts';
 import { slot } from './slot.ts';
@@ -178,9 +179,7 @@ function createUnvalidatedAccessorSnippet(accessor: AccessorBase<BaseData, unkno
 
   if (isTgpuFn(value) || hasTinyestMetadata(value)) {
     const fn = ctx.resolve(value);
-    return ctx.withResetIndentLevel(() =>
-      snip(`${fn.value}()`, fn.dataType, /* origin */ 'runtime', fn.possibleSideEffects),
-    );
+    return rsnip(callNode(ctx, value, []), fn.dataType, /* origin */ 'runtime', fn.possibleSideEffects);
   }
 
   ctx.pushMode(new NormalState());

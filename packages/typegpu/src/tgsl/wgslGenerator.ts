@@ -1,19 +1,24 @@
 import * as tinyest from 'tinyest';
-import { stitch } from '../core/resolve/stitch.ts';
 import { arrayOf } from '../data/array.ts';
 import { isWgslBuffer, type WgslBuffer } from '../data/buffer.ts';
-import { type AnyData, UnknownData, undecorate, unptr } from '../data/dataTypes.ts';
+import { UnknownData, undecorate, unptr } from '../data/dataTypes.ts';
 import { bool, i32, u32 } from '../data/numeric.ts';
 import { vec2u, vec3u, vec4u } from '../data/vector.ts';
 import {
   fallthroughCopyOrigin,
   isMutableOrigin,
+  isResolved,
   isStoredInMemory,
   type Origin,
   type ResolvedSnippet,
+  rsnip,
   snip,
   type Snippet,
 } from '../data/snippet.ts';
+import { attributesOf, typeNodeOf } from '../data/wgsirNode.ts';
+import * as wgsir from '../wgsir/index.ts';
+import { stringifyType } from '../wgsir/flattenWgsl.ts';
+import { builtinCall, construct, exprOf } from './irBuilders.ts';
 import * as wgsl from '../data/wgslTypes.ts';
 import {
   invariant,
@@ -38,7 +43,6 @@ import {
   asComptime,
   isConstant,
   isGPUCallable,
-  type BindableBufferUsage,
   type ResolutionCtx,
 } from '../types.ts';
 import { convertStructValues, convertToCommonType, tryConvertSnippet } from './conversion.ts';
@@ -57,10 +61,8 @@ import type {
   FunctionDefinitionOptions,
   OmittedParam,
   VariableDefinitionOptions,
-  BinaryOperator,
   ResolvedStatement,
 } from './shaderGenerator.ts';
-import { resolveData } from '../core/resolve/resolveData.ts';
 import { createPtrFromOrigin, implicitFrom, ptrFn } from '../data/ptr.ts';
 import { _ref, RefOperator } from '../data/ref.ts';
 import { constant } from '../core/constant/tgpuConstant.ts';
@@ -74,10 +76,8 @@ import * as forOfUtils from './forOfUtils.ts';
 import { isTgpuRange } from '../std/range.ts';
 import { stringifyNode, stringifyObjectProperty } from '../shared/tseynit.ts';
 import { getSourceNode, setSourceNode, stringifySnippet } from './stringifySnippet.ts';
-import { getAttributesString } from '../data/attributes.ts';
 import { validSelectBranchTypes } from '../std/boolean.ts';
 import { isInfixDispatch } from './infixDispatch.ts';
-import type { VariableScope } from '../core/variable/tgpuVariable.ts';
 import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
 import { TgpuDeclareImpl } from '../core/declare/tgpuDeclare.ts';
@@ -85,28 +85,6 @@ import { isWgslComparisonSampler, isWgslSampler } from '../data/sampler.ts';
 import { isWgslExternalTexture, isWgslStorageTexture, isWgslTexture } from '../data/texture.ts';
 
 const { NodeTypeCatalog: NODE } = tinyest;
-
-const parenthesizedOps = [
-  '==',
-  '!=',
-  '===',
-  '!==',
-  '<',
-  '<=',
-  '>',
-  '>=',
-  '<<',
-  '>>',
-  '>>>',
-  '+',
-  '-',
-  '*',
-  '/',
-  '%',
-  '|',
-  '^',
-  '&',
-];
 
 const binaryLogicalOps = ['&&', '||', '==', '!=', '===', '!==', '<', '<=', '>', '>='];
 const binaryRelationalOpToStdMap: Record<string, string> = {
@@ -202,8 +180,6 @@ const unaryOpCodeToCodegen = {
       return snip(!knownArg.value, bool, 'constant', false);
     }
 
-    const argStr = ctx.resolveSnippet(argExpr).value;
-
     if (!wgsl.isBool(argExpr.dataType)) {
       throw new WgslTypeError(
         `Unary operator ! requires boolean operand. Got '${stringifySnippet(argExpr)}' of type ${String(argExpr.dataType)}.${
@@ -214,7 +190,12 @@ const unaryOpCodeToCodegen = {
       );
     }
 
-    return snip(`!(${argStr})`, bool, 'runtime', argExpr.possibleSideEffects);
+    return rsnip(
+      [wgsir.unaryKind, wgsir.bool, '!', exprOf(ctx, argExpr)],
+      bool,
+      'runtime',
+      argExpr.possibleSideEffects,
+    );
   },
 } satisfies Partial<Record<tinyest.UnaryOperator, (...args: never[]) => unknown>>;
 
@@ -226,13 +207,17 @@ const binaryOpCodeToCodegen = {
   '**': powOperator[$gpuCallable].bind(powOperator),
 } satisfies Partial<Record<tinyest.BinaryOperator, (...args: never[]) => unknown>>;
 
-const usageToVarTemplateMap: Record<VariableScope | BindableBufferUsage | 'immediate', string> = {
-  private: 'private',
-  workgroup: 'workgroup',
-  uniform: 'uniform',
-  mutable: 'storage, read_write',
-  readonly: 'storage, read',
-  immediate: 'immediate',
+const scopeToAddressSpace: Record<
+  VariableDefinitionOptions['scope'],
+  [wgsir.AddressSpace, wgsir.AccessMode | undefined]
+> = {
+  private: ['private', undefined],
+  workgroup: ['workgroup', undefined],
+  uniform: ['uniform', undefined],
+  mutable: ['storage', 'read_write'],
+  readonly: ['storage', 'read'],
+  immediate: ['immediate', undefined],
+  handle: ['handle', undefined],
 };
 
 /**
@@ -243,8 +228,10 @@ const functionInitialBlockDepth = 2;
 // Used for switch case.
 const switchDefault = snip('default', UnknownData, 'constant');
 
-function schemaWrappingSuggestion(declaration: string, rhs: string, value: unknown): string {
-  if (value === null || value === undefined || typeof value === 'string') {
+function schemaWrappingSuggestion(declaration: string, rhs: string, snippet: Snippet): string {
+  const value = snippet.value;
+  // Wrapping runtime values (IR) in a schema doesn't help
+  if (value === null || value === undefined || typeof value === 'string' || isResolved(snippet)) {
     return '';
   }
 
@@ -315,56 +302,45 @@ export class WgslGenerator implements ShaderGenerator {
         this.ctx.setBlockExternals(externals);
       }
 
-      let body = '';
+      const body: wgsir.Stmt[] = [];
       /**
        * True if any of the statements in the block define variables that would
        * be scoped to the currently generated block. If not, we can safely inline it.
        */
       let definesInNearestScope = false;
       let endsWithControlFlow: ResolvedStatement['endsWithControlFlow'];
-      this.ctx.indent();
       for (const statement of this._omittedParams(omittedParams ?? [])) {
-        if (statement.code.length > 0) {
-          body += `${statement.code}\n`;
-        }
+        body.push(...statement.nodes);
         definesInNearestScope ||= statement.definesInNearestScope ?? false;
       }
       for (const statementNode of statementNodes) {
         const statement = this._statement(statementNode);
-        if (statement.code.length > 0) {
-          body += `${statement.code}\n`;
-        }
+        body.push(...statement.nodes);
         definesInNearestScope ||= statement.definesInNearestScope ?? false;
         if (statement.endsWithControlFlow !== undefined) {
           endsWithControlFlow = statement.endsWithControlFlow;
           break;
         }
       }
-      this.ctx.dedent();
-
-      const willInline = allowInlining && !definesInNearestScope;
 
       // Omitting the 'return;' at the end of the statement list if
       // the 'return;' would be placed in the function body outside
       // of any nested block.
-      if (this.ctx.blockDepth === functionInitialBlockDepth) {
-        body = body.replace(/[ ]*return\s*;\s*$/u, '');
+      if (this.ctx.blockDepth === functionInitialBlockDepth && isBareReturn(body.at(-1))) {
+        body.pop();
       }
 
-      if (body === '') {
-        return { code: '', endsWithControlFlow, definesInNearestScope: false };
+      if (body.length === 0) {
+        return { nodes: [], endsWithControlFlow, definesInNearestScope: false };
       }
 
-      if (willInline) {
-        return {
-          code: this.ctx.getDedented(body.trim()),
-          endsWithControlFlow,
-          definesInNearestScope,
-        };
+      if (allowInlining && !definesInNearestScope) {
+        // Spliced into the enclosing block
+        return { nodes: body, endsWithControlFlow, definesInNearestScope };
       }
 
       return {
-        code: `{\n${body}${this.ctx.pre}}`,
+        nodes: [[wgsir.blockKind, body]],
         endsWithControlFlow,
         // all defines will be scoped to the newly generated block
         definesInNearestScope: false,
@@ -386,13 +362,13 @@ export class WgslGenerator implements ShaderGenerator {
       // No default value, or an explicit `= undefined`
       if (expression === undefined || snippet === undefined || isUndefinedSnippet(snippet)) {
         this.ctx.defineVariable(name, snip(undefined, wgsl.Void, 'constant', false));
-        return { code: '', definesInNearestScope: false };
+        return { nodes: [], definesInNearestScope: false };
       }
 
       if (snippet.dataType === UnknownData || wgsl.isVoid(snippet.dataType)) {
         const exprStr = stringifyNode(expression);
         throw new WgslTypeError(
-          `Default value '${exprStr}' of parameter '${name}' is invalid, cannot determine WGSL type of '${exprStr}'${schemaWrappingSuggestion(name, exprStr, snippet.value)}`,
+          `Default value '${exprStr}' of parameter '${name}' is invalid, cannot determine WGSL type of '${exprStr}'${schemaWrappingSuggestion(name, exprStr, snippet)}`,
         );
       }
 
@@ -402,39 +378,42 @@ export class WgslGenerator implements ShaderGenerator {
     });
   }
 
+  /**
+   * A block statement in the source. If it doesn't define anything, its statements are
+   * spliced into the enclosing block instead.
+   */
   protected _blockStatement(block: tinyest.Block, externalMap?: ExternalMap): ResolvedStatement {
-    const { code, ...properties } = this._block(block, /* allowInlining */ true, externalMap);
-
-    if (code === '') {
-      return { ...properties, code: '' };
-    }
-    return { ...properties, code: `${this.ctx.pre}${code}` };
+    return this._block(block, /* allowInlining */ true, externalMap);
   }
 
-  public refVariable(id: string, dataType: wgsl.StorableData): string {
-    const varName = this.ctx.makeUniqueIdentifier(id, 'block');
+  /**
+   * Declares a `var` holding the value a `d.ref()` was created from, and binds `id` to
+   * a ref of that variable.
+   */
+  public refVariable(id: string, dataType: wgsl.StorableData, init: wgsir.Expr): wgsir.VarDecl {
+    const decl = this._emitVarDecl('var', id, dataType, init) as wgsir.VarDecl;
     const ptrType = ptrFn(dataType);
     const snippet = snip(
-      new RefOperator(snip(varName, dataType, 'function', false), ptrType),
+      new RefOperator(rsnip(decl, dataType, 'function', false), ptrType),
       ptrType,
       'function',
       false,
     );
     this.ctx.defineVariable(id, snippet);
-    return varName;
+    return decl;
   }
 
   /**
-   * Creates a variable declaration string.
-   * `keyword` may be a placeholder filled in later.
+   * Creates a local declaration node. The node doubles as the reference to the variable.
+   * @param nameHint The name of the variable in the JS source
    */
   protected _emitVarDecl(
-    keyword: 'var' | 'let' | 'const' | `#VAR_${number}#`,
-    name: string,
-    _dataType: wgsl.BaseData,
-    rhsStr: string,
-  ): string {
-    return `${this.ctx.pre}${keyword} ${name} = ${rhsStr};`;
+    kind: 'var' | 'let' | 'const',
+    nameHint: string,
+    dataType: wgsl.BaseData,
+    init: wgsir.Expr,
+  ): wgsir.LocalDecl {
+    return [localDeclKinds[kind], typeNodeOf(dataType), nameHint, init];
   }
 
   protected _identifier(id: string): Snippet {
@@ -453,22 +432,26 @@ export class WgslGenerator implements ShaderGenerator {
   protected _emitSwitchStatement(
     discriminantExpr: Snippet,
     groupedCaseExprs: [tests: Snippet[], consequent: ResolvedStatement[]][],
-  ): string {
+  ): wgsir.Stmt {
     const cases = groupedCaseExprs.map(([tests, consequent]) => {
       // It is legal to generate a break at the end of a consequent, but there is no need to.
       // Also, removing this lets us simplify more pruned switch statements to blocks.
       const last = consequent.at(-1);
-      if (last && /^\s*break\s*;\s*$/.test(last.code) && last.endsWithControlFlow === 'break') {
+      if (
+        last &&
+        last.nodes.length === 1 &&
+        last.nodes[0] === wgsir.breakStmt &&
+        last.endsWithControlFlow === 'break'
+      ) {
         consequent.pop();
       }
 
-      const resolvedConsequent = consequent.map((s) => s.code).join('\n');
-      return { tests, resolvedConsequent };
+      return { tests, body: consequent.flatMap((s) => s.nodes) };
     });
 
     if (cases.flatMap(({ tests }) => tests).every((test) => test !== switchDefault)) {
       // default clause is required in WGSL
-      cases.push({ tests: [switchDefault], resolvedConsequent: '' });
+      cases.push({ tests: [switchDefault], body: [] });
     }
 
     // If the switch was pruned, and it has no breaks, we can simplify it to a block.
@@ -477,26 +460,20 @@ export class WgslGenerator implements ShaderGenerator {
       asComptime(discriminantExpr) !== undefined &&
       onlyCase &&
       onlyCase.tests.length === 1 &&
-      onlyCase.tests.at(0) === switchDefault
+      onlyCase.tests.at(0) === switchDefault &&
+      !onlyCase.body.some(containsBreak)
     ) {
-      const { resolvedConsequent } = onlyCase;
-      if (!/\bbreak\b/.test(resolvedConsequent)) {
-        return `${this.ctx.pre}{\n${this.ctx.getDedented(resolvedConsequent)}\n${this.ctx.pre}}`;
-      }
+      return [wgsir.blockKind, onlyCase.body];
     }
 
-    this.ctx.indent();
-    const resolvedCases = cases.map(({ tests, resolvedConsequent }) => {
-      const resolvedTests: string = tests
-        .map((test) => (test.value === 'default' ? 'default' : this.ctx.resolveSnippet(test).value))
-        .join(', ');
+    const clauses = cases.map(
+      ({ tests, body }): wgsir.SwitchClause => [
+        tests.map((test) => (test === switchDefault ? undefined : exprOf(this.ctx, test))),
+        [wgsir.blockKind, body],
+      ],
+    );
 
-      return `${this.ctx.pre}case ${resolvedTests}: {\n${resolvedConsequent}\n${this.ctx.pre}}`;
-    });
-    this.ctx.dedent();
-    const body = resolvedCases.join('\n');
-
-    return stitch`${this.ctx.pre}switch ${discriminantExpr} {\n${body}\n${this.ctx.pre}}`;
+    return [wgsir.switchKind, exprOf(this.ctx, discriminantExpr), clauses];
   }
 
   /**
@@ -528,14 +505,17 @@ export class WgslGenerator implements ShaderGenerator {
           return [tryConvertSnippet(this.ctx, s, argType, /* verbose */ false)];
         });
 
-        return this.ctx.withResetIndentLevel(() => {
-          const snippet = this.ctx.resolve(shellless);
-          return snip(
-            stitch`${snippet.value}(${converted})`,
-            snippet.dataType,
-            /* origin */ 'runtime',
-          );
-        });
+        const snippet = this.ctx.resolve(shellless);
+        return rsnip(
+          [
+            wgsir.callKind,
+            typeNodeOf(snippet.dataType),
+            snippet.value as wgsir.FnDecl,
+            converted.map((arg) => exprOf(this.ctx, arg)),
+          ],
+          snippet.dataType,
+          /* origin */ 'runtime',
+        );
       }),
     );
 
@@ -741,12 +721,14 @@ export class WgslGenerator implements ShaderGenerator {
         );
       }
 
-      const lhsStr = this.ctx.resolveSnippet(lhsExpr).value;
-      const rhsStr = this.ctx.resolveSnippet(rhsExpr).value;
-
-      // hardcoded parentheses - operators not present in `parenthesizedOps`
-      return snip(
-        `(${lhsStr} ${op} ${rhsStr})`,
+      return rsnip(
+        [
+          wgsir.binaryKind,
+          wgsir.bool,
+          op as '&&' | '||',
+          exprOf(this.ctx, lhsExpr),
+          exprOf(this.ctx, rhsExpr),
+        ],
         bool,
         'runtime',
         lhsExpr.possibleSideEffects || rhsExpr.possibleSideEffects,
@@ -779,11 +761,25 @@ export class WgslGenerator implements ShaderGenerator {
         return codegen(this.ctx, [argExpr]);
       }
 
-      const argStr = this.ctx.resolveSnippet(argExpr).value;
+      if (op === '+') {
+        // A no-op on numbers, which are the only values with a WGSL type that it accepts
+        return argExpr;
+      }
+
+      if (op !== '~') {
+        throw new WgslTypeError(
+          `The unary operator '${op}' is unsupported in TypeGPU functions (in '${stringifyNode(expression)}').`,
+        );
+      }
 
       const type = operatorToType(argExpr.dataType, op);
       // Result of an operation, so not a reference to anything
-      return snip(`${op}${argStr}`, type, /* origin */ 'runtime', argExpr.possibleSideEffects);
+      return rsnip(
+        [wgsir.unaryKind, typeNodeOf(type), op, exprOf(this.ctx, argExpr)],
+        type as wgsl.BaseData,
+        /* origin */ 'runtime',
+        argExpr.possibleSideEffects,
+      );
     }
 
     if (expression[0] === NODE.memberAccess) {
@@ -914,8 +910,8 @@ export class WgslGenerator implements ShaderGenerator {
         const completeStruct = structType.completeStruct;
         const convertedSnippets = convertStructValues(this.ctx, completeStruct, entries);
 
-        return snip(
-          stitch`${this.ctx.resolve(structType).value}(${convertedSnippets})`,
+        return rsnip(
+          construct(this.ctx, completeStruct, convertedSnippets),
           completeStruct,
           /* origin */ 'runtime',
         );
@@ -981,8 +977,8 @@ The generated shader will evaluate them in declaration order.`,
 
         const convertedSnippets = convertStructValues(this.ctx, structType, entries);
 
-        return snip(
-          stitch`${this.ctx.resolve(structType).value}(${convertedSnippets})`,
+        return rsnip(
+          construct(this.ctx, structType, convertedSnippets),
           structType,
           /* origin */ 'runtime',
           convertedSnippets.some((s) => s.possibleSideEffects),
@@ -1072,9 +1068,9 @@ The generated shader will evaluate them in declaration order.`,
           );
         }
 
-        return snip(
-          stitch`select(${alt}, ${con}, ${convertedTest})`,
-          con.dataType,
+        return rsnip(
+          builtinCall(this.ctx, 'select', [alt, con, convertedTest], con.dataType as wgsl.BaseData),
+          con.dataType as wgsl.BaseData,
           'runtime',
           // this select has side-effects only if the condition has side-effects
           test.possibleSideEffects,
@@ -1098,15 +1094,14 @@ The generated shader will evaluate them in declaration order.`,
   }
 
   public declareGlobalConst(options: ConstantDefinitionOptions): ResolvedSnippet {
-    const resolvedDataType = this.ctx.resolve(options.dataType).value;
-    const resolvedValue = this.ctx.resolveSnippet(options.init).value;
-
-    this.ctx.addDeclaration(
-      `const ${options.id}: ${resolvedDataType} = ${resolvedValue};`,
-      options.id,
-    );
-
-    return snip(options.id, options.dataType, 'constant-immutable-def');
+    const node: wgsir.GlobalConstDecl = [
+      wgsir.globalConstKind,
+      // Resolving the schema validates it, with the resource in the error trace
+      this.ctx.resolve(options.dataType).value as wgsir.TypeNode,
+      options.nameHint,
+      exprOf(this.ctx, options.init),
+    ];
+    return rsnip(node, options.dataType, 'constant-immutable-def');
   }
 
   public declareGlobalVar(options: VariableDefinitionOptions): ResolvedSnippet {
@@ -1115,166 +1110,112 @@ The generated shader will evaluate them in declaration order.`,
       assertBufferScope(inner, options.scope);
     }
 
-    let pre = '';
-
+    const attributes: wgsir.AttributeNode[] = [];
     if (options.group !== undefined) {
-      pre += `@group(${options.group}) `;
+      attributes.push(options.group);
     }
-
     if (options.binding !== undefined) {
-      pre += `@binding(${options.binding}) `;
+      attributes.push([wgsir.bindingKind, options.binding]);
     }
 
-    if (options.scope in usageToVarTemplateMap) {
-      pre += `var<${usageToVarTemplateMap[options.scope as keyof typeof usageToVarTemplateMap]}> `;
-    } else {
-      pre += `var `;
-    }
-
-    pre += `${options.id}: ${this.ctx.resolve(options.dataType).value}`;
-
-    this.ctx.addDeclaration(
-      options.init ? `${pre} = ${this.ctx.resolveSnippet(options.init).value};` : `${pre};`,
-      options.id,
-    );
-
-    return snip(options.id, options.dataType, options.scope);
+    const [addressSpace, access] = scopeToAddressSpace[options.scope];
+    const node: wgsir.GlobalVarDecl = [
+      wgsir.globalVarKind,
+      // Resolving the schema validates it, with the resource in the error trace
+      this.ctx.resolve(options.dataType).value as wgsir.TypeNode,
+      options.nameHint,
+      addressSpace,
+      access,
+      options.init ? exprOf(this.ctx, options.init) : undefined,
+      attributes,
+    ];
+    return rsnip(node, options.dataType, options.scope);
   }
 
-  public functionDefinition(options: FunctionDefinitionOptions): string {
+  public functionDefinition(options: FunctionDefinitionOptions): wgsir.FnDecl {
     // Function body
     invariant(
       this.ctx.blockDepth === functionInitialBlockDepth - 1,
       `Expecting exactly ${functionInitialBlockDepth - 1} block(s) before going into the first function block scope`,
     );
-    let body = this._block(
+    const body = this._block(
       options.body,
       /* allowInlining */ false,
       /* externalMap */ undefined,
       options.omittedParams,
     );
-    const scope = this.ctx.topFunctionScope;
-    invariant(scope, 'Expected function scope to be present');
-    if (scope.placeholderForVariable.size > 0) {
-      const keywordForPlaceholder = new Map<string, string>();
-      for (const [variable, placeholder] of scope.placeholderForVariable) {
-        keywordForPlaceholder.set(
-          placeholder,
-          scope.modifiedVariables.has(variable) ? 'var' : 'let',
-        );
-      }
-      body.code = body.code.replace(
-        /#VAR_\d+#/g,
-        (match) => keywordForPlaceholder.get(match) ?? '#ERR',
-      );
-    }
 
     // Only after generating the body can we determine the return type
-    const returnType = options.determineReturnType();
+    let returnType = options.determineReturnType();
+    if (returnType instanceof AutoStruct) {
+      returnType = returnType.completeStruct;
+    }
 
-    const argList = options.args
+    const params = options.args
       // Stripping out unused arguments in entry functions
       .filter((arg) => arg.used || options.functionType === 'normal')
-      .map((arg) => {
-        return `${getAttributesString(arg.decoratedType)}${arg.name}: ${this.ctx.resolve(arg.decoratedType).value}`;
-      })
-      .join(', ');
+      .map((arg) => arg.node);
 
-    const head =
-      returnType.type !== 'void'
-        ? `(${argList}) -> ${getAttributesString(returnType)}${this.ctx.resolve(returnType).value} `
-        : `(${argList}) `;
-
-    let attributes = '';
+    let attributes: wgsir.AttributeNode[] = [];
     if (options.functionType === 'compute') {
       if (!options.workgroupSize) {
         throw new Error('Compute shaders must have a workgroup size');
       }
-      attributes = `@compute @workgroup_size(${options.workgroupSize.join(', ')}) `;
+      attributes = [
+        wgsir.compute,
+        [wgsir.workgroupSizeKind, ...(options.workgroupSize as [number, number?, number?])],
+      ];
     } else if (options.functionType === 'vertex') {
-      attributes = `@vertex `;
+      attributes = [wgsir.vertex];
     } else if (options.functionType === 'fragment') {
-      attributes = `@fragment `;
+      attributes = [wgsir.fragment];
     }
 
-    return `${attributes}fn ${options.name}${head}${body.code || '{}'}`;
-  }
-
-  /**
-   * Generates a WGSL type string for the given data type, and adds necessary
-   * definitions to the shader preamble. This shouldn't be called directly, only
-   * through `ctx.resolve` to properly cache the result.
-   */
-  public emitTypeAnnotation(data: wgsl.BaseData): string {
-    return resolveData(this.ctx, data as AnyData);
+    return [
+      wgsir.fnKind,
+      typeNodeOf(returnType),
+      options.nameHint,
+      params,
+      blockOf(body.nodes),
+      attributes,
+      attributesOf(returnType),
+    ];
   }
 
   public typeInstantiation(schema: wgsl.BaseData, args: readonly Snippet[]): ResolvedSnippet {
     if (args.length === 1 && args[0]?.dataType === schema) {
       // Already of the desired type, e.g. `bool(false)` or `vec3f(vec3f(1, 2, 3))`
       // We can make this snippet ephemeral, as we know it will be deep copied in JS
-      return snip(
-        stitch`${args[0]}`,
+      return rsnip(
+        exprOf(this.ctx, args[0]),
         schema,
         fallthroughCopyOrigin(args[0].origin),
         args[0].possibleSideEffects,
       );
     }
 
-    return snip(
-      stitch`${this.ctx.resolve(schema).value}(${args})`,
+    return rsnip(
+      construct(this.ctx, schema, args),
       schema,
       args.every((arg) => arg.origin === 'constant') ? 'constant' : 'runtime',
       args.some((s) => s.possibleSideEffects),
     );
   }
 
-  public numericLiteral(value: number, schema: wgsl.BaseData): ResolvedSnippet {
-    if (!Number.isFinite(value)) {
+  public numericLiteral(value: number | boolean, schema: wgsl.BaseData): ResolvedSnippet {
+    if (typeof value === 'number' && !Number.isFinite(value)) {
       throw new Error(
         `Value '${value}' (${schema.type}) cannot be resolved due to WGSL's Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). This value might be a result of a comptime-evaluated operation.`,
       );
     }
 
-    if (schema.type === 'abstractInt') {
-      return snip(`${value}`, schema, /* origin */ 'constant', false);
-    }
-    if (schema.type === 'u32') {
-      return snip(`${value}u`, schema, /* origin */ 'constant', false);
-    }
-    if (schema.type === 'i32') {
-      return snip(`${value}i`, schema, /* origin */ 'constant', false);
-    }
-
-    const exp = value.toExponential();
-    const decimal =
-      schema.type === 'abstractFloat' && Number.isInteger(value) ? `${value}.` : `${value}`;
-
-    // Just picking the shorter one
-    const base = exp.length < decimal.length ? exp : decimal;
-    if (schema.type === 'f32') {
-      return snip(`${base}f`, schema, /* origin */ 'constant', false);
-    }
-    if (schema.type === 'f16') {
-      return snip(`${base}h`, schema, /* origin */ 'constant', false);
-    }
-    return snip(base, schema, /* origin */ 'constant', false);
-  }
-
-  public emitCall(
-    name: string,
-    templateParams: readonly Snippet[],
-    args: readonly Snippet[],
-  ): string {
-    const resolvedTemplateParams = templateParams
-      .map((arg) => this.ctx.resolveSnippet(arg).value)
-      .join(', ');
-    const resolvedArgs = args.map((arg) => this.ctx.resolveSnippet(arg).value).join(', ');
-
-    if (resolvedTemplateParams.length > 0) {
-      return `${name}<${resolvedTemplateParams}>(${resolvedArgs})`;
-    }
-    return `${name}(${resolvedArgs})`;
+    // The spelling (suffixes, exponent notation) is up to the flattener
+    return rsnip(
+      [wgsir.literalKind, typeNodeOf(schema), value],
+      schema,
+      /* origin */ 'constant',
+      false,
+    );
   }
 
   protected _binaryOrAssignmentExpression(
@@ -1378,7 +1319,7 @@ The generated shader will evaluate them in declaration order.`,
       const lhsDataType = lhsExpr.dataType;
       if (!wgsl.isInteger(lhsDataType) && !wgsl.isIntegerVec(lhsDataType)) {
         throw new WgslTypeError(
-          `Expression: ${stringifyNode(expression)}\nLeft-hand side of '${op}' must be an integer or vector of integers.\nGot ${this.ctx.resolve(lhsDataType).value}.`,
+          `Expression: ${stringifyNode(expression)}\nLeft-hand side of '${op}' must be an integer or vector of integers.\nGot ${stringifyType(typeNodeOf(lhsDataType))}.`,
         );
       }
 
@@ -1386,7 +1327,7 @@ The generated shader will evaluate them in declaration order.`,
 
       if (['>>>', '>>>='].includes(op) && lhsPrimitive.type !== 'u32') {
         throw new WgslTypeError(
-          `Expression: ${stringifyNode(expression)}\nLeft-hand side of '${op}' must be an unsigned integer or vector of unsigned integers.\nGot ${this.ctx.resolve(lhsDataType).value}.\nUse ${op.slice(1)} instead.`,
+          `Expression: ${stringifyNode(expression)}\nLeft-hand side of '${op}' must be an unsigned integer or vector of unsigned integers.\nGot ${stringifyType(typeNodeOf(lhsDataType))}.\nUse ${op.slice(1)} instead.`,
         );
       }
 
@@ -1423,9 +1364,9 @@ The generated shader will evaluate them in declaration order.`,
       // Compound assignment operators are okay, e.g. +=, -=, *=, /=, ...
       if (op === '=' && isStoredInMemory(rhsExpr) && !wgsl.isNaturallyEphemeral(rhsExpr.dataType)) {
         throw new WgslTypeError(
-          `'${stringifyNode(expression)}' is invalid, because references cannot be assigned.\n-----\nTry '${stringifyNode(lhs)} = ${
-            this.ctx.resolve(unptr(rhsExpr.dataType)).value
-          }(${stringifyNode(rhs)})' to copy the value instead.\n-----`,
+          `'${stringifyNode(expression)}' is invalid, because references cannot be assigned.\n-----\nTry '${stringifyNode(lhs)} = ${stringifyType(
+            typeNodeOf(unptr(rhsExpr.dataType)),
+          )}(${stringifyNode(rhs)})' to copy the value instead.\n-----`,
         );
       }
     }
@@ -1446,9 +1387,21 @@ The generated shader will evaluate them in declaration order.`,
       }
     }
 
-    return snip(
-      this.emitBinaryOp(convLhs, (OP_MAP[op] ?? op) as BinaryOperator, convRhs),
-      type,
+    const wgslOp = OP_MAP[op] ?? op;
+    const lhsNode = exprOf(this.ctx, convLhs);
+    const rhsNode = exprOf(this.ctx, convRhs);
+    return rsnip(
+      // Assignments are statements in WGSL, so the statement generator uses this node as is
+      exprType === NODE.assignmentExpr
+        ? [wgsir.assignKind, wgslOp as wgsir.AssignmentOperator, lhsNode, rhsNode]
+        : [
+            wgsir.binaryKind,
+            typeNodeOf(type),
+            wgslOp as wgsir.BinaryOperator,
+            lhsNode,
+            rhsNode,
+          ],
+      type as wgsl.BaseData,
       // Result of an operation, so not a reference to anything
       /* origin */ 'runtime',
       exprType === NODE.assignmentExpr ||
@@ -1457,15 +1410,7 @@ The generated shader will evaluate them in declaration order.`,
     );
   }
 
-  public emitBinaryOp(lhs: Snippet, op: BinaryOperator, rhs: Snippet): string {
-    const lhsStr = this.ctx.resolveSnippet(lhs).value;
-    const rhsStr = this.ctx.resolveSnippet(rhs).value;
-    return parenthesizedOps.includes(op)
-      ? `(${lhsStr} ${op} ${rhsStr})`
-      : `${lhsStr} ${op} ${rhsStr}`;
-  }
-
-  protected _return(statement: tinyest.Return): string {
+  protected _return(statement: tinyest.Return): wgsir.ReturnNode {
     const returnNode = statement[1];
 
     if (returnNode !== undefined) {
@@ -1476,7 +1421,7 @@ The generated shader will evaluate them in declaration order.`,
 
       if (returnSnippet.value === undefined && wgsl.isVoid(returnSnippet.dataType)) {
         this.ctx.reportReturnType(wgsl.Void);
-        return `${this.ctx.pre}return;`;
+        return [wgsir.returnKind];
       }
 
       if (returnSnippet.value instanceof RefOperator) {
@@ -1517,7 +1462,7 @@ The generated shader will evaluate them in declaration order.`,
         returnSnippet.origin !== 'local-def'
       ) {
         const str = stringifyNode(returnNode);
-        const typeStr = this.ctx.resolve(unptr(returnSnippet.dataType)).value;
+        const typeStr = stringifyType(typeNodeOf(unptr(returnSnippet.dataType)));
         throw new WgslTypeError(
           `'return ${str};' is invalid, cannot return references.
 -----
@@ -1536,11 +1481,11 @@ Try 'return ${typeStr}(${str});' instead.
       invariant(returnSnippet.dataType !== UnknownData, 'Return type should be known');
 
       this.ctx.reportReturnType(returnSnippet.dataType);
-      return stitch`${this.ctx.pre}return ${returnSnippet};`;
+      return [wgsir.returnKind, exprOf(this.ctx, returnSnippet)];
     }
 
     this.ctx.reportReturnType(wgsl.Void);
-    return `${this.ctx.pre}return;`;
+    return [wgsir.returnKind];
   }
 
   protected _letStatement(statement: tinyest.Let): ResolvedStatement {
@@ -1571,7 +1516,7 @@ Try 'return ${typeStr}(${str});' instead.
       const rhsStr = stringifyNode(eqNode);
       const declaration = `let ${rawId}`;
       throw new WgslTypeError(
-        `'${declaration} = ${rhsStr}' is invalid, cannot determine WGSL type of '${rhsStr}'${schemaWrappingSuggestion(declaration, rhsStr, eq.value)}`,
+        `'${declaration} = ${rhsStr}' is invalid, cannot determine WGSL type of '${rhsStr}'${schemaWrappingSuggestion(declaration, rhsStr, eq)}`,
       );
     }
 
@@ -1589,7 +1534,7 @@ Try 'return ${typeStr}(${str});' instead.
     if (isStoredInMemory(eq) && !wgsl.isNaturallyEphemeral(eq.dataType)) {
       // `let` declarations cannot store references
       const rhsStr = stringifyNode(eqNode);
-      const rhsTypeStr = this.ctx.resolve(unptr(eq.dataType)).value;
+      const rhsTypeStr = stringifyType(typeNodeOf(unptr(eq.dataType)));
 
       throw new WgslTypeError(
         `'let ${rawId} = ${rhsStr}' is invalid, because references cannot be assigned to 'let' variable declarations.
@@ -1601,29 +1546,17 @@ Try 'return ${typeStr}(${str});' instead.
     }
 
     const concreteType = concretize(definitionDataType);
-    const snippet = snip(
-      this.ctx.makeUniqueIdentifier(rawId, 'block'),
-      concreteType,
-      /* origin */ 'local-def',
-      false,
-    );
-    this.ctx.defineVariable(rawId, snippet);
-
     const rhsSnippet = tryConvertSnippet(this.ctx, eq, definitionDataType, false);
-    const rhsStr = this.ctx.resolveSnippet(rhsSnippet).value;
 
     // Even though the user defined a 'let' (expecting it to be reassigned), the
     // reassignment might happen in a pruned branch, in which case we can generate
-    // more optimised code by emitting 'let' or 'const' instead of 'var'.
-    const scope = this.ctx.topFunctionScope;
-    invariant(scope, `Expected function scope to be present for ${rawId}`);
-    const emittedVarType = `#VAR_${scope.placeholderForVariable.size}#` as const;
-    scope.placeholderForVariable.set(snippet, emittedVarType);
+    // more optimised code by emitting 'let' instead of 'var'. It's flipped to 'var'
+    // by `tryMarkModified` once a modification is generated.
+    const decl = this._emitVarDecl('let', rawId, concreteType, exprOf(this.ctx, rhsSnippet));
+    this._deferLocal(decl);
+    this.ctx.defineVariable(rawId, rsnip(decl, concreteType, /* origin */ 'local-def', false));
 
-    return {
-      code: this._emitVarDecl(emittedVarType, snippet.value, concreteType, rhsStr),
-      definesInNearestScope: true,
-    };
+    return { nodes: [decl], definesInNearestScope: true };
   }
 
   protected _constStatement(statement: tinyest.Const): ResolvedStatement {
@@ -1659,19 +1592,16 @@ Try 'return ${typeStr}(${str});' instead.
       }
       // Unwrapping the ref, and storing the value it was created from in a new variable
       const refSnippet = eq.value.snippet;
-      const varName = this.refVariable(
+      const init = exprOf(
+        this.ctx,
+        tryConvertSnippet(this.ctx, refSnippet, refSnippet.dataType as wgsl.AnyWgslData, false),
+      );
+      const decl = this.refVariable(
         rawId,
         concretize(refSnippet.dataType as wgsl.BaseData) as wgsl.StorableData,
+        init,
       );
-      return {
-        code: stitch`${this.ctx.pre}var ${varName} = ${tryConvertSnippet(
-          this.ctx,
-          refSnippet,
-          refSnippet.dataType as wgsl.AnyWgslData,
-          false,
-        )};`,
-        definesInNearestScope: true,
-      };
+      return { nodes: [decl], definesInNearestScope: true };
     }
 
     const rhsNaturallyEphemeral = wgsl.isNaturallyEphemeral(eq.dataType);
@@ -1683,7 +1613,7 @@ Try 'return ${typeStr}(${str});' instead.
       const rhsStr = stringifyNode(eqNode);
       const declaration = `const ${rawId}`;
       throw new WgslTypeError(
-        `'${declaration} = ${rhsStr}' is invalid, cannot determine WGSL type of '${rhsStr}'${schemaWrappingSuggestion(declaration, rhsStr, eq.value)}`,
+        `'${declaration} = ${rhsStr}' is invalid, cannot determine WGSL type of '${rhsStr}'${schemaWrappingSuggestion(declaration, rhsStr, eq)}`,
       );
     }
 
@@ -1722,31 +1652,22 @@ Try 'return ${typeStr}(${str});' instead.
     }
 
     const concreteType = concretize(definitionDataType);
-    const snippet = snip(
-      this.ctx.makeUniqueIdentifier(rawId, 'block'),
-      concreteType,
-      /* origin */ originOverride ?? varOrigin,
-      false,
-    );
-    this.ctx.defineVariable(rawId, snippet);
-
     const rhsSnippet = tryConvertSnippet(this.ctx, eq, definitionDataType, false);
-    const rhsStr = this.ctx.resolveSnippet(rhsSnippet).value;
+    const init = exprOf(this.ctx, rhsSnippet);
 
-    let emittedVarType: 'var' | 'let' | 'const' | `#VAR_${number}#`;
+    let decl: wgsir.LocalDecl;
     if (varType === '<deferred>') {
-      const scope = this.ctx.topFunctionScope;
-      invariant(scope, `Expected function scope to be present for ${rawId}`);
-      emittedVarType = `#VAR_${scope.placeholderForVariable.size}#`;
-      scope.placeholderForVariable.set(snippet, emittedVarType);
+      decl = this._emitVarDecl('let', rawId, concreteType, init);
+      this._deferLocal(decl);
     } else {
-      emittedVarType = varType;
+      decl = this._emitVarDecl(varType, rawId, concreteType, init);
     }
+    this.ctx.defineVariable(
+      rawId,
+      rsnip(decl, concreteType, /* origin */ originOverride ?? varOrigin, false),
+    );
 
-    return {
-      code: this._emitVarDecl(emittedVarType, snippet.value, concreteType, rhsStr),
-      definesInNearestScope: true,
-    };
+    return { nodes: [decl], definesInNearestScope: true };
   }
 
   /**
@@ -1759,7 +1680,7 @@ Try 'return ${typeStr}(${str});' instead.
    */
   protected _aliasHandleStatement(rawId: string, eq: Snippet): ResolvedStatement {
     this.ctx.defineVariable(rawId, eq);
-    return { code: '', definesInNearestScope: false };
+    return { nodes: [], definesInNearestScope: false };
   }
 
   /**
@@ -1793,22 +1714,25 @@ Try 'return ${typeStr}(${str});' instead.
     this.tryMarkModified(eqNode);
 
     const concreteType = concretize(definitionDataType);
-    const snippet = snip(
-      this.ctx.makeUniqueIdentifier(rawId, 'block'),
-      concreteType,
-      // we pass on the origin, unless overridden (e.g. omitted parameters behave like arguments)
-      /* origin */ originOverride ?? eq.origin,
-      false,
-    );
-    this.ctx.defineVariable(rawId, snippet);
-
     const rhsSnippet = tryConvertSnippet(this.ctx, eq, definitionDataType, false);
-    const rhsStr = this.ctx.resolveSnippet(rhsSnippet).value;
+    const decl = this._emitVarDecl('let', rawId, concreteType, exprOf(this.ctx, rhsSnippet));
+    this.ctx.defineVariable(
+      rawId,
+      // we pass on the origin, unless overridden (e.g. omitted parameters behave like arguments)
+      rsnip(decl, concreteType, /* origin */ originOverride ?? eq.origin, false),
+    );
 
-    return {
-      code: this._emitVarDecl('let', snippet.value, concreteType, rhsStr),
-      definesInNearestScope: true,
-    };
+    return { nodes: [decl], definesInNearestScope: true };
+  }
+
+  /**
+   * Registers a local emitted as `let` that has to become a `var` if it turns out to be
+   * modified later on (see `tryMarkModified`).
+   */
+  private _deferLocal(decl: wgsir.LocalDecl) {
+    const scope = this.ctx.topFunctionScope;
+    invariant(scope, `Expected function scope to be present for ${decl[2]}`);
+    scope.deferredLocals.add(decl);
   }
 
   protected _statement(statement: tinyest.Statement): ResolvedStatement {
@@ -1816,8 +1740,8 @@ Try 'return ${typeStr}(${str});' instead.
     if (isId(statement)) {
       const item = this.ctx.getById(extractId(statement));
       if (item?.value instanceof TgpuDeclareImpl) {
-        this.ctx.resolveSnippet(item);
-        return { code: '', definesInNearestScope: false };
+        const declaration = this.ctx.resolveSnippet(item).value as wgsir.GlobalDecl;
+        return { nodes: [[wgsir.useKind, declaration]], definesInNearestScope: false };
       }
     }
 
@@ -1827,7 +1751,7 @@ Try 'return ${typeStr}(${str});' instead.
 
     if (statement[0] === NODE.return) {
       return {
-        code: this._return(statement),
+        nodes: [this._return(statement)],
         endsWithControlFlow: 'return',
         definesInNearestScope: false,
       };
@@ -1842,7 +1766,7 @@ Try 'return ${typeStr}(${str});' instead.
         // the condition is known at comptime
         let node = comptimeCondition.value ? consNode : altNode;
         if (node === undefined) {
-          return { code: '', definesInNearestScope: false };
+          return { nodes: [], definesInNearestScope: false };
         }
         if (!Array.isArray(node)) {
           node = blockifySingleStatement(node);
@@ -1859,22 +1783,22 @@ Try 'return ${typeStr}(${str});' instead.
         return this._blockStatement(blockifySingleStatement(node));
       }
 
+      const conditionExpr = exprOf(this.ctx, condition);
       const consequent = this._block(blockifySingleStatement(consNode), /* allowInlining */ false);
       const alternate = !altNode
         ? undefined
-        : this._block(blockifySingleStatement(altNode), /* allowInlining */ false).code;
-
-      if (!alternate) {
-        return {
-          code: stitch`${this.ctx.pre}if (${condition}) ${consequent.code || '{}'}`,
-          definesInNearestScope: false,
-        };
-      }
+        : this._block(blockifySingleStatement(altNode), /* allowInlining */ false);
 
       return {
-        code: stitch`\
-${this.ctx.pre}if (${condition}) ${consequent.code || '{}'}
-${this.ctx.pre}else ${alternate}`,
+        nodes: [
+          [
+            wgsir.ifKind,
+            conditionExpr,
+            blockOf(consequent.nodes),
+            // An empty `else` is left out
+            alternate && alternate.nodes.length > 0 ? blockOf(alternate.nodes) : undefined,
+          ],
+        ],
         definesInNearestScope: false,
       };
     }
@@ -1898,20 +1822,19 @@ ${this.ctx.pre}else ${alternate}`,
 
       try {
         this.ctx.pushBlockScope();
-        const [initStatement, conditionExpr, updateStatement] = this.ctx.withResetIndentLevel(
-          () => [
-            init !== null ? this._statement(init).code : undefined,
-            condition !== null ? this._expressionWithTypeConversion(condition, bool) : undefined,
-            update !== null ? this._statement(update).code : undefined,
-          ],
-        );
+        const initStatement = init !== null ? singleStatementOf(this._statement(init)) : undefined;
+        const conditionExpr =
+          condition !== null
+            ? exprOf(this.ctx, this._expressionWithTypeConversion(condition, bool))
+            : undefined;
+        const updateStatement =
+          update !== null ? singleStatementOf(this._statement(update)) : undefined;
 
-        const initStr = initStatement ? initStatement.slice(0, -1) : '';
-        const updateStr = updateStatement ? updateStatement.slice(0, -1) : '';
-
-        const bodyStr = this._block(blockifySingleStatement(body), /* allowInlining */ false).code;
+        const bodyBlock = this._block(blockifySingleStatement(body), /* allowInlining */ false);
         return {
-          code: stitch`${this.ctx.pre}for (${initStr}; ${conditionExpr}; ${updateStr}) ${bodyStr || '{}'}`,
+          nodes: [
+            [wgsir.forKind, initStatement, conditionExpr, updateStatement, blockOf(bodyBlock.nodes)],
+          ],
           definesInNearestScope: false,
         };
       } finally {
@@ -1926,11 +1849,11 @@ ${this.ctx.pre}else ${alternate}`,
       try {
         const [_, condition, body] = statement;
         const condSnippet = this._expressionWithTypeConversion(condition, bool);
-        const conditionStr = this.ctx.resolveSnippet(condSnippet).value;
+        const conditionExpr = exprOf(this.ctx, condSnippet);
 
-        const bodyStr = this._block(blockifySingleStatement(body), /* allowInlining */ false).code;
+        const bodyBlock = this._block(blockifySingleStatement(body), /* allowInlining */ false);
         return {
-          code: `${this.ctx.pre}while (${conditionStr}) ${bodyStr || '{}'}`,
+          nodes: [[wgsir.whileKind, conditionExpr, blockOf(bodyBlock.nodes)]],
           definesInNearestScope: false,
         };
       } finally {
@@ -1947,7 +1870,6 @@ ${this.ctx.pre}else ${alternate}`,
 
       this.tryMarkModified(iterable); // overly-defensive, but let's not tempt fate
 
-      let ctxIndent = false;
       const prevUnrollingChain = this.#unrollingChain;
 
       try {
@@ -1975,7 +1897,7 @@ ${this.ctx.pre}else ${alternate}`,
                 );
 
           if (elements.length === 0) {
-            return { code: '', definesInNearestScope: false };
+            return { nodes: [], definesInNearestScope: false };
           }
 
           const constructedInPlace = (e: Snippet) =>
@@ -1988,7 +1910,7 @@ ${this.ctx.pre}else ${alternate}`,
             );
           }
 
-          let blocksCode = '';
+          const nodes: wgsir.Stmt[] = [];
           let endsWithControlFlow: ResolvedStatement['endsWithControlFlow'];
           let definesInNearestScope = false;
           for (let i = 0; i < elements.length; i++) {
@@ -2001,70 +1923,90 @@ ${this.ctx.pre}else ${alternate}`,
 
             definesInNearestScope ||= resolvedBlock.definesInNearestScope;
 
-            blocksCode += `${this.ctx.pre}// unrolled iteration ${this.#unrollingChain.map((idx) => `#${idx}`).join(' / ')}\n${
-              resolvedBlock.code
-            }\n`;
+            nodes.push([
+              wgsir.commentKind,
+              `unrolled iteration ${this.#unrollingChain.map((idx) => `#${idx}`).join(' / ')}`,
+            ]);
+            if (resolvedBlock.nodes.length > 0) {
+              nodes.push(...resolvedBlock.nodes);
+            } else {
+              nodes.push(wgsir.blankLineStmt);
+            }
 
             if (resolvedBlock.endsWithControlFlow !== undefined) {
               endsWithControlFlow = resolvedBlock.endsWithControlFlow;
               break;
             }
           }
+          nodes.push([wgsir.commentKind, '---']);
 
-          return {
-            code: `${blocksCode}${this.ctx.pre}// ---`,
-            endsWithControlFlow,
-            definesInNearestScope,
-          };
+          return { nodes, endsWithControlFlow, definesInNearestScope };
         }
 
         this.#unrollingChain = [];
 
-        const index = this.ctx.makeUniqueIdentifier('i', 'block');
+        // range.start, .end and .step have the same dataType
+        const indexType = range.start.dataType as wgsl.BaseData;
+        const index = this._emitVarDecl('var', 'i', indexType, exprOf(this.ctx, range.start));
+        const condition: wgsir.BinaryNode = [
+          wgsir.binaryKind,
+          wgsir.bool,
+          range.comparison,
+          index,
+          exprOf(this.ctx, range.end),
+          // `for ... of` loops were always printed as `i < end`
+          /* bare */ true,
+        ];
+        const update: wgsir.AssignNode = [
+          wgsir.assignKind,
+          '+=',
+          index,
+          exprOf(this.ctx, range.step),
+        ];
 
-        const forHeaderStr = stitch`${this.ctx.pre}for (var ${index} = ${range.start}; ${index} ${range.comparison} ${range.end}; ${index} += ${range.step})`;
-
-        let bodyStr = '';
+        let bodyBlock: wgsir.BlockNode;
 
         if (isTgpuRange(iterableSnippet.value)) {
-          bodyStr = this._block(blockified, /* allowInlining */ false, {
-            [originalLoopVarName]: snip(index, range.start.dataType, 'runtime', false), // range.start, .end , .step have the same dataType
-          }).code;
+          bodyBlock = blockOf(
+            this._block(blockified, /* allowInlining */ false, {
+              [originalLoopVarName]: rsnip(index, indexType, 'runtime', false),
+            }).nodes,
+          );
         } else {
-          this.ctx.indent();
-          ctxIndent = true;
-          const loopVarName = this.ctx.makeUniqueIdentifier(originalLoopVarName, 'block');
           const elementSnippet = forOfUtils.getElementSnippet(
             iterableSnippet,
-            snip(index, u32, 'runtime'),
+            rsnip(index, u32, 'runtime'),
           );
           const loopVarKind = forOfUtils.getLoopVarKind(elementSnippet);
           const elementType = forOfUtils.getElementType(elementSnippet, iterableSnippet);
-          const loopVarDeclStr = stitch`${this.ctx.pre}${loopVarKind} ${loopVarName} = ${tryConvertSnippet(
-            this.ctx,
-            elementSnippet,
-            elementType,
-            false,
-          )};`;
+          const loopVarDecl = this._emitVarDecl(
+            loopVarKind,
+            originalLoopVarName,
+            concretize(elementType as wgsl.BaseData),
+            exprOf(this.ctx, tryConvertSnippet(this.ctx, elementSnippet, elementType, false)),
+          );
 
-          bodyStr = `{\n${loopVarDeclStr}\n${
-            this._blockStatement(blockified, {
-              [originalLoopVarName]: snip(loopVarName, elementType, elementSnippet.origin, false),
-            }).code
-          }\n`;
-          this.ctx.dedent();
-          bodyStr += `${this.ctx.pre}}`;
-          ctxIndent = false;
+          bodyBlock = [
+            wgsir.blockKind,
+            [
+              loopVarDecl,
+              ...this._blockStatement(blockified, {
+                [originalLoopVarName]: rsnip(
+                  loopVarDecl,
+                  elementType as wgsl.BaseData,
+                  elementSnippet.origin,
+                  false,
+                ),
+              }).nodes,
+            ],
+          ];
         }
 
         return {
-          code: stitch`${forHeaderStr} ${bodyStr.trim() || '{}'}`,
+          nodes: [[wgsir.forKind, index, condition, update, bodyBlock]],
           definesInNearestScope: false,
         };
       } finally {
-        if (ctxIndent) {
-          this.ctx.dedent();
-        }
         this.#unrollingChain = prevUnrollingChain;
         this.ctx.popBlockScope();
       }
@@ -2095,7 +2037,7 @@ ${this.ctx.pre}else ${alternate}`,
         }
 
         if (matchedCaseIndex === -1) {
-          return { code: '', definesInNearestScope: false };
+          return { nodes: [], definesInNearestScope: false };
         }
 
         const matchedConsequent = caseExprs
@@ -2103,7 +2045,7 @@ ${this.ctx.pre}else ${alternate}`,
           .find(([, consequent]) => consequent.length !== 0)?.[1];
 
         if (matchedConsequent === undefined) {
-          return { code: '', definesInNearestScope: false };
+          return { nodes: [], definesInNearestScope: false };
         }
 
         if (matchedConsequent !== caseExprs.at(-1)?.[1]) {
@@ -2136,14 +2078,10 @@ ${this.ctx.pre}else ${alternate}`,
           // In WGSL, each case is a different block. This block scope forbids scope leaking.
           // TODO(#3001): Consider using NODE.block here
           this.ctx.pushBlockScope();
-          this.ctx.indent();
-          this.ctx.indent();
           try {
             const consequentStmts = consequent.map((s) => this._statement(s));
             return [test, consequentStmts];
           } finally {
-            this.ctx.dedent();
-            this.ctx.dedent();
             this.ctx.popBlockScope();
           }
         },
@@ -2191,27 +2129,30 @@ ${stringifyNode(statement)}`);
       }
 
       return {
-        code: this._emitSwitchStatement(discriminantExpr, groupedCaseExprs),
+        nodes: [this._emitSwitchStatement(discriminantExpr, groupedCaseExprs)],
         definesInNearestScope: false,
       };
     }
 
     if (statement[0] === NODE.assignmentExpr) {
       const assignment = setSourceNode(this._binaryOrAssignmentExpression(statement), statement);
-      const assignmentStr = this.ctx.resolveSnippet(assignment).value;
-      return { code: `${this.ctx.pre}${assignmentStr};`, definesInNearestScope: false };
+      const assignmentNode = this.ctx.resolveSnippet(assignment).value as wgsir.Stmt;
+      return { nodes: [assignmentNode], definesInNearestScope: false };
     }
 
     if (statement[0] === NODE.postUpdate) {
       // Post-update statement
       const [_, op, arg] = statement;
       const argExpr = this._expression(arg);
-      const argStr = this.ctx.resolveSnippet(argExpr).value;
+      const argNode = exprOf(this.ctx, argExpr);
 
       this.validateSnippetMutation(argExpr, statement);
       this.tryMarkModified(arg);
 
-      return { code: `${this.ctx.pre}${argStr}${op};`, definesInNearestScope: false };
+      return {
+        nodes: [op === '++' ? [wgsir.incrementKind, argNode] : [wgsir.decrementKind, argNode]],
+        definesInNearestScope: false,
+      };
     }
 
     if (statement[0] === NODE.continue) {
@@ -2219,7 +2160,7 @@ ${stringifyNode(statement)}`);
         throw new WgslTypeError('Cannot unroll loop containing `continue`');
       }
       return {
-        code: `${this.ctx.pre}continue;`,
+        nodes: [wgsir.continueStmt],
         endsWithControlFlow: 'continue',
         definesInNearestScope: false,
       };
@@ -2230,7 +2171,7 @@ ${stringifyNode(statement)}`);
         throw new WgslTypeError('Cannot unroll loop containing `break`');
       }
       return {
-        code: `${this.ctx.pre}break;`,
+        nodes: [wgsir.breakStmt],
         endsWithControlFlow: 'break',
         definesInNearestScope: false,
       };
@@ -2251,9 +2192,18 @@ ${stringifyNode(statement)}`);
     }
 
     const expr = this._expression(statement);
-    const resolved =
-      expr.value !== undefined && expr.value !== null ? this.ctx.resolveSnippet(expr).value : '';
-    return { code: resolved ? `${this.ctx.pre}${resolved};` : '', definesInNearestScope: false };
+    if (
+      expr.value === undefined ||
+      expr.value === null ||
+      // Nothing to execute at runtime
+      (!expr.possibleSideEffects && asComptime(expr) !== undefined)
+    ) {
+      return { nodes: [], definesInNearestScope: false };
+    }
+    return {
+      nodes: [expressionStatementOf(this.ctx.resolveSnippet(expr).value)],
+      definesInNearestScope: false,
+    };
   }
 
   /**
@@ -2281,16 +2231,17 @@ ${stringifyNode(statement)}`);
   }
 
   /**
-   * Attempts a member access lookup to mark a variable as modified.
+   * Attempts a member access lookup to mark a variable as modified, turning its
+   * deferred `let` declaration into a `var`.
    * @example
    * // given `let a; a = 1;`
-   * tryMarkModified('a') // `a` is marked in the function scope
+   * tryMarkModified('a') // `a` becomes a `var`
    *
    * // given `const obj; obj.prop = 1;`
-   * tryMarkModified('obj.prop') // `obj` is marked in the function scope
+   * tryMarkModified('obj.prop') // `obj` becomes a `var`
    *
    * // given `this.buffer.$;`
-   * tryMarkModified('this.buffer.$') // `this` is not marked, since there is no placeholder for it
+   * tryMarkModified('this.buffer.$') // nothing changes, since `this` isn't a deferred local
    */
   private tryMarkModified(expr?: tinyest.Expression) {
     if (!expr) {
@@ -2300,8 +2251,14 @@ ${stringifyNode(statement)}`);
     if (maybeObject !== undefined) {
       const snippet = this.ctx.getById(maybeObject);
       const scope = this.ctx.topFunctionScope;
-      if (snippet && scope && scope.placeholderForVariable.has(snippet)) {
-        scope.modifiedVariables.add(snippet);
+      if (!snippet || !scope || !isResolved(snippet)) {
+        return;
+      }
+      const decl = snippet.value as wgsir.LocalDecl;
+      if (scope.deferredLocals.has(decl)) {
+        // Patched in place, every reference to the variable is this very node
+        (decl as unknown as [number, ...unknown[]])[0] = wgsir.varKind;
+        scope.deferredLocals.delete(decl);
       }
     }
   }
@@ -2321,6 +2278,99 @@ ${stringifyNode(statement)}`);
     } else {
       throwIfImmutable(mutated.origin, expr, asComptime(mutated) !== undefined);
     }
+  }
+}
+
+const localDeclKinds = {
+  let: wgsir.letKind,
+  var: wgsir.varKind,
+  const: wgsir.constKind,
+} as const;
+
+/**
+ * The block to use where WGSL requires one (bodies of functions, ifs and loops), given the
+ * result of a non-inlined `_block` (no statements, or a single block).
+ */
+function blockOf(nodes: readonly wgsir.Stmt[]): wgsir.BlockNode {
+  const [only] = nodes;
+  if (nodes.length === 1 && typeof only === 'object' && only[0] === wgsir.blockKind) {
+    return only as wgsir.BlockNode;
+  }
+  return [wgsir.blockKind, nodes];
+}
+
+/**
+ * The statement in the init or update part of a `for` loop.
+ */
+function singleStatementOf(statement: ResolvedStatement): wgsir.Stmt | undefined {
+  invariant(
+    statement.nodes.length <= 1,
+    'Expected at most one statement in the header of a for loop',
+  );
+  return statement.nodes[0];
+}
+
+/**
+ * Calls (and raw code) are valid expression statements as they are. A reference to a global
+ * declaration (e.g. `layout.$.foo;`, or `declaration.$;` of `tgpu.declare`) only makes the
+ * function depend on it. Anything else is printed followed by a `;`, as it always was, even
+ * though WGSL doesn't allow most of them (e.g. `array<i32, 1>()[0i];`).
+ */
+function expressionStatementOf(node: wgsir.Node): wgsir.Stmt {
+  const kind = wgsir.kindOf(node);
+  if (
+    kind === wgsir.callKind ||
+    kind === wgsir.builtinCallKind ||
+    kind === wgsir.rawExprKind ||
+    (kind >= wgsir.TAG_STMT && kind < wgsir.TAG_DECL)
+  ) {
+    return node as wgsir.Stmt;
+  }
+  if (
+    kind === wgsir.fnKind ||
+    kind === wgsir.rawDeclKind ||
+    kind === wgsir.globalVarKind ||
+    kind === wgsir.globalConstKind ||
+    kind === wgsir.overrideKind
+  ) {
+    return [wgsir.useKind, node as wgsir.GlobalDecl];
+  }
+  return [wgsir.rawStmtKind, [node, ';']];
+}
+
+function isBareReturn(node: wgsir.Stmt | undefined): boolean {
+  return (
+    typeof node === 'object' &&
+    node[0] === wgsir.returnKind &&
+    (node as wgsir.ReturnNode)[1] === undefined
+  );
+}
+
+/**
+ * Whether there's a `break` anywhere in the statement, including nested loops.
+ */
+function containsBreak(node: wgsir.Stmt | undefined): boolean {
+  if (node === wgsir.breakStmt) {
+    return true;
+  }
+  if (typeof node !== 'object') {
+    return false;
+  }
+  switch (node[0]) {
+    case wgsir.blockKind:
+      return node[1].some(containsBreak);
+    case wgsir.ifKind:
+      return containsBreak(node[2]) || containsBreak(node[3]);
+    case wgsir.forKind:
+      return containsBreak(node[4]);
+    case wgsir.whileKind:
+      return containsBreak(node[2]);
+    case wgsir.loopKind:
+      return containsBreak(node[1]) || containsBreak(node[2]);
+    case wgsir.switchKind:
+      return node[2].some(([, body]) => containsBreak(body));
+    default:
+      return false;
   }
 }
 

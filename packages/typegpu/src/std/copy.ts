@@ -1,6 +1,6 @@
 import { dualImpl } from '../core/function/dualImpl.ts';
-import { stitch } from '../core/resolve/stitch.ts';
 import { isMatInstance, isVecInstance, WORKAROUND_getSchema } from '../data/wgslTypes.ts';
+import { exprOf } from '../tgsl/irBuilders.ts';
 
 export function cpuCopy<T>(e: T): T {
   if (isVecInstance(e) || isMatInstance(e)) {
@@ -28,8 +28,6 @@ export const copy = dualImpl({
     };
   },
   normalImpl: cpuCopy,
-  codegenImpl(_ctx, [a]) {
-    return stitch`${a}`;
-  },
+  codegenImpl: (ctx, [a]) => exprOf(ctx, a),
   sideEffects: false,
 });

@@ -4,6 +4,8 @@ import { getName, hasTinyestMetadata, isNamable, setName } from '../../shared/me
 import { logger } from '../../tgpuLogger.ts';
 import { isWgsl, type ResolutionCtx } from '../../types.ts';
 import type { FnExternals } from '../function/fnCore.ts';
+import type * as wgsir from '../../wgsir/index.ts';
+import { ResolvableString } from './resolvableString.ts';
 
 /**
  * A key-value mapping where keys represent identifiers within shader code,
@@ -79,22 +81,23 @@ export const boundedPropChain = new RegExp(
 );
 
 /**
- * Replaces all occurrences of external names in WGSL code with their resolved values.
- * It adds all necessary definitions to the resolution context.
+ * Replaces all occurrences of external names in WGSL code with the IR nodes of their resolved
+ * values. Resolving the externals makes everything they depend on part of the module.
  * @param ctx - The resolution context.
  * @param externalMap - The external map. Assumes that keys don't contain dots.
  * @param wgsl - The WGSL code.
  *
- * @returns The WGSL code with all external names replaced with their resolved values.
+ * @returns The WGSL code split into parts, with the nodes of externals in place of their
+ *   occurrences (property accesses past the external stay text).
  */
 export function replaceExternalsInWgsl(
   ctx: ResolutionCtx,
   externalMap: ExternalMap,
   wgsl: string,
-): string {
+): wgsir.RawParts {
   const keys = Object.keys(externalMap);
   if (keys.length === 0) {
-    return wgsl;
+    return wgsl === '' ? [] : [wgsl];
   }
 
   const maybeInvalidKey = keys.find((key) => key.includes('.'));
@@ -102,20 +105,30 @@ export function replaceExternalsInWgsl(
     throw new Error(`External key '${maybeInvalidKey}' contains invalid character '.'`);
   }
 
-  return wgsl.replaceAll(boundedPropChain, (match) => {
+  const parts: (string | wgsir.Node)[] = [];
+  let text = '';
+  let lastEnd = 0;
+
+  for (const found of wgsl.matchAll(boundedPropChain)) {
+    const match = found[0];
     const chain = match.split('.');
 
     if (!Object.hasOwn(externalMap, chain.at(0) as string)) {
       // this prop access does not start with an external
-      return match;
+      continue;
     }
 
     let currentItem: unknown = externalMap;
     let suffix = '';
+    let omitted = false;
 
     for (const [i, elem] of chain.entries()) {
       currentItem = (currentItem as ExternalMap)[elem];
-      if (isResolvable(currentItem) || typeof currentItem === 'string') {
+      if (
+        isResolvable(currentItem) ||
+        typeof currentItem === 'string' ||
+        currentItem instanceof ResolvableString
+      ) {
         suffix = chain
           .slice(i + 1)
           .map((s) => `.${s}`)
@@ -133,10 +146,34 @@ export function replaceExternalsInWgsl(
           'external-omitted',
           `During resolution, the external '${chain.slice(0, i + 1).join('.')}' has been omitted. Only TGPU resources, 'use gpu' functions, primitives, and plain JS objects can be used as externals.`,
         );
-        return match;
+        omitted = true;
+        break;
       }
     }
 
-    return ctx.resolve(currentItem).value + suffix;
-  });
+    if (omitted) {
+      continue;
+    }
+
+    const index = found.index;
+    text += wgsl.slice(lastEnd, index);
+    if (currentItem instanceof ResolvableString) {
+      // Raw text standing in for an identifier (e.g. `in.position` in raw entry functions)
+      text += currentItem.value;
+    } else {
+      if (text !== '') {
+        parts.push(text);
+        text = '';
+      }
+      parts.push(ctx.resolve(currentItem).value);
+    }
+    text += suffix;
+    lastEnd = index + match.length;
+  }
+
+  text += wgsl.slice(lastEnd);
+  if (text !== '') {
+    parts.push(text);
+  }
+  return parts;
 }

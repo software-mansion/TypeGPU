@@ -1,5 +1,4 @@
 import { dualImpl } from '../core/function/dualImpl.ts';
-import { stitch } from '../core/resolve/stitch.ts';
 import { abstractFloat, f16, f32, u32 } from '../data/numeric.ts';
 import { vec2i, vec2u, vec3i, vec3u, vec4i, vec4u } from '../data/vector.ts';
 import { VectorOps } from '../data/vectorOps.ts';
@@ -32,6 +31,10 @@ import {
 } from '../data/wgslTypes.ts';
 import { SignatureNotSupportedError, WgslTypeError } from '../errors.ts';
 import { unify } from '../tgsl/conversion.ts';
+import { binaryOp, construct, exprOf, unaryOp } from '../tgsl/irBuilders.ts';
+import { typeNodeOf } from '../data/wgsirNode.ts';
+import * as wgsir from '../wgsir/index.ts';
+import { infix } from './codegen.ts';
 
 type NumVec = AnyNumericVecInstance;
 type Mat = AnyMatInstance;
@@ -122,7 +125,7 @@ export const add = dualImpl({
   name: 'add',
   signature: binaryArithmeticSignature,
   normalImpl: cpuAdd,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '+', rhs),
+  codegenImpl: infix('+'),
   sideEffects: false,
 });
 
@@ -150,7 +153,7 @@ export const sub = dualImpl({
   name: 'sub',
   signature: binaryArithmeticSignature,
   normalImpl: cpuSub,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '-', rhs),
+  codegenImpl: infix('-'),
   sideEffects: false,
 });
 
@@ -218,7 +221,7 @@ export const mul = dualImpl({
   name: 'mul',
   signature: binaryMulSignature,
   normalImpl: cpuMul,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '*', rhs),
+  codegenImpl: infix('*'),
   sideEffects: false,
 });
 
@@ -237,7 +240,7 @@ export const div = dualImpl({
   name: 'div',
   signature: binaryDivSignature,
   normalImpl: cpuDiv,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '/', rhs),
+  codegenImpl: infix('/'),
   ignoreImplicitCastWarning: true,
   sideEffects: false,
 });
@@ -262,7 +265,7 @@ export const mod = dualImpl({
     assertEqualKinds(...cast);
     return generalizeFn((a, b) => a % b, cast);
   }) as ModOverload,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '%', rhs),
+  codegenImpl: infix('%'),
   sideEffects: false,
 });
 
@@ -287,7 +290,7 @@ export const neg = dualImpl({
     };
   },
   normalImpl: cpuNeg,
-  codegenImpl: (_ctx, [arg]) => stitch`-(${arg})`,
+  codegenImpl: (ctx, [arg], returnType) => unaryOp(ctx, '-', arg, returnType),
   sideEffects: false,
 });
 
@@ -338,13 +341,15 @@ export const bitShiftLeft = dualImpl({
   name: 'bitShiftLeft',
   signature: bitShiftSignature,
   normalImpl: cpuBitShiftLeft,
-  codegenImpl: (ctx, [lhs, rhs]) => {
+  codegenImpl: (ctx, [lhs, rhs], returnType): wgsir.BinaryNode => {
     if (isVec(lhs.dataType) && !isVec(rhs.dataType)) {
       const cc = lhs.dataType.componentCount;
       const schema = cc === 2 ? vec2u : cc === 3 ? vec3u : vec4u;
-      return ctx.gen.emitBinaryOp(lhs, '<<', ctx.gen.typeInstantiation(schema, [rhs]));
+      // Resolved before `lhs`, same as in the old generator
+      const rhsExpr = construct(ctx, schema, [rhs]);
+      return [wgsir.binaryKind, typeNodeOf(returnType), '<<', exprOf(ctx, lhs), rhsExpr];
     }
-    return ctx.gen.emitBinaryOp(lhs, '<<', rhs);
+    return binaryOp(ctx, lhs, '<<', rhs, returnType);
   },
   sideEffects: false,
 });
@@ -368,13 +373,15 @@ export const bitShiftRight = dualImpl({
   name: 'bitShiftRight',
   signature: bitShiftSignature,
   normalImpl: cpuBitShiftRight,
-  codegenImpl: (ctx, [lhs, rhs]) => {
+  codegenImpl: (ctx, [lhs, rhs], returnType): wgsir.BinaryNode => {
     if (isVec(lhs.dataType) && !isVec(rhs.dataType)) {
       const cc = lhs.dataType.componentCount;
       const schema = cc === 2 ? vec2u : cc === 3 ? vec3u : vec4u;
-      return ctx.gen.emitBinaryOp(lhs, '>>', ctx.gen.typeInstantiation(schema, [rhs]));
+      // Resolved before `lhs`, same as in the old generator
+      const rhsExpr = construct(ctx, schema, [rhs]);
+      return [wgsir.binaryKind, typeNodeOf(returnType), '>>', exprOf(ctx, lhs), rhsExpr];
     }
-    return ctx.gen.emitBinaryOp(lhs, '>>', rhs);
+    return binaryOp(ctx, lhs, '>>', rhs, returnType);
   },
   sideEffects: false,
 });

@@ -8,7 +8,7 @@ import { isWgslBuffer } from './buffer.ts';
 import { undecorate } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
 import { isRuntimeSized } from './sizeOf.ts';
-import { fallthroughCopyOrigin, snip } from './snippet.ts';
+import { fallthroughCopyOrigin, rsnip } from './snippet.ts';
 import type { AnyWgslData, BaseData, WgslStruct } from './wgslTypes.ts';
 import { isWgslStruct } from './wgslTypes.ts';
 import { structNodeOf, defineLazyWgsirNode } from './wgsirNode.ts';
@@ -145,7 +145,7 @@ const WgslStructImpl = {
 
     // Either `Struct({ x: 1, y: 2 })`, or `Struct(otherStruct)`.
     // In both cases, we just let the argument resolve everything.
-    return snip(
+    return rsnip(
       ctx.resolveSnippet(arg).value,
       this as WgslStruct,
       // A new struct, so not a reference.
