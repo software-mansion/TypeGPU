@@ -8,7 +8,7 @@ import WGSLNodeBuilder from 'three/src/renderers/webgpu/nodes/WGSLNodeBuilder.js
 // @ts-expect-error -- @types/three does not declare the WebGL fallback node builder.
 import GLSLNodeBuilder from 'three/src/renderers/webgl-fallback/nodes/GLSLNodeBuilder.js';
 import { describe, expect, it } from 'vitest';
-import { d, tgpu } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import { fromTSL, toTSL } from '@typegpu/three';
 
 type Backend = 'wgsl' | 'glsl';
@@ -349,5 +349,39 @@ describe.each(['wgsl', 'glsl'] as const)('installation (%s)', (backend) => {
     const code = codes(builder);
     expect(declared(code, 'B')).toBe(1);
     expect(declared(code, 'H')).toBe(1);
+  });
+});
+
+describe('installation (glsl helpers)', () => {
+  it('declares a GLSL helper shared by two functions once', () => {
+    const x = fromTSL(TSL.nodeObject(new FloatNode()), d.f32);
+    const A = tgpu
+      .fn(
+        [],
+        d.vec3i,
+      )(() => {
+        'use gpu';
+        return std.select(d.vec3i(1), d.vec3i(2), d.vec3b(x.$ > 0, true, false));
+      })
+      .$name('A');
+    const B = tgpu
+      .fn(
+        [],
+        d.vec3i,
+      )(() => {
+        'use gpu';
+        return std.select(d.vec3i(3), d.vec3i(4), d.vec3b(x.$ < 0, false, true));
+      })
+      .$name('B');
+    const builder = makeBuilder('glsl');
+
+    toTSL(A).build(builder);
+    toTSL(B).build(builder);
+
+    const code = codes(builder);
+    // The namespace path declared `select_1` for A and `select_2` for B
+    expect(code.match(/^ivec3 select\w*\(/gm)).toHaveLength(1);
+    expect(declared(code, 'A')).toBe(1);
+    expect(declared(code, 'B')).toBe(1);
   });
 });
