@@ -104,8 +104,115 @@ describe('opt-in WGSL lowering', () => {
     },
   );
 
+  it.each([
+    'enable f16;',
+    'enable f16; diagnostic(off, derivative_uniformity);',
+    'enable f16; const S = 2h;',
+  ])('replays %s for standalone modules and emits it once per namespace', (source) => {
+    const dep = declare(source);
+    const f = tgpu.fn([], d.f16)`dep () { return 1h; }`.$uses({ dep });
+    const names = namespace();
+    const options = { names, ...structured };
+    resolveToIR([f], options);
+    const first = tgpu.resolve([f], options);
+    expect(first).toMatch(/^enable f16;/);
+    const again = resolveToIR([f], options);
+    expect(wgslTarget.flatten(again, createFlattenState('strict')).code).toBe(first);
+    expect(tgpu.resolve([f], options)).toBe('');
+    expect(tgpu.resolve([dep], { names })).toBe('');
+  });
+
+  it('distinguishes previously emitted raw enables from caller-supplied extensions', () => {
+    const dep = declare('enable f16;');
+    const names = namespace();
+    expect(tgpu.resolve([dep], { names })).toBe('enable f16;');
+    expect(tgpu.resolve([dep], { names, ...structured })).toBe('');
+    expect(tgpu.resolve([dep], { names, ...structured, enableExtensions: ['f16'] })).toBe(
+      'enable f16;\n\n',
+    );
+  });
+
+  it('does not repeat an enable from another lowered fragment after a declaration', () => {
+    const options = { names: namespace(), ...structured };
+    const a = declare('enable f16; const x = 1h;');
+    const b = declare('enable f16; const y = 2h;');
+    expect(tgpu.resolve([a], options)).toMatch(/^enable f16;/);
+    expect(tgpu.resolve([b], options)).toBe('const y: f16 = 2h;');
+    expect(tgpu.resolve([b], { names: options.names })).toBe('');
+  });
+
+  it.each([true, false])(
+    'keeps literal names in nested fragments with inner lowering = %s',
+    (inner) => {
+      const names = namespace({ names: 'random' });
+      const a = declare('const x = 1u; const y = 2u;');
+      let prefix = '';
+      const nested = tgpu.comptime(() => {
+        prefix = tgpu.resolve({
+          names,
+          externals: { a },
+          template: '\na fn sub() -> u32 { return x + y; }',
+          ...(inner ? structured : {}),
+        });
+      });
+      const outer = () => {
+        'use gpu';
+        a.$;
+        nested();
+        return 5;
+      };
+      const result = tgpu.resolve([outer], { names, ...(inner ? {} : structured) });
+      expect(prefix).toContain('x + y');
+      expect(result).toMatch(/const x\b.*const y\b/s);
+    },
+  );
+
+  it('keeps lowered declaration names visible to a later raw template', () => {
+    const names = namespace({ names: 'random' });
+    const a = declare('const x = 1u;');
+    expect(tgpu.resolve([a], { names, ...structured })).toContain('const x:');
+    const code = tgpu.resolve({ names, externals: { a }, template: 'a fn sub()->u32{return x;}' });
+    expect(code.trim()).toBe('fn sub()->u32{return x;}');
+  });
+
+  it('reserves literal names before allocating generated names and rolls back conflicts', () => {
+    const names = namespace({ names: 'random' });
+    const options = { names, ...structured };
+    const x = tgpu.const(d.u32, 1).$name('x');
+    const a = declare('const x_0 = 2u;');
+    const first = tgpu.resolve([x, a], options);
+    expect(first).toContain('const x_1: u32 = 1u;');
+    expect(first).toContain('const x_0: u32 = 2u;');
+    const b = declare('enable f16; const y = 2h;');
+    const conflict = declare('const x_0 = 3u;');
+    expect(() => tgpu.resolve([b, conflict], options)).toThrow(/x_0.*already taken/);
+    expect(tgpu.resolve([b], options)).toBe('enable f16;\n\nconst y: f16 = 2h;');
+  });
+
+  it('reserves a raw name when a later lowered module first sees it', () => {
+    const names = namespace({ names: 'random' });
+    const a = declare('diagnostic(off, derivative_uniformity); const x_0 = 2u;');
+    const x = tgpu.const(d.u32, 1).$name('x');
+    expect(tgpu.resolve([a], { names })).toContain('const x_0 = 2u;');
+    expect(tgpu.resolve([a, x], { names, ...structured })).toBe('const x_1: u32 = 1u;');
+    expect(tgpu.resolve([a], { names, ...structured })).toBe('');
+  });
+
   it('binds a parameter substituted by an external to the argument at every use', () => {
     const a = tgpu.const(d.f32, 2).$name('v');
+    const f = tgpu.fn([d.f32], d.f32)`(a: f32) { return a; }`.$uses({ a }).$name('f');
+    const { code, module } = tgpu.resolveWithContext([f], structured);
+    expect(code).toMatch(/fn f\(v: f32\) -> f32 \{\s*return v;/);
+    expect(compileJs(module).functions.f!(7)).toBe(7);
+    expect(instantiateWasm(module).exports.f!(7)).toBe(7);
+  });
+
+  it.each(['text', 'value', 'nested'])('binds a %s snippet as a parameter', (kind) => {
+    const v = tgpu.const(d.f32, 2).$name('v');
+    const text = rawCodeSnippet('v', d.f32);
+    const value = rawCodeSnippet('v', d.f32).$uses({ v });
+    const nested = rawCodeSnippet('text', d.f32).$uses({ text });
+    const a = kind === 'text' ? text : kind === 'value' ? value : nested;
     const f = tgpu.fn([d.f32], d.f32)`(a: f32) { return a; }`.$uses({ a }).$name('f');
     const { code, module } = tgpu.resolveWithContext([f], structured);
     expect(code).toMatch(/fn f\(v: f32\) -> f32 \{\s*return v;/);

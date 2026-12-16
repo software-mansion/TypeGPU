@@ -260,6 +260,20 @@ export class Parser {
     return entry.decl;
   }
 
+  // fnCore substitutes matching externals in both the parameter list and body.
+  // Unwrap exactly one identifier so body lookups find the same scope key.
+  parameterName(): string | ir.ValueDecl {
+    const hole = this.token.node;
+    if (hole !== undefined && ir.isValueDecl(hole) && this.take('$')) return hole;
+    if (typeof hole === 'object' && hole[0] === ir.rawExprKind && this.take('$')) {
+      const nested = new Parser(hole[2]);
+      const id = nested.parameterName();
+      nested.expect('');
+      return id;
+    }
+    return this.name();
+  }
+
   global(entry: Global): ir.GlobalDecl {
     const attrs = this.attrs();
     const keyword = this.text;
@@ -273,11 +287,7 @@ export class Parser {
         ')',
         (): ir.ParamDecl => {
           const attr = this.attrs();
-          // fnCore substitutes matching externals in both the parameter list
-          // and body. Bind the actual hole, never an unrelated matching hint.
-          const hole = this.token.node;
-          const id =
-            hole !== undefined && ir.isValueDecl(hole) && this.take('$') ? hole : this.name();
+          const id = this.parameterName();
           this.expect(':');
           const param: ir.ParamDecl = [
             ir.paramKind,

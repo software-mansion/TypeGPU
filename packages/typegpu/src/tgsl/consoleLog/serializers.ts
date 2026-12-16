@@ -34,7 +34,7 @@ import {
   type WgslArray,
 } from '../../data/wgslTypes.ts';
 import { getName } from '../../shared/meta.ts';
-import type { ResolutionCtx } from '../../types.ts';
+import type { ResolutionCtx, SelfResolvable } from '../../types.ts';
 import { typeNodeOf } from '../../data/wgsirNode.ts';
 import * as wgsir from '../../wgsir/index.ts';
 import { irImplementation } from '../../core/function/irImplementation.ts';
@@ -281,7 +281,7 @@ function getSerializerState() {
  */
 function getSerializer<T extends BaseData>(
   dataType: T,
-  dataBuffer: TgpuMutable<WgslArray<SerializedLogCallData>>,
+  dataBuffer: SelfResolvable,
 ): TgpuFn<(args_0: T) => Void> {
   const { serializerMap, dataBufferSlot } = getSerializerState();
   const maybeSerializer = serializerMap[dataType.type as AnyWgslData['type']];
@@ -330,7 +330,7 @@ function getSerializer<T extends BaseData>(
  */
 function createCompoundSerializer(
   dataTypes: BaseData[],
-  dataBuffer: TgpuMutable<WgslArray<SerializedLogCallData>>,
+  dataBuffer: SelfResolvable,
 ) {
   const serializers = dataTypes.map((arg) => getSerializer(arg, dataBuffer));
 
@@ -357,7 +357,7 @@ function createCompoundSerializer(
 export function createLoggingFunction(
   id: number,
   dataTypes: AnyWgslData[],
-  dataBuffer: TgpuMutable<WgslArray<SerializedLogCallData>>,
+  dataBuffer: SelfResolvable,
   indexBuffer: TgpuMutable<Atomic<U32>>,
   logOptions: Required<LogGeneratorOptions>,
 ): TgpuFn {

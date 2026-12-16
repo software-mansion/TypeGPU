@@ -39,6 +39,13 @@ export interface FlattenState {
   readonly names: WeakMap<object, string>;
   /** Name already emitted for the other representation of a raw or lowered declaration. */
   aliasName?(decl: GlobalDecl): string | undefined;
+  /** WGSL extensions committed by successful flattenings in this namespace. */
+  enabled?: Set<string>;
+  /** Literal names and the boundary between caller options and parsed enables. */
+  lowered?: WeakMap<
+    Module,
+    { fixedNames: ReadonlyMap<GlobalDecl, string> | undefined; optionCount: number }
+  >;
   /** Lowering can give one claimed declaration several separately named roots. */
   claimSource?(decl: GlobalDecl): { original: GlobalDecl; key: object } | undefined;
   /**
@@ -57,13 +64,15 @@ export interface FlattenState {
 
 /** The declarations a resolution in progress has reached so far, see `FlattenState.claims` */
 export interface Claim {
-  readonly decls: ReadonlySet<unknown>;
+  /** Including what cached code it reused reached when it was generated */
+  readonly decls: { has(decl: object): boolean };
   /**
-   * Claimed declarations that a nested flattening has named. The resolution that claimed them
-   * emits them even if its own module ends up not referencing them, since the nested output
-   * refers to them.
+   * Called for each claimed declaration a nested flattening named (once per flattening that
+   * succeeded). The resolution that claimed it emits it even if its own module ends up not
+   * referencing it, since the nested output refers to it, and so does every later resolution
+   * that reuses the cached code the nested output went into.
    */
-  readonly named: GlobalDecl[];
+  addRoot(decl: GlobalDecl): void;
 }
 
 export function createFlattenState(strategy: 'strict' | 'random'): FlattenState {
@@ -90,15 +99,17 @@ export class ClaimedNames {
     if (!claim) return { claimed: false, name: reserved } as const;
 
     // The enclosing resolution emits the original, with its own bindings and lowering pass.
+    // A name reserved earlier (by a flattening whose claiming resolution failed, or didn't
+    // flatten) is still reported to the current claim: nobody may have emitted it yet.
     const name = reserved ?? this.#makeName(decl);
-    if (reserved === undefined) this.#pending.set(key, { name, claim, original });
+    if (!this.#pending.has(key)) this.#pending.set(key, { name, claim, original });
     return { claimed: true, name } as const;
   }
 
   commit(): void {
     for (const [key, { name, claim, original }] of this.#pending) {
       (this.#state.reserved ??= new WeakMap()).set(key, name);
-      claim.named.push(original);
+      claim.addRoot(original);
     }
   }
 }

@@ -61,11 +61,12 @@ export function lowerWgsl(module: ir.Module, state?: FlattenState): ir.Module {
   if (!module.template) return lowerRaw(module, state);
   const { template, ...rest } = module;
   const fragment: ir.RawDecl = [ir.rawDeclKind, ir.voidType, undefined, template];
-  return lowerRaw({ ...rest, roots: [...module.roots, fragment] }, state);
+  return lower({ ...rest, roots: [...module.roots, fragment] }, state, fragment);
 }
 
 interface Fragment {
   roots: readonly ir.GlobalDecl[];
+  enables: readonly string[];
   scope: Scope;
 }
 
@@ -73,7 +74,8 @@ interface Fragment {
 // only once the target has actually emitted it, never after a failed parse.
 type Copies = WeakMap<
   object,
-  { node: object; fragment: Fragment | undefined } | { original: ir.GlobalDecl; key: object }
+  | { node: object | undefined; fragment: Fragment | undefined }
+  | { original: ir.GlobalDecl; key: object }
 >;
 let namespaces: WeakMap<FlattenState, Copies> | undefined;
 
@@ -96,7 +98,8 @@ function createNamespaceCopies(state: FlattenState): Copies {
       const id = decl[0] === ir.structKind ? decl[1] : decl[2];
       return typeof id === 'string' ? id : '';
     }
-    if (!entry.fragment) return state.names.get(entry.node);
+    if (!entry.fragment) return entry.node && state.names.get(entry.node);
+    if (entry.fragment.enables.some((extension) => !state.enabled?.has(extension))) return;
     return entry.fragment.roots.every((root) => state.names.has(root)) ? '' : undefined;
   };
   return entries;
@@ -104,7 +107,12 @@ function createNamespaceCopies(state: FlattenState): Copies {
 
 /** Lower raw nodes, retaining structured subgraphs and the text of arbitrary templates. */
 export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
+  return lower(module, state);
+}
+
+function lower(module: ir.Module, state?: FlattenState, templateDecl?: ir.RawDecl): ir.Module {
   const cached = state && namespaces?.get(state);
+  let fixedNames: Map<ir.GlobalDecl, string> | undefined;
   const copies = new Map<unknown[], unknown>();
   const redirects = new Map<unknown, unknown>();
   const enables = [...module.enables];
@@ -169,8 +177,11 @@ export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
 
   function start(value: unknown[], stack: unknown[][]) {
     const previous = cached?.get(value);
-    if (previous && 'node' in previous && state?.names.has(previous.node)) {
-      if (previous.fragment) fragments.set(value, previous.fragment);
+    if (previous && 'node' in previous && (!previous.node || state?.names.has(previous.node))) {
+      if (previous.fragment) {
+        fragments.set(value, previous.fragment);
+        enables.push(...previous.fragment.enables);
+      }
       changed = true;
       copies.set(value, previous.node);
       return;
@@ -192,6 +203,14 @@ export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
           const parser = new Parser(source, scope);
           parser.lowerExpressions = true;
           unit = parser.module();
+          // A later raw fragment can still spell these names literally. Only
+          // pin declarations written here, not dependencies or template names.
+          if (state && anonymous(node) && node !== templateDecl) {
+            for (const [name, entry] of parser.globals) {
+              if (typeof name === 'string')
+                (fixedNames ??= new Map()).set(parser.resolve(entry), name);
+            }
+          }
           if (unit.roots.length !== 1 && node[3].includes(node)) parser.error('a declaration');
         } catch (error) {
           if (error instanceof SyntaxError && node[2]) {
@@ -207,7 +226,7 @@ export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
             const name = d[0] === ir.structKind ? d[1] : d[2];
             if (typeof name === 'string') scope.set(name, d);
           }
-          fragments.set(node, { roots: unit.roots, scope });
+          fragments.set(node, { roots: unit.roots, scope, enables: unit.enables });
         }
         if (!unit.roots.length) {
           changed = true;
@@ -264,6 +283,10 @@ export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
   if (state) {
     const entries = cached ?? createNamespaceCopies(state);
     for (const [original, copy] of copies) {
+      if (copy === undefined) {
+        entries.set(original, { node: undefined, fragment: fragments.get(original) });
+        continue;
+      }
       if (
         original !== copy &&
         Array.isArray(copy) &&
@@ -292,7 +315,15 @@ export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
       }
     }
   }
-  return template === undefined
-    ? { ...module, roots, enables }
-    : { ...module, roots, enables, template };
+  const result =
+    template === undefined
+      ? { ...module, roots, enables }
+      : { ...module, roots, enables, template };
+  if (state && (fixedNames || enables.length > module.enables.length)) {
+    (state.lowered ??= new WeakMap()).set(result, {
+      fixedNames,
+      optionCount: module.enables.length,
+    });
+  }
+  return result;
 }

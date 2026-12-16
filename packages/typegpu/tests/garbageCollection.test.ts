@@ -144,4 +144,35 @@ describe('garbage collection', () => {
     expect(await collect(refs)).toStrictEqual([]);
     expect(names).toBeDefined();
   });
+
+  it.for(['a message', 'a message and a number'])(
+    'collects roots whose pipelines logged %s from a function that outlives them',
+    async (logged, { device }) => {
+      const names = tgpu['~unstable'].namespace();
+      const logging = tgpu.computeFn({ workgroupSize: [1] })(() => {
+        'use gpu';
+        if (logged === 'a message') {
+          console.log('message');
+        } else {
+          // Serialized by functions shared by every root
+          console.log('message', d.u32(3));
+        }
+      });
+      const resolveOnce = (i: number): Record<string, WeakRef<object>> => {
+        const root = tgpu.initFromDevice({ device });
+        const pipeline = root.createComputePipeline({ compute: logging });
+        const result = tgpu.resolveWithContext([pipeline], { names });
+        return {
+          [`root${i}`]: new WeakRef(root),
+          [`dataBuffer${i}`]: new WeakRef(result.logResources?.dataBuffer ?? {}),
+        };
+      };
+
+      const refs = Object.assign({}, ...Array.from({ length: 5 }, (_, i) => resolveOnce(i)));
+
+      expect(await collect(refs)).toStrictEqual([]);
+      expect(names).toBeDefined();
+      expect(logging).toBeDefined();
+    },
+  );
 });

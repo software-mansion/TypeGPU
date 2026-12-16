@@ -1,5 +1,5 @@
 import type { TgpuImmediateVar } from './core/immediate/immediateVar.ts';
-import type { Namespace, NamespaceInternal } from './core/resolve/namespace.ts';
+import type { CachedResolve, Namespace, NamespaceInternal } from './core/resolve/namespace.ts';
 import {
   type BindingUse,
   bindingUseProbe,
@@ -252,6 +252,27 @@ class ItemStateStackImpl implements ItemStateStack {
     return slot.defaultValue;
   }
 
+  get depth(): number {
+    return this._stack.length;
+  }
+
+  /**
+   * The value of `slot` as seen by an item at `depth` (the whole stack by default), without
+   * making any item depend on it.
+   */
+  peekSlot<T>(slot: TgpuSlot<T>, depth = this._stack.length): T | undefined {
+    for (let i = depth - 1; i >= 0; --i) {
+      const layer = this._stack[i];
+      if (layer?.type === 'slotBinding') {
+        const boundValue = layer.bindingMap.get(slot);
+        if (boundValue !== undefined) {
+          return boundValue as T;
+        }
+      }
+    }
+    return slot.defaultValue;
+  }
+
   getSnippetById(id: string): Snippet | undefined {
     for (let i = this._stack.length - 1; i >= 0; --i) {
       const layer = this._stack[i];
@@ -382,6 +403,47 @@ function createArgumentPropAccess(
   };
 }
 
+/**
+ * What a resolution has reached so far: every item it resolved, including cached ones, and what
+ * those reached when they were generated. Only expanded when a nested flattening asks (see
+ * `FlattenState.claims`), so that reusing cached code costs the same as before.
+ */
+class ClaimedDecls {
+  readonly #reached: CachedResolve[] = [];
+  #expanded = 0;
+  readonly #visited = new Set<CachedResolve>();
+  readonly #decls = new Set<unknown>();
+
+  add(instance: CachedResolve): void {
+    this.#reached.push(instance);
+  }
+
+  has(decl: object): boolean {
+    const reached = this.#reached;
+    if (this.#expanded < reached.length) {
+      const pending = reached.slice(this.#expanded);
+      this.#expanded = reached.length;
+      for (let instance = pending.pop(); instance !== undefined; instance = pending.pop()) {
+        if (!this.#visited.has(instance)) {
+          this.#visited.add(instance);
+          this.#decls.add(instance.result.value);
+          if (instance.deps !== undefined) {
+            pending.push(...instance.deps);
+          }
+        }
+      }
+    }
+    return this.#decls.has(decl);
+  }
+}
+
+/** A function whose resolution is in progress, see `ResolutionCtxImpl.#activeFunctionResolves` */
+interface ActiveResolve {
+  readonly layer: ItemLayer;
+  /** How deep in the item state stack its item layer is */
+  readonly depth: number;
+}
+
 export class ResolutionCtxImpl implements ResolutionCtx {
   readonly #namespaceInternal: NamespaceInternal;
 
@@ -389,11 +451,17 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   readonly #modeStack: ExecState[] = [];
   private _varyingLocations: Record<string, number> | undefined;
   /**
-   * Base (slot-less) functions whose resolution is in progress. A function passed to
-   * `ctx.resolve` while it's in this set is recursive. Whether some other specialization of it
-   * (other slot values) has been resolved and cached before doesn't matter.
+   * Base (slot-less) functions whose generation is in progress. Generating one of them again is
+   * recursion, unless every slot the one in progress has read so far has another value now
+   * (then it's another specialization, e.g. `fn.with(flag, false)` called by
+   * `fn.with(flag, true)`). Reusing a cached specialization is never recursion. Whether some
+   * other specialization has been cached before doesn't matter.
    */
-  readonly #activeFunctionResolves = new Set<object>();
+  readonly #activeFunctionResolves = new Map<object, ActiveResolve[]>();
+  /** The cached items reached so far by the item being generated, see `CachedResolve.deps` */
+  #deps: CachedResolve[] | undefined;
+  /** Cached code that logs with this context's log generator, see `loggingResolves` */
+  #loggingResolves: WeakMap<object, CachedResolve[]> | undefined;
   /**
    * Schemas already checked by `assertRepresentable` in this context. Schemas can share
    * subtrees, and some checks depend on the context's extensions.
@@ -424,7 +492,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
    * this one (sharing the namespace) leaves those declarations for this one to emit, see
    * `FlattenState.claims`.
    */
-  readonly claimed = new Set<unknown>();
+  readonly claimed = new ClaimedDecls();
 
   constructor(opts: ResolutionCtxImplOptions) {
     startGeneration();
@@ -441,6 +509,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       generators.set(root, logGenerator);
     }
     this.#logGenerator = logGenerator;
+    this.#loggingResolves = this.#namespaceInternal.loggingResolves.get(logGenerator);
     this.gen = opts.generator ?? new WgslGenerator();
     this.gen.initGenerator(this);
   }
@@ -899,19 +968,41 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     return true;
   }
 
-  /**
-   * Cached code that logs depends on the log generator (buffers and IDs, or the placeholder
-   * comment), so it's only reused by resolutions with the same generator.
-   */
-  #logsTheSameWay(probes: ProbeSets | undefined): boolean {
-    if (probes !== undefined) {
-      for (const use of probes.get(logUseProbe)) {
-        if (use.generator !== this.#logGenerator) {
-          return false;
+  #findCached(instances: CachedResolve[] | undefined): CachedResolve | undefined {
+    if (instances !== undefined) {
+      for (const instance of instances) {
+        if (this.#slotsHaveValues(instance.slotToValueMap)) {
+          return instance;
         }
       }
     }
-    return true;
+    return undefined;
+  }
+
+  /** Records that the item being generated reached `instance` */
+  #reached(instance: CachedResolve): void {
+    this.claimed.add(instance);
+    (this.#deps ??= []).push(instance);
+  }
+
+  #assertNotRecursive(item: object): void {
+    const active = this.#activeFunctionResolves.get(item);
+    if (active === undefined) {
+      return;
+    }
+    const stack = this._itemStateStack;
+    for (const { layer, depth } of active) {
+      let sameSpecialization = true;
+      for (const slot of layer.usedSlots) {
+        if (!slot.areEqual(stack.peekSlot(slot, depth), stack.peekSlot(slot))) {
+          sameSpecialization = false;
+          break;
+        }
+      }
+      if (sameSpecialization) {
+        throw new Error(`Recursive function ${item} detected. Recursion is not allowed on the GPU.`);
+      }
+    }
   }
 
   _getOrCompute<T>(lazy: TgpuLazy<T>): T {
@@ -962,31 +1053,50 @@ export class ResolutionCtxImpl implements ResolutionCtx {
    * @param item The item whose resolution should be either retrieved from the cache (if there is a cache hit), or resolved.
    */
   _getOrInstantiate(item: object): ResolvedSnippet {
-    // All memoized versions of `item`
-    const instances = this.#namespaceInternal.memoizedResolves.get(item) ?? [];
+    const namespace = this.#namespaceInternal;
 
     this._itemStateStack.pushItem();
 
+    // A memoized version of `item` for the current slot values, if there is one
+    let cached: CachedResolve | undefined;
+    const fn = isTgpuFn(item) || isShelllessImpl(item);
     try {
-      for (const instance of instances) {
-        if (
-          this.#slotsHaveValues(instance.slotToValueMap) &&
-          this.#logsTheSameWay(instance.probes)
-        ) {
-          if (instance.probes) {
-            this.#reportAll(instance.probes);
-          }
-          this.claimed.add(instance.result.value);
-          return instance.result;
+      cached =
+        this.#findCached(namespace.memoizedResolves.get(item)) ??
+        this.#findCached(this.#loggingResolves?.get(item));
+      if (cached === undefined && fn) {
+        // Outside of the try below: the item didn't start generating, so it's not in the trace
+        this.#assertNotRecursive(item);
+      }
+    } catch (err) {
+      this._itemStateStack.pop('item');
+      throw err;
+    }
+
+    try {
+      if (cached !== undefined) {
+        if (cached.probes) {
+          this.#reportAll(cached.probes);
         }
+        this.#reached(cached);
+        return cached.result;
       }
 
       // If we got here, no item with the given slot-to-value combo exists in cache yet
+      if (fn) {
+        const active = this.#activeFunctionResolves.get(item) ?? [];
+        active.push({ layer: this._itemStateStack.topItem, depth: this._itemStateStack.depth - 1 });
+        this.#activeFunctionResolves.set(item, active);
+      }
       const probes = new ProbeFrame();
       const prevProbeFrame = this.#topProbeFrame;
       this.#topProbeFrame = probes;
       const prevReads = readNodesInto(probes);
+      const prevDeps = this.#deps;
+      this.#deps = undefined;
+      let deps: CachedResolve[] | undefined;
       let result: ResolvedSnippet;
+      let memoize = true;
       try {
         if (isData(item)) {
           assertRepresentable(this, item, this.#representableSchemas);
@@ -999,17 +1109,16 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         } else if (hasTinyestMetadata(item)) {
           // Resolving a function with tinyest metadata directly means calling it with no arguments, since
           // we cannot infer the types of the arguments from a WGSL string.
-          const shellless = this.#namespaceInternal.shelllessRepo.get(
-            item,
-            /* no arguments */ undefined,
-          );
+          const shellless = namespace.shelllessRepo.get(item, /* no arguments */ undefined);
           if (!shellless) {
             throw new Error(
               `Couldn't resolve ${item.name}. Make sure it's a function that accepts no arguments, or call it from another TypeGPU function.`,
             );
           }
 
-          return this.resolve(shellless);
+          // The shell-less function is what gets cached
+          result = this.resolve(shellless);
+          memoize = false;
         } else {
           throw new TypeError(`Unresolvable internal value: ${safeStringify(item)}`);
         }
@@ -1017,6 +1126,18 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         this.#topProbeFrame = prevProbeFrame;
         readNodesInto(prevReads);
         this.#reportAll(probes);
+        deps = this.#deps;
+        this.#deps = prevDeps;
+        if (fn) {
+          this.#activeFunctionResolves.get(item)?.pop();
+        }
+      }
+
+      if (!memoize) {
+        for (const dep of deps ?? []) {
+          this.#reached(dep);
+        }
+        return result;
       }
 
       // We know which slots the item used while resolving
@@ -1025,9 +1146,26 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         slotToValueMap.set(usedSlot, this._itemStateStack.readSlot(usedSlot));
       }
 
-      instances.push({ slotToValueMap, result, probes: probes.isEmpty ? undefined : probes });
-      this.#namespaceInternal.memoizedResolves.set(item, instances);
-      this.claimed.add(result.value);
+      const instance: CachedResolve = {
+        slotToValueMap,
+        result,
+        probes: probes.isEmpty ? undefined : probes,
+        deps,
+      };
+      // Code that logs calls the buffers of this context's log generator (or holds its
+      // placeholder), so it's kept with the generator
+      let memoized = namespace.memoizedResolves;
+      if (probes.get(logUseProbe).size > 0) {
+        memoized = this.#loggingResolves ??= new WeakMap();
+        namespace.loggingResolves.set(this.#logGenerator, memoized);
+      }
+      const instances = memoized.get(item);
+      if (instances === undefined) {
+        memoized.set(item, [instance]);
+      } else {
+        instances.push(instance);
+      }
+      this.#reached(instance);
 
       return result;
     } catch (err) {
@@ -1048,24 +1186,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       );
     }
 
-    if ((isTgpuFn(item) || isShelllessImpl(item)) && !isProviding(item)) {
-      // We skip providing functions to only perform the checks on slot-less functions.
-      if (this.#activeFunctionResolves.has(item)) {
-        throw new Error(
-          `Recursive function ${item} detected. Recursion is not allowed on the GPU.`,
-        );
-      }
-      this.#activeFunctionResolves.add(item);
-      try {
-        return this.#resolveItem(item, schema);
-      } finally {
-        this.#activeFunctionResolves.delete(item);
-      }
-    }
-    return this.#resolveItem(item, schema);
-  }
-
-  #resolveItem(item: unknown, schema: BaseData | UnknownData | undefined): ResolvedSnippet {
     if (isProviding(item)) {
       return this.withRenamed(item[$providing].inner, getName(item), () =>
         this.withSlots(item[$providing].pairs, () => this.resolve(item[$providing].inner, schema)),
@@ -1285,7 +1405,11 @@ export type GenerationResult = Omit<ResolutionResult, 'code' | 'declarations'>;
 export function generate(item: Wgsl, options: ResolutionCtxImplOptions): GenerationResult {
   const ctx = new ResolutionCtxImpl(options);
   const flattenState = options.namespace[$internal].flattenState;
-  const claim: Claim = { decls: ctx.claimed, named: [] };
+  const claim: Claim = {
+    decls: ctx.claimed,
+    // Reported in the frame of the item being generated, so that it's replayed with it
+    addRoot: (decl) => ctx.report(explicitRootProbe, decl),
+  };
   flattenState.claims.push(claim);
   // A resolution can be nested in another one, whose frame stays the same
   const outerReads = readNodesInto(ctx.rootProbes as ProbeFrame);
@@ -1366,11 +1490,12 @@ export function generate(item: Wgsl, options: ResolutionCtxImplOptions): Generat
   }
 
   const module: wgsir.Module = {
-    ...moduleOf(snippet.value, options.enableExtensions ?? [], [
-      ...ctx.rootProbes.get(explicitRootProbe),
-      // Referred to by the output of a nested resolution
-      ...claim.named,
-    ]),
+    ...moduleOf(
+      snippet.value,
+      options.enableExtensions ?? [],
+      // Includes what the output of a nested resolution refers to
+      ctx.rootProbes.get(explicitRootProbe),
+    ),
     bindings,
   };
   return {

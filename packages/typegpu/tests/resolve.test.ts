@@ -1,5 +1,5 @@
 import { describe, expect, vi } from 'vitest';
-import { tgpu, d, type Configurable, type ResolvableObject } from 'typegpu';
+import { tgpu, d, common, type Configurable, type ResolvableObject } from 'typegpu';
 import { lowerWgsl, wgslTarget } from 'typegpu/~internal';
 import { it } from 'typegpu-testing-utility';
 
@@ -741,6 +741,232 @@ describe('nested resolves with WGSL lowering', () => {
       expect(result.declarations.map((d) => d.name)).toEqual(['main', 'pair']);
       expect(tgpu.resolve([pair], { names, ...structured })).toBe('');
       expect(tgpu.resolve([pair], { names })).toBe('');
+    },
+  );
+});
+
+describe('nested resolves reusing cached code', () => {
+  const A = tgpu.bindGroupLayout({ a: { uniform: d.u32 } });
+  const B = tgpu.bindGroupLayout({ b: { uniform: d.u32 } });
+  const prepass = (items: unknown[], names: ReturnType<(typeof tgpu)['~unstable']['namespace']>) =>
+    tgpu['~unstable'].resolveToIR(items as never, { names });
+
+  it.each(['plain', 'deeper', 'raw'])(
+    'leaves the dependencies of a cached function to the outer resolve (%s)',
+    (variant) => {
+      const names = tgpu['~unstable'].namespace();
+      const readA = () => {
+        'use gpu';
+        return A.$.a;
+      };
+      const middle = () => {
+        'use gpu';
+        return readA() + 1;
+      };
+      const deeper = () => {
+        'use gpu';
+        return middle() + 1;
+      };
+      const raw = tgpu.fn([], d.u32)('() { return readA(); }').$uses({ readA });
+      const cached = variant === 'deeper' ? deeper : variant === 'raw' ? raw : middle;
+      prepass([cached], names);
+
+      let nested: string | undefined;
+      const nest = tgpu.comptime(() => {
+        nested = tgpu.resolve([readA], { names });
+      });
+      const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
+        'use gpu';
+        const y = B.$.b + 1;
+        const z = cached();
+        nest();
+        const t = z + y;
+      });
+
+      const result = tgpu.resolveWithContext([main], { names });
+      expect(nested).toBe('');
+      expect(result.usedBindGroupLayouts).toStrictEqual([B, A]);
+      expect(result.code).toContain('@group(0) @binding(0) var<uniform> b: u32;');
+      expect(result.code).toContain('@group(1) @binding(0) var<uniform> a: u32;');
+      expect(result.code).toContain('fn readA() -> u32');
+    },
+  );
+
+  it('leaves the automatic bindings of a cached function to the outer resolve', ({ root }) => {
+    const names = tgpu['~unstable'].namespace();
+    const first = root.createUniform(d.u32);
+    const second = root.createUniform(d.u32);
+    const readSecond = () => {
+      'use gpu';
+      return second.$;
+    };
+    const middle = () => {
+      'use gpu';
+      return readSecond() + 1;
+    };
+    prepass([middle], names);
+
+    let nested: string | undefined;
+    const nest = tgpu.comptime(() => {
+      nested = tgpu.resolve([readSecond], { names });
+    });
+    const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      const y = first.$ + 1;
+      const z = middle();
+      nest();
+      const t = z + y;
+    });
+
+    const result = tgpu.resolveWithContext([main], { names });
+    expect(nested).toBe('');
+    expect(result.code).toContain('@group(0) @binding(0) var<uniform> first: u32;');
+    expect(result.code).toContain('@group(0) @binding(1) var<uniform> second: u32;');
+  });
+
+  it('leaves the dependencies of a cached function to the outer render pipeline', ({ root }) => {
+    const names = tgpu['~unstable'].namespace();
+    const readA = () => {
+      'use gpu';
+      return A.$.a;
+    };
+    const middle = () => {
+      'use gpu';
+      return readA() + 1;
+    };
+    prepass([middle], names);
+
+    let nested: string | undefined;
+    const nest = tgpu.comptime(() => {
+      nested = tgpu.resolve([readA], { names });
+    });
+    const fragment = tgpu.fragmentFn({ out: d.vec4f })(() => {
+      'use gpu';
+      const y = B.$.b + 1;
+      const z = middle();
+      nest();
+      return d.vec4f(d.f32(z + y));
+    });
+    const pipeline = root.createRenderPipeline({
+      vertex: common.fullScreenTriangle,
+      fragment,
+      targets: { format: 'rgba8unorm' },
+    });
+
+    const result = tgpu.resolveWithContext([pipeline], { names });
+    expect(nested).toBe('');
+    expect(result.code).toContain('@group(0) @binding(0) var<uniform> b: u32;');
+    expect(result.code).toContain('@group(1) @binding(0) var<uniform> a: u32;');
+  });
+
+  it.each(['structured', 'raw'])(
+    'emits a folded %s helper that a cached caller made a nested resolve refer to',
+    (variant) => {
+      const names = tgpu['~unstable'].namespace();
+      const Arr = d.arrayOf(d.u32, 2);
+      const h =
+        variant === 'raw'
+          ? tgpu.fn([], Arr)('() { return array<u32, 2>(1u, 2u); }')
+          : tgpu.fn(
+              [],
+              Arr,
+            )(() => {
+              'use gpu';
+              return Arr();
+            });
+      const expression = tgpu.comptime(() => {
+        const code = tgpu.resolve({ names, externals: { h }, template: 'h()[0]' });
+        return tgpu['~unstable'].rawCodeSnippet(code, d.u32);
+      });
+      const f = () => {
+        'use gpu';
+        const n = h().length;
+        return expression().$ + d.u32(n);
+      };
+
+      const module = prepass([f], names);
+      expect(module.roots).toHaveLength(2);
+
+      const code = tgpu.resolve([f], { names });
+      expect(code).toContain('return (h()[0] + u32(n));');
+      expect(code).toMatch(/fn h\(\) ?-> ?array<u32, ?2>/);
+    },
+  );
+
+  it('emits a helper whose name was reserved earlier for a different caller', () => {
+    const names = tgpu['~unstable'].namespace();
+    const Arr = d.arrayOf(d.u32, 2);
+    const h = tgpu.fn(
+      [],
+      Arr,
+    )(() => {
+      'use gpu';
+      return Arr();
+    });
+    const expression = tgpu.comptime(() => {
+      const code = tgpu.resolve({ names, externals: { h }, template: 'h()[0]' });
+      return tgpu['~unstable'].rawCodeSnippet(code, d.u32);
+    });
+    const f = () => {
+      'use gpu';
+      const n = h().length;
+      return expression().$ + d.u32(n);
+    };
+    const g = () => {
+      'use gpu';
+      const n = h().length;
+      return expression().$ * d.u32(n);
+    };
+
+    // Reserves the name of h without emitting anything
+    prepass([f], names);
+    const code = tgpu.resolve([g], { names });
+    expect(code).toContain('return (h()[0] * u32(n));');
+    expect(code).toContain('fn h() -> array<u32, 2>');
+  });
+
+  it.each(['generation', 'flattening'])(
+    'emits a helper named by a nested resolve when retrying after a failed %s',
+    (failure) => {
+      const names = tgpu['~unstable'].namespace();
+      const Arr = d.arrayOf(d.u32, 2);
+      const h = tgpu.fn(
+        [],
+        Arr,
+      )(() => {
+        'use gpu';
+        return Arr();
+      });
+      const expression = tgpu.comptime(() => {
+        const code = tgpu.resolve({ names, externals: { h }, template: 'h()[0]' });
+        return tgpu['~unstable'].rawCodeSnippet(code, d.u32);
+      });
+      const f = () => {
+        'use gpu';
+        const n = h().length;
+        return expression().$ + d.u32(n);
+      };
+      // Rejected by generation (a number isn't resolvable), or by flattening (the buffer size
+      // needs f16)
+      const broken =
+        failure === 'generation'
+          ? Number.NaN
+          : tgpu.fn(
+              [d.ptrStorage(d.buffer(6))],
+              d.u32,
+            )(() => {
+              'use gpu';
+              return 1;
+            });
+
+      if (failure === 'flattening') {
+        // Generation only checks the schema the first time, the flattener checks it every time
+        tgpu['~unstable'].resolveToIR([broken as never], { names, enableExtensions: ['f16'] });
+      }
+      expect(() => tgpu.resolve([f, broken as never], { names })).toThrow();
+      const code = tgpu.resolve([f], { names });
+      expect(code).toContain('return (h()[0] + u32(n));');
+      expect(code).toContain('fn h() -> array<u32, 2>');
     },
   );
 });

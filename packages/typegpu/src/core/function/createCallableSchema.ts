@@ -10,7 +10,7 @@ import { setName } from '../../shared/meta.ts';
 import { $gpuCallable } from '../../shared/symbols.ts';
 import { tryConvertSnippet } from '../../tgsl/conversion.ts';
 import { type DualFn, NormalState, type ResolutionCtx } from '../../types.ts';
-import { anySideEffects, argDataTypes, comptimeValues } from './dualImpl.ts';
+import { anySideEffects, argDataTypes, comptimeValues } from './callArguments.ts';
 import type { AnyFn } from './fnTypes.ts';
 
 type MapValueToDataType<T> = { [K in keyof T]: BaseData };

@@ -16,7 +16,8 @@ import {
 } from '../../data/wgslTypes.ts';
 import { invariant } from '../../errors.ts';
 import type { ResolutionCtx } from '../../internal.ts';
-import { $internal } from '../../shared/symbols.ts';
+import type { SelfResolvable } from '../../types.ts';
+import { $internal, $resolve } from '../../shared/symbols.ts';
 import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
 import { convertToCommonType } from '../conversion.ts';
@@ -78,6 +79,8 @@ export class LogGeneratorImpl implements LogGenerator {
     | {
         indexBuffer: TgpuMutable<Atomic<U32>>;
         dataBuffer: TgpuMutable<WgslArray<SerializedLogCallData>>;
+        /** What the serializers are specialized with, see `#getBuffers` */
+        dataBufferRef: SelfResolvable;
       }
     | undefined;
 
@@ -97,11 +100,24 @@ export class LogGeneratorImpl implements LogGenerator {
         serializedData: arrayOf(u32, Math.ceil(this.#options.logSizeLimit / 4)),
       }).$name('SerializedLogData');
 
+      const dataBuffer = this.#root
+        .createMutable(arrayOf(SerializedLogData, this.#options.logCountLimit))
+        .$name('dataBuffer');
+      const generator = this;
       this.#buffers = {
-        dataBuffer: this.#root
-          .createMutable(arrayOf(SerializedLogData, this.#options.logCountLimit))
-          .$name('dataBuffer'),
+        dataBuffer,
         indexBuffer: this.#root.createMutable(atomic(u32)).$name('indexBuffer'),
+        // The serializers are shared functions, specialized for each data buffer with a slot.
+        // Resolving the buffer through this reports a log use, so that those specializations
+        // are cached with this generator (and go away with its root), like the code calling them.
+        dataBufferRef: {
+          [$internal]: true,
+          [$resolve](ctx: ResolutionCtx) {
+            ctx.report(logUseProbe, { generator });
+            return ctx.resolve(dataBuffer);
+          },
+          toString: () => `${dataBuffer}`,
+        },
       };
     }
     return this.#buffers;
@@ -140,11 +156,11 @@ export class LogGeneratorImpl implements LogGenerator {
 
     const concreteArgs = concreteArgsWithStrings.filter((arg) => arg.dataType !== UnknownData);
 
-    const { dataBuffer, indexBuffer } = this.#getBuffers();
+    const { dataBufferRef, indexBuffer } = this.#getBuffers();
     const logFn = createLoggingFunction(
       id,
       concreteArgs.map((e) => e.dataType as AnyWgslData),
-      dataBuffer,
+      dataBufferRef,
       indexBuffer,
       this.#options,
     );
@@ -178,8 +194,10 @@ export class LogGeneratorImpl implements LogGenerator {
         logIdToMeta.set(use.id, use.meta as LogMeta);
       }
     }
-    return logIdToMeta.size === 0
-      ? undefined
-      : { ...this.#getBuffers(), options: this.#options, logIdToMeta };
+    if (logIdToMeta.size === 0) {
+      return undefined;
+    }
+    const { dataBuffer, indexBuffer } = this.#getBuffers();
+    return { dataBuffer, indexBuffer, options: this.#options, logIdToMeta };
   }
 }

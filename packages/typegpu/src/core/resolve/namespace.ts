@@ -8,6 +8,19 @@ import { createFlattenState, type FlattenState } from '../../wgsir/target.ts';
 
 type SlotToValueMap = Map<TgpuSlot<unknown>, unknown>;
 
+/** What an item resolved to for some slot values, reused by later resolutions of the namespace */
+export interface CachedResolve {
+  readonly slotToValueMap: SlotToValueMap;
+  readonly result: ResolvedSnippet;
+  /** The effects of its generation, replayed whenever it's reused */
+  readonly probes?: ProbeSets | undefined;
+  /**
+   * The cached items its generation reached directly (reused or generated). A resolution that
+   * reuses this one has reached all of them too, see `FlattenState.claims`.
+   */
+  readonly deps?: readonly CachedResolve[] | undefined;
+}
+
 export interface NamespaceInternal {
   /**
    * Names handed out by flattening, shared by every module flattened in this namespace, so that
@@ -23,8 +36,14 @@ export interface NamespaceInternal {
     // WeakMap because if the item does not exist anymore,
     // apart from this map, there is no way to access the cached value anyway.
     object,
-    { slotToValueMap: SlotToValueMap; result: ResolvedSnippet; probes?: ProbeSets | undefined }[]
+    CachedResolve[]
   >;
+  /**
+   * Cached items whose code logs, per log generator. Such code calls the generator's buffers
+   * (and holds its root), so it's only reused by resolutions with the same generator, and it
+   * goes away with the generator even if the item outlives it.
+   */
+  readonly loggingResolves: WeakMap<LogGenerator, WeakMap<object, CachedResolve[]>>;
 
   memoizedLazy: WeakMap<
     // WeakMap because if the "lazy" does not exist anymore,
@@ -47,6 +66,7 @@ class NamespaceImpl implements Namespace {
       flattenState: createFlattenState(strategy),
       shelllessRepo: new ShelllessRepository(),
       memoizedResolves: new WeakMap(),
+      loggingResolves: new WeakMap(),
       memoizedLazy: new WeakMap(),
       logGenerators: new WeakMap(),
     };

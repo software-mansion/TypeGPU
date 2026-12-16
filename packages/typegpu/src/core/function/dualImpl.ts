@@ -4,8 +4,9 @@ import { $gpuCallable, $gpuCallableStrictSignature } from '../../shared/symbols.
 import { tryConvertSnippet } from '../../tgsl/conversion.ts';
 import { concretize } from '../../tgsl/generationHelpers.ts';
 import { builtinCall } from '../../tgsl/irBuilders.ts';
-import { asComptime, type DualFn, NormalState, type ResolutionCtx } from '../../types.ts';
-import { type BaseData, isPtr } from '../../data/wgslTypes.ts';
+import { type DualFn, NormalState, type ResolutionCtx } from '../../types.ts';
+import type { BaseData } from '../../data/wgslTypes.ts';
+import { anySideEffects, argDataTypes, comptimeValues } from './callArguments.ts';
 import type * as wgsir from '../../wgsir/index.ts';
 
 type MapValueToDataType<T> = { [K in keyof T]: BaseData };
@@ -149,42 +150,4 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
   };
 
   return impl;
-}
-
-/**
- * The types of the arguments as the signature sees them, with implicit pointers dereferenced.
- */
-export function argDataTypes(args: readonly Snippet[]): BaseData[] {
-  // oxlint-disable-next-line unicorn/no-new-array -- exact length up front, push over-allocates
-  const types = new Array<BaseData>(args.length);
-  for (let i = 0; i < args.length; i++) {
-    const dataType = (args[i] as Snippet).dataType as BaseData;
-    types[i] = isPtr(dataType) && dataType.implicit ? dataType.inner : dataType;
-  }
-  return types;
-}
-
-/**
- * @returns the comptime-known values of all the arguments, or `undefined` if any isn't known.
- */
-export function comptimeValues(args: readonly Snippet[]): unknown[] | undefined {
-  // oxlint-disable-next-line unicorn/no-new-array -- exact length up front, push over-allocates
-  const values = new Array<unknown>(args.length);
-  for (let i = 0; i < args.length; i++) {
-    const known = asComptime(args[i] as Snippet);
-    if (known === undefined) {
-      return undefined;
-    }
-    values[i] = known.value;
-  }
-  return values;
-}
-
-export function anySideEffects(args: readonly Snippet[]): boolean {
-  for (const arg of args) {
-    if (arg.possibleSideEffects) {
-      return true;
-    }
-  }
-  return false;
 }
