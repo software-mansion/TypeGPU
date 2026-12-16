@@ -42,7 +42,7 @@ import { isGPUBuffer, type ResolutionCtx, type SelfResolvable } from '../../type
 import { wgslEnableExtensions, wgslEnableExtensionToFeatureName } from '../../wgslExtensions.ts';
 import type { IORecord } from '../function/fnTypes.ts';
 import type { TgpuComputeFn } from '../function/tgpuComputeFn.ts';
-import { namespace } from '../resolve/namespace.ts';
+import { generationScope } from '../resolve/scope.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import type { TgpuSlot } from '../slot/slotTypes.ts';
 
@@ -577,7 +577,7 @@ class ComputePipelineCore implements SelfResolvable {
     );
 
     // Resolving code
-    const ns = namespace({ names: this.root.nameRegistrySetting });
+    const ns = generationScope(this.root.nameRegistrySetting);
     const resolutionResult = this.#performanceTracker.measureResolve(() =>
       resolve(this, {
         namespace: ns,

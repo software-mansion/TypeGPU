@@ -1,10 +1,11 @@
 import type { ResolvedSnippet } from '../../data/snippet.ts';
 import { $internal } from '../../shared/symbols.ts';
-import { ShelllessRepository } from '../../tgsl/shellless.ts';
+import type { ShelllessRepository } from '../../tgsl/shellless.ts';
 import type { TgpuSlot } from '../slot/slotTypes.ts';
 import type { ProbeSets } from './probe.ts';
 import type { LogGenerator } from '../../tgsl/consoleLog/types.ts';
-import { createFlattenState, type FlattenState } from '../../wgsir/target.ts';
+import type { FlattenState } from '../../wgsir/target.ts';
+import { generationScope } from './scope.ts';
 
 type SlotToValueMap = Map<TgpuSlot<unknown>, unknown>;
 
@@ -15,23 +16,30 @@ type SlotToValueMap = Map<TgpuSlot<unknown>, unknown>;
 export interface CachedResolve<T = ResolvedSnippet> {
   readonly slotToValueMap: SlotToValueMap;
   readonly result: T;
-  /** The effects of its generation, replayed whenever it's reused */
+  /** The effects of its generation, replayed whenever it's reused (items only) */
   readonly probes?: ProbeSets | undefined;
+}
+
+/**
+ * Names shared by every resolution of a `tgpu['~unstable'].namespace()`, so that identifiers never
+ * clash and declarations that were already emitted aren't emitted again.
+ */
+export interface SharedNames {
+  /** What successful flattenings committed. Lowering reads and annotates it. */
+  readonly state: FlattenState;
   /**
-   * The cached items its generation reached directly (reused or generated). A resolution that
-   * reuses this one has reached all of them too, see `FlattenState.claims`.
+   * A state for one flattening, which reads through to `state` and keeps its own changes until
+   * `commit`. A failed flattening is simply dropped, so flattening again (e.g. after fixing what
+   * made it throw) gives the same names as a first attempt would have.
    */
-  readonly deps?: readonly CachedResolve[] | undefined;
+  begin(): { readonly state: FlattenState; commit(): void };
 }
 
 export interface NamespaceInternal {
-  /**
-   * Names handed out by flattening, shared by every module flattened in this namespace, so that
-   * identifiers never clash and declarations aren't emitted twice.
-   */
-  readonly flattenState: FlattenState;
-  readonly shelllessRepo: ShelllessRepository;
   readonly strategy: 'random' | 'strict';
+  /** Only in a namespace of the user's, see `SharedNames` */
+  readonly sharedNames: SharedNames | undefined;
+  readonly shelllessRepo: ShelllessRepository;
   /** One per root, see `LogGeneratorImpl` */
   readonly logGenerators: WeakMap<object, LogGenerator>;
 
@@ -54,32 +62,56 @@ export interface NamespaceInternal {
     object,
     CachedResolve<unknown>[]
   >;
-  /**
-   * Like `loggingResolves`, for lazies whose computation reached code that logs (a nested
-   * resolution named a declaration this one had generated with its generator)
-   */
-  readonly loggingLazy: WeakMap<LogGenerator, WeakMap<object, CachedResolve<unknown>[]>>;
 }
 
 export interface Namespace {
   readonly [$internal]: NamespaceInternal;
 }
 
-class NamespaceImpl implements Namespace {
-  readonly [$internal]: NamespaceInternal;
-
-  constructor(strategy: 'random' | 'strict') {
-    this[$internal] = {
-      strategy,
-      flattenState: createFlattenState(strategy),
-      shelllessRepo: new ShelllessRepository(),
-      memoizedResolves: new WeakMap(),
-      loggingResolves: new WeakMap(),
-      memoizedLazy: new WeakMap(),
-      loggingLazy: new WeakMap(),
-      logGenerators: new WeakMap(),
-    };
-  }
+function sharedNames(strategy: 'random' | 'strict'): SharedNames {
+  const state = {
+    strategy,
+    takenGlobalNames: new Set<string>(),
+    names: new WeakMap<object, string>(),
+  } satisfies FlattenState as FlattenState & {
+    takenGlobalNames: Set<string>;
+    names: WeakMap<object, string>;
+  };
+  return {
+    state,
+    begin() {
+      const taken = new Set<string>();
+      const names = new Map<object, string>();
+      const enabled = new Set<string>();
+      return {
+        state: {
+          strategy,
+          takenGlobalNames: {
+            has: (name) => taken.has(name) || state.takenGlobalNames.has(name),
+            add: (name) => taken.add(name),
+          },
+          names: {
+            get: (decl) => names.get(decl) ?? state.names.get(decl),
+            has: (decl) => names.has(decl) || state.names.has(decl),
+            set: (decl, name) => names.set(decl, name),
+          },
+          enabled: {
+            has: (extension) => enabled.has(extension) || !!state.enabled?.has(extension),
+            add: (extension) => enabled.add(extension),
+          },
+          scope: state,
+          // Set by lowering (during generation, before flattening begins)
+          ...(state.lowered && { lowered: state.lowered }),
+          aliasName: state.aliasName,
+        },
+        commit() {
+          for (const name of taken) state.takenGlobalNames.add(name);
+          for (const [decl, name] of names) state.names.set(decl, name);
+          for (const extension of enabled) (state.enabled ??= new Set()).add(extension);
+        },
+      };
+    },
+  };
 }
 
 export interface NamespaceOptions {
@@ -88,6 +120,5 @@ export interface NamespaceOptions {
 
 export function namespace(options?: NamespaceOptions): Namespace {
   const { names = 'strict' } = options ?? {};
-
-  return new NamespaceImpl(names);
+  return { [$internal]: { ...generationScope(names)[$internal], sharedNames: sharedNames(names) } };
 }

@@ -3,7 +3,7 @@ import { getResolutionCtx, provideCtx } from '../../execMode.ts';
 import { ResolutionCtxImpl } from '../../resolutionCtx.ts';
 import { SimulationState } from '../../types.ts';
 import type { TgpuBuffer } from '../buffer/buffer.ts';
-import { namespace } from '../resolve/namespace.ts';
+import { generationScope } from '../resolve/scope.ts';
 import type { TgpuVar } from '../variable/tgpuVariable.ts';
 
 interface SimulationResult<T> {
@@ -45,7 +45,7 @@ export function simulate<T>(callback: () => T): SimulationResult<T> {
     new ResolutionCtxImpl({
       // Not relevant
       minify: false,
-      namespace: namespace(),
+      namespace: generationScope('strict'),
     });
 
   // Statically locked to one "thread" for now

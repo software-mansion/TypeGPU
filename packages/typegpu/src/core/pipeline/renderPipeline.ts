@@ -50,7 +50,7 @@ import {
 } from '../function/autoIO.ts';
 import type { TgpuFragmentFn } from '../function/tgpuFragmentFn.ts';
 import type { TgpuVertexFn } from '../function/tgpuVertexFn.ts';
-import { namespace } from '../resolve/namespace.ts';
+import { generationScope } from '../resolve/scope.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import type { TgpuSlot } from '../slot/slotTypes.ts';
 import { connectAttributesToShader } from '../vertexLayout/connectAttributesToShader.ts';
@@ -984,7 +984,7 @@ class RenderPipelineCore implements SelfResolvable {
     );
 
     // Resolving code
-    const ns = namespace({ names: root.nameRegistrySetting });
+    const ns = generationScope(root.nameRegistrySetting);
     const resolutionResult = this.#performanceTracker.measureResolve(() =>
       resolve(this, {
         namespace: ns,

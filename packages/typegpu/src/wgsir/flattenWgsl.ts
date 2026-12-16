@@ -7,13 +7,7 @@ import {
 } from '../nameUtils.ts';
 import * as wgsir from './index.ts';
 import { rawTokens } from './rawTokens.ts';
-import {
-  ClaimedNames,
-  type FlattenedDeclaration,
-  type FlattenResult,
-  type FlattenState,
-  type ShaderTarget,
-} from './target.ts';
+import type { FlattenedDeclaration, FlattenResult, FlattenState, ShaderTarget } from './target.ts';
 
 /**
  * Flattens an IR module into WGSL.
@@ -29,34 +23,29 @@ function flattenModule(
   module: wgsir.Module,
   state: FlattenState,
 ): FlattenResult {
+  // A failed flattening leaves its changes in `state`. Callers that keep a state across
+  // flattenings (namespaces) flatten into a transaction, and drop it when flattening throws.
   const flattener = new WgslFlattener(state, module);
 
-  let template: string;
-  try {
-    flattener.reserveFixedNames();
-    for (const root of module.roots) {
-      flattener.nameOf(root);
-    }
-    template = module.template ? flattener.raw(module.template) : '';
-    // The standalone printer defaults to WGSL. A target borrowing it may use another
-    // language for the template.
-    if (template && (this?.languageKey ?? 'wgsl') === 'wgsl') {
-      template = flattener.hoistDirectives(template, true);
-    }
-  } catch (error) {
-    // Nothing of a failed flattening stays in `state`, so flattening again (e.g. after fixing
-    // what made it throw) gives the same names as a first attempt would have
-    flattener.rollback();
-    throw error;
+  flattener.reserveFixedNames();
+  for (const root of module.roots) {
+    flattener.nameOf(root);
+  }
+  let template = module.template ? flattener.raw(module.template) : '';
+  // The standalone printer defaults to WGSL. A target borrowing it may use another
+  // language for the template.
+  if (template && (this?.languageKey ?? 'wgsl') === 'wgsl') {
+    template = flattener.hoistDirectives(template, true);
   }
   // Caller-supplied extensions always print. A lowered module also carries
   // fragment enables so it can still be flattened in a fresh namespace.
   const lowered = state.lowered?.get(module);
+  const enabled = state.enabled;
   const extensions =
-    lowered && state.enabled
-      ? module.enables.filter((ext, i) => i < lowered.optionCount || !state.enabled?.has(ext))
+    lowered && enabled
+      ? module.enables.filter((ext, i) => i < lowered.optionCount || !enabled.has(ext))
       : module.enables;
-  flattener.commit();
+  flattener.publishEnables();
 
   const declarations = flattener.declarations;
   let code = '';
@@ -561,22 +550,6 @@ function isValidIdentifier(id: string): boolean {
   return isPlainIdentifier(id) || validateIdentifier(id).success;
 }
 
-/** Whether a global declaration declares an identifier (see `nameOf`) */
-function declaresName(decl: wgsir.GlobalDecl): boolean {
-  switch (decl[0]) {
-    case wgsir.rawDeclKind:
-      return decl[3].includes(decl);
-    case wgsir.constAssertKind:
-    case wgsir.directiveKind:
-      return false;
-  }
-  return true;
-}
-
-function nameHintOf(decl: wgsir.GlobalDecl): string | undefined {
-  return decl[0] === wgsir.structKind ? decl[1] : (decl as wgsir.FnDecl)[2];
-}
-
 // ---------------------------------------------------------------------------------------------
 // Flattening
 // ---------------------------------------------------------------------------------------------
@@ -592,15 +565,10 @@ class WgslFlattener {
   readonly bindings: wgsir.Module['bindings'];
 
   /**
-   * Names of the global declarations this flattening reached, including the ones being
-   * flattened right now (so that self-references resolve). They only go to `state.names` once
-   * the whole flattening succeeded (see `commit`), so a flattening that throws half-way doesn't
-   * leave `state` claiming declarations were emitted that the caller never got.
+   * Names of the global declarations, including the ones being flattened right now (so that
+   * self-references resolve), and the ones earlier flattenings into the same namespace emitted
    */
-  readonly #names = new Map<object, string>();
-  /** Names this flattening added to `state.takenGlobalNames`, given back by `rollback` */
-  readonly #takenNames: string[] = [];
-  readonly #claims: ClaimedNames | undefined;
+  readonly #names: FlattenState['names'];
   readonly #localNames = new Map<object, string>();
   /**
    * Names of the locals in every block that's open, across all functions being flattened
@@ -647,15 +615,8 @@ class WgslFlattener {
 
   constructor(state: FlattenState, module: wgsir.Module) {
     this.#state = state;
+    this.#names = state.names;
     this.#fixedNames = module.fixedNames;
-    if (state.reserved || state.claims.length) {
-      this.#claims = new ClaimedNames(
-        state,
-        (decl) =>
-          this.#fixedNames?.get(decl) ??
-          (declaresName(decl) ? this.#nameGlobal(nameHintOf(decl)) : ''),
-      );
-    }
     this.hasF16 = module.enables.includes('f16');
     this.bindings = module.bindings;
     if (module.enables.length) this.#enabled = new Set(module.enables);
@@ -667,34 +628,18 @@ class WgslFlattener {
     const state = this.#state;
     for (const [decl, name] of this.#fixedNames) {
       if (state.names.has(decl)) continue;
-      const source = state.claimSource?.(decl);
-      if (source && state.reserved?.has(source.key)) continue;
       if (state.takenGlobalNames.has(name)) {
         throw new Error(`Raw WGSL identifier '${name}' is already taken in this namespace.`);
       }
       state.takenGlobalNames.add(name);
-      this.#takenNames.push(name);
     }
   }
 
-  /** Records the names of the declarations emitted by this flattening in `state` */
-  commit(): void {
-    const state = this.#state;
-    const names = state.names;
-    for (const [decl, name] of this.#names) {
-      names.set(decl, name);
-    }
-    this.#claims?.commit();
-    if (this.#enabled) {
-      for (const extension of this.#enabled) (state.enabled ??= new Set()).add(extension);
-    }
-  }
-
-  /** Gives back the global names this flattening took, after it failed */
-  rollback(): void {
-    const takenGlobalNames = this.#state.takenGlobalNames;
-    for (const name of this.#takenNames) {
-      takenGlobalNames.delete(name);
+  /** Records the extensions this flattening printed, for later flattenings into a namespace */
+  publishEnables(): void {
+    const enabled = this.#state.enabled;
+    if (enabled && this.#enabled) {
+      for (const extension of this.#enabled) enabled.add(extension);
     }
   }
 
@@ -854,7 +799,6 @@ class WgslFlattener {
   #nameGlobal(hint: string | undefined): string {
     const name = this.#uniqueName(hint, false);
     this.#state.takenGlobalNames.add(name);
-    this.#takenNames.push(name);
     return name;
   }
 
@@ -864,22 +808,19 @@ class WgslFlattener {
    * return ''.
    */
   nameOf(decl: wgsir.GlobalDecl): string {
-    const state = this.#state;
-    const known = this.#names.get(decl) ?? state.names.get(decl);
+    const known = this.#names.get(decl);
     if (known !== undefined) {
       return known;
     }
     // When raw WGSL came first, retain every parsed root for future cache hits,
     // including directives with no name of their own.
-    const alias = state.aliasName?.(decl);
+    const alias = this.#state.aliasName?.(decl);
     if (alias !== undefined) {
       this.#names.set(decl, alias);
       return alias;
     }
 
-    const reservation = this.#claims?.lookup(decl);
-    if (reservation?.claimed) return reservation.name;
-    const reserved = reservation?.name ?? this.#fixedNames?.get(decl);
+    const reserved = this.#fixedNames?.get(decl);
 
     let name: string | undefined;
     let code: string;

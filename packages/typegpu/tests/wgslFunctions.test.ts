@@ -206,8 +206,10 @@ describe('opt-in WGSL lowering', () => {
         return 5;
       };
       const result = tgpu.resolve([outer], { names, ...(inner ? {} : structured) });
+      // The nested resolve completes first and emits the fragment, the outer one finds it emitted
       expect(prefix).toContain('x + y');
-      expect(result).toMatch(/const x\b.*const y\b/s);
+      expect(prefix).toMatch(/const x\b.*const y\b/s);
+      expect(result).not.toContain('const x');
     },
   );
 
