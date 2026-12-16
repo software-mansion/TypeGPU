@@ -58,4 +58,29 @@ describe('tgpu.resolveToIR', () => {
     ]);
     expect(module.bindings?.get(variable[6]?.[0] as wgsir.GroupAttributeNode)).toBe(0);
   });
+
+  it('reads the names of structs used by cached code again', () => {
+    const names = tgpu['~unstable'].namespace();
+    const S = d.struct({ f: d.f32 }).$name('Old');
+    const make = tgpu.fn([], S)(() => {
+      'use gpu';
+      return S();
+    });
+    tgpu['~unstable'].resolveToIR([make], { names });
+    S.$name('New');
+
+    // Nothing was flattened yet, so the struct takes its current name
+    expect(
+      tgpu.resolve({ names, externals: { make }, template: '\nfn entry() -> New {return make();}' }),
+    ).toMatchInlineSnapshot(`
+      "struct New {
+        f: f32,
+      }
+
+      fn make() -> New {
+        return New();
+      }
+      fn entry() -> New {return make();}"
+    `);
+  });
 });

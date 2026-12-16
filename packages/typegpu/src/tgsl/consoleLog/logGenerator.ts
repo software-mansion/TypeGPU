@@ -29,9 +29,13 @@ import {
   type LogGeneratorOptions,
   type LogMeta,
   type LogResources,
+  type LogUse,
   type SerializedLogCallData,
   type SupportedLogOp,
 } from './types.ts';
+import { Probe } from '../../core/resolve/probe.ts';
+
+export const logUseProbe = new Probe<LogUse>();
 
 const defaultOptions: Required<LogGeneratorOptions> = {
   logCountLimit: 64,
@@ -46,21 +50,28 @@ const fallbackSnippet = rsnip(
   /* origin */ 'runtime',
 );
 
-export class LogGeneratorNullImpl implements LogGenerator {
-  get logResources(): undefined {
+class LogGeneratorNullImpl implements LogGenerator {
+  resourcesFor(): undefined {
     return undefined;
   }
   generateLog(ctx: ResolutionCtx): Snippet {
     if (DEV && ctx.languageKey === 'wgsl') {
       logger.warn('fallback', "'console.log' is only supported when resolving pipelines.");
     }
+    ctx.report(logUseProbe, { generator: this });
     return fallbackSnippet;
   }
 }
 
+/** Used by resolutions without a root, or that don't target WGSL */
+export const nullLogGenerator: LogGenerator = new LogGeneratorNullImpl();
+
+/**
+ * One per root and namespace, so that log IDs are unique and buffers shared across every module
+ * of the namespace (cached code that logs can end up in several of them).
+ */
 export class LogGeneratorImpl implements LogGenerator {
   #options: Required<LogGeneratorOptions>;
-  #logIdToMeta: Map<number, LogMeta>;
   #firstUnusedId = 1;
   #root: TgpuRoot;
   #buffers:
@@ -73,7 +84,6 @@ export class LogGeneratorImpl implements LogGenerator {
   constructor(root: TgpuRoot) {
     this.#root = root;
     this.#options = { ...defaultOptions, ...root[$internal].logOptions };
-    this.#logIdToMeta = new Map();
   }
 
   /**
@@ -150,23 +160,26 @@ export class LogGeneratorImpl implements LogGenerator {
       /* origin */ 'runtime',
     );
 
-    this.#logIdToMeta.set(id, {
+    const meta: LogMeta = {
       op,
       argTypes: concreteArgsWithStrings.map((e) =>
         e?.dataType === UnknownData ? (e?.value as string) : (e?.dataType as AnyWgslData),
       ),
-    });
+    };
+    ctx.report(logUseProbe, { generator: this, id, meta });
 
     return functionSnippet;
   }
 
-  get logResources(): LogResources | undefined {
-    return this.#firstUnusedId === 1
+  resourcesFor(uses: Iterable<LogUse>): LogResources | undefined {
+    const logIdToMeta = new Map<number, LogMeta>();
+    for (const use of uses) {
+      if (use.id !== undefined) {
+        logIdToMeta.set(use.id, use.meta as LogMeta);
+      }
+    }
+    return logIdToMeta.size === 0
       ? undefined
-      : {
-          ...this.#getBuffers(),
-          options: this.#options,
-          logIdToMeta: this.#logIdToMeta,
-        };
+      : { ...this.#getBuffers(), options: this.#options, logIdToMeta };
   }
 }

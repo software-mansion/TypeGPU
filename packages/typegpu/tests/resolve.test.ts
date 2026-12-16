@@ -431,31 +431,51 @@ describe('tgpu resolve - nesting', () => {
     `);
   });
 
-  it('names nothing during generation, so a nested resolve refers to resources through `$uses`', () => {
-    // Names only exist after flattening, which means a nested `tgpu.resolve` cannot ask
-    // for "the name that the outer resolve gave to X". Referring to X by identity works.
+  it('should allow for nested use with a shared namespace', () => {
+    const namespace = tgpu['~unstable'].namespace();
+
+    const getGeneratedName = tgpu.comptime((resource: ResolvableObject) => {
+      const { code, declarations } = tgpu.resolveWithContext({
+        template: `resource`,
+        externals: { resource },
+        names: namespace,
+      });
+
+      if (declarations.length > 0) {
+        throw new Error(`Cannot get generated name of something that hasn't been resolved yet.`);
+      }
+
+      return code;
+    });
+
+    const comment = tgpu.comptime((msg: string) =>
+      tgpu['~unstable'].rawCodeSnippet(`// ${msg}`, d.Void),
+    );
+
     const FLAG = tgpu.const(d.bool, false).$name('flag');
-    const comment = tgpu['~unstable'].rawCodeSnippet('// FLAG', d.Void).$uses({ FLAG });
 
     function foo() {
       'use gpu';
       const flag = true;
       const a = FLAG.$ && flag;
-      comment.$;
+      comment(getGeneratedName(FLAG)).$;
     }
 
-    expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
-      "const flag_1: bool = false;
+    // Names are handed out by flattening: the nested resolve names FLAG (which the outer one
+    // has already reached, so it's left for the outer one to emit) before the outer resolve
+    // names the local
+    expect(tgpu.resolve([foo], { names: namespace })).toMatchInlineSnapshot(`
+      "const flag: bool = false;
 
       fn foo() {
-        const flag = true;
-        let a = (flag_1 && flag);
-        // flag_1;
+        const flag_1 = true;
+        let a = (flag && flag_1);
+        // flag;
       }"
     `);
   });
 
-  it('declares a resource in whichever resolve of a shared namespace flattens it first', () => {
+  it('declares a resource that the outer resolve has not reached yet in the nested resolve', () => {
     const namespace = tgpu['~unstable'].namespace();
     const FLAG = tgpu.const(d.bool, false).$name('flag');
 
@@ -479,78 +499,127 @@ describe('tgpu resolve - nesting', () => {
     `);
   });
 
-  it('numbers the bind groups of a nested resolve that reuses functions of the outer one', () => {
-    const layout = tgpu.bindGroupLayout({ x: { uniform: d.u32 } });
-    const readX = () => {
+  it('leaves what the outer resolve has reached to the outer resolve, with its bind groups', () => {
+    const A = tgpu.bindGroupLayout({ a: { uniform: d.u32 } });
+    const B = tgpu.bindGroupLayout({ b: { uniform: d.u32 } });
+    const readA = () => {
       'use gpu';
-      return layout.$.x;
+      return A.$.a;
     };
     const names = tgpu['~unstable'].namespace();
 
     let nested = '';
     const nest = tgpu.comptime(() => {
-      nested = tgpu.resolve([readX], { names });
+      nested = tgpu.resolve([readA], { names });
     });
-    const outer = () => {
+    const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
       'use gpu';
-      const x = readX();
+      const y = B.$.b + 1;
+      const z = readA();
       nest();
-      return x;
-    };
+      const t = z + y;
+    });
 
-    const code = tgpu.resolve([outer], { names });
-    expect(nested).toMatchInlineSnapshot(`
-      "@group(0) @binding(0) var<uniform> x: u32;
+    const result = tgpu.resolveWithContext([main], { names });
+    // Like before names were handed out by flattening, the nested resolve emits nothing
+    expect(nested).toBe('');
+    expect(result.code).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> b: u32;
 
-      fn readX() -> u32 {
-        return x;
+      @group(1) @binding(0) var<uniform> a: u32;
+
+      fn readA() -> u32 {
+        return a;
+      }
+
+      @compute @workgroup_size(1) fn main() {
+        let y = (b + 1u);
+        let z = readA();
+        let t = (z + y);
       }"
     `);
-    expect(code).toMatchInlineSnapshot(`
-      "fn outer() -> u32 {
-        let x_1 = readX();
-        return x_1;
-      }"
-    `);
+    expect(result.usedBindGroupLayouts).toStrictEqual([B, A]);
   });
 
-  it('numbers the automatic bind group of a nested resolve that reuses functions of the outer one', ({
+  it('leaves what the outer resolve has reached to the outer resolve, with its automatic bind group', ({
     root,
   }) => {
-    const value = root.createUniform(d.u32);
-    const readValue = () => {
+    const first = root.createUniform(d.u32);
+    const second = root.createUniform(d.u32);
+    const readSecond = () => {
       'use gpu';
-      return value.$;
+      return second.$;
     };
     const names = tgpu['~unstable'].namespace();
 
     let nested: ReturnType<typeof tgpu.resolveWithContext> | undefined;
     const nest = tgpu.comptime(() => {
-      nested = tgpu.resolveWithContext([readValue], { names });
+      nested = tgpu.resolveWithContext([readSecond], { names });
     });
-    const outer = () => {
+    const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
       'use gpu';
-      const x = readValue();
+      const y = first.$ + 1;
+      const z = readSecond();
       nest();
-      return x;
+      const t = z + y;
+    });
+
+    const result = tgpu.resolveWithContext([main], { names });
+    expect(nested?.code).toBe('');
+    expect(nested?.declarations).toStrictEqual([]);
+    expect(result.code).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> first: u32;
+
+      @group(0) @binding(1) var<uniform> second: u32;
+
+      fn readSecond() -> u32 {
+        return second;
+      }
+
+      @compute @workgroup_size(1) fn main() {
+        let y = (first + 1u);
+        let z = readSecond();
+        let t = (z + y);
+      }"
+    `);
+    expect(Object.keys(result.catchall?.[1].layout.entries ?? {})).toStrictEqual(['0', '1']);
+  });
+
+  it('emits what a nested resolve refers to even if the outer module ends up not referencing it', () => {
+    const names = tgpu['~unstable'].namespace();
+    const K = tgpu.const(d.f32, 2);
+    const Pair = d.arrayOf(d.f32, 2);
+    const pair = tgpu.fn([], Pair)(() => {
+      'use gpu';
+      return Pair([K.$, 1]);
+    });
+
+    let nested = '';
+    const nameOfPair = tgpu.comptime(() => {
+      nested = tgpu.resolve({ template: 'pair', externals: { pair }, names });
+      return 0;
+    });
+    const main = () => {
+      'use gpu';
+      // The call is folded away
+      const n = pair().length;
+      return n + nameOfPair();
     };
 
-    const result = tgpu.resolveWithContext([outer], { names });
-    expect(nested?.code).toMatchInlineSnapshot(`
-      "@group(0) @binding(0) var<uniform> value: u32;
+    const code = tgpu.resolve([main], { names });
+    expect(nested).toBe('pair');
+    expect(code).toMatchInlineSnapshot(`
+      "fn main() -> i32 {
+        const n = 2;
+        return (n + 0i);
+      }
 
-      fn readValue() -> u32 {
-        return value;
+      const K: f32 = 2f;
+
+      fn pair() -> array<f32, 2> {
+        return array<f32, 2>(K, 1f);
       }"
     `);
-    expect(nested?.catchall?.[1].layout.entries).toStrictEqual({ 0: { uniform: d.u32 } });
-    expect(result.code).toMatchInlineSnapshot(`
-      "fn outer() -> u32 {
-        let x = readValue();
-        return x;
-      }"
-    `);
-    expect(result.catchall?.[1].layout.entries).toStrictEqual({ 0: { uniform: d.u32 } });
   });
 });
 

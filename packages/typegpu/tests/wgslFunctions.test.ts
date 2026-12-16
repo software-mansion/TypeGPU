@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { d, tgpu } from 'typegpu';
-import { findWgslExternals, lowerRaw, lowerWgsl, wgslTarget, wgsir as ir } from 'typegpu/~internal';
+import {
+  createFlattenState,
+  findWgslExternals,
+  lowerRaw,
+  lowerWgsl,
+  wgslTarget,
+  wgsir as ir,
+} from 'typegpu/~internal';
 import { compileJs } from '../src/wgsir/flattenJs.ts';
 import { instantiateWasm } from '../src/wgsir/flattenWasm.ts';
 
@@ -43,6 +50,90 @@ describe('opt-in WGSL lowering', () => {
     expect(first.declarations).toHaveLength(1);
     expect(second.declarations).toHaveLength(1);
     expect(second.code).toContain('return twice(2f);');
+  });
+
+  it('keeps binding indices when reusing and re-lowering a mixed graph', () => {
+    const layout = tgpu.bindGroupLayout({ value: { uniform: d.u32 } });
+    const read = tgpu.fn([], d.u32)(() => layout.$.value);
+    const main = tgpu.fn([], d.u32)`() { return read(); }`.$uses({ read });
+    const options = { names: namespace(), ...structured };
+    resolveToIR([main], options);
+    const first = tgpu.resolve([main], options);
+    const reused = resolveToIR([main], options);
+    const again = lowerWgsl(reused);
+    expect(again).toBe(reused);
+    expect(first).toContain('@group(0) @binding(0)');
+    expect(compileJs(again, { buffers: { value: new Uint32Array([42]) } }).functions.main!()).toBe(
+      42,
+    );
+    expect(wgslTarget.flatten(again, createFlattenState('strict')).code).toBe(first);
+    expect(tgpu.resolve([read], { names: options.names })).toBe('');
+    expect(tgpu.resolve([main], { names: options.names })).toBe('');
+  });
+
+  it('reuses structured dependencies emitted before opting into lowering', () => {
+    const layout = tgpu.bindGroupLayout({ value: { uniform: d.u32 } });
+    const read = tgpu
+      .fn(
+        [],
+        d.u32,
+      )(() => layout.$.value)
+      .$name('readUniform');
+    const main = tgpu.fn([], d.u32)`() { return read(); }`.$uses({ read });
+    const names = namespace();
+    expect(tgpu.resolve([read], { names })).toContain('@group(0) @binding(0)');
+    const result = tgpu.resolveWithContext([main], { names, ...structured });
+    expect(result.declarations).toHaveLength(1);
+    expect(result.code).toContain('return readUniform();');
+    const other = namespace();
+    tgpu.resolve([main], { names: other });
+    expect(tgpu.resolve([main], { names: other, ...structured })).toBe('');
+  });
+
+  it.each([true, false])(
+    'shares a multi-declaration fragment with lowering first = %s',
+    (first) => {
+      const constants = declare('const a = 1u; const b = 2u;');
+      const f = tgpu.fn([], d.u32)`constants () { return a; }`.$uses({ constants });
+      const g = tgpu.fn([], d.u32)`constants () { return b; }`.$uses({ constants });
+      const names = namespace();
+      tgpu.resolve([f], { names, ...(first ? structured : {}) });
+      const result = tgpu.resolveWithContext([g], { names, ...(first ? {} : structured) });
+      expect(result.declarations).toHaveLength(1);
+      expect(result.code).toContain('return b;');
+    },
+  );
+
+  it('binds a parameter substituted by an external to the argument at every use', () => {
+    const a = tgpu.const(d.f32, 2).$name('v');
+    const f = tgpu.fn([d.f32], d.f32)`(a: f32) { return a; }`.$uses({ a }).$name('f');
+    const { code, module } = tgpu.resolveWithContext([f], structured);
+    expect(code).toMatch(/fn f\(v: f32\) -> f32 \{\s*return v;/);
+    expect(compileJs(module).functions.f!(7)).toBe(7);
+    expect(instantiateWasm(module).exports.f!(7)).toBe(7);
+  });
+
+  it('lowers a void break snippet as a switch statement with one semicolon', () => {
+    const stop = rawCodeSnippet('break', d.Void);
+    const counter = tgpu.privateVar(d.u32);
+    const sw = tgpu.fn([d.bool])((flag) => {
+      switch (1) {
+        case 1:
+          if (flag) stop.$;
+          counter.$++;
+          break;
+      }
+    });
+    expect(tgpu.resolve([sw], structured)).toBe(tgpu.resolve([sw]));
+  });
+
+  it('parses nested void snippets in the enclosing statement scope', () => {
+    const update = rawCodeSnippet('x += 1', d.Void);
+    const nested = rawCodeSnippet('update', d.Void).$uses({ update });
+    const f = tgpu.fn([], d.u32)`() { var x = 1u; nested; return x; }`.$uses({ nested }).$name('f');
+    const module = resolveToIR([f], structured);
+    expect(compileJs(module).functions.f!()).toBe(2);
+    expect(instantiateWasm(module).exports.f!()).toBe(2);
   });
 
   it('lowers complete templates, including nested declarations and calls', () => {

@@ -3,10 +3,41 @@ import { assertExhaustive } from '../shared/utilityTypes.ts';
 import type { AnyAttribute } from './attributes.ts';
 import { isLooseDecorated } from './dataTypes.ts';
 import { isDecorated } from './wgslTypes.ts';
+import type { Probe } from '../core/resolve/probe.ts';
 
 interface CachedNode {
   readonly node: wgsir.TypeNode;
   generation: number;
+  /** The id of the frame the node was last read in, see `readNodesInto` */
+  frame: number;
+}
+
+/**
+ * The probe frame of the item being generated (`ProbeFrame` of the resolution context), which
+ * collects every schema whose lazily computed node was read. Typed structurally, so that schemas
+ * don't depend on resolution code.
+ */
+interface SchemaReads {
+  report(probe: Probe<object>, payload: object): void;
+}
+
+/**
+ * Schemas read while generating an item. Replayed when the cached item is reused, so that the
+ * resolution reusing it reads them again (refreshing their name hints, see
+ * {@link defineLazyWgsirNode}) even though it never generates the code that read them.
+ */
+export const schemaReadProbe = {} as Probe<object>;
+
+let readFrame: SchemaReads | undefined;
+/** Changes with every call of `readNodesInto`, so that each schema is reported once per frame */
+let readFrameId = 0;
+
+/** Reports reads of lazily computed nodes to `frame` from now on, returns the previous frame */
+export function readNodesInto(frame: SchemaReads | undefined): SchemaReads | undefined {
+  const previous = readFrame;
+  readFrame = frame;
+  readFrameId++;
+  return previous;
 }
 
 const $cachedNode = Symbol('typegpu:wgsir-node');
@@ -47,9 +78,10 @@ export function defineLazyWgsirNode<T extends object>(
       const cached = this[$cachedNode] ?? cachedNodesOfSealed.get(this);
 
       if (cached === undefined) {
+        readFrame?.report(schemaReadProbe, this);
         const node = compute(this);
         if (node !== undefined) {
-          const entry: CachedNode = { node, generation: currentGeneration };
+          const entry: CachedNode = { node, generation: currentGeneration, frame: readFrameId };
           if (Object.isExtensible(this)) {
             Object.defineProperty(this, $cachedNode, { value: entry });
           } else {
@@ -59,6 +91,13 @@ export function defineLazyWgsirNode<T extends object>(
         return node;
       }
 
+      if (cached.frame === readFrameId && cached.generation === currentGeneration) {
+        return cached.node;
+      }
+      if (cached.frame !== readFrameId) {
+        cached.frame = readFrameId;
+        readFrame?.report(schemaReadProbe, this);
+      }
       if (cached.generation !== currentGeneration) {
         cached.generation = currentGeneration;
         const fresh = compute(this);

@@ -11,7 +11,8 @@ import { stringifySnippet } from './stringifySnippet.ts';
 type AnyFn = (...args: never[]) => unknown;
 
 export class ShelllessRepository {
-  cache = new Map<AnyFn, ShelllessImpl[]>();
+  // Weak, so that a long-lived namespace doesn't keep every function it ever resolved alive
+  readonly cache = new WeakMap<AnyFn, ShelllessImpl[]>();
 
   get(fn: AnyFn, argSnippets: readonly Snippet[] | undefined): ShelllessImpl | undefined {
     const meta = getFunctionMetadata(fn);

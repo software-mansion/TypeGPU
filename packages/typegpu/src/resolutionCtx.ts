@@ -4,6 +4,7 @@ import {
   type BindingUse,
   bindingUseProbe,
   type FixedBindingConfig,
+  immediateUseProbe,
   layoutEntryForUses,
   layoutUseProbe,
 } from './core/resolve/bindingUse.ts';
@@ -31,7 +32,13 @@ import {
   type Snippet,
 } from './data/snippet.ts';
 import { type BaseData, isPtr, isVoid, isWgslArray, isWgslStruct, Void } from './data/wgslTypes.ts';
-import { attributesOf, startGeneration, typeNodeOf } from './data/wgsirNode.ts';
+import {
+  attributesOf,
+  readNodesInto,
+  schemaReadProbe,
+  startGeneration,
+  typeNodeOf,
+} from './data/wgsirNode.ts';
 import { invariant, MissingSlotValueError, ResolutionError, WgslTypeError } from './errors.ts';
 import { provideCtx, topLevelState } from './execMode.ts';
 import { naturalsExcept } from './shared/generators.ts';
@@ -46,7 +53,11 @@ import {
   type TgpuBindGroupLayout,
   type TgpuLayoutEntry,
 } from './tgpuBindGroupLayout.ts';
-import { LogGeneratorImpl, LogGeneratorNullImpl } from './tgsl/consoleLog/logGenerator.ts';
+import {
+  LogGeneratorImpl,
+  logUseProbe,
+  nullLogGenerator,
+} from './tgsl/consoleLog/logGenerator.ts';
 import type { LogGenerator, LogResources, SupportedLogOp } from './tgsl/consoleLog/types.ts';
 import { getBestConversion } from './tgsl/conversion.ts';
 import { coerceToSnippet, concretize, numericLiteralToSnippet } from './tgsl/generationHelpers.ts';
@@ -79,7 +90,7 @@ import { AutoStruct } from './data/autoStruct.ts';
 import { EntryInputRouter } from './core/function/entryInputRouter.ts';
 import { minify } from './minify.ts';
 import * as wgsir from './wgsir/index.ts';
-import type { FlattenedDeclaration, ShaderTarget } from './wgsir/target.ts';
+import type { Claim, FlattenedDeclaration, ShaderTarget } from './wgsir/target.ts';
 import { wgslTarget } from './wgsir/flattenWgsl.ts';
 import { describeNode } from './tgsl/stringifySnippet.ts';
 import { bannedTokens } from './nameUtils.ts';
@@ -376,13 +387,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   readonly #modeStack: ExecState[] = [];
   private _varyingLocations: Record<string, number> | undefined;
   /**
-   * Holds a set of base (slot-less) functions that have started their resolution process.
-   * Used for recursion detection check - a function is recursive if:
-   * - it was passed to ctx.resolve while already present in this set,
-   * - it never finished resolution (<=> it does not appear in `memoizedResolves`).
-   * The set is NOT cleared after the resolution finishes.
+   * Base (slot-less) functions whose resolution is in progress. A function passed to
+   * `ctx.resolve` while it's in this set is recursive. Whether some other specialization of it
+   * (other slot values) has been resolved and cached before doesn't matter.
    */
-  readonly #startedFunctionResolves: WeakSet<object> = new WeakSet();
+  readonly #activeFunctionResolves = new Set<object>();
   /**
    * Schemas already checked by `assertRepresentable` in this context. Schemas can share
    * subtrees, and some checks depend on the context's extensions.
@@ -408,6 +417,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   #usedImmediate: TgpuImmediateVar | undefined;
 
+  /**
+   * What every item resolved so far (including cache hits) resolved to. A resolution nested in
+   * this one (sharing the namespace) leaves those declarations for this one to emit, see
+   * `FlattenState.claims`.
+   */
+  readonly claimed = new Set<unknown>();
+
   constructor(opts: ResolutionCtxImplOptions) {
     startGeneration();
     this.enableExtensions = opts.enableExtensions;
@@ -415,10 +431,14 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     this.#target = opts.target ?? wgslTarget;
     // Logging goes through storage buffers, which only exist in WGSL. Other targets get the
     // placeholder comment and decide themselves how to report it.
-    this.#logGenerator =
-      opts.root && this.#target.languageKey === 'wgsl'
-        ? new LogGeneratorImpl(opts.root)
-        : new LogGeneratorNullImpl();
+    const root = opts.root;
+    let logGenerator = nullLogGenerator;
+    if (root && this.#target.languageKey === 'wgsl') {
+      const generators = this.#namespaceInternal.logGenerators;
+      logGenerator = generators.get(root) ?? new LogGeneratorImpl(root);
+      generators.set(root, logGenerator);
+    }
+    this.#logGenerator = logGenerator;
     this.gen = opts.generator ?? new WgslGenerator();
     this.gen.initGenerator(this);
   }
@@ -436,6 +456,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   registerImmediate(immediate: TgpuImmediateVar): void {
+    this.report(immediateUseProbe, immediate);
+  }
+
+  /** Also called when a cached item that used `immediate` is reused */
+  #useImmediate(immediate: TgpuImmediateVar): void {
     if (this.#usedImmediate !== undefined && this.#usedImmediate !== immediate) {
       throw new Error(
         `Cannot use both immediate variables '${getName(this.#usedImmediate) ?? '<unnamed>'}' and '${
@@ -509,7 +534,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   get logResources(): LogResources | undefined {
-    return this.#logGenerator.logResources;
+    return this.#logGenerator.resourcesFor(this.#topProbeFrame.get(logUseProbe));
   }
 
   resolveFunction(options: ResolveFunctionOptions): { node: wgsir.FnDecl; returnType: BaseData } {
@@ -760,6 +785,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   report<T>(probe: Probe<T>, payload: T): void {
+    if (probe === immediateUseProbe) {
+      this.#useImmediate(payload as TgpuImmediateVar);
+    }
     this.#topProbeFrame.report(probe, payload);
   }
 
@@ -871,6 +899,21 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     return true;
   }
 
+  /**
+   * Cached code that logs depends on the log generator (buffers and IDs, or the placeholder
+   * comment), so it's only reused by resolutions with the same generator.
+   */
+  #logsTheSameWay(probes: ProbeSets | undefined): boolean {
+    if (probes !== undefined) {
+      for (const use of probes.get(logUseProbe)) {
+        if (use.generator !== this.#logGenerator) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   _getOrCompute<T>(lazy: TgpuLazy<T>): T {
     // All memoized versions of `lazy`
     const instances = this.#namespaceInternal.memoizedLazy.get(lazy) ?? [];
@@ -926,10 +969,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
     try {
       for (const instance of instances) {
-        if (this.#slotsHaveValues(instance.slotToValueMap)) {
+        if (this.#slotsHaveValues(instance.slotToValueMap) && this.#logsTheSameWay(instance.probes)) {
           if (instance.probes) {
             this.#reportAll(instance.probes);
           }
+          this.claimed.add(instance.result.value);
           return instance.result;
         }
       }
@@ -938,6 +982,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       const probes = new ProbeFrame();
       const prevProbeFrame = this.#topProbeFrame;
       this.#topProbeFrame = probes;
+      const prevReads = readNodesInto(probes);
       let result: ResolvedSnippet;
       try {
         if (isData(item)) {
@@ -967,6 +1012,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         }
       } finally {
         this.#topProbeFrame = prevProbeFrame;
+        readNodesInto(prevReads);
         this.#reportAll(probes);
       }
 
@@ -978,6 +1024,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
       instances.push({ slotToValueMap, result, probes: probes.isEmpty ? undefined : probes });
       this.#namespaceInternal.memoizedResolves.set(item, instances);
+      this.claimed.add(result.value);
 
       return result;
     } catch (err) {
@@ -1000,17 +1047,22 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
     if ((isTgpuFn(item) || isShelllessImpl(item)) && !isProviding(item)) {
       // We skip providing functions to only perform the checks on slot-less functions.
-      if (
-        this.#startedFunctionResolves.has(item) &&
-        !this.#namespaceInternal.memoizedResolves.has(item)
-      ) {
+      if (this.#activeFunctionResolves.has(item)) {
         throw new Error(
           `Recursive function ${item} detected. Recursion is not allowed on the GPU.`,
         );
       }
-      this.#startedFunctionResolves.add(item as object);
+      this.#activeFunctionResolves.add(item);
+      try {
+        return this.#resolveItem(item, schema);
+      } finally {
+        this.#activeFunctionResolves.delete(item);
+      }
     }
+    return this.#resolveItem(item, schema);
+  }
 
+  #resolveItem(item: unknown, schema: BaseData | UnknownData | undefined): ResolvedSnippet {
     if (isProviding(item)) {
       return this.withRenamed(item[$providing].inner, getName(item), () =>
         this.withSlots(item[$providing].pairs, () => this.resolve(item[$providing].inner, schema)),
@@ -1217,16 +1269,43 @@ export type GenerationResult = Omit<ResolutionResult, 'code' | 'declarations'>;
  */
 export function generate(item: Wgsl, options: ResolutionCtxImplOptions): GenerationResult {
   const ctx = new ResolutionCtxImpl(options);
-  const snippet = options.config
-    ? ctx.withSlots(options.config(new ConfigurableImpl([])).bindings, () => ctx.resolve(item))
-    : ctx.resolve(item);
+  const flattenState = options.namespace[$internal].flattenState;
+  const claim: Claim = { decls: ctx.claimed, named: [] };
+  flattenState.claims.push(claim);
+  // A resolution can be nested in another one, whose frame stays the same
+  const outerReads = readNodesInto(ctx.rootProbes as ProbeFrame);
+  let snippet: ResolvedSnippet;
+  try {
+    snippet = options.config
+      ? ctx.withSlots(options.config(new ConfigurableImpl([])).bindings, () => ctx.resolve(item))
+      : ctx.resolve(item);
+    // Cached items don't read the schemas they use again, their probes do it for them: reading a
+    // node in a new resolution refreshes its name hint
+    for (const schema of ctx.rootProbes.get(schemaReadProbe)) {
+      wgsir.nodeOf(schema);
+    }
+  } finally {
+    flattenState.claims.splice(flattenState.claims.indexOf(claim), 1);
+    readNodesInto(outerReads);
+  }
 
   const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
   // Layouts and fixed bindings are collected through probes, which cover cached items too
   const usedLayouts = ctx.rootProbes.get(layoutUseProbe);
-  const takenIndices = new Set<number>(
-    [...usedLayouts].map((layout) => layout.index).filter((v): v is number => v !== undefined),
-  );
+  const explicitLayouts = new Map<number, TgpuBindGroupLayout>();
+  for (const layout of usedLayouts) {
+    if (layout.index === undefined) {
+      continue;
+    }
+    const other = explicitLayouts.get(layout.index);
+    if (other !== undefined) {
+      throw new Error(
+        `Bind group layouts '${getName(other) ?? '<unnamed>'}' and '${getName(layout) ?? '<unnamed>'}' are both used by the shader, and both have the group index ${layout.index} (set with '.$idx()').`,
+      );
+    }
+    explicitLayouts.set(layout.index, layout);
+  }
+  const takenIndices = new Set(explicitLayouts.keys());
 
   const automaticIds = naturalsExcept(takenIndices);
 
@@ -1272,15 +1351,15 @@ export function generate(item: Wgsl, options: ResolutionCtxImplOptions): Generat
   }
 
   const module: wgsir.Module = {
-    ...moduleOf(
-      snippet.value,
-      options.enableExtensions ?? [],
-      ctx.rootProbes.get(explicitRootProbe),
-    ),
+    ...moduleOf(snippet.value, options.enableExtensions ?? [], [
+      ...ctx.rootProbes.get(explicitRootProbe),
+      // Referred to by the output of a nested resolution
+      ...claim.named,
+    ]),
     bindings,
   };
   return {
-    module: options.target?.lowerRaw?.(module, options.namespace[$internal].flattenState) ?? module,
+    module: options.target?.lowerRaw?.(module, flattenState) ?? module,
     usedBindGroupLayouts,
     catchall,
     logResources: ctx.logResources,

@@ -3,6 +3,7 @@ import { $internal } from '../../shared/symbols.ts';
 import { ShelllessRepository } from '../../tgsl/shellless.ts';
 import type { TgpuLazy, TgpuSlot } from '../slot/slotTypes.ts';
 import type { ProbeSets } from './probe.ts';
+import type { LogGenerator } from '../../tgsl/consoleLog/types.ts';
 import { createFlattenState, type FlattenState } from '../../wgsir/target.ts';
 
 type SlotToValueMap = Map<TgpuSlot<unknown>, unknown>;
@@ -15,6 +16,8 @@ export interface NamespaceInternal {
   readonly flattenState: FlattenState;
   readonly shelllessRepo: ShelllessRepository;
   readonly strategy: 'random' | 'strict';
+  /** One per root, see `LogGeneratorImpl` */
+  readonly logGenerators: WeakMap<object, LogGenerator>;
 
   memoizedResolves: WeakMap<
     // WeakMap because if the item does not exist anymore,
@@ -45,6 +48,7 @@ class NamespaceImpl implements Namespace {
       shelllessRepo: new ShelllessRepository(),
       memoizedResolves: new WeakMap(),
       memoizedLazy: new WeakMap(),
+      logGenerators: new WeakMap(),
     };
   }
 }

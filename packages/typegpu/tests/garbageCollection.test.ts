@@ -126,4 +126,22 @@ describe('garbage collection', () => {
     expect(await collect(keptRefs)).toStrictEqual(['root']);
     expect(keptRefs.root?.deref()).toBe(kept);
   });
+
+  it('collects shell-less functions resolved in a namespace that outlives them', async () => {
+    const names = tgpu['~unstable'].namespace();
+    const resolveOne = (): Record<string, WeakRef<object>> => {
+      const local = tgpu.bindGroupLayout({ x: { uniform: d.f32 } });
+      const read = () => {
+        'use gpu';
+        return local.$.x;
+      };
+      tgpu.resolve([read], { names });
+      return { layout: new WeakRef(local), fn: new WeakRef(read) };
+    };
+
+    const refs = resolveOne();
+
+    expect(await collect(refs)).toStrictEqual([]);
+    expect(names).toBeDefined();
+  });
 });

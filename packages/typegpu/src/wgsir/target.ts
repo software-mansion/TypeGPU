@@ -1,4 +1,4 @@
-import type { Module } from './index.ts';
+import type { GlobalDecl, Module } from './index.ts';
 
 /**
  * A single module-scope declaration, as flattened to the target language.
@@ -37,10 +37,35 @@ export interface FlattenState {
    * Nodes without a name of their own (e.g. raw declarations that declare nothing) map to ''.
    */
   readonly names: WeakMap<object, string>;
+  /** Name already emitted for the other representation of a raw or lowered declaration. */
+  aliasName?(decl: GlobalDecl): string | undefined;
+  /**
+   * Names given to declarations that are claimed (see `claims`) but haven't been emitted yet.
+   * The resolution that claimed them emits them under that name. Created on first use.
+   */
+  reserved?: WeakMap<object, string> | undefined;
+  /**
+   * The declarations claimed by each resolution of this namespace that is still generating,
+   * outermost first. A `tgpu.resolve` nested in another one (e.g. in a `tgpu.comptime`) only
+   * names the declarations an enclosing resolution has already reached, without emitting them:
+   * they belong to the enclosing resolution's output, with its bind group indices.
+   */
+  readonly claims: Claim[];
+}
+
+/** The declarations a resolution in progress has reached so far, see `FlattenState.claims` */
+export interface Claim {
+  readonly decls: ReadonlySet<unknown>;
+  /**
+   * Claimed declarations that a nested flattening has named. The resolution that claimed them
+   * emits them even if its own module ends up not referencing them, since the nested output
+   * refers to them.
+   */
+  readonly named: GlobalDecl[];
 }
 
 export function createFlattenState(strategy: 'strict' | 'random'): FlattenState {
-  return { strategy, takenGlobalNames: new Set(), names: new WeakMap() };
+  return { strategy, takenGlobalNames: new Set(), names: new WeakMap(), claims: [] };
 }
 
 /**

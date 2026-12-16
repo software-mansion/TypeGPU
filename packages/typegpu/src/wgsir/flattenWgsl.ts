@@ -6,7 +6,13 @@ import {
   validateIdentifier,
 } from '../nameUtils.ts';
 import * as wgsir from './index.ts';
-import type { FlattenedDeclaration, FlattenResult, FlattenState, ShaderTarget } from './target.ts';
+import type {
+  Claim,
+  FlattenedDeclaration,
+  FlattenResult,
+  FlattenState,
+  ShaderTarget,
+} from './target.ts';
 
 /**
  * Flattens an IR module into WGSL.
@@ -527,6 +533,22 @@ function isValidIdentifier(id: string): boolean {
   return isPlainIdentifier(id) || validateIdentifier(id).success;
 }
 
+/** Whether a global declaration declares an identifier (see `nameOf`) */
+function declaresName(decl: wgsir.GlobalDecl): boolean {
+  switch (decl[0]) {
+    case wgsir.rawDeclKind:
+      return decl[3].includes(decl);
+    case wgsir.constAssertKind:
+    case wgsir.directiveKind:
+      return false;
+  }
+  return true;
+}
+
+function nameHintOf(decl: wgsir.GlobalDecl): string | undefined {
+  return decl[0] === wgsir.structKind ? decl[1] : (decl as wgsir.FnDecl)[2];
+}
+
 // ---------------------------------------------------------------------------------------------
 // Flattening
 // ---------------------------------------------------------------------------------------------
@@ -550,6 +572,10 @@ class WgslFlattener {
   readonly #names = new Map<object, string>();
   /** Names this flattening added to `state.takenGlobalNames`, given back by `rollback` */
   readonly #takenNames: string[] = [];
+  /** Names given to claimed declarations (see `FlattenState.claims`), go to `state.reserved` */
+  readonly #reserved = new Map<object, string>();
+  /** Pairs of a claim and a declaration of it that this flattening named */
+  readonly #claimed: (Claim | wgsir.GlobalDecl)[] = [];
   readonly #localNames = new Map<object, string>();
   /**
    * Names of the locals in every block that's open, across all functions being flattened
@@ -596,9 +622,20 @@ class WgslFlattener {
 
   /** Records the names of the declarations emitted by this flattening in `state` */
   commit(): void {
-    const names = this.#state.names;
+    const state = this.#state;
+    const names = state.names;
     for (const [decl, name] of this.#names) {
       names.set(decl, name);
+    }
+    if (this.#reserved.size > 0) {
+      const reserved = (state.reserved ??= new WeakMap());
+      for (const [decl, name] of this.#reserved) {
+        reserved.set(decl, name);
+      }
+      const claimed = this.#claimed;
+      for (let i = 0; i < claimed.length; i += 2) {
+        (claimed[i] as Claim).named.push(claimed[i + 1] as wgsir.GlobalDecl);
+      }
     }
   }
 
@@ -776,16 +813,33 @@ class WgslFlattener {
    * return ''.
    */
   nameOf(decl: wgsir.GlobalDecl): string {
-    const known = this.#names.get(decl) ?? this.#state.names.get(decl);
+    const state = this.#state;
+    const known = this.#names.get(decl) ?? state.names.get(decl) ?? state.aliasName?.(decl);
     if (known !== undefined) {
       return known;
+    }
+
+    // Only namespaces that had nested resolutions have names reserved
+    let reserved: string | undefined;
+    if (state.reserved !== undefined || state.claims.length > 0) {
+      reserved = this.#reserved.get(decl) ?? state.reserved?.get(decl);
+      const claim = state.claims.find((c) => c.decls.has(decl));
+      if (claim !== undefined) {
+        // An enclosing resolution emits it, with its own bind group indices
+        if (reserved === undefined) {
+          reserved = declaresName(decl) ? this.#nameGlobal(nameHintOf(decl)) : '';
+          this.#reserved.set(decl, reserved);
+          this.#claimed.push(claim, decl);
+        }
+        return reserved;
+      }
     }
 
     let name: string | undefined;
     let code: string;
     switch (decl[0]) {
       case wgsir.structKind: {
-        name = this.#nameGlobal(decl[1]);
+        name = reserved ?? this.#nameGlobal(decl[1]);
         this.#names.set(decl, name);
         code = `struct ${name} {\n`;
         for (const member of decl[2]) {
@@ -795,14 +849,14 @@ class WgslFlattener {
         break;
       }
       case wgsir.fnKind: {
-        name = this.#nameGlobal(decl[2]);
+        name = reserved ?? this.#nameGlobal(decl[2]);
         this.#names.set(decl, name);
         code = this.#fn(decl, name);
         break;
       }
       case wgsir.rawDeclKind: {
         if (decl[3].includes(decl)) {
-          name = this.#nameGlobal(decl[2]);
+          name = reserved ?? this.#nameGlobal(decl[2]);
           this.#names.set(decl, name);
         } else {
           this.#names.set(decl, '');
@@ -811,7 +865,7 @@ class WgslFlattener {
         break;
       }
       case wgsir.globalVarKind: {
-        name = this.#nameGlobal(decl[2]);
+        name = reserved ?? this.#nameGlobal(decl[2]);
         this.#names.set(decl, name);
         const addressSpace = decl[3];
         code = attributes(decl[6], this);
@@ -827,7 +881,7 @@ class WgslFlattener {
         break;
       }
       case wgsir.globalConstKind: {
-        name = this.#nameGlobal(decl[2]);
+        name = reserved ?? this.#nameGlobal(decl[2]);
         this.#names.set(decl, name);
         const type = decl[1];
         const init = this.expr(decl[3]);
@@ -837,14 +891,14 @@ class WgslFlattener {
         break;
       }
       case wgsir.overrideKind: {
-        name = this.#nameGlobal(decl[2]);
+        name = reserved ?? this.#nameGlobal(decl[2]);
         this.#names.set(decl, name);
         code = `${attributes(decl[4], this)}override ${name}: ${typeName(decl[1], this)}`;
         code += decl[3] === undefined ? ';' : ` = ${this.expr(decl[3])};`;
         break;
       }
       case wgsir.aliasKind: {
-        name = this.#nameGlobal(decl[2]);
+        name = reserved ?? this.#nameGlobal(decl[2]);
         this.#names.set(decl, name);
         code = `alias ${name} = ${typeName(decl[1], this)};`;
         break;

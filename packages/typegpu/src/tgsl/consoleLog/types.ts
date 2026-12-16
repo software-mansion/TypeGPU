@@ -55,7 +55,20 @@ export interface LogResources {
   logIdToMeta: Map<number, LogMeta>;
 }
 
+/**
+ * A `console.log` reached by generation, reported through a probe (`logUseProbe`) so that it's
+ * replayed when a cached item is reused.
+ */
+export interface LogUse {
+  /** Cached code that logs can only be reused by resolutions that log the same way */
+  readonly generator: LogGenerator;
+  /** Undefined when the log was replaced with a placeholder */
+  readonly id?: number | undefined;
+  readonly meta?: LogMeta | undefined;
+}
+
 export interface LogGenerator {
   generateLog(ctx: ResolutionCtx, op: SupportedLogOp, args: readonly Snippet[]): Snippet;
-  get logResources(): LogResources | undefined;
+  /** What's needed to decode the given logs, `undefined` if none of them write anything */
+  resourcesFor(uses: Iterable<LogUse>): LogResources | undefined;
 }

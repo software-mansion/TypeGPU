@@ -1,4 +1,5 @@
 import type { TgpuBindGroupLayout, TgpuLayoutEntry } from '../../tgpuBindGroupLayout.ts';
+import type { TgpuImmediateVar } from '../immediate/immediateVar.ts';
 import type { ShaderStage } from '../../types.ts';
 import type * as wgsir from '../../wgsir/index.ts';
 import { ALL_STAGES } from '../pipeline/webgpuLimitations.ts';
@@ -24,6 +25,9 @@ export const bindingUseProbe = new Probe<BindingUse>();
  * resolution, and that resolution has to number the layout's bind group too.
  */
 export const layoutUseProbe = new Probe<TgpuBindGroupLayout>();
+
+/** The immediate variable used by the generated code (at most one per shader) */
+export const immediateUseProbe = new Probe<TgpuImmediateVar>();
 
 export function layoutEntryForUses(
   binding: FixedBindingConfig,

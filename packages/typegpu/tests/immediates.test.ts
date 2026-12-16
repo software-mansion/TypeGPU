@@ -23,6 +23,30 @@ describe('tgpu.immediateVar', () => {
   }
 
   describe('resolution', () => {
+    it('registers an immediate used by cached code', () => {
+      const names = tgpu['~unstable'].namespace();
+      const a = tgpu['~unstable'].immediateVar(d.f32);
+      const b = tgpu['~unstable'].immediateVar(d.f32);
+      const read = tgpu.fn([], d.f32)(() => {
+        'use gpu';
+        return a.$;
+      });
+      const both = tgpu.fn([], d.f32)(() => {
+        'use gpu';
+        return read() + b.$;
+      });
+      tgpu['~unstable'].resolveToIR([read], { names });
+
+      expect(tgpu.resolveWithContext([read], { names }).usedImmediate).toBe(a);
+      expect(() => tgpu.resolveWithContext([both], { names })).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn:both
+        - immediateVar:b.$
+        - immediateVar:b: Cannot use both immediate variables 'a' and 'b' in a single shader. At most one immediate variable is allowed per resolution.]
+      `);
+    });
+
     it('resolves to a var<immediate> declaration without bindings', () => {
       const level = tgpu['~unstable'].immediateVar(d.f32);
       const fn1 = tgpu.fn([], d.f32)(() => level.$);

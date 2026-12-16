@@ -736,6 +736,36 @@ describe('holes and graph lowering', () => {
     ).toThrow('one declaration');
   });
 
+  it.each(['min', 'max'])('lowers deep %s chains even with a raw innermost operand', (name) => {
+    const x: ir.ParamDecl = [ir.paramKind, ir.f32, 'x', []];
+    let value: ir.Expr = [ir.rawExprKind, ir.f32, [x]];
+    for (let i = 1; i < 3000; i++) value = [ir.builtinCallKind, ir.f32, name, [value, x]];
+    const f: ir.FnDecl = [
+      ir.fnKind,
+      ir.f32,
+      'f',
+      [x],
+      [ir.blockKind, [[ir.returnKind, value]]],
+      [],
+      [],
+    ];
+    const input = { roots: [f], enables: [] };
+    const lowered = lowerRaw(input);
+    expect(lowerRaw(lowered)).toBe(lowered);
+    const show = (m: ir.Module) => flattenWgsl(m, createFlattenState('strict')).code;
+    expect(show(lowered)).toBe(show(input));
+  });
+
+  it.each(['break', 'continue', 'discard', 'return', 'x = 1u', 'workgroupBarrier()'])(
+    'parses the void snippet %s with its caller-supplied terminator',
+    (source) => {
+      const stmt: ir.RawExprNode = [ir.rawExprKind, ir.voidType, [source]];
+      const f: ir.FnDecl = [ir.fnKind, ir.voidType, 'f', [], [ir.blockKind, [stmt]], [], []];
+      const [fn] = lowerRaw({ roots: [f], enables: [] }).roots as ir.FnDecl[];
+      expect(fn![4][1]).toStrictEqual([parseRawStmt([ir.rawStmtKind, [source + ';']])]);
+    },
+  );
+
   it('lowers shared nested holes, statements, templates and already structured uses together', () => {
     const val = raw('value', ir.f32, 'const ', ': f32 = 1;');
     const fn = raw('f', ir.f32, 'fn ', '() -> f32 { return ', val, '; }');
@@ -778,7 +808,9 @@ describe('holes and graph lowering', () => {
     const a: ir.RawDecl = [ir.rawDeclKind, ir.voidType, 'a', parts];
     const b = raw('b', ir.voidType, 'fn ', '() { ', a, '(); }');
     parts.push('fn ', a, '() { ', b, '(); ', a, '(); }');
-    const [left, right] = lowerRaw({ roots: [a, b], enables: [] }).roots as ir.FnDecl[];
+    const lowered = lowerRaw({ roots: [a, b], enables: [] });
+    expect(lowerRaw(lowered)).toBe(lowered);
+    const [left, right] = lowered.roots as ir.FnDecl[];
     const calls = left![4][1] as ir.CallNode[];
     expect(calls[0]![2]).toBe(right);
     expect(calls[1]![2]).toBe(left);

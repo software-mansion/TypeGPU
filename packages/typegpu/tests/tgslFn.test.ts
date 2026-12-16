@@ -1021,6 +1021,31 @@ describe('tgsl fn when using plugin', () => {
     `);
   });
 
+  it('detects recursion in a specialization after another one was cached', () => {
+    const names = tgpu['~unstable'].namespace();
+    const flag = tgpu.slot(false);
+    const rec: TgpuFn<() => d.I32> = tgpu.fn(
+      [],
+      d.i32,
+    )(() => {
+      'use gpu';
+      if (flag.$) {
+        return rec();
+      }
+      return 1;
+    });
+
+    expect(tgpu.resolve([rec], { names })).toContain('return 1i;');
+    expect(() =>
+      tgpu.resolve([rec], { names, config: (cfg) => cfg.with(flag, true) }),
+    ).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:rec
+      - fn:rec: Recursive function fn:rec detected. Recursion is not allowed on the GPU.]
+    `);
+  });
+
   it('allows for re-resolves of slotted functions', () => {
     const slot = tgpu.slot<number>(1);
     const helper = tgpu

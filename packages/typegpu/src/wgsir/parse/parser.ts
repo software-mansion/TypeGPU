@@ -94,7 +94,7 @@ export class Parser {
   pos = 0;
   outer: Pick<Scope, 'get'> | undefined;
   globals = new Map<string | ir.Node, Global>();
-  scopes: Map<string, ir.Node>[] = [];
+  scopes: Map<string | ir.Node, ir.Node>[] = [];
   result: ir.TypeNode = ir.voidType;
   // Single-declaration parsing leaves holes opaque, e.g. embedded GLSL from three.js.
   lowerExpressions = false;
@@ -157,19 +157,21 @@ export class Parser {
   }
 
   lookup(key: string | ir.Node): ir.Node | undefined {
-    if (typeof key === 'string') {
-      for (let i = this.scopes.length - 1; i >= 0; i--) {
-        const node = this.scopes[i]?.get(key);
-        if (node !== undefined) return node;
-      }
+    for (let i = this.scopes.length - 1; i >= 0; i--) {
+      const node = this.scopes[i]?.get(key);
+      if (node !== undefined) return node;
     }
     const global = this.globals.get(key);
     return global ? this.resolve(global) : typeof key === 'string' ? this.outer?.get(key) : key;
   }
 
-  bind(name: string, node: ir.Node) {
-    const scope = this.scopes.at(-1) as Map<string, ir.Node>;
-    if (scope.has(name)) this.error('a fresh name, got ' + name);
+  bind(
+    name: string | ir.Node,
+    node: ir.Node,
+    scope = this.scopes.at(-1) as Map<string | ir.Node, ir.Node>,
+  ) {
+    if (scope.has(name))
+      this.error(typeof name === 'string' ? 'a fresh name, got ' + name : 'a fresh name');
     scope.set(name, node);
   }
 
@@ -266,13 +268,25 @@ export class Parser {
     if (keyword === 'fn') {
       this.pos++;
       this.expect('(');
+      const scope = new Map<string | ir.Node, ir.Node>();
       const params = this.list(
         ')',
         (): ir.ParamDecl => {
           const attr = this.attrs();
-          const id = this.name();
+          // fnCore substitutes matching externals in both the parameter list
+          // and body. Bind the actual hole, never an unrelated matching hint.
+          const hole = this.token.node;
+          const id =
+            hole !== undefined && ir.isValueDecl(hole) && this.take('$') ? hole : this.name();
           this.expect(':');
-          return [ir.paramKind, this.type(), id, attr];
+          const param: ir.ParamDecl = [
+            ir.paramKind,
+            this.type(),
+            typeof id === 'string' ? id : id[2],
+            attr,
+          ];
+          this.bind(id, param, scope);
+          return param;
         },
         true,
       );
@@ -293,8 +307,7 @@ export class Parser {
         returns,
       ];
       entry.decl = fn;
-      this.scopes.push(new Map());
-      for (const p of params) this.bind(p[2] as string, p);
+      this.scopes.push(scope);
       attrs.push(...this.attrs());
       this.expect('{');
       this.statements(body);
@@ -589,6 +602,7 @@ export class Parser {
     if (this.lowerExpressions && typeof ref === 'object' && ref[0] === ir.rawExprKind) {
       // One rawCodeSnippet can refer to different locals at different use sites.
       const nested = new Parser(ref[2], { get: (id) => this.lookup(id) });
+      nested.scopes = this.scopes;
       nested.lowerExpressions = true;
       return nested.rawExpression(ref[1]);
     }

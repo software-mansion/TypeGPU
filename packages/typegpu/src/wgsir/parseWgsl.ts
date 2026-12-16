@@ -59,8 +59,9 @@ export function parseRawStmt(node: ir.RawStmtNode, scope?: Scope): ir.Stmt {
  */
 export function lowerWgsl(module: ir.Module, state?: FlattenState): ir.Module {
   if (!module.template) return lowerRaw(module, state);
-  const fragment: ir.RawDecl = [ir.rawDeclKind, ir.voidType, undefined, module.template];
-  return lowerRaw({ ...module, roots: [...module.roots, fragment], template: undefined }, state);
+  const { template, ...rest } = module;
+  const fragment: ir.RawDecl = [ir.rawDeclKind, ir.voidType, undefined, template];
+  return lowerRaw({ ...rest, roots: [...module.roots, fragment] }, state);
 }
 
 interface Fragment {
@@ -70,20 +71,41 @@ interface Fragment {
 
 // A namespace deduplicates declarations by identity. Reuse an earlier copy
 // only once the target has actually emitted it, never after a failed parse.
-type Copies = WeakMap<object, { node: object; fragment: Fragment | undefined }>;
+type Copies = WeakMap<
+  object,
+  { node: object; fragment: Fragment | undefined } | { original: object }
+>;
 let namespaces: WeakMap<FlattenState, Copies> | undefined;
 
-/** Copy the graph, parsing raw nodes but retaining the text of arbitrary templates. */
+function createNamespaceCopies(state: FlattenState): Copies {
+  const entries: Copies = new WeakMap();
+  (namespaces ??= new WeakMap()).set(state, entries);
+  // Consult committed names lazily so resolveToIR and failed flattenings
+  // cannot suppress a later emission when switching targets.
+  state.aliasName = (decl) => {
+    const entry = entries.get(decl);
+    if (!entry) return;
+    if ('original' in entry) {
+      const name = state.names.get(entry.original);
+      if (name !== '') return name;
+      // An anonymous fragment spelled its declarations' names literally.
+      const id = decl[0] === ir.structKind ? decl[1] : decl[2];
+      return typeof id === 'string' ? id : '';
+    }
+    if (!entry.fragment) return state.names.get(entry.node);
+    return entry.fragment.roots.every((root) => state.names.has(root)) ? '' : undefined;
+  };
+  return entries;
+}
+
+/** Lower raw nodes, retaining structured subgraphs and the text of arbitrary templates. */
 export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
-  let emitted = state && namespaces?.get(state);
-  if (state && !emitted) {
-    emitted = new WeakMap();
-    (namespaces ??= new WeakMap()).set(state, emitted);
-  }
-  const copies = new Map<object, unknown>();
+  const cached = state && namespaces?.get(state);
+  const copies = new Map<unknown[], unknown>();
   const redirects = new Map<unknown, unknown>();
   const enables = [...module.enables];
   const fragments = new Map<object, Fragment>();
+  let changed = false;
 
   function declarations(dep: ir.GlobalDecl): readonly ir.GlobalDecl[] {
     const decl = visit(dep) as ir.GlobalDecl | undefined;
@@ -98,6 +120,14 @@ export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
         for (const d of declarations(dep)) result.push([ir.useKind, d]);
         const fragment = fragments.get(dep);
         if (scope && fragment) for (const [name, node] of fragment.scope) scope.set(name, node);
+      } else if (
+        scope &&
+        typeof part === 'object' &&
+        part[0] === ir.rawExprKind &&
+        part[1] === ir.voidType
+      ) {
+        // A nested statement gets its semicolon and lexical scope from the caller.
+        result.push(...parts(part[2], scope, inDecl));
       } else if (inDecl && typeof part === 'object' && part[0] === ir.rawExprKind) {
         // Defer parsing until the enclosing function's parameters and locals are in scope.
         result.push([ir.rawExprKind, visit(part[1]) as ir.TypeNode, parts(part[2], scope, true)]);
@@ -109,10 +139,37 @@ export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
   function visit(value: unknown): unknown {
     if (!Array.isArray(value)) return value;
     if (copies.has(value)) return copies.get(value);
-    const previous = emitted?.get(value);
-    if (previous && state?.names.has(previous.node)) {
+    // Walk structured operands iteratively. A single variadic min/max can
+    // generate thousands of nested calls. Keep the original tuple whenever
+    // all its children survived, including declaration and binding identities.
+    const stack: unknown[][] = [];
+    start(value, stack);
+    while (stack.length) {
+      const input = stack[stack.length - 1] as unknown[];
+      const output = copies.get(input) as unknown[];
+      if (output.length === input.length) {
+        stack.pop();
+        const deps = input[0] === ir.useKind && fragments.get(input[1] as object)?.roots;
+        if (deps && deps.length !== 1) {
+          copies.set(input, [ir.blockKind, deps.map((d) => [ir.useKind, d])]);
+        } else if (output.every((child, i) => child === input[i])) copies.set(input, input);
+        continue;
+      }
+      const child = input[output.length];
+      if (!Array.isArray(child)) output.push(child);
+      else if (copies.has(child)) output.push(copies.get(child));
+      else start(child, stack);
+    }
+    return copies.get(value);
+  }
+
+  function start(value: unknown[], stack: unknown[][]) {
+    const previous = cached?.get(value);
+    if (previous && 'node' in previous && state?.names.has(previous.node)) {
       if (previous.fragment) fragments.set(value, previous.fragment);
-      return previous.node;
+      changed = true;
+      copies.set(value, previous.node);
+      return;
     }
     // Publish a shell before visiting operands. In particular a raw function
     // contains itself at the position of its name.
@@ -149,80 +206,76 @@ export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
           fragments.set(node, { roots: unit.roots, scope });
         }
         if (!unit.roots.length) {
+          changed = true;
           copies.set(value, undefined);
-          return undefined;
+          return;
         }
         parsed = unit.roots[0] as ir.GlobalDecl;
         break;
       }
-      case ir.useKind: {
-        const deps = declarations(value[1]);
-        if (deps.length === 1) copy.push(ir.useKind, deps[0]);
-        else
-          copy.push(
-            ir.blockKind,
-            deps.map((d) => [ir.useKind, d]),
-          );
-        return copy;
-      }
       case ir.rawExprKind: {
         const scope = new Map<string, ir.Node>();
-        const parser = new Parser(parts(value[2], scope), scope);
-        // A void snippet can be a comment used as an expression statement.
-        parsed =
-          value[1] === ir.voidType && !parser.text
-            ? ir.blankLineStmt
-            : parser.rawExpression(visit(value[1]) as ir.TypeNode);
+        const source = parts(value[2] as ir.RawParts, scope);
+        if (value[1] === ir.voidType) {
+          // The expression-statement printer would supply the terminator.
+          parsed = parseRawStmt([ir.rawStmtKind, [...source, '\n;']], scope);
+          if (typeof parsed === 'object' && parsed[0] === ir.blockKind && !parsed[1].length)
+            parsed = ir.blankLineStmt;
+        } else parsed = new Parser(source, scope).rawExpression(visit(value[1]) as ir.TypeNode);
         break;
       }
       case ir.rawStmtKind: {
         const scope = new Map<string, ir.Node>();
-        parsed = parseRawStmt([ir.rawStmtKind, parts(value[1], scope)], scope);
+        parsed = parseRawStmt([ir.rawStmtKind, parts(value[1] as ir.RawParts, scope)], scope);
         break;
       }
       default:
-        for (const child of value) copy.push(visit(child));
-        return copy;
+        stack.push(value);
+        return;
     }
+    changed = true;
     copies.set(value, parsed);
     redirects.set(copy, parsed);
-    return parsed;
   }
 
   const roots = module.roots.flatMap(declarations);
   const template = module.template && parts(module.template);
+  if (!changed && !template) return module;
 
   // Back edges in mutually recursive declarations may still point at an
   // unfinished shell. Patch just the copies, never the input graph.
-  const seen = new Set<unknown>();
-  function patch(value: unknown) {
-    if (!Array.isArray(value) || seen.has(value)) return;
-    seen.add(value);
-    for (let i = 0; i < value.length; i++) {
-      if (redirects.has(value[i])) value[i] = redirects.get(value[i]);
-      patch(value[i]);
-    }
-  }
-  patch(roots);
-  patch(template);
-  if (emitted) {
-    for (const [original, copy] of copies) {
-      if (
-        Array.isArray(copy) &&
-        typeof copy[0] === 'number' &&
-        (copy[0] === ir.structKind || copy[0] >= ir.globalVarKind)
-      ) {
-        emitted.set(original, { node: copy, fragment: fragments.get(original) });
+  if (redirects.size) {
+    const seen = new Set<unknown>();
+    const stack: unknown[] = [roots, template];
+    while (stack.length) {
+      const value = stack.pop();
+      if (!Array.isArray(value) || copies.has(value) || seen.has(value)) continue;
+      seen.add(value);
+      for (let i = 0; i < value.length; i++) {
+        if (redirects.has(value[i])) value[i] = redirects.get(value[i]);
+        if (Array.isArray(value[i])) stack.push(value[i]);
       }
     }
   }
-  const lowered: ir.Module =
-    template === undefined ? { roots, enables } : { roots, enables, template };
-  if (!module.bindings) return lowered;
-  // The copies of attributes need their indices too
-  const bindings = new Map<ir.GroupAttributeNode | ir.BindingAttributeNode, number>();
-  for (const [attrib, index] of module.bindings) {
-    bindings.set((copies.get(attrib) as typeof attrib | undefined) ?? attrib, index);
+  if (state) {
+    const entries = cached ?? createNamespaceCopies(state);
+    for (const [original, copy] of copies) {
+      if (
+        original !== copy &&
+        Array.isArray(copy) &&
+        typeof original[0] === 'number' &&
+        (original[0] === ir.structKind || original[0] >= ir.globalVarKind)
+      ) {
+        const fragment = fragments.get(original);
+        entries.set(original, { node: copy, fragment });
+        for (const root of fragment?.roots ?? [copy]) {
+          // A fragment can also list dependencies already owned by another declaration.
+          if (!entries.has(root)) entries.set(root, { original });
+        }
+      }
+    }
   }
-  return { ...lowered, bindings };
+  return template === undefined
+    ? { ...module, roots, enables }
+    : { ...module, roots, enables, template };
 }

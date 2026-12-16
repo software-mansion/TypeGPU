@@ -326,6 +326,43 @@ describe('WgslGenerator with console.log', () => {
     expect(createMutableSpy).not.toHaveBeenCalled();
   });
 
+  it('Returns the logs of cached code', ({ root }) => {
+    const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      console.log('a', 1);
+    });
+    const pipeline = root.createComputePipeline({ compute });
+    const names = tgpu['~unstable'].namespace();
+
+    tgpu['~unstable'].resolveToIR([pipeline], { names });
+    const result = tgpu.resolveWithContext([pipeline], { names });
+
+    const logs = result.logResources?.logIdToMeta;
+    expect([...(logs?.keys() ?? [])]).toStrictEqual([1]);
+    expect(logs?.get(1)?.argTypes).toStrictEqual(['a', d.i32]);
+    expect(result.catchall?.[1].layout.entries).toHaveProperty('1');
+  });
+
+  it('Generates the logs of code cached by a resolution without logging again', ({ root }) => {
+    using _ = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const helper = () => {
+      'use gpu';
+      console.log('a', 1);
+    };
+    const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      helper();
+    });
+    const pipeline = root.createComputePipeline({ compute });
+    const names = tgpu['~unstable'].namespace();
+
+    expect(tgpu.resolve([helper], { names })).toContain('/* console.log() */');
+    const result = tgpu.resolveWithContext([pipeline], { names });
+
+    expect(result.code).not.toContain('/* console.log() */');
+    expect(result.logResources?.logIdToMeta.size).toBe(1);
+  });
+
   it('Parses a single console.log in a compute pipeline', ({ root }) => {
     const fn = tgpu.computeFn({
       workgroupSize: [1],
