@@ -20,6 +20,12 @@ export class Helper {
   }
 }
 
+/**
+ * The declaration of the module that a rewritten declaration stands for (see
+ * `storageTextures.ts`). A link looks its declarations up by the ones it generated.
+ */
+export const loweredFrom = new WeakMap<object, object>();
+
 export function unsupported(construct: string, reason?: string): never {
   throw new WebGLFallbackUnsupportedError(construct, reason);
 }

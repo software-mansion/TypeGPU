@@ -273,7 +273,13 @@ class TgpuFnNode<T> extends THREE.Node {
     // away (the values are placeholders), so it doesn't touch the stage's catalogue.
     const ctx: TgpuFnNodeContext = { builder, catalogue: undefined, dependencies: [] };
     const analysis = catalogueOf(builder).analysis;
-    withGeneratingFnNodeCtx(ctx, () => analysis.describe([this.#impl]));
+    try {
+      withGeneratingFnNodeCtx(ctx, () => analysis.describe([this.#impl]));
+    } catch (err) {
+      // Nothing was committed, and the values that weren't reached still have to be
+      nodeData.tgpuAnalyzed = false;
+      throw err;
+    }
   }
 
   generate(
@@ -290,9 +296,12 @@ class TgpuFnNode<T> extends THREE.Node {
       TSLAccessor.buildAccessorNode(dep, builder);
     }
     if (!isWebGL(builder)) {
-      for (const extension of catalogue.linker.enables) {
-        // @ts-expect-error -- @types/three does not declare enableDirective
-        builder.enableDirective(extension);
+      // The linker's own, and the ones that raw code spells out (`enable f16;` in a declare)
+      for (const [, extensions] of catalogue.linker.header.matchAll(/^enable\s+([^;]+);/gm)) {
+        for (const extension of (extensions as string).split(',')) {
+          // @ts-expect-error -- @types/three does not declare enableDirective
+          builder.enableDirective(extension.trim());
+        }
       }
     }
     for (const root of description.roots) {

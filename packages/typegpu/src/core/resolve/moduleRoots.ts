@@ -12,6 +12,13 @@ import { Probe } from './probe.ts';
 export const explicitRootProbe = new Probe<wgsir.GlobalDecl>();
 
 /**
+ * The explicit roots reported while a declaration was generated. No node of the declaration
+ * references them, so whoever takes the declaration without the module it was generated for
+ * (a record of a link) has to take them along.
+ */
+export const includedWith = new WeakMap<object, readonly wgsir.GlobalDecl[]>();
+
+/**
  * Resources that stand for several declarations at once (the array passed to `tgpu.resolve`,
  * pipelines) resolve to a block of `use` statements, one per declaration, optionally followed by
  * the raw `tgpu.resolve` template. It's cached like any other resolved snippet, and never reaches

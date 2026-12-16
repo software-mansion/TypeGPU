@@ -85,7 +85,10 @@ export interface StageIO {
 export const glslTarget: ShaderTarget = {
   languageKey: 'glsl',
   flatten(input: wgsir.Module, state: FlattenState): FlattenResult {
-    const { module } = lowerReadonlyStorage(input);
+    const { module } = lowerReadonlyStorage(
+      input,
+      state.record && (state.targetData ??= new Map()),
+    );
     const fl = new GlslFlattener(state);
     return fl.run(() => {
       const output = fl.beginOutput();

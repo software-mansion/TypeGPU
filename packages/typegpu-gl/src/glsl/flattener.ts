@@ -10,7 +10,7 @@ import {
 } from 'typegpu/~internal';
 import { DEV } from '../env.ts';
 import { builtinCall } from './builtins.ts';
-import { Helper, unsupported } from './helper.ts';
+import { Helper, loweredFrom, unsupported } from './helper.ts';
 import { isReservedInGlsl, isReservedMemberName } from './names.ts';
 import { integerDivision } from './polyfills.ts';
 
@@ -184,17 +184,22 @@ export class GlslFlattener {
   #prelude: string[] = [];
 
   readonly uniforms: UniformInfo[] = [];
-  readonly textures = new Map<object, TextureInfo>();
-  readonly #samplerAliases = new Map<TextureInfo, Map<wgsir.Expr, Helper>>();
+  readonly textures: Map<object, TextureInfo>;
+  readonly #samplerAliases: Map<TextureInfo, Map<wgsir.Expr, Helper>>;
 
   constructor(state: FlattenState, reserved: Iterable<string> = []) {
     this.#state = state;
     this.#reserved = new Set(reserved);
     // A linker flattens many modules into one state, and a helper is one declaration for all
-    // of them (the same object, so that it's named and emitted once)
-    this.#helpers = state.record
-      ? ((state.targetData ??= new Map()) as Map<unknown, Helper>)
-      : new Map();
+    // of them (the same object, so that it's named and emitted once). So is the uniform of a
+    // texture, which a later module can sample with another sampler.
+    const session = state.record && (state.targetData ??= new Map());
+    this.#helpers = (session ?? new Map()) as Map<unknown, Helper>;
+    this.textures = new Map(session?.get('textures') as Map<object, TextureInfo> | undefined);
+    this.#samplerAliases = new Map(
+      session?.get('samplerAliases') as Map<TextureInfo, Map<wgsir.Expr, Helper>> | undefined,
+    );
+    session?.set('textures', this.textures).set('samplerAliases', this.#samplerAliases);
   }
 
   /**
@@ -368,7 +373,12 @@ export class GlslFlattener {
     this.#depStack.pop();
 
     this.#flattened.set(decl, { name, code, deps });
-    this.#state.record?.(decl, { name: name === '' ? undefined : name, code }, deps);
+    this.#state.record?.(
+      decl,
+      { name: name === '' ? undefined : name, code },
+      deps,
+      loweredFrom.get(decl),
+    );
     this.#output.emitted.add(decl);
     if (code !== '') {
       this.#output.declarations.push({ name: name === '' ? undefined : name, code });

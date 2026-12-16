@@ -65,6 +65,8 @@ export interface LogUse {
   /** Undefined when the log was replaced with a placeholder */
   readonly id?: number | undefined;
   readonly meta?: LogMeta | undefined;
+  /** The declaration that writes the log, so that a module can tell which logs it contains */
+  readonly decl?: object | undefined;
 }
 
 export interface LogGenerator {

@@ -38,13 +38,7 @@ export interface BindingTable {
  * a pin that conflicts with a committed number throws, and nothing is committed by this
  * function (the caller keeps the returned table if what it generated is published).
  */
-export function numberOnTable(
-  probes: ProbeSets,
-  root: ExperimentalTgpuRoot | undefined,
-  committed?: BindingTable,
-  /** Report every committed layout and the catch-all group, not only what `probes` use */
-  whole = false,
-) {
+export function numberOnTable(probes: ProbeSets, committed?: BindingTable) {
   const groups = new Map(committed?.groups);
   const fixed = new Map(committed?.fixed);
   const ownUses = probes.get(bindingUseProbe);
@@ -56,7 +50,16 @@ export function numberOnTable(
   const taken = new Set(groups.values());
 
   for (const layout of usedLayouts) {
-    if (layout.index === undefined || groups.has(layout)) {
+    if (layout.index === undefined) {
+      continue;
+    }
+    const known = groups.get(layout);
+    if (known !== undefined) {
+      if (known !== layout.index) {
+        throw new Error(
+          `Bind group layout '${getName(layout) ?? '<unnamed>'}' already has the group index ${known} in this link, it cannot be moved to ${layout.index} (set with '.$idx()').`,
+        );
+      }
       continue;
     }
     if (taken.has(layout.index)) {
@@ -106,35 +109,6 @@ export function numberOnTable(
   }
   for (const [binding, idx] of fixed) bindings.set(binding.attribute, idx);
 
-  const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
-  let catchall: [number, TgpuBindGroup] | undefined;
-  const catchallIdx = groups.get(catchallGroup);
-  if (catchallIdx !== undefined && (whole || ownUses.size > 0 || !committed)) {
-    const catchallLayout = bindGroupLayout(
-      Object.fromEntries(
-        [...fixed].map(([binding, idx]) => [String(idx), layoutEntryForUses(binding, uses)]),
-      ),
-    );
-    usedBindGroupLayouts[catchallIdx] = catchallLayout;
-    catchall = [
-      catchallIdx,
-      new TgpuBindGroupImpl(
-        // Undefined only in rootless `tgpu.resolve()`, where the group is never unwrapped
-        root as ExperimentalTgpuRoot,
-        catchallLayout,
-        Object.fromEntries(
-          // oxlint-disable-next-line typescript/no-explicit-any -- it's fine
-          [...fixed].map(([binding, idx]) => [String(idx), binding.resource] as [string, any]),
-        ),
-      ),
-    ];
-  }
-  for (const [layout, idx] of groups) {
-    if (layout !== catchallGroup && (whole || usedLayouts.has(layout as TgpuBindGroupLayout))) {
-      usedBindGroupLayouts[idx] = layout as TgpuBindGroupLayout;
-    }
-  }
-
   // The same table when nothing was added, so that what's derived from it can be kept
   const table: BindingTable =
     committed &&
@@ -143,5 +117,33 @@ export function numberOnTable(
     uses.length === committed.uses.length
       ? committed
       : { groups, fixed, uses };
-  return { bindings, usedBindGroupLayouts, catchall, table };
+  return { bindings, table };
+}
+
+/** The catch-all group of `table`: every automatic binding, visible to the stages that use it */
+export function catchallOf(
+  table: BindingTable,
+  root: ExperimentalTgpuRoot | undefined,
+): [number, TgpuBindGroup] | undefined {
+  const idx = table.groups.get(catchallGroup);
+  if (idx === undefined) {
+    return undefined;
+  }
+  const layout = bindGroupLayout(
+    Object.fromEntries(
+      [...table.fixed].map(([binding, i]) => [String(i), layoutEntryForUses(binding, table.uses)]),
+    ),
+  );
+  return [
+    idx,
+    new TgpuBindGroupImpl(
+      // Undefined only without a root, where the group is never unwrapped
+      root as ExperimentalTgpuRoot,
+      layout,
+      Object.fromEntries(
+        // oxlint-disable-next-line typescript/no-explicit-any -- it's fine
+        [...table.fixed].map(([binding, i]) => [String(i), binding.resource] as [string, any]),
+      ),
+    ),
+  ];
 }

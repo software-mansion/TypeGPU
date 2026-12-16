@@ -57,11 +57,21 @@ export interface FlattenState {
    * references directly (possibly itself, and ones that earlier flattenings into the same state
    * emitted). Called last with `decl` undefined, for the module itself: the text of its template,
    * and what its roots and its template reference. Flatteners skip the bookkeeping without it.
+   * `source` is the declaration of the module that `decl` stands for, when the target rewrote it.
    */
   record?:
-    | ((decl: object | undefined, entry: FlattenedDeclaration, deps: readonly object[]) => void)
+    | ((
+        decl: object | undefined,
+        entry: FlattenedDeclaration,
+        deps: readonly object[],
+        source?: object,
+      ) => void)
     | undefined;
-  /** Kept per state by targets that create declarations of their own (GLSL helpers) */
+  /**
+   * Kept per state by targets that have state of their own (the helpers of GLSL, its rewritten
+   * storage buffers). A link stages what a flattening adds, and keeps it if the flattening
+   * succeeds.
+   */
   targetData?: Map<unknown, unknown> | undefined;
 }
 

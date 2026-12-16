@@ -164,13 +164,9 @@ export class LogGeneratorImpl implements LogGenerator {
       this.#options,
     );
 
+    const decl = ctx.resolve(logFn).value as wgsir.FnDecl | wgsir.RawDecl;
     const functionSnippet = rsnip(
-      [
-        wgsir.callKind,
-        wgsir.voidType,
-        ctx.resolve(logFn).value as wgsir.FnDecl | wgsir.RawDecl,
-        concreteArgs.map((arg) => exprOf(ctx, arg)),
-      ],
+      [wgsir.callKind, wgsir.voidType, decl, concreteArgs.map((arg) => exprOf(ctx, arg))],
       Void,
       /* origin */ 'runtime',
     );
@@ -181,7 +177,7 @@ export class LogGeneratorImpl implements LogGenerator {
         e?.dataType === UnknownData ? (e?.value as string) : (e?.dataType as AnyWgslData),
       ),
     };
-    ctx.report(logUseProbe, { generator: this, id, meta });
+    ctx.report(logUseProbe, { generator: this, id, meta, decl });
 
     return functionSnippet;
   }

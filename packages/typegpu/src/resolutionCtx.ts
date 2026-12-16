@@ -106,7 +106,12 @@ import {
 import { wgslTarget } from './wgsir/flattenWgsl.ts';
 import { describeNode } from './tgsl/stringifySnippet.ts';
 import { bannedTokens } from './nameUtils.ts';
-import { explicitRootProbe, moduleOf } from './core/resolve/moduleRoots.ts';
+import {
+  explicitRootProbe,
+  includedWith,
+  isGlobalDecl,
+  moduleOf,
+} from './core/resolve/moduleRoots.ts';
 import { isAttribute } from './core/vertexLayout/connectAttributesToShader.ts';
 
 /**
@@ -1044,6 +1049,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     try {
       const instance = this.#findCached(memoized.get(lazy));
       if (instance) {
+        if (instance.probes) {
+          this.#reportAll(instance.probes);
+        }
         return instance.result as T;
       }
 
@@ -1052,8 +1060,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       this.pushMode(new NormalState());
 
       let result: T;
+      // A lazy can ask a linker for a name (which makes the declaration an explicit root),
+      // and whoever reuses the value needs that declaration too
+      let probes: ProbeFrame;
       try {
-        result = lazy[$internal].compute();
+        [result, probes] = this.#collect(() => lazy[$internal].compute());
       } finally {
         this.popMode('normal');
       }
@@ -1064,11 +1075,12 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         slotToValueMap.set(usedSlot, this._itemStateStack.readSlot(usedSlot));
       }
 
+      const computed = { slotToValueMap, result, probes: probes.isEmpty ? undefined : probes };
       const instances = memoized.get(lazy);
       if (instances === undefined) {
-        memoized.set(lazy, [{ slotToValueMap, result }]);
+        memoized.set(lazy, [computed]);
       } else {
-        instances.push({ slotToValueMap, result });
+        instances.push(computed);
       }
       return result;
     } catch (err) {
@@ -1164,12 +1176,25 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         slotToValueMap.set(usedSlot, this._itemStateStack.readSlot(usedSlot));
       }
 
+      // A request that started while this one was generating (see `TgpuLinker`) may have
+      // generated the same specialization, and committed it. That one is the declaration.
+      const earlier =
+        this.#findCached(namespace.memoizedResolves.get(item)) ??
+        this.#findCached(namespace.loggingResolves.get(this.#logGenerator)?.get(item));
+      if (earlier !== undefined) {
+        return earlier.result;
+      }
+
       const instance: CachedResolve = {
         slotToValueMap,
         result,
         probes: probes.isEmpty ? undefined : probes,
       };
       this.#store(item, instance);
+      const included = probes.get(explicitRootProbe);
+      if (included.size > 0 && isGlobalDecl(result.value)) {
+        includedWith.set(result.value as object, [...included]);
+      }
 
       return result;
     } catch (err) {
@@ -1400,6 +1425,8 @@ export type GenerationResult = Omit<ResolutionResult, 'code' | 'declarations'>;
 export type Numbering = (
   probes: ProbeSets,
   root: ExperimentalTgpuRoot | undefined,
+  /** What is being numbered, without its numbers */
+  module: Omit<wgsir.Module, 'bindings'>,
 ) => Pick<GenerationResult, 'usedBindGroupLayouts' | 'catchall'> & {
   bindings: Map<wgsir.GroupAttributeNode | wgsir.BindingAttributeNode, number>;
 };
@@ -1497,17 +1524,18 @@ export function generate(
     readNodesInto(outerReads);
   }
 
-  const { bindings, usedBindGroupLayouts, catchall } = numbering(ctx.rootProbes, options.root);
-
-  const module: wgsir.Module = {
-    ...moduleOf(
-      snippet.value,
-      options.enableExtensions ?? [],
-      // Includes folded `tgpu.declare`s
-      ctx.rootProbes.get(explicitRootProbe),
-    ),
-    bindings,
-  };
+  const unnumbered = moduleOf(
+    snippet.value,
+    options.enableExtensions ?? [],
+    // Includes folded `tgpu.declare`s
+    ctx.rootProbes.get(explicitRootProbe),
+  );
+  const { bindings, usedBindGroupLayouts, catchall } = numbering(
+    ctx.rootProbes,
+    options.root,
+    unnumbered,
+  );
+  const module: wgsir.Module = { ...unnumbered, bindings };
   return {
     module: options.target?.lowerRaw?.(module, flattenState) ?? module,
     usedBindGroupLayouts,

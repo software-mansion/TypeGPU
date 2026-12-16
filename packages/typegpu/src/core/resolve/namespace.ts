@@ -16,7 +16,7 @@ type SlotToValueMap = Map<TgpuSlot<unknown>, unknown>;
 export interface CachedResolve<T = ResolvedSnippet> {
   readonly slotToValueMap: SlotToValueMap;
   readonly result: T;
-  /** The effects of its generation, replayed whenever it's reused (items only) */
+  /** The effects of its generation, replayed whenever it's reused */
   readonly probes?: ProbeSets | undefined;
 }
 
@@ -85,6 +85,13 @@ function sharedNames(strategy: 'random' | 'strict'): SharedNames {
       const taken = new Set<string>();
       const names = new Map<object, string>();
       const enabled = new Set<string>();
+      // What a target keeps for itself (the helpers of GLSL) is staged like the names are
+      const data = new Map<unknown, unknown>();
+      const targetData = {
+        get: (key: unknown) => (data.has(key) ? data.get(key) : state.targetData?.get(key)),
+        has: (key: unknown) => data.has(key) || !!state.targetData?.has(key),
+        set: (key: unknown, value: unknown) => data.set(key, value),
+      } as Map<unknown, unknown>;
       return {
         state: {
           strategy,
@@ -105,17 +112,13 @@ function sharedNames(strategy: 'random' | 'strict'): SharedNames {
           // Set by lowering (during generation, before flattening begins)
           ...(state.lowered && { lowered: state.lowered }),
           aliasName: state.aliasName,
-          get targetData() {
-            return state.targetData;
-          },
-          set targetData(data) {
-            state.targetData = data;
-          },
+          targetData,
         },
         commit() {
           for (const name of taken) state.takenGlobalNames.add(name);
           for (const [decl, name] of names) state.names.set(decl, name);
           for (const extension of enabled) (state.enabled ??= new Set()).add(extension);
+          for (const [key, value] of data) (state.targetData ??= new Map()).set(key, value);
         },
       };
     },

@@ -22,10 +22,15 @@ import type { FlattenedDeclaration, ShaderTarget } from '../../wgsir/target.ts';
 import type { WgslEnableExtension } from '../../wgslExtensions.ts';
 import type { TgpuImmediateVar } from '../immediate/immediateVar.ts';
 import type { Configurable, ExperimentalTgpuRoot } from '../root/rootTypes.ts';
-import { type BindingTable, numberOnTable } from './bindingTable.ts';
+import { type BindingTable, catchallOf, numberOnTable } from './bindingTable.ts';
 import { bindingUseProbe, immediateUseProbe, layoutUseProbe } from './bindingUse.ts';
 import { replaceExternalsInWgsl } from './externals.ts';
-import { collectDeclarations, explicitRootProbe, rootsSnippet } from './moduleRoots.ts';
+import {
+  collectDeclarations,
+  explicitRootProbe,
+  includedWith,
+  rootsSnippet,
+} from './moduleRoots.ts';
 import { namespace, type Namespace, type SharedNames } from './namespace.ts';
 import { ProbeFrame, type ProbeSets } from './probe.ts';
 import { tryFindRoot } from './tgpuResolve.ts';
@@ -42,7 +47,10 @@ export interface DeclarationRecord {
   readonly name: string | undefined;
   /** The declaration alone. Never contains directives (see `header`). */
   readonly code: string;
-  /** The declarations its code references directly */
+  /**
+   * The declarations its code references directly, and the ones its generation asked to include
+   * without a reference (`tgpu['~unstable'].declare`, a name it asked a linker for)
+   */
   readonly deps: readonly DeclarationRecord[];
 }
 
@@ -94,9 +102,9 @@ export interface LinkDescription {
   readonly fresh: readonly DeclarationRecord[];
   /** The request's template with the linker's names substituted (empty without a template) */
   readonly tail: string;
-  /** Layouts this request uses, at the linker's group indices */
+  /** The layouts of the variables that `roots` reach, at the linker's group indices */
   readonly usedBindGroupLayouts: TgpuBindGroupLayout[];
-  /** The linker's catch-all group as of this request, if this request uses it */
+  /** The linker's catch-all group as of this request, if `roots` reach a variable in it */
   readonly catchall: [number, TgpuBindGroup] | undefined;
 }
 
@@ -107,7 +115,8 @@ export interface LinkDescription {
  * (and may assemble one shader out of pieces themselves).
  *
  * - A declaration is named the first time a request that reaches it commits, and keeps that name.
- * - `@group` indices and automatic `@binding` numbers are given the same way, and never change.
+ * - `@group` indices and automatic `@binding` numbers are given the same way, to the variables
+ *   that end up declared (code that is folded away takes no number), and never change.
  * - Asking again changes nothing: there's no record of what has been "emitted". What is installed
  *   where belongs to the host.
  * - A request that throws commits nothing.
@@ -122,9 +131,9 @@ export interface TgpuLinker {
   describe(items: readonly ResolvableObject[], request?: LinkerRequest): LinkDescription;
   /**
    * A complete module with exactly the closure of `roots`, with the names and numbers of the
-   * linker. Items must have been described. Their requirements (layouts, automatic bindings, the
-   * immediate, logs) are the ones reported while generating them. For records, they're read off
-   * the declarations of the output instead.
+   * linker. Items must have been described. What the module needs (layouts, the catch-all group,
+   * the immediate, logs) is read off the declarations it contains, so it's the same whether a
+   * declaration was asked for as an item or as a record.
    */
   output(roots: readonly LinkRoot[]): LinkOutput;
   /** The declarations `item` (described earlier) resolved to */
@@ -133,7 +142,7 @@ export interface TgpuLinker {
   /** Every record committed so far, in commit order (dependencies first) */
   readonly records: readonly DeclarationRecord[];
   /** The extensions the linker was created with. They never change. */
-  readonly enables: readonly string[];
+  readonly enables: readonly WgslEnableExtension[];
   /** The directives of everything committed so far, which every output starts with */
   readonly header: string;
   /** Every layout committed so far, at its group index, plus the catch-all layout */
@@ -159,17 +168,33 @@ export interface TgpuLink extends LinkOutput {
   output(roots: readonly LinkRoot[]): LinkOutput;
 }
 
-interface Generated {
-  readonly roots: wgsir.GlobalDecl[];
-  readonly probes: ProbeSets;
-}
-
 const declarationKeywords = new Set(['fn', 'struct', 'var', 'const', 'override', 'alias']);
 
-/** Identifiers that raw text declares at module scope (`fn helper(`, `var<private> x`, ...) */
-export function literalDeclarations(code: string): string[] {
+/**
+ * Identifiers that raw text declares at module scope: `fn helper(`, `var<private> x` in WGSL. In
+ * other languages (C-like ones), a word that follows another word or `struct`, and is followed
+ * by what ends a declarator: `float helper(`, `uniform sampler2D tex;`.
+ */
+export function literalDeclarations(code: string, languageKey = 'wgsl'): string[] {
   const names: string[] = [];
   let depth = 0;
+  if (languageKey !== 'wgsl') {
+    const word = /^[\p{XID_Start}_]/u;
+    let previous = '';
+    let candidate: string | undefined;
+    for (const token of rawTokens(code)) {
+      const text = token[0];
+      if (depth === 0 && candidate !== undefined && /^[(;=,[{]$/.test(text)) {
+        names.push(candidate);
+      }
+      candidate =
+        depth === 0 && text !== '$' && word.test(text) && word.test(previous) ? text : undefined;
+      if (text === '{' || text === '(' || text === '[') depth++;
+      else if (text === '}' || text === ')' || text === ']') depth--;
+      previous = text;
+    }
+    return names;
+  }
   let pending = false;
   let angle = 0;
   for (const token of rawTokens(code)) {
@@ -203,25 +228,47 @@ function joinCode(header: string, records: readonly DeclarationRecord[]): string
   return header === '' ? code : `${header}\n${code}`;
 }
 
+type Stage = 'vertex' | 'fragment' | 'compute';
+
+function stageOf(decl: wgsir.GlobalDecl): Stage | undefined {
+  if (decl[0] === wgsir.fnKind) {
+    for (const attribute of decl[5]) {
+      const kind = typeof attribute === 'object' ? attribute[0] : attribute;
+      if (kind === wgsir.vertex) return 'vertex';
+      if (kind === wgsir.fragment) return 'fragment';
+      if (kind === wgsir.compute) return 'compute';
+    }
+  } else if (decl[0] === wgsir.rawDeclKind) {
+    // An entry function with a body written in WGSL. Its attributes are text before its name.
+    for (const part of decl[3]) {
+      if (part === decl) break;
+      const stage = typeof part === 'string' && /@(vertex|fragment|compute)\b/.exec(part);
+      if (stage) return stage[1] as Stage;
+    }
+  }
+  return undefined;
+}
+
 function entryPointsOf(records: readonly DeclarationRecord[]): TgpuLink['entryPoints'] {
-  const result: { stage: 'vertex' | 'fragment' | 'compute'; record: DeclarationRecord }[] = [];
+  const result: { stage: Stage; record: DeclarationRecord }[] = [];
   for (const record of records) {
-    const decl = record.id as wgsir.GlobalDecl;
-    if (decl[0] !== wgsir.fnKind) continue;
-    const attributes = decl[5];
-    if (attributes.includes(wgsir.vertex)) result.push({ stage: 'vertex', record });
-    else if (attributes.includes(wgsir.fragment)) result.push({ stage: 'fragment', record });
-    else if (
-      attributes.some((a) => a === wgsir.compute || (a as readonly unknown[])[0] === wgsir.compute)
-    )
-      result.push({ stage: 'compute', record });
+    const stage = stageOf(record.id as wgsir.GlobalDecl);
+    if (stage) result.push({ stage, record });
   }
   return result;
 }
 
+/** What a set of records needs from whoever compiles and binds them */
+interface Requirements {
+  readonly usedBindGroupLayouts: TgpuBindGroupLayout[];
+  readonly catchall: [number, TgpuBindGroup] | undefined;
+  readonly immediates: Set<TgpuImmediateVar>;
+  readonly logs: LogUse[];
+}
+
 class LinkerImpl implements TgpuLinker {
   readonly target: ShaderTarget;
-  readonly enables: readonly string[];
+  readonly enables: readonly WgslEnableExtension[];
   readonly records: DeclarationRecord[] = [];
 
   readonly #options: TgpuLinkOptions;
@@ -230,16 +277,20 @@ class LinkerImpl implements TgpuLinker {
   readonly #shared: SharedNames;
   /** The `@group` and `@binding` numbers committed so far */
   #table: BindingTable | undefined;
-  /** Everything in `#table` (see `usedBindGroupLayouts` and `catchall`), until it changes */
-  #whole: ReturnType<typeof numberOnTable> | undefined;
+  /** The catch-all group, until an automatic binding (or a stage that uses one) is added */
+  #catchall:
+    | { fixed: number; uses: number; group: [number, TgpuBindGroup] | undefined }
+    | undefined;
+  /** By declaration, and by the declaration of the module that a target rewrote into it */
   readonly #byId = new Map<object, DeclarationRecord>();
   readonly #order = new Map<DeclarationRecord, number>();
   /** Directives hoisted out of raw code. They aren't records, every output gets them. */
   readonly #directives: string[] = [];
-  /** What each described item resolved to, and what its generation reported */
-  readonly #items = new WeakMap<object, Generated>();
+  /** The declarations each described item resolved to */
+  readonly #items = new WeakMap<object, readonly object[]>();
+  /** What a module has to provide when it contains a declaration */
   readonly #immediates = new Map<object, TgpuImmediateVar>();
-  readonly #logUses = new Set<LogUse>();
+  readonly #logs = new Map<object, LogUse>();
   /** The contexts of this linker's requests that are generating, outermost first */
   readonly #generating: ResolutionCtxImpl[] = [];
   #root: ExperimentalTgpuRoot | undefined;
@@ -250,6 +301,7 @@ class LinkerImpl implements TgpuLinker {
     if (this.target.lowerRaw) {
       throw new Error('Targets that lower raw code are not supported by links yet.');
     }
+    // A copy: the caller's array is theirs to change
     this.enables = [...new Set(options.enableExtensions)];
     this.#namespace = namespace({ names: options.names });
     this.#shared = this.#namespace[$internal].sharedNames as SharedNames;
@@ -257,12 +309,12 @@ class LinkerImpl implements TgpuLinker {
 
   /**
    * The item a request generates: every requested item in a probe frame of its own, so that the
-   * requirements of each one can be told apart, followed by an optional template.
+   * declarations each one asked to include can be told apart, followed by an optional template.
    */
   #requestItem(
     items: readonly ResolvableObject[],
     request: LinkerRequest | undefined,
-    generated: Map<ResolvableObject, Generated>,
+    generated: Map<ResolvableObject, wgsir.GlobalDecl[]>,
     immediates: Map<object, TgpuImmediateVar>,
   ): SelfResolvable {
     const generating = this.#generating;
@@ -273,32 +325,35 @@ class LinkerImpl implements TgpuLinker {
         generating.push(impl);
         try {
           const nodes: wgsir.Node[] = [];
-          for (const item of items) {
-            const [itemNodes, probes] = impl.withOwnProbes(() =>
-              // Support for: describe(layout)
-              isBindGroupLayout(item)
-                ? Object.values(item[$internal]).map((binding) => ctx.resolve(binding).value)
-                : [ctx.resolve(item).value],
-            );
-            const roots: wgsir.GlobalDecl[] = [];
-            const visit = (decl: wgsir.GlobalDecl) => {
-              if (!roots.includes(decl)) roots.push(decl);
-            };
-            collectDeclarations(itemNodes, visit);
-            for (const decl of probes.get(explicitRootProbe)) visit(decl);
-            generated.set(item, { roots, probes });
-            for (const immediate of probes.get(immediateUseProbe)) {
-              // A cache hit, which gives the variable's declaration
-              collectDeclarations(ctx.resolve(immediate).value, (decl) =>
-                immediates.set(decl, immediate),
+          const [snippet, all] = impl.withOwnProbes(() => {
+            for (const item of items) {
+              const [itemNodes, probes] = impl.withOwnProbes(() =>
+                // Support for: describe(layout)
+                isBindGroupLayout(item)
+                  ? Object.values(item[$internal]).map((binding) => ctx.resolve(binding).value)
+                  : [ctx.resolve(item).value],
               );
+              const roots: wgsir.GlobalDecl[] = [];
+              const visit = (decl: wgsir.GlobalDecl) => {
+                if (!roots.includes(decl)) roots.push(decl);
+              };
+              collectDeclarations(itemNodes, visit);
+              for (const decl of probes.get(explicitRootProbe)) visit(decl);
+              generated.set(item, roots);
+              nodes.push(...itemNodes);
             }
-            nodes.push(...itemNodes);
+            return rootsSnippet(
+              nodes,
+              request && replaceExternalsInWgsl(ctx, request.externals, request.template),
+            );
+          });
+          for (const immediate of all.get(immediateUseProbe)) {
+            // A cache hit, which gives the variable's declaration
+            collectDeclarations(ctx.resolve(immediate).value, (decl) =>
+              immediates.set(decl, immediate),
+            );
           }
-          return rootsSnippet(
-            nodes,
-            request && replaceExternalsInWgsl(ctx, request.externals, request.template),
-          );
+          return snippet;
         } finally {
           generating.pop();
         }
@@ -307,26 +362,63 @@ class LinkerImpl implements TgpuLinker {
     };
   }
 
+  #assertRoot(root: ExperimentalTgpuRoot | undefined) {
+    if (root && this.#root && root !== this.#root) {
+      throw new Error('A linker can only link the resources of one root.');
+    }
+  }
+
+  /**
+   * The probes of a request without what its module doesn't reach (code that was folded away),
+   * so that only the bindings of declared variables are numbered. Declarations committed
+   * earlier are numbered already.
+   */
+  #reached(probes: ProbeSets, module: Omit<wgsir.Module, 'bindings'>): ProbeFrame {
+    const seen = new Set<unknown>();
+    const stack: unknown[] = [module.roots, module.template];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!Array.isArray(node) || seen.has(node) || this.#byId.has(node)) continue;
+      seen.add(node);
+      for (const child of node) stack.push(child);
+    }
+    // What has a number already is passed on: a pin is checked against it, and a binding
+    // becomes visible to the stage that uses it now
+    const table = this.#table;
+    const reached = new ProbeFrame();
+    for (const layout of probes.get(layoutUseProbe)) {
+      if (seen.has(layoutGroups.get(layout)) || table?.groups.has(layout)) {
+        reached.report(layoutUseProbe, layout);
+      }
+    }
+    for (const use of probes.get(bindingUseProbe)) {
+      if (seen.has(use.binding.attribute) || table?.fixed.has(use.binding)) {
+        reached.report(bindingUseProbe, use);
+      }
+    }
+    return reached;
+  }
+
   describe(items: readonly ResolvableObject[], request?: LinkerRequest): LinkDescription {
     const options = this.#options;
     const shared = this.#shared;
+    const languageKey = this.target.languageKey;
     // The request that is generating while this one runs, if any (e.g. a callback of the host
     // asked for a name). This one completes and commits first.
     const outer = this.#generating.at(-1);
 
-    const root = tryFindRoot([...items, ...Object.values(request?.externals ?? {})]);
-    if (root && this.#root && root !== this.#root) {
-      throw new Error('A linker can only link the resources of one root.');
-    }
-    const generated = new Map<ResolvableObject, Generated>();
+    let root = tryFindRoot([...items, ...Object.values(request?.externals ?? {})]);
+    this.#assertRoot(root);
+    const generated = new Map<ResolvableObject, wgsir.GlobalDecl[]>();
     const immediates = new Map<object, TgpuImmediateVar>();
     let numbered: BindingTable | undefined;
+    let reported: ProbeSets = new ProbeFrame();
     const result = generate(
       this.#requestItem(items, request, generated, immediates),
       {
         namespace: this.#namespace,
         minify: false,
-        enableExtensions: options.enableExtensions,
+        enableExtensions: this.enables as WgslEnableExtension[],
         config: options.config,
         target: this.target,
         root: root ?? this.#root,
@@ -334,39 +426,57 @@ class LinkerImpl implements TgpuLinker {
         manyImmediates: true,
       },
       shared.state,
-      // Called once generation is done, so after every nested request has committed. A pin
-      // that conflicts with a committed number throws here, before anything is committed.
-      (probes, ownRoot) => {
-        const result = numberOnTable(probes, ownRoot, this.#table);
-        numbered = result.table;
-        return result;
+      // Called once generation is done, so after every nested request has committed. Whatever
+      // throws here (another root, a pin that conflicts with a committed number) does so before
+      // anything is committed.
+      (probes, _root, module) => {
+        reported = probes;
+        // Resources captured by code aren't among the items
+        root ??= tryFindRoot([...probes.get(bindingUseProbe)].map((use) => use.binding.resource));
+        this.#assertRoot(root);
+        const numbering = numberOnTable(this.#reached(probes, module), this.#table);
+        numbered = numbering.table;
+        // The link reports what its records need itself
+        return { bindings: numbering.bindings, usedBindGroupLayouts: [], catchall: undefined };
       },
     );
 
     const transaction = shared.begin();
     const state = transaction.state;
-    // Identifiers spelled out by the host's own text are the host's. They're taken before the
-    // generated names are given, and a clash with a name given earlier is an error.
-    if (request) {
-      const literal = literalDeclarations(request.template);
-      for (const name of literal) {
-        if (state.takenGlobalNames.has(name)) {
-          throw new Error(
-            `The template declares '${name}', which this linker already gave to another declaration.`,
-          );
-        }
+    // Identifiers spelled out by the host's own text are the host's, and so are the ones of
+    // `tgpu['~unstable'].declare`. They're taken before the generated names are given, and a
+    // clash with a name given earlier is an error.
+    const literal = request ? literalDeclarations(request.template, languageKey) : [];
+    const declares: string[] = [];
+    for (const decl of reported.get(explicitRootProbe)) {
+      if (decl[0] === wgsir.rawDeclKind && !decl[3].includes(decl) && !this.#byId.has(decl)) {
+        const text = decl[3].map((part) => (typeof part === 'string' ? part : ' $ ')).join('');
+        declares.push(...literalDeclarations(text, languageKey));
       }
-      for (const name of literal) state.takenGlobalNames.add(name);
     }
-    const emitted: [decl: object, entry: FlattenedDeclaration, deps: readonly object[]][] = [];
+    for (const name of [...literal, ...declares]) {
+      if (state.takenGlobalNames.has(name)) {
+        throw new Error(
+          `${literal.includes(name) ? 'The template' : 'A raw declaration'} declares '${name}', which this linker already gave to another declaration.`,
+        );
+      }
+    }
+    for (const name of [...literal, ...declares]) state.takenGlobalNames.add(name);
+
+    const emitted: [
+      decl: object,
+      entry: FlattenedDeclaration,
+      deps: readonly object[],
+      source: object | undefined,
+    ][] = [];
     let tail = '';
     let rootDeps: readonly object[] = [];
-    state.record = (decl, entry, deps) => {
+    state.record = (decl, entry, deps, source) => {
       if (decl === undefined) {
         tail = entry.code;
         rootDeps = deps;
       } else {
-        emitted.push([decl, entry, deps]);
+        emitted.push([decl, entry, deps, source]);
       }
     };
     const flat = this.target.flatten(result.module, state);
@@ -386,31 +496,38 @@ class LinkerImpl implements TgpuLinker {
     };
     const fresh: DeclarationRecord[] = [];
     const entries = new Set<FlattenedDeclaration>();
-    for (const [decl, entry] of emitted) {
+    for (const [decl, entry, , source] of emitted) {
       entries.add(entry);
       const record: DeclarationRecord = { id: decl, name: entry.name, code: entry.code, deps: [] };
       byId.set(decl, record);
+      if (source) byId.set(source, record);
       fresh.push(record);
     }
     for (let i = 0; i < fresh.length; i++) {
-      const [decl, , deps] = emitted[i] as (typeof emitted)[number];
+      const [decl, , deps, source] = emitted[i] as (typeof emitted)[number];
       const record = fresh[i] as DeclarationRecord;
-      (record.deps as DeclarationRecord[]).push(...recordsOf(deps, decl));
+      // With what its generation asked to include, which nothing in its code references
+      const included = includedWith.get(source ?? decl);
+      (record.deps as DeclarationRecord[]).push(
+        ...recordsOf(included ? [...deps, ...included] : deps, decl).filter(
+          (dep) => dep !== record,
+        ),
+      );
       this.#order.set(record, this.records.length);
       this.records.push(record);
     }
-    if (this.target.languageKey === 'wgsl') {
+    if (languageKey === 'wgsl') {
       for (const entry of flat.declarations) {
         if (!entries.has(entry) && !this.#directives.includes(entry.code)) {
           this.#directives.push(entry.code);
         }
       }
     }
-    for (const [item, facts] of generated) {
-      this.#items.set(item, facts);
-      for (const use of facts.probes.get(logUseProbe)) this.#logUses.add(use);
-    }
+    for (const [item, roots] of generated) this.#items.set(item, roots);
     for (const [decl, immediate] of immediates) this.#immediates.set(decl, immediate);
+    for (const use of reported.get(logUseProbe)) {
+      if (use.decl) this.#logs.set(use.decl, use);
+    }
 
     const roots = recordsOf(rootDeps);
     if (outer) {
@@ -420,14 +537,15 @@ class LinkerImpl implements TgpuLinker {
         outer.report(explicitRootProbe, record.id as wgsir.GlobalDecl);
       }
     }
-    const first = items[0] && generated.get(items[0])?.roots[0];
+    const first = items[0] && generated.get(items[0])?.[0];
+    const needs = this.#requirementsOf(this.#closureOf(roots));
     return {
       entry: first && byId.get(first),
       roots,
       fresh,
       tail,
-      usedBindGroupLayouts: result.usedBindGroupLayouts,
-      catchall: result.catchall,
+      usedBindGroupLayouts: needs.usedBindGroupLayouts,
+      catchall: needs.catchall,
     };
   }
 
@@ -445,83 +563,59 @@ class LinkerImpl implements TgpuLinker {
     return [...seen].toSorted((a, b) => (order.get(a) as number) - (order.get(b) as number));
   }
 
+  /** Read off the declarations: the groups of their variables, their immediates, their logs */
+  #requirementsOf(records: readonly DeclarationRecord[]): Requirements {
+    const table = this.#table;
+    const attributes = new Set<unknown>();
+    const immediates = new Set<TgpuImmediateVar>();
+    const logs: LogUse[] = [];
+    for (const record of records) {
+      const decl = record.id as wgsir.GlobalDecl;
+      const immediate = this.#immediates.get(decl);
+      if (immediate) immediates.add(immediate);
+      const log = this.#logs.get(decl);
+      if (log) logs.push(log);
+      if (decl[0] === wgsir.globalVarKind) {
+        for (const attribute of decl[6]) attributes.add(attribute);
+      }
+    }
+    const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
+    let catchall: [number, TgpuBindGroup] | undefined;
+    if (table) {
+      for (const [key, idx] of table.groups) {
+        if (key === catchallGroup) {
+          if (attributes.has(catchallGroup)) catchall = this.catchall;
+        } else if (attributes.has(layoutGroups.get(key as TgpuBindGroupLayout))) {
+          usedBindGroupLayouts[idx] = key as TgpuBindGroupLayout;
+        }
+      }
+    }
+    if (catchall) usedBindGroupLayouts[catchall[0]] = catchall[1].layout;
+    return { usedBindGroupLayouts, catchall, immediates, logs };
+  }
+
   output(roots: readonly LinkRoot[]): LinkOutput {
     const rootRecords: DeclarationRecord[] = [];
-    const fromRecords: DeclarationRecord[] = [];
-    const probes = new ProbeFrame();
     for (const root of roots) {
       const item = this.#items.get(root);
       if (item) {
-        for (const decl of item.roots) {
+        for (const decl of item) {
           const record = this.#byId.get(decl);
           if (record) rootRecords.push(record);
         }
-        for (const [probe, payloads] of item.probes.entries()) {
-          for (const payload of payloads) probes.report(probe, payload);
-        }
       } else if (this.#order.has(root as DeclarationRecord)) {
         rootRecords.push(root as DeclarationRecord);
-        fromRecords.push(root as DeclarationRecord);
       } else {
         throw new Error(`${getName(root) ?? '<unnamed>'} is not part of this link`);
       }
     }
     const closure = this.#closureOf(rootRecords);
     const declarations = closure.filter((record) => !isDirective(record));
-
-    const table = this.#table;
-    const logGenerator = this.#root && this.#namespace[$internal].logGenerators.get(this.#root);
-    const allLogs = logGenerator?.resourcesFor(this.#logUses);
-
-    // What the variables of the records that were asked for directly are bound to
-    const groupNodes = new Set<unknown>();
-    const bindingNodes = new Set<unknown>();
-    for (const record of this.#closureOf(fromRecords)) {
-      const decl = record.id as wgsir.GlobalDecl;
-      if (decl[0] !== wgsir.globalVarKind) continue;
-      for (const attribute of decl[6]) {
-        if (typeof attribute !== 'object') continue;
-        if (attribute[0] === wgsir.groupKind) groupNodes.add(attribute);
-        if (attribute[0] === wgsir.bindingKind) bindingNodes.add(attribute);
-      }
-    }
-    const layouts = new Set(probes.get(layoutUseProbe));
-    let logs = false;
-    if (table) {
-      for (const key of table.groups.keys()) {
-        if (key !== catchallGroup && groupNodes.has(layoutGroups.get(key as TgpuBindGroupLayout))) {
-          layouts.add(key as TgpuBindGroupLayout);
-        }
-      }
-      for (const binding of table.fixed.keys()) {
-        if (
-          allLogs &&
-          bindingNodes.has(binding.attribute) &&
-          (binding.resource === allLogs.dataBuffer.buffer ||
-            binding.resource === allLogs.indexBuffer.buffer)
-        ) {
-          logs = true;
-        }
-      }
-    }
-    const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
-    for (const layout of layouts) {
-      usedBindGroupLayouts[table?.groups.get(layout) as number] = layout;
-    }
-    const catchall =
-      probes.get(bindingUseProbe).size > 0 || groupNodes.has(catchallGroup)
-        ? this.#bindings().catchall
-        : undefined;
-    if (catchall) usedBindGroupLayouts[catchall[0]] = catchall[1].layout;
+    const needs = this.#requirementsOf(closure);
 
     // At most one immediate per module, so per output
-    const usedImmediates = new Set(probes.get(immediateUseProbe));
-    for (const record of closure) {
-      const immediate = this.#immediates.get(record.id);
-      if (immediate) usedImmediates.add(immediate);
-    }
-    if (usedImmediates.size > 1) {
-      const [first, second] = [...usedImmediates] as [TgpuImmediateVar, TgpuImmediateVar];
+    if (needs.immediates.size > 1) {
+      const [first, second] = [...needs.immediates] as [TgpuImmediateVar, TgpuImmediateVar];
       throw new Error(
         `Cannot use both immediate variables '${getName(first) ?? '<unnamed>'}' and '${
           getName(second) ?? '<unnamed>'
@@ -529,19 +623,19 @@ class LinkerImpl implements TgpuLinker {
       );
     }
 
+    const logGenerator = this.#root && this.#namespace[$internal].logGenerators.get(this.#root);
     return {
       code: joinCode(this.header, declarations),
       declarations,
-      usedBindGroupLayouts,
-      catchall,
-      logResources:
-        logGenerator?.resourcesFor(probes.get(logUseProbe)) ?? (logs ? allLogs : undefined),
-      usedImmediate: [...usedImmediates][0],
+      usedBindGroupLayouts: needs.usedBindGroupLayouts,
+      catchall: needs.catchall,
+      logResources: logGenerator?.resourcesFor(needs.logs),
+      usedImmediate: [...needs.immediates][0],
     };
   }
 
   rootsOf(item: ResolvableObject): readonly DeclarationRecord[] {
-    const roots = this.#items.get(item)?.roots ?? [];
+    const roots = this.#items.get(item) ?? [];
     return roots.map((decl) => this.#byId.get(decl)).filter((record) => record !== undefined);
   }
 
@@ -559,22 +653,27 @@ class LinkerImpl implements TgpuLinker {
     return header;
   }
 
-  /** One catch-all group object for as long as nothing is added to it */
-  #bindings() {
-    if (!this.#whole || this.#whole.table !== this.#table) {
-      this.#whole = numberOnTable(new ProbeFrame(), this.#root, this.#table, true);
-      // `numberOnTable` returns the table it was given when it adds nothing to it
-      this.#table ??= this.#whole.table;
-    }
-    return this.#whole;
-  }
-
   get usedBindGroupLayouts(): TgpuBindGroupLayout[] {
-    return this.#bindings().usedBindGroupLayouts;
+    const layouts: TgpuBindGroupLayout[] = [];
+    const catchall = this.catchall;
+    for (const [key, idx] of this.#table?.groups ?? []) {
+      if (key !== catchallGroup) layouts[idx] = key as TgpuBindGroupLayout;
+    }
+    if (catchall) layouts[catchall[0]] = catchall[1].layout;
+    return layouts;
   }
 
+  /** The same group object for as long as its bindings and their visibility stay the same */
   get catchall(): [number, TgpuBindGroup] | undefined {
-    return this.#bindings().catchall;
+    const table = this.#table;
+    if (!table) return undefined;
+    const kept = this.#catchall;
+    if (kept && kept.fixed === table.fixed.size && kept.uses === table.uses.length) {
+      return kept.group;
+    }
+    const group = catchallOf(table, this.#root);
+    this.#catchall = { fixed: table.fixed.size, uses: table.uses.length, group };
+    return group;
   }
 }
 
@@ -596,8 +695,10 @@ export function linker(options: TgpuLinkOptions = {}): TgpuLinker {
  * `@group`/`@binding` numbers, so pipelines can share bind groups, and outputs can be compiled
  * separately (e.g. one per pipeline, or one per stage).
  */
-export function link(items: ResolvableObject[], options: TgpuLinkOptions = {}): TgpuLink {
+export function link(input: ResolvableObject[], options: TgpuLinkOptions = {}): TgpuLink {
   const impl = new LinkerImpl(options);
+  // A copy: the outputs are computed when they're first read
+  const items = [...input];
   impl.describe(items);
   const records = impl.records;
   // Everything at once. It may not be a valid module (e.g. two outputs with an immediate each).

@@ -735,7 +735,11 @@ describe('tgpu.linker: the rules together', () => {
       .$name('user');
 
     const described = linker.describe([caller]);
-    expect(described.entry?.deps).toEqual([]);
+    // The edge that no reference in its code tells of
+    expect(described.entry?.deps.map((r) => r.name)).toEqual(['helper']);
+    expect(linker.output([described.entry as DeclarationRecord]).code).toBe(
+      linker.output([caller]).code,
+    );
     expect(described.roots.map((r) => r.name)).toEqual(['caller', 'helper']);
     expect(linker.output([caller]).code).toMatchInlineSnapshot(`
       "fn helper() -> f32 {

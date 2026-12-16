@@ -1,6 +1,6 @@
 import { wgsir } from 'typegpu/~internal';
 import { alignOf, roundUp, sizeOf } from './flattener.ts';
-import { DATA_TEXTURE_ATTRIBUTE, DATA_TEXTURE_WIDTH, unsupported } from './helper.ts';
+import { DATA_TEXTURE_ATTRIBUTE, DATA_TEXTURE_WIDTH, loweredFrom, unsupported } from './helper.ts';
 
 /**
  * Read-only storage buffers as data textures.
@@ -128,33 +128,56 @@ function columnInfo(type: wgsir.MatrixTypeNode): {
  * Lowers the read-only storage buffers of a module to data textures, see the top of this file.
  * Returns the module as is if it has none.
  */
-export function lowerReadonlyStorage(module: wgsir.Module): LoweredStorage {
+export function lowerReadonlyStorage(
+  module: wgsir.Module,
+  /**
+   * Where a link keeps the lowering of its earlier modules, so that a declaration is rewritten
+   * into the same declaration every time (and is named and emitted once)
+   */
+  session?: Map<unknown, unknown>,
+): LoweredStorage {
   const storages = findReadonlyStorage(module);
-  if (storages.size === 0) {
+  const earlier = session?.get(StorageLowering) as StorageLowering | undefined;
+  if (storages.size === 0 && earlier === undefined) {
     return { module, dataTextures: [], arrayLengths: [] };
   }
-  return new StorageLowering(storages).run(module);
+  // A copy, which is only kept if the flattening succeeds (a rewrite can stop halfway)
+  const lowering = new StorageLowering(storages, earlier);
+  session?.set(StorageLowering, lowering);
+  return lowering.run(module);
 }
 
 class StorageLowering {
-  readonly #storages: ReadonlySet<wgsir.GlobalVarDecl>;
-  readonly #textures = new Map<wgsir.GlobalVarDecl, wgsir.GlobalVarDecl>();
-  readonly #wordFns = new Map<wgsir.GlobalVarDecl, wgsir.FnDecl>();
-  readonly #texelFns = new Map<wgsir.GlobalVarDecl, wgsir.FnDecl>();
-  readonly #loadFns = new Map<wgsir.GlobalVarDecl, Map<string, wgsir.FnDecl>>();
-  readonly #lengths = new Map<wgsir.GlobalVarDecl, ArrayLengthInfo>();
+  readonly #storages: Set<wgsir.GlobalVarDecl>;
+  readonly #textures: Map<wgsir.GlobalVarDecl, wgsir.GlobalVarDecl>;
+  readonly #wordFns: Map<wgsir.GlobalVarDecl, wgsir.FnDecl>;
+  readonly #texelFns: Map<wgsir.GlobalVarDecl, wgsir.FnDecl>;
+  readonly #loadFns: Map<wgsir.GlobalVarDecl, Map<string, wgsir.FnDecl>>;
+  readonly #lengths: Map<wgsir.GlobalVarDecl, ArrayLengthInfo>;
   /** Pointers into a buffer, and the `u32` word offsets that replace them */
-  readonly #pointers = new Map<
+  readonly #pointers: Map<
     object,
     { storage: wgsir.GlobalVarDecl; offset: wgsir.LetDecl; type: wgsir.TypeNode }
-  >();
+  >;
 
   /** Whether a node reaches one of the buffers, and so has to be rebuilt */
-  readonly #affected = new Map<object, boolean>();
-  readonly #rebuilt = new Map<object, unknown>();
+  readonly #affected: Map<object, boolean>;
+  readonly #rebuilt: Map<object, unknown>;
 
-  constructor(storages: ReadonlySet<wgsir.GlobalVarDecl>) {
-    this.#storages = storages;
+  constructor(storages: ReadonlySet<wgsir.GlobalVarDecl>, earlier?: StorageLowering) {
+    // A node that reaches a buffer did so in every module it was part of, so what earlier
+    // modules found out about their nodes holds for this one
+    this.#storages = new Set(earlier ? [...earlier.#storages, ...storages] : storages);
+    this.#textures = new Map(earlier && earlier.#textures);
+    this.#wordFns = new Map(earlier && earlier.#wordFns);
+    this.#texelFns = new Map(earlier && earlier.#texelFns);
+    this.#loadFns = new Map(
+      earlier && [...earlier.#loadFns].map(([storage, fns]) => [storage, new Map(fns)]),
+    );
+    this.#lengths = new Map(earlier && earlier.#lengths);
+    this.#pointers = new Map(earlier && earlier.#pointers);
+    this.#affected = new Map(earlier && earlier.#affected);
+    this.#rebuilt = new Map(earlier && earlier.#rebuilt);
   }
 
   run(module: wgsir.Module): LoweredStorage {
@@ -194,6 +217,7 @@ class StorageLowering {
     // Registered before its children are, so that cycles end up pointing at the copy
     const copy: unknown[] = [];
     this.#rebuilt.set(node, copy);
+    loweredFrom.set(copy, node);
     for (const child of node) copy.push(this.#rewrite(child));
     return copy;
   }
