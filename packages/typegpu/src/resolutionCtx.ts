@@ -45,6 +45,7 @@ import {
 } from './data/wgsirNode.ts';
 import { invariant, MissingSlotValueError, ResolutionError, WgslTypeError } from './errors.ts';
 import { provideCtx, topLevelState } from './execMode.ts';
+import { naturalsExcept } from './shared/generators.ts';
 import { isMarkedInternal } from './shared/symbols.ts';
 import type { Infer } from './shared/repr.ts';
 import { safeStringify } from './shared/stringify.ts';
@@ -1480,103 +1481,54 @@ export type ResolvedDeclaration = FlattenedDeclaration;
 
 export type GenerationResult = Omit<ResolutionResult, 'code' | 'declarations'>;
 
-/**
- * The group and binding indices a link has committed to (see `core/resolve/link.ts`). A single
- * resolve starts from an empty table and throws it away. A linker keeps it, so that numbers
- * never change once code that spells them out has been handed out.
- */
-export interface BindingTable {
-  /** The group index of each bind group layout, and of the catch-all group (`catchallGroup`) */
-  readonly groups: ReadonlyMap<TgpuBindGroupLayout | wgsir.GroupAttributeNode, number>;
-  /** The binding index of each automatic binding in the catch-all group */
-  readonly fixed: ReadonlyMap<FixedBindingConfig, number>;
-  /** Every stage use of the automatic bindings, which decides their visibility */
-  readonly uses: readonly BindingUse[];
-}
-
-/**
- * Numbers the bind groups and automatic bindings that `probes` report. Explicit `$idx` pins
- * come first, then the catch-all group, then the remaining layouts in the order they were
- * first used, each taking the lowest free index. Everything in `committed` keeps its number:
- * a pin that conflicts with a committed number throws, and nothing is committed by this
- * function (the caller keeps the returned table if what it generated is published).
- */
-export function numberBindings(
+/** Numbers the bind groups and automatic bindings of a module out of what generation reported */
+export type Numbering = (
   probes: ProbeSets,
   root: ExperimentalTgpuRoot | undefined,
-  committed?: BindingTable,
-  /** Report every committed layout and the catch-all group, not only what `probes` use */
-  whole = false,
-) {
-  const groups = new Map(committed?.groups);
-  const fixed = new Map(committed?.fixed);
-  const ownUses = probes.get(bindingUseProbe);
-  const uses = committed ? [...committed.uses, ...ownUses] : [...ownUses];
-  const usedLayouts = probes.get(layoutUseProbe);
-  const taken = new Set(groups.values());
+) => Pick<GenerationResult, 'usedBindGroupLayouts' | 'catchall'> & {
+  bindings: Map<wgsir.GroupAttributeNode | wgsir.BindingAttributeNode, number>;
+};
 
+/** The numbering of a single resolve. Links number on top of what they committed earlier. */
+export const numberBindings: Numbering = (probes, root) => {
+  const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
+  // Layouts and fixed bindings are collected through probes, which cover cached items too
+  const usedLayouts = probes.get(layoutUseProbe);
+  const explicitLayouts = new Map<number, TgpuBindGroupLayout>();
   for (const layout of usedLayouts) {
-    if (layout.index === undefined || groups.has(layout)) {
+    if (layout.index === undefined) {
       continue;
     }
-    if (taken.has(layout.index)) {
-      // In a link, the other one may be the catch-all group, numbered by earlier code
-      let other = 'the catch-all group';
-      for (const [key, idx] of groups) {
-        if (idx === layout.index && key !== catchallGroup) other = getName(key) ?? '<unnamed>';
-      }
+    const other = explicitLayouts.get(layout.index);
+    if (other !== undefined) {
       throw new Error(
-        `Bind group layouts '${other}' and '${getName(layout) ?? '<unnamed>'}' are both used by the shader, and both have the group index ${layout.index} (set with '.$idx()').`,
+        `Bind group layouts '${getName(other) ?? '<unnamed>'}' and '${getName(layout) ?? '<unnamed>'}' are both used by the shader, and both have the group index ${layout.index} (set with '.$idx()').`,
       );
     }
-    groups.set(layout, layout.index);
-    taken.add(layout.index);
+    explicitLayouts.set(layout.index, layout);
   }
+  const takenIndices = new Set(explicitLayouts.keys());
 
-  let next = 0;
-  const nextFree = () => {
-    while (taken.has(next)) next++;
-    taken.add(next);
-    return next;
-  };
+  const automaticIds = naturalsExcept(takenIndices);
 
-  for (const use of ownUses) {
-    if (!fixed.has(use.binding)) fixed.set(use.binding, fixed.size);
-  }
-  // Retrieving the catch-all binding index first, because it's inherently
-  // the least swapped bind group (fixed and cannot be swapped).
-  if (fixed.size > 0 && !groups.has(catchallGroup)) {
-    groups.set(catchallGroup, nextFree());
-  }
-  for (const layout of usedLayouts) {
-    if (!groups.has(layout)) groups.set(layout, nextFree());
-  }
-
+  const bindingUses = [...probes.get(bindingUseProbe)];
+  const fixedBindings = [...new Set(bindingUses.map((use) => use.binding))];
   // Bind group indices are only known now. The attributes of the variables stay as they are
   // (the variables are cached, and can be shared with other modules), the module maps them
   // to their indices instead.
   const bindings = new Map<wgsir.GroupAttributeNode | wgsir.BindingAttributeNode, number>();
-  for (const [key, idx] of groups) {
-    bindings.set(
-      key === catchallGroup
-        ? catchallGroup
-        : (layoutGroups.get(key as TgpuBindGroupLayout) as wgsir.GroupAttributeNode),
-      idx,
-    );
-  }
-  for (const [binding, idx] of fixed) bindings.set(binding.attribute, idx);
+  const layoutEntries = fixedBindings.map((binding, idx) => {
+    bindings.set(binding.attribute, idx);
+    return [String(idx), layoutEntryForUses(binding, bindingUses)] as [string, TgpuLayoutEntry];
+  });
 
-  const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
-  let catchall: [number, TgpuBindGroup] | undefined;
-  const catchallIdx = groups.get(catchallGroup);
-  if (catchallIdx !== undefined && (whole || ownUses.size > 0 || !committed)) {
-    const catchallLayout = bindGroupLayout(
-      Object.fromEntries(
-        [...fixed].map(([binding, idx]) => [String(idx), layoutEntryForUses(binding, uses)]),
-      ),
-    );
+  const createCatchallGroup = () => {
+    const catchallIdx = automaticIds.next().value;
+    const catchallLayout = bindGroupLayout(Object.fromEntries(layoutEntries));
     usedBindGroupLayouts[catchallIdx] = catchallLayout;
-    catchall = [
+    bindings.set(catchallGroup, catchallIdx);
+
+    return [
       catchallIdx,
       new TgpuBindGroupImpl(
         // Undefined only in rootless `tgpu.resolve()`, where the group is never unwrapped
@@ -1584,34 +1536,33 @@ export function numberBindings(
         catchallLayout,
         Object.fromEntries(
           // oxlint-disable-next-line typescript/no-explicit-any -- it's fine
-          [...fixed].map(([binding, idx]) => [String(idx), binding.resource] as [string, any]),
+          fixedBindings.map((binding, idx) => [String(idx), binding.resource] as [string, any]),
         ),
       ),
-    ];
-  }
-  for (const [layout, idx] of groups) {
-    if (layout !== catchallGroup && (whole || usedLayouts.has(layout as TgpuBindGroupLayout))) {
-      usedBindGroupLayouts[idx] = layout as TgpuBindGroupLayout;
-    }
+    ] as [number, TgpuBindGroup];
+  };
+
+  // Retrieving the catch-all binding index first, because it's inherently
+  // the least swapped bind group (fixed and cannot be swapped).
+  const catchall = layoutEntries.length > 0 ? createCatchallGroup() : undefined;
+
+  for (const layout of usedLayouts) {
+    const idx = layout.index ?? automaticIds.next().value;
+    usedBindGroupLayouts[idx] = layout;
+    bindings.set(layoutGroups.get(layout) as wgsir.GroupAttributeNode, idx);
   }
 
-  return { bindings, usedBindGroupLayouts, catchall, table: { groups, fixed, uses } };
-}
+  return { bindings, usedBindGroupLayouts, catchall };
+};
 
 /**
  * Generates the IR module of `item`, without flattening it.
  */
-export function generate(item: Wgsl, options: ResolutionCtxImplOptions): GenerationResult {
-  const { table: _, ...result } = generateWith(item, options);
-  return result;
-}
-
-/** {@link generate}, numbering bindings on top of `committed`, see {@link numberBindings} */
-export function generateWith(
+export function generate(
   item: Wgsl,
   options: ResolutionCtxImplOptions,
-  committed?: BindingTable,
-): GenerationResult & { table: BindingTable } {
+  numbering: Numbering = numberBindings,
+): GenerationResult {
   const ctx = new ResolutionCtxImpl(options);
   const flattenState = options.namespace[$internal].flattenState;
   const claim: Claim = {
@@ -1637,11 +1588,7 @@ export function generateWith(
     readNodesInto(outerReads);
   }
 
-  const { bindings, usedBindGroupLayouts, catchall, table } = numberBindings(
-    ctx.rootProbes,
-    options.root,
-    committed,
-  );
+  const { bindings, usedBindGroupLayouts, catchall } = numbering(ctx.rootProbes, options.root);
 
   const module: wgsir.Module = {
     ...moduleOf(
@@ -1658,7 +1605,6 @@ export function generateWith(
     catchall,
     logResources: ctx.logResources,
     usedImmediate: ctx.usedImmediate,
-    table,
   };
 }
 

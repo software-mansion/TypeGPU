@@ -1,18 +1,20 @@
 import type { ResolvedSnippet } from '../../data/snippet.ts';
 import {
-  type BindingTable,
   catchallGroup,
-  generateWith,
+  generate,
+  type GenerationResult,
   layoutGroups,
-  numberBindings,
+  type Numbering,
   type ResolutionCtxImpl,
   type ResolutionCtxImplOptions,
 } from '../../resolutionCtx.ts';
 import { getName } from '../../shared/meta.ts';
 import { $internal, $resolve } from '../../shared/symbols.ts';
 import {
+  bindGroupLayout,
   isBindGroupLayout,
   type TgpuBindGroup,
+  TgpuBindGroupImpl,
   type TgpuBindGroupLayout,
 } from '../../tgpuBindGroupLayout.ts';
 import type { LogResources } from '../../tgsl/consoleLog/types.ts';
@@ -23,8 +25,15 @@ import { rawTokens } from '../../wgsir/rawTokens.ts';
 import type { FlattenState } from '../../wgsir/target.ts';
 import type { WgslEnableExtension } from '../../wgslExtensions.ts';
 import type { TgpuImmediateVar } from '../immediate/immediateVar.ts';
-import type { Configurable } from '../root/rootTypes.ts';
-import { bindingUseProbe, immediateUseProbe, layoutUseProbe } from './bindingUse.ts';
+import type { Configurable, ExperimentalTgpuRoot } from '../root/rootTypes.ts';
+import {
+  type BindingUse,
+  bindingUseProbe,
+  type FixedBindingConfig,
+  immediateUseProbe,
+  layoutEntryForUses,
+  layoutUseProbe,
+} from './bindingUse.ts';
 import { replaceExternalsInWgsl } from './externals.ts';
 import { collectDeclarations, explicitRootProbe, rootsSnippet } from './moduleRoots.ts';
 import { namespace } from './namespace.ts';
@@ -88,6 +97,140 @@ export interface TgpuLink extends LinkOutput {
    * they're read off the declarations of the output instead.
    */
   output(roots: readonly LinkRoot[]): LinkOutput;
+}
+
+/**
+ * The group and binding indices a link has committed to (see `core/resolve/link.ts`). A single
+ * resolve starts from an empty table and throws it away. A linker keeps it, so that numbers
+ * never change once code that spells them out has been handed out.
+ */
+export interface BindingTable {
+  /** The group index of each bind group layout, and of the catch-all group (`catchallGroup`) */
+  readonly groups: ReadonlyMap<TgpuBindGroupLayout | wgsir.GroupAttributeNode, number>;
+  /** The binding index of each automatic binding in the catch-all group */
+  readonly fixed: ReadonlyMap<FixedBindingConfig, number>;
+  /** Every stage use of the automatic bindings, which decides their visibility */
+  readonly uses: readonly BindingUse[];
+}
+
+/**
+ * Numbers the bind groups and automatic bindings that `probes` report. Explicit `$idx` pins
+ * come first, then the catch-all group, then the remaining layouts in the order they were
+ * first used, each taking the lowest free index. Everything in `committed` keeps its number:
+ * a pin that conflicts with a committed number throws, and nothing is committed by this
+ * function (the caller keeps the returned table if what it generated is published).
+ */
+function numberOnTable(
+  probes: ProbeSets,
+  root: ExperimentalTgpuRoot | undefined,
+  committed?: BindingTable,
+  /** Report every committed layout and the catch-all group, not only what `probes` use */
+  whole = false,
+) {
+  const groups = new Map(committed?.groups);
+  const fixed = new Map(committed?.fixed);
+  const ownUses = probes.get(bindingUseProbe);
+  const uses = committed ? [...committed.uses, ...ownUses] : [...ownUses];
+  const usedLayouts = probes.get(layoutUseProbe);
+  const taken = new Set(groups.values());
+
+  for (const layout of usedLayouts) {
+    if (layout.index === undefined || groups.has(layout)) {
+      continue;
+    }
+    if (taken.has(layout.index)) {
+      // In a link, the other one may be the catch-all group, numbered by earlier code
+      let other = 'the catch-all group';
+      for (const [key, idx] of groups) {
+        if (idx === layout.index && key !== catchallGroup) other = getName(key) ?? '<unnamed>';
+      }
+      throw new Error(
+        `Bind group layouts '${other}' and '${getName(layout) ?? '<unnamed>'}' are both used by the shader, and both have the group index ${layout.index} (set with '.$idx()').`,
+      );
+    }
+    groups.set(layout, layout.index);
+    taken.add(layout.index);
+  }
+
+  let next = 0;
+  const nextFree = () => {
+    while (taken.has(next)) next++;
+    taken.add(next);
+    return next;
+  };
+
+  for (const use of ownUses) {
+    if (!fixed.has(use.binding)) fixed.set(use.binding, fixed.size);
+  }
+  // Retrieving the catch-all binding index first, because it's inherently
+  // the least swapped bind group (fixed and cannot be swapped).
+  if (fixed.size > 0 && !groups.has(catchallGroup)) {
+    groups.set(catchallGroup, nextFree());
+  }
+  for (const layout of usedLayouts) {
+    if (!groups.has(layout)) groups.set(layout, nextFree());
+  }
+
+  // Bind group indices are only known now. The attributes of the variables stay as they are
+  // (the variables are cached, and can be shared with other modules), the module maps them
+  // to their indices instead.
+  const bindings = new Map<wgsir.GroupAttributeNode | wgsir.BindingAttributeNode, number>();
+  for (const [key, idx] of groups) {
+    bindings.set(
+      key === catchallGroup
+        ? catchallGroup
+        : (layoutGroups.get(key as TgpuBindGroupLayout) as wgsir.GroupAttributeNode),
+      idx,
+    );
+  }
+  for (const [binding, idx] of fixed) bindings.set(binding.attribute, idx);
+
+  const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
+  let catchall: [number, TgpuBindGroup] | undefined;
+  const catchallIdx = groups.get(catchallGroup);
+  if (catchallIdx !== undefined && (whole || ownUses.size > 0 || !committed)) {
+    const catchallLayout = bindGroupLayout(
+      Object.fromEntries(
+        [...fixed].map(([binding, idx]) => [String(idx), layoutEntryForUses(binding, uses)]),
+      ),
+    );
+    usedBindGroupLayouts[catchallIdx] = catchallLayout;
+    catchall = [
+      catchallIdx,
+      new TgpuBindGroupImpl(
+        // Undefined only in rootless `tgpu.resolve()`, where the group is never unwrapped
+        root as ExperimentalTgpuRoot,
+        catchallLayout,
+        Object.fromEntries(
+          // oxlint-disable-next-line typescript/no-explicit-any -- it's fine
+          [...fixed].map(([binding, idx]) => [String(idx), binding.resource] as [string, any]),
+        ),
+      ),
+    ];
+  }
+  for (const [layout, idx] of groups) {
+    if (layout !== catchallGroup && (whole || usedLayouts.has(layout as TgpuBindGroupLayout))) {
+      usedBindGroupLayouts[idx] = layout as TgpuBindGroupLayout;
+    }
+  }
+
+  return { bindings, usedBindGroupLayouts, catchall, table: { groups, fixed, uses } };
+}
+
+/** {@link generate}, numbering on top of `committed`. Returns the table to commit if published. */
+function generateOnTable(
+  item: SelfResolvable,
+  options: ResolutionCtxImplOptions,
+  committed?: BindingTable,
+): GenerationResult & { table: BindingTable } {
+  let table: BindingTable | undefined;
+  const numbering: Numbering = (probes, root) => {
+    const numbered = numberOnTable(probes, root, committed);
+    table = numbered.table;
+    return numbered;
+  };
+  const result = generate(item, options, numbering);
+  return { ...result, table: table as BindingTable };
 }
 
 interface Generated {
@@ -306,7 +449,10 @@ export function link(items: ResolvableObject[], options: TgpuLinkOptions = {}): 
   state.records = new Map();
   const generated = new Map<ResolvableObject, Generated>();
   const holder: { ctx?: ResolutionCtxImpl } = {};
-  const result = generateWith(linkItem(items, generated, holder), ctxOptions(options, items, ns));
+  const result = generateOnTable(
+    linkItem(items, generated, holder),
+    ctxOptions(options, items, ns),
+  );
   const flat = wgslTarget.flatten(result.module, state);
 
   const byId = new Map<object, DeclarationRecord>();
@@ -473,7 +619,7 @@ export function linker(options: TgpuLinkOptions = {}): TgpuLinker {
       if (opts.root && root && opts.root !== root) {
         throw new Error('A linker can only link resources of one root');
       }
-      const result = generateWith(
+      const result = generateOnTable(
         linkItem(items, generated, {}, request),
         { ...opts, root: opts.root ?? root },
         table,
@@ -531,10 +677,10 @@ export function linker(options: TgpuLinkOptions = {}): TgpuLinker {
       return header();
     },
     get usedBindGroupLayouts() {
-      return table ? numberBindings(new ProbeFrame(), root, table, true).usedBindGroupLayouts : [];
+      return table ? numberOnTable(new ProbeFrame(), root, table, true).usedBindGroupLayouts : [];
     },
     get catchall() {
-      return table && numberBindings(new ProbeFrame(), root, table, true).catchall;
+      return table && numberOnTable(new ProbeFrame(), root, table, true).catchall;
     },
   };
 }
