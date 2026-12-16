@@ -562,11 +562,12 @@
           <p class="why">
             Measured over 27 prototypes on a 255-function module. Same speed as the reference
             flattener (1.00 ms against 1.02 ms on Node). The prototype survives a 10,000-function
-            call chain where recursive emission overflows at 4,000. Through the public API the
-            limit is still generation, which recurses per call: 139 nested functions on the branch,
-            129 on main. Swapping two roots changes 0 lines instead of 1,936. A global that collides with a common local hint renames 4 locals instead of
-            1,020. Per-hint counters name 5,000 same-hint locals in 1.02 ms against 777 ms when
-            retrying from 1. Array join, chunk lists and a document tree were no faster than
+            call chain where recursive emission overflows at 4,000. Through the public API the limit
+            is still generation, which recurses per call: 139 nested functions on the branch, 129 on
+            main. Swapping two roots changes 0 lines instead of 1,936. A global that collides with a
+            common local hint renames 4 locals instead of 1,020. Per-hint counters name 5,000
+            same-hint locals in 1.02 ms against 777 ms when retrying from 1. Array join, chunk lists
+            and a document tree were no faster than
             <code>+=</code>.
           </p>
         </div>
@@ -721,7 +722,9 @@
                 </tr>
                 <tr>
                   <td>Pixel check of compute kernels against the CPU result</td>
-                  <td>A texture unit that was never bound. Every text and link check had passed.</td>
+                  <td>
+                    A texture unit that was never bound. Every text and link check had passed.
+                  </td>
                 </tr>
                 <tr>
                   <td>Independent differential review against main, round 1</td>
@@ -1352,7 +1355,6 @@
                 </td>
                 <td>Yes</td>
               </tr>
-              __OPEN_CLAIMS__
               <tr>
                 <td>Generation</td>
                 <td>
