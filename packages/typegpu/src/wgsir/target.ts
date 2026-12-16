@@ -43,7 +43,7 @@ export interface FlattenState {
     set(decl: object, name: string): unknown;
   };
   /** Name already emitted for the other representation of a raw or lowered declaration. */
-  aliasName?(decl: GlobalDecl): string | undefined;
+  aliasName?: ((decl: GlobalDecl) => string | undefined) | undefined;
   /** WGSL extensions printed by earlier flattenings (only in a namespace of the user's) */
   enabled?: { has(extension: string): boolean; add(extension: string): unknown };
   /** Literal names and the boundary between caller options and parsed enables. */

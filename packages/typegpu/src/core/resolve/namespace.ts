@@ -83,7 +83,6 @@ function sharedNames(strategy: 'random' | 'strict'): SharedNames {
       const taken = new Set<string>();
       const names = new Map<object, string>();
       const enabled = new Set<string>();
-      const alias = state.aliasName;
       return {
         state: {
           strategy,
@@ -103,7 +102,7 @@ function sharedNames(strategy: 'random' | 'strict'): SharedNames {
           scope: state,
           // Set by lowering (during generation, before flattening begins)
           ...(state.lowered && { lowered: state.lowered }),
-          ...(alias && { aliasName: (decl) => alias.call(state, decl) }),
+          aliasName: state.aliasName,
         },
         commit() {
           for (const name of taken) state.takenGlobalNames.add(name);
