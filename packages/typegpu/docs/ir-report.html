@@ -365,10 +365,14 @@ footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line);
     <tr><td>Tree shaking</td><td>Both stages carried everything</td><td>Per stage, from one module and one naming pass</td></tr>
     <tr><td>WGSL-implemented functions</td><td>WGSL pasted into GLSL</td><td>Parsed, then flattened</td></tr>
     <tr><td>Uniforms</td><td>Floats, float vectors, matrices</td><td>Any host-shareable type, uploaded leaf by leaf</td></tr>
+    <tr><td>Vertex and index buffers</td><td>Unsupported</td><td>Vertex layouts, instanced step mode, indexed draws</td></tr>
+    <tr><td>Storage buffers</td><td>Unsupported</td><td>Read-only storage lowered to <code>texelFetch</code> from data textures</td></tr>
+    <tr><td>Compute</td><td>Unsupported</td><td>Kernels that write only their own element run as a fragment pass</td></tr>
     <tr><td>Validation</td><td>None</td><td>Compiled, linked and pixel-checked in headless Chromium</td></tr>
   </tbody>
 </table></div>
-__GL_EXTRA__
+<p>Compute works through an analysis written as a plain function over IR: every storage write must be indexed by <code>global_invocation_id.x</code>, followed through <code>let</code>s, calls and pointer parameters. Node identity makes "is this the written buffer" an <code>===</code>, and calls point at their callee's declaration, so the cross-function check is a walk. Rejections quote the offending write. Results are compared with the same function called on the CPU for seven element types, 2,500 elements each.</p>
+<p>That analysis also showed what the IR lacks for this kind of work: source locations, links from a <code>let</code> to its uses, a generic child visitor and copy-on-write rewriter in the IR package, and a read, write or address tag on accesses. Positional tuples made hand-written walks fragile.</p>
 
 <h3>Running shader functions on the CPU</h3>
 <p><code>unstable_compileToJs(fn)</code> and <code>unstable_compileToWasm(fn)</code> from <code>typegpu/cpu</code> return a function with the same signature that follows WGSL semantics: f32 rounding and integer wrapping. Median nanoseconds per call on Node, including conversion of TypeGPU vector instances:</p>
