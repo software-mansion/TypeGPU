@@ -50,6 +50,7 @@ export interface TgpuVar<
  * @param dataType The schema of the held data's type
  * @param initialValue If not provided, the variable will be initialized to the dataType's "zero-value".
  */
+/*#__NO_SIDE_EFFECTS__*/
 export function privateVar<TDataType extends AnyData>(
   dataType: TDataType,
   initialValue?: InferGPU<TDataType>,
@@ -68,6 +69,7 @@ export function workgroupVar(dataType: WgslBuffer<0>): TgpuVar<'workgroup', Wgsl
 export function workgroupVar<TDataType extends AnyData>(
   dataType: TDataType,
 ): TgpuVar<'workgroup', TDataType>;
+/*#__NO_SIDE_EFFECTS__*/
 export function workgroupVar(dataType: AnyData): TgpuVar<'workgroup', AnyData> {
   return new TgpuVarImpl('workgroup', dataType);
 }

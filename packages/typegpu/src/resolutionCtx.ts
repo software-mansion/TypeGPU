@@ -230,7 +230,7 @@ class ItemStateStackImpl implements ItemStateStack {
       const layer = this._stack[i];
 
       if (layer?.type === 'functionScope') {
-        const access = layer.argAccess[id];
+        const access = Object.hasOwn(layer.argAccess, id) ? layer.argAccess[id] : undefined;
         if (access) {
           return access();
         }

@@ -242,7 +242,7 @@ export function deserializeDataSchema(schema: SerializedDataSchema): d.AnyData {
   }
 
   if (schema.type === 'atomic') {
-    return d.atomic(deserializeDataSchema(schema.inner) as d.U32 | d.I32) as d.AnyData;
+    return d.atomic(deserializeDataSchema(schema.inner) as d.U32 | d.I32 | d.Vec2u) as d.AnyData;
   }
 
   if (schema.type === 'buffer') {

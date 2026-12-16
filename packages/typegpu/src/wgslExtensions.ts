@@ -4,6 +4,7 @@ export const wgslEnableExtensions = [
   'dual_source_blending',
   'subgroups',
   'primitive_index',
+  'atomic_vec2u_min_max',
 ] as const;
 export type WgslEnableExtension = (typeof wgslEnableExtensions)[number];
 
@@ -13,4 +14,5 @@ export const wgslEnableExtensionToFeatureName: Record<WgslEnableExtension, GPUFe
   dual_source_blending: 'dual-source-blending',
   subgroups: 'subgroups',
   primitive_index: 'primitive-index',
+  atomic_vec2u_min_max: 'atomic-vec2u-min-max' as GPUFeatureName,
 };

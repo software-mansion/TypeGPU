@@ -53,6 +53,12 @@ fn item(a: f32, b: f32) -> f32 {
 Obfuscation does not affect raw-WGSL implemented functions.
 :::
 
+:::caution[Experimental]
+`unstable_obfuscate` also rewrites sources already built by `unplugin-typegpu`, including TypeGPU libraries in `node_modules` (use `exclude` to opt out).
+Names added by the original build's `autoNamingEnabled` are kept.
+Removing them during obfuscation is planned, but not yet implemented. If you need it, [react to this issue](https://github.com/software-mansion/TypeGPU/issues/3469).
+:::
+
 
 ## Removing whitespaces in runtime
 
