@@ -33,6 +33,12 @@ export const valueProxyHandler: ProxyHandler<ValueProxyTarget> = {
       return undefined;
     }
 
+    if (prop === '$name') {
+      // Values aren't namable (and '$' can't be part of a WGSL identifier). Checked by
+      // `isNamable` on every value that `accessProp` returns, so it's worth answering right away.
+      return undefined;
+    }
+
     const targetSnippet = getOwnSnippet(target) as Snippet;
 
     const index = Number(prop);
