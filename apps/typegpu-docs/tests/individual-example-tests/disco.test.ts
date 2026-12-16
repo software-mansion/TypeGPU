@@ -143,6 +143,46 @@ describe('disco example', () => {
         return vec4f(accumulatedColor, 1f);
       }
 
+      struct mainVertex_Output {
+        @builtin(position) outPos: vec4f,
+        @location(0) uv: vec2f,
+      }
+
+      @vertex fn mainVertex(@builtin(vertex_index) vertexIndex: u32) -> mainVertex_Output {
+        let pos = array<vec2f, 6>(vec2f(-1, 1), vec2f(-1), vec2f(1, -1), vec2f(-1, 1), vec2f(1, -1), vec2f(1));
+        let uv = array<vec2f, 6>(vec2f(0, 1), vec2f(), vec2f(1, 0), vec2f(0, 1), vec2f(1, 0), vec2f(1));
+        return mainVertex_Output(vec4f(pos[vertexIndex], 0f, 1f), uv[vertexIndex]);
+      }
+
+      @group(0) @binding(0) var<uniform> resolutionUniform: vec2f;
+
+      fn aspectCorrected(uv: vec2f) -> vec2f {
+        var v = ((uv - 0.5f) * 2f);
+        let aspect = (resolutionUniform.x / resolutionUniform.y);
+        if ((aspect > 1f)) {
+          v.x *= aspect;
+        }
+        else {
+          v.y /= aspect;
+        }
+        return v;
+      }
+
+      @group(0) @binding(1) var<uniform> time: f32;
+
+      fn palette(t: f32) -> vec3f {
+        let a = vec3f(0.5, 0.5899999737739563, 0.8500000238418579);
+        let b = vec3f(0.18000000715255737, 0.41999998688697815, 0.4000000059604645);
+        let c = vec3f(0.18000000715255737, 0.47999998927116394, 0.4099999964237213);
+        let e = vec3f(0.3499999940395355, 0.12999999523162842, 0.3199999928474426);
+        let expr = cos((6.28318f * ((c * t) + e)));
+        return (a + (b * expr));
+      }
+
+      fn accumulate(acc: vec3f, col: vec3f, weight: f32) -> vec3f {
+        return (acc + (col * weight));
+      }
+
       struct mainFragment3_Input {
         @location(0) uv: vec2f,
       }
@@ -170,6 +210,46 @@ describe('disco example', () => {
           accumulatedColor = accumulate(accumulatedColor, paletteColor, radialLength);
         }
         return vec4f(accumulatedColor, 1f);
+      }
+
+      struct mainVertex_Output {
+        @builtin(position) outPos: vec4f,
+        @location(0) uv: vec2f,
+      }
+
+      @vertex fn mainVertex(@builtin(vertex_index) vertexIndex: u32) -> mainVertex_Output {
+        let pos = array<vec2f, 6>(vec2f(-1, 1), vec2f(-1), vec2f(1, -1), vec2f(-1, 1), vec2f(1, -1), vec2f(1));
+        let uv = array<vec2f, 6>(vec2f(0, 1), vec2f(), vec2f(1, 0), vec2f(0, 1), vec2f(1, 0), vec2f(1));
+        return mainVertex_Output(vec4f(pos[vertexIndex], 0f, 1f), uv[vertexIndex]);
+      }
+
+      @group(0) @binding(0) var<uniform> resolutionUniform: vec2f;
+
+      fn aspectCorrected(uv: vec2f) -> vec2f {
+        var v = ((uv - 0.5f) * 2f);
+        let aspect = (resolutionUniform.x / resolutionUniform.y);
+        if ((aspect > 1f)) {
+          v.x *= aspect;
+        }
+        else {
+          v.y /= aspect;
+        }
+        return v;
+      }
+
+      @group(0) @binding(1) var<uniform> time: f32;
+
+      fn palette(t: f32) -> vec3f {
+        let a = vec3f(0.5, 0.5899999737739563, 0.8500000238418579);
+        let b = vec3f(0.18000000715255737, 0.41999998688697815, 0.4000000059604645);
+        let c = vec3f(0.18000000715255737, 0.47999998927116394, 0.4099999964237213);
+        let e = vec3f(0.3499999940395355, 0.12999999523162842, 0.3199999928474426);
+        let expr = cos((6.28318f * ((c * t) + e)));
+        return (a + (b * expr));
+      }
+
+      fn accumulate(acc: vec3f, col: vec3f, weight: f32) -> vec3f {
+        return (acc + (col * weight));
       }
 
       struct mainFragment4_Input {
@@ -203,6 +283,46 @@ describe('disco example', () => {
         return vec4f(accumulatedColor, 1f);
       }
 
+      struct mainVertex_Output {
+        @builtin(position) outPos: vec4f,
+        @location(0) uv: vec2f,
+      }
+
+      @vertex fn mainVertex(@builtin(vertex_index) vertexIndex: u32) -> mainVertex_Output {
+        let pos = array<vec2f, 6>(vec2f(-1, 1), vec2f(-1), vec2f(1, -1), vec2f(-1, 1), vec2f(1, -1), vec2f(1));
+        let uv = array<vec2f, 6>(vec2f(0, 1), vec2f(), vec2f(1, 0), vec2f(0, 1), vec2f(1, 0), vec2f(1));
+        return mainVertex_Output(vec4f(pos[vertexIndex], 0f, 1f), uv[vertexIndex]);
+      }
+
+      @group(0) @binding(0) var<uniform> resolutionUniform: vec2f;
+
+      fn aspectCorrected(uv: vec2f) -> vec2f {
+        var v = ((uv - 0.5f) * 2f);
+        let aspect = (resolutionUniform.x / resolutionUniform.y);
+        if ((aspect > 1f)) {
+          v.x *= aspect;
+        }
+        else {
+          v.y /= aspect;
+        }
+        return v;
+      }
+
+      @group(0) @binding(1) var<uniform> time: f32;
+
+      fn palette(t: f32) -> vec3f {
+        let a = vec3f(0.5, 0.5899999737739563, 0.8500000238418579);
+        let b = vec3f(0.18000000715255737, 0.41999998688697815, 0.4000000059604645);
+        let c = vec3f(0.18000000715255737, 0.47999998927116394, 0.4099999964237213);
+        let e = vec3f(0.3499999940395355, 0.12999999523162842, 0.3199999928474426);
+        let expr = cos((6.28318f * ((c * t) + e)));
+        return (a + (b * expr));
+      }
+
+      fn accumulate(acc: vec3f, col: vec3f, weight: f32) -> vec3f {
+        return (acc + (col * weight));
+      }
+
       struct mainFragment5_Input {
         @location(0) uv: vec2f,
       }
@@ -232,6 +352,46 @@ describe('disco example', () => {
         return vec4f(accumulatedColor, 1f);
       }
 
+      struct mainVertex_Output {
+        @builtin(position) outPos: vec4f,
+        @location(0) uv: vec2f,
+      }
+
+      @vertex fn mainVertex(@builtin(vertex_index) vertexIndex: u32) -> mainVertex_Output {
+        let pos = array<vec2f, 6>(vec2f(-1, 1), vec2f(-1), vec2f(1, -1), vec2f(-1, 1), vec2f(1, -1), vec2f(1));
+        let uv = array<vec2f, 6>(vec2f(0, 1), vec2f(), vec2f(1, 0), vec2f(0, 1), vec2f(1, 0), vec2f(1));
+        return mainVertex_Output(vec4f(pos[vertexIndex], 0f, 1f), uv[vertexIndex]);
+      }
+
+      @group(0) @binding(0) var<uniform> resolutionUniform: vec2f;
+
+      fn aspectCorrected(uv: vec2f) -> vec2f {
+        var v = ((uv - 0.5f) * 2f);
+        let aspect = (resolutionUniform.x / resolutionUniform.y);
+        if ((aspect > 1f)) {
+          v.x *= aspect;
+        }
+        else {
+          v.y /= aspect;
+        }
+        return v;
+      }
+
+      @group(0) @binding(1) var<uniform> time: f32;
+
+      fn palette(t: f32) -> vec3f {
+        let a = vec3f(0.5, 0.5899999737739563, 0.8500000238418579);
+        let b = vec3f(0.18000000715255737, 0.41999998688697815, 0.4000000059604645);
+        let c = vec3f(0.18000000715255737, 0.47999998927116394, 0.4099999964237213);
+        let e = vec3f(0.3499999940395355, 0.12999999523162842, 0.3199999928474426);
+        let expr = cos((6.28318f * ((c * t) + e)));
+        return (a + (b * expr));
+      }
+
+      fn accumulate(acc: vec3f, col: vec3f, weight: f32) -> vec3f {
+        return (acc + (col * weight));
+      }
+
       struct mainFragment6_Input {
         @location(0) uv: vec2f,
       }
@@ -259,6 +419,46 @@ describe('disco example', () => {
           accumulatedColor = accumulate(accumulatedColor, paletteColor, radialLength);
         }
         return vec4f(accumulatedColor, 1f);
+      }
+
+      struct mainVertex_Output {
+        @builtin(position) outPos: vec4f,
+        @location(0) uv: vec2f,
+      }
+
+      @vertex fn mainVertex(@builtin(vertex_index) vertexIndex: u32) -> mainVertex_Output {
+        let pos = array<vec2f, 6>(vec2f(-1, 1), vec2f(-1), vec2f(1, -1), vec2f(-1, 1), vec2f(1, -1), vec2f(1));
+        let uv = array<vec2f, 6>(vec2f(0, 1), vec2f(), vec2f(1, 0), vec2f(0, 1), vec2f(1, 0), vec2f(1));
+        return mainVertex_Output(vec4f(pos[vertexIndex], 0f, 1f), uv[vertexIndex]);
+      }
+
+      @group(0) @binding(0) var<uniform> resolutionUniform: vec2f;
+
+      fn aspectCorrected(uv: vec2f) -> vec2f {
+        var v = ((uv - 0.5f) * 2f);
+        let aspect = (resolutionUniform.x / resolutionUniform.y);
+        if ((aspect > 1f)) {
+          v.x *= aspect;
+        }
+        else {
+          v.y /= aspect;
+        }
+        return v;
+      }
+
+      @group(0) @binding(1) var<uniform> time: f32;
+
+      fn palette(t: f32) -> vec3f {
+        let a = vec3f(0.5, 0.5899999737739563, 0.8500000238418579);
+        let b = vec3f(0.18000000715255737, 0.41999998688697815, 0.4000000059604645);
+        let c = vec3f(0.18000000715255737, 0.47999998927116394, 0.4099999964237213);
+        let e = vec3f(0.3499999940395355, 0.12999999523162842, 0.3199999928474426);
+        let expr = cos((6.28318f * ((c * t) + e)));
+        return (a + (b * expr));
+      }
+
+      fn accumulate(acc: vec3f, col: vec3f, weight: f32) -> vec3f {
+        return (acc + (col * weight));
       }
 
       struct mainFragment7_Input {

@@ -101,12 +101,12 @@ export const controls = defineControls({
   },
   'Test Resolution': import.meta.env.DEV && {
     onButtonClick() {
-      const namespace = tgpu['~unstable'].namespace();
-      Array.from({ length: 6 }).map((_, i) =>
-        root.device.createShaderModule({
-          code: tgpu.resolve([pipelines[i + 1]], { names: namespace }),
-        }),
-      );
+      // One naming and numbering pass, then a complete module per pipeline
+      const variants = pipelines.slice(1);
+      const linked = tgpu['~unstable'].link(variants);
+      for (const pipeline of variants) {
+        root.device.createShaderModule({ code: linked.output([pipeline]).code });
+      }
     },
   },
 });
