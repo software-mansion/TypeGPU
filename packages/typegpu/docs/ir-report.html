@@ -395,24 +395,27 @@
           declaration lists. Flatteners turn the IR into WGSL, GLSL, JavaScript and WebAssembly. The
           public API is unchanged, resolve is faster than <code>main</code>, and the WebGL fallback
           does things the old one could not. The reference port also carries compromises that exist
-          only to reproduce the old output byte for byte. Those are the main thing to leave behind.
+          only to reproduce the old output byte for byte. Those are the first thing to leave behind.
+          The second is how it treats raw WGSL and shared namespaces: shaders generated from
+          JavaScript functions are byte-identical to main, while raw WGSL functions and resolves
+          that share state needed five review rounds and should be designed differently.
         </p>
 
         <div class="tiles">
           <div class="tile">
             <div class="k">Resolve time</div>
-            <div class="v good">−40% / −63%</div>
+            <div class="v good">−39% / −63%</div>
             <div class="d">Node / Bun, 255 functions, against main</div>
           </div>
           <div class="tile">
             <div class="k">Resolve bundle, brotli</div>
-            <div class="v warn">+11.0%</div>
-            <div class="d">+8.2 kB, esbuild, against main</div>
+            <div class="v warn">+10.7%</div>
+            <div class="d">+8.0 kB, esbuild, against main</div>
           </div>
           <div class="tile">
             <div class="k">Tests passing</div>
-            <div class="v">4,855</div>
-            <div class="d">2 skipped. 4,049 more against the built packages</div>
+            <div class="v">4,885</div>
+            <div class="d">2 skipped. 4,079 more against the built packages</div>
           </div>
           <div class="tile">
             <div class="k">Stable API diff</div>
@@ -887,6 +890,14 @@
                   </td>
                 </tr>
                 <tr>
+                  <td>A differential generator for raw WGSL functions</td>
+                  <td>
+                    Written in round 5, which is why round 5 found what four rounds had missed.
+                    After the fixes: 10,400 new cases, no difference for any input main accepts.
+                    Build this generator together with the raw-function code.
+                  </td>
+                </tr>
+                <tr>
                   <td>Parser fuzzing with Naga on both sides of a round trip</td>
                   <td>4 parser bugs in 15,000 programs.</td>
                 </tr>
@@ -1020,43 +1031,43 @@
               <tr>
                 <td>Procedural, 255 functions</td>
                 <td>Node</td>
-                <td class="num">10.71 ms</td>
-                <td class="num">6.42 ms</td>
-                <td class="num good">−40%</td>
+                <td class="num">10.62 ms</td>
+                <td class="num">6.50 ms</td>
+                <td class="num good">−39%</td>
               </tr>
               <tr>
                 <td>Procedural, 255 functions</td>
                 <td>Bun</td>
-                <td class="num">14.60 ms</td>
-                <td class="num">5.36 ms</td>
+                <td class="num">14.51 ms</td>
+                <td class="num">5.33 ms</td>
                 <td class="num good">−63%</td>
               </tr>
               <tr>
                 <td>Particles pipeline</td>
                 <td>Node</td>
-                <td class="num">0.263 ms</td>
-                <td class="num">0.165 ms</td>
-                <td class="num good">−37%</td>
+                <td class="num">0.261 ms</td>
+                <td class="num">0.166 ms</td>
+                <td class="num good">−36%</td>
               </tr>
               <tr>
                 <td>Particles pipeline</td>
                 <td>Bun</td>
-                <td class="num">0.340 ms</td>
-                <td class="num">0.126 ms</td>
+                <td class="num">0.334 ms</td>
+                <td class="num">0.125 ms</td>
                 <td class="num good">−63%</td>
               </tr>
               <tr>
                 <td>Allocation, procedural</td>
                 <td>Node</td>
                 <td class="num">28.34 MB</td>
-                <td class="num">16.77 MB</td>
+                <td class="num">16.75 MB</td>
                 <td class="num good">−41%</td>
               </tr>
             </tbody>
           </table>
         </div>
         <p>
-          Generation takes 89% of a resolve on Node (5.70 of 6.43 ms) and 90% on Bun. Flattening
+          Generation takes 88% of a resolve on Node (5.58 of 6.33 ms) and 90% on Bun. Flattening
           takes the rest. The port alone, before any work on hot paths, was level with main on Node
           (10.78 against 10.74 ms) and 8% faster on Bun. The gain came from 15 changes to hot paths.
           Most of them, including everything in step 4, do not depend on the IR and could be applied
@@ -1085,17 +1096,17 @@
                 <td>Resolve a lit surface</td>
                 <td>esbuild</td>
                 <td class="num">74,523</td>
-                <td class="num">82,727</td>
-                <td class="num warn">+8,204</td>
-                <td class="num">+20,036</td>
+                <td class="num">82,530</td>
+                <td class="num warn">+8,007</td>
+                <td class="num">+19,362</td>
               </tr>
               <tr>
                 <td>Resolve a lit surface</td>
                 <td>Rolldown</td>
                 <td class="num">43,621</td>
-                <td class="num">52,130</td>
-                <td class="num warn">+8,509</td>
-                <td class="num">+22,405</td>
+                <td class="num">52,109</td>
+                <td class="num warn">+8,488</td>
+                <td class="num">+21,769</td>
               </tr>
               <tr>
                 <td>Data struct</td>
@@ -1117,17 +1128,17 @@
                 <td>All exports</td>
                 <td>esbuild</td>
                 <td class="num">80,963</td>
-                <td class="num">89,291</td>
-                <td class="num warn">+8,328</td>
-                <td class="num">+18,886</td>
+                <td class="num">89,190</td>
+                <td class="num warn">+8,227</td>
+                <td class="num">+18,224</td>
               </tr>
               <tr>
                 <td>All exports</td>
                 <td>Rolldown</td>
                 <td class="num">77,928</td>
-                <td class="num">85,967</td>
-                <td class="num warn">+8,039</td>
-                <td class="num">+18,508</td>
+                <td class="num">85,931</td>
+                <td class="num warn">+8,003</td>
+                <td class="num">+17,873</td>
               </tr>
             </tbody>
           </table>
@@ -1153,7 +1164,7 @@
           <li>Removed string-era code gives back about 1 kB.</li>
         </ul>
         <p id="bundle-growth">
-          Four rounds of review fixes and the caches from step 4 then added about 2.8 kB, and a
+          Five rounds of review fixes and the caches from step 4 then added about 2.6 kB, and a
           second trim found only 50 bytes to remove:
         </p>
         <ul>
@@ -1204,6 +1215,14 @@
           <li>
             The f16 console.log serializers print <code>0.</code> where they printed
             <code>0.0</code>.
+          </li>
+          <li>
+            In a raw entry function, an external always wins over a parameter of the same name. On
+            main the parameter won whenever the external's generated name happened to equal it.
+          </li>
+          <li>
+            A <code>tgpu.declare</code> that prints nothing no longer leaves blank lines in the
+            output.
           </li>
         </ul>
         <p>
@@ -1671,7 +1690,8 @@
           <li>
             <strong>Raw WGSL functions: not trustworthy yet.</strong> Rounds 4 and 5 found ten
             regressions with a fresh namespace, several introduced by the previous round's fixes.
-            __R5_STATUS__
+            All ten are fixed, and the fixes pass 10,400 new differential cases against main without
+            a difference. Raw functions still deserve the least trust of anything here.
           </li>
           <li>
             <strong>Shared namespaces, nested resolves, prepasses: a list of known traps.</strong>
@@ -1743,6 +1763,25 @@
                   <code>packages/typegpu-gl/tests/utils/webglReplay.ts</code>,
                   <code>tests/e2e.test.ts</code>
                 </td>
+              </tr>
+              <tr>
+                <td>Caching, effects and claims</td>
+                <td>
+                  <code>src/resolutionCtx.ts</code>, <code>src/core/resolve/namespace.ts</code>,
+                  <code>probe.ts</code>, <code>moduleRoots.ts</code>,
+                  <code>src/wgsir/target.ts</code>
+                </td>
+              </tr>
+              <tr>
+                <td>Raw WGSL functions</td>
+                <td>
+                  <code>src/core/function/rawFnParts.ts</code>, <code>fnCore.ts</code>,
+                  <code>src/core/resolve/externals.ts</code>, <code>src/wgsir/rawTokens.ts</code>
+                </td>
+              </tr>
+              <tr>
+                <td>Journals, design studies, reviews, benchmark scripts</td>
+                <td><code>packages/typegpu/docs/ir-notes/</code></td>
               </tr>
               <tr>
                 <td>Contract used during the port</td>

@@ -1,0 +1,26 @@
+# Nested namespace claims in lowered WGSL and GLSL
+
+## Reproduction before the source edits
+
+- Five failures in claims-wgsl-red.log. Lowering a raw reader with a layout left its function definition in the nested output. The nested automatic-uniform case emitted both the raw reader and its structured caller. The uniform leaves themselves kept their identities and were claimed in these examples. With a folded array-returning call, lowering the inner resolve emitted pair there. Lowering only the outer resolve produced pair_1 for the nested output's pair.
+- Three failures in claims-gl-red.log, plus Chromium shader validation errors. The inner resolve took the uniform and reader in both cases. Both outer shaders failed compilation because their reader definitions were missing. The folded-call test also got a definition before its macro.
+- After the fixes I separated the reads into statements to establish the intended binding order. A single binary expression could resolve the function first. GL's own WebGLUniformImpl (packages/typegpu-gl/src/tgpuRootWebGL.ts:1011) declares a uniform directly, so that test checks both emitted uniforms. The WGSL case checks the actual automatic binding number.
+
+## Implementation
+
+- packages/typegpu/src/wgsir/target.ts:43,74 and packages/typegpu/src/internal.ts:22. ClaimedNames stages successful reservations for both flatteners. It finds the outermost owner by original declaration, reserves by stable key and queues the original as an extra root. The commit only runs after successful flattening. The existing per-target taken-name rollback still covers the generated names. Neither the helper nor its name callback is created for ordinary flattening without claims or reservations.
+- packages/typegpu/src/wgsir/parseWgsl.ts:83,273. The existing per-namespace reverse copy map provides claimSource. One-to-one copies use the original as their reservation key. Each root of an anonymous fragment keeps a separate key across re-parses by reusing the reverse entry at its source position. The existing aliasName lookup still consults committed emissions, independently of reservations. The owner re-lowers its original roots with its own bindings, even if a call was folded out.
+- packages/typegpu/src/wgsir/flattenWgsl.ts:622,637,820 and packages/typegpu-gl/src/glsl/flattener.ts:198,225,375. Both consult the helper after checking known names. A claimed reference returns immediately. Its owner uses the reservation to emit the definition. GLSL's synthesized helpers remain local to the flattener. The concurrent comment-printing format change in flattenWgsl.ts was left intact.
+- Translating active claim sets to copies would need a reverse translation for the extra roots and repeated translation for later re-parses and mixed targets. Treating reserved copies as emitted would skip the owner's definition. Reusing an entire uncommitted lowered graph could retain stale dependency identities. One key per anonymous fragment would collapse its globals onto one name. The existing copy map avoids another namespace cache and keeps all parser-specific logic opt-in.
+
+## Tests and verification
+
+- packages/typegpu/tests/resolve.test.ts:633,658,692,718. Six cases covering two layouts, two automatic uniforms with a copied structured caller, a two-root fragment, and a folded call in three combinations of lowered and ordinary WGSL. Subsequent resolves check deduplication.
+- packages/typegpu-gl/tests/flattener.test.ts:348,374,398,431. Four cases covering claimed and unclaimed constants with conflicting names, a raw reader with two layouts, two WebGL uniforms and a folded call. The GL suite compiled generated shaders via Chromium.
+- Root pnpm vitest run --project='!browser' passed 4,787 with 2 skipped across 360 files, 4,789 total (claims-full-final.log). Focused run passed 88 in three files (claims-focus4.log). No snapshot changes.
+- pnpm exec tsc --noEmit -p packages/typegpu/tsconfig.json and the equivalent for packages/typegpu-gl both exited 0 (claims-typegpu-complete.log, claims-typegpu-gl-complete.log). pnpm run test:circular-deps passed. Type-aware oxlint had 0 warnings and 0 errors on seven files. oxfmt --check and git diff --check passed.
+- Running review2-parser/bundle.cjs found zero parser files in the default production bundle and five with lowering (claims-bundle-final.log). Both executed. Running both in the same process produced the duplicate-version warning.
+
+## Three.js
+
+Yes. In packages/typegpu-three/src/typegpu-node.ts, stage data is shared per builder and shader stage within each phase. During resolveWithContext at 230, a fromTSL accessor can call buildAccessorNode (519) and node.build (441), re-entering #getNodeFunction (210) for a nested toTSL node. Its resolve uses the same generation namespace (220) and glOptions on WebGL. In analyze, traversal at 503–504 can call analyze and resolve again at 298 using the shared analysis namespace. The identifier lookup at 237 is sequential with its own definition resolve. packages/typegpu-three/tests/typegpu-node.test.ts:80–109 already exercises nested traversal in both phases with a WGSL builder. The WebGL path was inspected in source and the shared GLSL behavior tested directly through glOptions.
