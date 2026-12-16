@@ -340,7 +340,7 @@ export class Parser {
     return [ir.globalVarKind, type, name, space ?? 'handle', mode, init, attrs];
   }
 
-  initializer(keyword: string): [ir.TypeNode, ir.Expr | undefined] {
+  initializer(keyword: string, local = false): [ir.TypeNode, ir.Expr | undefined] {
     const annotated = this.take(':') ? this.type() : undefined;
     const expr = this.take('=') ? this.expression() : undefined;
     if (!expr) {
@@ -351,11 +351,7 @@ export class Parser {
     const value = types.convert(expr, t);
     // The flattener omits local type annotations. Preserve the conversion of
     // a whole abstract expression, e.g. let x: f32 = 3 / 2.
-    if (
-      annotated &&
-      value === expr &&
-      (keyword === 'let' || keyword === 'var' || keyword === 'const')
-    ) {
+    if (local && annotated && value === expr) {
       const base = types.basis(expr[1]);
       if (base === ir.abstractInt || base === ir.abstractFloat)
         return [t, [ir.constructKind, t, [expr]]];
@@ -647,6 +643,14 @@ export class Parser {
     if (type !== undefined) {
       if ((ir.isVectorType(type) || ir.isMatrixType(type)) && type[1] === undefined) {
         type = types.shape(type[0], types.infer(args, ir.isMatrixType(type)));
+      } else if (
+        args.length === 1 &&
+        (ir.isVectorType(type) || ir.isMatrixType(type)) &&
+        ir.kindOf((args[0] as ir.Expr)[1]) === type[0]
+      ) {
+        // A conversion acts on the whole operand. In vec2i(vec2(1.5))
+        // the inner constructor must still accept floating-point values.
+        return [ir.constructKind, type, args];
       }
       for (let i = 0; i < args.length; i++) {
         const expected = types.array(type)
@@ -784,7 +788,7 @@ export class Parser {
         this.endType();
       }
       const name = this.name();
-      const [type, init] = this.initializer(word);
+      const [type, init] = this.initializer(word, true);
       const local: ir.LocalDecl =
         word === 'var'
           ? [ir.varKind, type, name, init]

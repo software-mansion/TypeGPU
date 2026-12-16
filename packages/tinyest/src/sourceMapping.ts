@@ -68,11 +68,20 @@ export function stripSourceMap(
       return stripped;
     }
 
+    // Every function body is stripped each time it's resolved. Copying and then overwriting in
+    // place is much faster on JavaScriptCore than `.map` and `Object.fromEntries`.
     if (Array.isArray(item)) {
-      return item.map(strip);
+      const copy = item.slice();
+      for (let i = 0; i < copy.length; i++) {
+        copy[i] = strip(copy[i]);
+      }
+      return copy;
     } else if (item) {
-      const obj = item as Record<string, unknown>;
-      return Object.fromEntries(Object.entries(obj).map(([key, value]) => [key, strip(value)]));
+      const copy = { ...(item as Record<string, unknown>) };
+      for (const key in copy) {
+        copy[key] = strip(copy[key]);
+      }
+      return copy;
     }
 
     return item;

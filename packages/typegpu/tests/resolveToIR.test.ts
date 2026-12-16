@@ -51,10 +51,11 @@ describe('tgpu.resolveToIR', () => {
     expect(module.roots).toHaveLength(1);
     const [variable] = module.roots as [wgsir.GlobalVarDecl];
     expect(variable[0]).toBe(wgsir.globalVarKind);
-    // The bind group index is patched in once all layouts are known
+    // The group index depends on the module, not on the (cacheable) variable
     expect(variable[6]).toStrictEqual([
-      [wgsir.groupKind, 0],
+      [wgsir.groupKind, -1],
       [wgsir.bindingKind, 0],
     ]);
+    expect(module.bindings?.get(variable[6]?.[0] as wgsir.GroupAttributeNode)).toBe(0);
   });
 });

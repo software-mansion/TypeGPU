@@ -356,7 +356,7 @@ export function compile(
     const t = basis(e[1], expected);
     switch (e[0]) {
       case ir.literalKind:
-        return [constant(t, Number(e[2]))];
+        return [constant(t, Number(ir.literalValue(e)))];
       case ir.constructKind:
         return construct(e, t);
       case ir.unaryKind:

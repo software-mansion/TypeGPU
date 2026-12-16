@@ -60,7 +60,7 @@ export function parseRawStmt(node: ir.RawStmtNode, scope?: Scope): ir.Stmt {
 export function lowerWgsl(module: ir.Module, state?: FlattenState): ir.Module {
   if (!module.template) return lowerRaw(module, state);
   const fragment: ir.RawDecl = [ir.rawDeclKind, ir.voidType, undefined, module.template];
-  return lowerRaw({ roots: [...module.roots, fragment], enables: module.enables }, state);
+  return lowerRaw({ ...module, roots: [...module.roots, fragment], template: undefined }, state);
 }
 
 interface Fragment {
@@ -216,5 +216,12 @@ export function lowerRaw(module: ir.Module, state?: FlattenState): ir.Module {
       }
     }
   }
-  return template === undefined ? { roots, enables } : { roots, enables, template };
+  const lowered: ir.Module = template === undefined ? { roots, enables } : { roots, enables, template };
+  if (!module.bindings) return lowered;
+  // The copies of attributes need their indices too
+  const bindings = new Map<ir.GroupAttributeNode | ir.BindingAttributeNode, number>();
+  for (const [attrib, index] of module.bindings) {
+    bindings.set((copies.get(attrib) as typeof attrib | undefined) ?? attrib, index);
+  }
+  return { ...lowered, bindings };
 }

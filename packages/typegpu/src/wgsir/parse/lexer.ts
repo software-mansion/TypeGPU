@@ -171,11 +171,13 @@ export function tokenize(input: string | ir.RawParts) {
       if (isHex && (fraction || exponent)) {
         const mantissa = source.slice(digits, mantissaEnd).replace('.', '');
         const power = exponent ? Number(source.slice(mantissaEnd + 1, end)) : 0;
-        // Remove trailing zeros before scaling. Otherwise the power alone
-        // can underflow even for exact values such as 0x1.0p-1074.
-        const significant = mantissa.replace(/0+$/, '');
-        const places = (fraction ? point : mantissaEnd) - digits - significant.length;
-        value = significant ? parseInt(significant, 16) * 2 ** (power + 4 * places) : 0;
+        // Trim padding before parsing and scale subnormals in two steps.
+        // The power alone can underflow even for exact values like 0x8p-1077.
+        let length = mantissa.length;
+        while (mantissa[length - 1] === '0') length--;
+        const shift = power + 4 * (point - digits - length);
+        const n = length ? parseInt(mantissa.slice(0, length), 16) : 0;
+        value = shift < -1022 ? n * 2 ** (shift + 1022) * 2 ** -1022 : n && n * 2 ** shift;
       } else {
         value = Number(source.slice(start, end));
       }

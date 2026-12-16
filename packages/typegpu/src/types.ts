@@ -312,8 +312,8 @@ export interface ResolutionCtx {
 
   /**
    * Reserves a bind group number for `layout`. The returned attribute node is shared by every
-   * variable of that layout, and its index is patched in at the end of the resolution process,
-   * once every used layout is known.
+   * variable of that layout. Its index is -1, the module that the resolution process produces
+   * maps it to the layout's index, once every used layout is known.
    */
   allocateLayoutEntry(layout: TgpuBindGroupLayout): wgsir.GroupAttributeNode;
 
@@ -326,7 +326,7 @@ export interface ResolutionCtx {
     resource: object,
   ): {
     group: wgsir.GroupAttributeNode;
-    binding: number;
+    binding: wgsir.BindingAttributeNode;
   };
 
   withSlots<T>(pairs: SlotValuePair[], callback: () => T): T;

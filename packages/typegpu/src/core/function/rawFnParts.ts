@@ -119,8 +119,9 @@ export function typeParts(type: wgsir.TypeNode): (string | wgsir.Node)[] {
 
 /**
  * Checks that a type written in a raw WGSL header matches the type in the function's shell.
- * Structs (and other types passed in as externals) are compared by node identity, everything
- * else by spelling.
+ * Types are compared by spelling. Structs (and other types) passed in as externals have to be
+ * the same nodes as the structs at the same place in the shell's type, while structs spelled out
+ * by name only have to match the name.
  *
  * @param wgslType The type in the header, whitespace already stripped, or `undefined` if the
  *   header doesn't specify it.
@@ -132,36 +133,58 @@ export function checkAndReturnType(
   wgslType: string | undefined,
   jsType: wgsir.TypeNode,
 ): (string | wgsir.Node)[] {
-  const jsText = stringifyType(jsType).replace(/\s/g, '');
-
+  const jsParts = typeParts(jsType);
   if (wgslType === undefined) {
-    return typeParts(jsType);
+    return jsParts;
   }
 
-  const jsStructs: wgsir.TypeNode[] = [];
-  collectStructs(jsType, jsStructs);
-
-  const wgslStructs: wgsir.TypeNode[] = [];
-  const wgslText = wgslType.replace(markerRegex, (_, idx: string) => {
-    const node = marked.nodes[Number(idx)] as wgsir.Node;
-    if (wgsir.isType(node)) {
-      collectStructs(node, wgslStructs);
-      return stringifyType(node).replace(/\s/g, '');
+  // Where each struct of the shell's type starts in its spelling
+  let jsText = '';
+  const jsStructsAt = new Map<number, wgsir.Node>();
+  for (const part of jsParts) {
+    if (typeof part === 'string') {
+      jsText += part;
+    } else {
+      jsStructsAt.set(jsText.length, part);
+      jsText += stringifyType(part as wgsir.TypeNode).replace(/\s/g, '');
     }
-    return nameHintOf(node);
-  });
+  }
 
-  if (
-    wgslText !== jsText ||
-    jsStructs.length !== wgslStructs.length ||
-    jsStructs.some((struct, i) => struct !== wgslStructs[i])
-  ) {
+  const wgslParts = unmark(marked, wgslType);
+  let wgslText = '';
+  let sameStructs = true;
+  let externalStructCount = 0;
+  for (const part of wgslParts) {
+    if (typeof part === 'string') {
+      wgslText += part;
+    } else if (wgsir.isType(part)) {
+      const start = wgslText.length;
+      wgslText += stringifyType(part).replace(/\s/g, '');
+      const externalStructs: wgsir.TypeNode[] = [];
+      collectStructs(part, externalStructs);
+      externalStructCount += externalStructs.length;
+      const shellStructs = [...jsStructsAt]
+        .filter(([at]) => at >= start && at < wgslText.length)
+        .map(([, struct]) => struct);
+      if (
+        shellStructs.length !== externalStructs.length ||
+        shellStructs.some((struct, i) => struct !== externalStructs[i])
+      ) {
+        sameStructs = false;
+      }
+    } else {
+      wgslText += nameHintOf(part);
+    }
+  }
+
+  if (wgslText !== jsText || !sameStructs) {
     throw new Error(
       `Type mismatch between TGPU shell and WGSL code string: ${name}, JS type "${jsText}", WGSL type "${wgslText}".`,
     );
   }
 
-  return unmark(marked, wgslType);
+  // Structs spelled out by name are only text in the header, the shell's type references them
+  return externalStructCount === jsStructsAt.size ? wgslParts : jsParts;
 }
 
 /**

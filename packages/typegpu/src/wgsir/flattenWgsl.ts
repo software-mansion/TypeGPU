@@ -18,12 +18,21 @@ import type { FlattenedDeclaration, FlattenResult, FlattenState, ShaderTarget } 
  * the generated code has to stay byte-identical to what it produced.
  */
 export function flattenWgsl(module: wgsir.Module, state: FlattenState): FlattenResult {
-  const flattener = new WgslFlattener(state, module.enables.includes('f16'));
+  const flattener = new WgslFlattener(state, module.enables.includes('f16'), module.bindings);
 
-  for (const root of module.roots) {
-    flattener.nameOf(root);
+  let template: string;
+  try {
+    for (const root of module.roots) {
+      flattener.nameOf(root);
+    }
+    template = module.template ? flattener.raw(module.template) : '';
+  } catch (error) {
+    // Nothing of a failed flattening stays in `state`, so flattening again (e.g. after fixing
+    // what made it throw) gives the same names as a first attempt would have
+    flattener.rollback();
+    throw error;
   }
-  const template = module.template ? flattener.raw(module.template) : '';
+  flattener.commit();
 
   const declarations = flattener.declarations;
   let code = '';
@@ -128,11 +137,11 @@ function shorthandSuffix(scalar: wgsir.TypeNode | undefined): string {
 // An array's type is only spellable if its element type is, recursively.
 function needsInference(type: wgsir.TypeNode): boolean {
   if (typeof type === 'number') return type === wgsir.abstractInt || type === wgsir.abstractFloat;
-  if (type[0] === wgsir.arrayKind || type[0] === wgsir.arrayExprKind) return needsInference(type[1]);
-  return (
-    type[0] === wgsir.intrinsicTypeKind ||
-    ((wgsir.isVectorType(type) || wgsir.isMatrixType(type)) && !wgsir.getScalarBasis(type))
-  );
+  if (type[0] === wgsir.arrayKind || type[0] === wgsir.arrayExprKind)
+    return needsInference(type[1]);
+  if (wgsir.isVectorType(type) || wgsir.isMatrixType(type))
+    return type[1] === undefined || !wgsir.isScalarType(type[1]);
+  return type[0] === wgsir.intrinsicTypeKind;
 }
 
 /**
@@ -344,14 +353,15 @@ function attributes(attribs: readonly wgsir.AttributeNode[], fl: WgslFlattener):
         result += `@builtin(${attrib[1]}) `;
         break;
       case wgsir.groupKind:
-        if (attrib[1] < 0) {
-          throw new Error('Internal error, the bind group index was never assigned.');
+      case wgsir.bindingKind: {
+        const index = attrib[1] >= 0 ? attrib[1] : fl.bindings?.get(attrib);
+        if (index === undefined) {
+          throw new Error('Internal error, the module has no bind group index for an attribute.');
         }
-        result += `@group(${attrib[1]}) `;
+        result +=
+          attrib[0] === wgsir.groupKind ? `@group(${index}) ` : `@binding(${index}) `;
         break;
-      case wgsir.bindingKind:
-        result += `@binding(${attrib[1]}) `;
-        break;
+      }
       case wgsir.workgroupSizeKind:
         result +=
           attrib[2] === undefined
@@ -440,9 +450,18 @@ class WgslFlattener {
   readonly declarations: FlattenedDeclaration[] = [];
   readonly #state: FlattenState;
   readonly hasF16: boolean;
+  /** Indices of the `@group` and `@binding` attributes that depend on the module */
+  readonly bindings: wgsir.Module['bindings'];
 
-  /** Global declarations that are being flattened right now, so they're not in `state` yet */
-  readonly #pending = new Map<object, string>();
+  /**
+   * Names of the global declarations this flattening reached, including the ones being
+   * flattened right now (so that self-references resolve). They only go to `state.names` once
+   * the whole flattening succeeded (see `commit`), so a flattening that throws half-way doesn't
+   * leave `state` claiming declarations were emitted that the caller never got.
+   */
+  readonly #names = new Map<object, string>();
+  /** Names this flattening added to `state.takenGlobalNames`, given back by `rollback` */
+  readonly #takenNames: string[] = [];
   readonly #localNames = new Map<object, string>();
   /**
    * Names of the locals in every block that's open, across all functions being flattened
@@ -450,16 +469,48 @@ class WgslFlattener {
    * Leaving a block truncates the array back to where it was when entering it.
    */
   readonly #openLocals: string[] = [];
+  /** The index of the innermost occurrence of each name in `#openLocals` */
+  readonly #openIndex = new Map<string, number>();
+  /** For each entry of `#openLocals`, the index of the previous occurrence of its name, or -1 */
+  readonly #shadowed: number[] = [];
   /** Where the locals of the innermost function being flattened start in `#openLocals` */
   #fnStart = 0;
   /** For each base name, the length of the run `base_1`, `base_2`, ... of taken global names */
   readonly #globalSuffixes = new Map<string, number>();
+  /**
+   * For each base name, a suffix below which every `base_k` is taken for the locals of the
+   * innermost function being flattened, so that many locals with the same hint don't retry all
+   * the suffixes before theirs. Created on demand, one per function.
+   */
+  #localSuffixes: Map<string, number> | undefined;
+  /**
+   * How to undo the changes to `#localSuffixes` when locals go out of scope: triples of the
+   * index in `#openLocals` of the local that changed it, the base name and the previous suffix.
+   */
+  readonly #localSuffixLog: (string | number)[] = [];
   /** Suffix counter of the 'random' strategy */
   #uniqueId = 0;
 
-  constructor(state: FlattenState, hasF16: boolean) {
+  constructor(state: FlattenState, hasF16: boolean, bindings: wgsir.Module['bindings']) {
     this.#state = state;
     this.hasF16 = hasF16;
+    this.bindings = bindings;
+  }
+
+  /** Records the names of the declarations emitted by this flattening in `state` */
+  commit(): void {
+    const names = this.#state.names;
+    for (const [decl, name] of this.#names) {
+      names.set(decl, name);
+    }
+  }
+
+  /** Gives back the global names this flattening took, after it failed */
+  rollback(): void {
+    const takenGlobalNames = this.#state.takenGlobalNames;
+    for (const name of this.#takenNames) {
+      takenGlobalNames.delete(name);
+    }
   }
 
   // -------------------------------------------------------------------------------------------
@@ -477,14 +528,41 @@ class WgslFlattener {
     }
     // Locals only clash with the visible locals of their own function, while globals avoid the
     // locals of every function on the stack, since they might be referenced from any of them.
+    const index = this.#openIndex.get(name);
+    return index !== undefined && (!local || index >= this.#fnStart);
+  }
+
+  #openLocal(name: string): void {
     const openLocals = this.#openLocals;
-    const start = local ? this.#fnStart : 0;
-    for (let i = openLocals.length - 1; i >= start; i--) {
-      if (openLocals[i] === name) {
-        return true;
+    this.#shadowed.push(this.#openIndex.get(name) ?? -1);
+    this.#openIndex.set(name, openLocals.length);
+    openLocals.push(name);
+  }
+
+  /** Takes the locals declared since `#openLocals` had the length `mark` out of scope */
+  #closeLocals(mark: number): void {
+    const openLocals = this.#openLocals;
+    const shadowed = this.#shadowed;
+    const openIndex = this.#openIndex;
+    for (let i = openLocals.length - 1; i >= mark; i--) {
+      const previous = shadowed[i] as number;
+      if (previous === -1) {
+        openIndex.delete(openLocals[i] as string);
+      } else {
+        openIndex.set(openLocals[i] as string, previous);
       }
     }
-    return false;
+    openLocals.length = mark;
+    shadowed.length = mark;
+
+    const log = this.#localSuffixLog;
+    while (log.length > 0 && (log[log.length - 3] as number) >= mark) {
+      const previous = log.pop() as number;
+      const base = log.pop() as string;
+      log.pop();
+      // The log only has entries while `#localSuffixes` exists
+      (this.#localSuffixes as Map<string, number>).set(base, previous);
+    }
   }
 
   #uniqueName(hint: string | undefined, local: boolean): string {
@@ -505,6 +583,12 @@ class WgslFlattener {
     const takenGlobalNames = this.#state.takenGlobalNames;
     let known = this.#globalSuffixes.get(base) ?? 0;
     let index = known;
+    // Locals can also skip the suffixes taken by the earlier locals of their function
+    const localSuffixes = local ? (this.#localSuffixes ??= new Map()) : undefined;
+    const localSuffix = localSuffixes?.get(base) ?? 0;
+    if (localSuffix > index) {
+      index = localSuffix;
+    }
     let name: string;
     do {
       name = `${base}_${++index}`;
@@ -514,6 +598,11 @@ class WgslFlattener {
     } while (this.#isTaken(name, local));
     // A global name continues the run, the caller adds it to `takenGlobalNames`
     this.#globalSuffixes.set(base, !local && known === index - 1 ? index : known);
+    if (localSuffixes) {
+      // Every suffix up to `index` is taken while this local is in scope, the caller opens it
+      this.#localSuffixLog.push(this.#openLocals.length, base, localSuffix);
+      localSuffixes.set(base, index);
+    }
     return name;
   }
 
@@ -524,7 +613,7 @@ class WgslFlattener {
       hint !== undefined && isValidIdentifier(hint) && !this.#isTaken(hint, true)
         ? hint
         : this.#uniqueName(hint, true);
-    this.#openLocals.push(name);
+    this.#openLocal(name);
     this.#localNames.set(decl, name);
     return name;
   }
@@ -532,6 +621,7 @@ class WgslFlattener {
   #nameGlobal(hint: string | undefined): string {
     const name = this.#uniqueName(hint, false);
     this.#state.takenGlobalNames.add(name);
+    this.#takenNames.push(name);
     return name;
   }
 
@@ -541,13 +631,9 @@ class WgslFlattener {
    * return ''.
    */
   nameOf(decl: wgsir.GlobalDecl): string {
-    const emitted = this.#state.names.get(decl);
-    if (emitted !== undefined) {
-      return emitted;
-    }
-    const pending = this.#pending.get(decl);
-    if (pending !== undefined) {
-      return pending;
+    const known = this.#names.get(decl) ?? this.#state.names.get(decl);
+    if (known !== undefined) {
+      return known;
     }
 
     let name: string | undefined;
@@ -555,7 +641,7 @@ class WgslFlattener {
     switch (decl[0]) {
       case wgsir.structKind: {
         name = this.#nameGlobal(decl[1]);
-        this.#pending.set(decl, name);
+        this.#names.set(decl, name);
         code = `struct ${name} {\n`;
         for (const member of decl[2]) {
           code += `  ${attributes(member[2], this)}${member[0]}: ${typeName(member[1], this)},\n`;
@@ -565,23 +651,23 @@ class WgslFlattener {
       }
       case wgsir.fnKind: {
         name = this.#nameGlobal(decl[2]);
-        this.#pending.set(decl, name);
+        this.#names.set(decl, name);
         code = this.#fn(decl, name);
         break;
       }
       case wgsir.rawDeclKind: {
         if (decl[3].includes(decl)) {
           name = this.#nameGlobal(decl[2]);
-          this.#pending.set(decl, name);
+          this.#names.set(decl, name);
         } else {
-          this.#pending.set(decl, '');
+          this.#names.set(decl, '');
         }
         code = this.raw(decl[3]);
         break;
       }
       case wgsir.globalVarKind: {
         name = this.#nameGlobal(decl[2]);
-        this.#pending.set(decl, name);
+        this.#names.set(decl, name);
         const addressSpace = decl[3];
         code = attributes(decl[6], this);
         if (addressSpace === undefined || addressSpace === 'handle') {
@@ -597,7 +683,7 @@ class WgslFlattener {
       }
       case wgsir.globalConstKind: {
         name = this.#nameGlobal(decl[2]);
-        this.#pending.set(decl, name);
+        this.#names.set(decl, name);
         const type = decl[1];
         const init = this.expr(decl[3]);
         code = needsInference(type)
@@ -607,19 +693,19 @@ class WgslFlattener {
       }
       case wgsir.overrideKind: {
         name = this.#nameGlobal(decl[2]);
-        this.#pending.set(decl, name);
+        this.#names.set(decl, name);
         code = `${attributes(decl[4], this)}override ${name}: ${typeName(decl[1], this)}`;
         code += decl[3] === undefined ? ';' : ` = ${this.expr(decl[3])};`;
         break;
       }
       case wgsir.aliasKind: {
         name = this.#nameGlobal(decl[2]);
-        this.#pending.set(decl, name);
+        this.#names.set(decl, name);
         code = `alias ${name} = ${typeName(decl[1], this)};`;
         break;
       }
       case wgsir.constAssertKind:
-        this.#pending.set(decl, '');
+        this.#names.set(decl, '');
         code = `const_assert ${this.expr(decl[1])};`;
         break;
       case wgsir.directiveKind:
@@ -632,8 +718,7 @@ class WgslFlattener {
         throw new Error(`Not a global declaration: ${(decl as wgsir.IRNode[])[0]}`);
     }
 
-    this.#pending.delete(decl);
-    this.#state.names.set(decl, name ?? '');
+    this.#names.set(decl, name ?? '');
     this.declarations.push({ name, code });
     return name ?? '';
   }
@@ -643,9 +728,10 @@ class WgslFlattener {
   // -------------------------------------------------------------------------------------------
 
   #fn(decl: wgsir.FnDecl, name: string): string {
-    const openLocals = this.#openLocals;
     const prevFnStart = this.#fnStart;
-    this.#fnStart = openLocals.length;
+    const prevLocalSuffixes = this.#localSuffixes;
+    this.#fnStart = this.#openLocals.length;
+    this.#localSuffixes = undefined;
 
     // Same order as the single-pass generator: parameter names, the body, parameter types,
     // and the return type last (it used to be inferred from the body).
@@ -680,8 +766,9 @@ class WgslFlattener {
         ? `(${paramList}) `
         : `(${paramList}) -> ${attributes(decl[6], this)}${signatureType(returnType)} `;
 
-    openLocals.length = this.#fnStart;
+    this.#closeLocals(this.#fnStart);
     this.#fnStart = prevFnStart;
+    this.#localSuffixes = prevLocalSuffixes;
     return `${attributes(decl[5], this)}fn ${name}${head}${body === '' ? '{}' : `{\n${body}}`}`;
   }
 
@@ -689,7 +776,7 @@ class WgslFlattener {
   #block(block: wgsir.BlockNode, depth: number): string {
     const mark = this.#openLocals.length;
     const body = this.#lines(block[1], depth + 1);
-    this.#openLocals.length = mark;
+    this.#closeLocals(mark);
     return body === '' ? '' : `{\n${body}${indent(depth)}}`;
   }
 
@@ -746,12 +833,22 @@ class WgslFlattener {
           const name = this.#nameLocal(statement);
           return `${pre}${keyword} ${name}: ${typeName(statement[1], this)};`;
         }
+        // An array reference can't be converted with a one-argument
+        // constructor. Keep the annotation that materializes its elements.
+        const type = statement[1];
+        const annotation =
+          typeof type === 'object' &&
+          type[0] === wgsir.arrayKind &&
+          needsInference(init[1]) &&
+          !needsInference(type)
+            ? `: ${typeName(type, this)}`
+            : '';
         if (isDeferred(init)) {
           const name = this.#nameLocal(statement);
-          return `${pre}${keyword} ${name} = ${this.expr(init)};`;
+          return `${pre}${keyword} ${name}${annotation} = ${this.expr(init)};`;
         }
         const initCode = this.expr(init);
-        return `${pre}${keyword} ${this.#nameLocal(statement)} = ${initCode};`;
+        return `${pre}${keyword} ${this.#nameLocal(statement)}${annotation} = ${initCode};`;
       }
 
       case wgsir.blockKind: {
@@ -804,7 +901,7 @@ class WgslFlattener {
         const condition = statement[2] === undefined ? '' : this.expr(statement[2]);
         const update = statement[3] === undefined ? '' : this.#inlineStmt(statement[3]);
         const body = this.#block(statement[4], depth);
-        this.#openLocals.length = mark;
+        this.#closeLocals(mark);
         return `${pre}for (${init}; ${condition}; ${update}) ${body || '{}'}`;
       }
 
@@ -821,7 +918,7 @@ class WgslFlattener {
           const continuing = this.#block(statement[2], depth + 1);
           body += `${indent(depth + 1)}continuing ${continuing || '{}'}\n`;
         }
-        this.#openLocals.length = mark;
+        this.#closeLocals(mark);
         return body === '' ? `${pre}loop {}` : `${pre}loop {\n${body}${pre}}`;
       }
 
@@ -903,7 +1000,7 @@ class WgslFlattener {
         body += `${i === 0 ? '' : '\n'}${this.#stmt(statements[i] as wgsir.Stmt, depth + 2)}`;
       }
       bodies.push(body);
-      this.#openLocals.length = mark;
+      this.#closeLocals(mark);
     }
 
     let code = '';

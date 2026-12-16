@@ -1110,7 +1110,11 @@ The generated shader will evaluate them in declaration order.`,
       attributes.push(options.group);
     }
     if (options.binding !== undefined) {
-      attributes.push([wgsir.bindingKind, options.binding]);
+      attributes.push(
+        typeof options.binding === 'number'
+          ? [wgsir.bindingKind, options.binding]
+          : options.binding,
+      );
     }
 
     const [addressSpace, access] = scopeToAddressSpace[options.scope];

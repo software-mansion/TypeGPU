@@ -8,6 +8,7 @@ import {
   parseRawExpr,
   parseRawStmt,
   lowerRaw,
+  lowerWgsl,
 } from '../../src/wgsir/parseWgsl.ts';
 
 // Use canonical literal suffixes here so spelling differences don't hide changes
@@ -852,6 +853,122 @@ describe('syntax errors', () => {
 });
 
 describe('integration cases', () => {
+  function roundTrip(source: string) {
+    const module = lowerWgsl({ roots: [], enables: [], template: [source] });
+    const { code } = flattenWgsl(module, createFlattenState('strict'));
+    const reparsed = parseWgsl(code);
+    expect(reparsed).toStrictEqual(module);
+    expect(flattenWgsl(reparsed, createFlattenState('strict')).code).toBe(code);
+    return { roots: module.roots, code };
+  }
+
+  it('retains abstract bases in the graph and infers composite constructors in WGSL', () => {
+    const { roots, code } = roundTrip(`
+      const v = vec2(1,2);
+      const a = array(1,2);
+      const m = mat2x2(1,2,3,4);
+      const b = array(v,vec2(4,5));
+      const x = (m * vec2(2.,3.)).x;
+      const y = array(vec2(1),vec2(2))[1].x;
+    `);
+    expect(roots.map((x) => ir.typeOf(x as ir.GlobalConstDecl))).toEqual([
+      [ir.vec2Kind, ir.abstractInt],
+      [ir.arrayKind, ir.abstractInt, 2],
+      [ir.mat2x2Kind, ir.abstractFloat],
+      [ir.arrayKind, [ir.vec2Kind, ir.abstractInt], 2],
+      ir.abstractFloat,
+      ir.abstractInt,
+    ]);
+    expect(code).toContain('const v = vec2(1, 2);');
+    expect(code).toContain('const a = array(1, 2);');
+    expect(code).toContain('const m = mat2x2(');
+    expect(code).toContain('const b = array(v, vec2(4, 5));');
+  });
+
+  it('infers intrinsic result structs and materializes their fields in local bindings', () => {
+    const { roots, code } = roundTrip(`
+      const r = frexp(2.0);
+      const t = modf(vec2(1.0,2.0));
+      const x = t.fract.y;
+      const e = r.exp;
+      fn test() {
+        const v = frexp(vec2(2.,4.));
+        let k = v.exp;
+        var m = modf(vec2(1.));
+        let a = array(vec2(1), vec2(2));
+        var b = mat2x2(1,2,3,4);
+      }
+    `);
+    expect(code).toContain('const r = frexp(2.);');
+    expect(code).toContain('const t = modf(vec2(');
+    expect(code).not.toContain('__');
+    expect(roots[2]![1]).toBe(ir.abstractFloat);
+    expect(roots[3]![1]).toBe(ir.abstractInt);
+    const locals = (roots[4] as ir.FnDecl)[4][1] as readonly ir.LocalDecl[];
+    expect(locals[0]![1]).toEqual(expr('frexp(vec2(2.,4.))')[1]);
+    expect(locals[1]![1]).toEqual([ir.vec2Kind, ir.i32]);
+    expect(locals[2]![1]).toEqual(expr('modf(vec2f(1))')[1]);
+    expect(locals[3]![1]).toEqual([ir.arrayKind, [ir.vec2Kind, ir.i32], 2]);
+    expect(locals[4]![1]).toEqual([ir.mat2x2Kind, ir.f32]);
+  });
+
+  it('preserves distinct decimal and hexadecimal AbstractInt tokens through lowering', () => {
+    const { code } = roundTrip(`
+      const a = 9007199254740993;
+      const_assert a != 9007199254740992;
+      const_assert a == 0x20000000000001;
+      const b = 9223372036854775807;
+      const c: f32 = 9007199254740993;
+    `);
+    expect(code).toContain('const a = 9007199254740993;');
+    expect(code).toContain('a != 9007199254740992');
+    expect(code).toContain('a == 0x20000000000001');
+    expect(code).toContain('const b = 9223372036854775807;');
+    expect(code).toContain('const c: f32 = 9007199254740993;');
+    expect(() => ir.literalValue(expr('9007199254740993') as ir.LiteralNode)).toThrow(
+      /safe integer range/,
+    );
+  });
+
+  it('keeps 32-bit boundaries, long decimals and subnormal hex floats', () => {
+    const { code } = roundTrip(`
+      const a = 0xffffffffu;
+      const b: i32 = -2147483648;
+      const c = 1.0000000596046447753906250001f;
+      const d = 0x8p-1077;
+      const e = 0x1.fffffffffffffp1023;
+    `);
+    expect(code).toContain('4294967295u');
+    expect(code).toContain('-(2147483648)');
+    expect(code).toContain('1.0000000596046447753906250001f');
+    expect(expr('0x8p-1077')).toEqual(literal(ir.abstractFloat, Number.MIN_VALUE));
+    expect(code).toContain('0x1.fffffffffffffp1023');
+  });
+
+  it('preserves local array annotations when materializing a shared abstract reference', () => {
+    const { code } = roundTrip(`
+      const a = array(1,2);
+      fn test() { let b: array<f32,2> = a; var c: array<u32,2> = a; const d: array<i32,2> = a; }
+    `);
+    expect(code).toContain('let b: array<f32, 2> = a;');
+    expect(code).toContain('var c: array<u32, 2> = a;');
+    expect(code).toContain('const d: array<i32, 2> = a;');
+  });
+
+  it('infers a common basis recursively for nested array elements', () => {
+    const { roots } = roundTrip('const a = array(array(1), array(2.5)); fn test(){ let b = a; }');
+    expect(roots[0]![1]).toEqual([ir.arrayKind, [ir.arrayKind, ir.abstractFloat, 1], 2]);
+  });
+
+  it('does not push an explicit integer conversion into a floating vector constructor', () => {
+    const { code } = roundTrip('const a = vec2i(vec2(1.5,2.5));');
+    expect(code).toContain('vec2i(vec2(1.5, 2.5))');
+  });
+
+  it('keeps inferred private initializers stable when the printed type becomes explicit', () => {
+    roundTrip('var<private> a = 2 / 3; var<private> b = vec2(1) + vec2(2.);');
+  });
+
   it('round-trips diagnostics, aliases, expression-sized arrays and external values', () => {
     const module = parseWgsl(`
       requires pointer_composite_access;

@@ -43,6 +43,16 @@ export interface GlslManifest {
    * turn `gl_FragCoord` (bottom-up) into WGSL's `position` (top-down)
    */
   readonly targetHeightName?: string | undefined;
+  /**
+   * A `uint` uniform added to `gl_InstanceID` for the `instance_index` builtin, which WebGPU
+   * counts from the first instance of a draw, and WebGL 2 from 0
+   */
+  readonly instanceBaseName?: string | undefined;
+  /**
+   * An `int` uniform added to `gl_VertexID` for the `vertex_index` builtin, which WebGPU offsets
+   * by the base vertex of an indexed draw, and WebGL 2 doesn't
+   */
+  readonly vertexBaseName?: string | undefined;
 }
 
 export interface StageIO {
@@ -51,7 +61,8 @@ export interface StageIO {
   readonly type: wgsir.TypeNode;
   /**
    * The member of the entry function's input or output struct, which is also the key of the
-   * color attachment in `withColorAttachment({ [key]: ... })`. Absent for a single value.
+   * vertex attribute in `attribs: { [key]: ... }`, or of the color attachment in
+   * `withColorAttachment({ [key]: ... })`. Absent for a single value.
    */
   readonly key?: string | undefined;
 }
@@ -121,6 +132,8 @@ export function flattenGlslStages(
       fragmentOutputs: lowering.fragmentOutputs,
       hasFlatVaryings: lowering.hasFlatVaryings,
       targetHeightName: lowering.targetHeightName,
+      instanceBaseName: lowering.instanceBaseName,
+      vertexBaseName: lowering.vertexBaseName,
     },
   };
 }
@@ -137,11 +150,8 @@ function attributeOf<K extends number>(
 }
 
 const builtinInputs: Record<Stage, Record<string, string>> = {
-  vertex: {
-    vertex_index: 'uint(gl_VertexID)',
-    // WebGL 2 has no base instance, so this matches WGSL as long as the first instance is 0
-    instance_index: 'uint(gl_InstanceID)',
-  },
+  // vertex_index and instance_index are offset by uniforms, see StageLowering.#input
+  vertex: {},
   fragment: {
     // position is flipped to be top-down, see StageLowering.#input
     front_facing: 'gl_FrontFacing',
@@ -166,6 +176,8 @@ class StageLowering {
   readonly fragmentOutputs: StageIO[] = [];
   hasFlatVaryings = false;
   targetHeightName: string | undefined;
+  instanceBaseName: string | undefined;
+  vertexBaseName: string | undefined;
 
   readonly #fl: GlslFlattener;
   /**
@@ -228,7 +240,13 @@ class StageLowering {
   }
 
   /** The value passed to the entry function for one of its parameters */
-  #input(stage: Stage, type: wgsir.TypeNode, attributes: readonly wgsir.AttributeNode[], hint = 'in'): string {
+  #input(
+    stage: Stage,
+    type: wgsir.TypeNode,
+    attributes: readonly wgsir.AttributeNode[],
+    hint = 'in',
+    key: string | undefined = undefined,
+  ): string {
     const fl = this.#fl;
     const builtin = attributeOf(attributes, wgsir.builtinKind);
     if (builtin !== undefined && stage === 'fragment' && builtin[1] === 'position') {
@@ -238,6 +256,22 @@ class StageLowering {
       );
       this.targetHeightName = height;
       return `vec4(gl_FragCoord.x, (${height} - gl_FragCoord.y), gl_FragCoord.zw)`;
+    }
+    if (builtin !== undefined && stage === 'vertex' && builtin[1] === 'instance_index') {
+      // WebGL 2 has no base instance, the root sets the first instance of each draw
+      const base = fl.nameOf(
+        fl.helper('instanceBase', () => new Helper('instanceBase', (name) => `uniform uint ${name};`)),
+      );
+      this.instanceBaseName = base;
+      return `(uint(gl_InstanceID) + ${base})`;
+    }
+    if (builtin !== undefined && stage === 'vertex' && builtin[1] === 'vertex_index') {
+      // `gl_VertexID` is the index read from the index buffer, without the base vertex
+      const base = fl.nameOf(
+        fl.helper('vertexBase', () => new Helper('vertexBase', (name) => `uniform int ${name};`)),
+      );
+      this.vertexBaseName = base;
+      return `uint((gl_VertexID + ${base}))`;
     }
     if (builtin !== undefined) {
       const input = builtinInputs[stage][builtin[1]];
@@ -253,7 +287,7 @@ class StageLowering {
       if (stage === 'vertex') {
         const name = fl.reserveGlobal(`_in_${hint}`);
         fl.nameOf(new Helper(name, () => `layout(location=${index}) in ${fl.declarator(type, name)};`, name));
-        this.vertexInputs.push({ location: index, name, type });
+        this.vertexInputs.push({ location: index, name, type, key });
         return name;
       }
       return this.#varying(stage, index, type, attributes, hint);
@@ -266,7 +300,7 @@ class StageLowering {
       throw new Error(`Internal error, an entry function input without a location or a builtin.`);
     }
     const members = struct[2].map(([name, memberType, memberAttributes]) =>
-      this.#input(stage, memberType, memberAttributes, name),
+      this.#input(stage, memberType, memberAttributes, name, name),
     );
     return `${fl.typeName(type)}(${members.join(', ')})`;
   }

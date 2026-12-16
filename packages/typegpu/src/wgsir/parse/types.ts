@@ -85,6 +85,10 @@ export function convert(expr: ir.Expr, to: Type): ir.Expr {
 }
 
 function shared(a: Type, b: Type): Type {
+  if (array(a) && array(b)) {
+    const element = changeBasis(a[1], shared(basis(a[1]), basis(b[1])));
+    return [a[0], element, a[2]] as Type;
+  }
   return a === ir.voidType || a === ir.abstractInt || (a === ir.abstractFloat && ir.isScalarType(b))
     ? b
     : a;

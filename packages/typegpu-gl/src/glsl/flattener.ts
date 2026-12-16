@@ -613,7 +613,10 @@ export class GlslFlattener {
       case wgsir.globalVarKind:
         return this.#globalVar(decl, name);
       case wgsir.globalConstKind: {
-        const type = isAbstract(decl[1]) ? withScalar(decl[1], decl[1] === wgsir.abstractFloat ? wgsir.f32 : wgsir.i32) : decl[1];
+        const base = wgsir.isVectorType(decl[1]) ? decl[1][1] : decl[1];
+        const type = isAbstract(decl[1])
+          ? withScalar(decl[1], base === wgsir.abstractInt ? wgsir.i32 : wgsir.f32)
+          : decl[1];
         return `const ${this.declarator(type, name)} = ${this.expr(decl[3], type)};`;
       }
       case wgsir.overrideKind:
@@ -1092,13 +1095,14 @@ export class GlslFlattener {
     switch (expr[0]) {
       case wgsir.literalKind: {
         const type = expr[1];
+        const value = wgsir.literalValue(expr);
         if (expected !== undefined && isAbstract(type)) {
           const scalar = wgsir.getScalarBasis(expected);
           if (scalar !== undefined) {
-            return literal(scalar, expr[2]);
+            return literal(scalar, value);
           }
         }
-        return literal(type, expr[2]);
+        return literal(type, value);
       }
 
       case wgsir.constructKind:

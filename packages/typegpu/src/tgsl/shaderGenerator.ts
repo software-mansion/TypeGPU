@@ -49,7 +49,7 @@ export interface VariableDefinitionOptions {
   readonly dataType: BaseData;
   readonly init: Snippet | undefined;
   readonly group?: wgsir.GroupAttributeNode | undefined;
-  readonly binding?: number | undefined;
+  readonly binding?: number | wgsir.BindingAttributeNode | undefined;
 }
 
 export interface ResolvedStatement {

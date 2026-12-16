@@ -9,6 +9,7 @@ export const columns = (m: ir.MatrixTypeNode) => 2 + Math.floor((m[0] - ir.mat2x
 export const rows = (m: ir.MatrixTypeNode) => 2 + ((m[0] - ir.mat2x2Kind) % 3);
 
 export function basis(t: ir.TypeNode, expected?: Scalar): Scalar {
+  if ((ir.isVectorType(t) || ir.isMatrixType(t)) && t[1] !== undefined) t = t[1];
   if (t === ir.abstractInt) return expected ?? ir.i32;
   if (t === ir.abstractFloat) return expected === ir.f16 ? ir.f16 : ir.f32;
   return ir.getScalarBasis(t) ?? expected ?? ir.f32;

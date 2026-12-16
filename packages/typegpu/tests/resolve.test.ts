@@ -464,6 +464,80 @@ describe('tgpu resolve - nesting', () => {
       }foo"
     `);
   });
+
+  it('numbers the bind groups of a nested resolve that reuses functions of the outer one', () => {
+    const layout = tgpu.bindGroupLayout({ x: { uniform: d.u32 } });
+    const readX = () => {
+      'use gpu';
+      return layout.$.x;
+    };
+    const names = tgpu['~unstable'].namespace();
+
+    let nested = '';
+    const nest = tgpu.comptime(() => {
+      nested = tgpu.resolve([readX], { names });
+    });
+    const outer = () => {
+      'use gpu';
+      const x = readX();
+      nest();
+      return x;
+    };
+
+    const code = tgpu.resolve([outer], { names });
+    expect(nested).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> x: u32;
+
+      fn readX() -> u32 {
+        return x;
+      }"
+    `);
+    expect(code).toMatchInlineSnapshot(`
+      "fn outer() -> u32 {
+        let x_1 = readX();
+        return x_1;
+      }"
+    `);
+  });
+
+  it('numbers the automatic bind group of a nested resolve that reuses functions of the outer one', ({
+    root,
+  }) => {
+    const value = root.createUniform(d.u32);
+    const readValue = () => {
+      'use gpu';
+      return value.$;
+    };
+    const names = tgpu['~unstable'].namespace();
+
+    let nested: ReturnType<typeof tgpu.resolveWithContext> | undefined;
+    const nest = tgpu.comptime(() => {
+      nested = tgpu.resolveWithContext([readValue], { names });
+    });
+    const outer = () => {
+      'use gpu';
+      const x = readValue();
+      nest();
+      return x;
+    };
+
+    const result = tgpu.resolveWithContext([outer], { names });
+    expect(nested?.code).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> value: u32;
+
+      fn readValue() -> u32 {
+        return value;
+      }"
+    `);
+    expect(nested?.catchall?.[1].layout.entries).toStrictEqual({ 0: { uniform: d.u32 } });
+    expect(result.code).toMatchInlineSnapshot(`
+      "fn outer() -> u32 {
+        let x = readValue();
+        return x;
+      }"
+    `);
+    expect(result.catchall?.[1].layout.entries).toStrictEqual({ 0: { uniform: d.u32 } });
+  });
 });
 
 describe('tgpu resolveWithContext', () => {
@@ -915,6 +989,78 @@ describe('tgpu resolveWithContext declarations', () => {
     expect(first.declarations.map((decl) => decl.name)).toEqual(['Boid', 'getX']);
     // Boid is memoized in the namespace, so it is neither re-emitted nor re-reported.
     expect(second.declarations.map((decl) => decl.name)).toEqual(['getY']);
+  });
+
+  it('numbers bind groups per resolution when functions are reused from a shared namespace', () => {
+    const layoutA = tgpu.bindGroupLayout({ x: { uniform: d.u32 } });
+    const layoutB = tgpu.bindGroupLayout({ z: { uniform: d.u32 } });
+    const readA = () => {
+      'use gpu';
+      return layoutA.$.x;
+    };
+    const readB = () => {
+      'use gpu';
+      return layoutB.$.z + readA();
+    };
+    const names = tgpu['~unstable'].namespace();
+
+    // Generates (and caches) `readA` without emitting it
+    tgpu['~unstable'].resolveToIR([readA], { names });
+    const result = tgpu.resolveWithContext([readB], { names });
+
+    expect(result.code).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> x: u32;
+
+      fn readA() -> u32 {
+        return x;
+      }
+
+      @group(1) @binding(0) var<uniform> z: u32;
+
+      fn readB() -> u32 {
+        return (z + readA());
+      }"
+    `);
+    expect(result.usedBindGroupLayouts).toHaveLength(2);
+    expect(result.usedBindGroupLayouts[0]).toBe(layoutA);
+    expect(result.usedBindGroupLayouts[1]).toBe(layoutB);
+  });
+
+  it('numbers fixed bindings per resolution when functions are reused from a shared namespace', ({
+    root,
+  }) => {
+    const first = root.createUniform(d.u32);
+    const second = root.createUniform(d.f32);
+    const readFirst = () => {
+      'use gpu';
+      return first.$;
+    };
+    const readBoth = () => {
+      'use gpu';
+      return second.$ + d.f32(readFirst());
+    };
+    const names = tgpu['~unstable'].namespace();
+
+    tgpu['~unstable'].resolveToIR([readFirst], { names });
+    const result = tgpu.resolveWithContext([readBoth], { names });
+
+    expect(result.code).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<uniform> first: u32;
+
+      fn readFirst() -> u32 {
+        return first;
+      }
+
+      @group(0) @binding(1) var<uniform> second: f32;
+
+      fn readBoth() -> f32 {
+        return (second + f32(readFirst()));
+      }"
+    `);
+    expect(result.catchall?.[1].layout.entries).toStrictEqual({
+      0: { uniform: d.u32 },
+      1: { uniform: d.f32 },
+    });
   });
 
   it('applies bind group indices to declaration code', () => {

@@ -21,7 +21,8 @@ Read `src/wgsir/index.ts`, every kind has a comment with an example. The essenti
 - Expressions are `[kind, type, ...operands]`. The type node is always at index 1 (`typeOf(expr)`).
 - **References are node identity.** A use of a local variable, parameter, global variable or constant is the declaration node itself in expression position. A call's callee is the function's declaration node. A struct type is the struct's node. Nobody but the flattener deals with names. `nameHint`s are suggestions.
 - A module (`Module`) is only its roots. Declarations are discovered by following references, so there is no `addDeclaration`.
-- Nodes are mutable while generation runs (they're plain arrays, the `readonly` in the types is for consumers). Two things are patched in place: a `letKind` local becomes `varKind` when it turns out to be modified and a `[groupKind, -1]` attribute gets its index once all bind group layouts are known.
+- Nodes are mutable while generation runs (they're plain arrays, the `readonly` in the types is for consumers). A `letKind` local is patched in place into a `varKind` when it turns out to be modified.
+- Bind group numbers belong to a module, not to the declarations in it (declarations are cached in a namespace and can end up in modules of several resolutions). Variables of a bind group layout share one `[groupKind, -1]` node per layout, automatic bindings get `[groupKind, -1]`/`[bindingKind, -1]` nodes, and `Module.bindings` maps those nodes to the module's indices. Resolution collects the layouts and automatic bindings a module uses through probes (`layoutUseProbe`, `bindingUseProbe`), since probes are replayed when a cached item is reused.
 
 ## Snippets
 

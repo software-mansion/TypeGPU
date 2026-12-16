@@ -552,6 +552,15 @@ export type LiteralNode = readonly [
   value: number | boolean,
   wgsl?: string,
 ];
+
+/** Targets doing arithmetic through JS numbers mustn't silently round a parsed integer. */
+export function literalValue(node: LiteralNode): number | boolean {
+  if (node[1] === abstractInt && node[3] !== undefined) {
+    throw new Error(`AbstractInt '${node[3]}' exceeds the safe integer range for this target`);
+  }
+  return node[2];
+}
+
 export type ConstructNode = readonly [typeof constructKind, type: TypeNode, args: readonly Expr[]];
 export type UnaryNode = readonly [
   typeof unaryKind,
