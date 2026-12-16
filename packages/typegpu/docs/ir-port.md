@@ -46,6 +46,20 @@ A resolved item is memoized in the namespace (per slot values) and returned as i
 
 Nested resolutions claim nothing. A resolution that starts while another one of the same linker (or namespace) is generating runs to completion and commits its names first. The outer one then finds those declarations named and doesn't emit them again. A linker records them as roots of the outer request (the row above), since the outer code may spell out a name it asked for. A namespace doesn't, so text that pastes the output of a nested resolve gets its declarations wherever it was pasted.
 
+### What a linker adds
+
+A linker (`unstable_linker`, `core/resolve/link.ts`) is the same name table and item cache as a namespace, with these rules on top. A namespace keeps none of them.
+
+- **A request is a transaction.** `describe` generates and flattens against an overlay of the name table. Names, target data (`FlattenState.targetData`) and records are committed only when the request succeeds. A failed request leaves the linker as it was.
+- **Requirements are read off declarations.** The linker keeps no requirement set per request. Bind group layouts, catch-all bindings, the immediate and log uses of an output are computed from the declarations in its closure (group and binding attributes, the linker's declaration maps for immediates and logs). A record reached from two requests therefore reports the same requirements in both.
+- **Includes are dependencies.** Roots reported while an item is generated (the row above, and `tgpu.declare`) are stored for the declaration being generated (`includedWith` in `moduleRoots.ts`) and listed in its record's `deps`. An output that contains the record contains what it pasted.
+- **A specialization committed by a nested request is reused.** `_getOrInstantiate` checks the cache again after generating, since a nested `describe` of the same item can commit it first.
+- **Numbers are fixed at first commit.** Group and binding numbers live in one `BindingTable` per linker (`bindingTable.ts`). With `groupsPer: 'link'` (the default) every layout gets its own index. With `groupsPer: 'item'` a layout is numbered apart only from layouts some item uses together, and an output that mixes two layouts with one index throws. A pin (`$idx`) that moves an already numbered layout throws.
+- **Only reachable variables are numbered.** The numbering callback gets the unnumbered module and walks it from the roots, stopping at committed declarations, so a binding that generation probed and then dropped takes no number.
+- **The catch-all group is per output.** `output()` builds a group from the automatic bindings its declarations use, at the link-wide binding numbers, with `null` for the ones it skips.
+- **Names in text are reserved.** Literal declaration names in templates and in `tgpu.declare` text are reserved before naming, by the rules of the target language. `reservedNames` adds names of the host (Three's).
+- **One root, one target, one set of enables per linker.** The root is checked after generation, including resources captured by closures. Targets that lower raw code (`lowerRaw`) are rejected.
+
 ### Where results are memoized, and what a reuse has to bring back
 
 Every place that hands out a result computed earlier has to replay (or be keyed by) every effect its computation had. Columns are effects, `-` means the computation can't have it.
@@ -53,7 +67,7 @@ Every place that hands out a result computed earlier has to replay (or be keyed 
 | Memoized | Key | Probes (layouts, bindings, immediate, logs, roots, schema reads) | Slots, stage, language, extensions, varying locations | Log generator |
 | --- | --- | --- | --- | --- |
 | Items (`memoizedResolves`) | item, slot values | replayed (`#reportAll`) | key | partition (`loggingResolves`) |
-| Lazies (`memoizedLazy`) | lazy, slot values | - (a lazy computes in normal mode, what it resolves goes through items) | key | - |
+| Lazies (`memoizedLazy`) | lazy, slot values | collected while it computes and replayed on a hit (a lazy can call a nested `describe`, which reports roots) | key | - |
 | Comptime results | not memoized, runs on every call | goes to the item calling it | same | same |
 | Shell-less repository | function, argument types | - (creating the shell-less function generates nothing, it's resolved as an item) | - | - |
 | Schema nodes (`$cachedNode`) | schema, global | `schemaReadProbe` from the getter, name hints refreshed in `generate` | - (language independent) | - |

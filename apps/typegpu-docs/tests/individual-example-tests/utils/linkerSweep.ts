@@ -669,23 +669,27 @@ export function runSweep(
       const outputs = linkerOutputs.map((out) => out.code);
       const seen4 = new Map<string, string>();
       outputs.forEach((code, index) => {
+        const pipe = pipes[index];
+        if (!pipe) {
+          return;
+        }
         modules.push({ key: `c4:${index}`, code });
         const problems: string[] = [];
         problems.push(...layoutProblems(linkerOutputs[index] as never));
         dump.pipelineLayouts.push({
           key: `c4:${index}`,
-          kind: pipes[index]?.kind as Kind,
+          kind: pipe.kind,
           layouts: layoutDescriptors(
             (linkerOutputs[index] as { usedBindGroupLayouts: unknown[] }).usedBindGroupLayouts,
           ),
         });
         const ownLimits = limitProblems(
-          (pipes[index]?.own as OwnResolution).usedBindGroupLayouts,
-          pipes[index]?.kind as Kind,
+          (pipe.own as OwnResolution).usedBindGroupLayouts,
+          pipe.kind,
         );
         for (const p of limitProblems(
           (linkerOutputs[index] as { usedBindGroupLayouts: unknown[] }).usedBindGroupLayouts,
-          pipes[index]?.kind as Kind,
+          pipe.kind,
         )) {
           if (!ownLimits.includes(p)) problems.push(`limits: ${p}`);
         }
