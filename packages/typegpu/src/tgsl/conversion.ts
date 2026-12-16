@@ -322,9 +322,11 @@ function uniqueUndecorated(types: readonly BaseData[]): BaseData[] {
 }
 
 /**
- * Operators and calls mostly convert one or two values, with no or a single target type. Those
- * conversions only depend on the types involved, so they're computed once per combination
- * (`null` caches "no conversion"). The results are shared, callers must not modify them.
+ * Operators and calls mostly convert one or two values, to a single target type or to one of a
+ * fixed list of them. Those conversions only depend on the types involved, so they're computed once
+ * per combination (`null` caches "no conversion"). A list of targets is keyed by identity, which
+ * pays off for the module-level lists that std functions and index access restrict to. The results
+ * are shared, callers must not modify them.
  */
 const conversionCache = new WeakMap<
   BaseData,
@@ -338,7 +340,12 @@ function getCachedConversion(
 ): ConversionResult | undefined {
   const first = types[0] as BaseData;
   const second = types[1] ?? noType;
-  const target = targetTypes ? (targetTypes[0] as BaseData) : noType;
+  const target =
+    targetTypes === undefined
+      ? noType
+      : targetTypes.length === 1
+        ? (targetTypes[0] as BaseData)
+        : targetTypes;
 
   let bySecond = conversionCache.get(first);
   if (!bySecond) {
@@ -364,7 +371,7 @@ export function getBestConversion(
 ): ConversionResult | undefined {
   if (types.length === 0) return undefined;
 
-  if (types.length <= 2 && (targetTypes === undefined || targetTypes.length === 1)) {
+  if (types.length <= 2) {
     return getCachedConversion(types, targetTypes);
   }
   return computeBestConversion(types, targetTypes);

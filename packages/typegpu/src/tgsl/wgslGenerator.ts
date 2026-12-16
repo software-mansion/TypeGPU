@@ -93,6 +93,8 @@ const binaryRelationalOpToStdMap: Record<string, string> = {
 };
 
 const bitShiftOps: string[] = ['<<', '>>', '<<=', '>>=', '>>>', '>>>='];
+// One list for every index access, so its conversions are cached (see `getBestConversion`)
+const indexTypes = [u32, i32];
 
 const OP_MAP = {
   //
@@ -797,7 +799,7 @@ export class WgslGenerator implements ShaderGenerator {
       const target = this._expression(targetNode);
       const inProperty = this._expression(propertyNode);
       const property =
-        convertToCommonType(this.ctx, [inProperty], [u32, i32], /* verbose */ false)?.[0] ??
+        convertToCommonType(this.ctx, [inProperty], indexTypes, /* verbose */ false)?.[0] ??
         inProperty;
 
       const accessed = accessIndex(target, property);
