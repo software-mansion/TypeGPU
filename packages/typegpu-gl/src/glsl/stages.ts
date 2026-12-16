@@ -13,7 +13,13 @@ import {
   type TextureInfo,
   type UniformInfo,
 } from './flattener.ts';
-import { lowerReadonlyStorage, type ArrayLengthInfo, type DataTextureInfo } from './storageTextures.ts';
+import { analyzeMapKernel, lowerMapKernel, type MapKernel } from './mapKernel.ts';
+import {
+  DATA_TEXTURE_WIDTH,
+  lowerReadonlyStorage,
+  type ArrayLengthInfo,
+  type DataTextureInfo,
+} from './storageTextures.ts';
 
 /** Prepended to both stages. Precision of samplers is spelled out where they're declared. */
 export const GLSL_HEADER = `#version 300 es
@@ -125,7 +131,10 @@ export function flattenGlslStages(
     } else if (fn[5].includes(wgsir.fragment)) {
       fragment = lowering.stage(root, fn, 'fragment');
     } else if (fn[5].includes(wgsir.compute)) {
-      unsupported('compute shaders', 'WebGL 2 only has vertex and fragment shaders');
+      unsupported(
+        'compute shaders in render pipelines',
+        'WebGL 2 only has vertex and fragment shaders, map-style compute pipelines are run separately',
+      );
     }
   }
 
@@ -391,4 +400,79 @@ class StageLowering {
     }
     return interpolate?.[2] === 'centroid' ? 'centroid ' : '';
   }
+}
+
+export interface GlslMapKernel {
+  readonly vertex: string;
+  readonly fragment: string;
+  readonly manifest: GlslManifest;
+  readonly kernel: MapKernel;
+  /** Stands for what the written buffer held before the dispatch, see `lowerMapKernel` */
+  readonly previous: wgsir.GlobalVarDecl;
+  /** The `u32` uniform with the number of invocations */
+  readonly invocationCountName: string | undefined;
+}
+
+/** A triangle that covers the target, without vertex attributes */
+const FULLSCREEN_VERTEX = `${GLSL_HEADER}void main() {
+  gl_Position = vec4(float((gl_VertexID & 1) << 2) - 1.0, float((gl_VertexID & 2) << 1) - 1.0, 0.0, 1.0);
+}`;
+
+/**
+ * Flattens a compute entry function that only writes the element of a storage buffer at its own
+ * invocation index (see `analyzeMapKernel`) into a fragment pass. Each fragment computes one
+ * texel of the written buffer's data texture (16 bytes of it), and writes it to an RGBA32UI
+ * target laid out like the data texture, which then becomes the buffer's data texture.
+ */
+export function flattenGlslMapKernel(
+  input: wgsir.Module,
+  state: FlattenState = createFlattenState('strict'),
+): GlslMapKernel {
+  const fl = new GlslFlattener(state, ['main']);
+  let entry: wgsir.FnDecl | undefined;
+  for (const root of input.roots) {
+    const fn = root[0] === wgsir.rawDeclKind ? fl.lowerDecl(root) : root;
+    if (fn[0] === wgsir.fnKind && fn[5].includes(wgsir.compute)) {
+      entry = fn;
+    }
+  }
+  if (entry === undefined) {
+    throw new Error('Internal error, a compute pipeline without a compute entry function.');
+  }
+  const kernel = analyzeMapKernel(entry);
+  const lowered = lowerMapKernel(input, kernel);
+  const { module, dataTextures, arrayLengths } = lowerReadonlyStorage(lowered.module);
+
+  const output = fl.beginOutput();
+  const main = module.roots[0] as wgsir.GlobalDecl;
+  const helper = new Helper(
+    'main',
+    () => {
+      const mapMain = fl.nameOf(main);
+      const color = fl.reserveGlobal('_texel');
+      fl.nameOf(new Helper(color, () => `layout(location=0) out uvec4 ${color};`, color));
+      const shift = Math.log2(DATA_TEXTURE_WIDTH);
+      return `void main() {\n  ${color} = ${mapMain}(((uint(gl_FragCoord.y) << ${shift}u) + uint(gl_FragCoord.x)));\n}`;
+    },
+    'main',
+  );
+  fl.nameOf(helper);
+  const invocationCountName = fl.uniforms.find((u) => u.node === lowered.invocationCount)?.name;
+
+  return {
+    vertex: FULLSCREEN_VERTEX,
+    fragment: `${GLSL_HEADER}${output.declarations.map((decl) => decl.code).join('\n\n')}`,
+    manifest: {
+      uniforms: fl.uniforms,
+      textures: [...fl.textures.values()],
+      vertexInputs: [],
+      fragmentOutputs: [],
+      hasFlatVaryings: false,
+      dataTextures,
+      arrayLengths,
+    },
+    kernel,
+    previous: lowered.previous,
+    invocationCountName,
+  };
 }

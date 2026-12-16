@@ -1293,7 +1293,7 @@ function randomNamingCase(seed: number) {
   // instead of scanned (and back)
   const maxStatements = seed % 4 === 3 ? 300 : seed % 2 === 1 ? 40 : 6;
   let budget = seed % 4 === 3 ? 1000 : 300;
-  const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)] as T;
+  const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)] as T;
   const hints = ['x', 'x', 'x', 'x_1', 'x_2', 'y', 'y', 'v', 'sin', 'loop', 'x_1_1'];
 
   let nextId = 0;
@@ -1410,7 +1410,7 @@ function randomNamingCase(seed: number) {
       } else if (stmt[0] === W.exprStmtKind) {
         nameOf((stmt[1] as W.CallNode)[2] as W.FnDecl);
       } else if (stmt[0] === W.letKind) {
-        const init = stmt[3] as W.Expr;
+        const init = stmt[3];
         const key = `L${localIds.get(stmt)}`;
         if (init[0] === W.globalConstKind) {
           // References to globals are deferred, the local is named first
@@ -1424,7 +1424,7 @@ function randomNamingCase(seed: number) {
     }
   };
   for (const module of modules) {
-    for (const root of module) nameOf(root as W.FnDecl | W.GlobalConstDecl);
+    for (const root of module) nameOf(root);
   }
 
   return { modules, expected, maxOpen };
@@ -1454,7 +1454,10 @@ function namesInCode(code: string): Map<string, string> {
     }
     match = /^\s*\/\/ (L\d+)$/.exec(line);
     if (match) {
-      names.set(match[1] as string, (/let (\S+) =/.exec(lines[i + 1] as string) as RegExpExecArray)[1] as string);
+      names.set(
+        match[1] as string,
+        (/let (\S+) =/.exec(lines[i + 1] as string) as RegExpExecArray)[1] as string,
+      );
     }
   }
   return names;
@@ -1500,9 +1503,17 @@ describe('flattenWgsl (robustness)', () => {
     it('leave nothing behind in the naming state', () => {
       const state = createFlattenState('strict');
       const A = globalConst(W.i32, 'A', i32(1));
-      const broken = fn('f', [], [[W.returnKind, A], [W.returnKind, lit(W.f32, Infinity)]], {
-        returnType: W.i32,
-      });
+      const broken = fn(
+        'f',
+        [],
+        [
+          [W.returnKind, A],
+          [W.returnKind, lit(W.f32, Infinity)],
+        ],
+        {
+          returnType: W.i32,
+        },
+      );
       expect(() => flatten([A, broken], state)).toThrow(/Finite Math Assumption/);
       expect([...state.takenGlobalNames]).toStrictEqual([]);
       expect(state.names.has(A)).toBe(false);
@@ -1525,9 +1536,17 @@ describe('flattenWgsl (robustness)', () => {
       const A = globalConst(W.i32, 'A', i32(1));
       flatten([A], state);
       const B = globalConst(W.i32, 'B', i32(2));
-      const broken = fn('f', [], [[W.returnKind, B], [W.returnKind, lit(W.f32, NaN)]], {
-        returnType: W.i32,
-      });
+      const broken = fn(
+        'f',
+        [],
+        [
+          [W.returnKind, B],
+          [W.returnKind, lit(W.f32, NaN)],
+        ],
+        {
+          returnType: W.i32,
+        },
+      );
       expect(() => flatten([broken], state)).toThrow(/Finite Math Assumption/);
       expect([...state.takenGlobalNames]).toStrictEqual(['A']);
       expect(state.names.get(A)).toBe('A');
@@ -1580,9 +1599,7 @@ describe('flattenWgsl (robustness)', () => {
       expect(emit([W.unaryKind, W.i32, '~', bare('+', i32(1), i32(2))])).toBe('~(1i + 2i)');
       expect(emit([W.swizzleKind, W.i32, bare('+', i32(1), i32(2)), 'x'])).toBe('(1i + 2i).x');
       expect(emit([W.memberKind, W.i32, neg(i32(1)), 'x'])).toBe('(-1i).x');
-      expect(emit([W.indexKind, W.i32, bare('+', i32(1), i32(2)), i32(0)])).toBe(
-        '(1i + 2i)[0i]',
-      );
+      expect(emit([W.indexKind, W.i32, bare('+', i32(1), i32(2)), i32(0)])).toBe('(1i + 2i)[0i]');
       expect(emit([W.derefKind, W.i32, bare('+', i32(1), i32(2))])).toBe('(*(1i + 2i))');
     });
 
@@ -1605,12 +1622,19 @@ describe('flattenWgsl (robustness)', () => {
       const sum = bare('+', x, i32(1));
       expect(
         flatten([
-          fn('f', [], [
-            x,
-            assign(x, sum),
-            [W.exprStmtKind, [W.builtinCallKind, W.voidType, 'g', [sum, [W.indexKind, W.i32, x, sum]]]],
-            [W.forKind, undefined, bare('<', x, i32(4)), undefined, block()],
-          ]),
+          fn(
+            'f',
+            [],
+            [
+              x,
+              assign(x, sum),
+              [
+                W.exprStmtKind,
+                [W.builtinCallKind, W.voidType, 'g', [sum, [W.indexKind, W.i32, x, sum]]],
+              ],
+              [W.forKind, undefined, bare('<', x, i32(4)), undefined, block()],
+            ],
+          ),
         ]),
       ).toMatchInlineSnapshot(`
         "fn f() {
@@ -1642,7 +1666,8 @@ describe('flattenWgsl (robustness)', () => {
     });
 
     it('names and emits declarations in a chain in the same order as recursion would', () => {
-      const helper = (name: string) => fn(name, [], [[W.returnKind, i32(0)]], { returnType: W.i32 });
+      const helper = (name: string) =>
+        fn(name, [], [[W.returnKind, i32(0)]], { returnType: W.i32 });
       const k = globalConst(W.i32, 'k', i32(1));
       // max(max(...max(h0(), k)..., k), h_n()) with the global deferred in every link
       let chain: W.Expr = [W.callKind, W.i32, helper('h'), []];
@@ -1665,6 +1690,5 @@ describe('flattenWgsl (robustness)', () => {
         'main',
       ]);
     });
-  });
   });
 });

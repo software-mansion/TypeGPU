@@ -1269,11 +1269,12 @@ class WgslFlattener {
       }
 
       case wgsir.addressOfKind: {
-        const operand = this.expr(expr[2], needsParens(expr[2], PREFIX, false));
-        // `&` before `&x` would make the `&&` token
-        return expr[3] === true && !parens && operand.charCodeAt(0) !== 38 /* & */
-          ? `&${operand}`
-          : `(&${operand})`;
+        let operand = this.expr(expr[2], needsParens(expr[2], PREFIX, false));
+        if (operand.charCodeAt(0) === 38 /* & */) {
+          // `&` before `&x` would make the `&&` token
+          operand = `(${operand})`;
+        }
+        return expr[3] === true && !parens ? `&${operand}` : `(&${operand})`;
       }
 
       case wgsir.derefKind:

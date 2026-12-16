@@ -60,14 +60,18 @@ export function isDataTexture(decl: wgsir.Expr): boolean {
 
 type Node = unknown;
 
-/** Every read-only storage buffer the module reaches */
+/**
+ * Every storage buffer the module reaches. Shaders WebGL runs can't write to them (map-style
+ * compute kernels write through their own lowering, see `mapKernel.ts`), so mutable ones are
+ * read-only here too, and writes are rejected.
+ */
 function findReadonlyStorage(module: wgsir.Module): Set<wgsir.GlobalVarDecl> {
   const found = new Set<wgsir.GlobalVarDecl>();
   const seen = new Set<object>();
   const visit = (node: Node) => {
     if (!Array.isArray(node) || seen.has(node)) return;
     seen.add(node);
-    if (node[0] === wgsir.globalVarKind && node[3] === 'storage' && (node[4] ?? 'read') === 'read') {
+    if (node[0] === wgsir.globalVarKind && node[3] === 'storage') {
       found.add(node as unknown as wgsir.GlobalVarDecl);
     }
     for (const child of node) visit(child);
@@ -214,6 +218,18 @@ class StorageLowering {
         }
         const place = this.#place(node as wgsir.Expr);
         return place === undefined ? undefined : this.#load(place);
+      }
+      case wgsir.assignKind:
+      case wgsir.incrementKind:
+      case wgsir.decrementKind: {
+        const target = (node[0] === wgsir.assignKind ? node[2] : node[1]) as wgsir.Expr | undefined;
+        if (target !== undefined && this.#place(target) !== undefined) {
+          return unsupported(
+            'writing to storage buffers outside of map-style compute pipelines',
+            'WebGL 2 shaders can only write their outputs',
+          );
+        }
+        return undefined;
       }
       case wgsir.builtinCallKind:
         if (node[2] === 'arrayLength') {

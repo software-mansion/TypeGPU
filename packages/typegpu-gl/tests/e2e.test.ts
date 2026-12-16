@@ -1372,7 +1372,7 @@ describe('read-only storage buffers', () => {
       vertex: fullscreen,
       fragment: ({ $position }) => {
         'use gpu';
-        const p = particles.$[start.$ + d.u32($position.x)];
+        const p = particles.$[start.$ + d.u32($position.x)] as d.Infer<typeof Particle>;
         // Read through an implicit pointer, a whole matrix, and members of an indexed element
         return d.vec4f(p.pos.z + p.vel.y, d.f32(p.id - 3_999_990_000), d.f32(p.charge), p.frame.columns[1].y);
       },
@@ -1439,7 +1439,7 @@ describe('read-only storage buffers', () => {
       vertex: fullscreen,
       fragment: ({ $position }) => {
         'use gpu';
-        return d.vec4f(values.$[d.u32($position.x)]);
+        return d.vec4f(values.$[d.u32($position.x)] as d.v4i);
       },
     });
     const targets = [0, 1].map(() => root.createTexture({ size: [2, 1], format: 'rgba32float' }).$usage('render'));

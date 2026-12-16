@@ -18,12 +18,11 @@ describe('TgpuRootWebGL - basic construction', () => {
 });
 
 describe('TgpuRootWebGL - unsupported operations throw', () => {
-  it('throws WebGLFallbackUnsupportedError for createMutable', ({ gl }) => {
+  it('creates mutable storage buffers, which map-style compute pipelines write', async ({ gl }) => {
     const root = initWithGL({ gl });
 
-    expect(() => root.createMutable(d.f32)).toThrowErrorMatchingInlineSnapshot(
-      `[WebGLFallbackUnsupportedError: WebGL fallback does not support 'createMutable'. Use WebGPU for full TypeGPU functionality.]`,
-    );
+    const mutable = root.createMutable(d.f32, 2);
+    expect(await mutable.read()).toBe(2);
   });
 
   it('creates read-only storage buffers, which shaders read through textures', async ({ gl }) => {

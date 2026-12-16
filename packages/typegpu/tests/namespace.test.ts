@@ -170,7 +170,10 @@ describe('tgpu.namespace', () => {
   it('forgets the names of a resolution that failed', () => {
     const A = tgpu.const(d.f32, 1).$name('A');
     const reader = tgpu
-      .fn([d.ptrStorage(d.buffer(6))], d.f32)((_bytes) => {
+      .fn(
+        [d.ptrStorage(d.buffer(6))],
+        d.f32,
+      )((_bytes) => {
         'use gpu';
         return A.$;
       })

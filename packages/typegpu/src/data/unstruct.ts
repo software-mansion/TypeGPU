@@ -2,7 +2,7 @@ import { getName, setName } from '../shared/meta.ts';
 import { $internal } from '../shared/symbols.ts';
 import type { AnyData, Unstruct } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
-import { looseMemberSchema } from './vertexFormatData.ts';
+import { looseMemberSchema } from '../shared/vertexFormat.ts';
 import { defineLazyWgsirNode, structNodeOf } from './wgsirNode.ts';
 
 // ----------

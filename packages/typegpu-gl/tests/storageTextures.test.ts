@@ -21,8 +21,8 @@ describe('read-only storage buffers as data textures', () => {
       'use gpu';
       const i = d.u32(position.x);
       // An implicit pointer into the buffer
-      const boid = boids.$[i];
-      return d.vec4f(boid.pos.x + boids.$[i + 1].vel.y, d.f32(boid.id), boids.$[0].m.columns[1].z, 1);
+      const boid = boids.$[i] as d.Infer<typeof Boid>;
+      return d.vec4f(boid.pos.x + (boids.$[i + 1] as d.Infer<typeof Boid>).vel.y, d.f32(boid.id), (boids.$[0] as d.Infer<typeof Boid>).m.columns[1].z, 1);
     });
 
     expect(resolveGlsl([fragment]).fragment).toMatchInlineSnapshot(`
@@ -75,8 +75,8 @@ describe('read-only storage buffers as data textures', () => {
     const items = root.createReadonly(d.arrayOf(Item, 0 as number));
     const fn = tgpu.fn([d.u32], d.f32)((i) => {
       'use gpu';
-      const item = Item(items.$[i]);
-      return item.m.columns[1].x + item.values[2] + d.f32(item.flag) + d.f32(std.arrayLength(items.$));
+      const item = Item(items.$[i] as d.Infer<typeof Item>);
+      return item.m.columns[1].x + (item.values[2] as number) + d.f32(item.flag) + d.f32(std.arrayLength(items.$));
     });
     const { fragment, manifest } = resolveGlsl([
       tgpu.fragmentFn({ out: d.vec4f })(() => {
@@ -146,10 +146,22 @@ describe('read-only storage buffer errors', () => {
     );
   });
 
-  it('still rejects mutable storage buffers', ({ gl }) => {
+  it('reads mutable buffers in render pipelines, and rejects writes to them', ({ gl }) => {
     const root = initWithGL({ gl });
-    expect(() => root.createMutable(d.f32)).toThrowErrorMatchingInlineSnapshot(
-      `[WebGLFallbackUnsupportedError: WebGL fallback does not support 'createMutable'. Use WebGPU for full TypeGPU functionality.]`,
+    const data = root.createMutable(d.arrayOf(d.f32, 4));
+    const reading = tgpu.fragmentFn({ out: d.vec4f })(() => {
+      'use gpu';
+      return d.vec4f(data.$[1] as number);
+    });
+    expect(resolveGlsl([reading]).fragment).toContain('return vec4(dataLoad(1u));');
+
+    const writing = tgpu.fragmentFn({ out: d.vec4f })(() => {
+      'use gpu';
+      data.$[1] = 2;
+      return d.vec4f();
+    });
+    expect(() => resolveGlsl([writing])).toThrowErrorMatchingInlineSnapshot(
+      `[WebGLFallbackUnsupportedError: WebGL fallback does not support 'writing to storage buffers outside of map-style compute pipelines' (WebGL 2 shaders can only write their outputs). Use WebGPU for full TypeGPU functionality.]`,
     );
   });
 });

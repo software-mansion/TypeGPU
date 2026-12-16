@@ -308,6 +308,100 @@ function leafSetter(type: wgsir.TypeNode, offset: number): UniformSetter {
   return (gl, location, data) => gl[method](location, new View(data, offset, size));
 }
 
+/** The buffer behind a storage variable of a shader (`buffer.as('readonly' | 'mutable')`) */
+function storageBufferOf(node: object): WebGLBufferImpl<d.AnyWgslData> | undefined {
+  const resource = resourceOf(node);
+  return resource instanceof WebGLStorageImpl ? resource.buffer : undefined;
+}
+
+/**
+ * What a program reads: uniforms (leaf by leaf), textures with their samplers, and the data
+ * textures of storage buffers. Only what the compiled program actually uses is kept, so that
+ * uniforms the GLSL compiler optimized out can be garbage collected.
+ */
+class ProgramBindings {
+  readonly #uniforms: UniformBinding[] = [];
+  readonly #textures: TextureBinding[] = [];
+
+  constructor(
+    gl: WebGL2RenderingContext,
+    program: WebGLProgram,
+    manifest: GlslManifest,
+    storageOf: (node: object) => WebGLBufferImpl<d.AnyWgslData> | undefined,
+  ) {
+    for (const info of manifest.uniforms) {
+      const uniform = resourceOf(info.node);
+      const length = manifest.arrayLengths.find((entry) => entry.uniform === info.node);
+      let data: (() => ArrayBuffer) | undefined;
+      if (uniform instanceof WebGLUniformImpl) {
+        data = () => uniform.data;
+      } else if (length !== undefined) {
+        // The element count of a runtime-sized array, from the size of the buffer
+        const buffer = storageOf(length.storage);
+        if (buffer === undefined) continue;
+        const count = new Uint32Array(1);
+        data = () => {
+          count[0] = Math.floor((buffer.arrayBuffer.byteLength - length.offset) / length.stride);
+          return count.buffer;
+        };
+      } else {
+        // Uniforms declared through bind group layouts have nothing bound to them in WebGL
+        continue;
+      }
+      for (const leaf of info.leaves) {
+        const location = gl.getUniformLocation(program, leaf.path);
+        if (location === null) continue;
+        this.#uniforms.push({ data, location, set: leafSetter(leaf.type, leaf.offset) });
+      }
+    }
+
+    for (const info of manifest.textures) {
+      const dataTexture = manifest.dataTextures.find((entry) => entry.texture === info.node);
+      if (dataTexture !== undefined) {
+        const buffer = storageOf(dataTexture.storage);
+        const location = gl.getUniformLocation(program, info.name);
+        if (buffer === undefined || location === null) continue;
+        this.#textures.push({ buffer, location });
+        continue;
+      }
+      const view = resourceOf(info.node);
+      if (!(view instanceof WebGLTextureView)) continue;
+      const location = gl.getUniformLocation(program, info.name);
+      if (location === null) continue;
+      const sampler = info.sampler && resourceOf(info.sampler);
+      this.#textures.push({
+        view,
+        sampler: sampler instanceof WebGLSamplerImpl ? sampler : undefined,
+        location,
+        flipLocation: info.flipName ? gl.getUniformLocation(program, info.flipName) : null,
+      });
+    }
+  }
+
+  /** Uploads the current values, with the program in use */
+  apply(gl: WebGL2RenderingContext): void {
+    for (const b of this.#uniforms) {
+      b.set(gl, b.location, b.data());
+    }
+    for (let unit = 0; unit < this.#textures.length; unit++) {
+      const binding = this.#textures[unit] as TextureBinding;
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      if ('buffer' in binding) {
+        binding.buffer.bindDataTexture();
+        gl.bindSampler(unit, null);
+        gl.uniform1i(binding.location, unit);
+        continue;
+      }
+      gl.bindTexture(gl.TEXTURE_2D, binding.view.texture.raw);
+      gl.bindSampler(unit, binding.sampler?.raw ?? null);
+      gl.uniform1i(binding.location, unit);
+      if (binding.flipLocation !== null) {
+        gl.uniform1i(binding.flipLocation, binding.view.texture.needsYFlipWhenSampling ? 1 : 0);
+      }
+    }
+  }
+}
+
 interface ColorTarget {
   readonly location: number;
   /** The key of the output in a record of attachments, `undefined` for a single output */
@@ -384,8 +478,7 @@ function colorTargets(
 class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
   #gl: WebGL2RenderingContext;
   #program: WebGLProgram;
-  #uniformBindings: UniformBinding[];
-  #textureBindings: TextureBinding[];
+  #bindings: ProgramBindings;
   #colorTargets: ColorTarget[];
   #state: WebGLPipelineState;
   #colorAttachment: WebGLColorAttachment | Record<string, WebGLColorAttachment> | null = null;
@@ -440,57 +533,7 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
       );
     }
 
-    // Only what the compiled program actually uses is kept, so that uniforms the GLSL compiler
-    // optimized out can be garbage collected.
-    this.#uniformBindings = [];
-    for (const info of manifest.uniforms) {
-      const uniform = resourceOf(info.node);
-      const length = manifest.arrayLengths.find((entry) => entry.uniform === info.node);
-      let data: (() => ArrayBuffer) | undefined;
-      if (uniform instanceof WebGLUniformImpl) {
-        data = () => uniform.data;
-      } else if (length !== undefined) {
-        // The element count of a runtime-sized array, from the size of the buffer
-        const storage = resourceOf(length.storage);
-        if (!(storage instanceof WebGLReadonlyImpl)) continue;
-        const count = new Uint32Array(1);
-        data = () => {
-          count[0] = Math.floor((storage.buffer.arrayBuffer.byteLength - length.offset) / length.stride);
-          return count.buffer;
-        };
-      } else {
-        // Uniforms declared through bind group layouts have nothing bound to them in WebGL
-        continue;
-      }
-      for (const leaf of info.leaves) {
-        const location = gl.getUniformLocation(program, leaf.path);
-        if (location === null) continue;
-        this.#uniformBindings.push({ data, location, set: leafSetter(leaf.type, leaf.offset) });
-      }
-    }
-
-    this.#textureBindings = [];
-    for (const info of manifest.textures) {
-      const dataTexture = manifest.dataTextures.find((entry) => entry.texture === info.node);
-      if (dataTexture !== undefined) {
-        const storage = resourceOf(dataTexture.storage);
-        const location = gl.getUniformLocation(program, info.name);
-        if (!(storage instanceof WebGLReadonlyImpl) || location === null) continue;
-        this.#textureBindings.push({ buffer: storage.buffer, location });
-        continue;
-      }
-      const view = resourceOf(info.node);
-      if (!(view instanceof WebGLTextureView)) continue;
-      const location = gl.getUniformLocation(program, info.name);
-      if (location === null) continue;
-      const sampler = info.sampler && resourceOf(info.sampler);
-      this.#textureBindings.push({
-        view,
-        sampler: sampler instanceof WebGLSamplerImpl ? sampler : undefined,
-        location,
-        flipLocation: info.flipName ? gl.getUniformLocation(program, info.flipName) : null,
-      });
-    }
+    this.#bindings = new ProgramBindings(gl, program, manifest, storageBufferOf);
   }
 
   withColorAttachment(
@@ -718,28 +761,9 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     }
 
     // Upload current uniform values
-    for (const b of this.#uniformBindings) {
-      b.set(gl, b.location, b.data());
-    }
+    this.#bindings.apply(gl);
     if (this.#targetHeightLocation !== null) {
       gl.uniform1f(this.#targetHeightLocation, size[1]);
-    }
-
-    for (let unit = 0; unit < this.#textureBindings.length; unit++) {
-      const binding = this.#textureBindings[unit] as TextureBinding;
-      gl.activeTexture(gl.TEXTURE0 + unit);
-      if ('buffer' in binding) {
-        binding.buffer.bindDataTexture();
-        gl.bindSampler(unit, null);
-        gl.uniform1i(binding.location, unit);
-        continue;
-      }
-      gl.bindTexture(gl.TEXTURE_2D, binding.view.texture.raw);
-      gl.bindSampler(unit, binding.sampler?.raw ?? null);
-      gl.uniform1i(binding.location, unit);
-      if (binding.flipLocation !== null) {
-        gl.uniform1i(binding.flipLocation, binding.view.texture.needsYFlipWhenSampling ? 1 : 0);
-      }
     }
 
     emit();
@@ -897,28 +921,29 @@ class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TDat
 }
 
 /**
- * `buffer.as('readonly')`. Shaders declare a `var<storage, read>` for it, which the GLSL target
- * turns into a data texture (see `glsl/storageTextures.ts`).
+ * `buffer.as('readonly')` and `buffer.as('mutable')`. Shaders declare a storage variable for it,
+ * which the GLSL target reads through a data texture (see `glsl/storageTextures.ts`), and which
+ * map-style compute pipelines write to (see `glsl/mapKernel.ts`).
  */
-class WebGLReadonlyImpl<TData extends d.AnyWgslData> implements BufferView {
-  readonly resourceType = 'readonly' as const;
+class WebGLStorageImpl<TData extends d.AnyWgslData> implements BufferView {
+  readonly resourceType: 'readonly' | 'mutable';
   readonly buffer: WebGLBufferImpl<TData>;
 
   declare readonly $: d.InferGPU<TData>;
 
   static {
     makeDereferenceable(
-      makeResolvable(WebGLReadonlyImpl.prototype, {
+      makeResolvable(WebGLStorageImpl.prototype, {
         resolve(ctx) {
           return declareResource(ctx, this, {
             nameHint: getName(this) ?? getName(this.buffer),
             dataType: this.buffer.dataType,
-            scope: 'readonly',
+            scope: this.resourceType,
             init: undefined,
           });
         },
         asString() {
-          return `readonly:${getName(this) ?? getName(this.buffer) ?? '<unnamed>'}`;
+          return `${this.resourceType}:${getName(this) ?? getName(this.buffer) ?? '<unnamed>'}`;
         },
       }),
       {
@@ -929,15 +954,16 @@ class WebGLReadonlyImpl<TData extends d.AnyWgslData> implements BufferView {
         },
         codegenMode: {
           getBaseSnippet(trackingProxy) {
-            return snip(trackingProxy, this.buffer.dataType, 'readonly', /* possibleSideEffects */ false);
+            return snip(trackingProxy, this.buffer.dataType, this.resourceType, /* possibleSideEffects */ false);
           },
         },
       },
     );
   }
 
-  constructor(buffer: WebGLBufferImpl<TData>) {
+  constructor(buffer: WebGLBufferImpl<TData>, access: 'readonly' | 'mutable') {
     this.buffer = buffer;
+    this.resourceType = access;
   }
 
   get dataType(): TData {
@@ -1023,9 +1049,7 @@ export class TgpuRootWebGL {
       if (usage === 'uniform') {
         return new WebGLUniformImpl(buffer);
       }
-      if (usage === 'readonly') {
-        return new WebGLReadonlyImpl(buffer);
-      }
+      return new WebGLStorageImpl(buffer, usage);
       throw new WebGLFallbackUnsupportedError(`buffer.as('${usage}')`);
     },
     // Only buffers that own GL objects are kept by the root, to be deleted with it
@@ -1045,17 +1069,22 @@ export class TgpuRootWebGL {
       .as('uniform') as WebGLUniformImpl<TData>;
   }
 
-  createMutable(): never {
-    throw new WebGLFallbackUnsupportedError('createMutable');
+  createMutable<TData extends d.AnyWgslData>(
+    typeSchema: TData,
+    initial?: BufferInitialData<TData>,
+  ): WebGLStorageImpl<TData> {
+    return new WebGLBufferImpl(this.#gl, typeSchema, initial, this.#bufferHooks)
+      .$usage('storage')
+      .as('mutable') as WebGLStorageImpl<TData>;
   }
 
   createReadonly<TData extends d.AnyWgslData>(
     typeSchema: TData,
     initial?: BufferInitialData<TData>,
-  ): WebGLReadonlyImpl<TData> {
+  ): WebGLStorageImpl<TData> {
     return new WebGLBufferImpl(this.#gl, typeSchema, initial, this.#bufferHooks)
       .$usage('storage')
-      .as('readonly') as WebGLReadonlyImpl<TData>;
+      .as('readonly') as WebGLStorageImpl<TData>;
   }
 
   createQuerySet(): never {

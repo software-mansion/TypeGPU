@@ -33,7 +33,7 @@ import {
   type Undecorate,
 } from './dataTypes.ts';
 import { isRuntimeSized, sizeOf } from './sizeOf.ts';
-import { looseMemberSchema } from './vertexFormatData.ts';
+import { looseMemberSchema } from '../shared/vertexFormat.ts';
 import { defineLazyWgsirNode } from './wgsirNode.ts';
 import * as wgsir from '../wgsir/index.ts';
 import {

@@ -1,3 +1,5 @@
+import * as wgsir from '../wgsir/index.ts';
+
 export const vertexFormats = [
   'uint8',
   'uint8x2',
@@ -71,6 +73,34 @@ export interface TgpuVertexAttrib<TFormat extends VertexFormat = VertexFormat> {
 }
 
 export type AnyVertexAttribs = Record<string, TgpuVertexAttrib> | TgpuVertexAttrib;
+
+/**
+ * The type a vertex format is seen as by shaders, e.g. `vec4<f32>` for 'unorm8x4'. It's read off
+ * the name, so that code that only needs the node doesn't bring in every vector schema, which
+ * `formatToWGSLType` in `data/vertexFormatData.ts` does (the two are tested to agree).
+ */
+export function vertexFormatNode(format: VertexFormat): wgsir.TypeNode {
+  const scalar = format.startsWith('uint')
+    ? wgsir.u32
+    : format.startsWith('sint')
+      ? wgsir.i32
+      : wgsir.f32;
+  // 'unorm10-10-10-2' has 4 components, the other formats spell out their count ('float32x3')
+  const count = format === 'unorm10-10-10-2' ? 4 : Number(/x(\d)/.exec(format)?.[1] ?? 1);
+  return count === 1 ? scalar : ([wgsir.vec2Kind + count - 2, scalar] as wgsir.VectorTypeNode);
+}
+
+/**
+ * Loose schemas accept vertex attributes (e.g. `layout.attrib`) in place of members, which stand
+ * for the WGSL type of their format. An attribute is replaced with a stand-in that only carries
+ * that type's node, anything else is returned as is.
+ */
+export function looseMemberSchema(value: unknown): unknown {
+  const format = (value as { format?: unknown } | undefined)?.format;
+  return typeof format === 'string'
+    ? { '~wgsir': vertexFormatNode(format as VertexFormat) }
+    : value;
+}
 
 /**
  * All vertex attribute formats that can be interpreted as

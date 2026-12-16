@@ -2,7 +2,7 @@ import { comptime } from '../core/function/comptime.ts';
 import { $internal } from '../shared/symbols.ts';
 import type { AnyData, Disarray } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
-import { looseMemberSchema } from './vertexFormatData.ts';
+import { looseMemberSchema } from '../shared/vertexFormat.ts';
 import { arrayNodeOf, defineLazyWgsirNode } from './wgsirNode.ts';
 
 // ----------
