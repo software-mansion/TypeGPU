@@ -230,16 +230,16 @@ export function scatterSoA(
   });
 
   let done = 0;
+  const count = Math.min(elementCount, ...writes.map((write) => write.count));
   const scatter =
-    elementCount >= MIN_COMPILED_ELEMENTS && canGenerateCode()
+    count >= MIN_COMPILED_ELEMENTS && canGenerateCode()
       ? getCompiledScatter(
           fields,
           writes.map((write) => write.unit),
           elementStride,
         )
       : null;
-  const count = Math.min(elementCount, ...writes.map((write) => write.count));
-  if (scatter && count > 0) {
+  if (scatter) {
     try {
       scatter(
         writes.map((write) => viewOf(write.src, write.unit)),
