@@ -1,0 +1,57 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`installation (glsl) > produces these builder strings 1`] = `
+{
+  "calls": [
+    "B()",
+    "H()",
+    "A()",
+  ],
+  "codes": "float var_1;
+struct S {
+  float v;
+};
+S H() {
+  return S(var_1);
+}
+float B() {
+  return (H().v + 2.0);
+}
+float A() {
+  return (H().v + 1.0);
+}
+",
+  "flow": "	var_1 = 7.0;
+	var_1 = 7.0;
+	var_1 = 7.0;
+",
+}
+`;
+
+exports[`installation (wgsl) > produces these builder strings 1`] = `
+{
+  "calls": [
+    "B()",
+    "H()",
+    "A()",
+  ],
+  "codes": "struct S {
+  v: f32,
+}
+var<private> var_1: f32;
+fn H() -> S {
+  return S(var_1);
+}
+fn B() -> f32 {
+  return (H().v + 2f);
+}
+fn A() -> f32 {
+  return (H().v + 1f);
+}
+",
+  "flow": "	var_1 = 7.0;
+	var_1 = 7.0;
+	var_1 = 7.0;
+",
+}
+`;

@@ -132,7 +132,11 @@ class LinkerImpl implements Linker {
     }
     const module = generated.module;
 
-    const pending: [decl: object, record: { -readonly [K in keyof DeclarationRecord]: DeclarationRecord[K] }, deps: readonly object[]][] = [];
+    const pending: [
+      decl: object,
+      record: { -readonly [K in keyof DeclarationRecord]: DeclarationRecord[K] },
+      deps: readonly object[],
+    ][] = [];
     const state = this.#state;
     state.record = (decl, name, code, deps) => {
       pending.push([decl, { id: decl, name, code, deps: [] }, deps]);
@@ -166,7 +170,7 @@ class LinkerImpl implements Linker {
     }
     const entry = entryDecl && records.get(entryDecl);
     if (!entry) {
-      throw new Error(`'${String(item)}' does not resolve to a declaration.`);
+      throw new Error('The described item does not resolve to a declaration.');
     }
     return { entry, roots, enables: module.enables };
   }

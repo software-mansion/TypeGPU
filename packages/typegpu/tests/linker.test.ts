@@ -20,9 +20,24 @@ const join = (roots: readonly DeclarationRecord[]) =>
 
 function sharedHelper() {
   const S = d.struct({ v: d.f32 }).$name('S');
-  const H = tgpu.fn([], S)(() => S({ v: 1 })).$name('H');
-  const A = tgpu.fn([], d.f32)(() => H().v + 1).$name('A');
-  const B = tgpu.fn([], d.f32)(() => H().v + 2).$name('B');
+  const H = tgpu
+    .fn(
+      [],
+      S,
+    )(() => S({ v: 1 }))
+    .$name('H');
+  const A = tgpu
+    .fn(
+      [],
+      d.f32,
+    )(() => H().v + 1)
+    .$name('A');
+  const B = tgpu
+    .fn(
+      [],
+      d.f32,
+    )(() => H().v + 2)
+    .$name('B');
   return { S, H, A, B };
 }
 
@@ -69,7 +84,12 @@ describe('tgpu.linker', () => {
       if (fail) throw new Error('nope');
       return 1;
     });
-    const C = tgpu.fn([], d.f32)(() => maybeFail() + A()).$name('A');
+    const C = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => maybeFail() + A())
+      .$name('A');
     const linker = tgpu['~unstable'].linker();
 
     expect(() => linker.describe(C)).toThrow();
@@ -82,13 +102,23 @@ describe('tgpu.linker', () => {
   it('commits a nested describe first, and the outer one finds its names', () => {
     const { H } = sharedHelper();
     const linker = tgpu['~unstable'].linker();
-    const inner = tgpu.fn([], d.f32)(() => H().v).$name('inner');
+    const inner = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => H().v)
+      .$name('inner');
     let innerName: string | undefined;
     const nested = tgpu.comptime(() => {
       innerName = linker.describe(inner).entry.name;
       return 0;
     });
-    const outer = tgpu.fn([], d.f32)(() => H().v + inner() + nested()).$name('outer');
+    const outer = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => H().v + inner() + nested())
+      .$name('outer');
 
     const o = linker.describe(outer);
     expect(innerName).toBe('inner');
