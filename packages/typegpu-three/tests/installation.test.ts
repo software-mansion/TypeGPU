@@ -389,6 +389,34 @@ describe.each(['wgsl', 'glsl'] as const)('installation (%s)', (backend) => {
   });
 });
 
+describe.each(['wgsl', 'glsl'] as const)('names next to Three (%s)', (backend) => {
+  // Known bug. Three declares its own module-scope names in the same shader (`main`, and in WGSL
+  // `output`, `object`, `render`, `varyings` and their structs; in GLSL `fragColor`,
+  // `positionLocal`, ...). The linker names TypeGPU declarations without knowing them, so a
+  // function or variable called like one of them redeclares it, and the shader doesn't compile.
+  // Rendered: 'redeclaration of object/output' (WGSL), "'fragColor' : redefinition" (GLSL).
+  it.fails("doesn't give TypeGPU declarations the names Three declares", () => {
+    const output = tgpu.privateVar(d.f32).$name('output');
+    const main = tgpu
+      .fn(
+        [],
+        d.f32,
+      )(() => {
+        'use gpu';
+        output.$ = 1;
+        return output.$;
+      })
+      .$name('main');
+    const builder = makeBuilder(backend);
+
+    toTSL(main).build(builder);
+
+    const code = codes(builder);
+    expect(declared(code, 'main')).toBe(0);
+    expect(code).not.toMatch(/^(?:var<private> output:|float output;)/m);
+  });
+});
+
 describe('installation (glsl helpers)', () => {
   it('declares a GLSL helper shared by two functions once', () => {
     const x = fromTSL(TSL.nodeObject(new FloatNode()), d.f32);
