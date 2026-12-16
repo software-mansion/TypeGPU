@@ -5,6 +5,7 @@ import {
   $internal,
   $ownSnippet,
   $resolve,
+  $transient,
 } from '../shared/symbols.ts';
 import { valueProxyHandler } from '../core/valueProxyUtils.ts';
 import { runtimeOnly, type SimulationState } from '../types.ts';
@@ -28,17 +29,28 @@ export function makeDereferenceable<T extends makeResolvable.Resolvable, TValue>
   value: T,
   options: makeDereferenceable.Options<T, TValue>,
 ): T & { $: TValue } {
+  // The proxy has no state of its own (its snippet is computed on every access), so each
+  // resource needs only one, instead of a new one every time `.$` is used in a shader
+  const proxies = new WeakMap<object, TValue>();
+
   Object.defineProperty(value, $gpuValueOf, {
     get() {
       if ('get' in options.codegenMode) {
         return options.codegenMode.get.apply(this);
       }
 
+      const cached = proxies.get(this);
+      if (cached !== undefined) {
+        return cached;
+      }
+
       // oxlint-disable-next-line typescript/no-this-alias
       const resource = this;
-      return new Proxy(
+      const proxy = new Proxy(
         {
           [$internal]: true,
+          // Resolves to the resource, which is memoized on its own
+          [$transient]: true,
           get [$ownSnippet]() {
             if (!('getBaseSnippet' in options.codegenMode)) {
               throw new Error(`Expected 'getBaseSnippet' to be defined.`);
@@ -51,6 +63,8 @@ export function makeDereferenceable<T extends makeResolvable.Resolvable, TValue>
         },
         valueProxyHandler,
       ) as TValue;
+      proxies.set(this, proxy);
+      return proxy;
     },
   });
 
