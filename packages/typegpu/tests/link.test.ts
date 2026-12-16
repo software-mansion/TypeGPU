@@ -8,6 +8,7 @@ import {
   std,
   tgpu,
   type DeclarationRecord,
+  type TgpuBindGroupLayout,
   type TgpuRoot,
   unstable_link,
   unstable_linker,
@@ -840,5 +841,78 @@ describe('tgpu.linker: the rules together', () => {
     expect(linked.output([silent]).logResources).toBeUndefined();
     expect(linked.output([a?.record as DeclarationRecord]).logResources).toBeDefined();
     expect(linked.output([b?.record as DeclarationRecord]).logResources).toBeUndefined();
+  });
+});
+
+/**
+ * Found by running the linker on every pipeline of the docs examples. Each pipeline fits
+ * WebGPU's default limits on its own, and its outputs of a link of all of them don't.
+ */
+describe('tgpu.link: outputs within the limits each pipeline fits alone', () => {
+  /** Uniform buffers in the layouts of `out`, visible to the compute stage */
+  function computeUniforms(out: { usedBindGroupLayouts: TgpuBindGroupLayout[] }) {
+    let count = 0;
+    for (const layout of out.usedBindGroupLayouts) {
+      for (const entry of Object.values(layout?.entries ?? {})) {
+        if (entry && 'uniform' in entry && (entry.visibility ?? ['compute']).includes('compute')) {
+          count++;
+        }
+      }
+    }
+    return count;
+  }
+
+  // algorithms/sort, simulation/fire-text, simple/ripple-cube, ...: the link numbers groups
+  // once for all its items, so a link of more than four layouts hands out @group(4) and up,
+  // even to an output that uses one layout. Such a module compiles, and its pipeline layout
+  // can't be created (maxBindGroups is 4).
+  it.fails('keeps each output within maxBindGroups when no output uses more than one layout', () => {
+    const l0 = tgpu.bindGroupLayout({ v: { uniform: d.f32 } });
+    const l1 = tgpu.bindGroupLayout({ v: { uniform: d.f32 } });
+    const l2 = tgpu.bindGroupLayout({ v: { uniform: d.f32 } });
+    const l3 = tgpu.bindGroupLayout({ v: { uniform: d.f32 } });
+    const l4 = tgpu.bindGroupLayout({ v: { uniform: d.f32 } });
+    const fns = [
+      tgpu.computeFn({ workgroupSize: [1] })(() => {
+        const x = l0.$.v;
+      }),
+      tgpu.computeFn({ workgroupSize: [1] })(() => {
+        const x = l1.$.v;
+      }),
+      tgpu.computeFn({ workgroupSize: [1] })(() => {
+        const x = l2.$.v;
+      }),
+      tgpu.computeFn({ workgroupSize: [1] })(() => {
+        const x = l3.$.v;
+      }),
+      tgpu.computeFn({ workgroupSize: [1] })(() => {
+        const x = l4.$.v;
+      }),
+    ];
+    const linked = unstable_link(fns);
+
+    const last = linked.output([fns[4] as never]);
+    validateWgsl(last.code);
+    // Alone, it would be @group(0). Fails: the link gave it @group(4), 5 slots
+    expect(last.usedBindGroupLayouts.length).toBeLessThanOrEqual(4);
+  });
+
+  // tests/log-test (14 guarded pipelines), simple/ripple-cube, rendering/global-illumination:
+  // every output that uses the catch-all group gets the link's whole catch-all layout, with the
+  // automatic bindings of every other item. 13 guarded pipelines, one size uniform each, give
+  // every output 13 uniform buffers visible to compute (maxUniformBuffersPerShaderStage is 12).
+  // Listed as a cost in docs/ir-notes/research/namespaces.md.
+  it.fails('keeps the catch-all layout of each output within the per-stage limits', ({ root }) => {
+    const pipelines = Array.from({ length: 13 }, () =>
+      root.createGuardedComputePipeline(() => {
+        'use gpu';
+      }),
+    );
+    const linked = unstable_link(pipelines.map((p) => p.pipeline));
+
+    const out = linked.output([pipelines[0]?.pipeline as never]);
+    validateWgsl(out.code);
+    // Alone, it's 1. Fails: 13
+    expect(computeUniforms(out)).toBeLessThanOrEqual(12);
   });
 });
