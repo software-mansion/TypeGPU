@@ -1,5 +1,11 @@
 import type { ShaderStage } from '../../types.ts';
+import { wgslEnableExtensions, type WgslEnableExtension } from '../../wgslExtensions.ts';
 import { slot } from './slot.ts';
+
+// Specialize only on the extensions generation actually inspects.
+export const extensionSlots = Object.fromEntries(
+  wgslEnableExtensions.map((name) => [name, slot(false)]),
+) as Record<WgslEnableExtension, ReturnType<typeof slot<boolean>>>;
 
 export const shaderStageSlot = slot<ShaderStage | null>(null);
 /** Read through a slot, so that cached code that checked the language depends on it */
