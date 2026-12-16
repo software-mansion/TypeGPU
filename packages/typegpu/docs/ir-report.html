@@ -650,6 +650,53 @@
             replayed on every hit. Design that list first. Whatever the cache key does not cover
             (slots, the log generator, the root) must be in the key.
           </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Memoized</th>
+                  <th>Key</th>
+                  <th>A reuse must bring back</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Generated items</td>
+                  <td>Item, slot values, shader stage, target language, log generator</td>
+                  <td>
+                    Effects: layouts and bindings used, immediates, log calls, explicit roots,
+                    schema reads. The items it reached, for claims.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Lazy values</td>
+                  <td>Lazy, slot values</td>
+                  <td>The same effects and reached items. Found missing in round 4.</td>
+                </tr>
+                <tr>
+                  <td>Comptime calls</td>
+                  <td>Not memoized</td>
+                  <td>Nothing. Effects go to the calling item.</td>
+                </tr>
+                <tr>
+                  <td>Struct nodes on schemas</td>
+                  <td>Schema</td>
+                  <td>A schema read, so a rename is picked up by the next resolve.</td>
+                </tr>
+                <tr>
+                  <td>Conversions</td>
+                  <td>Operand types and target types, by value</td>
+                  <td>Nothing. Keying a target list by identity was a bug.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="why">
+            Every row was found by a reviewer, one cell at a time. The inputs that were missing from
+            a key at some point: slot values read later, the target language, the log generator,
+            varying locations. Treat every read of the resolution context during generation as a key
+            input or forbid it.
+          </p>
           <p class="why">
             Nested resolves need one more split. A resolve that runs inside another, on the same
             namespace, must be able to name a declaration without emitting it. The namespace keeps

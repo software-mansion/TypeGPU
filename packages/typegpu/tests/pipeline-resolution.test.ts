@@ -109,4 +109,179 @@ describe('resolve', () => {
       }"
     `);
   });
+
+  describe('varying locations in a shared namespace', () => {
+    const vert = tgpu.vertexFn({
+      out: { pos: d.builtin.position, a: d.vec4f, b: d.vec4f },
+    })(() => ({ pos: d.vec4f(), a: d.vec4f(), b: d.vec4f() }));
+
+    // Puts `a` at location 1, so `b` gets location 0
+    const fragFlipped = tgpu.fragmentFn({
+      in: { a: d.location(1, d.vec4f), b: d.vec4f },
+      out: d.vec4f,
+    })((input) => {
+      'use gpu';
+      return input.a + input.b;
+    });
+
+    const fragPlain = tgpu.fragmentFn({
+      in: { a: d.vec4f, b: d.vec4f },
+      out: d.vec4f,
+    })((input) => {
+      'use gpu';
+      return input.a - input.b;
+    });
+
+    const fragPlainToo = tgpu.fragmentFn({
+      in: { a: d.vec4f, b: d.vec4f },
+      out: d.vec4f,
+    })((input) => {
+      'use gpu';
+      return input.a * input.b;
+    });
+
+    it('generates the vertex function again for another assignment (custom location first)', ({
+      root,
+    }) => {
+      const names = tgpu['~unstable'].namespace();
+      tgpu.resolve(
+        [
+          root.createRenderPipeline({
+            vertex: vert,
+            fragment: fragFlipped,
+            targets: { format: 'rgba8unorm' },
+          }),
+        ],
+        { names },
+      );
+
+      expect(
+        tgpu.resolve(
+          [
+            root.createRenderPipeline({
+              vertex: vert,
+              fragment: fragPlain,
+              targets: { format: 'rgba8unorm' },
+            }),
+          ],
+          { names },
+        ),
+      ).toMatchInlineSnapshot(`
+        "struct vert_Output_1 {
+          @builtin(position) pos: vec4f,
+          @location(0) a: vec4f,
+          @location(1) b: vec4f,
+        }
+
+        @vertex fn vert_1() -> vert_Output_1 {
+          return vert_Output_1(vec4f(), vec4f(), vec4f());
+        }
+
+        struct fragPlain_Input {
+          @location(0) a: vec4f,
+          @location(1) b: vec4f,
+        }
+
+        @fragment fn fragPlain(_arg_0: fragPlain_Input) -> @location(0) vec4f {
+          return (_arg_0.a - _arg_0.b);
+        }"
+      `);
+    });
+
+    it('generates the vertex function again for another assignment (custom location second)', ({
+      root,
+    }) => {
+      const names = tgpu['~unstable'].namespace();
+      tgpu.resolve(
+        [
+          root.createRenderPipeline({
+            vertex: vert,
+            fragment: fragPlain,
+            targets: { format: 'rgba8unorm' },
+          }),
+        ],
+        { names },
+      );
+
+      expect(
+        tgpu.resolve(
+          [
+            root.createRenderPipeline({
+              vertex: vert,
+              fragment: fragFlipped,
+              targets: { format: 'rgba8unorm' },
+            }),
+          ],
+          { names },
+        ),
+      ).toMatchInlineSnapshot(`
+        "struct vert_Output_1 {
+          @builtin(position) pos: vec4f,
+          @location(1) a: vec4f,
+          @location(0) b: vec4f,
+        }
+
+        @vertex fn vert_1() -> vert_Output_1 {
+          return vert_Output_1(vec4f(), vec4f(), vec4f());
+        }
+
+        struct fragFlipped_Input {
+          @location(1) a: vec4f,
+          @location(0) b: vec4f,
+        }
+
+        @fragment fn fragFlipped(_arg_0: fragFlipped_Input) -> @location(0) vec4f {
+          return (_arg_0.a + _arg_0.b);
+        }"
+      `);
+    });
+
+    it('reuses the vertex function for the same assignment', ({ root }) => {
+      const names = tgpu['~unstable'].namespace();
+      tgpu.resolve(
+        [
+          root.createRenderPipeline({
+            vertex: vert,
+            fragment: fragPlain,
+            targets: { format: 'rgba8unorm' },
+          }),
+        ],
+        { names },
+      );
+
+      expect(
+        tgpu.resolve(
+          [
+            root.createRenderPipeline({
+              vertex: vert,
+              fragment: fragPlainToo,
+              targets: { format: 'rgba8unorm' },
+            }),
+          ],
+          { names },
+        ),
+      ).toMatchInlineSnapshot(`
+        "struct fragPlainToo_Input {
+          @location(0) a: vec4f,
+          @location(1) b: vec4f,
+        }
+
+        @fragment fn fragPlainToo(_arg_0: fragPlainToo_Input) -> @location(0) vec4f {
+          return (_arg_0.a * _arg_0.b);
+        }"
+      `);
+      expect(
+        tgpu.resolve(
+          [
+            root.createRenderPipeline({
+              vertex: vert,
+              fragment: fragPlain,
+              targets: { format: 'rgba8unorm' },
+            }),
+          ],
+          { names },
+        ),
+      ).toBe('');
+    });
+  });
 });

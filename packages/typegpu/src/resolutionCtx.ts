@@ -20,7 +20,11 @@ import {
   type TgpuLazy,
   type TgpuSlot,
 } from './core/slot/slotTypes.ts';
-import { shaderStageSlot, targetLanguageSlot } from './core/slot/internalSlots.ts';
+import {
+  shaderStageSlot,
+  targetLanguageSlot,
+  varyingLocationsSlot,
+} from './core/slot/internalSlots.ts';
 import { type AnyData, isData, isLooseData, UnknownData } from './data/dataTypes.ts';
 import { bool } from './data/numeric.ts';
 import {
@@ -461,7 +465,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   private readonly _itemStateStack = new ItemStateStackImpl();
   readonly #modeStack: ExecState[] = [];
-  private _varyingLocations: Record<string, number> | undefined;
   /**
    * Base (slot-less) functions whose generation is in progress. Generating one of them again is
    * recursion, unless every slot the one in progress has read so far has another value now
@@ -483,7 +486,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   readonly #target: ShaderTarget;
 
   get varyingLocations() {
-    return this._varyingLocations;
+    return this._itemStateStack.readSlot(varyingLocationsSlot);
   }
 
   readonly [$internal] = {
@@ -920,13 +923,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   withVaryingLocations<T>(locations: Record<string, number>, callback: () => T): T {
-    this._varyingLocations = locations;
-
-    try {
-      return callback();
-    } finally {
-      this._varyingLocations = undefined;
-    }
+    return this.withSlots([[varyingLocationsSlot, locations]], callback);
   }
 
   withRenamed<T>(item: object, name: string | undefined, callback: () => T): T {
@@ -982,7 +979,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     return true;
   }
 
-  #findCached(instances: CachedResolve[] | undefined): CachedResolve | undefined {
+  #findCached<T>(instances: CachedResolve<T>[] | undefined): CachedResolve<T> | undefined {
     if (instances !== undefined) {
       for (const instance of instances) {
         if (this.#slotsHaveValues(instance.slotToValueMap)) {
@@ -991,6 +988,30 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       }
     }
     return undefined;
+  }
+
+  /**
+   * Caches `instance` of `key`. Code that logs calls the buffers of this context's log generator
+   * (or holds its placeholder), so it's kept with the generator.
+   */
+  #store<T>(
+    key: object,
+    instance: CachedResolve<T>,
+    shared: WeakMap<object, CachedResolve<T>[]>,
+    partitions: WeakMap<LogGenerator, WeakMap<object, CachedResolve<T>[]>>,
+  ): void {
+    let memoized = shared;
+    if (instance.probes?.get(logUseProbe).size) {
+      // Looked up every time, a nested resolution may have created it in the meantime
+      memoized = partitions.get(this.#logGenerator) ?? new WeakMap();
+      partitions.set(this.#logGenerator, memoized);
+    }
+    const instances = memoized.get(key);
+    if (instances === undefined) {
+      memoized.set(key, [instance]);
+    } else {
+      instances.push(instance);
+    }
   }
 
   /** Records that the item being generated reached `instance` */
@@ -1067,18 +1088,18 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   _getOrCompute<T>(lazy: TgpuLazy<T>): T {
-    // All memoized versions of `lazy`
-    const instances = this.#namespaceInternal.memoizedLazy.get(lazy) ?? [];
+    const namespace = this.#namespaceInternal;
 
     this._itemStateStack.pushItem();
 
     try {
-      for (const instance of instances) {
-        if (this.#slotsHaveValues(instance.slotToValueMap)) {
-          // e.g. a nested resolve in the computation named a declaration
-          this.#reuse(instance);
-          return instance.result as T;
-        }
+      const instance =
+        this.#findCached(namespace.memoizedLazy.get(lazy)) ??
+        this.#findCached(namespace.loggingLazy.get(this.#logGenerator)?.get(lazy));
+      if (instance) {
+        // e.g. a nested resolve in the computation named a declaration
+        this.#reuse(instance);
+        return instance.result as T;
       }
 
       // If we got here, no item with the given slot-to-value combo exists in cache yet
@@ -1102,8 +1123,12 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         slotToValueMap.set(usedSlot, this._itemStateStack.readSlot(usedSlot));
       }
 
-      instances.push({ slotToValueMap, result, probes: probes.isEmpty ? undefined : probes, deps });
-      this.#namespaceInternal.memoizedLazy.set(lazy, instances);
+      this.#store(
+        lazy,
+        { slotToValueMap, result, probes: probes.isEmpty ? undefined : probes, deps },
+        namespace.memoizedLazy,
+        namespace.loggingLazy,
+      );
       return result;
     } catch (err) {
       throw traced(err, lazy);
@@ -1208,21 +1233,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         probes: probes.isEmpty ? undefined : probes,
         deps,
       };
-      // Code that logs calls the buffers of this context's log generator (or holds its
-      // placeholder), so it's kept with the generator
-      let memoized = namespace.memoizedResolves;
-      if (probes.get(logUseProbe).size > 0) {
-        // Looked up every time, a nested resolution may have created it in the meantime
-        const partitions = namespace.loggingResolves;
-        memoized = partitions.get(this.#logGenerator) ?? new WeakMap();
-        partitions.set(this.#logGenerator, memoized);
-      }
-      const instances = memoized.get(item);
-      if (instances === undefined) {
-        memoized.set(item, [instance]);
-      } else {
-        instances.push(instance);
-      }
+      this.#store(item, instance, namespace.memoizedResolves, namespace.loggingResolves);
       this.#reached(instance);
 
       return result;

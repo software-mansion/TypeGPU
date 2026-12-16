@@ -1,7 +1,7 @@
 import type { ResolvedSnippet } from '../../data/snippet.ts';
 import { $internal } from '../../shared/symbols.ts';
 import { ShelllessRepository } from '../../tgsl/shellless.ts';
-import type { TgpuLazy, TgpuSlot } from '../slot/slotTypes.ts';
+import type { TgpuSlot } from '../slot/slotTypes.ts';
 import type { ProbeSets } from './probe.ts';
 import type { LogGenerator } from '../../tgsl/consoleLog/types.ts';
 import { createFlattenState, type FlattenState } from '../../wgsir/target.ts';
@@ -51,9 +51,14 @@ export interface NamespaceInternal {
   memoizedLazy: WeakMap<
     // WeakMap because if the "lazy" does not exist anymore,
     // apart from this map, there is no way to access the cached value anyway.
-    TgpuLazy<unknown>,
+    object,
     CachedResolve<unknown>[]
   >;
+  /**
+   * Like `loggingResolves`, for lazies whose computation reached code that logs (a nested
+   * resolution named a declaration this one had generated with its generator)
+   */
+  readonly loggingLazy: WeakMap<LogGenerator, WeakMap<object, CachedResolve<unknown>[]>>;
 }
 
 export interface Namespace {
@@ -71,6 +76,7 @@ class NamespaceImpl implements Namespace {
       memoizedResolves: new WeakMap(),
       loggingResolves: new WeakMap(),
       memoizedLazy: new WeakMap(),
+      loggingLazy: new WeakMap(),
       logGenerators: new WeakMap(),
     };
   }

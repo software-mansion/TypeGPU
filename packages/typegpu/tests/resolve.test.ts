@@ -1,5 +1,5 @@
 import { describe, expect, vi } from 'vitest';
-import { tgpu, d, common, type Configurable, type ResolvableObject } from 'typegpu';
+import { tgpu, d, common, type Configurable, type ResolvableObject, type TgpuRoot } from 'typegpu';
 import { lowerWgsl, wgslTarget } from 'typegpu/~internal';
 import { it } from 'typegpu-testing-utility';
 
@@ -1099,6 +1099,55 @@ describe('nested resolves reusing cached code', () => {
     expect([...(mid.logResources?.logIdToMeta.keys() ?? [])]).toStrictEqual([2]);
     expect(last.code).toBe('');
     expect([...(last.logResources?.logIdToMeta.keys() ?? [])]).toStrictEqual([1]);
+  });
+
+  it('computes a lazy again for another root when its nested resolve named a helper that logs', ({
+    root,
+    device,
+  }) => {
+    const otherRoot = tgpu.initFromDevice({ device });
+    const names = tgpu['~unstable'].namespace();
+    const h = tgpu.fn(
+      [],
+      d.u32,
+    )(() => {
+      'use gpu';
+      console.log('h');
+      return 1;
+    });
+    const inner = root.createComputePipeline({
+      compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
+        'use gpu';
+        h();
+      }),
+    });
+    // The nested resolve shares the root of the first outer one, so it names that one's `h`
+    const x = tgpu.lazy(() => {
+      tgpu.resolve([inner], { names });
+      return 2;
+    });
+    const pipeline = (r: TgpuRoot) =>
+      r.createComputePipeline({
+        compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
+          'use gpu';
+          const n = h() + x.$;
+        }),
+      });
+    const logIds = (r: TgpuRoot) => [
+      ...(tgpu.resolveWithContext([pipeline(r)], { names }).logResources?.logIdToMeta.keys() ?? []),
+    ];
+
+    const earlier = otherRoot.createComputePipeline({
+      compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
+        'use gpu';
+        console.log('earlier');
+      }),
+    });
+    tgpu.resolve([earlier], { names });
+
+    expect(logIds(root)).toStrictEqual([1]);
+    // Not the id of `h` in the first root, which the nested resolve named
+    expect(logIds(otherRoot)).toStrictEqual([2]);
   });
 });
 
