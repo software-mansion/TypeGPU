@@ -16,7 +16,7 @@ It is designed from the ground up to be compatible with WebGPU, and TypeGPU work
 Because elements in TypeGPU vectors and matrices can be accessed with the `[]` operator, they can be processed by `wgpu-matrix` utilities.
 For example, you can create a vector and normalize it like this:
 
-```ts
+```ts twoslash
 import { d } from 'typegpu';
 import { vec2 } from 'wgpu-matrix';
 
@@ -33,7 +33,7 @@ If we didn't, we would get a `Float32Array` without modifying the original vecto
 
 If you wanted to initialize a matrix as an identity matrix, you could do it like this:
 
-```ts
+```ts twoslash
 import { d } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
 
@@ -64,7 +64,11 @@ mat4.scale(m, [1, 2, 3], m);        // m *= scaling([1, 2, 3])
 
 If your code creates a matrix using a function, for example:
 
-```ts
+```ts twoslash
+import { mat4 } from 'wgpu-matrix';
+const width = 800;
+const height = 600;
+// ---cut---
 const fov = 60 * Math.PI / 180
 const aspect = width / height;
 const near = 0.1;
