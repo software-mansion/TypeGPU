@@ -642,6 +642,11 @@ class WgslFlattener {
   #enabled: Set<string> | undefined;
   /** The stack of `#chain`, shared by all of its calls */
   readonly #links: unknown[] = [];
+  /**
+   * The declarations referenced so far by the declaration being flattened, only while
+   * `state.record` is set (see `FlattenState.record`)
+   */
+  #deps: object[] | undefined;
 
   readonly #fixedNames: wgsir.Module['fixedNames'];
 
@@ -865,6 +870,7 @@ class WgslFlattener {
    */
   nameOf(decl: wgsir.GlobalDecl): string {
     const state = this.#state;
+    this.#deps?.push(decl);
     const known = this.#names.get(decl) ?? state.names.get(decl);
     if (known !== undefined) {
       return known;
@@ -881,6 +887,20 @@ class WgslFlattener {
     if (reservation?.claimed) return reservation.name;
     const reserved = reservation?.name ?? this.#fixedNames?.get(decl);
 
+    if (state.record) {
+      const outer = this.#deps;
+      this.#deps = [];
+      try {
+        return this.#declare(decl, reserved);
+      } finally {
+        this.#deps = outer;
+      }
+    }
+    return this.#declare(decl, reserved);
+  }
+
+  /** Names and emits a declaration that hasn't been emitted yet */
+  #declare(decl: wgsir.GlobalDecl, reserved: string | undefined): string {
     let name: string | undefined;
     let code: string;
     let directive = false;
@@ -960,6 +980,9 @@ class WgslFlattener {
           decl[1] === 'diagnostic'
             ? `diagnostic(${decl[2].join(', ')});`
             : `${decl[1]} ${decl[2].join(', ')};`;
+        if (this.#state.record) {
+          throw new Error('Directives in raw WGSL are not supported by the linker yet.');
+        }
         directive = true;
         break;
       default:
@@ -973,6 +996,7 @@ class WgslFlattener {
     } else {
       this.declarations.push({ name, code });
     }
+    this.#state.record?.(decl, name, code, this.#deps as object[]);
     return name ?? '';
   }
 
@@ -1595,6 +1619,9 @@ class WgslFlattener {
       rest = '';
     }
     if (prefix.trim()) {
+      if (this.#state.record) {
+        throw new Error('Directives in raw WGSL are not supported by the linker yet.');
+      }
       if (template) this.templateDirective = this.#directives;
       this.declarations.splice(this.#directives++, 0, { name: undefined, code: prefix });
     }

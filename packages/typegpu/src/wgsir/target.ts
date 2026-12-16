@@ -60,6 +60,18 @@ export interface FlattenState {
    * they belong to the enclosing resolution's output, with its bind group indices.
    */
   readonly claims: Claim[];
+  /**
+   * Set by a linker (see `core/resolve/linker.ts`) for the duration of one flattening. Called
+   * once for every declaration the flattening emits, after its dependencies, with the
+   * declarations its code references directly (including ones emitted by earlier flattenings
+   * into the same state, and possibly itself). Flatteners without a caller that sets it skip the
+   * bookkeeping.
+   */
+  record?:
+    | ((decl: object, name: string | undefined, code: string, deps: readonly object[]) => void)
+    | undefined;
+  /** Keyed per state by targets that create declarations of their own (GLSL helpers) */
+  targetData?: Map<unknown, unknown> | undefined;
 }
 
 /** The declarations a resolution in progress has reached so far, see `FlattenState.claims` */

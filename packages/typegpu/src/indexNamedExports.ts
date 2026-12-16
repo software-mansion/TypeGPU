@@ -175,6 +175,12 @@ export type {
 } from './core/function/autoIO.ts';
 export type { TgpuDeclare } from './core/declare/tgpuDeclare.ts';
 export type { Namespace } from './core/resolve/namespace.ts';
+export type {
+  DeclarationRecord,
+  LinkDescription,
+  Linker,
+  LinkerOptions,
+} from './core/resolve/linker.ts';
 // Exported for being able to track use of these global extensions easier,
 // and to establish a solid contract between tooling using them.
 export type { INTERNAL_GlobalExt } from './shared/meta.ts';
