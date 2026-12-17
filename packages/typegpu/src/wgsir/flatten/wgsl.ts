@@ -482,7 +482,13 @@ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
     }
     case ir.builtinCallKind: {
       const [, t, name, args] = node;
-      // The only builtin with a template argument, which is the result type
+      if (
+        (name === 'bufferView' || name === 'bufferArrayView') &&
+        typeof t === 'object' &&
+        t[0] === ir.ptrKind
+      ) {
+        return `${name}<${type(t[2], ctx, node)}>(${list(args, ctx)})`;
+      }
       return name === 'bitcast'
         ? `bitcast<${type(t, ctx, node)}>(${list(args, ctx)})`
         : `${name}(${list(args, ctx)})`;
