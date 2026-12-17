@@ -27,6 +27,8 @@ export class FnScope {
   readonly #origins = new Map<ir.ValueDecl | ir.RawExprNode, Origin>();
   /** Types of `return` values, used to infer the return type when the shell doesn't give one */
   readonly returnTypes: ir.TypeNode[] = [];
+  /** Builtin names with effectful descriptors used in this function. */
+  readonly effectfulBuiltins = new Set<string>();
   /**
    * `return` statements of a function whose return type is inferred. Their values are converted
    * to the return type once it is known, while the function is still being generated.
@@ -200,9 +202,3 @@ export function originOf(scope: FnScope | undefined, node: ir.ExprNode): Origin 
       return 'runtime';
   }
 }
-
-/**
- * Builtins whose call is an effect in itself (`atomicAdd`, `workgroupBarrier`, `discard`-like
- * lowerings). Filled by the typed-call choke point from the `sideEffects` bit of std descriptors.
- */
-export const effectfulBuiltins = new Set<string>();

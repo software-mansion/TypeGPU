@@ -30,7 +30,7 @@ A node carries its type and nothing else. Facts that a node can't carry are kept
 | An explicit copy, an alias, a borrowed parameter | bits on the binding (`OWNS_COPY`, `ALIAS`, `BORROWED`) |
 | A pointer used as its pointee | `IMPLICIT_PTR` on the binding, passed to the typing functions as an argument |
 | Written after its declaration | `MUTATED` on the binding |
-| Possible side effects | asked where an expression is omitted, duplicated or reordered (`mayHaveSideEffects` in `tgsl/gen/sideEffects.ts`, kept apart so the kind table stays off the call path): std builtins by their effect bit, user functions and raw code count as effectful, references stop the walk |
+| Possible side effects | asked where an expression is omitted, duplicated or reordered (`mayHaveSideEffects` in `tgsl/gen/sideEffects.ts`, kept apart so the kind table stays off the call path): std builtins by their effect bit recorded on the current function scope, user functions and raw code count as effectful, references stop the walk |
 
 JavaScript `let` is a `var` local from the start, `const` a `let`. No node is patched after it was built, except inside the function still being generated.
 
@@ -86,6 +86,8 @@ Memoized generation is a pure function of its inputs plus recorded effects. An e
 | Enabled extensions | key | `extensionsSlot` (`std.extensionEnabled`) |
 | Varying locations | key | `varyingLocationsSlot` (vertex and fragment functions) |
 | Log generator | key | `logGeneratorSlot` (an item with a log use) |
+
+Each function gets a fresh scope, including bindings, return facts, control flow and the builtin effect names its descriptors report. These facts and its statement destination never enter the memo key. Expected types are local to the conversion that requests them. Function generation restores the caller's context even on failure. Execution mode selects generation or CPU evaluation, and does not specialize shader code.
 
 The table is in code in `core/resolve/effects.ts`. Recursion is detected on items whose generation is in progress, never on what's cached.
 

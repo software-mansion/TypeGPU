@@ -41,7 +41,9 @@ export class Generator {
   #out: ir.StmtNode[] | undefined;
 
   // Access the walker through the generator so callable schemas don't import the kind table.
-  readonly mayHaveSideEffects = mayHaveSideEffects;
+  mayHaveSideEffects(node: ir.ExprNode): boolean {
+    return mayHaveSideEffects(node, this.ctx.fn);
+  }
   readonly bufferViewAccepts = bufferViewAccepts;
 
   constructor(ctx: ResolutionCtx) {
@@ -154,7 +156,9 @@ export class Generator {
   inMemberOrder(entries: Map<string, ir.ExprNode>, names: readonly string[]): ir.ExprNode[] {
     const keys = [...entries.keys()];
     if (keys.some((key, i) => names[i] !== key)) {
-      const last = keys.findLastIndex((key) => mayHaveSideEffects(entries.get(key) as ir.ExprNode));
+      const last = keys.findLastIndex((key) =>
+        this.mayHaveSideEffects(entries.get(key) as ir.ExprNode),
+      );
       for (const key of keys.slice(0, last + 1)) {
         entries.set(key, this.#capture(entries.get(key) as ir.ExprNode, key));
       }

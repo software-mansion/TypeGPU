@@ -1,6 +1,8 @@
 import { expect } from 'vitest';
 import { d, std, tgpu } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
+import { dualImpl } from '../../src/core/function/dualImpl.ts';
+import { unaryIdentitySignature } from '../../src/std/signatures.ts';
 import { generateModule } from '../../src/resolutionCtx.ts';
 
 const Pair = d.struct({ a: d.i32, b: d.i32 });
@@ -99,4 +101,28 @@ it('keeps projected copies independent from their source through bindings and co
   expect(code).toContain('var v = source.v;');
   expect(code).toMatch(/var row = source.rows\[0[ui]?\];/);
   expect(code).not.toContain('&source');
+});
+
+it('does not import a caller’s builtin effect classification into a cached function', () => {
+  const descriptor = (sideEffects: boolean) =>
+    dualImpl<(n: number) => number>({
+      name: 'probe',
+      normalImpl: 'GPU only',
+      codegenImpl: 'abs',
+      signature: unaryIdentitySignature,
+      sideEffects,
+    });
+  const pure = descriptor(false);
+  const impure = descriptor(true);
+  const helper = () => {
+    'use gpu';
+    return Pair({ b: pure(state.$), a: 0 }).b;
+  };
+  const caller = () => {
+    'use gpu';
+    return impure(state.$) + helper();
+  };
+  const cold = generateModule([helper], {}).module.roots[0];
+  expect(generateModule([caller, helper], {}).module.roots[1]).toStrictEqual(cold);
+  expect(generateModule([helper, caller], {}).module.roots[0]).toStrictEqual(cold);
 });

@@ -8,7 +8,7 @@ import { logger } from '../../tgpuLogger.ts';
 import { WgslTypeError } from '../../errors.ts';
 import { $comptimeValueOf } from '../../shared/symbols.ts';
 import { NormalState, type ResolutionCtx, type WithComptimeValue } from '../../types.ts';
-import { effectfulBuiltins, IMPLICIT_PTR } from '../../tgsl/gen/facts.ts';
+import { IMPLICIT_PTR } from '../../tgsl/gen/facts.ts';
 import { isBox, type Value } from '../../tgsl/gen/value.ts';
 import type { AnyFn } from './fnTypes.ts';
 
@@ -65,7 +65,7 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     }
   }
   if (callee.sideEffects && typeof callee.lower === 'string') {
-    effectfulBuiltins.add(callee.lower);
+    ctx.fn?.effectfulBuiltins.add(callee.lower);
   }
 
   const converted = args.map((arg) => ctx.toNode(arg));
