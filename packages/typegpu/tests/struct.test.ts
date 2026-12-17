@@ -703,7 +703,7 @@ describe('struct', () => {
 
   it('resolves structs that share nested structs in linear time', () => {
     // 31 distinct structs, but 2^30 paths from the outermost one to the innermost one
-    let Nested: d.AnyWgslStruct = d.struct({ v: d.f32 });
+    let Nested: d.WgslStruct = d.struct({ v: d.f32 });
     for (let i = 0; i < 30; ++i) {
       Nested = d.struct({ a: Nested, b: Nested });
     }
