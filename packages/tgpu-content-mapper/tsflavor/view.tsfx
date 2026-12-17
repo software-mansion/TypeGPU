@@ -1,5 +1,6 @@
 /** @jsxRuntime classic */
 /** @jsx h */
+import { sourceLine as line } from 'tsflavor/$macro';
 import { d, std, tgpu } from 'typegpu';
 import { cpu, squared, twice } from './math.tsf';
 
@@ -17,8 +18,10 @@ declare global {
 
 export const label = <output>{cpu(21)}</output>;
 
-@@typegpu
+export const shaderLine = line();
+
 export function shade(v: d.v3f, model: d.m3x3f) {
+  'use gpu';
   const bias = 1.1;
   const count = 1.0;
   const projected = model * v;
@@ -27,4 +30,10 @@ export function shade(v: d.v3f, model: d.m3x3f) {
   return gain + bias * d.f32(count);
 }
 
-export const attenuate = tgpu.fn([d.f16], d.f16)(@@typegpu (x) => x * 0.5);
+export const attenuate = tgpu.fn(
+  [d.f16],
+  d.f16,
+)((x) => {
+  'use gpu';
+  return x * 0.5;
+});

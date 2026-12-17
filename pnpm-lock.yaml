@@ -717,6 +717,12 @@ importers:
 
   packages/tsflavor:
     dependencies:
+      '@typescript-eslint/scope-manager':
+        specifier: 8.57.2
+        version: 8.57.2
+      get-tsconfig:
+        specifier: 4.13.7
+        version: 4.13.7
       magic-string:
         specifier: ^0.30.21
         version: 0.30.21

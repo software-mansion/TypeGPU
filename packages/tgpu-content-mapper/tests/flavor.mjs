@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { build, createServer } from 'vite';
 import { emit, loadFlavors, typecheck } from 'tsflavor';
@@ -11,7 +12,7 @@ for (const name of ['math.tsf', 'view.tsfx']) {
   const source = readFileSync('tsflavor/' + name, 'utf8');
   const runtime = emit(source, name, flavors);
   assert.deepEqual(runtime.diagnostics, []);
-  assert.doesNotMatch(runtime.text, /@@|__tgpu/);
+  assert.doesNotMatch(runtime.text, /\$macro|__tgpu/);
   assert.match(runtime.text, /'use gpu'/);
   const check = typecheck(source, name, flavors);
   assert.deepEqual(check.diagnostics, []);
@@ -20,12 +21,48 @@ for (const name of ['math.tsf', 'view.tsfx']) {
     assert.equal(check.text.slice(pos, pos + size), source.slice(start, start + length));
   }
 }
-const duplicate = "@@typegpu export const f = () => { 'use gpu'; return 1; };";
-assert.equal(emit(duplicate, 'test.tsf', flavors).text.match(/use gpu/g).length, 1);
-for (const invalid of ['const x = 1;', 'async function f() {}', 'function* f() {}']) {
-  const { diagnostics } = emit('@@typegpu ' + invalid, 'test.tsf', flavors);
+const copied = "export function f(x: number) { 'use gpu'; return x * 2; }";
+const disabled = loadFlavors(config);
+for (const transform of [typecheck, emit]) {
+  const { diagnostics } = transform(copied, 'copied.tsf', disabled);
   assert.equal(diagnostics.length, 1);
-  assert.equal(diagnostics[0].start, 0);
+  assert.match(diagnostics[0].messageText, /@typegpu\/content-mapper.*Enable/);
+}
+assert.equal(emit(copied, 'copied.tsf', flavors).text, copied);
+
+// A downloaded file can type-check as plain TS even when the project
+// forgot to register both installed flavors. Exercise real CLI diagnostics.
+mkdirSync('target', { recursive: true });
+const dir = mkdtempSync('target/copied-');
+try {
+  writeFileSync(
+    dir + '/tsconfig.json',
+    JSON.stringify({
+      contentMappers: [{ package: 'tsflavor' }],
+      compilerOptions: { noEmit: true, skipLibCheck: true, module: 'esnext', target: 'esnext' },
+      include: ['*.tsf'],
+    }),
+  );
+  writeFileSync(
+    dir + '/copy.tsf',
+    [
+      "import { sourceLine } from 'tsflavor/$macro';",
+      copied,
+      "function other() { 'use server'; return sourceLine(); }",
+    ].join('\n'),
+  );
+  const result = spawnSync(
+    process.execPath,
+    ['node_modules/ts-native/bin/tsc', '--runExternalCode', '--pretty', 'false', '-p', dir],
+    { encoding: 'utf8' },
+  );
+  const log = result.stdout + result.stderr;
+  assert.equal(result.status, 2, log);
+  assert.equal(log.match(/error /g)?.length, 2, log);
+  assert.match(log, /copy\.tsf\(1,28\).*tsflavor1.*tsflavor\/\$macro.*Enable/);
+  assert.match(log, /copy\.tsf\(2,32\).*tsflavor1.*use gpu.*@typegpu\/content-mapper.*Enable/);
+} finally {
+  rmSync(dir, { recursive: true, force: true });
 }
 
 const vite = { root: 'tsflavor', configFile: 'tsflavor/vite.config.ts', logLevel: 'error' };
@@ -40,15 +77,17 @@ try {
     assert.ok(entry.code.includes(id));
     const { code } = await server.transformRequest(id);
     assert.match(code, /__TYPEGPU_META__/);
-    assert.doesNotMatch(code, /@@typegpu|__tgpu\./);
+    assert.doesNotMatch(code, /\$macro|__tgpu\./);
   }
 } finally {
   await server.close();
 }
 await build(vite);
-const { label, wgsl } = await import('../target/tsflavor/demo.js');
+const { label, wgsl, shaderLine } = await import('../target/tsflavor/demo.js');
 assert.equal(label, '<output>42</output>');
-assert.match(wgsl, /fn hello\(\) -> i32 \{\s+return 124i;/);
+const view = readFileSync('tsflavor/view.tsfx', 'utf8');
+assert.equal(shaderLine, view.slice(0, view.indexOf('line();')).split('\n').length);
+assert.match(wgsl, /fn helloGpu\(\) -> i32 \{\s+return 124i;/);
 assert.match(wgsl, /fn attenuate\(x: f16\) -> f16/);
 assert.match(wgsl, /fn squared\(v: vec3f\) -> vec3f/);
 assert.match(wgsl, /fn twice\(x: f32\) -> f32/);
@@ -64,6 +103,7 @@ await withServer(
   'tsflavor/view.tsfx',
   async ({ uri, text, send, request, positionOf, checkHover }) => {
     for (const [token, expected] of [
+      ['shaderLine =', 'const shaderLine: number'],
       ['1.0', "(property) '1.0': d.abstractInt"],
       ['bias =', 'const bias: d.f32'],
       ['count =', 'const count: d.i32'],
@@ -96,9 +136,9 @@ await withServer(
     const edited =
       text +
       `
-/* 🦀 */ @@missing function bad() {}
-@@typegpu const invalid = 1;
-@@typegpu function mismatch(m: d.m3x3f, v: d.v2f) { return m * /* 🦀 */ v; }
+function missing() { /* 🦀 */ 'use comptime'; }
+async function invalid() { 'use gpu'; }
+function mismatch(m: d.m3x3f, v: d.v2f) { 'use gpu'; return m * /* 🦀 */ v; }
 function ordinary(v: d.v2f) { return v * 2; }
 `;
     send({
@@ -111,10 +151,10 @@ function ordinary(v: d.v2f) { return v * 2; }
       errors.map(({ range: { start, end } }) =>
         edited.split('\n')[start.line].slice(start.character, end.character),
       ),
-      ['@@missing', '@@typegpu', 'v', 'v'],
+      ["'use comptime'", "'use gpu'", 'v', 'v'],
     );
-    assert.match(errors[0].message, /Unknown flavor/);
-    assert.match(errors[1].message, /Expected a function/);
+    assert.match(errors[0].message, /comptime/);
+    assert.match(errors[1].message, /synchronous/);
     assert.deepEqual(
       errors.slice(2).map((d) => d.code),
       [2769, 2362],

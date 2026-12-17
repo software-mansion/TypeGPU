@@ -19,10 +19,10 @@ import { abstractInt, Scalars } from './scalars.ts';
 // every node to JSON. Use the standard API on platforms without raw transfer.
 const experimentalRawTransfer = rawTransferSupported();
 
-export function transform(source: string, lang: 'ts' | 'tsx' = 'ts'): Output {
+export function transform(source: string, lang: 'ts' | 'tsx' = 'ts', parsed?: Program): Output {
   if (source.includes('use gpu')) {
     const options = { lang, experimentalRawTransfer };
-    const { program } = parseSync('shader.' + lang, source, options);
+    const program = parsed ?? parseSync('shader.' + lang, source, options).program;
     if (program.body.length) return new Mapper(source, program).run(program);
   }
   // A fatal parse error leaves no AST. Preserve the source for TS recovery.

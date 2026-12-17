@@ -1,6 +1,6 @@
 # Type-checking .tgpu files
 
-For the **tsflavor** experiment with `@@typegpu`, TSX and Vite, see the [tsflavor guide](../tsflavor/README.md) and [example project](tsflavor/tsconfig.json). Both experiments use the same shader type projection.
+For the **tsflavor** experiment with `'use gpu'`, imported macros, TSX and Vite, see the [tsflavor guide](../tsflavor/README.md) and [example project](tsflavor/tsconfig.json). Both experiments use the same shader type projection.
 
 This experiment runs a [TypeScript Content Mapper](https://github.com/microsoft/TypeScript/tree/v7.1-rc/tsc/internal/contentmapper) on TypeScript files with a `.tgpu` extension. Only functions with a `'use gpu'` directive get shader operators and numeric inference. The example uses stock TypeScript 7.1.1-rc, installed as `ts-native` alongside the workspace's `tsover`.
 

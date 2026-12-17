@@ -1,19 +1,30 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { parseTsconfig } from 'get-tsconfig';
 import MagicString from 'magic-string';
 import type { Plugin } from 'vite';
 import { emit, loadFlavors, type Flavors, type Options } from './index.ts';
 
 // Supply ordinary .ts/.tsx module ids so later plugins (including TypeGPU)
 // see the expanded TypeScript before Vite strips types or lowers JSX.
-export default function tsflavor(options: Options): Plugin {
+export default function tsflavor(options?: Options): Plugin {
   const sources = new Map<string, string>();
   let flavors: Flavors;
   return {
     name: 'tsflavor',
     enforce: 'pre',
     configResolved(config) {
-      flavors = loadFlavors(resolve(config.root, 'tsconfig.json'), options);
+      const path = resolve(config.root, 'tsconfig.json');
+      if (options) {
+        flavors = loadFlavors(path, options);
+        return;
+      }
+      const tsconfig = parseTsconfig(path) as {
+        contentMappers?: { package: string; options?: Options }[];
+      };
+      const mapper = tsconfig.contentMappers?.find((entry) => entry.package === 'tsflavor');
+      if (!mapper) throw new Error('Missing tsflavor content mapper in ' + path);
+      flavors = loadFlavors(path, mapper.options);
     },
     async resolveId(id, importer) {
       if (!/\.tsfx?$/.test(id)) return;

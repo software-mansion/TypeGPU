@@ -1,21 +1,24 @@
 # tsflavor
 
-An experiment with a single TypeScript 7.1 Content Mapper for TypeScript with macros. Use `.tsf` for TypeScript and `.tsfx` for TSX. An ordinary `.ts` or `.tsx` module can import either using its explicit extension.
+Use `.tsf` for TypeScript and `.tsfx` for TSX. This experiment runs a single TypeScript 7.1 Content Mapper. A function directive selects a flavor for that function. For an expression, import a macro and call it like any other function.
 
 ```ts
 import { d } from 'typegpu';
+import { sourceLine as line } from 'tsflavor/$macro';
 
-@@typegpu
+export const here = line();
+
 export function squared(v: d.vecBase) {
+  'use gpu';
   return v * v;
 }
-
-export const twice = @@typegpu (x: number) => x * 2;
 
 export const cpu = (x: number) => x * 2;
 ```
 
-## Try the TypeGPU example
+TypeScript shows `squared<T extends d.vecBase>(v: T): T` and checks the vector multiplication with TypeGPU's shader rules. The CPU function keeps ordinary TypeScript inference. At build time, tsflavor replaces `line()` with its one-based source line and removes the macro import. The shader passes through unchanged to `unplugin-typegpu`.
+
+## Try it
 
 From the repository root with Node 24+ and the workspace version of pnpm, run
 
@@ -23,20 +26,20 @@ From the repository root with Node 24+ and the workspace version of pnpm, run
 pnpm install --frozen-lockfile
 pnpm --filter tsflavor test
 pnpm --filter @typegpu/content-mapper test:flavor
-node --input-type=module -e "import { label, wgsl } from './packages/tgpu-content-mapper/target/tsflavor/demo.js'; console.log(label, wgsl)"
+node --input-type=module -e "import { label, wgsl, shaderLine } from './packages/tgpu-content-mapper/target/tsflavor/demo.js'; console.log(label, shaderLine, wgsl)"
 ```
 
-The last command prints the JSX result and WGSL resolved by TypeGPU. It doesn't require a GPU. The test checks both Vite development transforms and a production library build, then uses the TypeScript language server to check hovers, definitions and unsaved edits.
+The last command prints the JSX result, source line and WGSL. No GPU is required. The tests exercise stock TypeScript diagnostics, language server hovers, definitions and unsaved edits, Vite development transforms and a production library build.
 
-Open [the example workspace](../tgpu-content-mapper) in your editor. Use its `node_modules/ts-native/bin/tsc --lsp --stdio` with `initializationOptions.runExternalCode` enabled. Associate `.tsf` with TypeScript and `.tsfx` with TSX. Restart the server after rebuilding the mapper. The workspace's default compiler still uses tsover.
+Open [the example workspace](../tgpu-content-mapper) in your editor. Use its `node_modules/ts-native/bin/tsc --lsp --stdio` with `initializationOptions.runExternalCode` enabled in a trusted workspace. Associate `.tsf` with TypeScript and `.tsfx` with TSX. Restart the server after rebuilding the mapper or changing dependency metadata. The workspace's default compiler still uses tsover.
 
-- [math.tsf](../tgpu-content-mapper/tsflavor/math.tsf) includes the captured `bar` example, a polymorphic function, an expression macro, a legacy directive and a CPU function. Compare the hovers on `twice` and `cpu`.
-- [view.tsfx](../tgpu-content-mapper/tsflavor/view.tsfx) mixes JSX and shaders. Hover `1.0` and `count` to see `d.abstractInt` and `d.i32`. Change `v` to `d.v2f` to see an error on the matrix product.
-- [main.ts](../tgpu-content-mapper/tsflavor/main.ts) consumes both modules and resolves the WGSL.
+- In [math.tsf](../tgpu-content-mapper/tsflavor/math.tsf), compare hovers on `twice` and `cpu`.
+- In [view.tsfx](../tgpu-content-mapper/tsflavor/view.tsfx), hover `1.0` and `count` to see `d.abstractInt` and `d.i32`. Change `v` to `d.v2f` to see a matrix multiplication error. The macro alias `line` and the JSX coexist with the shaders.
+- [main.ts](../tgpu-content-mapper/tsflavor/main.ts) imports both modules by their explicit extensions and resolves the WGSL.
 
 ## Configuration
 
-The example [tsconfig](../tgpu-content-mapper/tsflavor/tsconfig.json) registers the TypeGPU flavor under a short name. The implementation lives in the experimental mapper package so the main TypeGPU package can stay independent of this tool.
+The [example tsconfig](../tgpu-content-mapper/tsflavor/tsconfig.json) enables the TypeGPU flavor and the optional `sourceLine` demo flavor. For shaders alone, keep only `"@typegpu/content-mapper"` in the list.
 
 ```json
 {
@@ -44,41 +47,71 @@ The example [tsconfig](../tgpu-content-mapper/tsflavor/tsconfig.json) registers 
     {
       "package": "tsflavor",
       "options": {
-        "flavors": { "typegpu": "@typegpu/content-mapper/$tsflavor" }
+        "flavors": ["@typegpu/content-mapper", "tsflavor"]
       }
     }
-  ]
+  ],
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "preserve"
+  }
 }
 ```
 
-For a package named `demo` that exports `./$tsflavor`, the shorthand `"flavors": ["demo"]` registers `@@demo`. Use the object form for scoped packages, aliases and relative paths. The mapper loads registered modules once per project using Node's synchronous module loader, relative to the project configuration. A name in source can only select a registered module. These modules execute with the permissions of the compiler or bundler. Use trusted configurations and dependencies. Keep stdout free for JSON-RPC.
+Run stock TypeScript 7.1 with `--runExternalCode`. For Vite, put `tsflavor()` before `typegpu()` in the [plugin list](../tgpu-content-mapper/tsflavor/vite.config.ts). By default the plugin reads the same mapper options from `tsconfig.json` in the Vite root, including inherited configuration. An explicit `tsflavor(options)` overrides that lookup.
 
-Use the stock 7.1 compiler with `--runExternalCode` and `noEmit` for checking. For builds, put `tsflavor(options)` before `typegpu()` in the [Vite plugin list](../tgpu-content-mapper/tsflavor/vite.config.ts). Use the same options for both and keep the Vite root next to the tsconfig. The Vite plugin supplies virtual `.ts` and `.tsx` module IDs to downstream plugins and maps them back to the original files. The [TypeGPU flavor](../tgpu-content-mapper/src/flavor.ts) inserts a normal `'use gpu'` directive. Its [shader type projection](../tgpu-content-mapper/README.md) runs only for type checking. Existing directive functions also work in either extension.
+Each configured package `demo` must export `./$tsflavor`. To specify a module path explicitly, use `"flavors": { "demo": "./my-flavor.mjs" }`. The key identifies imports from `demo/$macro`. The host resolves configured modules relative to the project configuration using Node's synchronous loader. These modules run with compiler or bundler permissions. Keep stdout free for JSON-RPC.
+
+## Discovering missing flavors
+
+Try removing the two entries from `options.flavors` while leaving the mapper registered. TypeScript underlines `'use gpu'` and `'tsflavor/$macro'`, and Vite rejects the build. Both diagnostics distinguish an unavailable package from one that just needs enabling.
+
+A runtime library can advertise a separate compiler package in its manifest. For example, [TypeGPU](../typegpu/package.json) declares
+
+```json
+{
+  "tsflavor": {
+    "directives": { "use gpu": "@typegpu/content-mapper" }
+  }
+}
+```
+
+- The host reads manifests of the nearest package's direct dependencies as data. It never loads a flavor based on a source file or a dependency advertisement. Only the explicit configuration can enable code.
+- An enabled owner wins. Two enabled flavors claiming the same directive are a configuration error. Ambiguous advertisements prompt the user to choose an owner.
+- For standalone snippets the prototype also recognizes `'use gpu'`, `'use tsover'` and `'use comptime'` as discovery hints. Other unadvertised directives, including `'use server'` and `'use worklet'`, stay silent.
+- A macro import names its package directly. The host reports disabled packages, unknown macro names and unsupported uses. TypeScript also checks module resolution and call signatures.
+- These diagnostics require tsflavor itself to be configured and running. Ordinary `.ts` and `.tsx` files bypass the mapper.
 
 ## Writing a flavor
 
-Default-export a [Flavor](src/index.ts). The host masks markers, parses the resulting TypeScript with Oxc and passes the outermost AST node starting at the next token. Comments between a marker and its target are fine. In `const x = @@double a + b`, the macro owns the sum. Write `const x = (@@double a) + b` to limit the scope.
+Default-export a [Flavor](src/index.ts) from `./$tsflavor`. The host parses TypeScript or TSX with Oxc. Callbacks receive the original node and a context with `source`, `fileName`, `lang` and `mode`. They can throw to diagnose a directive or expansion.
 
 ```ts
 import type { Flavor } from 'tsflavor';
 
 export default {
-  expand({ start, end }) {
-    return [
-      { start, end: start, text: '2 * (' },
-      { start: end, end, text: ')' },
-    ];
+  macros: {
+    sourceLine(call, { source }) {
+      if (call.arguments.length) throw new Error('sourceLine() takes no arguments.');
+      return String(source.slice(0, call.start).split(/\r\n|[\r\n\u2028\u2029]/).length);
+    },
   },
 } satisfies Flavor;
 ```
 
-This example expects an expression. A flavor can examine `node.type` and throw an error to reject a target. The host reports the error at the marker. `expand(node, context)` gets the original source, filename, language and mode (`check` or `emit`). It can return a string to replace the entire node or edits within it. Edits use original UTF-16 offsets with exclusive ends. Copied text retains editor mappings. Generated text has no original location.
+For a macro, export a [typed function](src/macro.ts) from `./$macro` that throws if called without expansion. Checking preserves the original import and calls for completions, navigation and type checking. During emit, the [macro implementation](src/flavor.ts) returns a TypeScript expression. The host wraps it in parentheses, resolves references by lexical binding and removes the import. Aliased imports work. Parameters and locals that shadow the import remain untouched.
 
-A flavor needing import or file context can supply `project(source, context)`. Each registered projection runs once in configuration order on the expanded checking source, including files without markers. It returns virtual text and verbatim spans. The host composes the spans back to the original file. Normal expression macros need only `expand`.
+For a directive, see [the TypeGPU flavor](../tgpu-content-mapper/src/flavor.ts). A `directives` entry receives a function with that string in its directive prologue. Only leading string statements count. A handler can validate the function or return edits inside it in `check` or `emit` mode. Edits use original UTF-16 offsets with exclusive ends.
+
+An optional `project(source, context, program)` hook runs once per active flavor during checking. It returns virtual text and verbatim spans. The host reuses the parsed program while the source is unchanged and composes mappings back to the original file. TypeGPU uses this hook for [shader type inference](../tgpu-content-mapper/README.md).
 
 ## Prototype limits
 
-- The source must parse as TS or TSX after masking markers. The marker syntax is experimental. Third-party parsers, formatters and syntax highlighting can still object to `@@`.
-- Expansion is a single pass over the original AST. Disjoint edits compose. Overlapping replacements produce a diagnostic. Generated macros are never expanded recursively.
-- TypeGPU accepts synchronous function declarations, function expressions, arrows and single function bindings. Type annotations have the same runtime limitations as in existing shaders.
-- The Vite adapter targets explicit file imports. It reserves the synthetic names `file.tsf.ts` and `file.tsfx.tsx`. Query imports, hot reload, declaration publishing and other bundlers are outside this experiment.
+- The syntax is valid TS or TSX. Tools that filter by extension still need a file association, parser override or wrapper.
+- Use static named value imports and direct calls. Re-exports, namespace imports, optional calls, passing macros as values and nested macro calls are unsupported. The host cannot follow a barrel in a plain `.ts` file.
+- Expansions are syntactic and single-pass. They have no TypeScript checker. Overlapping edits are rejected. Generated code is never expanded recursively.
+- TypeGPU shaders must be synchronous and have a block body with `'use gpu'`. Type annotations have the same runtime limitations as in existing shaders.
+- The Vite adapter uses explicit file imports and reserves `file.tsf.ts` and `file.tsfx.tsx` as virtual IDs. Query imports, hot reload, declaration publishing and other bundlers are outside this experiment.

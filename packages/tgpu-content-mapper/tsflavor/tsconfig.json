@@ -3,7 +3,7 @@
     {
       "package": "tsflavor",
       "options": {
-        "flavors": { "typegpu": "@typegpu/content-mapper/$tsflavor" }
+        "flavors": ["@typegpu/content-mapper", "tsflavor"]
       }
     }
   ],

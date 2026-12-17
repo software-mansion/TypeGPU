@@ -2,16 +2,20 @@ import { d } from 'typegpu';
 
 const bar = 123;
 
-@@typegpu export function hello() {
+export function helloGpu() {
+  'use gpu';
   return 1 + bar;
 }
 
-@@typegpu
 export function squared(v: d.vecBase) {
+  'use gpu';
   return v * v;
 }
 
-export const twice = @@typegpu (x: number) => x * 2;
+export const twice = (x: number) => {
+  'use gpu';
+  return x * 2;
+};
 
 export function legacy(v: d.v3f) {
   'use gpu';

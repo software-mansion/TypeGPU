@@ -7,13 +7,17 @@
     ".": "./dist/index.js",
     "./protocol": "./dist/protocol.js",
     "./vite": "./dist/vite.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./$macro": "./dist/macro.js",
+    "./$tsflavor": "./dist/flavor.js"
   },
   "scripts": {
     "build": "node node_modules/ts-native/bin/tsc -p tsconfig.json",
     "test": "pnpm run build && node --test tests/*.mjs"
   },
   "dependencies": {
+    "@typescript-eslint/scope-manager": "8.57.2",
+    "get-tsconfig": "4.13.7",
     "magic-string": "^0.30.21",
     "oxc-parser": "0.150.0"
   },

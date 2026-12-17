@@ -26,6 +26,11 @@
   "bin": "./bin.mjs",
   "type": "module",
   "sideEffects": false,
+  "tsflavor": {
+    "directives": {
+      "use gpu": "@typegpu/content-mapper"
+    }
+  },
   "exports": {
     "./package.json": "./package.json",
     ".": {
