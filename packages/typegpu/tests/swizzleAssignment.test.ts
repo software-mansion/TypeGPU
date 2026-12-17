@@ -1,6 +1,8 @@
 import { describe, expect } from 'vitest';
 import { CAPTURE, captureSnippets, it, test } from 'typegpu-testing-utility';
 import { d, std, tgpu } from 'typegpu';
+import * as ir from '../src/wgsir/index.ts';
+import { originOf } from '../src/tgsl/gen/facts.ts';
 
 describe('Swizzle assignment', () => {
   describe('JS', () => {
@@ -444,7 +446,7 @@ describe('Swizzle assignment', () => {
           t[u32(v.xy.x)] = 1i;
         }"
       `);
-      expect(captureSnippets(fn)?.[0]?.origin).toBe('runtime'); // swizzle assignment would give 'argument'
+      expect(originOf(undefined, captureSnippets(fn)[0] as ir.ExprNode)).toBe('runtime'); // swizzle assignment would give 'argument'
     });
   });
 });
