@@ -232,7 +232,7 @@ The default naming scheme is `"strict"`, which gives resolved objects in the sha
 
 Set `names: "random"` to opt into always applying unique suffixes to global declarations, even when the originally given labels are valid WGSL identifiers and don't conflict with each other.
 
-For advanced cases that generate several related modules, an [experimental shared namespace](/TypeGPU/apis/utils/#shared-resolution-namespaces) can preserve naming and declaration state between resolve calls.
+For advanced cases that generate several related modules, an [experimental linker](/TypeGPU/apis/utils/#linking-several-modules) keeps names and bindings consistent between them.
 
 :::note
 If you are using the [TypeGPU Build Plugin](/TypeGPU/tooling/unplugin-typegpu), then most TypeGPU resources will be auto-named for you.

@@ -1,5 +1,5 @@
 import type { TgpuImmediateVar } from './core/immediate/immediateVar.ts';
-import type { Namespace, NamespaceInternal } from './core/resolve/namespace.ts';
+import type { LinkSession } from './core/resolve/linkCapture.ts';
 import {
   type BindingUse,
   bindingUseProbe,
@@ -7,6 +7,7 @@ import {
   layoutEntryForUses,
 } from './core/resolve/bindingUse.ts';
 import { type Probe, ProbeFrame, type ProbeSets } from './core/resolve/probe.ts';
+import { ShelllessRepository } from './tgsl/shellless.ts';
 import { ConfigurableImpl } from './core/root/configurableImpl.ts';
 import type { Configurable, ExperimentalTgpuRoot } from './core/root/rootTypes.ts';
 import {
@@ -99,9 +100,28 @@ export type ResolutionCtxImplOptions = {
   readonly shaderGenerator?: ShaderGenerator | undefined;
   readonly config?: ((cfg: Configurable) => Configurable) | undefined;
   readonly root?: ExperimentalTgpuRoot | undefined;
-  readonly namespace: Namespace;
+  /**
+   * The naming strategy for global identifiers.
+   * @default 'strict'
+   */
+  readonly names?: 'random' | 'strict' | undefined;
   readonly minify: boolean;
+  /** Set by a linker, whose requests share generated code, names and numbers */
+  readonly link?: LinkSession | undefined;
 };
+
+type SlotToValueMap = Map<TgpuSlot<unknown>, unknown>;
+
+export interface MemoizedResolve {
+  readonly slotToValueMap: SlotToValueMap;
+  readonly result: ResolvedSnippet;
+  readonly probes?: ProbeSets | undefined;
+}
+
+export interface MemoizedLazy {
+  readonly slotToValueMap: SlotToValueMap;
+  readonly result: unknown;
+}
 
 class ItemStateStackImpl implements ItemStateStack {
   private _stack: StackLayer[] = [];
@@ -429,7 +449,18 @@ function createArgumentPropAccess(
 }
 
 export class ResolutionCtxImpl implements ResolutionCtx {
-  readonly #namespaceInternal: NamespaceInternal;
+  /**
+   * Global identifiers taken by resolved items. Reserved WGSL words are checked separately,
+   * so that creating a context doesn't have to copy them.
+   */
+  readonly #takenGlobalIdentifiers = new Set<string>();
+  readonly #strategy: 'random' | 'strict';
+  readonly #link: LinkSession | undefined;
+  // WeakMaps because if the item does not exist anymore,
+  // apart from this map, there is no way to access the cached value anyway.
+  readonly #memoizedResolves = new WeakMap<object, MemoizedResolve[]>();
+  readonly #memoizedLazy = new WeakMap<TgpuLazy<unknown>, MemoizedLazy[]>();
+  readonly shelllessRepo: ShelllessRepository;
 
   private readonly _indentController = new IndentController();
   private readonly _itemStateStack = new ItemStateStackImpl();
@@ -482,13 +513,23 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   constructor(opts: ResolutionCtxImplOptions) {
     this.enableExtensions = opts.enableExtensions;
-    this.#logGenerator = opts.root ? new LogGeneratorImpl(opts.root) : new LogGeneratorNullImpl();
-    this.#namespaceInternal = opts.namespace[$internal];
+    this.#strategy = opts.names ?? 'strict';
+    const link = opts.link;
+    this.#link = link;
+    this.shelllessRepo = link?.shelllessRepo ?? new ShelllessRepository();
+    this.#logGenerator =
+      link?.logGenerator ??
+      (opts.root ? new LogGeneratorImpl(opts.root) : new LogGeneratorNullImpl());
     this.gen = opts.shaderGenerator ?? new WgslGenerator();
     this.gen.initGenerator(this);
   }
 
   registerImmediate(immediate: TgpuImmediateVar): void {
+    if (this.#link) {
+      // A linker checks the single immediate for each output instead
+      this.#link.immediate(immediate);
+      return;
+    }
     if (this.#usedImmediate !== undefined && this.#usedImmediate !== immediate) {
       throw new Error(
         `Cannot use both immediate variables '${getName(this.#usedImmediate) ?? '<unnamed>'}' and '${
@@ -512,7 +553,8 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       bannedTokens.has(name) ||
       builtins.has(name) ||
       templateEnumerants.has(name) ||
-      this.#namespaceInternal.takenGlobalIdentifiers.has(name) ||
+      this.#takenGlobalIdentifiers.has(name) ||
+      !!this.#link?.isTaken(name) ||
       (scope === 'block'
         ? this._itemStateStack.isIdentifierTakenLocally(name)
         : this._itemStateStack.isIdentifierTakenInCallStack(name))
@@ -530,16 +572,18 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       return primer;
     }
 
-    const base = sanitizePrimer(primer);
+    const link = this.#link;
+    const base = sanitizePrimer(link ? link.plain(primer) : primer);
     let index = 0;
-    const random = this.#namespaceInternal.strategy === 'random';
+    const random = this.#strategy === 'random';
     let name = random ? `${base}_${this.#lastUniqueId++}` : base;
     while (this.isIdentifierTaken(name, scope)) {
       name = random ? `${base}_${this.#lastUniqueId++}` : `${base}_${++index}`;
     }
 
     this.reserveIdentifier(name, scope);
-    return name;
+    // A linker gives the final name when the request commits
+    return link && scope === 'global' ? link.nameToken(name, base) : name;
   }
 
   reserveIdentifier(name: string, scope: 'global' | 'block'): void {
@@ -551,7 +595,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       }
       // Fall through if no block scope is present, treating as global.
     }
-    this.#namespaceInternal.takenGlobalIdentifiers.add(name);
+    this.#takenGlobalIdentifiers.add(name);
   }
 
   get pre(): string {
@@ -566,10 +610,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     const scope = this._itemStateStack.topFunctionScope;
     invariant(scope, 'Internal error, expected function scope to be present.');
     return scope.returnType;
-  }
-
-  get shelllessRepo() {
-    return this.#namespaceInternal.shelllessRepo;
   }
 
   get blockDepth(): number {
@@ -629,6 +669,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   generateLog(op: SupportedLogOp, args: readonly Snippet[]): Snippet {
+    if (this.#link) {
+      return this.#link.generateLog(this, op, args);
+    }
     return this.#logGenerator.generateLog(this, op, args);
   }
 
@@ -856,6 +899,10 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   addDeclaration(declaration: string, name?: string): void {
+    if (this.#link) {
+      this.#link.declare(declaration, name);
+      return;
+    }
     this._declarations.push({ name, code: declaration });
   }
 
@@ -864,6 +911,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   allocateLayoutEntry(layout: TgpuBindGroupLayout): string {
+    if (this.#link) {
+      return this.#link.groupToken(layout);
+    }
     const memoMap = this.bindGroupLayoutsToPlaceholderMap;
     let placeholderKey = memoMap.get(layout);
 
@@ -878,11 +928,14 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   allocateFixedEntry(
     layoutEntry: TgpuLayoutEntry,
     resource: object,
-  ): { group: string; binding: number } {
-    const binding = this.fixedBindings.length;
+  ): { group: string; binding: number | string } {
     const config: FixedBindingConfig = { layoutEntry, resource };
-    this.fixedBindings.push(config);
     this.report(bindingUseProbe, { binding: config, entryStage: 'none' });
+    if (this.#link) {
+      return { group: this.#link.catchallToken, binding: this.#link.bindingToken(config) };
+    }
+    const binding = this.fixedBindings.length;
+    this.fixedBindings.push(config);
 
     return {
       group: CATCHALL_BIND_GROUP_IDX_MARKER,
@@ -1011,14 +1064,16 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   _getOrCompute<T>(lazy: TgpuLazy<T>): T {
+    const link = this.#link;
     // All memoized versions of `lazy`
-    const instances = this.#namespaceInternal.memoizedLazy.get(lazy) ?? [];
+    const instances = link ? link.lazies(lazy) : (this.#memoizedLazy.get(lazy) ?? []);
 
     this._itemStateStack.pushItem();
 
     try {
       for (const instance of instances) {
         if (this.#slotsHaveValues(instance.slotToValueMap)) {
+          link?.reachLazy(instance);
           return instance.result as T;
         }
       }
@@ -1027,11 +1082,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       // Getting out of codegen or simulation mode so we can execute JS normally.
       this.pushMode(new NormalState());
 
+      const frame = link?.open(lazy);
       let result: T;
       try {
         result = lazy[$internal].compute();
       } finally {
         this.popMode('normal');
+        link?.close(frame, true);
       }
 
       // We know which slots the item used while resolving
@@ -1040,8 +1097,16 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         slotToValueMap.set(usedSlot, this._itemStateStack.readSlot(usedSlot));
       }
 
-      instances.push({ slotToValueMap, result });
-      this.#namespaceInternal.memoizedLazy.set(lazy, instances);
+      if (link) {
+        link.storeLazy(lazy, { slotToValueMap, result }, frame);
+        return result;
+      }
+      const memo = this.#memoizedLazy.get(lazy);
+      if (memo) {
+        memo.push({ slotToValueMap, result });
+      } else {
+        this.#memoizedLazy.set(lazy, [{ slotToValueMap, result }]);
+      }
       return result;
     } catch (err) {
       if (err instanceof ResolutionError) {
@@ -1058,8 +1123,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
    * @param item The item whose resolution should be either retrieved from the cache (if there is a cache hit), or resolved.
    */
   _getOrInstantiate(item: object): ResolvedSnippet {
+    const link = this.#link;
     // All memoized versions of `item`
-    const instances = this.#namespaceInternal.memoizedResolves.get(item) ?? [];
+    const instances = link ? link.resolved(item) : (this.#memoizedResolves.get(item) ?? []);
 
     this._itemStateStack.pushItem();
 
@@ -1069,6 +1135,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           if (instance.probes) {
             this.#reportAll(instance.probes);
           }
+          link?.reach(instance);
           return instance.result;
         }
       }
@@ -1077,6 +1144,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       const probes = new ProbeFrame();
       const prevProbeFrame = this.#topProbeFrame;
       this.#topProbeFrame = probes;
+      const frame = link?.open(item);
+      // Whether what was generated stays with the enclosing item (not cached)
+      let passThrough = true;
       let result: ResolvedSnippet;
       try {
         if (isData(item)) {
@@ -1089,10 +1159,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         } else if (hasTinyestMetadata(item)) {
           // Resolving a function with tinyest metadata directly means calling it with no arguments, since
           // we cannot infer the types of the arguments from a WGSL string.
-          const shellless = this.#namespaceInternal.shelllessRepo.get(
-            item,
-            /* no arguments */ undefined,
-          );
+          const shellless = this.shelllessRepo.get(item, /* no arguments */ undefined);
           if (!shellless) {
             throw new Error(
               `Couldn't resolve ${item.name}. Make sure it's a function that accepts no arguments, or call it from another TypeGPU function.`,
@@ -1103,9 +1170,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         } else {
           throw new TypeError(`Unresolvable internal value: ${safeStringify(item)}`);
         }
+        passThrough = false;
       } finally {
         this.#topProbeFrame = prevProbeFrame;
         this.#reportAll(probes);
+        link?.close(frame, passThrough);
       }
 
       // We know which slots the item used while resolving
@@ -1114,8 +1183,24 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         slotToValueMap.set(usedSlot, this._itemStateStack.readSlot(usedSlot));
       }
 
-      instances.push({ slotToValueMap, result, probes: probes.isEmpty ? undefined : probes });
-      this.#namespaceInternal.memoizedResolves.set(item, instances);
+      const instance = { slotToValueMap, result, probes: probes.isEmpty ? undefined : probes };
+      if (link) {
+        return link.store(item, instance, frame, (other) => {
+          if (!this.#slotsHaveValues(other.slotToValueMap)) {
+            return false;
+          }
+          if (other.probes) {
+            this.#reportAll(other.probes);
+          }
+          return true;
+        });
+      }
+      const memo = this.#memoizedResolves.get(item);
+      if (memo) {
+        memo.push(instance);
+      } else {
+        this.#memoizedResolves.set(item, [instance]);
+      }
 
       return result;
     } catch (err) {
@@ -1146,7 +1231,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       // We skip providing functions to only perform the checks on slot-less functions.
       if (
         this.#startedFunctionResolves.has(item) &&
-        !this.#namespaceInternal.memoizedResolves.has(item)
+        !(this.#link ? this.#link.resolved(item).length > 0 : this.#memoizedResolves.has(item))
       ) {
         throw new Error(
           `Recursive function ${item} detected. Recursion is not allowed on the GPU.`,
@@ -1272,8 +1357,6 @@ export interface ResolvedDeclaration {
  *  during this resolution, in emission order. When resolving an array without a
  *  template, `code` equals `declarations.map((d) => d.code).join('\n\n')` (unless extensions are enabled or minification is enabled).
  *  When resolving a template, the template itself is not included in `declarations`.
- *  With a shared namespace, only declarations emitted by *this* resolution are
- *  included (memoized ones are not re-emitted).
  * @param usedBindGroupLayouts - List of used `tgpu.bindGroupLayout`s.
  * @param catchall - Automatically constructed bind group for buffer usages and buffer bindings, preceded by its index.
  * @param logResources - Buffers and information about used console.logs needed to decode the raw data.

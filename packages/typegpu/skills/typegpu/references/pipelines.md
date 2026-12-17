@@ -426,4 +426,4 @@ GPU timing (`withPerformanceCallback`, `withTimestampWrites`, query sets) is in 
 
 `names: 'strict'` (default) names generated code after the JS identifiers the build plugin records, sanitized and suffixed on conflict; `'random'` is the alternative.
 
-`tgpu.resolveWithContext(...)` takes the same arguments and returns `{ code, usedBindGroupLayouts, catchall }`. Sharing one naming scope across several resolve calls (`tgpu['~unstable'].namespace()`): `references/advanced.md`.
+`tgpu.resolveWithContext(...)` takes the same arguments and returns `{ code, usedBindGroupLayouts, catchall }`. Several modules that agree on names and bindings (`unstable_link`): `references/advanced.md`.

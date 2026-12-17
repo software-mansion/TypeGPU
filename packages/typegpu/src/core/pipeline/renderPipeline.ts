@@ -48,7 +48,6 @@ import {
 } from '../function/autoIO.ts';
 import type { TgpuFragmentFn } from '../function/tgpuFragmentFn.ts';
 import type { TgpuVertexFn } from '../function/tgpuVertexFn.ts';
-import { namespace } from '../resolve/namespace.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import type { TgpuSlot } from '../slot/slotTypes.ts';
 import { connectAttributesToShader } from '../vertexLayout/connectAttributesToShader.ts';
@@ -978,10 +977,9 @@ class RenderPipelineCore implements SelfResolvable {
     );
 
     // Resolving code
-    const ns = namespace({ names: root.nameRegistrySetting });
     const resolutionResult = this.#performanceTracker.measureResolve(() =>
       resolve(this, {
-        namespace: ns,
+        names: root.nameRegistrySetting,
         minify: root.minify,
         enableExtensions,
         shaderGenerator: root.shaderGeneratorClass ? new root.shaderGeneratorClass() : undefined,
@@ -1014,7 +1012,7 @@ class RenderPipelineCore implements SelfResolvable {
 
     // If the fragment output is a single builtin, then this.#latestAutoFragmentOut doesn't
     // retain that information, that's why we use that here and fallback to this.#latestAutoFragmentOut.
-    // One other reason is that if the shelled fragment has already been resolved in this namespace,
+    // One other reason is that if the shelled fragment has already been resolved in this resolution,
     // then this.#latestAutoFragmentOut will be undefined.
     const fragmentOut =
       (fragment as TgpuFragmentFn)?.shell?.returnType ?? this.#latestAutoFragmentOut;

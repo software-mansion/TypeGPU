@@ -2,7 +2,7 @@
 import { describe, expect } from 'vitest';
 import { struct } from 'typegpu/data';
 import { getName } from '../../src/shared/meta.ts';
-import { tgpu, d, type TgpuBindGroupLayout } from 'typegpu';
+import { tgpu, d, type TgpuBindGroupLayout, unstable_linker } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
 describe('autonaming', () => {
@@ -288,14 +288,14 @@ describe('autonaming', () => {
       return d.vec3f(1, 0, 0);
     }
 
-    const names = tgpu['~unstable'].namespace();
+    const linker = unstable_linker();
 
     // Letting the function's definition be generated
-    tgpu.resolve([$hello], { names });
+    linker.describe([$hello]);
 
     // Generating just the name
     expect(
-      tgpu.resolve({ template: '$hello()', externals: { $hello }, names }),
+      linker.describe([], { template: '$hello()', externals: { $hello } }).tail,
     ).toMatchInlineSnapshot(`"hello()"`);
   });
 

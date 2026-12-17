@@ -1,4 +1,4 @@
-import { tgpu, common, d } from 'typegpu';
+import { tgpu, common, d, unstable_link } from 'typegpu';
 import { resolutionAccess, timeAccess } from './consts.ts';
 import {
   mainFragment1,
@@ -101,10 +101,10 @@ export const controls = defineControls({
   },
   'Test Resolution': import.meta.env.DEV && {
     onButtonClick() {
-      const namespace = tgpu['~unstable'].namespace();
-      Array.from({ length: 6 }).map((_, i) =>
+      const linked = unstable_link(pipelines.slice(1, 7));
+      pipelines.slice(1, 7).map((pipeline) =>
         root.device.createShaderModule({
-          code: tgpu.resolve([pipelines[i + 1]], { names: namespace }),
+          code: linked.output([pipeline]).code,
         }),
       );
     },

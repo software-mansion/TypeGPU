@@ -6,6 +6,7 @@ import {
   type ResolvableObject,
   type TgpuFn,
   type TgpuRoot,
+  unstable_linker,
 } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
@@ -442,21 +443,11 @@ describe('tgpu resolve - nesting', () => {
     `);
   });
 
-  it('should allow for nested use with a shared namespace', () => {
-    const namespace = tgpu['~unstable'].namespace();
+  it('should allow for nested use of a linker', () => {
+    const linker = unstable_linker();
 
     const getGeneratedName = tgpu.comptime((resource: ResolvableObject) => {
-      const { code, declarations } = tgpu.resolveWithContext({
-        template: `resource`,
-        externals: { resource },
-        names: namespace,
-      });
-
-      if (declarations.length > 0) {
-        throw new Error(`Cannot get generated name of something that hasn't been resolved yet.`);
-      }
-
-      return code;
+      return linker.describe([], { template: 'resource', externals: { resource } }).tail;
     });
 
     const comment = tgpu.comptime((msg: string) =>
@@ -472,7 +463,7 @@ describe('tgpu resolve - nesting', () => {
       comment(getGeneratedName(FLAG)).$;
     }
 
-    expect(tgpu.resolve([foo], { names: namespace })).toMatchInlineSnapshot(`
+    expect(linker.output(linker.describe([foo]).roots).code).toMatchInlineSnapshot(`
       "const flag_1: bool = false;
 
       fn foo() {
@@ -1142,7 +1133,7 @@ describe('tgpu resolveWithContext declarations', () => {
     expect(declarations.map((decl) => decl.name)).toEqual(['Gradient']);
   });
 
-  it('reports only newly emitted declarations when sharing a namespace', () => {
+  it('reports only the declarations a linker request was the first to name', () => {
     const Boid = d.struct({
       pos: d.vec3f,
     });
@@ -1150,14 +1141,15 @@ describe('tgpu resolveWithContext declarations', () => {
     const getX = tgpu.fn([Boid], d.f32)((boid) => boid.pos.x);
     const getY = tgpu.fn([Boid], d.f32)((boid) => boid.pos.y);
 
-    const names = tgpu['~unstable'].namespace();
+    const linker = unstable_linker();
 
-    const first = tgpu.resolveWithContext([getX], { names });
-    const second = tgpu.resolveWithContext([getY], { names });
+    const first = linker.describe([getX]);
+    const second = linker.describe([getY]);
 
-    expect(first.declarations.map((decl) => decl.name)).toEqual(['Boid', 'getX']);
-    // Boid is memoized in the namespace, so it is neither re-emitted nor re-reported.
-    expect(second.declarations.map((decl) => decl.name)).toEqual(['getY']);
+    expect(first.fresh.map((decl) => decl.name)).toEqual(['Boid', 'getX']);
+    // Boid was named by the first request
+    expect(second.fresh.map((decl) => decl.name)).toEqual(['getY']);
+    expect(second.entry?.deps.map((decl) => decl.name)).toEqual(['Boid']);
   });
 
   it('applies bind group indices to declaration code', () => {

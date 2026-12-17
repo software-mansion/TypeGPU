@@ -15,22 +15,17 @@ import type { Configurable, ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import { isComparisonSampler, isSampler } from '../sampler/sampler.ts';
 import { isTexture, isTextureView, type TgpuTextureViewSoul } from '../texture/texture.ts';
 import { replaceExternalsInWgsl } from './externals.ts';
-import { type Namespace, namespace } from './namespace.ts';
 
 export interface TgpuResolveOptions {
   /**
    * The naming strategy used for generating identifiers for resolved externals and their dependencies.
    *
-   * ## Namespaces
-   * Each call to `tgpu.resolve` uses its own namespace by default, but a
-   * custom namespace can be created with `tgpu['~unstable'].namespace` and passed in.
-   *
-   * This allows tracking the behavior of the resolution process, as well as
-   * sharing state between calls to `tgpu.resolve`.
+   * Every call to `tgpu.resolve` is self-contained. To share names and binding numbers between
+   * several shaders, link them with `unstable_link` or `unstable_linker` instead.
    *
    * @default 'strict'
    */
-  names?: 'strict' | 'random' | Namespace | undefined;
+  names?: 'strict' | 'random' | undefined;
   /**
    * When set to true, the resulting shaders will be stripped from all unnecessary whitespace.
    *
@@ -224,7 +219,7 @@ function resolveFromTemplate(options: TgpuExtendedResolveOptions): ResolutionRes
   const maybeRoot = tryFindRoot(Object.values(externals));
 
   return resolveImpl(resolutionObj, {
-    namespace: typeof names === 'string' ? namespace({ names }) : names,
+    names,
     minify: unstable_minify ?? maybeRoot?.minify ?? false,
     enableExtensions,
     shaderGenerator,
@@ -266,7 +261,7 @@ function resolveFromArray(
   const maybeRoot = tryFindRoot(items);
 
   return resolveImpl(resolutionObj, {
-    namespace: typeof names === 'string' ? namespace({ names }) : names,
+    names,
     minify: unstable_minify ?? maybeRoot?.minify ?? false,
     enableExtensions,
     shaderGenerator,
@@ -280,7 +275,7 @@ function resolveFromArray(
  * Does not check recursively.
  * Throws an error if multiple roots are found.
  */
-function tryFindRoot(items: unknown[]): ExperimentalTgpuRoot | undefined {
+export function tryFindRoot(items: unknown[]): ExperimentalTgpuRoot | undefined {
   const buckets: Map<ExperimentalTgpuRoot, Set<unknown>> = new Map();
   for (const item of items) {
     const root = extractRoot(item);
