@@ -250,7 +250,9 @@ class LinkerImpl implements TgpuLinker {
   /** The declarations each described item resolved to */
   readonly #items = new WeakMap<object, readonly DeclarationRecord[]>();
   #root: ExperimentalTgpuRoot | undefined;
-  #logGenerator: LogGenerator | undefined;
+  // Nested requests can reach the same root before the outer request commits.
+  readonly #logGenerators = new WeakMap<ExperimentalTgpuRoot, LogGenerator>();
+  readonly #logUses = new WeakMap<ir.RootNode, LogUse>();
 
   constructor(options: TgpuLinkOptions) {
     this.#options = options;
@@ -303,9 +305,11 @@ class LinkerImpl implements TgpuLinker {
     this.#assertRoot(root);
     const target = this.#options.unstable_target ?? wgslTarget;
     const logRoot = root ?? this.#root;
-    const logGenerator =
-      this.#logGenerator ??
-      (logRoot && target.languageKey === 'wgsl' ? new LogGeneratorImpl(logRoot) : undefined);
+    let logGenerator = logRoot && this.#logGenerators.get(logRoot);
+    if (!logGenerator && logRoot && target.languageKey === 'wgsl') {
+      logGenerator = new LogGeneratorImpl(logRoot);
+      this.#logGenerators.set(logRoot, logGenerator);
+    }
     const ctx = new ResolutionCtxImpl(this.#memo, this.#effects);
     const itemRoots = new Map<ResolvableObject, Set<ir.RootNode>>();
     let template: ir.RawDecl | undefined;
@@ -430,7 +434,7 @@ class LinkerImpl implements TgpuLinker {
     for (const name of literals) this.#declared.add(name);
     this.#table = table;
     this.#root ??= root;
-    this.#logGenerator ??= logGenerator;
+    for (const use of effects.get(logUseProbe)) this.#logUses.set(use.decl, use);
     for (const directive of flat.directives) this.#directives += directive + '\n';
     for (const record of fresh) {
       this.#byId.set(record.id, record);
@@ -491,7 +495,8 @@ class LinkerImpl implements TgpuLinker {
         for (const use of effects?.get(bindingUseProbe) ?? []) fixed.add(use.binding);
         for (const immediate of effects?.get(immediateUseProbe) ?? []) immediates.add(immediate);
       }
-      for (const log of effects?.get(logUseProbe) ?? []) logs.add(log);
+      const log = this.#logUses.get(node);
+      if (log) logs.add(log);
     }
     const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
     let catchall: [number, TgpuBindGroup] | undefined;
@@ -568,7 +573,7 @@ class LinkerImpl implements TgpuLinker {
       declarations,
       usedBindGroupLayouts: needs.usedBindGroupLayouts,
       catchall: needs.catchall,
-      logResources: this.#logGenerator?.resourcesFor(needs.logs),
+      logResources: this.#root && this.#logGenerators.get(this.#root)?.resourcesFor(needs.logs),
       usedImmediate: [...needs.immediates][0],
     };
   }

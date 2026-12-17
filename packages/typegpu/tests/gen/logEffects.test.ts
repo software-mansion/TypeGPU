@@ -1,8 +1,8 @@
 import { expect, vi } from 'vitest';
-import { d } from 'typegpu';
+import { d, unstable_linker } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 import { generate, GenerationMemo, ResolutionCtxImpl } from '../../src/resolutionCtx.ts';
-import { $resolve } from '../../src/shared/symbols.ts';
+import { $internal, $resolve } from '../../src/shared/symbols.ts';
 import { bindingUseProbe, logUseProbe } from '../../src/core/resolve/effects.ts';
 import { LogGeneratorImpl, nullLogGenerator } from '../../src/tgsl/consoleLog/logGenerator.ts';
 import type { LogGenerator } from '../../src/tgsl/consoleLog/types.ts';
@@ -64,4 +64,37 @@ it('specializes a rootless helper for logging and replays its metadata and bindi
   expect(first.code).toContain('atomicAdd(');
   expect(run(logger)).toEqual(first);
   expect(visits).toBe(2);
+});
+
+it('shares IDs during nested requests and projects logs from writer records alone', ({ root }) => {
+  const linker = unstable_linker();
+  const anchor = root.createUniform(d.u32);
+  function logging(label: string, before?: () => void) {
+    return {
+      [$internal]: true,
+      [$resolve](ctx: ResolutionCtx): ir.FnDecl {
+        before?.();
+        const call = ctx.generateLog(console.log, [ctx.valueOf(label)]);
+        if (isBox(call)) throw new Error('Missing log writer');
+        return [
+          ir.fnKind,
+          ir.voidType,
+          label,
+          [],
+          [ir.blockKind, [[ir.exprStmtKind, call]]],
+          [],
+          [],
+        ];
+      },
+    };
+  }
+  const inner = logging('inner');
+  const outer = logging('outer', () => linker.describe([anchor, inner]));
+  const result = linker.output(linker.describe([anchor, outer]).roots);
+  expect([...result.logResources!.logIdToMeta.keys()]).toEqual([1, 2]);
+  expect(linker.describe([anchor, inner]).fresh).toEqual([]);
+  const writer = result.declarations.find((record) => record.code.includes('atomicAdd('));
+  const subset = linker.output([writer!]).logResources;
+  expect(subset?.dataBuffer).toBe(result.logResources?.dataBuffer);
+  expect([...subset!.logIdToMeta.keys()]).toEqual([1]);
 });
