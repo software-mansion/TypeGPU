@@ -20,7 +20,6 @@ import {
   fnScope,
   identifierOf,
   inLoop,
-  markWritten,
   pushInlined,
   statementsOf,
 } from './gen/statements.ts';
@@ -83,7 +82,7 @@ You can wrap iterable with \`tgpu.unroll(...)\`. If iterable is known at comptim
 -----`);
     }
     // The loop variable may alias an element, so a local iterable has to be a `var`
-    markWritten(scope, iterable);
+    scope.markWritten(iterable);
     elementLoop(g, scope, name, iterable, body, out);
   } finally {
     scope.popBlock();
@@ -163,7 +162,9 @@ function elementLoop(
   body: tinyest.Statement,
   out: ir.StmtNode[],
 ): void {
-  const target = derefImplicit(g, iterable);
+  const target: ir.ExprNode = typing.isPtr(iterable[1])
+    ? [ir.unaryKind, iterable[1][2], '*', iterable]
+    : iterable;
   const end = lengthOf(g, copyExpr(iterable), target[1]);
   const index: ir.VarDecl = [ir.varKind, ir.u32, 'i', literal(ir.u32, 0)];
   scope.setOrigin(index, 'runtime');

@@ -84,6 +84,7 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     if (
       typing.isPtr(target) &&
       typing.isPtr(node[1]) &&
+      target[3] === node[1][3] &&
       ctx.gen.bufferViewAccepts(node[1], target)
     ) {
       continue;
@@ -96,7 +97,12 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     if (folded !== undefined) return folded;
   }
 
-  const returnType = typing.concretize(chosen.returnType);
+  // An abstract frexp/modf result remains observable by typeOf until it is stored.
+  const result = chosen.returnType;
+  const returnType =
+    typeof result === 'object' && result[0] === ir.intrinsicTypeKind
+      ? result
+      : typing.concretize(result);
   return typeof callee.lower === 'string'
     ? [ir.builtinCallKind, returnType, callee.lower, converted]
     : callee.lower(ctx, converted, returnType);
@@ -228,6 +234,8 @@ export function convertNode(
     case typing.ACTION_DEREF:
       return [ir.unaryKind, typing.derefType(src), '*', node];
     case typing.ACTION_REF:
+      // A local whose address is taken has to be a `var`
+      ctx.fn?.markWritten(node);
       return [ir.unaryKind, target, '&', node];
     default:
       throw new Error(`Unknown conversion action ${typing.actionOf(conv)}`);

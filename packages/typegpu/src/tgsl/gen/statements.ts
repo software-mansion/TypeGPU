@@ -5,20 +5,18 @@ import * as typing from '../../wgsir/typing.ts';
 import { forEachChild, mapChildren } from '../../wgsir/meta.ts';
 import { WgslForbiddenStatementError, WgslTypeError } from '../../errors.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
-import { $gpuCallable } from '../../shared/symbols.ts';
-import type { GPUCallable } from '../../types.ts';
 import { getOwnSnippet } from '../../types.ts';
 import { isMatInstance, isVecInstance, isWgslData } from '../../data/wgslTypes.ts';
-import { add, bitShiftLeft, bitShiftRight, div, mod, mul, sub } from '../../std/operators.ts';
 import { copy } from '../../std/copy.ts';
+import { _ref as ref, RefOperator } from '../../data/ref.ts';
 import { TgpuDeclareImpl } from '../../core/declare/tgpuDeclare.ts';
-import { convertNode } from '../../core/function/callArguments.ts';
+import { argumentType, convertNode } from '../../core/function/callArguments.ts';
 import { forOfStatement as forOf } from '../forOfUtils.ts';
 import { ALIAS, type FnScope, IMPLICIT_PTR, MUTATED, OWNS_COPY, originOf } from './facts.ts';
 import { returnValue } from './functions.ts';
 import { typeName } from './typeName.ts';
 import type { Generator } from './generator.ts';
-import { isBox, notPorted, type Value } from './value.ts';
+import { isBox, type Value } from './value.ts';
 
 // Work package `gen-stmt`: locals, assignment, control flow, unreachable code.
 
@@ -72,27 +70,6 @@ function rootOf(node: ir.ExprNode): ir.ExprNode {
     root = root[2];
   }
   return root;
-}
-
-/**
- * Records that the storage `target` reads is written or has its address taken. A `let` holding
- * a value of its own (a JavaScript `let`, or a `const` of a struct, array or vector) becomes a
- * `var`. The local belongs to the function still being generated, nothing else can hold it yet,
- * so changing its kind in place is the one exception to "nodes are never patched" (decision 7).
- */
-export function markWritten(scope: FnScope, target: ir.ExprNode): void {
-  const root = rootOf(target);
-  if (!ir.isLocalDecl(root)) {
-    return;
-  }
-  scope.setFlags(root, MUTATED);
-  if (
-    root[0] === ir.letKind &&
-    !(scope.flags(root) & ALIAS) &&
-    scope.recordedOrigin(root) === 'local-def'
-  ) {
-    (root as unknown as unknown[])[0] = ir.varKind;
-  }
 }
 
 /** Throws unless `target` can be written: a reference to mutable memory */
@@ -244,16 +221,12 @@ function initializerNode(
 }
 
 /**
- * Whether the initializer is a copy that a lowering returned as the value it copies:
- * `d.vec3f(v)`, `Struct(s)` and `std.copy(s)` of a reference lower to that reference. Only
- * callees written as a name or a property chain are looked at, generating them again is pure.
+ * The JavaScript value of an initializer's callee, when it is a call of a name or a property
+ * chain (`d.vec3f(v)`, `std.copy(s)`, `d.ref(x)`). Generating such a callee again is pure.
  */
-function isCopyCall(g: Generator, initNode: tinyest.Expression, node: ir.ExprNode): boolean {
+function calleeOf(g: Generator, initNode: tinyest.Expression): unknown {
   if (typeof initNode !== 'object' || initNode[0] !== NODE.call) {
-    return false;
-  }
-  if (isValueOrigin(originOf(g.ctx.fn, node))) {
-    return false;
+    return undefined;
   }
   let callee: tinyest.Expression = initNode[1];
   while (typeof callee === 'object' && callee[0] === NODE.memberAccess) {
@@ -263,10 +236,31 @@ function isCopyCall(g: Generator, initNode: tinyest.Expression, node: ir.ExprNod
     typeof callee !== 'string' &&
     !(typeof callee === 'object' && callee[0] === NODE.identifier)
   ) {
-    return false;
+    return undefined;
   }
   const value = g.expression(initNode[1]);
-  return isBox(value) && (value.value === copy || isWgslData(value.value));
+  return isBox(value) ? value.value : undefined;
+}
+
+/**
+ * Whether the initializer is a copy that a lowering returned as the value it copies:
+ * `d.vec3f(v)`, `Struct(s)` and `std.copy(s)` of a reference can lower to that reference.
+ */
+function isCopyCall(g: Generator, initNode: tinyest.Expression, node: ir.ExprNode): boolean {
+  if (originOf(g.ctx.fn, node) === 'runtime') {
+    return false;
+  }
+  const callee = calleeOf(g, initNode);
+  return callee !== undefined && (callee === copy || isWgslData(callee));
+}
+
+/** `const x = d.ref(value)`: a `var` holding the value, `x` stands for a pointer to it */
+function refLocal(scope: FnScope, id: string, ref: RefOperator): ir.VarDecl {
+  const decl: ir.VarDecl = [ir.varKind, ref.ptrType[2], id, ref.value];
+  scope.setOrigin(decl, 'local-def');
+  scope.setFlags(decl, MUTATED);
+  scope.define(id, [ir.unaryKind, ref.ptrType, '&', decl]);
+  return decl;
 }
 
 /**
@@ -283,6 +277,9 @@ function constLocal(
   init: Value,
 ): ir.LocalDecl | undefined {
   let value = init;
+  if (isBox(value) && value.value instanceof RefOperator) {
+    return refLocal(scope, id, value.value);
+  }
   if (isBox(value)) {
     const own = getOwnSnippet(value.value);
     if (own !== undefined) {
@@ -300,6 +297,12 @@ function constLocal(
     return undefined;
   }
 
+  if (node[0] === ir.unaryKind && node[2] === '&' && calleeOf(g, initNode) === ref) {
+    const rhs = stringifyNode(initNode);
+    throw new WgslTypeError(
+      `'const ${id} = ${rhs}' is invalid, cannot store ${rhs} in a variable if it references another value. Copy the value passed into d.ref() instead, or inline ${rhs}.`,
+    );
+  }
   let origin = originOf(scope, node);
   let flags = 0;
   if (isCopyCall(g, initNode, node)) {
@@ -324,18 +327,23 @@ function constLocal(
     scope.define(id, decl);
     return decl;
   } else if (
-    (node[0] === ir.rawExprKind && origin === 'constant') ||
-    isConstReference(node) ||
-    (typing.isScalar(type) && isConstExpr(node))
+    !(flags & OWNS_COPY) &&
+    ((node[0] === ir.rawExprKind && origin === 'constant') ||
+      isConstReference(node) ||
+      (typing.isScalar(type) && isConstExpr(node)))
   ) {
     decl = [ir.constKind, type, id, node];
     declOrigin = 'constant';
+  } else if (origin === 'runtime-immutable-def' && !typing.isScalar(type)) {
+    // A runtime index into a module constant yields a value without an address.
+    decl = [ir.letKind, type, id, node];
+    declOrigin = origin;
   } else if (typing.isScalar(type) || isValueOrigin(origin)) {
     decl = [ir.letKind, typing.concretize(type), id, node];
   } else {
     // A reference: the local is an implicit pointer to it, so writes go through to the original
     const ptr = typing.addressOf(node);
-    markWritten(scope, node);
+    scope.markWritten(node);
     decl = [ir.letKind, ptr, id, [ir.unaryKind, ptr, '&', node]];
     flags |= IMPLICIT_PTR | ALIAS;
     declOrigin = origin;
@@ -358,6 +366,14 @@ function letLocal(
   init: Value,
 ): ir.LocalDecl {
   const rhs = stringifyNode(initNode);
+  if (isBox(init) && init.value instanceof RefOperator) {
+    throw new WgslTypeError(
+      `'let ${id} = ${rhs}' is invalid, cannot initialize 'let' variables with d.ref()
+-----
+- Try 'const ${id} = ${rhs}'.
+-----`,
+    );
+  }
   let node = initializerNode(g, `let ${id}`, initNode, init);
   if (typing.isPtr(node[1]) && scope.flags(node) & IMPLICIT_PTR) {
     node = convertNode(g.ctx, node, typing.derefType(node[1]));
@@ -415,15 +431,8 @@ export function declaration(
 // Assignment
 // ---------------------------------------------------------------------------------------------
 
-const compoundOperators: Partial<Record<string, GPUCallable>> = {
-  '+=': add,
-  '-=': sub,
-  '*=': mul,
-  '/=': div,
-  '%=': mod,
-  '<<=': bitShiftLeft,
-  '>>=': bitShiftRight,
-};
+/** Operators that WGSL has a compound assignment for */
+const compoundOperators = new Set(['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>']);
 
 export function assignment(
   g: Generator,
@@ -434,23 +443,49 @@ export function assignment(
   const op = node[2];
   const lhs = derefImplicit(g, assertWritable(scope, g.expression(node[1]), node));
   const type = lhs[1];
-  markWritten(scope, lhs);
+  scope.markWritten(lhs);
   if (op === '=') {
-    out.push([ir.assignKind, '=', lhs, g.typedExpression(node[3], type)]);
+    const rhs = g.typedExpression(node[3], type);
+    if (
+      !typing.isScalar(type) &&
+      !isValueOrigin(originOf(scope, rhs)) &&
+      !isCopyCall(g, node[3], rhs)
+    ) {
+      throw new WgslTypeError(
+        `'${stringifyNode(node)}' is invalid, because references cannot be assigned.\n-----\nTry '${stringifyNode(node[1])} = ${typeName(type)}(${stringifyNode(node[3])})' to copy the value instead.\n-----`,
+      );
+    }
+    out.push([ir.assignKind, '=', lhs, rhs]);
     return;
   }
-  const operator = compoundOperators[op];
-  if (!operator) {
-    return notPorted('gen-stmt', `compound assignment '${op}'`);
-  }
-  const rhs = g.expression(node[3]);
-  const read = copyExpr(lhs);
-  const result = g.ctx.toNode(operator[$gpuCallable](g.ctx, [read, rhs]));
-  if (result[0] === ir.binaryKind && result[3] === read && typing.typesEqual(result[1], type)) {
-    out.push([ir.assignKind, op as ir.AssignmentOperator, lhs, result[4]]);
+  // `a op= b` is typed as `a op b`. The left-hand side is generated a second time for the read,
+  // so the two uses don't share nodes.
+  const binaryOp = op.slice(0, -1) as tinyest.BinaryOperator;
+  const result = g.ctx.toNode(
+    g.expression([NODE.binaryExpr, node[1], binaryOp, node[3]] as tinyest.BinaryExpression),
+  );
+  if (
+    result[0] === ir.binaryKind &&
+    compoundOperators.has(result[2]) &&
+    typing.typesEqual(result[1], type) &&
+    typing.typesEqual(argumentType(g.ctx, result[3]), type)
+  ) {
+    out.push([ir.assignKind, `${result[2]}=` as ir.AssignmentOperator, lhs, result[4]]);
     return;
   }
   out.push([ir.assignKind, '=', lhs, convertNode(g.ctx, result, type)]);
+}
+
+/** An assignment or update where a value is expected */
+export function assignmentValue(
+  _g: Generator,
+  node: tinyest.AssignmentExpression | tinyest.PreUpdate | tinyest.PostUpdate,
+): never {
+  throw new Error(
+    node[0] === NODE.assignmentExpr
+      ? `'${stringifyNode(node)}' is invalid because assignment is only allowed as a standalone statement.`
+      : `'${stringifyNode(node)}' is invalid because update is only allowed as a statement.`,
+  );
 }
 
 export function update(
@@ -465,7 +500,7 @@ export function update(
       `'${stringifyNode(node)}' is invalid, '${node[1]}' only applies to numeric scalars.`,
     );
   }
-  markWritten(scope, target);
+  scope.markWritten(target);
   out.push([ir.incDecKind, node[1], target]);
 }
 
@@ -561,7 +596,12 @@ export function ifStatement(g: Generator, node: tinyest.If, out: ir.StmtNode[]):
   }
   const then = g.block(asBlock(node[2]));
   const otherwise = alt === undefined ? undefined : g.block(asBlock(alt));
-  out.push([ir.ifKind, condition, then, otherwise]);
+  out.push([
+    ir.ifKind,
+    condition,
+    then,
+    otherwise === undefined || otherwise[1].length === 0 ? undefined : otherwise,
+  ]);
 }
 
 /**
