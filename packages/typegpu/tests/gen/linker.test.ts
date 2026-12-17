@@ -75,3 +75,19 @@ it('checks diagnostic conflicts when separately requested declarations meet in o
   linker.describe([b]);
   expect(() => linker.output([a, b])).toThrow(/derivative_uniformity/);
 });
+
+it('keeps the target preamble when projecting an already printed record', () => {
+  const linker = unstable_linker({
+    unstable_target: {
+      languageKey: 'example',
+      flatten(module, state) {
+        const result = wgslTarget.flatten(module, state);
+        return { ...result, directives: ['#version 1'] };
+      },
+    },
+  });
+  const point = d.struct({ x: d.f32 });
+  const first = linker.describe([point]);
+  expect(linker.describe([point]).fresh).toEqual([]);
+  expect(linker.output(first.roots).code).toMatch(/^#version 1\n\nstruct/);
+});
