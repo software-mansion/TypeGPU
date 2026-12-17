@@ -1,5 +1,5 @@
 import type * as tinyest from 'tinyest';
-import { copyOf } from '../../tgsl/gen/construct.ts';
+import { copyOf } from '../../tgsl/gen/copy.ts';
 import { typeName } from '../../tgsl/gen/typeName.ts';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';

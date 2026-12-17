@@ -1,13 +1,13 @@
 {
- "classes": {
-  "num-fold-f32": "Arithmetic on f32 values that is evaluated at generation time rounds like a GPU does (f32 at every step); the old generator computed in double precision, so a folded constant can differ in its last bit.",
-  "num-fold-f16": "Arithmetic on f16 values that is evaluated at generation time rounds to f16 after every step, as a GPU does; the old generator summed in double precision and rounded once.",
-  "num-min-i32": "The smallest i32 is printed as i32(-2147483648); the old spelling -2147483648i is not a valid WGSL literal."
- },
- "rows": {
-  "[\"apps/typegpu-docs/tests/individual-example-tests/clouds.test.ts\",\"clouds example > should produce valid code\",1]": "num-fold-f32",
-  "[\"packages/typegpu/tests/std/bitcast.test.ts\",\"bitcast in shaders > works for primitives\",1]": "num-min-i32",
-  "[\"packages/typegpu/tests/tgsl/extensionEnabled.test.ts\",\"extension based pruning > should include extension code when the feature is used\",0]": "num-fold-f16",
-  "[\"packages/typegpu/tests/tgsl/multiplication.test.ts\",\"multiplying u32 with a float literal should implicitly convert to an f32\",0]": "num-fold-f32"
- }
+  "classes": {
+    "num-fold-f32": "Arithmetic on f32 values that is evaluated at generation time rounds like a GPU does (f32 at every step); the old generator computed in double precision, so a folded constant can differ in its last bit.",
+    "num-fold-f16": "Arithmetic on f16 values that is evaluated at generation time rounds to f16 after every step, as a GPU does; the old generator summed in double precision and rounded once.",
+    "num-min-i32": "The smallest i32 is printed as i32(-2147483648); the old spelling -2147483648i is not a valid WGSL literal."
+  },
+  "rows": {
+    "[\"apps/typegpu-docs/tests/individual-example-tests/clouds.test.ts\",\"clouds example > should produce valid code\",1]": "num-fold-f32",
+    "[\"packages/typegpu/tests/std/bitcast.test.ts\",\"bitcast in shaders > works for primitives\",1]": "num-min-i32",
+    "[\"packages/typegpu/tests/tgsl/extensionEnabled.test.ts\",\"extension based pruning > should include extension code when the feature is used\",0]": "num-fold-f16",
+    "[\"packages/typegpu/tests/tgsl/multiplication.test.ts\",\"multiplying u32 with a float literal should implicitly convert to an f32\",0]": "num-fold-f32"
+  }
 }

@@ -23,8 +23,19 @@ import type {
   Void,
 } from '../../data/wgslTypes.ts';
 import type { InferGPU } from '../../shared/repr.ts';
+import { isMarkedInternal } from '../../shared/symbols.ts';
+import type { TgpuGenericFn } from './tgpuFn.ts';
 
 export type AnyFn = (...args: never[]) => unknown;
+
+export function isGenericFn<Callback extends AnyFn>(
+  value: unknown,
+): value is TgpuGenericFn<Callback> {
+  return (
+    (value as TgpuGenericFn<Callback>)?.resourceType === 'generic-function' &&
+    isMarkedInternal(value)
+  );
+}
 
 export type InferArgs<T extends unknown[]> = {
   [Idx in keyof T]: InferGPU<T[Idx]>;

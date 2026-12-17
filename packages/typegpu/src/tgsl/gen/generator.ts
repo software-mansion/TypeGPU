@@ -12,9 +12,10 @@ import { mayHaveSideEffects } from './sideEffects.ts';
 import * as expr from './expressions.ts';
 import * as calls from './calls.ts';
 import * as stmt from './statements.ts';
+import { forOfStatement } from '../forOfUtils.ts';
 import { describeType, describeValue } from './describe.ts';
 import { checkNumber, isBox } from './value.ts';
-import { Copy } from './construct.ts';
+import { Copy } from './copy.ts';
 
 /**
  * The walk from a tinyest body to IR (decision 1): one typed walk that returns nodes. It never
@@ -286,7 +287,7 @@ export class Generator {
         stmt.whileStatement(this, node, out);
         return;
       case NODE.forOf:
-        stmt.forOfStatement(this, node, out);
+        forOfStatement(this, node, out);
         return;
       case NODE.switch:
         stmt.switchStatement(this, node, out);

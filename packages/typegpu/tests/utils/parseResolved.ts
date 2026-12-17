@@ -5,9 +5,9 @@ import type { Origin } from '../../src/data/snippet.ts';
 import { getFunctionMetadata } from '../../src/shared/meta.ts';
 import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../../src/shared/symbols.ts';
 import { convertNode } from '../../src/core/function/callArguments.ts';
-import { Copy } from '../../src/tgsl/gen/construct.ts';
+import { isCopy } from '../../src/tgsl/gen/copy.ts';
 import { originOf } from '../../src/tgsl/gen/facts.ts';
-import { isBox, undefinedBox, type Value } from '../../src/tgsl/gen/value.ts';
+import { undefinedBox, type Value } from '../../src/tgsl/gen/value.ts';
 import * as ir from '../../src/wgsir/index.ts';
 import type { ResolutionCtx } from '../../src/types.ts';
 
@@ -45,7 +45,7 @@ function inspectReturn(cb: Fn): Inspected {
       if (result) {
         throw new Error('Cannot inspect multiple return values');
       }
-      const copied = isBox(arg as Value) && (arg as { value: unknown }).value instanceof Copy;
+      const copied = isCopy(arg as Value);
       let value = ctx.toNode(arg as Value);
       if (returnType !== undefined && returnType !== ir.voidType) {
         value = convertNode(ctx, value, returnType);

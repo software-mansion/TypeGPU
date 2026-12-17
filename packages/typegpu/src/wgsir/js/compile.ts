@@ -26,6 +26,7 @@ export function compileJs(module: ir.Module, options: JsOptions = {}) {
     const name = names.get(root);
     return name ? [`[${JSON.stringify(name)}]: ${name}`] : [];
   });
+  // oxlint-disable-next-line typescript/no-implied-eval -- compile trusted IR into executable JavaScript
   const factory = new Function(
     '$',
     '$buffers',

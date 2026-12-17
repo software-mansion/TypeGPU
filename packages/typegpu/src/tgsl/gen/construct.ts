@@ -2,10 +2,9 @@ import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { isMatInstance, isVecInstance } from '../../data/wgslTypes.ts';
 import { getOwnSnippet, type ResolutionCtx } from '../../types.ts';
-import { $comptimeValueOf, $ownSnippet } from '../../shared/symbols.ts';
 import { numberLiteral, typedLiteral } from '../generationHelpers.ts';
-import { originOf } from './facts.ts';
-import { box, isBox, type Value } from './value.ts';
+import { copyOf } from './copy.ts';
+import { isBox, type Value } from './value.ts';
 import { convertNode, diagnosticType } from '../../core/function/callArguments.ts';
 import { WgslTypeError } from '../../errors.ts';
 import { safeStringify } from '../../shared/stringify.ts';
@@ -119,39 +118,6 @@ export function constructKnown(
 }
 
 /**
- * A copy of a struct or an array, `Schema(value)`. WGSL has no constructor that copies them, so
- * the copy is the value itself. When the value is a reference, a declaration has to know it was
- * copied (it owns the copy, `OWNS_COPY`), so the result is a box holding the reference: it reads
- * as the reference anywhere else.
- */
-export class Copy {
-  [$comptimeValueOf]() {
-    return { comptime: false } as const;
-  }
-
-  readonly node: ir.ExprNode;
-
-  constructor(node: ir.ExprNode) {
-    this.node = node;
-  }
-
-  get [$ownSnippet](): Value {
-    return this.node;
-  }
-}
-
-/** Whether `value` is an explicit copy of a reference (see `Copy`) */
-export function isCopy(value: Value): boolean {
-  return isBox(value) && value.value instanceof Copy;
-}
-
-export function copyOf(ctx: ResolutionCtx, node: ir.ExprNode): Value {
-  if (node[0] === ir.literalKind || node[0] === ir.constructKind) return node;
-  // A copy of a named constant can have its own address, as in d.ref(d.f32(a)).
-  return originOf(ctx.fn, node) === 'runtime' ? node : box(new Copy(node));
-}
-
-/**
  * `Schema(arg)` of a struct or array schema: the zero value without an argument, the value
  * itself converted to `type` otherwise (an object or array literal was generated with `type` as
  * the expected type, so it's already a constructor), a copy of a reference.
@@ -173,6 +139,5 @@ export function constructFrom(
     }
     return constructed;
   }
-  const node = convertNode(ctx, ctx.toNode(arg), type);
-  return node[0] === ir.constructKind ? node : copyOf(ctx, node);
+  return copyOf(ctx, convertNode(ctx, ctx.toNode(arg), type));
 }

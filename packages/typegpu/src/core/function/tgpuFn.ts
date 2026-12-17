@@ -24,6 +24,7 @@ import {
 } from '../slot/slotTypes.ts';
 import { dualImpl } from './dualImpl.ts';
 import { createFnCore, type FnCore } from './fnCore.ts';
+import { isGenericFn } from './fnTypes.ts';
 import type {
   AnyFn,
   Implementation,
@@ -148,15 +149,6 @@ export function isTgpuFn<Args extends BaseData[] | [], Return extends BaseData>(
 ): value is TgpuFn<(...args: Args) => Return> {
   return (
     (value as TgpuFn<(...args: Args) => Return>)?.resourceType === 'function' &&
-    isMarkedInternal(value)
-  );
-}
-
-export function isGenericFn<Callback extends AnyFn>(
-  value: unknown,
-): value is TgpuGenericFn<Callback> {
-  return (
-    (value as TgpuGenericFn<Callback>)?.resourceType === 'generic-function' &&
     isMarkedInternal(value)
   );
 }
