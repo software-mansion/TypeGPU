@@ -45,13 +45,14 @@ function constructMatrix(type: ir.MatrixTypeNode, columns: readonly unknown[][])
 
 /**
  * The node of a JavaScript value known at generation time: a vector or matrix instance becomes
- * a `constructKind` node of its type, a struct or array instance given its type the same, with
- * literal arguments. `undefined` when the value has no shader representation.
+ * a `constructKind` node of its type, a struct or array instance given its type (or of the
+ * expected type, `ctx.expectedType`) the same, with literal arguments. `undefined` when the value
+ * has no shader representation.
  */
 export function constructKnown(
   ctx: ResolutionCtx,
   value: unknown,
-  type?: ir.TypeNode,
+  type: ir.TypeNode | undefined = ctx.expectedType as ir.TypeNode | undefined,
 ): ir.ExprNode | undefined {
   if (isVecInstance(value) || isMatInstance(value)) {
     const own = ctx.resolveType((value as unknown as { schema: never }).schema);
