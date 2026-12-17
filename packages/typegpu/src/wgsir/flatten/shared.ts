@@ -34,6 +34,8 @@ export interface FlattenedDeclaration {
    * into the `deps` of its records.
    */
   readonly deps: readonly ir.RootNode[];
+  /** Struct types in deps present only as inferred types, neither printed nor explicitly used. */
+  readonly inferredTypes?: ReadonlySet<ir.StructTypeNode> | undefined;
   /** Extensions its code needs, e.g. 'f16' */
   readonly enables: readonly string[];
 }
@@ -93,8 +95,12 @@ export interface Target {
   flatten(module: ir.Module, state: FlattenState): FlattenResult;
 }
 
-export function createFlattenState(): FlattenState {
-  return new FlattenState();
+const randomNames = Symbol('randomNames');
+
+export function createFlattenState(names?: 'strict' | 'random'): FlattenState {
+  const state = new FlattenState();
+  if (names === 'random') state.setData(randomNames, true);
+  return state;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -121,6 +127,7 @@ interface Scanned {
   /** Identifiers it spells itself */
   readonly fixed: string[];
   readonly enables: string[];
+  inferredTypes?: Set<ir.StructTypeNode>;
   /** Whether a raw declaration spells its own name */
   selfNamed: boolean;
 }
@@ -150,7 +157,17 @@ function addOnce<T>(list: T[], item: T) {
  * (`a.b`) aren't collected. Conservative otherwise: a keyword or a local of the raw code is
  * reserved too, which only costs a suffix on a generated name.
  */
-function rawIdentifiers(parts: ir.RawParts, decl: ir.RootNode, out: string[]): void {
+function rawIdentifiers(
+  parts: ir.RawParts,
+  decl: ir.RootNode,
+  out: string[],
+  module: ir.Module,
+): void {
+  const known = module.rawNames?.get(parts);
+  if (known) {
+    for (const name of known) out.push(name);
+    return;
+  }
   // A hole separates tokens. Comments can span holes, so the text is lexed as one piece.
   let text = '';
   for (const part of parts) {
@@ -176,7 +193,9 @@ class Discovery {
   readonly #stack: ir.IRNode[] = [];
   readonly #state: FlattenState;
 
-  constructor(state: FlattenState) {
+  readonly #module: ir.Module;
+  constructor(state: FlattenState, module: ir.Module) {
+    this.#module = module;
     this.#state = state;
   }
 
@@ -209,6 +228,7 @@ class Discovery {
   scan(decl: ir.RootNode): Scanned {
     const result: Scanned = { edges: [], fixed: [], enables: [], selfNamed: false };
     const { edges, fixed, enables } = result;
+    let explicitTypes: Set<ir.StructTypeNode> | undefined;
     const stack = this.#stack;
     const base = stack.length;
     const locals = this.#locals;
@@ -216,7 +236,7 @@ class Discovery {
     this.#f16 = false;
     this.#selfNamed = false;
     if (decl[0] === ir.rawDeclKind) {
-      rawIdentifiers(decl[4], decl, fixed);
+      rawIdentifiers(decl[4], decl, fixed, this.#module);
     }
     this.#pushChildren(decl);
     while (stack.length > base) {
@@ -224,6 +244,9 @@ class Discovery {
       const kind = node[0];
       if (isGlobalDecl(node)) {
         addOnce(edges, node);
+        if (node[0] === ir.structKind && !explicitTypes?.has(node)) {
+          (result.inferredTypes ??= new Set()).add(node);
+        }
         continue;
       }
       switch (kind) {
@@ -240,9 +263,15 @@ class Discovery {
         case ir.intrinsicTypeKind:
           // Part of the language, never declared
           continue;
-        case ir.useKind:
-          addOnce(edges, node[1] as ir.RootNode);
+        case ir.useKind: {
+          const used = node[1] as ir.RootNode;
+          if (used[0] === ir.structKind) {
+            (explicitTypes ??= new Set()).add(used);
+            result.inferredTypes?.delete(used);
+          }
+          addOnce(edges, used);
           continue;
+        }
         case ir.externalNameKind:
           addOnce(fixed, node[1] as string);
           continue;
@@ -256,6 +285,7 @@ class Discovery {
             node[kind === ir.rawStmtKind ? 2 : kind === ir.rawExprKind ? 3 : 4] as ir.RawParts,
             decl,
             fixed,
+            this.#module,
           );
           break;
         }
@@ -313,7 +343,14 @@ class Discovery {
       scanned.set(top, result);
       active.add(top);
       stack.push(top, EXIT);
-      const edges = result.edges;
+      // Visit shared helpers and resources before stage-specific IO. Removing one entry
+      // from a link then leaves its siblings in standalone order. Keep deps in tuple order.
+      const edges =
+        top[0] === ir.fnKind && top[5].some(ir.isStageAttribute)
+          ? result.edges.toSorted(
+              (a, b) => Number(a[0] === ir.structKind) - Number(b[0] === ir.structKind),
+            )
+          : result.edges;
       for (let i = edges.length - 1; i >= 0; i--) {
         const edge = edges[i] as ir.RootNode;
         if (active.has(edge)) {
@@ -340,13 +377,17 @@ export function describe(node: ir.IRNode): string {
 }
 
 /** Whether a root keeps its place among the roots (see `orderRoots`) */
-function isBarrier(root: ir.RootNode): boolean {
+function isBarrier(root: ir.RootNode, module: ir.Module): boolean {
   const kind = root[0];
-  return kind === ir.rawDeclKind || kind === ir.constAssertKind || hintOf(root) === undefined;
+  return (
+    kind === ir.rawDeclKind || kind === ir.constAssertKind || hintOf(root, module) === undefined
+  );
 }
 
-function hintOf(decl: ir.RootNode): string | undefined {
-  return decl[0] === ir.structKind ? decl[1] : decl[2];
+function hintOf(decl: ir.RootNode, module: ir.Module): string | undefined {
+  const hint = decl[0] === ir.structKind ? (module.structNames?.get(decl) ?? decl[1]) : decl[2];
+  // A named provider supplies the hint of this specialization only.
+  return module.externalHints?.get(decl) ?? hint;
 }
 
 /**
@@ -354,19 +395,20 @@ function hintOf(decl: ir.RootNode): string | undefined {
  * were given doesn't change names. Raw declarations, `const_assert` and nameless roots keep their
  * place, since their position can matter.
  */
-function orderRoots(roots: readonly ir.RootNode[]): readonly ir.RootNode[] {
+function orderRoots(module: ir.Module): readonly ir.RootNode[] {
+  const { roots } = module;
   let sorted: ir.RootNode[] | undefined;
   let runStart = 0;
   for (let i = 0; i <= roots.length; i++) {
-    if (i < roots.length && !isBarrier(roots[i] as ir.RootNode)) {
+    if (i < roots.length && !isBarrier(roots[i] as ir.RootNode, module)) {
       continue;
     }
     if (i - runStart > 1) {
       sorted ??= roots.slice();
       const run = sorted.slice(runStart, i);
       run.sort((a, b) => {
-        const ha = hintOf(a) as string;
-        const hb = hintOf(b) as string;
+        const ha = hintOf(a, module) as string;
+        const hb = hintOf(b, module) as string;
         return ha < hb ? -1 : ha > hb ? 1 : 0;
       });
       for (let k = 0; k < run.length; k++) {
@@ -430,8 +472,8 @@ export function flattenWith(
   const state = outer.begin();
   const rules = printer.rules;
 
-  const discovery = new Discovery(state);
-  discovery.run(orderRoots(module.roots));
+  const discovery = new Discovery(state, module);
+  discovery.run(orderRoots(module));
   const { order, scanned } = discovery;
 
   // Fixed identifiers are reserved before any name is generated. One that an earlier flattening
@@ -443,13 +485,16 @@ export function flattenWith(
     }
   }
 
-  for (const decl of order) {
+  const namingOrder = module.namePriority
+    ? new Set([...module.namePriority.filter((node) => scanned.has(node)), ...order])
+    : order;
+  for (const decl of namingOrder) {
     if (!needsName(decl, scanned.get(decl) as Scanned)) {
       state.setName(decl, '');
       continue;
     }
-    const base = rules.base(hintOf(decl));
-    let i = state.counter(base);
+    const base = rules.base(hintOf(decl, module));
+    let i = state.getData(randomNames) ? 1 + Math.floor(Math.random() * 1e9) : state.counter(base);
     let name = i === 0 ? base : `${base}_${i}`;
     while (rules.isReserved(name) || state.isFixed(name) || state.isTaken(name)) {
       name = `${base}_${++i}`;
@@ -462,6 +507,7 @@ export function flattenWith(
   // Printing
   let current: ir.RootNode = order[0] as ir.RootNode;
   let locals: Locals | undefined;
+  let inferredTypes: Set<ir.StructTypeNode> | undefined;
   const ctx: PrintContext = {
     module,
     get decl() {
@@ -474,6 +520,7 @@ export function flattenWith(
         }
         return locals.names.get(decl) ?? locals.name(decl as ir.ValueDecl);
       }
+      if (decl[0] === ir.structKind) inferredTypes?.delete(decl);
       const name = state.nameOf(decl);
       if (name === undefined) {
         throw new Error(`Internal error: ${describe(decl)} was printed but not discovered`);
@@ -499,6 +546,7 @@ export function flattenWith(
   for (const decl of order) {
     const info = scanned.get(decl) as Scanned;
     current = decl;
+    inferredTypes = info.inferredTypes;
     if (decl[0] === ir.fnKind || decl[0] === ir.rawDeclKind) {
       const avoid = new Set(info.fixed);
       for (const edge of info.edges) {
@@ -517,6 +565,7 @@ export function flattenWith(
       const owner = state.ownerOf(fixed) as ir.RootNode | undefined;
       if (owner && owner !== decl) {
         addOnce(deps, owner);
+        if (owner[0] === ir.structKind) inferredTypes?.delete(owner);
       }
     }
     declarations.push({
@@ -524,6 +573,7 @@ export function flattenWith(
       name: name === '' ? undefined : name,
       code,
       deps,
+      inferredTypes,
       enables: info.enables,
     });
     for (const extension of info.enables) addOnce(enables, extension);
@@ -531,6 +581,13 @@ export function flattenWith(
 
   // Directives: the module's own, then the extensions its declarations need
   const directives: string[] = [];
+  // A configured or inferred enable can precede a commented raw enable.
+  // Deduplicate their spelling without losing comments from either source.
+  const comments = new Map<string, string>();
+  for (const [directive, comment] of module.directiveComments ?? []) {
+    const text = printer.directive(directive);
+    comments.set(text, (comments.get(text) ?? '') + comment);
+  }
   const emit = (directive: ir.DirectiveNode) => {
     const text = printer.directive(directive);
     if (state.hasDirective(text)) {
@@ -550,7 +607,7 @@ export function flattenWith(
       }
     }
     state.addDirective(text);
-    directives.push(text);
+    directives.push((comments.get(text) ?? '') + text);
   };
   const explicit = module.directives;
   for (const directive of explicit) {
@@ -563,6 +620,7 @@ export function flattenWith(
 
   let code = directives.join('\n');
   for (const declaration of declarations) {
+    if (!declaration.code) continue;
     code += code === '' ? declaration.code : `\n\n${declaration.code}`;
   }
   if (code !== '') {

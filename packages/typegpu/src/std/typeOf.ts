@@ -1,9 +1,13 @@
 import type { AnyData } from '../data/dataTypes.ts';
-import { isWgslData } from '../data/wgslTypes.ts';
+import { isMatInstance, isVecInstance, WORKAROUND_getSchema } from '../data/wgslTypes.ts';
+import { box, isBox, undefinedBox } from '../tgsl/gen/value.ts';
+import * as ir from '../wgsir/index.ts';
+import { publicSchema } from './reflection.ts';
+import { AtomicCompareExchangeResults } from './atomic.ts';
+import { FrexpResults, ModfResult } from './numeric.ts';
 import { setName } from '../shared/meta.ts';
 import { $gpuCallable, $internal } from '../shared/symbols.ts';
-import { coerceToSnippet } from '../tgsl/generationHelpers.ts';
-import type { GPUCallable } from '../types.ts';
+import { getOwnSnippet, type GPUCallable } from '../types.ts';
 
 interface TypeOf extends GPUCallable {
   (arg: unknown): AnyData | undefined;
@@ -45,19 +49,25 @@ export const typeOf = ((): TypeOf => {
 
   setName(impl, 'typeOf');
   impl.toString = () => 'typeOf';
-  impl[$gpuCallable] = (_ctx, args) => {
-    const [arg] = args;
+  impl[$gpuCallable] = (ctx, args) => {
+    let [arg] = args;
     if (!arg || args.length > 1) {
       throw new Error(`std.typeOf() expects exactly one argument, got ${args.length}`);
     }
-    const type = arg.dataType;
-    // Only public data types are exposed. Unknown types and internal types
-    // (e.g. AutoStruct, EntryInputRouter) must not leak to the user.
-    if (!isWgslData(type)) {
-      return coerceToSnippet(undefined);
+    if (isBox(arg)) {
+      const value = arg.value;
+      if (isVecInstance(value) || isMatInstance(value)) return box(WORKAROUND_getSchema(value));
+      arg = getOwnSnippet(value);
+      if (!arg || isBox(arg)) return undefinedBox;
     }
-
-    return coerceToSnippet(type);
+    const type = arg[1];
+    if (typeof type === 'object' && type[0] === ir.intrinsicTypeKind) {
+      for (const family of [FrexpResults, ModfResult, AtomicCompareExchangeResults]) {
+        const result = Object.values(family).find((schema) => ir.nodeOf(schema) === type);
+        if (result) return box(result);
+      }
+    }
+    return box(publicSchema(ctx, type));
   };
   // Mark as internal
   Object.defineProperty(impl, $internal, { value: true });

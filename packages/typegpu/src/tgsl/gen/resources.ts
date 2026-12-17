@@ -1,12 +1,16 @@
+import { constructKnown } from './construct.ts';
+import { WgslTypeError } from '../../errors.ts';
 import * as ir from '../../wgsir/index.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
-import type { TgpuBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
+import type {
+  LayoutMembership,
+  TgpuBindGroupLayout,
+  TgpuLayoutEntry,
+} from '../../tgpuBindGroupLayout.ts';
 import type { ResolutionCtx } from '../../types.ts';
-import { layoutUseProbe } from '../../core/resolve/effects.ts';
+import { getResolutionCtx } from '../../execMode.ts';
+import { bindingUseProbe, layoutUseProbe } from '../../core/resolve/effects.ts';
 
-// Work package `resources`: the global declarations of buffers, variables, constants,
-// textures, samplers, the immediate, and their bindings.
-//
 // Bind group and binding numbers are per module (decision 7). A declaration holds `@group` and
 // `@binding` attribute nodes without an index, and `Module.bindings` maps those nodes to numbers:
 //
@@ -33,23 +37,61 @@ export const catchallGroup: ir.GroupAttributeNode = [ir.groupKind, undefined];
 
 export type BufferUsage = 'uniform' | 'readonly' | 'mutable';
 
-/** The declaration of a buffer entry of a bind group layout. Reports the layout's use. */
-export function laidOutBufferDecl(
+/** A resource proxy reads the declaration in the active context, even when reused. */
+export function resourceNode(resource: object): ir.ExprNode {
+  return (getResolutionCtx() as ResolutionCtx).resolve(resource) as ir.ExprNode;
+}
+
+export function laidOutDecl(
   ctx: ResolutionCtx,
-  layout: TgpuBindGroupLayout,
-  bindingIndex: number,
-  usage: BufferUsage,
+  { layout, idx }: LayoutMembership,
+  usage: BufferUsage | 'handle',
   dataType: BaseData,
   nameHint: string | undefined,
 ): ir.GlobalVarDecl {
   ctx.report(layoutUseProbe, layout);
+  return resourceDecl(ctx, usage, dataType, nameHint, [groupOf(layout), [ir.bindingKind, idx]]);
+}
+
+export function fixedDecl(
+  ctx: ResolutionCtx,
+  resource: object,
+  layoutEntry: TgpuLayoutEntry,
+  usage: BufferUsage | 'handle',
+  dataType: BaseData,
+  nameHint: string | undefined,
+): ir.GlobalVarDecl {
+  const attribute: ir.BindingAttributeNode = [ir.bindingKind, undefined];
+  ctx.report(bindingUseProbe, {
+    binding: { layoutEntry, resource, attribute },
+    entryStage: 'none',
+  });
+  return resourceDecl(ctx, usage, dataType, nameHint, [catchallGroup, attribute]);
+}
+
+function resourceDecl(
+  ctx: ResolutionCtx,
+  usage: BufferUsage | 'handle',
+  dataType: BaseData,
+  nameHint: string | undefined,
+  attributes: readonly ir.AttributeNode[],
+): ir.GlobalVarDecl {
   return [
     ir.globalVarKind,
     ctx.resolveType(dataType),
     nameHint,
     undefined,
-    [groupOf(layout), [ir.bindingKind, bindingIndex]],
-    usage === 'uniform' ? 'uniform' : 'storage',
-    usage === 'uniform' ? undefined : usage === 'readonly' ? 'read' : 'read_write',
+    attributes,
+    usage === 'readonly' || usage === 'mutable' ? 'storage' : usage,
+    usage === 'readonly' ? 'read' : usage === 'mutable' ? 'read_write' : undefined,
   ];
+}
+
+/** The value of a typed resource, including the element type of an array or struct. */
+export function initializer(ctx: ResolutionCtx, type: ir.TypeNode, value: unknown): ir.ExprNode {
+  const node = constructKnown(ctx, value, type);
+  if (!node) {
+    throw new WgslTypeError(`Cannot construct a value of type ${ctx.gen.describe(type)}`);
+  }
+  return node;
 }

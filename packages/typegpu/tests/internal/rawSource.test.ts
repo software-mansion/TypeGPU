@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { d } from 'typegpu';
+import { diagnosticKind, enableKind } from '../../src/wgsir/index.ts';
 import { rawSource } from '../../src/core/resolve/rawSource.ts';
 
 it('keeps shell type references and attribute expressions independent of generated names', () => {
@@ -41,8 +42,8 @@ it('collects module names, including forward references, without evaluating gett
 it('only recognizes complete leading directives in WGSL', () => {
   const code = '// enable f16;\nenable /* ; */ f16,; diagnostic(warning, vendor.rule,); fn f(){}';
   expect(rawSource(code, {}).directives).toEqual([
-    '// enable f16;\nenable /* ; */ f16,;',
-    ' diagnostic(warning, vendor.rule,);',
+    [enableKind, 'f16'],
+    [diagnosticKind, 'warning', 'vendor.rule'],
   ]);
   expect(rawSource(code, {}, undefined, 'glsl')).toMatchObject({
     language: 'glsl',

@@ -1,11 +1,10 @@
-import { lowerDiscard } from '../tgsl/stdLowering.ts';
-import { dualImpl } from '../core/function/dualImpl.ts';
-import { Void } from '../data/wgslTypes.ts';
+import { builtin } from '../core/function/dualImpl.ts';
+import { voidType } from '../wgsir/index.ts';
 
-export const discard = dualImpl<() => never>({
-  name: 'discard',
-  normalImpl: '`discard` relies on GPU resources and cannot be executed outside of a draw call',
-  signature: { argTypes: [], returnType: Void },
-  codegenImpl: lowerDiscard,
-  sideEffects: true,
-});
+export const discard = builtin<() => never>(
+  'discard',
+  { argTypes: [], returnType: voidType },
+  '`discard` relies on GPU resources and cannot be executed outside of a draw call',
+  0,
+  true,
+);

@@ -1,18 +1,15 @@
-import { lowerArrayLength, sizeOfPointedToArray } from '../tgsl/stdLowering.ts';
+import { lowerArrayLength } from '../tgsl/stdLowering.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
-import { abstractInt, u32 } from '../data/numeric.ts';
-import { ptrFn } from '../data/ptr.ts';
+import { arrayLengthType, derefType, isArray } from '../wgsir/typing.ts';
 import { type _ref as ref, isRef } from '../data/ref.ts';
-import { isPtr, type StorableData } from '../data/wgslTypes.ts';
 
 export const arrayLength = dualImpl({
   name: 'arrayLength',
+  arity: 1,
   signature: (arg) => {
-    const ptrArg = isPtr(arg) ? arg : ptrFn(arg as StorableData);
-    return {
-      argTypes: [ptrArg],
-      returnType: sizeOfPointedToArray(ptrArg) > 0 ? abstractInt : u32,
-    };
+    const array = derefType(arg);
+    if (!isArray(array)) throw new Error('arrayLength expects an array or a pointer to an array.');
+    return { argTypes: [arg], returnType: arrayLengthType(array) };
   },
   normalImpl: (a: unknown[] | ref<unknown[]>) => (isRef(a) ? a.$.length : a.length),
   codegenImpl: lowerArrayLength,

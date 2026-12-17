@@ -1,6 +1,6 @@
 import { builtin } from '../core/function/dualImpl.ts';
-import { f32 } from '../data/numeric.ts';
-import { vec2f, vec3f, vec4f } from '../data/vector.ts';
+import { f32 } from '../wgsir/index.ts';
+import { vecOf } from '../wgsir/typeNodes.ts';
 import type { AnyFloat32VecInstance } from '../data/wgslTypes.ts';
 import { unifyRestrictedSignature } from './signatures.ts';
 
@@ -9,7 +9,8 @@ type DerivativeSignature = ((value: number) => number) &
 
 const derivativeNormalError = 'Derivative builtins are not allowed on the CPU';
 // WGSL derivative builtins only accept f32 and vecN<f32>
-const derivativeSignature = unifyRestrictedSignature([f32, vec2f, vec3f, vec4f]);
+const derivativeTypes = [f32, vecOf(2, f32), vecOf(3, f32), vecOf(4, f32)] as const;
+const derivativeSignature = unifyRestrictedSignature(derivativeTypes);
 
 /*#__NO_SIDE_EFFECTS__*/
 function derivative(name: string) {

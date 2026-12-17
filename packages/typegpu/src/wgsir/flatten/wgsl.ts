@@ -1,7 +1,7 @@
 import * as ir from '../index.ts';
 import { sourceOf } from '../source.ts';
 import { tokenize } from '../tokenize.ts';
-import { typesEqual } from '../typing.ts';
+import { concretize, typesEqual } from '../typing.ts';
 import {
   bannedTokens,
   builtins,
@@ -469,6 +469,8 @@ function raw(
       result += ctx.name(node as ir.RawDecl);
     } else if (typeof part === 'object' && part[0] === ir.useKind) {
       continue;
+    } else if (ir.isAttribute(part)) {
+      result += attribute(part, ctx);
     } else if (ir.isType(part)) {
       result += type(part, ctx, node);
     } else if (ir.isExpr(part)) {
@@ -522,6 +524,22 @@ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
     }
     case ir.builtinCallKind: {
       const [, t, name, args] = node;
+      // Variadic min/max lower to a left fold, potentially thousands of calls deep.
+      if ((name === 'min' || name === 'max') && args[0]?.[0] === ir.builtinCallKind) {
+        const tail: ir.ExprNode[] = [];
+        let first: ir.ExprNode = node;
+        while (first[0] === ir.builtinCallKind && first[2] === name && first[3].length === 2) {
+          tail.push(first[3][1] as ir.ExprNode);
+          first = first[3][0] as ir.ExprNode;
+        }
+        if (tail.length) {
+          let text = exposesLessThan(first) ? `(${expr(first, ctx)})` : expr(first, ctx);
+          for (let i = tail.length - 1; i >= 0; i--) {
+            text = `${name}(${text}, ${expr(tail[i] as ir.ExprNode, ctx)})`;
+          }
+          return text;
+        }
+      }
       if (
         (name === 'bufferView' || name === 'bufferArrayView') &&
         typeof t === 'object' &&
@@ -540,7 +558,9 @@ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
       return `${operand(node[2], PRIMARY, ctx)}[${expr(node[3], ctx)}]`;
     case ir.rawExprKind: {
       const text = raw(node[3], node[2], node, ctx);
-      // A line comment at the end would swallow whatever is printed after the expression
+      // Generated expressions already terminate trailing comments at their source boundary.
+      if (ctx.module.rawNames?.has(node[3])) return text;
+      // Hand-authored parts may include a comment spanning holes.
       return text.includes('//') && endsInLineComment(text) ? `${text}\n` : text;
     }
     case ir.externalValueKind:
@@ -629,7 +649,8 @@ function indent(depth: number): string {
 
 /**
  * `name: type = init`, `name = init` or `name: type`. The type is spelled when there's no
- * initializer, or when it isn't the initializer's (`let x: f32 = 1;`). A type WGSL can't spell is
+ * initializer, or when it isn't the one WGSL infers from the initializer (`let x: f32 = 1;`, but
+ * `let x = 1;` for an i32). A type WGSL can't spell is
  * left to inference outside of `const`, which gives the concrete form of the initializer's type
  * (`let r = frexp(1.0);` is a `__frexp_result_f32`). That it's the declared type is up to typing.
  */
@@ -641,7 +662,9 @@ function typedName(decl: ir.ValueDecl, init: ir.ExprNode | undefined, ctx: Print
   }
   const value = expr(init, ctx);
   const kind = decl[0];
-  return typesEqual(declared, init[1]) ||
+  const inferred =
+    kind === ir.constKind || kind === ir.globalConstKind ? init[1] : concretize(init[1]);
+  return typesEqual(declared, inferred) ||
     (!isSpellable(declared) && kind !== ir.constKind && kind !== ir.globalConstKind)
     ? `${name} = ${value}`
     : `${name}: ${type(declared, ctx, decl)} = ${value}`;

@@ -1,23 +1,15 @@
 import type * as ir from '../../wgsir/index.ts';
 import { generateFunction } from '../../tgsl/gen/functions.ts';
+import { AutoStruct } from '../../data/autoStruct.ts';
 import { rawFunction } from '../../tgsl/gen/raw.ts';
 import { notPorted } from '../../tgsl/gen/value.ts';
 import { stripSourceMap, type Block, type SourceMap } from 'tinyest';
-import { getAttributesString } from '../../data/attributes.ts';
 import { undecorate } from '../../data/dataTypes.ts';
-import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
-import { type BaseData, isWgslData, isWgslStruct, Void } from '../../data/wgslTypes.ts';
-import { validateIdentifier } from '../../nameUtils.ts';
+import type { BaseData } from '../../data/wgslTypes.ts';
 import { getFunctionMetadata, getName } from '../../shared/meta.ts';
 import { $getNameForward } from '../../shared/symbols.ts';
 import type { ResolutionCtx, ShaderStage } from '../../types.ts';
-import {
-  type ExternalMap,
-  prepareRaw,
-  resolveRaw,
-  mergeFunctionExternals,
-} from '../resolve/externals.ts';
-import { ResolvableString } from '../resolve/resolvableString.ts';
+import { type ExternalMap, mergeFunctionExternals } from '../resolve/externals.ts';
 import type { Implementation, SeparatedEntryArgs } from './fnTypes.ts';
 
 export type FnExternals = {
@@ -40,26 +32,33 @@ export type FnExternals = {
   out?: ExternalMap;
 };
 
+/** What a function is generated for: the parameter types, the return type, entry inputs */
+export interface FnCoreSignature {
+  /**
+   * Parameter types as nodes. Given for shell-less functions (the types at the call site, with
+   * `voidType` for an omitted argument). Otherwise derived from `argSchemas`.
+   */
+  readonly argTypes?: readonly ir.TypeNode[] | undefined;
+  /**
+   * The shell's parameter schemas. They can be AutoStructs if they're determined based on usage
+   * (like in auto-entry functions).
+   */
+  readonly argSchemas?: readonly BaseData[] | undefined;
+  /**
+   * The return type of the function. If undefined, the type is inferred from the
+   * implementation (shell-less functions).
+   */
+  readonly returnType: BaseData | undefined;
+  /**
+   * For entry functions: positional args and optional data struct.
+   * When provided, takes precedence over the parameter types.
+   */
+  readonly entryInput?: SeparatedEntryArgs | undefined;
+}
+
 export interface FnCore {
   setExternals: (key: keyof FnExternals, newExternal: ExternalMap) => void;
-  resolve(
-    ctx: ResolutionCtx,
-    /**
-     * The argument types can be AutoStruct if they're determined based on usage
-     * (like in auto-entry functions).
-     */
-    argTypes: BaseData[],
-    /**
-     * The return type of the function. If undefined, the type should be inferred
-     * from the implementation (relevant for shellless functions).
-     */
-    returnType: BaseData | undefined,
-    /**
-     * For entry functions: positional args and optional data struct.
-     * When provided, takes precedence over `argTypes` for WGSL header generation.
-     */
-    entryInput?: SeparatedEntryArgs,
-  ): ir.FnDecl | ir.RawDecl;
+  resolve(ctx: ResolutionCtx, signature: FnCoreSignature): ir.FnDecl | ir.RawDecl;
 }
 
 export function createFnCore(
@@ -94,17 +93,18 @@ export function createFnCore(
       }
     },
 
-    resolve(
-      ctx: ResolutionCtx,
-      argTypes: BaseData[],
-      returnType: BaseData | undefined,
-      entryInput?: SeparatedEntryArgs,
-    ): ir.FnDecl | ir.RawDecl {
+    resolve(ctx: ResolutionCtx, signature: FnCoreSignature): ir.FnDecl | ir.RawDecl {
+      const { argSchemas, returnType, entryInput } = signature;
       if (typeof implementation === 'string') {
-        return rawFunction(ctx, implementation);
-      }
-      if (entryInput) {
-        return notPorted('gen-fn', 'entry point inputs');
+        return rawFunction(ctx, implementation, {
+          name: getName(this),
+          functionType,
+          workgroupSize,
+          argTypes: argSchemas ?? [],
+          returnType,
+          entryInput,
+          externalMap: mergeFunctionExternals(externals),
+        });
       }
 
       const pluginData = getFunctionMetadata(implementation);
@@ -135,12 +135,17 @@ export function createFnCore(
         functionType,
         name: getName(this),
         workgroupSize,
-        argTypes: argTypes.map((schema) => ctx.resolveType(schema)),
-        argSchemas: argTypes,
+        argTypes:
+          signature.argTypes ??
+          (argSchemas ?? []).map((schema) =>
+            schema instanceof AutoStruct ? schema.node : ctx.resolveType(schema),
+          ),
+        argSchemas,
         params: ast.params,
         returnType,
         body,
         externalMap: mergeFunctionExternals(externals),
+        entryInput,
       });
     },
   };

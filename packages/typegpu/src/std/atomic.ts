@@ -1,16 +1,11 @@
 import { pointerBuiltin } from '../tgsl/stdLowering.ts';
 import { builtin, dualImpl } from '../core/function/dualImpl.ts';
-import { unptr } from '../data/dataTypes.ts';
+import * as ir from '../wgsir/index.ts';
+import { derefType, type Signature } from '../wgsir/typing.ts';
 import { bool, i32, u32 } from '../data/numeric.ts';
 import { type _ref as ref } from '../data/ref.ts';
 import { abstruct } from '../data/struct.ts';
-import {
-  type atomicI32,
-  type atomicU32,
-  type BaseData,
-  isAtomic,
-  Void,
-} from '../data/wgslTypes.ts';
+import { type atomicI32, type atomicU32 } from '../data/wgslTypes.ts';
 import { safeStringify } from '../shared/stringify.ts';
 
 type AnyAtomic = atomicI32 | atomicU32;
@@ -19,8 +14,9 @@ type AnyAtomic = atomicI32 | atomicU32;
 function barrier(name: string) {
   return builtin(
     name,
-    { argTypes: [], returnType: Void },
+    { argTypes: [], returnType: ir.voidType },
     `${name} is a no-op outside of CODEGEN mode.`,
+    0,
     /* sideEffects */ true,
   );
 }
@@ -39,12 +35,13 @@ interface WorkgroupUniformLoad {
 
 export const workgroupUniformLoad = dualImpl<WorkgroupUniformLoad>({
   name: 'workgroupUniformLoad',
+  arity: 1,
   normalImpl: 'workgroupUniformLoad is not supported outside of CODEGEN mode.',
-  signature: (value: BaseData) => {
-    const inner = unptr(value);
+  signature: (value) => {
+    const inner = derefType(value);
     return {
       argTypes: [value],
-      returnType: isAtomic(inner) ? inner.inner : inner,
+      returnType: typeof inner === 'object' && inner[0] === ir.atomicKind ? inner[1] : inner,
     };
   },
   codegenImpl: pointerBuiltin('workgroupUniformLoad'),
@@ -53,29 +50,30 @@ export const workgroupUniformLoad = dualImpl<WorkgroupUniformLoad>({
 
 const atomicNormalError = 'Atomic operations are not supported outside of CODEGEN mode.';
 
-const unwrapAtomic = (a: BaseData) => {
-  const inner = unptr(a);
-  if (!isAtomic(inner)) {
+const unwrapAtomic = (a: ir.TypeNode) => {
+  const inner = derefType(a);
+  if (typeof inner !== 'object' || inner[0] !== ir.atomicKind) {
     throw new Error(`Invalid atomic type: ${safeStringify(a)}`);
   }
-  return inner;
+  return inner[1];
 };
 
 export const atomicLoad = dualImpl<<T extends AnyAtomic>(a: T) => number>({
   name: 'atomicLoad',
+  arity: 1,
   normalImpl: atomicNormalError,
-  signature: (a) => ({ argTypes: [a], returnType: unwrapAtomic(a).inner }),
+  signature: (a) => ({ argTypes: [a], returnType: unwrapAtomic(a) }),
   codegenImpl: pointerBuiltin('atomicLoad'),
   sideEffects: true,
 });
 
-const atomicActionSignature = (a: BaseData) => ({
-  argTypes: [a, unwrapAtomic(a).inner.type === 'u32' ? u32 : i32],
-  returnType: Void,
+const atomicActionSignature = (a: ir.TypeNode): Signature => ({
+  argTypes: [a, unwrapAtomic(a)],
+  returnType: ir.voidType,
 });
 
-const atomicOpSignature = (a: BaseData) => {
-  const paramType = unwrapAtomic(a).inner.type === 'u32' ? u32 : i32;
+const atomicOpSignature = (a: ir.TypeNode) => {
+  const paramType = unwrapAtomic(a);
   return {
     argTypes: [a, paramType],
     returnType: paramType,
@@ -84,6 +82,7 @@ const atomicOpSignature = (a: BaseData) => {
 
 export const atomicStore = dualImpl<<T extends AnyAtomic>(a: T, value: number) => void>({
   name: 'atomicStore',
+  arity: 2,
   normalImpl: atomicNormalError,
   signature: atomicActionSignature,
   codegenImpl: pointerBuiltin('atomicStore'),
@@ -94,6 +93,7 @@ export const atomicStore = dualImpl<<T extends AnyAtomic>(a: T, value: number) =
 function atomicOp(name: string) {
   return dualImpl<<T extends AnyAtomic>(a: T, value: number) => number>({
     name,
+    arity: 2,
     normalImpl: atomicNormalError,
     signature: atomicOpSignature,
     codegenImpl: pointerBuiltin(name),
@@ -124,12 +124,15 @@ export const atomicCompareExchangeWeak = dualImpl<
   <T extends AnyAtomic>(a: T, compare: number, value: number) => AtomicCompareExchangeResult
 >({
   name: 'atomicCompareExchangeWeak',
+  arity: 3,
   normalImpl: atomicNormalError,
   signature: (a) => {
-    const inner = unwrapAtomic(a).inner.type === 'u32' ? u32 : i32;
+    const inner = unwrapAtomic(a);
     return {
       argTypes: [a, inner, inner],
-      returnType: AtomicCompareExchangeResults[inner.type],
+      returnType: ir.nodeOf(
+        AtomicCompareExchangeResults[inner === ir.u32 ? 'u32' : 'i32'],
+      ) as ir.IntrinsicTypeNode,
     };
   },
   codegenImpl: pointerBuiltin('atomicCompareExchangeWeak'),

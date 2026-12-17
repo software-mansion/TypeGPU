@@ -16,7 +16,7 @@ export function isAttribute(value: unknown): value is TgpuVertexAttrib & INTERNA
 }
 
 export function connectAttributesToShader(
-  shaderInputLayout: TgpuVertexFn.In,
+  shaderInputLayout: TgpuVertexFn.In | Map<string, number>,
   attributes: AnyVertexAttribs,
 ): ConnectAttributesToShaderResult {
   const usedVertexLayouts: TgpuVertexLayout[] = [];
@@ -53,8 +53,12 @@ export function connectAttributesToShader(
   const layoutToAttribListMap = new WeakMap<TgpuVertexLayout, GPUVertexAttribute[]>();
   let nextShaderLocation = 0;
 
-  for (const [key, member] of Object.entries(shaderInputLayout as Record<string, IOData>)) {
-    if (isBuiltin(member)) {
+  const members =
+    shaderInputLayout instanceof Map
+      ? shaderInputLayout
+      : Object.entries(shaderInputLayout as Record<string, IOData>);
+  for (const [key, member] of members) {
+    if (typeof member !== 'number' && isBuiltin(member)) {
       continue;
     }
 
@@ -81,7 +85,8 @@ export function connectAttributesToShader(
       layoutToAttribListMap.set(layout, attribList);
     }
 
-    nextShaderLocation = getCustomLocation(member) ?? nextShaderLocation;
+    nextShaderLocation =
+      typeof member === 'number' ? member : (getCustomLocation(member) ?? nextShaderLocation);
 
     attribList.push({
       format: matchingAttribute.format,

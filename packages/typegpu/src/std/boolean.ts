@@ -1,26 +1,16 @@
-import type * as wgsir from '../wgsir/index.ts';
-import { binarySignature } from '../wgsir/typing.ts';
-import { infix, lowerAllEq, lowerIsCloseTo, lowerSelect, prefix } from '../tgsl/stdLowering.ts';
+import * as ir from '../wgsir/index.ts';
+import {
+  binarySignature,
+  unarySignature,
+  isVector,
+  componentCount,
+  unify,
+  SignatureError,
+} from '../wgsir/typing.ts';
+import { vecOf } from '../wgsir/typeNodes.ts';
+import { infix, lowerAllEq, lowerIsCloseTo, prefix } from '../tgsl/stdLowering.ts';
 import { returns } from './signatures.ts';
 import { builtin, dualImpl } from '../core/function/dualImpl.ts';
-import { bool, f16, f32, i32, u32 } from '../data/numeric.ts';
-import {
-  vec2b,
-  vec2f,
-  vec2h,
-  vec2i,
-  vec2u,
-  vec3b,
-  vec3f,
-  vec3h,
-  vec3i,
-  vec3u,
-  vec4b,
-  vec4f,
-  vec4h,
-  vec4i,
-  vec4u,
-} from '../data/vector.ts';
 import { VectorOps } from '../data/vectorOps.ts';
 import {
   booleanKind,
@@ -40,38 +30,23 @@ import {
   type AnyVec2Instance,
   type AnyVec3Instance,
   type AnyVecInstance,
-  type AnyWgslData,
-  type BaseData,
-  isBool,
-  isVecBool,
   isVecInstance,
   type v2b,
   type v3b,
   type v4b,
 } from '../data/wgslTypes.ts';
-import { SignatureNotSupportedError, WgslTypeError } from '../errors.ts';
-import { unify } from '../tgsl/conversion.ts';
+import { WgslTypeError } from '../errors.ts';
 import { cpuCopy } from './copy.ts';
 
-function correspondingBooleanVectorSchema(dataType: BaseData) {
-  if (dataType.type.includes('2')) {
-    return vec2b;
-  }
-  if (dataType.type.includes('3')) {
-    return vec3b;
-  }
-  return vec4b;
-}
-
-function comparisonSignature(lhs: wgsir.TypeNode, rhs: wgsir.TypeNode) {
+function comparisonSignature(lhs: ir.TypeNode, rhs: ir.TypeNode) {
   return binarySignature('<', lhs, rhs);
 }
 
-function logicalSignature(...argTypes: [BaseData, BaseData]) {
-  return { argTypes, returnType: argTypes[0] };
+function equalitySignature(lhs: ir.TypeNode, rhs: ir.TypeNode) {
+  return binarySignature('==', lhs, rhs);
 }
 
-const booleanReduction = returns(bool);
+const booleanReduction = returns(ir.bool);
 
 // comparison
 
@@ -84,6 +59,7 @@ const booleanReduction = returns(bool);
  */
 export const allEq = dualImpl({
   name: 'allEq',
+  arity: 2,
   signature: booleanReduction,
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuAll(cpuEq(lhs, rhs)),
   codegenImpl: lowerAllEq,
@@ -107,7 +83,8 @@ const cpuEq = <T extends AnyVecInstance>(lhs: T, rhs: T) => {
  */
 export const eq = dualImpl({
   name: 'eq',
-  signature: comparisonSignature,
+  arity: 2,
+  signature: equalitySignature,
   normalImpl: cpuEq,
   codegenImpl: infix('=='),
   sideEffects: false,
@@ -123,7 +100,8 @@ export const eq = dualImpl({
  */
 export const ne = dualImpl({
   name: 'ne',
-  signature: comparisonSignature,
+  arity: 2,
+  signature: equalitySignature,
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuNot(cpuEq(lhs, rhs)),
   codegenImpl: infix('!='),
   sideEffects: false,
@@ -145,6 +123,7 @@ const cpuLt = <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => {
  */
 export const lt = dualImpl({
   name: 'lt',
+  arity: 2,
   signature: comparisonSignature,
   normalImpl: cpuLt,
   codegenImpl: infix('<'),
@@ -161,6 +140,7 @@ export const lt = dualImpl({
  */
 export const le = dualImpl({
   name: 'le',
+  arity: 2,
   signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuOr(cpuLt(lhs, rhs), cpuEq(lhs, rhs)),
@@ -178,6 +158,7 @@ export const le = dualImpl({
  */
 export const gt = dualImpl({
   name: 'gt',
+  arity: 2,
   signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuAnd(cpuNot(cpuLt(lhs, rhs)), cpuNot(cpuEq(lhs, rhs))),
@@ -195,6 +176,7 @@ export const gt = dualImpl({
  */
 export const ge = dualImpl({
   name: 'ge',
+  arity: 2,
   signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => cpuNot(cpuLt(lhs, rhs)),
   codegenImpl: infix('>='),
@@ -220,16 +202,8 @@ function cpuNot<T extends AnyBooleanVecInstance | boolean>(value: T): T {
  */
 export const not = dualImpl({
   name: 'not',
-  signature: (arg) => {
-    if (!isBool(arg) && !isVecBool(arg)) {
-      throw new SignatureNotSupportedError([arg], [bool, vec2b, vec3b, vec4b]);
-    }
-
-    return {
-      argTypes: [arg],
-      returnType: arg,
-    };
-  },
+  arity: 1,
+  signature: (arg) => unarySignature('!', arg),
   normalImpl: cpuNot,
   codegenImpl: prefix('!'),
   sideEffects: false,
@@ -249,7 +223,8 @@ const cpuOr = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) => {
  */
 export const or = dualImpl({
   name: 'or',
-  signature: logicalSignature,
+  arity: 2,
+  signature: (lhs, rhs) => binarySignature('|', lhs, rhs),
   normalImpl: cpuOr,
   codegenImpl: infix('|'),
   sideEffects: false,
@@ -266,7 +241,8 @@ const cpuAnd = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) =>
  */
 export const and = dualImpl({
   name: 'and',
-  signature: logicalSignature,
+  arity: 2,
+  signature: (lhs, rhs) => binarySignature('&', lhs, rhs),
   normalImpl: cpuAnd,
   codegenImpl: infix('&'),
   sideEffects: false,
@@ -315,6 +291,7 @@ export const any = builtin(
  */
 export const isCloseTo = dualImpl({
   name: 'isCloseTo',
+  arity: [2, 3],
   signature: booleanReduction,
   normalImpl: <T extends AnyFloatVecInstance | number>(
     lhs: T,
@@ -360,27 +337,10 @@ function cpuSelect<T extends number | boolean | AnyVecInstance>(
   return generalizeFn((f, t, c) => (c ? t : f), [f, t, cond as T]);
 }
 
-export const validSelectBranchTypes: AnyWgslData[] = [
-  f32,
-  f16,
-  i32,
-  u32,
-  bool,
-  vec2f,
-  vec3f,
-  vec4f,
-  vec2h,
-  vec3h,
-  vec4h,
-  vec2i,
-  vec3i,
-  vec4i,
-  vec2u,
-  vec3u,
-  vec4u,
-  vec2b,
-  vec3b,
-  vec4b,
+const selectScalars = [ir.f32, ir.f16, ir.i32, ir.u32, ir.bool] as const;
+const selectTypes = [
+  ...selectScalars,
+  ...selectScalars.flatMap((c) => [vecOf(2, c), vecOf(3, c), vecOf(4, c)]),
 ];
 
 /**
@@ -394,11 +354,30 @@ export const validSelectBranchTypes: AnyWgslData[] = [
  */
 export const select = dualImpl({
   name: 'select',
+  arity: 3,
   signature: (f, t, cond) => {
-    const [uf, ut] = unify([f, t], validSelectBranchTypes) ?? ([f, t] as const);
-    return { argTypes: [uf, ut, cond], returnType: uf };
+    const type = unify([f, t], selectTypes)?.[0];
+    if (type === undefined) {
+      throw new SignatureError(
+        'std.select requires both branches to be scalars or vectors of the same type.',
+      );
+    }
+    if (
+      cond !== ir.bool &&
+      !(
+        isVector(cond) &&
+        cond[1] === ir.bool &&
+        isVector(type) &&
+        componentCount(cond) === componentCount(type)
+      )
+    ) {
+      throw new SignatureError(
+        'std.select requires a boolean condition or a matching boolean vector.',
+      );
+    }
+    return { argTypes: [type, type, cond], returnType: type };
   },
   normalImpl: cpuSelect,
-  codegenImpl: lowerSelect(validSelectBranchTypes),
+  codegenImpl: 'select',
   sideEffects: false,
 });

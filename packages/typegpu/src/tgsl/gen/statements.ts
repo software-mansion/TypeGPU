@@ -2,162 +2,868 @@ import type * as tinyest from 'tinyest';
 import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
-import { WgslTypeError } from '../../errors.ts';
-import { convert } from './calls.ts';
-import { MUTATED, originOf } from './facts.ts';
+import { forEachChild, mapChildren } from '../../wgsir/meta.ts';
+import { WgslForbiddenStatementError, WgslTypeError } from '../../errors.ts';
+import { stringifyNode } from '../../shared/tseynit.ts';
+import { $gpuCallable } from '../../shared/symbols.ts';
+import type { GPUCallable } from '../../types.ts';
+import { getOwnSnippet } from '../../types.ts';
+import { isMatInstance, isVecInstance, isWgslData } from '../../data/wgslTypes.ts';
+import { add, bitShiftLeft, bitShiftRight, div, mod, mul, sub } from '../../std/operators.ts';
+import { copy } from '../../std/copy.ts';
+import { TgpuDeclareImpl } from '../../core/declare/tgpuDeclare.ts';
+import { convertNode } from '../../core/function/callArguments.ts';
+import { forOfStatement as forOf } from '../forOfUtils.ts';
+import { ALIAS, type FnScope, IMPLICIT_PTR, MUTATED, OWNS_COPY, originOf } from './facts.ts';
+import { returnValue } from './functions.ts';
+import { typeName } from './typeName.ts';
 import type { Generator } from './generator.ts';
-import { isBox, notPorted } from './value.ts';
+import { isBox, notPorted, type Value } from './value.ts';
 
-// Work package `gen-stmt`. Ported: `let` with an initializer, plain assignment to a local,
-// `if`/`else`, `return` with a declared return type, expression statements of calls.
+// Work package `gen-stmt`: locals, assignment, control flow, unreachable code.
 
-function identifierOf(id: tinyest.Identifier): string {
+type Origin = ReturnType<typeof originOf>;
+
+export function identifierOf(id: tinyest.Identifier): string {
   return typeof id === 'string' ? id : id[1];
 }
 
-export function returnStatement(g: Generator, node: tinyest.Return, out: ir.StmtNode[]): void {
+export function fnScope(g: Generator): FnScope {
   const scope = g.ctx.fn;
   if (!scope) {
-    throw new Error('return outside of a function');
+    throw new Error('Statements can only be generated inside a function');
   }
-  const valueNode = node[1];
-  if (valueNode === undefined) {
-    out.push([ir.returnKind, undefined]);
-    return;
-  }
-  const returnType = scope.returnType;
-  if (returnType === undefined) {
-    return notPorted('gen-fn', 'return type inference (shell-less functions)');
-  }
-  const value = g.typedExpression(valueNode, returnType);
-  const origin = originOf(scope, value);
-  if (origin === 'argument' && !typing.isScalar(returnType)) {
-    throw new WgslTypeError(
-      `'return ${typeof valueNode === 'string' ? valueNode : '...'};' is invalid, cannot return references to arguments. Copy the argument before returning it.`,
-    );
-  }
-  scope.returnTypes.push(value[1]);
-  out.push([ir.returnKind, value]);
+  return scope;
 }
 
-export function ifStatement(g: Generator, node: tinyest.If, out: ir.StmtNode[]): void {
-  const condition = g.typedExpression(node[1], ir.bool);
-  const then = blockOf(g, node[2]);
-  const alt = node[3];
-  let otherwise: ir.BlockNode | ir.IfNode | undefined;
-  if (alt !== undefined) {
-    if (typeof alt === 'object' && alt[0] === NODE.if) {
-      const nested: ir.StmtNode[] = [];
-      ifStatement(g, alt as tinyest.If, nested);
-      otherwise = nested[0] as ir.IfNode;
-    } else {
-      otherwise = blockOf(g, alt);
-    }
-  }
-  out.push([ir.ifKind, condition, then, otherwise]);
+// ---------------------------------------------------------------------------------------------
+// Origins, mutability and the `let` that becomes a `var`
+// ---------------------------------------------------------------------------------------------
+
+/** Origins whose values live in memory that can be written */
+const mutableOrigins: ReadonlySet<Origin> = new Set<Origin>([
+  'mutable',
+  'workgroup',
+  'private',
+  'function',
+  'local-def',
+]);
+
+/** Origins that are values, not references to memory */
+function isValueOrigin(origin: Origin): boolean {
+  return origin === 'runtime' || origin === 'constant';
 }
 
-/** A statement as a block of its own, for bodies written without braces */
-function blockOf(g: Generator, node: tinyest.Statement): ir.BlockNode {
-  if (typeof node === 'object' && node[0] === NODE.block) {
-    return g.block(node as tinyest.Block);
+const immutabilityReasons: Partial<Record<Origin, string>> = {
+  constant: 'the left side is a constant',
+  'constant-immutable-def': 'the left side is a constant',
+  'runtime-immutable-def': 'the left side is immutable',
+  uniform: 'uniform buffers cannot be mutated',
+  readonly: 'readonly buffers cannot be mutated',
+  immediate: 'immediate variables cannot be mutated',
+  argument: 'non-pointer arguments cannot be mutated',
+  handle: 'textures and samplers cannot be mutated',
+};
+
+/** The local, parameter or global a chain of accesses reads, or the dereferenced pointer */
+function rootOf(node: ir.ExprNode): ir.ExprNode {
+  let root = node;
+  while (root[0] === ir.memberKind || root[0] === ir.indexKind || root[0] === ir.swizzleKind) {
+    root = root[2];
   }
-  return g.block([NODE.block, [node]] as unknown as tinyest.Block);
+  return root;
 }
 
 /**
- * `let x = e` becomes `var x = e` and `const x = e` becomes `let x = e`: JavaScript `let` can be
- * reassigned, so its local is a `var` from the start, and no node is patched later.
+ * Records that the storage `target` reads is written or has its address taken. A `let` holding
+ * a value of its own (a JavaScript `let`, or a `const` of a struct, array or vector) becomes a
+ * `var`. The local belongs to the function still being generated, nothing else can hold it yet,
+ * so changing its kind in place is the one exception to "nodes are never patched" (decision 7).
  */
+export function markWritten(scope: FnScope, target: ir.ExprNode): void {
+  const root = rootOf(target);
+  if (!ir.isLocalDecl(root)) {
+    return;
+  }
+  scope.setFlags(root, MUTATED);
+  if (
+    root[0] === ir.letKind &&
+    !(scope.flags(root) & ALIAS) &&
+    scope.recordedOrigin(root) === 'local-def'
+  ) {
+    (root as unknown as unknown[])[0] = ir.varKind;
+  }
+}
+
+/** Throws unless `target` can be written: a reference to mutable memory */
+function assertWritable(scope: FnScope, target: Value, source: tinyest.AnyNode): ir.ExprNode {
+  if (isBox(target)) {
+    throw new WgslTypeError(
+      `'${stringifyNode(source)}' is invalid, because the left side is immutable during shader execution. Try using tgpu.privateVar or buffers.`,
+    );
+  }
+  let base = target;
+  if (base[0] === ir.swizzleKind) {
+    if (base[2][0] === ir.swizzleKind) {
+      throw new Error(
+        `'${stringifyNode(source)}' is invalid. Nested swizzle mutation is disallowed for JS consistency.`,
+      );
+    }
+    base = base[2];
+  }
+  const root = rootOf(base);
+  if (root[0] === ir.unaryKind && root[2] === '*') {
+    const ptr = root[3][1];
+    if (typing.isPtr(ptr) && typing.isWritablePtr(ptr)) {
+      return target;
+    }
+    throw new WgslTypeError(
+      `'${stringifyNode(source)}' is invalid, because the pointer is read-only.`,
+    );
+  }
+  const origin = originOf(scope, base);
+  if (!mutableOrigins.has(origin)) {
+    const reason =
+      base[0] === ir.literalKind
+        ? 'the left side is immutable during shader execution. Try using tgpu.privateVar or buffers'
+        : (immutabilityReasons[origin] ?? 'the left side is not a reference to an existing value');
+    throw new WgslTypeError(`'${stringifyNode(source)}' is invalid, because ${reason}.`);
+  }
+  return target;
+}
+
+/** `target` read through: an implicit pointer becomes its pointee */
+export function derefImplicit(g: Generator, node: ir.ExprNode): ir.ExprNode {
+  if (typing.isPtr(node[1]) && fnScope(g).flags(node) & IMPLICIT_PTR) {
+    return [ir.unaryKind, typing.derefType(node[1]), '*', node];
+  }
+  return node;
+}
+
+/**
+ * A copy of an expression for a second use in the same statement (`a[i] = a[i] * b`).
+ * Declarations are references and stay shared, everything else is copied.
+ */
+export function copyExpr(node: ir.ExprNode): ir.ExprNode {
+  if (ir.isValueDecl(node)) {
+    return node;
+  }
+  const mapped = mapChildren(node, (child) =>
+    ir.isExpr(child as ir.IRNode) ? copyExpr(child as ir.ExprNode) : child,
+  );
+  return mapped === node ? ([...node] as unknown as ir.ExprNode) : mapped;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Declarations
+// ---------------------------------------------------------------------------------------------
+
+function isHandleType(t: ir.TypeNode): boolean {
+  const kind = ir.kindOf(t);
+  return kind >= ir.texture1dKind && kind <= ir.samplerComparison;
+}
+
+/** A value WGSL can evaluate at shader creation: literals, `const`s and what's built from them */
+function isConstExpr(node: ir.ExprNode): boolean {
+  switch (node[0]) {
+    case ir.literalKind:
+    case ir.constKind:
+    case ir.globalConstKind:
+      return true;
+    case ir.memberKind:
+    case ir.swizzleKind:
+      return isConstExpr(node[2]);
+    case ir.indexKind:
+      return isConstExpr(node[2]) && isConstExpr(node[3]);
+    case ir.unaryKind:
+      return node[2] !== '&' && node[2] !== '*' && isConstExpr(node[3]);
+    case ir.binaryKind:
+      return isConstExpr(node[3]) && isConstExpr(node[4]);
+    case ir.constructKind:
+      return node[2].every(isConstExpr);
+    default:
+      return false;
+  }
+}
+
+/** A `const` declaration or a part of one, read through constant indices */
+function isConstReference(node: ir.ExprNode): boolean {
+  const root = rootOf(node);
+  return (root[0] === ir.constKind || root[0] === ir.globalConstKind) && isConstExpr(node);
+}
+
+function suggestion(declaration: string, rhs: string, value: Value): string {
+  if (!isBox(value)) {
+    return '';
+  }
+  const v = value.value;
+  if (v === null || v === undefined || typeof v === 'string') {
+    return '';
+  }
+  return `
+-----
+- Try using or defining a schema that matches your desired value the most, and wrap the value with it: '${declaration} = Schema(${rhs})'
+-----`;
+}
+
+function unknownTypeError(declaration: string, initNode: tinyest.Expression, value: Value) {
+  const rhs = stringifyNode(initNode);
+  return new WgslTypeError(
+    `'${declaration} = ${rhs}' is invalid, cannot determine WGSL type of '${rhs}'${suggestion(declaration, rhs, value)}`,
+  );
+}
+
+/** The initializer of a local as a node, or an error naming the declaration */
+function initializerNode(
+  g: Generator,
+  declaration: string,
+  initNode: tinyest.Expression,
+  value: Value,
+): ir.ExprNode {
+  let node: ir.ExprNode;
+  if (isBox(value)) {
+    const v = value.value;
+    if (v === null || v === undefined || typeof v === 'string') {
+      throw unknownTypeError(declaration, initNode, value);
+    }
+    try {
+      node = g.ctx.toNode(value);
+    } catch (err) {
+      if (err instanceof WgslTypeError) {
+        throw unknownTypeError(declaration, initNode, value);
+      }
+      throw err;
+    }
+  } else {
+    node = value;
+  }
+  if (node[1] === ir.voidType || node[1] === ir.unknownType) {
+    throw unknownTypeError(declaration, initNode, value);
+  }
+  return node;
+}
+
+/**
+ * Whether the initializer is a copy that a lowering returned as the value it copies:
+ * `d.vec3f(v)`, `Struct(s)` and `std.copy(s)` of a reference lower to that reference. Only
+ * callees written as a name or a property chain are looked at, generating them again is pure.
+ */
+function isCopyCall(g: Generator, initNode: tinyest.Expression, node: ir.ExprNode): boolean {
+  if (typeof initNode !== 'object' || initNode[0] !== NODE.call) {
+    return false;
+  }
+  if (isValueOrigin(originOf(g.ctx.fn, node))) {
+    return false;
+  }
+  let callee: tinyest.Expression = initNode[1];
+  while (typeof callee === 'object' && callee[0] === NODE.memberAccess) {
+    callee = callee[1];
+  }
+  if (
+    typeof callee !== 'string' &&
+    !(typeof callee === 'object' && callee[0] === NODE.identifier)
+  ) {
+    return false;
+  }
+  const value = g.expression(initNode[1]);
+  return isBox(value) && (value.value === copy || isWgslData(value.value));
+}
+
+/**
+ * A JavaScript `const`. A value known at generation time that isn't a vector or matrix is a box
+ * binding and declares nothing; so is a texture or a sampler (an alias of the handle). A
+ * reference becomes an implicit pointer, a constant a `const`, anything else a `let` (which
+ * becomes a `var` if it's written through later).
+ */
+function constLocal(
+  g: Generator,
+  scope: FnScope,
+  id: string,
+  initNode: tinyest.Expression,
+  init: Value,
+): ir.LocalDecl | undefined {
+  let value = init;
+  if (isBox(value)) {
+    const own = getOwnSnippet(value.value);
+    if (own !== undefined) {
+      value = own;
+    }
+  }
+  if (isBox(value) && !isVecInstance(value.value) && !isMatInstance(value.value)) {
+    scope.define(id, value);
+    return undefined;
+  }
+  const node = initializerNode(g, `const ${id}`, initNode, value);
+  const type = node[1];
+  if (isHandleType(type)) {
+    scope.define(id, node);
+    return undefined;
+  }
+
+  let origin = originOf(scope, node);
+  let flags = 0;
+  if (isCopyCall(g, initNode, node)) {
+    origin = 'runtime';
+    flags = OWNS_COPY;
+  }
+
+  let decl: ir.LocalDecl;
+  let declOrigin: Origin = 'local-def';
+  if (typing.isPtr(type) && scope.flags(node) & IMPLICIT_PTR) {
+    // Another name for an implicit pointer
+    decl = [ir.letKind, type, id, node];
+    flags |= IMPLICIT_PTR | ALIAS;
+    declOrigin = origin;
+  } else if (origin === 'argument') {
+    // Arguments are immutable. A scalar copied out of one is a plain local, anything else keeps
+    // the restrictions of the argument.
+    decl = [ir.letKind, type, id, node];
+    declOrigin = typing.isScalar(type) ? 'local-def' : 'argument';
+    scope.setFlags(decl, flags);
+    scope.setOrigin(decl, declOrigin);
+    scope.define(id, decl);
+    return decl;
+  } else if (
+    (node[0] === ir.rawExprKind && origin === 'constant') ||
+    isConstReference(node) ||
+    (typing.isScalar(type) && isConstExpr(node))
+  ) {
+    decl = [ir.constKind, type, id, node];
+    declOrigin = 'constant';
+  } else if (typing.isScalar(type) || isValueOrigin(origin)) {
+    decl = [ir.letKind, typing.concretize(type), id, node];
+  } else {
+    // A reference: the local is an implicit pointer to it, so writes go through to the original
+    const ptr = typing.addressOf(node);
+    markWritten(scope, node);
+    decl = [ir.letKind, ptr, id, [ir.unaryKind, ptr, '&', node]];
+    flags |= IMPLICIT_PTR | ALIAS;
+    declOrigin = origin;
+  }
+  scope.setFlags(decl, flags);
+  scope.setOrigin(decl, declOrigin);
+  scope.define(id, decl);
+  return decl;
+}
+
+/**
+ * A JavaScript `let`: a `let` that becomes a `var` once it's written. It can't hold a texture, a
+ * sampler or a reference to non-scalar memory (that would need a copy).
+ */
+function letLocal(
+  g: Generator,
+  scope: FnScope,
+  id: string,
+  initNode: tinyest.Expression,
+  init: Value,
+): ir.LocalDecl {
+  const rhs = stringifyNode(initNode);
+  let node = initializerNode(g, `let ${id}`, initNode, init);
+  if (typing.isPtr(node[1]) && scope.flags(node) & IMPLICIT_PTR) {
+    node = convertNode(g.ctx, node, typing.derefType(node[1]));
+  }
+  const type = node[1];
+  if (isHandleType(type)) {
+    throw new WgslTypeError(
+      `'let ${id} = ${rhs}' is invalid, because textures and samplers cannot be assigned to 'let' variable declarations.
+-----
+- Try 'const ${id} = ${rhs}' instead.
+-----`,
+    );
+  }
+  let flags = 0;
+  if (isCopyCall(g, initNode, node)) {
+    flags = OWNS_COPY;
+  } else if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, node))) {
+    throw new WgslTypeError(
+      `'let ${id} = ${rhs}' is invalid, because references cannot be assigned to 'let' variable declarations.
+-----
+- Try 'let ${id} = ${typeName(type)}(${rhs})' if you need to reassign '${id}' later
+- Try 'const ${id} = ${rhs}' if you won't reassign '${id}' later.
+-----`,
+    );
+  }
+  const decl: ir.LetDecl = [ir.letKind, typing.concretize(type), id, node];
+  scope.setFlags(decl, flags);
+  scope.setOrigin(decl, 'local-def');
+  scope.define(id, decl);
+  return decl;
+}
+
 export function declaration(
   g: Generator,
   node: tinyest.Let | tinyest.Const,
   out: ir.StmtNode[],
 ): void {
-  const scope = g.ctx.fn;
-  if (!scope) {
-    throw new Error('declaration outside of a function');
-  }
+  const scope = fnScope(g);
   const id = identifierOf(node[1]);
   const initNode = node[2];
   if (initNode === undefined) {
-    return notPorted('gen-stmt', 'declarations without an initializer');
+    throw new Error(`'${stringifyNode(node)}' is invalid because all variables need initializers.`);
   }
   const init = g.expression(initNode);
-  if (isBox(init)) {
-    return notPorted('gen-stmt', 'locals holding values known at generation time');
+  const decl =
+    node[0] === NODE.const
+      ? constLocal(g, scope, id, initNode, init)
+      : letLocal(g, scope, id, initNode, init);
+  if (decl !== undefined) {
+    out.push(decl);
   }
-  const type = typing.concretize(init[1]);
-  if (node[0] === NODE.const) {
-    return notPorted('gen-stmt', '`const` declarations');
-  }
-  const decl: ir.VarDecl = [ir.varKind, type, id, convert(g, init, type)];
-  scope.setOrigin(decl, 'function');
-  scope.define(id, decl);
-  out.push(decl);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Assignment
+// ---------------------------------------------------------------------------------------------
+
+const compoundOperators: Partial<Record<string, GPUCallable>> = {
+  '+=': add,
+  '-=': sub,
+  '*=': mul,
+  '/=': div,
+  '%=': mod,
+  '<<=': bitShiftLeft,
+  '>>=': bitShiftRight,
+};
 
 export function assignment(
   g: Generator,
   node: tinyest.AssignmentExpression,
   out: ir.StmtNode[],
 ): void {
-  if (node[2] !== '=') {
-    return notPorted('gen-stmt', `compound assignment '${node[2]}'`);
+  const scope = fnScope(g);
+  const op = node[2];
+  const lhs = derefImplicit(g, assertWritable(scope, g.expression(node[1]), node));
+  const type = lhs[1];
+  markWritten(scope, lhs);
+  if (op === '=') {
+    out.push([ir.assignKind, '=', lhs, g.typedExpression(node[3], type)]);
+    return;
   }
-  const target = g.expression(node[1]);
-  if (isBox(target) || target[0] !== ir.varKind) {
-    return notPorted('gen-stmt', 'assignment to anything but a local variable');
+  const operator = compoundOperators[op];
+  if (!operator) {
+    return notPorted('gen-stmt', `compound assignment '${op}'`);
   }
-  g.ctx.fn?.setFlags(target, MUTATED);
-  out.push([ir.assignKind, '=', target, g.typedExpression(node[3], target[1])]);
+  const rhs = g.expression(node[3]);
+  const read = copyExpr(lhs);
+  const result = g.ctx.toNode(operator[$gpuCallable](g.ctx, [read, rhs]));
+  if (result[0] === ir.binaryKind && result[3] === read && typing.typesEqual(result[1], type)) {
+    out.push([ir.assignKind, op as ir.AssignmentOperator, lhs, result[4]]);
+    return;
+  }
+  out.push([ir.assignKind, '=', lhs, convertNode(g.ctx, result, type)]);
 }
 
 export function update(
-  _g: Generator,
-  _node: tinyest.PreUpdate | tinyest.PostUpdate,
-  _out: ir.StmtNode[],
-): void {
-  notPorted('gen-stmt', 'increment and decrement');
-}
-
-export function forStatement(_g: Generator, _node: tinyest.For, _out: ir.StmtNode[]): void {
-  notPorted('gen-stmt', 'for loops');
-}
-
-export function whileStatement(_g: Generator, _node: tinyest.While, _out: ir.StmtNode[]): void {
-  notPorted('gen-stmt', 'while loops');
-}
-
-export function forOfStatement(_g: Generator, _node: tinyest.ForOf, _out: ir.StmtNode[]): void {
-  notPorted('gen-stmt', 'for...of loops and unrolling');
-}
-
-export function switchStatement(_g: Generator, _node: tinyest.Switch, _out: ir.StmtNode[]): void {
-  notPorted('gen-stmt', 'switch');
-}
-
-export function continueStatement(
-  _g: Generator,
-  _node: tinyest.Continue,
+  g: Generator,
+  node: tinyest.PreUpdate | tinyest.PostUpdate,
   out: ir.StmtNode[],
 ): void {
+  const scope = fnScope(g);
+  const target = derefImplicit(g, assertWritable(scope, g.expression(node[2]), node));
+  if (!typing.isNumericScalar(target[1])) {
+    throw new WgslTypeError(
+      `'${stringifyNode(node)}' is invalid, '${node[1]}' only applies to numeric scalars.`,
+    );
+  }
+  markWritten(scope, target);
+  out.push([ir.incDecKind, node[1], target]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Blocks and control flow
+// ---------------------------------------------------------------------------------------------
+
+/** Whether control never reaches the statement after `node` */
+export function endsControlFlow(node: ir.StmtNode): boolean {
+  if (node === ir.breakStmt || node === ir.continueStmt) {
+    return true;
+  }
+  if (typeof node === 'number') {
+    return false;
+  }
+  if (node[0] === ir.returnKind) {
+    return true;
+  }
+  if (node[0] === ir.blockKind) {
+    const last = node[1][node[1].length - 1];
+    return last !== undefined && endsControlFlow(last);
+  }
+  return false;
+}
+
+/**
+ * Appends a block's statements to `out`, wrapped in the block only when it declares something
+ * that must not leak into the enclosing scope.
+ */
+export function pushInlined(out: ir.StmtNode[], block: ir.BlockNode): void {
+  const statements = block[1];
+  if (statements.some((s) => typeof s === 'object' && ir.isLocalDecl(s))) {
+    out.push(block);
+  } else {
+    out.push(...statements);
+  }
+}
+
+/** The statements of a list in the current scope, stopping after one that ends control flow */
+export function statementsOf(
+  g: Generator,
+  statements: readonly tinyest.Statement[],
+): ir.StmtNode[] {
+  const out: ir.StmtNode[] = [];
+  for (const statement of statements) {
+    const before = out.length;
+    g.statement(statement, out);
+    const last = out[out.length - 1];
+    if (out.length > before && last !== undefined && endsControlFlow(last)) {
+      break;
+    }
+  }
+  return out;
+}
+
+/** A statement as a block of its own, for bodies written without braces */
+export function asBlock(node: tinyest.Statement): tinyest.Block {
+  return typeof node === 'object' && node[0] === NODE.block
+    ? (node as tinyest.Block)
+    : ([NODE.block, [node]] as unknown as tinyest.Block);
+}
+
+/** `{ ... }` written as a statement: its statements go to the enclosing block unless they declare */
+export function blockStatement(g: Generator, node: tinyest.Block, out: ir.StmtNode[]): void {
+  pushInlined(out, g.block(node));
+}
+
+export function returnStatement(g: Generator, node: tinyest.Return, out: ir.StmtNode[]): void {
+  const ret: ir.ReturnNode = [ir.returnKind, returnValue(g, node[1], out)];
+  if (g.ctx.fn?.returnType === undefined) {
+    g.ctx.fn?.returns.push(ret);
+  }
+  out.push(ret);
+}
+
+export function ifStatement(g: Generator, node: tinyest.If, out: ir.StmtNode[]): void {
+  const condition = g.typedExpression(node[1], ir.bool);
+  const alt = node[3];
+  if (condition[0] === ir.literalKind) {
+    // Known at generation time, only the branch taken is generated
+    const taken = condition[2] ? node[2] : alt;
+    if (taken === undefined) {
+      return;
+    }
+    const block = asBlock(taken);
+    const only = block[1].length === 1 ? block[1][0] : undefined;
+    if (typeof only === 'object' && only[0] === NODE.if) {
+      ifStatement(g, only as tinyest.If, out);
+      return;
+    }
+    blockStatement(g, block, out);
+    return;
+  }
+  const then = g.block(asBlock(node[2]));
+  const otherwise = alt === undefined ? undefined : g.block(asBlock(alt));
+  out.push([ir.ifKind, condition, then, otherwise]);
+}
+
+/**
+ * Loops that aren't unrolled reset the unrolling depth: `break` and `continue` in their body
+ * belong to them.
+ */
+export function inLoop<T>(scope: FnScope, body: () => T): T {
+  const unrolling = scope.unrolling;
+  scope.unrolling = 0;
+  try {
+    return body();
+  } finally {
+    scope.unrolling = unrolling;
+  }
+}
+
+/** The single statement a `for` header slot holds, `undefined` for an empty slot */
+function headerStatement(
+  g: Generator,
+  node: tinyest.Statement | null,
+  what: string,
+): ir.StmtNode | undefined {
+  if (node === null) {
+    return undefined;
+  }
+  const out: ir.StmtNode[] = [];
+  g.statement(node, out);
+  if (out.length > 1) {
+    throw new WgslTypeError(`The ${what} of a for loop must be a single statement`);
+  }
+  return out[0];
+}
+
+export function forStatement(g: Generator, node: tinyest.For, out: ir.StmtNode[]): void {
+  const scope = fnScope(g);
+  const [, initNode, conditionNode, updateNode, body] = node;
+  scope.pushBlock();
+  try {
+    const init = headerStatement(g, initNode, 'initializer');
+    const condition =
+      conditionNode === null ? undefined : g.typedExpression(conditionNode, ir.bool);
+    const step = headerStatement(g, updateNode, 'update');
+    const block = inLoop(scope, () => g.block(asBlock(body)));
+    out.push([ir.forKind, init, condition, step, block]);
+  } finally {
+    scope.popBlock();
+  }
+}
+
+export function whileStatement(g: Generator, node: tinyest.While, out: ir.StmtNode[]): void {
+  const scope = fnScope(g);
+  const condition = g.typedExpression(node[1], ir.bool);
+  const block = inLoop(scope, () => g.block(asBlock(node[2])));
+  out.push([ir.whileKind, condition, block]);
+}
+
+export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNode[]): void {
+  forOf(g, node, out);
+}
+
+export function continueStatement(g: Generator, _node: tinyest.Continue, out: ir.StmtNode[]): void {
+  if (fnScope(g).unrolling > 0) {
+    throw new WgslTypeError('Cannot unroll loop containing `continue`');
+  }
   out.push(ir.continueStmt);
 }
 
-export function breakStatement(_g: Generator, _node: tinyest.Break, out: ir.StmtNode[]): void {
+export function breakStatement(g: Generator, _node: tinyest.Break, out: ir.StmtNode[]): void {
+  if (fnScope(g).unrolling > 0) {
+    throw new WgslTypeError('Cannot unroll loop containing `break`');
+  }
   out.push(ir.breakStmt);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Switch
+// ---------------------------------------------------------------------------------------------
+
+interface Clause {
+  readonly isDefault: boolean;
+  readonly selectors: ir.ExprNode[];
+  readonly body: ir.StmtNode[];
+}
+
+/**
+ * Whether a `break` in `node` could leave an enclosing `switch`. Breaks of nested loops count
+ * too, and so does raw code, which may contain one.
+ */
+function mayBreak(node: ir.Node): boolean {
+  if (node === ir.breakStmt) {
+    return true;
+  }
+  const kind = ir.kindOf(node as ir.IRNode);
+  if (kind === ir.rawStmtKind || kind === ir.rawExprKind) {
+    return true;
+  }
+  if (kind === ir.exprStmtKind) {
+    return (node as ir.ExprStmtNode)[1][0] === ir.rawExprKind;
+  }
+  if (!ir.isStmt(node as ir.IRNode) || ir.isLocalDecl(node as ir.IRNode)) {
+    return false;
+  }
+  let found = false;
+  forEachChild(node as ir.IRNode, (child) => {
+    if (!found && mayBreak(child)) {
+      found = true;
+    }
+  });
+  return found;
+}
+
+function knownLiteral(node: ir.ExprNode): number | boolean | bigint | undefined {
+  return node[0] === ir.literalKind ? node[2] : undefined;
+}
+
+export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.StmtNode[]): void {
+  const scope = fnScope(g);
+  const [, discriminantNode, cases] = node;
+  let discriminant = g.ctx.toNode(g.expression(discriminantNode));
+  let tests = cases.map(([test]) => (test === null ? undefined : g.ctx.toNode(g.expression(test))));
+  let consequents = cases.map(([, consequent]) => consequent);
+
+  // Known at generation time: only the matching case and the ones it falls into are generated
+  let matchedCaseWasNotLast = false;
+  const known = knownLiteral(discriminant);
+  if (
+    known !== undefined &&
+    tests.every((test) => test === undefined || knownLiteral(test) !== undefined)
+  ) {
+    let matched = tests.findIndex((test) => test !== undefined && test[2] === known);
+    if (matched === -1) {
+      matched = tests.findIndex((test) => test === undefined);
+    }
+    if (matched === -1) {
+      return;
+    }
+    const consequent = consequents.slice(matched).find((c) => c.length !== 0);
+    if (consequent === undefined) {
+      return;
+    }
+    // JavaScript falls through into the next case if this one doesn't end control flow
+    matchedCaseWasNotLast = consequent !== consequents[consequents.length - 1];
+    discriminant = [ir.literalKind, ir.u32, 0];
+    tests = [undefined];
+    consequents = [consequent];
+  }
+
+  const discriminantType = discriminant[1];
+  const switchType =
+    discriminantType === ir.i32 || discriminantType === ir.u32
+      ? discriminantType
+      : discriminantType === ir.abstractInt
+        ? ir.i32
+        : ir.i32;
+  discriminant = convertNode(g.ctx, discriminant, switchType);
+  const selectors = tests.map((test, i) => {
+    if (test === undefined) {
+      return undefined;
+    }
+    let converted: ir.ExprNode;
+    try {
+      converted = convertNode(g.ctx, test, switchType);
+    } catch {
+      throw new Error(`Failed to convert one of the switch tests to '${typeName(switchType)}'`);
+    }
+    if (!isConstExpr(converted)) {
+      throw new Error(`All of switch tests must be constant.
+Test '${stringifyNode(cases[i]?.[0] as tinyest.Expression)}' is not constant, making the following switch statement invalid.
+This error may be caused by an implicit conversion.
+${stringifyNode(node)}`);
+    }
+    return converted;
+  });
+
+  // Each case is a scope of its own. The statements of a case are generated one by one, so that
+  // a trailing `break` written as its own statement can be dropped.
+  const bodies = consequents.map((consequent) => {
+    scope.pushBlock();
+    try {
+      return consequent.map((statement) => {
+        const stmts: ir.StmtNode[] = [];
+        g.statement(statement, stmts);
+        return stmts;
+      });
+    } finally {
+      scope.popBlock();
+    }
+  });
+
+  const lastChecked = matchedCaseWasNotLast ? bodies.length : bodies.length - 1;
+  for (let i = 0; i < lastChecked; i++) {
+    const statements = (bodies[i] as ir.StmtNode[][]).flat();
+    const last = statements[statements.length - 1];
+    if (last !== undefined && !endsControlFlow(last)) {
+      throw new Error(`Switch statement cannot have non-trivial fallthrough.
+The following switch statement is invalid:
+${stringifyNode(node)}`);
+    }
+  }
+
+  const clauses: Clause[] = [];
+  let group: { isDefault: boolean; selectors: ir.ExprNode[] } = { isDefault: false, selectors: [] };
+  bodies.forEach((body, i) => {
+    const selector = selectors[i];
+    if (selector === undefined) {
+      group.isDefault = true;
+    } else {
+      group.selectors.push(selector);
+    }
+    if (body.length > 0 || i === bodies.length - 1) {
+      const lastStatement = body[body.length - 1];
+      if (lastStatement?.length === 1 && lastStatement[0] === ir.breakStmt) {
+        body = body.slice(0, -1);
+      }
+      clauses.push({ ...group, body: body.flat() });
+      group = { isDefault: false, selectors: [] };
+    }
+  });
+  if (!clauses.some((clause) => clause.isDefault)) {
+    clauses.push({ isDefault: true, selectors: [], body: [] });
+  }
+
+  // A pruned switch whose case can't break out of it is just a block
+  const only = clauses.length === 1 ? clauses[0] : undefined;
+  if (
+    knownLiteral(discriminant) !== undefined &&
+    only !== undefined &&
+    only.selectors.length === 0 &&
+    !only.body.some(mayBreak)
+  ) {
+    out.push([ir.blockKind, only.body]);
+    return;
+  }
+
+  out.push([
+    ir.switchKind,
+    discriminant,
+    clauses.map(({ isDefault, selectors, body }) => [
+      ir.caseClauseKind,
+      isDefault,
+      selectors,
+      [ir.blockKind, body],
+    ]),
+  ]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Expression statements
+// ---------------------------------------------------------------------------------------------
+
+const forbiddenStatements = new Set<number>([
+  NODE.numericLiteral,
+  NODE.booleanLiteral,
+  NODE.identifier,
+  NODE.binaryExpr,
+  NODE.unaryExpr,
+  NODE.logicalExpr,
+  NODE.arrayExpr,
+  NODE.objectExpr,
+  NODE.nullLiteral,
+]);
 
 export function expressionStatement(
   g: Generator,
   node: tinyest.Expression,
   out: ir.StmtNode[],
 ): void {
+  if (typeof node === 'boolean' || (typeof node === 'object' && forbiddenStatements.has(node[0]))) {
+    if (typeof node === 'object' && node[0] === NODE.identifier) {
+      identifierStatement(g, node[1], node, out);
+      return;
+    }
+    throw new WgslForbiddenStatementError(node);
+  }
+  if (typeof node === 'string') {
+    identifierStatement(g, node, node, out);
+    return;
+  }
   const value = g.expression(node);
   if (isBox(value)) {
     // A JavaScript value evaluated for nothing, e.g. a comptime call returning `undefined`
     return;
   }
+  if (value[0] === ir.builtinCallKind && value[2] === 'discard') {
+    out.push(ir.discardStmt);
+    return;
+  }
   out.push([ir.exprStmtKind, value]);
+}
+
+/** A bare name as a statement: only a `tgpu['~unstable'].declare` means something there */
+function identifierStatement(
+  g: Generator,
+  id: string,
+  node: tinyest.Expression,
+  out: ir.StmtNode[],
+): void {
+  const value = g.expression(node);
+  if (isBox(value) && value.value instanceof TgpuDeclareImpl) {
+    const decl = g.ctx.resolve(value.value);
+    out.push([ir.useKind, decl as ir.RawDecl]);
+    return;
+  }
+  throw new WgslForbiddenStatementError(id);
 }

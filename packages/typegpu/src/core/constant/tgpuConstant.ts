@@ -1,5 +1,6 @@
 import { isData, type AnyData } from '../../data/dataTypes.ts';
-import { snip } from '../../data/snippet.ts';
+import { resourceNode, initializer } from '../../tgsl/gen/resources.ts';
+import { globalConstKind } from '../../wgsir/index.ts';
 import { type AnyWgslData, type BaseData, type WgslArray } from '../../data/wgslTypes.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
@@ -107,24 +108,14 @@ class TgpuConstImpl<TDataType extends BaseData> implements TgpuConst<TDataType> 
           return `const:${getName(this) ?? '<unnamed>'}`;
         },
         resolve(ctx) {
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-
-          return ctx.gen.declareGlobalConst({
-            id,
-            dataType: this.dataType,
-            init: snip(this[$soul].value, this.dataType, 'constant'),
-          });
+          const type = ctx.resolveType(this.dataType);
+          return [globalConstKind, type, getName(this), initializer(ctx, type, this[$soul].value)];
         },
       }),
       {
         codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(
-              trackingProxy,
-              this.dataType,
-              'constant-immutable-def',
-              /* possibleSideEffects */ false,
-            );
+          getBaseSnippet() {
+            return resourceNode(this);
           },
         },
         normalMode: {

@@ -1,10 +1,14 @@
+import { explicitRootProbe, varyingLocationsSlot } from '../resolve/effects.ts';
+import { entryPointOf, type EntryIo } from '../../wgsir/entryIo.ts';
+import type { AutoMember } from '../../data/autoStruct.ts';
+import { withLocations } from '../function/ioSchema.ts';
 import type { AnyBuiltin, OmitBuiltins } from '../../builtin.ts';
 import type { IndexFlag, IndirectFlag, TgpuBuffer, VertexFlag } from '../buffer/buffer.ts';
 import type { TgpuQuerySet } from '../querySet/querySet.ts';
 import { isBuiltin } from '../../data/attributes.ts';
 import { type Disarray, getCustomLocation, type UndecorateRecord } from '../../data/dataTypes.ts';
 import { sizeOf } from '../../data/sizeOf.ts';
-import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
+import * as ir from '../../wgsir/index.ts';
 import { formatToWGSLType } from '../../data/vertexFormatData.ts';
 import {
   type AnyVecInstance,
@@ -14,12 +18,11 @@ import {
   type U16,
   type U32,
   type v4f,
-  Void,
+  type Void,
   type WgslArray,
-  type WgslStruct,
 } from '../../data/wgslTypes.ts';
 import { invariant } from '../../errors.ts';
-import { resolve } from '../../resolutionCtx.ts';
+import { resolveModule } from '../../resolutionCtx.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
 import { getName, PERF, setName } from '../../shared/meta.ts';
 import type { InferInput } from '../../shared/repr.ts';
@@ -497,7 +500,7 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
     this[$getNameForward] = core;
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
+  [$resolve](ctx: ResolutionCtx) {
     return ctx.resolve(this[$internal].core);
   }
 
@@ -810,6 +813,14 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
   }
 }
 
+function locationOf(io: EntryIo): number | undefined {
+  for (const attr of io.attributes) {
+    if (typeof attr === 'object' && attr[0] === ir.locationKind && typeof attr[1] === 'number')
+      return attr[1];
+  }
+  return undefined;
+}
+
 class RenderPipelineCore implements SelfResolvable {
   readonly [$internal] = true;
   readonly options: RenderPipelineCoreOptions;
@@ -818,8 +829,6 @@ class RenderPipelineCore implements SelfResolvable {
   #initAsyncPromise: Promise<void> | undefined;
   #memo: Memo | undefined;
 
-  #latestAutoVertexIn: TgpuVertexFn.In | undefined;
-  #latestAutoFragmentOut: BaseData | undefined;
   #performanceCallbackQuerySet: TgpuQuerySet<'timestamp'> | undefined;
 
   constructor(options: RenderPipelineCoreOptions) {
@@ -839,14 +848,12 @@ class RenderPipelineCore implements SelfResolvable {
     return core;
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
+  [$resolve](ctx: ResolutionCtx) {
     const { slotBindings } = this.options;
     const { vertex, fragment, attribs = {} } = this.options.descriptor ?? {};
     if (!vertex) {
-      return snip('', Void, /* origin */ 'runtime');
+      return ir.voidType;
     }
-    this.#latestAutoVertexIn = undefined;
-    this.#latestAutoFragmentOut = undefined;
 
     const locations = matchUpVaryingLocations(
       (vertex as TgpuVertexFn | undefined)?.shell?.out,
@@ -855,38 +862,42 @@ class RenderPipelineCore implements SelfResolvable {
       getName(fragment) ?? '<unnamed>',
     );
 
-    return ctx.withVaryingLocations(locations, () =>
-      ctx.withSlots(slotBindings, () => {
-        let vertexOut: WgslStruct;
-        if (typeof vertex === 'function') {
-          const defaultAttribData = Object.fromEntries(
-            Object.entries(attribs as Record<string, TgpuVertexAttrib>).map(([key, value]) => [
-              key,
-              formatToWGSLType[value.format],
-            ]),
-          );
-          const autoFn = new AutoVertexFn(vertex, defaultAttribData, locations);
-          ctx.resolve(autoFn);
-          this.#latestAutoVertexIn = autoFn.autoIn.completeStruct.propTypes;
-          vertexOut = autoFn.autoOut.completeStruct;
-        } else {
-          vertexOut = ctx.resolve(vertex).dataType as WgslStruct;
-        }
+    return ctx.withSlots([...slotBindings, [varyingLocationsSlot, locations]], () => {
+      let varyings: Record<string, BaseData | AutoMember>;
+      let entry: ir.FnDecl | ir.RawDecl;
+      if (typeof vertex === 'function') {
+        const defaultAttribData = Object.fromEntries(
+          Object.entries(attribs as Record<string, TgpuVertexAttrib>).map(([key, value]) => [
+            key,
+            formatToWGSLType[value.format],
+          ]),
+        );
+        const autoFn = new AutoVertexFn(vertex, defaultAttribData, locations);
+        entry = ctx.resolve(autoFn) as ir.FnDecl | ir.RawDecl;
+        varyings = Object.fromEntries(
+          autoFn.autoOut.node[2]
+            .filter(([, , attrs]) => attrs.some((a) => ir.kindOf(a) === ir.locationKind))
+            .map(([key, type, attributes]) => [key, { type, attributes }]),
+        );
+      } else {
+        entry = ctx.resolve(vertex) as ir.FnDecl | ir.RawDecl;
+        varyings = Object.fromEntries(
+          Object.entries(withLocations(vertex.shell.out, locations)).filter(
+            ([, dataType]) => !isBuiltin(dataType),
+          ),
+        );
+      }
 
-        if (fragment) {
-          if (typeof fragment === 'function') {
-            const varyings = Object.fromEntries(
-              Object.entries(vertexOut.propTypes).filter(([, dataType]) => !isBuiltin(dataType)),
-            );
-            const fragOut = ctx.resolve(new AutoFragmentFn(fragment, varyings, locations));
-            this.#latestAutoFragmentOut = fragOut.dataType;
-          } else {
-            ctx.resolve(fragment);
-          }
+      if (fragment) {
+        if (typeof fragment === 'function') {
+          const autoFn = new AutoFragmentFn(fragment, varyings, locations);
+          ctx.report(explicitRootProbe, ctx.resolve(autoFn) as ir.FnDecl);
+        } else {
+          ctx.report(explicitRootProbe, ctx.resolve(fragment) as ir.RootNode);
         }
-        return snip('', Void, /* origin */ 'runtime');
-      }),
-    );
+      }
+      return entry;
+    });
   }
 
   toString() {
@@ -976,14 +987,34 @@ class RenderPipelineCore implements SelfResolvable {
       root.enabledFeatures.has(wgslEnableExtensionToFeatureName[extension]),
     );
 
+    // Auto IO is part of this generated module. Reading it here keeps it local even when
+    // resolution re-enters the pipeline or a linker reuses an entry function.
+    const inputs = new Map<string, number>();
+    const outputs = new Map<string | undefined, number>();
     // Resolving code
     const resolutionResult = this.#performanceTracker.measureResolve(() =>
-      resolve(this, {
+      resolveModule([this], {
         names: root.nameRegistrySetting,
         minify: root.minify,
         enableExtensions,
-        shaderGenerator: root.shaderGeneratorClass ? new root.shaderGeneratorClass() : undefined,
         root,
+        onGenerated(module) {
+          for (const node of module.roots) {
+            if (node[0] !== ir.fnKind) continue;
+            const entry = entryPointOf(node);
+            if (entry?.stage === ir.vertex) {
+              for (const input of entry.inputs) {
+                const location = locationOf(input);
+                if (input.member && location !== undefined) inputs.set(input.member, location);
+              }
+            } else if (entry?.stage === ir.fragment) {
+              for (const output of entry.outputs) {
+                const location = locationOf(output);
+                if (location !== undefined) outputs.set(output.member, location);
+              }
+            }
+          }
+        },
       }),
     );
 
@@ -1006,17 +1037,14 @@ class RenderPipelineCore implements SelfResolvable {
 
     const { vertex, fragment, attribs = {}, targets } = tgpuDescriptor;
     const connectedAttribs = connectAttributesToShader(
-      (vertex as TgpuVertexFn)?.shell?.in ?? this.#latestAutoVertexIn ?? {},
+      (vertex as TgpuVertexFn)?.shell?.in ?? inputs,
       attribs,
     );
 
-    // If the fragment output is a single builtin, then this.#latestAutoFragmentOut doesn't
-    // retain that information, that's why we use that here and fallback to this.#latestAutoFragmentOut.
-    // One other reason is that if the shelled fragment has already been resolved in this resolution,
-    // then this.#latestAutoFragmentOut will be undefined.
-    const fragmentOut =
-      (fragment as TgpuFragmentFn)?.shell?.returnType ?? this.#latestAutoFragmentOut;
-    const connectedTargets = fragmentOut ? connectTargetsToShader(fragmentOut, targets) : [];
+    const connectedTargets = connectTargetsToShader(
+      (fragment as TgpuFragmentFn)?.shell?.returnType ?? outputs,
+      targets,
+    );
 
     const descriptor: GPURenderPipelineDescriptor = {
       layout: device.createPipelineLayout({

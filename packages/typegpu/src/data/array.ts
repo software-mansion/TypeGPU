@@ -1,13 +1,12 @@
 import { comptime, type TgpuComptime } from '../core/function/comptime.ts';
 import { WgslTypeError } from '../errors.ts';
 import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../shared/symbols.ts';
-import { tryConvertSnippet } from '../tgsl/conversion.ts';
-import { ArrayExpression } from '../tgsl/generationHelpers.ts';
+import { constructFrom } from '../tgsl/gen/construct.ts';
+import * as wgsir from '../wgsir/index.ts';
 import { isWgslBuffer } from './buffer.ts';
 import { undecorate } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
 import { isRuntimeSized } from './sizeOf.ts';
-import { fallthroughCopyOrigin, snip } from './snippet.ts';
 import type { AnyWgslData, Decorated, Location, WgslArray } from './wgslTypes.ts';
 import { isDecorated, isLocationAttrib } from './wgslTypes.ts';
 import { arrayNodeOf, defineLazyWgsirNode } from './wgsirNode.ts';
@@ -126,39 +125,15 @@ const WgslArrayImpl = {
   },
 
   get [$gpuCallableStrictSignature]() {
-    return { argTypes: [this as WgslArray], returnType: this as WgslArray };
+    const node = wgsir.nodeOf(this);
+    return node === undefined ? undefined : { argTypes: [node], returnType: node };
   },
 
   [$gpuCallable](ctx, args) {
-    // Array schema call.
     if (args.length > 1) {
       throw new WgslTypeError('Array schemas should always be called with at most 1 argument');
     }
-
-    // No arguments `array<...>()`, resolve array type and return.
-    if (!args[0]) {
-      // The schema becomes the data type.
-      return ctx.gen.typeInstantiation(this as WgslArray, []);
-    }
-
-    const arg = tryConvertSnippet(ctx, args[0], this as WgslArray);
-
-    // `d.arrayOf(...)([...])`.
-    // We don't resolve the ArrayExpression object itself to
-    // avoid reference checks (we're copying so it's fine)
-    if (arg.value instanceof ArrayExpression) {
-      return ctx.gen.typeInstantiation(this as WgslArray, arg.value.elements);
-    }
-
-    // `d.arrayOf(...)(otherArr)`.
-    // We just let the argument resolve everything.
-    return snip(
-      ctx.resolveSnippet(arg).value,
-      this as WgslArray,
-      // A new array, so not a reference.
-      /* origin */ fallthroughCopyOrigin(arg.origin),
-      arg.possibleSideEffects,
-    );
+    return constructFrom(ctx, ctx.resolveType(this as WgslArray), args[0]);
   },
 } satisfies Partial<WgslArray>;
 

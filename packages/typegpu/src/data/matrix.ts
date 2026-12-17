@@ -1,5 +1,6 @@
+import { numberLiteral } from '../tgsl/generationHelpers.ts';
 import * as wgsir from '../wgsir/index.ts';
-import { matOf } from '../wgsir/typeNodes.ts';
+import { matOf, vecOf } from '../wgsir/typeNodes.ts';
 import { comptime } from '../core/function/comptime.ts';
 import { callableSchema } from '../core/function/createCallableSchema.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
@@ -12,16 +13,12 @@ import {
 } from '../tgsl/stdLowering.ts';
 import { $repr } from '../shared/symbols.ts';
 import { $internal, $resolve } from '../shared/symbols.ts';
-import { numericLiteralToSnippet } from '../tgsl/generationHelpers.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
 import { f32 } from './numeric.ts';
-import type { ResolvedSnippet } from './snippet.ts';
 import { vec2f, vec3f, vec4f } from './vector.ts';
 import {
   type BaseData,
-  isMat,
   isMatInstance,
-  isVec,
   type m2x2f,
   type m3x3f,
   type m4x4f,
@@ -107,7 +104,6 @@ function createMatSchema<
 
       return new options.MatImpl(...elements) as ValueType;
     },
-    argTypes: (...args) => args.map((arg) => (isVec(arg) || isMat(arg) ? arg : f32)),
   });
 
   const schema = Object.assign(construct, {
@@ -194,12 +190,12 @@ abstract class mat2x2Impl<TColumn extends v2f>
     yield this[3];
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    return ctx.gen.typeInstantiation(
-      mat2x2f,
-      // oxlint-disable-next-line typescript-eslint(no-non-null-assertion)
-      VALID_MAT2x2_ELEMENTS.map((i) => numericLiteralToSnippet(this[i]!)),
-    );
+  [$resolve](ctx: ResolutionCtx): wgsir.ConstructNode {
+    return [
+      wgsir.constructKind,
+      ctx.resolveType(mat2x2f),
+      VALID_MAT2x2_ELEMENTS.map((i) => numberLiteral(this[i] as number)),
+    ];
   }
 
   toString() {
@@ -334,12 +330,12 @@ abstract class mat3x3Impl<TColumn extends v3f>
     }
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    return ctx.gen.typeInstantiation(
-      mat3x3f,
-      // oxlint-disable-next-line typescript-eslint(no-non-null-assertion)
-      VALID_MAT3x3_ELEMENTS.map((i) => numericLiteralToSnippet(this[i]!)),
-    );
+  [$resolve](ctx: ResolutionCtx): wgsir.ConstructNode {
+    return [
+      wgsir.constructKind,
+      ctx.resolveType(mat3x3f),
+      VALID_MAT3x3_ELEMENTS.map((i) => numberLiteral(this[i] as number)),
+    ];
   }
 
   toString() {
@@ -533,12 +529,12 @@ abstract class mat4x4Impl<TColumn extends v4f>
     }
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    return ctx.gen.typeInstantiation(
-      mat4x4f,
-      // oxlint-disable-next-line typescript-eslint(no-non-null-assertion)
-      VALID_MAT4x4_ELEMENTS.map((i) => numericLiteralToSnippet(this[i]!)),
-    );
+  [$resolve](ctx: ResolutionCtx): wgsir.ConstructNode {
+    return [
+      wgsir.constructKind,
+      ctx.resolveType(mat4x4f),
+      VALID_MAT4x4_ELEMENTS.map((i) => numberLiteral(this[i] as number)),
+    ];
   }
 
   toString() {
@@ -591,6 +587,7 @@ const identityFunctions = {
  */
 export const translation4 = dualImpl({
   name: 'translation4',
+  arity: 1,
   normalImpl: (vector: v3f) =>
     // oxfmt-ignore
     mat4x4f(
@@ -599,9 +596,7 @@ export const translation4 = dualImpl({
       0, 0, 1, 0,
       vector.x, vector.y, vector.z, 1,
     ),
-  get signature() {
-    return { argTypes: [vec3f], returnType: mat4x4f };
-  },
+  signature: { argTypes: [vecOf(3, wgsir.f32)], returnType: matOf(4, 4, wgsir.f32) },
   codegenImpl: lowerTranslation4,
   sideEffects: false,
 });
@@ -613,6 +608,7 @@ export const translation4 = dualImpl({
  */
 export const scaling4 = dualImpl({
   name: 'scaling4',
+  arity: 1,
   normalImpl: (vector: v3f) =>
     // oxfmt-ignore
     mat4x4f(
@@ -621,9 +617,7 @@ export const scaling4 = dualImpl({
       0, 0, vector.z, 0,
       0, 0, 0, 1,
     ),
-  get signature() {
-    return { argTypes: [vec3f], returnType: mat4x4f };
-  },
+  signature: { argTypes: [vecOf(3, wgsir.f32)], returnType: matOf(4, 4, wgsir.f32) },
   codegenImpl: lowerScaling4,
   sideEffects: false,
 });
@@ -635,6 +629,7 @@ export const scaling4 = dualImpl({
  */
 export const rotationX4 = dualImpl({
   name: 'rotationX4',
+  arity: 1,
   normalImpl: (a: number) =>
     // oxfmt-ignore
     mat4x4f(
@@ -643,9 +638,7 @@ export const rotationX4 = dualImpl({
       0, -Math.sin(a), Math.cos(a), 0,
       0, 0, 0, 1,
     ),
-  get signature() {
-    return { argTypes: [f32], returnType: mat4x4f };
-  },
+  signature: { argTypes: [wgsir.f32], returnType: matOf(4, 4, wgsir.f32) },
   codegenImpl: lowerRotationX4,
   sideEffects: false,
 });
@@ -657,6 +650,7 @@ export const rotationX4 = dualImpl({
  */
 export const rotationY4 = dualImpl({
   name: 'rotationY4',
+  arity: 1,
   normalImpl: (a: number) =>
     // oxfmt-ignore
     mat4x4f(
@@ -665,9 +659,7 @@ export const rotationY4 = dualImpl({
       Math.sin(a), 0, Math.cos(a), 0,
       0, 0, 0, 1,
     ),
-  get signature() {
-    return { argTypes: [f32], returnType: mat4x4f };
-  },
+  signature: { argTypes: [wgsir.f32], returnType: matOf(4, 4, wgsir.f32) },
   codegenImpl: lowerRotationY4,
   sideEffects: false,
 });
@@ -679,6 +671,7 @@ export const rotationY4 = dualImpl({
  */
 export const rotationZ4 = dualImpl({
   name: 'rotationZ4',
+  arity: 1,
   normalImpl: (a: number) =>
     // oxfmt-ignore
     mat4x4f(
@@ -687,9 +680,7 @@ export const rotationZ4 = dualImpl({
       0, 0, 1, 0,
       0, 0, 0, 1,
     ),
-  get signature() {
-    return { argTypes: [f32], returnType: mat4x4f };
-  },
+  signature: { argTypes: [wgsir.f32], returnType: matOf(4, 4, wgsir.f32) },
   codegenImpl: lowerRotationZ4,
   sideEffects: false,
 });

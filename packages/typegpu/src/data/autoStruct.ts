@@ -1,15 +1,33 @@
-import { createIoSchema } from '../core/function/ioSchema.ts';
+import * as ir from '../wgsir/index.ts';
+import * as typing from '../wgsir/typing.ts';
+import { addMember, closeStruct, isOpenStruct, openStruct } from '../wgsir/typeNodes.ts';
 import { validateProp } from '../nameUtils.ts';
-import { getName, setName } from '../shared/meta.ts';
+import { getName } from '../shared/meta.ts';
 import { $internal, $repr, $resolve } from '../shared/symbols.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
-import type { ResolvedSnippet } from './snippet.ts';
-import type { BaseData, WgslStruct } from './wgslTypes.ts';
+import { attributesOf } from './wgsirNode.ts';
+import type { BaseData } from './wgslTypes.ts';
+
+/** A member an auto-struct can have: its type and its IO attributes (`@builtin`, `@location`, ...) */
+export interface AutoMember {
+  readonly type: ir.TypeNode;
+  readonly attributes: readonly ir.AttributeNode[];
+}
+
+export interface AutoProp {
+  /** The member's name in WGSL, the key without `$` */
+  readonly prop: string;
+  readonly type: ir.TypeNode;
+}
 
 /**
- * A requirement for the generated struct is that non-builtin properties need to
- * have the same name in WGSL as they do in JS. This allows locations to be properly
- * matched between the Vertex output and Fragment input.
+ * The inputs or outputs of an entry function without a shell (`root.createRenderPipeline` with
+ * plain functions), found while its body is generated. Its node is an open struct
+ * (`wgsir/typeNodes.ts`): expressions hold it right away, members are added as the body accesses
+ * or returns them, and `complete()` assigns locations and closes it once the body is done.
+ *
+ * Non-builtin members have the same name in WGSL as in JS, so locations can be matched between
+ * the vertex output and the fragment input.
  */
 export class AutoStruct implements BaseData, SelfResolvable {
   // Prototype properties
@@ -20,63 +38,78 @@ export class AutoStruct implements BaseData, SelfResolvable {
   declare readonly [$repr]: Record<string, unknown>;
   // ---
 
-  /**
-   * js key -> data type
-   */
-  readonly #validProps: Record<string, BaseData>;
-  /**
-   * js key -> { prop: 'wgsl key', type: ... }
-   * @example '$position' -> { prop: 'position', type: ... }
-   */
-  readonly #allocated: Record<string, { prop: string; type: BaseData }>;
-
-  #usedWgslKeys: Set<string>;
-  #locations: Record<string, number> | undefined;
-  #cachedStruct: WgslStruct | undefined;
-  #typeForExtraProps: BaseData | undefined;
+  readonly #validProps: Record<string, BaseData | AutoMember>;
+  /** js key -> allocated member, in order of allocation */
+  readonly #allocated = new Map<string, AutoProp & AutoMember>();
+  readonly #usedWgslKeys = new Set<string>();
+  readonly #locations: Record<string, number> | undefined;
+  readonly #typeForExtraProps: BaseData | undefined;
   readonly #autoInterpolateIntegers: boolean;
+  #node: ir.StructTypeNode | undefined;
 
   static {
     AutoStruct.prototype[$internal] = {};
     AutoStruct.prototype.type = 'auto-struct';
   }
 
+  /**
+   * @param validProps members the struct may have, by JS key: schemas (builtins, vertex
+   *   attributes) or members already known as nodes (varyings read off a vertex function).
+   * @param typeForExtraProps the type of any other key, `undefined` to reject them.
+   */
   constructor(
-    validProps: Record<string, BaseData>,
+    validProps: Record<string, BaseData | AutoMember>,
     typeForExtraProps: BaseData | undefined,
     locations?: Record<string, number>,
     autoInterpolateIntegers = false,
   ) {
     this.#validProps = validProps;
     this.#typeForExtraProps = typeForExtraProps;
-    this.#allocated = {};
     this.#locations = locations;
     this.#autoInterpolateIntegers = autoInterpolateIntegers;
-    this.#usedWgslKeys = new Set();
+  }
+
+  /** The struct's node: open until `complete()` */
+  get node(): ir.StructTypeNode {
+    return (this.#node ??= openStruct(getName(this)));
+  }
+
+  /** Whether `complete()` ran */
+  get isComplete(): boolean {
+    return this.#node !== undefined && !isOpenStruct(this.#node);
   }
 
   /**
-   * Used for accessing builtins, varying and attributes in code.
+   * Used for accessing builtins, varyings and attributes in code. `undefined` for a key the
+   * struct can't have.
    */
-  accessProp(key: string): { prop: string; type: BaseData } | undefined {
+  accessProp(key: string): AutoProp | undefined {
+    const allocated = this.#allocated.get(key);
+    if (allocated) {
+      return allocated;
+    }
     // If the prop is not found in validProps, we consider it an extra property
-    const dataType = this.#validProps[key] ?? this.#typeForExtraProps;
-    if (!dataType) {
+    const known = this.#validProps[key] ?? this.#typeForExtraProps;
+    if (!known) {
       return undefined;
     }
-
-    return this.provideProp(key, dataType);
+    const member = isAutoMember(known)
+      ? known
+      : { type: ir.nodeOf(known) as ir.TypeNode, attributes: ioAttributesOf(known) };
+    return this.provideProp(key, member.type, member.attributes);
   }
 
-  /**
-   * Used for providing new varyings.
-   *
-   * @privateRemarks
-   * Internally used by `accessProp`.
-   */
-  provideProp(key: string, dataType: BaseData): { prop: string; type: BaseData } {
-    let alloc = this.#allocated[key];
+  /** Used for providing new varyings, whose type is inferred from the value. */
+  provideProp(
+    key: string,
+    type: ir.TypeNode,
+    attributes: readonly ir.AttributeNode[] = [],
+  ): AutoProp {
+    let alloc = this.#allocated.get(key);
     if (!alloc) {
+      if (this.isComplete) {
+        throw new Error(`Cannot add '${key}' to ${String(this)}, its members are already known`);
+      }
       const wgslKey = key.replaceAll('$', '');
       if (this.#usedWgslKeys.has(wgslKey)) {
         throw new Error(
@@ -89,39 +122,99 @@ export class AutoStruct implements BaseData, SelfResolvable {
       }
 
       this.#usedWgslKeys.add(wgslKey);
-      alloc = { prop: wgslKey, type: dataType };
-      this.#allocated[key] = alloc;
+      alloc = { prop: wgslKey, type, attributes };
+      this.#allocated.set(key, alloc);
     }
-
     return alloc;
   }
 
-  get completeStruct() {
-    if (!this.#cachedStruct) {
-      this.#cachedStruct = createIoSchema(
-        Object.fromEntries(
-          Object.values(this.#allocated).map((alloc) => {
-            return [alloc.prop, alloc.type];
-          }),
-        ),
-        this.#locations,
-        this.#autoInterpolateIntegers,
-      );
-      const ownName = getName(this);
-      // Passing the given name forward
-      if (ownName) {
-        setName(this.#cachedStruct, ownName);
-      }
-    }
-
-    return this.#cachedStruct;
+  /** Members in WGSL order (order of allocation), before locations are assigned */
+  get props(): readonly AutoProp[] {
+    return [...this.#allocated.values()];
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    return ctx.resolve(this.completeStruct);
+  /**
+   * Gives every member that isn't a builtin a location (its own, the matched-up one, or the
+   * next free one), flat interpolation to integers when asked to, and closes the node.
+   */
+  complete(): ir.StructTypeNode {
+    const node = this.node;
+    if (!isOpenStruct(node)) {
+      return node;
+    }
+    const locations = this.#locations ?? {};
+    const used = new Set<number>(Object.values(locations));
+    for (const { attributes } of this.#allocated.values()) {
+      const location = locationOf(attributes);
+      if (location !== undefined) used.add(location);
+    }
+
+    let next = 0;
+    const taken = new Map<number, string>();
+    for (const { prop, type, attributes } of this.#allocated.values()) {
+      let attrs = attributes;
+      const builtin = attrs.some((a) => ir.kindOf(a) === ir.builtinKind);
+      if (
+        this.#autoInterpolateIntegers &&
+        !builtin &&
+        !attrs.some((a) => ir.kindOf(a) === ir.interpolateKind) &&
+        isIntegerLike(type)
+      ) {
+        attrs = [...attrs, [ir.interpolateKind, 'flat']];
+      }
+      if (!builtin && locationOf(attrs) === undefined) {
+        let location = locations[prop];
+        if (location === undefined) {
+          while (used.has(next)) next++;
+          location = next++;
+        }
+        attrs = [[ir.locationKind, location], ...attrs];
+      }
+      const location = locationOf(attrs);
+      if (location !== undefined) {
+        const other = taken.get(location);
+        if (other !== undefined) {
+          throw new Error(
+            `Location '${location}' is used by multiple keys: '${other}', '${prop}'.`,
+          );
+        }
+        taken.set(location, prop);
+      }
+      addMember(node, [prop, type, attrs]);
+    }
+    return closeStruct(node);
+  }
+
+  [$resolve](_ctx: ResolutionCtx): ir.StructTypeNode {
+    return this.node;
   }
 
   toString(): string {
     return `auto-struct:${getName(this) ?? '<unnamed>'}`;
   }
+}
+
+function isAutoMember(value: BaseData | AutoMember): value is AutoMember {
+  return 'attributes' in value && Array.isArray((value as AutoMember).attributes);
+}
+
+const ioAttributeKinds = [ir.locationKind, ir.builtinKind, ir.interpolateKind, ir.invariant];
+
+/** The attributes of a schema that belong to an entry point's input or output */
+export function ioAttributesOf(schema: unknown): ir.AttributeNode[] {
+  return attributesOf(schema).filter((a) => ioAttributeKinds.includes(ir.kindOf(a)));
+}
+
+function locationOf(attributes: readonly ir.AttributeNode[]): number | undefined {
+  for (const a of attributes) {
+    if (typeof a === 'object' && a[0] === ir.locationKind && typeof a[1] === 'number') {
+      return a[1];
+    }
+  }
+  return undefined;
+}
+
+function isIntegerLike(type: ir.TypeNode): boolean {
+  const component = typing.componentOf(type) ?? type;
+  return component === ir.i32 || component === ir.u32;
 }

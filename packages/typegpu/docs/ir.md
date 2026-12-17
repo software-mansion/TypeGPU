@@ -44,7 +44,7 @@ There is no "decorated" type in the IR. Attributes aren't part of a type in WGSL
 
 Struct nodes are `[structKind, nameHint, members]`. Just like for TypeGPU structs, the name is only a suggestion. Members typed as a struct reference that struct's node directly, and the flattening process replaces each distinct struct node with a unique name of its choosing (ideally based on `nameHint`).
 
-The name hint is read once, when the struct's node is first computed, and the node is cached from then on. Naming a struct after anything has read its node (directly, or through a schema that contains it) doesn't update the hint, including in the nodes of schemas that contain it:
+The node's name hint is read once, when the struct's node is first computed, and the node is cached from then on. Naming a struct after anything has read its node (directly, or through a schema that contains it) doesn't update the hint, including in the nodes of schemas that contain it:
 
 ```ts
 // An inline struct isn't auto-named
@@ -53,7 +53,9 @@ wgsir.nodeOf(Particles); // also computes, and caches, the node of the struct
 Particles.elementType.$name('Particle'); // too late, the hint stays `undefined`
 ```
 
-Likewise, the members are read once from the props object passed to `d.struct`, so mutating that object afterwards doesn't update the node. Auto-naming happens right where a struct is defined, so in practice only structs named manually after their node was read are affected.
+At module assembly, generation reads the current names of structs reachable through `schemaReadProbe`. It records changes in `Module.structNames`, keyed by the original struct node. The shared flattener uses these hints for root order and naming. Renaming a schema leaves already assembled modules and memoized nodes untouched.
+
+The members are read once from the props object passed to `d.struct`, so mutating that object afterwards doesn't update the node. Auto-naming happens right where a struct is defined, so in practice only structs named manually after their node was read are affected.
 
 ### External names
 
@@ -153,6 +155,7 @@ Raw declarations spell their own name as the bare node `rawSelf` instead of cont
 export interface Module {
   readonly directives: readonly DirectiveNode[]; // enable, requires, diagnostic
   readonly roots: readonly RootNode[];
+  readonly structNames?: ReadonlyMap<StructTypeNode, string>;
   readonly bindings?: ReadonlyMap<GroupAttributeNode | BindingAttributeNode, number>;
 }
 ```
@@ -202,6 +205,8 @@ Each declaration is walked on its own. Local declarations (parameters, `let`, `v
 Every declaration a flattening emits comes back as `{ node, name, code, deps, enables }`.
 
 - `deps` is every declaration the node reaches without passing through another declaration: references, calls, struct types in any type position, attributes (`@size(N)`, `@workgroup_size(n)`), array counts, override initializers, raw holes and `use`. It lists them in the order the node holds them (tuple order, the order of `forEachChild`: source order, except that a function's attributes come after its body), each once, never the declaration itself. Then come declarations that earlier flattenings into the same state generated a name for and that raw text spells. Nothing else. Declarations emitted by earlier flattenings are included, so a linker record links to the earlier record.
+- `inferredTypes` marks struct edges in `deps` that the printer never names and no `use` requests. A linker can omit these edges from a public record when another dependency already brings the type into scope (for example the result type of a call).
+- A host can supply `module.namePriority` to give its requested declarations first choice of their names. Reservation of fixed identifiers still comes first, and printing stays dependency-first.
 - `use` is the only way to make a dependency that nothing spells (a raw prelude that declares `n`, read through an external `n`). The generator emits `use` for those. An identifier that raw text spells is only matched to a declaration when an earlier flattening generated that name; a generator never relies on that for declarations of the same flattening.
 - Raw text is scanned conservatively, so a raw local that happens to be spelled like an earlier generated name adds that declaration to `deps`. That only costs emitting it.
 - The linker takes the closure of a record over `deps` to know what a root needs, and orders the closure dependencies first, `deps` order breaking ties. `enables` per record is what that record's code needs, so a closure's enables are the union over it.
@@ -210,7 +215,7 @@ Every declaration a flattening emits comes back as `{ node, name, code, deps, en
 
 A flattening opens a layer on the state, stages everything there and commits at the end. A flattening that throws commits nothing, so the state is as it was. A layer commits only if its parent didn't change since the layer was opened: a flattening started from inside a printer callback into the state that is being printed into commits first, and the outer one then throws instead of committing a second copy of a name. A layer whose parent was committed can't commit. A later flattening into a committed state prints nothing that was printed before and renames nothing.
 
-A `diagnostic` directive sets one rule to one severity per state. A second severity for the same rule throws before anything is committed, also across flattenings.
+A `diagnostic` directive sets one rule to one severity per state. A second severity for the same rule throws before anything is committed, also across flattenings. A linker shares names across separate modules. Its request layer uses `commit({ directives: false })` so diagnostic settings and other directives belong only to the outputs that select them.
 
 #### Lexical boundaries
 

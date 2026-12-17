@@ -39,12 +39,7 @@ export function simulate<T>(callback: () => T): SimulationResult<T> {
   // We could already be inside a resolution context, for example
   // during lazy computation, where users would like to precompute
   // something that happens to require simulation.
-  const ctx =
-    getResolutionCtx() ??
-    new ResolutionCtxImpl({
-      // Not relevant
-      minify: false,
-    });
+  const ctx = getResolutionCtx() ?? new ResolutionCtxImpl();
 
   // Statically locked to one "thread" for now
   const workgroups: readonly [number, number, number] = [1, 1, 1];

@@ -1,77 +1,47 @@
-import type * as tinyest from 'tinyest';
-import { NodeTypeCatalog as NODE } from 'tinyest';
-import { type Assertion, expect } from 'vitest';
-import { tgpu, d, type TgpuFn } from 'typegpu';
-import {
-  type Snippet,
-  UnknownData,
-  type Origin,
-  WgslGenerator,
-  type FunctionDefinitionOptions,
-} from 'typegpu/~internal';
+import { expect } from 'vitest';
+import { tgpu, type TgpuFn } from 'typegpu';
+import * as ir from '../../src/wgsir/index.ts';
+import { wgslTarget } from '../../src/wgsir/flatten/wgsl.ts';
+import { originOf } from '../../src/tgsl/gen/facts.ts';
+import { mayHaveSideEffects } from '../../src/tgsl/gen/sideEffects.ts';
 
-class ExtractingGenerator extends WgslGenerator {
-  #fnDepth: number;
-
-  returnedSnippet: Snippet | undefined;
-
-  constructor() {
-    super();
-    this.#fnDepth = 0;
-  }
-
-  public functionDefinition(options: FunctionDefinitionOptions): string {
-    this.#fnDepth++;
-    try {
-      return super.functionDefinition(options);
-    } finally {
-      this.#fnDepth--;
-    }
-  }
-
-  public _return(statement: tinyest.Return): string {
-    if (this.#fnDepth === 1) {
-      if (this.returnedSnippet) {
-        throw new Error('Cannot inspect multiple return values');
-      }
-      if (statement[1] === undefined) {
-        throw new Error('Cannot inspect if nothing is returned');
-      }
-      const expectedReturnType = this.ctx.topFunctionReturnType;
-      this.returnedSnippet = expectedReturnType
-        ? this._expressionWithTypeConversion(statement[1], expectedReturnType)
-        : this._expression(statement[1]);
-      return super._return([NODE.return]);
-    }
-
-    // Proceed as usual
-    return super._return(statement);
-  }
+/** Inspect only the requested function, never returns in its dependencies. */
+export function returnedExpression(cb: TgpuFn | (() => unknown)): ir.ExprNode {
+  let result: ir.ExprNode | undefined;
+  tgpu.resolve([cb], {
+    unstable_target: {
+      languageKey: 'wgsl',
+      flatten(module, state) {
+        const fn = module.roots[0];
+        if (fn?.[0] === ir.fnKind) {
+          for (const statement of fn[4][1]) {
+            if (typeof statement !== 'object' || statement[0] !== ir.returnKind) continue;
+            if (result) throw new Error('Cannot inspect multiple return values');
+            result = statement[1];
+          }
+        }
+        return wgslTarget.flatten(module, state);
+      },
+    },
+  });
+  if (!result) throw new Error('Something must be returned to be inspected');
+  return result;
 }
 
-export function extractSnippetFromFn(cb: TgpuFn | (() => unknown)): Snippet {
-  const generator = new ExtractingGenerator();
-
-  tgpu.resolve([cb], { unstable_shaderGenerator: generator });
-
-  if (!generator.returnedSnippet) {
-    throw new Error('Something must be returned to be inspected');
-  }
-
-  return generator.returnedSnippet;
+export function extractSnippetFromFn(cb: TgpuFn | (() => unknown)) {
+  const value = returnedExpression(cb);
+  return { value, dataType: value[1], origin: originOf(undefined, value) };
 }
 
-export function expectSnippetOf(
-  cb: () => unknown,
-): Assertion<[unknown, d.BaseData | UnknownData, Origin]> {
-  const snippet = extractSnippetFromFn(cb);
-  return expect([snippet.value, snippet.dataType, snippet.origin]);
+export function expectSnippetOf(cb: () => unknown) {
+  const { value, dataType, origin } = extractSnippetFromFn(cb);
+  return expect([value, dataType, origin]);
 }
 
-export function expectDataTypeOf(cb: () => unknown): Assertion<d.BaseData | UnknownData> {
-  return expect<d.BaseData | UnknownData>(extractSnippetFromFn(cb).dataType);
+export function expectDataTypeOf(cb: () => unknown) {
+  return expect(returnedExpression(cb)[1]);
 }
 
-export function expectSideEffects(cb: () => unknown): Assertion<boolean> {
-  return expect<boolean>(extractSnippetFromFn(cb).possibleSideEffects);
+export function expectSideEffects(cb: () => unknown) {
+  return expect(mayHaveSideEffects(returnedExpression(cb)));
 }

@@ -1,20 +1,15 @@
-import { $comptimeValueOf } from '../shared/symbols.ts';
-import { asComptime, type ComptimeValue, type WithComptimeValue } from '../types.ts';
-import type { Snippet } from './snippet.ts';
+import type * as ir from '../wgsir/index.ts';
 import type { AnyMatInstance } from './wgslTypes.ts';
 
-export class MatrixColumnsAccess implements WithComptimeValue {
-  readonly matrix: Snippet;
+/**
+ * `matrix.columns`. Only indexing it means anything (`m.columns[i]` is `m[i]`), so it's held in a
+ * box until it is indexed. A matrix known at generation time is kept as is, so a known index
+ * reads its column in JavaScript.
+ */
+export class MatrixColumnsAccess {
+  readonly matrix: ir.ExprNode | AnyMatInstance;
 
-  constructor(matrix: Snippet) {
+  constructor(matrix: ir.ExprNode | AnyMatInstance) {
     this.matrix = matrix;
-  }
-
-  [$comptimeValueOf](): ComptimeValue {
-    // Same as accessing `.columns` on a matrix in JS
-    const known = asComptime(this.matrix);
-    return known
-      ? { comptime: true, value: (known.value as AnyMatInstance).columns }
-      : { comptime: false };
   }
 }

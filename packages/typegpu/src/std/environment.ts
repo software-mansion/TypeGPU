@@ -2,14 +2,12 @@ import { comptime } from '../core/function/comptime.ts';
 import { shaderStageSlot } from '../core/slot/internalSlots.ts';
 import { getExecMode, getResolutionCtx } from '../execMode.ts';
 import { $gpuCallable } from '../shared/symbols.ts';
-import { coerceToSnippet } from '../tgsl/generationHelpers.ts';
+import { targetLanguageSlot } from '../core/resolve/effects.ts';
 import type { DualFn, ShaderStage } from '../types.ts';
 
 const impl = (() => false) as DualFn<() => boolean>;
 impl.toString = () => 'isBeingTranspiled';
-impl[$gpuCallable] = (_ctx, _args) => {
-  return coerceToSnippet(true);
-};
+impl[$gpuCallable] = (ctx) => ctx.valueOf(true);
 
 /**
  * Returns `true` when the direct callee is being transpiled for GPU, otherwise `false`.
@@ -58,7 +56,7 @@ export const getTargetShaderLanguage = comptime((() => {
   if (!ctx) {
     return undefined;
   }
-  return getExecMode().type !== 'simulate' ? ctx.gen.languageKey : undefined;
+  return getExecMode().type !== 'simulate' ? ctx.readSlot(targetLanguageSlot) : undefined;
 }) as () => string | undefined);
 
 /**

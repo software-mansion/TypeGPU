@@ -1,0 +1,101 @@
+import { expect } from 'vitest';
+import { d, std, tgpu } from 'typegpu';
+import { it } from 'typegpu-testing-utility';
+
+it('converts the component of a vector before a matrix product', () => {
+  const scale = tgpu.fn(
+    [d.mat2x2f, d.i32],
+    d.vec2f,
+  )((m, x) => {
+    'use gpu';
+    return std.mul(m, d.vec2f(x, d.f32(2)));
+  });
+  expect(tgpu.resolve([scale])).toContain('return m * vec2f(f32(x), 2f);');
+});
+
+it('rejects a matrix product with a mismatched vector width', () => {
+  const bad = tgpu.fn(
+    [d.mat2x2f, d.vec3f],
+    d.vec2f,
+  )((m, v) => {
+    'use gpu';
+    return std.mul(m, v as unknown as d.v2f);
+  });
+  expect(() => tgpu.resolve([bad])).toThrow(/dimension mismatch/);
+});
+
+it('converts literal arguments before folding a call', () => {
+  const max = tgpu.fn(
+    [],
+    d.u32,
+  )(() => {
+    'use gpu';
+    return std.max(d.u32(1), std.neg(1));
+  });
+  expect(tgpu.resolve([max])).toContain('return 4294967295u;');
+});
+
+it('matches struct members by name and converts values in destination order', () => {
+  const Source = d.struct({ x: d.i32, y: d.f32 });
+  const Target = d.struct({ y: d.f32, x: d.f32 });
+  const reorder = tgpu.fn(
+    [Source],
+    Target,
+  )((p) => {
+    'use gpu';
+    return p;
+  });
+  expect(tgpu.resolve([reorder])).toContain('return Target(p.y, f32(p.x));');
+});
+
+it('rejects invalid arities before folding or choosing an overload', () => {
+  const extra = tgpu.fn(
+    [],
+    d.f32,
+  )(() => {
+    'use gpu';
+    // @ts-expect-error Untyped callers can pass extra literal arguments.
+    return std.length(3, 3);
+  });
+  const missing = tgpu.fn(
+    [d.f32],
+    d.f32,
+  )((a) => {
+    'use gpu';
+    // @ts-expect-error An incomplete call used to reach WGSL.
+    return std.clamp(a);
+  });
+  const empty = tgpu.fn(
+    [],
+    d.f32,
+  )(() => {
+    'use gpu';
+    // @ts-expect-error A variadic reduction needs at least one argument.
+    return std.max();
+  });
+  expect(() => tgpu.resolve([extra])).toThrow('length expects 1 argument, got 2');
+  expect(() => tgpu.resolve([missing])).toThrow('clamp expects 3 arguments, got 1');
+  expect(() => tgpu.resolve([empty])).toThrow('max expects at least 1 argument');
+});
+
+it('accepts a buffer parameter only when the backing memory is large enough', ({ root }) => {
+  const packet = root.createMutable(d.buffer(64));
+  const smaller = tgpu.fn(
+    [d.ptrStorage(d.buffer(32), 'read-write')],
+    d.u32,
+  )(() => {
+    'use gpu';
+    return 1;
+  });
+  const larger = tgpu.fn(
+    [d.ptrStorage(d.buffer(128), 'read-write')],
+    d.u32,
+  )(() => {
+    'use gpu';
+    return 2;
+  });
+  const fit = tgpu.fn([], d.u32)(() => smaller(d.ref(packet.$)));
+  const overflow = tgpu.fn([], d.u32)(() => larger(d.ref(packet.$)));
+  expect(tgpu.resolve([fit])).toContain('smaller(&packet)');
+  expect(() => tgpu.resolve([overflow])).toThrow(/buffer<64>.*buffer<128>/);
+});

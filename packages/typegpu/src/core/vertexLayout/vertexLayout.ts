@@ -1,3 +1,5 @@
+import { formatToWGSLType } from '../../data/vertexFormatData.ts';
+import { nodeOf } from '../../wgsir/index.ts';
 import type { Disarray } from '../../data/dataTypes.ts';
 import { getCustomLocation, isLooseDecorated, isUnstruct } from '../../data/dataTypes.ts';
 import { type OffsetInfo, offsetsForProps } from '../../data/offsets.ts';
@@ -93,24 +95,16 @@ function dataToContainedAttribs<TLayoutData extends WgslArray | Disarray, TData 
   }
 
   if ('type' in data && typeof data.type === 'string') {
-    if (vertexFormats.includes(data.type as VertexFormat)) {
-      return {
-        _layout: layout, // hidden property, used to determine which buffers to apply when executing the pipeline
-        format: data.type as VertexFormat,
-        offset,
-        // oxlint-disable-next-line typescript/no-explicit-any -- too many type shenanigans
-      } satisfies TgpuVertexAttrib & INTERNAL_TgpuVertexAttrib as any;
-    }
-
-    const format = (kindToDefaultFormatMap as Record<string, VertexFormat>)[data.type];
+    const format = vertexFormats.includes(data.type as VertexFormat)
+      ? (data.type as VertexFormat)
+      : (kindToDefaultFormatMap as Record<string, VertexFormat>)[data.type];
 
     if (format) {
-      return {
-        _layout: layout, // hidden property, used to determine which buffers to apply when executing the pipeline
-        format,
-        offset,
-        // oxlint-disable-next-line typescript/no-explicit-any -- too many type shenanigans
-      } satisfies TgpuVertexAttrib & INTERNAL_TgpuVertexAttrib as any;
+      const attrib = { _layout: layout, format, offset } satisfies TgpuVertexAttrib &
+        INTERNAL_TgpuVertexAttrib;
+      // Loose schemas can use an attribute directly in place of its format.
+      Object.defineProperty(attrib, '~wgsir', { value: nodeOf(formatToWGSLType[format]) });
+      return attrib as DataToContainedAttribs<TData>;
     }
   }
 

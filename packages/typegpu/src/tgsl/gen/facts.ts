@@ -24,18 +24,36 @@ export class FnScope {
   /** Bindings visible in each block, innermost last */
   readonly blocks: Map<string, Value>[] = [new Map()];
   readonly #flags = new Map<ir.ValueDecl, number>();
-  readonly #origins = new Map<ir.ValueDecl, Origin>();
+  readonly #origins = new Map<ir.ValueDecl | ir.RawExprNode, Origin>();
   /** Types of `return` values, used to infer the return type when the shell doesn't give one */
   readonly returnTypes: ir.TypeNode[] = [];
+  /**
+   * `return` statements of a function whose return type is inferred. Their values are converted
+   * to the return type once it is known, while the function is still being generated.
+   */
+  readonly returns: ir.ReturnNode[] = [];
+  /**
+   * Unrolled loops around the statement being generated, where `break` and `continue` can't be
+   * written. A loop that isn't unrolled resets it for its body.
+   */
+  unrolling = 0;
 
   /** The declared return type, `undefined` while it is being inferred */
   readonly returnType: ir.TypeNode | undefined;
   /** What identifiers that aren't locals or parameters refer to */
   readonly externals: Readonly<Record<string, unknown>>;
 
-  constructor(returnType: ir.TypeNode | undefined, externals: Readonly<Record<string, unknown>>) {
+  /** Whether the function is an entry point, whose parameters are its own to return */
+  readonly isEntry: boolean;
+
+  constructor(
+    returnType: ir.TypeNode | undefined,
+    externals: Readonly<Record<string, unknown>>,
+    isEntry = false,
+  ) {
     this.returnType = returnType;
     this.externals = externals;
+    this.isEntry = isEntry;
   }
 
   lookup(id: string): Value | undefined {
@@ -68,12 +86,12 @@ export class FnScope {
     this.#flags.set(decl, (this.#flags.get(decl) ?? 0) | flags);
   }
 
-  /** Records where a local's value comes from. Only locals need it, everything else is derived. */
-  setOrigin(decl: ir.LocalDecl | ir.ParamDecl, origin: Origin): void {
+  /** Records where a local's value comes from. Raw expressions can also supply an explicit origin. */
+  setOrigin(decl: ir.LocalDecl | ir.ParamDecl | ir.RawExprNode, origin: Origin): void {
     this.#origins.set(decl, origin);
   }
 
-  recordedOrigin(decl: ir.ValueDecl): Origin | undefined {
+  recordedOrigin(decl: ir.ValueDecl | ir.RawExprNode): Origin | undefined {
     return this.#origins.get(decl);
   }
 }
@@ -86,6 +104,10 @@ const addressSpaceOrigins: Record<string, Origin> = {
   immediate: 'immediate',
 };
 
+function isConstantOrigin(origin: Origin): boolean {
+  return origin === 'constant' || origin === 'constant-immutable-def';
+}
+
 /**
  * Where a value comes from, derived from its node: globals by address space, parameters,
  * members, indexing and single-component swizzles from what they access. Locals answer what was
@@ -94,10 +116,12 @@ const addressSpaceOrigins: Record<string, Origin> = {
 export function originOf(scope: FnScope | undefined, node: ir.ExprNode): Origin {
   switch (node[0]) {
     case ir.literalKind:
-    case ir.globalConstKind:
     case ir.constKind:
     case ir.overrideKind:
       return 'constant';
+    case ir.globalConstKind:
+      // `tgpu.const` values are frozen in JavaScript too
+      return 'constant-immutable-def';
     case ir.globalVarKind: {
       const space = node[5];
       if (space === 'storage') {
@@ -105,6 +129,8 @@ export function originOf(scope: FnScope | undefined, node: ir.ExprNode): Origin 
       }
       return addressSpaceOrigins[space] ?? 'runtime';
     }
+    case ir.rawExprKind:
+      return scope?.recordedOrigin(node) ?? 'runtime';
     case ir.paramKind:
       return (
         scope?.recordedOrigin(node) ??
@@ -114,10 +140,28 @@ export function originOf(scope: FnScope | undefined, node: ir.ExprNode): Origin 
     case ir.varKind:
       return scope?.recordedOrigin(node) ?? (node[0] === ir.varKind ? 'function' : 'runtime');
     case ir.memberKind:
-    case ir.indexKind:
       return originOf(scope, node[2]);
+    case ir.indexKind: {
+      const origin = originOf(scope, node[2]);
+      if (isConstantOrigin(originOf(scope, node[3]))) {
+        return origin;
+      }
+      // WGSL doesn't treat a constant indexed with a runtime index as a constant anymore
+      return origin === 'constant-immutable-def'
+        ? 'runtime-immutable-def'
+        : origin === 'constant'
+          ? 'runtime'
+          : origin;
+    }
     case ir.swizzleKind:
       return node[3].length === 1 ? originOf(scope, node[2]) : 'runtime';
+    case ir.unaryKind:
+      // A pointer and what it points to come from the same place
+      return node[2] === '*' || node[2] === '&' ? originOf(scope, node[3]) : 'runtime';
+    case ir.constructKind:
+      return node[2].every((arg) => isConstantOrigin(originOf(scope, arg)))
+        ? 'constant'
+        : 'runtime';
     default:
       return 'runtime';
   }

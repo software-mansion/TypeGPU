@@ -1,14 +1,9 @@
 import { builtin } from '../core/function/dualImpl.ts';
 import { unaryIdentitySignature } from './signatures.ts';
-import { bool, i32, u32 } from '../data/numeric.ts';
-import { vec4u } from '../data/vector.ts';
-import type {
-  AnyIntegerVecInstance,
-  AnyNumericVecInstance,
-  BaseData,
-  v4u,
-} from '../data/wgslTypes.ts';
-import { unify } from '../tgsl/conversion.ts';
+import { bool, i32, u32 } from '../wgsir/index.ts';
+import { vecOf } from '../wgsir/typeNodes.ts';
+import type { AnyIntegerVecInstance, AnyNumericVecInstance, v4u } from '../data/wgslTypes.ts';
+import { bestConversion } from '../wgsir/typing.ts';
 
 interface IdentityNumOrVec {
   (e: number): number;
@@ -46,16 +41,17 @@ function subgroup<T extends IdentityIntNumOrVec = IdentityNumOrVec>(name: string
 function indexedSubgroup<T extends IdentityNumOrVecWithIdx>(name: string, unsigned = false) {
   return builtin<T>(
     name,
-    (value: BaseData, index: BaseData) => {
-      const id = unify([index], unsigned ? [u32] : [i32, u32]);
+    (value, index) => {
+      const id = bestConversion([index], unsigned ? [u32] : [i32, u32]);
       if (!id) {
         throw new Error(
-          `${name}'s second argument has to be compatible with ${unsigned ? 'u32' : 'i32 or u32'}. Got: ${index.type}`,
+          `${name}'s second argument has to be compatible with ${unsigned ? 'u32' : 'i32 or u32'}. Got: ${index}`,
         );
       }
-      return { argTypes: [value, id[0]], returnType: value };
+      return { argTypes: [value, id.targetType], returnType: value };
     },
     errorMessage,
+    2,
   );
 }
 
@@ -75,7 +71,7 @@ export const subgroupAny = builtin<(e: boolean) => boolean>(
 );
 export const subgroupBallot = builtin<(e: boolean) => v4u>(
   'subgroupBallot',
-  { argTypes: [bool], returnType: vec4u },
+  { argTypes: [bool], returnType: vecOf(4, u32) },
   errorMessage,
 );
 export const subgroupBroadcast = indexedSubgroup<IdentityNumOrVecWithIdx>('subgroupBroadcast');

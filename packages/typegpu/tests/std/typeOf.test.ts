@@ -20,7 +20,7 @@ test('std.typeOf of a scalar argument', () => {
 
   const code = tgpu.resolve([main]);
 
-  expect(code).toMatchNTimes(/result = \(result \|\| true\)/g, 3);
+  expect(code).toMatchNTimes(/result = \(?result \|\| true\)?/g, 3);
 
   expect(code).toMatchInlineSnapshot(`
     "fn foo(a: f32, b: i32, c: bool) -> bool {

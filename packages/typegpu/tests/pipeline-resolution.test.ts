@@ -148,8 +148,7 @@ describe('resolve', () => {
       });
     }
 
-    // The cached vertex output keeps the first fragment's locations.
-    it.fails.for(['first', 'second'])(
+    it.for(['first', 'second'])(
       'generates the vertex function again for another assignment (custom location %s)',
       (order, { root }) => {
         const linker = unstable_linker();

@@ -1,3 +1,4 @@
+import type { LogGenerator, LogMeta } from '../../tgsl/consoleLog/types.ts';
 import type * as ir from '../../wgsir/index.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import type { TgpuBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
@@ -32,6 +33,8 @@ export { bindingUseProbe } from './bindingUse.ts';
  * | `console.log` use                        | effect | `logUseProbe`, the log generator                      |
  * | Explicit root (`declare`, nested request)| effect | `explicitRootProbe`                                   |
  * | Directive a raw snippet needs            | effect | `directiveProbe`, from `rawSource`                    |
+ * | Raw identifiers, declarations, directives         | effect | `rawScopeProbe`, for binding snippets at each use    |
+ * | Provider or anonymous external hint     | effect | `externalHintProbe`, the first path to a declaration |
  * | Schema whose node was read               | effect | `schemaReadProbe`, `ctx.resolveType`                  |
  * | Slot values                              | key    | `ctx.unwrap`, `ctx.readSlot`                          |
  * | Target language                          | key    | `targetLanguageSlot` (`std.getTargetShaderLanguage`)  |
@@ -46,6 +49,9 @@ export const immediateUseProbe = new Probe<TgpuImmediateVar>();
 export interface LogUse {
   /** The log call's id within its generator */
   readonly id: number;
+  readonly meta: LogMeta;
+  /** Select only the logs reachable from the requested declarations. */
+  readonly decl: ir.FnDecl;
 }
 export const logUseProbe = new Probe<LogUse>();
 
@@ -58,6 +64,24 @@ export const explicitRootProbe = new Probe<ir.RootNode>();
 /** `enable`, `requires` and `diagnostic` directives a raw snippet asks for. */
 export const directiveProbe = new Probe<ir.DirectiveNode>();
 
+/** Token positions in a cached snippet are part indices, independent of printed names. */
+export interface RawScope {
+  readonly node: ir.RawExprNode | ir.RawDecl;
+  readonly free: ReadonlyMap<number, string>;
+  /** Leading directives belong to this fragment when a linker projects its records. */
+  readonly directives?: readonly ir.DirectiveNode[];
+  readonly directiveComments?: string;
+  /** Names declared by this fragment alone, for the linker. */
+  readonly declared: ReadonlySet<string>;
+  /** Names available through declarations this fragment references. */
+  readonly visible?: ReadonlySet<string>;
+  /** Identifiers spelled by the fragment, excluding holes and member accesses. */
+  readonly fixed?: ReadonlySet<string>;
+}
+
+export const rawScopeProbe = new Probe<RawScope>();
+export const externalHintProbe = new Probe<readonly [ir.RootNode, string]>();
+
 /**
  * A schema whose node generation read. Struct name hints are read when a node is first computed,
  * so the module assembly reads these nodes again before it flattens.
@@ -66,5 +90,10 @@ export const schemaReadProbe = new Probe<BaseData>();
 
 export const targetLanguageSlot = slot<string>('wgsl');
 export const extensionsSlot = slot<readonly WgslEnableExtension[]>([]);
-export const varyingLocationsSlot = slot<Readonly<Record<string, number>> | undefined>(undefined);
-export const logGeneratorSlot = slot<object | undefined>(undefined);
+// A pipeline computes a fresh assignment. Equivalent assignments share a specialization.
+export const varyingLocationsSlot = slot<Readonly<Record<string, number>>>({});
+varyingLocationsSlot.areEqual = (a, b) =>
+  a === b ||
+  (Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(a).every((key) => a[key] === b[key]));
+export const logGeneratorSlot = slot<LogGenerator | undefined>(undefined);

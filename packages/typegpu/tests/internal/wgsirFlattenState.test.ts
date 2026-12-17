@@ -346,3 +346,36 @@ describe('state', () => {
     expect(state.getData('helpers')).toStrictEqual(['a']);
   });
 });
+
+it('can share names across modules that choose different diagnostic settings', () => {
+  const state = createFlattenState();
+  const request = state.begin();
+  const fn = caller('helper', []);
+  flatten(
+    { roots: [fn], directives: [[ir.diagnosticKind, 'off', 'derivative_uniformity']] },
+    request,
+  );
+  request.commit({ directives: false });
+  expect(state.nameOf(fn)).toBe('helper');
+  expect(
+    flatten(
+      { roots: [fn], directives: [[ir.diagnosticKind, 'error', 'derivative_uniformity']] },
+      state,
+    ).directives,
+  ).toEqual(['diagnostic(error, derivative_uniformity);']);
+});
+
+it('distinguishes an inferred call result from a type spelled or requested by the caller', () => {
+  const s = b.struct('S', [['a', ir.f32]]);
+  const callee = b.fn(s, 'fetchResult', [], [b.ret(b.construct(s, [b.f(1)]))]);
+  const read = b.ret(b.member(ir.f32, b.call(s, callee), 'a'));
+  const root = b.fn(ir.f32, 'fetchResult', [], [read]);
+  const explicit = b.fn(ir.f32, 'explicit', [], [[ir.useKind, s], read]);
+  const result = flatten({ ...b.module([root, explicit]), namePriority: [root] });
+  const a = result.declarations.find((d) => d.node === root);
+  expect(a?.name).toBe('fetchResult');
+  expect(a?.deps).toEqual([s, callee]);
+  expect(a?.inferredTypes?.has(s)).toBe(true);
+  expect(result.declarations.find((d) => d.node === callee)?.inferredTypes?.size).toBe(0);
+  expect(result.declarations.find((d) => d.node === explicit)?.inferredTypes?.has(s)).toBeFalsy();
+});

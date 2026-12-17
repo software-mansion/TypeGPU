@@ -11,6 +11,7 @@ import {
   abstractInt,
   arrayKind,
   atomicKind,
+  bufferKind,
   bool,
   f16,
   f32,
@@ -191,6 +192,54 @@ export function typesEqual(a: TypeNode, b: TypeNode): boolean {
   return true;
 }
 
+/**
+ * Accessors accept independently constructed schemas of the same structure (e.g. two
+ * calls of a runtime-sized struct factory). Only the outer array may vary in length.
+ * This rule does not make the provided and expected types interchangeable in WGSL.
+ */
+export function matchesAccessor(expected: TypeNode, provided: TypeNode): boolean {
+  if (isArray(expected) && expected[2] === 0 && isArray(provided)) {
+    expected = expected[1];
+    provided = provided[1];
+  }
+  if (typesEqual(expected, provided)) return true;
+
+  const pairs: [TypeNode, TypeNode][] = [[expected, provided]];
+  const seen = new Map<StructTypeNode, Set<StructTypeNode>>();
+  for (const [a, b] of pairs) {
+    if (a === b) continue;
+    if (isArray(a) && isArray(b) && a[2] === b[2]) {
+      pairs.push([a[1], b[1]]);
+    } else if (isStruct(a) && isStruct(b)) {
+      if (a[2].length !== b[2].length) return false;
+      const matches = seen.get(a) ?? new Set();
+      if (matches.has(b)) continue;
+      seen.set(a, matches.add(b));
+      for (const [i, [key, type, attrs]] of a[2].entries()) {
+        const other = b[2][i];
+        if (!other || key !== other[0] || attrs.length !== other[2].length) return false;
+        for (const attr of attrs) {
+          if (
+            !other[2].some(
+              (candidate) =>
+                attr === candidate ||
+                (typeof attr === 'object' &&
+                  typeof candidate === 'object' &&
+                  attr.length === candidate.length &&
+                  attr.every((part, j) => part === candidate[j])),
+            )
+          )
+            return false;
+        }
+        pairs.push([type, other[1]]);
+      }
+    } else if (!typesEqual(a, b)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // #endregion
 
 // #region Conversion
@@ -272,8 +321,19 @@ function autoConversion(src: TypeNode, dest: TypeNode): number {
     return (conv & 7) === ACTION_CAST ? NO_CONVERSION : conv;
   }
 
-  // Pointers, atomics, textures and the rest only "convert" to an equal type
+  // A buffer parameter may require a smaller prefix, or leave its size unspecified.
+  if (kind === ptrKind && isPtr(dest) && src[1] === dest[1] && src[3] === dest[3]) {
+    const from = bufferSize(src[2]);
+    const to = bufferSize(dest[2]);
+    if (from !== undefined && to === 0) return 0;
+    if (typeof from === 'number' && typeof to === 'number' && from >= to) return 0;
+  }
+
   return typesEqual(src, dest) ? 0 : NO_CONVERSION;
+}
+
+function bufferSize(type: TypeNode) {
+  return typeof type === 'object' && type[0] === bufferKind ? type[1] : undefined;
 }
 
 // f32, f16, i32, u32, bool. Indexed by `node - abstractInt`, -1 for the abstract scalars.
@@ -854,7 +914,9 @@ export function commonBasis(args: readonly TypeNode[], floating = false): Compon
 export function constructorSignature(target: TypeNode, args: readonly TypeNode[]): Signature {
   const returnType = target;
   if (isScalar(target)) {
-    if (args.length > 1) throw new SignatureError('a scalar takes at most one argument');
+    if (args.length > 1 || (args.length === 1 && !isScalar(args[0] as TypeNode))) {
+      throw new SignatureError('a scalar takes zero arguments or one scalar');
+    }
     return { argTypes: args.slice(), returnType };
   }
   if (isStruct(target)) {
