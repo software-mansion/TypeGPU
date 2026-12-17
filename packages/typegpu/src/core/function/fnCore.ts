@@ -147,24 +147,3 @@ export function createFnCore(
 
   return core;
 }
-
-function checkAndReturnType(
-  ctx: ResolutionCtx,
-  name: string,
-  wgslType: string | undefined,
-  jsType: unknown,
-) {
-  const resolvedJsType = ctx.resolve(jsType).value.replaceAll(' ', '');
-
-  if (!wgslType) {
-    return resolvedJsType;
-  }
-
-  if (wgslType !== resolvedJsType) {
-    throw new Error(
-      `Type mismatch between TGPU shell and WGSL code string: ${name}, JS type "${resolvedJsType}", WGSL type "${wgslType}".`,
-    );
-  }
-
-  return wgslType;
-}

@@ -95,7 +95,7 @@ export function unary(_g: Generator, node: tinyest.UnaryExpression): Value {
 
 export function member(g: Generator, node: tinyest.MemberAccess): Value {
   const target = g.expression(node[1]);
-  const prop = node[2];
+  const prop = typeof node[2] === 'string' ? node[2] : node[2][1];
   if (isBox(target)) {
     // A property of a JavaScript value, e.g. `layout.$` or `Particle.pos`
     return g.ctx.valueOf((target.value as Record<string, unknown>)?.[prop]);

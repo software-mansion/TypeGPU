@@ -9,7 +9,11 @@ import type * as ir from '../../wgsir/index.ts';
  * readable at index 2, so folding needs no box for scalars.
  */
 export class Box<T = unknown> {
-  constructor(readonly value: T) {}
+  readonly value: T;
+
+  constructor(value: T) {
+    this.value = value;
+  }
 }
 
 /**
@@ -46,11 +50,11 @@ export type WorkPackage =
   | 'packages';
 
 export class NotPortedError extends Error {
-  constructor(
-    readonly workPackage: WorkPackage,
-    what: string,
-  ) {
+  readonly workPackage: WorkPackage;
+
+  constructor(workPackage: WorkPackage, what: string) {
     super(`Not ported to the IR yet [${workPackage}]: ${what}`);
+    this.workPackage = workPackage;
     this.name = 'NotPortedError';
   }
 }

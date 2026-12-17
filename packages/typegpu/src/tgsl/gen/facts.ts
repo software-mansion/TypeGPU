@@ -1,5 +1,4 @@
 import * as ir from '../../wgsir/index.ts';
-import { forEachChild } from '../../wgsir/meta.ts';
 import type { Origin } from '../../data/snippet.ts';
 import type { Value } from './value.ts';
 
@@ -29,12 +28,15 @@ export class FnScope {
   /** Types of `return` values, used to infer the return type when the shell doesn't give one */
   readonly returnTypes: ir.TypeNode[] = [];
 
-  constructor(
-    /** The declared return type, `undefined` while it is being inferred */
-    readonly returnType: ir.TypeNode | undefined,
-    /** What identifiers that aren't locals or parameters refer to */
-    readonly externals: Readonly<Record<string, unknown>>,
-  ) {}
+  /** The declared return type, `undefined` while it is being inferred */
+  readonly returnType: ir.TypeNode | undefined;
+  /** What identifiers that aren't locals or parameters refer to */
+  readonly externals: Readonly<Record<string, unknown>>;
+
+  constructor(returnType: ir.TypeNode | undefined, externals: Readonly<Record<string, unknown>>) {
+    this.returnType = returnType;
+    this.externals = externals;
+  }
 
   lookup(id: string): Value | undefined {
     for (let i = this.blocks.length - 1; i >= 0; i--) {
@@ -126,28 +128,3 @@ export function originOf(scope: FnScope | undefined, node: ir.ExprNode): Origin 
  * lowerings). Filled by the typed-call choke point from the `sideEffects` bit of std descriptors.
  */
 export const effectfulBuiltins = new Set<string>();
-
-/**
- * Whether evaluating `node` may have side effects. Asked only where an expression is omitted,
- * duplicated or reordered. Calls to user functions and raw code count as effectful, references
- * stop the walk.
- */
-export function mayHaveSideEffects(node: ir.ExprNode): boolean {
-  const kind = node[0];
-  if (kind === ir.callKind || kind === ir.rawExprKind) {
-    return true;
-  }
-  if (kind === ir.builtinCallKind && effectfulBuiltins.has(node[2])) {
-    return true;
-  }
-  if (ir.isValueDecl(node)) {
-    return false;
-  }
-  let found = false;
-  forEachChild(node, (child) => {
-    if (!found && ir.isExpr(child) && mayHaveSideEffects(child)) {
-      found = true;
-    }
-  });
-  return found;
-}

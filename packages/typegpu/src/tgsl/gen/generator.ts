@@ -29,7 +29,11 @@ import * as stmt from './statements.ts';
  * and lowering passes (see `wgsir/flatten/shared.ts`, `Target`).
  */
 export class Generator {
-  constructor(readonly ctx: ResolutionCtx) {}
+  readonly ctx: ResolutionCtx;
+
+  constructor(ctx: ResolutionCtx) {
+    this.ctx = ctx;
+  }
 
   expression(node: tinyest.Expression): Value {
     if (typeof node === 'string') {
