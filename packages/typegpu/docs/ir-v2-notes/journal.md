@@ -310,3 +310,14 @@ Five defects, eight failing tests, merged (`reports/review-c2.md`). Three are re
 - The count against review C1 (5 against 48) is partly scope: functions and control flow carry JavaScript semantics, resources mostly do not. It is also the area the first run had reviewed five times, and whose findings were tests before the port started.
 
 F2 takes the numbering (it had it already), a fourth fix task F4 (GPT) the rest.
+
+## A JavaScript target, to test the shared passes
+
+Merged (`reports/js-target.md`). `compileToJs` from a new opt-in entry `typegpu/cpu` turns a shader function into a JavaScript function that rounds like a shader.
+
+- It runs the same passes as GLSL (raw lowering, entry-point IO, pointer removal) and the same flattening pass, with a 405-line printer and a 197-line runtime. 1,452 lines are shared with GLSL, 716 are specific to JavaScript. The first run's JavaScript flattener was 619 lines plus 686 lines of helpers of its own.
+- What the passes had to give up to be shared: the entry-point pass no longer decides where an input or output lives. A target supplies a callback. The pointer pass needed no change.
+- A helper now composes the identities that passes change and reports records under the original nodes. It replaced code that the GLSL target had written for itself one task earlier. The second target is what turned "a pass must report its copies" from a GLSL fix into shared code.
+- Checked three ways on the same inputs: the original function called directly, the generated JavaScript, and `tgpu.simulate`. 1,504 of 1,504 library cases (SDF, color, noise) agree, and 1,000 of 1,000 random arithmetic cases. 46 Perlin cases differ from the simulation because the simulation multiplies by a double where a shader multiplies by an f32. The generated code is the one that is right.
+- The default bundles and all 358 tree-shake cases are unchanged.
+- Not done: textures, atomics, derivatives. No WebAssembly target in this run.
