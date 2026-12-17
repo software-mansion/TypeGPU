@@ -874,8 +874,8 @@ export function commonBasis(args: readonly TypeNode[], floating = false): Compon
 /**
  * A value constructor or conversion call `target(...args)`, following the WGSL overloads (zero
  * value, splat, component-wise, from columns, member-wise, element-wise, same-shape conversion).
- * Scalar casts keep their argument type, vectors among vector or matrix arguments keep theirs,
- * scalars convert to the component type.
+ * Single-argument conversions keep their argument type. Components of a composite
+ * constructor take the component type of the target.
  */
 export function constructorSignature(target: TypeNode, args: readonly TypeNode[]): Signature {
   const returnType = target;
@@ -902,10 +902,12 @@ export function constructorSignature(target: TypeNode, args: readonly TypeNode[]
   if (!isComposite(target) || !constructorArityValid(target, args)) {
     throw new SignatureError('no matching constructor overload');
   }
-  const scalar = primitiveOf(target);
-  const matrix = isMatrix(target);
+  const scalar = primitiveOf(target) as Component;
   return {
-    argTypes: args.map((arg) => (isVector(arg) || (matrix && isMatrix(arg)) ? arg : scalar)),
+    argTypes: args.map((arg) => {
+      if (args.length === 1 && isComposite(arg)) return arg;
+      return isVector(arg) ? vecOf(componentCount(arg), scalar) : scalar;
+    }),
     returnType,
   };
 }

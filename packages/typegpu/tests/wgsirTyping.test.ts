@@ -420,7 +420,7 @@ describe('rules beyond the schema rules', () => {
   it('constructor signatures', () => {
     const sig = typing.constructorSignature;
     expect(sig(u32, [abstractFloat]).argTypes).toStrictEqual([abstractFloat]);
-    expect(sig(vec3f, [abstractInt, node(d.vec2i)]).argTypes).toStrictEqual([f32, node(d.vec2i)]);
+    expect(sig(vec3f, [abstractInt, node(d.vec2i)]).argTypes).toStrictEqual([f32, vec2f]);
     expect(sig(vec3f, [i32]).argTypes).toStrictEqual([f32]);
     expect(sig(vec3f, []).argTypes).toStrictEqual([]);
     expect(() => sig(vec3f, [i32, i32])).toThrow(typing.SignatureError);
