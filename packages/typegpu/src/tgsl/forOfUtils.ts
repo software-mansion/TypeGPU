@@ -160,7 +160,9 @@ function elementLoop(
   body: tinyest.Statement,
   out: ir.StmtNode[],
 ): void {
-  const target = derefImplicit(g, iterable);
+  const target: ir.ExprNode = typing.isPtr(iterable[1])
+    ? [ir.unaryKind, iterable[1][2], '*', iterable]
+    : iterable;
   const end = lengthOf(g, copyExpr(iterable), target[1]);
   const index: ir.VarDecl = [ir.varKind, ir.u32, 'i', literal(ir.u32, 0)];
   scope.setOrigin(index, 'runtime');

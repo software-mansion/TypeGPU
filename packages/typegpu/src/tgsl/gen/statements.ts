@@ -248,7 +248,7 @@ function calleeOf(g: Generator, initNode: tinyest.Expression): unknown {
  * `d.vec3f(v)`, `Struct(s)` and `std.copy(s)` of a reference can lower to that reference.
  */
 function isCopyCall(g: Generator, initNode: tinyest.Expression, node: ir.ExprNode): boolean {
-  if (isValueOrigin(originOf(g.ctx.fn, node))) {
+  if (isValueOrigin(originOf(g.ctx.fn, node)) && !isConstReference(node)) {
     return false;
   }
   const callee = calleeOf(g, initNode);
@@ -327,9 +327,18 @@ function constLocal(
     scope.setOrigin(decl, declOrigin);
     scope.define(id, decl);
     return decl;
-  } else if (isConstReference(node) || (typing.isScalar(type) && isConstExpr(node))) {
+  } else if (
+    !(flags & OWNS_COPY) &&
+    ((node[0] === ir.rawExprKind && origin === 'constant') ||
+      isConstReference(node) ||
+      (typing.isScalar(type) && isConstExpr(node)))
+  ) {
     decl = [ir.constKind, type, id, node];
     declOrigin = 'constant';
+  } else if (origin === 'runtime-immutable-def' && !typing.isScalar(type)) {
+    // A runtime index into a module constant yields a value without an address.
+    decl = [ir.letKind, type, id, node];
+    declOrigin = origin;
   } else if (typing.isScalar(type) || isValueOrigin(origin)) {
     decl = [ir.letKind, typing.concretize(type), id, node];
   } else {

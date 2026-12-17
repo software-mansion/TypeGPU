@@ -98,11 +98,11 @@ struct Output {
     });
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "@group(0) @binding(0) var<uniform> val: f32;
-
-      fn main() -> f32 {
+      "fn main() -> f32 {
         return 2f;
-      }"
+      }
+
+      @group(0) @binding(0) var<uniform> val: f32;"
     `);
   });
 
@@ -182,6 +182,8 @@ fn helper() -> i32 {
       }),
     ).toMatchInlineSnapshot(`
       "const C = 4;
+
+
 
       fn helper() -> i32 {
         return C;
@@ -324,7 +326,7 @@ fn run() -> f16 {
 
     expect(tgpu.resolve([run])).toBe(`enable f16;
 
-const K: f32 = 1f;
+const K = 1f;
 
 fn helper() -> f16 {
   return f16(K);
@@ -332,7 +334,7 @@ fn helper() -> f16 {
 
 fn run() -> f16 {
   const k = K;
-  return (helper() + f16(k));
+  return helper() + f16(k);
 }`);
   });
 

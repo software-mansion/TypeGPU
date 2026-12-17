@@ -1,10 +1,11 @@
 import { describe, expect, vi } from 'vitest';
 import { tgpu, d } from 'typegpu';
-import { snip, makeResolvable } from 'typegpu/~internal';
+import { makeResolvable } from 'typegpu/~internal';
 import { it } from 'typegpu-testing-utility';
 
 describe('makeResolvable', () => {
-  it('should be resolved once and cached', () => {
+  it('should be resolved once and cached', ({ root }) => {
+    const source = root.createUniform(d.f32).$name('intensity');
     const spy = vi.fn();
 
     const intensity = makeResolvable(
@@ -15,10 +16,7 @@ describe('makeResolvable', () => {
         },
         resolve(ctx) {
           spy();
-
-          const name = ctx.makeUniqueIdentifier('intensity', 'global');
-          ctx.addDeclaration(`@group(0) @binding(0) var<uniform> ${name}: f32;`);
-          return snip(name, d.f32, /* origin */ 'uniform');
+          return ctx.resolve(source);
         },
       },
     );

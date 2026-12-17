@@ -1,3 +1,5 @@
+import { returnedExpression } from '../utils/parseResolved.ts';
+import { originOf } from '../../src/tgsl/gen/facts.ts';
 import { structNamesOf } from '../../src/core/resolve/resolveData.ts';
 import { createFlattenState } from '../../src/wgsir/flatten/shared.ts';
 import { wgslTarget } from '../../src/wgsir/flatten/wgsl.ts';
@@ -241,4 +243,22 @@ it('keeps the binding produced by an accessor’s comptime callback', ({ root })
   const result = tgpu.resolveWithContext([read]);
   expect(result.code).toContain('@group(0) @binding(0) var<uniform> scale');
   expect(result.code).toContain('return scale;');
+});
+
+it('keeps an indexed constant immutable when its index is a runtime parameter', () => {
+  const values = tgpu.const(d.arrayOf(d.f32), [1, 2]);
+  const read = tgpu.fn([d.u32], d.f32)((i) => values.$[i]!);
+  expect(originOf(undefined, returnedExpression(read))).toBe('runtime-immutable-def');
+});
+
+it('binds a runtime-indexed constant by value', () => {
+  const values = tgpu.const(d.arrayOf(d.vec3f), [d.vec3f(1), d.vec3f(2)]);
+  const read = tgpu.fn(
+    [d.u32],
+    d.f32,
+  )((i) => {
+    const p = values.$[i]!;
+    return p.x;
+  });
+  expect(tgpu.resolve([read])).toContain('let p = values[i];');
 });

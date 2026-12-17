@@ -79,12 +79,17 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     if (target === undefined) {
       throw new WgslTypeError(`${callee.name ?? 'Function'} called with too many arguments`);
     }
-    converted[i] = convertNode(
-      ctx,
-      converted[i] as ir.ExprNode,
-      target,
-      !callee.ignoreImplicitCastWarning,
-    );
+    const node = converted[i] as ir.ExprNode;
+    // A buffer parameter views the same memory. This is a layout check, not a pointer cast.
+    if (
+      typing.isPtr(target) &&
+      typing.isPtr(node[1]) &&
+      target[3] === node[1][3] &&
+      ctx.gen.bufferViewAccepts(node[1], target)
+    ) {
+      continue;
+    }
+    converted[i] = convertNode(ctx, node, target, !callee.ignoreImplicitCastWarning);
   }
 
   if (!callee.noComptime && callee.cpu) {
@@ -92,7 +97,12 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     if (folded !== undefined) return folded;
   }
 
-  const returnType = typing.concretize(chosen.returnType);
+  // An abstract frexp/modf result remains observable by typeOf until it is stored.
+  const result = chosen.returnType;
+  const returnType =
+    typeof result === 'object' && result[0] === ir.intrinsicTypeKind
+      ? result
+      : typing.concretize(result);
   return typeof callee.lower === 'string'
     ? [ir.builtinCallKind, returnType, callee.lower, converted]
     : callee.lower(ctx, converted, returnType);
