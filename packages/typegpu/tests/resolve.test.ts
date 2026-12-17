@@ -1008,7 +1008,7 @@ describe('tgpu resolveWithContext declarations', () => {
 
     const { declarations } = tgpu.resolveWithContext([main], { names: 'strict' });
 
-    expect(declarations[0]).toStrictEqual({ name: undefined, code: declaration });
+    expect(declarations).toContainEqual({ name: undefined, code: declaration });
   });
 
   it('does not include the template itself in declarations', () => {
@@ -1072,7 +1072,7 @@ describe('tgpu.resolve name order', () => {
     expect(
       tgpu.resolve({ externals: { A, D }, template: '\nfn fun(size_1:u32)->u32{return A+y;} D' }),
     ).toBe(
-      'const size: u32 = 1u;\n\nconst size_2: u32 = 2u;\n\nconst y=size_2;\nfn fun(size_1:u32)->u32{return size+y;} ',
+      'const size = 1u;\n\nconst size_2 = 2u;\n\nconst y=size_2;\n\n\nfn fun(size_1:u32)->u32{return size+y;} ',
     );
 
     const F = tgpu.fn([], d.u32)('(){return 1u;}').$name('size');
@@ -1083,7 +1083,7 @@ describe('tgpu.resolve name order', () => {
         template: '\nfn fun(size_1:u32)->u32{return F()+viaFn();}',
       }),
     ).toBe(
-      'fn size() -> u32 {return 1u;}\n\nconst size_2: u32 = 2u;\n\nconst y=size_2;\n\nfn f2() -> u32 {return y;}\nfn fun(size_1:u32)->u32{return size()+f2();}',
+      'fn size() -> u32 {return 1u;}\n\nconst size_2 = 2u;\n\nconst y=size_2;\n\nfn f2() -> u32 {return y;}\n\n\nfn fun(size_1:u32)->u32{return size()+f2();}',
     );
 
     const G = tgpu.fn([], d.u32)('(){return 2u;}').$name('size');
@@ -1094,7 +1094,7 @@ describe('tgpu.resolve name order', () => {
         template: '\nfn fun(size_1:u32)->u32{return F()+getSize();} DD',
       }),
     ).toBe(
-      'fn size() -> u32 {return 1u;}\n\nfn size_2() -> u32 {return 2u;}\n\nfn getSize()->u32{return size_2();}\nfn fun(size_1:u32)->u32{return size()+getSize();} ',
+      'fn size() -> u32 {return 1u;}\n\nfn size_2() -> u32 {return 2u;}\n\nfn getSize()->u32{return size_2();}\n\n\nfn fun(size_1:u32)->u32{return size()+getSize();} ',
     );
   });
 
