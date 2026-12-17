@@ -586,3 +586,15 @@ The resolve number is the worst result of the run. It was +9.9 kB after the firs
 One rule came out of it that is worth more than a budget: **a schema or a std function never imports from the generator or the typed-call path. It calls a method of the generator it is handed.** That is what keeps a data-only import free of type rules.
 
 My checks on the head with both merged (`af4e04919`): the whole suite 5,163 passed, 0 failed, 2 skipped, 1 todo. `tsc` clean, lint and format clean, no import cycles. One merge conflict, an import line in `generator.ts` that both tasks had changed. The timing test now takes the fastest of three runs.
+
+## Fixes D-numbers: D01 to D04
+
+Merged (`reports/fix-d-numbers.md`, GPT). Until the places task lands, the branch has seven known failing tests: the review-D tests for D05 to D10, which came in with this merge.
+
+- **D01.** Overload choice saw an abstract integer and a u32 and lost the sign of the named constant. A named operand is now tested against the unsigned peer first. One that does not fit takes part as i32, as in the old generator: `u32(i32(x) + a)`, `i32(x) > a`. Wrapping −1 first would have changed comparisons, `max` and remainder. A name that fits still prints bare.
+- **D02.** A constant the destination cannot hold takes the literal's path, with the warning: a named −1 returned as u32 prints `4294967295u`. Both generators printed invalid WGSL here before.
+- **D03 and D04.** The range of a value is checked during generation, before a parent expression consumes it. An overflow names the function, the value and the type. A folded infinity is the Finite Math error again.
+- The value check knows literals and what the IR's integer evaluator can resolve. It is not a WGSL constant evaluator.
+- 14 tests, Naga accepts the 10 modules they print. Corpus gate exit 0, no new ledger row. Against the head before the fix only three shader bodies change, all three from rejected to valid. +134 and +175 B brotli on the resolve path, inside the budget of 300.
+
+The rule for the typed-call choke point, fourth version: **print a conversion only where WGSL's own rules on the printed operands would choose another overload, would fail, or would be asked to convert a value that does not fit.** The third clause is the one F5 did not have.
