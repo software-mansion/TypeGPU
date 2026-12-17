@@ -1,19 +1,16 @@
 import { type MapValueToSnippet, snip, type Snippet } from '../../data/snippet.ts';
 import { setName } from '../../shared/meta.ts';
 import { $gpuCallable, $gpuCallableStrictSignature } from '../../shared/symbols.ts';
-import { tryConvertSnippet } from '../../tgsl/conversion.ts';
 import { concretize } from '../../tgsl/generationHelpers.ts';
+import type { DualFn, GPUCallableStrictSignature, ResolutionCtx } from '../../types.ts';
+import type { BaseData } from '../../data/wgslTypes.ts';
 import {
-  asComptime,
-  type DualFn,
-  type GPUCallableStrictSignature,
-  NormalState,
-  type ResolutionCtx,
-} from '../../types.ts';
-import { type BaseData, isPtr } from '../../data/wgslTypes.ts';
-
-type MapValueToDataType<T> = { [K in keyof T]: BaseData };
-export type AnyFn = (...args: never[]) => unknown;
+  argumentTypes,
+  convertArguments,
+  type MapValueToDataType,
+  tryFold,
+} from './callArguments.ts';
+import type { AnyFn } from './fnTypes.ts';
 
 interface DualImplOptions<T extends AnyFn> {
   readonly name: string | undefined;
@@ -82,42 +79,25 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
     const { signature } = options;
     const { argTypes, returnType } =
       typeof signature === 'function'
-        ? signature(
-            ...(args.map(({ dataType }) =>
-              isPtr(dataType) && dataType.implicit ? dataType.inner : dataType,
-            ) as MapValueToDataType<Parameters<T>>),
-          )
+        ? signature(...argumentTypes<Parameters<T>>(args))
         : signature;
-
-    const converted = args.map((s, idx) => {
-      const argType = argTypes[idx];
-      if (!argType) {
-        throw new Error('Function called with invalid arguments');
-      }
-      return tryConvertSnippet(ctx, s, argType, !options.ignoreImplicitCastWarning);
-    }) as MapValueToSnippet<Parameters<T>>;
+    const converted = convertArguments<Parameters<T>>(
+      ctx,
+      args,
+      argTypes,
+      !options.ignoreImplicitCastWarning,
+    );
 
     if (!options.noComptime && typeof normalImpl === 'function') {
-      const comptimeArgs = converted.map(asComptime);
-      if (comptimeArgs.every((s) => s !== undefined)) {
-        ctx.pushMode(new NormalState());
-        try {
-          return snip(
-            normalImpl(...(comptimeArgs.map((s) => s.value) as never[])),
-            returnType,
-            // Functions give up ownership of their return value
-            /* origin */ 'constant',
-            sideEffects,
-          );
-        } catch (e) {
-          // cpuImpl may in some cases be present but implemented only partially.
-          // In that case, if the MissingCpuImplError is thrown, we fallback to codegenImpl.
-          // If it is any other error, we just rethrow.
-          if (!(e instanceof MissingCpuImplError)) {
-            throw e;
-          }
-        } finally {
-          ctx.popMode('normal');
+      try {
+        const folded = tryFold(ctx, converted, normalImpl, returnType, sideEffects);
+        if (folded) {
+          return folded;
+        }
+      } catch (e) {
+        // A partial CPU implementation can decline a particular overload.
+        if (!(e instanceof MissingCpuImplError)) {
+          throw e;
         }
       }
     }

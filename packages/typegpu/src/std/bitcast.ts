@@ -1,3 +1,4 @@
+import { lowerBitcast } from '../tgsl/stdLowering.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
 import {
   bitcastF32toU32Impl,
@@ -43,7 +44,6 @@ import { SignatureNotSupportedError } from '../errors.ts';
 import { getName } from '../shared/meta.ts';
 import type { Infer } from '../shared/repr.ts';
 import { comptime } from '../core/function/comptime.ts';
-import { coerceToSnippet } from '../tgsl/generationHelpers.ts';
 import { f32Kind, u32Kind, assertKind } from '../data/generalizeFn.ts';
 
 type BitcastU32toF32Overload = <T extends number | v2u | v3u | v4u>(
@@ -66,9 +66,7 @@ export const bitcastU32toF32 = dualImpl({
     }
     return VectorOps.bitcastU32toF32[value.kind](value);
   }) as BitcastU32toF32Overload,
-  codegenImpl: (ctx, [n], returnType) => {
-    return ctx.gen.emitCall('bitcast', [coerceToSnippet(returnType)], [n]);
-  },
+  codegenImpl: lowerBitcast,
   signature: (...arg) => {
     const uargs = unifyStrict(arg, u32AllowedSchemas);
     if (!uargs) {
@@ -104,9 +102,7 @@ export const bitcastU32toI32 = dualImpl({
     }
     return VectorOps.bitcastU32toI32[value.kind](value);
   }) as BitcastU32toI32Overload,
-  codegenImpl: (ctx, [n], returnType) => {
-    return ctx.gen.emitCall('bitcast', [coerceToSnippet(returnType)], [n]);
-  },
+  codegenImpl: lowerBitcast,
   signature: (...arg) => {
     const uargs = unifyStrict(arg, u32AllowedSchemas);
     if (!uargs) {
@@ -144,9 +140,7 @@ export const bitcastF32toU32 = dualImpl({
     }
     return VectorOps.bitcastF32toU32[value.kind](value);
   }) as BitcastF32toU32Overload,
-  codegenImpl: (ctx, [n], returnType) => {
-    return ctx.gen.emitCall('bitcast', [coerceToSnippet(returnType)], [n]);
-  },
+  codegenImpl: lowerBitcast,
   signature: (...arg) => {
     const uargs = unifyStrict(arg, f32AllowedSchemas);
     if (!uargs) {
@@ -281,7 +275,7 @@ function bitcastFor<In extends BitcastAllowedTypes, Out extends BitcastAllowedTy
   return dualImpl({
     name: 'bitcast',
     normalImpl: getCpuBitcast<In, Out>(inType, outType),
-    codegenImpl: (ctx, [n]) => ctx.gen.emitCall('bitcast', [coerceToSnippet(outType)], [n]),
+    codegenImpl: lowerBitcast,
     signature: (arg) => {
       const uarg = unifyStrict([arg], [inType]);
       if (!uarg) {

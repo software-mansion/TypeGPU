@@ -3,6 +3,7 @@ import { $internal } from '../shared/symbols.ts';
 import {
   isBool,
   type AbstractFloat,
+  type BaseData,
   type AbstractInt,
   type Bool,
   type F16,
@@ -16,10 +17,14 @@ import { FiniteMathAssumptionError, SignatureNotSupportedError, WgslTypeError } 
 import { isSnippetNumeric } from './snippet.ts';
 import { UnknownData } from './dataTypes.ts';
 
+function scalarArgs(arg?: BaseData) {
+  return arg ? [arg] : [];
+}
+
 const boolCast = callableSchema({
   name: 'bool',
   schema: () => bool,
-  argTypes: (arg) => (arg ? [arg] : []),
+  argTypes: scalarArgs,
   normalImpl(v: number | boolean = false) {
     if (typeof v === 'boolean') {
       return v;
@@ -77,7 +82,7 @@ export const bool: Bool = Object.assign(boolCast, {
 const u32Cast = callableSchema({
   name: 'u32',
   schema: () => u32,
-  argTypes: (arg) => (arg ? [arg] : []),
+  argTypes: scalarArgs,
   normalImpl(v?: number | boolean) {
     if (v === undefined) {
       return 0;
@@ -101,7 +106,6 @@ const u32Cast = callableSchema({
     // Integer input: treat as bit reinterpretation (i32 -> u32)
     return (v & 0xffffffff) >>> 0;
   },
-  codegenImpl: (ctx, [v]) => ctx.gen.typeInstantiation(u32, v ? [v] : []),
 });
 
 /**
@@ -129,7 +133,7 @@ export const u32: U32 = Object.assign(u32Cast, {
 const i32Cast = callableSchema({
   name: 'i32',
   schema: () => i32,
-  argTypes: (arg) => (arg ? [arg] : []),
+  argTypes: scalarArgs,
   normalImpl(v?: number | boolean) {
     if (v === undefined) {
       return 0;
@@ -142,7 +146,6 @@ const i32Cast = callableSchema({
     }
     return v | 0;
   },
-  codegenImpl: (ctx, [v]) => ctx.gen.typeInstantiation(i32, v ? [v] : []),
 });
 
 export const u16: U16 = {
@@ -173,7 +176,7 @@ export const i32: I32 = Object.assign(i32Cast, {
 const f32Cast = callableSchema({
   name: 'f32',
   schema: () => f32,
-  argTypes: (arg) => (arg ? [arg] : []),
+  argTypes: scalarArgs,
   normalImpl(v?: number | boolean) {
     if (v === undefined) {
       return 0;
@@ -186,7 +189,6 @@ const f32Cast = callableSchema({
     }
     return Math.fround(v);
   },
-  codegenImpl: (ctx, [v]) => ctx.gen.typeInstantiation(f32, v ? [v] : []),
 });
 
 /**
@@ -312,10 +314,11 @@ function roundToF16(x: number): number {
   return fromHalfBits(toHalfBits(x));
 }
 
+// TODO: make usage of f16() in GPU mode check for feature availability and throw if not available
 const f16Cast = callableSchema({
   name: 'f16',
   schema: () => f16,
-  argTypes: (arg) => (arg ? [arg] : []),
+  argTypes: scalarArgs,
   normalImpl(v?: number | boolean) {
     if (v === undefined) {
       return 0;
@@ -328,8 +331,6 @@ const f16Cast = callableSchema({
     }
     return roundToF16(v);
   },
-  // TODO: make usage of f16() in GPU mode check for feature availability and throw if not available
-  codegenImpl: (ctx, [v]) => ctx.gen.typeInstantiation(f16, v ? [v] : []),
 });
 
 /**

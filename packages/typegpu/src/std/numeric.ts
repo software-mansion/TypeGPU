@@ -1,10 +1,10 @@
+import { infix, lowerPow, variadicBuiltin } from '../tgsl/stdLowering.ts';
 import { unaryIdentitySignature, unifyRestrictedSignature } from './signatures.ts';
-import { type AnyFn, builtin, dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
-import { stitch } from '../core/resolve/stitch.ts';
+import type { AnyFn } from '../core/function/fnTypes.ts';
+import { builtin, dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
 import { mat2x2f, mat3x3f, mat4x4f } from '../data/matrix.ts';
 import { clampScalar, smoothstepScalar } from '../data/numberOps.ts';
 import { abstractFloat, abstractInt, f16, f32, i32, u32 } from '../data/numeric.ts';
-import { type Snippet, snip, withValue } from '../data/snippet.ts';
 import { abstruct } from '../data/struct.ts';
 import {
   vec2f,
@@ -41,7 +41,6 @@ import {
   type AnySignedVecInstance,
   type BaseData,
   isHalfPrecisionSchema,
-  isVecInstance,
   type v2f,
   type v2h,
   type v2i,
@@ -59,7 +58,6 @@ import { SignatureNotSupportedError } from '../errors.ts';
 import type { Infer } from '../shared/repr.ts';
 import { assertExhaustive } from '../shared/utilityTypes.ts';
 import { unify } from '../tgsl/conversion.ts';
-import { asComptime, type ResolutionCtx } from '../types.ts';
 import { mul, sub } from './operators.ts';
 
 type NumVec = AnyNumericVecInstance;
@@ -79,19 +77,6 @@ function variadicReduce<T>(fn: (a: T, b: T) => T) {
     let acc = fst;
     for (const r of rest) {
       acc = fn(acc, r);
-    }
-    return acc;
-  };
-}
-
-function variadicStitch(wrapper: string) {
-  return (
-    _ctx: ResolutionCtx,
-    [fst, ...rest]: readonly [fst: Snippet, ...rest: Snippet[]],
-  ): string => {
-    let acc = stitch`${fst}`;
-    for (const r of rest) {
-      acc = stitch`${wrapper}(${acc}, ${r})`;
     }
     return acc;
   };
@@ -593,7 +578,7 @@ export const max = dualImpl({
   name: 'max',
   signature: variadicUnifySignature,
   normalImpl: variadicReduce(cpuMax) as VariadicOverload,
-  codegenImpl: variadicStitch('max'),
+  codegenImpl: variadicBuiltin('max'),
   sideEffects: false,
 });
 
@@ -609,7 +594,7 @@ export const min = dualImpl({
   name: 'min',
   signature: variadicUnifySignature,
   normalImpl: variadicReduce(cpuMin) as VariadicOverload,
-  codegenImpl: variadicStitch('min'),
+  codegenImpl: variadicBuiltin('min'),
   sideEffects: false,
 });
 
@@ -709,45 +694,7 @@ export const powOperator = dualImpl({
   name: 'pow',
   signature: floatSignature,
   normalImpl: powCpu,
-  codegenImpl: (ctx, [lhs, rhs], returnType) => {
-    const call = (name: string, ...args: Snippet[]) =>
-      snip(
-        ctx.gen.emitCall(name, [], args),
-        returnType,
-        'runtime',
-        args.some((a) => a.possibleSideEffects),
-      );
-
-    const exponent = (asComptime(rhs)?.value ?? NaN) as number | AnyFloatVecInstance;
-    const k =
-      isVecInstance(exponent) && exponent.every((e) => e === exponent[0]) ? exponent[0] : exponent;
-    if (typeof k !== 'number' || !Number.isInteger(k)) {
-      return ctx.gen.emitCall('pow', [], [lhs, rhs]);
-    }
-    if (lhs.possibleSideEffects) {
-      // The forms below repeat or drop the base, so only these evaluate it exactly once
-      return ctx.gen.emitCall('pow', [], [k % 2 === 0 ? call('abs', lhs) : lhs, rhs]);
-    }
-    if (k === 0) {
-      return ctx.resolveSnippet(
-        withValue(
-          generalizeFn(() => 1, [exponent]),
-          rhs,
-        ),
-      ).value;
-    }
-    if (k === 1) {
-      return ctx.resolveSnippet(lhs).value;
-    }
-    if (k === 2) {
-      return ctx.gen.emitBinaryOp(lhs, '*', lhs);
-    }
-    const magnitude = call('pow', call('abs', lhs), rhs);
-    if (k % 2 === 0) {
-      return magnitude.value;
-    }
-    return ctx.gen.emitBinaryOp(call('sign', lhs), '*', magnitude);
-  },
+  codegenImpl: lowerPow,
   sideEffects: false,
 });
 
@@ -1019,6 +966,6 @@ export const intdiv = dualImpl({
     return { argTypes: unified, returnType: unified[0] };
   },
   normalImpl: cpuIntdiv,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '/', rhs),
+  codegenImpl: infix('/'),
   sideEffects: false,
 });

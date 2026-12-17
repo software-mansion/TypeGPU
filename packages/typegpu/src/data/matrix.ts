@@ -101,7 +101,6 @@ function createMatSchema<
       return new options.MatImpl(...elements) as ValueType;
     },
     argTypes: (...args) => args.map((arg) => (isVec(arg) || isMat(arg) ? arg : f32)),
-    codegenImpl: (ctx, args) => ctx.gen.typeInstantiation(schema, args),
   });
 
   const schema = Object.assign(construct, {

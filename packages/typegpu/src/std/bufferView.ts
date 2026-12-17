@@ -1,6 +1,6 @@
+import { pointerBuiltin, lowerBufferView } from '../tgsl/stdLowering.ts';
 import { dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
 import { warnIfNotUniformAligned } from '../core/pipeline/webgpuLimitations.ts';
-import { stitch } from '../core/resolve/stitch.ts';
 import { alignmentOf } from '../data/alignmentOf.ts';
 import { type buffer, isWgslBuffer, type WgslBuffer } from '../data/buffer.ts';
 import { undecorate, unptr } from '../data/dataTypes.ts';
@@ -93,7 +93,7 @@ export const bufferLength = dualImpl<(buffer: buffer) => number>({
     assertBuffer('bufferLength', buffer);
     return { argTypes: [buffer], returnType: u32 };
   },
-  codegenImpl: (_ctx, [buffer]) => stitch`bufferLength(&${derefSnippet(buffer)})`,
+  codegenImpl: pointerBuiltin('bufferLength'),
   sideEffects: false,
 });
 
@@ -138,7 +138,7 @@ function createBufferViewFn(name: ViewFnName) {
     assertViewFits(name, typeName, schema, buffer.dataType, offset, size);
 
     return snip(
-      stitch`${name}<${typeName}>(&${buffer}, ${[offset, size]})`,
+      lowerBufferView(name, typeName, buffer, offset, size),
       ptrType,
       buffer.origin,
       buffer.possibleSideEffects || offset.possibleSideEffects || !!size?.possibleSideEffects,

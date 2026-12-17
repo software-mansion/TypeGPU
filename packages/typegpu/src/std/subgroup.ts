@@ -38,9 +38,7 @@ interface IdentityNumOrVecWithMask {
 const errorMessage = 'Subgroup operations can only be used in the GPU context.';
 
 /*#__NO_SIDE_EFFECTS__*/
-function subgroup<T extends IdentityNumOrVec | IdentityIntNumOrVec = IdentityNumOrVec>(
-  name: string,
-) {
+function subgroup<T extends IdentityIntNumOrVec = IdentityNumOrVec>(name: string) {
   return builtin<T>(name, unaryIdentitySignature, errorMessage);
 }
 
