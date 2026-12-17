@@ -324,7 +324,7 @@ fn run() -> f16 {
 
     expect(tgpu.resolve([run])).toBe(`enable f16;
 
-const K: f32 = 1f;
+const K = 1f;
 
 fn helper() -> f16 {
   return f16(K);
@@ -332,7 +332,7 @@ fn helper() -> f16 {
 
 fn run() -> f16 {
   const k = K;
-  return (helper() + f16(k));
+  return helper() + f16(k);
 }`);
   });
 
