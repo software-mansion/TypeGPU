@@ -26,8 +26,8 @@ export interface TypedCallee {
   /** Fixed or bounded number of arguments. Constructors validate their own overload shapes. */
   readonly arity?: Arity | undefined;
   readonly signature: typing.Signature | ((...argTypes: ir.TypeNode[]) => typing.Signature);
-  /** A WGSL builtin name, or a lowering for calls that need more than a name */
-  readonly lower: string | Lowering;
+  /** A WGSL builtin name, a constructor, or a lowering for calls that need more than a name */
+  readonly lower: string | typeof ir.constructKind | Lowering;
   /** The CPU implementation, used to fold calls whose arguments are all known */
   readonly cpu?: AnyFn | undefined;
   readonly noComptime?: boolean | undefined;
@@ -89,7 +89,13 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     ) {
       continue;
     }
-    converted[i] = convertNode(ctx, node, target, !callee.ignoreImplicitCastWarning);
+    converted[i] = convertNode(
+      ctx,
+      node,
+      target,
+      !callee.ignoreImplicitCastWarning,
+      callee.lower === ir.constructKind,
+    );
   }
 
   if (!callee.noComptime && callee.cpu) {
@@ -103,6 +109,7 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     typeof result === 'object' && result[0] === ir.intrinsicTypeKind
       ? result
       : typing.concretize(result);
+  if (callee.lower === ir.constructKind) return [ir.constructKind, returnType, converted];
   return typeof callee.lower === 'string'
     ? [ir.builtinCallKind, returnType, callee.lower, converted]
     : callee.lower(ctx, converted, returnType);
@@ -184,16 +191,21 @@ export function convertNode(
   node: ir.ExprNode,
   target: ir.TypeNode,
   warn = true,
+  explicit = false,
 ): ir.ExprNode {
   const src = node[1];
   if (src === target) {
     return node;
   }
   if (typing.isPtr(src) && !typing.isPtr(target) && ctx.fn && ctx.fn.flags(node) & IMPLICIT_PTR) {
-    return convertNode(ctx, [ir.unaryKind, src[2], '*', node], target, warn);
+    return convertNode(ctx, [ir.unaryKind, src[2], '*', node], target, warn, explicit);
   }
   const conv = typing.conversion(src, target, true);
   if (conv === typing.NO_CONVERSION) {
+    // A component vector in vec3f(xy, z) may itself need an explicit conversion.
+    if (explicit && typing.isVector(src) && typing.isVector(target) && src[0] === target[0]) {
+      return [ir.constructKind, target, [node]];
+    }
     throw new WgslTypeError(
       `Cannot convert a value of type ${typeName(src)} to ${typeName(target)}`,
     );

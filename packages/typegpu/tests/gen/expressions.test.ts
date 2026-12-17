@@ -16,11 +16,11 @@ describe('expressions', () => {
     )((p, n, m) => {
       'use gpu';
       let arr = [1, 2, 3];
-      let a = arr[n] + arr[1];
+      let a = arr[n]! + arr[1]!;
       if ((!p.alive && n > 1) || -n < 0) {
         a = -a;
       }
-      let v = p.pos[1] + offsets[1].x + zero.z;
+      let v = p.pos[1] + offsets[1]!.x + zero.z;
       let w = ~m & 3;
       return (true && p.alive ? v : 2) + a + w + p.pos.yx[0];
     });

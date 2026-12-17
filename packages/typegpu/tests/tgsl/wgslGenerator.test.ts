@@ -2,11 +2,25 @@ import { beforeEach, describe, expect, vi } from 'vitest';
 import { CAPTURE, captureSnippets, it } from 'typegpu-testing-utility';
 import { expectDataTypeOf, extractSnippetFromFn } from '../utils/parseResolved.ts';
 import { tgpu, d, std } from 'typegpu';
+import * as ir from '../../src/wgsir/index.ts';
+import { originOf } from '../../src/tgsl/gen/facts.ts';
+
+/** The origins of the expressions passed to `CAPTURE`, derived from their nodes */
+function capturedOrigins(cb: () => unknown) {
+  return (captureSnippets(cb) as ir.ExprNode[]).map((node) => originOf(undefined, node));
+}
+
+/** The type of the expression passed to `CAPTURE`, before a return converts it */
+function capturedType(cb: () => unknown) {
+  return (captureSnippets(cb)[0] as ir.ExprNode | undefined)?.[1];
+}
 
 const numberSlot = tgpu.slot(44);
 const lazyV4u = tgpu.lazy(() => d.vec4u(1, 2, 3, 4).mul(numberSlot.$));
 const lazyV2f = tgpu.lazy(() => d.vec2f(1, 2).mul(numberSlot.$));
 
+// The generator class these cases tested is gone. Expression cases go through the public API or
+// read IR nodes (type at index 1). Statement cases are marked `gen-stmt` and left for that package.
 describe('WgslGenerator', () => {
   it('creates a simple return statement', () => {
     const main = () => {
@@ -21,6 +35,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('creates a function body', () => {
     const main = () => {
       'use gpu';
@@ -40,32 +55,32 @@ describe('WgslGenerator', () => {
 
   it('creates correct resources for numeric literals', () => {
     expect(
-      extractSnippetFromFn(() => {
+      capturedType(() => {
         'use gpu';
-        return 12;
-      }).dataType.toString(),
-    ).toBe('abstractInt');
+        return CAPTURE(12);
+      }),
+    ).toBe(ir.abstractInt);
 
     expect(
-      extractSnippetFromFn(() => {
+      capturedType(() => {
         'use gpu';
-        return 12.5;
-      }).dataType.toString(),
-    ).toBe('abstractFloat');
+        return CAPTURE(12.5);
+      }),
+    ).toBe(ir.abstractFloat);
 
     expect(
-      extractSnippetFromFn(() => {
+      capturedType(() => {
         'use gpu';
-        return 12e10;
-      }).dataType.toString(),
-    ).toBe('abstractInt');
+        return CAPTURE(12e10);
+      }),
+    ).toBe(ir.abstractInt);
 
     expect(
-      extractSnippetFromFn(() => {
+      capturedType(() => {
         'use gpu';
-        return 1.2e-3;
-      }).dataType.toString(),
-    ).toBe('abstractFloat');
+        return CAPTURE(1.2e-3);
+      }),
+    ).toBe(ir.abstractFloat);
   });
 
   it('generates correct resources for member access expressions', ({ root }) => {
@@ -80,17 +95,17 @@ describe('WgslGenerator', () => {
     expectDataTypeOf(() => {
       'use gpu';
       return testUsage.$.a;
-    }).toStrictEqual(d.u32);
+    }).toStrictEqual(ir.nodeOf(d.u32));
 
     expectDataTypeOf(() => {
       'use gpu';
       return testUsage.$.b.x;
-    }).toStrictEqual(d.u32);
+    }).toStrictEqual(ir.nodeOf(d.u32));
 
     expectDataTypeOf(() => {
       'use gpu';
       return testUsage.$.a + testUsage.$.b.x;
-    }).toStrictEqual(d.u32);
+    }).toStrictEqual(ir.nodeOf(d.u32));
   });
 
   it('generates correct resources for external resource array index access', ({ root }) => {
@@ -101,7 +116,7 @@ describe('WgslGenerator', () => {
     expectDataTypeOf(() => {
       'use gpu';
       return testUsage.$[3];
-    }).toStrictEqual(d.u32);
+    }).toStrictEqual(ir.nodeOf(d.u32));
   });
 
   it('generates correct resources for nested struct with atomics in a complex expression', ({
@@ -133,7 +148,7 @@ describe('WgslGenerator', () => {
       'use gpu';
       const idx = d.u32(0);
       return std.atomicLoad(testUsage.$.b.aa[idx]!.y);
-    }).toStrictEqual(d.i32);
+    }).toStrictEqual(ir.nodeOf(d.i32));
 
     // Check for: const vec = std.mix(d.vec4f(), testUsage.$.a, value);
     //                        ^ this part should be a vec4f
@@ -141,7 +156,7 @@ describe('WgslGenerator', () => {
       'use gpu';
       const value = std.atomicLoad(testUsage.$.b.aa[0]!.y);
       return std.mix(d.vec4f(), testUsage.$.a, value);
-    }).toStrictEqual(d.vec4f);
+    }).toStrictEqual(ir.nodeOf(d.vec4f));
 
     // Check for: std.atomicStore(testUsage.$.b.aa[idx]!.x, vec.y);
     //                            ^ this part should be an atomic u32
@@ -149,9 +164,10 @@ describe('WgslGenerator', () => {
       'use gpu';
       const idx = d.u32(0);
       return testUsage.$.b.aa[idx]!.x;
-    }).toStrictEqual(d.atomic(d.u32));
+    }).toStrictEqual(ir.nodeOf(d.atomic(d.u32)));
   });
 
+  // gen-stmt: a statement case, left for that package
   it('parses correctly "for ... of ..." statements', () => {
     const main1 = () => {
       'use gpu';
@@ -187,6 +203,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('creates correct code for "for ... of ..." statement using array of primitives', () => {
     const main = () => {
       'use gpu';
@@ -209,6 +226,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('creates correct code for "for ... of ..." nested statements', () => {
     const main = () => {
       'use gpu';
@@ -236,6 +254,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('creates correct code for "for ... of ..." nested statements that use the same variable name', () => {
     const main = () => {
       'use gpu';
@@ -263,6 +282,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('creates correct code for "for ... of ..." statement using array function argument', () => {
     const Arr = d.arrayOf(d.vec3f, 4);
 
@@ -290,6 +310,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('creates correct code for "for ... of ..." statement using array of non-primitives', () => {
     const main = () => {
       'use gpu';
@@ -312,6 +333,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('creates correct code for "for ... of ..." statement using runtime size array', () => {
     const layout = tgpu.bindGroupLayout({
       arr: { storage: d.arrayOf(d.f32) },
@@ -338,6 +360,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('creates correct code for "for ... of ..." statements using pointer iterables', () => {
     const layout = tgpu.bindGroupLayout({
       arr: { storage: d.arrayOf(d.f32) },
@@ -386,6 +409,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('creates correct code for "for ... of ..." statements using lazy and comptime iterables', () => {
     const comptimeVec = tgpu.comptime(() => d.vec2f(1, 2));
 
@@ -418,6 +442,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('creates correct code for "for ... of ..." statements using buffer iterable', ({ root }) => {
     const b = root.createUniform(d.arrayOf(d.u32, 7));
     const acc = tgpu.accessor(d.arrayOf(d.u32, 7), b);
@@ -446,6 +471,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('creates correct code for "for ... of ..." statements using vector iterables', () => {
     const main = () => {
       'use gpu';
@@ -494,6 +520,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('creates correct code for "for ... of ..." statement using a struct member iterable', () => {
     const TestStruct = d.struct({
       arr: d.arrayOf(d.f32, 4),
@@ -522,6 +549,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('throws error when "for ... of ..." statement uses an ephemeral iterable', () => {
     const main = () => {
       'use gpu';
@@ -541,6 +569,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('throws error when "for ... of ..." statement uses iterable that is not an array or a vector', () => {
     const TestStruct = d.struct({
       x: d.u32,
@@ -564,6 +593,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('throws error when "for ... of ..." statement uses let declarator', () => {
     const main = () => {
       'use gpu';
@@ -581,6 +611,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('renames "for ... of ..." loop variable name when it is not correct in WGSL', () => {
     const main = () => {
       'use gpu';
@@ -601,6 +632,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('handles "for ... of ..." internal index variable when "i" is used by user', () => {
     const f1 = () => {
       'use gpu';
@@ -643,6 +675,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('handles "for ... of ..." internal index variable when "i" is the buffer used earlier', ({
     root,
   }) => {
@@ -669,6 +702,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('handles "for ... of ..." internal index variable when "i" is the buffer used later', ({
     root,
   }) => {
@@ -696,6 +730,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('handles "for ... of ..." internal index variable when "i" is the buffer returned from accessor', ({
     root,
   }) => {
@@ -726,6 +761,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('handles "for ... of ..." internal index variable when "i" is the loop variable', () => {
     const f = () => {
       'use gpu';
@@ -748,6 +784,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('handles "for ... of ..." loop variable name when there is shadowing', ({ root }) => {
     const i = root.createUniform(d.u32, 7);
 
@@ -774,6 +811,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('handles "for ... of ..." over `std.range`', ({ root }) => {
     const testFn = tgpu.fn(
       [],
@@ -798,6 +836,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('throws error when for ... of ... loop iterates over iterable with possible side effects', () => {
     const privateVar = tgpu.privateVar(d.u32);
 
@@ -827,7 +866,7 @@ describe('WgslGenerator', () => {
     expectDataTypeOf(() => {
       'use gpu';
       return lazyV4u.$;
-    }).toStrictEqual(d.vec4u);
+    }).toStrictEqual(ir.nodeOf(d.vec4u));
 
     const testFn = tgpu.fn([], d.vec4u)(() => lazyV4u.$);
 
@@ -843,7 +882,7 @@ describe('WgslGenerator', () => {
       'use gpu';
       const idx = d.u32(0);
       return lazyV2f.$[idx];
-    }).toStrictEqual(d.f32);
+    }).toStrictEqual(ir.nodeOf(d.f32));
   });
 
   it('generates correct code for array expressions', () => {
@@ -884,6 +923,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('does not autocast lhs of an assignment', () => {
     const testFn = tgpu.fn(
       [],
@@ -938,9 +978,7 @@ describe('WgslGenerator', () => {
       return arr;
     });
 
-    expect(d.isWgslArray(arraySnippet.dataType)).toBe(true);
-    expect((arraySnippet.dataType as unknown as d.WgslArray).elementCount).toBe(2);
-    expect((arraySnippet.dataType as unknown as d.WgslArray).elementType).toBe(TestStruct);
+    expect(arraySnippet.dataType).toStrictEqual(ir.nodeOf(d.arrayOf(TestStruct, 2)));
   });
 
   it('generates correct code for array expressions with lazy elements', () => {
@@ -998,9 +1036,10 @@ describe('WgslGenerator', () => {
     expectDataTypeOf(() => {
       'use gpu';
       return fnOne().y.x;
-    }).toStrictEqual(d.f32);
+    }).toStrictEqual(ir.nodeOf(d.f32));
   });
 
+  // gen-stmt: a statement case, left for that package
   it('generates correct code for conditional with single statement', () => {
     const main0 = tgpu.fn(
       [d.bool],
@@ -1020,6 +1059,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('generates correct code for conditional with else', () => {
     const main1 = tgpu.fn(
       [d.bool],
@@ -1045,6 +1085,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('generates correct code for conditionals block', () => {
     const main2 = tgpu.fn(
       [d.bool],
@@ -1071,6 +1112,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('generates correct code for while loops with single statements', () => {
     const main = tgpu.fn([])(() => {
       let i = 0;
@@ -1087,6 +1129,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('keeps a literal `false` condition of a for loop', () => {
     const main = tgpu.fn(
       [],
@@ -1111,6 +1154,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('keeps the omitted clauses of a for loop empty', () => {
     const main = tgpu.fn(
       [],
@@ -1191,6 +1235,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('generates correct code for pointer value assignment', () => {
     const increment = tgpu.fn([d.ptrFn(d.f32)])((val) => {
       val.$ += 1;
@@ -1203,6 +1248,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('renames variables that would result in invalid WGSL', () => {
     const main = tgpu.fn(
       [],
@@ -1305,6 +1351,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('does not cause identifier clashes when renaming variables', () => {
     const main = tgpu.fn([])(() => {
       const mut = 1;
@@ -1560,6 +1607,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('throws a descriptive error when declaring a variable without initializer', () => {
     const testFn = () => {
       'use gpu';
@@ -1575,6 +1623,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('throws a descriptive error when declaring a loose variable', () => {
     const Unstruct = d.unstruct({ prop: d.vec4f });
     const testFn = () => {
@@ -1605,6 +1654,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('throws a descriptive error when declaring a const inside TGSL', () => {
     const testFn = tgpu.fn(
       [d.u32],
@@ -1621,6 +1671,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('generates correct indentation for nested blocks', () => {
     const main = tgpu.fn(
       [],
@@ -1646,6 +1697,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('block externals do not override identifiers', () => {
     const f = () => {
       'use gpu';
@@ -1671,6 +1723,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('block externals are injected correctly', () => {
     const f = () => {
       'use gpu';
@@ -1690,6 +1743,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('block externals are respected in nested blocks', () => {
     const f = () => {
       'use gpu';
@@ -1714,6 +1768,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('prunes comptime if/else', () => {
     const vAccess = tgpu.accessor(d.u32);
 
@@ -1783,6 +1838,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('prunes comptime if/else without blocks', () => {
     const vAccess = tgpu.accessor(d.u32);
 
@@ -1835,6 +1891,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('dedents nested comptime if/else', () => {
     const v = 2 as number;
 
@@ -1862,6 +1919,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('dedents nested comptime if/else without else blocks', () => {
     const v = 2 as number;
 
@@ -1885,6 +1943,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('prunes inequalities if comptime known (>=)', () => {
     const renderAspect = 1.5;
 
@@ -1914,6 +1973,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('dedents multinested comptime if/else without else blocks', () => {
     const v = 3 as number;
 
@@ -2115,6 +2175,7 @@ describe('WgslGenerator', () => {
     });
   });
 
+  // gen-stmt: a statement case, left for that package
   it('throws a readable error when assigning an argument reference', () => {
     const testFn = tgpu.fn([d.vec3u])((v) => {
       let u = d.vec3u();
@@ -2131,6 +2192,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('throws a readable error when assigning a reference', () => {
     const testFn = () => {
       'use gpu';
@@ -2150,6 +2212,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('throws an error with inner datatype when assigning an implicit pointer type', ({ root }) => {
     const buf = root.createMutable(d.vec3f);
 
@@ -2174,6 +2237,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('throws an error with inner datatype when assigning an explicit pointer type', ({ root }) => {
     const buf = root.createMutable(d.vec3f);
 
@@ -2201,6 +2265,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('throws when if statement condition is not convertible to bool', () => {
     const Boid = d.struct({ prop: d.u32 });
     const myAccess = tgpu.accessor(Boid);
@@ -2220,6 +2285,7 @@ describe('WgslGenerator', () => {
       `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('throws a readable error on update as expression', () => {
     const fn = () => {
       'use gpu';
@@ -2281,10 +2347,10 @@ describe('WgslGenerator', () => {
       const c = CAPTURE([y, 8]);
     };
 
-    const snippets = captureSnippets(fn);
-    expect(snippets[0]?.origin).toBe('constant');
-    expect(snippets[1]?.origin).toBe('constant');
-    expect(snippets[2]?.origin).toBe('runtime');
+    const origins = capturedOrigins(fn);
+    expect(origins[0]).toBe('constant');
+    expect(origins[1]).toBe('constant');
+    expect(origins[2]).toBe('runtime');
   });
 
   it('d.arrayOf origin should be constant when all of its elements are constant', () => {
@@ -2297,10 +2363,10 @@ describe('WgslGenerator', () => {
       const b = CAPTURE(d.arrayOf(d.i32, 2)([y, 7]));
     };
 
-    const snippets = captureSnippets(fn);
-    expect(snippets[0]?.origin).toBe('constant');
-    expect(snippets[1]?.origin).toBe('constant');
-    expect(snippets[2]?.origin).toBe('runtime');
+    const origins = capturedOrigins(fn);
+    expect(origins[0]).toBe('constant');
+    expect(origins[1]).toBe('constant');
+    expect(origins[2]).toBe('runtime');
   });
 
   it('sets origin of external arrays to constant', () => {
@@ -2310,8 +2376,8 @@ describe('WgslGenerator', () => {
       const a = CAPTURE(d.arrayOf(d.u32, 3)(t));
     };
 
-    const snippets = captureSnippets(fn);
-    expect(snippets[0]?.origin).toBe('constant');
+    const origins = capturedOrigins(fn);
+    expect(origins[0]).toBe('constant');
   });
 
   it('evaluates object properties in the order they are written', () => {
@@ -2766,6 +2832,7 @@ describe('WgslGenerator', () => {
     });
   });
 
+  // gen-stmt: a statement case, left for that package
   it('unrolls a descending range ending at zero', () => {
     const main = () => {
       'use gpu';
@@ -2792,6 +2859,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   it('unrolls an empty range with a nonzero endpoint', () => {
     const main = () => {
       'use gpu';
@@ -2811,6 +2879,7 @@ describe('WgslGenerator', () => {
     `);
   });
 
+  // gen-stmt: a statement case, left for that package
   describe('declares a runtime-indexed constant as let', () => {
     const index = tgpu.privateVar(d.i32);
     const getRuntimeInt = () => {
