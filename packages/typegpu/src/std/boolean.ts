@@ -9,7 +9,7 @@ import {
 } from '../wgsir/typing.ts';
 import { vecOf } from '../wgsir/typeNodes.ts';
 import { infix, lowerAllEq, lowerIsCloseTo, prefix } from '../tgsl/stdLowering.ts';
-import { returns } from './signatures.ts';
+import { operatorSignature, returns } from './signatures.ts';
 import { builtin, dualImpl } from '../core/function/dualImpl.ts';
 import { VectorOps } from '../data/vectorOps.ts';
 import {
@@ -39,11 +39,11 @@ import { WgslTypeError } from '../errors.ts';
 import { cpuCopy } from './copy.ts';
 
 function comparisonSignature(lhs: ir.TypeNode, rhs: ir.TypeNode) {
-  return binarySignature('<', lhs, rhs);
+  return operatorSignature('<', lhs, rhs);
 }
 
 function equalitySignature(lhs: ir.TypeNode, rhs: ir.TypeNode) {
-  return binarySignature('==', lhs, rhs);
+  return operatorSignature('==', lhs, rhs);
 }
 
 const booleanReduction = returns(ir.bool);

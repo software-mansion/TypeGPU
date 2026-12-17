@@ -27,7 +27,7 @@ describe('derivative builtins', () => {
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn foo(a: f32, b: vec3f) -> vec3f {
         let x = dpdx(a);
-        return (dpdy(b) + (fwidth(b) * x));
+        return dpdy(b) + fwidth(b) * x;
       }"
     `);
   });
@@ -45,7 +45,7 @@ describe('derivative builtins', () => {
 
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn foo(a: u32, b: i32) -> f32 {
-        return (dpdx(f32(a)) + dpdy(f32(b)));
+        return dpdx(f32(a)) + dpdy(f32(b));
       }"
     `);
     expect(warnSpy).toHaveBeenCalledTimes(2);

@@ -83,7 +83,33 @@ export class FnScope {
   }
 
   setFlags(decl: ir.ValueDecl, flags: number): void {
-    this.#flags.set(decl, (this.#flags.get(decl) ?? 0) | flags);
+    const all = (this.#flags.get(decl) ?? 0) | flags;
+    this.#flags.set(decl, all);
+    if (
+      flags & MUTATED &&
+      decl[0] === ir.letKind &&
+      !(all & ALIAS) &&
+      this.#origins.get(decl) === 'local-def'
+    ) {
+      // A `let` holding a value of its own (a JavaScript `let`, or a `const` of a struct, array
+      // or vector) becomes a `var`. The local belongs to the function still being generated and
+      // nothing else holds it yet, the one exception to "nodes are never patched" (decision 7).
+      (decl as unknown as unknown[])[0] = ir.varKind;
+    }
+  }
+
+  /**
+   * Records that the memory `target` reads is written or has its address taken: the local it
+   * belongs to gets `MUTATED`. Writing through a pointer leaves the pointer alone.
+   */
+  markWritten(target: ir.ExprNode): void {
+    let root = target;
+    while (root[0] === ir.memberKind || root[0] === ir.indexKind || root[0] === ir.swizzleKind) {
+      root = root[2];
+    }
+    if (ir.isLocalDecl(root)) {
+      this.setFlags(root, MUTATED);
+    }
   }
 
   /** Records where a local's value comes from. Raw expressions can also supply an explicit origin. */
@@ -153,8 +179,14 @@ export function originOf(scope: FnScope | undefined, node: ir.ExprNode): Origin 
           ? 'runtime'
           : origin;
     }
-    case ir.swizzleKind:
-      return node[3].length === 1 ? originOf(scope, node[2]) : 'runtime';
+    case ir.swizzleKind: {
+      const origin = originOf(scope, node[2]);
+      // Several components are a new vector, constant only when the vector is
+      if (node[3].length === 1) {
+        return origin;
+      }
+      return isConstantOrigin(origin) ? 'constant' : 'runtime';
+    }
     case ir.unaryKind:
       // A pointer and what it points to come from the same place
       return node[2] === '*' || node[2] === '&' ? originOf(scope, node[3]) : 'runtime';
