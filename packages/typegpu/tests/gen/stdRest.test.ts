@@ -62,3 +62,47 @@ it('keeps the viewed struct reachable through the builtin result pointer', () =>
   expect(code).toContain('struct Header');
   expect(code).toContain('bufferView<Header>(&packet, 0u)');
 });
+
+it('accepts a prefix of a buffer while preserving its address space and access', ({ root }) => {
+  const packet = root.createMutable(d.buffer(64));
+  const read = (size: number) =>
+    tgpu.fn(
+      [d.ptrStorage(d.buffer(size), 'read-write')],
+      d.u32,
+    )((ptr) => {
+      'use gpu';
+      return std.bufferLength(ptr);
+    });
+  const shader = (size: number) => {
+    const prefix = read(size);
+    return tgpu.fn(
+      [],
+      d.u32,
+    )(() => {
+      'use gpu';
+      return prefix(d.ref(packet.$));
+    });
+  };
+  expect(tgpu.resolve([shader(32)])).toContain('bufferLength(');
+  expect(() => tgpu.resolve([shader(128)])).toThrow(/buffer<64>.*buffer<128>/);
+});
+
+it('reflects a computed pointer and a copied argument through their public schemas', ({ root }) => {
+  const packet = root.createMutable(d.buffer(64));
+  const types: unknown[] = [];
+  const capture = tgpu.comptime((value: unknown) => {
+    types.push(value);
+  });
+  const inspect = tgpu.fn([d.vec2f])((value) => {
+    'use gpu';
+    capture(std.typeOf(std.bufferView(d.vec4f, packet.$, 0)));
+    capture(std.typeOf(std.copy(value)));
+    capture(std.isKnownAtComptime(std.copy(value)));
+  });
+  tgpu.resolve([inspect]);
+  expect(types).toMatchObject([
+    { type: 'ptr', inner: d.vec4f, addressSpace: 'storage', access: 'read-write' },
+    d.vec2f,
+    false,
+  ]);
+});
