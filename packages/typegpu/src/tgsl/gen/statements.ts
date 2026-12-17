@@ -330,6 +330,10 @@ function constLocal(
   ) {
     decl = [ir.constKind, type, id, node];
     declOrigin = 'constant';
+  } else if (origin === 'runtime-immutable-def' && !typing.isScalar(type)) {
+    // A runtime index into a module constant yields a value without an address.
+    decl = [ir.letKind, type, id, node];
+    declOrigin = origin;
   } else if (typing.isScalar(type) || isValueOrigin(origin)) {
     decl = [ir.letKind, typing.concretize(type), id, node];
   } else {
