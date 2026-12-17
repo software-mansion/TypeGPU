@@ -64,7 +64,7 @@ type NumVec = AnyNumericVecInstance;
 
 // helpers
 
-const variadicUnifySignature = (...args: BaseData[]) => {
+export const variadicUnifySignature = (...args: BaseData[]) => {
   const uargs = unify(args) ?? args;
   return {
     argTypes: uargs,
@@ -98,7 +98,7 @@ function floatBuiltin<T extends AnyFn>(name: string, cpu: T | string) {
   return builtin<T>(name, floatSignature, cpu);
 }
 
-function floatReduction(...args: BaseData[]) {
+export function floatReduction(...args: BaseData[]) {
   const { argTypes, returnType } = floatSignature(...args);
   return { argTypes, returnType: isHalfPrecisionSchema(returnType) ? f16 : f32 };
 }

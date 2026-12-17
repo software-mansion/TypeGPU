@@ -34,6 +34,8 @@ Schemas that only depend on scalars (scalars, vectors, matrices, textures, sampl
 
 Loose schemas get the node of the WGSL type they resolve to (an `unstruct` is a struct, a `disarray` is an array, `unorm8x4` is `vec4<f32>`).
 
+Vector and matrix schemas take their nodes from `vecOf` and `matOf` (`src/wgsir/typeNodes.ts`), and so does the generator when it computes a vector type (a swizzle, a matrix column). Each vector or matrix type is one node, so `nodeOf(d.vec3f)` and the type of `v.xyz` are identical, and an inline `===` settles most type comparisons. The module is separate from the type rules (`typing.ts`), so a schema-only bundle doesn't pull them in.
+
 ### Attributes belong to whatever holds a type
 
 There is no "decorated" type in the IR. Attributes aren't part of a type in WGSL, so a decorated schema has the node of its inner type, and its attributes are attached to whatever holds it instead. For now that's struct members (`[name, type, attributes]`), and function parameters and return types will get the same treatment down the road.
@@ -87,6 +89,15 @@ WGSL doesn't allow these particular types to be spelled out either, so the flatt
 
 `d.u16` only exists for index buffers and has no WGSL type, so it has no node. `AutoStruct` has no node either, since its members keep being added while a shader is generated. Reading a node early would freeze its member list (`completeStruct` caches itself).
 
+### Types during generation
+
+Two things exist only while the generator runs, and `assertValidNode` rejects both, so no flattener sees them:
+
+- `unknownType` is the type of something whose type isn't known (yet), e.g. a JS value that never reaches the shader. No type rule accepts it.
+- An open struct (`openStruct`, `addMember`, `closeStruct` in `typeNodes.ts`) is a struct whose members are still being found, like the inputs of an entry function, known once its body is generated. Structs compare by identity, so expressions can hold the node before it's complete. Only the producer adds members, and it closes the struct before anything outside generation (a flattener, a memo) sees it.
+
+A WGSL struct needs at least one member, so an empty struct doesn't validate either.
+
 ## The whole language
 
 Everything below was specified from the WGSL grammar (the grammar summary of the spec), not from what the generator happens to emit. Every kind's doc comment in `index.ts` names the production it covers and gives an example. Parts of the grammar that don't have a kind are covered on purpose:
@@ -103,7 +114,9 @@ The IR describes what the code means, never how it was spelled. If a node had tw
 
 ### Expressions
 
-Every expression is `[kind, type, ...operands]`, so `typeOf(expr) === expr[1]` holds for all of them, references included. The type is never left to inference: `vec2(1, 2)` is `[constructKind, [vec2Kind, abstractInt], [...]]`. To make that possible, vector and matrix types always carry a component type, which can be abstract.
+Every expression is `[kind, type, ...operands]`, so `typeOf(expr) === expr[1]` holds for all of them, references included. The type is never left to inference: `vec2(1, 2)` is `[constructKind, [vec2Kind, abstractInt], [...]]`. To make that possible, vector and matrix types always carry a component type, which can be abstract. There's no vector or matrix node without one.
+
+Type equality (`typesEqual` in `typing.ts`) is structural, except that structs are nominal (node identity), external names compare by identifier, and an array count that is an expression is the same only as the same node: two `array<f32, n>` with one override `n` are one type, `array<f32, n * 2>` written twice is two.
 
 Operands are evaluated in tuple order, which is left to right. A generator that needs a different order (e.g. a struct built from a JS object whose keys aren't in member order, where the arguments have side effects) hoists the operands into `let`s first. Every target then gets the right order without doing anything.
 

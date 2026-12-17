@@ -1,6 +1,7 @@
 import * as ir from './index.ts';
 import type { IRNode, Module, Node } from './index.ts';
 import { sources } from './source.ts';
+import { isOpenStruct } from './typeNodes.ts';
 
 type IR = typeof ir;
 type KindName = {
@@ -33,6 +34,7 @@ export const LAYOUT = {
   [ir.f16]: '',
   [ir.bool]: '',
   [ir.voidType]: '',
+  [ir.unknownType]: '',
   [ir.vec2Kind]: 't',
   [ir.vec3Kind]: 't',
   [ir.vec4Kind]: 't',
@@ -412,8 +414,16 @@ function checkData(node: readonly unknown[]): string | undefined {
       }
       return node[1] || (node[2] as unknown[]).length > 0 ? undefined : 'a case needs a selector';
   }
-  if (kind === ir.structKind && node[1] !== undefined && typeof node[1] !== 'string') {
-    return 'the name hint must be a string or undefined';
+  if (kind === ir.structKind) {
+    if (node[1] !== undefined && typeof node[1] !== 'string') {
+      return 'the name hint must be a string or undefined';
+    }
+    if (isOpenStruct(node as ir.StructTypeNode)) {
+      return 'a struct that is still open, which only exists during generation';
+    }
+    if (Array.isArray(node[2]) && node[2].length === 0) {
+      return 'a struct needs at least one member';
+    }
   }
   if (ir.isVectorType(node as IRNode)) {
     const basis = node[1];
@@ -460,6 +470,9 @@ function validate(
     }
     if (value === ir.rawSelf && !inRawDecl) {
       fail(path, 'rawSelf outside of a raw declaration');
+    }
+    if (value === ir.unknownType) {
+      fail(path, 'a type that is not known yet, which only exists during generation');
     }
     return;
   }

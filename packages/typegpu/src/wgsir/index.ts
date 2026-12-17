@@ -14,6 +14,12 @@ export const bool = 262;
 // The return type of functions that don't return anything. Not a WGSL type,
 // the flattener omits it from function signatures.
 export const voidType = 263;
+/**
+ * A type the generator doesn't know yet, e.g. of a JS value that never reaches the shader.
+ * Generation only: no type rule accepts it, and `assertValidNode` rejects it, so a flattener never
+ * sees it.
+ */
+export const unknownType = 264;
 // e.g. [vec2Kind, f32], or [vec2Kind, abstractInt] for the type of `vec2(1, 2)`
 // Keep vec2Kind..vec4Kind contiguous and in order, `isVectorType` relies on a range check.
 export const vec2Kind = 288; // TAG_TYPE | 32 (and so on)
@@ -378,11 +384,11 @@ export type MatrixTypeNode = readonly [
   typeof f32 | typeof f16 | typeof abstractFloat,
 ];
 
-export type AbstractTypeNode =
-  | typeof abstractInt
-  | typeof abstractFloat
-  | readonly [VectorTypeNode[0], typeof abstractInt | typeof abstractFloat]
-  | readonly [MatrixTypeNode[0], typeof abstractFloat];
+/**
+ * Abstract scalars. Abstract vectors and matrices are vector and matrix nodes with an abstract
+ * component, e.g. `[vec2Kind, abstractInt]`. There's no form without a component.
+ */
+export type AbstractTypeNode = typeof abstractInt | typeof abstractFloat;
 
 export type StructMemberNode = readonly [
   name: string,
@@ -479,6 +485,8 @@ export type SamplerTypeNode = typeof sampler | typeof samplerComparison;
 
 export type VoidTypeNode = typeof voidType;
 
+export type UnknownTypeNode = typeof unknownType;
+
 export type ExternalNameNode = readonly [typeof externalNameKind, identifier: string];
 
 /**
@@ -493,6 +501,7 @@ export type IntrinsicTypeNode = readonly [typeof intrinsicTypeKind, inner: TypeN
 
 export type TypeNode =
   | VoidTypeNode
+  | UnknownTypeNode
   | ScalarTypeNode
   | AbstractTypeNode
   | VectorTypeNode
