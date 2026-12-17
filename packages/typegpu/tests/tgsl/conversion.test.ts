@@ -14,7 +14,7 @@ describe('convertToCommonType', () => {
       return t[0];
     };
 
-    expectDataTypeOf(fn).toBe(d.f32);
+    expectDataTypeOf(fn).toBe(ir.f32);
   });
 
   it('handles abstract types automatically', () => {
@@ -24,7 +24,7 @@ describe('convertToCommonType', () => {
       return t[0];
     };
 
-    expectDataTypeOf(fn).toBe(d.f32);
+    expectDataTypeOf(fn).toBe(ir.f32);
   });
 
   it('performs implicit casts and warns', () => {
@@ -36,7 +36,7 @@ describe('convertToCommonType', () => {
       return t[0];
     };
 
-    expectDataTypeOf(fn).toBe(d.f32);
+    expectDataTypeOf(fn).toBe(ir.f32);
 
     expect(consoleSpy.mock.calls).toMatchInlineSnapshot(`
       [
@@ -65,7 +65,7 @@ describe('convertToCommonType', () => {
       'use gpu';
       const numRef = d.ref(1);
       return fn(numRef);
-    }).toBe(d.f32);
+    }).toBe(ir.f32);
   });
 
   it('returns undefined for incompatible types', () => {
@@ -120,7 +120,7 @@ describe('convertToCommonType', () => {
       return t[0];
     };
 
-    expectDataTypeOf(fn).toBe(d.f32);
+    expectDataTypeOf(fn).toBe(ir.f32);
   });
 
   const Struct = d.struct({

@@ -9,7 +9,7 @@ describe('allEq', () => {
 
     expect(tgpu.resolve([compare])).toMatchInlineSnapshot(`
       "fn compare(lhs: vec2f, rhs: vec2f) -> bool {
-        return all((lhs == rhs));
+        return all(lhs == rhs);
       }"
     `);
   });

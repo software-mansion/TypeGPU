@@ -1,4 +1,6 @@
 import { schemaReadProbe } from '../core/resolve/effects.ts';
+import { forEachChild } from '../wgsir/meta.ts';
+import { INTERNAL_createPtr } from '../data/ptr.ts';
 import { arrayOf } from '../data/array.ts';
 import { undecorate } from '../data/dataTypes.ts';
 import { mat2x2f, mat3x3f, mat4x4f } from '../data/matrix.ts';
@@ -54,9 +56,20 @@ export function publicSchema(ctx: ResolutionCtx, type: ir.TypeNode): AnyWgslData
     else if (isPtr(schema)) candidates.add(schema.inner);
   }
   // An array literal can have an inferred type without a schema supplied by the user.
-  if (isArray(type) && typeof type[2] === 'number') {
-    const element = publicSchema(ctx, type[1]);
-    if (element) return arrayOf(element, type[2]);
+  // Buffer views and explicit references likewise produce their own pointer types.
+  if (
+    typeof type === 'object' &&
+    (type[0] === ir.ptrKind || (isArray(type) && typeof type[2] === 'number'))
+  ) {
+    let inner: AnyWgslData | undefined;
+    forEachChild(type, (child) => {
+      if (ir.isType(child)) inner = publicSchema(ctx, child);
+    });
+    if (!inner) return undefined;
+    if (type[0] === ir.ptrKind) {
+      return INTERNAL_createPtr(type[1], inner, type[3] === 'read_write' ? 'read-write' : type[3]);
+    }
+    return arrayOf(inner, type[2] as number);
   }
   return undefined;
 }

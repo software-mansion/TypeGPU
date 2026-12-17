@@ -19,7 +19,7 @@ describe('inverseSqrt', () => {
 
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn foo(a: u32, b: i32) -> f32 {
-        return (inverseSqrt(f32(a)) + inverseSqrt(f32(b)));
+        return inverseSqrt(f32(a)) + inverseSqrt(f32(b));
       }"
     `);
     expect(warnSpy).toHaveBeenCalledTimes(2);
@@ -36,7 +36,7 @@ describe('inverseSqrt', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn:foo
-      - fn:inverseSqrt: Unsupported data types: vec2u. Supported types are: f32, f16, abstractFloat, vec2f, vec3f, vec4f, vec2h, vec3h, vec4h.]
+      - fn:inverseSqrt: no matching overload]
     `);
   });
 });

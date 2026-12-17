@@ -326,9 +326,7 @@ describe('WgslGenerator with console.log', () => {
     expect(createMutableSpy).not.toHaveBeenCalled();
   });
 
-  it('generates logs for a pipeline after describing its helper without a root', ({
-    root,
-  }) => {
+  it('generates logs for a pipeline after describing its helper without a root', ({ root }) => {
     using _ = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const helper = () => {
       'use gpu';
@@ -345,10 +343,12 @@ describe('WgslGenerator with console.log', () => {
     const rootless = linker.output([helper]);
     expect(rootless.logResources).toBeUndefined();
     expect(rootless.declarations).toHaveLength(1);
+    expect(rootless.code).not.toContain('atomicAdd(');
     linker.describe([pipeline]);
     const result = linker.output([pipeline]);
 
     expect(result.logResources?.logIdToMeta.size).toBe(1);
+    expect(result.code).toContain('atomicAdd(');
     expect(result.declarations).not.toContain(rootless.declarations[0]);
   });
 
