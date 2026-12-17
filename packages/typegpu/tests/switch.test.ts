@@ -814,7 +814,6 @@ describe(`switch statement in 'use gpu' functions`, () => {
           {
             return 1;
           }
-          return -1;
         }"
       `);
     });

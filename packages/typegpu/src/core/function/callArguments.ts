@@ -8,7 +8,7 @@ import { logger } from '../../tgpuLogger.ts';
 import { WgslTypeError } from '../../errors.ts';
 import { $comptimeValueOf } from '../../shared/symbols.ts';
 import { NormalState, type ResolutionCtx, type WithComptimeValue } from '../../types.ts';
-import { effectfulBuiltins, IMPLICIT_PTR } from '../../tgsl/gen/facts.ts';
+import { IMPLICIT_PTR } from '../../tgsl/gen/facts.ts';
 import { isBox, type Value } from '../../tgsl/gen/value.ts';
 import type { AnyFn } from './fnTypes.ts';
 
@@ -65,7 +65,7 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     }
   }
   if (callee.sideEffects && typeof callee.lower === 'string') {
-    effectfulBuiltins.add(callee.lower);
+    ctx.fn?.effectfulBuiltins.add(callee.lower);
   }
 
   const converted = args.map((arg) => ctx.toNode(arg));
@@ -99,10 +99,8 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     );
   }
 
-  if (!callee.noComptime && callee.cpu) {
-    const folded = foldOnCpu(ctx, callee.cpu, args, converted, chosen.returnType);
-    if (folded !== undefined) return folded;
-  }
+  const folded = foldOnCpu(ctx, callee, args, converted, chosen.returnType);
+  if (folded !== undefined) return folded;
 
   // An abstract frexp/modf result remains observable by typeOf until it is stored.
   const result = chosen.returnType;
@@ -117,6 +115,22 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
       return copyOf(ctx, first);
     }
     return [ir.constructKind, returnType, converted];
+  }
+  // WGSL chooses the overload from the operands, never from the result's context.
+  // Materialize the signature only after folding: JS-only abstract arithmetic stays abstract.
+  if (typing.isAbstract(result)) {
+    for (let i = 0; i < converted.length; ++i) {
+      const target = chosen.argTypes[i] as ir.TypeNode;
+      if (typing.isAbstract(target)) {
+        converted[i] = convertNode(
+          ctx,
+          converted[i] as ir.ExprNode,
+          typing.concretize(target),
+          true,
+          true,
+        );
+      }
+    }
   }
   return typeof callee.lower === 'string'
     ? [ir.builtinCallKind, returnType, callee.lower, converted]
@@ -151,18 +165,23 @@ export function knownValue(value: Value): { value: unknown } | undefined {
 
 function foldOnCpu(
   ctx: ResolutionCtx,
-  cpu: AnyFn,
+  callee: TypedCallee,
   args: readonly Value[],
   converted: readonly ir.ExprNode[],
   returnType: ir.TypeNode,
 ): Value | undefined {
+  if (callee.noComptime || !callee.cpu) return undefined;
   const known: unknown[] = [];
   for (let i = 0; i < args.length; i++) {
     const node = converted[i] as ir.ExprNode;
     const arg = args[i] as Value;
     if (node[0] === ir.literalKind) {
       if (typeof node[2] === 'bigint') return undefined;
-      known.push(node[2]);
+      known.push(
+        callee.lower !== ir.constructKind && (node[1] === ir.f32 || node[1] === ir.f16)
+          ? castLiteral(node[2], node[1])
+          : node[2],
+      );
     } else if (isBox(arg) && node[0] === ir.constructKind) {
       const k = knownValue(arg);
       if (!k) return undefined;
@@ -174,7 +193,7 @@ function foldOnCpu(
   ctx.pushMode(new NormalState());
   let result: unknown;
   try {
-    result = cpu(...(known as never[]));
+    result = callee.cpu(...(known as never[]));
   } catch (e) {
     if (e instanceof MissingCpuImplError) {
       return undefined;
@@ -184,7 +203,13 @@ function foldOnCpu(
     ctx.popMode('normal');
   }
   if (typeof result === 'number' || typeof result === 'boolean') {
-    return [ir.literalKind, returnType, result];
+    return [
+      ir.literalKind,
+      returnType,
+      typing.isNumericScalar(returnType) && !typing.isAbstract(returnType)
+        ? castLiteral(result, returnType)
+        : result,
+    ];
   }
   return ctx.valueOf(result);
 }

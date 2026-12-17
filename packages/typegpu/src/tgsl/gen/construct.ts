@@ -2,7 +2,7 @@ import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { isMatInstance, isVecInstance } from '../../data/wgslTypes.ts';
 import { getOwnSnippet, type ResolutionCtx } from '../../types.ts';
-import { $ownSnippet } from '../../shared/symbols.ts';
+import { $comptimeValueOf, $ownSnippet } from '../../shared/symbols.ts';
 import { numberLiteral, typedLiteral } from '../generationHelpers.ts';
 import { originOf } from './facts.ts';
 import { box, isBox, type Value } from './value.ts';
@@ -52,7 +52,7 @@ function constructMatrix(type: ir.MatrixTypeNode, columns: readonly unknown[][])
 export function constructKnown(
   ctx: ResolutionCtx,
   value: unknown,
-  type: ir.TypeNode | undefined = ctx.expectedType as ir.TypeNode | undefined,
+  type: ir.TypeNode | undefined = ctx.expectedType,
 ): ir.ExprNode | undefined {
   const own = getOwnSnippet(value);
   if (own !== undefined) {
@@ -125,6 +125,10 @@ export function constructKnown(
  * as the reference anywhere else.
  */
 export class Copy {
+  [$comptimeValueOf]() {
+    return { comptime: false } as const;
+  }
+
   readonly node: ir.ExprNode;
 
   constructor(node: ir.ExprNode) {
@@ -134,6 +138,11 @@ export class Copy {
   get [$ownSnippet](): Value {
     return this.node;
   }
+}
+
+/** Whether `value` is an explicit copy of a reference (see `Copy`) */
+export function isCopy(value: Value): boolean {
+  return isBox(value) && value.value instanceof Copy;
 }
 
 export function copyOf(ctx: ResolutionCtx, node: ir.ExprNode): Value {

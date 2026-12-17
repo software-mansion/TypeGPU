@@ -17,6 +17,7 @@ import {
 } from '../../shared/symbols.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import { isGPUCallable, type ResolutionCtx } from '../../types.ts';
+import { BoundOperator } from '../accessProp.ts';
 import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
 import { MUTATED } from './facts.ts';
 import type { Generator } from './generator.ts';
@@ -62,11 +63,11 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
   const argNodes = node[2];
   const strict = isGPUCallable(callee) ? callee[$gpuCallableStrictSignature] : undefined;
   if (!strict) {
-    return argNodes.map((arg) => g.expression(arg));
+    return g.ordered(argNodes, (arg) => g.expression(arg));
   }
   const ctx = g.ctx;
   const schema = isWgslArray(callee) || isWgslStruct(callee);
-  return argNodes.map((arg, i) => {
+  return g.ordered(argNodes, (arg, i) => {
     const argType = strict.argTypes[i];
     if (argType === undefined) {
       const length = strict.argTypes.length;
@@ -112,14 +113,19 @@ function knownAsArgument(ctx: ResolutionCtx, value: Value, type: ir.TypeNode): V
   return (plain && constructKnown(ctx, known, type)) || value;
 }
 
-export function call(g: Generator, node: tinyest.Call): Value {
-  const calleeValue = g.expression(node[1]);
+export function call(g: Generator, node: tinyest.Call, calleeValue = g.expression(node[1])): Value {
   if (!isBox(calleeValue)) {
     throw new WgslTypeError(`'${stringifyNode(node[1])}' is not a function and cannot be called`);
   }
   const callee = mathToStd.get(calleeValue.value as AnyFn) ?? calleeValue.value;
   if (callee === _ref || callee === unroll) {
     markMutated(g, node[2][0]);
+  }
+  if (callee instanceof BoundOperator) {
+    const receiver: [Value] = [callee.lhs];
+    const args = g.after(receiver, () => callArguments(g, callee, node));
+    const bound = receiver[0] === callee.lhs ? callee : new BoundOperator(callee.key, receiver[0]);
+    return callValue(g, bound, args, node);
   }
   const args = callArguments(g, callee, node);
   return callValue(g, callee, args, node);

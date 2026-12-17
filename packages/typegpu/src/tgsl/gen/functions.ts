@@ -1,6 +1,7 @@
 import { FuncParameterType, NodeTypeCatalog as NODE } from 'tinyest';
 import type * as tinyest from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
+import { deref } from '../accessProp.ts';
 import { RefOperator } from '../../data/ref.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { WgslTypeError } from '../../errors.ts';
@@ -10,12 +11,11 @@ import { AutoStruct, ioAttributesOf } from '../../data/autoStruct.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import type { ResolutionCtx, ResolveFunctionOptions, ShaderStage } from '../../types.ts';
 import { convertNode, knownValue } from '../../core/function/callArguments.ts';
-import { mayHaveSideEffects } from './sideEffects.ts';
 import { isGenericFn } from '../../core/function/tgpuFn.ts';
 import type { Generator } from './generator.ts';
 import { FnScope, IMPLICIT_PTR, originOf } from './facts.ts';
 import { typeName } from './typeName.ts';
-import { Copy } from './construct.ts';
+import { isCopy } from './construct.ts';
 import { box, isBox, undefinedBox, type Value } from './value.ts';
 
 // Work package `gen-fn`: function declarations, parameters, return types, shell-less functions,
@@ -55,7 +55,7 @@ export function generateFunction(ctx: ResolutionCtx, options: ResolveFunctionOpt
       const type = options.argTypes[i];
       if (type === undefined || type === ir.voidType) {
         if (param !== undefined) {
-          omittedParameter(ctx, param, prologue);
+          ctx.gen.withDestination(prologue, () => omittedParameter(ctx, param, prologue));
         }
         continue;
       }
@@ -100,14 +100,21 @@ function parameter(
 
 /** A property of a destructured parameter: a struct member, or a vector component */
 function propertyOf(object: ir.ExprNode, name: string): ir.ExprNode {
+  if (typing.isPtr(object[1])) object = deref(object);
   const type = object[1];
   const struct = typing.structOf(type);
   const memberType = struct && typing.memberType(struct, name);
   if (memberType !== undefined) {
     return [ir.memberKind, memberType, object, name];
   }
-  if (typing.isVector(type) && /^[xyzwrgba]$/.test(name)) {
-    return [ir.swizzleKind, type[1] as ir.TypeNode, object, name];
+  if (
+    typing.isVector(type) &&
+    typing.isValidSwizzle(name) &&
+    [...name].every(
+      (c) => Math.max('xyzw'.indexOf(c), 'rgba'.indexOf(c)) < typing.componentCount(type),
+    )
+  ) {
+    return [ir.swizzleKind, typing.swizzleType(type, name.length), object, name];
   }
   throw new WgslTypeError(`Cannot destructure '${name}' from a value of type ${typeName(type)}`);
 }
@@ -153,7 +160,7 @@ function omittedParameter(
       throw err;
     }
   }
-  if (init === undefined || init[1] === ir.unknownType) {
+  if (init === undefined || init[1] === ir.unknownType || init[1] === ir.voidType) {
     const str = stringifyNode(param.default);
     throw new WgslTypeError(
       `Default value '${str}' of parameter '${name}' is invalid, cannot determine WGSL type of '${str}'\n-----\n- Try using or defining a schema that matches your desired value the most, and wrap the value with it: '${name} = Schema(${str})'\n-----`,
@@ -197,26 +204,50 @@ export function returnValue(
     typeof valueNode === 'object' &&
     valueNode[0] === NODE.objectExpr
   ) {
-    const value = autoReturnValue(g, valueNode, scope.autoOut, out);
+    const value = autoReturnValue(g, valueNode, scope.autoOut);
     scope.returnTypes.push(value[1]);
     return value;
   }
 
-  let value: ir.ExprNode;
-  let copied = false;
+  const ctx = g.ctx;
+  const str = stringifyNode(valueNode);
+  const prevExpected = ctx.expectedType;
+  // A struct or array known at generation time is constructed with the declared type too
+  ctx.expectedType = declared;
+  let result: Value;
+  let value: ir.ExprNode | undefined;
+  try {
+    result = g.expression(valueNode);
+    if (isBox(result) && result.value instanceof RefOperator) {
+      throw new WgslTypeError(`Cannot return '${str}' because it is a d.ref`);
+    }
+    if (!isBox(result) || result.value !== undefined) {
+      value = ctx.toNode(result);
+    }
+  } finally {
+    ctx.expectedType = prevExpected;
+  }
+  if (value === undefined) {
+    scope.returnTypes.push(ir.voidType);
+    return undefined;
+  }
+  const copied = isCopy(result);
+  if (value[1] === ir.voidType && (declared === undefined || declared === ir.voidType)) {
+    // `return voidCall();` is the call followed by `return;`
+    out.push([ir.exprStmtKind, value]);
+    scope.returnTypes.push(ir.voidType);
+    return undefined;
+  }
+  if (typing.isPtr(value[1])) {
+    if (value[0] === ir.unaryKind && value[2] === '&') {
+      // The address of a local: a `d.ref` stored in a `const`, or taken right here
+      throw new WgslTypeError(`Cannot return '${str}' because it is a d.ref`);
+    }
+    // Pointers are returned as the value they point to
+    value = convertNode(ctx, value, typing.derefType(value[1]));
+  }
   if (declared !== undefined) {
-    value = g.typedExpression(valueNode, declared);
-  } else {
-    const result = g.expression(valueNode);
-    if (isBox(result) && result.value === undefined) {
-      scope.returnTypes.push(ir.voidType);
-      return undefined;
-    }
-    copied = isBox(result) && result.value instanceof Copy;
-    value = g.ctx.toNode(result);
-    if (scope.flags(value) & IMPLICIT_PTR && typing.isPtr(value[1])) {
-      value = convertNode(g.ctx, value, typing.derefType(value[1]));
-    }
+    value = convertNode(ctx, value, declared);
   }
 
   const type = value[1];
@@ -225,52 +256,25 @@ export function returnValue(
   // `const identity = (x) => x;` then `identity(arg).x = 1`.
   if (origin === 'argument' && !scope.isEntry && !typing.isScalar(type)) {
     throw new WgslTypeError(
-      `'return ${stringifyNode(valueNode)};' is invalid, cannot return references to arguments. Copy the argument before returning it.`,
+      `'return ${str};' is invalid, cannot return references to arguments. Copy the argument before returning it.`,
     );
   }
+  // A shell copies the returned value. Without one, returning memory the function doesn't own
+  // would make the caller's value an alias of it in JavaScript.
   if (
     declared === undefined &&
-    !copied &&
     !scope.isEntry &&
     !typing.isScalar(type) &&
-    isReference(value) &&
-    !isLocalReference(value)
+    origin !== 'runtime' &&
+    origin !== 'constant' &&
+    origin !== 'local-def'
   ) {
-    const str = stringifyNode(valueNode);
     throw new WgslTypeError(
       `'return ${str};' is invalid, cannot return references.\n-----\nTry 'return ${typeName(type)}(${str});' instead.\n-----`,
     );
   }
   scope.returnTypes.push(type);
   return value;
-}
-
-/** Whether `node` reads memory: a declaration, or a member, element or component of one */
-function isReference(node: ir.ExprNode): boolean {
-  switch (node[0]) {
-    case ir.memberKind:
-    case ir.indexKind:
-      return isReference(node[2]);
-    case ir.swizzleKind:
-      return node[3].length === 1 && isReference(node[2]);
-    default:
-      return ir.isValueDecl(node) && node[0] !== ir.constKind && node[0] !== ir.globalConstKind;
-  }
-}
-
-function isLocalReference(node: ir.ExprNode): boolean {
-  switch (node[0]) {
-    case ir.memberKind:
-    case ir.indexKind:
-    case ir.swizzleKind:
-      return isLocalReference(node[2]);
-    case ir.letKind:
-    case ir.varKind:
-    case ir.constKind:
-      return true;
-    default:
-      return false;
-  }
 }
 
 /**
@@ -347,6 +351,11 @@ export function callShellless(
 /** The scope of an entry function. Without a shell, its outputs are found from its returns. */
 class EntryScope extends FnScope {
   readonly autoOut: AutoStruct | undefined;
+  readonly inputs = new Map<string, () => ir.ExprNode>();
+
+  override lookup(id: string): Value | undefined {
+    return super.lookup(id) ?? this.inputs.get(id)?.();
+  }
 
   constructor(
     returnType: ir.TypeNode | undefined,
@@ -377,7 +386,7 @@ function entryFunction(
 
   return ctx.withFnScope(scope, () => {
     const candidates: ir.ParamDecl[] = [];
-    let propertyOfInput: (key: string) => ir.ExprNode | undefined = () => undefined;
+    let propertyOfInput: (key: string) => ir.ExprNode | undefined = missingInput;
 
     if (options.entryInput) {
       const { dataSchema, positionalArgs } = options.entryInput;
@@ -423,11 +432,13 @@ function entryFunction(
       scope.define(first.name, box(inputRouter(propertyOfInput)));
     } else if (first?.type === FuncParameterType.destructuredObject) {
       for (const { name, alias } of first.props) {
-        const node = propertyOfInput(name);
-        if (node === undefined) {
-          throw new WgslTypeError(`Property '${name}' is not an input of this entry function`);
-        }
-        scope.define(alias, node);
+        scope.inputs.set(alias, () => {
+          const node = propertyOfInput(name);
+          if (node === undefined) {
+            throw new WgslTypeError(`Property '${name}' is not an input of this entry function`);
+          }
+          return node;
+        });
       }
     }
 
@@ -455,16 +466,43 @@ function entryFunction(
     }
 
     const used = referencedParams(body, candidates);
+    const params = candidates.filter((decl) => used.has(decl));
+    const builtins = new Set<string>();
+    for (const param of params) {
+      for (const attr of param[3]) {
+        if (typeof attr === 'object' && attr[0] === ir.builtinKind) {
+          if (builtins.has(attr[1]))
+            throw new WgslTypeError(`Duplicate input builtin '${attr[1]}'`);
+          builtins.add(attr[1]);
+        }
+      }
+    }
+    if (
+      stage === 'vertex' &&
+      !typing
+        .structOf(returnType)?.[2]
+        .some(([, , attrs]) =>
+          attrs.some(
+            (a) => typeof a === 'object' && a[0] === ir.builtinKind && a[1] === 'position',
+          ),
+        )
+    ) {
+      throw new WgslTypeError('A vertex shader must output the position builtin.');
+    }
     return [
       ir.fnKind,
       returnType,
       options.name,
-      candidates.filter((decl) => used.has(decl)),
+      params,
       body,
       stageAttributes(stage, options.workgroupSize),
       returnAttributes,
     ];
   });
+}
+
+function missingInput(): undefined {
+  return undefined;
 }
 
 /**
@@ -537,7 +575,6 @@ export function autoReturnValue(
   g: Generator,
   node: tinyest.ObjectExpression,
   autoOut: AutoStruct,
-  out: ir.StmtNode[],
 ): ir.ExprNode {
   const ctx = g.ctx;
   const props: readonly tinyest.ObjectProperty[] = Array.isArray(node[1])
@@ -545,15 +582,15 @@ export function autoReturnValue(
     : Object.entries(node[1]).map(([key, value]) => [key, value, false] as const);
 
   const values = new Map<string, ir.ExprNode>();
-  const sourceOrder: string[] = [];
   for (const [rawKey, valueNode, computed] of props) {
     const key = computed ? String(knownKey(g, rawKey)) : (rawKey as string);
     let accessed = autoOut.accessProp(key);
     let value: ir.ExprNode;
     if (accessed) {
-      value = g.typedExpression(valueNode, accessed.type);
+      const type = accessed.type;
+      value = g.after(values, () => g.typedExpression(valueNode, type));
     } else {
-      value = ctx.toNode(g.expression(valueNode));
+      value = g.after(values, () => ctx.toNode(g.expression(valueNode)));
       let type = value[1];
       if (scopeFlags(ctx, value) & IMPLICIT_PTR && typing.isPtr(type)) {
         type = typing.derefType(type);
@@ -571,44 +608,15 @@ export function autoReturnValue(
       throw new WgslTypeError(`Duplicate object property key found: '${key}'.`);
     }
     values.set(accessed.prop, value);
-    sourceOrder.push(accessed.prop);
   }
 
-  const memberOrder = autoOut.props.map((p) => p.prop);
+  const memberOrder = autoOut.complete()[2].map(([name]) => name);
   for (const prop of memberOrder) {
     if (!values.has(prop)) {
       throw new WgslTypeError(`Missing property ${prop} in object literal for ${String(autoOut)}`);
     }
   }
-  hoistOutOfOrder(values, sourceOrder, memberOrder, out);
-  return [
-    ir.constructKind,
-    autoOut.node,
-    memberOrder.map((prop) => values.get(prop) as ir.ExprNode),
-  ];
-}
-
-/**
- * Struct construction evaluates in member order (decision 11). Values written in another order
- * that may have side effects are evaluated first, in source order, into `let`s.
- */
-function hoistOutOfOrder(
-  values: Map<string, ir.ExprNode>,
-  sourceOrder: readonly string[],
-  memberOrder: readonly string[],
-  out: ir.StmtNode[],
-): void {
-  if (sourceOrder.every((prop, i) => memberOrder[i] === prop)) {
-    return;
-  }
-  for (const prop of sourceOrder) {
-    const value = values.get(prop) as ir.ExprNode;
-    if (mayHaveSideEffects(value)) {
-      const decl: ir.LetDecl = [ir.letKind, value[1], prop, value];
-      out.push(decl);
-      values.set(prop, decl);
-    }
-  }
+  return [ir.constructKind, autoOut.node, g.inMemberOrder(values, memberOrder)];
 }
 
 function knownKey(g: Generator, keyNode: tinyest.Expression): unknown {

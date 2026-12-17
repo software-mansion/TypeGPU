@@ -492,10 +492,12 @@ describe('render pipeline behavior', () => {
 
       const vertexMain = tgpu.vertexFn({
         out: {
+          position: d.builtin.position,
           foo: d.vec3f,
           bar: d.location(0, d.vec3f),
         },
       })(() => ({
+        position: d.vec4f(),
         foo: d.vec3f(),
         bar: d.vec3f(),
       }));

@@ -9,7 +9,6 @@ import { stringifyNode } from '../shared/tseynit.ts';
 import { safeStringify } from '../shared/stringify.ts';
 import type { ResolutionCtx } from '../types.ts';
 import { IMPLICIT_PTR } from './gen/facts.ts';
-import { mayHaveSideEffects } from './gen/sideEffects.ts';
 import { isBox, type Value } from './gen/value.ts';
 import { constructKnown } from './gen/construct.ts';
 
@@ -127,7 +126,7 @@ function argumentTypeOf(
 
   const type = node[1];
   if (type === ir.voidType) {
-    if (mayHaveSideEffects(node)) {
+    if (ctx.gen.mayHaveSideEffects(node)) {
       throw new Error(
         `Cannot pass '${describe() ?? 'a call'}' as a parameter, it would be omitted, and it might contain side effects.`,
       );

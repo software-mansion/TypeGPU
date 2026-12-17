@@ -3,7 +3,7 @@ import * as ir from '../../wgsir/index.ts';
 import { forEachChild } from '../../wgsir/meta.ts';
 import { checkEnable, createFlattenState, type Target } from '../../wgsir/flatten/shared.ts';
 import { wgslPrinter, wgslTarget } from '../../wgsir/flatten/wgsl.ts';
-import { moduleBindings } from '../../tgsl/gen/moduleResources.ts';
+import { moduleBindings, reachableResources } from '../../tgsl/gen/moduleResources.ts';
 import { rawTemplate } from '../../tgsl/gen/raw.ts';
 import { onModule } from './moduleHook.ts';
 import type { ProbeSets } from './probe.ts';
@@ -323,29 +323,9 @@ class LinkerImpl implements TgpuLinker {
 
   /** Follow only reachable variables. A folded expression can report unused bindings. */
   #groups(roots: Iterable<ir.RootNode>, fixed: Set<FixedBindingConfig>): ModuleGroups {
-    const layouts = new Set<TgpuBindGroupLayout>();
-    const stack: ir.Node[] = [...roots];
-    const seen = new Set<ir.Node>();
-    let catchall = false;
-    while (stack.length) {
-      const node = stack.pop() as ir.Node;
-      if (typeof node === 'number' || seen.has(node)) continue;
-      seen.add(node);
-      if (node[0] === ir.globalVarKind) {
-        const effects = this.#effects.get(node);
-        for (const layout of effects?.get(layoutUseProbe) ?? []) layouts.add(layout);
-        for (const { binding } of effects?.get(bindingUseProbe) ?? []) {
-          fixed.add(binding);
-          catchall = true;
-        }
-      }
-      forEachChild(node, (child) => stack.push(child));
-      if (ir.isRoot(node)) {
-        for (const extra of this.#effects.get(node)?.get(explicitRootProbe) ?? [])
-          stack.push(extra);
-      }
-    }
-    return { layouts, catchall };
+    const reachable = reachableResources(roots, (node) => this.#effects.get(node));
+    for (const binding of reachable.fixed) fixed.add(binding);
+    return { layouts: reachable.layouts, catchall: reachable.fixed.size > 0 };
   }
 
   describe(input: readonly ResolvableObject[], request?: LinkerRequest): LinkDescription {

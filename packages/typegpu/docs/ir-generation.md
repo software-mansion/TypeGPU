@@ -30,9 +30,15 @@ A node carries its type and nothing else. Facts that a node can't carry are kept
 | An explicit copy, an alias, a borrowed parameter | bits on the binding (`OWNS_COPY`, `ALIAS`, `BORROWED`) |
 | A pointer used as its pointee | `IMPLICIT_PTR` on the binding, passed to the typing functions as an argument |
 | Written after its declaration | `MUTATED` on the binding |
-| Possible side effects | asked where an expression is omitted, duplicated or reordered (`mayHaveSideEffects` in `tgsl/gen/sideEffects.ts`, kept apart so the kind table stays off the call path): std builtins by their effect bit, user functions and raw code count as effectful, references stop the walk |
+| Possible side effects | asked where an expression is omitted, duplicated or reordered (`mayHaveSideEffects` in `tgsl/gen/sideEffects.ts`, kept apart so the kind table stays off the call path): std builtins by their effect bit recorded on the current function scope, user functions and raw code count as effectful, references stop the walk |
 
 JavaScript `let` is a `var` local from the start, `const` a `let`. No node is patched after it was built, except inside the function still being generated.
+
+## Evaluation order
+
+WGSL constructs a struct in member order. If this differs from source order and a member may have side effects, evaluate the source prefix through the last such member into local `let`s. Include reads, since a later call can change their values. Use the same rule for automatic entry outputs. If a nested operand needs temporaries, capture preceding operands of the enclosing expression before those temporaries, working out to the enclosing statement. Literals need no capture.
+
+The destination is immediately before the current statement in its block, or before the current default binding in its function prologue. A temporary may only move there if its inputs are in scope and evaluation happens exactly once there. Reject a required hoist in repeated loop tests or updates, runtime short-circuit operands and ternary arms, and across an address evaluation that cannot safely be saved as a value. A branch selected at generation time inherits its enclosing destination. A called function always starts with its own destination and no expected type.
 
 ## Types
 
@@ -79,11 +85,14 @@ Memoized generation is a pure function of its inputs plus recorded effects. An e
 | Provider name or first path to an anonymous external | effect | `externalHintProbe`, a hint for this module only |
 | Schema whose node was read | effect | `schemaReadProbe`, `ctx.resolveType` |
 | Slot values | key | `ctx.unwrap`, `ctx.readSlot` |
+| Shader stage | key | `shaderStageSlot` (stage queries and log generation) |
 | Target language | key | `targetLanguageSlot` (`std.getTargetShaderLanguage`) |
 | Enabled extensions | key | `extensionsSlot` (`std.extensionEnabled`) |
 | Extension observed to be disabled | effect | `disabledExtensionProbe`, checked per WGSL output |
 | Varying locations | key | `varyingLocationsSlot` (vertex and fragment functions) |
 | Log generator | key | `logGeneratorSlot` (an item with a log use) |
+
+Each function gets a fresh scope, including bindings, return facts, control flow and the builtin effect names its descriptors report. These facts and its statement destination never enter the memo key. Expected types are local to the conversion that requests them. Function generation restores the caller's context even on failure. Execution mode selects generation or CPU evaluation, and does not specialize shader code.
 
 The table is in code in `core/resolve/effects.ts`. Recursion is detected on items whose generation is in progress, never on what's cached.
 
@@ -97,7 +106,7 @@ The table is in code in `core/resolve/effects.ts`. Recursion is detected on item
 
 - **roots**: the nodes of the items that are declarations, in order, then explicit roots.
 - **directives**: `enable` for each extension in the options, then directives raw snippets asked for. Enables that content needs are derived by the flattener.
-- **bindings**: `Module.bindings` maps each layout's shared `@group` node (`groupOf(layout)` in `tgsl/gen/resources.ts`) to the layout's `$idx` or the next free index. A layout's `@binding` carries the entry's index, which belongs to the layout. Fixed resources share one catch-all `@group` node and get `@binding` nodes without an index, numbered per module.
+- **bindings**: `Module.bindings` maps each layout's shared `@group` node (`groupOf(layout)` in `tgsl/gen/resources.ts`) to the layout's `$idx` or the next free index. A layout's `@binding` carries the entry's index, which belongs to the layout. Fixed resources share one catch-all `@group` node and get `@binding` nodes without an index, numbered per module. Only the global variables reachable from the roots count (`reachableResources` in `tgsl/gen/moduleResources.ts`, shared with the linker): a use is reported when a resource is generated, also inside an expression that is folded away afterwards (`[u1.$, u2.$][1]`). The same holds for layouts and the immediate.
 
 `tgpu.resolve` and pipelines generate a module and flatten it with a fresh `FlattenState`. A linker keeps one state and one memo, and commits per request (`wgsir/flatten/state.ts`). Tests validate every generated module with `assertValidModule` through `INTERNAL_setModuleHook`, which `typegpu-testing-utility` sets on import, so the validator stays off the production bundle.
 

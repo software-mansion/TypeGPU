@@ -264,6 +264,60 @@ rule(
   call + 'fn f(){get(2);}',
 );
 
+rule(
+  'materialization',
+  'fn f(a:vec2f){_=a[1i];}',
+  'fn f(a:vec2f){_=a[1];}',
+  'fn f(a:vec2f){_=a[0];}',
+);
+rule(
+  'materialization',
+  'const a=array<i32,2>(1,2);',
+  'const a=array<i32,2>(1i,2i);',
+  'const a=array<i32,2>(1i,3i);',
+);
+rule(
+  'materialization',
+  'const a=array<f32,1>(0.5);',
+  'const a=array<f32,1>(0.5f);',
+  'const a=array<f32,1>(0.25f);',
+);
+rule(
+  'materialization',
+  'fn f()->f32{return -1;}',
+  'fn f()->f32{return -1f;}',
+  'fn f()->f32{return -2f;}',
+);
+rule(
+  'materialization',
+  'fn f(){var v=vec3f();v.xy+=2;}',
+  'fn f(){var v=vec3f();v.xy+=2f;}',
+  'fn f(){var v=vec3f();v.xy+=3f;}',
+);
+rule('materialization', 'fn f(){var x=2;}', 'fn f(){var x=2i;}', 'fn f(){var x=2u;}');
+rule(
+  'materialization',
+  'fn f(){let v=vec2u(1,2);}',
+  'fn f(){let v=vec2u(1u,2u);}',
+  'fn f(){let v=vec2u(1u,3u);}',
+);
+rule(
+  'materialization',
+  call + 'fn f(){_=get(1);}',
+  call + 'fn f(){_=get(1i);}',
+  call + 'fn f(){_=get(2i);}',
+);
+const gamma = 'const gamma=2.2;fn f()->f32{return ';
+rule('materialization', gamma + '1f/gamma;}', gamma + '1f/f32(gamma);}', gamma + '1.0/gamma;}');
+reject(gamma + '1f/gamma;}', gamma + 'f32(1.0/gamma);}');
+reject('fn f()->f32{return -0;}', 'fn f()->f32{return -0f;}');
+reject('const x=1;', 'const x=1i;');
+reject('const x=vec2f(0.1);', 'const x=vec2f(0.1f);');
+reject('const x=vec2f(16777217);', 'const x=vec2f(16777217f);');
+reject('fn f(a:vec2f){_=a[0i];}', 'fn f(a:vec2f){_=a[0u];}');
+reject('fn f(){_=unknown(1);}', 'fn f(){_=unknown(1i);}');
+reject('const a=0.4;const b=0.02;const x=a+b;', 'const a=0.4;const b=0.02;const x=f32(a)+f32(b);');
+
 reject('const x:i32=1;', 'const x=1;');
 reject('const x:f32=1.0;', 'const x=1.0;');
 reject('fn f(){let x:f32=unknown();}', 'fn f(){let x=unknown();}');

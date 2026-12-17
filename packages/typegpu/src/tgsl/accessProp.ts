@@ -6,24 +6,32 @@ import { RefOperator } from '../data/ref.ts';
 import { isMatInstance, isVecInstance } from '../data/wgslTypes.ts';
 import { argumentType } from '../core/function/callArguments.ts';
 import { getName, isNamable, setName } from '../shared/meta.ts';
-import { $gpuCallable, $comptimeValueOf } from '../shared/symbols.ts';
+import { $comptimeValueOf, $gpuCallable } from '../shared/symbols.ts';
 import { infixOperators } from '../data/assignInfixOperators.ts';
-import { getOwnSnippet, runtimeOnly, type GPUCallable, type ResolutionCtx } from '../types.ts';
+import { getOwnSnippet, runtimeOnly, type ResolutionCtx } from '../types.ts';
+import { Copy, copyOf } from './gen/construct.ts';
 import { originOf } from './gen/facts.ts';
 import { box, isBox, type Value } from './gen/value.ts';
 import { typedLiteral } from './generationHelpers.ts';
 
 /** `v.add` and the like: the operator with `v` bound as its left-hand side */
-function boundOperator(name: string, lhs: Value): Value | undefined {
-  if (!Object.hasOwn(infixOperators, name)) return undefined;
-  const operator = infixOperators[name as keyof typeof infixOperators];
-  return box({
-    [$gpuCallable](ctx: ResolutionCtx, args: readonly Value[]): Value {
-      return operator[$gpuCallable](ctx, [lhs, ...args]);
-    },
-    [$comptimeValueOf]: runtimeOnly,
-    toString: () => String(operator),
-  } as GPUCallable);
+export class BoundOperator {
+  readonly lhs: Value;
+  readonly key: keyof typeof infixOperators;
+  readonly [$comptimeValueOf] = runtimeOnly;
+
+  constructor(name: keyof typeof infixOperators, lhs: Value) {
+    this.key = name;
+    this.lhs = lhs;
+  }
+
+  [$gpuCallable](ctx: ResolutionCtx, args: readonly Value[]): Value {
+    return infixOperators[this.key][$gpuCallable](ctx, [this.lhs, ...args]);
+  }
+
+  toString() {
+    return String(infixOperators[this.key]);
+  }
 }
 
 /** `*node`, collapsing `*&x` into `x`. `node` is typed as a pointer. */
@@ -99,6 +107,10 @@ function jsProp(ctx: ResolutionCtx, target: unknown, propName: string): Value | 
  */
 export function accessProp(ctx: ResolutionCtx, target: Value, propName: string): Value | undefined {
   if (isBox(target)) {
+    if (target.value instanceof Copy) {
+      const member = accessProp(ctx, target.value.node, propName);
+      return member && !isBox(member) && !typing.isScalar(member[1]) ? copyOf(ctx, member) : member;
+    }
     return jsProp(ctx, target.value, propName);
   }
 
@@ -110,8 +122,9 @@ export function accessProp(ctx: ResolutionCtx, target: Value, propName: string):
   const node = type === target[1] ? target : deref(target);
 
   if (typing.isVector(type) || typing.isMatrix(type)) {
-    const operator = boundOperator(propName, node);
-    if (operator) return operator;
+    if (Object.hasOwn(infixOperators, propName)) {
+      return box(new BoundOperator(propName as keyof typeof infixOperators, node));
+    }
   }
 
   if (typing.isArray(type) && propName === 'length') {
