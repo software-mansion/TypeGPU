@@ -343,6 +343,7 @@ export function legacyTagCompatible(src: TypeNode, dest: TypeNode): boolean {
   );
 }
 
+/** The result of `convertTo` and `bestConversion`. */
 export interface BestConversion {
   /** Index of the winning candidate. */
   readonly candidateIndex: number;
@@ -528,6 +529,7 @@ export interface Signature {
   readonly returnType: TypeNode;
 }
 
+/** Thrown when no overload accepts the argument types. */
 export class SignatureError extends Error {}
 
 /** The common component of two components, without implicit conversions. */
@@ -664,6 +666,7 @@ export function bitShiftSignature(lhs: TypeNode, rhs: TypeNode): Signature {
   return { argTypes: [lhsUnified, rhsUnified], returnType: lhsUnified };
 }
 
+/** Unary operators with a value result (`&` needs an address space, see `pointerTo`). */
 export type UnaryOperator = '-' | '!' | '~' | '*';
 
 /** A WGSL unary operator (`&` is `pointerTo`, since the address space isn't part of a value). */
@@ -684,6 +687,7 @@ export function unarySignature(op: UnaryOperator, operand: TypeNode): Signature 
   return { argTypes: [operand], returnType: operand };
 }
 
+/** WGSL binary operators. */
 export type BinaryOperator =
   | '+'
   | '-'
