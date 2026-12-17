@@ -55,3 +55,37 @@ it('reserves names declared by a GLSL template', () => {
   });
   expect(desc.roots[0]?.name).not.toBe('helper');
 });
+
+it('prints a function lowered for GLSL once, when two requests reach it', ({ gl }) => {
+  const root = initWithGL({ gl });
+  const texture = root.createTexture({ size: [2, 2], format: 'rgba8unorm' }).$usage('sampled');
+  const view = texture.createView().$name('tex');
+  const sampler = root.createSampler({ magFilter: 'linear' });
+  // Sampling drops the sampler argument and flips the coordinates: the helper is copied
+  const sampleAt = tgpu.fn([d.vec2f], d.vec4f)((uv) => std.textureSample(view.$, sampler.$, uv));
+  const a = tgpu.fn([], d.vec4f)(() => sampleAt(d.vec2f(0.5)));
+  const b = tgpu.fn([], d.vec4f)(() => sampleAt(d.vec2f(0.25)));
+  const linker = unstable_linker(glLinkOptions());
+  linker.describe([a]);
+  linker.describe([b]);
+  const code = linker.output([a, b]).code;
+  expect(code.match(/vec4 sampleAt\(/g)).toHaveLength(1);
+  expect(code).toBe(tgpu.resolve([a, b], glOptions()));
+});
+
+it('links a raw WGSL function as GLSL', () => {
+  const add = tgpu.fn([d.f32, d.f32], d.f32)('(a: f32, b: f32) -> f32 { return a + b; }');
+  const twice = tgpu.fn([d.f32], d.f32)((x) => add(x, x));
+  const linker = unstable_linker(glLinkOptions());
+  linker.describe([twice]);
+  expect(linker.output([twice]).code).toBe(tgpu.resolve([twice], glOptions()));
+  expect(tgpu.resolve([twice], glOptions())).toMatchInlineSnapshot(`
+    "float add(float a, float b) {
+      return a + b;
+    }
+
+    float twice(float x) {
+      return add(x, x);
+    }"
+  `);
+});
