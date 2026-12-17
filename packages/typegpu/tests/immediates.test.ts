@@ -102,7 +102,9 @@ describe('tgpu.immediateVar', () => {
       const second = tgpu['~unstable'].immediateVar(d.f32);
       const fn1 = tgpu.fn([], d.f32)(() => first.$ + second.$);
 
-      expect(() => tgpu.resolve([fn1])).toThrowErrorMatchingInlineSnapshot(`[Error: Cannot use both immediate variables 'first' and 'second' in a single shader. At most one immediate variable is allowed per resolution.]`);
+      expect(() => tgpu.resolve([fn1])).toThrowErrorMatchingInlineSnapshot(
+        `[Error: Cannot use both immediate variables 'first' and 'second' in a single shader. At most one immediate variable is allowed per resolution.]`,
+      );
     });
 
     it('allows multiple immediates when comptime prunes all but one', () => {
