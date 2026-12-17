@@ -155,3 +155,13 @@ What is different from v1's port (`reports/port-rules.md`):
 - All worktrees share one git repository, so an agent merges another package's branch when it needs that work. Milestones others wait for are commits whose message starts with `GATE:`. In v1 each package saw the others only after the orchestrator merged, and the gate packages blocked everyone for hours.
 - Snapshots are not the acceptance test. A test file is accepted when its captured shaders are equivalent to the baseline corpus and Naga accepts what it accepted before. Only then are its snapshots updated.
 - A list of what must not come back (wrapper objects, strings during generation, formatting flags, typing on schemas, state outside the context, hand-written walks) is in every brief. In v1 each of these arrived through a package that had no reason not to.
+
+## Step 3b, the parser
+
+Merged as `795811fdb` (`reports/parser.md`). `gen-raw` started on the freed slot.
+
+- All 2,164 corpus shaders that Naga accepts parse, validate, print, pass Naga again and reparse to an equal graph. 15,000 random programs do the same, also through `lowerRaw`.
+- It costs the default resolve path 0 bytes, and all 358 tree-shake cases are unchanged. The parser alone is 10.4 to 10.6 kB brotli. Parsing 255 functions takes about 3.1 ms.
+- The parser found things the spec had missed, before the generator depends on them: attributes on blocks and switch bodies, symbolic buffer sizes, a `subgroup_size` attribute, a type for unresolved external names, float literals that round twice when they go through a JavaScript number.
+- Hurdle: the strict equivalence checker passes only 78.9% of round trips. All 457 differences are places where the IR has one representation for two spellings (explicit or inferred annotation, `@workgroup_size(8)` or `(8, 1, 1)`, numeric spelling). The checker treats syntax as significant. The plan said "equivalence check" as if one tool settles it. It takes the strict result plus a classification of every difference plus the compiler.
+- v1 wrote the parser last and found eight IR gaps with it after every producer existed. Here the same kind of gaps cost a few optional tuple slots.
