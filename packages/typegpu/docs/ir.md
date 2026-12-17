@@ -190,7 +190,35 @@ A source reference doesn't need a slot. A trailing slot would cost memory on eve
 - **Expression statements.** A call to a function that returns nothing, a user function without `@must_use`, or an atomic read-modify-write builtin prints bare (`atomicAdd(&x, 1u);`). Everything else prints as `_ = e;`.
 - **Negative literals.** The smallest i32 prints as `i32(-2147483648)` and the smallest AbstractInt as `(-9223372036854775807 - 1)`, since the positive half of either is out of range. A minus in front of a negative operand gets parentheses (`-(-5i)`, `x - -5i` keeps its space).
 - **Bindings.** `Module.bindings` needs an entry for every distinct `@group` and `@binding` node without an index. Sharing one node per group is allowed but not required, and an index written into the node wins over the table.
-- **Types that can't be spelled** (`__frexp_result_f32`, abstract types) are never printed. The flattener throws, naming the source reference, when one would have to be.
+- **Types that can't be spelled** (`__frexp_result_f32`, abstract types) are never printed. A `let` or `var` whose type can't be spelled is left to inference (`let r = frexp(1.0);` gives the concrete `__frexp_result_f32`); that the inferred type is the declared one is up to typing. Anywhere else the flattener throws, naming the source reference. Whether a declaration needs a type annotation uses `typesEqual` from `typing.ts`, so the printer and typing can't disagree on what's the same type.
+- **Expression statements without a value** print bare whatever the expression is (a raw `proc()` too), since `_ = e;` needs a value.
+
+#### Discovery is per declaration
+
+Each declaration is walked on its own. Local declarations (parameters, `let`, `var`, `const`) are walked once per declaration that reaches them, not once per flattening, so a node two functions share (a parameter, a `let` and its initializer, any expression) counts for both: its global references, enables and fixed identifiers belong to each function. The local names of a function avoid the names of exactly those globals, so a shared `let value = rate;` can't be captured by a local `rate` in the second function. The random modules share `let`s and parameters between functions, and put a local named like a referenced global (with another type) in front of shared ones, so a capture is a Naga error. They also check every record against a separate walk.
+
+#### Records and what a linker can rely on
+
+Every declaration a flattening emits comes back as `{ node, name, code, deps, enables }`.
+
+- `deps` is every declaration the node reaches without passing through another declaration: references, calls, struct types in any type position, attributes (`@size(N)`, `@workgroup_size(n)`), array counts, override initializers, raw holes and `use`. It lists them in the order the node holds them (tuple order, the order of `forEachChild`: source order, except that a function's attributes come after its body), each once, never the declaration itself. Then come declarations that earlier flattenings into the same state generated a name for and that raw text spells. Nothing else. Declarations emitted by earlier flattenings are included, so a linker record links to the earlier record.
+- `use` is the only way to make a dependency that nothing spells (a raw prelude that declares `n`, read through an external `n`). The generator emits `use` for those. An identifier that raw text spells is only matched to a declaration when an earlier flattening generated that name; a generator never relies on that for declarations of the same flattening.
+- Raw text is scanned conservatively, so a raw local that happens to be spelled like an earlier generated name adds that declaration to `deps`. That only costs emitting it.
+- The linker takes the closure of a record over `deps` to know what a root needs, and orders the closure dependencies first, `deps` order breaking ties. `enables` per record is what that record's code needs, so a closure's enables are the union over it.
+
+#### Transactions
+
+A flattening opens a layer on the state, stages everything there and commits at the end. A flattening that throws commits nothing, so the state is as it was. A layer commits only if its parent didn't change since the layer was opened: a flattening started from inside a printer callback into the state that is being printed into commits first, and the outer one then throws instead of committing a second copy of a name. A layer whose parent was committed can't commit. A later flattening into a committed state prints nothing that was printed before and renames nothing.
+
+A `diagnostic` directive sets one rule to one severity per state. A second severity for the same rule throws before anything is committed, also across flattenings.
+
+#### Lexical boundaries
+
+Raw text is lexed with the one WGSL tokenizer (`tokenize.ts`), for identifiers to reserve and for comment boundaries. Where the printer joins pieces of code, these rules keep the joint from changing what WGSL reads:
+
+- **Template lists.** WGSL reads an identifier followed by `<` as a template list when a `>` follows at the same nesting level before `;`, `{`, `:`, `&&`, `||`, `=` or a closing bracket. A comma doesn't stop it. So an expression that leaves a `<` open (a `<` comparison, `&&` or `||` with one on the right, raw text that isn't obviously one primary expression) is parenthesized in a comma separated list unless it's the last item, and the right side of `<` is parenthesized when it's a `>>`. Inside a template list (an array count), only primary, unary, multiplicative, additive and bitwise forms stay bare: a shift or comparison could close or open a list, and `&&` or `||` would end it.
+- **Holes.** A raw hole that isn't a primary expression is parenthesized, so nothing in it joins the text around it (`0.0-(-2f)`, not `0.0--2f`). Holes replace identifier tokens, so the text around them already separates them.
+- **Comments.** A comment node is split at every WGSL line break (`\n`, `\r\n`, `\r`, `\v`, `\f`, U+0085, U+2028, U+2029), each line its own `//` comment. Raw expression text that ends in a line comment gets a line break after it. Raw text that ends inside a block comment throws: it would swallow the code after it. Raw text is lexed as one piece with holes as separators, so a block comment around a hole is fine.
 
 ### Parsing WGSL
 
