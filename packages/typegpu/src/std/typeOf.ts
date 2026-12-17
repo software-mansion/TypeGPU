@@ -1,6 +1,6 @@
 import type { AnyData } from '../data/dataTypes.ts';
 import { isMatInstance, isVecInstance, WORKAROUND_getSchema } from '../data/wgslTypes.ts';
-import { box, isBox, undefinedBox } from '../tgsl/gen/value.ts';
+import { box, isBox, undefinedBox, type Value } from '../tgsl/gen/value.ts';
 import * as ir from '../wgsir/index.ts';
 import { publicSchema } from './reflection.ts';
 import { AtomicCompareExchangeResults } from './atomic.ts';
@@ -50,7 +50,7 @@ export const typeOf = ((): TypeOf => {
   setName(impl, 'typeOf');
   impl.toString = () => 'typeOf';
   impl[$gpuCallable] = (ctx, args) => {
-    let [arg] = args;
+    let arg: Value | undefined = args[0];
     if (!arg || args.length > 1) {
       throw new Error(`std.typeOf() expects exactly one argument, got ${args.length}`);
     }
