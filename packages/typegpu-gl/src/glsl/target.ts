@@ -203,9 +203,11 @@ function stageResult(
 ): FlattenResult {
   const selected = stageDeclarations(declarations, info, stage).map((d): FlattenedDeclaration => {
     const variable = info.io.get(d.node as ir.GlobalVarDecl);
-    return variable && d.name !== undefined
-      ? { ...d, code: ioDeclaration(variable, d.name, stage, typeContext(module, d.node)) }
-      : d;
+    if (variable && d.name !== undefined) {
+      return { ...d, code: ioDeclaration(variable, d.name, stage, typeContext(module, d.node)) };
+    }
+    // The printer declares the entry function as `main`
+    return info.entries.has(d.node as ir.FnDecl) ? { ...d, name: 'main' } : d;
   });
   return { code: join(selected), directives: [], declarations: selected };
 }
@@ -265,9 +267,10 @@ export function createGlslProgram(module: ir.Module, state: FlattenState): GlslP
 /**
  * **NOTE: This is an unstable API and may change in the future.**
  *
- * A GLSL ES 3.00 target. Without a stage, it prints the whole module (one entry function at
- * most, as `main`). With a stage, it flattens every entry function of the module at once, so that
- * both stages agree on names, and prints what that stage needs.
+ * A GLSL ES 3.00 target. Without a stage, it prints the module without its entry functions (and
+ * their inputs and outputs), since only a stage declares one, as `main`. With a stage, it
+ * flattens every entry function of the module at once, so that both stages agree on names, and
+ * prints what that stage needs.
  */
 export function glslTarget(stage?: GlslStage): Target {
   return {
@@ -275,20 +278,13 @@ export function glslTarget(stage?: GlslStage): Target {
     flatten(module, state) {
       const { lowered, result } = flattenProgram(module, state);
       if (stage === undefined) {
-        if (lowered.info.entries.size > 1) {
-          throw new Error(
-            'A GLSL source has one entry function. Use dualGlOptions() to generate a vertex and a fragment stage.',
-          );
-        }
-        const [entryStage] = lowered.info.entries.values();
+        // No stage is emitted, so neither are entry functions and their inputs and outputs
+        const { entries, io } = lowered.info;
+        const declarations = result.declarations.filter(
+          (d) => !entries.has(d.node as ir.FnDecl) && !io.has(d.node as ir.GlobalVarDecl),
+        );
         return originalRecords(
-          entryStage === 'vertex' || entryStage === 'fragment'
-            ? stageResult(result.declarations, lowered.info, entryStage, lowered.module)
-            : {
-                code: join(result.declarations),
-                directives: [],
-                declarations: result.declarations,
-              },
+          { code: join(declarations), directives: [], declarations },
           lowered.origins,
         );
       }

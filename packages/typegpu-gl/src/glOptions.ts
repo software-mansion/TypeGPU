@@ -1,6 +1,9 @@
 import { glslTarget } from './glsl/target.ts';
 
-/** Resolution options that generate GLSL ES 3.00: the whole module, with one entry function at most. */
+/**
+ * Resolution options that generate GLSL ES 3.00: the module without its entry functions, which only
+ * a stage declares (see `dualGlOptions`).
+ */
 export function glOptions() {
   return { unstable_target: glslTarget() };
 }

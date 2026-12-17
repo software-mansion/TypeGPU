@@ -1008,8 +1008,9 @@ export function glslNaming(reserved: ReadonlySet<string> = new Set()): NamingRul
 /** The GLSL printer, for a module lowered by the GLSL passes (see `target.ts`) */
 export function glslPrinter(info: GlslModuleInfo): Printer {
   return {
-    // `main` is the entry function's
-    rules: glslNaming(info.entries.size > 0 ? new Set(['main']) : undefined),
+    // `main` is the entry function's, even in a module without one (so that a helper keeps its
+    // name when the module gains one)
+    rules: glslNaming(new Set(['main'])),
     declaration(node, ctx) {
       switch (node[0]) {
         case ir.fnKind:

@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest';
-import { tgpu, d, std } from 'typegpu';
-import { dualGlOptions, glOptions } from '@typegpu/gl';
+import { tgpu, d, std, unstable_linker } from 'typegpu';
+import { dualGlOptions, glLinkOptions, glOptions } from '@typegpu/gl';
 import { it } from './utils/extendedTest.ts';
 
 describe('GlslGenerator - resolveWithContext declarations', () => {
@@ -108,7 +108,7 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
         {
           "code": "float main_1() {
         counter += 1u;
-        return ((seed * scale) + offsets[1]);
+        return seed * scale + offsets[1];
       }",
           "name": "main_1",
         },
@@ -133,14 +133,15 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
 
     const { declarations } = tgpu.resolveWithContext([shade], glOptions());
 
+    // The IR declares the flip helper before the flip uniform (both come before their first use)
     expect(declarations.map((decl) => decl.name)).toEqual([
       'albedo',
-      'albedo_flipY',
       'flipYConditionally',
+      'albedo_flipY',
       'tint',
       'shade',
     ]);
-    expect(declarations.slice(0, 2)).toMatchInlineSnapshot(`
+    expect([declarations[0], declarations[2]]).toMatchInlineSnapshot(`
       [
         {
           "code": "uniform sampler2D albedo;",
@@ -190,12 +191,8 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
         },
         {
           "code": "void main() {
-        vec2 position = _in_position;
-        {
-          gl_Position = vec4(position, 0.0, 1.0);
-          vary_uv = position;
-          return;
-        }
+        gl_Position = vec4(_in_position, 0.0, 1.0);
+        vary_uv = _in_position;
       }",
           "name": "main",
         },
@@ -203,6 +200,10 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
     `);
     expect(fragmentResult.declarations).toMatchInlineSnapshot(`
       [
+        {
+          "code": "in vec2 vary_uv;",
+          "name": "vary_uv",
+        },
         {
           "code": "layout(location=0) out vec4 _fragColor;",
           "name": "_fragColor",
@@ -214,13 +215,9 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
           "name": "fragment_Input",
         },
         {
-          "code": "in vec2 vary_uv;",
-          "name": "vary_uv",
-        },
-        {
           "code": "void main() {
-        fragment_Input _arg_0 = fragment_Input(vary_uv);
-        _fragColor = vec4(_arg_0.uv, 0.0, 1.0);
+        fragment_Input input_1 = fragment_Input(vary_uv);
+        _fragColor = vec4(input_1.uv, 0.0, 1.0);
       }",
           "name": "main",
         },
@@ -251,10 +248,7 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
         },
         {
           "code": "void main() {
-        {
-          vary_color = vec4(1);
-          return;
-        }
+        vary_color = vec4(1);
       }",
           "name": "main",
         },
@@ -293,19 +287,13 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
 
     const { declarations } = tgpu.resolveWithContext([vertex], glOptions());
 
-    expect(declarations).toMatchInlineSnapshot(`
-      [
-        {
-          "code": "struct vertex_Output {
-        vec4 pos;
-      };",
-          "name": "vertex_Output",
-        },
-      ]
-    `);
+    // On main, the output struct the string referenced was declared while generating the entry
+    // function. The IR turns the entry's output into variables first, so nothing uses it any more.
+    expect(declarations).toMatchInlineSnapshot(`[]`);
   });
 
-  it('reports only newly emitted declarations when sharing a namespace', () => {
+  // ir-v2 has no namespaces (1ef839a1c): a linker shares names and memoization between requests.
+  it('reports only newly emitted declarations when sharing a linker', () => {
     const Boid = d.struct({
       pos: d.vec3f,
     });
@@ -313,14 +301,14 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
     const getX = tgpu.fn([Boid], d.f32)((boid) => boid.pos.x);
     const getY = tgpu.fn([Boid], d.f32)((boid) => boid.pos.y);
 
-    const names = tgpu['~unstable'].namespace();
+    const linker = unstable_linker(glLinkOptions());
 
-    const first = tgpu.resolveWithContext([getX], { ...glOptions(), names });
-    const second = tgpu.resolveWithContext([getY], { ...glOptions(), names });
+    const first = linker.describe([getX]);
+    const second = linker.describe([getY]);
 
-    expect(first.declarations.map((decl) => decl.name)).toEqual(['Boid', 'getX']);
-    // Boid is memoized in the namespace, so it is neither re-emitted nor re-reported.
-    expect(second.declarations).toMatchInlineSnapshot(`
+    expect(first.fresh.map((decl) => decl.name)).toEqual(['Boid', 'getX']);
+    // Boid was named by the first request, so it is neither re-emitted nor re-reported.
+    expect(second.fresh.map(({ name, code }) => ({ name, code }))).toMatchInlineSnapshot(`
       [
         {
           "code": "float getY(Boid boid) {
@@ -332,7 +320,10 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
     `);
   });
 
-  describe('resolving shader stages in a shared namespace', () => {
+  // main threw when a second stage was resolved in a namespace that had already emitted the other
+  // one, since that stage would leave out what the namespace memoized. ir-v2 has no namespaces,
+  // and a linker has one target, so stages are always resolved apart, each with what it needs.
+  describe('resolving shader stages one after the other', () => {
     const vertex = tgpu.vertexFn({ out: { pos: d.builtin.position } })(() => {
       'use gpu';
       return { pos: d.vec4f() };
@@ -343,57 +334,19 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
       return d.vec4f(1);
     });
 
-    it('throws when the fragment stage follows the vertex stage', () => {
+    it('gives each stage every declaration it needs, in either order', () => {
       const options = dualGlOptions();
-      const names = tgpu['~unstable'].namespace();
+      const vertexFirst = tgpu.resolveWithContext([vertex, fragment], options.vertex);
+      const fragmentSecond = tgpu.resolveWithContext([vertex, fragment], options.fragment);
 
-      tgpu.resolveWithContext([vertex, fragment], { ...options.vertex, names });
+      const other = dualGlOptions();
+      const fragmentFirst = tgpu.resolveWithContext([fragment], other.fragment);
+      const vertexSecond = tgpu.resolveWithContext([vertex, fragment], other.vertex);
 
-      expect(() =>
-        tgpu.resolveWithContext([vertex, fragment], { ...options.fragment, names }),
-      ).toThrowErrorMatchingInlineSnapshot(
-        `[Error: The fragment stage can't be resolved in a namespace that was already used to emit a vertex stage. Each stage is a separate GLSL shader, so it would leave out anything the vertex stage already emitted. Resolve each stage in its own namespace.]`,
-      );
-    });
-
-    it('throws when the vertex stage follows the fragment stage', () => {
-      const options = dualGlOptions();
-      const names = tgpu['~unstable'].namespace();
-
-      tgpu.resolveWithContext([fragment], { ...options.fragment, names });
-
-      expect(() =>
-        tgpu.resolveWithContext([vertex, fragment], { ...options.vertex, names }),
-      ).toThrowErrorMatchingInlineSnapshot(
-        `[Error: The vertex stage can't be resolved in a namespace that was already used to emit a fragment stage. Each stage is a separate GLSL shader, so it would leave out anything the fragment stage already emitted. Resolve each stage in its own namespace.]`,
-      );
-    });
-
-    it('throws for stages of different dualGlOptions() pairs', () => {
-      const names = tgpu['~unstable'].namespace();
-
-      tgpu.resolveWithContext([vertex, fragment], { ...dualGlOptions().vertex, names });
-
-      expect(() =>
-        tgpu.resolveWithContext([vertex, fragment], { ...dualGlOptions().vertex, names }),
-      ).toThrow(/already used to emit a vertex stage/);
-    });
-
-    it('can be retried with a namespace of its own', () => {
-      const options = dualGlOptions();
-      const names = tgpu['~unstable'].namespace();
-
-      tgpu.resolveWithContext([vertex, fragment], { ...options.vertex, names });
-      expect(() =>
-        tgpu.resolveWithContext([vertex, fragment], { ...options.fragment, names }),
-      ).toThrow();
-
-      const { declarations } = tgpu.resolveWithContext([vertex, fragment], {
-        ...options.fragment,
-        names: tgpu['~unstable'].namespace(),
-      });
-
-      expect(declarations.map((decl) => decl.name)).toEqual(['_fragColor', 'main']);
+      expect(fragmentSecond.declarations.map((decl) => decl.name)).toEqual(['_fragColor', 'main']);
+      expect(fragmentFirst.code).toBe(fragmentSecond.code);
+      expect(vertexSecond.code).toBe(vertexFirst.code);
+      expect(vertexFirst.declarations.map((decl) => decl.name)).toEqual(['main']);
     });
   });
 });
