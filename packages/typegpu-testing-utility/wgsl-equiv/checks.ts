@@ -1,7 +1,8 @@
+import type { Rule } from './canonical.ts';
 import assert from 'node:assert/strict';
 import type { Entry } from './corpus.ts';
-import { compareRecords } from './records.ts';
-import { compare, type Result } from './equiv.ts';
+import { compareCanonicalRecords, compareRecords } from './records.ts';
+import { compare, compareCanonical, type Result } from './equiv.ts';
 
 let checks = 0;
 function check(expected: Result['category'], a: string, b: string) {
@@ -151,4 +152,163 @@ records(
   [uniform, gl(1, [0], 'float f(){ return a; }')],
 );
 records('record dependencies', [uniform, gl(1, [0])], [uniform, gl(1, [])]);
-console.log(checks + ' checks passed');
+
+function reject(a: string, b: string) {
+  const v = compareCanonical(a, b, true);
+  assert.notEqual(v.strict.category, 'parse error', JSON.stringify(v));
+  assert.equal(v.category, 'different', JSON.stringify({ a, b, v }));
+  checks++;
+}
+
+// Prove each rule in isolation in both directions. Apply a nearby mutation
+// to the alternate spelling and retry with every rule enabled.
+function rule(name: Rule, a: string, b: string, mutant: string) {
+  for (const [left, right] of [
+    [a, b],
+    [b, a],
+  ] as const) {
+    const v = compareCanonical(left, right, name === 'nearest-even');
+    assert.equal(v.category, 'equivalent-canonical', JSON.stringify({ left, right, v }));
+    assert.deepEqual(v.rules, [name]);
+    assert.notEqual(v.strict.category, 'equivalent');
+    checks++;
+  }
+  reject(a, mutant);
+}
+const kernel = '@compute @workgroup_size(4) fn main(){}';
+const call = 'fn get(x:i32)->i32{return x;}';
+rule('annotation', 'const x:u32=1u;', 'const y=1u;', 'const y=1i;');
+rule(
+  'annotation',
+  'fn f(p:u32){let x:u32=p;}',
+  'fn f(q:u32){let y=q;}',
+  'fn f(q:u32){let y=q+1u;}',
+);
+rule('annotation', 'fn f(){var i:i32=-1;}', 'fn f(){var i=-1;}', 'fn f(){var i:f32=-1;}');
+rule(
+  'annotation',
+  call + 'fn f(){let x:i32=get(1);}',
+  call + 'fn f(){let x=get(1);}',
+  call + 'fn f(){let x=get(2);}',
+);
+rule('numeric', 'const x=0x1f;', 'const x=31;', 'const x=31u;');
+rule('numeric', 'const x=0x1.8p1f;', 'const x=3.0f;', 'const x=3.0;');
+rule(
+  'numeric',
+  'const x=9007199254740993;',
+  'const y=0x20000000000001;',
+  'const y=9007199254740992;',
+);
+rule(
+  'nearest-even',
+  'const x=1.0899999737739563f;',
+  'const x=1.09f;',
+  'const x=1.0899999141693115f;',
+);
+rule(
+  'nearest-even',
+  'enable f16;const x=1.00048828125h;',
+  'enable f16;const x=1h;',
+  'enable f16;const x=1.00048828126h;',
+);
+rule('workgroup-size', kernel, kernel.replace('4', '4,1,1'), kernel.replace('4', '4,2,1'));
+rule(
+  'default-case',
+  'fn f(){switch 1 {default:{}}}',
+  'fn f(){switch 1 {case default:{}}}',
+  'fn f(){switch 1 {case default:{return;}}}',
+);
+rule(
+  'default-case',
+  'fn f(){switch 1 {case default,1:{}}}',
+  'fn f(){switch 1 {case 1,default {}}}',
+  'fn f(){switch 1 {case 2,default {}}}',
+);
+rule(
+  'array-constructor',
+  'const a=array<vec2f,2>(vec2f(),vec2f());',
+  'const a=array(vec2f(),vec2f());',
+  'const a=array(vec2f(),vec2f(1));',
+);
+rule('empty-statement', ';fn f(){;return;;}', 'fn f(){return;}', 'fn f(){}');
+rule(
+  'directives',
+  'enable f16,clip_distances,f16;requires x,y;diagnostic(off,a);',
+  'diagnostic(off,a);requires y;enable clip_distances;requires x;enable f16;',
+  'diagnostic(off,a);requires y;enable clip_distances;enable f16;',
+);
+rule('shorthand', 'alias A=vec2<f32>;', 'alias A=vec2f;', 'alias A=vec2u;');
+rule('shorthand', 'alias A=mat2x3<f32>;', 'alias A=mat2x3f;', 'alias A=mat3x2f;');
+rule(
+  'alias',
+  'alias A=u32;alias B=A;fn f(x:B){}',
+  'alias A=u32;alias B=A;fn f(x:u32){}',
+  'alias A=u32;alias B=A;fn f(x:i32){}',
+);
+rule(
+  'integer-return',
+  'fn f()->i32{return 1;}',
+  'fn f()->i32{return 1i;}',
+  'fn f()->i32{return 2i;}',
+);
+rule(
+  'unreachable',
+  kernel + 'fn unused(){helper();}fn helper(){}',
+  kernel,
+  kernel.replace('{}', '{helper();}') + 'fn helper(){}',
+);
+rule(
+  'discarded-call',
+  call + 'fn f(){_=get(1);}',
+  call + 'fn f(){get(1);}',
+  call + 'fn f(){get(2);}',
+);
+
+reject('const x:i32=1;', 'const x=1;');
+reject('const x:f32=1.0;', 'const x=1.0;');
+reject('fn f(){let x:f32=unknown();}', 'fn f(){let x=unknown();}');
+reject('fn f(){let x:u32=1;}', 'fn f(){let x=1;}');
+reject('const x=array<u32,2>(1,2);', 'const x=array(1,2);');
+reject('const x=array<u32,3>(1u,2u);', 'const x=array(1u,2u);');
+reject('const x=0x1.0000001p0f;', 'const x=1f;');
+reject('const x=0x1p-149f;', 'const x=0f;');
+reject('const x=1.000000000000000000001f;', 'const x=1f;');
+reject('const x=1.0f;', 'const x=1.0h;');
+reject('fn f(){_=abs(1);}', 'fn f(){abs(1);}');
+reject('@must_use ' + call + 'fn f(){_=get(1);}', '@must_use ' + call + 'fn f(){get(1);}');
+reject('fn f(){}fn g(){}', 'fn f(){}');
+reject(kernel + 'override n=1u;', kernel);
+reject(kernel + 'const_assert true;', kernel);
+reject('enable f16;', 'requires f16;');
+reject('diagnostic(off,a);diagnostic(info,b);', 'diagnostic(info,b);diagnostic(off,a);');
+reject('fn f(){for(;;){break;}}', 'fn f(){for(;false;){break;}}');
+reject(globals + kernel.replace('{}', '{x=1;x=2;}'), globals + kernel.replace('{}', '{x=1;y=2;}'));
+reject(
+  'struct A{x:i32}struct B{x:i32}fn f(a:A){let b:B=a;}',
+  'struct A{x:i32}struct B{x:i32}fn f(a:A){let b=a;}',
+);
+assert.equal(
+  compareCanonical('const x=0.1f;', 'const x=0.10000000149011612f;').category,
+  'different',
+);
+assert.equal(compareCanonical('fn f(){}', 'fn f(){}').category, 'identical');
+assert.equal(compareCanonical(fn('a+b'), fn('((a+b))')).category, 'equivalent');
+assert.deepEqual(
+  compareCanonical(kernel + 'const x:u32=1u;', kernel.replace('4', '4,1') + 'const y=1u;').rules,
+  ['annotation', 'workgroup-size'],
+);
+const typed = record(0, 'n', 'const n:u32=1u;');
+const get = record(1, 'f', 'fn f(){ let a:u32=n; }', [0]);
+const inferred = [record(2, 'm', 'const m=1u;'), record(3, 'g', 'fn g(){let b=m;}', [2])];
+assert.deepEqual(compareCanonicalRecords([typed, get], inferred).rules, ['annotation']);
+assert.equal(
+  compareCanonicalRecords([typed, get], [typed, record(1, 'f', 'fn f(){let a=n;}')]).result
+    .category,
+  'record dependencies',
+);
+assert.equal(
+  compareCanonicalRecords([typed, get], [typed, record(1, 'f', 'fn f(){let a=n;}', [0], 1)]).result
+    .category,
+  'different records',
+);
+console.log(checks + ' checks passed plus verdict and record assertions');
