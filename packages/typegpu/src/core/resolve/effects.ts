@@ -33,7 +33,8 @@ export { bindingUseProbe } from './bindingUse.ts';
  * | `console.log` use                        | effect | `logUseProbe`, the log generator                      |
  * | Explicit root (`declare`, nested request)| effect | `explicitRootProbe`                                   |
  * | Directive a raw snippet needs            | effect | `directiveProbe`, from `rawSource`                    |
- * | Free names and declarations of raw code | effect | `rawScopeProbe`, for binding snippets at each use  |
+ * | Raw identifiers, declarations, directives         | effect | `rawScopeProbe`, for binding snippets at each use    |
+ * | Hint for an unnamed external             | effect | `externalHintProbe`, the first path to a declaration |
  * | Schema whose node was read               | effect | `schemaReadProbe`, `ctx.resolveType`                  |
  * | Slot values                              | key    | `ctx.unwrap`, `ctx.readSlot`                          |
  * | Target language                          | key    | `targetLanguageSlot` (`std.getTargetShaderLanguage`)  |
@@ -67,10 +68,19 @@ export const directiveProbe = new Probe<ir.DirectiveNode>();
 export interface RawScope {
   readonly node: ir.RawExprNode | ir.RawDecl;
   readonly free: ReadonlyMap<number, string>;
+  /** Leading directives belong to this fragment when a linker projects its records. */
+  readonly directives?: readonly ir.DirectiveNode[];
+  readonly directiveComments?: string;
+  /** Names declared by this fragment alone, for the linker. */
   readonly declared: ReadonlySet<string>;
+  /** Names available through declarations this fragment references. */
+  readonly visible?: ReadonlySet<string>;
+  /** Identifiers spelled by the fragment, excluding holes and member accesses. */
+  readonly fixed?: ReadonlySet<string>;
 }
 
 export const rawScopeProbe = new Probe<RawScope>();
+export const externalHintProbe = new Probe<readonly [ir.RootNode, string]>();
 
 /**
  * A schema whose node generation read. Struct name hints are read when a node is first computed,

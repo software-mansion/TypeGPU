@@ -48,7 +48,7 @@ export class FlattenState {
   }
 
   /** Moves everything this layer added into its parent. The layer can't be used afterwards. */
-  commit(): void {
+  commit(options?: { directives?: boolean }): void {
     this.#check();
     const parent = this.#parent;
     if (!parent) {
@@ -66,7 +66,10 @@ export class FlattenState {
     for (const [name, decl] of this.#taken) parent.#taken.set(name, decl);
     for (const name of this.#fixed) parent.#fixed.add(name);
     for (const [base, next] of this.#counters) parent.#counters.set(base, next);
-    for (const directive of this.#directives) parent.#directives.add(directive);
+    // A linker shares names between modules, while each output selects its own directives.
+    if (options?.directives !== false) {
+      for (const directive of this.#directives) parent.#directives.add(directive);
+    }
     for (const [key, value] of this.#data) parent.#data.set(key, value);
   }
 

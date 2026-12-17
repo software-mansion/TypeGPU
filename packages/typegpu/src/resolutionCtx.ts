@@ -11,6 +11,8 @@ import { type Probe, ProbeFrame, type ProbeSets } from './core/resolve/probe.ts'
 import {
   directiveProbe,
   explicitRootProbe,
+  externalHintProbe,
+  rawScopeProbe,
   extensionsSlot,
   logGeneratorSlot,
   logUseProbe,
@@ -541,7 +543,26 @@ export function generate(
   for (const root of effects.get(explicitRootProbe)) roots.add(root);
   const directives: ir.DirectiveNode[] = extensions.map((ext) => [ir.enableKind, ext]);
   for (const directive of effects.get(directiveProbe)) directives.push(directive);
-  return { directives, roots: [...roots], structNames: structNamesOf(effects) };
+  const rawNames = new Map<ir.RawParts, ReadonlySet<string>>();
+  let directiveComments: Map<ir.DirectiveNode, string> | undefined;
+  for (const { node, fixed, directives: own, directiveComments: comments } of effects.get(
+    rawScopeProbe,
+  )) {
+    if (comments && own?.[0]) (directiveComments ??= new Map()).set(own[0], comments);
+    if (fixed) rawNames.set(node[0] === ir.rawDeclKind ? node[4] : node[3], fixed);
+  }
+  const externalHints = new Map<ir.RootNode, string>();
+  for (const [node, hint] of effects.get(externalHintProbe)) {
+    if (!externalHints.has(node)) externalHints.set(node, hint);
+  }
+  return {
+    directives,
+    directiveComments,
+    roots: [...roots],
+    structNames: structNamesOf(effects),
+    rawNames,
+    externalHints,
+  };
 }
 
 export function generateModule(

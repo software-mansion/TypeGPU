@@ -213,7 +213,7 @@ Every declaration a flattening emits comes back as `{ node, name, code, deps, en
 
 A flattening opens a layer on the state, stages everything there and commits at the end. A flattening that throws commits nothing, so the state is as it was. A layer commits only if its parent didn't change since the layer was opened: a flattening started from inside a printer callback into the state that is being printed into commits first, and the outer one then throws instead of committing a second copy of a name. A layer whose parent was committed can't commit. A later flattening into a committed state prints nothing that was printed before and renames nothing.
 
-A `diagnostic` directive sets one rule to one severity per state. A second severity for the same rule throws before anything is committed, also across flattenings.
+A `diagnostic` directive sets one rule to one severity per state. A second severity for the same rule throws before anything is committed, also across flattenings. A linker shares names across separate modules. Its request layer uses `commit({ directives: false })` so diagnostic settings and other directives belong only to the outputs that select them.
 
 #### Lexical boundaries
 

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { d, tgpu } from 'typegpu';
+import { d, tgpu, unstable_linker } from 'typegpu';
 import { generateModule } from '../../src/resolutionCtx.ts';
 import * as ir from '../../src/wgsir/index.ts';
 import { assertValidModule } from '../../src/wgsir/meta.ts';
@@ -49,4 +49,34 @@ it('binds a cached snippet separately per signature and leaves its raw expressio
   expect(first?.[4].filter((p) => p === ir.nodeOf(A))).toHaveLength(2);
   expect(second?.[4].filter((p) => p === ir.nodeOf(B))).toHaveLength(2);
   assertValidModule(lowerRaw(module));
+});
+
+it('reserves the names spelled by a template and its prelude separately in a linker', () => {
+  const alias = declare('alias F = f32;');
+  const helper = declare('base alias G = F;').$uses({ base: alias });
+  const linker = unstable_linker();
+  const request = linker.describe([], {
+    template: 'helper fn test() -> G { return 1; }',
+    externals: { helper },
+  });
+  expect(request.tail).toContain('fn test()');
+  expect(linker.records).toHaveLength(2);
+  expect(linker.records[1]?.deps).toContain(linker.records[0]);
+});
+
+it('does not read unused getters or inject strings in templates', () => {
+  const externals = {
+    get N(): never {
+      throw new Error('not used');
+    },
+  };
+  expect(tgpu.resolve({ template: 'const N=1;', externals })).toBe('const N=1;');
+  expect(() => tgpu.resolve({ template: 'N', externals: { N: tgpu.slot('call()') } })).toThrow();
+});
+
+it('rejects recursive header expansion before visiting the body', () => {
+  const alias = rawCodeSnippet('alias', d.f32);
+  alias.$uses({ alias });
+  const f = tgpu.fn([d.f32])('(x:alias){}').$uses({ alias });
+  expect(() => tgpu.resolve([f])).toThrow('Recursive raw header snippet');
 });
