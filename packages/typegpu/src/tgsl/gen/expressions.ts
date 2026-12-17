@@ -210,7 +210,8 @@ function unknownOperand(side: 'Left' | 'Right', source: tinyest.Expression, op: 
 }
 
 /** A value known at generation time that no WGSL type fits (`'abc'`, `Math.sin`, `undefined`) */
-function isUntyped(value: Value): boolean {
+/** A JavaScript value known at generation time that has no shader type (a function, a string) */
+export function isUntyped(value: Value): boolean {
   if (!isBox(value) || isCopy(value)) {
     return false;
   }
@@ -235,7 +236,12 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
     throw new Error(unsupported);
   }
   const ctx = g.ctx;
-  const [lhs, rhs] = g.ordered([node[1], node[3]], (arg) => g.expression(arg)) as [Value, Value];
+  const [lhs, rhs] = g.ordered([node[1], node[3]], (arg) => {
+    const value = g.expression(arg);
+    // An implicit conversion of an operand is reported as written
+    g.noteSource(value, arg);
+    return value;
+  }) as [Value, Value];
 
   const comparison = comparisons[op];
   if (comparison) {

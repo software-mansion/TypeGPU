@@ -220,7 +220,7 @@ describe('convertToCommonType', () => {
 
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() {
-        let arr = array<i32, 4>(1, 2, 3, 4);
+        let arr = array<i32, 4>(1i, 2i, 3i, 4i);
         let x = arr[1u];
         let y = arr[1u];
         let z = arr[1i];

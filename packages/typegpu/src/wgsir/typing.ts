@@ -1274,6 +1274,15 @@ export function castConstructorSignature(target: TypeNode, args: readonly TypeNo
     }
     casts = args.map(() => target[1]);
   } else if (isComposite(target)) {
+    if (args.some((arg) => isArray(arg) || isStruct(arg))) {
+      // An array or a struct argument is cast to the component, like a scalar would be, so its
+      // conversion fails with a message that names it and its type (`vec4f([1, 2, 3, 4])`)
+      const component = primitiveOf(target) as Component;
+      return {
+        argTypes: args.map((arg) => (isArray(arg) || isStruct(arg) ? component : arg)),
+        returnType: target,
+      };
+    }
     if (!constructorArityValid(target, args)) {
       throw new SignatureError('no matching constructor overload');
     }

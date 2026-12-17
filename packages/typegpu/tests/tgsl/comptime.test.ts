@@ -115,7 +115,8 @@ describe('comptime', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
-        // isArray=true value=[1,2,3];
+        // isArray=true value=[1,2,3]
+      ;
       }"
     `);
   });
@@ -174,8 +175,10 @@ describe('comptime', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
-        // isArray=true value=[[5,6],[7,8]];
-        // isArray=true value=[[1,2],[3,4]];
+        // isArray=true value=[[5,6],[7,8]]
+      ;
+        // isArray=true value=[[1,2],[3,4]]
+      ;
       }"
     `);
   });

@@ -25,12 +25,12 @@ test('should differentiate parameter names from existing declarations', () => {
   };
 
   expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-    "fn foo(a: f32) -> f32 {
-      return (a * 2f);
+    "fn bar(foo: f32) -> f32 {
+      return foo;
     }
 
-    fn bar(foo_1: f32) -> f32 {
-      return foo_1;
+    fn foo(a: f32) -> f32 {
+      return a * 2f;
     }
 
     fn main() -> f32 {
@@ -63,12 +63,12 @@ test('should give new global declarations a unique name if it would clash with a
   };
 
   expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-    "fn foo_1(a: f32) -> f32 {
-      return (a * 2f);
+    "fn foo(a: f32) -> f32 {
+      return a * 2f;
     }
 
-    fn bar(foo: f32) -> f32 {
-      return foo_1(foo);
+    fn bar(foo_1: f32) -> f32 {
+      return foo(foo_1);
     }
 
     fn main() -> f32 {
@@ -97,7 +97,7 @@ test('should give variables new names if they clash with a global declaration al
 
   expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
     "fn foo(a: f32) -> f32 {
-      return (a * 2f);
+      return a * 2f;
     }
 
     fn main() {
@@ -127,13 +127,13 @@ test('should give declarations new names if they clash with a name in a function
   };
 
   expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-    "fn foo_1(a: f32) -> f32 {
-      return (a * 2f);
+    "fn foo(a: f32) -> f32 {
+      return a * 2f;
     }
 
     fn main() -> f32 {
-      const foo = 1.1;
-      return foo_1(foo);
+      const foo_1 = 1.1;
+      return foo(foo_1);
     }"
   `);
 });
@@ -166,12 +166,12 @@ test('duplicate names across function scopes', ({ root }) => {
 
     fn foo(a: f32) -> f32 {
       let time_1 = time;
-      return (time_1 * a);
+      return time_1 * a;
     }
 
     fn bar(a: f32) -> f32 {
       let time_1 = time;
-      return foo((time_1 * a));
+      return foo(time_1 * a);
     }
 
     fn main() -> f32 {
@@ -224,11 +224,11 @@ test('should allow duplicate name after block end', () => {
 
   expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
     "fn main() -> u32 {
-      for (var i = 0; (i < 3i); i++) {
-        let foo = (i + 1i);
+      for (var i = 0; i < 3i; i++) {
+        let foo = i + 1i;
       }
-      const foo = 7u;
-      return foo;
+      const foo_1 = 7u;
+      return foo_1;
     }"
   `);
 });
@@ -279,16 +279,16 @@ test('should give different names to global declaration accessed inside nested f
   };
 
   expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-    "const COLLISION_1: u32 = 1u;
+    "const COLLISION = 1u;
 
     fn helper() -> u32 {
-      return COLLISION_1;
+      return COLLISION;
     }
 
-    fn test(COLLISION: i32) {
+    fn test(COLLISION_1: i32) {
       helper();
-      let x = COLLISION;
-      const y = COLLISION_1;
+      let x = COLLISION_1;
+      const y = COLLISION;
     }
 
     fn main() {
@@ -314,17 +314,17 @@ test('should give different names to global declaration accessed inside nested f
   };
 
   expect(tgpu.resolve([test])).toMatchInlineSnapshot(`
-    "const COLLISION_1: u32 = 1u;
+    "const COLLISION = 1u;
 
     fn helper() -> u32 {
-      return COLLISION_1;
+      return COLLISION;
     }
 
     fn test() {
-      const COLLISION = 1;
+      const COLLISION_1 = 1;
       helper();
-      let x = COLLISION;
-      const y = COLLISION_1;
+      let x = COLLISION_1;
+      const y = COLLISION;
     }"
   `);
 });
@@ -341,7 +341,7 @@ test('should give variables new names if they collide with predeclared types', (
     "fn main() -> vec2f {
       let vec2f_1 = vec2f(1);
       let other = vec2f(2);
-      return (vec2f_1 + other);
+      return vec2f_1 + other;
     }"
   `);
 });
@@ -365,7 +365,7 @@ test('should give new names to functions that collide with predeclared types', (
     }
 
     fn main() -> f32 {
-      return (mat4x4f(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)[0i].x + mat4x4f_1());
+      return 0f + mat4x4f_1();
     }"
   `);
 });

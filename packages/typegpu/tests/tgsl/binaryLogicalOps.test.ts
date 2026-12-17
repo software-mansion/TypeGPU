@@ -152,12 +152,12 @@ describe('binaryLogicalOps', () => {
         expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
           "fn f(y: i32) {
             var r = true;
-            r = (7i == y);
-            r = (7i != y);
-            r = (7i < y);
-            r = (7i <= y);
-            r = (7i > y);
-            r = (7i >= y);
+            r = 7i == y;
+            r = 7i != y;
+            r = 7i < y;
+            r = 7i <= y;
+            r = 7i > y;
+            r = 7i >= y;
           }"
         `);
       });
@@ -175,8 +175,8 @@ describe('binaryLogicalOps', () => {
         expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
           "fn f(b: bool) {
             var r = true;
-            r = (true == b);
-            r = (false != b);
+            r = true == b;
+            r = false != b;
           }"
         `);
       });
@@ -280,7 +280,7 @@ describe('binaryLogicalOps', () => {
 
       expect(tgpu.resolve([and])).toMatchInlineSnapshot(`
         "fn and(x: bool, y: bool) -> bool {
-          return (x && y);
+          return x && y;
         }"
       `);
     });
@@ -297,7 +297,7 @@ describe('binaryLogicalOps', () => {
         "fn and() -> bool {
           var a = false;
           var b = true;
-          return !(!((a && b)));
+          return !!(a && b);
         }"
       `);
     });
@@ -347,7 +347,7 @@ describe('binaryLogicalOps', () => {
 
       expect(tgpu.resolve([or])).toMatchInlineSnapshot(`
         "fn or(x: bool, y: bool) -> bool {
-          return (x || y);
+          return x || y;
         }"
       `);
     });
@@ -364,7 +364,7 @@ describe('binaryLogicalOps', () => {
         "fn or() -> bool {
           var a = false;
           var b = true;
-          return !(!((a || b)));
+          return !!(a || b);
         }"
       `);
     });
@@ -637,11 +637,11 @@ describe('binaryLogicalOps', () => {
 
         expect(() => tgpu.resolve([tgpu.fn(fn).with(myAccess, { prop: 1 })]))
           .toThrowErrorMatchingInlineSnapshot(`
-          [Error: Resolution of the following tree failed:
-          - <root>
-          - fn*:fn
-          - fn*:fn(): Value {"prop":1} is not resolvable to type bool]
-        `);
+            [Error: Resolution of the following tree failed:
+            - <root>
+            - fn*:fn
+            - fn*:fn(): Cannot convert 'myAccess.$' of type 'struct:Boid' to any of the target types: [bool]]
+          `);
       });
     });
 
@@ -689,8 +689,8 @@ describe('binaryLogicalOps', () => {
 
         expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
           "fn f() {
-            let v = vec3f();
-            let y = (&v);
+            var v = vec3f();
+            let y = &v;
           }"
         `);
       });
@@ -738,8 +738,8 @@ describe('binaryLogicalOps', () => {
 
         expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
           "fn f() {
-            let v = vec3f();
-            let y = (&v);
+            var v = vec3f();
+            let y = &v;
           }"
         `);
       });

@@ -41,6 +41,11 @@ export class FnScope {
   unrolling = 0;
   /** Unroll depth at the closest switch. Its breaks belong to that switch. */
   switchDepth = 0;
+  /**
+   * A number that WGSL can't spell (infinity, NaN) became a literal while this function was
+   * generated. Its body is checked for one once it is complete (`Generator.blockInScope`).
+   */
+  nonFinite = false;
 
   /** The declared return type, `undefined` while it is being inferred */
   readonly returnType: ir.TypeNode | undefined;

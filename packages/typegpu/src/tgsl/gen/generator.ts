@@ -3,6 +3,7 @@ import type * as tinyest from 'tinyest';
 import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
+import { forEachChild } from '../../wgsir/meta.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import { WgslTypeError } from '../../errors.ts';
 import type { ResolutionCtx } from '../../types.ts';
@@ -14,6 +15,7 @@ import * as stmt from './statements.ts';
 import { describeType, describeValue } from './describe.ts';
 import { isBox } from './value.ts';
 import { Copy } from './construct.ts';
+import { typeName } from './typeName.ts';
 
 /**
  * The walk from a tinyest body to IR (decision 1): one typed walk that returns nodes. It never
@@ -51,10 +53,53 @@ export class Generator {
     this.ctx = ctx;
   }
 
-  /** `value` spelled for an error message, with the name hints of declarations */
+  /**
+   * The source of call arguments, for error messages: a conversion inside a callee only sees
+   * the generated node. Only expressions are recorded, never declarations, which are shared.
+   */
+  readonly #sources = new WeakMap<ir.ExprNode, tinyest.Expression>();
+
+  /** Records that `value` was generated from `source`, so `describe` can spell it as written */
+  noteSource(value: Value, source: tinyest.Expression): void {
+    if (!isBox(value) && !ir.isValueDecl(value) && !ir.isRoot(value)) {
+      this.#sources.set(value, source);
+    }
+  }
+
+  /**
+   * The arguments of the GPU callable being called and their sources. Unlike `#sources` it also
+   * spells shared nodes (a declaration passed as an argument) as written, because it only lives
+   * while the callee runs, and only for the calling function's scope.
+   */
+  #call:
+    | { scope: unknown; args: readonly Value[]; sources: readonly tinyest.Expression[] }
+    | undefined;
+
+  /** Runs `call` (a GPU callable's implementation) with its arguments' sources known */
+  withCallSources<T>(
+    args: readonly Value[],
+    sources: readonly tinyest.Expression[],
+    call: () => T,
+  ): T {
+    const outer = this.#call;
+    this.#call = { scope: this.ctx.fn, args, sources };
+    try {
+      return call();
+    } finally {
+      this.#call = outer;
+    }
+  }
+
+  /** `value` spelled for an error message: as written when known, else with name hints */
   describe(value: Value | ir.TypeNode, source?: tinyest.Expression): string {
     if (source !== undefined) return stringifyNode(source);
-    return isTypeNode(value) ? describeType(value) : describeValue(value);
+    if (isTypeNode(value)) return describeType(value);
+    const call = this.#call;
+    const arg = call && call.scope === this.ctx.fn ? call.args.indexOf(value) : -1;
+    const argSource = arg >= 0 ? call?.sources[arg] : undefined;
+    if (argSource !== undefined) return stringifyNode(argSource);
+    const written = isBox(value) ? undefined : this.#sources.get(value);
+    return written !== undefined ? stringifyNode(written) : describeValue(value);
   }
 
   expression(node: tinyest.Expression): Value {
@@ -295,8 +340,29 @@ export class Generator {
     if (typeof last === 'object' && last[0] === ir.returnKind && last[1] === undefined) {
       out.pop();
     }
-    return [ir.blockKind, out];
+    const body: ir.BlockNode = [ir.blockKind, out];
+    if (scope?.nonFinite) {
+      assertFinite(body);
+    }
+    return body;
   }
+}
+
+/**
+ * Throws for a float literal WGSL can't spell (infinity, NaN) in a function body, named as the
+ * value the user's code produced. Other functions the body calls are checked on their own.
+ */
+function assertFinite(body: ir.BlockNode): void {
+  const visit = (node: ir.Node): void => {
+    if (typeof node === 'number' || (node !== body && ir.isRoot(node))) return;
+    if (node[0] === ir.literalKind && typeof node[2] === 'number' && !Number.isFinite(node[2])) {
+      throw new WgslTypeError(
+        `Value '${node[2]}' (${typeName(node[1])}) cannot be resolved due to WGSL's Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). This value might be a result of a comptime-evaluated operation.`,
+      );
+    }
+    forEachChild(node, visit);
+  };
+  visit(body);
 }
 
 function isTypeNode(value: Value | ir.TypeNode): value is ir.TypeNode {

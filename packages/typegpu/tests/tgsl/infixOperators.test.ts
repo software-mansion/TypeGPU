@@ -111,7 +111,7 @@ describe('WgslGenerator', () => {
     expect(tgpu.resolve([testFn])).toMatchInlineSnapshot(`
       "fn testFn() -> vec2f {
         let v1 = vec2f(1, 2);
-        return ((v1 * 2f) * 3f);
+        return v1 * 2f * 3f;
       }"
     `);
   });
@@ -134,7 +134,7 @@ describe('WgslGenerator', () => {
       }
 
       fn testFn() -> vec3f {
-        return ((getVec() * getVec()) * 2f);
+        return getVec() * getVec() * 2f;
       }"
     `);
   });
@@ -156,7 +156,7 @@ describe('WgslGenerator', () => {
 
       fn testFn() -> vec3f {
         let s = Struct(vec3f(2));
-        return ((s.vec * s.vec) * 2f);
+        return s.vec * s.vec * 2f;
       }"
     `);
   });
@@ -174,9 +174,9 @@ describe('WgslGenerator', () => {
       "@group(0) @binding(0) var<uniform> fooUniform: vec3f;
 
       fn testFn() {
-        let v1 = (fooUniform * 2f);
-        let v2 = (vec3f(1, 2, 3) * fooUniform);
-        let v3 = ((fooUniform * fooUniform) * 2f);
+        let v1 = fooUniform * 2f;
+        let v2 = vec3f(1, 2, 3) * fooUniform;
+        let v3 = fooUniform * fooUniform * 2f;
       }"
     `);
   });
@@ -198,7 +198,7 @@ describe('WgslGenerator', () => {
         let v1 = vec3f(4);
         let v2 = vec3f(6);
         let v3 = vec3f(16);
-        return ((v1 + v2) + v3);
+        return v1 + v2 + v3;
       }"
     `);
   });
@@ -231,7 +231,7 @@ describe('WgslGenerator', () => {
       "fn main() -> vec3f {
         const a = 1u;
         let b = vec3f(2);
-        return (b * f32(a));
+        return b * f32(a);
       }"
     `);
   });

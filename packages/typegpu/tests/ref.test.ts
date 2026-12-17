@@ -346,9 +346,9 @@ describe('d.ref', () => {
       - <root>
       - fn*:bad
       - fn*:bad()
-      - fn:ref: d.ref(myConst) is illegal, cannot take a reference to a constant.
+      - fn:ref: d.ref(myConst.$) is illegal, cannot take a reference to a constant.
       -----
-      - Try 'd.ref(vec2u(myConst));' instead to create a new referencable value.
+      - Try 'd.ref(vec2u(myConst.$));' instead to create a new referencable value.
       -----]
     `);
   });
@@ -379,9 +379,9 @@ describe('d.ref', () => {
       - <root>
       - fn*:bad
       - fn*:bad()
-      - fn:ref: d.ref(myConst.x) is illegal, cannot take a reference to a constant.
+      - fn:ref: d.ref(myConst.$.x) is illegal, cannot take a reference to a constant.
       -----
-      - Try 'd.ref(u32(myConst.x));' instead to create a new referencable value.
+      - Try 'd.ref(u32(myConst.$.x));' instead to create a new referencable value.
       -----]
     `);
   });
@@ -491,7 +491,7 @@ describe('d.ref', () => {
       - <root>
       - fn*:main
       - fn*:main()
-      - fn:ref: d.ref(sin) is illegal, cannot determine the WGSL type of 'sin'.]
+      - fn:ref: d.ref(Math.sin) is illegal, cannot determine the WGSL type of 'Math.sin'.]
     `);
   });
 

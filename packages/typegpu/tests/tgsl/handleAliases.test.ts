@@ -86,7 +86,7 @@ describe('handle aliases', () => {
       fn foo(uv: vec2f) -> vec4f {
         let a = textureSample(uTexture, uSampler, uv);
         let b = textureSample(uTexture, uSampler, uv.yx);
-        return ((a + b) + vec4f(f32(textureDimensions(uTexture).x)));
+        return a + b + vec4f(f32(textureDimensions(uTexture).x));
       }"
     `);
   });
@@ -125,9 +125,9 @@ describe('handle aliases', () => {
     }
 
     expect(tgpu.resolve([tgpu.fn([d.vec2f], d.vec4f)(foo)])).toMatchInlineSnapshot(`
-      "@group(0) @binding(0) var view: texture_2d<f32>;
+      "@group(0) @binding(1) var view: texture_2d<f32>;
 
-      @group(0) @binding(1) var sampler_1: sampler;
+      @group(0) @binding(0) var sampler_1: sampler;
 
       fn foo(uv: vec2f) -> vec4f {
         return textureSample(view, sampler_1, uv);

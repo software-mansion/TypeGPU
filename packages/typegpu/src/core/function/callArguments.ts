@@ -246,6 +246,9 @@ function foldOnCpu(
     ctx.popMode('normal');
   }
   if (typeof result === 'number' || typeof result === 'boolean') {
+    if (typeof result === 'number' && !Number.isFinite(result) && ctx.fn) {
+      ctx.fn.nonFinite = true;
+    }
     if (returnType === ir.f32 && promoted) {
       // Preserve an unchanged literal (1 * 0.001), or the double produced by the
       // fold (1f / 3). The suffix and literalValue both apply the final rounding.

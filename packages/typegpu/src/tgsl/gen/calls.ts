@@ -68,7 +68,11 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
   }
   const strict = isGPUCallable(callee) ? callee[$gpuCallableStrictSignature] : undefined;
   if (!strict) {
-    return g.ordered(argNodes, (arg) => g.expression(arg));
+    return g.ordered(argNodes, (arg) => {
+      const value = g.expression(arg);
+      g.noteSource(value, arg);
+      return value;
+    });
   }
   const ctx = g.ctx;
   const schema = isWgslArray(callee) || isWgslStruct(callee);
@@ -92,6 +96,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
         return _ref[$gpuCallable](ctx, [value]);
       }
       const known = knownAsArgument(ctx, value, argType);
+      g.noteSource(known, arg);
       // A struct or array schema converts its argument (a cast between structs), and an error in
       // that conversion is the caller's
       return schema && !isBox(known) ? convertNode(ctx, known, argType, true, false, arg) : known;
@@ -196,7 +201,9 @@ export function callValue(
 
   if (isGPUCallable(callee)) {
     try {
-      return callee[$gpuCallable](ctx, args);
+      return node
+        ? g.withCallSources(args, node[2], () => callee[$gpuCallable](ctx, args))
+        : callee[$gpuCallable](ctx, args);
     } catch (err) {
       if (err instanceof ResolutionError) {
         throw err;

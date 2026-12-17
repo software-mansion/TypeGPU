@@ -16,6 +16,7 @@ import type { Generator } from './generator.ts';
 import { FnScope, IMPLICIT_PTR, originOf } from './facts.ts';
 import { typeName } from './typeName.ts';
 import { isCopy } from './construct.ts';
+import { isUntyped } from './expressions.ts';
 import { box, isBox, undefinedBox, type Value } from './value.ts';
 
 // Work package `gen-fn`: function declarations, parameters, return types, shell-less functions,
@@ -161,7 +162,13 @@ function omittedParameter(
       throw err;
     }
   }
-  if (init === undefined || init[1] === ir.unknownType || init[1] === ir.voidType) {
+  if (
+    init === undefined ||
+    init[1] === ir.unknownType ||
+    init[1] === ir.voidType ||
+    // A resource itself (`tex = myTexture`, not `myTexture.$`) has no value a parameter can hold
+    (isBox(value) && init[0] === ir.globalVarKind)
+  ) {
     const str = stringifyNode(param.default);
     throw new WgslTypeError(
       `Default value '${str}' of parameter '${name}' is invalid, cannot determine WGSL type of '${str}'\n-----\n- Try using or defining a schema that matches your desired value the most, and wrap the value with it: '${name} = Schema(${str})'\n-----`,
@@ -593,7 +600,15 @@ export function autoReturnValue(
       const type = accessed.type;
       value = g.after(values, () => g.typedExpression(valueNode, type));
     } else {
-      value = g.after(values, () => ctx.toNode(g.expression(valueNode)));
+      value = g.after(values, () => {
+        const generated = g.expression(valueNode);
+        if (isUntyped(generated)) {
+          throw new WgslTypeError(
+            `Value '${stringifyNode(valueNode)}' of property '${key}' in object literal is of unknown type.`,
+          );
+        }
+        return ctx.toNode(generated);
+      });
       let type = value[1];
       if (scopeFlags(ctx, value) & IMPLICIT_PTR && typing.isPtr(type)) {
         type = typing.derefType(type);
