@@ -40,3 +40,38 @@ it('retains the identity of referenced records when the target emits only new de
   expect(linker.describe([fn]).fresh).toEqual([]);
   expect(linker.output([fn]).declarations).toEqual([first.entry, second.entry]);
 });
+
+it('projects template diagnostics separately even when the dependencies are identical', () => {
+  const linker = unstable_linker();
+  const helper = tgpu.fn([], d.f32)(() => 1);
+  function describe(severity: string) {
+    return linker.describe([], {
+      template: `diagnostic(${severity}, derivative_uniformity); helper`,
+      externals: { helper },
+    });
+  }
+  const a = describe('off');
+  const b = describe('error');
+  expect(a.roots).toEqual(b.roots);
+  expect(linker.output(a.roots).code).toMatch(/^diagnostic\(off, derivative_uniformity\);\n\nfn/);
+  expect(linker.output(b.roots).code).toMatch(/^diagnostic\(error, derivative_uniformity\);\n\nfn/);
+  expect(linker.output([...a.roots]).code).not.toContain('diagnostic');
+});
+
+it('keeps auto-enables with the declarations that need them', () => {
+  const linker = unstable_linker();
+  const a = d.struct({ half: d.f16 });
+  const b = d.struct({ full: d.f32 });
+  linker.describe([a, b]);
+  expect(linker.output([a]).code).toContain('enable f16;');
+  expect(linker.output([b]).code).not.toContain('enable f16;');
+});
+
+it('checks diagnostic conflicts when separately requested declarations meet in one output', () => {
+  const linker = unstable_linker();
+  const a = tgpu['~unstable'].declare('diagnostic(off, derivative_uniformity);');
+  const b = tgpu['~unstable'].declare('diagnostic(error, derivative_uniformity);');
+  linker.describe([a]);
+  linker.describe([b]);
+  expect(() => linker.output([a, b])).toThrow(/derivative_uniformity/);
+});

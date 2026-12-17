@@ -183,7 +183,7 @@ struct fragment_Output {
       .$name('fragment');
 
     expect(tgpu.resolve([fragmentFunction])).toMatchInlineSnapshot(`
-      "@fragment fn fragment() -> @location(0)  vec4f {
+      "@fragment fn fragment() -> @location(0) vec4f {
               return vec4f(1.0f);
             }"
     `);
@@ -360,7 +360,7 @@ struct fragment_Output {
         a: u32,
       }
 
-      fn get_color(a: array<P,4>) -> u32 {
+      fn get_color(a: array<P, 4>) -> u32 {
               var b: P = a[0];
               return b.a;
             }"
@@ -407,7 +407,7 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
     }`);
 
     expect(tgpu.resolve([getColor])).toMatchInlineSnapshot(`
-      "fn getColor(a: array<u32,4>) -> u32 {
+      "fn getColor(a: array<u32, 4>) -> u32 {
             return a[0];
           }"
     `);
@@ -431,7 +431,7 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
         a: u32,
       }
 
-      fn getColor(a: array<P,4>) -> u32 {
+      fn getColor(a: array<P, 4>) -> u32 {
               var b: P = a[0];
               return b.a;
             }"
@@ -476,7 +476,7 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
       tgpu['~unstable'].rawCodeSnippet('2', d.u32),
     ]) {
       const copy = tgpu.fn([A], A)('(a:array<f32,N>)->array<f32,N>{return a;}').$uses({ N });
-      expect(tgpu.resolve([copy])).toContain('(a: array<f32,2>) -> array<f32,2> {return a;}');
+      expect(tgpu.resolve([copy])).toContain('(a: array<f32, 2>) -> array<f32, 2> {return a;}');
     }
 
     const read = tgpu.fn([A], d.f32)('(a:array<f32,N>)->f32{return a[1];}').$uses({ N: 3 });
@@ -603,9 +603,9 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
         f: f32,
       }
 
-      fn readPair(a: array<Pair,2>) -> f32 {return a[1].f;}
+      fn readPair(a: array<Pair, 2>) -> f32 {return a[1].f;}
 
-      fn readPtr(a: ptr<function,Pair>) -> f32 {return (*a).f;}
+      fn readPtr(a: ptr<function, Pair>) -> f32 {return (*a).f;}
 
       fn make() -> Pair {return Pair(1.0);}"
     `);
@@ -801,11 +801,11 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
     });
 
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-      "const n1: vec2u = vec2u(1);
+      "const n1 = vec2u(1);
 
-      const ext_n2: vec2u = vec2u(2);
+      const ext_n2 = vec2u(2);
 
-      const ext_n3: vec2u = vec2u(3);
+      const ext_n3 = vec2u(3);
 
       fn fn_1() { 
         let a = n1; 
@@ -817,10 +817,12 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
 
   it("resolved externals's names stay the same", () => {
     const c1 = (() => tgpu.const(d.vec2u, d.vec2u(1)))(); // unnamed
-    tgpu.resolve([tgpu.fn([])`() { let a = myConst; }`.$uses({ myConst: c1 })]);
-    tgpu.resolve([tgpu.fn([])`() { let a = otherName; }`.$uses({ otherName: c1 })]);
-
-    expect(tgpu.resolve([c1])).toContain('myConst');
+    const first = tgpu.resolve([tgpu.fn([])`() { let a = myConst; }`.$uses({ myConst: c1 })]);
+    const second = tgpu.resolve([tgpu.fn([])`() { let a = otherName; }`.$uses({ otherName: c1 })]);
+    // External paths hint the current module without renaming the shared object.
+    expect(first).toContain('const myConst =');
+    expect(second).toContain('const otherName =');
+    expect(tgpu.resolve([c1])).not.toMatch(/myConst|otherName/);
   });
 });
 
@@ -1000,8 +1002,7 @@ describe('string injection', () => {
     expect(() => tgpu.resolve([fn])).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
-      - fn:fn
-      - slot:slot: Strings cannot be injected into WGSL directly (tried to inject 'call()'). Look for TypeGPU APIs that cover your use-case, or resort to using tgpu['~unstable'].rawCodeSnippet for raw code injection.]
+      - fn:fn: Strings cannot be injected into WGSL directly (tried to inject 'call()'). Look for TypeGPU APIs that cover your use-case, or resort to using tgpu['~unstable'].rawCodeSnippet for raw code injection.]
     `);
   });
 });

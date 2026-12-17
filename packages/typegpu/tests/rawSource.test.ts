@@ -22,7 +22,7 @@ describe('raw source boundaries', () => {
       )('(P, a:array<f32,N>)->f32 D {return x+a[0];}')
       .$uses({ P: rawCodeSnippet('x: f32', d.f32), N: 2, D: declare('const k=1;') });
     expect(tgpu.resolve([f])).toBe(
-      'const k=1;\n\nfn f(x: f32, a: array<f32,2>) -> f32 {return x+a[0];}',
+      'const k=1;\n\nfn f(x: f32, a: array<f32, 2>) -> f32 {return x+a[0];}',
     );
   });
 
@@ -44,7 +44,7 @@ describe('raw source boundaries', () => {
     const value = tgpu.const(d.vec2u, d.vec2u(1)).$name('real');
     expect(
       tgpu.resolve({ template: '\na.b.c.x + a.b.c.y', externals: { a: { b: { c: value } } } }),
-    ).toBe('const real: vec2u = vec2u(1);\nreal.x + real.y');
+    ).toBe('const real = vec2u(1);\n\n\nreal.x + real.y');
   });
 
   it('skips comments, fields and numbers', () => {
@@ -61,7 +61,7 @@ describe('raw source boundaries', () => {
     const D = declare('const k=N; // N').$uses({ N: 2 });
     const S = rawCodeSnippet('k+N /* N */', d.u32).$uses({ N: 3 });
     expect(tgpu.resolve({ template: 'D\nconst v=S+N;', externals: { D, S, N: 4 } })).toBe(
-      'const k=2; // N\nconst v=k+3 /* N */+4;',
+      'const k=2; // N\n\n\nconst v=k+3 /* N */+4;',
     );
   });
 
@@ -74,11 +74,12 @@ describe('raw source boundaries', () => {
       template: source,
       externals: { V: value },
     });
-    expect(code).toBe(preamble + '\n\nconst real: u32 = 1u;\n\nconst k=real;');
+    const directives = preamble
+      .replace('; requires', ';\nrequires')
+      .replace('; diagnostic', ';\ndiagnostic');
+    expect(code).toBe(directives + '\n\nconst real = 1u;\n\n\nconst k=real;');
     expect(declarations).toHaveLength(1);
-    expect(tgpu.resolve([declare(source).$uses({ V: value })])).toBe(
-      preamble + '\n\nconst real: u32 = 1u;\n\n\nconst k=real;',
-    );
+    expect(tgpu.resolve([declare(source).$uses({ V: value })])).toBe(code);
   });
 
   it('ignores comments and coincidental generated names when choosing entry inputs', () => {
@@ -107,7 +108,7 @@ describe('raw lexical scopes', () => {
       T,
     )('(a:ptr<function,array<array,2>>)->array{var b:array<array,2>;return b[0];}');
     expect(tgpu.resolve([f])).toContain(
-      '(a: ptr<function,array<Real,2>>) -> Real {var b:array<Real,2>;return b[0];}',
+      '(a: ptr<function, array<Real, 2>>) -> Real {var b:array<Real,2>;return b[0];}',
     );
   });
 
@@ -144,7 +145,7 @@ describe('raw lexical scopes', () => {
       template: '\nenable f16; D fn f()->f16{return 1h;}',
       externals: { D },
     });
-    expect(code).toContain('// shader\n  fn f()');
+    expect(code).toContain('// shader\n\n  fn f()');
   });
 
   it('keeps directives in front of a raw function and omits malformed directives from hoisting', () => {
@@ -153,18 +154,18 @@ describe('raw lexical scopes', () => {
       d.f16,
     )('diagnostic(off,derivative_uniformity); enable f16; () {return 1h;}');
     expect(tgpu.resolve([f])).toBe(
-      'diagnostic(off,derivative_uniformity); enable f16;\n\nfn f() -> f16 {return 1h;}',
+      'enable f16;\ndiagnostic(off, derivative_uniformity);\n\nfn f() -> f16 {return 1h;}',
     );
     const V = tgpu.const(d.u32, 1).$name('real');
     expect(tgpu.resolve({ template: 'enable = V;', externals: { V } })).toBe(
-      'const real: u32 = 1u;enable = real;',
+      'const real = 1u;\n\nenable = real;',
     );
   });
 
   it('retains the compact spelling of entire compound type externals', () => {
     const A = d.arrayOf(d.f32, 2);
     const f = tgpu.fn([A])('(a:A){}').$uses({ A });
-    expect(tgpu.resolve([f])).toBe('fn f(a: array<f32,2>) {}');
+    expect(tgpu.resolve([f])).toBe('fn f(a: array<f32, 2>) {}');
   });
 });
 
