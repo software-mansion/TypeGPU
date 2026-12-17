@@ -7,7 +7,7 @@ import {
   type BindingTable,
   catchallGroup as catchallKey,
   catchallOf,
-  numberOnTable,
+  numberModule,
 } from '../../core/resolve/bindingTable.ts';
 import type { ExperimentalTgpuRoot } from '../../core/root/rootTypes.ts';
 import { catchallGroup, groupOf } from './resources.ts';
@@ -38,7 +38,7 @@ export function moduleImmediate(effects: ProbeSets) {
 export function moduleResources(effects: ProbeSets, root: ExperimentalTgpuRoot | undefined) {
   const uses = [...effects.get(bindingUseProbe)];
   const layouts = [...effects.get(layoutUseProbe)];
-  const table = numberOnTable({ layouts, fixed: uses.map((use) => use.binding), uses }, undefined);
+  const table = numberModule(layouts, uses);
   const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
   for (const [group, index] of table.groups) {
     if (group !== catchallKey) usedBindGroupLayouts[index] = group;

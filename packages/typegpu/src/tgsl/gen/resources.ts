@@ -1,3 +1,4 @@
+import { convertNode } from '../../core/function/callArguments.ts';
 import * as ir from '../../wgsir/index.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import type {
@@ -83,4 +84,15 @@ function resourceDecl(
     usage === 'readonly' || usage === 'mutable' ? 'storage' : usage,
     usage === 'readonly' ? 'read' : usage === 'mutable' ? 'read_write' : undefined,
   ];
+}
+
+/** The value of a typed resource, including the element type of an array or struct. */
+export function initializer(ctx: ResolutionCtx, type: ir.TypeNode, value: unknown): ir.ExprNode {
+  const previous = ctx.expectedType;
+  ctx.expectedType = type;
+  try {
+    return convertNode(ctx, ctx.toNode(ctx.valueOf(value)), type);
+  } finally {
+    ctx.expectedType = previous;
+  }
 }
