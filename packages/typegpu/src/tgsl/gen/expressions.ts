@@ -230,8 +230,7 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
     throw new Error(unsupported);
   }
   const ctx = g.ctx;
-  const lhs = g.expression(node[1]);
-  const rhs = g.expression(node[3]);
+  const [lhs, rhs] = g.ordered([node[1], node[3]], (arg) => g.expression(arg)) as [Value, Value];
 
   const comparison = comparisons[op];
   if (comparison) {
@@ -481,8 +480,8 @@ export function index(g: Generator, node: tinyest.IndexAccess): Value {
     // `[a, b][i]` with `i` known is the element itself: JavaScript never builds the array, so
     // references may be picked (`[x, y][0]` is `x`). The array is built after all when dropping
     // the other elements would drop side effects.
-    const elements = node[1][1].map((element) => g.expression(element));
-    property = g.expression(node[2]);
+    const elements = g.ordered(node[1][1], (element) => g.expression(element));
+    property = g.withoutHoisting(() => g.expression(node[2]));
     const known = knownValue(property);
     const picked = typeof known?.value === 'number' ? elements[known.value] : undefined;
     if (
@@ -496,7 +495,7 @@ export function index(g: Generator, node: tinyest.IndexAccess): Value {
     target = arrayOfValues(g.ctx, node[1], elements);
   } else {
     target = g.expression(node[1]);
-    property = g.expression(node[2]);
+    property = g.withoutHoisting(() => g.expression(node[2]));
   }
   const accessed = accessIndex(g.ctx, target, property);
   if (accessed === undefined) {
@@ -548,10 +547,10 @@ export function arrayLiteral(g: Generator, node: tinyest.ArrayExpression, copied
     return arrayOfValues(
       ctx,
       node,
-      valueNodes.map((value) => g.expression(value)),
+      g.ordered(valueNodes, (value) => g.expression(value)),
     );
   }
-  const elements = valueNodes.map((value) => g.typedExpression(value, expected[1]));
+  const elements = g.ordered(valueNodes, (value) => g.typedExpression(value, expected[1]));
   if (elements.length !== expected[2]) {
     throw new WgslTypeError(
       `Cannot create value of type '${ctx.gen.describe(expected)}' from an array of length: ${elements.length}`,
@@ -652,7 +651,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
 
     let memberType = typing.memberType(struct, key);
     if (memberType === undefined && isOpenStruct(struct)) {
-      const value = g.expression(property[1]);
+      const value = g.after(entries, () => g.expression(property[1]));
       if (isUntyped(value)) {
         throw new WgslTypeError(
           `Value '${stringifyNode(property[1])}' of property '${key}' in object literal is of unknown type.`,
@@ -666,7 +665,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
     }
     if (memberType === undefined) {
       // Every property is evaluated, even one the struct doesn't have
-      const value = g.expression(property[1]);
+      const value = g.after(entries, () => g.expression(property[1]));
       if (DEV && !isBox(value) && mayHaveSideEffects(value)) {
         logger.warn(
           'suspicious',
@@ -675,7 +674,10 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
       }
       continue;
     }
-    entries.set(key, g.typedExpression(property[1], memberType));
+    entries.set(
+      key,
+      g.after(entries, () => g.typedExpression(property[1], memberType)),
+    );
   }
 
   const memberNames = struct[2].map((m) => m[0]);
@@ -687,38 +689,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
     }
   }
 
-  return [ir.constructKind, expected as ir.TypeNode, inMemberOrder(g, entries, memberNames)];
-}
-
-/**
- * The arguments of a struct constructor in member order. If that order evaluates them in a
- * different order than JavaScript would (source order), and one of them may have side effects,
- * every argument up to the last one with side effects (in source order) is hoisted into a `let`,
- * so the effects happen in source order and the constructor reads their results.
- */
-function inMemberOrder(
-  g: Generator,
-  entries: Map<string, ir.ExprNode>,
-  memberNames: readonly string[],
-): ir.ExprNode[] {
-  const sourceOrder = [...entries.keys()];
-  const reordered = memberNames.some((name, i) => sourceOrder[i] !== name);
-  let lastEffect = -1;
-  if (reordered) {
-    sourceOrder.forEach((key, i) => {
-      if (mayHaveSideEffects(entries.get(key) as ir.ExprNode)) {
-        lastEffect = i;
-      }
-    });
-  }
-  for (let i = 0; i <= lastEffect; i++) {
-    const key = sourceOrder[i] as string;
-    const value = entries.get(key) as ir.ExprNode;
-    if (value[0] !== ir.literalKind) {
-      entries.set(key, g.hoist(value, key));
-    }
-  }
-  return memberNames.map((name) => entries.get(name) as ir.ExprNode);
+  return [ir.constructKind, expected as ir.TypeNode, g.inMemberOrder(entries, memberNames)];
 }
 
 // #endregion

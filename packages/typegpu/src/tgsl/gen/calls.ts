@@ -62,11 +62,11 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
   const argNodes = node[2];
   const strict = isGPUCallable(callee) ? callee[$gpuCallableStrictSignature] : undefined;
   if (!strict) {
-    return argNodes.map((arg) => g.expression(arg));
+    return g.ordered(argNodes, (arg) => g.expression(arg));
   }
   const ctx = g.ctx;
   const schema = isWgslArray(callee) || isWgslStruct(callee);
-  return argNodes.map((arg, i) => {
+  return g.ordered(argNodes, (arg, i) => {
     const argType = strict.argTypes[i];
     if (argType === undefined) {
       const length = strict.argTypes.length;

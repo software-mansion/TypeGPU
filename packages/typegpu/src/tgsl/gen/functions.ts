@@ -10,7 +10,6 @@ import { AutoStruct, ioAttributesOf } from '../../data/autoStruct.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import type { ResolutionCtx, ResolveFunctionOptions, ShaderStage } from '../../types.ts';
 import { convertNode, knownValue } from '../../core/function/callArguments.ts';
-import { mayHaveSideEffects } from './sideEffects.ts';
 import { isGenericFn } from '../../core/function/tgpuFn.ts';
 import type { Generator } from './generator.ts';
 import { FnScope, IMPLICIT_PTR, originOf } from './facts.ts';
@@ -197,7 +196,7 @@ export function returnValue(
     typeof valueNode === 'object' &&
     valueNode[0] === NODE.objectExpr
   ) {
-    const value = autoReturnValue(g, valueNode, scope.autoOut, out);
+    const value = autoReturnValue(g, valueNode, scope.autoOut);
     scope.returnTypes.push(value[1]);
     return value;
   }
@@ -537,7 +536,6 @@ export function autoReturnValue(
   g: Generator,
   node: tinyest.ObjectExpression,
   autoOut: AutoStruct,
-  out: ir.StmtNode[],
 ): ir.ExprNode {
   const ctx = g.ctx;
   const props: readonly tinyest.ObjectProperty[] = Array.isArray(node[1])
@@ -545,15 +543,15 @@ export function autoReturnValue(
     : Object.entries(node[1]).map(([key, value]) => [key, value, false] as const);
 
   const values = new Map<string, ir.ExprNode>();
-  const sourceOrder: string[] = [];
   for (const [rawKey, valueNode, computed] of props) {
     const key = computed ? String(knownKey(g, rawKey)) : (rawKey as string);
     let accessed = autoOut.accessProp(key);
     let value: ir.ExprNode;
     if (accessed) {
-      value = g.typedExpression(valueNode, accessed.type);
+      const type = accessed.type;
+      value = g.after(values, () => g.typedExpression(valueNode, type));
     } else {
-      value = ctx.toNode(g.expression(valueNode));
+      value = g.after(values, () => ctx.toNode(g.expression(valueNode)));
       let type = value[1];
       if (scopeFlags(ctx, value) & IMPLICIT_PTR && typing.isPtr(type)) {
         type = typing.derefType(type);
@@ -571,7 +569,6 @@ export function autoReturnValue(
       throw new WgslTypeError(`Duplicate object property key found: '${key}'.`);
     }
     values.set(accessed.prop, value);
-    sourceOrder.push(accessed.prop);
   }
 
   const memberOrder = autoOut.props.map((p) => p.prop);
@@ -580,35 +577,7 @@ export function autoReturnValue(
       throw new WgslTypeError(`Missing property ${prop} in object literal for ${String(autoOut)}`);
     }
   }
-  hoistOutOfOrder(values, sourceOrder, memberOrder, out);
-  return [
-    ir.constructKind,
-    autoOut.node,
-    memberOrder.map((prop) => values.get(prop) as ir.ExprNode),
-  ];
-}
-
-/**
- * Struct construction evaluates in member order (decision 11). Values written in another order
- * that may have side effects are evaluated first, in source order, into `let`s.
- */
-function hoistOutOfOrder(
-  values: Map<string, ir.ExprNode>,
-  sourceOrder: readonly string[],
-  memberOrder: readonly string[],
-  out: ir.StmtNode[],
-): void {
-  if (sourceOrder.every((prop, i) => memberOrder[i] === prop)) {
-    return;
-  }
-  for (const prop of sourceOrder) {
-    const value = values.get(prop) as ir.ExprNode;
-    if (mayHaveSideEffects(value)) {
-      const decl: ir.LetDecl = [ir.letKind, value[1], prop, value];
-      out.push(decl);
-      values.set(prop, decl);
-    }
-  }
+  return [ir.constructKind, autoOut.node, g.inMemberOrder(values, memberOrder)];
 }
 
 function knownKey(g: Generator, keyNode: tinyest.Expression): unknown {

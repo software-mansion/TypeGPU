@@ -12,6 +12,7 @@ import * as calls from './calls.ts';
 import * as stmt from './statements.ts';
 import { describeType, describeValue } from './describe.ts';
 import { isBox } from './value.ts';
+import { Copy } from './construct.ts';
 
 /**
  * The walk from a tinyest body to IR (decision 1): one typed walk that returns nodes. It never
@@ -112,6 +113,55 @@ export class Generator {
     }
   }
 
+  /** A nested hoist must also sequence any operands already evaluated by the parent. */
+  after<T>(previous: Value[] | Map<string, ir.ExprNode>, generate: () => T): T {
+    const out = this.#out;
+    const start = out?.length;
+    const result = generate();
+    if (out && out.length !== start) {
+      const nested = out.splice(start as number);
+      if (Array.isArray(previous)) {
+        for (const [i, value] of previous.entries()) {
+          if (!isBox(value)) {
+            if (typing.isPtr(value[1])) {
+              throw new WgslTypeError('Cannot hoist side effects across a pointer argument.');
+            }
+            previous[i] = this.#capture(value, 'operand');
+          } else if (value.value instanceof Copy) {
+            previous[i] = this.#capture(value.value.node, 'copy');
+          }
+        }
+      } else {
+        for (const [key, value] of previous) {
+          previous.set(key, this.#capture(value, key));
+        }
+      }
+      out.push(...nested);
+    }
+    return result;
+  }
+
+  ordered<T, V extends Value>(items: readonly T[], generate: (item: T, i: number) => V): V[] {
+    const values: V[] = [];
+    items.forEach((item, i) => values.push(this.after(values, () => generate(item, i))));
+    return values;
+  }
+
+  inMemberOrder(entries: Map<string, ir.ExprNode>, names: readonly string[]): ir.ExprNode[] {
+    const keys = [...entries.keys()];
+    if (keys.some((key, i) => names[i] !== key)) {
+      const last = keys.findLastIndex((key) => mayHaveSideEffects(entries.get(key) as ir.ExprNode));
+      for (const key of keys.slice(0, last + 1)) {
+        entries.set(key, this.#capture(entries.get(key) as ir.ExprNode, key));
+      }
+    }
+    return names.map((key) => entries.get(key) as ir.ExprNode);
+  }
+
+  #capture(value: ir.ExprNode, hint: string): ir.ExprNode {
+    return value[0] === ir.literalKind ? value : this.hoist(value, hint);
+  }
+
   /**
    * Declares `let <nameHint> = init;` right before the statement being generated, and returns
    * the declaration (which is also its reference). Used where WGSL would evaluate operands in a
@@ -122,7 +172,7 @@ export class Generator {
     const out = this.#out;
     if (!out) {
       throw new WgslTypeError(
-        'Arguments with side effects in an order WGSL evaluates differently can only be used in a statement, not in a loop condition or a conditional branch of an expression. Assign them to variables first.',
+        'Arguments with side effects in an order WGSL evaluates differently can only be used in a statement, not in a loop condition, update, address expression or a conditional branch of an expression. Assign them to variables first.',
       );
     }
     const decl: ir.LetDecl = [ir.letKind, typing.concretize(init[1]), nameHint, init];
@@ -132,8 +182,12 @@ export class Generator {
 
   /** Runs `callback` where an expression may be skipped or repeated, so nothing can be hoisted */
   withoutHoisting<T>(callback: () => T): T {
+    return this.withDestination(undefined, callback);
+  }
+
+  withDestination<T>(out: ir.StmtNode[] | undefined, callback: () => T): T {
     const prev = this.#out;
-    this.#out = undefined;
+    this.#out = out;
     try {
       return callback();
     } finally {
@@ -143,13 +197,11 @@ export class Generator {
 
   /** Appends the nodes of one statement to `out`. A JavaScript statement can become several. */
   statement(node: tinyest.Statement, out: ir.StmtNode[]): void {
-    const prev = this.#out;
-    this.#out = out;
-    try {
-      this.#statement(node, out);
-    } finally {
-      this.#out = prev;
-    }
+    this.withDestination(out, () => this.#statement(node, out));
+  }
+
+  header(node: tinyest.Statement, out: ir.StmtNode[]): void {
+    this.withoutHoisting(() => this.#statement(node, out));
   }
 
   #statement(node: tinyest.Statement, out: ir.StmtNode[]): void {

@@ -34,6 +34,12 @@ A node carries its type and nothing else. Facts that a node can't carry are kept
 
 JavaScript `let` is a `var` local from the start, `const` a `let`. No node is patched after it was built, except inside the function still being generated.
 
+## Evaluation order
+
+WGSL constructs a struct in member order. If this differs from source order and a member may have side effects, evaluate the source prefix through the last such member into local `let`s. Include reads, since a later call can change their values. Use the same rule for automatic entry outputs. If a nested operand needs temporaries, capture preceding operands of the enclosing expression before those temporaries, working out to the enclosing statement. Literals need no capture.
+
+The destination is immediately before the current statement in its block, or before the current default binding in its function prologue. A temporary may only move there if its inputs are in scope and evaluation happens exactly once there. Reject a required hoist in repeated loop tests or updates, runtime short-circuit operands and ternary arms, and across an address evaluation that cannot safely be saved as a value. A branch selected at generation time inherits its enclosing destination. A called function always starts with its own destination and no expected type.
+
 ## Types
 
 Types are type nodes. Every type question goes to `wgsir/typing.ts`. Schemas stay only where JavaScript semantics need them: constructing values, `std.typeOf`, attributes that belong to a holder (member, parameter, result), loose and vertex-format layout, auto-structs under construction. There is no map from type node back to schema. `ctx.resolveType(schema)` is how generation reads a schema's node, because the read is an effect (below).
