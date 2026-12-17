@@ -126,25 +126,26 @@ function accessorValue(ctx: ResolutionCtx, accessor: AccessorBase<BaseData, unkn
 }
 
 function providedValue(ctx: ResolutionCtx, accessor: AccessorBase<BaseData, unknown>): Value {
-  let value: unknown = getGpuValueRecursively(ctx.unwrap(accessor.slot));
-  while (typeof value === 'function' && !isGPUCallable(value)) {
+  let value: unknown = ctx.unwrap(accessor.slot);
+  // A callback, including a comptime callback, can itself return a callback or a resource.
+  while (true) {
+    value = getGpuValueRecursively(value);
+    const own = getOwnSnippet(value);
+    if (own !== undefined) return ctx.toNode(own);
+    if (isGPUCallable(value)) {
+      const result = value[$gpuCallable](ctx, []);
+      if (isBox(result)) {
+        value = result.value;
+        continue;
+      }
+      if (result[0] !== literalKind || !isAbstract(result[1])) return result;
+      value = result[2];
+      break;
+    }
+    if (typeof value !== 'function') break;
     const call = callShellless(ctx.gen, value as () => unknown, []);
     if (call) return call;
-    // A JS callback may itself return another callback or a resource proxy.
-    value = getGpuValueRecursively(value());
-  }
-
-  const own = getOwnSnippet(value);
-  if (own !== undefined) return ctx.toNode(own);
-  if (isGPUCallable(value)) {
-    const result = value[$gpuCallable](ctx, []);
-    if (isBox(result)) {
-      value = result.value;
-    } else if (result[0] === literalKind && isAbstract(result[1])) {
-      value = result[2];
-    } else {
-      return result;
-    }
+    value = value();
   }
 
   ctx.pushMode(new NormalState());
