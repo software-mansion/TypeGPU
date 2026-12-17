@@ -44,9 +44,7 @@ describe('generator slice', () => {
     `);
   });
 
-  it('names the work package of a path that is not ported', () => {
-    expect(() => tgpu.resolve({ template: 'fn main() {}', externals: {} })).toThrow(
-      /Not ported to the IR yet \[gen-raw\]/,
-    );
+  it('resolves template holes through the same module path', () => {
+    expect(tgpu.resolve({ template: 'const x = N;', externals: { N: 2 } })).toBe('const x = 2;');
   });
 });

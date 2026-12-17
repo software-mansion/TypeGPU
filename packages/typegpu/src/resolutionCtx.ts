@@ -561,6 +561,7 @@ export function resolveModule(
     target?: Target | undefined;
     minify?: boolean | undefined;
     names?: 'strict' | 'random' | undefined;
+    includeDeclaration?: (node: ir.RootNode) => boolean;
   },
 ): ResolutionResult {
   const target = options.target ?? options.root?.target ?? wgslTarget;
@@ -573,6 +574,8 @@ export function resolveModule(
   return {
     ...resources,
     code: format(flattened.code.replace(/\n$/, '')),
-    declarations: flattened.declarations.map(({ name, code }) => ({ name, code: format(code) })),
+    declarations: flattened.declarations
+      .filter(({ node }) => options.includeDeclaration?.(node) ?? true)
+      .map(({ name, code }) => ({ name, code: format(code) })),
   };
 }
