@@ -75,7 +75,8 @@ export const _ref = (() => {
     }
 
     // A copy needs its own storage. Taking the source's address would alias it.
-    const copied = arg && isBox(arg) && arg.value instanceof Copy;
+    const copied = arg !== undefined && isBox(arg) && arg.value instanceof Copy;
+    // A local whose address is taken has to be a `var`
     if (!copied) ctx.fn?.markWritten(value);
     const origin = copied ? 'runtime' : originOf(ctx.fn, value);
     if (origin === 'argument') {
