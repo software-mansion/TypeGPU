@@ -1,6 +1,6 @@
 import type * as ir from '../index.ts';
 import { flattenWith, type FlattenResult, type Printer } from '../flatten/shared.ts';
-import type { FlattenStore } from '../flatten/state.ts';
+import type { FlattenState } from '../flatten/state.ts';
 
 type Origins = ReadonlyMap<ir.RootNode, ir.RootNode>;
 
@@ -17,7 +17,7 @@ export function trackCopies(origins: Map<ir.RootNode, ir.RootNode>, copies: Orig
 export function flattenLowered(
   printer: Printer,
   module: ir.Module,
-  state: FlattenStore,
+  state: FlattenState,
   origins: Origins,
 ): FlattenResult {
   if (!origins.size) return flattenWith(printer, module, state);

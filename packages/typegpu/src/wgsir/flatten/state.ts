@@ -1,9 +1,10 @@
 /**
- * What a flattening reads and writes. `FlattenState` stages changes in layers for a linker that
- * keeps one state across calls. `createStandaloneState` is for a flattening nothing else shares.
+ * What a flattening reads and writes. `LayeredFlattenState` stages changes in layers for a linker
+ * that keeps one state across calls. `createStandaloneState` is for a flattening nothing else
+ * shares.
  */
-export interface FlattenStore {
-  begin(): FlattenStore;
+export interface FlattenState {
+  begin(): FlattenState;
   commit(options?: { directives?: boolean }): void;
   nameOf(decl: object): string | undefined;
   setName(decl: object, name: string): void;
@@ -25,14 +26,14 @@ export interface FlattenStore {
  * it is dropped when the flattening throws, so it has no layers: `begin()` returns itself and
  * `commit()` does nothing.
  */
-export function createStandaloneState(): FlattenStore {
+export function createStandaloneState(): FlattenState {
   const names = new Map<object, string>();
   const taken = new Map<string, object>();
   const fixed = new Set<string>();
   const counters = new Map<string, number>();
   const directives = new Set<string>();
   const data = new Map<unknown, unknown>();
-  const state: FlattenStore = {
+  const state: FlattenState = {
     begin: () => state,
     commit() {},
     nameOf: (decl) => names.get(decl),
@@ -69,8 +70,8 @@ export function createStandaloneState(): FlattenStore {
  * state of the flattening that is printing). A layer whose parent was committed can't be
  * committed either.
  */
-export class FlattenState implements FlattenStore {
-  readonly #parent: FlattenState | undefined;
+export class LayeredFlattenState implements FlattenState {
+  readonly #parent: LayeredFlattenState | undefined;
   /** Emitted global declarations, '' for those that declare no name of their own */
   readonly #names: Map<object, string> | WeakMap<object, string>;
   /** Generated global names, and the declaration that took each */
@@ -89,16 +90,16 @@ export class FlattenState implements FlattenStore {
   readonly #base: number;
   #closed = false;
 
-  constructor(parent?: FlattenState) {
+  constructor(parent?: LayeredFlattenState) {
     this.#parent = parent;
     this.#base = parent ? parent.#version : 0;
     // The root outlives the IR it named, a layer is short-lived and has to be iterated on commit
     this.#names = parent ? new Map() : new WeakMap();
   }
 
-  begin(): FlattenState {
+  begin(): LayeredFlattenState {
     this.#check();
-    return new FlattenState(this);
+    return new LayeredFlattenState(this);
   }
 
   /** Moves everything this layer added into its parent. The layer can't be used afterwards. */

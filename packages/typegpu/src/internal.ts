@@ -15,7 +15,13 @@ export * as wgsirTyping from './wgsir/typing.ts';
 export { sourceOf } from './wgsir/source.ts';
 export { entryPointOf } from './wgsir/entryIo.ts';
 export { flattenWith, describe as describeIrNode } from './wgsir/flatten/shared.ts';
-export { FlattenState } from './wgsir/flatten/state.ts';
+import {
+  LayeredFlattenState,
+  type FlattenState as FlattenStateInterface,
+} from './wgsir/flatten/state.ts';
+/** The layered state a linker keeps across calls. As a type, what every target takes. */
+export const FlattenState = LayeredFlattenState;
+export type FlattenState = FlattenStateInterface;
 export { lowerRaw } from './wgsir/lowerRaw.ts';
 export { resourceNode } from './tgsl/gen/resources.ts';
 export { originOf } from './tgsl/gen/facts.ts';
