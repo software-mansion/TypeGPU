@@ -1,0 +1,604 @@
+import * as ir from '../index.ts';
+import { forEachChild } from '../meta.ts';
+import { sourceOf } from '../source.ts';
+import { FlattenState } from './state.ts';
+
+/**
+ * The one pass every text target shares: discovery from the roots, names, declaration order and
+ * the transaction around them. A target only prints declarations (see `Printer`).
+ *
+ * 1. Discovery walks the declarations reachable from the roots, dependencies first, with an
+ *    explicit stack (a chain of 10,000 calls is fine). It records each declaration's direct
+ *    references, the identifiers the IR spells itself, and the extensions it needs.
+ * 2. Fixed identifiers (external names and values, identifiers in raw text) are reserved before
+ *    any name is generated. Global names come from one counter per base name: `foo`, `foo_1`, ...
+ * 3. Each declaration is printed in order. Locals are named per function, and avoid only the
+ *    globals and fixed identifiers that function references.
+ * 4. Everything is staged in a layer of the state, committed when printing succeeded.
+ */
+
+/** A module-scope declaration as printed by a flattening. */
+export interface FlattenedDeclaration {
+  readonly node: ir.RootNode;
+  /** The identifier it declares, `undefined` when it declares none (`const_assert`, templates) */
+  readonly name: string | undefined;
+  readonly code: string;
+  /**
+   * The declarations its code spells directly, including ones earlier flattenings into the same
+   * state emitted. A linker turns these into the `deps` of its records.
+   */
+  readonly deps: readonly ir.RootNode[];
+  /** Extensions its code needs, e.g. 'f16' */
+  readonly enables: readonly string[];
+}
+
+export interface FlattenResult {
+  /** The directives and declarations this flattening emitted, as one piece of code */
+  readonly code: string;
+  /** Directives this flattening printed, e.g. 'enable f16;'. Ones printed before are left out. */
+  readonly directives: readonly string[];
+  /** Declarations this flattening emitted, dependencies first */
+  readonly declarations: readonly FlattenedDeclaration[];
+}
+
+/** What a target tells the shared pass about identifiers. */
+export interface NamingRules {
+  /** Keywords, reserved words, predeclared names: never generated, neither globally nor locally */
+  isReserved(name: string): boolean;
+  /** A valid identifier made from a name hint, before suffixes */
+  base(hint: string | undefined): string;
+}
+
+/** Handed to a printer while it prints one declaration. */
+export interface PrintContext {
+  readonly module: ir.Module;
+  /** The declaration being printed */
+  readonly decl: ir.RootNode;
+  /**
+   * The identifier of a declaration: a global one (recorded as a dependency of the declaration
+   * being printed), or a parameter or local of the function being printed. Locals are named the
+   * first time they're asked for, so a printer asks at the declaration.
+   */
+  name(decl: ir.DeclNode | ir.StructTypeNode): string;
+  /** The index of a `@group` or `@binding` attribute */
+  bindingIndex(attribute: ir.GroupAttributeNode | ir.BindingAttributeNode): ir.AttributeValue;
+}
+
+export interface Printer {
+  readonly rules: NamingRules;
+  /** The code of one module-scope declaration, without a trailing newline */
+  declaration(decl: ir.RootNode, ctx: PrintContext): string;
+  /** The spelling of a directive, e.g. `enable f16;` */
+  directive(directive: ir.DirectiveNode): string;
+}
+
+/**
+ * **NOTE: This is an unstable API and may change in the future.**
+ *
+ * A language that the IR can be flattened to.
+ */
+export interface Target {
+  /** e.g. 'wgsl' or 'glsl' */
+  readonly languageKey: string;
+  /**
+   * Prints what `module` needs and `state` hasn't emitted yet. Commits to `state` only when it
+   * succeeds, a flattening that throws leaves `state` as it was.
+   */
+  flatten(module: ir.Module, state: FlattenState): FlattenResult;
+}
+
+export function createFlattenState(): FlattenState {
+  return new FlattenState();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Discovery
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The child iteration primitive of discovery, in one place so that it can be swapped for another
+ * (a generated switch, layout bits in the kind number). Calls `visit` on every child in tuple order.
+ */
+const eachChild: (node: ir.IRNode, visit: (child: ir.Node) => void) => void = forEachChild;
+
+/** Kinds that are module-scope declarations when they're reached through a reference */
+function isGlobalDecl(node: ir.IRNode): node is ir.RootNode {
+  if (typeof node !== 'object') {
+    return false;
+  }
+  const kind = node[0];
+  return (
+    (kind >= ir.overrideKind && kind <= ir.globalConstKind) ||
+    (kind >= ir.fnKind && kind <= ir.aliasKind) ||
+    kind === ir.structKind
+  );
+}
+
+/** What discovery learned about a declaration */
+interface Scanned {
+  /** Global declarations it references directly, in first-reference order */
+  readonly edges: ir.RootNode[];
+  /** Identifiers it spells itself */
+  readonly fixed: string[];
+  readonly enables: string[];
+  /** Whether a raw declaration spells its own name */
+  selfNamed: boolean;
+}
+
+/** Extensions implied by a builtin value */
+const builtinEnables: Record<string, string> = {
+  clip_distances: 'clip_distances',
+  primitive_index: 'primitive_index',
+  subgroup_invocation_id: 'subgroups',
+  subgroup_size: 'subgroups',
+  subgroup_id: 'subgroups',
+  num_subgroups: 'subgroups',
+};
+
+function builtinFnEnable(name: string): string | undefined {
+  return name.startsWith('subgroup') || name.startsWith('quad') ? 'subgroups' : undefined;
+}
+
+function addOnce<T>(list: T[], item: T) {
+  if (!list.includes(item)) {
+    list.push(item);
+  }
+}
+
+const IDENT_START = /[\p{XID_Start}_]/u;
+const IDENT_CONTINUE = /\p{XID_Continue}/u;
+
+function isIdentStart(c: number, ch: string) {
+  return (
+    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95 || (c > 127 && IDENT_START.test(ch))
+  );
+}
+
+function isIdentContinue(c: number, ch: string) {
+  return (
+    (c >= 97 && c <= 122) ||
+    (c >= 65 && c <= 90) ||
+    (c >= 48 && c <= 57) ||
+    c === 95 ||
+    (c > 127 && IDENT_CONTINUE.test(ch))
+  );
+}
+
+/**
+ * Collects the identifiers spelled in a piece of raw text. Comments and member names (`a.b`) are
+ * skipped, numbers (`1e5`, `0x1fu`) aren't identifiers. Conservative otherwise: a keyword or a
+ * local of the raw code is reserved too, which only costs a suffix on a generated name.
+ */
+export function rawIdentifiers(text: string, out: string[]): void {
+  const length = text.length;
+  let i = 0;
+  let afterDot = false;
+  while (i < length) {
+    const c = text.charCodeAt(i);
+    if (c === 47 && text.charCodeAt(i + 1) === 47) {
+      const end = text.indexOf('\n', i);
+      i = end === -1 ? length : end;
+      continue;
+    }
+    if (c === 47 && text.charCodeAt(i + 1) === 42) {
+      // Block comments nest in WGSL
+      let depth = 1;
+      i += 2;
+      while (i < length && depth > 0) {
+        if (text.charCodeAt(i) === 47 && text.charCodeAt(i + 1) === 42) {
+          depth++;
+          i += 2;
+        } else if (text.charCodeAt(i) === 42 && text.charCodeAt(i + 1) === 47) {
+          depth--;
+          i += 2;
+        } else {
+          i++;
+        }
+      }
+      continue;
+    }
+    if (c >= 48 && c <= 57) {
+      // A number, with its suffix and exponent: `1.5e-3f`, `0x1fu`
+      i++;
+      while (i < length) {
+        const d = text.charCodeAt(i);
+        const isExponentSign =
+          (d === 43 || d === 45) && /[eEpP]/.test(text[i - 1] as string) && !/^0[xX]/.test(text);
+        if (!isIdentContinue(d, text[i] as string) && d !== 46 && !isExponentSign) break;
+        i++;
+      }
+      afterDot = false;
+      continue;
+    }
+    const ch = text[i] as string;
+    if (isIdentStart(c, ch)) {
+      const start = i;
+      i++;
+      while (i < length && isIdentContinue(text.charCodeAt(i), text[i] as string)) i++;
+      if (!afterDot) {
+        out.push(text.slice(start, i));
+      }
+      afterDot = false;
+      continue;
+    }
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) {
+      afterDot = c === 46;
+    }
+    i++;
+  }
+}
+
+class Discovery {
+  /** New declarations, dependencies first */
+  readonly order: ir.RootNode[] = [];
+  readonly scanned = new Map<ir.RootNode, Scanned>();
+  /** Value declarations of functions, so that references to them aren't scanned again */
+  readonly #locals = new Set<object>();
+  readonly #stack: ir.IRNode[] = [];
+  readonly #state: FlattenState;
+
+  constructor(state: FlattenState) {
+    this.#state = state;
+  }
+
+  #push = (child: ir.Node) => {
+    this.#stack.push(child);
+  };
+
+  /** Pushes the children of `node` so that they are popped in tuple order */
+  #pushChildren(node: ir.IRNode) {
+    const stack = this.#stack;
+    const start = stack.length;
+    eachChild(node, this.#push);
+    for (let lo = start, hi = stack.length - 1; lo < hi; lo++, hi--) {
+      const tmp = stack[lo] as ir.IRNode;
+      stack[lo] = stack[hi] as ir.IRNode;
+      stack[hi] = tmp;
+    }
+  }
+
+  scan(decl: ir.RootNode): Scanned {
+    const result: Scanned = { edges: [], fixed: [], enables: [], selfNamed: false };
+    const { edges, fixed, enables } = result;
+    const stack = this.#stack;
+    const base = stack.length;
+    const locals = this.#locals;
+    this.#pushChildren(decl);
+    while (stack.length > base) {
+      const node = stack.pop() as ir.IRNode;
+      if (typeof node === 'number') {
+        if (node === ir.f16) {
+          addOnce(enables, 'f16');
+        } else if (node === ir.rawSelf) {
+          result.selfNamed = true;
+        }
+        continue;
+      }
+      const kind = node[0];
+      if (isGlobalDecl(node)) {
+        addOnce(edges, node);
+        continue;
+      }
+      switch (kind) {
+        case ir.paramKind:
+        case ir.letKind:
+        case ir.varKind:
+        case ir.constKind:
+          // Declared once, referenced many times
+          if (locals.has(node)) {
+            continue;
+          }
+          locals.add(node);
+          break;
+        case ir.intrinsicTypeKind:
+          // Part of the language, never declared
+          continue;
+        case ir.useKind:
+          addOnce(edges, node[1] as ir.RootNode);
+          continue;
+        case ir.externalNameKind:
+          addOnce(fixed, node[1] as string);
+          continue;
+        case ir.externalValueKind:
+          addOnce(fixed, node[2] as string);
+          break;
+        case ir.rawExprKind:
+        case ir.rawStmtKind:
+        case ir.rawDeclKind: {
+          const parts = node[
+            kind === ir.rawStmtKind ? 2 : kind === ir.rawExprKind ? 3 : 4
+          ] as ir.RawParts;
+          for (const part of parts) {
+            if (typeof part === 'string') {
+              rawIdentifiers(part, fixed);
+            }
+          }
+          break;
+        }
+        case ir.builtinKind: {
+          const extension = builtinEnables[node[1] as string];
+          if (extension) addOnce(enables, extension);
+          continue;
+        }
+        case ir.builtinCallKind: {
+          const extension = builtinFnEnable(node[2] as string);
+          if (extension) addOnce(enables, extension);
+          break;
+        }
+        case ir.blendSrcKind:
+          addOnce(enables, 'dual_source_blending');
+          break;
+      }
+      this.#pushChildren(node);
+    }
+    return result;
+  }
+
+  /** Depth-first from `seeds`, every declaration after the ones it references. */
+  run(seeds: readonly ir.RootNode[]) {
+    const state = this.#state;
+    const scanned = this.scanned;
+    // Declarations on the active path, so that a cycle is reported instead of looping
+    const active = new Set<object>();
+    const stack: (ir.RootNode | typeof EXIT)[] = [];
+    for (let i = seeds.length - 1; i >= 0; i--) {
+      stack.push(seeds[i] as ir.RootNode);
+    }
+    while (stack.length > 0) {
+      const top = stack.pop() as ir.RootNode | typeof EXIT;
+      if (top === EXIT) {
+        const decl = stack.pop() as ir.RootNode;
+        active.delete(decl);
+        this.order.push(decl);
+        continue;
+      }
+      if (scanned.has(top) || state.nameOf(top) !== undefined) {
+        if (active.has(top)) {
+          throw new Error(`${describe(top)} depends on itself`);
+        }
+        continue;
+      }
+      const result = this.scan(top);
+      scanned.set(top, result);
+      active.add(top);
+      stack.push(top, EXIT);
+      const edges = result.edges;
+      for (let i = edges.length - 1; i >= 0; i--) {
+        const edge = edges[i] as ir.RootNode;
+        if (active.has(edge)) {
+          throw new Error(`${describe(top)} depends on itself`);
+        }
+        if (!scanned.has(edge)) {
+          stack.push(edge);
+        }
+      }
+    }
+  }
+}
+
+const EXIT = Symbol('exit');
+
+export function describe(node: ir.IRNode): string {
+  const source = sourceOf(node);
+  const hint = typeof node === 'object' && typeof node[1] === 'string' ? node[1] : undefined;
+  const name = typeof node === 'object' && typeof node[2] === 'string' ? node[2] : hint;
+  const label = source ? ` (${source.label})` : '';
+  return `'${name ?? `kind ${ir.kindOf(node)}`}'${label}`;
+}
+
+/** Whether a root keeps its place among the roots (see `orderRoots`) */
+function isBarrier(root: ir.RootNode): boolean {
+  const kind = root[0];
+  return kind === ir.rawDeclKind || kind === ir.constAssertKind || hintOf(root) === undefined;
+}
+
+function hintOf(decl: ir.RootNode): string | undefined {
+  return (decl[0] === ir.structKind ? decl[1] : decl[2]) as string | undefined;
+}
+
+/**
+ * Sorts every run of named, structured roots by hint (stable), so that the order in which roots
+ * were given doesn't change names. Raw declarations, `const_assert` and nameless roots keep their
+ * place, since their position can matter.
+ */
+function orderRoots(roots: readonly ir.RootNode[]): readonly ir.RootNode[] {
+  let sorted: ir.RootNode[] | undefined;
+  let runStart = 0;
+  for (let i = 0; i <= roots.length; i++) {
+    if (i < roots.length && !isBarrier(roots[i] as ir.RootNode)) {
+      continue;
+    }
+    if (i - runStart > 1) {
+      sorted ??= roots.slice();
+      const run = sorted.slice(runStart, i);
+      run.sort((a, b) => {
+        const ha = hintOf(a) as string;
+        const hb = hintOf(b) as string;
+        return ha < hb ? -1 : ha > hb ? 1 : 0;
+      });
+      sorted.splice(runStart, run.length, ...run);
+    }
+    runStart = i + 1;
+  }
+  return sorted ?? roots;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Naming and printing
+// ---------------------------------------------------------------------------------------------
+
+function needsName(decl: ir.RootNode, scanned: Scanned): boolean {
+  const kind = decl[0];
+  return kind === ir.rawDeclKind ? scanned.selfNamed : kind !== ir.constAssertKind;
+}
+
+function isLocal(node: ir.IRNode): boolean {
+  return typeof node === 'object' && (node[0] === ir.paramKind || ir.isLocalDecl(node));
+}
+
+/** Names the locals of one function, see `PrintContext.name` */
+class Locals {
+  readonly names = new Map<object, string>();
+  readonly #used = new Set<string>();
+  readonly #next = new Map<string, number>();
+  readonly #avoid: Set<string>;
+  readonly #rules: NamingRules;
+
+  constructor(rules: NamingRules, avoid: Set<string>) {
+    this.#rules = rules;
+    this.#avoid = avoid;
+  }
+
+  name(decl: ir.ValueDecl): string {
+    const base = this.#rules.base(decl[2]);
+    let i = this.#next.get(base) ?? 0;
+    let name = i === 0 ? base : `${base}_${i}`;
+    while (this.#used.has(name) || this.#avoid.has(name) || this.#rules.isReserved(name)) {
+      name = `${base}_${++i}`;
+    }
+    this.#next.set(base, i + 1);
+    this.#used.add(name);
+    this.names.set(decl, name);
+    return name;
+  }
+}
+
+/**
+ * Flattens `module` into `state` with `printer`: discovery, names, order and printing. Commits
+ * to `state` only when every declaration printed.
+ */
+export function flattenWith(
+  printer: Printer,
+  module: ir.Module,
+  outer: FlattenState,
+): FlattenResult {
+  const state = outer.begin();
+  const rules = printer.rules;
+
+  const discovery = new Discovery(state);
+  discovery.run(orderRoots(module.roots));
+  const { order, scanned } = discovery;
+
+  // Fixed identifiers are reserved before any name is generated. One that an earlier flattening
+  // into the same state generated is taken to mean that declaration (e.g. a template spelling a
+  // name the linker returned).
+  for (const decl of order) {
+    for (const name of (scanned.get(decl) as Scanned).fixed) {
+      state.fix(name);
+    }
+  }
+
+  for (const decl of order) {
+    if (!needsName(decl, scanned.get(decl) as Scanned)) {
+      state.setName(decl, '');
+      continue;
+    }
+    const base = rules.base(hintOf(decl));
+    let i = state.counter(base);
+    let name = i === 0 ? base : `${base}_${i}`;
+    while (rules.isReserved(name) || state.isFixed(name) || state.isTaken(name)) {
+      name = `${base}_${++i}`;
+    }
+    state.setCounter(base, i + 1);
+    state.take(name);
+    state.setName(decl, name);
+  }
+
+  // Printing
+  let current: ir.RootNode = order[0] as ir.RootNode;
+  let deps = new Set<ir.RootNode>();
+  let locals: Locals | undefined;
+  const ctx: PrintContext = {
+    module,
+    get decl() {
+      return current;
+    },
+    name(decl) {
+      if (isLocal(decl)) {
+        if (!locals) {
+          throw new Error(`${describe(decl)} is used outside of a function`);
+        }
+        return locals.names.get(decl) ?? locals.name(decl as ir.ValueDecl);
+      }
+      const name = state.nameOf(decl);
+      if (name === undefined) {
+        throw new Error(`Internal error: ${describe(decl)} was printed but not discovered`);
+      }
+      if (name === '') {
+        throw new Error(`${describe(decl)} has no name to be referenced by`);
+      }
+      if (decl !== current) {
+        deps.add(decl as ir.RootNode);
+      }
+      return name;
+    },
+    bindingIndex(attribute) {
+      const index = attribute[1] ?? module.bindings?.get(attribute);
+      if (index === undefined) {
+        throw new Error(
+          `The module has no index for @${attribute[0] === ir.groupKind ? 'group' : 'binding'} of ${describe(current)}`,
+        );
+      }
+      return index;
+    },
+  };
+
+  const declarations: FlattenedDeclaration[] = [];
+  const enables: string[] = [];
+  for (const decl of order) {
+    const info = scanned.get(decl) as Scanned;
+    current = decl;
+    deps = new Set();
+    if (decl[0] === ir.fnKind || decl[0] === ir.rawDeclKind) {
+      const avoid = new Set(info.fixed);
+      for (const edge of info.edges) {
+        const name = state.nameOf(edge);
+        if (name) avoid.add(name);
+      }
+      locals = new Locals(rules, avoid);
+    } else {
+      locals = undefined;
+    }
+    const code = printer.declaration(decl, ctx);
+    const name = state.nameOf(decl);
+    declarations.push({
+      node: decl,
+      name: name === '' ? undefined : name,
+      code,
+      deps: [...deps],
+      enables: info.enables,
+    });
+    for (const extension of info.enables) addOnce(enables, extension);
+  }
+
+  // Directives: the module's own, then the extensions its declarations need
+  const directives: string[] = [];
+  const seen = new Set<string>();
+  const emit = (directive: ir.DirectiveNode) => {
+    const text = printer.directive(directive);
+    if (!seen.has(text) && !state.hasDirective(text)) {
+      seen.add(text);
+      state.addDirective(text);
+      directives.push(text);
+    }
+  };
+  const explicit = module.directives;
+  for (const directive of explicit) {
+    if (ir.kindOf(directive) === ir.enableKind) emit(directive);
+  }
+  for (const extension of enables) emit([ir.enableKind, extension]);
+  for (const directive of explicit) {
+    if (ir.kindOf(directive) !== ir.enableKind) emit(directive);
+  }
+
+  let code = directives.join('\n');
+  for (const declaration of declarations) {
+    code += code === '' ? declaration.code : `\n\n${declaration.code}`;
+  }
+  if (code !== '') {
+    code += '\n';
+  }
+
+  state.commit();
+  return { code, directives, declarations };
+}
