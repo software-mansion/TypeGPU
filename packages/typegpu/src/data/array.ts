@@ -1,7 +1,6 @@
 import { comptime, type TgpuComptime } from '../core/function/comptime.ts';
 import { WgslTypeError } from '../errors.ts';
 import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../shared/symbols.ts';
-import { constructFrom } from '../tgsl/gen/construct.ts';
 import * as wgsir from '../wgsir/index.ts';
 import { isWgslBuffer } from './buffer.ts';
 import { undecorate } from './dataTypes.ts';
@@ -133,7 +132,7 @@ const WgslArrayImpl = {
     if (args.length > 1) {
       throw new WgslTypeError('Array schemas should always be called with at most 1 argument');
     }
-    return constructFrom(ctx, ctx.resolveType(this as WgslArray), args[0]);
+    return ctx.gen.constructFrom(ctx, ctx.resolveType(this as WgslArray), args[0]);
   },
 } satisfies Partial<WgslArray>;
 

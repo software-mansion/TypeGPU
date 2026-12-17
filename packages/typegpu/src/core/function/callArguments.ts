@@ -12,6 +12,10 @@ import { NormalState, type ResolutionCtx, type WithComptimeValue } from '../../t
 import { IMPLICIT_PTR } from '../../tgsl/gen/facts.ts';
 import { checkNumber, isBox, type Value } from '../../tgsl/gen/value.ts';
 import type { AnyFn } from './fnTypes.ts';
+import { MissingCpuImplError } from './dualImpl.ts';
+import type { SignatureFamily } from './signatureFamilies.ts';
+
+export { MissingCpuImplError };
 
 /** Builds the node of a call from arguments already converted to the overload's types. */
 export type Lowering = (
@@ -27,7 +31,11 @@ export interface TypedCallee {
   readonly name: string | undefined;
   /** Fixed or bounded number of arguments. Constructors validate their own overload shapes. */
   readonly arity?: Arity | undefined;
-  readonly signature: typing.Signature | ((...argTypes: ir.TypeNode[]) => typing.Signature);
+  /** An overload, a function choosing one, or the key of a family the generator holds */
+  readonly signature:
+    | typing.Signature
+    | ((...argTypes: ir.TypeNode[]) => typing.Signature)
+    | SignatureFamily;
   /** A WGSL builtin name, a constructor, or a lowering for calls that need more than a name */
   readonly lower: string | typeof ir.constructKind | Lowering;
   /** The CPU implementation, used to fold calls whose arguments are all known */
@@ -36,14 +44,6 @@ export interface TypedCallee {
   readonly ignoreImplicitCastWarning?: boolean | undefined;
   /** Whether calling it is an effect in itself (`atomicAdd`, `workgroupBarrier`) */
   readonly sideEffects: boolean;
-}
-
-/** Thrown by a CPU implementation that declines a particular overload. */
-export class MissingCpuImplError extends Error {
-  constructor(message: string | undefined) {
-    super(message);
-    this.name = this.constructor.name;
-  }
 }
 
 /**
@@ -70,7 +70,11 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
   }
 
   const converted = args.map((arg) => ctx.toNode(arg));
-  const { signature } = callee;
+  // Families are reached through the generator, so a call with its own signature doesn't carry them
+  const signature =
+    typeof callee.signature === 'string'
+      ? ctx.gen.signatureFamilies[callee.signature]
+      : callee.signature;
   const chosen =
     typeof signature === 'function' ? signature(...operandTypes(ctx, converted)) : signature;
 
