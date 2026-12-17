@@ -100,12 +100,12 @@ describe('external name collisions', () => {
     });
 
     expect(tgpu.resolve([vertexFn])).toMatchInlineSnapshot(`
-      "struct Out {
-        prop: u32,
+      "struct vertexFn_Output {
+        @builtin(position) position: vec4f,
       }
 
-      struct vertexFn_Output {
-        @builtin(position) position: vec4f,
+      struct Out {
+        prop: u32,
       }
 
       @vertex fn vertexFn() -> vertexFn_Output {
