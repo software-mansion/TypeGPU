@@ -224,3 +224,21 @@ it('keeps the bindings of a lazy reached through a slot or another lazy', () => 
   const code = tgpu.resolve([fromSlot, fromLazy]);
   expect(code.match(/return 0u;/g)).toHaveLength(2);
 });
+
+it('folds a known accessor component with the vector component type', () => {
+  const scale = tgpu.accessor(d.vec3f, d.vec3f(2, 4, 6));
+  const read = tgpu.fn([], d.f32)(() => scale.$.y * 2);
+  expect(tgpu.resolve([read])).toContain('return 8f;');
+});
+
+it('keeps the binding produced by an accessor’s comptime callback', ({ root }) => {
+  const scale = root.createUniform(d.f32);
+  const input = tgpu.accessor(
+    d.f32,
+    tgpu.comptime(() => scale),
+  );
+  const read = tgpu.fn([], d.f32)(() => input.$);
+  const result = tgpu.resolveWithContext([read]);
+  expect(result.code).toContain('@group(0) @binding(0) var<uniform> scale');
+  expect(result.code).toContain('return scale;');
+});
