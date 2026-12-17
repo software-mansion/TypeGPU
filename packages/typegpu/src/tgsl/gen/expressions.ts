@@ -198,23 +198,6 @@ function isVoid(value: Value): boolean {
   return isBox(value) ? value.value === undefined : value[1] === ir.voidType;
 }
 
-function compareKnown(op: tinyest.BinaryOperator, left: unknown, right: unknown): boolean {
-  switch (op) {
-    case '===':
-      return left === right;
-    case '!==':
-      return left !== right;
-    case '<':
-      return (left as number) < (right as number);
-    case '<=':
-      return (left as number) <= (right as number);
-    case '>':
-      return (left as number) > (right as number);
-    default:
-      return (left as number) >= (right as number);
-  }
-}
-
 function unknownOperand(side: 'Left' | 'Right', source: tinyest.Expression, op: string): never {
   throw new WgslTypeError(
     `${side}-hand side '${stringifyNode(source)}' of '${op}' is of unknown type.`,
@@ -274,7 +257,10 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
           `Comparison '${stringifyNode(node)}' requires numeric operands.${componentWiseHint(lhs, rhs, comparison)}`,
         );
       }
-      return boolLiteral(compareKnown(op, left, right));
+      // Numeric comparisons need the same overload conversions as runtime operands.
+      if (typeof left !== 'number' || typeof right !== 'number') {
+        return boolLiteral(op === '===' ? left === right : left !== right);
+      }
     }
   }
 
