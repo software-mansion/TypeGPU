@@ -24,7 +24,9 @@ describe('TgpuRootWebGL - texture/sampler pairing', () => {
           return d.vec4f(a.rgb + b.rgb, 1);
         },
       }),
-    ).toThrowErrorMatchingInlineSnapshot(`[Error: The texture 'tex' is sampled with multiple samplers ('nearestSampler' and 'linearSampler'), which this target doesn't support]`);
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[Error: The texture 'tex' is sampled with multiple samplers ('nearestSampler' and 'linearSampler'), which this target doesn't support]`,
+    );
   });
 
   it('allows a sampler to sample two different textures', ({ gl }) => {
