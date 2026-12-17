@@ -256,7 +256,6 @@ export class WebGLTextureImpl {
   usableAsSampled = false;
   usableAsStorage = false;
   usableAsRender = false;
-  needsYFlipWhenSampling = false;
   destroyed = false;
   readonly #framebuffers = new Set<WebGLFramebuffer>();
   readonly #destroyCallbacks = new Set<() => void>();
@@ -432,7 +431,6 @@ export class WebGLTextureImpl {
     } else {
       gl.texSubImage2D(gl.TEXTURE_2D, level, 0, 0, this.format.format, this.format.type, source);
     }
-    this.needsYFlipWhenSampling = false;
     gl.bindTexture(gl.TEXTURE_2D, null);
   }
 

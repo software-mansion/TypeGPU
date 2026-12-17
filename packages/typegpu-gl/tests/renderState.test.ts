@@ -119,7 +119,8 @@ describe('TgpuRootWebGL - primitive state', () => {
 
     expect(gl.enable).toHaveBeenCalledWith(gl.CULL_FACE);
     expect(gl.cullFace).toHaveBeenCalledWith(gl.BACK);
-    expect(gl.frontFace).toHaveBeenCalledWith(gl.CW);
+    // Flipping Y in the vertex shader reverses the winding of triangles
+    expect(gl.frontFace).toHaveBeenCalledWith(gl.CCW);
   });
 
   it('throws for unclipped depth', ({ gl }) => {
@@ -260,7 +261,8 @@ describe('TgpuRootWebGL - state between pipelines', () => {
     second.withColorAttachment({ view: context, loadOp: 'load' }).draw(3);
 
     expect(gl.disable).toHaveBeenCalledWith(gl.CULL_FACE);
-    expect(gl.frontFace).toHaveBeenCalledWith(gl.CCW);
+    // The default 'ccw', reversed like the winding of triangles flipped by the vertex shader
+    expect(gl.frontFace).toHaveBeenCalledWith(gl.CW);
     expect(gl.disable).toHaveBeenCalledWith(gl.BLEND);
     expect(gl.disable).toHaveBeenCalledWith(gl.SCISSOR_TEST);
     expect(gl.colorMask).toHaveBeenCalledWith(true, true, true, true);

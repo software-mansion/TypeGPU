@@ -202,7 +202,6 @@ interface TextureBinding {
   view: WebGLTextureView;
   sampler: WebGLSamplerImpl | undefined;
   location: WebGLUniformLocation;
-  flipLocation: WebGLUniformLocation | null;
 }
 
 /**
@@ -409,6 +408,9 @@ export function createWebGLRenderPipeline(
   const crossShaderStageState = new CrossShaderStageState({
     // The size of points is undefined unless the vertex shader writes it, WebGPU's are 1px
     writesPointSize: primitive.mode === gl.POINTS,
+    // Everything is rendered into textures (canvases too, see CanvasPresenter), which then
+    // store the top row first, like the textures written from the CPU
+    flipsY: true,
   });
 
   const attribs = descriptor.attribs as
@@ -511,13 +513,7 @@ export function createWebGLRenderPipeline(
     const pairedSampler = samplerName ? resourcesByName.get(samplerName) : undefined;
     // Textures that are only loaded from (with `texelFetch`) have no sampler
     const sampler = pairedSampler instanceof WebGLSamplerImpl ? pairedSampler : undefined;
-    const flipName = crossShaderStageState.textureFlipIdentifiers.get(name);
-    textureBindings.push({
-      view: resource,
-      sampler,
-      location,
-      flipLocation: flipName ? gl.getUniformLocation(program, flipName) : null,
-    });
+    textureBindings.push({ view: resource, sampler, location });
   }
 
   const core: PipelineCore = {
@@ -630,7 +626,7 @@ function matchColorAttachments(
   attachment: PipelineState['colorAttachment'],
 ): (WebGLColorAttachment | undefined)[] {
   if (attachment === undefined && outputs.every((output) => output.name === undefined)) {
-    // Drawing into nothing, which the fallback does with the default framebuffer
+    // Drawing into the canvas of the context, see #beginPass
     return outputs.map(() => undefined);
   }
   return outputs.map((output) => {
@@ -943,24 +939,29 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
       (att.stencilLoadOp === 'clear' ||
         (hasStencil && att.stencilLoadOp === undefined && !att.stencilReadOnly));
 
-    // Canvases are rendered into through hidden textures, see CanvasPresenter
-    const canvasTargets = views.filter(
-      (view): view is WebGLRenderContext =>
-        view !== undefined && !(view instanceof WebGLTextureRenderView),
-    );
-    const textureViews = views.map((view) =>
-      view === undefined || view instanceof WebGLTextureRenderView
-        ? view
-        : presenter.beginDraw(view.canvas),
-    );
-    const firstTextureView = textureViews.find((view) => view !== undefined);
     const depthTexture = depthTarget instanceof WebGLTextureRenderView ? depthTarget : undefined;
-    // A pass with only a depth texture attachment (e.g. a shadow map or a depth pre-pass)
+    // Without a color attachment, the output goes to the canvas of the context, like it always
+    // has in the fallback. Unless there's a depth texture, which makes it a depth-only pass
+    // (e.g. a shadow map or a depth pre-pass).
+    const intoGlCanvas = views.length === 1 && views[0] === undefined && !depthTexture;
+    // Canvases are rendered into through hidden textures, see CanvasPresenter
+    const canvases = intoGlCanvas
+      ? [glCanvas]
+      : views.flatMap((view) =>
+          view === undefined || view instanceof WebGLTextureRenderView ? [] : [view.canvas],
+        );
+    const textureViews = intoGlCanvas
+      ? [presenter.beginDraw(glCanvas)]
+      : views.map((view) =>
+          view === undefined || view instanceof WebGLTextureRenderView
+            ? view
+            : presenter.beginDraw(view.canvas),
+        );
+    const firstTextureView = textureViews.find((view) => view !== undefined);
     const depthOnly = !firstTextureView && depthTexture !== undefined;
 
     if (!firstTextureView && !depthTexture) {
-      // Rendering into nothing at all, which the fallback has always done with the
-      // default framebuffer.
+      // A pipeline without a fragment shader or a depth texture has nothing to render into
       if (depthTarget === 'implicit') {
         throw new Error(
           'A render pass without a color attachment needs a depth texture created by the root as its depth-stencil attachment view, a placeholder has nothing to render into.',
@@ -974,13 +975,9 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
       colorOutputs.forEach((output, i) => {
         const view = textureViews[i];
         colorsByLocation[output.location] = view ?? null;
-        if (view) view.texture.needsYFlipWhenSampling = true;
       });
       for (let i = 0; i < colorsByLocation.length; i++) {
         colorsByLocation[i] ??= null;
-      }
-      if (depthTexture) {
-        depthTexture.texture.needsYFlipWhenSampling = true;
       }
       gl.bindFramebuffer(
         gl.FRAMEBUFFER,
@@ -998,7 +995,7 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     let clearMask = 0;
     if (colorOutputs.length === 1) {
       const attachment = attachments[0];
-      // Without any color attachment, the default framebuffer is drawn into (and cleared),
+      // Without any color attachment, the canvas of the context is drawn into (and cleared),
       // unless it's a depth-only pass, which has no color buffer to clear
       if (attachment ? attachment.loadOp !== 'load' : !depthOnly) {
         gl.clearColor(...toRGBA(attachment?.clearValue ?? [0, 0, 0, 0]));
@@ -1069,14 +1066,11 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
       gl.bindTexture(gl.TEXTURE_2D, binding.view.texture.raw);
       gl.bindSampler(unit, binding.sampler?.raw ?? null);
       gl.uniform1i(binding.location, unit);
-      if (binding.flipLocation !== null) {
-        gl.uniform1i(binding.flipLocation, binding.view.texture.needsYFlipWhenSampling ? 1 : 0);
-      }
     }
 
     return () => {
       gl.bindVertexArray(null);
-      for (const { canvas } of canvasTargets) {
+      for (const canvas of canvases) {
         presenter.endDraw(canvas);
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);

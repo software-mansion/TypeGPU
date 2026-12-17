@@ -185,7 +185,7 @@ secondPipeline.withColorAttachment({ view: context }).draw(3);
 
 See the complete [Textures (WebGL fallback) example](/TypeGPU/examples/#example=simple--texture-gl), which uploads a small CPU-side palette, renders it into a surface texture, and samples that surface in a second pass.
 
-The fallback normalizes WebGL's framebuffer texture orientation when a rendered texture is sampled, so the same UV coordinates produce the same orientation on the WebGL and WebGPU backends. CPU texture uploads keep their usual TypeGPU orientation.
+Rendered textures store their top row first, like CPU uploads and like in WebGPU, so they're sampled and loaded the same way on both backends. The fragment `$position` and `std.dpdy` also point down, like in WebGPU.
 
 Supported formats are `r8unorm`, `rg8unorm`, `rgba8unorm`, `rgba8unorm-srgb`, `rgba16float`, and `rgba32float`. Sampled views support `std.textureSample`, `std.textureSampleBias`, `std.textureSampleLevel`, `std.textureLoad`, and `std.textureDimensions`. Multisampled, layered, 1D/3D, storage, and comparison textures remain unsupported, and depth textures can only be used as [depth attachments](#depth-and-stencil).
 
@@ -358,6 +358,8 @@ const options = dualGlOptions();
 const vertexGlsl = tgpu.resolve([vertexFn, fragmentFn], options.vertex);
 const fragmentGlsl = tgpu.resolve([vertexFn, fragmentFn], options.fragment);
 ```
+
+Shaders resolved this way render like any other GLSL. Unlike with the fallback root, which flips clip space Y to render the WebGPU way, the fragment `$position` and `std.dpdy` point up, and textures rendered into store their bottom row first.
 
 :::note
 `glOptions()` and `dualGlOptions()` use TypeGPU's experimental shader-generator option. Their returned option objects are intended to be passed directly to `tgpu.resolve` or `tgpu.resolveWithContext`.

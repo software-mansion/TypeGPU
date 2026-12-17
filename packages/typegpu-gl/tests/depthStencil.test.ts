@@ -449,15 +449,37 @@ describe('TgpuRootWebGL - depth-only passes', () => {
     expect(gl.drawArraysInstanced).toHaveBeenCalledOnce();
   });
 
-  it('throws for a placeholder view when there is no color attachment', ({ gl }) => {
+  it('throws for a placeholder view when there is nothing to render into', ({ gl }) => {
     const root = initWithGL({ gl });
+    const pipeline = root.createRenderPipeline({
+      vertex: () => {
+        'use gpu';
+        return { $position: d.vec4f(0, 0, 0, 1) };
+      },
+      depthStencil,
+    });
 
     expect(() =>
-      createPipeline(root)
-        .withDepthStencilAttachment({ view: placeholderView, depthLoadOp: 'clear' })
-        .draw(3),
+      pipeline.withDepthStencilAttachment({ view: placeholderView, depthLoadOp: 'clear' }).draw(3),
     ).toThrow('A render pass without a color attachment needs a depth texture');
     expect(gl.drawArraysInstanced).not.toHaveBeenCalled();
+  });
+
+  it("gives the context's canvas its own depth buffer for a placeholder view", ({ gl }) => {
+    const root = initWithGL({ gl });
+
+    // Without a color attachment, the output goes to the canvas of the context
+    createPipeline(root)
+      .withDepthStencilAttachment({ view: placeholderView, depthLoadOp: 'clear' })
+      .draw(3);
+
+    expect(gl.renderbufferStorage).toHaveBeenCalledWith(
+      gl.RENDERBUFFER,
+      gl.DEPTH24_STENCIL8,
+      gl.canvas.width,
+      gl.canvas.height,
+    );
+    expect(gl.drawArraysInstanced).toHaveBeenCalledOnce();
   });
 });
 

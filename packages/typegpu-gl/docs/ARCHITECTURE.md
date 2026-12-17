@@ -60,4 +60,12 @@ with depth textures and multiple render targets like any other texture (nothing 
 the default framebuffer). In a microtask after the synchronous block of code that drew into it, the
 texture is drawn into the default framebuffer of the context's canvas. Unless that's the target
 canvas itself, the result is then transferred onto the target canvas through an `ImageBitmap` (see
-`CanvasPresenter`).
+`CanvasPresenter`). Draws without any color attachment go to the texture of the context's own
+canvas.
+
+So the root only ever renders into textures, and its vertex shaders flip clip space Y (see
+`CrossShaderStageState.flipsY`). Textures then store their top row first, like CPU uploads do, and
+`gl_FragCoord`, `dFdy` and the viewport all count from the top, like in WebGPU. Nothing has to
+know whether a texture was rendered into. The flip reverses the winding of triangles, so front
+faces are swapped, and the presenter flips the image back when drawing it into the default
+framebuffer. Shaders generated with `glOptions()` don't flip, since nothing would flip them back.

@@ -1105,6 +1105,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
           vary_t = 0;
           vary_s = 0.5;
           vary_id = 1u;
+          gl_Position.y = -gl_Position.y;
           gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
           return;
         }
