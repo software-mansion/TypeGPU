@@ -4,8 +4,8 @@ import { isGlobalDecl, Rewriter } from './rewrite.ts';
 export interface RemovedPointers {
   readonly module: ir.Module;
   /**
-   * Parameters that were pointers, with the pointee as their type. The function writes through
-   * them: a target passes them by reference (GLSL `inout`), or copies them in and back out.
+   * Parameters that were writable pointers, with the pointee as their type. The function writes
+   * through them: a target passes them by reference (GLSL `inout`), or copies them in and back out.
    * WGSL doesn't let a pointer parameter alias anything the function writes otherwise, so copying
    * in and out is the same as writing through the pointer.
    */
@@ -18,20 +18,6 @@ function isPtr(type: ir.TypeNode): type is ir.PtrTypeNode {
   return typeof type === 'object' && type[0] === ir.ptrKind;
 }
 
-/** Evaluates to the same value wherever it's repeated in a function */
-function isStable(node: ir.ExprNode): boolean {
-  const kind = node[0];
-  return (
-    kind === ir.literalKind ||
-    kind === ir.paramKind ||
-    kind === ir.letKind ||
-    kind === ir.constKind ||
-    kind === ir.globalConstKind ||
-    (kind === ir.unaryKind && isStable(node[3])) ||
-    (kind === ir.constructKind && node[2].every(isStable))
-  );
-}
-
 /**
  * Removes pointers, for targets that have none (GLSL, JavaScript, WebAssembly):
  *
@@ -39,11 +25,30 @@ function isStable(node: ir.ExprNode): boolean {
  * - A `let` of a pointer becomes an alias: every use of it is the place it points to. Index
  *   expressions in the place that could change before a use (a call, a `var`) are evaluated once,
  *   where the `let` was, into `let`s of their own.
- * - A pointer parameter takes the pointee type and is listed in `byReference`. Arguments are the
- *   places, which the target passes by reference.
+ * - A pointer parameter takes the pointee type. One that can be written through is listed in
+ *   `byReference`: arguments are the places, which the target passes by reference. A pointer
+ *   into read-only memory (`uniform`, read-only `storage`) is passed by value.
  */
 export function removePointers(module: ir.Module): RemovedPointers {
   const byReference = new Set<ir.ParamDecl>();
+
+  /**
+   * Evaluates to the same value wherever it's repeated in a function. Asked on rewritten nodes: a
+   * by-reference parameter is memory that a later statement can write, not a value.
+   */
+  function isStable(node: ir.ExprNode): boolean {
+    const kind = node[0];
+    return (
+      kind === ir.literalKind ||
+      (kind === ir.paramKind && !byReference.has(node as ir.ParamDecl)) ||
+      kind === ir.letKind ||
+      kind === ir.constKind ||
+      kind === ir.globalConstKind ||
+      (kind === ir.unaryKind && isStable(node[3])) ||
+      (kind === ir.constructKind && node[2].every(isStable))
+    );
+  }
+
   /** What replaces each `let` of a pointer as a statement: the `let`s of its hoisted indices */
   const hoistedBy = new Map<ir.LetDecl, ir.StmtNode[]>();
 
@@ -79,7 +84,8 @@ export function removePointers(module: ir.Module): RemovedPointers {
       }
       if (node[0] === ir.paramKind && isPtr(node[1])) {
         const param: ir.ParamDecl = [ir.paramKind, node[1][2], node[2], node[3]];
-        byReference.add(param);
+        // Nothing writes through a pointer into read-only memory (a uniform): it is a value
+        if (node[1][3] !== 'read') byReference.add(param);
         return param;
       }
       if (node[0] === ir.letKind && isPtr(node[1])) {
