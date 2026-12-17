@@ -12,9 +12,10 @@ export interface Entry {
   code: string;
 }
 
-export function readCorpus(dir: string) {
+export function readCorpus(dir: string | undefined) {
+  if (!dir) throw new Error('Expected a corpus directory');
   const entries = new Map<string, Entry>();
-  for (const file of globSync('**/*.jsonl', { cwd: dir }).sort()) {
+  for (const file of globSync('**/*.jsonl', { cwd: dir }).toSorted()) {
     for (const line of readFileSync(join(dir, file), 'utf8').trimEnd().split('\n')) {
       const entry: Entry = JSON.parse(line);
       const key = JSON.stringify([entry.file, entry.test, entry.index]);
@@ -27,7 +28,7 @@ export function readCorpus(dir: string) {
 }
 
 export function stats(entries: Map<string, Entry>) {
-  const groups = Map.groupBy(entries.values(), (entry) => entry.file.split('/')[1]!);
+  const groups = Map.groupBy(entries.values(), (entry) => entry.file.split('/')[1] ?? entry.file);
   groups.set('total', [...entries.values()]);
   return Object.fromEntries(
     [...groups].map(([group, rows]) => [
@@ -57,5 +58,5 @@ export function naga(code: string) {
       throw new Error(run.stderr || 'Naga failed');
     diagnostics.set(code, run.status === 0 ? '' : run.stderr.trim());
   }
-  return diagnostics.get(code)!;
+  return diagnostics.get(code) ?? '';
 }

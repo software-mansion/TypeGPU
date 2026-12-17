@@ -15,13 +15,16 @@ export function record(kind: string, language: string, code: string, options: Op
   const key = JSON.stringify([file, test]);
   const index = indices.get(key) ?? 0;
   indices.set(key, index + 1);
-  const path = join(process.env.SHADER_CORPUS!, file + '.jsonl');
+  const out = process.env.SHADER_CORPUS;
+  if (!out) throw new Error('Missing SHADER_CORPUS');
+  const path = join(out, file + '.jsonl');
   mkdirSync(dirname(path), { recursive: true });
   appendFileSync(path, JSON.stringify({ file, test, index, kind, language, options, code }) + '\n');
 }
 
 interface ResolveOptions {
   names?: string | object;
+  unstable_target?: { languageKey?: string };
   unstable_shaderGenerator?: { languageKey?: string };
   unstable_minify?: boolean;
   enableExtensions?: string[];
@@ -30,7 +33,7 @@ interface ResolveOptions {
 
 export function resolved(code: string, first: ResolveOptions | unknown[], second?: ResolveOptions) {
   const opts = Array.isArray(first) ? (second ?? {}) : first;
-  const generator = opts.unstable_shaderGenerator;
+  const generator = opts.unstable_target ?? opts.unstable_shaderGenerator;
   record('resolve', generator?.languageKey ?? 'wgsl', code, {
     input: Array.isArray(first) ? 'array' : 'template',
     names: typeof opts.names === 'object' ? 'namespace' : (opts.names ?? 'strict'),
@@ -56,7 +59,10 @@ export function createModule(
 export function shaderModule(descriptor?: GPUShaderModuleDescriptor) {
   if (!descriptor) return 'mockShaderModule';
   const { code } = descriptor;
-  const kind = Array.from(code.matchAll(/@(compute|vertex|fragment)\b/g), (m) => m[1]).join('+');
+  const stages = new Set(
+    Array.from(code.matchAll(/@\s*(compute|vertex|fragment)\b/g), (m) => m[1]),
+  );
+  const kind = ['compute', 'vertex', 'fragment'].filter((stage) => stages.has(stage)).join('+');
   record(kind || 'module', 'wgsl', code, descriptors.get(descriptor));
   return 'mockShaderModule';
 }

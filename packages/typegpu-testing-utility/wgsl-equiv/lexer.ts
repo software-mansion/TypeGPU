@@ -1,3 +1,4 @@
+import { required } from './required.ts';
 export interface Token {
   value: string;
   start: number;
@@ -15,7 +16,7 @@ export function tokenize(source: string): Token[] {
   for (let i = 0; i < source.length; ) {
     lexeme.lastIndex = i;
     const start = i;
-    let value = lexeme.exec(source)![0];
+    const value = required(lexeme.exec(source))[0];
     i += value.length;
     if (/^\s|^\/\//.test(value)) continue;
     if (value === '/*') {
@@ -39,7 +40,7 @@ export function tokenize(source: string): Token[] {
     if (value === '<' && identifier.test(tokens.at(-1)?.value ?? '')) {
       pending.push({ depth, token });
     } else if (value.startsWith('>') && pending.at(-1)?.depth === depth) {
-      pending.pop()!.token.value = 'template<';
+      required(pending.pop()).token.value = 'template<';
       token.value = 'template>';
       token.end = i = start + 1;
     } else if (value === '(' || value === '[') {

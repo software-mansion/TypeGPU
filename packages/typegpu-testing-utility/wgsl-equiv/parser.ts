@@ -1,3 +1,4 @@
+import { required } from './required.ts';
 import { identifier, tokenize, type Token } from './lexer.ts';
 
 export interface Node {
@@ -41,10 +42,10 @@ export function parse(source: string): Module {
   let index = 0;
 
   function peek() {
-    return tokens[index]!.value;
+    return required(tokens[index]).value;
   }
   function position() {
-    return tokens[index]!.start;
+    return required(tokens[index]).start;
   }
   function fail(expected: string): never {
     throw new Error(
@@ -66,14 +67,14 @@ export function parse(source: string): Module {
   }
   function word(): Token {
     if (!identifier.test(peek())) fail('identifier');
-    return tokens[index++]!;
+    return required(tokens[index++]);
   }
   function node(tag: string, start: number, children: Node[] = []): Node {
     return { tag, start, end: Math.max(start, tokens[index - 1]?.end ?? 0), children };
   }
   function atom() {
     const t = word();
-    return node(t.value, t.start);
+    return node('atom:' + t.value, t.start);
   }
   function list(end: string, item: () => Node): Node[] {
     const children: Node[] = [];
@@ -162,8 +163,8 @@ export function parse(source: string): Module {
   function expression(min = 1): Node {
     let lhs = primary();
     while ((precedence.get(peek()) ?? 0) >= min) {
-      const op = tokens[index++]!.value;
-      lhs = node('binary:' + op, lhs.start, [lhs, expression(precedence.get(op)! + 1)]);
+      const op = required(tokens[index++]).value;
+      lhs = node('binary:' + op, lhs.start, [lhs, expression(required(precedence.get(op)) + 1)]);
     }
     return lhs;
   }
@@ -214,7 +215,7 @@ export function parse(source: string): Module {
     if (peek() === 'template<') children.push(template(kind));
     const name = binding(global);
     children.push(name);
-    if (take(':')) children.push(node('annotation', tokens[index - 1]!.start, [type()]));
+    if (take(':')) children.push(node('annotation', required(tokens[index - 1]).start, [type()]));
     if (take('=')) children.push(node('init', position(), [expression()]));
     if (!global) bindLocal(name);
     return { ...node(kind, start, children), name };
@@ -327,7 +328,7 @@ export function parse(source: string): Module {
       const params = list(')', parameter);
       children.push(name, ...params);
       if (take('->')) children.push(...attributes(), type());
-      for (const param of params) bindLocal(param.name!);
+      for (const param of params) bindLocal(required(param.name));
       if (peek() === '{' || (peek() === '@' && tokens[index + 1]?.value === 'diagnostic'))
         children.push(block());
       else children.push(node('missing body', position()));
