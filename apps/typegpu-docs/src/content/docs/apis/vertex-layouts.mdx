@@ -192,19 +192,21 @@ const wgslDefinition = tgpu.resolve({
 });
 
 console.log(wgslDefinition);
-// struct LooseParticleGeometry {
-//   @location(0) tilt: f32,
-//   @location(1) angle: f32,
-//   @location(2) color: vec4f,
-// }
-//
-// @vertex
-// fn main(particleGeometry: LooseParticleGeometry) -> @builtin(position) pos: vec4f {
-//   return vec4f(
-//     particleGeometry.tilt,
-//     particleGeometry.angle,
-//     particleGeometry.color.rgb,
-//     1.0
-//   );
-// }
+/*
+struct LooseParticleGeometry {
+  @location(0) tilt: f32,
+  @location(1) angle: f32,
+  @location(2) color: vec4f,
+}
+
+@vertex
+fn main(particleGeometry: LooseParticleGeometry) -> @builtin(position) pos: vec4f {
+  return vec4f(
+    particleGeometry.tilt,
+    particleGeometry.angle,
+    particleGeometry.color.rgb,
+    1.0
+  );
+}
+*/
 ```
