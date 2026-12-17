@@ -187,6 +187,8 @@ export function rawFunction(
   const node: ir.RawDecl = [ir.rawDeclKind, result, name, 'wgsl', parts];
   ctx.report(rawScopeProbe, {
     node,
+    directives: scope.directives,
+    directiveComments: scope.directiveComments,
     declared: scope.declared,
     fixed: scope.fixed,
     free: scope.free,
