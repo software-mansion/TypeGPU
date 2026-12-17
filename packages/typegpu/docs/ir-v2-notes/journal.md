@@ -536,3 +536,23 @@ Merged (`reports/final-validator.md`, GPT). The type-checking validator is now a
 - Suite time did not grow (median of three runs 28.1 s before, 24.9 s after, inside the noise).
 
 My run of the whole suite on the merged head `fc0f8f3c9`: 5,162 passed, 1 failed, 2 skipped, 1 todo. The failure is a timing assertion (`names 5,000 locals with the same hint in linear time` measures a ratio of two wall-clock times) that fails when 395 files run beside it. Alone it passed three times of three. A ratio of two single measurements is not a stable test. It gets a best-of-three after the gates task merges.
+
+## Review D: the finished generator
+
+Ten defects, twelve failing tests (`reports/review-d.md`, Opus). The review ran on the accepted head, after the fix wave and the acceptance. Its tests are on `ir-v2-review-d` and come in with the fixes.
+
+- **Two valid programs that compute something else.** A `for…of` over `std.copy(arr.$)` writes into `arr` (the loop turns the box into a node before it looks at it, and the copy marker is gone). GLSL and JavaScript write `arr[2]` where `arr[0]` is right after an index pointer changes (the pass that removes pointers keeps a parameter node and makes it by-reference, and still calls it stable). WGSL is right in the second case.
+- **Four invalid outputs.** `const a = -1; x + a` with a u32 `x` prints `x + a`, which no compiler accepts. That is F5's rule ("a named abstract value prints bare, WGSL converts by itself") without the condition WGSL attaches: the value has to fit. An atomic captured into a `let` by hoisting. A uniform pointer printed as `inout` in GLSL.
+- **Two crashes** on programs the old generator resolved, both from hoisting: a member assignment with a reordered struct literal on the right, and a `d.ref` argument before one.
+- **Two messages**: an f32 overflow at generation time throws from the printer with no trace, and a folded infinity converted to i32 becomes `0`.
+- Against the old generator: five regressions (D01, D04, D05, D06, D07), one new wrong program where the old one gave an error (D08), one on targets that are new or were invalid before (D09), two the old generator had (D02, D10), one partly (D03).
+- What held up: integer folding, the JavaScript target on 55 functions, hoisting into `else if`, `switch` and ternaries, copies, names, binding numbers, 42 of 42 GLSL programs of the corpus in ANGLE (39 on the old generator), and the ledger: samples of seven classes and a scan of bindings, locations and literals over all 744 rows.
+
+What this says about the run:
+
+- **D01 is the third time the typed-call choke point got numbers wrong**, each time by fixing the previous case. F1 computed everything at the selected type. F5 let WGSL convert what it converts anyway. Neither asked what WGSL does when the value does not fit. The rule was written from examples (33 rows of the corpus) and the corpus has no `const a = -1` next to a u32.
+- **The acceptance could not have found any of the ten.** Every one needs a program that the old test suite does not contain. A corpus says the new generator agrees with the old on what was tested. A reviewer writes what was not.
+- **A review after the fix wave still pays.** 81, 8, 48, 8 and now 12 failing tests from five reviews. The count per review does not fall toward zero. It follows what the reviewer is pointed at.
+- One judgement call the reviewer did not file: passing a private scalar to a `d.ptrPrivate(d.i32)` parameter throws where the old generator printed `incr(&g)`. It goes on the list for a person.
+
+Two fix tasks, by cause: numbers (D01 to D04, GPT) and places, copies and pointer lowering (D05 to D10, Opus). Both get a byte budget of 300 B brotli on the default path, the corpus gate, and the instruction to fix the cause as one rule. D02 and D10 are inherited and get fixed anyway, since each sits on the same line as a regression.
