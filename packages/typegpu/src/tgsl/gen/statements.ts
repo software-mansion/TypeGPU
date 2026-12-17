@@ -11,7 +11,12 @@ import { isMatInstance, isVecInstance, isWgslData } from '../../data/wgslTypes.t
 import { copy } from '../../std/copy.ts';
 import { _ref as ref, RefOperator } from '../../data/ref.ts';
 import { TgpuDeclareImpl } from '../../core/declare/tgpuDeclare.ts';
-import { argumentType, convertNode, knownValue } from '../../core/function/callArguments.ts';
+import {
+  argumentType,
+  convertNode,
+  defaultInitializer,
+  knownValue,
+} from '../../core/function/callArguments.ts';
 import { forOfStatement as forOf } from '../forOfUtils.ts';
 import { ALIAS, type FnScope, IMPLICIT_PTR, MUTATED, OWNS_COPY, originOf } from './facts.ts';
 import { returnValue } from './functions.ts';
@@ -364,7 +369,7 @@ function constLocal(
     decl = [ir.letKind, type, id, node];
     declOrigin = origin;
   } else if (typing.isScalar(type) || isValueOrigin(origin)) {
-    decl = [ir.letKind, typing.concretize(type), id, node];
+    decl = [ir.letKind, typing.concretize(type), id, defaultInitializer(g.ctx, node)];
   } else {
     // A reference: the local is an implicit pointer to it, so writes go through to the original
     const ptr = typing.addressOf(node);
@@ -424,7 +429,12 @@ function letLocal(
 -----`,
     );
   }
-  const decl: ir.LetDecl = [ir.letKind, typing.concretize(type), id, node];
+  const decl: ir.LetDecl = [
+    ir.letKind,
+    typing.concretize(type),
+    id,
+    defaultInitializer(g.ctx, node),
+  ];
   scope.setFlags(decl, flags);
   scope.setOrigin(decl, 'local-def');
   scope.define(id, decl);

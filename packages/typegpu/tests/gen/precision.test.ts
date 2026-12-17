@@ -109,8 +109,26 @@ it('keeps the common numeric type when a known index elides an array', () => {
     d.f32,
   )(() => {
     'use gpu';
-    const value = [d.f32(2), 16777217][1];
+    const value = ([d.f32(2), 16777217] as const)[1];
     return value - 16777216;
   });
   expect(tgpu.resolve([scale])).toContain('const value = 16777217f;');
+});
+
+it('converts an out-of-range abstract integer before an inferred i32 return or local', () => {
+  const large = () => {
+    'use gpu';
+    return 12e10;
+  };
+  const local = () => {
+    'use gpu';
+    const amount = 12e10;
+    let x = amount;
+    x += 1;
+    return x;
+  };
+  const shader = tgpu.resolve([large, local]);
+  const wrapped = d.i32(12e10);
+  expect(shader).toContain(`return ${wrapped}i;`);
+  expect(shader).toContain(`var x = ${wrapped}i;`);
 });

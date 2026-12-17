@@ -214,6 +214,18 @@ function foldOnCpu(
   return ctx.valueOf(result);
 }
 
+// WGSL rejects out-of-range abstract integers even inside an explicit i32(...).
+// At default materialization sites apply TypeGPU's integer conversion while the
+// exact literal is available. Representable values can default in WGSL.
+export function defaultInitializer(ctx: ResolutionCtx, node: ir.ExprNode): ir.ExprNode {
+  if (node[1] !== ir.abstractInt) return node;
+  const init = node[0] === ir.constKind || node[0] === ir.globalConstKind ? node[3] : node;
+  return init[0] === ir.literalKind &&
+    (Number(init[2]) < -2147483648 || Number(init[2]) > 2147483647)
+    ? convertNode(ctx, init, ir.i32)
+    : node;
+}
+
 /**
  * `node` converted to `target` by WGSL's rules plus the implicit conversions TypeGPU inserts
  * (scalar casts, taking a reference, reading an implicit pointer). Abstract literals are retyped

@@ -1,19 +1,16 @@
-import { dualImpl } from 'typegpu/~internal';
+import { $gpuCallable, type ResolutionCtx, type Value } from 'typegpu/~internal';
 import { tgpu, type TgpuFn } from 'typegpu';
 
 /** Nodes of the expressions passed to `CAPTURE` in the function being resolved */
 let captured: unknown[] | undefined;
 
-export const CAPTURE = dualImpl({
-  name: 'CAPTURE',
-  signature: (arg) => ({ argTypes: [arg], returnType: arg }),
-  normalImpl: <T>(expr: T): T => expr,
-  codegenImpl: (_ctx, [expr]) => {
-    captured?.push(expr);
-    return expr as never;
+// An observation must see the original expression, before any overload materializes it.
+export const CAPTURE = Object.assign(<T>(expr: T): T => expr, {
+  [$gpuCallable](ctx: ResolutionCtx, [expr]: readonly Value[]): Value {
+    const node = ctx.toNode(expr as Value);
+    captured?.push(node);
+    return node;
   },
-  noComptime: true,
-  sideEffects: false,
 });
 
 /** Resolves `fn` and returns the IR expression nodes it passed to `CAPTURE`, in order. */
