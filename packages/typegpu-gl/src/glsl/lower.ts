@@ -131,7 +131,7 @@ function remainder(lhs: ir.TypeNode, rhs: ir.TypeNode, result: ir.TypeNode): ir.
     const t = concrete(result);
     const quotient: ir.ExprNode = [ir.builtinCallKind, t, 'trunc', [[ir.binaryKind, t, '/', x, y]]];
     const value: ir.ExprNode = [ir.binaryKind, t, '-', x, [ir.binaryKind, t, '*', y, quotient]];
-    fn = [ir.fnKind, t, 'rem', [x, y], [ir.blockKind, [[ir.returnKind, value]]], [], []];
+    fn = [ir.fnKind, t, 'remainder', [x, y], [ir.blockKind, [[ir.returnKind, value]]], [], []];
     remainders.set(key, fn);
   }
   return fn;
@@ -224,7 +224,10 @@ function lowerBuiltin(node: ir.BuiltinCallNode): ir.ExprNode {
 }
 
 /** Floating point `%`, the 4x8 packing builtins and texture flips. Run after `pairTextureSamplers`. */
-export function lowerGlslBuiltins(module: ir.Module): ir.Module {
+export function lowerGlslBuiltins(module: ir.Module): {
+  module: ir.Module;
+  copies: ReadonlyMap<ir.RootNode, ir.RootNode>;
+} {
   const rewriter = new Rewriter({
     pre: (node) => (isGlobalDecl(node) && node[0] !== ir.fnKind ? node : undefined),
     post(node, mapped) {
@@ -252,5 +255,5 @@ export function lowerGlslBuiltins(module: ir.Module): ir.Module {
       return mapped;
     },
   });
-  return rewriter.module(module);
+  return { module: rewriter.module(module), copies: rewriter.declarations() };
 }
