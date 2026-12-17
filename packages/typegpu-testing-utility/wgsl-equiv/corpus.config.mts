@@ -15,39 +15,28 @@ function instrument(): Plugin {
     enforce: 'pre',
     transform(source, id) {
       let code = source;
-      if (id.endsWith('/core/resolve/tgpuResolve.ts')) {
-        const signature = 'export function resolveWithContext(';
-        const start = source.lastIndexOf(signature);
-        if (start >= 0) {
-          code =
-            source.slice(0, start) +
-            `
-            export function resolveWithContext(...args) {
-              const result = originalResolve(...args);
-              corpus.resolved(result.code, ...args);
-              return result;
-            }
-            function originalResolve(` +
-            source.slice(start + signature.length);
-        }
+      if (id.endsWith('/typegpu/src/tgpu.ts')) {
+        code = source.replace(
+          /export \{ resolve, resolveWithContext \} from (.*);/,
+          `import { resolve, resolveWithContext } from $1;
+           const capturedResolve = corpus.wrapResolve(resolve);
+           const capturedContext = corpus.wrapResolve(resolveWithContext);
+           export { capturedResolve as resolve, capturedContext as resolveWithContext };`,
+        );
+      } else if (id.endsWith('/typegpu/src/indexNamedExports.ts')) {
+        code = source.replace(
+          /export \{ link as unstable_link, linker as unstable_linker \} from (.*);/,
+          `import { link, linker } from $1;
+           export const unstable_link = corpus.wrapLink(link);
+           export const unstable_linker = corpus.wrapLinker(linker);`,
+        );
       } else if (id.endsWith('/typegpu-testing-utility/src/extendedIt.ts')) {
         code = source.replace("vi.fn(() => 'mockShaderModule')", 'vi.fn(corpus.shaderModule)');
-      } else if (/\/core\/pipeline\/(compute|render)Pipeline\.ts$/.test(id)) {
-        const root = id.endsWith('computePipeline.ts') ? 'this.root' : 'root';
-        code = source.replace(
-          'device.createShaderModule({',
-          `corpus.createModule(device, ${root}, enableExtensions, {`,
-        );
       } else if (id.endsWith('/typegpu-gl/src/tgpuRootWebGL.ts')) {
         code = source.replace(
           'gl.shaderSource(shader, source);',
           `corpus.record(type === gl.VERTEX_SHADER ? 'vertex' : 'fragment', 'glsl', source);
            gl.shaderSource(shader, source);`,
-        );
-      } else if (id.endsWith('/typegpu-gl/src/glslGenerator.ts')) {
-        code = source.replace(
-          'this.#shaderStageToEmit = shaderStageToEmit;',
-          'corpus.stages.set(this, shaderStageToEmit); this.#shaderStageToEmit = shaderStageToEmit;',
         );
       } else {
         return;
