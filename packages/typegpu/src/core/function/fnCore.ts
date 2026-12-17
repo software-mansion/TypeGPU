@@ -95,6 +95,15 @@ export function createFnCore(
 
     resolve(ctx: ResolutionCtx, signature: FnCoreSignature): ir.FnDecl | ir.RawDecl {
       const { argSchemas, returnType, entryInput } = signature;
+      if (
+        functionType === 'compute' &&
+        (!workgroupSize ||
+          workgroupSize.length < 1 ||
+          workgroupSize.length > 3 ||
+          Array.from(workgroupSize).some((n) => !Number.isInteger(n) || n < 1 || n > 0xffff_ffff))
+      ) {
+        throw new Error('workgroupSize must contain one to three positive 32-bit integers.');
+      }
       if (typeof implementation === 'string') {
         return rawFunction(ctx, implementation, {
           name: getName(this),
