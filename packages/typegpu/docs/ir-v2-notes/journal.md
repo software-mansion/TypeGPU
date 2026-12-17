@@ -639,3 +639,45 @@ Merged (`reports/speed-2.md`, GPT). Output byte-identical over 3,916 records.
 +117 and +111 B brotli on the resolve path.
 
 The task's budget proposal: 0.5% time and 1% allocation per task is below the noise of one run, so measure three paired runs per task, flag repeatable changes above 1%, and check the cumulative number at every merge.
+
+## Fixes D-places: D05 to D10
+
+Merged (`reports/fix-d-places.md`, Opus). All ten findings of review D are fixed.
+
+- **One capture rule** for operands that come before a hoist (D05, D06, D07), in `Generator.#capture` and in `docs/ir-generation.md`. A value nothing can change stays. A value that can be copied and is not written is copied into a `let`. Anything else stays a place and only its indices are captured: `a[f()] = e` becomes `let i = f(); … a[i] = e`. No address is ever saved in a `let`. The task's first version did save addresses, needed a special case for vector components, and was over the byte budget. The budget pushed it to the simpler rule.
+- The same rule frees compound assignment (`t op= e` becomes `t = old op e` when the right side hoists) and `for` initializers, which the contract had rejected.
+- **D08.** A `for…of` over a copy iterates a local of its own. The pattern "turn the box into a node, then check" existed once more: a copy passed to a pointer parameter printed `zeroFirst(&local)` and wrote into the original. Fixed with the same helper.
+- **D09.** A by-reference parameter is not stable in the pass that removes pointers. GLSL prints `uint idx = i; i = 2u; arr[idx]…`.
+- **D10.** A pointer into read-only memory is passed by value.
+- 66 new tests. 46 fail on the head without the fix, 20 pin what already worked. Naga accepts 54 of 55 WGSL outputs (the other needs a pointer-parameter extension Naga lacks), ANGLE compiles 50 of 50 GLSL outputs. Corpus gate exit 0, no new ledger row. +264 and +282 B brotli on the resolve path, inside the budget. Resolve time unchanged.
+
+Found and not fixed, outside the findings:
+
+- `tgpu.simulate` evaluates the index of a compound assignment's target twice.
+- Two GLSL lowerings print an operand twice (float `%=` and `textureLoad`), so an operand with a side effect would run twice.
+- A hoist inside an array index is still rejected.
+
+Both review-D fix tasks had the 300 B budget and both met it. One of them changed its design to meet it and got a better rule. That is one data point for budgets doing more than holding a number.
+
+## The final head
+
+`a2dc821ee`, everything merged. All checks below are my own runs on that commit.
+
+- **`pnpm test`, all five commands: pass.** Type tests across the workspace. Lint with zero warnings and both format checks. The suite with type assertions: 5,250 passed, 1 expected failure, 2 skipped, 1 todo, 405 files. The suite against the built packages: 4,299 passed, 1 expected failure, 4 skipped, 1 todo, 348 files. No import cycles.
+- **Corpus gate: exit 0.** 1,238 identical, 900 equivalent, 416 equivalent under a named rule, 744 accepted in 37 classes, 0 unexplained, 379 entries from new tests. The same four numbers as on the accepted head: the review fixes changed no baseline shader's verdict.
+- **Naga:** rejected entries 563 on the baseline, 529 now. Invalid 154 to 69. No complete baseline module is newly rejected: the 11 entries rejected only now are linker records, which are fragments. 103 baseline entries are valid now that were not. Of the 8 invalid entries in new tests, 4 use an experimental buffer type Naga does not know, 2 leave a name unbound on purpose, 1 is a test helper that empties a body, and 1 passes a storage pointer to a function, which Naga does not support.
+- **Size, brotli:** resolve 90,589 (esbuild) and 60,246 (Rolldown), data 11,271 and 10,590, all exports 101,810 and 97,837. Against the string generator: resolve +14,672 (+19%) and +14,073 (+30%), data −4,797 and −4,458 (−30%). Against the first run: resolve +8,076 and +8,443.
+- **Time, median of three processes per engine, paired against the string generator:**
+
+| Build | Node, particles | Node, procedural | Bun, particles | Bun, procedural | Allocated, procedural |
+| --- | --- | --- | --- | --- | --- |
+| String generator | 0.300 ms | 11.24 ms | 0.346 ms | 11.77 ms | 26.3 MB |
+| First run | 0.178 (−38%) | 6.65 (−41%) | 0.157 (−55%) | 5.52 (−52%) | 15.3 MB |
+| Second run before the fix wave | 0.191 (−37%) | 6.30 (−43%) | 0.184 (−46%) | 5.93 (−50%) | 15.9 MB |
+| Second run, final | 0.206 (−31%) | 6.55 (−41%) | 0.180 (−47%) | 6.65 (−43%) | 16.0 MB |
+
+  On Node the large module is back and the small one is 6 points short of where the port had it. On Bun the large module is 12% slower than before the fix wave. The first run is ahead on Bun on both workloads.
+
+Not run: the browser test project, anything on a GPU, a visual comparison of the examples.
+
+The report is `report.html` in this folder: the second run on top, the first run's report below it as Legacy.
