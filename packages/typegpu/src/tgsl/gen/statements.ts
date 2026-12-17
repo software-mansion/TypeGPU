@@ -442,9 +442,10 @@ export function assignment(
   out: ir.StmtNode[],
 ): void {
   const scope = fnScope(g);
-  const op = node[2];
   const lhs = derefImplicit(g, assertWritable(scope, g.expression(node[1]), node));
   const type = lhs[1];
+  // WGSL shifts unsigned values logically. Keep the compound assignment so the address is evaluated once.
+  const op = node[2] === '>>>=' && typing.componentOf(type) === ir.u32 ? '>>=' : node[2];
   scope.markWritten(lhs);
   if (op === '=') {
     const rhs = g.typedExpression(node[3], type);
