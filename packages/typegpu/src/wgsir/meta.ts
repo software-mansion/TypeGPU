@@ -939,15 +939,22 @@ function isHandleType(t: ir.TypeNode): boolean {
 }
 
 /** Whether `t`, or a type it holds by value, satisfies `test`. Structs are followed. */
-function holds(t: ir.TypeNode, test: (t: ir.TypeNode) => boolean): boolean {
+function holds(
+  t: ir.TypeNode,
+  test: (t: ir.TypeNode) => boolean,
+  // A struct seen before didn't satisfy `test`, or the search would have stopped
+  seen = new Set<ir.TypeNode>(),
+): boolean {
   if (test(t)) return true;
   if (typeof t !== 'object') return false;
   switch (t[0]) {
     case ir.arrayKind:
     case ir.intrinsicTypeKind:
-      return holds(t[1], test);
+      return holds(t[1], test, seen);
     case ir.structKind:
-      return t[2].some((member) => holds(member[1], test));
+      if (seen.has(t)) return false;
+      seen.add(t);
+      return t[2].some((member) => holds(member[1], test, seen));
   }
   return typing.isVector(t) || typing.isMatrix(t) ? test(t[1]) : false;
 }
@@ -979,6 +986,8 @@ interface Place {
   readonly access: ir.AccessMode;
   /** A component of a vector, which has no address of its own. */
   readonly component: boolean;
+  /** A multi-letter swizzle of a vector in memory (a swizzle view, WGSL swizzle_assignment). */
+  readonly view?: boolean;
 }
 
 function placeOfPtr(t: ir.PtrTypeNode): Place {
@@ -1006,12 +1015,14 @@ function placeOf(e: ir.ExprNode): Place | undefined {
     case ir.memberKind:
     case ir.indexKind:
     case ir.swizzleKind: {
-      if (e[0] === ir.swizzleKind && e[3].length !== 1) return undefined;
       const objectType = e[2][1];
       const base = typing.isPtr(objectType) ? placeOfPtr(objectType) : placeOf(e[2]);
       if (base === undefined) return undefined;
+      if (e[0] === ir.swizzleKind && e[3].length !== 1) {
+        return { ...base, component: true, view: true };
+      }
       return e[0] !== ir.memberKind && typing.isVector(typing.derefType(objectType))
-        ? { ...base, component: true }
+        ? { ...base, component: true, view: false }
         : base;
     }
   }
@@ -1117,10 +1128,28 @@ function checkExpr(e: ir.ExprNode, ctx: Context, path: string, allowVoid = false
       });
       return;
     }
-    case ir.builtinCallKind:
-      // The IR has no table of builtin overloads, so the result type is the producer's word
-      e[3].forEach((arg, i) => checkExpr(arg, ctx, `${path}[3][${i}]`));
-      return;
+    case ir.builtinCallKind: {
+      // The IR has no table of builtin overloads, so the result type is the producer's word.
+      // Long min/max chains nest in their first argument: walk them without recursion.
+      let call = e;
+      for (let depth = 0; ; depth++) {
+        const callPath = depth === 0 ? path : `${path}([3][0])*${depth}`;
+        const args = call[3];
+        for (let i = 1; i < args.length; i++) {
+          checkExpr(args[i] as ir.ExprNode, ctx, `${callPath}[3][${i}]`);
+        }
+        const first = args[0];
+        if (first === undefined) return;
+        if (first[0] !== ir.builtinCallKind) {
+          checkExpr(first, ctx, `${callPath}[3][0]`);
+          return;
+        }
+        if (first[1] === ir.voidType) {
+          fail(`${callPath}[3][0]`, 'an expression without a value is used as a value');
+        }
+        call = first;
+      }
+    }
     case ir.memberKind: {
       const [, , object, name] = e;
       checkExpr(object, ctx, `${path}[2]`);
@@ -1283,6 +1312,14 @@ function checkStatement(s: ir.StmtNode, ctx: Context, path: string): void {
       const place = placeOf(lhs);
       if (place === undefined) fail(path, 'only a variable, or a part of one, can be assigned');
       if (place.access === 'read') fail(path, 'the left side is read-only');
+      if (place.view) {
+        // WGSL 9.2.2, swizzle assignment
+        if (op !== '=') fail(path, 'a swizzle can only be assigned with =');
+        const indices = (lhs as ir.SwizzleNode)[3].split('').map((c) => 'xyzwrgba'.indexOf(c) % 4);
+        if (new Set(indices).size !== indices.length) {
+          fail(path, 'a swizzle assignment writes each component once');
+        }
+      }
       const type = lhs[1];
       if (!typing.isConstructible(type)) fail(path, `a ${show(type)} can't be assigned`);
       if (op === '=') {
@@ -1455,6 +1492,9 @@ function checkFunction(fn: ir.FnDecl, path: string): void {
   checkBlock(body, ctx, `${path}[4]`);
 }
 
+/** Whether resource variables need `@group` and `@binding` (set per `assertValidModule`). */
+let resourceBindings = true;
+
 function checkGlobalVar(decl: ir.GlobalVarDecl, path: string): void {
   const [, type, , init, attributes, space, access] = decl;
   checkTypeExprs(type, moduleScope, path);
@@ -1470,7 +1510,9 @@ function checkGlobalVar(decl: ir.GlobalVarDecl, path: string): void {
   const has = (kind: number) => attributes.filter((a) => ir.kindOf(a) === kind).length;
   if (
     resource
-      ? has(ir.groupKind) !== 1 || has(ir.bindingKind) !== 1
+      ? resourceBindings
+        ? has(ir.groupKind) !== 1 || has(ir.bindingKind) !== 1
+        : has(ir.groupKind) > 1 || has(ir.bindingKind) > 1
       : has(ir.groupKind) + has(ir.bindingKind) > 0
   ) {
     fail(path, 'exactly uniform, storage and handle variables have one @group and one @binding');
@@ -1575,17 +1617,18 @@ const moduleScopeKinds = new Set<number>([
  *   of an assignment is a writable reference, const-expressions are where WGSL requires them,
  * - control flow: `break`, `continue`, `break if` and `return` are where WGSL allows them,
  * - module rules: every `@group` and `@binding` without an index has a non-negative integer in
- *   `module.bindings`, resources have both, address spaces fit their types, entry points have one
- *   stage and a valid `@workgroup_size`, diagnostic directives don't conflict.
+ *   `module.bindings`, resources have both (WGSL only: `languageKey` names the target, and GLSL
+ *   binds uniforms by name), address spaces fit their types, entry points have one stage and a
+ *   valid `@workgroup_size`, diagnostic directives don't conflict.
  *
  * Not checked, the IR doesn't carry what's needed: the result types of builtin function calls (no
  * table of builtin overloads in the IR), anything inside raw code or behind external names and
  * values, and the uniformity and behavior analyses (e.g. that a function returning a value
  * returns on every path, or that `discard` is only reached from a fragment entry point).
  */
-export function assertValidModule(module: Module): void {
+export function assertValidModule(module: Module, languageKey = 'wgsl'): void {
+  resourceBindings = languageKey === 'wgsl';
   const state = new Map<unknown, number>();
-  const directiveKeys = new Set<string>();
   const ruleSeverities = new Map<string, string>();
   module.directives.forEach((directive, i) => {
     const path = `directives[${i}]`;
@@ -1593,12 +1636,9 @@ export function assertValidModule(module: Module): void {
     if (kind !== ir.enableKind && kind !== ir.requiresKind && kind !== ir.diagnosticKind) {
       fail(path, 'expected enable, requires or diagnostic');
     }
+    // A repeated directive is allowed (WGSL 4.1 and 2.3: redundant enables, diagnostic filters
+    // that don't conflict), the flattener prints each one once
     checkStructure([[directive, path]], state);
-    const key = (directive as readonly unknown[]).join(' ');
-    if (directiveKeys.has(key)) {
-      fail(path, 'duplicate directive');
-    }
-    directiveKeys.add(key);
     if (kind === ir.diagnosticKind) {
       const [, severity, rule] = directive as ir.DiagnosticAttributeNode;
       const earlier = ruleSeverities.get(rule);

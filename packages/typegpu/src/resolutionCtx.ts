@@ -608,7 +608,7 @@ export function generateModule(
   const effects = ctx.rootEffects;
   const { bindings, ...resources } = moduleResources(effects, options.root);
   const module: ir.Module = { ...generated, bindings };
-  onModule?.(module);
+  onModule?.(module, options.languageKey ?? 'wgsl');
   return {
     module,
     ...resources,

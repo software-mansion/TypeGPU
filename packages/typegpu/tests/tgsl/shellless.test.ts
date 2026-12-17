@@ -11,6 +11,8 @@ import {
   unstable_linker,
 } from 'typegpu';
 import { CAPTURE, captureSnippets, it, simplifyType } from 'typegpu-testing-utility';
+import { originOf } from '../../src/tgsl/gen/facts.ts';
+import type { ExprNode } from '../../src/wgsir/index.ts';
 
 describe('shellless', () => {
   it('is callable from shelled function', () => {
@@ -1021,7 +1023,7 @@ describe('shellless', () => {
     }
 
     const snippets = captureSnippets(f);
-    expect(snippets[0]?.origin).toMatchInlineSnapshot(`"argument"`);
+    expect(originOf(undefined, snippets[0] as ExprNode)).toMatchInlineSnapshot(`"argument"`);
   });
 
   it('allows default parameters capturing', () => {
@@ -1105,7 +1107,7 @@ describe('shellless', () => {
         return v;
       }"
     `);
-    expect(snippets[0]?.origin).toMatchInlineSnapshot(`"argument"`);
+    expect(originOf(undefined, snippets[0] as ExprNode)).toMatchInlineSnapshot(`"argument"`);
   });
 
   it('allows d.ref as optional type', () => {

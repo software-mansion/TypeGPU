@@ -373,19 +373,133 @@ describe('assertValidModule', () => {
     ).toThrow(/no index/);
   });
 
-  it('rejects duplicate directives and non-root roots', () => {
+  it('accepts repeated directives and rejects non-root roots', () => {
+    // WGSL: a redundant enable directive is ok, so are diagnostic filters that don't conflict
     expect(() =>
       assertValidModule({
         directives: [
           [ir.enableKind, 'f16'],
           [ir.enableKind, 'f16'],
+          [ir.diagnosticKind, 'off', 'derivative_uniformity'],
+          [ir.diagnosticKind, 'off', 'derivative_uniformity'],
         ],
         roots: [],
       }),
-    ).toThrow(/duplicate/);
+    ).not.toThrow();
     expect(() =>
       assertValidModule({ directives: [], roots: [x as unknown as ir.RootNode] }),
     ).toThrow(/root/);
+  });
+
+  it('needs group and binding numbers only for WGSL', () => {
+    const tint: ir.GlobalVarDecl = [
+      ir.globalVarKind,
+      vec4f,
+      'tint',
+      undefined,
+      [],
+      'uniform',
+      undefined,
+    ];
+    const read: ir.FnDecl = [
+      ir.fnKind,
+      vec4f,
+      'read',
+      [],
+      [ir.blockKind, [[ir.returnKind, tint]]],
+      [],
+      [],
+    ];
+    const module = { directives: [], roots: [read] };
+    expect(() => assertValidModule(module, 'glsl')).not.toThrow();
+    expect(() => assertValidModule(module)).toThrow(/group/);
+  });
+
+  it('accepts use and attribute holes in raw code', () => {
+    const user: ir.RawDecl = [
+      ir.rawDeclKind,
+      ir.f32,
+      'user',
+      'wgsl',
+      [
+        'fn ',
+        ir.rawSelf,
+        '(',
+        [ir.locationKind, 0],
+        ' a: f32) -> f32 { return ',
+        [ir.useKind, rawFn],
+        '(a); }',
+      ],
+    ];
+    expect(() => assertValidModule({ directives: [], roots: [user] })).not.toThrow();
+  });
+
+  describe('swizzle assignment', () => {
+    const v: ir.VarDecl = [ir.varKind, vec3f, 'v', [ir.constructKind, vec3f, []]];
+    const pair = [ir.constructKind, [ir.vec2Kind, ir.f32], []] as const;
+    const moduleOf = (assign: ir.AssignNode): ir.Module => ({
+      directives: [],
+      roots: [[ir.fnKind, ir.voidType, 'f', [], [ir.blockKind, [v, assign]], [], []]],
+    });
+
+    it('accepts = with distinct components', () => {
+      expect(() =>
+        assertValidModule(moduleOf([ir.assignKind, '=', [ir.swizzleKind, pair[1], v, 'zx'], pair])),
+      ).not.toThrow();
+    });
+
+    it('rejects compound assignment and repeated components', () => {
+      expect(() =>
+        assertValidModule(
+          moduleOf([ir.assignKind, '+=', [ir.swizzleKind, pair[1], v, 'xy'], pair]),
+        ),
+      ).toThrow(/swizzle/);
+      expect(() =>
+        assertValidModule(moduleOf([ir.assignKind, '=', [ir.swizzleKind, pair[1], v, 'xx'], pair])),
+      ).toThrow(/swizzle/);
+    });
+  });
+
+  it('passes a pointer to a larger buffer for a smaller one', () => {
+    const buffer = (size: number): ir.TypeNode => [ir.bufferKind, size];
+    const ptr = (size: number): ir.PtrTypeNode => [
+      ir.ptrKind,
+      'storage',
+      buffer(size),
+      'read_write',
+    ];
+    const p: ir.ParamDecl = [ir.paramKind, ptr(16), 'p', []];
+    const take: ir.FnDecl = [ir.fnKind, ir.voidType, 'take', [p], emptyBlock, [], []];
+    const bytes = (size: number): ir.GlobalVarDecl => [
+      ir.globalVarKind,
+      buffer(size),
+      'bytes',
+      undefined,
+      [group, binding],
+      'storage',
+      'read_write',
+    ];
+    const moduleOf = (size: number): ir.Module => {
+      const global = bytes(size);
+      const call: ir.CallNode = [
+        ir.callKind,
+        ir.voidType,
+        take,
+        [[ir.unaryKind, ptr(size), '&', global]],
+      ];
+      return {
+        directives: [],
+        roots: [
+          [ir.fnKind, ir.voidType, 'f', [], [ir.blockKind, [[ir.exprStmtKind, call]]], [], []],
+        ],
+        bindings: new Map<ir.GroupAttributeNode | ir.BindingAttributeNode, number>([
+          [group, 0],
+          [binding, 0],
+        ]),
+      };
+    };
+    expect(() => assertValidModule(moduleOf(32))).not.toThrow();
+    expect(() => assertValidModule(moduleOf(8))).toThrow(/doesn't convert/);
   });
 });
 

@@ -485,8 +485,8 @@ export function argumentConversion(src: TypeNode, dest: TypeNode): number {
   ) {
     return NO_CONVERSION;
   }
-  const n1 = constantInt(from[1] as number | ExprNode);
-  const n2 = constantInt(to[1] as number | ExprNode);
+  const n1 = constantInt(from[1]);
+  const n2 = constantInt(to[1]);
   return n1 !== undefined && n1 !== 0 && (n2 === 0 || (n2 !== undefined && n2 < n1))
     ? pack(1, ACTION_NONE)
     : NO_CONVERSION;
@@ -734,18 +734,25 @@ export function concretize(t: TypeNode): TypeNode {
  * structs whose members are all constructible. Not atomics, pointers, textures, samplers, runtime-
  * or override-sized arrays. External names are assumed constructible, the IR can't tell.
  */
-export function isConstructible(t: TypeNode): boolean {
+export function isConstructible(t: TypeNode, seen?: Set<TypeNode>): boolean {
   if (typeof t === 'number') {
     return t >= abstractInt && t <= bool;
   }
   const kind = t[0];
   if (kind >= vec2Kind && kind <= mat4x4Kind) return true;
-  if (kind === structKind) return t[2].every((member) => isConstructible(member[1]));
+  if (kind === structKind) {
+    // A struct seen before is constructible, or the search would have stopped. Shared nested
+    // structs are then visited once.
+    const visited = seen ?? new Set<TypeNode>();
+    if (visited.has(t)) return true;
+    visited.add(t);
+    return t[2].every((member) => isConstructible(member[1], visited));
+  }
   if (kind === arrayKind) {
     const count = constantInt(t[2]);
-    return count !== undefined && count > 0 && isConstructible(t[1]);
+    return count !== undefined && count > 0 && isConstructible(t[1], seen);
   }
-  if (kind === intrinsicTypeKind) return isConstructible(t[1]);
+  if (kind === intrinsicTypeKind) return isConstructible(t[1], seen);
   return kind === externalNameKind;
 }
 
