@@ -156,23 +156,9 @@ export type { TgpuComptime } from './core/function/comptime.ts';
 export type { TgpuVertexFn, TgpuVertexFnShell } from './core/function/tgpuVertexFn.ts';
 export type { TgpuFragmentFn, TgpuFragmentFnShell } from './core/function/tgpuFragmentFn.ts';
 export type { TgpuComputeFn, TgpuComputeFnShell } from './core/function/tgpuComputeFn.ts';
-export type {
-  AnyAutoCustoms,
-  /** @deprecated use TgpuFragmentFn.AutoIn */
-  AutoFragmentIn,
-  /** @deprecated use TgpuFragmentFn.AutoOut */
-  AutoFragmentOut,
-  /** @deprecated use TgpuVertexFn.AutoIn */
-  _AutoVertexIn as AutoVertexIn,
-  /** @deprecated use TgpuVertexFn.AutoOut */
-  AutoVertexOut,
-} from './core/function/autoIO.ts';
+export type { AnyAutoCustoms } from './core/function/autoIO.ts';
 export type { TgpuDeclare } from './core/declare/tgpuDeclare.ts';
 export type { Namespace } from './core/resolve/namespace.ts';
 // Exported for being able to track use of these global extensions easier,
 // and to establish a solid contract between tooling using them.
 export type { INTERNAL_GlobalExt } from './shared/meta.ts';
-
-/** @deprecated Use TgpuRenderPipeline.Descriptor */
-export type TgpuRenderPipelineDescriptor =
-  import('./core/pipeline/renderPipeline.ts').TgpuRenderPipeline.Descriptor;

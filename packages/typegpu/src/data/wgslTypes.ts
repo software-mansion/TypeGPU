@@ -1277,9 +1277,6 @@ export interface WgslStruct<
   // ---
 }
 
-/** @deprecated Just use `WgslStruct` without any type parameters */
-export type AnyWgslStruct = WgslStruct;
-
 export type AddressSpace =
   | 'uniform'
   | 'storage'

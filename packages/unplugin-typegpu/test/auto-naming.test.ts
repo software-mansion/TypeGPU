@@ -41,19 +41,19 @@ describe('[BABEL] auto naming', () => {
       import { tgpu } from 'typegpu';
       import * as d from 'typegpu/data';
 
-      let nothing, accessor = tgpu['~unstable'].accessor(d.u32);
-      const hello = tgpu.comptime(() => 1 + 2);
+      let nothing, immediate = tgpu['~unstable'].immediateVar(d.u32);
+      const otherImmediate = tgpu['~unstable'].immediateVar(d.f32);
 
-      console.log(accessor, shell, fn, cst);
+      console.log(immediate, otherImmediate);
     `;
 
     expect(babelTransform(code, { autoNamingEnabled: true })).toMatchInlineSnapshot(`
       "import { tgpu } from 'typegpu';
       import * as d from 'typegpu/data';
       let nothing,
-        accessor = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(tgpu['~unstable'].accessor(d.u32), "accessor");
-      const hello = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(tgpu.comptime(() => 1 + 2), "hello");
-      console.log(accessor, shell, fn, cst);"
+        immediate = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(tgpu['~unstable'].immediateVar(d.u32), "immediate");
+      const otherImmediate = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(tgpu['~unstable'].immediateVar(d.f32), "otherImmediate");
+      console.log(immediate, otherImmediate);"
     `);
   });
 
