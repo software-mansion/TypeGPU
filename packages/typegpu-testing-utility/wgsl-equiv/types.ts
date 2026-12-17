@@ -122,6 +122,17 @@ export function typing(nodes: Node[], numbers: Map<Node, Numeric>) {
         if (a && b && a.tag === 'AbstractInt' && sameType(a, b)) return a;
       }
     }
+    if (n.tag === 'field') {
+      const t = infer(x);
+      const suffix = t && /^free:vec[234]([iuf])$/.exec(t.tag)?.[1];
+      const swizzle = args[0]?.tag.slice(5);
+      if (suffix && swizzle && /^[xyzwrgba]{1,4}$/.test(swizzle)) {
+        return synthetic(
+          n,
+          swizzle.length === 1 ? 'free:' + suffix + '32' : 'free:vec' + swizzle.length + suffix,
+        );
+      }
+    }
     if (n.tag === 'index') {
       const t = infer(x);
       if (t?.tag === 'generic' && t.children[0]?.tag === 'free:array')
@@ -141,8 +152,22 @@ export function typing(nodes: Node[], numbers: Map<Node, Numeric>) {
         b = infer(required(args[0]));
       if (a && b && (scalar.test(a.tag) || a.tag.startsWith('Abstract')) && sameType(a, b))
         return a;
+      if (a && b) {
+        for (const [v, s] of [
+          [a, b],
+          [b, a],
+        ] as const) {
+          if (
+            /^free:vec[234]f$/.test(v.tag) &&
+            /^(?:free:f32|AbstractFloat|AbstractInt)$/.test(s.tag)
+          )
+            return v;
+          if (v.tag === 'free:f32' && s.tag.startsWith('Abstract')) return v;
+          if (/^free:vec[234]f$/.test(v.tag) && sameType(v, s)) return v;
+        }
+      }
     }
   }
 
-  return { initializer, element };
+  return { initializer, element, infer };
 }
