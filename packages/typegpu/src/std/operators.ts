@@ -1,8 +1,7 @@
 import * as typing from '../wgsir/typing.ts';
 import { bitShift, infix, prefix } from '../tgsl/stdLowering.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
-import { abstractFloat, f16, f32, u32 } from '../data/numeric.ts';
-import { vec2i, vec2u, vec3i, vec3u, vec4i, vec4u } from '../data/vector.ts';
+import { vec2u, vec3u, vec4u } from '../data/vector.ts';
 import { VectorOps } from '../data/vectorOps.ts';
 import {
   generalizeFn,
@@ -19,25 +18,19 @@ import {
   type AnyMatInstance,
   type AnyNumericVecInstance,
   type AnySignedVecInstance,
-  type BaseData,
   type mBaseForVec,
   type vBaseForMat,
   isFloat32VecInstance,
-  isMat,
   isMatInstance,
-  isVec,
   isVecInstance,
   type vecIToVecU,
   isInteger32VecInstance,
   isUint32VecInstance,
 } from '../data/wgslTypes.ts';
-import { SignatureNotSupportedError, WgslTypeError } from '../errors.ts';
-import { unify } from '../tgsl/conversion.ts';
+import { WgslTypeError } from '../errors.ts';
 
 type NumVec = AnyNumericVecInstance;
 type Mat = AnyMatInstance;
-
-const getPrimitive = (t: BaseData): BaseData => ('primitive' in t ? (t.primitive as BaseData) : t);
 
 export const binaryArithmeticSignature = typing.addSignature;
 export const binaryMulSignature = typing.mulSignature;
@@ -227,17 +220,7 @@ function cpuNeg(value: NumVec | number): NumVec | number {
 
 export const neg = dualImpl({
   name: 'neg',
-  signature: (arg) => {
-    if (getPrimitive(arg) === u32) {
-      throw new WgslTypeError(
-        `Unsupported signature. Unary operator - cannot be applied to argument of kind '${arg.type}'.`,
-      );
-    }
-    return {
-      argTypes: [arg],
-      returnType: arg,
-    };
-  },
+  signature: (arg) => typing.unarySignature('-', arg),
   normalImpl: cpuNeg,
   codegenImpl: prefix('-'),
   sideEffects: false,
@@ -252,24 +235,7 @@ const intVecToUnsignedVec = {
   vec4u: vec4u,
 } as const;
 
-export const bitShiftSignature = (lhs: BaseData, rhs: BaseData) => {
-  const lhsUnified = unify([lhs], [vec2i, vec3i, vec4i, vec2u, vec3u, vec4u])?.[0];
-  if (!lhsUnified || !isVec(lhsUnified)) {
-    throw new SignatureNotSupportedError([lhs], [vec2i, vec3i, vec4i, vec2u, vec3u, vec4u]);
-  }
-
-  const cc = lhsUnified.componentCount;
-  const vecU = cc === 2 ? vec2u : cc === 3 ? vec3u : vec4u;
-  const rhsUnified = unify([rhs], [u32, vecU])?.[0];
-  if (!rhsUnified) {
-    throw new SignatureNotSupportedError([rhs], [u32, vecU]);
-  }
-
-  return {
-    argTypes: [lhsUnified, rhsUnified],
-    returnType: lhsUnified,
-  };
-};
+export const bitShiftSignature = typing.bitShiftSignature;
 
 function cpuBitShiftLeft<T extends AnyIntegerVecInstance>(lhs: T, rhs: number | vecIToVecU<T>): T {
   if (isInteger32VecInstance(lhs) && isUint32VecInstance(rhs) && lhs.length == rhs.length) {
