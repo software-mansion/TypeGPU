@@ -252,11 +252,11 @@ function autoConversion(src: TypeNode, dest: TypeNode): number {
   if (kind === arrayKind) {
     // array<S, N> converts to array<T, N> when S converts to T (WGSL's ConversionRank)
     if (src[2] !== dest[2]) return NO_CONVERSION;
-    return autoConversion(src[1] as TypeNode, dest[1] as TypeNode);
+    return autoConversion(src[1], dest[1] as TypeNode);
   }
 
   if (kind === ptrKind) {
-    const srcInner = (src as PtrTypeNode)[2];
+    const srcInner = (src)[2];
     const destInner = (dest as PtrTypeNode)[2];
     if (isBuffer(destInner) && src[1] === dest[1]) {
       // A buffer view can look at any memory in the same address space that's large enough
@@ -805,8 +805,8 @@ export function matrixColumnType(matrix: MatrixTypeNode): TypeNode {
 /** The struct behind a struct or intrinsic struct node, otherwise `undefined`. */
 export function structOf(t: TypeNode): StructTypeNode | undefined {
   if (typeof t !== 'object') return undefined;
-  if (t[0] === structKind) return t as StructTypeNode;
-  if (t[0] === intrinsicTypeKind) return structOf(t[1] as TypeNode);
+  if (t[0] === structKind) return t;
+  if (t[0] === intrinsicTypeKind) return structOf(t[1]);
   return undefined;
 }
 
@@ -830,7 +830,7 @@ export function indexType(target: TypeNode): TypeNode | undefined {
   const t = derefType(target);
   if (typeof t === 'number') return undefined;
   const kind = t[0];
-  if (kind === arrayKind) return t[1] as TypeNode;
+  if (kind === arrayKind) return t[1];
   if (kind >= vec2Kind && kind <= vec4Kind) return t[1] as TypeNode;
   return undefined;
 }
@@ -862,16 +862,16 @@ export function alignOf(t: TypeNode): number {
   if (kind >= mat2x2Kind && kind <= mat4x4Kind) {
     return alignOf(vecOf(matrixRows(t as MatrixTypeNode), t[1] as ScalarTypeNode));
   }
-  if (kind === arrayKind) return alignOf(t[1] as TypeNode);
+  if (kind === arrayKind) return alignOf(t[1]);
   if (kind === atomicKind) return 4;
   if (kind === bufferKind) return 1;
-  if (kind === intrinsicTypeKind) return alignOf(t[1] as TypeNode);
+  if (kind === intrinsicTypeKind) return alignOf(t[1]);
   if (kind === structKind) {
     let align = 1;
-    for (const [, type, attributes] of (t as StructTypeNode)[2]) {
+    for (const [, type, attributes] of (t)[2]) {
       let memberAlign = alignOf(type);
       for (const attr of attributes) {
-        if (typeof attr === 'object' && attr[0] === alignKind) memberAlign = attr[1] as number;
+        if (typeof attr === 'object' && attr[0] === alignKind) memberAlign = attr[1];
       }
       if (memberAlign > align) align = memberAlign;
     }
@@ -894,23 +894,23 @@ export function sizeOf(t: TypeNode): number {
     return matrixColumns(t as MatrixTypeNode) * roundUp(sizeOf(column), alignOf(column));
   }
   if (kind === arrayKind) {
-    const element = t[1] as TypeNode;
-    const count = t[2] as number;
+    const element = t[1];
+    const count = t[2];
     return count === 0 ? Number.NaN : count * roundUp(sizeOf(element), alignOf(element));
   }
   if (kind === atomicKind) return 4;
-  if (kind === bufferKind) return (t[1] as number) === 0 ? Number.NaN : (t[1] as number);
-  if (kind === intrinsicTypeKind) return sizeOf(t[1] as TypeNode);
+  if (kind === bufferKind) return (t[1]) === 0 ? Number.NaN : (t[1]);
+  if (kind === intrinsicTypeKind) return sizeOf(t[1]);
   if (kind === structKind) {
     let offset = 0;
     let align = 1;
-    for (const [, type, attributes] of (t as StructTypeNode)[2]) {
+    for (const [, type, attributes] of (t)[2]) {
       let memberAlign = alignOf(type);
       let memberSize = sizeOf(type);
       for (const attr of attributes) {
         if (typeof attr !== 'object') continue;
-        if (attr[0] === alignKind) memberAlign = attr[1] as number;
-        else if (attr[0] === sizeKind) memberSize = attr[1] as number;
+        if (attr[0] === alignKind) memberAlign = attr[1];
+        else if (attr[0] === sizeKind) memberSize = attr[1];
       }
       offset = roundUp(offset, memberAlign) + memberSize;
       if (memberAlign > align) align = memberAlign;

@@ -307,7 +307,7 @@ describe('node typing agrees with the schema rules', () => {
           let n: string;
           try {
             const r = schemaSig(a.schema, b.schema);
-            s = show([r.argTypes.map((t) => node(t as BaseData)), node(r.returnType)]);
+            s = show([r.argTypes.map((t) => node(t)), node(r.returnType)]);
           } catch {
             s = 'throws';
           }
@@ -346,7 +346,7 @@ describe('node typing agrees with the schema rules', () => {
           let n: string;
           try {
             const r = schemaSig(...args.map((e) => e.schema));
-            s = show([r.argTypes.map((t) => node(t as BaseData)), node(r.returnType)]);
+            s = show([r.argTypes.map((t) => node(t)), node(r.returnType)]);
           } catch {
             s = 'throws';
           }
