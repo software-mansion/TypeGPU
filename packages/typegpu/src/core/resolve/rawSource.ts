@@ -174,9 +174,17 @@ export function rawSource(
 ) {
   const invalid = Object.keys(externals).find((key) => key.includes('.'));
   if (invalid) throw new Error(`External key '${invalid}' contains invalid character '.'`);
+  let trailingLineComment = false;
   const { tokens, source }: { tokens: RawToken[]; source: string } = shell
     ? functionTokens(code, externals)
-    : { tokens: [...tokenize(code, unclosedComment)], source: code };
+    : {
+        tokens: [
+          ...tokenize(code, unclosedComment, () => {
+            trailingLineComment = true;
+          }),
+        ],
+        source: code,
+      };
   const declared = new Set<string>();
   const used = new Set<string>();
   // Inline snippets may acquire automatic type bindings from a caller. Keep the
@@ -387,6 +395,7 @@ export function rawSource(
   }
   return {
     language,
+    trailingLineComment,
     header,
     parts,
     directives,
