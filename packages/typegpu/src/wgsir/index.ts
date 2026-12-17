@@ -31,7 +31,7 @@ export const mat4x4Kind = 328;
 export const structKind = 352; // TAG_TYPE | 96 (and so on)
 // e.g. [arrayKind, f32, 16], an element count of 0 means a runtime-sized array
 export const arrayKind = 353;
-// e.g. [atomicKind, u32]
+// e.g. [atomicKind, u32], or [atomicKind, [vec2Kind, u32]] with the 'atomic-vec2u-min-max' feature
 export const atomicKind = 354;
 // e.g. [ptrKind, 'storage', f32, 'read_write']
 export const ptrKind = 355;
@@ -145,7 +145,10 @@ export type BufferTypeNode = readonly [
   byteSize: number,
 ];
 
-export type AtomicTypeNode = readonly [typeof atomicKind, typeof i32 | typeof u32];
+export type AtomicTypeNode = readonly [
+  typeof atomicKind,
+  typeof i32 | typeof u32 | readonly [typeof vec2Kind, typeof u32],
+];
 
 // Operands that are WGSL tokens are kept in their WGSL spelling.
 export type AddressSpace =
