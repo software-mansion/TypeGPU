@@ -104,7 +104,7 @@ export const LAYOUT = {
   [ir.memberKind]: 'te_',
   [ir.swizzleKind]: 'te_',
   [ir.indexKind]: 'tee',
-  [ir.rawExprKind]: 't_R',
+  [ir.rawExprKind]: 't_R__',
   [ir.externalValueKind]: 't_',
   [ir.paramKind]: 't_A',
   [ir.overrideKind]: 't_oA',
@@ -464,6 +464,15 @@ function checkData(node: readonly unknown[]): string | undefined {
     case ir.rawStmtKind:
     case ir.rawDeclKind: {
       const language = node[kind === ir.rawStmtKind ? 1 : kind === ir.rawExprKind ? 2 : 3];
+      if (kind === ir.rawExprKind && (node[4] !== undefined || node[5] !== undefined)) {
+        const space = node[4] as string;
+        if (
+          (!addressSpaces.has(space) && space !== 'function') ||
+          !accessModesOf(space).includes(node[5] as string)
+        ) {
+          return 'invalid address space or access mode for a raw reference';
+        }
+      }
       return languages.has(language as string) ? undefined : `unknown language ${language}`;
     }
     case ir.globalVarKind: {
@@ -997,6 +1006,8 @@ function placeOfPtr(t: ir.PtrTypeNode): Place {
 /** The memory an expression refers to, if it's a reference (a variable or a part of one). */
 function placeOf(e: ir.ExprNode): Place | undefined {
   switch (e[0]) {
+    case ir.rawExprKind:
+      return e[4] && e[5] ? { space: e[4], access: e[5], component: false } : undefined;
     case ir.varKind:
       return { space: 'function', access: 'read_write', component: false };
     case ir.globalVarKind: {

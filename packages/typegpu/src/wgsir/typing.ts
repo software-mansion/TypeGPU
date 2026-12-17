@@ -1468,6 +1468,7 @@ export function addressOf(expr: ExprNode): PtrTypeNode {
     return pointerTo(expr[1], root[3][1][1], root[3][1][3]);
   if (root[0] === globalVarKind)
     return pointerTo(expr[1], root[5], root[6] ?? defaultAccess(root[5]));
+  if (root[0] === rawExprKind && root[4] && root[5]) return pointerTo(expr[1], root[4], root[5]);
   return pointerTo(expr[1], 'function', 'read_write');
 }
 

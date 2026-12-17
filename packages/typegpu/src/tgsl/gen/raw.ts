@@ -2,6 +2,8 @@ import * as ir from '../../wgsir/index.ts';
 import { defaultAccess, typesEqual } from '../../wgsir/typing.ts';
 import { composite, simple, textures } from '../../wgsir/typeNames.ts';
 import { attributesOf } from '../../data/wgsirNode.ts';
+import { pointerTypeFromOrigin } from '../../data/ptr.ts';
+import type { RawCodeSnippetOrigin } from '../../core/rawCodeSnippet/tgpuRawCodeSnippet.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import type { ResolutionCtx, ShaderStage } from '../../types.ts';
 import type { SeparatedEntryArgs } from '../../core/function/fnTypes.ts';
@@ -220,13 +222,16 @@ export function rawExpression(
   code: string,
   externals: ExternalMap,
   schema: BaseData,
+  origin: RawCodeSnippetOrigin,
 ): ir.RawExprNode {
   const raw = rawSource(code, externals, undefined, language(ctx), true);
   const { body, scope } = resolveRaw(ctx, raw);
   // The fragment may be pasted into another raw node. Terminate its comment
   // before the caller adds punctuation, without scanning the printed text.
   if (raw.trailingLineComment) body.push('\n');
-  const node: ir.RawExprNode = [ir.rawExprKind, ctx.resolveType(schema), raw.language, body];
+  const type = ctx.resolveType(schema);
+  const ptr = pointerTypeFromOrigin(origin, type);
+  const node: ir.RawExprNode = [ir.rawExprKind, type, raw.language, body, ptr?.[1], ptr?.[3]];
   ctx.report(rawScopeProbe, { node, ...scope });
   return node;
 }
@@ -248,7 +253,8 @@ export function bindRawLocals(ctx: ResolutionCtx, node: ir.RawExprNode): ir.RawE
       if (node[1] === ir.voidType) fn.markWritten(binding);
     }
     if (!parts || !fixed) break;
-    const bound: ir.RawExprNode = [ir.rawExprKind, node[1], node[2], parts];
+    const bound: [...ir.RawExprNode] = [...node];
+    bound[3] = parts;
     const free = new Map([...scope.free].filter(([i]) => typeof parts[i] === 'string'));
     ctx.report(rawScopeProbe, { ...scope, node: bound, free, fixed });
     return bound;
