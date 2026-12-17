@@ -1,6 +1,6 @@
 import type { AnyData } from '../../data/dataTypes.ts';
 import { getResolutionCtx } from '../../execMode.ts';
-import { rawExpression } from '../../tgsl/gen/raw.ts';
+import { bindRawLocals, rawExpression } from '../../tgsl/gen/raw.ts';
 import type { RawExprNode } from '../../wgsir/index.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
@@ -127,7 +127,7 @@ class TgpuRawCodeSnippetImpl<TDataType extends BaseData> implements TgpuRawCodeS
           getBaseSnippet() {
             const ctx = getResolutionCtx();
             if (!ctx) throw new Error('Raw code snippets can only be used on the GPU.');
-            const node = ctx.resolve(this) as RawExprNode;
+            const node = bindRawLocals(ctx, ctx.resolve(this) as RawExprNode);
             ctx.fn?.setOrigin(node, this.origin);
             return node;
           },

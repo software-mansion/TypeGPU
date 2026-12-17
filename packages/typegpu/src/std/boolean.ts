@@ -46,7 +46,7 @@ function equalitySignature(lhs: ir.TypeNode, rhs: ir.TypeNode) {
   return operatorSignature('==', lhs, rhs);
 }
 
-const booleanReduction = returns(ir.bool);
+const booleanReduction = /* @__PURE__ */ returns(ir.bool);
 
 // comparison
 
@@ -57,7 +57,7 @@ const booleanReduction = returns(ir.bool);
  * allEq(vec2f(0.0, 1.0), vec2f(0.0, 2.0)) // returns false
  * allEq(vec3u(0, 1, 2), vec3u(0, 1, 2)) // returns true
  */
-export const allEq = dualImpl({
+export const allEq = /* @__PURE__ */ dualImpl({
   name: 'allEq',
   arity: 2,
   signature: booleanReduction,
@@ -81,12 +81,12 @@ const cpuEq = <T extends AnyVecInstance>(lhs: T, rhs: T) => {
  * all(eq(vec4i(4, 3, 2, 1), vec4i(4, 3, 2, 1))) // returns true
  * allEq(vec4i(4, 3, 2, 1), vec4i(4, 3, 2, 1)) // returns true
  */
-export const eq = dualImpl({
+export const eq = /* @__PURE__ */ dualImpl({
   name: 'eq',
   arity: 2,
   signature: equalitySignature,
   normalImpl: cpuEq,
-  codegenImpl: infix('=='),
+  codegenImpl: /* @__PURE__ */ infix('=='),
   sideEffects: false,
 });
 
@@ -98,12 +98,12 @@ export const eq = dualImpl({
  * ne(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(true, false, true)
  * any(ne(vec4i(4, 3, 2, 1), vec4i(4, 2, 2, 1))) // returns true
  */
-export const ne = dualImpl({
+export const ne = /* @__PURE__ */ dualImpl({
   name: 'ne',
   arity: 2,
   signature: equalitySignature,
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuNot(cpuEq(lhs, rhs)),
-  codegenImpl: infix('!='),
+  codegenImpl: /* @__PURE__ */ infix('!='),
   sideEffects: false,
 });
 
@@ -121,12 +121,12 @@ const cpuLt = <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => {
  * lt(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(true, false, false)
  * all(lt(vec4i(1, 2, 3, 4), vec4i(2, 3, 4, 5))) // returns true
  */
-export const lt = dualImpl({
+export const lt = /* @__PURE__ */ dualImpl({
   name: 'lt',
   arity: 2,
   signature: comparisonSignature,
   normalImpl: cpuLt,
-  codegenImpl: infix('<'),
+  codegenImpl: /* @__PURE__ */ infix('<'),
   sideEffects: false,
 });
 
@@ -138,13 +138,13 @@ export const lt = dualImpl({
  * le(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(true, true, false)
  * all(le(vec4i(1, 2, 3, 4), vec4i(2, 3, 3, 5))) // returns true
  */
-export const le = dualImpl({
+export const le = /* @__PURE__ */ dualImpl({
   name: 'le',
   arity: 2,
   signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuOr(cpuLt(lhs, rhs), cpuEq(lhs, rhs)),
-  codegenImpl: infix('<='),
+  codegenImpl: /* @__PURE__ */ infix('<='),
   sideEffects: false,
 });
 
@@ -156,13 +156,13 @@ export const le = dualImpl({
  * gt(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(false, false, true)
  * all(gt(vec4i(2, 3, 4, 5), vec4i(1, 2, 3, 4))) // returns true
  */
-export const gt = dualImpl({
+export const gt = /* @__PURE__ */ dualImpl({
   name: 'gt',
   arity: 2,
   signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuAnd(cpuNot(cpuLt(lhs, rhs)), cpuNot(cpuEq(lhs, rhs))),
-  codegenImpl: infix('>'),
+  codegenImpl: /* @__PURE__ */ infix('>'),
   sideEffects: false,
 });
 
@@ -174,12 +174,12 @@ export const gt = dualImpl({
  * ge(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(false, true, true)
  * all(ge(vec4i(2, 2, 4, 5), vec4i(1, 2, 3, 4))) // returns true
  */
-export const ge = dualImpl({
+export const ge = /* @__PURE__ */ dualImpl({
   name: 'ge',
   arity: 2,
   signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => cpuNot(cpuLt(lhs, rhs)),
-  codegenImpl: infix('>='),
+  codegenImpl: /* @__PURE__ */ infix('>='),
   sideEffects: false,
 });
 
@@ -200,7 +200,7 @@ function cpuNot<T extends AnyBooleanVecInstance | boolean>(value: T): T {
  * not(true) // returns false
  * not(vec3b(true, true, false)) // returns vec3b(false, false, true)
  */
-export const not = dualImpl({
+export const not = /* @__PURE__ */ dualImpl({
   name: 'not',
   arity: 1,
   signature: (arg) => unarySignature('!', arg),
@@ -221,12 +221,12 @@ const cpuOr = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) => {
  * or(vec2b(false, true), vec2b(false, false)) // returns vec2b(false, true)
  * or(vec3b(true, true, false), vec3b(false, true, false)) // returns vec3b(true, true, false)
  */
-export const or = dualImpl({
+export const or = /* @__PURE__ */ dualImpl({
   name: 'or',
   arity: 2,
   signature: (lhs, rhs) => binarySignature('|', lhs, rhs),
   normalImpl: cpuOr,
-  codegenImpl: infix('|'),
+  codegenImpl: /* @__PURE__ */ infix('|'),
   sideEffects: false,
 });
 
@@ -239,12 +239,12 @@ const cpuAnd = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) =>
  * and(vec2b(false, true), vec2b(true, true)) // returns vec2b(false, true)
  * and(vec3b(true, true, false), vec3b(false, true, false)) // returns vec3b(false, true, false)
  */
-export const and = dualImpl({
+export const and = /* @__PURE__ */ dualImpl({
   name: 'and',
   arity: 2,
   signature: (lhs, rhs) => binarySignature('&', lhs, rhs),
   normalImpl: cpuAnd,
-  codegenImpl: infix('&'),
+  codegenImpl: /* @__PURE__ */ infix('&'),
   sideEffects: false,
 });
 
@@ -264,7 +264,7 @@ const cpuAll = (value: boolean | AnyBooleanVecInstance) => {
  * all(vec2b(false, true)) // returns false
  * all(vec3b(true, true, true)) // returns true
  */
-export const all = builtin('all', booleanReduction, cpuAll);
+export const all = /* @__PURE__ */ builtin('all', booleanReduction, cpuAll);
 
 /**
  * Returns `true` if any component of `value` is true.
@@ -272,7 +272,7 @@ export const all = builtin('all', booleanReduction, cpuAll);
  * any(vec2b(false, true)) // returns true
  * any(vec3b(false, false, false)) // returns false
  */
-export const any = builtin(
+export const any = /* @__PURE__ */ builtin(
   'any',
   booleanReduction,
   (value: AnyBooleanVecInstance) => !cpuAll(cpuNot(value)),
@@ -289,7 +289,7 @@ export const any = builtin(
  *
  * @param {number} precision argument that specifies the maximum allowed difference, 0.01 by default.
  */
-export const isCloseTo = dualImpl({
+export const isCloseTo = /* @__PURE__ */ dualImpl({
   name: 'isCloseTo',
   arity: [2, 3],
   signature: booleanReduction,
@@ -352,7 +352,7 @@ const selectTypes = [
  * select(vec2i(1, 2), vec2i(3, 4), true) // returns vec2i(3, 4)
  * select(vec2i(1, 2), vec2i(3, 4), vec2b(false, true)) // returns vec2i(1, 4)
  */
-export const select = dualImpl({
+export const select = /* @__PURE__ */ dualImpl({
   name: 'select',
   arity: 3,
   signature: (f, t, cond) => {

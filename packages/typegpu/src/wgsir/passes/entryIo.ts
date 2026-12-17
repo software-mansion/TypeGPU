@@ -21,6 +21,8 @@ export interface IoVariable {
 }
 
 export interface EntryIoOptions {
+  /** Supply a per-invocation input or output place instead of a stage variable. */
+  access?(io: EntryIo, stage: Stage, direction: Direction): ir.ExprNode;
   /**
    * What the target has in place of a builtin input or output, e.g. GLSL's `gl_Position`. Called
    * once per entry point and builtin. `undefined` makes it a variable like any other.
@@ -139,9 +141,11 @@ export function lowerEntryIo(module: ir.Module, options: EntryIoOptions = {}): L
       if (result === undefined) {
         const builtin = attributeValue(io.attributes, ir.builtinKind);
         result =
+          options.access?.(io, stage, direction) ??
           (typeof builtin === 'string'
             ? options.builtin?.(builtin, stage, direction, io.type)
-            : undefined) ?? variable(io, stage, direction);
+            : undefined) ??
+          variable(io, stage, direction);
         accesses.set(io, result);
       }
       return result;
@@ -152,7 +156,8 @@ export function lowerEntryIo(module: ir.Module, options: EntryIoOptions = {}): L
       if (outs.length === 1 && (outs[0] as EntryIo).member === undefined) {
         return [[ir.assignKind, '=', access(outs[0] as EntryIo, 'out'), value]];
       }
-      if (value[0] === ir.constructKind && value[1] === fn[1]) {
+      // Out() zero-initializes every member, but has no operands to distribute.
+      if (value[0] === ir.constructKind && value[1] === fn[1] && value[2].length === outs.length) {
         const args = value[2];
         return outs.map((io, i) => [ir.assignKind, '=', access(io, 'out'), args[i] as ir.ExprNode]);
       }

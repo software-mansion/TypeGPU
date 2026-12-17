@@ -3,7 +3,7 @@ import { dualImpl } from '../core/function/dualImpl.ts';
 import { arrayLengthType, derefType, isArray } from '../wgsir/typing.ts';
 import { type _ref as ref, isRef } from '../data/ref.ts';
 
-export const arrayLength = dualImpl({
+export const arrayLength = /* @__PURE__ */ dualImpl({
   name: 'arrayLength',
   arity: 1,
   signature: (arg) => {

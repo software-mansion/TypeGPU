@@ -1,11 +1,11 @@
 import {
-  flattenWith,
-  isGlobalDecl,
+  flattenLowered,
+  originalRecords,
+  trackCopies,
   lowerEntryIo,
   lowerRaw,
   pairTextureSamplers,
   removePointers,
-  Rewriter,
   wgsir as ir,
   type FlattenedDeclaration,
   type FlattenResult,
@@ -20,21 +20,6 @@ import { glslPrinter, ioDeclaration, type GlslModuleInfo, type GlslStage } from 
 
 /** Kept in the flatten state, so that a linker's requests share it and a failed one drops it */
 const PAIRS = Symbol('glslSamplerPairs');
-/**
- * What earlier flattenings into the same state lowered each replaced declaration to. A later
- * request that reaches the declaration again gets the copy that was printed already, not a new
- * one under a new name.
- */
-const LOWERED = Symbol('glslLowered');
-
-type Copies = ReadonlyMap<ir.RootNode, ir.RootNode>;
-
-function track(origins: Map<ir.RootNode, ir.RootNode>, copies: Copies) {
-  for (const [from, to] of copies) {
-    origins.set(to, origins.get(from) ?? from);
-  }
-}
-
 const vec4f: ir.VectorTypeNode = [ir.vec4Kind, ir.f32];
 
 function external(type: ir.TypeNode, name: string): ir.ExternalValueNode {
@@ -98,11 +83,7 @@ export interface LoweredGlsl {
  * variables, samplers paired with their textures, pointers removed (all shared with other targets),
  * then the GLSL-only lowerings.
  */
-export function lowerForGlsl(
-  module: ir.Module,
-  previousPairs?: SamplerPairs,
-  earlier?: Copies,
-): LoweredGlsl {
+export function lowerForGlsl(module: ir.Module, previousPairs?: SamplerPairs): LoweredGlsl {
   const origins = new Map<ir.RootNode, ir.RootNode>();
   const parsed = lowerRaw(module, undefined, origins);
   const io = lowerEntryIo(parsed, {
@@ -118,22 +99,11 @@ export function lowerForGlsl(
   const paired = pairTextureSamplers(io.module, previousPairs);
   const direct = removePointers(paired.module);
   const builtins = lowerGlslBuiltins(direct.module);
-  track(origins, io.copies);
-  track(origins, paired.copies);
-  track(origins, direct.copies);
-  track(origins, builtins.copies);
-  let lowered = builtins.module;
-  if (earlier !== undefined && earlier.size > 0) {
-    const reuse = new Rewriter({
-      pre(node) {
-        if (!isGlobalDecl(node)) return undefined;
-        const before = earlier.get(origins.get(node) ?? node);
-        return before !== undefined && before !== node ? before : undefined;
-      },
-    });
-    lowered = reuse.module(lowered);
-    track(origins, reuse.declarations());
-  }
+  trackCopies(origins, io.copies);
+  trackCopies(origins, paired.copies);
+  trackCopies(origins, direct.copies);
+  trackCopies(origins, builtins.copies);
+  const lowered = builtins.module;
   const rawNames = new Map(lowered.rawNames);
   for (const parts of helperParts) rawNames.set(parts, new Set());
   // The passes after `lowerEntryIo` copy the entry functions they change, so they're found again
@@ -198,39 +168,13 @@ export interface GlslProgram {
 
 function flattenProgram(module: ir.Module, state: FlattenState) {
   const previous = state.getData(PAIRS) as SamplerPairs | undefined;
-  const earlier = state.getData(LOWERED) as Copies | undefined;
-  const lowered = lowerForGlsl(module, previous, earlier);
-  const result = flattenWith(glslPrinter(lowered.info), lowered.module, state);
+  const lowered = lowerForGlsl(module, previous);
+  const result = flattenLowered(glslPrinter(lowered.info), lowered.module, state, lowered.origins);
   // Only after the flattening committed: a request that throws records nothing
   if (lowered.pairs !== previous) {
     state.setData(PAIRS, lowered.pairs);
   }
-  let printed: Map<ir.RootNode, ir.RootNode> | undefined;
-  for (const { node } of result.declarations) {
-    const origin = lowered.origins.get(node);
-    if (origin !== undefined) {
-      printed ??= new Map(earlier);
-      printed.set(origin, node);
-    }
-  }
-  if (printed !== undefined) {
-    state.setData(LOWERED, printed);
-  }
   return { lowered, result };
-}
-
-/** Declarations under the nodes of the module the target was given, as a linker records them */
-function reported(result: FlattenResult, origins: ReadonlyMap<ir.RootNode, ir.RootNode>) {
-  if (origins.size === 0) {
-    return result;
-  }
-  const back = (node: ir.RootNode) => origins.get(node) ?? node;
-  return {
-    ...result,
-    declarations: result.declarations.map(
-      (d): FlattenedDeclaration => ({ ...d, node: back(d.node), deps: d.deps.map(back) }),
-    ),
-  };
 }
 
 /**
@@ -313,7 +257,7 @@ export function glslTarget(stage?: GlslStage): Target {
           );
         }
         const [entryStage] = lowered.info.entries.values();
-        return reported(
+        return originalRecords(
           entryStage === 'vertex' || entryStage === 'fragment'
             ? stageResult(result.declarations, lowered.info, entryStage, lowered.module)
             : {
@@ -324,7 +268,7 @@ export function glslTarget(stage?: GlslStage): Target {
           lowered.origins,
         );
       }
-      return reported(
+      return originalRecords(
         stageResult(result.declarations, lowered.info, stage, lowered.module),
         lowered.origins,
       );

@@ -19,3 +19,4 @@ export {
   type SamplerPairs,
 } from './samplers.ts';
 export { removePointers, type RemovedPointers } from './pointers.ts';
+export { flattenLowered, originalRecords, trackCopies } from './flattenLowered.ts';
