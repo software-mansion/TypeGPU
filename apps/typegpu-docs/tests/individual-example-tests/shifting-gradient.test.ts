@@ -177,9 +177,9 @@ describe('react/shifting-gradient example', () => {
               let b2 = -0.0041960863f * ldt2 - 0.7034186147f * mdt2 + 1.707614701f * sdt2;
               let u_b = b1 / (b1 * b1 - 0.5f * b_1 * b2);
               var t_b = -b_1 * u_b;
-              t_r = select(f32(FLT_MAX), t_r, u_r >= 0f);
-              t_g = select(f32(FLT_MAX), t_g, u_g >= 0f);
-              t_b = select(f32(FLT_MAX), t_b, u_b >= 0f);
+              t_r = select(FLT_MAX, t_r, u_r >= 0f);
+              t_g = select(FLT_MAX, t_g, u_g >= 0f);
+              t_b = select(FLT_MAX, t_b, u_b >= 0f);
               t += min(t_r, min(t_g, t_b));
             }
           }
@@ -191,7 +191,7 @@ describe('react/shifting-gradient example', () => {
         const alpha = 0.20000000298023224f;
         let L = lab.x;
         const eps = 1e-5;
-        let C = max(f32(eps), length(lab.yz));
+        let C = max(eps, length(lab.yz));
         let a_ = lab.y / C;
         let b_ = lab.z / C;
         let Ld = L - 0.5f;
@@ -212,14 +212,14 @@ describe('react/shifting-gradient example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
         let fromStart = vec3f(0.6279553771018982, 0.22486300766468048, 0.1258462816476822);
         let fromEnd = vec3f(0.45201370120048523, -0.03245693817734718, -0.31152817606925964);
         let from_1 = mix(fromStart, fromEnd, sin(time) * 0.5f + 0.5f);
         let toStart = vec3f(0.8664395809173584, -0.2338874489068985, 0.17949843406677246);
         let toEnd = vec3f(0.7016738653182983, 0.27456632256507874, -0.16915608942508698);
         let to = mix(toStart, toEnd, cos(time * 1.5f) * 0.5f + 0.5f);
-        let mixed = mix(from_1, to, (input.uv.x * 2f - 1f) * 0.5f + sin(time + input.uv.y * 3f) * 0.5f);
+        let mixed = mix(from_1, to, (_arg_0.uv.x * 2f - 1f) * 0.5f + sin(time + _arg_0.uv.y * 3f) * 0.5f);
         return vec4f(oklabToRgb(mixed), 1f);
       }"
     `);

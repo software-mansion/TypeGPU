@@ -90,7 +90,7 @@ describe('game of life example', () => {
         return sample();
       }
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         randSeed2(vec2f(f32(x), f32(y)) / f32(gameSizeUniform) * timeUniform);
         textureStore(next, vec2u(x, y), vec4u(u32(select(0i, 1i, randFloat01() > 0.5f)), 0u, 0u, 0u));
       }
@@ -142,7 +142,7 @@ describe('game of life example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn displayFragment(input: displayFragment_Input) -> @location(0) vec4f {
+      @fragment fn displayFragment(_arg_0: displayFragment_Input) -> @location(0) vec4f {
         let zoom = &zoomUniform;
         let gs = f32(gameSizeUniform);
         let halfView = 0.5f / (*zoom).level;
@@ -150,9 +150,9 @@ describe('game of life example', () => {
         let minimapMin = vec2f(0.7799999713897705);
         let minimapMax = vec2f(0.9800000190734863);
         const minimapSize = 0.2;
-        let inMinimap = (*zoom).enabled == 1u && input.uv.x >= minimapMin.x && input.uv.x <= minimapMax.x && input.uv.y >= minimapMin.y && input.uv.y <= minimapMax.y;
+        let inMinimap = (*zoom).enabled == 1u && _arg_0.uv.x >= minimapMin.x && _arg_0.uv.x <= minimapMax.x && _arg_0.uv.y >= minimapMin.y && _arg_0.uv.y <= minimapMax.y;
         if (inMinimap) {
-          let localUv = (input.uv - minimapMin) / f32(minimapSize);
+          let localUv = (_arg_0.uv - minimapMin) / minimapSize;
           let edgeDist = sdRoundedBox2d(localUv - 0.5f, vec2f(0.5), 0.02f);
           if (edgeDist > -0.02f) {
             let alpha = 1f - smoothstep(0f, 0.02f, edgeDist);
@@ -161,18 +161,18 @@ describe('game of life example', () => {
           let viewSize = 1f / (*zoom).level;
           let dist = sdRoundedBox2d(localUv - clampedCenter, vec2f(viewSize / 2f), 0.01f);
           const borderWidth = 0.015;
-          if (dist > -borderWidth && dist < f32(borderWidth)) {
+          if (dist > -borderWidth && dist < borderWidth) {
             let borderColor = mix(vec4f(0.7689999938011169, 0.3919999897480011, 1, 1), vec4f(0.11400000005960464, 0.44699999690055847, 0.9409999847412109, 1), localUv.x);
-            let a = 1f - smoothstep(0f, f32(borderWidth), abs(dist));
+            let a = 1f - smoothstep(0f, borderWidth, abs(dist));
             return vec4f(borderColor.x, borderColor.y, borderColor.z, a);
           }
           let value = sampleRegular(localUv, gs);
           let alive = select(vec4f(localUv.x / 2.5f, localUv.y / 2.5f, (1f - localUv.x) / 2.5f, 0.8f), vec4f(0.6000000238418579, 0.6000000238418579, 0.6000000238418579, 0.800000011920929), viewModeUniform == 1u);
           return select(vec4f(0, 0, 0, 0.800000011920929), alive, value == 1u);
         }
-        var sampleUv = input.uv;
+        var sampleUv = _arg_0.uv;
         if ((*zoom).enabled == 1u) {
-          sampleUv = (input.uv - 0.5f) / (*zoom).level + clampedCenter;
+          sampleUv = (_arg_0.uv - 0.5f) / (*zoom).level + clampedCenter;
         }
         let value_1 = sampleRegular(sampleUv, gs);
         let isClassic = viewModeUniform == 1u;
