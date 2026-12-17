@@ -198,3 +198,17 @@ State of `ir-v2` at `ccbe27cea`, measured here: 40 type errors, all in tests (50
   - A raw expression is not always a complete expression. A snippet can be half a header. Raw references cannot all be named declarations.
   - A schema probe alone cannot refresh a nested struct's name when a cached parent is the only read.
   - Struct equality at the accessor boundary is structural, not WGSL's nominal identity.
+
+## Port: `std-rest` and `resolution`
+
+Both merged. Five of ten packages are in. `ir-v2` at `6049e0fb6`: 28 type errors, all in three test files of other packages.
+
+- **`std-rest`** (`reports/port-gen-std-rest.md`): 103 of 140 assigned tests, the rest are snapshots. Texture signatures are families on type nodes. Log serializers are IR built in code. Rootless logging, one of the five pinned linker defects, passes.
+- **`resolution`** (`reports/port-gen-resolution.md`): pipelines, roots and the linker run on the IR. `linkCapture.ts` with its name and number tokens is deleted.
+  - All five pinned linker defects pass. All five linker findings of review B pass, with the review's tests unchanged.
+  - The linker went from 1,636 to 990 lines and from 5,918 to 4,067 B brotli. A standalone `tgpu.resolve` bundle contains no linker code.
+  - `names: 'random'` stays, as a naming strategy of the flattener.
+  - What the plan did not have: a name and a module directive have different lifetimes. A shared name commits once per linker. A directive belongs to each projected output, because two templates on one linker may set opposite `diagnostic` severities. The flattener's transaction had to learn to commit names without directives.
+  - Also new: the record's dependencies and the printed references answer different questions. An inferred struct type is an edge of the graph but not something the record's text names.
+  - Left red on purpose: 11 linker assertions and 15 render pipeline snapshots that pin old spelling (an explicit `u32` annotation on `2u`, a single newline between template and declarations). The agent did not add formatting exceptions. They wait for the improved equivalence tool.
+  - Visible to users: a shell-less vertex function's inferred input order now follows destructuring order, and the pipeline descriptor follows the shader. Hosts that inspect attribute indices see a different order.
