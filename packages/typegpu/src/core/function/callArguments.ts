@@ -249,6 +249,10 @@ export function convertNode(
         }
         return [ir.literalKind, castTo, value];
       }
+      if (typing.actionOf(conv) === typing.ACTION_ABSTRACT_CAST) {
+        // An abstract expression is a constant expression, which WGSL converts by itself
+        return node;
+      }
       return [ir.constructKind, castTo, [node]];
     }
     case typing.ACTION_DEREF:
