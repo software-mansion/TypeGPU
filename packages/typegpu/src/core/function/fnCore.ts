@@ -20,12 +20,13 @@ export type FnExternals = {
    */
   pluginProvided?: ExternalMap;
   /**
-   * Function arguments, for example `{ S: Schema }` in `tgpu.fn([Schema])('(arg: S) => {}')`,
-   * or { in: { position: 'position' } } in `fragmentFn({ in: { position: d.builtin.position }, out: d.vec4f, })('...')`
+   * Entry function input, for example `{ in: { position: 'position' } }` in
+   * `fragmentFn({ in: { position: d.builtin.position }, out: d.vec4f })('...')`.
    */
-  args?: ExternalMap;
+  in?: ExternalMap;
   /**
-   * Function return type, for example `{ Out: ... }` in both rawWgsl entrypoint functions and `vertexFnShell(in, Out)`.
+   * Entry function output, for example `{ Out: ... }` in WGSL-implemented entry functions,
+   * or `{ Out: ... }` in `vertexFn({ ... })((input, Out) => { ... })`.
    */
   out?: ExternalMap;
 };

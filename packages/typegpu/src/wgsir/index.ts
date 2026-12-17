@@ -43,7 +43,7 @@ export const structKind = 352; // TAG_TYPE | 96 (and so on)
 // e.g. [arrayKind, f32, 16], an element count of 0 means a runtime-sized array.
 // The count can also be an expression, e.g. [arrayKind, f32, capacityOverride].
 export const arrayKind = 353;
-// e.g. [atomicKind, u32]
+// e.g. [atomicKind, u32], or [atomicKind, [vec2Kind, u32]] with the 'atomic-vec2u-min-max' feature
 export const atomicKind = 354;
 // e.g. [ptrKind, 'storage', f32, 'read_write']
 export const ptrKind = 355;

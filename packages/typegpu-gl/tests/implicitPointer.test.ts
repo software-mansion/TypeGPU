@@ -97,7 +97,7 @@ describe('implicit pointers in GLSL', () => {
         boids[idx].pos.y += 1.0;
       }
 
-      void main() {
+      void main_1() {
         bar(1);
       }"
     `);
@@ -137,7 +137,7 @@ describe('implicit pointers in GLSL', () => {
         clusters[index].boids[1].pos.x = 1.0;
       }
 
-      void main() {
+      void main_1() {
         bar(1);
       }"
     `);
@@ -170,7 +170,7 @@ describe('implicit pointers in GLSL', () => {
         boids[index].pos.x = 1.0;
       }
 
-      void main() {
+      void main_1() {
         bar(1);
       }"
     `);
@@ -228,7 +228,7 @@ describe('implicit pointers in GLSL', () => {
         boids[index][idx2].pos.x = 1.0;
       }
 
-      void main() {
+      void main_1() {
         bar(1);
       }"
     `);

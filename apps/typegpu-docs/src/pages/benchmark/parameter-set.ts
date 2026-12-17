@@ -22,7 +22,7 @@ export interface BenchParameterSet {
 
 export function stringifyLocator(name: string, locator: PackageLocator): string {
   if (locator.type === 'npm') {
-    return `${name}@${locator.version}`;
+    return `${name}@${locator.version || 'latest'}`;
   }
 
   if (locator.type === 'pr') {

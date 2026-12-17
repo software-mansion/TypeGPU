@@ -60,6 +60,10 @@ describe('schema IR nodes', () => {
 
   it('attaches nodes to atomics and pointers', () => {
     expect(wgsir.nodeOf(d.atomic(d.u32))).toStrictEqual([wgsir.atomicKind, wgsir.u32]);
+    expect(wgsir.nodeOf(d.atomic(d.vec2u))).toStrictEqual([
+      wgsir.atomicKind,
+      [wgsir.vec2Kind, wgsir.u32],
+    ]);
     expect(wgsir.nodeOf(d.ptrStorage(d.f32, 'read-write'))).toStrictEqual([
       wgsir.ptrKind,
       'storage',

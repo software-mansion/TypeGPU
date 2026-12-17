@@ -11,7 +11,7 @@ import { undecorate } from '../data/dataTypes.ts';
 import { offsetsForProps } from '../data/offsets.ts';
 import { strideOf } from '../data/schemaMemoryLayout.ts';
 import { type _ref as ref } from '../data/ref.ts';
-import { sizeOf } from '../data/sizeOf.ts';
+import { isRuntimeSized, sizeOf } from '../data/sizeOf.ts';
 import {
   type BaseData,
   isMat,
@@ -165,8 +165,7 @@ function unwrapViewSchema(name: ViewFnName, arg: Value): BaseData {
     throw new Error(`std.${name} expects a schema as its first argument.`);
   }
 
-  const runtimeSized = Number.isNaN(sizeOf(schema));
-  if (name === 'bufferArrayView' && !runtimeSized) {
+  if (name === 'bufferArrayView' && !isRuntimeSized(schema)) {
     throw new Error(
       `std.bufferArrayView needs a runtime-sized schema, such as d.arrayOf(d.u32). Use std.bufferView for '${schema}'.`,
     );

@@ -114,6 +114,32 @@ describe('tgpu.fn', () => {
     `);
   });
 
+  it('resolves captured functions named like inherited object properties', () => {
+    const valueOf = tgpu.fn([], d.f32)(() => 1);
+    const toString = tgpu.fn([], d.f32)(() => 2);
+    const constructor = tgpu.fn([], d.f32)(() => 3);
+
+    const main = tgpu.fn([], d.f32)(() => valueOf() + toString() + constructor());
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn valueOf() -> f32 {
+        return 1f;
+      }
+
+      fn toString() -> f32 {
+        return 2f;
+      }
+
+      fn constructor() -> f32 {
+        return 3f;
+      }
+
+      fn main() -> f32 {
+        return ((valueOf() + toString()) + constructor());
+      }"
+    `);
+  });
+
   it('creates typed shell from parameters', () => {
     const proc = tgpu.fn([]);
     const one = tgpu.fn([d.f32]);

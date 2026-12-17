@@ -98,15 +98,10 @@ export interface TgpuComputePipeline extends TgpuNamable, SelfResolvable, Timeab
   readonly [$soul]: TgpuComputePipelineSoul;
   readonly resourceType: 'compute-pipeline';
 
-  /**
-   * @deprecated This overload is outdated.
-   * Call `pipeline.with(bindGroup)` instead.
-   */
   with<Entries extends Record<string, TgpuLayoutEntry | null>>(
     bindGroupLayout: TgpuBindGroupLayout<Entries>,
-    bindGroup: TgpuBindGroup<Entries>,
+    bindGroup: TgpuBindGroup<Entries> | GPUBindGroup,
   ): this;
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
   with(bindGroup: TgpuBindGroup): this;
   /**
    * Provides a value for the given immediate variable, applied on dispatch
@@ -279,11 +274,7 @@ class TgpuComputePipelineImpl implements TgpuComputePipeline {
     return new TgpuComputePipelineImpl(core, { ...priors, ...patch }) as this;
   }
 
-  with<Entries extends Record<string, TgpuLayoutEntry | null>>(
-    bindGroupLayout: TgpuBindGroupLayout<Entries>,
-    bindGroup: TgpuBindGroup<Entries>,
-  ): this;
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
+  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: TgpuBindGroup | GPUBindGroup): this;
   with(bindGroup: TgpuBindGroup): this;
   with<T extends AnyWgslData>(
     immediate: TgpuImmediateVar<T>,
@@ -379,8 +370,8 @@ class TgpuComputePipelineImpl implements TgpuComputePipeline {
 
   withTimestampWrites(options: {
     querySet: TgpuQuerySet<'timestamp'> | GPUQuerySet;
-    beginningOfPassWriteIndex?: number;
-    endOfPassWriteIndex?: number;
+    beginningOfPassWriteIndex?: number | undefined;
+    endOfPassWriteIndex?: number | undefined;
   }): this {
     const internals = this[$internal];
 

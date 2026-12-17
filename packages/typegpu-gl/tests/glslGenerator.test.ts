@@ -766,7 +766,7 @@ describe('GlslGenerator - function definitions', () => {
         return a + b;
       }
 
-      float main() {
+      float main_1() {
         return add(1.5, 1.2);
       }"
     `);
@@ -815,7 +815,7 @@ describe('GlslGenerator - function definitions', () => {
         return Boid(vec3(0), vec3(0, 1, 0));
       }
 
-      void main() {
+      void main_1() {
         Boid boid = createBoid();
       }"
     `);

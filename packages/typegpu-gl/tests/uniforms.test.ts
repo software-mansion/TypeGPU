@@ -235,7 +235,7 @@ describe('GlslGenerator - uniform resolution', () => {
         return transform * v;
       }
 
-      vec2 main() {
+      vec2 main_1() {
         return fn(vec2(1, 2));
       }"
     `);

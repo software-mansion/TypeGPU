@@ -1,14 +1,8 @@
 import { unsupportedTypes } from './signatures.ts';
 import { lowerBitcast } from '../tgsl/stdLowering.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
-import {
-  bitcastF32toU32Impl,
-  bitcastU32toF32Impl,
-  bitcastU32toI32Impl,
-} from '../data/numberOps.ts';
 import { f16, f32, fromHalfBits, i32, toHalfBits, u32 } from '../data/numeric.ts';
 import * as ir from '../wgsir/index.ts';
-import { vecOf } from '../wgsir/typeNodes.ts';
 import {
   vec2f,
   vec2h,
@@ -23,110 +17,11 @@ import {
   vec4i,
   vec4u,
 } from '../data/vector.ts';
-import { VectorOps } from '../data/vectorOps.ts';
-import type {
-  AnyNumericVecInstance,
-  AnyWgslData,
-  F16,
-  F32,
-  I32,
-  U32,
-  v2f,
-  v2i,
-  v2u,
-  v3f,
-  v3i,
-  v3u,
-  v4f,
-  v4i,
-  v4u,
-} from '../data/wgslTypes.ts';
-import { unifyStrict, isVector, componentCount } from '../wgsir/typing.ts';
+import type { AnyNumericVecInstance, AnyWgslData, F16, F32, I32, U32 } from '../data/wgslTypes.ts';
+import { unifyStrict } from '../wgsir/typing.ts';
 import { getName } from '../shared/meta.ts';
 import type { Infer } from '../shared/repr.ts';
 import { comptime } from '../core/function/comptime.ts';
-import { f32Kind, u32Kind, assertKind } from '../data/generalizeFn.ts';
-
-type BitcastU32toF32Overload = <T extends number | v2u | v3u | v4u>(
-  value: T,
-) => T extends v2u ? v2f : T extends v3u ? v3f : T extends v4u ? v4f : number;
-
-function bitcastSignature(
-  input: typeof ir.f32 | typeof ir.u32,
-  output: typeof ir.f32 | typeof ir.i32 | typeof ir.u32,
-) {
-  return (arg: ir.TypeNode) => {
-    const width = isVector(arg) ? componentCount(arg) : undefined;
-    const source = width ? vecOf(width, input) : input;
-    const argTypes = unifyStrict([arg], [source]);
-    if (!argTypes) throw unsupportedTypes([arg], [source]);
-    return { argTypes, returnType: width ? vecOf(width, output) : output };
-  };
-}
-
-// TODO(#2731): Remove deprecated bitcasts. Remember about cpu implementations.
-
-/**
- * @deprecated Use 'std.bitcast' instead.
- */
-export const bitcastU32toF32 = /* @__PURE__ */ dualImpl({
-  name: 'bitcastU32toF32',
-  arity: 1,
-  normalImpl: ((value) => {
-    assertKind(value, u32Kind);
-    if (typeof value === 'number') {
-      return bitcastU32toF32Impl(value);
-    }
-    return VectorOps.bitcastU32toF32[value.kind](value);
-  }) as BitcastU32toF32Overload,
-  codegenImpl: lowerBitcast,
-  signature: bitcastSignature(ir.u32, ir.f32),
-  sideEffects: false,
-});
-
-type BitcastU32toI32Overload = <T extends number | v2u | v3u | v4u>(
-  value: T,
-) => T extends v2u ? v2i : T extends v3u ? v3i : T extends v4u ? v4i : number;
-
-/**
- * @deprecated Use 'std.bitcast' instead.
- */
-export const bitcastU32toI32 = /* @__PURE__ */ dualImpl({
-  name: 'bitcastU32toI32',
-  arity: 1,
-  normalImpl: ((value) => {
-    assertKind(value, u32Kind);
-    if (typeof value === 'number') {
-      return bitcastU32toI32Impl(value);
-    }
-    return VectorOps.bitcastU32toI32[value.kind](value);
-  }) as BitcastU32toI32Overload,
-  codegenImpl: lowerBitcast,
-  signature: bitcastSignature(ir.u32, ir.i32),
-  sideEffects: false,
-});
-
-type BitcastF32toU32Overload = <T extends number | v2f | v3f | v4f>(
-  value: T,
-) => T extends v2f ? v2u : T extends v3f ? v3u : T extends v4f ? v4u : number;
-
-/**
- * @deprecated Use 'std.bitcast' instead.
- */
-export const bitcastF32toU32 = /* @__PURE__ */ dualImpl({
-  name: 'bitcastF32toU32',
-  arity: 1,
-  normalImpl: ((value) => {
-    assertKind(value, f32Kind);
-    if (typeof value === 'number') {
-      return bitcastF32toU32Impl(value);
-    }
-    return VectorOps.bitcastF32toU32[value.kind](value);
-  }) as BitcastF32toU32Overload,
-  codegenImpl: lowerBitcast,
-  signature: bitcastSignature(ir.f32, ir.u32),
-  sideEffects: false,
-});
 
 const bitcastAllowedSchemas = [
   /* 2 bytes */

@@ -13,8 +13,6 @@ import type {
   InferInputRecord,
   InferPatch,
   InferPatchRecord,
-  InferPartial,
-  InferPartialRecord,
   InferRecord,
   IsValidStorageSchema,
   IsValidUniformSchema,
@@ -28,7 +26,6 @@ import type {
   $invalidSchemaReason,
   $memIdent,
   $repr,
-  $reprPartial,
   $reprPatch,
   $validStorageSchema,
   $validUniformSchema,
@@ -66,7 +63,7 @@ export type TypedArrayFor<T> = T extends F32 | Vec2f | Vec3f | Vec4f | Mat2x2f |
     ? Float16Array
     : T extends I32 | Vec2i | Vec3i | Vec4i | Atomic<I32>
       ? Int32Array
-      : T extends U32 | Vec2u | Vec3u | Vec4u | Atomic<U32>
+      : T extends U32 | Vec2u | Vec3u | Vec4u | Atomic<U32> | Atomic<Vec2u>
         ? Uint32Array
         : T extends U16
           ? Uint16Array
@@ -803,6 +800,7 @@ export interface Vec2u
   // Type-tokens, not available at runtime
   readonly [$repr]: v2u;
   readonly [$inRepr]: v2u | readonly [number, number] | Uint32Array;
+  readonly [$memIdent]: Vec2u | Atomic<Vec2u>;
   readonly [$validStorageSchema]: true;
   readonly [$validUniformSchema]: true;
   readonly [$validVertexSchema]: true;
@@ -1213,7 +1211,6 @@ export interface WgslArray<out TElement extends BaseData = BaseData>
   readonly [$repr]: Infer<TElement>[];
   readonly [$inRepr]: readonly InferInput<TElement>[] | TypedArrayFor<TElement>;
   readonly [$gpuRepr]: InferGPU<TElement>[];
-  readonly [$reprPartial]: { idx: number; value: InferPartial<TElement> }[] | undefined;
   readonly [$reprPatch]:
     | Record<number, InferPatch<TElement>>
     | InferInput<TElement>[]
@@ -1254,7 +1251,6 @@ export interface WgslStruct<
   readonly [$inRepr]: Prettify<InferInputRecord<TProps>>;
   readonly [$gpuRepr]: Prettify<InferGPURecord<TProps>>;
   readonly [$memIdent]: WgslStruct<Prettify<MemIdentityRecord<TProps>>>;
-  readonly [$reprPartial]: Prettify<Partial<InferPartialRecord<TProps>>> | undefined;
   readonly [$reprPatch]: Prettify<Partial<InferPatchRecord<TProps>>> | undefined;
   readonly [$invalidSchemaReason]: SwapNever<
     {
@@ -1282,9 +1278,6 @@ export interface WgslStruct<
     : false;
   // ---
 }
-
-/** @deprecated Just use `WgslStruct` without any type parameters */
-export type AnyWgslStruct = WgslStruct;
 
 export type AddressSpace =
   | 'uniform'
@@ -1317,17 +1310,21 @@ export interface Ptr<
 /**
  * Schema representing the `atomic<...>` WGSL data type.
  */
-export interface Atomic<TInner extends U32 | I32 = U32 | I32> extends BaseData {
+export interface Atomic<TInner extends U32 | I32 | Vec2u = U32 | I32 | Vec2u> extends BaseData {
   readonly type: 'atomic';
   readonly inner: TInner;
 
   // Type-tokens, not available at runtime
   readonly [$repr]: Infer<TInner>;
-  readonly [$gpuRepr]: TInner extends U32 ? atomicU32 : atomicI32;
+  readonly [$gpuRepr]: TInner extends U32
+    ? atomicU32
+    : TInner extends I32
+      ? atomicI32
+      : atomicVec2u;
   readonly [$memIdent]: MemIdentity<TInner>;
   readonly [$validStorageSchema]: true;
-  readonly [$validUniformSchema]: true;
-  readonly [$validVertexSchema]: true;
+  readonly [$validUniformSchema]: TInner extends Vec2u ? false : true;
+  readonly [$validVertexSchema]: TInner extends Vec2u ? false : true;
   // ---
 }
 
@@ -1339,6 +1336,11 @@ export interface atomicU32 {
 export interface atomicI32 {
   readonly [$internal]: true;
   readonly type: 'atomicI32';
+}
+
+export interface atomicVec2u {
+  readonly [$internal]: true;
+  readonly type: 'atomicVec2u';
 }
 
 export interface Align<T extends number> {
@@ -1395,7 +1397,6 @@ export interface Decorated<
   readonly [$repr]: Infer<TInner>;
   readonly [$inRepr]: InferInput<TInner>;
   readonly [$gpuRepr]: InferGPU<TInner>;
-  readonly [$reprPartial]: InferPartial<TInner>;
   readonly [$reprPatch]: InferPatch<TInner>;
   readonly [$memIdent]: TAttribs extends Location[]
     ? MemIdentity<TInner> | Decorated<MemIdentity<TInner>, TAttribs>
@@ -1523,6 +1524,7 @@ export type StorableData =
   | MatData
   | Atomic<I32>
   | Atomic<U32>
+  | Atomic<Vec2u>
   | WgslArray
   | WgslStruct;
 
@@ -1556,6 +1558,7 @@ export type AnyWgslData =
   | Ptr
   | Atomic<U32>
   | Atomic<I32>
+  | Atomic<Vec2u>
   | WgslBuffer
   | Decorated
   | AbstractInt

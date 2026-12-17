@@ -27,6 +27,42 @@ const stripFalsy = (items) =>
 
 const DEV = import.meta.env.DEV;
 
+/**
+ * Pages that need cross-origin isolation. See `COI_PATHS` in `public/coi-serviceworker.js` for why each is here.
+ * Keep the two in sync.
+ */
+const COI_PATHS = ['/TypeGPU/translator', '/TypeGPU/benchmark', '/TypeGPU/examples'];
+
+/**
+ * Required for '@rolldown/browser' to work in dev mode.
+ * Since the service worker is hosted on the /TypeGPU path,
+ * fetches from /@fs/ fail due to CORS. This fixes that.
+ *
+ * Documents outside of `COI_PATHS` are left alone, since Safari doesn't support
+ * `COEP: credentialless`, and `require-corp` blocks third-party embeds (e.g. YouTube).
+ * @returns {Extract<NonNullable<import('astro').ViteUserConfig['plugins']>[number], { name: string }>}
+ */
+const crossOriginIsolationHeaders = () => ({
+  name: 'cross-origin-isolation-headers',
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      // `req.url` has the base stripped by Astro, `originalUrl` doesn't.
+      const pathname = (req.originalUrl ?? req.url ?? '').split('?')[0];
+      const dest = req.headers['sec-fetch-dest'];
+      const isDocument = dest === 'document' || dest === 'iframe';
+      const needsIsolation = COI_PATHS.some(
+        (path) => pathname === path || pathname.startsWith(`${path}/`),
+      );
+
+      if (!isDocument || needsIsolation) {
+        res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+        res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+      }
+      next();
+    });
+  },
+});
+
 const sidebar = stripFalsy([
   {
     label: 'Why TypeGPU?',
@@ -73,6 +109,10 @@ const sidebar = stripFalsy([
         badge: { text: 'new' },
       },
       {
+        label: 'Data Schemas',
+        slug: 'apis/data-schemas',
+      },
+      {
         label: 'Buffers',
         slug: 'apis/buffers',
       },
@@ -89,10 +129,6 @@ const sidebar = stripFalsy([
       {
         label: 'Variables',
         slug: 'apis/variables',
-      },
-      {
-        label: 'Data Schemas',
-        slug: 'apis/data-schemas',
       },
       {
         label: 'Bind Groups',
@@ -125,10 +161,6 @@ const sidebar = stripFalsy([
   {
     label: 'Advanced',
     items: stripFalsy([
-      {
-        label: 'Enabling Features',
-        slug: 'advanced/enabling-features',
-      },
       {
         label: 'Timing Your Pipelines',
         slug: 'advanced/timestamp-queries',
@@ -281,14 +313,8 @@ In 'use gpu' functions:
 export default defineConfig({
   site: 'https://docs.swmansion.com',
   base: 'TypeGPU',
-  server: {
-    // Required for '@rolldown/browser' to work in dev mode.
-    // Since the service worker is hosted on the /TypeGPU path,
-    // fetches from /@fs/ fail due to CORS. This fixes that.
-    headers: {
-      'Cross-Origin-Embedder-Policy': 'require-corp',
-      'Cross-Origin-Opener-Policy': 'same-origin',
-    },
+  redirects: {
+    '/advanced/enabling-features': '/TypeGPU/apis/roots/#requesting-features-and-limits',
   },
   markdown: {
     remarkPlugins: [remarkMath],
@@ -304,10 +330,11 @@ export default defineConfig({
       'process.env.NODE_DEBUG_NATIVE': '""',
     },
     optimizeDeps: {
-      exclude: ['@rolldown/browser', 'onnxruntime-web'],
+      exclude: ['@rolldown/browser'],
     },
     // Allowing query params, for invalidation
     plugins: [
+      crossOriginIsolationHeaders(),
       wasm(),
       tailwindVite(),
       typegpu({ include: [/\.m?[jt]sx?/] }),
@@ -324,7 +351,7 @@ export default defineConfig({
       },
     ],
     ssr: {
-      noExternal: ['wgsl-wasm-transpiler-bundler', '@rolldown/browser', 'onnxruntime-web'],
+      noExternal: ['wgsl-wasm-transpiler-bundler', '@rolldown/browser'],
     },
   },
   integrations: [

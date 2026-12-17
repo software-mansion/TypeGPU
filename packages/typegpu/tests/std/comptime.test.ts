@@ -123,7 +123,7 @@ describe('isKnownAtComptime', () => {
   });
 
   it('throws when the argument has possible side effects', () => {
-    const counter = tgpu['~unstable'].privateVar(d.u32);
+    const counter = tgpu.privateVar(d.u32);
     const bump = tgpu.fn(
       [],
       d.u32,
@@ -148,7 +148,7 @@ describe('isKnownAtComptime', () => {
   });
 
   it('reports a stored side-effectful result as not known at comptime', () => {
-    const counter = tgpu['~unstable'].privateVar(d.u32);
+    const counter = tgpu.privateVar(d.u32);
     const bump = tgpu.fn(
       [],
       d.u32,
@@ -177,11 +177,5 @@ describe('isKnownAtComptime', () => {
         return -7;
       }"
     `);
-  });
-
-  it('returns true inside simulate', () => {
-    const result = tgpu['~unstable'].simulate(() => std.isKnownAtComptime(d.vec2f()));
-
-    expect(result.value).toBe(true);
   });
 });

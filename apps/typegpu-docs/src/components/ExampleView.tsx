@@ -1,8 +1,13 @@
 import cs from 'classnames';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { X } from 'lucide-react';
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, lazy } from 'react';
 import { currentSnackbarAtom } from '../utils/examples/currentSnackbarAtom.ts';
-import { tsoverUsedAtom, exampleFullscreenAtom } from '../utils/examples/exampleViewStateAtoms.ts';
+import {
+  exampleFullscreenAtom,
+  gpuProfilerAtom,
+  tsoverUsedAtom,
+} from '../utils/examples/exampleViewStateAtoms.ts';
 import { ExecutionCancelledError } from '../utils/examples/errors.ts';
 import { exampleControlsAtom } from '../utils/examples/exampleControlAtom.ts';
 import { executeExample } from '../utils/examples/exampleRunner.ts';
@@ -37,6 +42,7 @@ function useExample(
   const exampleRef = useRef<ExampleState | null>(null);
   const setExampleControlParams = useSetAtom(exampleControlsAtom);
   const [isLoading, setIsLoading] = useState(true);
+  const profile = useAtomValue(gpuProfilerAtom);
 
   useLayoutEffect(() => {
     let cancelled = false;
@@ -44,7 +50,7 @@ function useExample(
     setSnackbarText(undefined);
     setExampleControlParams([]);
 
-    executeExample(tsImport)
+    executeExample(tsImport, { profile })
       .then((example) => {
         if (cancelled) {
           // Another instance was started in the meantime.
@@ -75,7 +81,7 @@ function useExample(
       exampleRef.current?.dispose();
       cancelled = true;
     };
-  }, [setSnackbarText, setExampleControlParams]);
+  }, [setSnackbarText, setExampleControlParams, profile]);
 
   return isLoading;
 }
@@ -161,7 +167,7 @@ export function ExampleView({ example, common }: Props) {
             className={cs(
               'flex shrink-0 flex-col gap-2',
               fullscreen
-                ? 'absolute right-4 bottom-4 z-20 max-h-[calc(100dvh-2rem)] w-96 max-w-[calc(100%-2rem)]'
+                ? 'absolute right-4 bottom-4 z-20 max-h-[calc(100dvh-5rem)] w-96 max-w-[calc(100%-2rem)]'
                 : 'w-full @3xl/example-preview:h-full @3xl/example-preview:w-72',
               fullscreen && !controlsVisible && 'hidden',
             )}
@@ -176,6 +182,18 @@ export function ExampleView({ example, common }: Props) {
           {fullscreen && !controlsVisible && (
             <div className="absolute right-4 bottom-4 z-20">
               <Button onClick={() => setControlsVisible(true)}>Show controls</Button>
+            </div>
+          )}
+
+          {fullscreen && (
+            <div className="absolute right-4 top-4 z-20">
+              <Button
+                onClick={() => setFullscreen(false)}
+                className="aspect-square !p-2"
+                aria-label="Exit fullscreen"
+              >
+                <X className="size-3" aria-hidden="true" />
+              </Button>
             </div>
           )}
         </div>

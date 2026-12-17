@@ -33,7 +33,9 @@ import {
 
 import { WebGLFallbackUnsupportedError } from './errors.ts';
 import { flipOf, glslProgramTarget, type GlslProgram } from './glsl/target.ts';
+import { CanvasPresenter } from './presenter.ts';
 import { declare, resourceOf } from './resources.ts';
+import { createStandInRoot } from './standInRoot.ts';
 import {
   WebGLSamplerImpl,
   WebGLTextureImpl,
@@ -171,6 +173,7 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
   #textureBindings: TextureBinding[];
   #colorAttachment: WebGLColorAttachment | null = null;
   #offscreen: OffscreenCanvas;
+  #presenter: CanvasPresenter;
   #vao: WebGLVertexArrayObject;
 
   constructor(
@@ -178,11 +181,13 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     program: WebGLProgram,
     glsl: GlslProgram,
     offscreen: OffscreenCanvas,
+    presenter: CanvasPresenter,
     vao: WebGLVertexArrayObject,
   ) {
     this.#gl = gl;
     this.#program = program;
     this.#offscreen = offscreen;
+    this.#presenter = presenter;
     this.#vao = vao;
 
     // Discover bindings from the declarations of the program, without retaining a root-wide history
@@ -229,9 +234,11 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
 
     const target = this.#colorAttachment?.view;
     if (target && !(target instanceof WebGLTextureRenderView)) {
-      const canvas = target.canvas;
-      this.#offscreen.width = canvas.width;
-      this.#offscreen.height = canvas.height;
+      this.#presenter.beginDraw(target.canvas);
+    } else if (!target) {
+      // Drawing without an attachment still goes into the shared drawing buffer, which
+      // would overwrite an image that is yet to be presented.
+      this.#presenter.flush();
     }
 
     if (target instanceof WebGLTextureRenderView) {
@@ -282,12 +289,7 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     gl.bindVertexArray(null);
 
     if (target && !(target instanceof WebGLTextureRenderView)) {
-      const canvas = target.canvas as HTMLCanvasElement;
-      const bitmapCtx = canvas.getContext('bitmaprenderer');
-      if (bitmapCtx) {
-        const bitmap = this.#offscreen.transferToImageBitmap();
-        bitmapCtx.transferFromImageBitmap(bitmap);
-      }
+      this.#presenter.endDraw(target.canvas);
     }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -378,6 +380,7 @@ class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TDat
 export class TgpuRootWebGL {
   #gl: WebGL2RenderingContext;
   #offscreen: OffscreenCanvas;
+  #presenter: CanvasPresenter;
   #buffers: WebGLBuffer[] = [];
   readonly #textures = new Set<WebGLTextureImpl>();
   // Native handles only, so the root doesn't keep sampler wrappers alive.
@@ -404,6 +407,7 @@ export class TgpuRootWebGL {
     const vao = gl.createVertexArray();
     if (!vao) throw new Error('Failed to create VAO');
     this.#vao = vao;
+    this.#presenter = CanvasPresenter.for(gl);
 
     // WGSL's 'flat' interpolation takes the value from the first vertex of a primitive,
     // while GL defaults to the last one. When the extension is missing, integer and
@@ -494,6 +498,7 @@ export class TgpuRootWebGL {
     canvas: HTMLCanvasElement | OffscreenCanvas;
     alphaMode?: string;
   }): WebGLRenderContext {
+    this.#presenter.register(options.canvas);
     return {
       canvas: options.canvas,
       alphaMode: options.alphaMode,
@@ -502,13 +507,23 @@ export class TgpuRootWebGL {
 
   createRenderPipeline(descriptor: TgpuRenderPipeline.Descriptor): TgpuWebGLRenderPipeline {
     if (!this.#vao) throw new Error('Cannot create a pipeline on a destroyed WebGL root');
-    const fakeRoot = tgpu.initFromDevice({ device: {} as GPUDevice });
+    const fakeRoot = createStandInRoot();
     // oxlint-disable-next-line typescript/no-explicit-any
     const fakePipeline = fakeRoot.createRenderPipeline(descriptor as any);
 
     const target = glslProgramTarget();
     tgpu.resolve([fakePipeline], { unstable_target: target });
     const glsl = target.program;
+
+    const maxVertexAttribs = this.#gl.getParameter(this.#gl.MAX_VERTEX_ATTRIBS) as number;
+    for (const [key, { location }] of crossShaderStageState.vertexInputs) {
+      if (location >= maxVertexAttribs) {
+        throw new WebGLFallbackUnsupportedError(
+          `vertex input locations above ${maxVertexAttribs - 1}`,
+          `'${key}' is at location ${location}, the maximum on this device is ${maxVertexAttribs - 1}`,
+        );
+      }
+    }
 
     if (
       !this.#hasFirstProvokingVertex &&
@@ -531,7 +546,14 @@ export class TgpuRootWebGL {
       this.#programCache.set(key, program);
     }
 
-    return new TgpuWebGLRenderPipelineImpl(this.#gl, program, glsl, this.#offscreen, this.#vao);
+    return new TgpuWebGLRenderPipelineImpl(
+      this.#gl,
+      program,
+      glsl,
+      this.#offscreen,
+      this.#presenter,
+      this.#vao,
+    );
   }
 
   with(_slot: unknown, _value: unknown): this {
@@ -555,6 +577,7 @@ export class TgpuRootWebGL {
   }
 
   destroy(): void {
+    this.#presenter.flush();
     if (this.#vao) {
       this.#gl.deleteVertexArray(this.#vao);
       this.#vao = undefined;

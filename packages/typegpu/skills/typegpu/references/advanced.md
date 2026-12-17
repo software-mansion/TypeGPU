@@ -102,7 +102,7 @@ WGSL-template functions reference it through `.$uses({ declaration })` instead.
 
 ## Minification and warnings
 
-- `tgpu.init({ unstable_minify: true })` strips comments and redundant whitespace from the WGSL of that root's pipelines; `tgpu.resolve(objs, { unstable_minify: true })` does the same for standalone resolves. The build plugin also offers `unstable_obfuscate: true` (renames identifiers in emitted metadata; requires `autoNamingEnabled: false`).
+- `tgpu.init({ unstable_minify: true })` strips comments and whitespace from that root's WGSL; `tgpu.resolve(objs, { unstable_minify: true })` does the same for standalone resolves. The build plugin's `unstable_obfuscate: true` (requires `autoNamingEnabled: false`) renames identifiers in emitted metadata, including already-built TypeGPU code in `node_modules`.
 - `import { warn } from 'typegpu'`; `warn.disable('implicit-conversion')` silences one warning type, `warn.reset()` restores defaults. Prefer fixing the cause.
 - `unstable_link(items)` (from `'typegpu'`) generates several modules that agree on names and `@group`/`@binding` numbers: `linked.output([item]).code` is one complete module. `unstable_linker()` does the same one request at a time (`describe(items)` gives declaration records `{ id, name, code, deps }`), for hosts that assemble shaders themselves.
 
@@ -118,4 +118,4 @@ root.unwrap(particleBuffer); // initial data written here instead of on first di
 
 ## What is still `~unstable`
 
-`tgpu['~unstable']` holds `declare`, `rawCodeSnippet`, `immediateVar` (see `references/encoders.md`) and `simulate(callback)`, which runs a callback synchronously on the CPU as one simulated GPU thread (so `.$` on private/workgroup variables and buffers works) and returns `{ value, buffers, privateVars, workgroupVars }` without touching GPU state. Its other members (`fn`, `computeFn`, `slot`, `derived` for `tgpu.lazy`, ...) are deprecated aliases of stable `tgpu.*` APIs. The methods on `root['~unstable']` are deprecated aliases too: use `root.createTexture`, `root.createSampler`, `root.createComparisonSampler`, `root.createCommandEncoder`, `root.createRenderBundleEncoder`, `root.createGuardedComputePipeline`, `root.pipe` and `root.with`.
+`tgpu['~unstable']` holds `declare`, `rawCodeSnippet` and `immediateVar` (see `references/encoders.md`). Its other members (`fn`, `computeFn`, `slot`, `derived` for `tgpu.lazy`, ...) are deprecated aliases of stable `tgpu.*` APIs. The methods on `root['~unstable']` are deprecated aliases too: use `root.createTexture`, `root.createSampler`, `root.createComparisonSampler`, `root.createCommandEncoder`, `root.createRenderBundleEncoder`, `root.createGuardedComputePipeline`, `root.pipe` and `root.with`.

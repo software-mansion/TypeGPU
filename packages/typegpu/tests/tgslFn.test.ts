@@ -205,6 +205,23 @@ describe('TGSL tgpu.fn function', () => {
     );
   });
 
+  it('rejects const aliases of the whole vertex input', () => {
+    const vertexFn = tgpu.vertexFn({
+      in: { vi: builtin.vertexIndex, ii: builtin.instanceIndex },
+      out: { pos: builtin.position },
+    })((input) => {
+      const alias = input;
+      return { pos: d.vec4f(d.f32(alias.vi)) };
+    });
+
+    expect(() => tgpu.resolve([vertexFn])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - vertexFn:vertexFn
+      - entry-input-router: The entry function input cannot be used as a single WGSL value. Access its fields or destructure the input parameter instead.]
+    `);
+  });
+
   it('allows destructuring the input argument in vertexFn', () => {
     const vertexFn = tgpu
       .vertexFn({
@@ -450,6 +467,23 @@ describe('TGSL tgpu.fn function', () => {
         let hmm = vec4f(1.25);
         return hmm;
       }"
+    `);
+  });
+
+  it('rejects let aliases of the whole fragment input', () => {
+    const fragmentFn = tgpu.fragmentFn({
+      in: { uv: d.vec2f, pos: builtin.position },
+      out: d.vec4f,
+    })((input) => {
+      let alias = input;
+      return d.vec4f(alias.uv, alias.pos.xy);
+    });
+
+    expect(() => tgpu.resolve([fragmentFn])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fragmentFn:fragmentFn
+      - entry-input-router: The entry function input cannot be used as a single WGSL value. Access its fields or destructure the input parameter instead.]
     `);
   });
 
@@ -845,7 +879,7 @@ describe('tgpu.fn called top-level', () => {
 
     expect(() => foo()).toThrowErrorMatchingInlineSnapshot(`
       [Error: Execution of the following tree failed:
-      - fn:foo: Cannot access buffer:uniform. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation]
+      - fn:foo: Cannot access buffer:uniform. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call]
     `);
   });
 });
@@ -1429,5 +1463,57 @@ describe('nulls in TGSL', () => {
       - fn*:myFn
       - fn*:myFn(): 'null' is not resolvable. 'null' is only allowed in comptime checks.]
     `);
+  });
+});
+
+describe('template literal in TGSL', () => {
+  it('disallows assigning template literals to variables', () => {
+    const fn = () => {
+      'use gpu';
+      const a = `${2 + 2}`;
+    };
+
+    expect(() => tgpu.resolve([fn])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:fn
+      - fn*:fn(): 'const a = \`\${2 + 2}\`' is invalid, cannot determine WGSL type of '\`\${2 + 2}\`'
+      -----
+      - Try using or defining a schema that matches your desired value the most, and wrap the value with it: 'const a = Schema(\`\${2 + 2}\`)'
+      -----]
+    `);
+  });
+
+  it('allows comptime template literals', () => {
+    const fn = () => {
+      'use gpu';
+      if (`${2 + 2}` === '4') {
+        return true;
+      }
+      return false;
+    };
+
+    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+      "fn fn_1() -> bool {
+        return true;
+      }"
+    `);
+  });
+
+  it('allows nested comptime template literals', () => {
+    const fn = () => {
+      'use gpu';
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-template-expression
+      if (`2${`${1 + 3}`}` === '24') {
+        return true;
+      }
+      return false;
+    };
+
+    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+        "fn fn_1() -> bool {
+          return true;
+        }"
+      `);
   });
 });

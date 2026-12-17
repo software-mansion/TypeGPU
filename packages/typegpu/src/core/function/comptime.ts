@@ -40,6 +40,7 @@ export function isComptimeFn(value: unknown): value is TgpuComptime {
  * };
  * ```
  */
+/*#__NO_SIDE_EFFECTS__*/
 export function comptime<T extends (...args: never[]) => unknown>(func: T): TgpuComptime<T> {
   const impl = ((...args: Parameters<T>) => {
     return func(...args);

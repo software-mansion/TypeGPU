@@ -1,40 +1,56 @@
 import { useAtomValue } from 'jotai';
 import { useMemo } from 'react';
 import { benchResultsAtom, type InstanceResults } from '../benchmark-app.tsx';
+import { stringifyLocator } from '../parameter-set.ts';
 
 export function ResultsTable(props: { results: InstanceResults }) {
-  const { benches } = props.results;
+  const { benches, parameterSet, skippedSuites } = props.results;
   const allResults = useMemo(() => benches.flatMap((bench) => bench.table()), [benches]);
-  const name = benches[0].name;
+  const name = stringifyLocator('typegpu', parameterSet.typegpu);
   const columns = Object.keys(allResults?.[0] ?? {});
 
   return (
-    <table className="mb-4 w-full text-left text-gray-500 text-sm rtl:text-right dark:text-gray-400">
-      <caption>{name}</caption>
-      <thead className="bg-gray-50 text-gray-700 text-xs uppercase dark:bg-gray-700 dark:text-gray-400">
-        <tr>
-          {columns.map((columnKey) => (
-            <th scope="col" key={columnKey} className="px-6 py-3">
-              {columnKey}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {allResults.map((task) => (
-          <tr
-            key={task?.['Task name']}
-            className="border-gray-200 border-b bg-white dark:border-gray-700 dark:bg-gray-800"
-          >
-            {columns.map((columnKey) => (
-              <td key={columnKey} className="px-6 py-4">
-                {task?.[columnKey]}
-              </td>
+    <div className="mb-4">
+      {allResults.length > 0 ? (
+        <table className="w-full text-left text-gray-500 text-sm rtl:text-right dark:text-gray-400">
+          <caption>{name}</caption>
+          <thead className="bg-gray-50 text-gray-700 text-xs uppercase dark:bg-gray-700 dark:text-gray-400">
+            <tr>
+              {columns.map((columnKey) => (
+                <th scope="col" key={columnKey} className="px-6 py-3">
+                  {columnKey}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {allResults.map((task) => (
+              <tr
+                key={task?.['Task name']}
+                className="border-gray-200 border-b bg-white dark:border-gray-700 dark:bg-gray-800"
+              >
+                {columns.map((columnKey) => (
+                  <td key={columnKey} className="px-6 py-4">
+                    {task?.[columnKey]}
+                  </td>
+                ))}
+              </tr>
             ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
+          </tbody>
+        </table>
+      ) : (
+        <p className="text-center text-gray-500 text-sm dark:text-gray-400">{name}</p>
+      )}
+      {skippedSuites.length > 0 && (
+        <ul className="m-0 mt-2 list-none p-0 text-amber-700 text-sm dark:text-amber-400">
+          {skippedSuites.map(({ suiteName, reason }) => (
+            <li key={suiteName}>
+              Skipped "{suiteName}": {reason}.
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -42,7 +58,7 @@ export function BenchmarkResults() {
   const benchResults = useAtomValue(benchResultsAtom);
 
   return benchResults?.map((results) => (
-    <ResultsTable key={results.benches[0].name ?? ''} results={results} />
+    <ResultsTable key={results.parameterSet.key} results={results} />
   ));
 }
 

@@ -140,3 +140,33 @@ export const atomicCompareExchangeWeak = /* @__PURE__ */ dualImpl<
   codegenImpl: pointerBuiltin('atomicCompareExchangeWeak'),
   sideEffects: true,
 });
+
+const atomicStoreMinMaxSignature = (a: BaseData) => ({ argTypes: [a, vec2u], returnType: Void });
+
+/**
+ * Atomically stores the minimum of the current and given value, comparing them as unsigned
+ * 64-bit integers, with the low 32 bits in component 0 and the high 32 bits in component 1.
+ *
+ * Requires the 'atomic-vec2u-min-max' feature.
+ */
+export const atomicStoreMin = dualImpl<(a: atomicVec2u, value: v2u) => void>({
+  name: 'atomicStoreMin',
+  normalImpl: atomicNormalError,
+  signature: atomicStoreMinMaxSignature,
+  codegenImpl: (_ctx, [a, value]) => stitch`atomicStoreMin(&${derefSnippet(a)}, ${value})`,
+  sideEffects: true,
+});
+
+/**
+ * Atomically stores the maximum of the current and given value, comparing them as unsigned
+ * 64-bit integers, with the low 32 bits in component 0 and the high 32 bits in component 1.
+ *
+ * Requires the 'atomic-vec2u-min-max' feature.
+ */
+export const atomicStoreMax = dualImpl<(a: atomicVec2u, value: v2u) => void>({
+  name: 'atomicStoreMax',
+  normalImpl: atomicNormalError,
+  signature: atomicStoreMinMaxSignature,
+  codegenImpl: (_ctx, [a, value]) => stitch`atomicStoreMax(&${derefSnippet(a)}, ${value})`,
+  sideEffects: true,
+});

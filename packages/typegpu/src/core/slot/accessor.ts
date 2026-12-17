@@ -52,6 +52,7 @@ export function accessor<T extends (count: number) => AnyData>(
   schema: T,
   defaultValue?: TgpuAccessor.In<NoInfer<T>>,
 ): TgpuAccessor<UnwrapRuntimeConstructor<T>>;
+/*#__NO_SIDE_EFFECTS__*/
 export function accessor<T extends AnyData | ((count: number) => AnyData)>(
   schemaOrConstructor: T,
   defaultValue?: TgpuAccessor.In<NoInfer<T>>,
@@ -69,6 +70,7 @@ export function mutableAccessor<T extends (count: number) => AnyData>(
   schema: T,
   defaultValue?: TgpuMutableAccessor.In<NoInfer<T>>,
 ): TgpuMutableAccessor<UnwrapRuntimeConstructor<T>>;
+/*#__NO_SIDE_EFFECTS__*/
 export function mutableAccessor<T extends AnyData | ((count: number) => AnyData)>(
   schemaOrConstructor: T,
   defaultValue?: TgpuMutableAccessor.In<NoInfer<T>>,

@@ -139,30 +139,6 @@ export interface Withable<TSelf> {
   ): TSelf;
 }
 
-export interface Withable_Deprecated<TSelf> {
-  /**
-   * @deprecated This feature is stable, remove the `['~unstable']`
-   * @param slot
-   * @param value
-   */
-  with<T>(slot: TgpuSlot<T>, value: Eventual<T>): TSelf;
-  /**
-   * @deprecated This feature is stable, remove the `['~unstable']`
-   * @param slot
-   * @param value
-   */
-  with<T extends BaseData>(accessor: TgpuAccessor<T>, value: TgpuAccessor.In<NoInfer<T>>): TSelf;
-  /**
-   * @deprecated This feature is stable, remove the `['~unstable']`
-   * @param slot
-   * @param value
-   */
-  with<T extends BaseData>(
-    accessor: TgpuMutableAccessor<T>,
-    value: TgpuMutableAccessor.In<NoInfer<T>>,
-  ): TSelf;
-}
-
 export interface Configurable extends Withable<Configurable> {
   readonly bindings: [slot: TgpuSlot<unknown>, value: unknown][];
 
@@ -846,68 +822,20 @@ export interface TgpuRoot extends Unwrapper, WithBinding {
   '~unstable': Pick<
     ExperimentalTgpuRoot,
     | 'createCommandEncoder'
-    | 'createComparisonSampler'
-    | 'createGuardedComputePipeline'
     | 'createRenderBundleEncoder'
-    | 'createSampler'
-    | 'createTexture'
     | 'nameRegistrySetting'
     | 'target'
-    | 'pipe'
-    | 'with'
   >;
 }
 
-export interface ExperimentalTgpuRoot
-  extends Omit<TgpuRoot, 'with'>, Withable_Deprecated<WithBinding> {
+export interface ExperimentalTgpuRoot extends TgpuRoot {
   readonly nameRegistrySetting: 'strict' | 'random';
   readonly minify: boolean;
   readonly target?: Target | undefined;
-
-  /** @deprecated Use `root.createTexture` instead. */
-  createTexture<
-    TWidth extends number,
-    THeight extends number,
-    TDepth extends number,
-    TSize extends
-      | readonly [TWidth]
-      | readonly [TWidth, THeight]
-      | readonly [TWidth, THeight, TDepth],
-    TFormat extends GPUTextureFormat,
-    TMipLevelCount extends number,
-    TSampleCount extends number,
-    TViewFormats extends GPUTextureFormat[],
-    TDimension extends GPUTextureDimension,
-  >(
-    props: CreateTextureOptions<
-      TSize,
-      TFormat,
-      TMipLevelCount,
-      TSampleCount,
-      TViewFormats,
-      TDimension
-    >,
-  ): TgpuTexture<
-    CreateTextureResult<TSize, TFormat, TMipLevelCount, TSampleCount, TViewFormats, TDimension>
-  >;
 
   /** @deprecated This feature is now stable, use {@link TgpuRoot.createCommandEncoder | root.createCommandEncoder}. */
   createCommandEncoder(descriptor?: GPUCommandEncoderDescriptor): TgpuCommandEncoder;
 
   /** @deprecated This feature is now stable, use {@link TgpuRoot.createRenderBundleEncoder | root.createRenderBundleEncoder}. */
   createRenderBundleEncoder(descriptor: GPURenderBundleEncoderDescriptor): TgpuRenderBundleEncoder;
-
-  /** @deprecated Use `root.createSampler` instead. */
-  createSampler(props: WgslSamplerProps): TgpuFixedSampler;
-
-  /** @deprecated Use `root.createComparisonSampler` instead. */
-  createComparisonSampler(props: WgslComparisonSamplerProps): TgpuFixedComparisonSampler;
-
-  /** @deprecated This feature is now stable, use `root.createGuardedComputePipeline`. */
-  createGuardedComputePipeline<TArgs extends number[]>(
-    callback: (...args: TArgs) => void,
-  ): TgpuGuardedComputePipeline<TArgs>;
-
-  /** @deprecated This feature is now stable, use `root.pipe`. */
-  pipe(transform: (cfg: Configurable) => Configurable): WithBinding;
 }

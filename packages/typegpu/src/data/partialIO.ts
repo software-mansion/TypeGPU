@@ -17,40 +17,6 @@ export interface WriteInstruction {
   uploadSize: number;
 }
 
-/**
- * Converts `{idx, value}[]` sparse arrays into `Record<number, T>` format.
- */
-export function convertPartialToPatch(schema: wgsl.BaseData, data: unknown): unknown {
-  if (data === undefined || data === null) {
-    return data;
-  }
-
-  const inner = undecorate(schema);
-
-  if (isWgslStruct(inner) || isUnstruct(inner)) {
-    const result: Record<string, unknown> = {};
-    const record = data as Record<string, unknown>;
-    for (const key of Object.keys(inner.propTypes)) {
-      const subSchema = inner.propTypes[key];
-      const value = record[key];
-      if (value !== undefined && subSchema) {
-        result[key] = convertPartialToPatch(subSchema, value);
-      }
-    }
-    return result;
-  }
-
-  if (isWgslArray(inner) || isDisarray(inner)) {
-    const result: Record<number, unknown> = {};
-    for (const { idx, value } of data as { idx: number; value: unknown }[]) {
-      result[idx] = convertPartialToPatch(inner.elementType, value);
-    }
-    return result;
-  }
-
-  return data;
-}
-
 const isLittleEndian = getSystemEndianness() === 'little';
 
 interface Segment {
@@ -63,12 +29,14 @@ interface Segment {
  * @param validateRange Called for every byte range that is about to be written, before any data
  *   is written into `targetBuffer`. Returns how many bytes to upload for that range.
  *   Throwing from it leaves `targetBuffer` untouched.
+ * @param baseOffset Where the data of `schema` starts in `targetBuffer`.
  */
 export function getPatchInstructions<TData extends wgsl.BaseData>(
   schema: TData,
   data: unknown,
   targetBuffer?: ArrayBuffer,
   validateRange?: (start: number, end: number) => number,
+  baseOffset = 0,
 ): WriteInstruction[] {
   const totalSize = sizeOf(schema);
   if (totalSize === 0 || data === undefined || data === null) {
@@ -180,7 +148,7 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
     segments.push({ start: offset, end: offset + leafSize, padding });
   }
 
-  collect(schema, data, 0);
+  collect(schema, data, baseOffset);
 
   const runs: Segment[] = [];
   let run: Segment | null = null;
@@ -220,8 +188,9 @@ export function patchArrayBuffer<T extends BaseData>(
   buffer: ArrayBuffer,
   schema: T,
   data: InferPatch<T>,
+  baseOffset?: number,
 ) {
-  const instructions = getPatchInstructions(schema, data, buffer);
+  const instructions = getPatchInstructions(schema, data, buffer, undefined, baseOffset);
   const mappedView = new Uint8Array(buffer);
   for (const { data, gpuOffset } of instructions) {
     mappedView.set(data, gpuOffset);

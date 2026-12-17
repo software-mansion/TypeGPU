@@ -3,63 +3,6 @@ import { rawSource } from '../../src/core/resolve/rawSource.ts';
 import { tokenize } from '../../src/wgsir/tokenize.ts';
 import { tgpu, d } from 'typegpu';
 
-describe('automatic externals', () => {
-  function aliases(code: string, argTypes: unknown[]) {
-    return { ...rawSource(code, {}, { argTypes, returnType: d.Void }).automatic };
-  }
-
-  const Particle = d.struct({
-    position: d.vec3f,
-    color: d.vec4f,
-  });
-
-  const Light = d.struct({
-    ambient: d.vec4f,
-    intensity: d.f32,
-  });
-
-  it('extracts struct argument types with their names', () => {
-    expect(
-      aliases('(a: vec4f, b: Particle, c: Light) {}', [d.vec4f, Particle, Light]),
-    ).toStrictEqual({ Particle, Light });
-  });
-
-  it('gets the names from argument list in WGSL implementation', () => {
-    expect(aliases('(b: P, a: vec4f, c: L) -> L {}', [Particle, d.vec4f, Light])).toStrictEqual({
-      P: Particle,
-      L: Light,
-    });
-  });
-
-  it('works when builtins are present', () => {
-    expect(
-      aliases('(@builtin(workgroup_id) WorkGroupID : vec3u, a: vec4f, b: Particle, c: Light) {}', [
-        d.vec3u,
-        d.vec4f,
-        Particle,
-        Light,
-      ]),
-    ).toStrictEqual({ Particle, Light });
-  });
-
-  it('works with unusual whitespace', () => {
-    expect(
-      aliases(
-        `( WorkGroupID : vec3u
-      , 
-        a   : A   , 
-        @builtin(workgroup_id) b
-        
-  : B, 
-         
-        c: C
-      ) -> vec4f {}`,
-        [d.vec3u, Particle, Particle, Particle],
-      ),
-    ).toStrictEqual({ A: Particle, B: Particle, C: Particle });
-  });
-});
-
 describe('external name collisions', () => {
   it("throws when rawWgsl entrypoint has an 'Out' external", () => {
     const vertexFn = tgpu.vertexFn({
@@ -157,20 +100,7 @@ describe('external name collisions', () => {
     `);
   });
 
-  // no test for 'in' in TGSL since it cannot occur naturally
-
-  it('throws when rawWgsl fn has an external colliding with argument type', () => {
-    const Schema = d.struct({ p: d.u32 });
-    const myFn = tgpu.fn([Schema])`(a: S) { let b = S(); }`.$uses({ S: 1 });
-
-    expect(() => tgpu.resolve([myFn])).toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - fn:myFn: Key 'S' appears in externals despite already being used for argument/return type. Please rename this external.]
-    `);
-  });
-
-  it('allows redundant external colliding with argument type', () => {
+  it('allows passing argument type in externals', () => {
     const Schema = d.struct({ p: d.u32 });
     const myFn = tgpu.fn([Schema])`(a: S) { let b = S(); }`.$uses({ S: Schema });
 
@@ -183,31 +113,7 @@ describe('external name collisions', () => {
     `);
   });
 
-  it('throws when rawWgsl fn has an external colliding with return type', () => {
-    const Schema = d.struct({ p: d.u32 });
-    const myFn = tgpu.fn([], Schema)`() -> S { let a = S(); }`.$uses({ S: 1 });
-
-    expect(() => tgpu.resolve([myFn])).toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - fn:myFn: Key 'S' appears in externals despite already being used for argument/return type. Please rename this external.]
-    `);
-  });
-
-  it('allows for nested external name collision', () => {
-    const Schema = d.struct({ p: d.u32 });
-    const myFn = tgpu.fn([], Schema)`() -> S { let a = EXT.S; }`.$uses({ EXT: { S: 1 } });
-
-    expect(tgpu.resolve([myFn])).toMatchInlineSnapshot(`
-      "struct Schema {
-        p: u32,
-      }
-
-      fn myFn() -> Schema { let a = 1; }"
-    `);
-  });
-
-  it('allows redundant external colliding with return type', () => {
+  it('allows passing return type in externals', () => {
     const Schema = d.struct({ p: d.u32 });
     const myFn = tgpu.fn([], Schema)`() -> S { let a = S(); }`.$uses({ S: Schema });
 
