@@ -243,3 +243,16 @@ Both merged. Seven of ten packages are in (`gen-expr`, `gl`, `packages` are runn
 - **Hurdle: it does not merge.** The fix branch was cut before the parser and before the port. Meanwhile the parser changed the same two files and seven packages were written against the old typing API. The merge has 18 conflict hunks in three files and changes the meaning of `constructorSignature` under the generator. A separate task integrates it.
 - This is the cost of starting the port while a review of its foundation was still being fixed. The review took one task, the fixes two, the integration a fourth. Reviewing the foundation before the port was right. Starting the port before the fixes landed saved hours of wall time and costs one integration task. With a slower port it would have cost more.
 - What an eager validator would have caught earlier: a test helper of the flattener built `let` declarations of abstract type, which is not valid WGSL. The first validator did not look at types.
+
+## The equivalence tool gets named rules
+
+Merged (`reports/equiv-canon.md`). The checker now reports a strict and a canonical result side by side. Each canonical rule has a name, a WGSL section, a positive and a negative test and a mutation check. A per-file verdict exists for the snapshot rule.
+
+- On a capture of `ir-v2` at `501d2badf` against the baseline: 1,751 entries pass strictly, 2,027 with the rules. 104 of 223 test files are clean. 815 entries are missing, of which 777 are the GL and Three suites that do not load yet.
+- The rules settle 307 of the parser task's 457 differences without assumptions, and all 457 if nearest-even rounding of decimal literals is assumed. WGSL leaves that rounding to the implementation, so the default gate does not assume it.
+- Strict mode still catches all 9,320 mutations. With all rules on, 9,315. The five others delete an empty statement, which is what one rule accepts.
+- What remains different is now a list with causes: 435 module entries. The largest groups are a changed return of a test helper (171), literal types (104), and value statements that used to be invalid and are now phony assignments (62).
+- **Six entries that Naga accepted before are rejected now.** Four are in `sideEffects.test.ts` (a function returning a pointer to a local, builtins without a value returned as values), one returns `120000000000` as `i32`, one enables `subgroups`, which Naga does not support. They go to the expression package or the fix wave.
+- One difference the tool flags as a definite change of evaluation order is the intended one: the old generator printed `Struct(firstImpure(), secondImpure())` for a literal written in the other key order and warned. The new one hoists `let second = secondImpure();` and keeps JavaScript's order.
+- Changes a user can see, to be listed in the report: vertex input member order follows destructuring order (the pipeline descriptor follows the shader), and catch-all binding numbers follow the new order of first use in four cases.
+- This tool should have had these rules from the start. The plan said "an equivalence check instead of byte equality" and five tasks each wrote their own classification script before one task put the rules into the tool.
