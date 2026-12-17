@@ -10,6 +10,7 @@ const portable = [
   'annotation',
   'array-constructor',
   'integer-return',
+  'materialization',
   'workgroup-size',
   'default-case',
   'empty-statement',
@@ -86,6 +87,104 @@ function discardedCall(n: Node) {
   n.children = [call];
 }
 
+// WGSL §§6.1, 8, 17.1. The target must be known independently of the
+// operand. In particular a return type cannot decide the precision of a
+// binary expression, and two abstract operands cannot justify each other.
+function materialize(
+  nodes: Node[],
+  numbers: Map<Node, Numeric>,
+  infer: (n: Node) => Node | undefined,
+) {
+  function scalar(type?: Node) {
+    if (!type) return;
+    if (/^free:(i32|u32|f32)$/.test(type.tag)) return type.tag;
+    const suffix = /^free:vec[234]([iuf])$/.exec(type.tag)?.[1];
+    return suffix && 'free:' + suffix + '32';
+  }
+
+  function operand(arg: Node, target: string | undefined) {
+    if (!target || !/^free:(i32|u32|f32)$/.test(target)) return;
+    const value = ungroup(arg);
+    const literal = numbers.get(value);
+    if (literal?.type === 'AbstractInt' || literal?.type === 'AbstractFloat') {
+      let text = literal.exact;
+      if (target === 'free:f32') {
+        // Only exact binary32 values. A direct decimal f32 literal and a
+        // rounded AbstractFloat converted to f32 can round differently.
+        const [p, q = 1] = text.split('/').map(Number);
+        if (
+          p === undefined ||
+          !Number.isSafeInteger(p) ||
+          !Number.isSafeInteger(q) ||
+          (BigInt(q) & (BigInt(q) - 1n)) !== 0n ||
+          Math.fround(p / q) !== p / q
+        )
+          return;
+        text = String(p / q);
+      } else if (literal.type !== 'AbstractInt') return;
+      const spelling = text + target[5];
+      const typed = numeric(spelling);
+      if (
+        typed &&
+        (target !== 'free:f32' ||
+          typed.exact === (literal.type === 'AbstractInt' ? literal.exact + '/1' : literal.exact))
+      ) {
+        value.tag = 'literal:' + spelling;
+        numbers.set(value, typed);
+      }
+    } else if (value.target && target === 'free:f32' && infer(value)?.tag === 'AbstractFloat') {
+      const ref = { ...value };
+      value.tag = 'call';
+      delete value.target;
+      value.children = [synthetic(value, target), ref];
+    }
+  }
+
+  for (const n of nodes) {
+    const [a, b] = n.children;
+    if (n.tag === 'index' && b) operand(b, 'free:i32');
+    if (n.tag === 'fn' && typeOf(n)?.tag === 'free:f32') {
+      for (const stmt of walk(n)) {
+        if (stmt.tag !== 'statement:return' || !stmt.children[0]) continue;
+        const expr = ungroup(stmt.children[0]);
+        if (
+          expr.tag === 'unary:-' &&
+          expr.children[0] &&
+          numbers.has(expr.children[0]) &&
+          numbers.get(expr.children[0])?.exact !== '0'
+        ) {
+          operand(expr.children[0], 'free:f32');
+        } else operand(expr, 'free:f32');
+      }
+    }
+    if ((n.tag === 'let' || n.tag === 'var') && !child(n, 'annotation')) {
+      const init = child(n, 'init')?.children[0];
+      if (init && infer(init)?.tag === 'AbstractInt') operand(init, 'free:i32');
+    }
+    if (a && b && /^assign:[+*/%-]=$/.test(n.tag)) operand(b, scalar(infer(a)));
+    if (a && b && /^binary:(?:[+*/%-]|[<>]=?|==|!=)$/.test(n.tag)) {
+      const left = scalar(infer(a));
+      const right = scalar(infer(b));
+      operand(a, right);
+      operand(b, left);
+    }
+    if (n.tag !== 'call' || !a) continue;
+    const args = n.children.slice(1);
+    if (a.tag === 'generic' && a.children[0]?.tag === 'free:array') {
+      const element = a.children[1]?.children[0];
+      for (const arg of args) operand(arg, element?.tag);
+    } else if (/^free:vec[234][iuf]$/.test(a.tag)) {
+      for (const arg of args) operand(arg, scalar(a));
+    } else if (a.target?.tag === 'fn') {
+      const params = a.target.children.filter((c) => c.tag === 'param');
+      for (const [i, arg] of args.entries()) {
+        const param = params[i];
+        if (param) operand(arg, typeOf(param)?.tag);
+      }
+    }
+  }
+}
+
 // Operates on a freshly parsed and bound graph. Record boundaries, including
 // directive records, are public. Never combine or discard them.
 export function normalize(m: Module, rules: Rules, records = false) {
@@ -127,6 +226,7 @@ export function normalize(m: Module, rules: Rules, records = false) {
     for (const d of m.declarations) expandAliases(d, expanded);
   }
   if (rules.has('shorthand')) for (const n of nodes) shorthand(n);
+  if (rules.has('materialization')) materialize(nodes, numbers, typing(nodes, numbers).infer);
   const { initializer, element } = typing(nodes, numbers);
   for (const n of nodes) {
     if (rules.has('integer-return') && n.tag === 'fn') {
