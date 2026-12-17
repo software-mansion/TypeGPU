@@ -169,5 +169,5 @@ export function typing(nodes: Node[], numbers: Map<Node, Numeric>) {
     }
   }
 
-  return { initializer, element, infer };
+  return { initializer, element, infer, declaration };
 }
