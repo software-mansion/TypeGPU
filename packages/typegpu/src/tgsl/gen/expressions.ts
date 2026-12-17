@@ -523,14 +523,6 @@ export function index(g: Generator, node: tinyest.IndexAccess): Value {
 // #region Literals of arrays and objects
 
 /**
- * The expected type of the expression being generated. A list of types (`ctx.expectedType` allows
- * one) can't be told apart from a tuple node by shape, and nothing sets one, so it's ignored.
- */
-function expectedType(ctx: ResolutionCtx): ir.TypeNode | undefined {
-  return ctx.expectedType as ir.TypeNode | undefined;
-}
-
-/**
  * Whether `node` is a reference to memory that holds an object in JavaScript (anything but a
  * scalar). Such a value can't be used where JavaScript would share the object but WGSL copies it.
  */
@@ -553,7 +545,7 @@ export function isArrayExpression(node: tinyest.Expression): node is tinyest.Arr
  */
 export function arrayLiteral(g: Generator, node: tinyest.ArrayExpression, copied = false): Value {
   const ctx = g.ctx;
-  const expected = expectedType(ctx);
+  const expected = ctx.expectedType;
   const valueNodes = node[1];
   if (expected === undefined || !typing.isArray(expected)) {
     return arrayOfValues(
@@ -646,7 +638,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
     ? node[1]
     : Object.entries(node[1]).map(([key, value]) => [key, value, false] as const);
 
-  const expected = expectedType(ctx);
+  const expected = ctx.expectedType;
   const struct = expected !== undefined ? typing.structOf(expected) : undefined;
   if (!struct) {
     throw new WgslTypeError(

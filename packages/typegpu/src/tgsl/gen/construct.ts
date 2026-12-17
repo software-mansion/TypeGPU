@@ -52,7 +52,7 @@ function constructMatrix(type: ir.MatrixTypeNode, columns: readonly unknown[][])
 export function constructKnown(
   ctx: ResolutionCtx,
   value: unknown,
-  type: ir.TypeNode | undefined = ctx.expectedType as ir.TypeNode | undefined,
+  type: ir.TypeNode | undefined = ctx.expectedType,
 ): ir.ExprNode | undefined {
   const own = getOwnSnippet(value);
   if (own !== undefined) {
