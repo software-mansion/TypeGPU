@@ -230,7 +230,7 @@ export const neg = dualImpl({
 });
 
 // The lowering splats a scalar count after it is converted to u32.
-function shiftSignature(lhs: TypeNode, rhs: TypeNode) {
+function shiftSignature(lhs: TypeNode, rhs: TypeNode): typing.Signature {
   const match = typing.bitShiftSignature(lhs, rhs);
   return typing.isVector(rhs)
     ? match
