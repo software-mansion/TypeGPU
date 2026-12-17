@@ -842,7 +842,7 @@ export function binarySignature(
   if (c === undefined) {
     throw new SignatureError('operands must have the same type');
   }
-  const shape = lv ? lhs : rv ? (rhs as VectorTypeNode) : undefined;
+  const shape = lv ? lhs : rv ? rhs : undefined;
   const t = shape ? withComponent(shape, c) : c;
   const argTypes = [lv ? t : c, rv ? t : c];
   if (arithmetic) {
@@ -966,7 +966,7 @@ export function constructorSignature(target: TypeNode, args: readonly TypeNode[]
     });
     return { argTypes, returnType: target };
   }
-  const array = target as ArrayTypeNode;
+  const array = target;
   const element = array[1];
   const inferred = concretize(element) !== element;
   if (args.length === 0) {

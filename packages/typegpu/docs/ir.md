@@ -116,7 +116,16 @@ The IR describes what the code means, never how it was spelled. If a node had tw
 
 Every expression is `[kind, type, ...operands]`, so `typeOf(expr) === expr[1]` holds for all of them, references included. The type is never left to inference: `vec2(1, 2)` is `[constructKind, [vec2Kind, abstractInt], [...]]`. To make that possible, vector and matrix types always carry a component type, which can be abstract. There's no vector or matrix node without one.
 
-Type equality (`typesEqual` in `typing.ts`) is structural, except that structs are nominal (node identity), external names compare by identifier, and an array count that is an expression is the same only as the same node: two `array<f32, n>` with one override `n` are one type, `array<f32, n * 2>` written twice is two.
+Type equality (`typesEqual` in `typing.ts`) is structural, except that structs are nominal (node identity), intrinsic structs compare by their spec name, and external names by identifier. Array counts follow WGSL's array type equality: counts known at shader creation compare by value (`array<f32, 4>`, `array<f32, 4u>` and `array<f32, 2 + 2>` are one type), an override count is the same only as the same override (two `array<f32, n>` are one type), and any other override-expression makes a new type wherever it's written (`array<f32, n * 2>` written twice is two types, even when the nodes share the count expression). One array node is always equal to itself.
+
+### Type rules
+
+`typing.ts` has two layers, and one doesn't call into the other's conversions:
+
+- The WGSL rules say what type WGSL gives an expression, or that it's ill-typed: `typesEqual`, `autoConversion` (WGSL's feasible automatic conversions, the same as `conversion(src, dest, false)`), `concretize`, `isConstructible`, `constantInt`, `evaluationStage`, `unarySignature`, `binarySignature`, `constructorSignature` and the access queries. The validator and the parser use only these.
+- The TypeGPU calls say which conversions TypeGPU inserts that the user didn't write (scalar casts, references, implicit pointers, struct casts, splatted shift amounts): `conversion(src, dest, true)`, `bestConversion`, `unify`, `addSignature` and the other operator and std families, `castConstructorSignature`. The generator uses these. The operator and constructor ones end by passing their argument types through the WGSL rule, so what they return is well-typed WGSL.
+
+Some WGSL rules depend on when a value is known: an abstract left side of `<<` stays abstract only in a const-expression, and a const declaration needs a const-expression. `evaluationStage` gives the stage from the IR alone (literals and `const` references at shader creation, overrides at pipeline creation, everything else at runtime). Raw code and external values with a concrete type can't be told apart, so they are `STAGE_UNKNOWN`, and rules that depend on the stage accept both readings.
 
 Operands are evaluated in tuple order, which is left to right. A generator that needs a different order (e.g. a struct built from a JS object whose keys aren't in member order, where the arguments have side effects) hoists the operands into `let`s first. Every target then gets the right order without doing anything.
 
@@ -163,11 +172,21 @@ Facts that belong to one resolve are never written into nodes. Declarations are 
 
 ### The kind table
 
-`meta.ts` describes every kind with one character per tuple position: `_` for data, lowercase for one child (`t` type, `e` expression, `s` statement, `b` block, ...), uppercase for a list of children. On top of it, `forEachChild` visits children in tuple order, `mapChildren` replaces them copy-on-write (returning the same node when nothing changed), and `assertValidNode` / `assertValidModule` check shapes, child categories and data for tests and DEV.
+`meta.ts` describes every kind with one character per tuple position: `_` for data, lowercase for one child (`t` type, `e` expression, `s` statement, `b` block, ...), uppercase for a list of children. On top of it, `forEachChild` visits children in tuple order, `mapChildren` replaces them copy-on-write (returning the same node when nothing changed), and `assertValidNode` / `assertValidModule` check IR for tests and DEV.
 
 The table is typed as `Record<Kind, string>`, where `Kind` is derived from the numeric exports of `index.ts`. A new kind without an entry is a type error, and a test checks the same at runtime. Walkers only look at the case of a character and at four special ones (`_`, `v`, `R` raw parts, `M` struct members), so most of the table is there for the validator.
 
-Nothing on the resolve path imports `meta.ts` yet. The flattener walks with `forEachChild`, so the table will be on that path once `tgpu.resolve` flattens IR. A walker costs about 2 kB minified (0.9 kB brotli), the validator about 7.6 kB (2.7 kB brotli).
+Nothing on the resolve path imports `meta.ts` yet. The flattener walks with `forEachChild`, so the table will be on that path once `tgpu.resolve` flattens IR. A walker costs about 2 kB minified (0.8 kB brotli).
+
+### Validation
+
+`assertValidNode` is the cheap check, and it works on any node: kinds, slot categories, required children, holes in lists, data (operators, literal ranges, address spaces and the access modes each one allows, texel formats, interpolation, member names), cycles, generation-only nodes, and the rules one node can check alone (one `default` per switch, the statements a `for` header takes, `break if` last in `continuing`, one stage per function, a runtime-sized array only as the last member). It doesn't look at scope or types, since a node can be checked before the declarations it refers to exist.
+
+`assertValidModule` checks a finished module on top of that: every local and parameter is used inside its function, after its declaration and in its block, and declared once. The type at index 1 of every operator, constructor, access and call is what the WGSL rules give. Initializers, assignments, arguments and returns convert to their destination. The left side of an assignment is a writable reference, `&` doesn't take a vector component, and const-expressions are where WGSL needs them. `break`, `continue`, `break if` and `return` are only where WGSL allows them. Module rules: bindings have a non-negative integer index, resources have both `@group` and `@binding`, address spaces fit their types (override-sized arrays only in workgroup memory), entry points have a valid `@workgroup_size`, and diagnostic directives don't conflict. It walks without recursion across declarations, so a long chain of calls doesn't overflow the stack.
+
+It doesn't check what the IR can't tell: the result types of builtin function calls (the IR has no table of builtin overloads), anything in raw code or behind external names, the value of a `const_assert`, and the behavior and uniformity analyses (that a function with a return type returns on every path, that `discard` is only reached from a fragment shader).
+
+Nothing on a production path calls either function. `package.json` has `"sideEffects": false` and every top-level value in the validator is a literal or marked pure, so a bundle with only `forEachChild` and `mapChildren` doesn't contain any of it (checked with esbuild and rolldown). `assertValidModule` is about 35 kB minified (11 kB brotli) with the type rules and the WGSL word lists it uses, `assertValidNode` alone about 13 kB (4.5 kB brotli).
 
 ### Source references live in a side table
 

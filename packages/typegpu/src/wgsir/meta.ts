@@ -502,12 +502,11 @@ function checkData(node: readonly unknown[]): string | undefined {
         ? undefined
         : 'expected a severity and a rule name';
     case ir.interpolateKind: {
-      const [, type, sampling] = node;
-      if (!interpolationTypes.has(type as string)) return `invalid interpolation type ${type}`;
+      const [, type, sampling] = node as readonly [number, string, string | undefined];
+      if (!interpolationTypes.has(type)) return `invalid interpolation type ${type}`;
       if (sampling === undefined) return undefined;
-      if (!interpolationSamplings.has(sampling as string)) {
-        return `invalid interpolation sampling ${String(sampling)}`;
-      }
+      if (!interpolationSamplings.has(sampling))
+        return `invalid interpolation sampling ${sampling}`;
       return (type === 'flat') === (sampling === 'first' || sampling === 'either')
         ? undefined
         : `${type} interpolation can't be sampled at ${sampling}`;
@@ -863,7 +862,7 @@ function show(t: ir.TypeNode): string {
 }
 
 function labelOf(decl: readonly unknown[]): string {
-  const hint = decl[0] === ir.structKind ? decl[1] : decl[2];
+  const hint = (decl[0] === ir.structKind ? decl[1] : decl[2]) as string | undefined;
   const kinds: Record<number, string> = {
     [ir.fnKind]: 'fn',
     [ir.rawDeclKind]: 'raw',
@@ -874,7 +873,7 @@ function labelOf(decl: readonly unknown[]): string {
     [ir.globalConstKind]: 'const',
     [ir.constAssertKind]: 'const_assert',
   };
-  return `${kinds[decl[0] as number] ?? 'declaration'} '${String(hint ?? '<unnamed>')}'`;
+  return `${kinds[decl[0] as number] ?? 'declaration'} '${hint ?? '<unnamed>'}'`;
 }
 
 function signatureOf(path: string, rule: () => typing.Signature): typing.Signature {
@@ -1170,7 +1169,7 @@ function checkLocal(decl: ir.LocalDecl, ctx: Context, path: string): void {
   }
   checkTypeExprs(type, ctx, path);
   if (kind === ir.constKind) {
-    expectStage(`${path}[3]`, init as ir.ExprNode, typing.STAGE_CONST, 'the initializer');
+    expectStage(`${path}[3]`, init, typing.STAGE_CONST, 'the initializer');
   } else if (typing.concretize(type) !== type) {
     fail(path, `a ${kind === ir.letKind ? 'let' : 'var'} can't have an abstract type`);
   }
@@ -1415,7 +1414,7 @@ function checkFunction(fn: ir.FnDecl, path: string): void {
     | undefined;
   if (size !== undefined) {
     const types = new Set<ir.TypeNode>();
-    for (const value of size.slice(1) as ir.AttributeValue[]) {
+    for (const value of size.slice(1)) {
       const constant = typing.constantInt(value);
       if (constant !== undefined && constant < 1)
         fail(`${path}[5]`, 'a workgroup size is at least 1');
