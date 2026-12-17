@@ -18,6 +18,8 @@ import {
   argumentType,
   callTyped,
   convertNode,
+  diagnosticType,
+  warnConversions,
   knownValue,
   MissingCpuImplError,
   type TypedCallee,
@@ -356,7 +358,7 @@ export function logical(g: Generator, node: tinyest.LogicalExpression): Value {
     if (isUntyped(rhs)) {
       unknownOperand('Right', node[3], op);
     }
-    return toBool ? convertNode(ctx, ctx.toNode(rhs), ir.bool) : rhs;
+    return toBool ? convertNode(ctx, ctx.toNode(rhs), ir.bool, true, false, node[3]) : rhs;
   }
 
   const rhs = g.withoutHoisting(() => g.expression(node[3]));
@@ -563,7 +565,7 @@ export function arrayLiteral(g: Generator, node: tinyest.ArrayExpression, copied
   const elements = g.ordered(valueNodes, (value) => g.typedExpression(value, expected[1]));
   if (elements.length !== expected[2]) {
     throw new WgslTypeError(
-      `Cannot create value of type '${ctx.gen.describe(expected)}' from an array of length: ${elements.length}`,
+      `Cannot create value of type '${diagnosticType(expected)}' from an array of length: ${elements.length}`,
     );
   }
   return copied ? [ir.constructKind, expected, elements] : checkedArray(ctx, expected[1], elements);
@@ -578,18 +580,23 @@ function arrayOfValues(
   if (values.length === 0) {
     throw new WgslTypeError('Cannot infer the type of an empty array literal.');
   }
-  const nodes = values.map((value) => ctx.toNode(value));
-  const unified = typing.unify(nodes.map((n) => argumentType(ctx, n)));
-  if (!unified) {
+  const nodes = values.some((value) => isBox(value) && typeof value.value === 'string')
+    ? []
+    : values.map((value) => ctx.toNode(value));
+  const common = typing.bestConversion(nodes.map((n) => argumentType(ctx, n)));
+  if (!common) {
     throw new WgslTypeError(
       `Values '${stringifyNode(node)}' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema`,
     );
   }
-  const elementType = typing.concretize(unified[0] as ir.TypeNode);
+  const elementType = typing.concretize(common.targetType);
+  if (DEV && common.hasImplicitConversions) {
+    warnConversions(ctx, nodes, elementType, node[1]);
+  }
   return checkedArray(
     ctx,
     elementType,
-    nodes.map((n) => convertNode(ctx, n, elementType)),
+    nodes.map((n) => convertNode(ctx, n, elementType, !common.hasImplicitConversions)),
   );
 }
 
@@ -679,7 +686,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
       if (DEV && !isBox(value) && mayHaveSideEffects(value)) {
         logger.warn(
           'suspicious',
-          `Object property '${stringifyObjectProperty(property)}' in '${stringifyNode(node)}' does not exist on type '${struct[1] ?? '<unnamed>'}'.\nThe generated shader will omit it, so its runtime side effects will not occur.`,
+          `Object property '${stringifyObjectProperty(property)}' in '${stringifyNode(node)}' does not exist on type '${diagnosticType(struct)}'.\nThe generated shader will omit it, so its runtime side effects will not occur.`,
         );
       }
       continue;
@@ -694,7 +701,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
   for (const name of memberNames) {
     if (!entries.has(name)) {
       throw new WgslTypeError(
-        `Missing property ${name} in object literal for struct ${ctx.gen.describe(struct)}`,
+        `Missing property ${name} in object literal for struct ${diagnosticType(struct)}`,
       );
     }
   }
@@ -716,7 +723,7 @@ export function conditional(g: Generator, node: tinyest.ConditionalExpression): 
   if (knownTest) {
     return knownTest.value ? g.expression(node[2]) : g.expression(node[3]);
   }
-  const condition = convertNode(ctx, ctx.toNode(test), ir.bool);
+  const condition = convertNode(ctx, ctx.toNode(test), ir.bool, true, false, node[1]);
   const consequent = g.withoutHoisting(() => g.expression(node[2]));
   const alternative = g.withoutHoisting(() => g.expression(node[3]));
   const invalid = () =>

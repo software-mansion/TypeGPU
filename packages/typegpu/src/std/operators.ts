@@ -28,6 +28,7 @@ import {
   isInteger32VecInstance,
   isUint32VecInstance,
 } from '../data/wgslTypes.ts';
+import { typeName } from '../tgsl/gen/typeName.ts';
 import { WgslTypeError } from '../errors.ts';
 
 type NumVec = AnyNumericVecInstance;
@@ -223,7 +224,16 @@ function cpuNeg(value: NumVec | number): NumVec | number {
 export const neg = dualImpl({
   name: 'neg',
   arity: 1,
-  signature: (arg) => typing.unarySignature('-', arg),
+  signature: (arg) => {
+    try {
+      return typing.unarySignature('-', arg);
+    } catch (error) {
+      if (!(error instanceof typing.SignatureError)) throw error;
+      throw new WgslTypeError(
+        `Unsupported signature. Unary operator - cannot be applied to argument of kind '${typeName(arg)}'.`,
+      );
+    }
+  },
   normalImpl: cpuNeg,
   codegenImpl: prefix('-'),
   sideEffects: false,

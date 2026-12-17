@@ -109,7 +109,7 @@ export class Generator {
     const prev = ctx.expectedType;
     ctx.expectedType = type;
     try {
-      return calls.convert(this, this.expression(node), type);
+      return calls.convert(this, this.expression(node), type, node);
     } finally {
       ctx.expectedType = prev;
     }

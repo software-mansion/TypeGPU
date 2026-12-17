@@ -1,3 +1,4 @@
+import type * as tinyest from 'tinyest';
 import { copyOf } from '../../tgsl/gen/construct.ts';
 import { typeName } from '../../tgsl/gen/typeName.ts';
 import * as ir from '../../wgsir/index.ts';
@@ -226,6 +227,29 @@ export function defaultInitializer(ctx: ResolutionCtx, node: ir.ExprNode): ir.Ex
     : node;
 }
 
+export function diagnosticType(type: ir.TypeNode): string {
+  if (typing.isStruct(type)) return `struct:${type[1] ?? '<unnamed>'}`;
+  if (typing.isArray(type) && typeof type[2] === 'number') {
+    return `arrayOf(${diagnosticType(type[1])}, ${type[2]})`;
+  }
+  return typeName(type);
+}
+
+export function warnConversions(
+  ctx: ResolutionCtx,
+  nodes: readonly ir.ExprNode[],
+  target: ir.TypeNode,
+  sources: readonly (tinyest.Expression | undefined)[],
+): void {
+  const values = nodes.map(
+    (node, i) => `  ${ctx.gen.describe(node, sources[i])}: ${diagnosticType(node[1])}`,
+  );
+  logger.warn(
+    'implicit-conversion',
+    `Implicit conversions from [\n${values.join(',\n')}\n] to ${typeName(target)} are supported, but not recommended.\nConsider using explicit conversions instead.`,
+  );
+}
+
 /**
  * `node` converted to `target` by WGSL's rules plus the implicit conversions TypeGPU inserts
  * (scalar casts, taking a reference, reading an implicit pointer). Abstract literals are retyped
@@ -237,13 +261,14 @@ export function convertNode(
   target: ir.TypeNode,
   warn = true,
   explicit = false,
+  source?: tinyest.Expression,
 ): ir.ExprNode {
   const src = node[1];
   if (src === target) {
     return node;
   }
   if (typing.isPtr(src) && !typing.isPtr(target) && ctx.fn && ctx.fn.flags(node) & IMPLICIT_PTR) {
-    return convertNode(ctx, [ir.unaryKind, src[2], '*', node], target, warn, explicit);
+    return convertNode(ctx, [ir.unaryKind, src[2], '*', node], target, warn, explicit, source);
   }
   const conv = typing.conversion(src, target, true);
   if (conv === typing.NO_CONVERSION) {
@@ -252,7 +277,7 @@ export function convertNode(
       return [ir.constructKind, target, [node]];
     }
     throw new WgslTypeError(
-      `Cannot convert a value of type ${typeName(src)} to ${typeName(target)}`,
+      `Cannot convert '${ctx.gen.describe(node, source)}' of type '${diagnosticType(src)}' to any of the target types: [${typeName(target)}]`,
     );
   }
   switch (typing.actionOf(conv)) {
@@ -273,10 +298,7 @@ export function convertNode(
         return castStruct(ctx, node, src, castTo);
       }
       if (DEV && warn && typing.actionOf(conv) === typing.ACTION_CAST) {
-        logger.warn(
-          'implicit-conversion',
-          `Implicit conversion from ${typeName(src)} to ${typeName(castTo)}. Consider using an explicit conversion.`,
-        );
+        warnConversions(ctx, [node], castTo, [source]);
       }
       if (node[0] === ir.literalKind) {
         const value = castLiteral(node[2], castTo);

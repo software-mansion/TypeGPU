@@ -235,7 +235,7 @@ export function returnValue(
     value = convertNode(ctx, value, typing.derefType(value[1]));
   }
   if (declared !== undefined) {
-    value = convertNode(ctx, value, declared);
+    value = convertNode(ctx, value, declared, true, false, valueNode);
   }
 
   const type = value[1];

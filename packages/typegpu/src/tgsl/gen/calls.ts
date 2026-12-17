@@ -88,7 +88,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
       const known = knownAsArgument(ctx, value, argType);
       // A struct or array schema converts its argument (a cast between structs), and an error in
       // that conversion is the caller's
-      return schema && !isBox(known) ? convertNode(ctx, known, argType) : known;
+      return schema && !isBox(known) ? convertNode(ctx, known, argType, true, false, arg) : known;
     } finally {
       ctx.expectedType = prev;
     }
@@ -184,6 +184,14 @@ export function callValue(
 }
 
 /** A value converted to `type`. Conversion rules live in the choke point (`convertNode`). */
-export function convert(g: Generator, value: Value, type: ir.TypeNode): ir.ExprNode {
-  return convertNode(g.ctx, g.ctx.toNode(value), type);
+export function convert(
+  g: Generator,
+  value: Value,
+  type: ir.TypeNode,
+  source: tinyest.Expression,
+): ir.ExprNode {
+  if (isBox(value) && value.value === null) {
+    throw new WgslTypeError(`'null' is not resolvable. 'null' is only allowed in comptime checks.`);
+  }
+  return convertNode(g.ctx, g.ctx.toNode(value), type, true, false, source);
 }
