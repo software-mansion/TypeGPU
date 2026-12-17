@@ -384,6 +384,15 @@
       section.legacy .step h4 {
         margin-top: 0;
       }
+
+      .tiles.six .tile:last-child {
+        grid-column: auto;
+      }
+      @media (min-width: 44rem) {
+        .tiles.six {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
     </style>
   </head>
   <body>
@@ -432,8 +441,9 @@
             (f68ea99c7) and with the first run (<code>ir-linker</code>, 23b827333) · 2026-12-17
           </div>
         </header>
+
         <h2 id="verdict">Verdict</h2>
-        <div class="tiles">
+        <div class="tiles six">
           <div class="tile">
             <div class="k">Baseline shaders unexplained</div>
             <div class="v good">0 of 3,298</div>
