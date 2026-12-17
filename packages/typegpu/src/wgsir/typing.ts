@@ -16,6 +16,12 @@ import {
   f32,
   i32,
   intrinsicTypeKind,
+  memberKind,
+  swizzleKind,
+  indexKind,
+  unaryKind,
+  globalVarKind,
+  type ExprNode,
   mat2x2Kind,
   mat4x4Kind,
   ptrKind,
@@ -512,6 +518,17 @@ export function concretize(t: TypeNode): TypeNode {
       ? withComponent(t as VectorTypeNode, c === abstractInt ? i32 : f32)
       : t;
   }
+  if (t[0] === intrinsicTypeKind && isStruct(t[1]) && t[1][1]?.endsWith('_abstract')) {
+    const [, name, fields] = t[1];
+    return [
+      intrinsicTypeKind,
+      [
+        structKind,
+        name.slice(0, -8) + 'f32',
+        fields.map(([field, type, attrs]) => [field, concretize(type), attrs]),
+      ],
+    ];
+  }
   if (t[0] === arrayKind) {
     const element = concretize(t[1]);
     return element === t[1] ? t : [arrayKind, element, t[2]];
@@ -958,3 +975,36 @@ export function isWritablePtr(t: PtrTypeNode): boolean {
 }
 
 // #endregion
+
+/** Inference for WGSL constructors without an explicit template list. */
+export function commonType(args: readonly TypeNode[]): TypeNode {
+  const match = findBest(args, uniqueTypes(args), false, 0);
+  if (!match) throw new SignatureError('expected a common type');
+  return match.targetType;
+}
+
+export function commonBasis(args: readonly TypeNode[], floating = false): Component {
+  const component = commonType(args.map(primitiveOf));
+  if (!isScalar(component)) throw new SignatureError('expected numeric or boolean components');
+  return floating && component === abstractInt ? abstractFloat : component;
+}
+
+export function defaultAccess(space: AddressSpace): AccessMode {
+  return space === 'function' || space === 'workgroup' || space === 'private'
+    ? 'read_write'
+    : 'read';
+}
+
+/** Follow a chain of accesses back to the variable or pointer that owns the storage. */
+export function addressOf(expr: ExprNode): PtrTypeNode {
+  let root = expr;
+  while (root[0] === memberKind || root[0] === swizzleKind || root[0] === indexKind) {
+    root = root[2];
+    if (isPtr(root[1])) return pointerTo(expr[1], root[1][1], root[1][3]);
+  }
+  if (root[0] === unaryKind && root[2] === '*' && isPtr(root[3][1]))
+    return pointerTo(expr[1], root[3][1][1], root[3][1][3]);
+  if (root[0] === globalVarKind)
+    return pointerTo(expr[1], root[5], root[6] ?? defaultAccess(root[5]));
+  return pointerTo(expr[1], 'function', 'read_write');
+}
