@@ -9,12 +9,12 @@ This file is the design brief for step 5 of the plan (the generator on the IR). 
 | Piece | Where | Report |
 | --- | --- | --- |
 | IR spec: 106 kinds, kind table, `forEachChild`, `mapChildren`, validator | `packages/typegpu/src/wgsir/index.ts`, `meta.ts`, `source.ts`, `entryIo.ts`, `docs/ir.md` | `S/spec/REPORT.md` |
-| Type rules on nodes | `packages/typegpu/src/wgsir/typing.ts` | `S/typing/REPORT.md`, `S/typing-final/REPORT.md` |
-| Flattener: shared pass (discovery, names, order, transaction) and WGSL printer | `packages/typegpu/src/wgsir/flatten/` | `S/flatten/REPORT.md` |
+| Type rules on nodes | `packages/typegpu/src/wgsir/typing.ts`, `typeNodes.ts` (shared vector and matrix nodes, open structs), `layout.ts` | `S/typing/REPORT.md`, `S/typing-final/REPORT.md` |
+| Flattener: shared pass (discovery, names, order, transaction), WGSL printer, `Target` | `packages/typegpu/src/wgsir/flatten/` (`shared.ts`, `state.ts`, `wgsl.ts`, `children.ts`) | `S/flatten/REPORT.md` |
 | Tokenizer and front end for user WGSL (`rawSource`) | `packages/typegpu/src/wgsir/tokenize.ts`, `core/resolve/rawSource.ts`, `externals.ts` | `S/raw/REPORT.md`, `S/raw-reconcile/REPORT.md` |
 | Std as data: descriptors, signature families, one emitter | `packages/typegpu/src/std/*`, `std/signatures.ts`, `core/function/dualImpl.ts`, `callArguments.ts`, `tgsl/stdLowering.ts` | `S/std/REPORT.md` |
 | Linker on the string generator, namespaces removed | `core/resolve/link.ts`, `linkCapture.ts`, `bindingTable.ts`; contract tests `tests/link.test.ts`, `link.review.test.ts` | `S/linker/REPORT.md` |
-| Acceptance: corpus of old output, `wgsl-equiv`, v1's regression tests with a findings checklist | `packages/typegpu-testing-utility/wgsl-equiv`, `S/corpus-2/base` | `S/corpus/REPORT.md`, `S/corpus-2/REPORT.md`, `S/tests/REPORT.md`, `S/tests/CHECKLIST.md`, `S/tests-linker/REPORT.md` |
+| Acceptance: corpus of old output, `wgsl-equiv`, v1's regression tests with a findings checklist | `packages/typegpu-testing-utility/wgsl-equiv`; the baseline to compare against is `S/corpus-3/base` (captured on the last commit of the string generator, `f68ea99c7`) | `S/corpus/REPORT.md`, `S/corpus-2/REPORT.md`, `S/tests/REPORT.md`, `S/tests/CHECKLIST.md`, `S/tests-linker/REPORT.md` |
 | v1's generator, for reference only | `S/ref/packages/typegpu/src/tgsl/`, `resolutionCtx.ts`, `core/resolve/` | `S/ref/packages/typegpu/docs/ir-port.md` |
 
 Research that decides the shape of the generator: `S/builders/REPORT.md` (how nodes are built), `S/typing-inventory/REPORT.md` (what stays on JavaScript objects; read "Boundary for v2" and "Identity compatibility"), `S/visitors/REPORT.md` (walks and rewrites).

@@ -89,3 +89,29 @@ Started when the spec landed. The parser waits for the tokenizer, the typing mod
 - **Namespace tests moved to the linker** (`reports/tests-linker.md`), merged. Five defects of the string generator show through the linker and are pinned as expected failures: vertex cache ignores varying locations, a helper described without a root loses logging, a compact raw header is compared with a name token, a cached specialization hides recursion, a live linker retains a shell-less closure. v1 fixed the first, second and fourth through cache keys and recorded effects. They are targets for the generator port.
 - **Hurdle: three tasks in parallel on one area.** The ported tests, the linker and the raw front end were written at the same time and each was green on its own. Merged, about 20 raw-WGSL tests disagree: some were expected failures that now pass, some pin quirks of the old scanners that the front end changes on purpose, and the linker still scans text itself. A fourth task reconciles them. Tests that pin behaviour should not be ported in parallel with the task that changes that behaviour.
 - The decisions for the generator are written down before it starts: `generator-decisions.md`. Each one names the measurement or finding it comes from.
+
+## End of the string-generator phase
+
+Steps 1, 6 and 7 are done on the old generator, and steps 3 and 4 exist beside it, unused. The suite on `ir-v2` at `f68ea99c7`: 4,654 passed, 15 expected failures, 2 skipped, 1 todo.
+
+- **Raw front end reconciled** (`reports/raw-reconcile.md`), merged. All 20 disagreeing tests settled, 10 more of v1's regressions pass outright, expected failures 40 to 15. The linker's own text scanner and directive detector are deleted. The compact-header defect found through the linker is fixed. It was asked to trim the front end and added about 250 B brotli instead.
+- **Corpus for the port** (`reports/corpus-2.md`), merged. Linker records and outputs are captured, hooks sit on public entry points, the mocked device and the WebGL upload, and a mode continues past failed shader assertions. The baseline for the generator port is captured on `f68ea99c7`: 3,298 entries (2,727 WGSL, 571 GLSL; 819 linker records, 116 linker outputs). Naga rejects 563 WGSL entries of the old generator: 387 partial, 22 unsupported, 154 other.
+- **Typing module on the final spec** (`reports/typing-final.md`), merged. Three modules: rules, shared vector and matrix nodes, layout off the resolve path. Follows WGSL; the old loose rule is one named predicate. Two more defects of the old rules: matrix products with mismatched dimensions accepted (84 cases), arrays of different structs converting into each other. The rules are 3.3 kB brotli; about 5.2 kB minified of schema rules should leave when the generator switches.
+- **Step 4, flattener** (`reports/flatten.md`), merged. 20,000 random modules through Naga. Shared pass 3.1 kB brotli, WGSL printer 5.6 kB. One printer rule that neither the plan nor the spec had: `f(a < b, c > d)` reads as a template list. Four Naga bugs found and avoided.
+  - Hurdle: the random-module generator is 1,584 lines, larger than the printer, because WGSL's constant-expression rules make "well typed" hard to generate.
+  - Hurdle: a lint autofix changed a random comparator's `sort` to `toSorted` and 1,250 of 2,000 seeds printed something else.
+- **Size checkpoint** (`size-checkpoints.md`). Default resolve against the start of the run: +1,548 B brotli on esbuild, +2,013 on Rolldown. Nearly all of it is the raw front end; std as data gave back about 0.6 kB on esbuild. All exports +6.2 to +6.6 kB, the linker.
+
+What this phase shows against v1, before any generator work:
+
+- v1 wrote the linker last, after five review rounds on shared namespaces. Here the linker contract, with every rule v1 learned from review, passed on the old generator on the first day, and namespaces are deleted.
+- v1's raw WGSL handling was rewritten in every review round. Here it was replaced once, on the old generator, with a differential generator of 12,000 cases written at the same time.
+- v1 found 65 defects by review after the port. Here 100 of its regression tests and a 65-row checklist existed before the generator was touched, and 85 of the 100 already pass.
+- v1 used byte-identical snapshots as its acceptance test and paid with formatting flags. Here the acceptance test is a corpus of 3,298 captured shaders and an independent equivalence checker, both proven on the old generator.
+
+## Wave 4
+
+| Task | Model | Branch |
+| --- | --- | --- |
+| Step 5a: generator contract on the IR, one vertical slice, work packages | Opus | `ir-v2-contract` |
+| Step 3b: WGSL parser, `lowerRaw`, round trip over the corpus, fuzzing | GPT | `ir-v2-parser` |

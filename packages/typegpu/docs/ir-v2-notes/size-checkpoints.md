@@ -1,0 +1,8 @@
+# Size checkpoints of the v2 run
+
+Minified / brotli bytes. Method: `bundle-size.mjs` in this folder (production browser ESM, tree shaking, esbuild 0.25.12 and Rolldown 1.0.0-beta.45, brotli quality 11, three identical repeats).
+
+| Checkpoint | Commit | esbuild resolve | Rolldown resolve | esbuild data | Rolldown data | esbuild all | Rolldown all |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Base: spec merged, string generator | `5e8bcafb6` | 309,208 / 74,062 | 178,526 / 44,018 | 61,195 / 15,876 | 58,839 / 14,838 | 341,329 / 80,572 | 336,859 / 77,546 |
+| End of the string-generator phase: linker, namespaces removed, std as data, raw front end | `9953161ec` | 304,192 / 75,610 | 180,589 / 46,031 | 60,619 / 15,957 | 58,222 / 14,968 | 346,976 / 87,151 | 342,267 / 83,748 |
