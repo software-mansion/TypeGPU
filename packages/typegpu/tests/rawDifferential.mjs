@@ -93,6 +93,7 @@ function sample(i) {
       'loop',
       'partial',
       'minified',
+      'nested constructor',
     )
   ) {
     case 'minified':
@@ -141,6 +142,19 @@ function sample(i) {
       );
     case 'namespace':
       return scalar('namespace', `{ return ns . inner${gap}. ${key}; }`, `{ return ${n}; }`);
+    case 'nested constructor':
+      return {
+        category: 'nested constructor',
+        source: `(${param}:u32) -> Pair {return outer;}`,
+        expected: struct + `fn ${fn}(${arg}) -> Real {return Real${gap}(${param}+${n});}`,
+        run({ tgpu, d }) {
+          const T = d.struct({ x: d.u32 }).$name('Real');
+          const snippet = tgpu['~unstable'].rawCodeSnippet;
+          const inner = snippet(`Pair${gap}(${param}+${chain})`, T).$uses(base);
+          const outer = snippet('inner', T).$uses({ inner });
+          return tgpu.resolve([tgpu.fn([d.u32], T)(this.source).$name(fn).$uses({ outer })]);
+        },
+      };
     case 'snippet':
       return {
         category: 'control',

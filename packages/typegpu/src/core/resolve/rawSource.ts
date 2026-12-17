@@ -17,10 +17,12 @@ export interface RawReference {
   /** Original source, including trivia between namespace components. */
   text: string;
   ends: number[];
+  shadowed?: ReadonlySet<string>;
 }
 export type Parts = (string | RawReference)[];
 
 export const rawSnippet = Symbol('rawSnippet');
+export const rawDeclaration = Symbol('rawDeclaration');
 type RawToken = Token & { scope?: ExternalMap | undefined };
 type Inline = { [rawSnippet]?: () => { source: string; externals: ExternalMap } };
 
@@ -130,6 +132,7 @@ export function rawSource(
   externals: ExternalMap,
   shell?: RawShell,
   language: Language = 'wgsl',
+  inline = false,
 ) {
   const invalid = Object.keys(externals).find((key) => key.includes('.'));
   if (invalid) throw new Error(`External key '${invalid}' contains invalid character '.'`);
@@ -138,6 +141,9 @@ export function rawSource(
     : { tokens: [...tokenize(code)], source: code };
   const declared = new Set<string>();
   const used = new Set<string>();
+  // Inline snippets may acquire automatic type bindings from a caller. Keep the
+  // free token positions relative to their text part, independent of hole lengths.
+  const free: { part: number; offset: number; name: string }[] = [];
   const directives: string[] = [];
   let start = 0;
   let i = 0;
@@ -152,10 +158,19 @@ export function rawSource(
   }
 
   const signature = shell && readHeader(tokens, i);
+  const dependencies: Token[] = [];
+  if (signature) {
+    signature.args = signature.args.filter(({ identifier, type }) => {
+      const value = Object.getOwnPropertyDescriptor(externals, identifier.text)?.value;
+      if (type.length || !value?.[rawDeclaration]) return true;
+      dependencies.push(identifier);
+      return false;
+    });
+  }
   const automatic: ExternalMap =
     signature && shell ? aliases(signature, shell, externals) : Object.create(null);
 
-  function reference(list: RawToken[], index: number, compact: boolean) {
+  function reference(list: RawToken[], index: number, compact: boolean): RawReference | undefined {
     const first = list[index] as RawToken;
     const name = first.text;
     const map =
@@ -205,7 +220,7 @@ export function rawSource(
   }
 
   const header = signature && {
-    prefix: compact(tokens.slice(i, signature.begin)),
+    prefix: compact(tokens.slice(i, signature.begin).concat(dependencies)),
     args: signature.args.map((a) => ({
       identifier: a.identifier.text,
       attributes: a.attributes.map(compact),
@@ -223,6 +238,7 @@ export function rawSource(
 
   const parts: Parts = [];
   const scopes: Set<string>[] = [];
+  let shadowed: Set<string> | undefined;
   let params = new Set(header?.args.map((a) => a.identifier));
   const locals = new Set(params);
   let local: string | undefined;
@@ -236,16 +252,19 @@ export function rawSource(
     const prev = tokens[i - 1]?.text;
     const next = tokens[i + 1]?.text;
     if (word === '{') {
+      shadowed = undefined;
       scopes.push(params);
       params = new Set();
       parameterList = false;
       if (forLoop) loops.add(scopes.length);
       forLoop = false;
     } else if (word === '}') {
+      shadowed = undefined;
       if (loops.delete(scopes.length)) scopes.pop();
       scopes.pop();
       struct = false;
     } else if (word === ';' && local) {
+      shadowed = undefined;
       scopes.at(-1)?.add(local);
       local = undefined;
     } else if (
@@ -281,9 +300,21 @@ export function rawSource(
         const ref = reference(tokens, i, false);
         if (!ref) {
           used.add(word);
+          if (inline && !(next === '<' && builtins.has(word))) {
+            free.push({ part: parts.length, offset: token.start - start, name: word });
+          }
           continue;
         }
         if (token.start > start) parts.push(source.slice(start, token.start));
+        // A pasted snippet sees the bindings at this occurrence, including
+        // the outer binding in the initializer of a shadowing declaration.
+        if (locals.size) {
+          if (!shadowed) {
+            shadowed = new Set();
+            for (const scope of scopes) for (const name of scope) shadowed.add(name);
+          }
+          ref.shadowed = shadowed;
+        }
         parts.push(ref);
         start = token.start + ref.text.length;
         i += 2 * (ref.path.length - 1);
@@ -296,5 +327,5 @@ export function rawSource(
       if (typeof part !== 'string' && declared.has(part.path[0] as string)) parts[j] = part.text;
     }
   }
-  return { language, header, parts, directives, declared, locals, used, automatic };
+  return { language, header, parts, directives, declared, locals, used, automatic, free };
 }

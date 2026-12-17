@@ -172,3 +172,36 @@ it('preserves a gap between binary and unary minus when minifying', () => {
   const f = tgpu.fn([d.i32], d.i32)('(a){ return a - /* space */ -1; }');
   expect(tgpu.resolve([f], { unstable_minify: true })).toBe('fn f(a:i32)->i32{return a- -1;}');
 });
+
+it('binds only automatic header aliases in shared nested snippets, with fresh names per caller', () => {
+  const T = d.struct({ x: d.u32 }).$name('A');
+  const U = d.struct({ x: d.u32 }).$name('B');
+  const S = rawCodeSnippet('Alias(N)', T).$uses({ N: 1 });
+  const outer = rawCodeSnippet('/* Alias */ S', T).$uses({ S });
+  const a = tgpu.fn([], T)('()->Alias{return outer;}').$uses({ outer });
+  const b = tgpu.fn([], U)('()->Alias{return outer;}').$uses({ outer });
+  const code = tgpu.resolve([a, b]);
+  expect(code).toContain('fn a() -> A {return /* Alias */ A(1);}');
+  expect(code).toContain('fn b() -> B {return /* Alias */ B(1);}');
+});
+
+it('keeps literal aliases supplied by a snippet dependency out of caller scope', () => {
+  const T = d.struct({ x: d.u32 }).$name('Real');
+  const D = declare('alias Alias=vec2u;');
+  const S = rawCodeSnippet('D Alias(2,3).x', d.u32).$uses({ D });
+  const f = tgpu.fn([T], d.u32)('(p:Alias){return S+Alias(p.x).x;}').$uses({ S });
+  expect(tgpu.resolve([f])).toContain('return  Alias(2,3).x+Real(p.x).x;');
+});
+
+it('counts zero-width declaration references as dependencies in a parameter list', () => {
+  const D = declare('const k=1u;');
+  const f = tgpu.fn([], d.u32)('(D)->u32 D {return k;}').$uses({ D });
+  expect(tgpu.resolve([f])).toBe('const k=1u;\n\nfn f() -> u32 {return k;}');
+});
+
+it('binds snippet aliases using the lexical scope at each insertion', () => {
+  const T = d.struct({ x: d.u32 }).$name('Real');
+  const S = rawCodeSnippet('Alias', T);
+  const f = tgpu.fn([], T)('()->Alias{{let Alias=1u;_=S;}return S(2);}').$uses({ S });
+  expect(tgpu.resolve([f])).toContain('let Alias=1u;_=Alias;}return Real(2);');
+});

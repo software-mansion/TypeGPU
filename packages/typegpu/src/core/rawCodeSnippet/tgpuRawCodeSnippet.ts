@@ -111,10 +111,12 @@ class TgpuRawCodeSnippetImpl<TDataType extends BaseData> implements TgpuRawCodeS
           return `raw(${String(this.dataType)}): "${this.#expression}"`;
         },
         resolve(ctx) {
-          const { directives, body, used } = resolveRaw(
+          const { directives, body, free } = resolveRaw(
             ctx,
             this.#expression,
             this.#externals ?? {},
+            undefined,
+            true,
           );
           const replacedExpression = directives + body;
 
@@ -124,7 +126,7 @@ class TgpuRawCodeSnippetImpl<TDataType extends BaseData> implements TgpuRawCodeS
             this.origin,
             this.possibleSideEffects,
           );
-          snippetNames.set(result, used);
+          snippetNames.set(result, free);
           return result;
         },
       }),

@@ -41,26 +41,37 @@ export function mergeFunctionExternals(fnExternals: FnExternals): ExternalMap {
 }
 
 /** Free names travel with memoized inline snippets, never with independent declarations. */
-export const snippetNames = new WeakMap<object, Set<string>>();
+type FreeName = { offset: number; name: string };
+export const snippetNames = new WeakMap<object, FreeName[]>();
+export const declarationNames = new WeakMap<object, Set<string>>();
 
 export function resolveRaw(
   ctx: ResolutionCtx,
   code: string,
   externals: ExternalMap,
   shell?: RawShell,
+  inline = false,
 ) {
   const raw = rawSource(
     code,
     externals,
     shell,
     shell || ctx.gen.languageKey !== 'glsl' ? 'wgsl' : 'glsl',
+    inline,
   );
   for (const name of raw.declared) ctx.reserveIdentifier(name, 'global');
 
+  const free: FreeName[] = [];
+  const directives = raw.directives.join('');
   function render(parts: Parts) {
     let result = '';
-    for (const part of parts) {
+    let cursor = 0;
+    for (const [index, part] of parts.entries()) {
       if (typeof part === 'string') {
+        while (raw.free[cursor]?.part === index) {
+          const { offset, name } = raw.free[cursor++] as FreeName;
+          free.push({ offset: directives.length + result.length + offset, name });
+        }
         result += part;
         continue;
       }
@@ -73,9 +84,22 @@ export function resolveRaw(
             setName(value, path.slice(0, i + 1).join('_'));
           const resolved = ctx.resolve(value);
           if (value instanceof ResolvableString) raw.used.add(resolved.value);
-          const nested = snippetNames.get(resolved);
-          if (nested) for (const name of nested) raw.used.add(name);
-          result += resolved.value + text.slice(ends[i]);
+          const names = declarationNames.get(resolved);
+          if (names) for (const name of names) raw.declared.add(name);
+          let start = 0;
+          // The same cached snippet may be pasted into two signatures with
+          // different type aliases. Never match a generated name in its text.
+          for (const { offset, name } of snippetNames.get(resolved) ?? []) {
+            if (part.shadowed?.has(name)) continue;
+            raw.used.add(name);
+            if (inline) free.push({ offset: directives.length + result.length + offset, name });
+            const type = raw.automatic[name];
+            if (type) {
+              result += resolved.value.slice(start, offset) + ctx.resolve(type).value;
+              start = offset + name.length;
+            }
+          }
+          result += resolved.value.slice(start) + text.slice(ends[i]);
           break;
         }
         if (typeof value !== 'object' || value === null || i === path.length - 1) {
@@ -110,7 +134,9 @@ export function resolveRaw(
       signature,
       body: render(raw.parts),
       used: raw.used,
-      directives: raw.directives.join(''),
+      directives,
+      declared: raw.declared,
+      free: free.filter(({ name }) => !raw.declared.has(name)),
     };
   } finally {
     if (raw.locals.size) ctx.popBlockScope();

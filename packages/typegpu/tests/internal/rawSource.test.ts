@@ -35,7 +35,7 @@ it('collects module names, including forward references, without evaluating gett
     b: 5,
   });
   expect([...raw.declared]).toEqual(['A', 'S', 'v', 'n', 'k', 'f']);
-  expect(raw.parts.join('')).toBe(text);
+  expect(raw.parts.filter((part) => typeof part === 'string').join('')).toBe(text);
 });
 
 it('only recognizes complete leading directives in WGSL', () => {
