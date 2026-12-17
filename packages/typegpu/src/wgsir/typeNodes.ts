@@ -22,6 +22,7 @@ const matrices: MatrixTypeNode[] = [];
  * The one node of `vec{count}<component>`. Schemas and the generator both take vector nodes from
  * here, so equal vector types are identical nodes.
  */
+/*#__NO_SIDE_EFFECTS__*/
 export function vecOf(count: 2 | 3 | 4, component: VectorTypeNode[1]): VectorTypeNode {
   // abstractInt..bool are 7 contiguous kinds
   const key = (count - 2) * 8 + (component - abstractInt);
@@ -29,6 +30,7 @@ export function vecOf(count: 2 | 3 | 4, component: VectorTypeNode[1]): VectorTyp
 }
 
 /** The one node of `mat{columns}x{rows}<component>`, see `vecOf`. */
+/*#__NO_SIDE_EFFECTS__*/
 export function matOf(
   columns: 2 | 3 | 4,
   rows: 2 | 3 | 4,
