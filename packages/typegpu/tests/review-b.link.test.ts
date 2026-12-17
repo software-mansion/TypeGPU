@@ -88,7 +88,7 @@ it('adds the directives of a template to the header again on every describe', ()
 });
 
 it('reads private-use characters in user WGSL as its own tokens', () => {
-  const raw = tgpu.fn([], d.f32)`() -> f32 { /* 99 */ return 1.0; }`.$name('raw');
+  const raw = tgpu.fn([], d.f32)`() -> f32 { /* \uE00099\uE001 */ return 1.0; }`.$name('raw');
   const linker = unstable_linker();
   // Throws "Cannot read properties of undefined (reading 'kind')": there is no token 99. A
   // smaller index turns the comment into a name, and pulls that declaration and its layouts
