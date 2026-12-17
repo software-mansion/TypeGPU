@@ -89,6 +89,7 @@ export const bufferArrayView = createBufferViewFn(
  */
 export const bufferLength = dualImpl<(buffer: buffer) => number>({
   name: 'bufferLength',
+  arity: 1,
   normalImpl: 'bufferLength is not supported outside of CODEGEN mode.',
   signature: (buffer) => {
     assertBuffer('bufferLength', buffer);

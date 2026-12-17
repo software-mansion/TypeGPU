@@ -51,6 +51,7 @@ function indexedSubgroup<T extends IdentityNumOrVecWithIdx>(name: string, unsign
       return { argTypes: [value, id.targetType], returnType: value };
     },
     errorMessage,
+    2,
   );
 }
 

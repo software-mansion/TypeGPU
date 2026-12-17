@@ -17,9 +17,13 @@ export type Lowering = (
   returnType: ir.TypeNode,
 ) => ir.ExprNode;
 
+export type Arity = number | readonly [min: number, max: number];
+
 /** What the choke point needs to know about something callable with types. */
 export interface TypedCallee {
   readonly name: string | undefined;
+  /** Fixed or bounded number of arguments. Constructors validate their own overload shapes. */
+  readonly arity?: Arity | undefined;
   readonly signature: typing.Signature | ((...argTypes: ir.TypeNode[]) => typing.Signature);
   /** A WGSL builtin name, or a lowering for calls that need more than a name */
   readonly lower: string | Lowering;
@@ -46,6 +50,18 @@ export class MissingCpuImplError extends Error {
  * converts arguments on its own.
  */
 export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonly Value[]): Value {
+  const { arity } = callee;
+  if (arity !== undefined) {
+    const min = typeof arity === 'number' ? arity : arity[0];
+    const max = typeof arity === 'number' ? arity : arity[1];
+    if (args.length < min || args.length > max) {
+      const expected =
+        min === max ? min : max === Infinity ? `at least ${min}` : `${min} to ${max}`;
+      throw new WgslTypeError(
+        `${callee.name ?? 'Function'} expects ${expected} argument${min === 1 && (max === 1 || max === Infinity) ? '' : 's'}, got ${args.length}.`,
+      );
+    }
+  }
   if (callee.sideEffects && typeof callee.lower === 'string') {
     effectfulBuiltins.add(callee.lower);
   }
