@@ -488,3 +488,40 @@ Four tasks, one per area, each with the same brief (`reports/acceptance-brief.md
 - **One row is a defect of the old linker that the corpus had recorded as truth.** A vertex function shared by two pipelines whose fragments need different locations was reused, so the second pipeline read varyings from the wrong locations. The new linker generates it once per location assignment.
 - The task wrote a canonical rule for `&*p`, then found the same rule on another branch and reverted its own. The `SHARED:` convention worked on the second try.
 - For a person to decide: three error messages now describe the generated code where they used to quote the JavaScript source (`d.ref(myConst)` for `d.ref(myConst.$)`, `sin` for `Math.sin`), and a comptime callback inside a linker request that later fails runs once where it used to run twice.
+
+**`tests/tgsl`** (`reports/acceptance-tgsl.md`, Opus). 147 failing tests to 2, both numeric decisions of F5. 112 rows in ten classes.
+
+- 92 rows are declarations the old module contained and nothing reached. The task checked per test that the declaration that disappeared is not what the test is about.
+- **Error messages were the real work here.** Seven messages had become less specific than the old generator's, and a GPU callable's errors quoted the lowered argument where they used to quote the source. All restored: `d.ref(myConst.$)`, `d.ref(Math.sin)`, `d.i32(1)` and not `1i`. This also took back three messages the top-level task had accepted in their weaker form an hour earlier. Two tasks, two answers to "is a worse message acceptable". The brief said a less specific message is a defect. One task read it, one did not apply it.
+- Comptime callees get their arguments as JavaScript values again. Nothing in the corpus showed that. A test of an error message did.
+- Three tests compared old snippet objects. With `-u` they would have stored a dump of IR tuples as the expectation. They now compare readable facts.
+- Cosmetic changes a user will see: log helpers have other names, the `// unrolled iteration` comments are gone, a `console.log` that does nothing leaves no comment line.
+
+## The output is accepted
+
+All four areas merged at `ef7f7214c`. Two assertions about a conversion error then failed: one area had updated them to the lowered spelling (`'&packet'`) while another restored the source spelling (`'d.ref(packet.$)'`), which is what the old generator printed. Fixed by hand. Then the four numeric decisions of F5 went into a ledger of their own and their four snapshot files were updated, one per command.
+
+Final head of the acceptance, `ba707c886`:
+
+- **Suite, including the docs examples: 5,161 passed, 0 failed, 2 skipped, 1 todo.** `tsc` clean.
+- **Gate: exit 0.** Of the 3,298 entries of the old generator's corpus, 1,238 are identical, 900 equivalent, 416 equivalent under a named canonical rule, 744 accepted as decided changes in 37 classes, 0 unexplained. 301 entries are new tests.
+  - 499 of the 744 are GLSL (WebGL and Three), where bytes cannot match a new target and acceptance is compile, interface and tests.
+  - 100 are declarations nothing reached. 63 are `foo;` printed as `_ = foo;`.
+  - 4 change a number in the last bit, all four toward what a GPU computes.
+- **Naga:** no complete module of the baseline is newly rejected. 103 entries it rejected before are valid now. Entries it calls invalid: 154 before, 68 now, and the 7 new ones among them are test fixtures (an experimental buffer type Naga does not know, a helper that empties a function body, a raw snippet with a name left unbound on purpose).
+
+What the acceptance step found that nothing before it had: a view taken for a temporary, byte-buffer checks that were gone, comptime arguments, seven weaker messages, a reversed error. All five are behaviour the old generator had and no snapshot of shader text pinned. The corpus compares shaders. It cannot see an error that got worse or a check that disappeared. The tests that caught these were the old suite's own assertions, read one by one because the brief said a failing test is not fixed by `-u`.
+
+What it cost: four tasks in parallel and about as many messages back to me as the whole port. It is the step the first run did not have, and the first run shipped byte-identical output instead.
+
+## The repository's own gates
+
+"The suite is green" was the unit suite. The repository's `pnpm test` has more, and I ran them on the accepted head only now:
+
+- `ENABLE_ATTEST=1` unit run: passes.
+- `test:style`: 25 lint warnings against a limit of 0, in 15 files of the port.
+- `test:types`: one error, in the equivalence tool, from two acceptance tasks extending the same function.
+- `test:circular-deps`: 8 import cycles, all through the new generator (`tgsl/gen` against `core/function`, `core/resolve` and `tgsl/forOfUtils`).
+- **`TEST_BUILT=1`: 284 tests fail against the built package**, in 20 files. Functions are "not resolvable" and names fall back to `<unnamed>`.
+
+No task of the run was asked to run these. Every brief said `tsc`, the unit suite, and lint on touched files. The built run would have told us at the contract commit that something about the built package differs. A task has them now.
