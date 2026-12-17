@@ -6,7 +6,7 @@ import { $comptimeValueOf, $ownSnippet } from '../../shared/symbols.ts';
 import { numberLiteral, typedLiteral } from '../generationHelpers.ts';
 import { originOf } from './facts.ts';
 import { box, isBox, type Value } from './value.ts';
-import { convertNode } from '../../core/function/callArguments.ts';
+import { convertNode, diagnosticType } from '../../core/function/callArguments.ts';
 import { WgslTypeError } from '../../errors.ts';
 import { safeStringify } from '../../shared/stringify.ts';
 
@@ -101,7 +101,7 @@ export function constructKnown(
   if (typing.isArray(type) && Array.isArray(value)) {
     if (typeof type[2] === 'number' && type[2] !== value.length) {
       throw new WgslTypeError(
-        `Cannot create value of type '${ctx.gen.describe(type)}' from an array of length: ${value.length}`,
+        `Cannot create value of type '${diagnosticType(type)}' from an array of length: ${value.length}`,
       );
     }
     const args: ir.ExprNode[] = [];

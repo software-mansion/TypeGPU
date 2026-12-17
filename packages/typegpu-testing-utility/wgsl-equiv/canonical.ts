@@ -87,19 +87,29 @@ function discardedCall(n: Node) {
   n.children = [call];
 }
 
+function numericComponent(type?: Node) {
+  if (!type) return;
+  if (/^free:(i32|u32|f32)$/.test(type.tag)) return type.tag;
+  const suffix = /^free:vec[234]([iuf])$/.exec(type.tag)?.[1];
+  return suffix && 'free:' + suffix + '32';
+}
+
 // WGSL §§6.1, 8, 17.1. The target must be known independently of the
 // operand. In particular a return type cannot decide the precision of a
 // binary expression, and two abstract operands cannot justify each other.
 function materialize(
   nodes: Node[],
   numbers: Map<Node, Numeric>,
-  infer: (n: Node) => Node | undefined,
+  { infer, declaration }: ReturnType<typeof typing>,
 ) {
-  function scalar(type?: Node) {
-    if (!type) return;
-    if (/^free:(i32|u32|f32)$/.test(type.tag)) return type.tag;
-    const suffix = /^free:vec[234]([iuf])$/.exec(type.tag)?.[1];
-    return suffix && 'free:' + suffix + '32';
+  function namedConversion(value: Node, target: string) {
+    const source = infer(value)?.tag;
+    if (source === 'AbstractFloat' && target === 'free:f32') return true;
+    if (source !== 'AbstractInt' || target !== 'free:i32') return false;
+    const binding = declaration(value);
+    const init = binding && child(binding, 'init')?.children[0];
+    const literal = init && numbers.get(ungroup(init));
+    return literal?.type === 'AbstractInt' && numeric(literal.exact + 'i') !== undefined;
   }
 
   function operand(arg: Node, target: string | undefined) {
@@ -132,7 +142,7 @@ function materialize(
         value.tag = 'literal:' + spelling;
         numbers.set(value, typed);
       }
-    } else if (value.target && target === 'free:f32' && infer(value)?.tag === 'AbstractFloat') {
+    } else if (value.target && namedConversion(value, target)) {
       const ref = { ...value };
       value.tag = 'call';
       delete value.target;
@@ -161,10 +171,10 @@ function materialize(
       const init = child(n, 'init')?.children[0];
       if (init && infer(init)?.tag === 'AbstractInt') operand(init, 'free:i32');
     }
-    if (a && b && /^assign:[+*/%-]=$/.test(n.tag)) operand(b, scalar(infer(a)));
+    if (a && b && /^assign:[+*/%-]=$/.test(n.tag)) operand(b, numericComponent(infer(a)));
     if (a && b && /^binary:(?:[+*/%-]|[<>]=?|==|!=)$/.test(n.tag)) {
-      const left = scalar(infer(a));
-      const right = scalar(infer(b));
+      const left = numericComponent(infer(a));
+      const right = numericComponent(infer(b));
       operand(a, right);
       operand(b, left);
     }
@@ -174,7 +184,7 @@ function materialize(
       const element = a.children[1]?.children[0];
       for (const arg of args) operand(arg, element?.tag);
     } else if (/^free:vec[234][iuf]$/.test(a.tag)) {
-      for (const arg of args) operand(arg, scalar(a));
+      for (const arg of args) operand(arg, numericComponent(a));
     } else if (a.target?.tag === 'fn') {
       const params = a.target.children.filter((c) => c.tag === 'param');
       for (const [i, arg] of args.entries()) {
@@ -226,7 +236,7 @@ export function normalize(m: Module, rules: Rules, records = false) {
     for (const d of m.declarations) expandAliases(d, expanded);
   }
   if (rules.has('shorthand')) for (const n of nodes) shorthand(n);
-  if (rules.has('materialization')) materialize(nodes, numbers, typing(nodes, numbers).infer);
+  if (rules.has('materialization')) materialize(nodes, numbers, typing(nodes, numbers));
   const { initializer, element } = typing(nodes, numbers);
   for (const n of nodes) {
     if (rules.has('integer-return') && n.tag === 'fn') {

@@ -102,3 +102,38 @@ it('compares scalar literals in the selected precision', () => {
   const equal = tgpu.fn([], d.bool)(() => d.f32(16777216) === 16777217);
   expect(tgpu.resolve([equal])).toContain('return true;');
 });
+
+it('keeps the common numeric type when a known index elides an array', () => {
+  const scale = tgpu.fn(
+    [],
+    d.f32,
+  )(() => {
+    'use gpu';
+    const value = ([d.f32(2), 16777217] as const)[1];
+    return value - 16777216;
+  });
+  expect(tgpu.resolve([scale])).toContain('const value = 16777217f;');
+});
+
+it('converts an out-of-range abstract integer before an inferred i32 return or local', () => {
+  const large = () => {
+    'use gpu';
+    return 12e10;
+  };
+  const local = () => {
+    'use gpu';
+    const amount = 12e10;
+    let x = amount;
+    x += 1;
+    return x;
+  };
+  const shader = tgpu.resolve([large, local]);
+  const wrapped = d.i32(12e10);
+  expect(shader).toContain(`return ${wrapped}i;`);
+  expect(shader).toContain(`var x = ${wrapped}i;`);
+});
+
+it('rounds each f16 sum before widening it to f32', () => {
+  const sum = tgpu.fn([], d.f32)(() => d.f16(1.1) + d.f16(2.2) + d.f16(3.3));
+  expect(tgpu.resolve([sum], { enableExtensions: ['f16'] })).toContain('return 6.6015625f;');
+});

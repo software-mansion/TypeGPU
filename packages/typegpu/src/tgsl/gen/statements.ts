@@ -10,11 +10,15 @@ import { getOwnSnippet } from '../../types.ts';
 import { isCopy } from './construct.ts';
 import { RefOperator } from '../../data/ref.ts';
 import { TgpuDeclareImpl } from '../../core/declare/tgpuDeclare.ts';
-import { argumentType, convertNode, knownValue } from '../../core/function/callArguments.ts';
+import {
+  argumentType,
+  convertNode,
+  defaultInitializer,
+  knownValue,
+} from '../../core/function/callArguments.ts';
 import { forOfStatement as forOf } from '../forOfUtils.ts';
 import { ALIAS, type FnScope, IMPLICIT_PTR, MUTATED, OWNS_COPY, originOf } from './facts.ts';
 import { returnValue } from './functions.ts';
-import { convert } from './calls.ts';
 import { typeName } from './typeName.ts';
 import type { Generator } from './generator.ts';
 import { isBox, type Value } from './value.ts';
@@ -327,7 +331,7 @@ function constLocal(
     decl = [ir.letKind, type, id, node];
     declOrigin = origin;
   } else if (typing.isScalar(type) || isValueOrigin(origin)) {
-    decl = [ir.letKind, typing.concretize(type), id, node];
+    decl = [ir.letKind, typing.concretize(type), id, defaultInitializer(g.ctx, node)];
   } else {
     // A reference: the local is an implicit pointer to it, so writes go through to the original
     const ptr = typing.addressOf(node);
@@ -387,7 +391,12 @@ function letLocal(
 -----`,
     );
   }
-  const decl: ir.LetDecl = [ir.letKind, typing.concretize(type), id, node];
+  const decl: ir.LetDecl = [
+    ir.letKind,
+    typing.concretize(type),
+    id,
+    defaultInitializer(g.ctx, node),
+  ];
   scope.setFlags(decl, flags);
   scope.setOrigin(decl, 'local-def');
   scope.define(id, decl);
@@ -636,11 +645,7 @@ export function returnStatement(g: Generator, node: tinyest.Return, out: ir.Stmt
 }
 
 export function ifStatement(g: Generator, node: tinyest.If, out: ir.StmtNode[]): void {
-  const value = g.expression(node[1]);
-  if (isBox(value) && value.value === null) {
-    throw new WgslTypeError(`'null' is not resolvable. 'null' is only allowed in comptime checks.`);
-  }
-  const condition = convert(g, value, ir.bool);
+  const condition = g.typedExpression(node[1], ir.bool);
   const alt = node[3];
   if (condition[0] === ir.literalKind) {
     // Known at generation time, only the branch taken is generated

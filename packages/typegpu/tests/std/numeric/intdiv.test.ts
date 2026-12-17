@@ -57,19 +57,31 @@ test('intdiv with u32 mixed with i32', () => {
     [
       [
         "⚠️ [implicit-conversion] ",
-        "Implicit conversion from u32 to i32. Consider using an explicit conversion.",
+        "Implicit conversions from [
+      101u: u32
+    ] to i32 are supported, but not recommended.
+    Consider using explicit conversions instead.",
       ],
       [
         "⚠️ [implicit-conversion] ",
-        "Implicit conversion from u32 to i32. Consider using an explicit conversion.",
+        "Implicit conversions from [
+      5u: u32
+    ] to i32 are supported, but not recommended.
+    Consider using explicit conversions instead.",
       ],
       [
         "⚠️ [implicit-conversion] ",
-        "Implicit conversion from u32 to i32. Consider using an explicit conversion.",
+        "Implicit conversions from [
+      101u: u32
+    ] to i32 are supported, but not recommended.
+    Consider using explicit conversions instead.",
       ],
       [
         "⚠️ [implicit-conversion] ",
-        "Implicit conversion from u32 to i32. Consider using an explicit conversion.",
+        "Implicit conversions from [
+      5u: u32
+    ] to i32 are supported, but not recommended.
+    Consider using explicit conversions instead.",
       ],
     ]
   `);
@@ -93,7 +105,10 @@ test('intdiv coerces float arguments to integers', () => {
     [
       [
         "⚠️ [implicit-conversion] ",
-        "Implicit conversion from f32 to i32. Consider using an explicit conversion.",
+        "Implicit conversions from [
+      5.5f: f32
+    ] to i32 are supported, but not recommended.
+    Consider using explicit conversions instead.",
       ],
     ]
   `);

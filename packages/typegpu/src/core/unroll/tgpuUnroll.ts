@@ -90,7 +90,13 @@ export const unroll = (() => {
   setName(impl, 'unroll');
   impl.toString = () => 'unroll';
   impl[$internal] = true;
-  impl[$gpuCallable] = (_ctx, [value]) => box(new UnrollableIterable(value as Value));
+  impl[$gpuCallable] = (_ctx, args) => {
+    const [value] = args;
+    if (!value || args.length !== 1) {
+      throw new Error(`tgpu.unroll() expects exactly one argument, got ${args.length}`);
+    }
+    return box(new UnrollableIterable(value));
+  };
 
   return impl;
 })();
