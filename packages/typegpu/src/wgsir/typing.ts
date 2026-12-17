@@ -885,10 +885,13 @@ export function constructorSignature(target: TypeNode, args: readonly TypeNode[]
     if (target === abstractInt || target === abstractFloat) {
       invalid('an abstract scalar has no constructor');
     }
+    if (args.length === 1 && !isScalar(args[0] as TypeNode)) {
+      invalid('a scalar converts only from a scalar');
+    }
     return scalarConstructor(target, args);
   }
   if (isComposite(target)) {
-    return compositeConstructor(target as VectorTypeNode | MatrixTypeNode, args);
+    return compositeConstructor(target, args);
   }
   if (typeof target === 'object' && target[0] === externalNameKind) {
     return { argTypes: args.slice(), returnType: target };
@@ -1137,16 +1140,21 @@ export function castConstructorSignature(target: TypeNode, args: readonly TypeNo
     }
     casts = args.map(() => target[1]);
   } else if (isComposite(target)) {
-    return schemaSignature(target, args);
+    const sig = schemaSignature(target, args);
+    if (isAbstract(target)) {
+      if (!args.length) invalid('an abstract vector or matrix has no zero value');
+      const first = sig.argTypes[0];
+      if (args.length === 1 && first && isComposite(first) && first !== target) {
+        invalid('the argument infers another component type');
+      }
+    }
+    return sig;
   }
   return constructorSignature(target, casts);
 }
 
 function scalarConstructor(target: TypeNode, args: readonly TypeNode[]): Signature {
   if (args.length > 1) invalid('a scalar takes at most one argument');
-  if (args.length === 1 && !isScalar(args[0] as TypeNode)) {
-    invalid('a scalar converts only from a scalar');
-  }
   return { argTypes: args.slice(), returnType: target };
 }
 
@@ -1156,6 +1164,7 @@ function scalarConstructor(target: TypeNode, args: readonly TypeNode[]): Signatu
  * component type or check uncast components against it.
  */
 export function schemaSignature(target: TypeNode, args: readonly TypeNode[]): Signature {
+  // callSchema rejects a non-scalar argument with the schema diagnostic.
   if (isScalar(target)) return scalarConstructor(target, args);
   const shape = target as VectorTypeNode | MatrixTypeNode;
   const c = shape[1];
@@ -1169,16 +1178,12 @@ export function schemaSignature(target: TypeNode, args: readonly TypeNode[]): Si
   const n = args.length;
   const first = args[0];
   if (!first) {
-    if (isAbstract(shape)) invalid('an abstract vector or matrix has no zero value');
     return { argTypes: [], returnType: target };
   }
   if (n === 1 && typeof first === 'object' && first[0] === shape[0]) {
     // A same-shape conversion is itself the cast. Preserve its input type unless
     // WGSL would convert the component automatically.
     const converts = autoConversion(first, shape) !== NO_CONVERSION;
-    if (!converts && isAbstract(shape)) {
-      invalid('the argument infers another component type');
-    }
     return { argTypes: [converts ? shape : first], returnType: target };
   }
 

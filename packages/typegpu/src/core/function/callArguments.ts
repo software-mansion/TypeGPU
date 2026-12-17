@@ -55,7 +55,8 @@ export interface TypedCallee {
 const unknownOperand: ir.ExprNode = [ir.literalKind, ir.unknownType as never, 0];
 
 export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonly Value[]): Value {
-  const { arity } = callee;
+  const { arity, lower, name = 'Function' } = callee;
+  const construct = lower === ir.constructKind;
   if (arity !== undefined) {
     const min = typeof arity === 'number' ? arity : arity[0];
     const max = typeof arity === 'number' ? arity : arity[1];
@@ -63,12 +64,12 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
       const expected =
         min === max ? min : max === Infinity ? `at least ${min}` : `${min} to ${max}`;
       throw new WgslTypeError(
-        `${callee.name ?? 'Function'} expects ${expected} argument${min === 1 && (max === 1 || max === Infinity) ? '' : 's'}, got ${args.length}.`,
+        `${name} expects ${expected} argument${min === 1 && (max === 1 || max === Infinity) ? '' : 's'}, got ${args.length}.`,
       );
     }
   }
-  if (callee.sideEffects && typeof callee.lower === 'string') {
-    ctx.fn?.effectfulBuiltins.add(callee.lower);
+  if (callee.sideEffects && typeof lower === 'string') {
+    ctx.fn?.effectfulBuiltins.add(lower);
   }
 
   // A string has no shader representation. The signature names it as an unknown argument.
@@ -80,85 +81,79 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     typeof callee.signature === 'string'
       ? ctx.gen.signatureFamilies[callee.signature]
       : callee.signature;
-  const chosen =
+  let { argTypes, returnType } =
     typeof signature === 'function' ? signature(...operandTypes(ctx, converted)) : signature;
   const unknown = converted.indexOf(unknownOperand);
   if (unknown !== -1) ctx.toNode(args[unknown] as Value);
 
   for (let i = 0; i < converted.length; ++i) {
-    const target = chosen.argTypes[i];
+    const target = argTypes[i];
     if (target === undefined) {
-      throw new WgslTypeError(`${callee.name ?? 'Function'} called with too many arguments`);
+      throw new WgslTypeError(`${name} called with too many arguments`);
     }
     const node = converted[i] as ir.ExprNode;
     // A buffer parameter views the same memory. This is a layout check, not a pointer cast.
     if (
       typing.isPtr(target) &&
       typing.isPtr(node[1]) &&
-      target[3] === node[1][3] &&
       ctx.gen.bufferViewAccepts(node[1], target)
     ) {
       continue;
     }
     if (
       node[1] === ir.abstractInt &&
-      callee.lower !== ir.constructKind &&
+      !construct &&
       typeof signature === 'function' &&
       inferredFromPeer(ctx, node, target, converted, i)
     ) {
       continue;
     }
-    converted[i] = convertNode(
-      ctx,
-      node,
-      target,
-      !callee.ignoreImplicitCastWarning,
-      callee.lower === ir.constructKind,
-    );
+    converted[i] = convertNode(ctx, node, target, !callee.ignoreImplicitCastWarning, construct);
   }
 
-  const folded = foldOnCpu(ctx, callee, args, converted, chosen.returnType);
+  const folded = foldOnCpu(ctx, callee, args, converted, returnType);
   if (folded !== undefined) return folded;
 
-  let returnType = chosen.returnType;
-  if (callee.lower === ir.constructKind) {
+  if (construct) {
     const first = converted[0];
     const literal = first && checkMaterialization(first, returnType);
     if (literal) return convertNode(ctx, literal, returnType, false);
     // A copy of the same type needs no WGSL conversion. The binding owns the copy.
-    if (converted.length === 1 && first && first[1] === returnType) {
+    if (converted.length === 1 && first?.[1] === returnType) {
       return copyOf(ctx, first);
     }
     return [ir.constructKind, returnType, converted];
   }
   // A local const used to give a peer literal its default concrete type. The literal
   // fixes the overload in WGSL. Two names alone still compute at abstract precision.
-  if (
-    (typing.isAbstract(returnType) || returnType === ir.bool) &&
-    converted.some((arg) => arg[0] !== ir.literalKind && typing.isAbstract(arg[1])) &&
-    converted.some((arg) => arg[0] === ir.literalKind && typing.isAbstract(arg[1]))
-  ) {
-    for (let i = 0; i < converted.length; ++i) {
-      const arg = converted[i] as ir.ExprNode;
-      const target = typing.concretize(chosen.argTypes[i] as ir.TypeNode);
-      if (arg[0] === ir.literalKind || checkMaterialization(arg, target)) {
-        converted[i] = convertNode(ctx, arg, target);
-      }
+  if (typing.isAbstract(returnType) || returnType === ir.bool) {
+    let literal = false;
+    let expression = false;
+    let integers = converted.length > 0;
+    for (const arg of converted) {
+      if (arg[1] !== ir.abstractInt) integers = false;
+      if (!typing.isAbstract(arg[1])) continue;
+      if (arg[0] === ir.literalKind) literal = true;
+      else expression = true;
     }
-    returnType = typing.concretize(returnType);
+    if (literal && expression) {
+      for (let i = 0; i < converted.length; ++i) {
+        const arg = converted[i] as ir.ExprNode;
+        const target = typing.concretize(argTypes[i] as ir.TypeNode);
+        if (arg[0] === ir.literalKind || checkMaterialization(arg, target)) {
+          converted[i] = convertNode(ctx, arg, target);
+        }
+      }
+      returnType = typing.concretize(returnType);
+    } else if (returnType === ir.abstractFloat && integers) {
+      // A floating-point overload on integer names needs a float operand (notably for /).
+      converted[0] = convertNode(ctx, converted[0] as ir.ExprNode, ir.f32, false, true);
+      returnType = ir.f32;
+    }
   }
-  // A floating-point overload on integer names needs a float operand (notably for /).
-  if (
-    returnType === ir.abstractFloat &&
-    converted.length &&
-    converted.every((arg) => arg[1] === ir.abstractInt)
-  ) {
-    converted[0] = convertNode(ctx, converted[0] as ir.ExprNode, ir.f32, false, true);
-    returnType = ir.f32;
-  }
-  return typeof callee.lower === 'string'
-    ? [ir.builtinCallKind, returnType, callee.lower, converted]
-    : callee.lower(ctx, converted, returnType);
+  return typeof lower === 'string'
+    ? [ir.builtinCallKind, returnType, lower, converted]
+    : lower(ctx, converted, returnType);
 }
 
 /** WGSL supplies the conversion without changing either operand's node type. */
@@ -186,7 +181,8 @@ function inferredFromPeer(
   if (node[0] === ir.constKind && ctx.fn?.recordedOrigin(node) === 'argument') return false;
   return (
     typing.isFloatScalar(target) &&
-    args.some((peer, i) => i !== index && typing.componentOf(peer[1]) === target) &&
+    // The operand itself is abstractInt and cannot match a floating target.
+    args.some((peer) => typing.componentOf(peer[1]) === target) &&
     !checkMaterialization(node, target)
   );
 }
@@ -195,7 +191,7 @@ function inferredFromPeer(
 export function argumentType(ctx: ResolutionCtx, node: ir.ExprNode): ir.TypeNode {
   const type = node[1];
   if (typing.isPtr(type) && ctx.fn && ctx.fn.flags(node) & IMPLICIT_PTR) {
-    return typing.derefType(type);
+    return type[2];
   }
   return type;
 }
@@ -367,59 +363,43 @@ export function convertNode(
   if (node[0] !== ir.literalKind || typing.isFloatScalar(target)) {
     node = checkMaterialization(node, target) ?? node;
   }
-  switch (typing.actionOf(conv)) {
-    case typing.ACTION_NONE:
-      if (node[0] === ir.literalKind) {
-        const value = typeof node[2] === 'bigint' ? Number(node[2]) : node[2];
-        return [ir.literalKind, target, value];
-      }
-      // Float destinations accept abstract floats directly. Integer names used
-      // as floats may still need a conversion, e.g. before a rotation uses sin.
-      return src === ir.abstractInt && !typing.isAbstract(target)
-        ? [ir.constructKind, target, [node]]
-        : node;
-    case typing.ACTION_ABSTRACT_CAST:
-    case typing.ACTION_CAST: {
-      const castTo = typing.castTarget(target);
-      if (typing.isStruct(src) && typing.isStruct(castTo)) {
-        return castStruct(ctx, node, src, castTo);
-      }
-      if (DEV && warn && typing.actionOf(conv) === typing.ACTION_CAST) {
-        warnConversions(ctx, [node], castTo, [source]);
-      }
-      if (node[0] === ir.literalKind) {
-        const value = castLiteral(
-          typeof node[2] === 'bigint' ? node[2] : literalValue(node),
-          castTo,
-        );
-        if (
-          DEV &&
-          warn &&
-          typing.actionOf(conv) === typing.ACTION_ABSTRACT_CAST &&
-          value !== node[2]
-        ) {
-          logger.warn(
-            'implicit-conversion',
-            `Implicit abstract conversion from ${node[2]}: abstractInt to ${typeName(castTo)} changes the value to ${value}. Use an explicit conversion if this behavior is intended.`,
-          );
-        }
-        return [ir.literalKind, castTo, value];
-      }
-      if (!explicit && typing.actionOf(conv) === typing.ACTION_ABSTRACT_CAST) {
-        // An abstract expression is a constant expression, which WGSL converts by itself
-        return node;
-      }
-      return [ir.constructKind, castTo, [node]];
-    }
-    case typing.ACTION_DEREF:
-      return [ir.unaryKind, typing.derefType(src), '*', node];
-    case typing.ACTION_REF:
-      // A local whose address is taken has to be a `var`
-      ctx.fn?.markWritten(node);
-      return [ir.unaryKind, target, '&', node];
-    default:
-      throw new Error(`Unknown conversion action ${typing.actionOf(conv)}`);
+  const action = typing.actionOf(conv);
+  if (action === typing.ACTION_REF) {
+    // A local whose address is taken has to be a `var`.
+    ctx.fn?.markWritten(node);
+    return [ir.unaryKind, target, '&', node];
   }
+  if (action === typing.ACTION_NONE) {
+    if (node[0] === ir.literalKind) {
+      return [ir.literalKind, target, typeof node[2] === 'bigint' ? Number(node[2]) : node[2]];
+    }
+    // WGSL accepts abstract floats directly. Integer names used as floats
+    // may still need a conversion, e.g. before a rotation uses sin.
+    if (src !== ir.abstractInt || typing.isAbstract(target)) return node;
+  } else if (action === typing.ACTION_ABSTRACT_CAST || action === typing.ACTION_CAST) {
+    target = typing.castTarget(target);
+    if (typing.isStruct(src) && typing.isStruct(target)) return castStruct(ctx, node, src, target);
+    if (DEV && warn && action === typing.ACTION_CAST) {
+      warnConversions(ctx, [node], target, [source]);
+    }
+    if (node[0] === ir.literalKind) {
+      const value = castLiteral(typeof node[2] === 'bigint' ? node[2] : literalValue(node), target);
+      if (DEV && warn && action === typing.ACTION_ABSTRACT_CAST && value !== node[2]) {
+        logger.warn(
+          'implicit-conversion',
+          `Implicit abstract conversion from ${node[2]}: abstractInt to ${typeName(target)} changes the value to ${value}. Use an explicit conversion if this behavior is intended.`,
+        );
+      }
+      return [ir.literalKind, target, value];
+    }
+    // WGSL converts an abstract constant expression by itself.
+    if (!explicit && action === typing.ACTION_ABSTRACT_CAST) return node;
+  } else if (action === typing.ACTION_DEREF) {
+    return [ir.unaryKind, typing.derefType(src), '*', node];
+  } else {
+    throw new Error(`Unknown conversion action ${action}`);
+  }
+  return [ir.constructKind, target, [node]];
 }
 
 function castStruct(

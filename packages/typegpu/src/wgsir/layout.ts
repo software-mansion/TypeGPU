@@ -1,7 +1,6 @@
 /**
- * Size and alignment of type nodes, per the WGSL spec. Not on the resolve path: CPU-side layout
- * stays on schemas, since loose schemas (`unstruct`, `disarray`) have the nodes of their WGSL
- * types but a packed layout.
+ * WGSL layout for buffer views and IR consumers. CPU layout stays on schemas,
+ * since loose schemas can have a different packed layout.
  */
 import {
   alignKind,
@@ -12,20 +11,20 @@ import {
   f16,
   f32,
   intrinsicTypeKind,
-  mat2x2Kind,
-  mat4x4Kind,
   sizeKind,
   structKind,
-  vec2Kind,
-  vec4Kind,
   type AttributeValue,
-  type MatrixTypeNode,
   type PtrTypeNode,
   type TypeNode,
-  type VectorTypeNode,
 } from './index.ts';
-import { vecOf } from './typeNodes.ts';
-import { constantInt } from './typing.ts';
+import {
+  componentCount,
+  constantInt,
+  isMatrix,
+  isVector,
+  matrixColumns,
+  matrixRows,
+} from './typing.ts';
 
 /** The number in an attribute or array count slot, when it's known at shader creation. */
 function constantOf(value: AttributeValue): number {
@@ -38,85 +37,56 @@ function constantOf(value: AttributeValue): number {
   return constant;
 }
 
-/** f32, i32, u32, f16 and bool (contiguous, see `index.ts`), the scalars with a layout. */
-function scalarSize(t: number): number {
-  if (t < f32 || t > bool) {
-    throw new Error(`No memory layout for type node ${t}`);
-  }
-  return t === f16 ? 2 : 4;
-}
-
-/** Alignment in bytes (`AlignOf`). Throws for types without a memory layout (handles, pointers, abstract types). */
+/** Alignment is known even if a count or @size is override-dependent. */
 export function alignOf(t: TypeNode): number {
-  if (typeof t === 'number') {
-    return scalarSize(t);
-  }
-  const kind = t[0];
-  if (kind >= vec2Kind && kind <= vec4Kind) {
-    const s = alignOf(t[1] as TypeNode);
-    return kind === vec2Kind ? 2 * s : 4 * s;
-  }
-  if (kind >= mat2x2Kind && kind <= mat4x4Kind) {
-    return alignOf(columnOf(t as MatrixTypeNode));
-  }
-  if (kind === arrayKind) return alignOf(t[1]);
-  if (kind === atomicKind) return typeof t[1] === 'number' ? 4 : 8;
-  if (kind === bufferKind) return 1;
-  if (kind === intrinsicTypeKind) return alignOf(t[1]);
-  if (kind === structKind) {
-    let align = 1;
-    for (const [, type, attributes] of t[2]) {
-      let memberAlign = alignOf(type);
-      for (const attr of attributes) {
-        if (typeof attr === 'object' && attr[0] === alignKind) memberAlign = constantOf(attr[1]);
-      }
-      if (memberAlign > align) align = memberAlign;
-    }
-    return align;
-  }
-  throw new Error(`No memory layout for type node ${JSON.stringify(t)}`);
+  return layout(t, false);
 }
 
-/**
- * Size in bytes (`SizeOf`). Runtime-sized arrays and buffers have a size of `NaN`. Throws for
- * types without a memory layout, and for override-sized arrays.
- */
+/** Size in bytes, NaN for runtime sizes. Throws for overrides and types without a layout. */
 export function sizeOf(t: TypeNode): number {
+  return layout(t, true);
+}
+
+function layout(t: TypeNode, size: boolean): number {
   if (typeof t === 'number') {
-    return scalarSize(t);
-  }
-  const kind = t[0];
-  if (kind >= vec2Kind && kind <= vec4Kind) {
-    return (kind - vec2Kind + 2) * sizeOf((t as VectorTypeNode)[1]);
-  }
-  if (kind >= mat2x2Kind && kind <= mat4x4Kind) {
-    const column = columnOf(t as MatrixTypeNode);
-    const columns = (((kind - mat2x2Kind) / 3) | 0) + 2;
-    return columns * roundUp(sizeOf(column), alignOf(column));
-  }
-  if (kind === arrayKind) {
-    const element = t[1];
-    const count = constantOf(t[2]);
-    return count === 0 ? Number.NaN : count * roundUp(sizeOf(element), alignOf(element));
-  }
-  if (kind === atomicKind) return typeof t[1] === 'number' ? 4 : 8;
-  if (kind === bufferKind) return t[1] === 0 ? Number.NaN : constantOf(t[1]);
-  if (kind === intrinsicTypeKind) return sizeOf(t[1]);
-  if (kind === structKind) {
-    let offset = 0;
-    let align = 1;
-    for (const [, type, attributes] of t[2]) {
-      let memberAlign = alignOf(type);
-      let memberSize = sizeOf(type);
-      for (const attr of attributes) {
-        if (typeof attr !== 'object') continue;
-        if (attr[0] === alignKind) memberAlign = constantOf(attr[1]);
-        else if (attr[0] === sizeKind) memberSize = constantOf(attr[1]);
+    if (t >= f32 && t <= bool) return t === f16 ? 2 : 4;
+  } else if (isVector(t) || isMatrix(t)) {
+    // The stride of a matrix column is its alignment. Only a three-lane
+    // vector has a size different from its alignment.
+    const matrix = isMatrix(t);
+    const lanes = matrix ? matrixRows(t) : componentCount(t);
+    const width = size && !matrix ? lanes : lanes === 2 ? 2 : 4;
+    return layout(t[1], size) * width * (size && matrix ? matrixColumns(t) : 1);
+  } else {
+    switch (t[0]) {
+      case atomicKind:
+        return typeof t[1] === 'number' ? 4 : 8;
+      case bufferKind:
+        return !size ? 1 : t[1] === 0 ? NaN : constantOf(t[1]);
+      case intrinsicTypeKind:
+        return layout(t[1], size);
+      case arrayKind: {
+        if (!size) return alignOf(t[1]);
+        const count = constantOf(t[2]);
+        return count === 0 ? NaN : count * roundUp(sizeOf(t[1]), alignOf(t[1]));
       }
-      offset = roundUp(offset, memberAlign) + memberSize;
-      if (memberAlign > align) align = memberAlign;
+      case structKind: {
+        let offset = 0;
+        let align = 1;
+        for (const [, type, attributes] of t[2]) {
+          let memberAlign = alignOf(type);
+          let memberSize = size ? sizeOf(type) : 0;
+          for (const attr of attributes) {
+            if (typeof attr !== 'object') continue;
+            if (attr[0] === alignKind) memberAlign = constantOf(attr[1]);
+            else if (size && attr[0] === sizeKind) memberSize = constantOf(attr[1]);
+          }
+          if (size) offset = roundUp(offset, memberAlign) + memberSize;
+          if (memberAlign > align) align = memberAlign;
+        }
+        return size ? roundUp(offset, align) : align;
+      }
     }
-    return roundUp(offset, align);
   }
   throw new Error(`No memory layout for type node ${JSON.stringify(t)}`);
 }
@@ -137,23 +107,14 @@ export function bufferViewAccepts(src: PtrTypeNode, dest: PtrTypeNode): boolean 
     return false;
   }
   const destSize = constantOf(destInner[1]);
-  const srcSize = byteSize(src[2]);
-  return destSize === 0 || (srcSize !== 0 && destSize <= srcSize);
-}
-
-/** Byte size, 0 for runtime-sized types and types without a layout. */
-function byteSize(t: TypeNode): number {
+  if (destSize === 0) return true;
   try {
-    const size = sizeOf(t);
-    return Number.isNaN(size) ? 0 : size;
+    const srcSize = sizeOf(src[2]);
+    return srcSize !== 0 && destSize <= srcSize;
   } catch {
-    return 0;
+    // Types without a known layout cannot provide a fixed number of bytes.
+    return false;
   }
-}
-
-function columnOf(t: MatrixTypeNode): VectorTypeNode {
-  // mat2x2Kind..mat4x4Kind are ordered by columns, then rows
-  return vecOf((((t[0] - mat2x2Kind) % 3) + 2) as 2 | 3 | 4, t[1]);
 }
 
 function roundUp(value: number, modulo: number): number {
