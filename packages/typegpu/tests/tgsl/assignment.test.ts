@@ -30,7 +30,10 @@ it('implicitly casts right-hand side, with a warning', () => {
     [
       [
         "⚠️ [implicit-conversion] ",
-        "Implicit conversion from f32 to i32. Consider using an explicit conversion.",
+        "Implicit conversions from [
+      arg: f32
+    ] to i32 are supported, but not recommended.
+    Consider using explicit conversions instead.",
       ],
     ]
   `);
