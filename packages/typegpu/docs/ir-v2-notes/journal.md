@@ -284,3 +284,29 @@ The three to fix first all come from decisions of this run:
 Also from the review: a process-wide set of builtin names in `tgsl/gen/facts.ts`, against "no state outside the context".
 
 A third fix task (F3, GPT) takes the F-numbered findings. F2 was told where the two lists overlap.
+
+## The GLSL target
+
+`gl` is merged (`reports/port-gen-gl.md`). All ten packages are in.
+
+- `@typegpu/gl` is a `Target`: four shared lowering passes under `wgsir/passes/` (a generic rewriter, entry-point IO, texture and sampler pairing, pointer removal; 681 lines together) and a GLSL printer on the shared flattening pass. No generator subclass. 189 tests pass, 14 files. None of the 13 files loaded at the start.
+- Checked with a real GLSL ES 3.00 compiler (ANGLE in a headless Chromium). The old corpus: 223 compile, 30 fail. The new: 246 compile, 23 fail. Every shader that compiled before still does. Naga cannot check this (its GLSL front end rejects `#version 300 es`).
+- A defect found by running a WGSL regression row through the GLSL target: an abstract array converted as a whole (`float b[2] = a;` over `int[2]`). Fixed.
+- **What the plan had wrong:**
+  - A copy-on-write pass must report its copies. The linker finds records by node identity and threw when a pass handed it copies.
+  - Raw WGSL under GLSL must be parsed, so the parser is in the GL bundle: about 6.2 kB brotli. "The parser is optional" holds for WGSL only.
+- **Size:** a GL app went from 77,370 to 97,388 B brotli on Rolldown. About half of the growth is the parser. The rest is a printer and passes replacing a subclass that reused the WGSL generator.
+- **Time:** resolve to GLSL ties with the old path within noise. The lowering is 3.6 ms of a 5.3 ms flatten for 300 functions, in several walks. Fusing three of them would save about 1.6 ms and was not done.
+- A JavaScript target started on a free slot, to test whether a second target reuses the first one's passes. WebAssembly is not planned in this run.
+
+## Review C2: resources, raw code, the linker, std lowerings
+
+Five defects, eight failing tests, merged (`reports/review-c2.md`). Three are regressions, one cosmetic, one inherited.
+
+- **Two numberings of one module.** The linker numbers what is reachable. A standalone resolve numbers every reported effect. A layout used only by code that was folded away takes a group number and the pipeline throws. The same root cause was already on the seam list from `gen-expr`. The effect table of decision 6 says what to replay, and says nothing about an effect of code that does not end up in the module.
+- **Reserving free names of raw code (decision 9) breaks snippets.** A raw snippet that spells a local of the calling function meant that local in the old generator. Now the local is renamed away from it and Naga rejects the output. The decision was written for raw functions and applied to raw expressions.
+- Extensions are enabled from use while `std.extensionEnabled` still answers false in the same resolve.
+- What held up: memo keys and effect replay, binding numbers in the linker, names, raw headers, the std lowerings. A linker fuzzer with injected failures made 454 requests and 1,367 Naga checks without a failure.
+- The count against review C1 (5 against 48) is partly scope: functions and control flow carry JavaScript semantics, resources mostly do not. It is also the area the first run had reviewed five times, and whose findings were tests before the port started.
+
+F2 takes the numbering (it had it already), a fourth fix task F4 (GPT) the rest.
