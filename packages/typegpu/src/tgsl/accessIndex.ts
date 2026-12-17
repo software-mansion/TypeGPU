@@ -6,6 +6,7 @@ import { argumentType, convertNode, knownValue } from '../core/function/callArgu
 import { getOwnSnippet, type ResolutionCtx } from '../types.ts';
 import { RefOperator } from '../data/ref.ts';
 import { accessProp, deref, knownComponent } from './accessProp.ts';
+import { originOf } from './gen/facts.ts';
 import { box, isBox, type Value } from './gen/value.ts';
 
 const indexTypes: readonly ir.TypeNode[] = [ir.u32, ir.i32];
@@ -83,6 +84,17 @@ export function accessIndex(ctx: ResolutionCtx, target: Value, index: Value): Va
   const node = type === target[1] ? target : deref(target);
 
   if (typing.isArray(type)) {
+    // Only an array of constants can drop its other elements
+    if (
+      node[0] === ir.constructKind &&
+      typeof knownIndex === 'number' &&
+      originOf(ctx.fn, node) === 'constant'
+    ) {
+      const element = node[2][knownIndex];
+      if (element !== undefined) {
+        return element;
+      }
+    }
     return [ir.indexKind, type[1], node, indexNode(ctx, index)];
   }
 
