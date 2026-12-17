@@ -129,3 +129,17 @@ it('evaluates the index of an unsigned shift assignment once', () => {
   expect(shader.match(/v\[index\(\)\]/g)).toHaveLength(1);
   expect(shader).toContain('v[index()] >>= 1u;');
 });
+
+it('materializes a named angle at f32 precision before the rotation uses it', () => {
+  const turn = tgpu.fn(
+    [d.mat4x4f],
+    d.mat4x4f,
+  )((m) => {
+    'use gpu';
+    const angle = 16777217;
+    return std.rotateZ4(m, angle);
+  });
+  const shader = tgpu.resolve([turn]);
+  expect(shader).toContain('sin(f32(angle))');
+  expect(shader).toContain('cos(f32(angle))');
+});
