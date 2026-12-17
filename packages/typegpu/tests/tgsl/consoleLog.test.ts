@@ -347,8 +347,8 @@ describe('WgslGenerator with console.log', () => {
     linker.describe([pipeline]);
     const result = linker.output([pipeline]);
 
-    expect(result.code).not.toContain('/* console.log() */');
     expect(result.logResources?.logIdToMeta.size).toBe(1);
+    expect(result.code).not.toContain('/* console.log() */');
   });
 
   it('Parses a single console.log in a compute pipeline', ({ root }) => {

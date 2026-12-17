@@ -127,7 +127,7 @@ describe('garbage collection', () => {
     expect(keptRefs.root?.deref()).toBe(kept);
   });
 
-  // The linker’s shell-less function cache holds a strong reference to the closure.
+  // The linker's shell-less function cache holds a strong reference to the closure.
   it.fails('collects shell-less functions described by a linker that outlives them', async () => {
     const linker = unstable_linker();
     const describeOne = () => {
@@ -141,9 +141,10 @@ describe('garbage collection', () => {
     };
 
     const refs = describeOne();
-    expect(await collect(refs)).toStrictEqual([]);
+    const alive = await collect(refs);
     // The committed layout must remain available to outputs even after the closure is gone.
     expect(linker.output(linker.records).usedBindGroupLayouts).toHaveLength(1);
+    expect(alive).toStrictEqual([]);
   });
 
   it.for(['a message', 'a message and a number'])(

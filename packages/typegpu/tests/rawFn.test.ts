@@ -637,7 +637,8 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
       const { code } = linker.output(roots);
       const expected = name === 'taken' ? 'Pair_1' : 'Pair';
       expect(code).toContain(`struct ${expected} {`);
-      expect(code).toMatch(/-> (Pair(?:_1)?)\s*\{\s*return \1\(2\.0\);/);
+      const signature = code.match(/-> (\w+)\s*\{\s*return (\w+)\(2\.0\);/);
+      expect(signature?.slice(1)).toEqual([expected, expected]);
     },
   );
 

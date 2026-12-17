@@ -5,6 +5,7 @@ import {
   type Configurable,
   type ResolvableObject,
   type TgpuFn,
+  type LinkOutput,
   type TgpuRoot,
   unstable_linker,
 } from 'typegpu';
@@ -474,119 +475,28 @@ describe('tgpu resolve - nesting', () => {
     `);
   });
 
-  it('declares a resource that the outer resolve has not reached yet in the nested resolve', () => {
-    const namespace = tgpu['~unstable'].namespace();
+  it('commits a constant first reached by a nested template only once', () => {
+    const linker = unstable_linker();
     const FLAG = tgpu.const(d.bool, false).$name('flag');
-
-    let nested = '';
-    const recordName = tgpu.comptime((resource: ResolvableObject) => {
-      nested = tgpu.resolve({ template: 'resource', externals: { resource }, names: namespace });
+    const recordName = tgpu.comptime(() => {
+      const nested = linker.describe([], { template: 'resource', externals: { resource: FLAG } });
+      expect(nested.tail).toBe('flag');
+      expect(nested.fresh.map((r) => r.name)).toEqual(['flag']);
     });
 
     function foo() {
       'use gpu';
-      recordName(FLAG);
+      recordName();
       return FLAG.$;
     }
 
-    const code = tgpu.resolve({ template: 'foo', externals: { foo }, names: namespace });
-    expect(nested).toMatchInlineSnapshot(`"const flag: bool = false;flag"`);
-    expect(code).toMatchInlineSnapshot(`
-      "fn foo() -> bool {
-        return flag;
-      }foo"
-    `);
+    const outer = linker.describe([foo]);
+    expect(outer.fresh.map((r) => r.name)).toEqual(['foo']);
+    expect(linker.output([foo]).declarations.map((r) => r.name)).toEqual(['flag', 'foo']);
   });
 
-  // The outer resolve owns resources it reached before the nested resolve.
-  it.fails('emits what the outer resolve has reached in the nested resolve, numbering bind groups per resolve', () => {
-    const A = tgpu.bindGroupLayout({ a: { uniform: d.u32 } });
-    const B = tgpu.bindGroupLayout({ b: { uniform: d.u32 } });
-    const readA = () => {
-      'use gpu';
-      return A.$.a;
-    };
-    const names = tgpu['~unstable'].namespace();
-
-    let nested = '';
-    const nest = tgpu.comptime(() => {
-      nested = tgpu.resolve([readA], { names });
-    });
-    const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
-      'use gpu';
-      const y = B.$.b + 1;
-      const z = readA();
-      nest();
-      const t = z + y;
-    });
-
-    const result = tgpu.resolveWithContext([main], { names });
-    // The nested resolve completes first and emits what it reaches, with its own group numbers
-    expect(nested).toBe(`@group(0) @binding(0) var<uniform> a: u32;
-
-fn readA() -> u32 {
-  return a;
-}`);
-    // The outer one leaves out what was emitted, but numbers its layouts by itself: A is reported
-    // at index 1 while the nested output declared it at 0, and joined, `a` and `b` collide on
-    // @group(0) @binding(0). Group numbers have to be owned by the namespace (pinned on first
-    // commit) for joined outputs to agree, see the prototype report.
-    expect(result.code).toBe(`@group(0) @binding(0) var<uniform> b: u32;
-
-@compute @workgroup_size(1) fn main() {
-  let y = (b + 1u);
-  let z = readA();
-  let t = (z + y);
-}`);
-    expect(result.usedBindGroupLayouts).toStrictEqual([B, A]);
-  });
-
-  // The outer resolve owns resources it reached before the nested resolve.
-  it.fails('emits what the outer resolve has reached in the nested resolve, with its own automatic bind group', ({
-    root,
-  }) => {
-    const first = root.createUniform(d.u32);
-    const second = root.createUniform(d.u32);
-    const readSecond = () => {
-      'use gpu';
-      return second.$;
-    };
-    const names = tgpu['~unstable'].namespace();
-
-    let nested: ReturnType<typeof tgpu.resolveWithContext> | undefined;
-    const nest = tgpu.comptime(() => {
-      nested = tgpu.resolveWithContext([readSecond], { names });
-    });
-    const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
-      'use gpu';
-      const y = first.$ + 1;
-      const z = readSecond();
-      nest();
-      const t = z + y;
-    });
-
-    const result = tgpu.resolveWithContext([main], { names });
-    expect(nested?.code).toBe(`@group(0) @binding(0) var<uniform> second: u32;
-
-fn readSecond() -> u32 {
-  return second;
-}`);
-    expect(nested?.declarations.map((d) => d.name)).toStrictEqual(['second', 'readSecond']);
-    // Joined, `first` and `second` collide on @group(0) @binding(0), and the outer catch-all
-    // group puts `second` at binding 1, where nothing declares it
-    expect(result.code).toBe(`@group(0) @binding(0) var<uniform> first: u32;
-
-@compute @workgroup_size(1) fn main() {
-  let y = (first + 1u);
-  let z = readSecond();
-  let t = (z + y);
-}`);
-    expect(Object.keys(result.catchall?.[1].layout.entries ?? {})).toStrictEqual(['0', '1']);
-  });
-
-  // The nested resolve returns only the name of the already reached helper.
-  it.fails('emits what a nested resolve refers to in the nested resolve, even if the outer resolve reached it', () => {
-    const names = tgpu['~unstable'].namespace();
+  it('includes a folded helper and its dependencies when a nested template names it', () => {
+    const linker = unstable_linker();
     const K = tgpu.const(d.f32, 2);
     const Pair = d.arrayOf(d.f32, 2);
     const pair = tgpu.fn(
@@ -597,42 +507,33 @@ fn readSecond() -> u32 {
       return Pair([K.$, 1]);
     });
 
-    let nested = '';
     const nameOfPair = tgpu.comptime(() => {
-      nested = tgpu.resolve({ template: 'pair', externals: { pair }, names });
+      const nested = linker.describe([], { template: 'pair', externals: { pair } });
+      expect(nested.tail).toBe('pair');
+      expect(linker.output(nested.roots).declarations.map((r) => r.name)).toEqual(['K', 'pair']);
       return 0;
     });
     const main = () => {
       'use gpu';
-      // The call is folded away
       const n = pair().length;
       return n + nameOfPair();
     };
 
-    const code = tgpu.resolve([main], { names });
-    expect(nested).toBe(`const K: f32 = 2f;
-
-fn pair() -> array<f32, 2> {
-  return array<f32, 2>(K, 1f);
-}pair`);
-    expect(code).toBe(`fn main() -> i32 {
-  const n = 2;
-  return (n + 0i);
-}`);
+    const { entry } = linker.describe([main]);
+    expect(entry?.code).not.toContain('pair()');
+    expect(linker.output([main]).declarations.map((r) => r.name)).toEqual(['K', 'pair', 'main']);
   });
 
-  // The outer and nested pipelines both allocate log ID 1.
-  it.fails('reuses the logs of a pipeline that a nested resolve generated first', ({ root }) => {
-    using _ = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const names = tgpu['~unstable'].namespace();
+  it('reuses the logs of a pipeline that a nested request generated first', ({ root }) => {
+    const linker = unstable_linker();
     const inner = tgpu.computeFn({ workgroupSize: [1] })(() => {
       'use gpu';
       console.log('inner');
     });
     const p = root.createComputePipeline({ compute: inner });
-    let first: ReturnType<typeof tgpu.resolveWithContext> | undefined;
+    let first: LinkOutput | undefined;
     const sub = tgpu.comptime(() => {
-      first = tgpu.resolveWithContext([p], { names });
+      first = linker.output(linker.describe([p]).roots);
     });
     const outer = tgpu.computeFn({ workgroupSize: [1] })(() => {
       'use gpu';
@@ -641,21 +542,23 @@ fn pair() -> array<f32, 2> {
     });
     const q = root.createComputePipeline({ compute: outer });
 
-    const mid = tgpu.resolveWithContext([q], { names });
-    const last = tgpu.resolveWithContext([p], { names });
-    expect([...(first?.logResources?.logIdToMeta.keys() ?? [])]).toStrictEqual([1]);
-    expect([...(mid.logResources?.logIdToMeta.keys() ?? [])]).toStrictEqual([2]);
-    expect(last.code).toBe('');
-    expect([...(last.logResources?.logIdToMeta.keys() ?? [])]).toStrictEqual([1]);
+    const combined = linker.output(linker.describe([q]).roots);
+    const replay = linker.describe([p]);
+    const last = linker.output(replay.roots);
+    expect([...(first?.logResources?.logIdToMeta.keys() ?? [])]).toEqual([1]);
+    expect([...(combined.logResources?.logIdToMeta.keys() ?? [])]).toEqual([1, 2]);
+    expect(replay.fresh).toEqual([]);
+    expect(last.code).toBe(first?.code);
+    expect(last.logResources?.logIdToMeta).toEqual(first?.logResources?.logIdToMeta);
+    expect(last.logResources?.dataBuffer).toBe(combined.logResources?.dataBuffer);
   });
 
-  // The second root gets no log metadata for the cached helper.
-  it.fails('reuses a lazy for another root when its nested resolve emitted a helper that logs', ({
+  it('rejects another root before replaying a lazy that described a logging pipeline', ({
     root,
     device,
   }) => {
     const otherRoot = tgpu.initFromDevice({ device });
-    const names = tgpu['~unstable'].namespace();
+    const linker = unstable_linker();
     const h = tgpu.fn(
       [],
       d.u32,
@@ -670,9 +573,8 @@ fn pair() -> array<f32, 2> {
         h();
       }),
     });
-    // The nested resolve shares the root of the first outer one, so it emits that one's `h`
     const x = tgpu.lazy(() => {
-      tgpu.resolve([inner], { names });
+      linker.describe([inner]);
       return 2;
     });
     const pipeline = (r: TgpuRoot) =>
@@ -682,21 +584,13 @@ fn pair() -> array<f32, 2> {
           const n = h() + x.$;
         }),
       });
-    const logIds = (r: TgpuRoot) => [
-      ...(tgpu.resolveWithContext([pipeline(r)], { names }).logResources?.logIdToMeta.keys() ?? []),
-    ];
-
-    const earlier = otherRoot.createComputePipeline({
-      compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
-        'use gpu';
-        console.log('earlier');
-      }),
-    });
-    tgpu.resolve([earlier], { names });
-
-    expect(logIds(root)).toStrictEqual([1]);
-    // Not the id of `h` in the first root, which the nested resolve emitted
-    expect(logIds(otherRoot)).toStrictEqual([2]);
+    const first = pipeline(root);
+    linker.describe([first]);
+    const logs = linker.output([first]).logResources;
+    expect([...(logs?.logIdToMeta.keys() ?? [])]).toEqual([1]);
+    expect(() => linker.describe([pipeline(otherRoot)])).toThrow(/one root/);
+    const retry = linker.describe([pipeline(root)]);
+    expect(linker.output(retry.roots).logResources?.logIdToMeta).toEqual(logs?.logIdToMeta);
   });
 });
 

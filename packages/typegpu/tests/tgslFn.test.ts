@@ -1073,8 +1073,7 @@ describe('tgsl fn when using plugin', () => {
     resolveSpecializations('step', 'baseFn');
   });
 
-  // The cached specialization masks recursion until the stack overflows.
-  it.fails('detects recursion through a specialization that only differs in a slot read later', () => {
+  it('detects recursion through a specialization that only differs in a slot read later', () => {
     const flag = tgpu.slot(false);
     const other = tgpu.slot(0);
     const rec: TgpuFn<() => d.I32> = tgpu.fn(
