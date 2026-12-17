@@ -5,7 +5,7 @@ import { deref } from '../accessProp.ts';
 import { RefOperator } from '../../data/ref.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { WgslTypeError } from '../../errors.ts';
-import { $internal, $ownSnippet, $providing } from '../../shared/symbols.ts';
+import { $internal, $ownSnippet, $providing, $resolve } from '../../shared/symbols.ts';
 import { forEachChild } from '../../wgsir/meta.ts';
 import { AutoStruct, ioAttributesOf } from '../../data/autoStruct.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
@@ -515,19 +515,23 @@ function missingInput(): undefined {
  * What the first parameter of an entry function stands for: not a value, but a set of inputs
  * read by property (`input.position`), each its own parameter or a member of the input struct.
  */
+/** The entry input as a whole has no WGSL value, only its properties do */
+const wholeInput = {
+  toString: () => 'entry-input-router',
+  [$resolve](): never {
+    throw new WgslTypeError(
+      'The entry function input cannot be used as a single WGSL value. Access its fields or destructure the input parameter instead.',
+    );
+  },
+};
+
 function inputRouter(propertyOf: (key: string) => ir.ExprNode | undefined): object {
-  return new Proxy(
-    {},
-    {
-      get(_, key) {
-        if (typeof key !== 'string') {
-          return undefined;
-        }
-        const node = propertyOf(key);
-        return node && { [$ownSnippet]: node };
-      },
+  return new Proxy(wholeInput, {
+    get(target, key) {
+      const node = typeof key === 'string' ? propertyOf(key) : undefined;
+      return node ? { [$ownSnippet]: node } : Reflect.get(target, key);
     },
-  );
+  });
 }
 
 function stageAttributes(
