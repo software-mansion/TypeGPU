@@ -79,8 +79,16 @@ export const lowerAllEq: Lowering = (_ctx, args, type) => {
 
 /*#__NO_SIDE_EFFECTS__*/
 export function variadicBuiltin(name: string): Lowering {
-  return (_ctx, args, type) =>
-    args.reduce((acc, arg): Expr => [ir.builtinCallKind, type, name, [acc, arg]]);
+  // A later argument can fix the final type while the prefix is still abstract.
+  return (_ctx, args) =>
+    args.reduce(
+      (acc, arg): Expr => [
+        ir.builtinCallKind,
+        typing.commonType([acc[1], arg[1]]),
+        name,
+        [acc, arg],
+      ],
+    );
 }
 
 export function pointerArgument(arg: Expr): Expr {
@@ -146,10 +154,13 @@ export const lowerPow: Lowering = (ctx, args, type) => {
       ? [ir.constructKind, type, [[ir.literalKind, ir.abstractInt, 1]]]
       : [ir.literalKind, type, 1];
   }
-  if (k === 1) return lhs;
-  if (k === 2) return [ir.binaryKind, type, '*', lhs, lhs];
-  const magnitude = call('pow', call('abs', lhs), rhs);
-  return k % 2 === 0 ? magnitude : [ir.binaryKind, type, '*', call('sign', lhs), magnitude];
+  // The rewrite separates the base from the exponent that fixed its precision.
+  const base: Expr =
+    typing.isAbstract(lhs[1]) && !typing.isAbstract(type) ? [ir.constructKind, type, [lhs]] : lhs;
+  if (k === 1) return base;
+  if (k === 2) return [ir.binaryKind, type, '*', base, base];
+  const magnitude = call('pow', call('abs', base), rhs);
+  return k % 2 === 0 ? magnitude : [ir.binaryKind, type, '*', call('sign', base), magnitude];
 };
 
 export const lowerIsCloseTo: Lowering = (_ctx, args) => {

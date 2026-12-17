@@ -107,7 +107,10 @@ const lowerInfix =
   (op: ir.BinaryOperator) =>
   (_ctx: ResolutionCtx, [lhs, rhs]: readonly ir.ExprNode[], type: ir.TypeNode): ir.ExprNode => [
     ir.binaryKind,
-    type,
+    (op === '<<' || op === '>>') &&
+    typing.evaluationStage(rhs as ir.ExprNode) !== typing.STAGE_CONST
+      ? typing.concretize(type)
+      : type,
     op,
     lhs as ir.ExprNode,
     rhs as ir.ExprNode,
