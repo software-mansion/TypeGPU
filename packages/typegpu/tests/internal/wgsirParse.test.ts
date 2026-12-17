@@ -212,6 +212,12 @@ describe('WGSL to IR', () => {
   it('reports the source line and column including nested comments and Unicode', () => {
     expect(() => parseWgsl('/* /* 👁 */ */\r\nconst π = ;')).toThrow(/WGSL 2:11: expected/);
     expect(() => parseWgsl('const a=b; const b=a;')).toThrow(/acyclic/);
+    expect(() => parseFunctionBody('{return;}', { params: [], returnType: ir.f32 })).toThrow(
+      /return value/,
+    );
+    expect(() => parseWgsl('const $x=1;')).toThrow(/WGSL identifier/);
+    expect(() => parseWgsl('var<bad> x:f32;')).toThrow(/address space/);
+    expect(() => parseWgsl('alias A = atomic<f32>;')).toThrow(/i32/);
     expect(() => parseFunction('fn a(){} fn b(){}')).toThrow(/one function/);
     expect(() => parseWgsl('fn a() {let x=2;')).toThrow(/expected }/);
   });
@@ -422,8 +428,55 @@ describe('lowerRaw', () => {
       expect(lowered.bindings).toBe(bindings);
       expect(print(lowered)).toContain('@group(' + i + ') @binding(2)');
     }
+    expect(print(original)).toContain('fn readIt()');
     expect(original.roots[1]).toBe(callee);
     expect(callee[4][2]).toBe(ir.rawSelf);
+  });
+
+  it('shares a block scope across raw statement fragments', () => {
+    const f: ir.FnDecl = [
+      ir.fnKind,
+      ir.voidType,
+      'f',
+      [],
+      [
+        ir.blockKind,
+        [
+          [ir.rawStmtKind, 'wgsl', ['let a=1; let b=a;']],
+          [ir.rawStmtKind, 'wgsl', ['_ = b;']],
+        ],
+      ],
+      [],
+      [],
+    ];
+    const out = lowerRaw({ roots: [f], directives: [] }).roots[0] as ir.FnDecl;
+    const stmts = out[4][1];
+    expect((stmts[2] as ir.ExprStmtNode)[1]).toBe(stmts[1]);
+  });
+
+  it('binds parameter holes by identity and accepts an external declaration', () => {
+    const key: ir.GlobalConstDecl = [
+      ir.globalConstKind,
+      ir.u32,
+      'arg',
+      [ir.literalKind, ir.u32, 0],
+    ];
+    const f = fn('fn f(', key, ':u32)->u32{return ', key, ';}');
+    expect((f[4][1][0] as ir.ReturnNode)[1]).toBe(f[3][0]);
+    const external: ir.RawDecl = [
+      ir.rawDeclKind,
+      ir.u32,
+      'externalFn',
+      'wgsl',
+      ['fn ', ir.rawSelf, '()->u32{return 0u;}'],
+    ];
+    const linked = lowerRaw(
+      { roots: [raw('fn f()->u32{return helper();}')], directives: [] },
+      new Map([['helper', external]]),
+    );
+    const caller = linked.roots[0] as ir.FnDecl;
+    const call = (caller[4][1][0] as ir.ReturnNode)[1] as ir.CallNode;
+    expect(call[2][0]).toBe(ir.fnKind);
   });
 
   it('walks deep structured operands iteratively', () => {

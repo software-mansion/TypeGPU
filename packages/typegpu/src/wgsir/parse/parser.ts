@@ -125,7 +125,8 @@ export class Parser {
   }
 
   expect(text: string) {
-    if (!this.take(text)) this.error(text === '' ? 'end of input' : text === 'T>' ? '>' : text);
+    if (!this.take(text))
+      this.error(text === '' ? 'end of input' : text === 'T>' ? '>' : text === '<T' ? '<' : text);
   }
 
   word() {
@@ -232,7 +233,8 @@ export class Parser {
     return { directives, entries };
   }
 
-  module({ directives, entries } = this.indexModule()): ir.Module {
+  module(): ir.Module {
+    const { directives, entries } = this.indexModule();
     const roots = entries.map((entry) => this.resolve(entry));
 
     return { roots, directives: [...new Map(directives.map((d) => [d.join(' '), d])).values()] };
@@ -340,8 +342,10 @@ export class Parser {
     let space: ir.GlobalVarDecl[5] = 'handle';
     let mode: ir.AccessMode | undefined;
     if (this.take('<T')) {
-      space = this.name() as ir.GlobalVarDecl[5];
-      if (this.comma()) mode = this.name() as ir.AccessMode;
+      const address = this.addressSpace();
+      if (address === 'function') this.error('a module address space', this.pos - 1);
+      space = address;
+      if (this.comma()) mode = this.accessMode();
       this.endType();
     }
     this.pos++;
@@ -435,12 +439,30 @@ export class Parser {
     return result;
   }
 
+  addressSpace(): ir.AddressSpace {
+    const space = this.word();
+    if (
+      !['function', 'private', 'workgroup', 'uniform', 'storage', 'immediate', 'handle'].includes(
+        space,
+      )
+    )
+      this.error('an address space', this.pos - 1);
+    return space as ir.AddressSpace;
+  }
+
+  accessMode(): ir.AccessMode {
+    const mode = this.word();
+    if (mode !== 'read' && mode !== 'read_write' && mode !== 'write')
+      this.error('an access mode', this.pos - 1);
+    return mode;
+  }
+
   comma() {
     return this.take(',') && this.text !== 'T>';
   }
 
   endType() {
-    this.take(',');
+    if (this.tokens[this.pos - 1]?.text !== ',') this.take(',');
     this.expect('T>');
   }
 
@@ -458,17 +480,16 @@ export class Parser {
 
   predeclared(name: string): ir.TypeNode | undefined {
     if (Object.hasOwn(simple, name)) return simple[name];
-    const shape = composite(name, ir.voidType);
     if (!this.take('<T')) {
       if (name === 'buffer') return [ir.bufferKind, 0];
-      return shape;
+      return composite(name, ir.voidType);
     }
     let t: ir.TypeNode;
     if (name === 'ptr') {
-      const space = this.name() as ir.AddressSpace;
+      const space = this.addressSpace();
       this.expect(',');
       const inner = this.type();
-      const access = this.comma() ? (this.name() as ir.AccessMode) : types.defaultAccess(space);
+      const access = this.comma() ? this.accessMode() : types.defaultAccess(space);
       t = [ir.ptrKind, space, inner, access];
     } else if (name === 'array') {
       const element = this.type();
@@ -477,7 +498,14 @@ export class Parser {
     } else if (name === 'buffer') {
       t = [ir.bufferKind, value(this.expression())];
     } else if (name === 'atomic') {
-      t = [ir.atomicKind, this.type() as ir.AtomicTypeNode[1]];
+      const element = this.type();
+      if (
+        element !== ir.i32 &&
+        element !== ir.u32 &&
+        !(types.isVector(element) && element[0] === ir.vec2Kind && element[1] === ir.u32)
+      )
+        this.error('i32, u32 or vec2u', this.pos - 1);
+      t = [ir.atomicKind, element as ir.AtomicTypeNode[1]];
     } else if (/^(vec[234]|mat[234]x[234])$/.test(name)) {
       t = composite(name, this.type()) ?? this.error('a scalar component');
     } else if (Object.hasOwn(textures, name)) {
@@ -485,9 +513,12 @@ export class Parser {
       if (kind >= ir.textureStorage1dKind) {
         const format = this.name();
         this.expect(',');
-        t = [kind, format, this.name()] as ir.StorageTextureTypeNode;
+        t = [kind, format, this.accessMode()] as ir.StorageTextureTypeNode;
       } else {
-        t = [kind, this.type()] as ir.SampledTextureTypeNode;
+        const sample = this.type();
+        if (sample !== ir.f32 && sample !== ir.i32 && sample !== ir.u32)
+          this.error('f32, i32 or u32', this.pos - 1);
+        t = [kind, sample] as ir.SampledTextureTypeNode;
       }
     } else this.error('a template type', this.pos - 2);
     this.endType();

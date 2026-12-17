@@ -102,6 +102,7 @@ export function tokensOf(input: string | ir.RawParts) {
       continue;
     }
     if (token.kind === 'ident') {
+      if (text.includes('$')) fail(source, start, 'a WGSL identifier');
       tokens.push({ text, pos: start, ident: true });
       continue;
     }

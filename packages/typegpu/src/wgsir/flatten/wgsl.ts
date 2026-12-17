@@ -1,6 +1,5 @@
 import * as ir from '../index.ts';
 import { typesEqual } from '../typing.ts';
-export { typesEqual } from '../typing.ts';
 import { sourceOf } from '../source.ts';
 import {
   bannedTokens,
@@ -11,6 +10,8 @@ import {
 } from '../../nameUtils.ts';
 import { describe, flattenWith, type PrintContext, type Printer, type Target } from './shared.ts';
 import type { FlattenState } from './state.ts';
+
+export { typesEqual };
 
 // ---------------------------------------------------------------------------------------------
 // Names
@@ -445,6 +446,8 @@ function raw(
       result += part;
     } else if (part === ir.rawSelf) {
       result += ctx.name(node as ir.RawDecl);
+    } else if (typeof part === 'object' && part[0] === ir.useKind) {
+      continue;
     } else if (ir.isType(part)) {
       result += type(part, ctx, node);
     } else if (ir.isExpr(part)) {

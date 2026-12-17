@@ -49,7 +49,7 @@ function sample(name: string, args: readonly ir.TypeNode[]): ir.TypeNode {
   // For sampled textures textureGather takes the component number first.
   const tex =
     args[name === 'textureGather' && ir.kindOf(args[0] ?? ir.voidType) < ir.texture1dKind ? 1 : 0];
-  if (!tex) return ir.voidType;
+  if (!tex || tex === ir.unresolvedType) return ir.unresolvedType;
   if (typeof tex === 'number') {
     if (tex === ir.voidType) return tex;
     return tex === ir.textureExternal || name.startsWith('textureGather')
@@ -63,7 +63,7 @@ function sample(name: string, args: readonly ir.TypeNode[]): ir.TypeNode {
   if (tex[0] >= ir.texture1dKind && tex[0] <= ir.textureMultisampled2dKind) {
     return vecOf(4, (tex as ir.SampledTextureTypeNode)[1]);
   }
-  return ir.voidType;
+  return ir.unresolvedType;
 }
 
 /** Result types for WGSL builtins. The std descriptors additionally handle JS coercions. */
@@ -80,7 +80,15 @@ export function builtinResult(
     }
   }
   const rule = lookup(name);
-  if (rule && args.includes(ir.unresolvedType)) return ir.unresolvedType;
+  if (
+    rule &&
+    args.includes(ir.unresolvedType) &&
+    rule !== 'void' &&
+    rule !== 'bool' &&
+    rule !== 'u32' &&
+    rule !== 'sample'
+  )
+    return ir.unresolvedType;
   switch (rule) {
     case 'u32':
       return ir.u32;

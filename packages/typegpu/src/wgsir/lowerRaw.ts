@@ -1,5 +1,6 @@
 import * as ir from './index.ts';
 import { forEachChild, mapChildren } from './meta.ts';
+import { sourceOf, withSource } from './source.ts';
 import { Parser, type Scope } from './parse/parser.ts';
 import { isAbstract, typesEqual } from './typing.ts';
 
@@ -30,7 +31,14 @@ function expand(parts: ir.RawParts, imports: ir.RootNode[], out: (string | ir.No
 export function lowerRaw(module: ir.Module, scope?: Scope): ir.Module {
   const copies = new Map<ir.Node, ir.Node>();
   const globals = new Map<string, () => ir.RootNode>();
-  const outer: Scope = { get: (name) => globals.get(name)?.() ?? scope?.get(name) };
+  const outer: Scope = {
+    get: (name) => {
+      const node = globals.get(name)?.();
+      if (node) return node;
+      const provided = scope?.get(name);
+      return provided === undefined ? undefined : visit(provided);
+    },
+  };
   const units = new Map<ir.RawDecl, ReturnType<typeof index>>();
   const directives = new Map(module.directives.map((d) => [d.join(' '), d]));
   const extra = new Set<ir.RootNode>();
@@ -78,6 +86,9 @@ export function lowerRaw(module: ir.Module, scope?: Scope): ir.Module {
   if (!raw && !units.size) return module;
 
   function declarations(decl: ir.RootNode): ir.RootNode[] {
+    // The optional scope can introduce dependencies outside the original module.
+    if (decl[0] === ir.rawDeclKind && decl[3] === 'wgsl' && !units.has(decl))
+      units.set(decl, index(decl));
     const unit = decl[0] === ir.rawDeclKind && units.get(decl);
     if (!unit) return [visit(decl) as ir.RootNode];
     const roots = unit.entries.map((entry) => unit.parser.resolve(entry));
@@ -108,19 +119,56 @@ export function lowerRaw(module: ir.Module, scope?: Scope): ir.Module {
     return expr;
   }
 
-  function statements(parts: ir.RawParts): ir.StmtNode {
+  function statements(
+    parts: ir.RawParts,
+    locals = new Map<string | ir.Node, ir.Node>(),
+  ): ir.StmtNode[] {
     const imports: ir.RootNode[] = [];
     const parser = parserFor(parts, outer, imports);
     const body: ir.StmtNode[] = imports.flatMap(declarations).map((dep) => [ir.useKind, dep]);
-    parser.scopes.push(new Map());
+    parser.scopes.push(locals);
     parser.statements(body);
     parser.expect('');
-    return body.length === 1 ? (body[0] as ir.StmtNode) : [ir.blockKind, body];
+    return body;
+  }
+
+  function statement(parts: ir.RawParts): ir.StmtNode {
+    const parsed = statements(parts);
+    return parsed.length === 1 ? (parsed[0] as ir.StmtNode) : [ir.blockKind, parsed];
+  }
+
+  // A raw statement may declare a name used by a later raw statement in the
+  // same block. Inserting a block around each snippet would hide that name.
+  function lowerBlock(block: ir.BlockNode): ir.BlockNode | undefined {
+    if (
+      !block[1].some(
+        (stmt) =>
+          typeof stmt === 'object' &&
+          (isStatement(stmt) || (stmt[0] === ir.exprStmtKind && isStatement(stmt[1]))),
+      )
+    )
+      return;
+    const locals = new Map<string | ir.Node, ir.Node>();
+    const body: ir.StmtNode[] = [];
+    for (const stmt of block[1]) {
+      if (typeof stmt === 'object' && stmt[0] === ir.rawStmtKind && stmt[1] === 'wgsl')
+        body.push(...statements(stmt[2], locals));
+      else if (typeof stmt === 'object' && stmt[0] === ir.exprStmtKind && isStatement(stmt[1]))
+        body.push(...statements([stmt[1], '\n;'], locals));
+      else body.push(visit(stmt) as ir.StmtNode);
+    }
+    const result: ir.BlockNode = block[2]
+      ? [ir.blockKind, body, block[2].map((a) => visit(a) as ir.AttributeNode)]
+      : [ir.blockKind, body];
+    const source = sourceOf(block);
+    return source ? withSource(result, source) : result;
   }
 
   function replacement(node: ir.Node): ir.Node | undefined {
     if (typeof node === 'number') return node;
     switch (node[0]) {
+      case ir.blockKind:
+        return lowerBlock(node);
       case ir.rawDeclKind: {
         if (node[3] !== 'wgsl') break;
         const roots = declarations(node);
@@ -144,13 +192,13 @@ export function lowerRaw(module: ir.Module, scope?: Scope): ir.Module {
         break;
       }
       case ir.exprStmtKind:
-        if (isStatement(node[1])) return statements([node[1], '\n;']);
+        if (isStatement(node[1])) return statement([node[1], '\n;']);
         break;
       case ir.rawExprKind:
         if (node[2] === 'wgsl') return expression(node, outer);
         break;
       case ir.rawStmtKind:
-        if (node[1] === 'wgsl') return statements(node[2]);
+        if (node[1] === 'wgsl') return statement(node[2]);
     }
     return undefined;
   }

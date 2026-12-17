@@ -832,6 +832,19 @@ export const anyConcreteInteger: readonly TypeNode[] = [i32, u32, ...intVecs];
 
 // #region Constructors
 
+/** Inference for WGSL constructors without an explicit template list. */
+export function commonType(args: readonly TypeNode[]): TypeNode {
+  const match = findBest(args, uniqueTypes(args), false, 0);
+  if (!match) throw new SignatureError('expected a common type');
+  return match.targetType;
+}
+
+export function commonBasis(args: readonly TypeNode[], floating = false): Component {
+  const component = commonType(args.map(primitiveOf));
+  if (!isScalar(component)) throw new SignatureError('expected numeric or boolean components');
+  return floating && component === abstractInt ? abstractFloat : component;
+}
+
 /**
  * A value constructor or conversion call `target(...args)`, following the WGSL overloads (zero
  * value, splat, component-wise, from columns, member-wise, element-wise, same-shape conversion).
@@ -975,21 +988,6 @@ export function isWritablePtr(t: PtrTypeNode): boolean {
   return t[3] !== 'read';
 }
 
-// #endregion
-
-/** Inference for WGSL constructors without an explicit template list. */
-export function commonType(args: readonly TypeNode[]): TypeNode {
-  const match = findBest(args, uniqueTypes(args), false, 0);
-  if (!match) throw new SignatureError('expected a common type');
-  return match.targetType;
-}
-
-export function commonBasis(args: readonly TypeNode[], floating = false): Component {
-  const component = commonType(args.map(primitiveOf));
-  if (!isScalar(component)) throw new SignatureError('expected numeric or boolean components');
-  return floating && component === abstractInt ? abstractFloat : component;
-}
-
 export function defaultAccess(space: AddressSpace): AccessMode {
   return space === 'function' || space === 'workgroup' || space === 'private'
     ? 'read_write'
@@ -1009,3 +1007,5 @@ export function addressOf(expr: ExprNode): PtrTypeNode {
     return pointerTo(expr[1], root[5], root[6] ?? defaultAccess(root[5]));
   return pointerTo(expr[1], 'function', 'read_write');
 }
+
+// #endregion
