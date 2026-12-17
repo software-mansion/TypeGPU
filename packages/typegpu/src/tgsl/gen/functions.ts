@@ -158,11 +158,14 @@ function omittedParameter(
       `Default value '${str}' of parameter '${name}' is invalid, cannot determine WGSL type of '${str}'\n-----\n- Try using or defining a schema that matches your desired value the most, and wrap the value with it: '${name} = Schema(${str})'\n-----`,
     );
   }
+  // The parameter has the type it would have if it was passed: `factor = 2` is an `i32`
   const type = typing.concretize(init[1]);
-  const decl: ir.LocalDecl =
-    init[0] === ir.literalKind
-      ? [ir.constKind, init[1], name, init]
-      : [ir.letKind, type, name, convertNode(ctx, init, type)];
+  const decl: ir.LocalDecl = [
+    init[0] === ir.literalKind ? ir.constKind : ir.letKind,
+    type,
+    name,
+    convertNode(ctx, init, type),
+  ];
   scope.setOrigin(decl, 'argument');
   scope.define(name, decl);
   out.push(decl);
@@ -291,7 +294,9 @@ function inferReturnType(ctx: ResolutionCtx, scope: FnScope): ir.TypeNode {
   const returnType = typing.concretize(best ? best.targetType : (types[0] as ir.TypeNode));
   for (const ret of scope.returns) {
     const value = ret[1];
-    if (value !== undefined && value[1] !== returnType) {
+    // An abstract value that concretizes to the return type is converted by WGSL at the
+    // `return`: `return 1;` in a function returning `i32` stays as it is
+    if (value !== undefined && !typing.typesEqual(typing.concretize(value[1]), returnType)) {
       (ret as unknown as ir.ExprNode[])[1] = convertNode(ctx, value, returnType);
     }
   }

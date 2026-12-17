@@ -84,11 +84,11 @@ describe('shell-less functions', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn half() -> f32 {
-        return 0.5f;
+        return 0.5;
       }
 
       fn one() -> i32 {
-        return 1i;
+        return 1;
       }
 
       fn main() -> f32 {
@@ -225,8 +225,8 @@ describe('shell-less functions', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() -> f32 {
-        const a = 2;
-        return a * 0.5;
+        const a = 2i;
+        return f32(a) * 0.5f;
       }"
     `);
   });
@@ -258,8 +258,8 @@ describe('shell-less functions', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn offset(x: f32) -> f32 {
-        const by = 1;
-        return x + by;
+        const by = 1i;
+        return x + f32(by);
       }
 
       fn offset_1(x: f32, by: f32) -> f32 {
