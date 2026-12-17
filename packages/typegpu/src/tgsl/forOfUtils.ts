@@ -74,7 +74,9 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
         arg[0] === NODE.arrayExpr
       ) {
         const items = g.withoutHoisting(() => arg[1].map((item) => g.expression(item)));
-        unrolledOver(g, scope, name, checkElements(g, items, iterableNode), body, out);
+        checkElements(g, items, iterableNode);
+        const values = items.map((item) => snapshotScalar(g, item, name));
+        unrolledOver(g, scope, name, values, body, out);
         return;
       }
       iterable = call(g, iterableNode, callee);
@@ -105,7 +107,7 @@ You can wrap iterable with \`tgpu.unroll(...)\`. If iterable is known at comptim
       // Like v1: an iterable named in the loop header becomes a `var`, even if only read
       scope.markWritten(iterable);
     }
-    elementLoop(g, scope, name, iterable, body, out);
+    elementLoop(g, scope, name, stableIterable(g, iterable), body, out);
   } finally {
     scope.popBlock();
   }
@@ -131,12 +133,17 @@ function rangeLoop(
   g: Generator,
   scope: FnScope,
   name: string,
-  range: { start: number; end: number; step: number },
+  range: { start: number; end: number; step: number; length: number },
   body: tinyest.Statement,
   out: ir.StmtNode[],
 ): void {
   const { start, end, step } = range;
   const type = start >= 0 && end >= 0 && step >= 0 ? ir.u32 : ir.i32;
+  const min = type === ir.u32 ? 0 : -0x8000_0000;
+  const max = type === ir.u32 ? 0xffff_ffff : 0x7fff_ffff;
+  if ([start, end, step, start + range.length * step].some((n) => n < min || n > max)) {
+    throw new WgslTypeError('std.range would overflow its 32-bit loop variable.');
+  }
   const index: ir.VarDecl = [ir.varKind, type, name, literal(type, start)];
   scope.setOrigin(index, 'runtime');
   scope.define(name, index);
@@ -150,6 +157,35 @@ function rangeLoop(
   const update: ir.AssignNode = [ir.assignKind, '+=', index, literal(type, step)];
   const block = inLoop(scope, () => g.block(asBlock(body)));
   out.push([ir.forKind, index, condition, update, block]);
+}
+
+/** Select an indexed iterable once, without copying the elements it aliases. */
+function stableIterable(g: Generator, node: ir.ExprNode): ir.ExprNode {
+  let base = node;
+  while (base[0] === ir.memberKind) base = base[2];
+  if (base[0] !== ir.indexKind) return node;
+  const scope = fnScope(g);
+  if (!addressableOrigins.has(originOf(scope, node))) return g.hoist(node, 'iterable');
+  scope.markWritten(node);
+  const ptr = g.hoist([ir.unaryKind, typing.addressOf(node), '&', node], 'iterable');
+  scope.setOrigin(ptr, originOf(scope, node));
+  return deref(ptr);
+}
+
+/** Literal elements are evaluated at construction, named elements at iteration entry. */
+function snapshotScalar(g: Generator, value: Value, name: string): Value {
+  if (isBox(value) && !isCopy(value)) return value;
+  const node = g.ctx.toNode(value);
+  if (
+    !typing.isScalar(node[1]) ||
+    node[0] === ir.literalKind ||
+    node[0] === ir.constKind ||
+    node[0] === ir.globalConstKind ||
+    node[0] === ir.paramKind ||
+    (node[0] === ir.letKind && originOf(g.ctx.fn, node) === 'runtime')
+  )
+    return value;
+  return g.hoist(node, name);
 }
 
 /** The number of elements of an array or vector, as a node */
@@ -254,11 +290,11 @@ function unrolledElements(g: Generator, iterable: Value, source: tinyest.Express
   if (g.mayHaveSideEffects(node)) {
     throw new Error(sideEffectsError);
   }
-  const target = typing.isPtr(node[1]) ? deref(node) : node;
+  const target = stableIterable(g, typing.isPtr(node[1]) ? deref(node) : node);
   const type = target[1];
   let elements: ir.ExprNode[];
   if (node[0] === ir.constructKind && node[2].length > 0 && typing.isArray(type)) {
-    elements = [...node[2]];
+    elements = node[2].map((element) => snapshotScalar(g, element, 'element') as ir.ExprNode);
   } else {
     let count: number;
     if (typing.isArray(type) && typeof type[2] === 'number' && type[2] > 0) {
@@ -334,7 +370,7 @@ function unrolledOver(
     scope.unrolling++;
     let iteration: ir.StmtNode[];
     try {
-      scope.define(name, element);
+      scope.define(name, snapshotScalar(g, element, name));
       iteration = statementsOf(g, statements);
     } finally {
       scope.unrolling--;
