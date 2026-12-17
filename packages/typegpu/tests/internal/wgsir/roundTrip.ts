@@ -63,7 +63,7 @@ export function assertSameGraph(before: ir.Module, after: ir.Module) {
   const directives = (m: ir.Module) =>
     m.directives
       .map((d) => d.join(' '))
-      .sort()
+      .toSorted()
       .join('\n');
   check(directives(before) === directives(after), 'directives');
   list(before.roots, after.roots, 'roots');
@@ -73,6 +73,13 @@ export function roundTrip(source: string) {
   const parsed = parseWgsl(source);
   assertValidModule(parsed);
   const { code, declarations } = wgslTarget.flatten(parsed, createFlattenState());
+  const emitted = new Set(declarations.map((d) => d.node));
+  if (
+    declarations.length !== parsed.roots.length ||
+    parsed.roots.some((root) => !emitted.has(root))
+  ) {
+    throw new Error('IR mismatch in emitted declarations');
+  }
   const again = parseWgsl(code);
   assertValidModule(again);
   assertSameGraph({ ...parsed, roots: declarations.map((d) => d.node) }, again);

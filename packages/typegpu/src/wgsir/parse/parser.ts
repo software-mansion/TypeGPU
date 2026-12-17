@@ -48,6 +48,7 @@ const textures: Record<string, number> = {
 const attributes: Record<string, number> = {
   id: ir.idKind,
   blend_src: ir.blendSrcKind,
+  subgroup_size: ir.subgroupSizeKind,
   align: ir.alignKind,
   size: ir.sizeKind,
   location: ir.locationKind,
@@ -85,15 +86,20 @@ function declaredType(node: ir.Node): ir.TypeNode | undefined {
   if (typeof node !== 'number' && node[0] === ir.aliasKind) return node[1];
 }
 
+function compound(stmts: ir.StmtNode[], attrs?: ir.AttributeNode[]): ir.BlockNode {
+  return attrs?.length ? [ir.blockKind, stmts, attrs] : [ir.blockKind, stmts];
+}
+
 export class Parser {
   source: string;
   tokens: Token[];
-  uses: ir.RootNode[] = [];
+  uses?: () => ir.RootNode[];
   self?: string | undefined;
   lowerHole?: (hole: ir.Node, scope: Scope) => ir.Node;
+  returnType: ir.TypeNode | undefined;
   pos = 0;
   outer: Scope | undefined;
-  globals = new Map<string | ir.Node, Global>();
+  globals = new Map<string, Global>();
   scopes: Map<string | ir.Node, ir.Node>[] = [];
   constructor(source: string | ir.RawParts, scope?: Scope) {
     ({ source: this.source, tokens: this.tokens } = tokensOf(source));
@@ -157,11 +163,10 @@ export class Parser {
       const node = this.scopes[i]?.get(key);
       if (node !== undefined) return node;
     }
+    if (typeof key !== 'string')
+      return this.lowerHole?.(key, { get: (id) => this.lookup(id) }) ?? key;
     const global = this.globals.get(key);
-    if (global) return this.resolve(global);
-    return typeof key === 'string'
-      ? this.outer?.get(key)
-      : (this.lowerHole?.(key, { get: (id) => this.lookup(id) }) ?? key);
+    return global ? this.resolve(global) : this.outer?.get(key);
   }
 
   bind(
@@ -229,7 +234,7 @@ export class Parser {
 
   module({ directives, entries } = this.indexModule()): ir.Module {
     const roots = entries.map((entry) => this.resolve(entry));
-    if (!roots.some((root) => root[0] === ir.fnKind)) roots.unshift(...this.uses);
+
     return { roots, directives: [...new Map(directives.map((d) => [d.join(' '), d])).values()] };
   }
 
@@ -260,6 +265,22 @@ export class Parser {
     return entry.decl;
   }
 
+  functionBody(scope: Map<string | ir.Node, ir.Node>, result: ir.TypeNode): ir.BlockNode {
+    const body: ir.StmtNode[] = [];
+    // A raw function can depend on a declaration even when the body never names it.
+    for (const dep of this.uses?.() ?? []) body.push([ir.useKind, dep]);
+    this.scopes.push(scope);
+    const previous = this.returnType;
+    this.returnType = result;
+    const attrs = this.attrs();
+    this.expect('{');
+    this.statements(body);
+    this.expect('}');
+    this.returnType = previous;
+    this.scopes.pop();
+    return compound(body, attrs);
+  }
+
   global(entry: Global): ir.RootNode {
     const attrs = this.attrs();
     const keyword = this.text;
@@ -273,9 +294,15 @@ export class Parser {
         ')',
         (): ir.ParamDecl => {
           const attr = this.attrs();
-          const id = this.name();
+          const hole = this.token.node;
+          const id = hole && ir.isValueDecl(hole) && this.take('<hole>') ? hole : this.name();
           this.expect(':');
-          const param: ir.ParamDecl = [ir.paramKind, this.type(), id, attr];
+          const param: ir.ParamDecl = [
+            ir.paramKind,
+            this.type(),
+            typeof id === 'string' ? id : id[2],
+            attr,
+          ];
           this.bind(id, param, scope);
           return param;
         },
@@ -284,18 +311,7 @@ export class Parser {
       const arrow = this.take('->');
       const returns = arrow ? this.attrs() : [];
       const result = arrow ? this.type() : ir.voidType;
-      const body: ir.StmtNode[] = [];
-      // fnCore places dependencies before the parameter list. They emit no
-      // text, and belong to the function even if its body never names them.
-      for (const dep of this.uses) body.push([ir.useKind, dep]);
-      const fn: ir.FnDecl = [ir.fnKind, result, name, params, [ir.blockKind, body], attrs, returns];
-
-      this.scopes.push(scope);
-      attrs.push(...this.attrs());
-      this.expect('{');
-      this.statements(body);
-      this.expect('}');
-      return fn;
+      return [ir.fnKind, result, name, params, this.functionBody(scope, result), attrs, returns];
     }
     if (keyword !== 'var' && keyword !== 'override' && attrs.length)
       this.error('fn, var or override', entry.start);
@@ -481,10 +497,10 @@ export class Parser {
   // WGSL's binary operators form a partial order. A bitwise chain accepts
   // only unary operands. A shift may replace an additive expression, but
   // cannot mix with arithmetic unless one of the two is parenthesized.
-  expression(): ir.ExprNode {
+  expression(unaryOnly = false): ir.ExprNode {
     const start = this.pos;
     try {
-      return this.infix();
+      return unaryOnly ? this.unary() : this.infix();
     } catch (e) {
       if (e instanceof types.SignatureError) this.error(e.message.replace(/^expected /, ''), start);
       throw e;
@@ -662,8 +678,7 @@ export class Parser {
     this.statements(out, false, continuing);
     this.scopes.pop();
     this.expect('}');
-    const block: ir.BlockNode = [ir.blockKind, out];
-    return attrs ? [ir.blockKind, [[ir.attributedStmtKind, attrs, block]]] : block;
+    return compound(out, attrs);
   }
 
   conditional(): ir.IfNode {
@@ -708,8 +723,7 @@ export class Parser {
       const tail = this.take('continuing') ? this.block(true) : undefined;
       this.expect('}');
       this.scopes.pop();
-      const stmt: ir.LoopNode = [ir.loopKind, [ir.blockKind, body], tail];
-      return attrs.length ? [ir.attributedStmtKind, attrs, stmt] : stmt;
+      return [ir.loopKind, compound(body, attrs), tail];
     }
     if (this.take('switch')) {
       const selector = this.expression();
@@ -730,12 +744,16 @@ export class Parser {
         this.take(':');
         clauses.push([ir.caseClauseKind, isDefault, selectors, this.block()]);
       }
-      const stmt: ir.SwitchNode = [ir.switchKind, selector, clauses];
-      return attrs.length ? [ir.attributedStmtKind, attrs, stmt] : stmt;
+      return attrs.length
+        ? [ir.switchKind, selector, clauses, attrs]
+        : [ir.switchKind, selector, clauses];
     }
     if (this.take('const_assert')) return this.assertion();
     let stmt: ir.StmtNode;
     if (this.take('return')) {
+      if (this.returnType === ir.voidType && this.text !== ';') this.error(';');
+      if (this.returnType !== undefined && this.returnType !== ir.voidType && this.text === ';')
+        this.error('a return value');
       stmt = [ir.returnKind, this.text === ';' ? undefined : this.expression()];
     } else if (this.take('break')) {
       stmt = continuing && this.take('if') ? [ir.breakIfKind, this.expression()] : ir.breakStmt;
@@ -767,7 +785,7 @@ export class Parser {
       this.expect('=');
       return [ir.exprStmtKind, this.expression()];
     }
-    const lhs = this.unary();
+    const lhs = this.expression(true);
     if (lhs[0] === ir.callKind || lhs[0] === ir.builtinCallKind || lhs[0] === ir.rawExprKind)
       return [ir.exprStmtKind, lhs];
     if (

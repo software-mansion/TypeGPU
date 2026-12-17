@@ -29,14 +29,12 @@ export function parseFunctionBody(
   scope?: Scope,
 ): ir.BlockNode {
   const parser = new Parser(source, scope);
-  parser.scopes.push(new Map());
-  for (const param of signature.params) if (param[2] !== undefined) parser.bind(param[2], param);
-  parser.expect('{');
-  const body: ir.StmtNode[] = [];
-  parser.statements(body);
-  parser.expect('}');
+  const params = new Map<string | ir.Node, ir.Node>();
+  for (const param of signature.params)
+    if (param[2] !== undefined) parser.bind(param[2], param, params);
+  const body = parser.functionBody(params, signature.returnType);
   parser.expect('');
-  return [ir.blockKind, body];
+  return body;
 }
 
 export function parseExpression(source: string, scope?: Scope): ir.ExprNode {

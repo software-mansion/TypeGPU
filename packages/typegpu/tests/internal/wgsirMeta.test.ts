@@ -141,6 +141,7 @@ const examples: Record<Kind, unknown> = {
   [ir.bindingKind]: [ir.bindingKind, 2],
   [ir.idKind]: [ir.idKind, 3],
   [ir.blendSrcKind]: [ir.blendSrcKind, 1],
+  [ir.subgroupSizeKind]: [ir.subgroupSizeKind, 32],
   [ir.workgroupSizeKind]: [ir.workgroupSizeKind, 8, capacity, 1],
   [ir.diagnosticKind]: [ir.diagnosticKind, 'off', 'derivative_uniformity'],
   [ir.mustUse]: ir.mustUse,

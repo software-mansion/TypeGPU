@@ -85,6 +85,7 @@ export const LAYOUT = {
   [ir.bindingKind]: 'v',
   [ir.idKind]: 'v',
   [ir.blendSrcKind]: 'v',
+  [ir.subgroupSizeKind]: 'v',
   [ir.workgroupSizeKind]: 'vvv',
   [ir.diagnosticKind]: '__',
   [ir.mustUse]: '',
@@ -111,11 +112,11 @@ export const LAYOUT = {
   [ir.varKind]: 't_o',
   [ir.constKind]: 't_e',
 
-  [ir.blockKind]: 'S',
+  [ir.blockKind]: 'SA',
   [ir.assignKind]: '_ee',
   [ir.incDecKind]: '_e',
   [ir.ifKind]: 'ebi',
-  [ir.switchKind]: 'eK',
+  [ir.switchKind]: 'eKA',
   [ir.loopKind]: 'bq',
   [ir.forKind]: 'popb',
   [ir.whileKind]: 'eb',
@@ -443,7 +444,12 @@ function checkData(node: readonly unknown[]): string | undefined {
       : 'a matrix needs a float component type';
   }
   if (kind === ir.atomicKind) {
-    return node[1] === ir.i32 || node[1] === ir.u32 ? undefined : 'an atomic holds i32 or u32';
+    const element = node[1];
+    return element === ir.i32 ||
+      element === ir.u32 ||
+      (Array.isArray(element) && element[0] === ir.vec2Kind && element[1] === ir.u32)
+      ? undefined
+      : 'an atomic holds i32 or u32 or vec2u';
   }
   if (kind >= ir.texture1dKind && kind <= ir.textureMultisampled2dKind) {
     return node[1] === ir.f32 || node[1] === ir.i32 || node[1] === ir.u32
@@ -511,7 +517,12 @@ function validate(
       continue;
     }
     if (slot === undefined) {
-      if (OPTIONAL.includes(code) || kind === ir.groupKind || kind === ir.bindingKind) {
+      if (
+        (code === 'A' && (kind === ir.blockKind || kind === ir.switchKind)) ||
+        OPTIONAL.includes(code) ||
+        kind === ir.groupKind ||
+        kind === ir.bindingKind
+      ) {
         continue;
       }
       fail(slotPath, 'missing a required child');

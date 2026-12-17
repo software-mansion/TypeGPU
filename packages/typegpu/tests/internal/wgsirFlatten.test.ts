@@ -303,6 +303,7 @@ describe('WGSL printer', () => {
       ir.unknownType,
       ir.unresolvedType,
       ir.bufferKind,
+      ir.subgroupSizeKind,
       ir.attributedStmtKind,
     ]);
   });

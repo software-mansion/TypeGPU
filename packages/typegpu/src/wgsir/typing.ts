@@ -164,6 +164,7 @@ export function typesEqual(a: TypeNode, b: TypeNode): boolean {
   if (kind !== b[0] || kind === structKind) {
     return false;
   }
+  if (kind === atomicKind) return typesEqual(a[1], b[1] as TypeNode);
   if (kind === arrayKind) {
     const x = a[1];
     const y = (b as ArrayTypeNode)[1];

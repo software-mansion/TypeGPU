@@ -330,6 +330,9 @@ class Discovery {
           if (extension) addOnce(enables, extension);
           break;
         }
+        case ir.subgroupSizeKind:
+          addOnce(enables, 'subgroup_size_control');
+          break;
         case ir.blendSrcKind:
           addOnce(enables, 'dual_source_blending');
           break;

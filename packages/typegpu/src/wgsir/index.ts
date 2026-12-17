@@ -127,6 +127,8 @@ export const mustUse = 524;
 export const vertex = 525;
 export const fragment = 526;
 export const compute = 527;
+/** `'@' 'subgroup_size' '(' expression ')'`. e.g. [subgroupSizeKind, 32] */
+export const subgroupSizeKind = 528;
 
 // ---------------------------------------------------------------------------------------------
 // Expressions (TAG_EXPR, 768-1023)
@@ -252,7 +254,7 @@ export const constKind = 1023;
 // contiguous, `isStmt` relies on it. Empty statements (`;`) don't exist in the IR.
 // ---------------------------------------------------------------------------------------------
 
-/** `compound_statement`: `'{' statement* '}'`. e.g. [blockKind, [stmt, stmt]] */
+/** `compound_statement`: `attribute* '{' statement* '}'`. e.g. [blockKind, [stmt, stmt]] */
 export const blockKind = 1024; // TAG_STMT | 0 (and so on)
 /**
  * `assignment_statement` with a left-hand side: `lhs ('=' | compound_assignment_operator) expression`.
@@ -425,7 +427,10 @@ export type BufferTypeNode = readonly [
   byteSize: number | ExprNode,
 ];
 
-export type AtomicTypeNode = readonly [typeof atomicKind, typeof i32 | typeof u32];
+export type AtomicTypeNode = readonly [
+  typeof atomicKind,
+  typeof i32 | typeof u32 | readonly [typeof vec2Kind, typeof u32],
+];
 
 // Operands that are WGSL tokens are kept in their WGSL spelling.
 export type AddressSpace =
@@ -536,6 +541,7 @@ export type AttributeNode =
         | typeof locationKind
         | typeof idKind
         | typeof blendSrcKind
+        | typeof subgroupSizeKind
       ),
       value: AttributeValue,
     ]
@@ -816,7 +822,11 @@ export type ExprNode =
 // Statements
 // ---------------------------------------------------------------------------------------------
 
-export type BlockNode = readonly [typeof blockKind, statements: readonly StmtNode[]];
+export type BlockNode = readonly [
+  typeof blockKind,
+  statements: readonly StmtNode[],
+  attributes?: readonly AttributeNode[],
+];
 export type AssignNode = readonly [
   typeof assignKind,
   op: AssignmentOperator,
@@ -840,6 +850,7 @@ export type SwitchNode = readonly [
   typeof switchKind,
   selector: ExprNode,
   clauses: readonly CaseClauseNode[],
+  bodyAttributes?: readonly AttributeNode[],
 ];
 export type LoopNode = readonly [
   typeof loopKind,

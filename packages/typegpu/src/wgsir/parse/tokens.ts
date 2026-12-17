@@ -61,12 +61,12 @@ function literal(text: string, source: string, start: number): ir.LiteralNode {
   }
   const t = floatSuffix ? (suffix === 'h' ? ir.f16 : ir.f32) : ir.abstractFloat;
   let value = Number(body);
-  if (hex || (floatSuffix && (body.length > 14 || t === ir.f16))) {
+  if (hex || floatSuffix) {
     const [digits = '', exponent = '0'] = hex ? body.slice(2).split(/p/i) : body.split(/e/i);
     const point = digits.indexOf('.');
     const places = point === -1 ? 0 : digits.length - point - 1;
     value = binaryFloat(digits.replace('.', ''), Number(exponent) - places * (hex ? 4 : 1), hex, t);
-  } else if (t === ir.f32) value = Math.fround(value);
+  }
   if (
     !Number.isFinite(value) ||
     (t === ir.f16 && value > 65504) ||

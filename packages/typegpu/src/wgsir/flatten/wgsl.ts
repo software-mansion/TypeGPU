@@ -536,6 +536,7 @@ const attributeNames = [
   'vertex',
   'fragment',
   'compute',
+  'subgroup_size',
 ];
 
 function value(v: ir.AttributeValue, ctx: PrintContext): string {
@@ -658,10 +659,11 @@ function simple(node: ir.StmtNode, ctx: PrintContext): string {
 }
 
 function block(node: ir.BlockNode, depth: number, ctx: PrintContext): string {
+  const prefix = node[2] ? attributes(node[2], ctx) : '';
   if (node[1].length === 0) {
-    return '{}';
+    return prefix + '{}';
   }
-  let result = '{\n';
+  let result = prefix + '{\n';
   for (const statement of node[1]) {
     result += stmt(statement, depth + 1, ctx);
   }
@@ -702,7 +704,7 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
     case ir.switchKind: {
       const [, selector, clauses] = node;
       const inner = indent(depth + 1);
-      let result = `${pre}switch (${expr(selector, ctx)}) {\n`;
+      let result = `${pre}switch (${expr(selector, ctx)}) ${node[3] ? attributes(node[3], ctx) : ''}{\n`;
       for (const [, isDefault, selectors, body] of clauses) {
         let head = selectors.length > 0 ? `case ${list(selectors, ctx)}` : '';
         if (isDefault) {
@@ -714,7 +716,7 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
     }
     case ir.loopKind: {
       const [, body, continuing] = node;
-      let result = `${pre}loop {\n`;
+      let result = `${pre}loop ${body[2] ? attributes(body[2], ctx) : ''}{\n`;
       for (const statement of body[1]) {
         result += stmt(statement, depth + 1, ctx);
       }
