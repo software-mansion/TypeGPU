@@ -53,7 +53,7 @@ import {
   type TextureWriteOptions,
   writeRegionSize,
 } from './textureWrite.ts';
-import { DEV } from '../../shared/env.ts';
+import { DEV } from '#env';
 import { logger } from '../../tgpuLogger.ts';
 
 export type TextureInternals = {

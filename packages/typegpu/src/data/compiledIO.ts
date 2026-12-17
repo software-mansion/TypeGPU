@@ -1,5 +1,5 @@
 import { roundUp } from '../mathUtils.ts';
-import { DEV } from '../shared/env.ts';
+import { DEV } from '#env';
 import { logger } from '../tgpuLogger.ts';
 import { isDisarray, isLooseDecorated, isUnstruct } from './dataTypes.ts';
 import { offsetsForProps } from './offsets.ts';

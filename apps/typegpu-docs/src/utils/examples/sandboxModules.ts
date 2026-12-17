@@ -126,6 +126,12 @@ export const sandboxModulesAtom = atom(
         import: { reroute: 'typegpu/src/common/index.ts' },
         typeDef: { reroute: 'typegpu/src/common/index.ts' },
       },
+      // TypeGPU's internal subpath import (`imports` in its package.json), which the
+      // virtual file system doesn't resolve on its own. `env.ts` is the condition-less fallback.
+      '#env': {
+        import: { reroute: 'typegpu/src/shared/env.ts' },
+        typeDef: { reroute: 'typegpu/src/shared/env.ts' },
+      },
 
       // Three.js, for examples of @typegpu/three
       three: {

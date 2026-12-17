@@ -103,6 +103,34 @@ interface Options {
 
 Auto-naming makes generated WGSL and errors use the `const` names, so explicit `.$name()` calls are unnecessary.
 
+## Browser without a bundler (CDN or import map)
+
+A plain HTML page can load TypeGPU as ES modules. There is no `unplugin-typegpu` without a bundler, so `'use gpu'` functions don't work there; write shaders in WGSL, or add a bundler (Vite) when the user wants JS/TS shaders.
+
+- A CDN that resolves dependencies needs nothing else: `import { tgpu, d } from 'https://esm.sh/typegpu';` or `'https://cdn.jsdelivr.net/npm/typegpu/+esm'`.
+- Raw files (served from `node_modules`, or unpkg) need an import map for `typegpu`, its subpaths and its dependencies, plus the internal `#env` specifier. Browsers don't read the `imports` field of `package.json`, so without it loading fails with `Failed to resolve module specifier "#env"`:
+
+```html
+<script type="importmap">
+  {
+    "imports": {
+      "typegpu": "/node_modules/typegpu/index.js",
+      "typegpu/data": "/node_modules/typegpu/data/index.js",
+      "typegpu/std": "/node_modules/typegpu/std/index.js",
+      "typegpu/common": "/node_modules/typegpu/common/index.js",
+      "tinyest": "/node_modules/tinyest/index.js",
+      "typed-binary": "/node_modules/typed-binary/dist/index.js",
+      "tsover-runtime": "/node_modules/tsover-runtime/dist/index.js"
+    },
+    "scopes": {
+      "/node_modules/typegpu/": { "#env": "/node_modules/typegpu/shared/env.prod.js" }
+    }
+  }
+</script>
+```
+
+Map `#env` to `shared/env.dev.js` during development to keep TypeGPU's development-only warnings.
+
 ## Operator overloading: `tsover`
 
 `unplugin-typegpu` lowers operators inside `'use gpu'` functions on its own. `tsover` is a TypeScript fork that types them (`+ - * / %` on vectors and matrices); without it the code still runs, but the IDE and `tsc` report `d.vec3f() * 2` as a type error. Set it up by default; fall back to `std.add` / `.mul()` only when the user declines or the project's tooling rules it out.

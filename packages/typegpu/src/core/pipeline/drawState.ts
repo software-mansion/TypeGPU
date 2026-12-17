@@ -1,7 +1,7 @@
 import { MissingBindGroupsError, MissingVertexBuffersError } from '../../errors.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import { $internal } from '../../shared/symbols.ts';
-import { DEV } from '../../shared/env.ts';
+import { DEV } from '#env';
 import { logger } from '../../tgpuLogger.ts';
 import {
   isBindGroup,

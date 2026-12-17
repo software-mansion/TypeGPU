@@ -18,7 +18,7 @@ import {
 import { invariant } from '../../errors.ts';
 import type { ResolutionCtx } from '../../internal.ts';
 import { $internal } from '../../shared/symbols.ts';
-import { DEV } from '../../shared/env.ts';
+import { DEV } from '#env';
 import { logger } from '../../tgpuLogger.ts';
 import { convertToCommonType } from '../conversion.ts';
 import { concretizeSnippet, TemplateLiteralExpression } from '../generationHelpers.ts';

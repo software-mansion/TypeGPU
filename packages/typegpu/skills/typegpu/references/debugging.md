@@ -28,7 +28,7 @@ test('preview shader resolves', () => {
 
 `config` binds slots and accessors the way `root.with(...)` does when creating a pipeline. Pipelines enable WGSL extensions from the device's features; a standalone resolve of code using `f16` or subgroups needs `enableExtensions: ['f16']` (or `'subgroups'`), otherwise the `enable` line is missing. Other resolve options: "Resolve API" in `references/pipelines.md`.
 
-Outside vitest, a plain Node.js (22.15+) or Deno (2.8+) script can resolve shaders through the plugin's module hooks: a preload file with `import install from 'unplugin-typegpu/node'; install();`, then `node --import ./preload.mjs scripts/print-wgsl.ts` (Deno also needs `--allow-env`). Run it with `NODE_ENV=development`: TypeGPU treats an unset `NODE_ENV` as production and drops its conversion and layout warnings. Vitest sets `test`, which keeps them.
+Outside vitest, a plain Node.js (22.15+) or Deno (2.8+) script can resolve shaders through the plugin's module hooks: a preload file with `import install from 'unplugin-typegpu/node'; install();`, then `node --import ./preload.mjs scripts/print-wgsl.ts` (Deno also needs `--allow-env`). Run it with `NODE_ENV=development`, or pass `--conditions=development` to Node or Deno: TypeGPU treats an unset `NODE_ENV` as production and drops its conversion and layout warnings. Vitest resolves the `development` condition, which keeps them.
 
 Shaders that capture fixed resources (`root.createUniform` and friends) need a root to create those resources, but resolving them never touches the device: a root from `tgpu.initFromDevice({ device })` with a stub device is enough. Shaders defined without a root, reading layouts, slots and accessors, resolve anywhere; see `references/composition.md`.
 

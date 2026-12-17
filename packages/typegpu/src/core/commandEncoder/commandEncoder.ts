@@ -1,6 +1,6 @@
 import { setName, type TgpuNamable } from '../../shared/meta.ts';
 import { $internal } from '../../shared/symbols.ts';
-import { DEV } from '../../shared/env.ts';
+import { DEV } from '#env';
 import { logger } from '../../tgpuLogger.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import {

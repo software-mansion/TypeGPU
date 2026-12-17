@@ -140,7 +140,7 @@ Read the reference for the task before writing the code. Read [shaders](referenc
 
 Setup and shader code:
 
-- [setup.md](references/setup.md): start a project or fix the build. `npx typegpu@latest` (`--enhance` for an existing Vite app), `tgpu.init`, `root.configureContext`, `common.attachAutoResizer`, device features, `unplugin-typegpu` for every bundler and Node, Deno and Bun, `tsover`, the lint plugin.
+- [setup.md](references/setup.md): start a project or fix the build. `npx typegpu@latest` (`--enhance` for an existing Vite app), `tgpu.init`, `root.configureContext`, `common.attachAutoResizer`, device features, `unplugin-typegpu` for every bundler and Node, Deno and Bun, a browser page without a bundler (CDN or import map with `#env`), `tsover`, the lint plugin.
 - [shaders.md](references/shaders.md): write shader logic. `'use gpu'` functions vs `tgpu.fn`, unsupported syntax, operators, `switch`, `for...of`, `std.range`, entry functions and builtins, captures, workgroup and private variables, values vs references, `d.ref` pointers, `console.log`.
 - [compile-time.md](references/compile-time.md): one function for several types or configurations, or an unrolled loop. Polymorphism, `std.typeOf`, compile-time `switch`, `tgpu.unroll`, `std.isKnownAtComptime`, `tgpu.comptime`.
 - [types.md](references/types.md): numeric and schema types. When `d.f32()` is needed, vector constructors, swizzles, sampler and texture schemas, types for helper signatures, `d.Infer*`, interpolation, `d.sizeOf`, schema comparison.
