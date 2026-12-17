@@ -6,7 +6,7 @@ import GLSLNodeBuilder from 'three/src/renderers/webgl-fallback/nodes/GLSLNodeBu
 import { describe, expect, it, vi } from 'vitest';
 import { tgpu, d, std } from 'typegpu';
 import { fromTSL, positionLocal, toTSL } from '@typegpu/three';
-import { CAPTURE, captureSnippets } from 'typegpu-testing-utility';
+import { dualImpl, wgsir } from 'typegpu/~internal';
 
 class ObservableFloatNode extends THREE.Node {
   analyzeCount = 0;
@@ -299,7 +299,7 @@ describe('TSL varyings', () => {
   it.each([
     ['WebGPU', 'varyings.vNormal', () => vertexBuilder(builderFor('generate'))],
     ['WebGL', 'vNormal', () => vertexBuilder(webglBuilderFor('generate'))],
-  ])('can be written to in the vertex stage (%s)', (_, varyingRef, makeBuilder) => {
+  ])('can be written to in the vertex stage (%s)', (backend, varyingRef, makeBuilder) => {
     const vNormal = fromTSL(TSL.varyingProperty('vec3', 'vNormal'), d.vec3f);
 
     const updateNormal = (newNormal: d.v3f) => {
@@ -320,12 +320,31 @@ describe('TSL varyings', () => {
       builder.setBuildStage(stage);
       expect(() => node.build(builder)).not.toThrow();
       if (stage === 'generate') {
-        expect(builder.getCodes('vertex')).toContain(`${varyingRef}.x = newNormal.x;`);
+        const target = backend === 'WebGPU' ? `(${varyingRef})` : varyingRef;
+        expect(builder.getCodes('vertex')).toContain(`${target}.x = newNormal.x;`);
         expect(builder.getCodes('vertex')).toContain(`${varyingRef} = newNormal;`);
       }
     }
   });
 });
+
+// The origin of a raw expression belongs to the function that reads it.
+function originProbe() {
+  const origins: (string | undefined)[] = [];
+  const capture = dualImpl({
+    name: 'capture',
+    signature: (arg) => ({ argTypes: [arg], returnType: arg }),
+    normalImpl: <T>(value: T) => value,
+    codegenImpl: (ctx, [expr]) => {
+      if (expr?.[0] !== wgsir.rawExprKind) throw new Error('Expected a raw Three expression');
+      origins.push(ctx.fn?.recordedOrigin(expr));
+      return expr;
+    },
+    noComptime: true,
+    sideEffects: false,
+  });
+  return { origins, capture };
+}
 
 describe('TSL storage buffers', () => {
   function computeBuilder() {
@@ -341,14 +360,14 @@ describe('TSL storage buffers', () => {
       ['compute', 'mutable'],
     ] as const) {
       const positions = fromTSL(TSL.instancedArray(1, 'vec3'), d.arrayOf(d.vec3f, 1));
+      const { origins, capture } = originProbe();
       const read = () => {
         'use gpu';
-        return CAPTURE(positions.$)[0]!.x;
+        return capture(positions.$)[0]!.x;
       };
 
-      let capturedOrigin: string | undefined;
       const captureOrigin = tgpu.comptime(() => {
-        capturedOrigin = captureSnippets(read)[0]?.origin;
+        tgpu.resolve([read]);
         return d.f32(0);
       });
 
@@ -361,7 +380,7 @@ describe('TSL storage buffers', () => {
       builder.setShaderStage(stage);
       node.build(builder);
 
-      expect(capturedOrigin).toBe(expectedOrigin);
+      expect(origins).toEqual([expectedOrigin, expectedOrigin]);
     }
   });
 
@@ -424,14 +443,14 @@ describe('TSL workgroup memory', () => {
     const shared = fromTSL(sharedArray, d.arrayOf(d.f32, 1));
     const element = fromTSL(sharedArray.element(TSL.uint(0)), d.f32);
 
+    const { origins, capture } = originProbe();
     const read = () => {
       'use gpu';
-      return CAPTURE(shared.$)[0]! + CAPTURE(element.$);
+      return capture(shared.$)[0]! + capture(element.$);
     };
 
-    let capturedOrigins: string[] = [];
     const captureOrigin = tgpu.comptime(() => {
-      capturedOrigins = captureSnippets(read).map((snippet) => snippet.origin);
+      tgpu.resolve([read]);
       return d.f32(0);
     });
 
@@ -444,6 +463,6 @@ describe('TSL workgroup memory', () => {
     builder.setShaderStage('compute');
     node.build(builder);
 
-    expect(capturedOrigins).toEqual(['workgroup', 'workgroup']);
+    expect(origins).toEqual(['workgroup', 'workgroup', 'workgroup', 'workgroup']);
   });
 });
