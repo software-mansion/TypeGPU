@@ -6,7 +6,7 @@ import { argumentType, convertNode, knownValue } from '../core/function/callArgu
 import { getOwnSnippet, type ResolutionCtx } from '../types.ts';
 import { RefOperator } from '../data/ref.ts';
 import { accessProp, deref, knownComponent } from './accessProp.ts';
-import { isBox, type Value } from './gen/value.ts';
+import { box, isBox, type Value } from './gen/value.ts';
 
 const indexTypes: readonly ir.TypeNode[] = [ir.u32, ir.i32];
 
@@ -47,12 +47,22 @@ export function accessIndex(ctx: ResolutionCtx, target: Value, index: Value): Va
     const value = target.value;
     if (value instanceof MatrixColumnsAccess) {
       const matrix = value.matrix;
+      if (isMatInstance(matrix)) {
+        if (knownIndex !== undefined) {
+          return jsIndex(ctx, matrix.columns, knownIndex);
+        }
+        return accessIndex(ctx, box(new MatrixColumnsAccess(ctx.toNode(box(matrix)))), index);
+      }
       return [
         ir.indexKind,
         typing.matrixColumnType(matrix[1] as ir.MatrixTypeNode),
         matrix,
         indexNode(ctx, index),
       ];
+    }
+    if (knownIndex === undefined && isVecInstance(value)) {
+      // A vector known at generation time, indexed at runtime
+      return accessIndex(ctx, ctx.toNode(target), index);
     }
     const own = value instanceof RefOperator ? undefined : getOwnSnippet(value);
     if (own !== undefined) {

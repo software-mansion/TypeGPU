@@ -1,10 +1,10 @@
 import type { Lowering } from '../core/function/callArguments.ts';
 import { $gpuCallable } from '../shared/symbols.ts';
-import type { GPUCallable, ResolutionCtx } from '../types.ts';
+import type { GPUCallable } from '../types.ts';
 import * as ir from '../wgsir/index.ts';
 import { vecOf } from '../wgsir/typeNodes.ts';
 import * as typing from '../wgsir/typing.ts';
-import { effectfulBuiltins, originOf } from './gen/facts.ts';
+import { effectfulBuiltins } from './gen/facts.ts';
 
 type Expr = ir.ExprNode;
 
@@ -39,8 +39,6 @@ export function transformMatrix(transform: GPUCallable): Lowering {
   };
 }
 
-export const lowerCopy: Lowering = (_ctx, [arg]) => arg as Expr;
-
 export const lowerAllEq: Lowering = (_ctx, args, type) => {
   const [lhs, rhs] = args as readonly [Expr, Expr];
   const comparison = typing.binarySignature('==', lhs[1], rhs[1]);
@@ -58,25 +56,17 @@ export function variadicBuiltin(name: string): Lowering {
     args.reduce((acc, arg): Expr => [ir.builtinCallKind, type, name, [acc, arg]]);
 }
 
-export function pointerArgument(ctx: ResolutionCtx, arg: Expr): Expr {
+export function pointerArgument(arg: Expr): Expr {
   if (typing.isPtr(arg[1])) return arg;
   if (arg[0] === ir.unaryKind && arg[2] === '*') return arg[3];
-  const origin = originOf(ctx.fn, arg);
-  const space =
-    origin === 'readonly' || origin === 'mutable'
-      ? 'storage'
-      : origin === 'uniform' || origin === 'workgroup' || origin === 'private'
-        ? origin
-        : 'function';
-  const access = origin === 'readonly' || origin === 'uniform' ? 'read' : 'read_write';
-  return [ir.unaryKind, typing.pointerTo(arg[1], space, access), '&', arg];
+  return [ir.unaryKind, typing.addressOf(arg), '&', arg];
 }
 
 /*#__NO_SIDE_EFFECTS__*/
 export function pointerBuiltin(name: string, sideEffects = true): Lowering {
-  return (ctx, [arg, ...rest], type) => {
+  return (_ctx, [arg, ...rest], type) => {
     if (sideEffects) effectfulBuiltins.add(name);
-    return [ir.builtinCallKind, type, name, [pointerArgument(ctx, arg as Expr), ...rest]];
+    return [ir.builtinCallKind, type, name, [pointerArgument(arg as Expr), ...rest]];
   };
 }
 
@@ -87,13 +77,13 @@ export const lowerBitcast: Lowering = (_ctx, args, type) => [
   args,
 ];
 
-export const lowerArrayLength: Lowering = (ctx, args, type) => {
+export const lowerArrayLength: Lowering = (_ctx, args, type) => {
   const arg = args[0] as Expr;
   const array = typing.derefType(arg[1]) as ir.ArrayTypeNode;
   const count = array[2];
   if (typeof count !== 'number') return count;
   if (count > 0) return [ir.literalKind, ir.abstractInt, count];
-  return [ir.builtinCallKind, type, 'arrayLength', [pointerArgument(ctx, arg)]];
+  return [ir.builtinCallKind, type, 'arrayLength', [pointerArgument(arg)]];
 };
 
 function constantExponent(node: Expr): number | undefined {
