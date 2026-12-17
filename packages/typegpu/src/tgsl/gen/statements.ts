@@ -252,7 +252,7 @@ function isCopyCall(g: Generator, initNode: tinyest.Expression, node: ir.ExprNod
   if (typeof initNode !== 'object' || initNode[0] !== NODE.call) {
     return false;
   }
-  if (isValueOrigin(originOf(g.ctx.fn, node))) {
+  if (originOf(g.ctx.fn, node) === 'runtime') {
     return false;
   }
   let callee: tinyest.Expression = initNode[1];
@@ -324,9 +324,10 @@ function constLocal(
     scope.define(id, decl);
     return decl;
   } else if (
-    (node[0] === ir.rawExprKind && origin === 'constant') ||
-    isConstReference(node) ||
-    (typing.isScalar(type) && isConstExpr(node))
+    !(flags & OWNS_COPY) &&
+    ((node[0] === ir.rawExprKind && origin === 'constant') ||
+      isConstReference(node) ||
+      (typing.isScalar(type) && isConstExpr(node)))
   ) {
     decl = [ir.constKind, type, id, node];
     declOrigin = 'constant';
