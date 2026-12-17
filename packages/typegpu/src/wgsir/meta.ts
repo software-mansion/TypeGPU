@@ -35,6 +35,7 @@ export const LAYOUT = {
   [ir.bool]: '',
   [ir.voidType]: '',
   [ir.unknownType]: '',
+  [ir.unresolvedType]: '',
   [ir.vec2Kind]: 't',
   [ir.vec3Kind]: 't',
   [ir.vec4Kind]: 't',
@@ -53,7 +54,7 @@ export const LAYOUT = {
   [ir.ptrKind]: '_t_',
   [ir.externalNameKind]: '_',
   [ir.intrinsicTypeKind]: 't',
-  [ir.bufferKind]: '_',
+  [ir.bufferKind]: 'v',
   [ir.texture1dKind]: 't',
   [ir.texture2dKind]: 't',
   [ir.texture2dArrayKind]: 't',
@@ -319,6 +320,7 @@ function checkData(node: readonly unknown[]): string | undefined {
       }
       if (type === ir.abstractInt) {
         if (typeof value === 'bigint') {
+          if (BigInt.asIntN(64, value) !== value) return 'an abstract int must fit in 64 bits';
           return Number.isSafeInteger(Number(value)) && BigInt(Number(value)) === value
             ? 'an abstract int in the safe integer range must be a number'
             : undefined;
@@ -333,7 +335,10 @@ function checkData(node: readonly unknown[]): string | undefined {
           : `not a ${type === ir.i32 ? 'i32' : 'u32'} value`;
       }
       if (type === ir.f32 || type === ir.f16 || type === ir.abstractFloat) {
-        return Number.isFinite(value) ? undefined : 'a float literal must be a finite number';
+        if (!Number.isFinite(value)) return 'a float literal must be a finite number';
+        const max =
+          type === ir.f16 ? 65504 : type === ir.f32 ? 3.4028234663852886e38 : Number.MAX_VALUE;
+        return Math.abs(value as number) <= max ? undefined : 'float literal out of range';
       }
       return 'a literal must have a scalar type';
     }
@@ -400,8 +405,6 @@ function checkData(node: readonly unknown[]): string | undefined {
       return typeof node[1] === 'string' && accessModes.has(node[2] as string)
         ? undefined
         : 'expected a texel format and an access mode';
-    case ir.bufferKind:
-      return isCount(node[1]) ? undefined : 'the byte size must be a non-negative integer';
     case ir.diagnosticKind:
       return severities.has(node[1] as string) && typeof node[2] === 'string'
         ? undefined

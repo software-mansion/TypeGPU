@@ -299,7 +299,12 @@ describe('WGSL printer', () => {
       .filter((kind) => !reached.has(kind));
     // `unknownType` only exists during generation, `buffer` isn't WGSL yet,
     // Naga doesn't implement `@diagnostic` on statements
-    expect(missing).toStrictEqual([ir.unknownType, ir.bufferKind, ir.attributedStmtKind]);
+    expect(missing).toStrictEqual([
+      ir.unknownType,
+      ir.unresolvedType,
+      ir.bufferKind,
+      ir.attributedStmtKind,
+    ]);
   });
 });
 

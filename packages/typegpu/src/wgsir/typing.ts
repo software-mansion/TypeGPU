@@ -728,9 +728,10 @@ export function binarySignature(op: BinaryOperator, lhs: TypeNode, rhs: TypeNode
     }
     case '<<':
     case '>>': {
-      const l = concretize(lhs);
+      const l = lhs;
       const lc = componentOf(l);
-      if (lc !== i32 && lc !== u32) throw new SignatureError('expected an integer');
+      if (lc !== abstractInt && lc !== i32 && lc !== u32)
+        throw new SignatureError('expected an integer');
       const amount = isVector(l) ? vecOf(componentCount(l), u32) : u32;
       if (conversion(rhs, amount, false) === NO_CONVERSION) {
         throw new SignatureError('expected an unsigned shift amount of the same shape');
@@ -834,7 +835,7 @@ export function constructorSignature(target: TypeNode, args: readonly TypeNode[]
   }
   if (isArray(target)) {
     const count = target[2];
-    if (args.length !== 0 && args.length !== count) {
+    if (typeof count === 'number' && args.length !== 0 && args.length !== count) {
       throw new SignatureError('the arguments must match the element count');
     }
     return { argTypes: args.map(() => target[1]), returnType };

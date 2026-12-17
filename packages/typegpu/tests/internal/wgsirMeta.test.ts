@@ -78,6 +78,7 @@ const examples: Record<Kind, unknown> = {
   [ir.bool]: ir.bool,
   [ir.voidType]: ir.voidType,
   [ir.unknownType]: ir.unknownType,
+  [ir.unresolvedType]: ir.unresolvedType,
   [ir.vec2Kind]: [ir.vec2Kind, ir.abstractInt],
   [ir.vec3Kind]: vec3f,
   [ir.vec4Kind]: [ir.vec4Kind, ir.u32],
@@ -317,6 +318,10 @@ describe('assertValidNode', () => {
     ['a case clause without a selector', [ir.caseClauseKind, false, [], emptyBlock], /selector/],
     ['an align without a value', [ir.alignKind, undefined], /required/],
     ['a workgroup size with one dimension', [ir.workgroupSizeKind, 64], /required/],
+    ['a negative buffer size', [ir.bufferKind, -1], /non-negative/],
+    ['an oversized abstract int', [ir.literalKind, ir.abstractInt, 2n ** 63n], /64 bits/],
+    ['an oversized float', [ir.literalKind, ir.f32, 1e40], /range/],
+    ['an oversized half', [ir.literalKind, ir.f16, 65505], /range/],
     ['a negative array count', [ir.arrayKind, ir.f32, -1], /non-negative/],
     ['an attribute in a statement list', [ir.blockKind, [ir.invariant]], /statement/],
     [

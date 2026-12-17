@@ -1,4 +1,6 @@
 import * as ir from '../index.ts';
+import { typesEqual } from '../typing.ts';
+export { typesEqual } from '../typing.ts';
 import { sourceOf } from '../source.ts';
 import {
   bannedTokens,
@@ -95,7 +97,12 @@ function fail(message: string, at: ir.IRNode | undefined, ctx: PrintContext): ne
 /** Whether WGSL can spell the type (abstract types and intrinsic structs it can't) */
 function isSpellable(type: ir.TypeNode): boolean {
   if (typeof type === 'number') {
-    return type !== ir.abstractInt && type !== ir.abstractFloat && type !== ir.voidType;
+    return (
+      type !== ir.abstractInt &&
+      type !== ir.abstractFloat &&
+      type !== ir.voidType &&
+      type !== ir.unresolvedType
+    );
   }
   const kind = type[0];
   if (kind === ir.intrinsicTypeKind) {
@@ -181,7 +188,7 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
       );
     }
     case ir.bufferKind:
-      return t[1] === 0 ? 'buffer' : `buffer<${t[1]}>`;
+      return t[1] === 0 ? 'buffer' : `buffer<${value(t[1], ctx)}>`;
   }
   if (kind >= ir.texture1dKind && kind <= ir.textureMultisampled2dKind) {
     return `${textureNames[kind - ir.texture1dKind]}<${type(t[1] as ir.TypeNode, ctx, at)}>`;
@@ -482,7 +489,13 @@ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
     }
     case ir.builtinCallKind: {
       const [, t, name, args] = node;
-      // The only builtin with a template argument, which is the result type
+      if (
+        (name === 'bufferView' || name === 'bufferArrayView') &&
+        typeof t === 'object' &&
+        t[0] === ir.ptrKind
+      ) {
+        return `${name}<${type(t[2], ctx, node)}>(${list(args, ctx)})`;
+      }
       return name === 'bitcast'
         ? `bitcast<${type(t, ctx, node)}>(${list(args, ctx)})`
         : `${name}(${list(args, ctx)})`;
@@ -575,29 +588,6 @@ function indent(depth: number): string {
   return INDENTS[depth] as string;
 }
 
-/** Structural type equality. Structs and override-sized arrays compare by identity. */
-export function typesEqual(a: ir.TypeNode, b: ir.TypeNode): boolean {
-  if (a === b) {
-    return true;
-  }
-  if (typeof a !== 'object' || typeof b !== 'object' || a[0] !== b[0] || a.length !== b.length) {
-    return false;
-  }
-  const kind = a[0];
-  if (kind === ir.structKind) {
-    return false;
-  }
-  for (let i = 1; i < a.length; i++) {
-    const x = a[i];
-    const y = b[i];
-    if (x === y) continue;
-    if (kind === ir.arrayKind && i === 2) return false;
-    if (typeof x !== 'object' && typeof y !== 'object') return false;
-    if (!typesEqual(x as ir.TypeNode, y as ir.TypeNode)) return false;
-  }
-  return true;
-}
-
 /**
  * `name: type = init`, `name = init` or `name: type`. The type is spelled when there's no
  * initializer, or when it isn't the initializer's (`let x: f32 = 1;`).
@@ -608,7 +598,7 @@ function typedName(decl: ir.ValueDecl, init: ir.ExprNode | undefined, ctx: Print
     return `${name}: ${type(decl[1], ctx, decl)}`;
   }
   const value = expr(init, ctx);
-  return typesEqual(decl[1], init[1])
+  return typesEqual(decl[1], init[1]) || !isSpellable(decl[1])
     ? `${name} = ${value}`
     : `${name}: ${type(decl[1], ctx, decl)} = ${value}`;
 }

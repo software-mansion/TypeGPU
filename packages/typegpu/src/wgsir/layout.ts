@@ -85,7 +85,7 @@ export function sizeOf(t: TypeNode): number {
     return count === 0 ? Number.NaN : count * roundUp(sizeOf(element), alignOf(element));
   }
   if (kind === atomicKind) return 4;
-  if (kind === bufferKind) return t[1] === 0 ? Number.NaN : t[1];
+  if (kind === bufferKind) return t[1] === 0 ? Number.NaN : constantOf(t[1]);
   if (kind === intrinsicTypeKind) return sizeOf(t[1]);
   if (kind === structKind) {
     let offset = 0;
@@ -115,7 +115,7 @@ export function bufferViewAccepts(src: PtrTypeNode, dest: PtrTypeNode): boolean 
   if (src[1] !== dest[1] || typeof destInner !== 'object' || destInner[0] !== bufferKind) {
     return false;
   }
-  const destSize = destInner[1];
+  const destSize = constantOf(destInner[1]);
   const srcSize = byteSize(src[2]);
   return destSize === 0 || (srcSize !== 0 && destSize <= srcSize);
 }

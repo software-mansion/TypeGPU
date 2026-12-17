@@ -20,6 +20,8 @@ export const voidType = 263;
  * sees it.
  */
 export const unknownType = 264;
+/** The result of an unbound external in a WGSL fragment. Supply its declaration to type it. */
+export const unresolvedType = 265;
 // e.g. [vec2Kind, f32], or [vec2Kind, abstractInt] for the type of `vec2(1, 2)`
 // Keep vec2Kind..vec4Kind contiguous and in order, `isVectorType` relies on a range check.
 export const vec2Kind = 288; // TAG_TYPE | 32 (and so on)
@@ -420,7 +422,7 @@ export type ArrayTypeNode = readonly [
 export type BufferTypeNode = readonly [
   typeof bufferKind,
   /** 0 means runtime-sized */
-  byteSize: number,
+  byteSize: number | ExprNode,
 ];
 
 export type AtomicTypeNode = readonly [typeof atomicKind, typeof i32 | typeof u32];
@@ -501,6 +503,7 @@ export type IntrinsicTypeNode = readonly [typeof intrinsicTypeKind, inner: TypeN
 
 export type TypeNode =
   | VoidTypeNode
+  | typeof unresolvedType
   | UnknownTypeNode
   | ScalarTypeNode
   | AbstractTypeNode
