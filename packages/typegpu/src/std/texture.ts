@@ -167,7 +167,7 @@ function sampleCpu(
   );
 }
 
-export const textureSample = builtin('textureSample', sampleSignature, sampleCpu);
+export const textureSample = builtin('textureSample', sampleSignature, sampleCpu, [3, 5]);
 
 function sampleBiasCpu<T extends texture1d>(
   texture: T,
@@ -217,7 +217,12 @@ function sampleBiasCpu(
   );
 }
 
-export const textureSampleBias = builtin('textureSampleBias', sampleColorSignature, sampleBiasCpu);
+export const textureSampleBias = builtin(
+  'textureSampleBias',
+  sampleColorSignature,
+  sampleBiasCpu,
+  [4, 6],
+);
 
 function sampleLevelCpu<T extends texture1d>(
   texture: T,
@@ -327,7 +332,12 @@ function sampleLevelCpu(
   );
 }
 
-export const textureSampleLevel = builtin('textureSampleLevel', sampleSignature, sampleLevelCpu);
+export const textureSampleLevel = builtin(
+  'textureSampleLevel',
+  sampleSignature,
+  sampleLevelCpu,
+  [4, 6],
+);
 
 type PrimitiveToLoadedType = {
   f32: v4f;
@@ -408,7 +418,7 @@ function textureLoadCpu(
   );
 }
 
-export const textureLoad = builtin('textureLoad', loadSignature, textureLoadCpu);
+export const textureLoad = builtin('textureLoad', loadSignature, textureLoadCpu, [2, 4]);
 
 function textureStoreCpu<T extends textureStorage1d>(
   texture: T,
@@ -446,6 +456,7 @@ export const textureStore = builtin(
   'textureStore',
   returns(ir.voidType),
   textureStoreCpu,
+  [3, 4],
   /* sideEffects */ true,
 );
 
@@ -493,6 +504,7 @@ export const textureDimensions = builtin(
   'textureDimensions',
   dimensionsSignature,
   textureDimensionsCpu,
+  [1, 2],
 );
 
 type ArrayTexture =
@@ -631,7 +643,7 @@ export const textureGatherCpu: TextureGatherCpuFn = (..._args: TextureGatherCpuA
   );
 };
 
-export const textureGather = builtin('textureGather', gatherSignature, textureGatherCpu);
+export const textureGather = builtin('textureGather', gatherSignature, textureGatherCpu, [3, 6]);
 
 function textureGatherCompareCpu<T extends textureDepth2d>(
   texture: T,
@@ -678,6 +690,7 @@ export const textureGatherCompare = builtin(
   'textureGatherCompare',
   gatherSignature,
   textureGatherCompareCpu,
+  [4, 6],
 );
 
 function textureSampleCompareCpu<T extends textureDepth2d>(
@@ -738,6 +751,7 @@ export const textureSampleCompare = builtin(
   'textureSampleCompare',
   sampleCompareSignature,
   textureSampleCompareCpu,
+  [4, 6],
 );
 
 function textureSampleCompareLevelCpu<T extends textureDepth2d>(
@@ -798,6 +812,7 @@ export const textureSampleCompareLevel = builtin(
   'textureSampleCompareLevel',
   sampleCompareSignature,
   textureSampleCompareLevelCpu,
+  [4, 6],
 );
 
 function textureSampleBaseClampToEdgeCpu<T extends texture2d | textureExternal>(
@@ -886,10 +901,16 @@ function sampleGradCpu(
   );
 }
 
-export const textureSampleGrad = builtin('textureSampleGrad', sampleColorSignature, sampleGradCpu);
+export const textureSampleGrad = builtin(
+  'textureSampleGrad',
+  sampleColorSignature,
+  sampleGradCpu,
+  [5, 7],
+);
 
 export const textureSampleBaseClampToEdge = builtin(
   'textureSampleBaseClampToEdge',
   sampleColorSignature,
   textureSampleBaseClampToEdgeCpu,
+  3,
 );

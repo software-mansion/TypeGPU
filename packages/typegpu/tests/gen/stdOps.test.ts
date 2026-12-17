@@ -47,3 +47,33 @@ it('matches struct members by name and converts values in destination order', ()
   });
   expect(tgpu.resolve([reorder])).toContain('return Target(p.y, f32(p.x));');
 });
+
+it('rejects invalid arities before folding or choosing an overload', () => {
+  const extra = tgpu.fn(
+    [],
+    d.f32,
+  )(() => {
+    'use gpu';
+    // @ts-expect-error Untyped callers can pass extra literal arguments.
+    return std.length(3, 3);
+  });
+  const missing = tgpu.fn(
+    [d.f32],
+    d.f32,
+  )((a) => {
+    'use gpu';
+    // @ts-expect-error An incomplete call used to reach WGSL.
+    return std.clamp(a);
+  });
+  const empty = tgpu.fn(
+    [],
+    d.f32,
+  )(() => {
+    'use gpu';
+    // @ts-expect-error A variadic reduction needs at least one argument.
+    return std.max();
+  });
+  expect(() => tgpu.resolve([extra])).toThrow('length expects 1 argument, got 2');
+  expect(() => tgpu.resolve([missing])).toThrow('clamp expects 3 arguments, got 1');
+  expect(() => tgpu.resolve([empty])).toThrow('max expects at least 1 argument');
+});

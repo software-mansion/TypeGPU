@@ -5,5 +5,6 @@ export const discard = builtin<() => never>(
   'discard',
   { argTypes: [], returnType: voidType },
   '`discard` relies on GPU resources and cannot be executed outside of a draw call',
+  0,
   true,
 );

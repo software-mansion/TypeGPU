@@ -5,7 +5,8 @@ import type {
 } from '../../builtin.ts';
 import type { UndecorateRecord } from '../../data/dataTypes.ts';
 import type { InstanceToSchema } from '../../data/instanceToSchema.ts';
-import type { ResolvedSnippet } from '../../data/snippet.ts';
+import type * as ir from '../../wgsir/index.ts';
+import { varyingLocationsSlot } from '../resolve/effects.ts';
 import type {
   BaseData,
   Decorated,
@@ -206,12 +207,14 @@ function createFragmentFn(
       return this;
     },
 
-    [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
+    [$resolve](ctx: ResolutionCtx): ir.FnDecl | ir.RawDecl {
       assertIntegerVaryingsInterpolated(
         shell.in,
         `fragmentFn (${getName(this) ?? '<unnamed>'}) input`,
       );
-      const entryInput = separateBuiltins(shell.in ?? {}, ctx.varyingLocations ?? {});
+      const entryInput = separateBuiltins(shell.in ?? {}, {
+        ...ctx.readSlot(varyingLocationsSlot),
+      });
 
       if (entryInput.dataSchema && isNamable(entryInput.dataSchema)) {
         entryInput.dataSchema.$name(`${getName(this) ?? ''}_Input`);
@@ -221,7 +224,7 @@ function createFragmentFn(
       }
 
       return ctx.withShaderStage('fragment', () =>
-        core.resolve(ctx, [], shell.returnType, entryInput),
+        core.resolve(ctx, { returnType: shell.returnType, entryInput }),
       );
     },
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { d, tgpu } from 'typegpu';
-import { extractSnippetFromFn } from './utils/parseResolved.ts';
+import { globalConstKind, indexKind } from '../src/wgsir/index.ts';
+import { returnedExpression } from './utils/parseResolved.ts';
 
 const Boid = d.struct({
   pos: d.vec3f,
@@ -201,7 +202,11 @@ describe('tgpu.const', () => {
       return myConstArray.$[myConstIndex.$];
     };
 
-    expect(extractSnippetFromFn(fn).origin).toBe('constant-immutable-def');
+    const result = returnedExpression(fn);
+    expect(result[0]).toBe(indexKind);
+    if (result[0] !== indexKind) return;
+    expect(result[2][0]).toBe(globalConstKind);
+    expect(result[3][0]).toBe(globalConstKind);
   });
 
   it('forbids assignment to runtime-known consts', () => {
@@ -213,13 +218,13 @@ describe('tgpu.const', () => {
       c.$[index] = 1;
     }
 
-    expect(
-      extractSnippetFromFn(() => {
-        'use gpu';
-        const index = 0;
-        return c.$[index];
-      }).origin,
-    ).toEqual('runtime-immutable-def');
+    const result = returnedExpression(() => {
+      'use gpu';
+      const index = 0;
+      return c.$[index];
+    });
+    expect(result[0]).toBe(indexKind);
+    if (result[0] === indexKind) expect(result[2][0]).toBe(globalConstKind);
 
     expect(() => tgpu.resolve([testFn])).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:

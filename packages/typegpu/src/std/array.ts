@@ -5,6 +5,7 @@ import { type _ref as ref, isRef } from '../data/ref.ts';
 
 export const arrayLength = dualImpl({
   name: 'arrayLength',
+  arity: 1,
   signature: (arg) => {
     const array = derefType(arg);
     if (!isArray(array)) throw new Error('arrayLength expects an array or a pointer to an array.');
