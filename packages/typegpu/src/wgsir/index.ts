@@ -958,6 +958,8 @@ export type Node =
  * set (it should keep one anyway, nodes are shared).
  */
 export interface Module {
+  /** Late name hints for structs named after their type nodes were cached. */
+  readonly structNames?: ReadonlyMap<StructTypeNode, string> | undefined;
   /** Each directive at most once, in no particular order. */
   readonly directives: readonly DirectiveNode[];
   readonly roots: readonly RootNode[];

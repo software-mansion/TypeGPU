@@ -1,3 +1,4 @@
+import { addTypeRoots, resolveData, structNamesOf } from './core/resolve/resolveData.ts';
 import { minify } from './minify.ts';
 import { createFlattenState, type Target } from './wgsir/flatten/shared.ts';
 import { wgslTarget } from './wgsir/flatten/wgsl.ts';
@@ -10,7 +11,6 @@ import {
   directiveProbe,
   explicitRootProbe,
   extensionsSlot,
-  schemaReadProbe,
   targetLanguageSlot,
 } from './core/resolve/effects.ts';
 import { bindingUseProbe } from './core/resolve/bindingUse.ts';
@@ -366,12 +366,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   resolveType(schema: BaseData): ir.TypeNode {
-    const node = ir.nodeOf(schema);
-    if (node === undefined) {
-      return notPorted('resources', `the type node of ${String(schema)} (auto-structs, u16)`);
-    }
-    this.report(schemaReadProbe, schema);
-    return node;
+    return resolveData(this, schema);
   }
 
   valueOf(value: unknown): Value {
@@ -486,10 +481,7 @@ export function generateModule(
     provideCtx(ctx, () =>
       ctx.withSlots([...bottom, ...config], () => {
         for (const item of items) {
-          const node = ctx.resolve(item);
-          if (typeof node === 'object' && ir.isRoot(node) && !roots.includes(node)) {
-            roots.push(node);
-          }
+          addTypeRoots(ctx.resolve(item), roots);
         }
       }),
     );
@@ -508,7 +500,7 @@ export function generateModule(
   }
 
   const { bindings, ...resources } = moduleResources(effects, options.root);
-  const module: ir.Module = { directives, roots, bindings };
+  const module: ir.Module = { directives, roots, bindings, structNames: structNamesOf(effects) };
   onModule?.(module);
   return { module, ...resources, logResources: undefined };
 }

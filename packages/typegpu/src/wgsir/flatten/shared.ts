@@ -399,13 +399,15 @@ export function describe(node: ir.IRNode): string {
 }
 
 /** Whether a root keeps its place among the roots (see `orderRoots`) */
-function isBarrier(root: ir.RootNode): boolean {
+function isBarrier(root: ir.RootNode, module: ir.Module): boolean {
   const kind = root[0];
-  return kind === ir.rawDeclKind || kind === ir.constAssertKind || hintOf(root) === undefined;
+  return (
+    kind === ir.rawDeclKind || kind === ir.constAssertKind || hintOf(root, module) === undefined
+  );
 }
 
-function hintOf(decl: ir.RootNode): string | undefined {
-  return decl[0] === ir.structKind ? decl[1] : decl[2];
+function hintOf(decl: ir.RootNode, module: ir.Module): string | undefined {
+  return decl[0] === ir.structKind ? (module.structNames?.get(decl) ?? decl[1]) : decl[2];
 }
 
 /**
@@ -413,19 +415,20 @@ function hintOf(decl: ir.RootNode): string | undefined {
  * were given doesn't change names. Raw declarations, `const_assert` and nameless roots keep their
  * place, since their position can matter.
  */
-function orderRoots(roots: readonly ir.RootNode[]): readonly ir.RootNode[] {
+function orderRoots(module: ir.Module): readonly ir.RootNode[] {
+  const { roots } = module;
   let sorted: ir.RootNode[] | undefined;
   let runStart = 0;
   for (let i = 0; i <= roots.length; i++) {
-    if (i < roots.length && !isBarrier(roots[i] as ir.RootNode)) {
+    if (i < roots.length && !isBarrier(roots[i] as ir.RootNode, module)) {
       continue;
     }
     if (i - runStart > 1) {
       sorted ??= roots.slice();
       const run = sorted.slice(runStart, i);
       run.sort((a, b) => {
-        const ha = hintOf(a) as string;
-        const hb = hintOf(b) as string;
+        const ha = hintOf(a, module) as string;
+        const hb = hintOf(b, module) as string;
         return ha < hb ? -1 : ha > hb ? 1 : 0;
       });
       sorted.splice(runStart, run.length, ...run);
@@ -488,7 +491,7 @@ export function flattenWith(
   const rules = printer.rules;
 
   const discovery = new Discovery(state);
-  discovery.run(orderRoots(module.roots));
+  discovery.run(orderRoots(module));
   const { order, scanned } = discovery;
 
   // Fixed identifiers are reserved before any name is generated. One that an earlier flattening
@@ -505,7 +508,7 @@ export function flattenWith(
       state.setName(decl, '');
       continue;
     }
-    const base = rules.base(hintOf(decl));
+    const base = rules.base(hintOf(decl, module));
     let i = state.counter(base);
     let name = i === 0 ? base : `${base}_${i}`;
     while (rules.isReserved(name) || state.isFixed(name) || state.isTaken(name)) {

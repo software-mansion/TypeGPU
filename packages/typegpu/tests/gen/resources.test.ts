@@ -1,8 +1,15 @@
+import { structNamesOf } from '../../src/core/resolve/resolveData.ts';
+import { createFlattenState } from '../../src/wgsir/flatten/shared.ts';
+import { wgslTarget } from '../../src/wgsir/flatten/wgsl.ts';
 import { expect } from 'vitest';
 import { d, tgpu } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 import { ResolutionCtxImpl } from '../../src/resolutionCtx.ts';
-import { bindingUseProbe, immediateUseProbe } from '../../src/core/resolve/effects.ts';
+import {
+  bindingUseProbe,
+  immediateUseProbe,
+  schemaReadProbe,
+} from '../../src/core/resolve/effects.ts';
 import { ProbeFrame } from '../../src/core/resolve/probe.ts';
 import { moduleResources } from '../../src/tgsl/gen/moduleResources.ts';
 import { catchallGroup } from '../../src/tgsl/gen/resources.ts';
@@ -76,4 +83,28 @@ it('assigns the first unpinned group to the catch-all and keeps layout binding g
   expect(result.code).toContain('@group(1) @binding(0) var<uniform> fixed');
   expect(result.code).toContain('@group(0) @binding(1) var<uniform> value');
   expect(result.usedBindGroupLayouts).toEqual([layout, result.catchall?.[1].layout]);
+});
+
+it('refreshes nested struct hints on a memo hit without mutating earlier modules', () => {
+  const Child = d.struct({ value: d.u32 }).$name('Old');
+  const Outer = d.struct({ items: d.arrayOf(Child, 2) });
+  const ctx = new ResolutionCtxImpl();
+  const read = tgpu.lazy(() => ctx.resolveType(Outer));
+  const root = ctx.unwrap(read) as ir.StructTypeNode;
+  const before = structNamesOf(ctx.rootEffects);
+  Child.$name('New');
+  const replay = new ProbeFrame();
+  ctx.withProbeTransform(
+    schemaReadProbe,
+    (schema) => {
+      replay.report(schemaReadProbe, schema);
+      return schema;
+    },
+    () => expect(ctx.unwrap(read)).toBe(root),
+  );
+  const after = structNamesOf(replay);
+  const print = (structNames: ir.Module['structNames']) =>
+    wgslTarget.flatten({ roots: [root], directives: [], structNames }, createFlattenState()).code;
+  expect(print(after)).toContain('struct New');
+  expect(print(before)).toContain('struct Old');
 });

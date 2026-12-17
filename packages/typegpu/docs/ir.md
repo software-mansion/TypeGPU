@@ -44,7 +44,7 @@ There is no "decorated" type in the IR. Attributes aren't part of a type in WGSL
 
 Struct nodes are `[structKind, nameHint, members]`. Just like for TypeGPU structs, the name is only a suggestion. Members typed as a struct reference that struct's node directly, and the flattening process replaces each distinct struct node with a unique name of its choosing (ideally based on `nameHint`).
 
-The name hint is read once, when the struct's node is first computed, and the node is cached from then on. Naming a struct after anything has read its node (directly, or through a schema that contains it) doesn't update the hint, including in the nodes of schemas that contain it:
+The node's name hint is read once, when the struct's node is first computed, and the node is cached from then on. Naming a struct after anything has read its node (directly, or through a schema that contains it) doesn't update the hint, including in the nodes of schemas that contain it:
 
 ```ts
 // An inline struct isn't auto-named
@@ -53,7 +53,9 @@ wgsir.nodeOf(Particles); // also computes, and caches, the node of the struct
 Particles.elementType.$name('Particle'); // too late, the hint stays `undefined`
 ```
 
-Likewise, the members are read once from the props object passed to `d.struct`, so mutating that object afterwards doesn't update the node. Auto-naming happens right where a struct is defined, so in practice only structs named manually after their node was read are affected.
+At module assembly, generation reads the current names of structs reachable through `schemaReadProbe`. It records changes in `Module.structNames`, keyed by the original struct node. The shared flattener uses these hints for root order and naming. Renaming a schema leaves already assembled modules and memoized nodes untouched.
+
+The members are read once from the props object passed to `d.struct`, so mutating that object afterwards doesn't update the node. Auto-naming happens right where a struct is defined, so in practice only structs named manually after their node was read are affected.
 
 ### External names
 
@@ -153,6 +155,7 @@ Raw declarations spell their own name as the bare node `rawSelf` instead of cont
 export interface Module {
   readonly directives: readonly DirectiveNode[]; // enable, requires, diagnostic
   readonly roots: readonly RootNode[];
+  readonly structNames?: ReadonlyMap<StructTypeNode, string>;
   readonly bindings?: ReadonlyMap<GroupAttributeNode | BindingAttributeNode, number>;
 }
 ```
