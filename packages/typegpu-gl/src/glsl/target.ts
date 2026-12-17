@@ -16,7 +16,13 @@ import {
   type Target,
 } from 'typegpu/~internal';
 import { flipOf, helperParts, lowerGlslBuiltins } from './lower.ts';
-import { glslPrinter, ioDeclaration, type GlslModuleInfo, type GlslStage } from './printer.ts';
+import {
+  glslPrinter,
+  ioDeclaration,
+  locationOf,
+  type GlslModuleInfo,
+  type GlslStage,
+} from './printer.ts';
 
 /** Kept in the flatten state, so that a linker's requests share it and a failed one drops it */
 const PAIRS = Symbol('glslSamplerPairs');
@@ -60,11 +66,11 @@ function builtin(name: string, stage: string, direction: 'in' | 'out'): ir.ExprN
   );
 }
 
-const ioHints: Record<string, string> = {
+const ioHints = {
   'vertex in': '_in_',
   'vertex out': 'vary_',
   'fragment in': 'vary_',
-};
+} as Record<string, string> & { 'vertex in': string };
 
 /** What lowering a module for GLSL produced */
 export interface LoweredGlsl {
@@ -164,6 +170,14 @@ export interface GlslProgram {
   readonly pairs: SamplerPairs;
   /** Whether a varying is flat (WebGL picks the provoking vertex differently than WebGPU) */
   readonly hasFlatVaryings: boolean;
+  /** The vertex attributes, by the key of the vertex function's input they feed */
+  readonly vertexInputs: ReadonlyMap<string, VertexInput>;
+}
+
+export interface VertexInput {
+  readonly name: string;
+  readonly location: number;
+  readonly type: ir.TypeNode;
 }
 
 function flattenProgram(module: ir.Module, state: FlattenState) {
@@ -219,7 +233,16 @@ export function createGlslProgram(module: ir.Module, state: FlattenState): GlslP
     if (d.name !== undefined) names.set(d.node, d.name);
   }
   let hasFlatVaryings = false;
-  for (const variable of lowered.info.io.values()) {
+  const vertexInputs = new Map<string, VertexInput>();
+  for (const [node, variable] of lowered.info.io) {
+    const location = locationOf(variable);
+    const name = names.get(node);
+    const hint = node[2];
+    if (variable.input === 'vertex' && location !== undefined && name && hint) {
+      // Hinted `_in_<key>` in `lowerForGlsl`
+      const key = hint.slice(ioHints['vertex in'].length);
+      vertexInputs.set(key, { name, location, type: variable.type });
+    }
     if (
       isVarying(variable) &&
       variable.attributes.some(
@@ -235,6 +258,7 @@ export function createGlslProgram(module: ir.Module, state: FlattenState): GlslP
     names,
     pairs: lowered.pairs,
     hasFlatVaryings,
+    vertexInputs,
   };
 }
 

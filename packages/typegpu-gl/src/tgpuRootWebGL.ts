@@ -516,7 +516,7 @@ export class TgpuRootWebGL {
     const glsl = target.program;
 
     const maxVertexAttribs = this.#gl.getParameter(this.#gl.MAX_VERTEX_ATTRIBS) as number;
-    for (const [key, { location }] of crossShaderStageState.vertexInputs) {
+    for (const [key, { location }] of glsl.vertexInputs) {
       if (location >= maxVertexAttribs) {
         throw new WebGLFallbackUnsupportedError(
           `vertex input locations above ${maxVertexAttribs - 1}`,

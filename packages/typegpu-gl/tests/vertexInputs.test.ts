@@ -1,17 +1,21 @@
 import { describe, expect } from 'vitest';
 import { tgpu, d } from 'typegpu';
 import { initWithGL } from '@typegpu/gl';
-import { CrossShaderStageState, GlslGenerator } from '../src/glslGenerator.ts';
+import { wgsir as ir } from 'typegpu/~internal';
+import { glslProgramTarget } from '../src/glsl/target.ts';
 import { createStandInRoot } from '../src/standInRoot.ts';
 import { it } from './utils/extendedTest.ts';
 
 function resolveVertex(item: Parameters<typeof tgpu.resolve>[0][number]) {
-  const state = new CrossShaderStageState();
-  const code = tgpu.resolve([item], {
-    unstable_shaderGenerator: new GlslGenerator('vertex', state),
-  });
-  return { code, inputs: Object.fromEntries(state.vertexInputs) };
+  const target = glslProgramTarget();
+  tgpu.resolve([item], { unstable_target: target });
+  return { code: target.program.vertex, inputs: Object.fromEntries(target.program.vertexInputs) };
 }
+
+// The IR records the type node of each input, in place of main's data schema
+const vec2f = [ir.vec2Kind, ir.f32];
+const vec3f = [ir.vec3Kind, ir.f32];
+const vec4f = [ir.vec4Kind, ir.f32];
 
 describe('GlslGenerator - vertex inputs', () => {
   it('declares every attribute with the location TypeGPU assigned to it', () => {
@@ -37,12 +41,13 @@ describe('GlslGenerator - vertex inputs', () => {
     expect(code).toContain('layout(location=1) in uint _in_part;');
     expect(code).toContain('layout(location=5) in vec3 _in_normal;');
     expect(code).toContain('layout(location=2) in vec2 _in_uv;');
-    expect(code).toContain('uint vid = uint(gl_VertexID);');
+    // The IR reads the builtin where it's used, instead of through a local named after it
+    expect(code).toContain('float(_in_part + uint(gl_VertexID))');
     expect(inputs).toStrictEqual({
-      position: { name: '_in_position', location: 0, dataType: d.vec3f },
-      part: { name: '_in_part', location: 1, dataType: d.u32 },
-      normal: { name: '_in_normal', location: 5, dataType: d.vec3f },
-      uv: { name: '_in_uv', location: 2, dataType: d.vec2f },
+      position: { name: '_in_position', location: 0, type: vec3f },
+      part: { name: '_in_part', location: 1, type: ir.u32 },
+      normal: { name: '_in_normal', location: 5, type: vec3f },
+      uv: { name: '_in_uv', location: 2, type: vec2f },
     });
   });
 
@@ -82,8 +87,8 @@ describe('GlslGenerator - vertex inputs', () => {
     expect(code).toContain('layout(location=1) in vec4 _in_b;');
     expect(code).toContain('VertexIn(_in_a, _in_b, uint(gl_InstanceID))');
     expect(inputs).toStrictEqual({
-      a: { name: '_in_a', location: 0, dataType: d.vec3f },
-      b: { name: '_in_b', location: 1, dataType: d.vec4f },
+      a: { name: '_in_a', location: 0, type: vec3f },
+      b: { name: '_in_b', location: 1, type: vec4f },
     });
   });
 

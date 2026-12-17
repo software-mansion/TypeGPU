@@ -918,7 +918,7 @@ function interpolation(variable: IoVariable): string {
   return sampling === 'centroid' ? 'centroid ' : '';
 }
 
-function locationOf(variable: IoVariable): number | undefined {
+export function locationOf(variable: IoVariable): number | undefined {
   for (const attribute of variable.attributes) {
     if (typeof attribute === 'object' && attribute[0] === ir.locationKind) {
       return typeof attribute[1] === 'number' ? attribute[1] : undefined;

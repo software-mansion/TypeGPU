@@ -122,11 +122,6 @@ export interface FunctionArgument {
   name: string;
   decoratedType: BaseData;
   used: boolean;
-  /**
-   * The IO schema key of an entry function's positional argument, which `name` can differ from
-   * (e.g. when destructured under an alias).
-   */
-  ioSchemaKey?: string | undefined;
 }
 
 export type SlotBindingLayer = {
