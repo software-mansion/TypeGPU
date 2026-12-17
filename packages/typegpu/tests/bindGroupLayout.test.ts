@@ -245,11 +245,11 @@ describe('TgpuBindGroupLayout', () => {
         vel: vec3f,
       }
 
-      @group(0) @binding(0) var<storage, read_write> boids_1: array<Boid>;
+      @group(0) @binding(0) var<storage, read_write> boids: array<Boid>;
 
       fn getFirst() -> Boid {
-        let boids = (&boids_1);
-        return (*boids)[0i];
+        let boids_1 = &boids;
+        return (*boids_1)[0];
       }"
     `);
   });

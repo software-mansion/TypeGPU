@@ -19,7 +19,7 @@ describe('declaration names', () => {
       var<private> rgba8unorm_1: f32;
 
       fn fn_1() {
-        let write_1 = (read_write_1 + 1u);
+        let write_1 = read_write_1 + 1u;
         rgba8unorm_1 = f32(write_1);
       }"
     `);

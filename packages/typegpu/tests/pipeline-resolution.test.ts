@@ -40,9 +40,12 @@ describe('resolve', () => {
     });
 
     expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-      "struct Boid {
-        position: vec2f,
-        color: vec4f,
+      "struct fragmentFn_Input {
+        @location(0) color: vec4f,
+      }
+
+      @fragment fn fragmentFn(input: fragmentFn_Input) -> @location(0) vec4f {
+        return input.color;
       }
 
       struct vertexFn_Output {
@@ -50,17 +53,14 @@ describe('resolve', () => {
         @location(0) color: vec4f,
       }
 
+      struct Boid {
+        position: vec2f,
+        color: vec4f,
+      }
+
       @vertex fn vertexFn() -> vertexFn_Output {
         let myBoid = Boid();
         return vertexFn_Output(vec4f(myBoid.position, 0f, 1f), myBoid.color);
-      }
-
-      struct fragmentFn_Input {
-        @location(0) color: vec4f,
-      }
-
-      @fragment fn fragmentFn(_arg_0: fragmentFn_Input) -> @location(0) vec4f {
-        return _arg_0.color;
       }"
     `);
   });
@@ -74,7 +74,7 @@ describe('resolve', () => {
         color: vec4f,
       }
 
-      @compute @workgroup_size(1, 1, 1) fn computeFn() {
+      @compute @workgroup_size(1) fn computeFn() {
         let myBoid = Boid(vec2f(), vec4f(1, 0, 0, 1));
       }"
     `);

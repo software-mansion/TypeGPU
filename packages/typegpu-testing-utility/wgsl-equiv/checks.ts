@@ -340,6 +340,25 @@ rule(
   call + 'fn f(){_=get(1i);}',
   call + 'fn f(){_=get(2i);}',
 );
+const storage =
+  '@group(0) @binding(0) var<storage,read_write> v:array<vec3f>;fn g(p:ptr<storage,vec3f,read_write>){}';
+rule(
+  'pointer-roundtrip',
+  storage + 'fn f(){let p=&v[0];g(&*p);}',
+  storage + 'fn f(){let p=&v[0];g(p);}',
+  storage + 'fn f(){let p=&v[1];g(p);}',
+);
+reject(storage + 'fn f(){let p=&v[0];g(&*p);}', storage + 'fn f(){let p=&v[0];g(&v[1]);}');
+const deref = (t: string, body: string) => 'fn f(p:ptr<function,' + t + '>){' + body + '}';
+rule(
+  'materialization',
+  deref('vec4u', '(*p)+=1;'),
+  deref('vec4u', '*p+=1u;'),
+  deref('vec4u', '*p+=2u;'),
+);
+rule('materialization', deref('i32', '*p-=1;'), deref('i32', '*p-=1i;'), deref('i32', '*p-=2i;'));
+reject(deref('vec4f', '*p+=1;'), deref('vec4f', '*p+=1u;'));
+reject('fn f(){(*q)+=1;}', 'fn f(){(*q)+=1u;}');
 const small = 'fn f(){const a=3;';
 rule('materialization', small + 'let b=a;}', small + 'let b=i32(a);}', small + 'let b=u32(a);}');
 rule('materialization', small + '_=a+1i;}', small + '_=i32(a)+1i;}', small + '_=a+1;}');

@@ -109,20 +109,10 @@ describe('tgpu.link: projections', () => {
 
     // B's projection: the shared vertex function, both uniforms, its own fragment function
     expect(outputs[1]?.code).toMatchInlineSnapshot(`
-      "struct mainVertex_Output {
-        @builtin(position) outPos: vec4f,
-        @location(0) uv: vec2f,
-      }
-
-      @vertex fn mainVertex(@builtin(vertex_index) vertexIndex: u32) -> mainVertex_Output {
-        let uv = vec2f(f32(vertexIndex), 1f);
-        return mainVertex_Output(vec4f(uv, 0f, 1f), uv);
-      }
-
-      @group(0) @binding(0) var<uniform> resolutionUniform: vec2f;
+      "@group(0) @binding(0) var<uniform> resolutionUniform: vec2f;
 
       fn aspect(uv: vec2f) -> vec2f {
-        return vec2f((uv.x * (resolutionUniform.x / resolutionUniform.y)), uv.y);
+        return vec2f(uv.x * (resolutionUniform.x / resolutionUniform.y), uv.y);
       }
 
       @group(0) @binding(1) var<uniform> timeUniform: f32;
@@ -133,6 +123,16 @@ describe('tgpu.link: projections', () => {
 
       @fragment fn fragB(_arg_0: fragB_Input) -> @location(0) vec4f {
         return vec4f(aspect(_arg_0.uv), timeUniform, 1f);
+      }
+
+      struct mainVertex_Output {
+        @builtin(position) outPos: vec4f,
+        @location(0) uv: vec2f,
+      }
+
+      @vertex fn mainVertex(@builtin(vertex_index) vertexIndex: u32) -> mainVertex_Output {
+        let uv = vec2f(f32(vertexIndex), 1f);
+        return mainVertex_Output(vec4f(uv, 0f, 1f), uv);
       }"
     `);
     // C doesn't use the resolution uniform, and keeps the link's number for time
@@ -188,8 +188,6 @@ describe('tgpu.link: projections', () => {
     expect(linked.records.filter((r) => r.name === 'aspect')).toHaveLength(1);
     expect(linked.records.map((r) => r.name)).toMatchInlineSnapshot(`
       [
-        "mainVertex_Output",
-        "mainVertex",
         "resolutionUniform",
         "aspect",
         "fragA_Input",
@@ -199,6 +197,8 @@ describe('tgpu.link: projections', () => {
         "fragB",
         "fragC_Input",
         "fragC",
+        "mainVertex_Output",
+        "mainVertex",
       ]
     `);
   });
@@ -317,7 +317,7 @@ describe('tgpu.linker: incremental linking', () => {
       "@group(1) @binding(0) var<uniform> z: u32;
 
       fn readB() -> u32 {
-        return (z + readA());
+        return z + readA();
       }"
     `);
     expect(second.roots[0]?.deps.map((r) => r.name)).toEqual(['readA', 'z']);
@@ -473,7 +473,8 @@ describe('tgpu.linker: incremental linking', () => {
     expect(host.entry?.name).toBe('item_1');
     expect(linker.header).toBe('/* /* inner */ const item_1=0; */ enable f16;\n');
     expect(host.tail).toBe('\nconst item=2h;\nfn sum()->f16{return item_1+item;}');
-    const code = linker.output(host.roots).code + '\n' + host.tail;
+    // A resolve separates the template from the declarations like any two declarations
+    const code = linker.output(host.roots).code + '\n\n' + host.tail;
     expect(code).toBe(tgpu.resolve({ template, externals }));
     validateWgsl(code);
   });
@@ -506,7 +507,7 @@ describe('tgpu.linker: incremental linking', () => {
     const value = tgpu.const(d.u32, 2).$name('x');
     const fixed = tgpu['~unstable'].declare('const x=1u;');
     const code = tgpu.resolve([value, fixed]);
-    expect(code).toBe('const x_1: u32 = 2u;\n\nconst x=1u;');
+    expect(code).toBe('const x_1 = 2u;\n\nconst x=1u;');
     expect(unstable_link([value, fixed]).code).toBe(code);
     validateWgsl(code);
     const template = '\nfn f(x_1:u32)->u32{return V+x+x_1;} D';
@@ -515,7 +516,7 @@ describe('tgpu.linker: incremental linking', () => {
     expect(resolved).toContain('return x_2+x+x_1;');
     const linker = unstable_linker();
     const host = linker.describe([value], request);
-    expect(linker.output(host.roots).code + host.tail).toBe(resolved);
+    expect(linker.output(host.roots).code + '\n\n' + host.tail).toBe(resolved);
     validateWgsl(resolved);
   });
 
@@ -528,7 +529,7 @@ describe('tgpu.linker: incremental linking', () => {
     validateWgsl(code);
     const value = tgpu.const(d.u32, 2).$name('x');
     const together = tgpu.resolve([value, wrapper]);
-    expect(together).toContain('const x_1: u32 = 2u;');
+    expect(together).toContain('const x_1 = 2u;');
     validateWgsl(together);
   });
 
@@ -633,7 +634,7 @@ describe('tgpu.linker: catalogue', () => {
       }
 
       fn B() -> f32 {
-        return (H().v + 2f);
+        return H().v + 2f;
       }"
     `);
 
@@ -706,7 +707,7 @@ describe('tgpu.linker: catalogue', () => {
       }
 
       fn outer() -> f32 {
-        return ((H().v + inner()) + 0f);
+        return H().v + inner() + 0f;
       }"
     `);
   });
@@ -843,7 +844,7 @@ describe('tgpu.linker: the rules together', () => {
       }
 
       fn caller() -> f32 {
-        return (helper() + 1f);
+        return (helper()) + 1f;
       }"
     `);
     // `caller` is reused from the cache here, and still brings `helper` along
@@ -907,13 +908,13 @@ describe('tgpu.linker: the rules together', () => {
       @group(1) @binding(0) var<uniform> x: u32;
 
       fn readFirst() -> u32 {
-        return (first + x);
+        return first + x;
       }
 
       @group(0) @binding(1) var<uniform> second: f32;
 
       fn readSecond() -> f32 {
-        return (second + f32(readFirst()));
+        return second + f32(readFirst());
       }"
     `);
     // The catch-all group of an output holds what the output binds, so it's the same object as
