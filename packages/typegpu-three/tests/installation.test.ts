@@ -64,6 +64,18 @@ function declIndex(code: string, name: string): number {
   return code.search(new RegExp(`^(?:struct ${name}\\b|fn ${name}\\(|\\w+ ${name}\\()`, 'm'));
 }
 
+function expectNestedBridge(builder: THREE.NodeBuilder, backend: Backend) {
+  const code = codes(builder);
+  // Only H directly references the bridge. Three must still install and populate it first.
+  const bridge = /return S\((\w+)\);/.exec(code)?.[1];
+  expect(bridge).toBeDefined();
+  const declaration = backend === 'wgsl' ? `var<private> ${bridge}: f32;` : `float ${bridge};`;
+  expect(code.slice(0, declIndex(code, 'H'))).toContain(declaration);
+  const assignment = `${bridge} = 7.0;`;
+  expect(flow(builder)).toContain(assignment);
+  expect(flow(builder).indexOf(assignment)).toBeLessThan(flow(builder).indexOf('= H();'));
+}
+
 /** A and B share H → S, and H reads one TSL value through a bridge variable */
 function sharedFixture() {
   const x = fromTSL(TSL.nodeObject(new FloatNode('7.0')), d.f32);
@@ -237,6 +249,7 @@ describe.each(['wgsl', 'glsl'] as const)('installation (%s)', (backend) => {
       expect(declared(code, name), name).toBe(1);
     }
     expect(declIndex(code, 'H')).toBeLessThan(declIndex(code, 'outer'));
+    expectNestedBridge(builder, backend);
   });
 
   it('nests a toTSL node whose function the outer one reached first', () => {
@@ -260,6 +273,7 @@ describe.each(['wgsl', 'glsl'] as const)('installation (%s)', (backend) => {
       expect(declared(code, name), name).toBe(1);
     }
     expect(declIndex(code, 'H')).toBeLessThan(declIndex(code, 'outer'));
+    expectNestedBridge(builder, backend);
   });
 
   it('leaves nothing of a nested describe that failed and was caught', () => {

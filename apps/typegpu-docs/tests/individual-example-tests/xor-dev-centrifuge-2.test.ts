@@ -41,10 +41,10 @@ describe('xor dev centrifuge example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragmentMain(input: fragmentMain_Input) -> @location(0) vec4f {
+      @fragment fn fragmentMain(_arg_0: fragmentMain_Input) -> @location(0) vec4f {
         let params = &paramsUniform;
         let ratio = vec2f((*params).aspectRatio, 1f);
-        let dir = normalize(vec3f(input.uv * ratio, -1f));
+        let dir = normalize(vec3f(_arg_0.uv * ratio, -1f));
         var z = 0f;
         var acc = vec3f();
         for (var i = 0; i < (*params).tunnelDepth; i++) {

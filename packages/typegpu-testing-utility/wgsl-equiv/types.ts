@@ -145,6 +145,16 @@ export function typing(nodes: Node[], numbers: Map<Node, Numeric>) {
       const t = infer(x);
       if (t && binding?.tag === 'var' && binding.name?.tag.startsWith('local:'))
         return generic(n, 'ptr', [synthetic(n, 'atom:function'), t]);
+      if (t && root === ungroup(x) && binding?.tag === 'var' && binding.name?.tag === 'global') {
+        const args = child(binding, 'template')?.children;
+        const [space, access] = args ?? [];
+        if (
+          args?.length === 2 &&
+          space?.tag === 'atom:storage' &&
+          (access?.tag === 'atom:read' || access?.tag === 'atom:read_write')
+        )
+          return generic(n, 'ptr', [space, t, access]);
+      }
     }
     if (n.tag === 'unary:-') return infer(x);
     if (/^binary:[+*/%-]$/.test(n.tag)) {

@@ -470,3 +470,12 @@ Four tasks, one per area, each with the same brief (`reports/acceptance-brief.md
 - Two canonical rules with evidence: a pointer taken from a dereferenced pointer is that pointer (§8.14, 8.15), and an uninitialized private integer is zero (§7.3). 10,753 of 10,753 mutations still caught.
 - 32 rows in nine classes of decided change. The ones a user notices: a function whose switch can fall through without returning is rejected at generation (Naga rejected all five old outputs), a write to several lanes of a vector reads its source once, an unrolled loop reads each scalar once per iteration.
 - 98 snapshots in 20 files, one file per run, each diff read.
+
+**GL, Three, the other packages and the docs examples** (`reports/acceptance-pkg.md`, GPT). No generator defect in this area. Package tests: 952 passed. Docs examples: 75 of 76, the one left is the clouds snapshot that waits for the numeric ledger.
+
+- **The dependency a Three record lost was redundant.** Record 0 is a private bridge variable. `outer` reaches it through `H`, and Three installs includes before their consumers. New assertions check declaration and assignment order in both languages and both traversal orders.
+- **GLSL is accepted by three checks, since bytes cannot match a new target**: it compiles in ANGLE wherever the old one compiled (387 of 387, and 14 that failed before compile now), the interface is the same (uniforms with fields, stage inputs and outputs, precision, qualifiers), and the tests pass with their assertions. 346 rows in one class.
+- The "missing" GLSL entries were a counting effect. The old WebGL root resolved once per stage. The new one resolves both stages in one call. A probe that records the second stage found all 103.
+- A canonical rule for the order of entry-point parameters, which WGSL identifies by builtin or location (§13.2, 13.3.1). It explains the "changed builtin" and "changed location" rows of four docs examples. Negative controls: swapped reads, a changed location, an ordinary function.
+- **Decided changes a user can see:** automatic binding numbers follow generation order and can differ from before (the bind group still pairs each buffer with its index, checked by a probe on two examples), and Three's GLSL records use GLSL's reserved names, so a local named `var` is no longer renamed there.
+- All 281 docs shader entries were read: 12 identical, 144 equivalent, 119 through a rule, 5 accepted, 1 numeric.

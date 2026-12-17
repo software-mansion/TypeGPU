@@ -93,7 +93,7 @@ describe('jump flood (voronoi) example', () => {
 
       const palette = array<vec3f, 4>(vec3f(0.9215686321258545, 0.8117647171020508, 1), vec3f(0.7176470756530762, 0.545098066329956, 0.9803921580314636), vec3f(0.545098066329956, 0.3607843220233917, 0.9647058844566345), vec3f(0.4274509847164154, 0.2666666805744171, 0.9490196108818054));
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         let size = textureDimensions(writeView);
         randSeed2(vec2f(f32(x), f32(y)) / vec2f(size) + timeUniform);
         let randomVal = randFloat01();
@@ -133,8 +133,8 @@ describe('jump flood (voronoi) example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
-        return textureSample(floodTexture, sampler_1, input.uv);
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+        return textureSample(floodTexture, sampler_1, _arg_0.uv);
       }
 
       @group(0) @binding(0) var<uniform> sizeUniform: vec3u;
@@ -160,7 +160,7 @@ describe('jump flood (voronoi) example', () => {
 
       @group(1) @binding(0) var writeView: texture_storage_2d_array<rgba16float, write>;
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         let offset = offsetUniform;
         let size = textureDimensions(readView);
         var minDist = 1e+20;
