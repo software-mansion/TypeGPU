@@ -206,8 +206,9 @@ export function rawTemplate(
   template: string,
   externals: ExternalMap,
 ): ir.RawDecl {
-  const raw = rawSource(template, externals, undefined, language(ctx));
+  const raw = rawSource(template, externals, undefined, language(ctx), true);
   const { body, scope } = resolveRaw(ctx, raw);
+  for (const [part, name] of scope.free) if (raw.locals.has(name)) scope.free.delete(part);
   const node: ir.RawDecl = [ir.rawDeclKind, ir.voidType, undefined, raw.language, body];
   ctx.report(rawScopeProbe, { node, ...scope });
   return node;
