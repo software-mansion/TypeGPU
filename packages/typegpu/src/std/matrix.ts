@@ -15,7 +15,7 @@ const transformSignature = { argTypes: [mat4, vecOf(3, f32)], returnType: mat4 }
  * @param {v3f} vector - The vector by which to translate the matrix.
  * @returns {m4x4f} The translated matrix.
  */
-export const translate4 = dualImpl({
+export const translate4 = /* @__PURE__ */ dualImpl({
   name: 'translate4',
   arity: 2,
   normalImpl: (matrix: m4x4f, vector: v3f) => mul(translation4(vector), matrix),
@@ -30,7 +30,7 @@ export const translate4 = dualImpl({
  * @param {v3f} vector - A vector of three entries specifying the factor by which to scale in each dimension.
  * @returns {m4x4f} The scaled matrix.
  */
-export const scale4 = dualImpl({
+export const scale4 = /* @__PURE__ */ dualImpl({
   name: 'scale4',
   arity: 2,
   normalImpl: (matrix: m4x4f, vector: v3f) => mul(scaling4(vector), matrix),
@@ -47,7 +47,7 @@ const rotateSignature = { argTypes: [mat4, f32], returnType: mat4 } as const;
  * @param {number} angle - The angle by which to rotate (in radians).
  * @returns {m4x4f} The rotated matrix.
  */
-export const rotateX4 = dualImpl({
+export const rotateX4 = /* @__PURE__ */ dualImpl({
   name: 'rotateX4',
   arity: 2,
   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationX4(angle), matrix),
@@ -62,7 +62,7 @@ export const rotateX4 = dualImpl({
  * @param {number} angle - The angle by which to rotate (in radians).
  * @returns {m4x4f} The rotated matrix.
  */
-export const rotateY4 = dualImpl({
+export const rotateY4 = /* @__PURE__ */ dualImpl({
   name: 'rotateY4',
   arity: 2,
   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationY4(angle), matrix),
@@ -77,7 +77,7 @@ export const rotateY4 = dualImpl({
  * @param {number} angle - The angle by which to rotate (in radians).
  * @returns {m4x4f} The rotated matrix.
  */
-export const rotateZ4 = dualImpl({
+export const rotateZ4 = /* @__PURE__ */ dualImpl({
   name: 'rotateZ4',
   arity: 2,
   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationZ4(angle), matrix),

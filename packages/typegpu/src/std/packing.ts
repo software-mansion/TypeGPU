@@ -31,7 +31,7 @@ function writePacked(write: (writer: TB.BufferWriter) => void): number {
  * @privateRemarks
  * https://gpuweb.github.io/gpuweb/wgsl/#unpack2x16float-builtin
  */
-export const unpack2x16float = builtin(
+export const unpack2x16float = /* @__PURE__ */ builtin(
   'unpack2x16float',
   { argTypes: [ir.u32], returnType: vecOf(2, ir.f32) },
   (e: number): v2f => {
@@ -44,7 +44,7 @@ export const unpack2x16float = builtin(
  * @privateRemarks
  * https://gpuweb.github.io/gpuweb/wgsl/#pack2x16float-builtin
  */
-export const pack2x16float = builtin(
+export const pack2x16float = /* @__PURE__ */ builtin(
   'pack2x16float',
   { argTypes: [vecOf(2, ir.f32)], returnType: ir.u32 },
   (e: v2f): number =>
@@ -58,7 +58,7 @@ export const pack2x16float = builtin(
  * @privateRemarks
  * https://www.w3.org/TR/WGSL/#pack2x16snorm-builtin
  */
-export const pack2x16snorm = builtin(
+export const pack2x16snorm = /* @__PURE__ */ builtin(
   'pack2x16snorm',
   { argTypes: [vecOf(2, ir.f32)], returnType: ir.u32 },
   (e: v2f): number => {
@@ -75,7 +75,7 @@ export const pack2x16snorm = builtin(
  * @privateRemarks
  * https://www.w3.org/TR/WGSL/#pack2x16unorm-builtin
  */
-export const pack2x16unorm = builtin(
+export const pack2x16unorm = /* @__PURE__ */ builtin(
   'pack2x16unorm',
   { argTypes: [vecOf(2, ir.f32)], returnType: ir.u32 },
   (e: v2f): number => {
@@ -92,7 +92,7 @@ export const pack2x16unorm = builtin(
  * @privateRemarks
  * https://gpuweb.github.io/gpuweb/wgsl/#unpack4x8unorm-builtin
  */
-export const unpack4x8unorm = builtin(
+export const unpack4x8unorm = /* @__PURE__ */ builtin(
   'unpack4x8unorm',
   { argTypes: [ir.u32], returnType: vecOf(4, ir.f32) },
   (e: number): v4f => {
@@ -110,7 +110,7 @@ export const unpack4x8unorm = builtin(
  * @privateRemarks
  * https://www.w3.org/TR/WGSL/#unpack4x8snorm-builtin
  */
-export const unpack4x8snorm = builtin(
+export const unpack4x8snorm = /* @__PURE__ */ builtin(
   'unpack4x8snorm',
   { argTypes: [ir.u32], returnType: vecOf(4, ir.f32) },
   (e: number): v4f => {
@@ -128,7 +128,7 @@ export const unpack4x8snorm = builtin(
  * @privateRemarks
  * https://www.w3.org/TR/WGSL/#unpack4xi8-builtin
  */
-export const unpack4xI8 = builtin(
+export const unpack4xI8 = /* @__PURE__ */ builtin(
   'unpack4xI8',
   { argTypes: [ir.u32], returnType: vecOf(4, ir.i32) },
   (e: number): v4i => {
@@ -141,7 +141,7 @@ export const unpack4xI8 = builtin(
  * @privateRemarks
  * https://www.w3.org/TR/WGSL/#unpack4xu8-builtin
  */
-export const unpack4xU8 = builtin(
+export const unpack4xU8 = /* @__PURE__ */ builtin(
   'unpack4xU8',
   { argTypes: [ir.u32], returnType: vecOf(4, ir.u32) },
   (e: number): v4u => {
@@ -154,7 +154,7 @@ export const unpack4xU8 = builtin(
  * @privateRemarks
  * https://www.w3.org/TR/WGSL/#unpack2x16snorm-builtin
  */
-export const unpack2x16snorm = builtin(
+export const unpack2x16snorm = /* @__PURE__ */ builtin(
   'unpack2x16snorm',
   { argTypes: [ir.u32], returnType: vecOf(2, ir.f32) },
   (e: number): v2f => {
@@ -170,7 +170,7 @@ export const unpack2x16snorm = builtin(
  * @privateRemarks
  * https://www.w3.org/TR/WGSL/#unpack2x16unorm-builtin
  */
-export const unpack2x16unorm = builtin(
+export const unpack2x16unorm = /* @__PURE__ */ builtin(
   'unpack2x16unorm',
   { argTypes: [ir.u32], returnType: vecOf(2, ir.f32) },
   (e: number): v2f => {
@@ -183,7 +183,7 @@ export const unpack2x16unorm = builtin(
  * @privateRemarks
  * https://gpuweb.github.io/gpuweb/wgsl/#pack4x8unorm-builtin
  */
-export const pack4x8unorm = builtin(
+export const pack4x8unorm = /* @__PURE__ */ builtin(
   'pack4x8unorm',
   { argTypes: [vecOf(4, ir.f32)], returnType: ir.u32 },
   (e: v4f): number =>
@@ -199,7 +199,7 @@ export const pack4x8unorm = builtin(
  * @privateRemarks
  * https://www.w3.org/TR/WGSL/#pack4x8snorm-builtin
  */
-export const pack4x8snorm = builtin(
+export const pack4x8snorm = /* @__PURE__ */ builtin(
   'pack4x8snorm',
   { argTypes: [vecOf(4, ir.f32)], returnType: ir.u32 },
   (e: v4f): number =>
@@ -215,7 +215,7 @@ export const pack4x8snorm = builtin(
  * @privateRemarks
  * https://www.w3.org/TR/WGSL/#pack4xi8-builtin
  */
-export const pack4xI8 = builtin(
+export const pack4xI8 = /* @__PURE__ */ builtin(
   'pack4xI8',
   { argTypes: [vecOf(4, ir.i32)], returnType: ir.u32 },
   (e: v4i): number =>
@@ -231,7 +231,7 @@ export const pack4xI8 = builtin(
  * @privateRemarks
  * https://www.w3.org/TR/WGSL/#pack4xu8-builtin
  */
-export const pack4xU8 = builtin(
+export const pack4xU8 = /* @__PURE__ */ builtin(
   'pack4xU8',
   { argTypes: [vecOf(4, ir.u32)], returnType: ir.u32 },
   (e: v4u): number =>
@@ -247,7 +247,7 @@ export const pack4xU8 = builtin(
  * @privateRemarks
  * https://www.w3.org/TR/WGSL/#pack4xi8clamp-builtin
  */
-export const pack4xI8Clamp = builtin(
+export const pack4xI8Clamp = /* @__PURE__ */ builtin(
   'pack4xI8Clamp',
   { argTypes: [vecOf(4, ir.i32)], returnType: ir.u32 },
   (e: v4i): number =>
@@ -263,7 +263,7 @@ export const pack4xI8Clamp = builtin(
  * @privateRemarks
  * https://www.w3.org/TR/WGSL/#pack4xu8clamp-builtin
  */
-export const pack4xU8Clamp = builtin(
+export const pack4xU8Clamp = /* @__PURE__ */ builtin(
   'pack4xU8Clamp',
   { argTypes: [vecOf(4, ir.u32)], returnType: ir.u32 },
   (e: v4u): number =>

@@ -60,7 +60,7 @@ function cpuAdd(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat): number 
   return generalizeFn((a, b) => a + b, upCast([lhs, rhs]));
 }
 
-export const add = dualImpl({
+export const add = /* @__PURE__ */ dualImpl({
   name: 'add',
   arity: 2,
   signature: typing.addSignature,
@@ -89,7 +89,7 @@ function cpuSub(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
   return cpuAdd(lhs, cpuMul(-1, rhs));
 }
 
-export const sub = dualImpl({
+export const sub = /* @__PURE__ */ dualImpl({
   name: 'sub',
   arity: 2,
   signature: typing.addSignature,
@@ -158,7 +158,7 @@ function cpuMul(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
   );
 }
 
-export const mul = dualImpl({
+export const mul = /* @__PURE__ */ dualImpl({
   name: 'mul',
   arity: 2,
   signature: typing.mulSignature,
@@ -178,7 +178,7 @@ function cpuDiv(lhs: NumVec | number, rhs: NumVec | number): NumVec | number {
   return generalizeFn((a, b) => a / b, cast);
 }
 
-export const div = dualImpl({
+export const div = /* @__PURE__ */ dualImpl({
   name: 'div',
   arity: 2,
   signature: typing.divSignature,
@@ -199,7 +199,7 @@ type ModOverload = {
  * @privateRemarks
  * Both JS and WGSL implementations use truncated definition of modulo
  */
-export const mod = dualImpl({
+export const mod = /* @__PURE__ */ dualImpl({
   name: 'mod',
   arity: 2,
   signature: typing.divSignature,
@@ -220,7 +220,7 @@ function cpuNeg(value: NumVec | number): NumVec | number {
   return generalizeFn((value) => -value, [value]);
 }
 
-export const neg = dualImpl({
+export const neg = /* @__PURE__ */ dualImpl({
   name: 'neg',
   arity: 1,
   signature: (arg) => typing.unarySignature('-', arg),
@@ -261,7 +261,7 @@ function cpuBitShiftLeft<T extends AnyIntegerVecInstance>(lhs: T, rhs: number | 
   );
 }
 
-export const bitShiftLeft = dualImpl({
+export const bitShiftLeft = /* @__PURE__ */ dualImpl({
   name: 'bitShiftLeft',
   arity: 2,
   signature: shiftSignature,
@@ -285,7 +285,7 @@ function cpuBitShiftRight<T extends AnyIntegerVecInstance>(lhs: T, rhs: number |
   );
 }
 
-export const bitShiftRight = dualImpl({
+export const bitShiftRight = /* @__PURE__ */ dualImpl({
   name: 'bitShiftRight',
   arity: 2,
   signature: shiftSignature,

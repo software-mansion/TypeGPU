@@ -10,19 +10,19 @@ type DerivativeSignature = ((value: number) => number) &
 const derivativeNormalError = 'Derivative builtins are not allowed on the CPU';
 // WGSL derivative builtins only accept f32 and vecN<f32>
 const derivativeTypes = [f32, vecOf(2, f32), vecOf(3, f32), vecOf(4, f32)] as const;
-const derivativeSignature = unifyRestrictedSignature(derivativeTypes);
+const derivativeSignature = /* @__PURE__ */ unifyRestrictedSignature(derivativeTypes);
 
 /*#__NO_SIDE_EFFECTS__*/
 function derivative(name: string) {
   return builtin<DerivativeSignature>(name, derivativeSignature, derivativeNormalError);
 }
 
-export const dpdx = derivative('dpdx');
-export const dpdxCoarse = derivative('dpdxCoarse');
-export const dpdxFine = derivative('dpdxFine');
-export const dpdy = derivative('dpdy');
-export const dpdyCoarse = derivative('dpdyCoarse');
-export const dpdyFine = derivative('dpdyFine');
-export const fwidth = derivative('fwidth');
-export const fwidthCoarse = derivative('fwidthCoarse');
-export const fwidthFine = derivative('fwidthFine');
+export const dpdx = /* @__PURE__ */ derivative('dpdx');
+export const dpdxCoarse = /* @__PURE__ */ derivative('dpdxCoarse');
+export const dpdxFine = /* @__PURE__ */ derivative('dpdxFine');
+export const dpdy = /* @__PURE__ */ derivative('dpdy');
+export const dpdyCoarse = /* @__PURE__ */ derivative('dpdyCoarse');
+export const dpdyFine = /* @__PURE__ */ derivative('dpdyFine');
+export const fwidth = /* @__PURE__ */ derivative('fwidth');
+export const fwidthCoarse = /* @__PURE__ */ derivative('fwidthCoarse');
+export const fwidthFine = /* @__PURE__ */ derivative('fwidthFine');
