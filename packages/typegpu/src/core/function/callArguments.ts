@@ -220,8 +220,15 @@ export function convertNode(
   }
   switch (typing.actionOf(conv)) {
     case typing.ACTION_NONE:
-      // An abstract literal takes the concrete type, so `1` prints as `1f` where a f32 is meant
-      return node[0] === ir.literalKind ? [ir.literalKind, target, node[2]] : node;
+      if (node[0] === ir.literalKind) {
+        const value = typeof node[2] === 'bigint' ? Number(node[2]) : node[2];
+        return [ir.literalKind, target, value];
+      }
+      // A named abstract constant still selects abstract overloads in the lowered expression.
+      // Materialize the chosen precision before a lowering uses it, e.g. sin(f32(angle)).
+      return typing.isAbstract(src) && !typing.isAbstract(target)
+        ? [ir.constructKind, target, [node]]
+        : node;
     case typing.ACTION_ABSTRACT_CAST:
     case typing.ACTION_CAST: {
       const castTo = typing.castTarget(target);
