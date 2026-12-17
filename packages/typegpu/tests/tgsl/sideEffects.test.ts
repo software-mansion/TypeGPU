@@ -68,7 +68,7 @@ describe('code without side-effects', () => {
       tgpu
         .fn(() => {
           'use gpu';
-          return Boid(returnSlot.$);
+          return Boid(returnSlot.$ as d.Infer<typeof Boid>);
         })
         .with(returnSlot, Boid()),
     ).toEqual(false);

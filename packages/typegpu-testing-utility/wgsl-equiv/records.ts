@@ -1,9 +1,10 @@
+import { minimize, normalize, type Rules } from './canonical.ts';
 import type { Entry } from './corpus.ts';
 import { pairDeclarations } from './equiv.ts';
 import { parse, spelling, walk, type Node } from './parser.ts';
 import { required } from './required.ts';
 
-function graph(entries: Entry[]) {
+function graph(entries: Entry[], rules?: Rules) {
   const byId = new Map<number, Node>();
   const byName = new Map<string, Node>();
   const rows = new Map<Node, Entry>();
@@ -11,10 +12,14 @@ function graph(entries: Entry[]) {
 
   for (const row of entries) {
     const { code, language } = row;
-    const { id, name, request } = required(row.record);
+    const { id, name } = required(row.record);
     if (byId.has(id)) throw new Error('Duplicate record id ' + id);
     let node: Node;
-    if (language === 'glsl') {
+    if (code === '' && name === null) {
+      // A raw declaration consisting solely of directives has an empty body. Keep its
+      // identity, request and edges. The directives themselves are in the output header.
+      node = { tag: 'empty-body', start: 0, end: 0, children: [] };
+    } else if (language === 'glsl') {
       node = { tag: JSON.stringify([name, code]), start: 0, end: code.length, children: [] };
     } else {
       const m = parse(code);
@@ -29,9 +34,6 @@ function graph(entries: Entry[]) {
         byName.set(declared, node);
       }
     }
-    // A rename or permutation within fresh is fine. Moving a declaration
-    // into an earlier or later describe changes the public result.
-    node.tag = JSON.stringify([language, request, name !== null, node.tag]);
     byId.set(id, node);
     rows.set(node, row);
   }
@@ -49,7 +51,16 @@ function graph(entries: Entry[]) {
     );
     edges.set(node, new Set(deps));
   }
-  return { nodes: [...rows.keys()], rows, edges };
+  const nodes = [...rows.keys()];
+  if (rules) normalize({ source: '', declarations: nodes, directives: [] }, rules, true);
+  for (const [node, row] of rows) {
+    const { language } = row;
+    const { request, name } = required(row.record);
+    // A rename or permutation within fresh is fine. Moving a declaration
+    // into an earlier or later describe changes the public result.
+    node.tag = JSON.stringify([language, request, name !== null, node.tag]);
+  }
+  return { nodes, rows, edges };
 }
 
 function describe(row: Entry) {
@@ -61,10 +72,10 @@ type RecordResult =
   | { category: 'equivalent'; pairs: Map<Entry, Entry> }
   | { category: 'record dependencies' | 'different records' | 'record error'; detail: string };
 
-export function compareRecords(old: Entry[], fresh: Entry[]): RecordResult {
+function compareGraph(old: Entry[], fresh: Entry[], rules?: Rules): RecordResult {
   try {
-    const a = graph(old),
-      b = graph(fresh);
+    const a = graph(old, rules),
+      b = graph(fresh, rules);
     // Deps include edges with no spelling in the shader. Check them during
     // backtracking, since identical declarations can have different users.
     function consistent(pairs: ReadonlyMap<Node, Node>) {
@@ -107,4 +118,20 @@ export function compareRecords(old: Entry[], fresh: Entry[]): RecordResult {
   } catch (error) {
     return { category: 'record error', detail: String(error) };
   }
+}
+
+export function compareRecords(old: Entry[], fresh: Entry[]) {
+  return compareGraph(old, fresh);
+}
+
+export function compareCanonicalRecords(old: Entry[], fresh: Entry[], nearestEven = false) {
+  const strict = compareRecords(old, fresh);
+  if (strict.category === 'equivalent' || strict.category === 'record error')
+    return { strict, result: strict, rules: [] };
+  let remaining: RecordResult = strict;
+  const proof = minimize((rules) => {
+    remaining = compareGraph(old, fresh, rules);
+    return remaining.category === 'equivalent' ? remaining : undefined;
+  }, nearestEven);
+  return { strict, result: proof?.result ?? remaining, rules: proof?.rules ?? [] };
 }

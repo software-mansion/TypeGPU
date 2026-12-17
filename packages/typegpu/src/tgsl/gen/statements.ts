@@ -3,6 +3,7 @@ import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { forEachChild, mapChildren } from '../../wgsir/meta.ts';
+import { vecOf } from '../../wgsir/typeNodes.ts';
 import { WgslForbiddenStatementError, WgslTypeError } from '../../errors.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import { getOwnSnippet } from '../../types.ts';
@@ -10,10 +11,11 @@ import { isMatInstance, isVecInstance, isWgslData } from '../../data/wgslTypes.t
 import { copy } from '../../std/copy.ts';
 import { _ref as ref, RefOperator } from '../../data/ref.ts';
 import { TgpuDeclareImpl } from '../../core/declare/tgpuDeclare.ts';
-import { argumentType, convertNode } from '../../core/function/callArguments.ts';
+import { argumentType, convertNode, knownValue } from '../../core/function/callArguments.ts';
 import { forOfStatement as forOf } from '../forOfUtils.ts';
 import { ALIAS, type FnScope, IMPLICIT_PTR, MUTATED, OWNS_COPY, originOf } from './facts.ts';
 import { returnValue } from './functions.ts';
+import { convert } from './calls.ts';
 import { typeName } from './typeName.ts';
 import type { Generator } from './generator.ts';
 import { isBox, type Value } from './value.ts';
@@ -164,6 +166,28 @@ function isConstExpr(node: ir.ExprNode): boolean {
 }
 
 /** A `const` declaration or a part of one, read through constant indices */
+/**
+ * Whether `node` reads a local `const`. v1 forgot that a local was a constant, so a `const`
+ * initialized from one became a `let`, and so does it here.
+ */
+function refersToLocalConst(node: ir.Node): boolean {
+  if (typeof node !== 'object' || node === null) {
+    return false;
+  }
+  const kind = ir.kindOf(node as ir.IRNode);
+  if (kind === ir.constKind) {
+    return true;
+  }
+  if (ir.isLocalDecl(node as ir.IRNode) || ir.isType(node as ir.IRNode)) {
+    return false;
+  }
+  let found = false;
+  forEachChild(node as ir.IRNode, (child) => {
+    found ||= refersToLocalConst(child);
+  });
+  return found;
+}
+
 function isConstReference(node: ir.ExprNode): boolean {
   const root = rootOf(node);
   return (root[0] === ir.constKind || root[0] === ir.globalConstKind) && isConstExpr(node);
@@ -224,7 +248,7 @@ function initializerNode(
  * The JavaScript value of an initializer's callee, when it is a call of a name or a property
  * chain (`d.vec3f(v)`, `std.copy(s)`, `d.ref(x)`). Generating such a callee again is pure.
  */
-function calleeOf(g: Generator, initNode: tinyest.Expression): unknown {
+export function calleeOf(g: Generator, initNode: tinyest.Expression): unknown {
   if (typeof initNode !== 'object' || initNode[0] !== NODE.call) {
     return undefined;
   }
@@ -328,6 +352,7 @@ function constLocal(
     return decl;
   } else if (
     !(flags & OWNS_COPY) &&
+    !refersToLocalConst(node) &&
     ((node[0] === ir.rawExprKind && origin === 'constant') ||
       isConstReference(node) ||
       (typing.isScalar(type) && isConstExpr(node)))
@@ -440,9 +465,10 @@ export function assignment(
   out: ir.StmtNode[],
 ): void {
   const scope = fnScope(g);
-  const op = node[2];
   const lhs = derefImplicit(g, assertWritable(scope, g.expression(node[1]), node));
   const type = lhs[1];
+  // WGSL shifts unsigned values logically. Keep the compound assignment so the address is evaluated once.
+  const op = node[2] === '>>>=' && typing.componentOf(type) === ir.u32 ? '>>=' : node[2];
   scope.markWritten(lhs);
   if (op === '=') {
     const rhs = g.typedExpression(node[3], type);
@@ -458,21 +484,40 @@ export function assignment(
     out.push([ir.assignKind, '=', lhs, rhs]);
     return;
   }
-  // `a op= b` is typed as `a op b`. The left-hand side is generated a second time for the read,
-  // so the two uses don't share nodes.
   const binaryOp = op.slice(0, -1) as tinyest.BinaryOperator;
+  if (compoundOperators.has(binaryOp)) {
+    // The right-hand side takes the type of the left-hand side when it can (a shift amount is
+    // unsigned), so the operator keeps the type of what it writes
+    let rhs = g.ctx.toNode(g.expression(node[3]));
+    const shift = binaryOp === '<<' || binaryOp === '>>';
+    const target = shift
+      ? typing.isVector(type)
+        ? vecOf(typing.componentCount(type), ir.u32)
+        : ir.u32
+      : type;
+    if (typing.conversion(argumentType(g.ctx, rhs), target, true) !== typing.NO_CONVERSION) {
+      rhs = convertNode(g.ctx, rhs, target);
+    }
+    let signature: typing.Signature;
+    try {
+      signature = typing.binarySignature(binaryOp as typing.BinaryOperator, type, rhs[1]);
+    } catch (err) {
+      if (err instanceof typing.SignatureError) {
+        throw new WgslTypeError(`Expression '${stringifyNode(node)}' is invalid: ${err.message}.`);
+      }
+      throw err;
+    }
+    if (typing.typesEqual(signature.returnType, type)) {
+      const converted = convertNode(g.ctx, rhs, signature.argTypes[1] as ir.TypeNode);
+      out.push([ir.assignKind, op as ir.AssignmentOperator, lhs, converted]);
+      return;
+    }
+  }
+  // Anything else is `a = a op b`. The left-hand side is generated a second time for the read,
+  // so the two uses don't share nodes.
   const result = g.ctx.toNode(
     g.expression([NODE.binaryExpr, node[1], binaryOp, node[3]] as tinyest.BinaryExpression),
   );
-  if (
-    result[0] === ir.binaryKind &&
-    compoundOperators.has(result[2]) &&
-    typing.typesEqual(result[1], type) &&
-    typing.typesEqual(argumentType(g.ctx, result[3]), type)
-  ) {
-    out.push([ir.assignKind, `${result[2]}=` as ir.AssignmentOperator, lhs, result[4]]);
-    return;
-  }
   out.push([ir.assignKind, '=', lhs, convertNode(g.ctx, result, type)]);
 }
 
@@ -549,7 +594,9 @@ export function statementsOf(
     const before = out.length;
     g.statement(statement, out);
     const last = out[out.length - 1];
-    if (out.length > before && last !== undefined && endsControlFlow(last)) {
+    // Like v1, a switch pruned to one case never ends the list, even if that case returns
+    const isSwitch = typeof statement === 'object' && statement[0] === NODE.switch;
+    if (out.length > before && last !== undefined && endsControlFlow(last) && !isSwitch) {
       break;
     }
   }
@@ -577,7 +624,11 @@ export function returnStatement(g: Generator, node: tinyest.Return, out: ir.Stmt
 }
 
 export function ifStatement(g: Generator, node: tinyest.If, out: ir.StmtNode[]): void {
-  const condition = g.typedExpression(node[1], ir.bool);
+  const value = g.expression(node[1]);
+  if (isBox(value) && value.value === null) {
+    throw new WgslTypeError(`'null' is not resolvable. 'null' is only allowed in comptime checks.`);
+  }
+  const condition = convert(g, value, ir.bool);
   const alt = node[3];
   if (condition[0] === ir.literalKind) {
     // Known at generation time, only the branch taken is generated
@@ -713,27 +764,37 @@ function mayBreak(node: ir.Node): boolean {
   return found;
 }
 
-function knownLiteral(node: ir.ExprNode): number | boolean | bigint | undefined {
-  return node[0] === ir.literalKind ? node[2] : undefined;
+/** `null` when the value has no shader representation, so a test can say which one failed. */
+function toNodeOrNull(g: Generator, value: Value): ir.ExprNode | null {
+  try {
+    return g.ctx.toNode(value);
+  } catch {
+    return null;
+  }
 }
 
 export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.StmtNode[]): void {
   const scope = fnScope(g);
   const [, discriminantNode, cases] = node;
-  let discriminant = g.ctx.toNode(g.expression(discriminantNode));
-  let tests = cases.map(([test]) => (test === null ? undefined : g.ctx.toNode(g.expression(test))));
+  const discriminantValue = g.expression(discriminantNode);
+  const testValues = cases.map(([test]) => (test === null ? undefined : g.expression(test)));
   let consequents = cases.map(([, consequent]) => consequent);
 
-  // Known at generation time: only the matching case and the ones it falls into are generated
+  // Known at generation time: only the matching case and the ones it falls into are generated.
+  // The values may be JS-only (strings, for example), so they are compared before lowering.
   let matchedCaseWasNotLast = false;
-  const known = knownLiteral(discriminant);
+  let pruned = false;
+  let discriminant: ir.ExprNode;
+  let tests: (ir.ExprNode | null | undefined)[];
+  const known = knownValue(discriminantValue);
+  const knownTests = testValues.map((test) => (test === undefined ? undefined : knownValue(test)));
   if (
     known !== undefined &&
-    tests.every((test) => test === undefined || knownLiteral(test) !== undefined)
+    testValues.every((test, i) => test === undefined || knownTests[i] !== undefined)
   ) {
-    let matched = tests.findIndex((test) => test !== undefined && test[2] === known);
+    let matched = knownTests.findIndex((test) => test !== undefined && test.value === known.value);
     if (matched === -1) {
-      matched = tests.findIndex((test) => test === undefined);
+      matched = testValues.findIndex((test) => test === undefined);
     }
     if (matched === -1) {
       return;
@@ -744,28 +805,41 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
     }
     // JavaScript falls through into the next case if this one doesn't end control flow
     matchedCaseWasNotLast = consequent !== consequents[consequents.length - 1];
+    pruned = true;
     discriminant = [ir.literalKind, ir.u32, 0];
     tests = [undefined];
     consequents = [consequent];
+  } else {
+    discriminant = g.ctx.toNode(discriminantValue);
+    tests = testValues.map((test) => (test === undefined ? undefined : toNodeOrNull(g, test)));
   }
 
-  const discriminantType = discriminant[1];
-  const switchType =
-    discriminantType === ir.i32 || discriminantType === ir.u32
-      ? discriminantType
-      : discriminantType === ir.abstractInt
-        ? ir.i32
-        : ir.i32;
-  discriminant = convertNode(g.ctx, discriminant, switchType);
+  const discriminantType = argumentType(g.ctx, discriminant);
+  const switchType = discriminantType === ir.u32 ? ir.u32 : ir.i32;
+  try {
+    discriminant = convertNode(g.ctx, discriminant, switchType);
+  } catch {
+    throw new WgslTypeError(
+      `Cannot convert '${stringifyNode(discriminantNode)}' of type '${typeName(discriminantType)}' to any of the target types: [i32, u32]`,
+    );
+  }
   const selectors = tests.map((test, i) => {
     if (test === undefined) {
       return undefined;
     }
     let converted: ir.ExprNode;
     try {
+      if (test === null) {
+        throw new Error('no shader representation');
+      }
       converted = convertNode(g.ctx, test, switchType);
     } catch {
-      throw new Error(`Failed to convert one of the switch tests to '${typeName(switchType)}'`);
+      if (test === null) {
+        throw new Error(`Failed to convert one of the switch tests to '${typeName(switchType)}'`);
+      }
+      throw new WgslTypeError(
+        `Cannot convert '${stringifyNode(cases[i]?.[0] as tinyest.Expression)}' of type '${typeName(argumentType(g.ctx, test))}' to any of the target types: [${typeName(switchType)}]`,
+      );
     }
     if (!isConstExpr(converted)) {
       throw new Error(`All of switch tests must be constant.
@@ -826,12 +900,7 @@ ${stringifyNode(node)}`);
 
   // A pruned switch whose case can't break out of it is just a block
   const only = clauses.length === 1 ? clauses[0] : undefined;
-  if (
-    knownLiteral(discriminant) !== undefined &&
-    only !== undefined &&
-    only.selectors.length === 0 &&
-    !only.body.some(mayBreak)
-  ) {
+  if (pruned && only !== undefined && only.selectors.length === 0 && !only.body.some(mayBreak)) {
     out.push([ir.blockKind, only.body]);
     return;
   }
@@ -882,6 +951,10 @@ export function expressionStatement(
   }
   const value = g.expression(node);
   if (isBox(value)) {
+    if (typeof value.value === 'string') {
+      // Throws: a string in a statement reads like an attempt to inject code
+      g.ctx.resolve(value.value);
+    }
     // A JavaScript value evaluated for nothing, e.g. a comptime call returning `undefined`
     return;
   }

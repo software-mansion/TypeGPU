@@ -1,3 +1,4 @@
+import { copyOf } from '../../tgsl/gen/construct.ts';
 import { typeName } from '../../tgsl/gen/typeName.ts';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
@@ -26,8 +27,8 @@ export interface TypedCallee {
   /** Fixed or bounded number of arguments. Constructors validate their own overload shapes. */
   readonly arity?: Arity | undefined;
   readonly signature: typing.Signature | ((...argTypes: ir.TypeNode[]) => typing.Signature);
-  /** A WGSL builtin name, or a lowering for calls that need more than a name */
-  readonly lower: string | Lowering;
+  /** A WGSL builtin name, a constructor, or a lowering for calls that need more than a name */
+  readonly lower: string | typeof ir.constructKind | Lowering;
   /** The CPU implementation, used to fold calls whose arguments are all known */
   readonly cpu?: AnyFn | undefined;
   readonly noComptime?: boolean | undefined;
@@ -89,7 +90,13 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     ) {
       continue;
     }
-    converted[i] = convertNode(ctx, node, target, !callee.ignoreImplicitCastWarning);
+    converted[i] = convertNode(
+      ctx,
+      node,
+      target,
+      !callee.ignoreImplicitCastWarning,
+      callee.lower === ir.constructKind,
+    );
   }
 
   if (!callee.noComptime && callee.cpu) {
@@ -103,6 +110,14 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     typeof result === 'object' && result[0] === ir.intrinsicTypeKind
       ? result
       : typing.concretize(result);
+  if (callee.lower === ir.constructKind) {
+    const first = converted[0];
+    // A copy of the same type needs no WGSL conversion. The binding owns the copy.
+    if (converted.length === 1 && first && first[1] === returnType) {
+      return copyOf(ctx, first);
+    }
+    return [ir.constructKind, returnType, converted];
+  }
   return typeof callee.lower === 'string'
     ? [ir.builtinCallKind, returnType, callee.lower, converted]
     : callee.lower(ctx, converted, returnType);
@@ -184,24 +199,36 @@ export function convertNode(
   node: ir.ExprNode,
   target: ir.TypeNode,
   warn = true,
+  explicit = false,
 ): ir.ExprNode {
   const src = node[1];
   if (src === target) {
     return node;
   }
   if (typing.isPtr(src) && !typing.isPtr(target) && ctx.fn && ctx.fn.flags(node) & IMPLICIT_PTR) {
-    return convertNode(ctx, [ir.unaryKind, src[2], '*', node], target, warn);
+    return convertNode(ctx, [ir.unaryKind, src[2], '*', node], target, warn, explicit);
   }
   const conv = typing.conversion(src, target, true);
   if (conv === typing.NO_CONVERSION) {
+    // A component vector in vec3f(xy, z) may itself need an explicit conversion.
+    if (explicit && typing.isVector(src) && typing.isVector(target) && src[0] === target[0]) {
+      return [ir.constructKind, target, [node]];
+    }
     throw new WgslTypeError(
       `Cannot convert a value of type ${typeName(src)} to ${typeName(target)}`,
     );
   }
   switch (typing.actionOf(conv)) {
     case typing.ACTION_NONE:
-      // An abstract literal takes the concrete type, so `1` prints as `1f` where a f32 is meant
-      return node[0] === ir.literalKind ? [ir.literalKind, target, node[2]] : node;
+      if (node[0] === ir.literalKind) {
+        const value = typeof node[2] === 'bigint' ? Number(node[2]) : node[2];
+        return [ir.literalKind, target, value];
+      }
+      // A named abstract constant still selects abstract overloads in the lowered expression.
+      // Materialize the chosen precision before a lowering uses it, e.g. sin(f32(angle)).
+      return typing.isAbstract(src) && !typing.isAbstract(target)
+        ? [ir.constructKind, target, [node]]
+        : node;
     case typing.ACTION_ABSTRACT_CAST:
     case typing.ACTION_CAST: {
       const castTo = typing.castTarget(target);
@@ -228,6 +255,10 @@ export function convertNode(
           );
         }
         return [ir.literalKind, castTo, value];
+      }
+      if (!explicit && typing.actionOf(conv) === typing.ACTION_ABSTRACT_CAST) {
+        // An abstract expression is a constant expression, which WGSL converts by itself
+        return node;
       }
       return [ir.constructKind, castTo, [node]];
     }

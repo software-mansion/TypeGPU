@@ -108,3 +108,38 @@ it('casts numeric operands before comparing and shifting', () => {
   expect(tgpu.resolve([shift])).toContain('return a << u32(b);');
   expect(tgpu.resolve([splat])).toContain('return a >> vec3u(u32(b));');
 });
+
+it('converts an integer subvector when constructing a float vector', () => {
+  const assemble = tgpu.fn([d.vec2i, d.f32], d.vec3f)((xy, z) => d.vec3f(xy, z));
+  expect(tgpu.resolve([assemble])).toContain('return vec3f(vec2f(xy), z);');
+});
+
+it('evaluates the index of an unsigned shift assignment once', () => {
+  const index = tgpu.fn([], d.u32)(() => 0);
+  const shift = tgpu.fn(
+    [],
+    d.vec2u,
+  )(() => {
+    'use gpu';
+    let v = d.vec2u(64, 128);
+    v[index() as 0 | 1] >>>= 1;
+    return v;
+  });
+  const shader = tgpu.resolve([shift]);
+  expect(shader.match(/v\[index\(\)\]/g)).toHaveLength(1);
+  expect(shader).toContain('v[index()] >>= 1u;');
+});
+
+it('materializes a named angle at f32 precision before the rotation uses it', () => {
+  const turn = tgpu.fn(
+    [d.mat4x4f],
+    d.mat4x4f,
+  )((m) => {
+    'use gpu';
+    const angle = 16777217;
+    return std.rotateZ4(m, angle);
+  });
+  const shader = tgpu.resolve([turn]);
+  expect(shader).toContain('sin(f32(angle))');
+  expect(shader).toContain('cos(f32(angle))');
+});

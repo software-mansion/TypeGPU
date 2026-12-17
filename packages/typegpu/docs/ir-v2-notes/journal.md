@@ -198,3 +198,61 @@ State of `ir-v2` at `ccbe27cea`, measured here: 40 type errors, all in tests (50
   - A raw expression is not always a complete expression. A snippet can be half a header. Raw references cannot all be named declarations.
   - A schema probe alone cannot refresh a nested struct's name when a cached parent is the only read.
   - Struct equality at the accessor boundary is structural, not WGSL's nominal identity.
+
+## Port: `std-rest` and `resolution`
+
+Both merged. Five of ten packages are in. `ir-v2` at `6049e0fb6`: 28 type errors, all in three test files of other packages.
+
+- **`std-rest`** (`reports/port-gen-std-rest.md`): 103 of 140 assigned tests, the rest are snapshots. Texture signatures are families on type nodes. Log serializers are IR built in code. Rootless logging, one of the five pinned linker defects, passes.
+- **`resolution`** (`reports/port-gen-resolution.md`): pipelines, roots and the linker run on the IR. `linkCapture.ts` with its name and number tokens is deleted.
+  - All five pinned linker defects pass. All five linker findings of review B pass, with the review's tests unchanged.
+  - The linker went from 1,636 to 990 lines and from 5,918 to 4,067 B brotli. A standalone `tgpu.resolve` bundle contains no linker code.
+  - `names: 'random'` stays, as a naming strategy of the flattener.
+  - What the plan did not have: a name and a module directive have different lifetimes. A shared name commits once per linker. A directive belongs to each projected output, because two templates on one linker may set opposite `diagnostic` severities. The flattener's transaction had to learn to commit names without directives.
+  - Also new: the record's dependencies and the printed references answer different questions. An inferred struct type is an edge of the graph but not something the record's text names.
+  - Left red on purpose: 11 linker assertions and 15 render pipeline snapshots that pin old spelling (an explicit `u32` annotation on `2u`, a single newline between template and declarations). The agent did not add formatting exceptions. They wait for the improved equivalence tool.
+  - Visible to users: a shell-less vertex function's inferred input order now follows destructuring order, and the pipeline descriptor follows the shader. Hosts that inspect attribute indices see a different order.
+
+## Port: `gen-stmt` and `std-ops`, and the size problem
+
+Both merged. Seven of ten packages are in (`gen-expr`, `gl`, `packages` are running). `ir-v2` at `e840c3174`: 3 type errors, all test reads of a removed `origin` property. Unit suite one merge earlier (`3c45b5426`): 4,147 passed, 541 failed, 427 of them snapshots.
+
+- **`gen-stmt`** (`reports/port-gen-stmt.md`): every statement kind is on the IR.
+  - A contract error: the work package said a JavaScript `let` is a WGSL `var`. The old generator printed `let` for both unless the local is written, and `const` for literal values. So a local starts as `let` and a `markWritten` on the function scope turns it into `var`, in place, while the function is still being generated. Decision 7's one exception is needed after all, for a different reason than the decision named.
+  - The equivalence tool could not parse a lone `default:`, so every `switch` compared as different until the agent fixed the tool.
+- **`std-ops`** (`reports/port-gen-std-ops.md`): the answer to the first research question, on real code.
+  - Lines: typing and conversion in std and the call path went from 944 to 509 (minus 46%). The schema conversion module (507 lines) and infix dispatch (89 lines) are deleted. `wgsir/typing.ts` grew by 82 lines over the same time.
+  - Data-only bundle: minus 2.3 to 2.4 kB brotli against the contract commit, and minus 0.5 kB against the string generator (15,358 against 15,876 on esbuild).
+  - Speed: a typed call (overload choice, conversion, building the result) is 2.4 to 4.6 times faster, interleaved in one process. That is the call alone, not a resolve.
+  - All 208 disagreements between the old schema rules and the node rules now go the node way. 111 conversions by tag only are rejected, 84 malformed matrix products are rejected. No valid-call snapshot changed.
+  - Arity is checked once in the typed-call choke point for 107 std functions. It costs 48 to 132 B brotli. The old hand-written emitters bounded arity by accident, std as data lost that, and review B found it.
+- **Size is a problem.** The default resolve path is now 87,282 B brotli on esbuild and 56,241 on Rolldown. The string generator at the start was 74,062 and 44,018. That is +13.2 and +12.2 kB, more than v1's +8.0 kB, which v1's report already called too much.
+  - Known parts: raw path 4.0 to 4.5 kB, flattener and printer about 9 kB (they replace the old printer code, so the net is smaller), typing rules 3.3 kB.
+  - Suspected: modules of the old generator that are still imported (`data/snippet.ts` has importers), error message text, type-name tables that now exist in four places.
+  - The plan's step 9 says "measure at every checkpoint". The measuring happened, each package reported its own number, and nobody owned the total. A budget per package would have been the right form of that rule.
+  - A task now attributes the bytes per group against the old generator and trims.
+- **Reviews started before the port is finished**: C1 (GPT) on `gen-fn`, `gen-stmt` and the contract core, C2 (Opus) on resources, raw, the linker and `std-rest`. Each reviewer is the other model than the authors of most of its scope.
+
+## Fixes A2, and what a late foundation fix costs
+
+`ir-v2-fix-a2` finished (`reports/fix-a2.md`): all 60 typing and validator cases of review A pass, plus the stack overflow on long call chains.
+
+- The typing module now has two layers. WGSL rules say what type WGSL gives an expression. TypeGPU calls insert the casts the generator wants and end in the WGSL rule. The review had found the two mixed: 30 cases where the module answered a TypeGPU question when asked a WGSL one.
+- The validator checks scope, types and control flow, without recursion. On 3,000 mutated modules it rejected none that is valid and missed 35 that Naga rejects.
+- Cost: typing on the default path goes from 3.3 to 4.6 kB brotli. The validator is 11 kB brotli and stays out of production bundles.
+- **Hurdle: it does not merge.** The fix branch was cut before the parser and before the port. Meanwhile the parser changed the same two files and seven packages were written against the old typing API. The merge has 18 conflict hunks in three files and changes the meaning of `constructorSignature` under the generator. A separate task integrates it.
+- This is the cost of starting the port while a review of its foundation was still being fixed. The review took one task, the fixes two, the integration a fourth. Reviewing the foundation before the port was right. Starting the port before the fixes landed saved hours of wall time and costs one integration task. With a slower port it would have cost more.
+- What an eager validator would have caught earlier: a test helper of the flattener built `let` declarations of abstract type, which is not valid WGSL. The first validator did not look at types.
+
+## The equivalence tool gets named rules
+
+Merged (`reports/equiv-canon.md`). The checker now reports a strict and a canonical result side by side. Each canonical rule has a name, a WGSL section, a positive and a negative test and a mutation check. A per-file verdict exists for the snapshot rule.
+
+- On a capture of `ir-v2` at `501d2badf` against the baseline: 1,751 entries pass strictly, 2,027 with the rules. 104 of 223 test files are clean. 815 entries are missing, of which 777 are the GL and Three suites that do not load yet.
+- The rules settle 307 of the parser task's 457 differences without assumptions, and all 457 if nearest-even rounding of decimal literals is assumed. WGSL leaves that rounding to the implementation, so the default gate does not assume it.
+- Strict mode still catches all 9,320 mutations. With all rules on, 9,315. The five others delete an empty statement, which is what one rule accepts.
+- What remains different is now a list with causes: 435 module entries. The largest groups are a changed return of a test helper (171), literal types (104), and value statements that used to be invalid and are now phony assignments (62).
+- **Six entries that Naga accepted before are rejected now.** Four are in `sideEffects.test.ts` (a function returning a pointer to a local, builtins without a value returned as values), one returns `120000000000` as `i32`, one enables `subgroups`, which Naga does not support. They go to the expression package or the fix wave.
+- One difference the tool flags as a definite change of evaluation order is the intended one: the old generator printed `Struct(firstImpure(), secondImpure())` for a literal written in the other key order and warned. The new one hoists `let second = secondImpure();` and keeps JavaScript's order.
+- Changes a user can see, to be listed in the report: vertex input member order follows destructuring order (the pipeline descriptor follows the shader), and catch-all binding numbers follow the new order of first use in four cases.
+- This tool should have had these rules from the start. The plan said "an equivalence check instead of byte equality" and five tasks each wrote their own classification script before one task put the rules into the tool.

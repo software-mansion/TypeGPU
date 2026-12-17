@@ -1,5 +1,6 @@
 import { operatorSignature } from '../../std/signatures.ts';
 import type * as tinyest from 'tinyest';
+import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { addMember, isOpenStruct } from '../../wgsir/typeNodes.ts';
@@ -21,6 +22,7 @@ import {
   MissingCpuImplError,
   type TypedCallee,
 } from '../../core/function/callArguments.ts';
+import { isRef } from '../../data/ref.ts';
 import { isVecInstance } from '../../data/wgslTypes.ts';
 import { accessIndex } from '../accessIndex.ts';
 import { accessProp } from '../accessProp.ts';
@@ -46,6 +48,9 @@ export function identifier(g: Generator, id: string): Value {
   const externals = scope?.externals;
   if (externals && Object.hasOwn(externals, id)) {
     const external = externals[id];
+    if (isRef(external)) {
+      throw new Error('Cannot use refs (d.ref(...)) from the outer scope.');
+    }
     if (isNamable(external) && getName(external) === undefined) {
       setName(external, id.replaceAll('.', '_'));
     }
@@ -210,9 +215,23 @@ function compareKnown(op: tinyest.BinaryOperator, left: unknown, right: unknown)
   }
 }
 
-function unknownOperand(side: 'Left' | 'Right', value: Value, op: string): never {
+function unknownOperand(side: 'Left' | 'Right', source: tinyest.Expression, op: string): never {
   throw new WgslTypeError(
-    `${side}-hand side '${describeValue(value)}' of '${op}' is of unknown type.`,
+    `${side}-hand side '${stringifyNode(source)}' of '${op}' is of unknown type.`,
+  );
+}
+
+/** A value known at generation time that no WGSL type fits (`'abc'`, `Math.sin`, `undefined`) */
+function isUntyped(value: Value): boolean {
+  if (!isBox(value)) {
+    return false;
+  }
+  const known = knownValue(value);
+  return (
+    known === undefined ||
+    (typeof known.value !== 'number' &&
+      typeof known.value !== 'boolean' &&
+      (typeof known.value !== 'object' || known.value === null))
   );
 }
 
@@ -259,11 +278,11 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
     }
   }
 
-  if (isBox(lhs) && !knownValue(lhs)) {
-    unknownOperand('Left', lhs, op);
+  if (isUntyped(lhs)) {
+    unknownOperand('Left', node[1], op);
   }
-  if (isBox(rhs) && !knownValue(rhs)) {
-    unknownOperand('Right', rhs, op);
+  if (isUntyped(rhs)) {
+    unknownOperand('Right', node[3], op);
   }
 
   if (comparison) {
@@ -348,18 +367,18 @@ export function logical(g: Generator, node: tinyest.LogicalExpression): Value {
       return toBool ? boolLiteral(op === '||') : lhs;
     }
     const rhs = g.expression(node[3]);
-    if (isBox(rhs) && !knownValue(rhs)) {
-      unknownOperand('Right', rhs, op);
+    if (isUntyped(rhs)) {
+      unknownOperand('Right', node[3], op);
     }
     return toBool ? convertNode(ctx, ctx.toNode(rhs), ir.bool) : rhs;
   }
 
   const rhs = g.withoutHoisting(() => g.expression(node[3]));
   if (isBox(lhs)) {
-    unknownOperand('Left', lhs, op);
+    unknownOperand('Left', node[1], op);
   }
-  if (isBox(rhs) && !knownValue(rhs)) {
-    unknownOperand('Right', rhs, op);
+  if (isUntyped(rhs)) {
+    unknownOperand('Right', node[3], op);
   }
   try {
     return callTyped(ctx, logicalCallees[op], [lhs, rhs]);
@@ -416,9 +435,18 @@ export function unary(g: Generator, node: tinyest.UnaryExpression): Value {
         return boolLiteral(!known.value);
       }
       if (isBox(arg)) {
-        unknownOperand('Right', arg, op);
+        unknownOperand('Right', node[2], op);
       }
-      if (argumentType(ctx, arg) !== ir.bool) {
+      const argType = argumentType(ctx, arg);
+      const origin = originOf(ctx.fn, arg);
+      if (
+        !typing.isScalar(argType) &&
+        (origin === 'constant' || origin === 'constant-immutable-def')
+      ) {
+        // A constant vector, matrix, struct or array is an object in JavaScript, always truthy
+        return boolLiteral(false);
+      }
+      if (argType !== ir.bool) {
         const isVecBool =
           typing.isVector(argumentType(ctx, arg)) &&
           typing.componentOf(argumentType(ctx, arg)) === ir.bool;
@@ -431,15 +459,15 @@ export function unary(g: Generator, node: tinyest.UnaryExpression): Value {
       return callTyped(ctx, unaryCallees['!'], [arg]);
     }
   }
-  if (isBox(arg) && !knownValue(arg)) {
-    unknownOperand('Right', arg, op);
+  if (isUntyped(arg)) {
+    unknownOperand('Right', node[2], op);
   }
   try {
     return callTyped(ctx, unaryCallees[op], [arg]);
   } catch (err) {
     if (err instanceof typing.SignatureError) {
       throw new WgslTypeError(
-        `Unsupported signature. Unary operator ${op} cannot be applied to '${describeValue(ctx.toNode(arg))}' of type ${describeOperandType(ctx, arg)}.`,
+        `Unsupported signature. Unary operator ${op} cannot be applied to argument of kind '${describeOperandType(ctx, arg)}'.`,
       );
     }
     throw err;
@@ -461,8 +489,29 @@ export function member(g: Generator, node: tinyest.MemberAccess): Value {
 }
 
 export function index(g: Generator, node: tinyest.IndexAccess): Value {
-  const target = g.expression(node[1]);
-  const property = g.expression(node[2]);
+  let target: Value;
+  let property: Value;
+  if (typeof node[1] !== 'boolean' && node[1][0] === NODE.arrayExpr) {
+    // `[a, b][i]` with `i` known is the element itself: JavaScript never builds the array, so
+    // references may be picked (`[x, y][0]` is `x`). The array is built after all when dropping
+    // the other elements would drop side effects.
+    const elements = node[1][1].map((element) => g.expression(element));
+    property = g.expression(node[2]);
+    const known = knownValue(property);
+    const picked = typeof known?.value === 'number' ? elements[known.value] : undefined;
+    if (
+      picked !== undefined &&
+      elements.every(
+        (element) => element === picked || isBox(element) || !mayHaveSideEffects(element),
+      )
+    ) {
+      return picked;
+    }
+    target = arrayOfValues(g.ctx, node[1], elements);
+  } else {
+    target = g.expression(node[1]);
+    property = g.expression(node[2]);
+  }
   const accessed = accessIndex(g.ctx, target, property);
   if (accessed === undefined) {
     throw new Error(
@@ -485,50 +534,71 @@ function expectedType(ctx: ResolutionCtx): ir.TypeNode | undefined {
 }
 
 /**
- * Whether `node` is a reference to memory that holds a struct or an array. Such a value can't be
- * used where a value is copied implicitly in JavaScript but not in WGSL.
+ * Whether `node` is a reference to memory that holds an object in JavaScript (anything but a
+ * scalar). Such a value can't be used where JavaScript would share the object but WGSL copies it.
  */
 function isNonEphemeralReference(ctx: ResolutionCtx, node: ir.ExprNode): boolean {
-  const type = argumentType(ctx, node);
-  if (typing.isScalar(type) || typing.isVector(type) || typing.isMatrix(type)) {
+  if (typing.isScalar(argumentType(ctx, node))) {
     return false;
   }
   const origin = originOf(ctx.fn, node);
   return origin !== 'runtime' && origin !== 'constant';
 }
 
-export function arrayLiteral(g: Generator, node: tinyest.ArrayExpression): Value {
+/**
+ * `[a, b]`. An array holding a reference to memory would share it in JavaScript but copy it in
+ * WGSL, so that is an error, unless the literal is the argument of an array schema
+ * (`copied`), which copies in JavaScript too.
+ */
+export function arrayLiteral(g: Generator, node: tinyest.ArrayExpression, copied = false): Value {
   const ctx = g.ctx;
   const expected = expectedType(ctx);
   const valueNodes = node[1];
-  let elements: ir.ExprNode[];
-  let elementType: ir.TypeNode;
-
-  if (expected !== undefined && typing.isArray(expected)) {
-    const arrayType = expected;
-    elementType = arrayType[1];
-    elements = valueNodes.map((value) => g.typedExpression(value, elementType));
-    if (elements.length !== arrayType[2]) {
-      throw new WgslTypeError(
-        `Cannot create value of type '${ctx.gen.describe(arrayType)}' from an array of length: ${elements.length}`,
-      );
-    }
-  } else {
-    const values = valueNodes.map((value) => g.expression(value));
-    if (values.length === 0) {
-      throw new WgslTypeError('Cannot infer the type of an empty array literal.');
-    }
-    const nodes = values.map((value) => ctx.toNode(value));
-    const unified = typing.unify(nodes.map((n) => argumentType(ctx, n)));
-    if (!unified) {
-      throw new WgslTypeError(
-        `Values '${stringifyNode(node)}' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema`,
-      );
-    }
-    elementType = typing.concretize(unified[0] as ir.TypeNode);
-    elements = nodes.map((n) => convertNode(ctx, n, elementType));
+  if (expected === undefined || !typing.isArray(expected)) {
+    return arrayOfValues(
+      ctx,
+      node,
+      valueNodes.map((value) => g.expression(value)),
+    );
   }
+  const elements = valueNodes.map((value) => g.typedExpression(value, expected[1]));
+  if (elements.length !== expected[2]) {
+    throw new WgslTypeError(
+      `Cannot create value of type '${ctx.gen.describe(expected)}' from an array of length: ${elements.length}`,
+    );
+  }
+  return copied ? [ir.constructKind, expected, elements] : checkedArray(ctx, expected[1], elements);
+}
 
+/** The array of generated values, of the type they have in common */
+function arrayOfValues(
+  ctx: ResolutionCtx,
+  node: tinyest.ArrayExpression,
+  values: readonly Value[],
+): ir.ExprNode {
+  if (values.length === 0) {
+    throw new WgslTypeError('Cannot infer the type of an empty array literal.');
+  }
+  const nodes = values.map((value) => ctx.toNode(value));
+  const unified = typing.unify(nodes.map((n) => argumentType(ctx, n)));
+  if (!unified) {
+    throw new WgslTypeError(
+      `Values '${stringifyNode(node)}' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema`,
+    );
+  }
+  const elementType = typing.concretize(unified[0] as ir.TypeNode);
+  return checkedArray(
+    ctx,
+    elementType,
+    nodes.map((n) => convertNode(ctx, n, elementType)),
+  );
+}
+
+function checkedArray(
+  ctx: ResolutionCtx,
+  elementType: ir.TypeNode,
+  elements: ir.ExprNode[],
+): ir.ExprNode {
   for (const element of elements) {
     if (isNonEphemeralReference(ctx, element)) {
       const str = describeValue(element);
@@ -593,9 +663,9 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
     let memberType = typing.memberType(struct, key);
     if (memberType === undefined && isOpenStruct(struct)) {
       const value = g.expression(property[1]);
-      if (isBox(value) && !knownValue(value)) {
+      if (isUntyped(value)) {
         throw new WgslTypeError(
-          `Value '${describeValue(value)}' of property '${key}' in object literal is of unknown type.`,
+          `Value '${stringifyNode(property[1])}' of property '${key}' in object literal is of unknown type.`,
         );
       }
       const valueNode = ctx.toNode(value);
