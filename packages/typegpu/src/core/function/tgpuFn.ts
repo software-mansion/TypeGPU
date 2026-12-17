@@ -350,7 +350,7 @@ function createBoundFunction<ImplSchema extends AnyFn>(
     codegenImpl: (ctx, args, returnType) => [
       ir.callKind,
       returnType,
-      ctx.withSlots(pairs, () => ctx.resolve(innerFn)) as ir.FnDecl | ir.RawDecl,
+      ctx.resolve(fn) as ir.FnDecl | ir.RawDecl,
       args,
     ],
     sideEffects: true,

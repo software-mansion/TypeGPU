@@ -38,7 +38,7 @@ import { invariant, MissingSlotValueError, ResolutionError, WgslTypeError } from
 import { provideCtx, topLevelState } from './execMode.ts';
 import { safeStringify } from './shared/stringify.ts';
 import { $internal, $providing, $resolve } from './shared/symbols.ts';
-import { hasTinyestMetadata } from './shared/meta.ts';
+import { getName, hasTinyestMetadata } from './shared/meta.ts';
 import { LogGeneratorImpl, nullLogGenerator } from './tgsl/consoleLog/logGenerator.ts';
 import type { LogGenerator, LogResources, SupportedLogOp } from './tgsl/consoleLog/types.ts';
 import {
@@ -58,7 +58,7 @@ import {
 import type { WgslEnableExtension } from './wgslExtensions.ts';
 import type { FnScope } from './tgsl/gen/facts.ts';
 import { Generator } from './tgsl/gen/generator.ts';
-import { Box, box, isBox, notPorted, type Value } from './tgsl/gen/value.ts';
+import { Box, box, isBox, type Value } from './tgsl/gen/value.ts';
 import { moduleResources } from './tgsl/gen/moduleResources.ts';
 import { constructKnown } from './tgsl/gen/construct.ts';
 import { onModule } from './core/resolve/moduleHook.ts';
@@ -399,7 +399,16 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     }
     if (isProviding(item)) {
       const { pairs, inner } = item[$providing];
-      return this.withSlots(pairs, () => this.resolve(inner));
+      const node = this.withSlots(pairs, () => this.resolve(inner));
+      const hint = getName(item);
+      if (
+        hint &&
+        typeof node === 'object' &&
+        (node[0] === ir.fnKind || node[0] === ir.rawDeclKind)
+      ) {
+        this.report(externalHintProbe, [node, hint]);
+      }
+      return node;
     }
     if (isSlot(item) || isLazy(item)) {
       return this.resolve(this.unwrap(item));
