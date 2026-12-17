@@ -440,3 +440,22 @@ Finished (`reports/fix-a2-integrated.md`); its head was already merged above. Op
 - Cost: +1.0 to +1.2 kB brotli on the resolve path and +1.4 kB on a data-only import, nearly all in `typing.ts`. The validator itself is in no production bundle.
 
 To do after acceptance: turn the validator on for every test file through a setup file, and bring the rejections to zero.
+
+## Fixes F5: numbers print as before
+
+Merged (`reports/fix-f5.md`). GPT, one task.
+
+- The rule, in `callTyped`: fold on the CPU first. In a call that cannot fold, a literal next to an abstract name gets its default type and that literal selects the precision. A concrete peer converts a name by itself. Two abstract names keep an abstract result. A cast is printed only where WGSL would pick another overload without it (`f32(a) / b` for a float division of integer names).
+- How the old generator got the same output, found by reading it: a reference to a local constant had a concrete type internally and still printed the original initializer. So the peer literal was converted against it and the name stayed bare.
+- GLSL has no abstract numbers. Its printer now makes an abstract builtin result concrete when it chooses the argument (`max(float(scalar), limit)`). The WGSL output does not pay for it.
+- Of the 33 numeric differences, 27 compare clean. Clean entries of the whole corpus 2,502 to 2,535, none lost. Four numeric differences stay, each checked with Naga's constant evaluator:
+  - clouds: an f32 vector times a scalar is folded in f32, as a GPU computes it. The old fold multiplied by a double.
+  - a u32 multiplication example: `10f * 0.001f` folded in f32, one f32 step from the old `0.01f`.
+  - an f16 sum rounds after each step.
+  - `i32(-2147483648)` in place of `-2147483648i`, which is not a valid literal.
+- Both tests of the typing integration pass and all eight docs examples it saw rejected build valid modules.
+- Two docs examples (circles, lines-combinations) still differ in the order of two vertex builtins. That belongs to the acceptance of the docs examples.
+
+What the contract should have said, in the task's words: the type at every node agrees with WGSL's overload resolution on the printed children; the old precision of every intermediate is kept; only the operands needed to select it are spelled; check again when a lowering splits a call or removes an operand; a target without abstract numbers chooses its own concrete representation.
+
+This is the third version of one rule. The first was written from the design, the second from a defect, the third from the old output.
