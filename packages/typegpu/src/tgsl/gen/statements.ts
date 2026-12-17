@@ -7,6 +7,7 @@ import { vecOf } from '../../wgsir/typeNodes.ts';
 import { WgslForbiddenStatementError, WgslTypeError } from '../../errors.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import { getOwnSnippet } from '../../types.ts';
+import { convert } from './calls.ts';
 import { isCopy } from './construct.ts';
 import { RefOperator } from '../../data/ref.ts';
 import { TgpuDeclareImpl } from '../../core/declare/tgpuDeclare.ts';
@@ -460,7 +461,7 @@ export function assignment(
     const read = () => g.expression(node[3]);
     const [rhs, copied] = g.withExpectedType(type, () => {
       const value = ir.isValueDecl(lhs) ? read() : g.withoutHoisting(read);
-      return [convert(g, value, type), isCopy(value)] as const;
+      return [convert(g, value, type, node[3]), isCopy(value)] as const;
     });
     if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, rhs)) && !copied) {
       throw new WgslTypeError(

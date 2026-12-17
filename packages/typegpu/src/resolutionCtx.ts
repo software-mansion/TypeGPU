@@ -214,25 +214,19 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   withShaderStage<T>(stage: ShaderStage, callback: () => T): T {
-    const prev = this.#shaderStage;
-    this.#shaderStage = stage;
-    try {
-      return this.withSlots([[shaderStageSlot, stage]], () =>
-        this.withProbeTransform(
-          bindingUseProbe,
-          (use) => {
-            if (use.entryStage !== 'none') return use;
-            // Probe frames deduplicate by identity, including on replay.
-            let stages = this.#memo.stagedUses.get(use);
-            if (!stages) this.#memo.stagedUses.set(use, (stages = {}));
-            return (stages[stage] ??= { binding: use.binding, entryStage: stage });
-          },
-          callback,
-        ),
-      );
-    } finally {
-      this.#shaderStage = prev;
-    }
+    return this.withSlots([[shaderStageSlot, stage]], () =>
+      this.withProbeTransform(
+        bindingUseProbe,
+        (use) => {
+          if (use.entryStage !== 'none') return use;
+          // Probe frames deduplicate by identity, including on replay.
+          let stages = this.#memo.stagedUses.get(use);
+          if (!stages) this.#memo.stagedUses.set(use, (stages = {}));
+          return (stages[stage] ??= { binding: use.binding, entryStage: stage });
+        },
+        callback,
+      ),
+    );
   }
 
   report<T>(probe: Probe<T>, payload: T): void {
