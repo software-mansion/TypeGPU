@@ -27,6 +27,7 @@ export function callableSchema<T extends AnyFn>(options: {
         signature: (...types) => constructorSignature(type, types),
         lower: construct,
         cpu: normalImpl,
+        ignoreImplicitCastWarning: true,
         sideEffects: false,
       },
       args,
