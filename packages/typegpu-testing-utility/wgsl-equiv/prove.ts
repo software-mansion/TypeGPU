@@ -1,6 +1,6 @@
 import { required } from './required.ts';
 import { naga, readCorpus } from './corpus.ts';
-import { compare } from './equiv.ts';
+import { compare, compareCanonical } from './equiv.ts';
 import { parse, spelling, walk, type Module, type Node } from './parser.ts';
 
 function renameAndShuffle(m: Module) {
@@ -30,7 +30,12 @@ function* mutations(m: Module) {
     const count = counts.get(kind) ?? 0;
     if (count < 3 && replacement !== spelling(m, n)) {
       counts.set(kind, count + 1);
-      yield { kind, code: m.source.slice(0, n.start) + replacement + m.source.slice(n.end) };
+      const patch = (text: string) => m.source.slice(0, n.start) + text + m.source.slice(n.end);
+      yield {
+        kind,
+        code: patch(replacement),
+        empty: n.tag === 'statement:;' ? patch('discard;') : undefined,
+      };
     }
   }
   for (const decl of m.declarations) {
@@ -60,6 +65,8 @@ const entries = readCorpus(process.argv[2]);
 const seen = new Set<string>();
 const failures: unknown[] = [];
 const caught: Record<string, number> = {};
+const emptyDeletions: string[] = [];
+let strictCaught = 0;
 let self = 0,
   shuffled = 0,
   valid = 0,
@@ -85,15 +92,47 @@ for (const [key, e] of entries) {
   seen.add(code);
   for (const mutation of mutations(m)) {
     attempted++;
-    const change = compare(code, mutation.code);
-    if (change.category === 'equivalent' || change.category === 'parse error') {
+    let change = compareCanonical(code, mutation.code, true);
+    if (change.strict.category === 'equivalent' || change.strict.category === 'parse error') {
       failures.push({ key, mutation, change });
-    } else caught[mutation.kind] = (caught[mutation.kind] ?? 0) + 1;
+      continue;
+    }
+    strictCaught++;
+    // The historical mutation stream deletes some no-op semicolons. Keep
+    // testing those exact inputs and also change each into a real statement.
+    if (mutation.empty) {
+      if (change.category !== 'equivalent-canonical' || change.rules.join() !== 'empty-statement') {
+        failures.push({ key, mutation, change });
+        continue;
+      }
+      emptyDeletions.push(key);
+      change = compareCanonical(code, mutation.empty, true);
+    }
+    if (
+      change.category !== 'different' ||
+      change.strict.category === 'parse error' ||
+      change.detail?.startsWith('parse error')
+    ) {
+      failures.push({ key, mutation, change });
+    } else {
+      const kind = mutation.empty ? 'insert discard' : mutation.kind;
+      caught[kind] = (caught[kind] ?? 0) + 1;
+    }
   }
 }
 console.log(
   JSON.stringify(
-    { self, shuffled, valid, distinctValid: seen.size, attempted, caught, failures },
+    {
+      self,
+      shuffled,
+      valid,
+      distinctValid: seen.size,
+      attempted,
+      strictCaught,
+      emptyDeletions,
+      caught,
+      failures,
+    },
     null,
     2,
   ),

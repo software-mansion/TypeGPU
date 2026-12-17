@@ -263,9 +263,6 @@ export function parse(source: string): Module {
         do {
           selectors.push(peek() === 'default' ? atom() : expression());
         } while (take(',') && ![':', '{', '@'].includes(peek()));
-      } else if (peek() === 'default') {
-        // `default:` is `case default:`
-        selectors.push(atom());
       } else {
         requireToken('default');
       }
