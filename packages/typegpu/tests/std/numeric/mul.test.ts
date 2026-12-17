@@ -244,7 +244,7 @@ describe('mul (codegen)', () => {
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn foo() -> vec2f {
         const a = 2u;
-        return (vec2f(2, 3) * f32(a));
+        return vec2f(2, 3) * f32(a);
       }"
     `);
   });
