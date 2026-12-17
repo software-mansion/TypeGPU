@@ -517,12 +517,18 @@ export function assignment(
     }
     if (typing.typesEqual(signature.returnType, type)) {
       const converted = convertNode(g.ctx, rhs, signature.argTypes[1] as ir.TypeNode);
-      const [place, old] = operands as ir.ExprNode[];
+      const [place, old] = operands as [ir.ExprNode, ir.ExprNode];
       if (old === lhs) {
         store(g, out, lhs, op as ir.AssignmentOperator, converted);
       } else {
-        const value: ir.ExprNode = [ir.binaryKind, type, binaryOp as ir.BinaryOperator, old, converted];
-        store(g, out, place as ir.ExprNode, '=', value);
+        const value: ir.ExprNode = [
+          ir.binaryKind,
+          type,
+          binaryOp as ir.BinaryOperator,
+          old,
+          converted,
+        ];
+        store(g, out, place, '=', value);
       }
       return;
     }

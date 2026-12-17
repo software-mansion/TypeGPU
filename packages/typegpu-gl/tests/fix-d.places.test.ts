@@ -56,7 +56,10 @@ describe('a pointer parameter into read-only memory (D10)', () => {
   const layout = tgpu.bindGroupLayout({ u: { uniform: S } });
 
   it('passes a uniform by value', () => {
-    const helper = tgpu.fn([d.ptrUniform(S)], d.f32)((s) => {
+    const helper = tgpu.fn(
+      [d.ptrUniform(S)],
+      d.f32,
+    )((s) => {
       'use gpu';
       return s.$.b;
     });

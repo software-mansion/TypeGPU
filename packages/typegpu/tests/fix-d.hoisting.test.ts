@@ -140,7 +140,8 @@ describe('operands before a nested hoist (D05, D07)', () => {
   });
 
   const vecs = tgpu.privateVar(d.arrayOf(d.vec2f, 4), d.arrayOf(d.vec2f, 4)());
-  // In JavaScript these take a `d.ref`, so only the shader is checked
+  // In JavaScript these take a `d.ref`, so only the shader is checked. The type of a strict pointer
+  // parameter asks for a `d.ref` too, hence the `as never` on a plain value.
   const setFirst = tgpu.fn([d.ptrPrivate(d.arrayOf(d.vec2f, 4)), d.i32])((p, n) => {
     'use gpu';
     p.$[0]!.x = d.f32(n);
@@ -153,7 +154,7 @@ describe('operands before a nested hoist (D05, D07)', () => {
   it('passes a whole private array to a pointer parameter as its address', () => {
     const main = () => {
       'use gpu';
-      setFirst(vecs.$, Pair({ b: tick(), a: tick() }).a);
+      setFirst(vecs.$ as never, Pair({ b: tick(), a: tick() }).a);
       return vecs.$[0]!.x;
     };
     expect(wgslOf(main)).toMatch(/let a = tick\(\);\s*setFirst\(&vecs, Pair\(a, b\)\.a\);/);
@@ -167,12 +168,12 @@ describe('operands before a nested hoist (D05, D07)', () => {
       index === 'idx'
         ? () => {
             'use gpu';
-            setX(vecs.$[idx.$]!, Pair({ b: next(), a: tick() }).a);
+            setX(vecs.$[idx.$] as never, Pair({ b: next(), a: tick() }).a);
             return vecs.$[0]!.x + vecs.$[1]!.x * 10;
           }
         : () => {
             'use gpu';
-            setX(vecs.$[next()]!, Pair({ b: d.i32(next()), a: tick() }).a);
+            setX(vecs.$[next()] as never, Pair({ b: d.i32(next()), a: tick() }).a);
             return vecs.$[0]!.x + vecs.$[1]!.x * 10;
           };
     const escaped = index.replace(/[()]/g, '\\$&');
@@ -220,7 +221,7 @@ describe('operands before a nested hoist (D05, D07)', () => {
     });
     const main = () => {
       'use gpu';
-      setLast(layout.$.data, Pair({ b: tick(), a: tick() }).a);
+      setLast(layout.$.data as never, Pair({ b: tick(), a: tick() }).a);
     };
     // Naga has no `unrestricted_pointer_parameters`, which a storage pointer parameter needs
     expect(lastBody(tgpu.resolve([main]))).toMatch(

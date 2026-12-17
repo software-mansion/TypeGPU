@@ -109,7 +109,9 @@ describe('for ... of over a copy (D08)', () => {
     ],
   ])('iterates a copy of its own for %s', (_, main) => {
     const body = wgslOf(main);
-    expect(body).toMatch(/var copy = [^;]+;\s*for \(var i = 0u; i < 4u; i \+= 1u\) \{\s*let e = &copy\[i\];/);
+    expect(body).toMatch(
+      /var copy = [^;]+;\s*for \(var i = 0u; i < 4u; i \+= 1u\) \{\s*let e = &copy\[i\];/,
+    );
     expectSameAsSource(main);
   });
 
@@ -183,6 +185,7 @@ describe('for ... of over a copy (D08)', () => {
 });
 
 describe('a copy passed for a pointer parameter (D08)', () => {
+  // The type of a strict pointer parameter asks for a `d.ref`, hence the `as never` on a copy
   const arr = tgpu.privateVar(Cells, cells());
   const zeroFirst = tgpu.fn([d.ptrFn(Cells)])((p) => {
     'use gpu';
@@ -193,7 +196,7 @@ describe('a copy passed for a pointer parameter (D08)', () => {
     const main = () => {
       'use gpu';
       const local = Cells([d.vec2f(1, 2), d.vec2f(3, 4), d.vec2f(5, 6), d.vec2f(7, 8)]);
-      zeroFirst(std.copy(local));
+      zeroFirst(std.copy(local) as never);
       return local[0]!.x;
     };
     expect(wgslOf(main)).toMatch(/var copy = local;\s*zeroFirst\(&copy\);/);
@@ -202,7 +205,7 @@ describe('a copy passed for a pointer parameter (D08)', () => {
   it('passes the address of a copy of a private variable', () => {
     const main = () => {
       'use gpu';
-      zeroFirst(std.copy(arr.$));
+      zeroFirst(std.copy(arr.$) as never);
       return arr.$[0]!.x;
     };
     expect(wgslOf(main)).toMatch(/var copy = arr;\s*zeroFirst\(&copy\);/);
@@ -215,7 +218,7 @@ describe('a copy passed for a pointer parameter (D08)', () => {
     });
     const main = () => {
       'use gpu';
-      zeroPrivate(std.copy(arr.$));
+      zeroPrivate(std.copy(arr.$) as never);
       return arr.$[0]!.x;
     };
     expect(() => tgpu.resolve([main])).toThrow(/ptr<function, array<vec2f, 4>>/);

@@ -21,7 +21,7 @@ function threeWays(write: (...args: never[]) => void, makeArgs: () => unknown[])
     },
     () => {
       const args = makeArgs();
-      (compileToJs(write as never) as (...a: unknown[]) => void)(...args);
+      (compileToJs(write as never) as unknown as (...a: unknown[]) => void)(...args);
       return args;
     },
     () => {
