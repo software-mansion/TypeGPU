@@ -201,21 +201,41 @@ export function returnValue(
     return value;
   }
 
-  let value: ir.ExprNode;
-  let copied = false;
+  const ctx = g.ctx;
+  const prevExpected = ctx.expectedType;
+  ctx.expectedType = declared;
+  let result: Value;
+  try {
+    result = g.expression(valueNode);
+  } finally {
+    ctx.expectedType = prevExpected;
+  }
+  if (isBox(result) && result.value === undefined) {
+    scope.returnTypes.push(ir.voidType);
+    return undefined;
+  }
+  const str = stringifyNode(valueNode);
+  if (isBox(result) && result.value instanceof RefOperator) {
+    throw new WgslTypeError(`Cannot return '${str}' because it is a d.ref`);
+  }
+  const copied = isBox(result) && result.value instanceof Copy;
+  let value = ctx.toNode(result);
+  if (value[1] === ir.voidType && (declared === undefined || declared === ir.voidType)) {
+    // `return voidCall();` is the call followed by `return;`
+    out.push([ir.exprStmtKind, value]);
+    scope.returnTypes.push(ir.voidType);
+    return undefined;
+  }
+  if (typing.isPtr(value[1])) {
+    if (value[0] === ir.unaryKind && value[2] === '&') {
+      // The address of a local: a `d.ref` stored in a `const`, or taken right here
+      throw new WgslTypeError(`Cannot return '${str}' because it is a d.ref`);
+    }
+    // Pointers are returned as the value they point to
+    value = convertNode(ctx, value, typing.derefType(value[1]));
+  }
   if (declared !== undefined) {
-    value = g.typedExpression(valueNode, declared);
-  } else {
-    const result = g.expression(valueNode);
-    if (isBox(result) && result.value === undefined) {
-      scope.returnTypes.push(ir.voidType);
-      return undefined;
-    }
-    copied = isBox(result) && result.value instanceof Copy;
-    value = g.ctx.toNode(result);
-    if (scope.flags(value) & IMPLICIT_PTR && typing.isPtr(value[1])) {
-      value = convertNode(g.ctx, value, typing.derefType(value[1]));
-    }
+    value = convertNode(ctx, value, declared);
   }
 
   const type = value[1];
@@ -224,52 +244,25 @@ export function returnValue(
   // `const identity = (x) => x;` then `identity(arg).x = 1`.
   if (origin === 'argument' && !scope.isEntry && !typing.isScalar(type)) {
     throw new WgslTypeError(
-      `'return ${stringifyNode(valueNode)};' is invalid, cannot return references to arguments. Copy the argument before returning it.`,
+      `'return ${str};' is invalid, cannot return references to arguments. Copy the argument before returning it.`,
     );
   }
+  // A shell copies the returned value. Without one, returning memory the function doesn't own
+  // would make the caller's value an alias of it in JavaScript.
   if (
     declared === undefined &&
-    !copied &&
     !scope.isEntry &&
     !typing.isScalar(type) &&
-    isReference(value) &&
-    !isLocalReference(value)
+    origin !== 'runtime' &&
+    origin !== 'constant' &&
+    origin !== 'local-def'
   ) {
-    const str = stringifyNode(valueNode);
     throw new WgslTypeError(
       `'return ${str};' is invalid, cannot return references.\n-----\nTry 'return ${typeName(type)}(${str});' instead.\n-----`,
     );
   }
   scope.returnTypes.push(type);
   return value;
-}
-
-/** Whether `node` reads memory: a declaration, or a member, element or component of one */
-function isReference(node: ir.ExprNode): boolean {
-  switch (node[0]) {
-    case ir.memberKind:
-    case ir.indexKind:
-      return isReference(node[2]);
-    case ir.swizzleKind:
-      return node[3].length === 1 && isReference(node[2]);
-    default:
-      return ir.isValueDecl(node) && node[0] !== ir.constKind && node[0] !== ir.globalConstKind;
-  }
-}
-
-function isLocalReference(node: ir.ExprNode): boolean {
-  switch (node[0]) {
-    case ir.memberKind:
-    case ir.indexKind:
-    case ir.swizzleKind:
-      return isLocalReference(node[2]);
-    case ir.letKind:
-    case ir.varKind:
-    case ir.constKind:
-      return true;
-    default:
-      return false;
-  }
 }
 
 /**
