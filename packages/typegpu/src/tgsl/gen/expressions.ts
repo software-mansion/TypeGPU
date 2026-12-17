@@ -22,6 +22,7 @@ import {
   MissingCpuImplError,
   type TypedCallee,
 } from '../../core/function/callArguments.ts';
+import { isRef } from '../../data/ref.ts';
 import { isVecInstance } from '../../data/wgslTypes.ts';
 import { accessIndex } from '../accessIndex.ts';
 import { accessProp } from '../accessProp.ts';
@@ -47,6 +48,9 @@ export function identifier(g: Generator, id: string): Value {
   const externals = scope?.externals;
   if (externals && Object.hasOwn(externals, id)) {
     const external = externals[id];
+    if (isRef(external)) {
+      throw new Error('Cannot use refs (d.ref(...)) from the outer scope.');
+    }
     if (isNamable(external) && getName(external) === undefined) {
       setName(external, id.replaceAll('.', '_'));
     }

@@ -81,6 +81,10 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
         isWgslArray(callee) && arg[0] === NODE.arrayExpr
           ? arrayLiteral(g, arg, true)
           : g.expression(arg);
+      if (typing.isPtr(argType) && !isBox(value) && !typing.isPtr(value[1])) {
+        // A value passed for a pointer is referenced implicitly, by `d.ref`'s rules
+        return _ref[$gpuCallable](ctx, [value]);
+      }
       const known = knownAsArgument(ctx, value, argType);
       // A struct or array schema converts its argument (a cast between structs), and an error in
       // that conversion is the caller's
