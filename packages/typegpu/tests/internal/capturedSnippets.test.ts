@@ -1,6 +1,11 @@
 import { describe, expect } from 'vitest';
 import { tgpu, d } from 'typegpu';
 import { CAPTURE, captureSnippets, it, simplifyType } from 'typegpu-testing-utility';
+import * as ir from '../../src/wgsir/index.ts';
+
+/** The captured expressions are IR nodes: the type at index 1, a literal's value at index 2 */
+const captured = (fn: Parameters<typeof captureSnippets>[0]) =>
+  captureSnippets(fn) as readonly ir.ExprNode[];
 
 describe('CAPTURE', () => {
   it('is a no-op in regular resolves', () => {
@@ -75,9 +80,9 @@ describe('CAPTURE', () => {
       return CAPTURE(lazy.$);
     };
 
-    expect(captureSnippets(fn)[0]?.value).toBe(0);
-    expect(captureSnippets(fn)[0]?.value).toBe(1);
-    expect(captureSnippets(fn)[0]?.value).toBe(2);
+    expect(captured(fn)[0]?.[2]).toBe(0);
+    expect(captured(fn)[0]?.[2]).toBe(1);
+    expect(captured(fn)[0]?.[2]).toBe(2);
   });
 
   it('captures inner to outer', () => {
@@ -86,9 +91,9 @@ describe('CAPTURE', () => {
       return CAPTURE(CAPTURE(1) + 2);
     };
 
-    const captured = captureSnippets(fn);
-    expect(captured[0]?.value).toBe(1);
-    expect(captured[1]?.value).toBe(3);
+    const nodes = captured(fn);
+    expect(nodes[0]?.[2]).toBe(1);
+    expect(nodes[1]?.[2]).toBe(3);
   });
 
   it('captures structs after casting', () => {
@@ -104,8 +109,7 @@ describe('CAPTURE', () => {
       return CAPTURE({ pos: d.vec3f() });
     });
 
-    const captured = captureSnippets(fn);
-    expect(captured[0]?.dataType).toBe(Boid);
+    expect(captured(fn)[0]?.[1]).toBe(ir.nodeOf(Boid));
   });
 
   it('captures before type casting', () => {
@@ -117,6 +121,6 @@ describe('CAPTURE', () => {
       return CAPTURE(1.5);
     });
 
-    expect(captureSnippets(fn)[0]?.value).toBe(1.5);
+    expect(captured(fn)[0]?.[2]).toBe(1.5);
   });
 });
