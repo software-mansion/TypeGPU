@@ -939,15 +939,22 @@ function isHandleType(t: ir.TypeNode): boolean {
 }
 
 /** Whether `t`, or a type it holds by value, satisfies `test`. Structs are followed. */
-function holds(t: ir.TypeNode, test: (t: ir.TypeNode) => boolean): boolean {
+function holds(
+  t: ir.TypeNode,
+  test: (t: ir.TypeNode) => boolean,
+  seen = new Set<ir.StructTypeNode>(),
+): boolean {
   if (test(t)) return true;
   if (typeof t !== 'object') return false;
   switch (t[0]) {
     case ir.arrayKind:
     case ir.intrinsicTypeKind:
-      return holds(t[1], test);
+      return holds(t[1], test, seen);
     case ir.structKind:
-      return t[2].some((member) => holds(member[1], test));
+      // Shared nested structs can have exponentially many paths to the same member.
+      if (seen.has(t)) return false;
+      seen.add(t);
+      return t[2].some((member) => holds(member[1], test, seen));
   }
   return typing.isVector(t) || typing.isMatrix(t) ? test(t[1]) : false;
 }
