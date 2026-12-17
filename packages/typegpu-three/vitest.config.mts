@@ -1,7 +1,7 @@
 import { createJiti } from 'jiti';
 import type TypeGPUPlugin from 'unplugin-typegpu/vite';
 import { defineConfig } from 'vitest/config';
-import { typegpuBuiltAliases } from 'typegpu-testing-utility/config';
+import { typegpuBuiltAliases, validateModuleSetup } from 'typegpu-testing-utility/config';
 
 const jiti = createJiti(import.meta.url);
 const typegpu = await jiti.import<typeof TypeGPUPlugin>('unplugin-typegpu/vite', {
@@ -9,6 +9,7 @@ const typegpu = await jiti.import<typeof TypeGPUPlugin>('unplugin-typegpu/vite',
 });
 
 export default defineConfig({
+  test: { setupFiles: [validateModuleSetup] },
   plugins: [typegpu({ forceTgpuAlias: 'tgpu', earlyPruning: false })],
   resolve: {
     alias: typegpuBuiltAliases(),

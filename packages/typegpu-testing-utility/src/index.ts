@@ -1,4 +1,3 @@
-import { assertValidModule, INTERNAL_setModuleHook } from 'typegpu/~internal';
 import { expect } from 'vitest';
 
 declare module 'vitest' {
@@ -41,6 +40,3 @@ export {
   type MockRenderPassEncoder,
 } from './extendedIt.ts';
 export { CAPTURE, captureOrigins, captureSnippets, simplifyType } from './capture.ts';
-
-// Every module generated in tests is validated before it's flattened (decision 10)
-INTERNAL_setModuleHook(assertValidModule);

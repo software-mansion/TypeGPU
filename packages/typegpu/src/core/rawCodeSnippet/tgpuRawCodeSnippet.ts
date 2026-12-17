@@ -119,7 +119,13 @@ class TgpuRawCodeSnippetImpl<TDataType extends BaseData> implements TgpuRawCodeS
           return `raw(${String(this.dataType)}): "${this.#expression}"`;
         },
         resolve(ctx) {
-          return rawExpression(ctx, this.#expression, this.#externals ?? {}, this.dataType);
+          return rawExpression(
+            ctx,
+            this.#expression,
+            this.#externals ?? {},
+            this.dataType,
+            this.origin,
+          );
         },
       }),
       {

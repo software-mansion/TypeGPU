@@ -744,6 +744,9 @@ export type RawExprNode = readonly [
   type: TypeNode,
   language: Language,
   parts: RawParts,
+  /** Present together when the host declares the snippet to be a reference to memory. */
+  addressSpace?: AddressSpace | undefined,
+  access?: AccessMode | undefined,
 ];
 export type ExternalValueNode = readonly [
   typeof externalValueKind,
