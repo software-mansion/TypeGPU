@@ -1,3 +1,6 @@
+import { minify } from './minify.ts';
+import { createFlattenState, type Target } from './wgsir/flatten/shared.ts';
+import { wgslTarget } from './wgsir/flatten/wgsl.ts';
 import * as ir from './wgsir/index.ts';
 import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
 import type { TgpuBindGroup } from './tgpuBindGroupLayout.ts';
@@ -47,7 +50,6 @@ import {
   type ResolvedNode,
   type ShaderStage,
   type StackLayer,
-  type Wgsl,
 } from './types.ts';
 import type { WgslEnableExtension } from './wgslExtensions.ts';
 import type { FnScope } from './tgsl/gen/facts.ts';
@@ -530,7 +532,25 @@ export function generateModule(
   };
 }
 
-/** Kept for the pipelines and the linker until their packages move to `generateModule` */
-export function resolve(_item: Wgsl, _options: ResolutionCtxImplOptions): ResolutionResult {
-  return notPorted('resolution', 'pipelines and the linker resolving through the IR');
+/** Standalone resolves and pipelines each have their own generation and flattening state. */
+export function resolveModule(
+  items: readonly unknown[],
+  options: ResolutionCtxImplOptions & {
+    target?: Target | undefined;
+    minify?: boolean | undefined;
+    names?: 'strict' | 'random' | undefined;
+  },
+): ResolutionResult {
+  const target = options.target ?? options.root?.target ?? wgslTarget;
+  const { module, ...resources } = generateModule(items, {
+    ...options,
+    languageKey: target.languageKey,
+  });
+  const flattened = target.flatten(module, createFlattenState());
+  const format = (code: string) => (options.minify ? minify(code) : code);
+  return {
+    ...resources,
+    code: format(flattened.code.replace(/\n$/, '')),
+    declarations: flattened.declarations.map(({ name, code }) => ({ name, code: format(code) })),
+  };
 }

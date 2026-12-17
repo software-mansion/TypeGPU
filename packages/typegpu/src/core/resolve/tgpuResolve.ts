@@ -1,13 +1,11 @@
 import { getName } from '../../shared/meta.ts';
-import { generateModule, type ResolutionResult } from '../../resolutionCtx.ts';
+import { resolveModule, type ResolutionResult } from '../../resolutionCtx.ts';
 import { $internal, $soul } from '../../shared/symbols.ts';
 import { isBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
 import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
-import { minify } from '../../minify.ts';
 import { notPorted } from '../../tgsl/gen/value.ts';
-import { createFlattenState, type Target } from '../../wgsir/flatten/shared.ts';
-import { wgslTarget } from '../../wgsir/flatten/wgsl.ts';
+import type { Target } from '../../wgsir/flatten/shared.ts';
 import { isBuffer, type ResolvableObject, type Wgsl } from '../../types.ts';
 import type { WgslEnableExtension } from '../../wgslExtensions.ts';
 import { isBufferBinding } from '../buffer/bufferBinding.ts';
@@ -204,12 +202,7 @@ function resolveFromArray(
   items: ResolvableObject[],
   options?: TgpuResolveOptions,
 ): ResolutionResult {
-  const {
-    unstable_target: target = wgslTarget,
-    unstable_minify,
-    config,
-    enableExtensions,
-  } = options ?? {};
+  const { unstable_target: target, unstable_minify, config, enableExtensions } = options ?? {};
 
   const roots: unknown[] = [];
   for (const item of items) {
@@ -221,30 +214,14 @@ function resolveFromArray(
   }
 
   const maybeRoot = tryFindRoot(items);
-  const generated = generateModule(roots, {
+  return resolveModule(roots, {
     enableExtensions,
     config,
     root: maybeRoot,
-    languageKey: target.languageKey,
+    target,
+    names: options?.names ?? maybeRoot?.nameRegistrySetting,
+    minify: unstable_minify ?? maybeRoot?.minify,
   });
-  const flattened = target.flatten(generated.module, createFlattenState());
-
-  const shouldMinify = unstable_minify ?? maybeRoot?.minify ?? false;
-  let code = flattened.code.replace(/\n$/, '');
-  let declarations = flattened.declarations.map(({ name, code }) => ({ name, code }));
-  if (shouldMinify) {
-    code = minify(code);
-    declarations = declarations.map((entry) => ({ ...entry, code: minify(entry.code) }));
-  }
-
-  return {
-    code,
-    declarations,
-    usedBindGroupLayouts: generated.usedBindGroupLayouts,
-    catchall: generated.catchall,
-    logResources: generated.logResources,
-    usedImmediate: generated.usedImmediate,
-  };
 }
 
 /**
