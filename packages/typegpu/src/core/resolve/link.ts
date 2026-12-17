@@ -718,6 +718,12 @@ class LinkerImpl implements TgpuLinker {
   }
 }
 
+/** Three's WGSL parser requires an explicit return type even on void functions. */
+export function recordReturnsVoid(record: DeclarationRecord): boolean {
+  const node = record.id as ir.RootNode;
+  return (node[0] === ir.fnKind || node[0] === ir.rawDeclKind) && node[1] === ir.voidType;
+}
+
 /** For hosts that install individual declarations and assemble their own stage headers. */
 export const recordDirectives = LinkerImpl.recordDirectives;
 
