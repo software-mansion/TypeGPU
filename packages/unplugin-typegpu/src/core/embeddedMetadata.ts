@@ -215,6 +215,77 @@ function parseExternalsPath(
   return externals;
 }
 
+type SetCallPath = NodePath<t.CallExpression | t.OptionalCallExpression>;
+
+/**
+ * Returns the `<...__TYPEGPU_META__...>.set(<target>, { ... })` call that `targetPath` is
+ * the first argument of, if there is one.
+ */
+function metadataSetCallOf(targetPath: NodePath): SetCallPath | undefined {
+  const argumentPath = skipTransparentWrappersUp(targetPath);
+  const callPath = argumentPath.parentPath;
+
+  return (callPath?.isCallExpression() || callPath?.isOptionalCallExpression()) &&
+    callPath.node.arguments[0] === argumentPath.node &&
+    isTypegpuMetadataSetCall(callPath.node)
+    ? callPath
+    : undefined;
+}
+
+/**
+ * Returns references to the binding that holds this exact function. It's either the binding of
+ * a function declaration, or of a variable that a function expression initializes, which is what
+ * other tools turn block-scoped function declarations into (`let fn = function () { ... }`).
+ */
+function referencesTo(path: NodePath<MetadatableFunction>): NodePath[] {
+  let declarationPath: NodePath = path;
+  let id: t.Node | null | undefined;
+
+  if (path.isFunctionDeclaration()) {
+    id = path.node.id;
+  } else {
+    const fnPath = skipTransparentWrappersUp(path);
+    const declaratorPath = fnPath.parentPath;
+    if (!declaratorPath?.isVariableDeclarator() || declaratorPath.node.init !== fnPath.node) {
+      return [];
+    }
+    declarationPath = declaratorPath;
+    id = declaratorPath.node.id;
+  }
+
+  const binding = t.isIdentifier(id)
+    ? declarationPath.parentPath?.scope.getBinding(id.name)
+    : undefined;
+  return binding?.path.node === declarationPath.node ? binding.referencePaths : [];
+}
+
+/**
+ * Returns the call that assigns metadata to this exact function, if it has already been transformed.
+ */
+function findMetadataSetCall(path: NodePath<MetadatableFunction>): SetCallPath | undefined {
+  // Function declarations stay in place and are registered by reference:
+  // `<...__TYPEGPU_META__...>.set(fn, { ... })`
+  for (const referencePath of referencesTo(path)) {
+    const callPath = metadataSetCallOf(referencePath);
+    if (callPath) {
+      return callPath;
+    }
+  }
+
+  // Function expressions are registered as they're created:
+  // `<...__TYPEGPU_META__...>.set($.f = () => { ... }, { ... })`
+  const fnPath = skipTransparentWrappersUp(path);
+  const assignmentPath = fnPath.parentPath;
+  if (
+    !assignmentPath?.isAssignmentExpression({ operator: '=' }) ||
+    assignmentPath.node.right !== fnPath.node
+  ) {
+    return undefined;
+  }
+
+  return metadataSetCallOf(assignmentPath);
+}
+
 /**
  * Returns metadata embedded by unplugin-typegpu for this exact function.
  *
@@ -235,25 +306,8 @@ export function getEmbeddedTypegpuMetadata(
     return cached;
   }
 
-  // we start with () => { 'use gpu'; ... }
-  // we check for $.f = () => { 'use gpu'; ... }
-  const fnPath = skipTransparentWrappersUp(path);
-  const assignmentPath = fnPath.parentPath;
-  if (
-    !assignmentPath?.isAssignmentExpression({ operator: '=' }) ||
-    assignmentPath.node.right !== fnPath.node
-  ) {
-    return undefined;
-  }
-
-  // we check for `<...__TYPEGPU_META__...>.set($.f = () => { ... }, { ... })`
-  const assignedPath = skipTransparentWrappersUp(assignmentPath);
-  const callPath = assignedPath.parentPath;
-  if (
-    !(callPath?.isCallExpression() || callPath?.isOptionalCallExpression()) ||
-    callPath.node.arguments[0] !== assignedPath.node ||
-    !isTypegpuMetadataSetCall(callPath.node)
-  ) {
+  const callPath = findMetadataSetCall(path);
+  if (callPath === undefined) {
     return undefined;
   }
 
