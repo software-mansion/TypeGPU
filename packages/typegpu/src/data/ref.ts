@@ -1,12 +1,12 @@
 import * as ir from '../wgsir/index.ts';
 import * as typing from '../wgsir/typing.ts';
-import { WgslTypeError } from '../errors.ts';
+import { ResolutionError, WgslTypeError } from '../errors.ts';
 import { setName } from '../shared/meta.ts';
 import { $gpuCallable, $internal, $ownSnippet } from '../shared/symbols.ts';
 import type { DualFn, ResolutionCtx } from '../types.ts';
 import { getResolutionCtx } from '../execMode.ts';
 import { Copy } from '../tgsl/gen/construct.ts';
-import { originOf } from '../tgsl/gen/facts.ts';
+import { IMPLICIT_PTR, originOf } from '../tgsl/gen/facts.ts';
 import { box, isBox, type Value } from '../tgsl/gen/value.ts';
 import { pointerTypeFromOrigin } from './ptr.ts';
 
@@ -86,7 +86,11 @@ export const _ref = (() => {
 
     const type = value[1];
     if (typing.isPtr(type)) {
-      // A pointer used as its pointee (e.g. a pointer parameter) is already a reference
+      if (ctx.fn && ctx.fn.flags(value) & IMPLICIT_PTR) {
+        // A pointer used as its pointee (`const pos = positions[0]`) is a reference already. The
+        // implicit-pointer fact belongs to its declaration, so the explicit pointer is a new node.
+        return [ir.unaryKind, type, '&', [ir.unaryKind, typing.derefType(type), '*', value]];
+      }
       return value;
     }
 
@@ -240,11 +244,15 @@ export class RefOperator {
   get [$ownSnippet](): Value {
     const source = (getResolutionCtx() as ResolutionCtx).gen.describe(this.value);
     const valueStr = this.copied ? `std.copy(${source})` : source;
-    throw new WgslTypeError(
-      `d.ref(${valueStr}) has to be stored in a variable before use, since '${valueStr}' is not an existing value that can be referenced.
+    // The `d.ref(...)` is the innermost item of the trace, not the function it was passed to
+    throw new ResolutionError(
+      new WgslTypeError(
+        `d.ref(${valueStr}) has to be stored in a variable before use, since '${valueStr}' is not an existing value that can be referenced.
 -----
 - Try 'const ref = d.ref(${valueStr});', and use 'ref' instead.
 -----`,
+      ),
+      [`d.ref(${valueStr})`],
     );
   }
 

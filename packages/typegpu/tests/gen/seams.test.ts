@@ -84,7 +84,7 @@ describe('bindings of pruned resources', () => {
     const u3 = root.createUniform(d.u32);
     const main = () => {
       'use gpu';
-      return [u1.$, u2.$][1] + u3.$;
+      return [u1.$, u2.$][1]! + u3.$;
     };
     const code = tgpu.resolve([main]);
     expect(code).not.toContain('u1');
