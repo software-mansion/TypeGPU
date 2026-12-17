@@ -13,6 +13,7 @@ import {
   type TgpuLinker,
   type TgpuVar,
 } from 'typegpu';
+import { recordDirectives } from 'typegpu/~internal';
 import { glLinkOptions } from '@typegpu/gl';
 
 type ShaderStage = 'vertex' | 'fragment' | 'compute' | null;
@@ -81,12 +82,17 @@ class StageCatalogue {
     this.analysis = unstable_linker(options());
   }
 
-  include(record: DeclarationRecord): THREE.Node {
+  include(record: DeclarationRecord, builder: THREE.NodeBuilder): THREE.Node {
     let node = this.#includes.get(record);
     if (!node) {
+      if (!isWebGL(builder)) {
+        for (const directive of recordDirectives(this.linker, record)) {
+          installDirective(builder as WGSLBuilder, directive);
+        }
+      }
       node = TSL.code(
         record.code,
-        record.deps.map((dep) => this.include(dep)),
+        record.deps.map((dep) => this.include(dep, builder)),
       );
       this.#includes.set(record, node);
     }
@@ -115,6 +121,46 @@ class StageCatalogue {
     }
     return bridges;
   }
+}
+
+// Three only exposes enableDirective. Its getDirectives is the insertion point
+// before structs and uniforms, where requires and diagnostic must also go.
+interface WGSLBuilder extends THREE.NodeBuilder {
+  enableDirective(extension: string): void;
+  getDirectives(stage: ShaderStage): string;
+}
+
+const extraDirectives = new WeakMap<WGSLBuilder, Map<ShaderStage, Map<string, string>>>();
+
+function installDirective(
+  builder: WGSLBuilder,
+  { extension, key, rule }: ReturnType<typeof recordDirectives>[number],
+) {
+  if (extension) {
+    builder.enableDirective(extension);
+    return;
+  }
+  let stages = extraDirectives.get(builder);
+  if (!stages) {
+    stages = new Map();
+    extraDirectives.set(builder, stages);
+    const byStage = stages;
+    const original = builder.getDirectives.bind(builder);
+    builder.getDirectives = (stage) => {
+      const extra = byStage.get(stage);
+      const enables = original(stage);
+      return extra ? [enables, ...extra.values()].filter(Boolean).join('\n') : enables;
+    };
+  }
+  let directives = stages.get(builder.shaderStage);
+  if (!directives) {
+    directives = new Map();
+    stages.set(builder.shaderStage, directives);
+  }
+  if (rule && directives.has(rule) && directives.get(rule) !== key) {
+    throw new Error(`Conflicting severities for diagnostic rule '${rule}' in one shader stage.`);
+  }
+  directives.set(rule ?? key, key);
 }
 
 const catalogues = new WeakMap<THREE.NodeBuilder, Map<ShaderStage, StageCatalogue>>();
@@ -323,17 +369,8 @@ class TgpuFnNode<T> extends THREE.Node {
     for (const dep of new Set([...dependencies, ...bridges.map(([, accessor]) => accessor)])) {
       TSLAccessor.buildAccessorNode(dep, builder);
     }
-    if (!isWebGL(builder)) {
-      // The linker's own, and the ones that raw code spells out (`enable f16;` in a declare)
-      for (const [, extensions] of catalogue.linker.header.matchAll(/^enable\s+([^;]+);/gm)) {
-        for (const extension of (extensions as string).split(',')) {
-          // @ts-expect-error -- @types/three does not declare enableDirective
-          builder.enableDirective(extension.trim());
-        }
-      }
-    }
     for (const root of description.roots) {
-      catalogue.include(root).build(builder);
+      catalogue.include(root, builder).build(builder);
     }
 
     for (const [variable, accessor] of bridges) {

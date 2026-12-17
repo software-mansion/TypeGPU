@@ -8,6 +8,7 @@ export { concretize } from './tgsl/generationHelpers.ts';
 export { getName, setName } from './shared/meta.ts';
 export { Box, box, isBox, NotPortedError } from './tgsl/gen/value.ts';
 export { Generator } from './tgsl/gen/generator.ts';
+export { recordDirectives } from './core/resolve/link.ts';
 export { INTERNAL_setModuleHook } from './core/resolve/moduleHook.ts';
 export { assertValidModule } from './wgsir/meta.ts';
 export * as wgsir from './wgsir/index.ts';

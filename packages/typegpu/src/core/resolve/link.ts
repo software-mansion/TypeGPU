@@ -228,6 +228,7 @@ interface Directive {
   key: string;
   text: string;
   rule?: string | undefined;
+  extension?: string | undefined;
 }
 
 function printed(node: ir.DirectiveNode, module?: ir.Module): Directive {
@@ -235,6 +236,7 @@ function printed(node: ir.DirectiveNode, module?: ir.Module): Directive {
   return {
     key,
     text: (module?.directiveComments?.get(node) ?? '') + key,
+    extension: node[0] === ir.enableKind ? node[1] : undefined,
     rule: node[0] === ir.diagnosticKind ? node[2] : undefined,
   };
 }
@@ -689,6 +691,14 @@ class LinkerImpl implements TgpuLinker {
     return this.#byId.get(id);
   }
 
+  static recordDirectives(
+    linker: TgpuLinker,
+    record: DeclarationRecord,
+  ): readonly Readonly<Directive>[] {
+    const impl = linker as LinkerImpl;
+    return impl.#directives.get(record) ?? [];
+  }
+
   get header(): string {
     return header(this.#catalogue.values(), true);
   }
@@ -707,6 +717,9 @@ class LinkerImpl implements TgpuLinker {
     return this.#catchallOf();
   }
 }
+
+/** For hosts that install individual declarations and assemble their own stage headers. */
+export const recordDirectives = LinkerImpl.recordDirectives;
 
 /**
  * **NOTE: This is an unstable API and may change in the future.**
