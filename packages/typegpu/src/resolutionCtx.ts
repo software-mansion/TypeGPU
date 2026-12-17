@@ -1159,10 +1159,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         } else if (hasTinyestMetadata(item)) {
           // Resolving a function with tinyest metadata directly means calling it with no arguments, since
           // we cannot infer the types of the arguments from a WGSL string.
-          const shellless = this.shelllessRepo.get(
-            item,
-            /* no arguments */ undefined,
-          );
+          const shellless = this.shelllessRepo.get(item, /* no arguments */ undefined);
           if (!shellless) {
             throw new Error(
               `Couldn't resolve ${item.name}. Make sure it's a function that accepts no arguments, or call it from another TypeGPU function.`,
