@@ -636,7 +636,9 @@ export function returnStatement(g: Generator, node: tinyest.Return, out: ir.Stmt
 }
 
 export function ifStatement(g: Generator, node: tinyest.If, out: ir.StmtNode[]): void {
-  const value = g.expression(node[1]);
+  // A logical operator under a bool expectation converts its operands, so `a && b` folds
+  // when `a` is a known falsy value of any kind
+  const value = g.withExpectedType(ir.bool, () => g.expression(node[1]));
   if (isBox(value) && value.value === null) {
     throw new WgslTypeError(`'null' is not resolvable. 'null' is only allowed in comptime checks.`);
   }
