@@ -1,6 +1,7 @@
 import type * as tinyest from 'tinyest';
 import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
+import * as typing from '../../wgsir/typing.ts';
 import { convertNode } from '../../core/function/callArguments.ts';
 import type { AnyFn } from '../../core/function/fnTypes.ts';
 import { isGenericFn } from '../../core/function/tgpuFn.ts';
@@ -15,13 +16,14 @@ import {
   isMarkedInternal,
 } from '../../shared/symbols.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
-import { type GPUCallable, isGPUCallable } from '../../types.ts';
+import { type GPUCallable, isGPUCallable, type ResolutionCtx } from '../../types.ts';
 import { isInfixDispatch } from '../infixDispatch.ts';
 import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
 import { MUTATED } from './facts.ts';
 import type { Generator } from './generator.ts';
 import { isBox, type Value } from './value.ts';
 import { callShellless } from './functions.ts';
+import { constructKnown } from './construct.ts';
 
 // Work package `gen-expr`: calls of every kind of callee. Std functions, operators, schemas
 // (constructors) and TypeGPU functions are `GPUCallable`, and the typed ones go through the
@@ -73,11 +75,28 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
     const prev = ctx.expectedType;
     ctx.expectedType = argType;
     try {
-      return g.expression(arg);
+      return knownAsArgument(ctx, g.expression(arg), argType);
     } finally {
       ctx.expectedType = prev;
     }
   });
+}
+
+/**
+ * A plain JavaScript object or array passed where a struct or an array is expected is given that
+ * type here: the callee converts arguments later, without knowing what was expected.
+ */
+function knownAsArgument(ctx: ResolutionCtx, value: Value, type: ir.TypeNode): Value {
+  if (!isBox(value) || !(typing.structOf(type) || typing.isArray(type))) {
+    return value;
+  }
+  const known = value.value;
+  const plain =
+    Array.isArray(known) ||
+    (typeof known === 'object' &&
+      known !== null &&
+      Object.getPrototypeOf(known) === Object.prototype);
+  return (plain && constructKnown(ctx, known, type)) || value;
 }
 
 export function call(g: Generator, node: tinyest.Call): Value {

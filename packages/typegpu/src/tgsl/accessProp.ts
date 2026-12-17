@@ -87,6 +87,9 @@ function jsProp(ctx: ResolutionCtx, target: unknown, propName: string): Value | 
   if (own !== undefined) {
     return accessProp(ctx, own, propName);
   }
+  if (isMatInstance(target) && propName === 'columns') {
+    return box(new MatrixColumnsAccess(target));
+  }
   const prop = (target as Record<string, unknown>)[propName];
   if (isNamable(prop) && getName(prop) === undefined) {
     setName(prop, propName);

@@ -466,6 +466,14 @@ export function index(g: Generator, node: tinyest.IndexAccess): Value {
 // #region Literals of arrays and objects
 
 /**
+ * The expected type of the expression being generated. A list of types (`ctx.expectedType` allows
+ * one) can't be told apart from a tuple node by shape, and nothing sets one, so it's ignored.
+ */
+function expectedType(ctx: ResolutionCtx): ir.TypeNode | undefined {
+  return ctx.expectedType as ir.TypeNode | undefined;
+}
+
+/**
  * Whether `node` is a reference to memory that holds a struct or an array. Such a value can't be
  * used where a value is copied implicitly in JavaScript but not in WGSL.
  */
@@ -480,17 +488,13 @@ function isNonEphemeralReference(ctx: ResolutionCtx, node: ir.ExprNode): boolean
 
 export function arrayLiteral(g: Generator, node: tinyest.ArrayExpression): Value {
   const ctx = g.ctx;
-  const expected = ctx.expectedType;
+  const expected = expectedType(ctx);
   const valueNodes = node[1];
   let elements: ir.ExprNode[];
   let elementType: ir.TypeNode;
 
-  if (
-    expected !== undefined &&
-    !Array.isArray(expected) &&
-    typing.isArray(expected as ir.TypeNode)
-  ) {
-    const arrayType = expected as ir.ArrayTypeNode;
+  if (expected !== undefined && typing.isArray(expected)) {
+    const arrayType = expected;
     elementType = arrayType[1];
     elements = valueNodes.map((value) => g.typedExpression(value, elementType));
     if (elements.length !== arrayType[2]) {
@@ -555,11 +559,8 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
     ? node[1]
     : Object.entries(node[1]).map(([key, value]) => [key, value, false] as const);
 
-  const expected = ctx.expectedType;
-  const struct =
-    expected !== undefined && !Array.isArray(expected)
-      ? typing.structOf(expected as ir.TypeNode)
-      : undefined;
+  const expected = expectedType(ctx);
+  const struct = expected !== undefined ? typing.structOf(expected) : undefined;
   if (!struct) {
     throw new WgslTypeError(
       `No target type could be inferred for object '${stringifyNode(node)}', please wrap the object in the corresponding schema.`,
