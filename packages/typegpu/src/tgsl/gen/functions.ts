@@ -112,9 +112,9 @@ function propertyOf(object: ir.ExprNode, name: string): ir.ExprNode {
   if (
     typing.isVector(type) &&
     typing.isValidSwizzle(name) &&
-    [...name].every(
-      (c) => Math.max('xyzw'.indexOf(c), 'rgba'.indexOf(c)) < typing.componentCount(type),
-    )
+    name
+      .split('')
+      .every((c) => Math.max('xyzw'.indexOf(c), 'rgba'.indexOf(c)) < typing.componentCount(type))
   ) {
     return [ir.swizzleKind, typing.swizzleType(type, name.length), object, name];
   }
@@ -593,7 +593,7 @@ export function autoReturnValue(
 
   const values = new Map<string, ir.ExprNode>();
   for (const [rawKey, valueNode, computed] of props) {
-    const key = computed ? String(knownKey(g, rawKey)) : (rawKey as string);
+    const key = computed ? String(knownKey(g, rawKey)) : rawKey;
     let accessed = autoOut.accessProp(key);
     let value: ir.ExprNode;
     if (accessed) {

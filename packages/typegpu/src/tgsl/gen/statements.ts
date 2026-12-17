@@ -534,11 +534,11 @@ function store(
     'swizzle',
   );
   const component = typing.componentOf(lhs[1]) as ir.TypeNode;
-  for (const [i, lane] of [...lhs[3]].entries()) {
+  for (let i = 0; i < lhs[3].length; i++) {
     out.push([
       ir.assignKind,
       '=',
-      [ir.swizzleKind, component, copyExpr(lhs[2]), lane],
+      [ir.swizzleKind, component, copyExpr(lhs[2]), lhs[3][i] as string],
       [ir.swizzleKind, component, value, 'xyzw'[i] as string],
     ]);
   }
@@ -642,7 +642,7 @@ export function statementsOf(
 /** A statement as a block of its own, for bodies written without braces */
 export function asBlock(node: tinyest.Statement): tinyest.Block {
   return typeof node === 'object' && node[0] === NODE.block
-    ? (node as tinyest.Block)
+    ? node
     : ([NODE.block, [node]] as unknown as tinyest.Block);
 }
 

@@ -193,7 +193,7 @@ function lengthOf(g: Generator, iterable: ir.ExprNode, type: ir.TypeNode): ir.Ex
   if (typing.isArray(type)) {
     const count = type[2];
     if (typeof count === 'object') {
-      return convertNode(g.ctx, count as ir.ExprNode, ir.u32);
+      return convertNode(g.ctx, count, ir.u32);
     }
     if (count > 0) {
       return literal(ir.u32, count);

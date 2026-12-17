@@ -331,14 +331,14 @@ function isVectorValue(value: Value): boolean {
   return isBox(value) ? isVecInstance(value.value) : typing.isVector(value[1]);
 }
 
-function componentWiseHint(lhs: Value, rhs: Value, comparison: GPUCallable): string {
+function componentWiseHint(lhs: Value, rhs: Value, comparison: { toString(): string }): string {
   const bothVectors = isVectorValue(lhs) && isVectorValue(rhs);
   return bothVectors ? ` For component-wise comparison, use 'std.${String(comparison)}'.` : '';
 }
 
 const logicalCallee = (op: '&&' | '||'): TypedCallee => ({
   name: op,
-  signature: (lhs, rhs) => typing.binarySignature(op, lhs as ir.TypeNode, rhs as ir.TypeNode),
+  signature: (lhs, rhs) => typing.binarySignature(op, lhs, rhs),
   lower: lowerInfix(op),
   sideEffects: false,
 });
@@ -393,7 +393,7 @@ const unaryCallee = (
   cpu: ((a: never) => unknown) | undefined,
 ): TypedCallee => ({
   name: op,
-  signature: (arg) => typing.unarySignature(op, arg as ir.TypeNode),
+  signature: (arg) => typing.unarySignature(op, arg),
   lower: lowerPrefix(op),
   cpu,
   sideEffects: false,

@@ -67,7 +67,7 @@ export interface PrintContext {
    * being printed), or a parameter or local of the function being printed. Locals are named the
    * first time they're asked for, so a printer asks at the declaration.
    */
-  name(decl: ir.DeclNode | ir.StructTypeNode): string;
+  name(this: void, decl: ir.DeclNode | ir.StructTypeNode): string;
   /** The index of a `@group` or `@binding` attribute */
   bindingIndex(attribute: ir.GroupAttributeNode | ir.BindingAttributeNode): ir.AttributeValue;
 }

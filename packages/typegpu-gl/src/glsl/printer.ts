@@ -265,12 +265,6 @@ interface Printed {
   readonly level: number;
 }
 
-function isNegativeLiteral(node: ir.ExprNode): boolean {
-  if (node[0] !== ir.literalKind) return false;
-  const value = node[2];
-  return typeof value !== 'boolean' && (value < 0 || Object.is(value, -0));
-}
-
 /** The type an abstract expression is printed as, when its context expects `expected` */
 function concreteFor(node: ir.ExprNode, expected: ir.TypeNode | undefined): ir.TypeNode {
   const own = node[1];
@@ -611,7 +605,7 @@ function builtinCall(node: ir.BuiltinCallNode, ctx: PrintContext): Printed {
       if (!typing.isVector(condition[1])) {
         const isFloat = typing.isFloatScalar(typing.componentOf(resultType) ?? ir.bool);
         if (typing.isVector(resultType) && isFloat) {
-          const size = (resultType as ir.VectorTypeNode)[0] - ir.vec2Kind + 2;
+          const size = resultType[0] - ir.vec2Kind + 2;
           return call('mix', [f, t, `bvec${size}(${expr(condition, ctx)})`]);
         }
         return {

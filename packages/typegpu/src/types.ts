@@ -27,7 +27,7 @@ import type { TgpuImmediateVar } from './core/immediate/immediateVar.ts';
 import type { TgpuVar } from './core/variable/tgpuVariable.ts';
 import { type AnyData, UnknownData } from './data/dataTypes.ts';
 import { withValue } from './data/snippet.ts';
-import type { MapValueToSnippet, ResolvedSnippet, Snippet } from './data/snippet.ts';
+import type { Snippet } from './data/snippet.ts';
 import type * as wgsir from './wgsir/index.ts';
 import type * as wgsir_typing from './wgsir/typing.ts';
 import type { Value } from './tgsl/gen/value.ts';
@@ -49,8 +49,7 @@ import {
   $ownSnippet,
   $resolve,
 } from './shared/symbols.ts';
-import type { TgpuBindGroupLayout, TgpuLayoutEntry } from './tgpuBindGroupLayout.ts';
-import type { WgslEnableExtension } from './wgslExtensions.ts';
+import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
 import type { Infer } from './shared/repr.ts';
 import type { StorageFlag } from './extension.ts';
 import type { TgpuBufferBinding } from './core/buffer/bufferBinding.ts';
