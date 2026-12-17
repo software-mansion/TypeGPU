@@ -69,7 +69,7 @@ describe('fluid double buffering example', () => {
 
       @group(0) @binding(2) var<storage, read_write> gridBetaBuffer: array<vec4f, 1048576>;
 
-      fn wrappedCallback(xu: u32, yu: u32, item: u32) {
+      fn wrappedCallback(xu: u32, yu: u32, _arg_2: u32) {
         let x = i32(xu);
         let y = i32(yu);
         let index = coordsToIndex(x, y);
@@ -295,7 +295,7 @@ describe('fluid double buffering example', () => {
         var dirChoiceCount = 1;
         {
           let neighborDensity = getCell(x + neighborOffsets[0u].x, y + neighborOffsets[0u].y);
-          let cost = neighborDensity.z + f32(neighborOffsets[0u].y) * f32(gravityCost);
+          let cost = neighborDensity.z + f32(neighborOffsets[0u].y) * gravityCost;
           if (isValidFlowOut(x + neighborOffsets[0u].x, y + neighborOffsets[0u].y)) {
             if (cost == leastCost) {
               dirChoices[dirChoiceCount] = vec2f(f32(neighborOffsets[0u].x), f32(neighborOffsets[0u].y));
@@ -311,7 +311,7 @@ describe('fluid double buffering example', () => {
         }
         {
           let neighborDensity_1 = getCell(x + neighborOffsets[1u].x, y + neighborOffsets[1u].y);
-          let cost_1 = neighborDensity_1.z + f32(neighborOffsets[1u].y) * f32(gravityCost);
+          let cost_1 = neighborDensity_1.z + f32(neighborOffsets[1u].y) * gravityCost;
           if (isValidFlowOut(x + neighborOffsets[1u].x, y + neighborOffsets[1u].y)) {
             if (cost_1 == leastCost) {
               dirChoices[dirChoiceCount] = vec2f(f32(neighborOffsets[1u].x), f32(neighborOffsets[1u].y));
@@ -327,7 +327,7 @@ describe('fluid double buffering example', () => {
         }
         {
           let neighborDensity_2 = getCell(x + neighborOffsets[2u].x, y + neighborOffsets[2u].y);
-          let cost_2 = neighborDensity_2.z + f32(neighborOffsets[2u].y) * f32(gravityCost);
+          let cost_2 = neighborDensity_2.z + f32(neighborOffsets[2u].y) * gravityCost;
           if (isValidFlowOut(x + neighborOffsets[2u].x, y + neighborOffsets[2u].y)) {
             if (cost_2 == leastCost) {
               dirChoices[dirChoiceCount] = vec2f(f32(neighborOffsets[2u].x), f32(neighborOffsets[2u].y));
@@ -343,7 +343,7 @@ describe('fluid double buffering example', () => {
         }
         {
           let neighborDensity_3 = getCell(x + neighborOffsets[3u].x, y + neighborOffsets[3u].y);
-          let cost_3 = neighborDensity_3.z + f32(neighborOffsets[3u].y) * f32(gravityCost);
+          let cost_3 = neighborDensity_3.z + f32(neighborOffsets[3u].y) * gravityCost;
           if (isValidFlowOut(x + neighborOffsets[3u].x, y + neighborOffsets[3u].y)) {
             if (cost_3 == leastCost) {
               dirChoices[dirChoiceCount] = vec2f(f32(neighborOffsets[3u].x), f32(neighborOffsets[3u].y));
@@ -402,7 +402,7 @@ describe('fluid double buffering example', () => {
 
       @group(0) @binding(5) var<storage, read_write> gridAlphaBuffer: array<vec4f, 1048576>;
 
-      fn simulate(xu: u32, yu: u32, item: u32) {
+      fn simulate(xu: u32, yu: u32, _arg_2: u32) {
         let x = i32(xu);
         let y = i32(yu);
         let index = coordsToIndex(x, y);
@@ -553,7 +553,7 @@ describe('fluid double buffering example', () => {
         var dirChoiceCount = 1;
         {
           let neighborDensity = getCell(x + neighborOffsets[0u].x, y + neighborOffsets[0u].y);
-          let cost = neighborDensity.z + f32(neighborOffsets[0u].y) * f32(gravityCost);
+          let cost = neighborDensity.z + f32(neighborOffsets[0u].y) * gravityCost;
           if (isValidFlowOut(x + neighborOffsets[0u].x, y + neighborOffsets[0u].y)) {
             if (cost == leastCost) {
               dirChoices[dirChoiceCount] = vec2f(f32(neighborOffsets[0u].x), f32(neighborOffsets[0u].y));
@@ -569,7 +569,7 @@ describe('fluid double buffering example', () => {
         }
         {
           let neighborDensity_1 = getCell(x + neighborOffsets[1u].x, y + neighborOffsets[1u].y);
-          let cost_1 = neighborDensity_1.z + f32(neighborOffsets[1u].y) * f32(gravityCost);
+          let cost_1 = neighborDensity_1.z + f32(neighborOffsets[1u].y) * gravityCost;
           if (isValidFlowOut(x + neighborOffsets[1u].x, y + neighborOffsets[1u].y)) {
             if (cost_1 == leastCost) {
               dirChoices[dirChoiceCount] = vec2f(f32(neighborOffsets[1u].x), f32(neighborOffsets[1u].y));
@@ -585,7 +585,7 @@ describe('fluid double buffering example', () => {
         }
         {
           let neighborDensity_2 = getCell(x + neighborOffsets[2u].x, y + neighborOffsets[2u].y);
-          let cost_2 = neighborDensity_2.z + f32(neighborOffsets[2u].y) * f32(gravityCost);
+          let cost_2 = neighborDensity_2.z + f32(neighborOffsets[2u].y) * gravityCost;
           if (isValidFlowOut(x + neighborOffsets[2u].x, y + neighborOffsets[2u].y)) {
             if (cost_2 == leastCost) {
               dirChoices[dirChoiceCount] = vec2f(f32(neighborOffsets[2u].x), f32(neighborOffsets[2u].y));
@@ -601,7 +601,7 @@ describe('fluid double buffering example', () => {
         }
         {
           let neighborDensity_3 = getCell(x + neighborOffsets[3u].x, y + neighborOffsets[3u].y);
-          let cost_3 = neighborDensity_3.z + f32(neighborOffsets[3u].y) * f32(gravityCost);
+          let cost_3 = neighborDensity_3.z + f32(neighborOffsets[3u].y) * gravityCost;
           if (isValidFlowOut(x + neighborOffsets[3u].x, y + neighborOffsets[3u].y)) {
             if (cost_3 == leastCost) {
               dirChoices[dirChoiceCount] = vec2f(f32(neighborOffsets[3u].x), f32(neighborOffsets[3u].y));
@@ -660,7 +660,7 @@ describe('fluid double buffering example', () => {
 
       @group(0) @binding(5) var<storage, read_write> gridBetaBuffer: array<vec4f, 1048576>;
 
-      fn simulate(xu: u32, yu: u32, item: u32) {
+      fn simulate(xu: u32, yu: u32, _arg_2: u32) {
         let x = i32(xu);
         let y = i32(yu);
         let index = coordsToIndex(x, y);
