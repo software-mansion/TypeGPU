@@ -471,7 +471,9 @@ export function assignment(
   const op = node[2] === '>>>=' && typing.componentOf(type) === ir.u32 ? '>>=' : node[2];
   scope.markWritten(lhs);
   if (op === '=') {
-    const rhs = g.typedExpression(node[3], type);
+    const rhs = ir.isValueDecl(lhs)
+      ? g.typedExpression(node[3], type)
+      : g.withoutHoisting(() => g.typedExpression(node[3], type));
     if (
       !typing.isScalar(type) &&
       !isValueOrigin(originOf(scope, rhs)) &&
@@ -488,7 +490,7 @@ export function assignment(
   if (compoundOperators.has(binaryOp)) {
     // The right-hand side takes the type of the left-hand side when it can (a shift amount is
     // unsigned), so the operator keeps the type of what it writes
-    let rhs = g.ctx.toNode(g.expression(node[3]));
+    let rhs = g.withoutHoisting(() => g.ctx.toNode(g.expression(node[3])));
     const shift = binaryOp === '<<' || binaryOp === '>>';
     const target = shift
       ? typing.isVector(type)
@@ -679,7 +681,7 @@ function headerStatement(
     return undefined;
   }
   const out: ir.StmtNode[] = [];
-  g.statement(node, out);
+  g.header(node, out);
   if (out.length > 1) {
     throw new WgslTypeError(`The ${what} of a for loop must be a single statement`);
   }
@@ -693,7 +695,9 @@ export function forStatement(g: Generator, node: tinyest.For, out: ir.StmtNode[]
   try {
     const init = headerStatement(g, initNode, 'initializer');
     const condition =
-      conditionNode === null ? undefined : g.typedExpression(conditionNode, ir.bool);
+      conditionNode === null
+        ? undefined
+        : g.withoutHoisting(() => g.typedExpression(conditionNode, ir.bool));
     const step = headerStatement(g, updateNode, 'update');
     const block = inLoop(scope, () => g.block(asBlock(body)));
     out.push([ir.forKind, init, condition, step, block]);
@@ -704,7 +708,7 @@ export function forStatement(g: Generator, node: tinyest.For, out: ir.StmtNode[]
 
 export function whileStatement(g: Generator, node: tinyest.While, out: ir.StmtNode[]): void {
   const scope = fnScope(g);
-  const condition = g.typedExpression(node[1], ir.bool);
+  const condition = g.withoutHoisting(() => g.typedExpression(node[1], ir.bool));
   const block = inLoop(scope, () => g.block(asBlock(node[2])));
   out.push([ir.whileKind, condition, block]);
 }
