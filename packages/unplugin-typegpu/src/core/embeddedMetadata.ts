@@ -231,25 +231,43 @@ function metadataSetCallOf(targetPath: NodePath): SetCallPath | undefined {
 }
 
 /**
+ * Returns references to the binding that holds this exact function. It's either the binding of
+ * a function declaration, or of a variable that a function expression initializes, which is what
+ * other tools turn block-scoped function declarations into (`let fn = function () { ... }`).
+ */
+function referencesTo(path: NodePath<MetadatableFunction>): NodePath[] {
+  let declarationPath: NodePath = path;
+  let id: t.Node | null | undefined;
+
+  if (path.isFunctionDeclaration()) {
+    id = path.node.id;
+  } else {
+    const fnPath = skipTransparentWrappersUp(path);
+    const declaratorPath = fnPath.parentPath;
+    if (!declaratorPath?.isVariableDeclarator() || declaratorPath.node.init !== fnPath.node) {
+      return [];
+    }
+    declarationPath = declaratorPath;
+    id = declaratorPath.node.id;
+  }
+
+  const binding = t.isIdentifier(id)
+    ? declarationPath.parentPath?.scope.getBinding(id.name)
+    : undefined;
+  return binding?.path.node === declarationPath.node ? binding.referencePaths : [];
+}
+
+/**
  * Returns the call that assigns metadata to this exact function, if it has already been transformed.
  */
 function findMetadataSetCall(path: NodePath<MetadatableFunction>): SetCallPath | undefined {
-  if (path.isFunctionDeclaration()) {
-    // Function declarations stay in place and are registered by reference:
-    // `<...__TYPEGPU_META__...>.set(fn, { ... })`
-    const name = path.node.id?.name;
-    const binding = name ? path.parentPath.scope.getBinding(name) : undefined;
-    if (binding?.path.node !== path.node) {
-      return undefined;
+  // Function declarations stay in place and are registered by reference:
+  // `<...__TYPEGPU_META__...>.set(fn, { ... })`
+  for (const referencePath of referencesTo(path)) {
+    const callPath = metadataSetCallOf(referencePath);
+    if (callPath) {
+      return callPath;
     }
-
-    for (const referencePath of binding.referencePaths) {
-      const callPath = metadataSetCallOf(referencePath);
-      if (callPath) {
-        return callPath;
-      }
-    }
-    return undefined;
   }
 
   // Function expressions are registered as they're created:

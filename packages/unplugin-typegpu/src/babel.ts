@@ -90,7 +90,10 @@ function assignMetadata(
   }
 
   const block = getHoistingBlock(path as NodePath<t.FunctionDeclaration>);
-  node.id ??= path.parentPath.scope.generateUidIdentifier('default');
+  if (!node.id) {
+    node.id = path.parentPath.scope.generateUidIdentifier('default');
+    path.parentPath.scope.registerDeclaration(path);
+  }
 
   if (!block) {
     // Lexical declarations aren't allowed in single-statement positions, but `var` is
@@ -115,10 +118,12 @@ function assignMetadata(
   );
   t.addComment(registration, 'leading', '#__PURE__');
 
-  const [declarationPath] = block.unshiftContainer(
-    'body',
-    t.variableDeclaration('var', [t.variableDeclarator(metaId, registration)]),
-  );
+  const declaration = t.variableDeclaration('var', [t.variableDeclarator(metaId, registration)]);
+  // Staying below the comments above the first statement, as they could be file-level pragmas
+  const firstStatement = block.node.body[0] as t.Statement;
+  declaration.leadingComments = firstStatement.leadingComments ?? null;
+  firstStatement.leadingComments = null;
+  const [declarationPath] = block.unshiftContainer('body', declaration);
 
   // if (<meta> === null) throw 0;
   node.body.body.unshift(

@@ -816,6 +816,7 @@ describe('recognizes embedded TypeGPU metadata rewritten by other tools', () => 
     'function statement, original': `var m=/*#__PURE__*/(()=>(globalThis.__TYPEGPU_META__??=new WeakMap()).set(fn,${meta}))();${fnStatement}`,
     'function statement, inlined by a minifier': `var m=(globalThis.__TYPEGPU_META__??=new WeakMap).set(fn,${meta});${fnStatement}`,
     'function statement, esbuild es2019 (!= null ?:)': `var m=(()=>{var a;return((a=globalThis.__TYPEGPU_META__)!=null?a:globalThis.__TYPEGPU_META__=new WeakMap).set(fn,${meta})})();${fnStatement}`,
+    'function statement, lowered to a variable': `let fn=${fnStatement.replace('function fn', 'function')};var m=(()=>(globalThis.__TYPEGPU_META__??=new WeakMap).set(fn,${meta}))();`,
     'function statement, parenthesized reference': `var m=(()=>(globalThis.__TYPEGPU_META__??=new WeakMap).set((fn),${meta}))();${fnStatement}`,
   };
 

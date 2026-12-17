@@ -113,9 +113,8 @@ function assignMetadata(
   const metaName = path.parentPath.scope.generateUid(`${fnName}_meta`);
   const source = this.magicString.original;
 
-  // Putting it above the comments of the first statement, as they most likely document it
-  const firstStatement = block.node.body[0] as t.Statement;
-  const insertPos = firstStatement.leadingComments?.[0]?.start ?? firstStatement.start ?? 0;
+  // Staying below the comments above the first statement, as they could be file-level pragmas
+  const insertPos = (block.node.body[0] as t.Statement).start ?? 0;
   this.magicString.appendLeft(
     insertPos,
     `${metadataDeclarationTemplate(metaName, fnName, metadata)}\n${indentationAt(source, insertPos)}`,

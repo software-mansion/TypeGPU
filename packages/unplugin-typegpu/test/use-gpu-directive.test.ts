@@ -1,4 +1,6 @@
+import Babel from '@babel/standalone';
 import { describe, expect, test } from 'vitest';
+import babelPlugin from '../src/babel.ts';
 import { babelTransform, rollupTransform } from './transform.ts';
 
 describe('"use gpu" is preserved after transform', () => {
@@ -563,7 +565,8 @@ describe('marked function statements', () => {
 
   test('babel', () => {
     expect(babelTransform(code)).toMatchInlineSnapshot(`
-      "var _addGPU_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(addGPU, {
+      "/** ADD */
+      var _addGPU_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(addGPU, {
         v: 2,
         name: "addGPU",
         ast: {
@@ -578,7 +581,6 @@ describe('marked function statements', () => {
         },
         externals: {}
       }))();
-      /** ADD */
       function addGPU(a, b) {
         'use gpu';
 
@@ -595,13 +597,13 @@ describe('marked function statements', () => {
 
   test('rollup', async () => {
     expect(await rollupTransform(code)).toMatchInlineSnapshot(`
-      "var _addGPU_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(addGPU, {
+      "/** ADD */
+          var _addGPU_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(addGPU, {
           v: 2,
           name: "addGPU",
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","+","b"]]]]},
           externals: {}
         }))();
-          /** ADD */
           function addGPU(a, b) {
             'use gpu';
             if (_addGPU_meta === null) throw 0;
@@ -1924,7 +1926,7 @@ describe('anonymous default export marked arrow function', () => {
 describe('hoists metadata of function statements below a directive without a semicolon', () => {
   const code = `\
     function scope() {
-      'use strict'
+      'use strict' // Not followed by a semicolon
       return double(2);
 
       function double(a) {
@@ -1941,6 +1943,7 @@ describe('hoists metadata of function statements below a directive without a sem
       "function scope() {
         'use strict';
 
+        // Not followed by a semicolon
         var _double_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
           v: 2,
           name: "double",
@@ -2055,5 +2058,82 @@ describe('hoists metadata of labelled function statements', () => {
           return __tsover_mul(a, 2);
         }"
       `);
+  });
+});
+
+describe('hoists metadata of function statements below the comments at the top of the file', () => {
+  // TypeScript only respects pragmas that come before the first statement
+  const code = `\
+/** @jsxImportSource preact */
+export const one = 1;
+
+export function double(a) {
+  'use gpu';
+  return a * 2;
+}
+`;
+
+  test('babel', () => {
+    expect(babelTransform(code)).toMatchInlineSnapshot(`
+      "/** @jsxImportSource preact */
+      var _double_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
+        v: 2,
+        name: "double",
+        ast: {
+          params: [{
+            type: "i",
+            name: "a"
+          }],
+          body: [0, [[10, [1, "a", "*", [5, "2"]]]]]
+        },
+        externals: {}
+      }))();
+      export const one = 1;
+      export function double(a) {
+        'use gpu';
+
+        if (_double_meta === null) throw 0;
+        return __tsover_mul(a, 2);
+      }"
+    `);
+  });
+
+  test('rollup', async () => {
+    expect(await rollupTransform(code)).toMatchInlineSnapshot(`
+      "/** @jsxImportSource preact */
+      var _double_meta = /*#__PURE__*/(() => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set(double, {
+          v: 2,
+          name: "double",
+          ast: {"params":[{"type":"i","name":"a"}],"body":[0,[[10,[1,"a","*",[5,"2"]]]]]},
+          externals: {}
+        }))();
+      const one = 1;
+
+      function double(a) {
+        'use gpu';
+        if (_double_meta === null) throw 0;
+        return __tsover_mul(a, 2);
+      }
+
+      export { double, one };
+      "
+    `);
+  });
+});
+
+describe('anonymous default export marked function statement, transformed twice in one pass', () => {
+  test('babel', () => {
+    const code = `\
+      export default function (a) {
+        'use gpu';
+        return a * 2;
+      }
+    `;
+    const plugin = [babelPlugin, { autoNamingEnabled: false }];
+
+    const once = Babel.transform(code, { plugins: [plugin] }).code;
+    const twice = Babel.transform(code, { plugins: [plugin, [...plugin, 'second']] }).code;
+
+    expect(twice).toBe(once);
   });
 });
