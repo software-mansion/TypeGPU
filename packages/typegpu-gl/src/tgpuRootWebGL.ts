@@ -28,7 +28,7 @@ import {
   makeResolvable,
   resourceNode,
   setName,
-  type wgsir as ir,
+  wgsir as ir,
 } from 'typegpu/~internal';
 
 import { WebGLFallbackUnsupportedError } from './errors.ts';
@@ -205,7 +205,7 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
         const location = gl.getUniformLocation(program, name);
         if (location === null) continue;
         const pairedNode = glsl.pairs.get(node as ir.GlobalVarDecl);
-        const paired = pairedNode && resourceOf(pairedNode);
+        const paired = pairedNode?.[0] === ir.globalVarKind ? resourceOf(pairedNode) : undefined;
         const sampler = paired instanceof WebGLSamplerImpl ? paired : samplers[0];
         const flipName = glsl.names.get(flipOf(node as ir.GlobalVarDecl));
         this.#textureBindings.push({

@@ -12,5 +12,10 @@ export {
   type LoweredEntryIo,
   type Stage,
 } from './entryIo.ts';
-export { pairTextureSamplers, type PairedSamplers, type SamplerPairs } from './samplers.ts';
+export {
+  pairTextureSamplers,
+  type Handle,
+  type PairedSamplers,
+  type SamplerPairs,
+} from './samplers.ts';
 export { removePointers, type RemovedPointers } from './pointers.ts';

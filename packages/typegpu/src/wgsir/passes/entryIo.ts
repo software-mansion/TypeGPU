@@ -40,6 +40,8 @@ export interface LoweredEntryIo {
   /** Entry functions after lowering (no parameters, no result) and their stages */
   readonly entries: ReadonlyMap<ir.FnDecl, Stage>;
   readonly variables: ReadonlyMap<ir.GlobalVarDecl, IoVariable>;
+  /** The entry functions this pass replaced, original to lowered */
+  readonly copies: ReadonlyMap<ir.RootNode, ir.RootNode>;
 }
 
 const stages: Record<ir.StageAttributeNode, Stage> = {
@@ -92,7 +94,7 @@ export function lowerEntryIo(module: ir.Module, options: EntryIoOptions = {}): L
   const entries = new Map<ir.FnDecl, Stage>();
   const records = new Map<ir.GlobalVarDecl, IoRecord>();
   if (found.length === 0) {
-    return { module, entries, variables: records };
+    return { module, entries, variables: records, copies: new Map() };
   }
 
   const linkVaryings = found.filter(([, entry]) => entry.stage === ir.vertex).length === 1;
@@ -269,5 +271,6 @@ export function lowerEntryIo(module: ir.Module, options: EntryIoOptions = {}): L
     },
     entries,
     variables: records,
+    copies: replaced,
   };
 }

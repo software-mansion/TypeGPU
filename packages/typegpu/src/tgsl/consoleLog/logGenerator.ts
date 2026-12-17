@@ -40,10 +40,15 @@ export class LogGeneratorNullImpl implements LogGenerator {
   }
 
   generateLog(ctx: ResolutionCtx): Value {
-    if (DEV && ctx.readSlot(targetLanguageSlot) === 'wgsl') {
-      logger.warn('fallback', "'console.log' is only supported when resolving pipelines.");
+    const language = ctx.readSlot(targetLanguageSlot);
+    if (language === 'wgsl') {
+      if (DEV) {
+        logger.warn('fallback', "'console.log' is only supported when resolving pipelines.");
+      }
+      return undefinedBox;
     }
-    return undefinedBox;
+    // Other targets have no logging at all (their printer may warn), the call stays as a comment
+    return [ir.rawExprKind, ir.voidType, language as ir.Language, ['/* console.log() */']];
   }
 }
 

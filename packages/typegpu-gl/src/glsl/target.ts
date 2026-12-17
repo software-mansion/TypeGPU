@@ -1,9 +1,11 @@
 import {
   flattenWith,
+  isGlobalDecl,
   lowerEntryIo,
   lowerRaw,
   pairTextureSamplers,
   removePointers,
+  Rewriter,
   wgsir as ir,
   type FlattenedDeclaration,
   type FlattenResult,
@@ -18,6 +20,20 @@ import { glslPrinter, ioDeclaration, type GlslModuleInfo, type GlslStage } from 
 
 /** Kept in the flatten state, so that a linker's requests share it and a failed one drops it */
 const PAIRS = Symbol('glslSamplerPairs');
+/**
+ * What earlier flattenings into the same state lowered each replaced declaration to. A later
+ * request that reaches the declaration again gets the copy that was printed already, not a new
+ * one under a new name.
+ */
+const LOWERED = Symbol('glslLowered');
+
+type Copies = ReadonlyMap<ir.RootNode, ir.RootNode>;
+
+function track(origins: Map<ir.RootNode, ir.RootNode>, copies: Copies) {
+  for (const [from, to] of copies) {
+    origins.set(to, origins.get(from) ?? from);
+  }
+}
 
 const vec4f: ir.VectorTypeNode = [ir.vec4Kind, ir.f32];
 
@@ -70,6 +86,11 @@ export interface LoweredGlsl {
   readonly module: ir.Module;
   readonly info: GlslModuleInfo;
   readonly pairs: SamplerPairs;
+  /**
+   * The declaration of `module` each lowered declaration was made from, for the ones the passes
+   * replaced. Raw WGSL parsed into declarations isn't tracked.
+   */
+  readonly origins: ReadonlyMap<ir.RootNode, ir.RootNode>;
 }
 
 /**
@@ -77,7 +98,11 @@ export interface LoweredGlsl {
  * variables, samplers paired with their textures, pointers removed (all shared with other targets),
  * then the GLSL-only lowerings.
  */
-export function lowerForGlsl(module: ir.Module, previousPairs?: SamplerPairs): LoweredGlsl {
+export function lowerForGlsl(
+  module: ir.Module,
+  previousPairs?: SamplerPairs,
+  earlier?: Copies,
+): LoweredGlsl {
   const parsed = lowerRaw(module);
   const io = lowerEntryIo(parsed, {
     builtin: (name, stage, direction) => builtin(name, stage, direction),
@@ -89,9 +114,26 @@ export function lowerForGlsl(module: ir.Module, previousPairs?: SamplerPairs): L
       return name === undefined ? undefined : `${ioHints[`${stage} ${direction}`] ?? ''}${name}`;
     },
   });
-  const { module: paired, pairs } = pairTextureSamplers(io.module, previousPairs);
-  const { module: direct, byReference } = removePointers(paired);
-  const lowered = lowerGlslBuiltins(direct);
+  const paired = pairTextureSamplers(io.module, previousPairs);
+  const direct = removePointers(paired.module);
+  const builtins = lowerGlslBuiltins(direct.module);
+  const origins = new Map<ir.RootNode, ir.RootNode>();
+  track(origins, io.copies);
+  track(origins, paired.copies);
+  track(origins, direct.copies);
+  track(origins, builtins.copies);
+  let lowered = builtins.module;
+  if (earlier !== undefined && earlier.size > 0) {
+    const reuse = new Rewriter({
+      pre(node) {
+        if (!isGlobalDecl(node)) return undefined;
+        const before = earlier.get(origins.get(node) ?? node);
+        return before !== undefined && before !== node ? before : undefined;
+      },
+    });
+    lowered = reuse.module(lowered);
+    track(origins, reuse.declarations());
+  }
   const rawNames = new Map(lowered.rawNames);
   for (const parts of helperParts) rawNames.set(parts, new Set());
   // The passes after `lowerEntryIo` copy the entry functions they change, so they're found again
@@ -107,8 +149,9 @@ export function lowerForGlsl(module: ir.Module, previousPairs?: SamplerPairs): L
   }
   return {
     module: { ...lowered, rawNames },
-    info: { entries, io: io.variables, byReference },
-    pairs,
+    info: { entries, io: io.variables, byReference: direct.byReference },
+    pairs: paired.pairs,
+    origins,
   };
 }
 
@@ -155,13 +198,39 @@ export interface GlslProgram {
 
 function flattenProgram(module: ir.Module, state: FlattenState) {
   const previous = state.getData(PAIRS) as SamplerPairs | undefined;
-  const lowered = lowerForGlsl(module, previous);
+  const earlier = state.getData(LOWERED) as Copies | undefined;
+  const lowered = lowerForGlsl(module, previous, earlier);
   const result = flattenWith(glslPrinter(lowered.info), lowered.module, state);
-  // Only after the flattening committed: a request that throws records no pairs
+  // Only after the flattening committed: a request that throws records nothing
   if (lowered.pairs !== previous) {
     state.setData(PAIRS, lowered.pairs);
   }
+  let printed: Map<ir.RootNode, ir.RootNode> | undefined;
+  for (const { node } of result.declarations) {
+    const origin = lowered.origins.get(node);
+    if (origin !== undefined) {
+      printed ??= new Map(earlier);
+      printed.set(origin, node);
+    }
+  }
+  if (printed !== undefined) {
+    state.setData(LOWERED, printed);
+  }
   return { lowered, result };
+}
+
+/** Declarations under the nodes of the module the target was given, as a linker records them */
+function reported(result: FlattenResult, origins: ReadonlyMap<ir.RootNode, ir.RootNode>) {
+  if (origins.size === 0) {
+    return result;
+  }
+  const back = (node: ir.RootNode) => origins.get(node) ?? node;
+  return {
+    ...result,
+    declarations: result.declarations.map(
+      (d): FlattenedDeclaration => ({ ...d, node: back(d.node), deps: d.deps.map(back) }),
+    ),
+  };
 }
 
 /**
@@ -244,11 +313,21 @@ export function glslTarget(stage?: GlslStage): Target {
           );
         }
         const [entryStage] = lowered.info.entries.values();
-        return entryStage === 'vertex' || entryStage === 'fragment'
-          ? stageResult(result.declarations, lowered.info, entryStage, lowered.module)
-          : { code: join(result.declarations), directives: [], declarations: result.declarations };
+        return reported(
+          entryStage === 'vertex' || entryStage === 'fragment'
+            ? stageResult(result.declarations, lowered.info, entryStage, lowered.module)
+            : {
+                code: join(result.declarations),
+                directives: [],
+                declarations: result.declarations,
+              },
+          lowered.origins,
+        );
       }
-      return stageResult(result.declarations, lowered.info, stage, lowered.module);
+      return reported(
+        stageResult(result.declarations, lowered.info, stage, lowered.module),
+        lowered.origins,
+      );
     },
   };
 }

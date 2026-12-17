@@ -10,6 +10,8 @@ export interface RemovedPointers {
    * in and out is the same as writing through the pointer.
    */
   readonly byReference: ReadonlySet<ir.ParamDecl>;
+  /** The module-scope declarations this pass replaced, original to rewritten */
+  readonly copies: ReadonlyMap<ir.RootNode, ir.RootNode>;
 }
 
 function isPtr(type: ir.TypeNode): type is ir.PtrTypeNode {
@@ -115,5 +117,6 @@ export function removePointers(module: ir.Module): RemovedPointers {
       return mapped;
     },
   });
-  return { module: rewriter.module(module), byReference };
+  const rewritten = rewriter.module(module);
+  return { module: rewritten, byReference, copies: rewriter.declarations() };
 }

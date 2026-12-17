@@ -8,6 +8,7 @@ import {
   type PrintContext,
   type Printer,
 } from 'typegpu/~internal';
+import { DEV } from '../env.ts';
 import { WebGLFallbackUnsupportedError } from '../errors.ts';
 import { glslBase, isReservedInGlsl } from './names.ts';
 
@@ -203,7 +204,8 @@ function zero(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
   }
   const kind = t[0];
   if (kind >= ir.vec2Kind && kind <= ir.mat4x4Kind && scalar !== undefined) {
-    return `${type(t, ctx, at)}(${literal(0, scalar)})`;
+    // Vector and matrix constructors convert their arguments
+    return `${type(t, ctx, at)}(${scalar === ir.bool ? 'false' : '0'})`;
   }
   if (kind === ir.structKind) {
     return `${ctx.name(t)}(${t[2].map(([, member]) => zero(member, ctx, at)).join(', ')})`;
@@ -296,7 +298,7 @@ function printed(node: ir.ExprNode, ctx: PrintContext, expected?: ir.TypeNode): 
       return { text, level: text.startsWith('-') ? UNARY : PRIMARY };
     }
     case ir.constructKind:
-      return { text: construct(node, ctx, expected), level: PRIMARY };
+      return construct(node, ctx, expected);
     case ir.unaryKind: {
       const [, , op, inner] = node;
       if (op === '&' || op === '*') {
@@ -336,8 +338,23 @@ function printed(node: ir.ExprNode, ctx: PrintContext, expected?: ir.TypeNode): 
     case ir.externalValueKind:
       return { text: node[2], level: PRIMARY };
   }
-  // References to value declarations
-  return { text: ctx.name(node), level: PRIMARY };
+  // References to value declarations. An abstract one is declared with its concrete type.
+  const name = ctx.name(node);
+  if (expected !== undefined && typing.isAbstract(node[1])) {
+    const wanted = concreteFor(node, expected);
+    if (!typing.typesEqual(wanted, typing.concretize(node[1]))) {
+      return call(type(wanted, ctx, node), [name]);
+    }
+  }
+  return { text: name, level: PRIMARY };
+}
+
+/** `node` as a value of type `target`, converted only when it isn't one already */
+function convert(node: ir.ExprNode, target: ir.TypeNode, ctx: PrintContext): string {
+  const text = expr(node, ctx, target);
+  return typing.typesEqual(concreteFor(node, target), target)
+    ? text
+    : `${type(target, ctx, node)}(${text})`;
 }
 
 export function expr(node: ir.ExprNode, ctx: PrintContext, expected?: ir.TypeNode): string {
@@ -394,22 +411,36 @@ function list(
   return result;
 }
 
-function construct(node: ir.ConstructNode, ctx: PrintContext, expected?: ir.TypeNode): string {
+function construct(node: ir.ConstructNode, ctx: PrintContext, expected?: ir.TypeNode): Printed {
   const t = concreteFor(node, expected);
   const args = node[2];
   if (args.length === 0) {
-    return zero(t, ctx, node);
+    return { text: zero(t, ctx, node), level: PRIMARY };
+  }
+  const [first] = args as [ir.ExprNode];
+  // A conversion to the type the value has already is a copy, which GLSL spells as the value
+  if (args.length === 1 && typing.typesEqual(concreteFor(first, t), t)) {
+    return printed(first, ctx, t);
   }
   if (typeof t === 'object' && t[0] === ir.structKind) {
     const members = t[2];
-    return `${ctx.name(t)}(${list(args, ctx, (i) => members[i]?.[1])})`;
+    return call(ctx.name(t), [list(args, ctx, (i) => members[i]?.[1])]);
   }
   if (typeof t === 'object' && t[0] === ir.arrayKind) {
-    return `${type(t, ctx, node)}(${list(args, ctx, () => t[1])})`;
+    return call(type(t, ctx, node), [list(args, ctx, () => t[1])]);
   }
-  // Vector, matrix and scalar constructors convert their arguments
+  // Vector, matrix and scalar constructors convert their arguments, so an integer literal stays
+  // one where it fits
   const component = typing.componentOf(t);
-  return `${type(t, ctx, node)}(${list(args, ctx, () => component)})`;
+  return call(type(t, ctx, node), [
+    list(args, ctx, (i) => (isIntLiteral(args[i] as ir.ExprNode) ? ir.i32 : component)),
+  ]);
+}
+
+function isIntLiteral(node: ir.ExprNode): boolean {
+  if (node[0] !== ir.literalKind || node[1] !== ir.abstractInt) return false;
+  const value = node[2] as number;
+  return Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
 }
 
 function rawLevel(parts: ir.RawParts): number {
@@ -420,6 +451,9 @@ function rawLevel(parts: ir.RawParts): number {
     : 0;
 }
 
+const consoleLogComment = '/* console.log() */';
+let warnedAboutConsoleLog = false;
+
 function raw(
   parts: ir.RawParts,
   language: ir.Language,
@@ -428,6 +462,13 @@ function raw(
 ): string {
   if (language !== 'glsl') {
     fail(`Raw ${language} code can't be printed as GLSL`, node, ctx);
+  }
+  if (DEV && !warnedAboutConsoleLog && parts.length === 1 && parts[0] === consoleLogComment) {
+    // What `console.log` turns into for a target without logs, see `LogGeneratorNullImpl`
+    warnedAboutConsoleLog = true;
+    console.warn(
+      "WebGL fallback: 'console.log' isn't supported by WebGL 2, the call will be omitted.",
+    );
   }
   let result = '';
   for (const part of parts) {
@@ -476,6 +517,11 @@ const renamed: Record<string, string> = {
   unpack2x16float: 'unpackHalf2x16',
 };
 
+/** The signed integer type of the same shape, which `texelFetch` takes its coordinates as */
+function signed(t: ir.TypeNode): ir.TypeNode {
+  return typing.isVector(t) ? [t[0], ir.i32] : ir.i32;
+}
+
 function isArrayTexture(t: ir.TypeNode): boolean {
   return (typeof t === 'object' && t[0] === ir.texture2dArrayKind) || t === ir.textureDepth2dArray;
 }
@@ -498,7 +544,7 @@ function coordinates(
     return [expr(coords, ctx), args.slice(1)];
   }
   const index = args[1] as ir.ExprNode;
-  return [`vec3(${expr(coords, ctx)}, float(${expr(index, ctx)}))`, args.slice(2)];
+  return [`vec3(${expr(coords, ctx)}, ${convert(index, ir.f32, ctx)})`, args.slice(2)];
 }
 
 function bitcast(node: ir.BuiltinCallNode, ctx: PrintContext): Printed {
@@ -577,7 +623,9 @@ function builtinCall(node: ir.BuiltinCallNode, ctx: PrintContext): Printed {
       const texture = args[0] as ir.ExprNode;
       const t = expr(texture, ctx);
       const [coords, rest] = coordinates(texture, args.slice(1), ctx);
-      const r = rest.map((arg) => expr(arg, ctx));
+      const r = rest.map((arg, i) =>
+        name === 'textureSampleLevel' && i === 0 ? convert(arg, ir.f32, ctx) : expr(arg, ctx),
+      );
       switch (name) {
         case 'textureSample':
         case 'textureSampleBaseClampToEdge':
@@ -590,8 +638,8 @@ function builtinCall(node: ir.BuiltinCallNode, ctx: PrintContext): Printed {
             : call('texture', [t, coords, r[0] as string]);
         case 'textureSampleLevel':
           return r.length > 1
-            ? call('textureLodOffset', [t, coords, `float(${r[0]})`, r[1] as string])
-            : call('textureLod', [t, coords, `float(${r[0]})`]);
+            ? call('textureLodOffset', [t, coords, r[0] as string, r[1] as string])
+            : call('textureLod', [t, coords, r[0] as string]);
         case 'textureSampleGrad':
           return r.length > 2
             ? call('textureGradOffset', [t, coords, ...r])
@@ -615,18 +663,19 @@ function builtinCall(node: ir.BuiltinCallNode, ctx: PrintContext): Printed {
     case 'textureLoad': {
       const texture = args[0] as ir.ExprNode;
       const t = expr(texture, ctx);
-      const coords = expr(args[1] as ir.ExprNode, ctx);
+      const coords = args[1] as ir.ExprNode;
       if (isArrayTexture(texture[1])) {
-        const index = expr(args[2] as ir.ExprNode, ctx);
-        const level = args[3] ? expr(args[3], ctx, ir.i32) : '0';
-        return call('texelFetch', [t, `ivec3(${coords}, ${index})`, `int(${level})`]);
+        const index = convert(args[2] as ir.ExprNode, ir.i32, ctx);
+        const level = args[3] ? convert(args[3], ir.i32, ctx) : '0';
+        const at = `ivec3(${convert(coords, signed(coords[1]), ctx)}, ${index})`;
+        return call('texelFetch', [t, at, level]);
       }
-      const level = args[2] ? expr(args[2], ctx, ir.i32) : '0';
-      return call('texelFetch', [t, `ivec2(${coords})`, `int(${level})`]);
+      const level = args[2] ? convert(args[2], ir.i32, ctx) : '0';
+      return call('texelFetch', [t, convert(coords, signed(coords[1]), ctx), level]);
     }
     case 'textureDimensions': {
       const texture = args[0] as ir.ExprNode;
-      const level = args[1] ? `int(${expr(args[1], ctx, ir.i32)})` : '0';
+      const level = args[1] ? convert(args[1], ir.i32, ctx) : '0';
       const size = call('textureSize', [expr(texture, ctx), level]).text;
       return isArrayTexture(texture[1])
         ? call('uvec2', [`${size}.xy`])
@@ -748,11 +797,11 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
         if (isDefault) {
           labels.push('default:');
         }
-        // WGSL clauses don't fall through. GLSL also needs a statement after the last label.
-        result += `${labels.map((label) => `${inner}${label}`).join('\n')} ${block(body, depth + 1, ctx)}\n`;
-        if (!endsControlFlow(body)) {
-          result += `${inner}break;\n`;
-        }
+        // WGSL clauses don't fall through, and GLSL needs a statement after the last label
+        const exits: ir.BlockNode = endsControlFlow(body)
+          ? body
+          : [ir.blockKind, [...body[1], ir.breakStmt]];
+        result += `${labels.map((label) => `${inner}${label}`).join('\n')} ${block(exits, depth + 1, ctx)}\n`;
       }
       return `${result}${pre}}\n`;
     }

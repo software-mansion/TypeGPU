@@ -79,6 +79,20 @@ export class Rewriter {
     return copies.get(root) as T;
   }
 
+  /**
+   * The module-scope declarations this rewrite replaced, original to replacement. A target that
+   * reports what it printed under the nodes it was given (a linker's records) maps back with it.
+   */
+  declarations(): Map<ir.RootNode, ir.RootNode> {
+    const result = new Map<ir.RootNode, ir.RootNode>();
+    for (const [node, copy] of this.#copies) {
+      if (node !== copy && isGlobalDecl(node)) {
+        result.set(node, copy as ir.RootNode);
+      }
+    }
+    return result;
+  }
+
   /** The rewritten module: its roots, and the side tables keyed by nodes moved to the copies */
   module(module: ir.Module, roots: readonly ir.RootNode[] = module.roots): ir.Module {
     const mapped = roots.map((root) => this.node(root));
