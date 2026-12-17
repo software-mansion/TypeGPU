@@ -98,11 +98,11 @@ struct Output {
     });
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "@group(0) @binding(0) var<uniform> val: f32;
-
-      fn main() -> f32 {
+      "fn main() -> f32 {
         return 2f;
-      }"
+      }
+
+      @group(0) @binding(0) var<uniform> val: f32;"
     `);
   });
 
@@ -182,6 +182,8 @@ fn helper() -> i32 {
       }),
     ).toMatchInlineSnapshot(`
       "const C = 4;
+
+
 
       fn helper() -> i32 {
         return C;
