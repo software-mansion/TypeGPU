@@ -10,7 +10,7 @@ const { declare, rawCodeSnippet } = tgpu['~unstable'];
 it('keeps shell types and references by identity, including dependencies in the prefix', () => {
   const Pair = d.struct({ x: d.u32 });
   const prelude = declare('enable f16; const N=2u;');
-  const make = tgpu.fn([], Pair)('prelude ()->T{return T(N);}').$uses({ prelude });
+  const make = tgpu.fn([], Pair)('prelude ()->T{return T(N);}').$uses({ prelude, T: Pair });
   const call = tgpu.fn([], Pair)('(){return make();}').$uses({ make });
   const { module } = generateModule([call, make, prelude], {});
   assertValidModule(module);
@@ -35,20 +35,6 @@ it('compares expanded type syntax structurally and never matches a struct by hin
     .fn([T])('(a:ns.T){}')
     .$uses({ ns: { T: U } });
   expect(() => tgpu.resolve([wrong])).toThrow(/Type mismatch/);
-});
-
-it('binds a cached snippet separately per signature and leaves its raw expression untouched', () => {
-  const A = d.struct({ x: d.u32 });
-  const B = d.struct({ x: d.u32 });
-  const s = rawCodeSnippet('T(1u)', A);
-  const a = tgpu.fn([], A)('()->T{return s;}').$uses({ s });
-  const b = tgpu.fn([], B)('()->T{return s;}').$uses({ s });
-  const { module } = generateModule([a, b], {});
-  assertValidModule(module);
-  const [first, second] = module.roots as ir.RawDecl[];
-  expect(first?.[4].filter((p) => p === ir.nodeOf(A))).toHaveLength(2);
-  expect(second?.[4].filter((p) => p === ir.nodeOf(B))).toHaveLength(2);
-  assertValidModule(lowerRaw(module));
 });
 
 it('preserves storage access when a raw reference binds a parameter and is aliased', () => {

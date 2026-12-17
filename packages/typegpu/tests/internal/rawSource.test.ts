@@ -4,7 +4,8 @@ import { diagnosticKind, enableKind } from '../../src/wgsir/index.ts';
 import { rawSource } from '../../src/core/resolve/rawSource.ts';
 
 it('keeps shell type references and attribute expressions independent of generated names', () => {
-  const T = d.struct({ x: d.u32 });
+  // A header binds the shell's struct only where it spells the struct's own name
+  const T = d.struct({ x: d.u32 }).$name('Alias');
   const source = rawSource(
     '(@location(N) p: Alias)->@location(1)Alias{return Alias(p.x);}',
     { N: 0 },

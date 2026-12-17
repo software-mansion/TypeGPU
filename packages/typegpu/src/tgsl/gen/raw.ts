@@ -93,8 +93,11 @@ function checkType(label: string, parts: ir.RawParts, expected: ir.TypeNode) {
             : '...',
     )
     .join('');
+  const jsType = typeName(expected).replaceAll(' ', '');
+  // Only the struct's own name refers to it, so two structs can be spelled the same
+  const same = jsType === spelling ? ' They are different types with the same name.' : '';
   throw new Error(
-    `Type mismatch between TGPU shell and WGSL code string: ${label}, JS type "${typeName(expected).replaceAll(' ', '')}", WGSL type "${spelling}".`,
+    `Type mismatch between TGPU shell and WGSL code string: ${label}, JS type "${jsType}", WGSL type "${spelling}".${same}`,
   );
 }
 

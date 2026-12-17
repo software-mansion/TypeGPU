@@ -28,13 +28,13 @@ describe('raw source boundaries', () => {
 
   it('uses bare struct aliases for parameters and a spaced return', () => {
     const T = d.struct({ x: d.u32 }).$name('Real');
-    const f = tgpu.fn([T], T)('(a:$T) -> Pair {return Pair(a.x);}');
+    const f = tgpu.fn([T], T)('(a:$T) -> Pair {return Pair(a.x);}').$uses({ $T: T, Pair: T });
     expect(tgpu.resolve([f])).toContain('fn f(a: Real) -> Real {return Real(a.x);}');
   });
 
   it('binds compact return aliases and counts omitted types', () => {
     const T = d.struct({ x: d.u32 }).$name('Real');
-    expect(tgpu.resolve([tgpu.fn([], T)('()->Pair{return Pair(1);}')])).toContain(
+    expect(tgpu.resolve([tgpu.fn([], T)('()->Pair{return Pair(1);}').$uses({ Pair: T })])).toContain(
       '-> Real {return Real(1);}',
     );
     expect(tgpu.resolve([tgpu.fn([T, d.f32])('(a,b:f32){}')])).toContain('(a: Real, b: f32)');
@@ -97,24 +97,13 @@ describe('raw source boundaries', () => {
 describe('raw lexical scopes', () => {
   it('reserves local names while resolving dependencies', () => {
     const T = d.struct({ x: d.u32 }).$name('Pair');
-    const f = tgpu.fn([d.u32], T)('(Pair:u32)->T{return T(Pair);}');
+    const f = tgpu.fn([d.u32], T)('(Pair:u32)->T{return T(Pair);}').$uses({ T });
     expect(tgpu.resolve([f])).toContain('fn f(Pair: u32) -> Pair_1 {return Pair_1(Pair);}');
-  });
-
-  it('binds only the store and element type, even if a template head shares its name', () => {
-    const T = d.struct({ x: d.u32 }).$name('Real');
-    const f = tgpu.fn(
-      [d.ptrFn(d.arrayOf(T, 2))],
-      T,
-    )('(a:ptr<function,array<array,2>>)->array{var b:array<array,2>;return b[0];}');
-    expect(tgpu.resolve([f])).toContain(
-      '(a: ptr<function, array<Real, 2>>) -> Real {var b:array<Real,2>;return b[0];}',
-    );
   });
 
   it('does not silently choose between two automatic types with the same spelling', () => {
     const t = tgpu.fn([d.struct({ x: d.u32 }), d.struct({ y: d.u32 })])('(p:T,q:T){}');
-    expect(() => tgpu.resolve([t])).toThrow("Key 'T'");
+    expect(() => tgpu.resolve([t])).toThrow(/Type mismatch.*parameter p/);
   });
 
   it('leaves enum attributes and members alone, and substitutes numeric attributes', () => {
@@ -174,23 +163,11 @@ it('preserves a gap between binary and unary minus when minifying', () => {
   expect(tgpu.resolve([f], { unstable_minify: true })).toBe('fn f(a:i32)->i32{return a- -1;}');
 });
 
-it('binds only automatic header aliases in shared nested snippets, with fresh names per caller', () => {
-  const T = d.struct({ x: d.u32 }).$name('A');
-  const U = d.struct({ x: d.u32 }).$name('B');
-  const S = rawCodeSnippet('Alias(N)', T).$uses({ N: 1 });
-  const outer = rawCodeSnippet('/* Alias */ S', T).$uses({ S });
-  const a = tgpu.fn([], T)('()->Alias{return outer;}').$uses({ outer });
-  const b = tgpu.fn([], U)('()->Alias{return outer;}').$uses({ outer });
-  const code = tgpu.resolve([a, b]);
-  expect(code).toContain('fn a() -> A {return /* Alias */ A(1);}');
-  expect(code).toContain('fn b() -> B {return /* Alias */ B(1);}');
-});
-
 it('keeps literal aliases supplied by a snippet dependency out of caller scope', () => {
   const T = d.struct({ x: d.u32 }).$name('Real');
   const D = declare('alias Alias=vec2u;');
   const S = rawCodeSnippet('D Alias(2,3).x', d.u32).$uses({ D });
-  const f = tgpu.fn([T], d.u32)('(p:Alias){return S+Alias(p.x).x;}').$uses({ S });
+  const f = tgpu.fn([T], d.u32)('(p:Alias){return S+Alias(p.x).x;}').$uses({ S, Alias: T });
   expect(tgpu.resolve([f])).toContain('return  Alias(2,3).x+Real(p.x).x;');
 });
 
@@ -201,8 +178,8 @@ it('counts zero-width declaration references as dependencies in a parameter list
 });
 
 it('binds snippet aliases using the lexical scope at each insertion', () => {
-  const T = d.struct({ x: d.u32 }).$name('Real');
+  const T = d.struct({ x: d.u32 }).$name('Alias');
   const S = rawCodeSnippet('Alias', T);
   const f = tgpu.fn([], T)('()->Alias{{let Alias=1u;_=S;}return S(2);}').$uses({ S });
-  expect(tgpu.resolve([f])).toContain('let Alias=1u;_=Alias;}return Real(2);');
+  expect(tgpu.resolve([f])).toContain('{{let Alias=1u;_=Alias;}return Alias_1(2);}');
 });

@@ -1118,9 +1118,10 @@ describe('tgpu.resolve name order', () => {
     // Built by a helper, so that the struct isn't named after a variable
     const anon = () => d.struct({ x: d.f32 });
     const cases: Record<string, (P: ReturnType<typeof anon>) => TgpuFn> = {
-      result: (P) => tgpu.fn([d.f32], P)('(item: f32) -> Pair {return Pair(item);}'),
+      result: (P) =>
+        tgpu.fn([d.f32], P)('(item: f32) -> Pair {return Pair(item);}').$uses({ Pair: P }),
       explicit: (P) => tgpu.fn([], P)('()->Pair{return Pair(1);}').$uses({ Pair: P }),
-      argument: (P) => tgpu.fn([P], P)('(p:Pair)->Pair{return Pair(p.x);}'),
+      argument: (P) => tgpu.fn([P], P)('(p:Pair)->Pair{return Pair(p.x);}').$uses({ Pair: P }),
       array: (P) =>
         tgpu
           .fn(
@@ -1137,7 +1138,11 @@ describe('tgpu.resolve name order', () => {
       expect(first, key).toMatch(key === 'nested' ? /^struct ns_P \{/ : /^struct Pair \{/);
     }
 
-    const make = tgpu.fn([d.f32], anon())('(item: f32) -> Pair {return Pair(item);}').$name('make');
+    const P = anon();
+    const make = tgpu
+      .fn([d.f32], P)('(item: f32) -> Pair {return Pair(item);}')
+      .$uses({ Pair: P })
+      .$name('make');
     const main = tgpu
       .computeFn({ workgroupSize: [1] })('{_=make(1);}')
       .$uses({ make });

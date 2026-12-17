@@ -1,5 +1,6 @@
 import { isPtr, isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
 import { builtins, validateIdentifier } from '../../nameUtils.ts';
+import { getName } from '../../shared/meta.ts';
 import {
   enableKind,
   requiresKind,
@@ -121,6 +122,8 @@ function aliases(header: ReturnType<typeof readHeader>, shell: RawShell, explici
     const token = type[i];
     if (token?.kind !== 'ident' || type[i + 1]?.text === '.' || !isWgslStruct(schema)) return;
     const name = token.text;
+    // Only the struct's own name refers to it, no other spelling is inferred (main c11cef31e)
+    if (name !== getName(schema)) return;
     if (name in auto && auto[name] !== schema) {
       throw new Error(`Key '${name}' refers to different structs in the same signature.`);
     }
