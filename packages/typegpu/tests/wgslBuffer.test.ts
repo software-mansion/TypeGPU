@@ -53,18 +53,21 @@ describe('d.buffer', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn:readLocal
-      - d.ref(local.$)
-      - var:local.$
       - var:local: d.buffer(16) cannot be used in the 'private' address space, only in storage, uniform and workgroup variables.]
     `);
     expect(() => tgpu.resolve([readPage])).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
       - fn:readPage
-      - d.ref(layout.$.page)
-      - uniform:page.$
       - uniform:page: d.buffer needs a size in the 'uniform' address space, only storage allows runtime-sized buffers. Give it a size, e.g. d.buffer(256).]
     `);
+  });
+
+  it('requires a size for workgroup buffers', () => {
+    const scratch = tgpu.workgroupVar(d.buffer());
+    expect(() => tgpu.resolve([scratch])).toThrow(
+      "d.buffer needs a size in the 'workgroup' address space",
+    );
   });
 
   it('rejects buffers nested in other schemas', () => {
@@ -92,10 +95,7 @@ describe('d.buffer', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn:main
-      - d.ref(scratch.$)
-      - var:scratch.$
-      - var:scratch
-      - buffer(6): d.buffer(6) needs the 'f16' extension, without it buffer sizes have to be a multiple of 4.]
+      - var:scratch: d.buffer(6) needs the 'f16' extension, without it buffer sizes have to be a multiple of 4.]
     `);
     expect(tgpu.resolve([main], { enableExtensions: ['f16'] })).toMatchInlineSnapshot(`
       "enable f16;

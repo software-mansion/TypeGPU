@@ -17,6 +17,8 @@ const portable = [
   'empty-statement',
   'directives',
   'discarded-call',
+  'pointer-roundtrip',
+  'private-zero',
   'unreachable',
 ] as const;
 export type Rule = (typeof portable)[number] | 'nearest-even';
@@ -110,6 +112,36 @@ function discardedCall(n: Node) {
   if (call.tag !== 'call' || fn?.tag !== 'fn' || !typeOf(fn) || child(fn, '@must_use')) return;
   n.tag = 'expression';
   n.children = [call];
+}
+
+// WGSL §§8.14–8.15. Only cancel a direct round trip on a bound pointer.
+function pointerRoundtrip(n: Node, infer: ReturnType<typeof typing>['infer']) {
+  if (n.tag !== 'unary:&') return;
+  const ref = ungroup(required(n.children[0]));
+  if (ref.tag !== 'unary:*') return;
+  const ptr = ungroup(required(ref.children[0]));
+  if (!ptr.target) return;
+  const type = infer(ptr);
+  if (type?.tag === 'generic' && type.children[0]?.tag === 'free:ptr') {
+    n.tag = ptr.tag;
+    n.target = ptr.target;
+    n.children = [];
+  }
+}
+
+// WGSL §7.3. Give uninitialized private integers their typed zero value.
+function privateZero(n: Node, numbers: Map<Node, Numeric>) {
+  if (n.tag !== 'var' || child(n, 'init')) return;
+  const space = child(n, 'template');
+  if (space?.children.length !== 1 || space.children[0]?.tag !== 'atom:private') return;
+  const annotation = child(n, 'annotation');
+  const scalar = annotation && typeOf(annotation)?.tag;
+  if (scalar !== 'free:i32' && scalar !== 'free:u32') return;
+  const text = scalar === 'free:i32' ? '0i' : '0u';
+  const zero = synthetic(n, 'literal:' + text);
+  numbers.set(zero, required(numeric(text)));
+  n.children = n.children.filter((c) => c !== annotation);
+  n.children.push(synthetic(n, 'init', [zero]));
 }
 
 function numericComponent(type?: Node) {
@@ -243,6 +275,7 @@ export function normalize(m: Module, rules: Rules, records = false) {
     if (rules.has('empty-statement') && n.tag === 'block')
       n.children = n.children.filter((c) => c.tag !== 'statement:;' || c.children.length);
     if (rules.has('discarded-call')) discardedCall(n);
+    if (rules.has('private-zero')) privateZero(n, numbers);
     if (rules.has('default-case') && (n.tag === 'case:' || n.tag === 'case')) {
       const block = required(n.children.at(-1));
       const selectors = n.children.slice(0, -1);
@@ -265,8 +298,9 @@ export function normalize(m: Module, rules: Rules, records = false) {
   }
   if (rules.has('shorthand')) for (const n of nodes) shorthand(n);
   if (rules.has('materialization')) materialize(nodes, numbers, typing(nodes, numbers));
-  const { initializer, element } = typing(nodes, numbers);
+  const { initializer, element, infer } = typing(nodes, numbers);
   for (const n of nodes) {
+    if (rules.has('pointer-roundtrip')) pointerRoundtrip(n, infer);
     if (rules.has('integer-return') && n.tag === 'fn') {
       const type = typeOf(n)?.tag;
       if (type !== 'free:i32' && type !== 'free:u32') continue;
