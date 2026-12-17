@@ -356,7 +356,7 @@ describe('struct', () => {
 
       fn testFn() {
         let myStructs = array<TestStruct, 1>(TestStruct(1u, 2f));
-        let myClone = myStructs[0i];
+        let myClone = myStructs[0];
       }"
     `);
   });
@@ -656,9 +656,8 @@ describe('struct', () => {
     });
 
     expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-      "struct Boid {
-        pos: vec4f,
-        id: f32,
+      "@fragment fn fragment() -> @location(0) vec4f {
+        return vec4f();
       }
 
       struct vertex_Output {
@@ -666,13 +665,14 @@ describe('struct', () => {
         @location(0) id: f32,
       }
 
+      struct Boid {
+        pos: vec4f,
+        id: f32,
+      }
+
       @vertex fn vertex() -> vertex_Output {
         let boid = Boid();
         return vertex_Output(boid.pos, boid.id);
-      }
-
-      @fragment fn fragment() -> @location(0) vec4f {
-        return vec4f();
       }"
     `);
   });
@@ -697,7 +697,7 @@ describe('struct', () => {
       - <root>
       - renderPipeline:pipeline
       - renderPipelineCore
-      - vertexFn:vertex: Cannot auto-convert struct 'Boid' to 'vertex_Output' because type 'vec3f' is not convertible to 'vec4f'.]
+      - vertexFn:vertex: Cannot convert 'boid.pos' of type 'vec3f' to any of the target types: [vec4f]]
     `);
   });
 
@@ -726,7 +726,7 @@ describe('struct', () => {
     expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
-      - fn:main: Cannot auto-convert struct 'Boid' to 'Bird' because type 'u32' is not convertible to 'vec2u'.]
+      - fn:main: Cannot convert 'boid.id' of type 'u32' to any of the target types: [vec2u]]
     `);
   });
 
@@ -761,6 +761,8 @@ describe('struct', () => {
       struct Holder {
         sub: New,
       }
+
+
       fn f(p: Holder) -> New {return p.sub;}"
     `);
   });

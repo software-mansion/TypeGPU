@@ -23,7 +23,7 @@ describe('d.buffer', () => {
     });
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "@group(1) @binding(0) var<storage, read> mesh_1: buffer;
+      "@group(1) @binding(0) var<storage, read> mesh: buffer;
 
       var<workgroup> scratch: buffer<1024>;
 
@@ -32,9 +32,9 @@ describe('d.buffer', () => {
       @group(0) @binding(0) var<storage, read_write> packet: buffer<256>;
 
       @compute @workgroup_size(1) fn main() {
-        let mesh = (&mesh_1);
-        let local = (&scratch);
-        fill((&packet));
+        let mesh_1 = &mesh;
+        let local = &scratch;
+        fill(&packet);
       }"
     `);
   });
@@ -103,7 +103,7 @@ describe('d.buffer', () => {
       var<workgroup> scratch: buffer<6>;
 
       fn main() {
-        let bytes = (&scratch);
+        let bytes = &scratch;
       }"
     `);
   });
@@ -167,7 +167,7 @@ describe('d.buffer', () => {
 
       @compute @workgroup_size(1) fn main() {
         let bufferView_1 = bufferView<u32>(&buffer_1, 0u);
-        (*bufferView_1) = bufferLength(&buffer_1);
+        *bufferView_1 = bufferLength(&buffer_1);
       }"
     `);
   });

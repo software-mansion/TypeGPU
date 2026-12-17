@@ -77,7 +77,7 @@ describe('isCloseTo', () => {
 
     const code = tgpu.resolve([main]);
     expect(code).toMatchInlineSnapshot(`
-      "var<private> myVar: u32;
+      "var<private> myVar = 0u;
 
       fn modify1() -> vec2f {
         let value = myVar;

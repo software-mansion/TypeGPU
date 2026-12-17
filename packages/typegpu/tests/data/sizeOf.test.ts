@@ -15,7 +15,7 @@ describe('d.sizeOf', () => {
 
     expect(tgpu.resolve([next])).toMatchInlineSnapshot(`
       "fn next(offset: u32) -> u32 {
-        return (offset + 32u);
+        return offset + 32u;
       }"
     `);
   });
