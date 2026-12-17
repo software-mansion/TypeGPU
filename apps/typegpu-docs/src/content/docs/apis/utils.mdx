@@ -250,25 +250,25 @@ const declaration = tgpu['~unstable']
 Call `.$uses(...)` at most once on a declaration.
 Use slots or accessors when dependencies need to vary instead of trying to replace that map.
 
-## Shared resolution namespaces
+## Linking several modules
 
-Each call to `tgpu.resolve` normally creates a fresh naming and memoization scope.
-`tgpu['~unstable'].namespace()` creates a scope that can be reused across resolutions:
+Each call to `tgpu.resolve` creates a fresh naming and memoization scope, and returns one complete module.
+To generate several modules that agree on names and `@group`/`@binding` numbers, link them together with `unstable_link`:
 
 ```ts
-const names = tgpu['~unstable'].namespace({ names: 'strict' });
+import { unstable_link } from 'typegpu';
 
-const firstChunk = tgpu.resolve([firstEntryPoint], { names });
-const secondChunk = tgpu.resolve([secondEntryPoint], { names });
+const linked = unstable_link([firstPipeline, secondPipeline]);
+
+const firstModule = linked.output([firstPipeline]).code;
+const secondModule = linked.output([secondPipeline]).code;
 ```
 
-Objects already emitted in the namespace are not declared a second time, and later name collisions receive a suffix.
-This is useful when producing ordered WGSL chunks that will be combined or otherwise managed as one declaration scope.
-Both `'strict'` and `'random'` naming strategies are supported; `'strict'` is the default.
+Every output is a complete module, and a declaration has the same name and bindings in all of them.
+Hosts that learn what they need over time can use `unstable_linker()` instead, which describes items one request at a time and gives each declaration as a record (`{ id, name, code, deps }`).
 
 :::caution
-A namespace is stateful.
-Later results may omit declarations emitted by earlier calls, so do not treat each result as an independent, self-contained shader module.
+Both are unstable APIs and may change in the future.
 :::
 
 ### Short-circuit evaluation of `&&` and `||`

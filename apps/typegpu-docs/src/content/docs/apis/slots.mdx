@@ -180,7 +180,7 @@ const main = tgpu.computeFn()(() => {
 ## Lazy values
 
 `tgpu.lazy(compute)` defers a JavaScript computation until shader resolution.
-Its result is memoized for the current resolution namespace and slot bindings, so shared dependencies are computed only once.
+Its result is memoized for the current resolution (or linker) and slot bindings, so shared dependencies are computed only once.
 Access the resolved value with `.$`, just like a slot:
 
 ```ts twoslash
