@@ -5,7 +5,7 @@ import type { TgpuRoot } from '../../core/root/rootTypes.ts';
 import { shaderStageSlot } from '../../core/slot/internalSlots.ts';
 import { arrayOf } from '../../data/array.ts';
 import { atomic } from '../../data/atomic.ts';
-import { sizeOf } from '../../data/sizeOf.ts';
+import { wordCount } from './wordCount.ts';
 import { u32 } from '../../data/numeric.ts';
 import { isBox, undefinedBox, type Value } from '../gen/value.ts';
 import { struct } from '../../data/struct.ts';
@@ -112,7 +112,7 @@ export class LogGeneratorImpl implements LogGenerator {
       argTypes.push(schema);
     }
 
-    const bytes = schemas.reduce((sum, schema) => sum + sizeOf(schema), 0);
+    const bytes = schemas.reduce((sum, schema) => sum + wordCount(schema) * 4, 0);
     if (bytes > this.#options.logSizeLimit) {
       throw new Error(
         `Logged data needs to fit in ${this.#options.logSizeLimit} bytes (one of the logs requires ${bytes} bytes). Consider increasing the limit by passing appropriate options to tgpu.init().`,

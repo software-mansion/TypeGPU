@@ -1,6 +1,5 @@
-import { $cast, $gpuCallable } from '../shared/symbols.ts';
-import { type GPUCallable, hasCast, isGPUCallable, type ResolutionCtx } from '../types.ts';
-import type { Snippet } from './snippet.ts';
+import { $cast } from '../shared/symbols.ts';
+import { hasCast } from '../types.ts';
 import type { BaseData } from './wgslTypes.ts';
 
 /**
@@ -23,27 +22,4 @@ export function schemaCallWrapper<T>(schema: BaseData, item?: T): T {
   }
 
   return item === undefined ? callSchema() : callSchema(item);
-}
-
-/**
- * A wrapper for `schema(item)` or `schema()` call on the GPU side.
- * If the schema is a pointer, returns the value pointed to without copying.
- * If the schema is a TgpuVertexFormatData, calls the corresponding constructible schema instead.
- * If the schema is not callable, throws an error.
- * Otherwise, returns `schema(item)` or `schema()`.
- */
-export function schemaCallWrapperGPU(
-  ctx: ResolutionCtx,
-  schema: BaseData,
-  item?: Snippet,
-): Snippet {
-  if (!isGPUCallable(schema)) {
-    // Not callable
-    return item as Snippet;
-  }
-
-  const callSchema = schema as GPUCallable<[unknown?]>;
-  return item === undefined || item.value === undefined
-    ? callSchema[$gpuCallable](ctx, [])
-    : callSchema[$gpuCallable](ctx, [item]);
 }
