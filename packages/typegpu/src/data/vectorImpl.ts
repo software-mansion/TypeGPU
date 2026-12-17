@@ -1,3 +1,4 @@
+import { numberLiteral } from '../tgsl/generationHelpers.ts';
 import { $internal, $resolve } from '../shared/symbols.ts';
 import * as ir from '../wgsir/index.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
@@ -124,7 +125,10 @@ export abstract class VecBase<S> extends Array implements SelfResolvable {
     return [
       ir.constructKind,
       type,
-      values.map((e): ir.LiteralNode => [ir.literalKind, type[1], e]),
+      values.map(
+        (e): ir.LiteralNode =>
+          typeof e === 'boolean' ? [ir.literalKind, ir.bool, e] : numberLiteral(e as number),
+      ),
     ];
   }
 

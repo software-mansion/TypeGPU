@@ -22,7 +22,7 @@ describe.each([
 
     expect(tgpu.resolve([compare])).toBe(
       `fn compare(lhs: ${schema.type}, rhs: ${schema.type}) -> ${booleanSchema.type} {\n` +
-        `  return (lhs ${operator} rhs);\n}`,
+        `  return lhs ${operator} rhs;\n}`,
     );
   });
 });
