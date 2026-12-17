@@ -1,7 +1,3 @@
-/**
- * Review C2 of the generator on the IR: user WGSL. Every test here fails on purpose: each one
- * states a defect found by the review (see the v2 review-c2 report).
- */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -33,8 +29,6 @@ it('R01 a raw snippet that spells a parameter of the calling function keeps refe
     'use gpu';
     return twice.$ + x;
   });
-  // Base: `fn f(x: f32) -> f32 { return (x * 2.0 + x); }`. Head reserves the snippet's free name
-  // `x`, renames the parameter to `x_1` and leaves the pasted `x` unbound.
   expectValidWgsl(tgpu.resolve([f]));
 });
 
@@ -49,7 +43,6 @@ it('R01 a raw snippet that spells a local of the calling function keeps referrin
     acc += 2;
     return total.$;
   });
-  // Head: `var acc_1 = 1f; acc_1 += 2f; return acc;`
   expectValidWgsl(tgpu.resolve([f]));
 });
 
@@ -58,6 +51,16 @@ it('R02 a raw header that disagrees with the shell names the texture type in the
     [d.texture2d(d.f32)],
     d.vec4f,
   )('(t: texture_2d<i32>) -> vec4f { return vec4f(textureLoad(t, vec2i(0), 0)); }');
-  // Base: 'JS type "texture_2d<f32>"'. Head: 'JS type "type#385"'.
   expect(() => tgpu.resolve([f])).toThrow(/JS type "texture_2d<f32>"/);
+});
+
+it('R02 spells storage and depth textures in raw header errors', () => {
+  const storage = tgpu.fn([d.textureStorage2d('rgba8unorm', 'read-write')])(
+    '(t: texture_storage_2d<rgba8unorm, write>) {}',
+  );
+  expect(() => tgpu.resolve([storage])).toThrow(
+    'JS type "texture_storage_2d<rgba8unorm,read_write>"',
+  );
+  const depth = tgpu.fn([d.textureDepth2d()])('(t: texture_depth_cube) {}');
+  expect(() => tgpu.resolve([depth])).toThrow('JS type "texture_depth_2d"');
 });
