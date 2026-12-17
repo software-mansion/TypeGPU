@@ -149,6 +149,10 @@ Raw declarations spell their own name as the bare node `rawSelf` instead of cont
 
 `rawExprKind`, `rawStmtKind` and `rawDeclKind` carry a language tag (`'wgsl'` or `'glsl'`). Only a target for that language can print them, every other consumer has to parse them first. Without the tag, a GLSL target has to guess whether text from `@typegpu/three` is GLSL or WGSL from `tgpu.fn`.
 
+In a TGSL function, a free identifier in a WGSL snippet refers to the nearest shader local or parameter in scope at the use site. Generation replaces that token with a node hole, so a renamed local keeps all its references. The rule also applies to statement snippets. An unmatched identifier stays literal and reserves its spelling against generated globals. A raw function spells its own parameters and locals in text, so a snippet pasted there sees those bindings directly.
+
+IR producers supply holes for local references in both raw expressions and raw statements. A name hint alone never introduces a binding in the flattener. Discovery remains per declaration, including when two functions use the same snippet.
+
 ### The module
 
 ```ts

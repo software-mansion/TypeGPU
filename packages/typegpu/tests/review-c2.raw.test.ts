@@ -64,3 +64,93 @@ it('R02 spells storage and depth textures in raw header errors', () => {
   const depth = tgpu.fn([d.textureDepth2d()])('(t: texture_depth_cube) {}');
   expect(() => tgpu.resolve([depth])).toThrow('JS type "texture_depth_2d"');
 });
+
+it('R01 a raw statement can be the only write to a local and read a parameter', () => {
+  const update = tgpu['~unstable'].rawCodeSnippet('acc += x', d.Void);
+  const f = tgpu.fn(
+    [d.f32],
+    d.f32,
+  )((x) => {
+    'use gpu';
+    let acc = d.f32(1);
+    update.$;
+    return acc;
+  });
+  const code = tgpu.resolve([f]);
+  expect(code).toContain('acc += x;');
+  expectValidWgsl(code);
+});
+
+it('R01 a raw function binds a pasted snippet to its own parameter', () => {
+  const twice = tgpu['~unstable'].rawCodeSnippet('x * 2.0', d.f32);
+  const f = tgpu.fn([d.f32], d.f32)('(x: f32) -> f32 { return twice; }').$uses({ twice });
+  const code = tgpu.resolve([f]);
+  expect(code).toContain('return x * 2.0;');
+  expectValidWgsl(code);
+});
+
+it('R01 a cached snippet binds separately in each function and reserves an unmatched name', () => {
+  const read = tgpu['~unstable'].rawCodeSnippet('x', d.f32);
+  const local = tgpu.fn(
+    [d.f32],
+    d.f32,
+  )((x) => {
+    'use gpu';
+    return read.$;
+  });
+  const external = tgpu.fn(
+    [],
+    d.f32,
+  )(() => {
+    'use gpu';
+    return read.$;
+  });
+  const generated = tgpu.privateVar(d.f32).$name('x');
+  for (const roots of [
+    [local, external, generated],
+    [external, local, generated],
+  ]) {
+    const code = tgpu.resolve(roots);
+    expect(code).toContain('var<private> x_1: f32;');
+    expect(code).toContain('fn local(x: f32)');
+    expect(code.match(/return x;/g)).toHaveLength(2);
+    expectValidWgsl('const x = 1f;\n' + code);
+  }
+});
+
+it('R01 a raw reference follows a local renamed to avoid a referenced global', () => {
+  const global = tgpu.privateVar(d.f32).$name('acc');
+  const read = tgpu['~unstable'].rawCodeSnippet('acc * 2.0', d.f32);
+  const f = tgpu.fn(
+    [d.f32],
+    d.f32,
+  )((x) => {
+    'use gpu';
+    const acc = x + global.$;
+    return read.$;
+  });
+  const code = tgpu.resolve([f]);
+  expect(code).toContain('let acc_1 = x + acc;');
+  expect(code).toContain('acc_1 * 2.0');
+  expectValidWgsl(code);
+});
+
+it('R01 a shared snippet sees the nearest binding at each occurrence', () => {
+  const read = tgpu['~unstable'].rawCodeSnippet('x', d.f32);
+  const f = tgpu.fn(
+    [d.f32],
+    d.f32,
+  )((x) => {
+    'use gpu';
+    if (x > 0) {
+      const x = read.$ + 1;
+      return read.$;
+    }
+    return read.$;
+  });
+  const code = tgpu.resolve([f]);
+  expect(code).toContain('let x_1 = (x) + 1f;');
+  expect(code).toContain('return x_1;');
+  expect(code).toContain('return x;');
+  expectValidWgsl(code);
+});

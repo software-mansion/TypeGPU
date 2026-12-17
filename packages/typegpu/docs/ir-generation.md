@@ -59,6 +59,10 @@ Std functions, operators and constructors go through one choke point, `callTyped
 
 Anything else throws. Self-resolvable items are memoized.
 
+## User WGSL (decision 9)
+
+`rawSource` tokenizes a fragment once. Explicit external references become holes, directives become module directives and declared names are reserved before naming. The memoized fragment keeps its free tokens by part index. At each TGSL use of a raw expression or statement, `bindRawLocals` looks up those names in the current function scope. A matching local or parameter becomes a node hole in a copy of the parts. Unmatched names stay reserved against generated globals. In a raw function the source already spells the local names, so pasting a snippet preserves lexical shadowing there. No use changes the cached fragment.
+
 ## Memo and effects
 
 Memoized generation is a pure function of its inputs plus recorded effects. An entry is the item, the slot values it read (its key), the node, and the effects generating it reported. Effects are replayed into the current frame on every hit, lazies included. Generation reads and writes nothing else: no names, no counters, no declaration lists, no binding numbers.
