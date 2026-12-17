@@ -33,6 +33,7 @@ export { bindingUseProbe } from './bindingUse.ts';
  * | `console.log` use                        | effect | `logUseProbe`, the log generator                      |
  * | Explicit root (`declare`, nested request)| effect | `explicitRootProbe`                                   |
  * | Directive a raw snippet needs            | effect | `directiveProbe`, from `rawSource`                    |
+ * | Free names and declarations of raw code | effect | `rawScopeProbe`, for binding snippets at each use  |
  * | Schema whose node was read               | effect | `schemaReadProbe`, `ctx.resolveType`                  |
  * | Slot values                              | key    | `ctx.unwrap`, `ctx.readSlot`                          |
  * | Target language                          | key    | `targetLanguageSlot` (`std.getTargetShaderLanguage`)  |
@@ -61,6 +62,15 @@ export const explicitRootProbe = new Probe<ir.RootNode>();
 
 /** `enable`, `requires` and `diagnostic` directives a raw snippet asks for. */
 export const directiveProbe = new Probe<ir.DirectiveNode>();
+
+/** Token positions in a cached snippet are part indices, independent of printed names. */
+export interface RawScope {
+  readonly node: ir.RawExprNode | ir.RawDecl;
+  readonly free: ReadonlyMap<number, string>;
+  readonly declared: ReadonlySet<string>;
+}
+
+export const rawScopeProbe = new Probe<RawScope>();
 
 /**
  * A schema whose node generation read. Struct name hints are read when a node is first computed,
