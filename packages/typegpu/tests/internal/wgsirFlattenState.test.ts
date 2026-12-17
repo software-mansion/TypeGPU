@@ -34,7 +34,12 @@ describe('discovery', () => {
     const leaf = b.fn(ir.f32, 'leaf', [], [b.ret(b.member(ir.f32, v, 'a'))]);
     const root = b.fn(ir.f32, 'root', [], [b.ret(b.call(ir.f32, leaf))]);
     const result = flatten(b.module([root]));
-    expect(result.declarations.map((d) => [d.name, d.deps.map((dep) => result.declarations.find((x) => x.node === dep)?.name)])).toStrictEqual([
+    expect(
+      result.declarations.map((d) => [
+        d.name,
+        d.deps.map((dep) => result.declarations.find((x) => x.node === dep)?.name),
+      ]),
+    ).toStrictEqual([
       ['S', []],
       ['v', ['S']],
       ['leaf', ['v']],
@@ -66,19 +71,35 @@ describe('names', () => {
   it('counts suffixes per hint, and checks each candidate', () => {
     const hinted = b.privateVar(ir.f32, 'x_1');
     const fns = [b.privateVar(ir.f32, 'x'), b.privateVar(ir.f32, 'x'), b.privateVar(ir.f32, 'x')];
-    const main = b.fn(ir.voidType, 'main', [], [hinted, ...fns].map((v) => b.exprStmt(v)));
+    const main = b.fn(
+      ir.voidType,
+      'main',
+      [],
+      [hinted, ...fns].map((v) => b.exprStmt(v)),
+    );
     const names = flatten(b.module([main])).declarations.map((d) => d.name);
     expect(names).toStrictEqual(['x_1', 'x', 'x_2', 'x_3', 'main']);
   });
 
   it('reserves keywords, predeclared names and identifiers spelled by the IR', () => {
     const external: ir.ExternalValueNode = [ir.externalValueKind, ir.f32, 'time'];
-    const raw: ir.RawDecl = [ir.rawDeclKind, ir.voidType, undefined, 'wgsl', ['const speed = 1.0; // ignored\n']];
+    const raw: ir.RawDecl = [
+      ir.rawDeclKind,
+      ir.voidType,
+      undefined,
+      'wgsl',
+      ['const speed = 1.0; // ignored\n'],
+    ];
     const time = b.privateVar(ir.f32, 'time');
     const speed = b.privateVar(ir.f32, 'speed');
     const ignored = b.privateVar(ir.f32, 'ignored');
     const keyword = b.privateVar(ir.f32, 'loop');
-    const main = b.fn(ir.voidType, 'main', [], [external, time, speed, ignored, keyword].map((e) => b.exprStmt(e)));
+    const main = b.fn(
+      ir.voidType,
+      'main',
+      [],
+      [external, time, speed, ignored, keyword].map((e) => b.exprStmt(e)),
+    );
     const names = flatten(b.module([raw, main])).declarations.map((d) => d.name);
     expect(names).toStrictEqual([undefined, 'time_1', 'speed_1', 'ignored', 'loop_1', 'main']);
   });
@@ -95,14 +116,17 @@ describe('names', () => {
     const fns = Array.from({ length: 100 }, (_, i) => caller(`f${i}`, []));
     const before = flatten(b.module(fns)).code;
     const result = b.privateVar(ir.f32, 'result');
-    const user = b.fn(ir.voidType, 'f50', [], [
-      b.letDecl(ir.f32, 'result', result),
-      b.exprStmt(result),
-    ]);
+    const user = b.fn(
+      ir.voidType,
+      'f50',
+      [],
+      [b.letDecl(ir.f32, 'result', result), b.exprStmt(result)],
+    );
     const after = flatten(b.module([...fns.map((fn, i) => (i === 50 ? user : fn)), result])).code;
     expect(after.match(/result_1/g)).toHaveLength(1);
     // Every other function is printed the same
-    const others = (code: string) => code.split('\n\n').filter((d) => !d.includes('fn f50(') && !d.startsWith('var'));
+    const others = (code: string) =>
+      code.split('\n\n').filter((d) => !d.includes('fn f50(') && !d.startsWith('var'));
     expect(others(after)).toStrictEqual(others(before));
   });
 
@@ -163,7 +187,13 @@ describe('state', () => {
 
   it('leaves the state unchanged when a flattening fails', () => {
     const helper = caller('helper', []);
-    const broken: ir.RawDecl = [ir.rawDeclKind, ir.voidType, 'broken', 'glsl', ['void ', ir.rawSelf, '() {}']];
+    const broken: ir.RawDecl = [
+      ir.rawDeclKind,
+      ir.voidType,
+      'broken',
+      'glsl',
+      ['void ', ir.rawSelf, '() {}'],
+    ];
     const failing = b.module([caller('main', [helper, caller('helper', [])]), broken]);
     const next = b.module([caller('main', [caller('helper', [])])]);
 
@@ -196,7 +226,16 @@ describe('state', () => {
   it('prints each directive once per state, deriving enables from the code', () => {
     const state = createFlattenState();
     const half = b.privateVar(ir.f16, 'half');
-    const first = flatten(b.module([half], [[ir.enableKind, 'f16'], [ir.requiresKind, 'pointer_composite_access']]), state);
+    const first = flatten(
+      b.module(
+        [half],
+        [
+          [ir.enableKind, 'f16'],
+          [ir.requiresKind, 'pointer_composite_access'],
+        ],
+      ),
+      state,
+    );
     expect(first.directives).toStrictEqual(['enable f16;', 'requires pointer_composite_access;']);
     expect(first.declarations[0]?.enables).toStrictEqual(['f16']);
     const second = flatten(b.module([b.privateVar(ir.f16, 'other')]), state);

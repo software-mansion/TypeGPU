@@ -333,12 +333,19 @@ describe('literals', () => {
     [b.lit(ir.bool, false), 'false'],
   ];
 
-  it.each(cases.map(([node, expected]) => [expected, node] as const))('prints %s', (expected, node) => {
-    expect(printExpr(node)).toBe(expected);
-  });
+  it.each(cases.map(([node, expected]) => [expected, node] as const))(
+    'prints %s',
+    (expected, node) => {
+      expect(printExpr(node)).toBe(expected);
+    },
+  );
 
   it.skipIf(!hasNaga)('prints valid WGSL for each of them', () => {
-    const body = cases.map(([node], i) => b.exprStmt(node[1] === ir.abstractInt ? b.bin(ir.abstractInt, '/', node, b.ai(4294967296)) : node));
+    const body = cases.map(([node], i) =>
+      b.exprStmt(
+        node[1] === ir.abstractInt ? b.bin(ir.abstractInt, '/', node, b.ai(4294967296)) : node,
+      ),
+    );
     const code = flatten(b.module([b.fn(ir.voidType, 'f', [], body)]));
     expect(naga(code)).toBeUndefined();
   });
@@ -361,7 +368,11 @@ describe('literals', () => {
 });
 
 describe('parentheses', () => {
-  const [x, y, z] = ['x', 'y', 'z'].map((name) => b.param(ir.i32, name)) as [ir.ParamDecl, ir.ParamDecl, ir.ParamDecl];
+  const [x, y, z] = ['x', 'y', 'z'].map((name) => b.param(ir.i32, name)) as [
+    ir.ParamDecl,
+    ir.ParamDecl,
+    ir.ParamDecl,
+  ];
   const p = b.param(ir.bool, 'p');
   const q = b.param(ir.bool, 'q');
   const params = [x, y, z, p, q];
@@ -391,19 +402,23 @@ describe('parentheses', () => {
     [b.bin(i32, '*', x, b.un(i32, '-', y)), 'x * -y'],
     [b.un(i32, '~', b.un(i32, '-', x)), '~-x'],
     [b.swizzle(i32, b.construct(b.vec2i, [x, y]), 'x'), 'vec2i(x, y).x'],
+    [b.builtin(bool, 'select', [p, q, b.bin(bool, '<', x, y)]), 'select(p, q, x < y)'],
     [
-      b.builtin(bool, 'select', [p, q, b.bin(bool, '<', x, y)]),
-      'select(p, q, x < y)',
-    ],
-    [
-      b.builtin(i32, 'select', [x, y, b.bin(bool, '&&', b.bin(bool, '<', x, y), b.bin(bool, '>', z, x))]),
+      b.builtin(i32, 'select', [
+        x,
+        y,
+        b.bin(bool, '&&', b.bin(bool, '<', x, y), b.bin(bool, '>', z, x)),
+      ]),
       'select(x, y, x < y && z > x)',
     ],
   ];
 
-  it.each(cases.map(([node, expected]) => [expected, node] as const))('prints %s', (expected, node) => {
-    expect(printExpr(node, params)).toBe(expected);
-  });
+  it.each(cases.map(([node, expected]) => [expected, node] as const))(
+    'prints %s',
+    (expected, node) => {
+      expect(printExpr(node, params)).toBe(expected);
+    },
+  );
 
   it('breaks up what WGSL would read as a template list', () => {
     const h = b.fn(bool, 'h', [b.param(bool, 'a'), b.param(bool, 'b')], [b.ret(b.yes)]);
@@ -412,7 +427,9 @@ describe('parentheses', () => {
     const g = b.fn(bool, 'g', [b.param(bool, 'a'), b.param(ir.i32, 'b')], [b.ret(b.yes)]);
     const shifted = b.call(bool, g, [b.bin(bool, '<', x, y), b.bin(i32, '>>', z, b.u(1))]);
     expect(printExpr(shifted, params)).toBe('g((x < y), z >> 1u)');
-    expect(printExpr(b.bin(bool, '<', x, b.bin(i32, '>>', y, b.u(1))), params)).toBe('x < (y >> 1u)');
+    expect(printExpr(b.bin(bool, '<', x, b.bin(i32, '>>', y, b.u(1))), params)).toBe(
+      'x < (y >> 1u)',
+    );
     // `<=` never starts a template list
     const atMost = b.call(bool, h, [b.bin(bool, '<=', x, y), b.bin(bool, '>=', z, x)]);
     expect(printExpr(atMost, params)).toBe('h(x <= y, z >= x)');
@@ -483,7 +500,11 @@ describe('errors', () => {
   it('refuses to spell an intrinsic type, naming where it came from', () => {
     const x = b.param(ir.f32, 'x');
     const r = withSource(b.varDecl(frexpResult, 'r'), { label: 'r in shade.ts' });
-    expect(() => flatten(b.module([b.fn(ir.voidType, 'shade', [x], [r])]))).toThrowErrorMatchingInlineSnapshot(`[Error: The type '__frexp_result_f32' can't be spelled out in WGSL, it can only be inferred (e.g. 'let r = frexp(x);'), in 'shade' (r in shade.ts)]`);
+    expect(() =>
+      flatten(b.module([b.fn(ir.voidType, 'shade', [x], [r])])),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[Error: The type '__frexp_result_f32' can't be spelled out in WGSL, it can only be inferred (e.g. 'let r = frexp(x);'), in 'shade' (r in shade.ts)]`,
+    );
   });
 
   it('refuses raw code in another language', () => {
@@ -510,7 +531,13 @@ describe('errors', () => {
   });
 
   it('refuses a call to a raw declaration that does not spell its name', () => {
-    const raw: ir.RawDecl = [ir.rawDeclKind, ir.f32, 'g', 'wgsl', ['fn g() -> f32 { return 1.0; }']];
+    const raw: ir.RawDecl = [
+      ir.rawDeclKind,
+      ir.f32,
+      'g',
+      'wgsl',
+      ['fn g() -> f32 { return 1.0; }'],
+    ];
     const main = b.fn(ir.voidType, 'main', [], [b.exprStmt(b.call(ir.f32, raw))]);
     expect(() => flatten(b.module([main]))).toThrow(/'g' has no name to be referenced by/);
   });

@@ -32,18 +32,16 @@ export const un = (type: ir.TypeNode, op: ir.UnaryOperator, operand: ir.ExprNode
   op,
   operand,
 ];
-export const call = (type: ir.TypeNode, callee: ir.Callee, args: ir.ExprNode[] = []): ir.CallNode => [
-  ir.callKind,
-  type,
-  callee,
-  args,
-];
-export const builtin = (type: ir.TypeNode, name: string, args: ir.ExprNode[]): ir.BuiltinCallNode => [
-  ir.builtinCallKind,
-  type,
-  name,
-  args,
-];
+export const call = (
+  type: ir.TypeNode,
+  callee: ir.Callee,
+  args: ir.ExprNode[] = [],
+): ir.CallNode => [ir.callKind, type, callee, args];
+export const builtin = (
+  type: ir.TypeNode,
+  name: string,
+  args: ir.ExprNode[],
+): ir.BuiltinCallNode => [ir.builtinCallKind, type, name, args];
 export const construct = (type: ir.TypeNode, args: ir.ExprNode[] = []): ir.ConstructNode => [
   ir.constructKind,
   type,
@@ -55,12 +53,11 @@ export const member = (type: ir.TypeNode, object: ir.ExprNode, name: string): ir
   object,
   name,
 ];
-export const swizzle = (type: ir.TypeNode, object: ir.ExprNode, components: string): ir.SwizzleNode => [
-  ir.swizzleKind,
-  type,
-  object,
-  components,
-];
+export const swizzle = (
+  type: ir.TypeNode,
+  object: ir.ExprNode,
+  components: string,
+): ir.SwizzleNode => [ir.swizzleKind, type, object, components];
 export const index = (type: ir.TypeNode, object: ir.ExprNode, at: ir.ExprNode): ir.IndexNode => [
   ir.indexKind,
   type,
@@ -73,12 +70,11 @@ export const param = (
   hint: string | undefined,
   attributes: ir.AttributeNode[] = [],
 ): ir.ParamDecl => [ir.paramKind, type, hint, attributes];
-export const letDecl = (type: ir.TypeNode, hint: string | undefined, init: ir.ExprNode): ir.LetDecl => [
-  ir.letKind,
-  type,
-  hint,
-  init,
-];
+export const letDecl = (
+  type: ir.TypeNode,
+  hint: string | undefined,
+  init: ir.ExprNode,
+): ir.LetDecl => [ir.letKind, type, hint, init];
 export const varDecl = (
   type: ir.TypeNode,
   hint: string | undefined,

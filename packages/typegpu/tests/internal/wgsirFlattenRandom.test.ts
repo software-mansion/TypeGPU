@@ -18,11 +18,17 @@ describe('random modules', () => {
     }
   });
 
-  it.skipIf(!hasNaga)('print valid WGSL', async () => {
-    const codes = SEEDS.map((seed) => wgslTarget.flatten(randomModule(seed), createFlattenState()).code);
-    const failures = (await nagaAll(codes)).flatMap((diagnostic, i) =>
-      diagnostic ? [`seed ${SEEDS[i]}: ${diagnostic}`] : [],
-    );
-    expect(failures).toStrictEqual([]);
-  }, 60_000);
+  it.skipIf(!hasNaga)(
+    'print valid WGSL',
+    async () => {
+      const codes = SEEDS.map(
+        (seed) => wgslTarget.flatten(randomModule(seed), createFlattenState()).code,
+      );
+      const failures = (await nagaAll(codes)).flatMap((diagnostic, i) =>
+        diagnostic ? [`seed ${SEEDS[i]}: ${diagnostic}`] : [],
+      );
+      expect(failures).toStrictEqual([]);
+    },
+    60_000,
+  );
 });

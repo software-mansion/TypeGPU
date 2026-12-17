@@ -55,7 +55,13 @@ const twice: ir.RawDecl = [
   'wgsl',
   ['fn ', ir.rawSelf, '(a: f32) -> f32 {\n  return a * 2.0;\n}'],
 ];
-const rawConst: ir.RawDecl = [ir.rawDeclKind, ir.u32, 'magic', 'wgsl', ['const ', ir.rawSelf, ' = 42u;']];
+const rawConst: ir.RawDecl = [
+  ir.rawDeclKind,
+  ir.u32,
+  'magic',
+  'wgsl',
+  ['const ', ir.rawSelf, ' = 42u;'],
+];
 
 const color: ir.AliasDecl = [ir.aliasKind, vec3f, 'Color'];
 
@@ -191,7 +197,11 @@ const frexpResult: ir.IntrinsicTypeNode = [
 const li = param(ir.u32, 'li', [[ir.builtinKind, 'local_invocation_index']]);
 const gid = param(vec3u, 'gid', [[ir.builtinKind, 'global_invocation_id']]);
 
-const a = letDecl(ir.f32, 'a', swizzle(ir.f32, member(vec3f, index(particle, particles, swizzle(ir.u32, gid, 'x')), 'pos'), 'x'));
+const a = letDecl(
+  ir.f32,
+  'a',
+  swizzle(ir.f32, member(vec3f, index(particle, particles, swizzle(ir.u32, gid, 'x')), 'pos'), 'x'),
+);
 const acc = varDecl(ir.f32, 'acc');
 const local = varDecl(ir.f32, 'local', f(1));
 const k = constDecl(ir.abstractInt, 'k', ai(3));
@@ -217,7 +227,9 @@ const made = letDecl(
   ]),
 );
 const ints = letDecl(ir.i32, 'ints', i(7));
-const ops = (['+', '-', '*', '/', '%'] as const).map((op) => assign('=', n, bin(ir.i32, op, n, ints)));
+const ops = (['+', '-', '*', '/', '%'] as const).map((op) =>
+  assign('=', n, bin(ir.i32, op, n, ints)),
+);
 const bitOps = (['&', '|', '^'] as const).map((op) => assign('=', n, bin(ir.i32, op, n, ints)));
 const shifts = (['<<', '>>'] as const).map((op) => assign('=', n, bin(ir.i32, op, n, u(1))));
 const compare = (['==', '!=', '<', '<=', '>', '>='] as const).map((op) =>
@@ -258,7 +270,10 @@ const main = fn(
     ],
     [
       ir.loopKind,
-      block([ir.ifKind, bin(ir.bool, '>', n, i(4)), block(ir.breakStmt), undefined], assign('+=', n, i(1))),
+      block(
+        [ir.ifKind, bin(ir.bool, '>', n, i(4)), block(ir.breakStmt), undefined],
+        assign('+=', n, i(1)),
+      ),
       block([ir.incDecKind, '++', n], [ir.breakIfKind, bin(ir.bool, '>', n, i(10))]),
     ],
     [
@@ -275,7 +290,12 @@ const main = fn(
     exprStmt(call(ir.voidType, touch)),
     exprStmt(call(ir.f32, square, [acc])),
     exprStmt(call(ir.f32, log, [acc])),
-    exprStmt(builtin(ir.u32, 'atomicAdd', [un([ir.ptrKind, 'workgroup', [ir.atomicKind, ir.u32], 'read_write'], '&', hits), u(1)])),
+    exprStmt(
+      builtin(ir.u32, 'atomicAdd', [
+        un([ir.ptrKind, 'workgroup', [ir.atomicKind, ir.u32], 'read_write'], '&', hits),
+        u(1),
+      ]),
+    ),
     exprStmt(bin(ir.i32, '+', n, i(1))),
     bits,
     r,
@@ -310,7 +330,11 @@ const main = fn(
     ...textures.map((t) => [ir.useKind, t] as ir.UseNode),
     ret(),
   ],
-  [ir.compute, [ir.workgroupSizeKind, blockSize, 1, 1], [ir.diagnosticKind, 'off', 'derivative_uniformity']],
+  [
+    ir.compute,
+    [ir.workgroupSizeKind, blockSize, 1, 1],
+    [ir.diagnosticKind, 'off', 'derivative_uniformity'],
+  ],
 );
 
 const vi = param(ir.u32, 'vi', [[ir.builtinKind, 'vertex_index']]);
@@ -328,8 +352,22 @@ const vs = fn(
 );
 
 const fsOut = struct('FsOut', [
-  ['color', vec4f, [[ir.locationKind, 0], [ir.blendSrcKind, 0]]],
-  ['blend', vec4f, [[ir.locationKind, 0], [ir.blendSrcKind, 1]]],
+  [
+    'color',
+    vec4f,
+    [
+      [ir.locationKind, 0],
+      [ir.blendSrcKind, 0],
+    ],
+  ],
+  [
+    'blend',
+    vec4f,
+    [
+      [ir.locationKind, 0],
+      [ir.blendSrcKind, 1],
+    ],
+  ],
 ]);
 const uv = param(vec2f, 'uv', [
   [ir.locationKind, 0],
@@ -340,7 +378,12 @@ const fs = fn(
   'fs',
   [uv],
   [
-    [ir.ifKind, bin(ir.bool, '<', swizzle(ir.f32, uv, 'x'), f(0)), block(ir.discardStmt), undefined],
+    [
+      ir.ifKind,
+      bin(ir.bool, '<', swizzle(ir.f32, uv, 'x'), f(0)),
+      block(ir.discardStmt),
+      undefined,
+    ],
     ret(construct(fsOut, [construct(vec4f, [uv, f(0), f(1)]), construct(vec4f)])),
   ],
   [ir.fragment],

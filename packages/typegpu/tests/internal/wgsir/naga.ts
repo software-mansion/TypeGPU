@@ -36,7 +36,7 @@ export async function nagaAll(
   parallel = 6,
 ): Promise<(string | undefined)[]> {
   const dir = mkdtempSync(join(tmpdir(), 'wgsir-naga-'));
-  const results: (string | undefined)[] = new Array(codes.length);
+  const results: (string | undefined)[] = codes.map(() => undefined);
   let next = 0;
   const worker = async () => {
     while (next < codes.length) {
@@ -45,7 +45,7 @@ export async function nagaAll(
       writeFileSync(file, codes[index] as string);
       results[index] = await new Promise<string | undefined>((resolve) => {
         execFile('naga', [file], (error, stdout, stderr) => {
-          resolve(error ? `${stderr}${stdout}` || String(error) : undefined);
+          resolve(error ? `${stderr}${stdout}` || error.message : undefined);
         });
       });
     }

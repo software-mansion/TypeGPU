@@ -38,10 +38,66 @@ interface Fn {
   readonly returnType: ir.TypeNode;
 }
 
-const STRUCT_HINTS = ['S', 'Data', 'Particle', 'Item', 'result', undefined, 'my struct!', 'loop', '__x'];
-const GLOBAL_HINTS = ['value', 'result', 'x', 'data', 'count', 'S', 'main', 'f32', 'sin', 'i', undefined, 'tmp', '1bad', 'ünïcode', 'a'];
-const FN_HINTS = ['helper', 'compute', 'f', 'main', 'value', 'result', 'select', 'S', undefined, 'x'];
-const LOCAL_HINTS = ['x', 'i', 'result', 'value', 'tmp', 'v', 'data', 'count', 'sin', 'f32', 'loop', 'main', 'helper', '_', 'a b', undefined, 'a', 'S'];
+const STRUCT_HINTS = [
+  'S',
+  'Data',
+  'Particle',
+  'Item',
+  'result',
+  undefined,
+  'my struct!',
+  'loop',
+  '__x',
+];
+const GLOBAL_HINTS = [
+  'value',
+  'result',
+  'x',
+  'data',
+  'count',
+  'S',
+  'main',
+  'f32',
+  'sin',
+  'i',
+  undefined,
+  'tmp',
+  '1bad',
+  'ünïcode',
+  'a',
+];
+const FN_HINTS = [
+  'helper',
+  'compute',
+  'f',
+  'main',
+  'value',
+  'result',
+  'select',
+  'S',
+  undefined,
+  'x',
+];
+const LOCAL_HINTS = [
+  'x',
+  'i',
+  'result',
+  'value',
+  'tmp',
+  'v',
+  'data',
+  'count',
+  'sin',
+  'f32',
+  'loop',
+  'main',
+  'helper',
+  '_',
+  'a b',
+  undefined,
+  'a',
+  'S',
+];
 const MEMBER_NAMES = ['a', 'b', 'pos', 'color', 'value', 'n', 'weights'];
 const COMMENTS = ['a comment', 'two\nlines', '*/ not a block', 'ünïcode'];
 
@@ -114,7 +170,6 @@ class Generator {
   #scopes: Value[][] = [];
   #stage: Stage = 'helper';
   #returnType: ir.TypeNode = ir.voidType;
-  #loopDepth = 0;
   /** Innermost breakable statement */
   #breakable: ('loop' | 'switch')[] = [];
   #budget = 0;
@@ -138,6 +193,15 @@ class Generator {
     return items[Math.floor(this.#r() * items.length)] as T;
   }
 
+  shuffle<T>(items: readonly T[]): T[] {
+    const copy = items.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(this.#r() * (i + 1));
+      [copy[i], copy[j]] = [copy[j] as T, copy[i] as T];
+    }
+    return copy;
+  }
+
   // -------------------------------------------------------------------------------------------
   // Types
   // -------------------------------------------------------------------------------------------
@@ -153,7 +217,8 @@ class Generator {
     const roll = this.#r();
     if (roll < 0.35 || depth > 1) return this.scalar();
     if (roll < 0.65) return vec(this.int(2, 4), this.scalar());
-    if (roll < 0.75) return mat(this.int(2, 4), this.int(2, 4), this.f16 && this.chance(0.3) ? ir.f16 : ir.f32);
+    if (roll < 0.75)
+      return mat(this.int(2, 4), this.int(2, 4), this.f16 && this.chance(0.3) ? ir.f16 : ir.f32);
     if (roll < 0.85 && this.structs.length > 0) return this.pick(this.structs);
     return [ir.arrayKind, this.type(depth + 1), this.int(1, 4)];
   }
@@ -169,7 +234,7 @@ class Generator {
   }
 
   makeStruct(shareable: boolean): ir.StructTypeNode {
-    const names = MEMBER_NAMES.slice().sort(() => this.#r() - 0.5).slice(0, this.int(1, 4));
+    const names = this.shuffle(MEMBER_NAMES).slice(0, this.int(1, 4));
     const members: ir.StructMemberNode[] = names.map((name) => [
       name,
       shareable ? this.shareable(1) : this.type(1),
@@ -203,10 +268,20 @@ class Generator {
     if (candidates.length > 0 && this.chance(0.85)) {
       return this.pick(candidates).node;
     }
-    const key = JSON.stringify(type, (_, v) => (Array.isArray(v) && v[0] === ir.structKind ? this.structs.indexOf(v as never) : v));
+    const key = JSON.stringify(type, (_, v) =>
+      Array.isArray(v) && v[0] === ir.structKind ? this.structs.indexOf(v as never) : v,
+    );
     let value = this.#privateRuntime.get(key);
     if (!value) {
-      const decl: ir.GlobalVarDecl = [ir.globalVarKind, type, this.pick(GLOBAL_HINTS), undefined, [], 'private', undefined];
+      const decl: ir.GlobalVarDecl = [
+        ir.globalVarKind,
+        type,
+        this.pick(GLOBAL_HINTS),
+        undefined,
+        [],
+        'private',
+        undefined,
+      ];
       value = { node: decl, type, runtime: true, writable: true };
       this.#privateRuntime.set(key, value);
       this.globals.push(value);
@@ -231,10 +306,14 @@ class Generator {
         if (wide && this.chance(0.2)) return lit(this.pick([4294967295, 0, 2147483648]));
         return lit(this.int(0, 9));
       case ir.abstractInt:
-        if (wide && this.chance(0.1)) return lit(this.pick([9007199254740993n, 2n ** 62n, -(2n ** 63n)]));
+        if (wide && this.chance(0.1))
+          return lit(this.pick([9007199254740993n, 2n ** 62n, -(2n ** 63n)]));
         return lit(this.int(0, 9));
       case ir.f32:
-        if (wide && this.chance(0.15)) return lit(this.pick([3.4028234663852886e38, -1.1754943508222875e-38, -0, 1e-7, 123456789]));
+        if (wide && this.chance(0.15))
+          return lit(
+            this.pick([3.4028234663852886e38, -1.1754943508222875e-38, -0, 1e-7, 123456789]),
+          );
         return lit(Math.fround((this.#r() - 0.5) * 20));
       case ir.f16:
         if (wide && this.chance(0.15)) return lit(this.pick([65504, -0, 0.000061035156]));
@@ -252,12 +331,20 @@ class Generator {
     if (isVector(type)) {
       if (this.chance(0.2)) return [ir.constructKind, type, []];
       if (this.chance(0.3)) return [ir.constructKind, type, [this.literal(type[1], wide)]];
-      return [ir.constructKind, type, Array.from({ length: vecSize(type) }, () => this.literal(type[1], wide))];
+      return [
+        ir.constructKind,
+        type,
+        Array.from({ length: vecSize(type) }, () => this.literal(type[1], wide)),
+      ];
     }
     if (isMatrix(type)) {
       const [cols, rows] = matSize(type);
       if (this.chance(0.4)) return [ir.constructKind, type, []];
-      return [ir.constructKind, type, Array.from({ length: cols }, () => this.constant(vec(rows, type[1]), wide))];
+      return [
+        ir.constructKind,
+        type,
+        Array.from({ length: cols }, () => this.constant(vec(rows, type[1]), wide)),
+      ];
     }
     if (type[0] === ir.structKind) {
       if (this.chance(0.3)) return [ir.constructKind, type, []];
@@ -266,7 +353,11 @@ class Generator {
     if (type[0] === ir.arrayKind) {
       if (this.chance(0.3)) return [ir.constructKind, type, []];
       const count = type[2] as number;
-      return [ir.constructKind, type, Array.from({ length: count }, () => this.constant(type[1], wide))];
+      return [
+        ir.constructKind,
+        type,
+        Array.from({ length: count }, () => this.constant(type[1], wide)),
+      ];
     }
     throw new Error(`no constant of ${JSON.stringify(type)}`);
   }
@@ -315,12 +406,20 @@ class Generator {
       if (roll < 0.6) {
         const [cols, rows] = matSize(type);
         const inner = this.expr(mat(rows, cols, type[1]), depth - 1);
-        return { node: [ir.builtinCallKind, type, 'transpose', [inner.node]], runtime: inner.runtime };
+        return {
+          node: [ir.builtinCallKind, type, 'transpose', [inner.node]],
+          runtime: inner.runtime,
+        };
       }
       if (roll < 0.75) {
         const [cols, rows] = matSize(type);
-        const columns = Array.from({ length: cols }, () => this.expr(vec(rows, type[1]), depth - 1, wide));
-        return { node: [ir.constructKind, type, columns.map((c) => c.node)], runtime: columns.some((c) => c.runtime) };
+        const columns = Array.from({ length: cols }, () =>
+          this.expr(vec(rows, type[1]), depth - 1, wide),
+        );
+        return {
+          node: [ir.constructKind, type, columns.map((c) => c.node)],
+          runtime: columns.some((c) => c.runtime),
+        };
       }
       return this.access(type, depth) ?? this.leaf(type, wide, abstract);
     }
@@ -329,8 +428,13 @@ class Generator {
         const parts =
           type[0] === ir.structKind
             ? type[2].map(([, member]) => this.expr(member, depth - 1, wide, true))
-            : Array.from({ length: type[2] as number }, () => this.expr(type[1] as ir.TypeNode, depth - 1, wide, true));
-        return { node: [ir.constructKind, type, parts.map((p) => p.node)], runtime: parts.some((p) => p.runtime) };
+            : Array.from({ length: type[2] as number }, () =>
+                this.expr(type[1], depth - 1, wide, true),
+              );
+        return {
+          node: [ir.constructKind, type, parts.map((p) => p.node)],
+          runtime: parts.some((p) => p.runtime),
+        };
       }
       if (roll < 0.6) return this.callTo(type, depth) ?? this.leaf(type, wide, abstract);
       return this.access(type, depth) ?? this.leaf(type, wide, abstract);
@@ -345,8 +449,15 @@ class Generator {
       const abstracts = this.#visible().filter(
         (v) => v.type === ir.abstractInt || (v.type === ir.abstractFloat && isFloat(type)),
       );
-      if (abstracts.length > 0 && this.chance(0.5)) return { node: this.pick(abstracts).node, runtime: false };
-      return { node: this.literal(isFloat(type) && this.chance(0.5) ? ir.abstractFloat : ir.abstractInt, false), runtime: false };
+      if (abstracts.length > 0 && this.chance(0.5))
+        return { node: this.pick(abstracts).node, runtime: false };
+      return {
+        node: this.literal(
+          isFloat(type) && this.chance(0.5) ? ir.abstractFloat : ir.abstractInt,
+          false,
+        ),
+        runtime: false,
+      };
     }
     if (values.length > 0 && roll < 0.7) {
       const value = this.pick(values);
@@ -359,7 +470,15 @@ class Generator {
   }
 
   /** `lhs op rhs`, with one operand made a runtime value when both are constants */
-  guardRuntime(type: ir.TypeNode, _: string, lhs: Expr, rhs: Expr, _depth: number, op: ir.BinaryOperator, lhsType = type): Expr {
+  guardRuntime(
+    type: ir.TypeNode,
+    _: string,
+    lhs: Expr,
+    rhs: Expr,
+    _depth: number,
+    op: ir.BinaryOperator,
+    lhsType = type,
+  ): Expr {
     let left = lhs;
     if (!lhs.runtime && !rhs.runtime) {
       left = { node: this.runtimeLeaf(lhsType), runtime: true };
@@ -375,7 +494,10 @@ class Generator {
     if (this.chance(0.1) && scalar !== ir.u32) {
       // A negated constant can overflow at shader creation
       const inner = this.expr(type, depth - 1);
-      return { node: [ir.unaryKind, type, '-', inner.runtime ? inner.node : this.runtimeLeaf(type)], runtime: true };
+      return {
+        node: [ir.unaryKind, type, '-', inner.runtime ? inner.node : this.runtimeLeaf(type)],
+        runtime: true,
+      };
     }
     const lhs = this.expr(type, depth - 1);
     let rhs: Expr;
@@ -387,7 +509,13 @@ class Generator {
       // Never a constant zero, never `MIN / -1` evaluated at shader creation
       const divisor = this.int(1, 9);
       rhs = this.chance(0.5)
-        ? { node: rhsType === scalar ? [ir.literalKind, scalar, divisor] : [ir.constructKind, rhsType, [[ir.literalKind, scalar, divisor]]], runtime: false }
+        ? {
+            node:
+              rhsType === scalar
+                ? [ir.literalKind, scalar, divisor]
+                : [ir.constructKind, rhsType, [[ir.literalKind, scalar, divisor]]],
+            runtime: false,
+          }
         : // Naga sees literal zeros in a `let` initializer, `let d = vec2i(x, 0); y / d` fails
           { node: this.runtimeLeaf(rhsType, true), runtime: true };
     } else {
@@ -402,7 +530,10 @@ class Generator {
       const op = this.pick(['<<', '>>'] as const);
       const lhs = this.expr(type, depth - 1);
       const shift = this.chance(0.5)
-        ? { node: this.literal(this.chance(0.3) ? ir.abstractInt : ir.u32, false) as ir.ExprNode, runtime: false }
+        ? {
+            node: this.literal(this.chance(0.3) ? ir.abstractInt : ir.u32, false) as ir.ExprNode,
+            runtime: false,
+          }
         : { node: this.runtimeLeaf(ir.u32), runtime: true };
       return this.guardRuntime(type, op, lhs, shift, depth, op);
     }
@@ -413,22 +544,38 @@ class Generator {
     const op = this.pick(['&', '|', '^'] as const);
     const lhs = this.expr(type, depth - 1);
     const rhs = this.expr(type, depth - 1, false, true);
-    return { node: [ir.binaryKind, type, op, lhs.node, rhs.node], runtime: lhs.runtime || rhs.runtime };
+    return {
+      node: [ir.binaryKind, type, op, lhs.node, rhs.node],
+      runtime: lhs.runtime || rhs.runtime,
+    };
   }
 
   boolExpr(depth: number): Expr {
     const roll = this.#r();
     if (roll < 0.4) {
       const t = this.chance(0.8) ? this.scalar(false) : ir.bool;
-      const ops: ir.BinaryOperator[] = t === ir.bool ? ['==', '!='] : ['==', '!=', '<', '<=', '>', '>='];
+      const ops: ir.BinaryOperator[] =
+        t === ir.bool ? ['==', '!='] : ['==', '!=', '<', '<=', '>', '>='];
       const lhs = this.expr(t, depth - 1, true);
       const rhs = this.expr(t, depth - 1, true, t !== ir.bool);
-      return { node: [ir.binaryKind, ir.bool, this.pick(ops), lhs.node, rhs.node], runtime: lhs.runtime || rhs.runtime };
+      return {
+        node: [ir.binaryKind, ir.bool, this.pick(ops), lhs.node, rhs.node],
+        runtime: lhs.runtime || rhs.runtime,
+      };
     }
     if (roll < 0.6) {
       const lhs = this.expr(ir.bool, depth - 1);
       const rhs = this.expr(ir.bool, depth - 1);
-      return { node: [ir.binaryKind, ir.bool, this.pick(['&&', '||', '&', '|', '==', '!=']), lhs.node, rhs.node], runtime: lhs.runtime || rhs.runtime };
+      return {
+        node: [
+          ir.binaryKind,
+          ir.bool,
+          this.pick(['&&', '||', '&', '|', '==', '!=']),
+          lhs.node,
+          rhs.node,
+        ],
+        runtime: lhs.runtime || rhs.runtime,
+      };
     }
     if (roll < 0.7) {
       const inner = this.expr(ir.bool, depth - 1);
@@ -436,7 +583,10 @@ class Generator {
     }
     if (roll < 0.8) {
       const inner = this.expr(vec(this.int(2, 4), ir.bool), depth - 1);
-      return { node: [ir.builtinCallKind, ir.bool, this.pick(['any', 'all']), [inner.node]], runtime: inner.runtime };
+      return {
+        node: [ir.builtinCallKind, ir.bool, this.pick(['any', 'all']), [inner.node]],
+        runtime: inner.runtime,
+      };
     }
     if (roll < 0.9) return this.access(ir.bool, depth) ?? this.leaf(ir.bool, true, false);
     return this.callTo(ir.bool, depth) ?? this.leaf(ir.bool, true, false);
@@ -446,7 +596,10 @@ class Generator {
     const operand = vec(vecSize(type), this.scalar(false));
     const lhs = this.expr(operand, depth - 1);
     const rhs = this.expr(operand, depth - 1);
-    return { node: [ir.binaryKind, type, this.pick(['==', '!=', '<', '>=']), lhs.node, rhs.node], runtime: lhs.runtime || rhs.runtime };
+    return {
+      node: [ir.binaryKind, type, this.pick(['==', '!=', '<', '>=']), lhs.node, rhs.node],
+      runtime: lhs.runtime || rhs.runtime,
+    };
   }
 
   builtinScalar(type: ir.TypeNode, depth: number): Expr {
@@ -455,23 +608,45 @@ class Generator {
       if (roll < 0.4) {
         const name = this.pick(['abs', 'sin', 'cos', 'floor', 'ceil', 'fract', 'sqrt', 'exp']);
         const arg = this.expr(type, depth - 1);
-        const node = name === 'sqrt' || name === 'exp' ? (arg.runtime ? arg.node : this.runtimeLeaf(type)) : arg.node;
-        return { node: [ir.builtinCallKind, type, name, [node]], runtime: arg.runtime || node !== arg.node };
+        const node =
+          name === 'sqrt' || name === 'exp'
+            ? arg.runtime
+              ? arg.node
+              : this.runtimeLeaf(type)
+            : arg.node;
+        return {
+          node: [ir.builtinCallKind, type, name, [node]],
+          runtime: arg.runtime || node !== arg.node,
+        };
       }
       if (roll < 0.6) {
         const a = this.expr(type, depth - 1, true);
         const b = this.expr(type, depth - 1, true, true);
-        return { node: [ir.builtinCallKind, type, this.pick(['min', 'max']), [a.node, b.node]], runtime: a.runtime || b.runtime };
+        return {
+          node: [ir.builtinCallKind, type, this.pick(['min', 'max']), [a.node, b.node]],
+          runtime: a.runtime || b.runtime,
+        };
       }
       if (roll < 0.8) {
         const v = vec(this.int(2, 4), type);
         const a = this.expr(v, depth - 1);
         const b = this.expr(v, depth - 1);
-        return { node: [ir.builtinCallKind, type, 'dot', [a.node, b.node]], runtime: a.runtime || b.runtime };
+        return {
+          node: [ir.builtinCallKind, type, 'dot', [a.node, b.node]],
+          runtime: a.runtime || b.runtime,
+        };
       }
       if (type === ir.f32 && roll < 0.9) {
         const bits = this.expr(ir.u32, depth - 1);
-        return { node: [ir.builtinCallKind, ir.f32, 'bitcast', [bits.runtime ? bits.node : this.runtimeLeaf(ir.u32)]], runtime: true };
+        return {
+          node: [
+            ir.builtinCallKind,
+            ir.f32,
+            'bitcast',
+            [bits.runtime ? bits.node : this.runtimeLeaf(ir.u32)],
+          ],
+          runtime: true,
+        };
       }
       const v = this.expr(vec(this.int(2, 4), type), depth - 1);
       return { node: [ir.builtinCallKind, type, 'length', [v.node]], runtime: v.runtime };
@@ -482,15 +657,25 @@ class Generator {
       const x = this.expr(type, depth - 1);
       const lo = this.int(0, 4);
       return {
-        node: [ir.builtinCallKind, type, name, [x.node, [ir.literalKind, type, lo], [ir.literalKind, type, lo + this.int(0, 4)]]],
+        node: [
+          ir.builtinCallKind,
+          type,
+          name,
+          [x.node, [ir.literalKind, type, lo], [ir.literalKind, type, lo + this.int(0, 4)]],
+        ],
         runtime: x.runtime,
       };
     }
     if (name === 'abs') {
       return { node: [ir.builtinCallKind, type, name, [this.runtimeLeaf(type)]], runtime: true };
     }
-    const args = Array.from({ length: name === 'min' || name === 'max' ? 2 : 1 }, () => this.expr(type, depth - 1));
-    return { node: [ir.builtinCallKind, type, name, args.map((a) => a.node)], runtime: args.some((a) => a.runtime) };
+    const args = Array.from({ length: name === 'min' || name === 'max' ? 2 : 1 }, () =>
+      this.expr(type, depth - 1),
+    );
+    return {
+      node: [ir.builtinCallKind, type, name, args.map((a) => a.node)],
+      runtime: args.some((a) => a.runtime),
+    };
   }
 
   builtinVector(type: ir.VectorTypeNode, depth: number): Expr {
@@ -499,30 +684,46 @@ class Generator {
       if (vecSize(type) === 3 && this.chance(0.3)) {
         const a = this.expr(type, depth - 1);
         const b = this.expr(type, depth - 1);
-        return { node: [ir.builtinCallKind, type, 'cross', [a.node, b.node]], runtime: a.runtime || b.runtime };
+        return {
+          node: [ir.builtinCallKind, type, 'cross', [a.node, b.node]],
+          runtime: a.runtime || b.runtime,
+        };
       }
       if (this.chance(0.3)) {
         // `normalize` of a constant zero vector is an error at shader creation
-        return { node: [ir.builtinCallKind, type, 'normalize', [this.runtimeLeaf(type)]], runtime: true };
+        return {
+          node: [ir.builtinCallKind, type, 'normalize', [this.runtimeLeaf(type)]],
+          runtime: true,
+        };
       }
       const a = this.expr(type, depth - 1);
       const b = this.expr(type, depth - 1);
       const t = this.expr(type, depth - 1);
-      return { node: [ir.builtinCallKind, type, 'mix', [a.node, b.node, t.node]], runtime: a.runtime || b.runtime || t.runtime };
+      return {
+        node: [ir.builtinCallKind, type, 'mix', [a.node, b.node, t.node]],
+        runtime: a.runtime || b.runtime || t.runtime,
+      };
     }
     if (component === ir.bool) {
       return this.boolVector(type, depth);
     }
     const a = this.expr(type, depth - 1);
-    return { node: [ir.builtinCallKind, type, this.pick(['abs', 'countOneBits', 'reverseBits']), [a.node]], runtime: a.runtime };
+    return {
+      node: [ir.builtinCallKind, type, this.pick(['abs', 'countOneBits', 'reverseBits']), [a.node]],
+      runtime: a.runtime,
+    };
   }
 
   conversion(type: ir.TypeNode, depth: number): Expr {
     const from = this.scalar();
     const inner = this.expr(from, depth - 1);
     // Float to integer conversions of constants out of range are errors at shader creation
-    const node = isFloat(from) && !isFloat(type) && !inner.runtime ? this.runtimeLeaf(from) : inner.node;
-    return { node: [ir.constructKind, type, [node]], runtime: inner.runtime || node !== inner.node };
+    const node =
+      isFloat(from) && !isFloat(type) && !inner.runtime ? this.runtimeLeaf(from) : inner.node;
+    return {
+      node: [ir.constructKind, type, [node]],
+      runtime: inner.runtime || node !== inner.node,
+    };
   }
 
   select(type: ir.TypeNode, depth: number, wide = false): Expr {
@@ -532,8 +733,12 @@ class Generator {
     const c = this.expr(condType, depth - 1);
     // Naga 30 fails to evaluate a constant `select` of vectors when an argument is built from a
     // smaller vector: `select(vec4f(vec3f(1f), 2f), vec4f(1f), vec4<bool>(true))` panics
-    const fNode = isVector(type) && !f.runtime && !t.runtime && !c.runtime ? this.runtimeLeaf(type) : f.node;
-    return { node: [ir.builtinCallKind, type, 'select', [fNode, t.node, c.node]], runtime: f.runtime || t.runtime || c.runtime || fNode !== f.node };
+    const fNode =
+      isVector(type) && !f.runtime && !t.runtime && !c.runtime ? this.runtimeLeaf(type) : f.node;
+    return {
+      node: [ir.builtinCallKind, type, 'select', [fNode, t.node, c.node]],
+      runtime: f.runtime || t.runtime || c.runtime || fNode !== f.node,
+    };
   }
 
   constructVector(type: ir.VectorTypeNode, depth: number, wide = false): Expr {
@@ -544,11 +749,17 @@ class Generator {
     if (roll < 0.2) {
       parts = [this.expr(component, depth - 1, wide, true)];
     } else if (roll < 0.5 && n > 2) {
-      parts = [this.expr(vec(n - 1, component), depth - 1, wide), this.expr(component, depth - 1, wide, true)];
+      parts = [
+        this.expr(vec(n - 1, component), depth - 1, wide),
+        this.expr(component, depth - 1, wide, true),
+      ];
     } else {
       parts = Array.from({ length: n }, () => this.expr(component, depth - 1, wide, true));
     }
-    return { node: [ir.constructKind, type, parts.map((p) => p.node)], runtime: parts.some((p) => p.runtime) };
+    return {
+      node: [ir.constructKind, type, parts.map((p) => p.node)],
+      runtime: parts.some((p) => p.runtime),
+    };
   }
 
   matVec(type: ir.VectorTypeNode, depth: number): Expr {
@@ -573,14 +784,20 @@ class Generator {
     const options: (() => Expr)[] = [];
     for (const value of values) {
       const t = value.type;
-      if (isVector(t) && (typesEqual(t[1], type) || (isVector(type) && typesEqual(type[1], t[1])))) {
+      if (
+        isVector(t) &&
+        (typesEqual(t[1], type) || (isVector(type) && typesEqual(type[1], t[1])))
+      ) {
         const letters = this.chance(0.5) ? 'xyzw' : 'rgba';
         const size = typeof type === 'number' ? 1 : vecSize(type as ir.VectorTypeNode);
         options.push(() => {
           let components = '';
           for (let i = 0; i < size; i++) components += letters[this.int(0, vecSize(t) - 1)];
           if (size === 1 && this.chance(0.3)) {
-            return { node: [ir.indexKind, type, value.node, this.index(vecSize(t), depth)], runtime: value.runtime };
+            return {
+              node: [ir.indexKind, type, value.node, this.index(vecSize(t), depth)],
+              runtime: value.runtime,
+            };
           }
           return { node: [ir.swizzleKind, type, value.node, components], runtime: value.runtime };
         });
@@ -588,16 +805,25 @@ class Generator {
       if (typeof t === 'object' && t[0] === ir.structKind) {
         for (const [name, memberType] of t[2]) {
           if (typesEqual(memberType, type)) {
-            options.push(() => ({ node: [ir.memberKind, type, value.node, name], runtime: value.runtime }));
+            options.push(() => ({
+              node: [ir.memberKind, type, value.node, name],
+              runtime: value.runtime,
+            }));
           }
         }
       }
-      if (typeof t === 'object' && t[0] === ir.arrayKind && typesEqual(t[1] as ir.TypeNode, type)) {
+      if (typeof t === 'object' && t[0] === ir.arrayKind && typesEqual(t[1], type)) {
         const count = t[2] as number;
-        options.push(() => ({ node: [ir.indexKind, type, value.node, this.index(count, depth)], runtime: value.runtime || count === 0 }));
+        options.push(() => ({
+          node: [ir.indexKind, type, value.node, this.index(count, depth)],
+          runtime: value.runtime || count === 0,
+        }));
       }
       if (isMatrix(t) && isVector(type) && typesEqual(vec(matSize(t)[1], t[1]), type)) {
-        options.push(() => ({ node: [ir.indexKind, type, value.node, this.index(matSize(t)[0], depth)], runtime: value.runtime }));
+        options.push(() => ({
+          node: [ir.indexKind, type, value.node, this.index(matSize(t)[0], depth)],
+          runtime: value.runtime,
+        }));
       }
     }
     return options.length > 0 ? this.pick(options)() : undefined;
@@ -635,11 +861,20 @@ class Generator {
       (v) =>
         v.writable &&
         typesEqual(v.type, inner) &&
-        ((space === 'function' && v.node[0] === ir.varKind) || (space === 'private' && v.node[0] === ir.globalVarKind && v.node[5] === 'private')),
+        ((space === 'function' && v.node[0] === ir.varKind) ||
+          (space === 'private' && v.node[0] === ir.globalVarKind && v.node[5] === 'private')),
     );
     if (candidates.length > 0 && this.chance(0.8)) return this.pick(candidates).node;
     if (space === 'private') {
-      const decl: ir.GlobalVarDecl = [ir.globalVarKind, inner, this.pick(GLOBAL_HINTS), undefined, [], 'private', undefined];
+      const decl: ir.GlobalVarDecl = [
+        ir.globalVarKind,
+        inner,
+        this.pick(GLOBAL_HINTS),
+        undefined,
+        [],
+        'private',
+        undefined,
+      ];
       this.globals.push({ node: decl, type: inner, runtime: true, writable: true });
       return decl;
     }
@@ -693,7 +928,7 @@ class Generator {
         node = [ir.memberKind, memberType, node, name];
         type = memberType;
       } else if (type[0] === ir.arrayKind) {
-        const element = type[1] as ir.TypeNode;
+        const element = type[1];
         node = [ir.indexKind, element, node, this.index(type[2] as number, 1)];
         type = element;
       } else if (isVector(type)) {
@@ -706,7 +941,10 @@ class Generator {
         type = column;
       }
     }
-    if (typeof type === 'object' && (type[0] === ir.atomicKind || (type[0] === ir.arrayKind && type[2] === 0))) {
+    if (
+      typeof type === 'object' &&
+      (type[0] === ir.atomicKind || (type[0] === ir.arrayKind && type[2] === 0))
+    ) {
       return undefined;
     }
     return { node, type };
@@ -724,12 +962,23 @@ class Generator {
       const type = this.type();
       if (this.chance(0.15)) {
         // An abstract initializer for a concrete let, `let v: vec2u = vec2(1, 2);`
-        const element = isVector(type) ? type[1] : typeof type === 'object' && type[0] === ir.arrayKind ? type[1] : undefined;
+        const element = isVector(type)
+          ? type[1]
+          : typeof type === 'object' && type[0] === ir.arrayKind
+            ? type[1]
+            : undefined;
         if (element !== undefined && isNumericScalar(element)) {
           const size = isVector(type) ? vecSize(type) : ((type as ir.ArrayTypeNode)[2] as number);
-          const abstractType: ir.TypeNode = isVector(type) ? vec(size, ir.abstractInt) : [ir.arrayKind, ir.abstractInt, size];
+          const abstractType: ir.TypeNode = isVector(type)
+            ? vec(size, ir.abstractInt)
+            : [ir.arrayKind, ir.abstractInt, size];
           const values = Array.from({ length: size }, () => this.literal(ir.abstractInt, false));
-          const decl: ir.LetDecl = [ir.letKind, type, this.hint(), [ir.constructKind, abstractType, values]];
+          const decl: ir.LetDecl = [
+            ir.letKind,
+            type,
+            this.hint(),
+            [ir.constructKind, abstractType, values],
+          ];
           this.#declare({ node: decl, type, runtime: true, writable: false });
           return decl;
         }
@@ -748,7 +997,13 @@ class Generator {
       return decl;
     }
     if (roll < 0.34) {
-      const type = this.pick([ir.abstractInt, ir.abstractFloat, ir.f32, ir.i32, ir.u32]);
+      const type = this.pick<ir.TypeNode>([
+        ir.abstractInt,
+        ir.abstractFloat,
+        ir.f32,
+        ir.i32,
+        ir.u32,
+      ]);
       const decl: ir.ConstDecl = [ir.constKind, type, this.hint(), this.literal(type, false)];
       this.#declare({ node: decl, type, runtime: false, writable: false });
       return decl;
@@ -759,7 +1014,11 @@ class Generator {
         const t = target.type;
         const scalar = scalarOf(t);
         if (isNumericScalar(scalar) && !isMatrix(t) && this.chance(0.4)) {
-          const op = this.pick(isInt(scalar) ? ['+=', '-=', '*=', '&=', '|=', '^='] as const : ['+=', '-=', '*='] as const);
+          const op = this.pick(
+            isInt(scalar)
+              ? (['+=', '-=', '*=', '&=', '|=', '^='] as const)
+              : (['+=', '-=', '*='] as const),
+          );
           return [ir.assignKind, op, target.node, this.expr(t, e, false, true).node];
         }
         if (isInt(t) && this.chance(0.3)) {
@@ -773,23 +1032,38 @@ class Generator {
       const then = this.block(this.int(0, 3), depth - 1);
       let otherwise: ir.BlockNode | ir.IfNode | undefined;
       if (this.chance(0.3)) {
-        otherwise = [ir.ifKind, this.expr(ir.bool, e).node, this.block(this.int(0, 2), depth - 1), this.chance(0.5) ? this.block(1, depth - 1) : undefined];
+        otherwise = [
+          ir.ifKind,
+          this.expr(ir.bool, e).node,
+          this.block(this.int(0, 2), depth - 1),
+          this.chance(0.5) ? this.block(1, depth - 1) : undefined,
+        ];
       } else if (this.chance(0.4)) {
         otherwise = this.block(this.int(0, 2), depth - 1);
       }
       return [ir.ifKind, cond.node, then, otherwise];
     }
     if (roll < 0.62 && depth > 0) {
-      const t = this.pick([ir.i32, ir.u32]);
+      const t = this.pick<ir.TypeNode>([ir.i32, ir.u32]);
       const selector = this.expr(t, e);
       const values = [...new Set(Array.from({ length: this.int(1, 3) }, () => this.int(0, 6)))];
       this.#breakable.push('switch');
-      const clauses: ir.CaseClauseNode[] = values.map((v) => [ir.caseClauseKind, false, [[ir.literalKind, this.chance(0.2) ? ir.abstractInt : t, v]], this.block(this.int(0, 2), depth - 1)]);
+      const clauses: ir.CaseClauseNode[] = values.map((v) => [
+        ir.caseClauseKind,
+        false,
+        [[ir.literalKind, this.chance(0.2) ? ir.abstractInt : t, v]],
+        this.block(this.int(0, 2), depth - 1),
+      ]);
       if (this.chance(0.5) && clauses.length > 0) {
         const last = clauses.pop() as ir.CaseClauseNode;
         clauses.push([ir.caseClauseKind, true, last[2], last[3]]);
       } else {
-        clauses.splice(this.int(0, clauses.length), 0, [ir.caseClauseKind, true, [], this.block(this.int(0, 1), depth - 1)]);
+        clauses.splice(this.int(0, clauses.length), 0, [
+          ir.caseClauseKind,
+          true,
+          [],
+          this.block(this.int(0, 1), depth - 1),
+        ]);
       }
       this.#breakable.pop();
       return [ir.switchKind, selector.node, clauses];
@@ -798,7 +1072,8 @@ class Generator {
       return this.loopStmt(depth, e);
     }
     if (roll < 0.74 && this.#breakable.length > 0) {
-      if (this.#breakable[this.#breakable.length - 1] === 'loop' && this.chance(0.4)) return ir.continueStmt;
+      if (this.#breakable[this.#breakable.length - 1] === 'loop' && this.chance(0.4))
+        return ir.continueStmt;
       return ir.breakStmt;
     }
     if (roll < 0.82) {
@@ -806,7 +1081,16 @@ class Generator {
     }
     if (roll < 0.85) {
       const a = this.int(0, 5);
-      return [ir.constAssertKind, [ir.binaryKind, ir.bool, '<', [ir.literalKind, ir.abstractInt, a], [ir.literalKind, ir.abstractInt, a + 1]]];
+      return [
+        ir.constAssertKind,
+        [
+          ir.binaryKind,
+          ir.bool,
+          '<',
+          [ir.literalKind, ir.abstractInt, a],
+          [ir.literalKind, ir.abstractInt, a + 1],
+        ],
+      ];
     }
     if (roll < 0.87) {
       return [ir.commentKind, this.pick(COMMENTS)];
@@ -819,9 +1103,19 @@ class Generator {
       const type = this.type();
       const target = this.pointee([ir.ptrKind, 'function', type, 'read_write']);
       const ptrType: ir.PtrTypeNode = [ir.ptrKind, 'function', type, 'read_write'];
-      const p: ir.LetDecl = [ir.letKind, ptrType, this.hint(), [ir.unaryKind, ptrType, '&', target]];
+      const p: ir.LetDecl = [
+        ir.letKind,
+        ptrType,
+        this.hint(),
+        [ir.unaryKind, ptrType, '&', target],
+      ];
       this.#pending.push(p);
-      return [ir.assignKind, '=', [ir.unaryKind, type, '*', p], this.expr(type, e, true, true).node];
+      return [
+        ir.assignKind,
+        '=',
+        [ir.unaryKind, type, '*', p],
+        this.expr(type, e, true, true).node,
+      ];
     }
     if (roll < 0.94) {
       return this.rawStmt(e);
@@ -830,12 +1124,27 @@ class Generator {
       return ir.discardStmt;
     }
     if (roll < 0.98 && this.#stage === 'compute') {
-      const atomics = this.#visible().filter((v) => typeof v.type === 'object' && v.type[0] === ir.atomicKind);
+      const atomics = this.#visible().filter(
+        (v) => typeof v.type === 'object' && v.type[0] === ir.atomicKind,
+      );
       if (atomics.length > 0) {
         const a = this.pick(atomics);
         const inner = (a.type as ir.AtomicTypeNode)[1];
-        const ptr: ir.PtrTypeNode = [ir.ptrKind, (a.node as ir.GlobalVarDecl)[5] as ir.AddressSpace, a.type, 'read_write'];
-        return [ir.exprStmtKind, [ir.builtinCallKind, inner, this.pick(['atomicAdd', 'atomicMax', 'atomicOr']), [[ir.unaryKind, ptr, '&', a.node], this.expr(inner, e, true, true).node]]];
+        const ptr: ir.PtrTypeNode = [
+          ir.ptrKind,
+          (a.node as ir.GlobalVarDecl)[5] as ir.AddressSpace,
+          a.type,
+          'read_write',
+        ];
+        return [
+          ir.exprStmtKind,
+          [
+            ir.builtinCallKind,
+            inner,
+            this.pick(['atomicAdd', 'atomicMax', 'atomicOr']),
+            [[ir.unaryKind, ptr, '&', a.node], this.expr(inner, e, true, true).node],
+          ],
+        ];
       }
     }
     if (this.#returnType !== ir.voidType && this.chance(0.3)) {
@@ -851,7 +1160,11 @@ class Generator {
     }
     const value = this.expr(target.type, e, true, true).node;
     if (this.chance(0.5)) {
-      return [ir.rawStmtKind, 'wgsl', [target.node, ' = ', [ir.rawExprKind, target.type, 'wgsl', ['(', value, ')']], ';']];
+      return [
+        ir.rawStmtKind,
+        'wgsl',
+        [target.node, ' = ', [ir.rawExprKind, target.type, 'wgsl', ['(', value, ')']], ';'],
+      ];
     }
     return [ir.rawStmtKind, 'wgsl', [target.node, ' = ', value, ';']];
   }
@@ -859,7 +1172,6 @@ class Generator {
   loopStmt(depth: number, e: number): ir.StmtNode {
     const kind = this.pick(['loop', 'for', 'while'] as const);
     this.#breakable.push('loop');
-    this.#loopDepth++;
     let stmt: ir.StmtNode;
     if (kind === 'loop') {
       const exit = this.expr(ir.bool, e).node;
@@ -886,11 +1198,25 @@ class Generator {
       this.#scopes.push([]);
       const counter: ir.VarDecl = [ir.varKind, ir.i32, this.hint(), [ir.literalKind, ir.i32, 0]];
       this.#declare({ node: counter, type: ir.i32, runtime: true, writable: true });
-      const cond: ir.ExprNode = [ir.binaryKind, ir.bool, '<', counter, [ir.literalKind, ir.i32, this.int(1, 4)]];
-      const update: ir.StmtNode = this.chance(0.5) ? [ir.incDecKind, '++', counter] : [ir.assignKind, '+=', counter, [ir.literalKind, ir.i32, 1]];
+      const cond: ir.ExprNode = [
+        ir.binaryKind,
+        ir.bool,
+        '<',
+        counter,
+        [ir.literalKind, ir.i32, this.int(1, 4)],
+      ];
+      const update: ir.StmtNode = this.chance(0.5)
+        ? [ir.incDecKind, '++', counter]
+        : [ir.assignKind, '+=', counter, [ir.literalKind, ir.i32, 1]];
       const body = this.block(this.int(0, 3), depth - 1);
       this.#scopes.pop();
-      stmt = [ir.forKind, this.chance(0.9) ? counter : undefined, this.chance(0.9) ? cond : undefined, update, body];
+      stmt = [
+        ir.forKind,
+        this.chance(0.9) ? counter : undefined,
+        this.chance(0.9) ? cond : undefined,
+        update,
+        body,
+      ];
       if (stmt[1] === undefined) {
         // The counter has to be declared somewhere
         this.#pending.push(counter);
@@ -899,7 +1225,6 @@ class Generator {
       const cond = this.expr(ir.bool, e);
       stmt = [ir.whileKind, cond.node, this.block(this.int(0, 3), depth - 1)];
     }
-    this.#loopDepth--;
     this.#breakable.pop();
     return stmt;
   }
@@ -923,7 +1248,6 @@ class Generator {
     this.#returnType = returnType;
     this.#scopes = [params];
     this.#breakable = [];
-    this.#loopDepth = 0;
     this.#pending = [];
   }
 
@@ -940,7 +1264,12 @@ class Generator {
       if (typeof type === 'object' && type[0] === ir.ptrKind) {
         const inner = type[2];
         // `*p` reads and writes through the pointer
-        values.push({ node: [ir.unaryKind, inner, '*', param], type: inner, runtime: true, writable: true });
+        values.push({
+          node: [ir.unaryKind, inner, '*', param],
+          type: inner,
+          runtime: true,
+          writable: true,
+        });
       } else {
         values.push({ node: param, type, runtime: true, writable: false });
       }
@@ -955,19 +1284,50 @@ class Generator {
         (body[1] as ir.StmtNode[]).push(...this.#pending.splice(0), [ir.returnKind, value]);
       }
     }
-    const attributes: ir.AttributeNode[] = returnType !== ir.voidType && this.chance(0.3) ? [ir.mustUse] : [];
-    const node: ir.FnDecl = [ir.fnKind, returnType, this.pick(FN_HINTS), params, body, attributes, []];
+    const attributes: ir.AttributeNode[] =
+      returnType !== ir.voidType && this.chance(0.3) ? [ir.mustUse] : [];
+    const node: ir.FnDecl = [
+      ir.fnKind,
+      returnType,
+      this.pick(FN_HINTS),
+      params,
+      body,
+      attributes,
+      [],
+    ];
     const fn = { node, params, returnType };
     this.fns.push(fn);
     return fn;
   }
 
-  resource(type: ir.TypeNode, space: 'storage' | 'uniform' | 'handle', access?: ir.AccessMode, computeOnly = false): Value {
-    const binding: ir.BindingAttributeNode = [ir.bindingKind, this.chance(0.2) ? this.#nextBinding : undefined];
+  resource(
+    type: ir.TypeNode,
+    space: 'storage' | 'uniform' | 'handle',
+    access?: ir.AccessMode,
+    computeOnly = false,
+  ): Value {
+    const binding: ir.BindingAttributeNode = [
+      ir.bindingKind,
+      this.chance(0.2) ? this.#nextBinding : undefined,
+    ];
     this.bindings.set(binding, this.#nextBinding++);
     const group = this.chance(0.2) ? ([ir.groupKind, 0] as ir.GroupAttributeNode) : this.#group;
-    const decl: ir.GlobalVarDecl = [ir.globalVarKind, type, this.pick(GLOBAL_HINTS), undefined, [group, binding], space, access];
-    const value = { node: decl, type, runtime: true, writable: access === 'read_write', computeOnly };
+    const decl: ir.GlobalVarDecl = [
+      ir.globalVarKind,
+      type,
+      this.pick(GLOBAL_HINTS),
+      undefined,
+      [group, binding],
+      space,
+      access,
+    ];
+    const value = {
+      node: decl,
+      type,
+      runtime: true,
+      writable: access === 'read_write',
+      computeOnly,
+    };
     this.globals.push(value);
     return value;
   }
@@ -978,9 +1338,21 @@ class Generator {
     for (let i = this.int(0, 4); i > 0; i--) {
       const roll = this.#r();
       if (roll < 0.25) {
-        const type = this.pick([ir.abstractInt, ir.abstractFloat, ir.f32, ir.i32, ir.u32, ir.bool]);
+        const type = this.pick<ir.TypeNode>([
+          ir.abstractInt,
+          ir.abstractFloat,
+          ir.f32,
+          ir.i32,
+          ir.u32,
+          ir.bool,
+        ]);
         const wide = this.chance(0.3);
-        const decl: ir.GlobalConstDecl = [ir.globalConstKind, type, this.pick(GLOBAL_HINTS), this.literal(type, wide)];
+        const decl: ir.GlobalConstDecl = [
+          ir.globalConstKind,
+          type,
+          this.pick(GLOBAL_HINTS),
+          this.literal(type, wide),
+        ];
         if (wide) {
           // Extreme constants would overflow wherever they're used, so they're only declared
           this.roots.push(decl);
@@ -990,15 +1362,39 @@ class Generator {
       } else if (roll < 0.4) {
         const type = this.scalar();
         const attrs: ir.AttributeNode[] = this.chance(0.5) ? [[ir.idKind, this.#nextId++]] : [];
-        const decl: ir.OverrideDecl = [ir.overrideKind, type, this.pick(GLOBAL_HINTS), this.chance(0.5) ? this.literal(type, false) : undefined, attrs];
+        const decl: ir.OverrideDecl = [
+          ir.overrideKind,
+          type,
+          this.pick(GLOBAL_HINTS),
+          this.chance(0.5) ? this.literal(type, false) : undefined,
+          attrs,
+        ];
         this.globals.push({ node: decl, type, runtime: true, writable: false });
       } else if (roll < 0.6) {
         const type = this.type();
-        const decl: ir.GlobalVarDecl = [ir.globalVarKind, type, this.pick(GLOBAL_HINTS), this.chance(0.5) ? this.constant(type, true) : undefined, [], 'private', undefined];
+        const decl: ir.GlobalVarDecl = [
+          ir.globalVarKind,
+          type,
+          this.pick(GLOBAL_HINTS),
+          this.chance(0.5) ? this.constant(type, true) : undefined,
+          [],
+          'private',
+          undefined,
+        ];
         this.globals.push({ node: decl, type, runtime: true, writable: true });
       } else if (roll < 0.7) {
-        const type: ir.TypeNode = this.chance(0.4) ? [ir.atomicKind, this.pick([ir.u32, ir.i32])] : this.type();
-        const decl: ir.GlobalVarDecl = [ir.globalVarKind, type, this.pick(GLOBAL_HINTS), undefined, [], 'workgroup', undefined];
+        const type: ir.TypeNode = this.chance(0.4)
+          ? [ir.atomicKind, this.pick([ir.u32, ir.i32])]
+          : this.type();
+        const decl: ir.GlobalVarDecl = [
+          ir.globalVarKind,
+          type,
+          this.pick(GLOBAL_HINTS),
+          undefined,
+          [],
+          'workgroup',
+          undefined,
+        ];
         this.globals.push({ node: decl, type, runtime: true, writable: true, computeOnly: true });
       } else if (roll < 0.85) {
         const element = this.shareable();
@@ -1007,7 +1403,15 @@ class Generator {
         const access = this.chance(0.5) ? 'read' : 'read_write';
         this.resource(type, 'storage', access, access === 'read_write');
       } else {
-        const members = Array.from({ length: this.int(1, 3) }, (_, k) => [MEMBER_NAMES[k] as string, this.pick([ir.f32, ir.u32, vec(4, ir.f32), mat(4, 4, ir.f32)] as ir.TypeNode[]), []] as ir.StructMemberNode);
+        const members = Array.from(
+          { length: this.int(1, 3) },
+          (_, k) =>
+            [
+              MEMBER_NAMES[k] as string,
+              this.pick([ir.f32, ir.u32, vec(4, ir.f32), mat(4, 4, ir.f32)] as ir.TypeNode[]),
+              [],
+            ] as ir.StructMemberNode,
+        );
         const type: ir.StructTypeNode = [ir.structKind, this.pick(STRUCT_HINTS), members];
         this.structs.push(type);
         this.resource(type, 'uniform');
@@ -1029,21 +1433,44 @@ class Generator {
     if (stage === 'compute') {
       add(vec(3, ir.u32), [[ir.builtinKind, 'global_invocation_id']]);
       if (this.chance(0.5)) add(ir.u32, [[ir.builtinKind, 'local_invocation_index']]);
-      const overrides = this.globals.filter((g) => g.node[0] === ir.overrideKind && g.type === ir.u32);
-      const size: ir.AttributeValue = overrides.length > 0 && this.chance(0.4) ? this.pick(overrides).node : this.pick([1, 8, 64]);
+      const overrides = this.globals.filter(
+        (g) => g.node[0] === ir.overrideKind && g.type === ir.u32,
+      );
+      const size: ir.AttributeValue =
+        overrides.length > 0 && this.chance(0.4)
+          ? this.pick(overrides).node
+          : this.pick([1, 8, 64]);
       attributes = [ir.compute, [ir.workgroupSizeKind, size, this.chance(0.3) ? 2 : 1, 1]];
     } else if (stage === 'vertex') {
       add(ir.u32, [[ir.builtinKind, 'vertex_index']]);
       if (this.chance(0.5)) add(vec(4, ir.f32), [[ir.locationKind, 0]]);
       returnType = vec(4, ir.f32);
-      returnAttributes = [[ir.builtinKind, 'position'], ...(this.chance(0.3) ? [ir.invariant] : [])];
+      returnAttributes = [
+        [ir.builtinKind, 'position'],
+        ...(this.chance(0.3) ? [ir.invariant as ir.AttributeNode] : []),
+      ];
       attributes = [ir.vertex];
     } else {
       add(vec(4, ir.f32), [[ir.builtinKind, 'position']]);
-      if (this.chance(0.5)) add(ir.u32, [[ir.locationKind, 1], [ir.interpolateKind, 'flat']]);
-      if (this.chance(0.5)) add(vec(2, ir.f32), [[ir.locationKind, 2], [ir.interpolateKind, 'perspective', 'centroid']]);
+      if (this.chance(0.5))
+        add(ir.u32, [
+          [ir.locationKind, 1],
+          [ir.interpolateKind, 'flat'],
+        ]);
+      if (this.chance(0.5))
+        add(vec(2, ir.f32), [
+          [ir.locationKind, 2],
+          [ir.interpolateKind, 'perspective', 'centroid'],
+        ]);
       if (this.chance(0.5)) {
-        const out: ir.StructTypeNode = [ir.structKind, this.pick(STRUCT_HINTS), [['color', vec(4, ir.f32), [[ir.locationKind, 0]]], ['depth', ir.f32, [[ir.builtinKind, 'frag_depth']]]]];
+        const out: ir.StructTypeNode = [
+          ir.structKind,
+          this.pick(STRUCT_HINTS),
+          [
+            ['color', vec(4, ir.f32), [[ir.locationKind, 0]]],
+            ['depth', ir.f32, [[ir.builtinKind, 'frag_depth']]],
+          ],
+        ];
         returnType = out;
       } else {
         returnType = vec(4, ir.f32);
@@ -1060,22 +1487,60 @@ class Generator {
         (body[1] as ir.StmtNode[]).push(...this.#pending.splice(0), [ir.returnKind, value]);
       }
     }
-    return [ir.fnKind, returnType, this.pick(['main', 'vs', 'fs', 'main', undefined]), params, body, attributes, returnAttributes];
+    return [
+      ir.fnKind,
+      returnType,
+      this.pick(['main', 'vs', 'fs', 'main', undefined]),
+      params,
+      body,
+      attributes,
+      returnAttributes,
+    ];
   }
 
   module(): ir.Module {
     if (this.chance(0.2)) {
       // Raw code that declares a struct and a value the IR refers to by name
-      const prelude: ir.RawDecl = [ir.rawDeclKind, ir.voidType, undefined, 'wgsl', ['struct ExtS {\n  v: f32,\n}\n\nconst ext_k = 3.0;']];
+      const prelude: ir.RawDecl = [
+        ir.rawDeclKind,
+        ir.voidType,
+        undefined,
+        'wgsl',
+        ['struct ExtS {\n  v: f32,\n}\n\nconst ext_k = 3.0;'],
+      ];
       this.roots.push(prelude);
       const extS: ir.ExternalNameNode = [ir.externalNameKind, 'ExtS'];
-      this.globals.push({ node: [ir.externalValueKind, ir.abstractFloat, 'ext_k'], type: ir.abstractFloat, runtime: false, writable: false });
-      const decl: ir.GlobalVarDecl = [ir.globalVarKind, extS, this.pick(GLOBAL_HINTS), undefined, [], 'private', undefined];
-      this.globals.push({ node: [ir.memberKind, ir.f32, decl, 'v'], type: ir.f32, runtime: true, writable: true });
+      this.globals.push({
+        node: [ir.externalValueKind, ir.abstractFloat, 'ext_k'],
+        type: ir.abstractFloat,
+        runtime: false,
+        writable: false,
+      });
+      const decl: ir.GlobalVarDecl = [
+        ir.globalVarKind,
+        extS,
+        this.pick(GLOBAL_HINTS),
+        undefined,
+        [],
+        'private',
+        undefined,
+      ];
+      this.globals.push({
+        node: [ir.memberKind, ir.f32, decl, 'v'],
+        type: ir.f32,
+        runtime: true,
+        writable: true,
+      });
     }
     this.globalsAndStructs();
     if (this.chance(0.3)) {
-      const twice: ir.RawDecl = [ir.rawDeclKind, ir.f32, this.pick(FN_HINTS), 'wgsl', ['fn ', ir.rawSelf, '(a: f32) -> f32 {\n  return a * 2.0;\n}']];
+      const twice: ir.RawDecl = [
+        ir.rawDeclKind,
+        ir.f32,
+        this.pick(FN_HINTS),
+        'wgsl',
+        ['fn ', ir.rawSelf, '(a: f32) -> f32 {\n  return a * 2.0;\n}'],
+      ];
       const a: ir.ParamDecl = [ir.paramKind, ir.f32, 'a', []];
       this.fns.push({ node: twice as unknown as ir.FnDecl, params: [a], returnType: ir.f32 });
     }
@@ -1085,7 +1550,16 @@ class Generator {
     if (this.chance(0.4)) stages.push('fragment');
     for (const stage of stages) this.roots.push(this.entry(stage));
     if (this.chance(0.2)) {
-      this.roots.push([ir.constAssertKind, [ir.binaryKind, ir.bool, '<', [ir.literalKind, ir.abstractInt, 1], [ir.literalKind, ir.abstractInt, 2]]]);
+      this.roots.push([
+        ir.constAssertKind,
+        [
+          ir.binaryKind,
+          ir.bool,
+          '<',
+          [ir.literalKind, ir.abstractInt, 1],
+          [ir.literalKind, ir.abstractInt, 2],
+        ],
+      ]);
     }
     if (this.chance(0.2) && this.structs.length > 0) {
       this.roots.push(this.pick(this.structs));
