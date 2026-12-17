@@ -32,6 +32,11 @@ export class FnScope {
    * to the return type once it is known, while the function is still being generated.
    */
   readonly returns: ir.ReturnNode[] = [];
+  /**
+   * Unrolled loops around the statement being generated, where `break` and `continue` can't be
+   * written. A loop that isn't unrolled resets it for its body.
+   */
+  unrolling = 0;
 
   /** The declared return type, `undefined` while it is being inferred */
   readonly returnType: ir.TypeNode | undefined;

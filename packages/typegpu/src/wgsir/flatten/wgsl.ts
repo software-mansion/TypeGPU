@@ -1,7 +1,7 @@
 import * as ir from '../index.ts';
 import { sourceOf } from '../source.ts';
 import { tokenize } from '../tokenize.ts';
-import { typesEqual } from '../typing.ts';
+import { concretize, typesEqual } from '../typing.ts';
 import {
   bannedTokens,
   builtins,
@@ -631,7 +631,8 @@ function indent(depth: number): string {
 
 /**
  * `name: type = init`, `name = init` or `name: type`. The type is spelled when there's no
- * initializer, or when it isn't the initializer's (`let x: f32 = 1;`). A type WGSL can't spell is
+ * initializer, or when it isn't the one WGSL infers from the initializer (`let x: f32 = 1;`, but
+ * `let x = 1;` for an i32). A type WGSL can't spell is
  * left to inference outside of `const`, which gives the concrete form of the initializer's type
  * (`let r = frexp(1.0);` is a `__frexp_result_f32`). That it's the declared type is up to typing.
  */
@@ -643,7 +644,9 @@ function typedName(decl: ir.ValueDecl, init: ir.ExprNode | undefined, ctx: Print
   }
   const value = expr(init, ctx);
   const kind = decl[0];
-  return typesEqual(declared, init[1]) ||
+  const inferred =
+    kind === ir.constKind || kind === ir.globalConstKind ? init[1] : concretize(init[1]);
+  return typesEqual(declared, inferred) ||
     (!isSpellable(declared) && kind !== ir.constKind && kind !== ir.globalConstKind)
     ? `${name} = ${value}`
     : `${name}: ${type(declared, ctx, decl)} = ${value}`;

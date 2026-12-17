@@ -1,36 +1,28 @@
-import { $comptimeValueOf, $gpuCallable, $internal, $resolve } from '../../shared/symbols.ts';
+import { $comptimeValueOf, $gpuCallable, $internal, $ownSnippet } from '../../shared/symbols.ts';
 import { setName } from '../../shared/meta.ts';
-import {
-  asComptime,
-  type ComptimeValue,
-  type DualFn,
-  type ResolutionCtx,
-  type SelfResolvable,
-  type WithComptimeValue,
-} from '../../types.ts';
-import { type ResolvedSnippet, type Snippet, withValue } from '../../data/snippet.ts';
+import type { ComptimeValue, DualFn, WithComptimeValue, WithOwnSnippet } from '../../types.ts';
+import { knownValue } from '../function/callArguments.ts';
+import { box, type Value } from '../../tgsl/gen/value.ts';
 
 /**
- * The result of calling `tgpu.unroll(...)`. The code responsible for
- * generating shader code can check if the value of a snippet is
- * an instance of `UnrollableIterable`, and act accordingly.
+ * The result of calling `tgpu.unroll(...)` in a shader: a box of this tells a `for...of` loop to
+ * unroll. Anywhere else it stands for the iterable it wraps, just like in JavaScript.
  */
-export class UnrollableIterable implements SelfResolvable, WithComptimeValue {
+export class UnrollableIterable implements WithOwnSnippet, WithComptimeValue {
   readonly [$internal] = true;
-  readonly snippet: Snippet;
+  readonly iterable: Value;
 
-  constructor(snippet: Snippet) {
-    this.snippet = snippet;
+  constructor(iterable: Value) {
+    this.iterable = iterable;
+  }
+
+  get [$ownSnippet](): Value {
+    return this.iterable;
   }
 
   [$comptimeValueOf](): ComptimeValue {
-    // Outside of for-of loops, `tgpu.unroll(...)` is transparent, just like in JS
-    const known = asComptime(this.snippet);
+    const known = knownValue(this.iterable);
     return known ? { comptime: true, value: known.value } : { comptime: false };
-  }
-
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    return ctx.resolveSnippet(this.snippet);
   }
 }
 
@@ -98,9 +90,7 @@ export const unroll = (() => {
   setName(impl, 'unroll');
   impl.toString = () => 'unroll';
   impl[$internal] = true;
-  impl[$gpuCallable] = (_ctx, [value]) => {
-    return withValue(new UnrollableIterable(value), value);
-  };
+  impl[$gpuCallable] = (_ctx, [value]) => box(new UnrollableIterable(value as Value));
 
   return impl;
 })();
