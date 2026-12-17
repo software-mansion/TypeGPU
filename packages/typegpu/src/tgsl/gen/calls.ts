@@ -5,9 +5,7 @@ import * as typing from '../../wgsir/typing.ts';
 import { convertNode, knownValue } from '../../core/function/callArguments.ts';
 import { isComptimeFn } from '../../core/function/comptime.ts';
 import { type AnyFn, isGenericFn } from '../../core/function/fnTypes.ts';
-import { constant } from '../../core/constant/tgpuConstant.ts';
-import { unroll } from '../../core/unroll/tgpuUnroll.ts';
-import { _ref } from '../../data/ref.ts';
+import { refCall } from './ref.ts';
 import { ResolutionError, WgslTypeError } from '../../errors.ts';
 import { getName } from '../../shared/meta.ts';
 import {
@@ -21,6 +19,7 @@ import { isGPUCallable, type ResolutionCtx, runtimeOnly } from '../../types.ts';
 import { BoundOperator } from '../accessProp.ts';
 import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
 import { MUTATED } from './facts.ts';
+import { $notInShader, $writesArgument } from './hooks.ts';
 import type { Generator } from './generator.ts';
 import { box, isBox, type Value } from './value.ts';
 import { callShellless } from './functions.ts';
@@ -93,7 +92,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
           : g.expression(arg);
       if (typing.isPtr(argType) && (isCopy(value) || (!isBox(value) && !typing.isPtr(value[1])))) {
         // A value passed for a pointer is referenced implicitly, by `d.ref`'s rules
-        return _ref[$gpuCallable](ctx, [ownNode(g, value)]);
+        return refCall(ctx, [ownNode(g, value)]);
       }
       const known = knownAsArgument(ctx, value, argType);
       g.noteSource(known, arg);
@@ -167,7 +166,7 @@ export function call(g: Generator, node: tinyest.Call, calleeValue = g.expressio
     throw new WgslTypeError(`'${stringifyNode(node[1])}' is not a function and cannot be called`);
   }
   const callee = mathToStd.get(calleeValue.value as AnyFn) ?? calleeValue.value;
-  if (callee === _ref || callee === unroll) {
+  if ((callee as { [$writesArgument]?: true } | null | undefined)?.[$writesArgument]) {
     markMutated(g, node[2][0]);
   }
   if (callee instanceof BoundOperator) {
@@ -193,10 +192,10 @@ export function callValue(
     return ctx.generateLog(callee as never, args);
   }
 
-  if (callee === constant) {
-    throw new Error(
-      'Constants cannot be defined within TypeGPU function scope. To address this, move the constant definition outside the function scope.',
-    );
+  // `tgpu.const` says why it can't be called here
+  const refusal = (callee as { [$notInShader]?: string } | null | undefined)?.[$notInShader];
+  if (refusal) {
+    throw new Error(refusal);
   }
 
   if (isGPUCallable(callee)) {

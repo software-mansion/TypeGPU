@@ -2,7 +2,7 @@ import { FuncParameterType } from 'tinyest';
 import type * as tinyest from 'tinyest';
 import * as ir from '../wgsir/index.ts';
 import * as typing from '../wgsir/typing.ts';
-import { RefOperator } from '../data/ref.ts';
+import { RefOperator } from './gen/ref.ts';
 import { createShelllessImpl, type ShelllessImpl } from '../core/function/shelllessImpl.ts';
 import { getFunctionMetadata, getName } from '../shared/meta.ts';
 import { stringifyNode } from '../shared/tseynit.ts';

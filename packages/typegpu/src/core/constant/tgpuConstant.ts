@@ -9,6 +9,7 @@ import { getName, setName } from '../../shared/meta.ts';
 import type { InferGPU } from '../../shared/repr.ts';
 import type { TgpuSoul } from '../../shared/soul.ts';
 import { $gpuValueOf, $internal, $soul } from '../../shared/symbols.ts';
+import { $notInShader } from '../../tgsl/gen/hooks.ts';
 
 // ----------
 // Public API
@@ -68,6 +69,9 @@ export function constant(
 
   return new TgpuConstImpl(dataType, value);
 }
+
+(constant as typeof constant & { [$notInShader]: string })[$notInShader] =
+  'Constants cannot be defined within TypeGPU function scope. To address this, move the constant definition outside the function scope.';
 
 // --------------
 // Implementation

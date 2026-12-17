@@ -2,7 +2,7 @@ import * as ir from '../wgsir/index.ts';
 import * as typing from '../wgsir/typing.ts';
 import { MatrixColumnsAccess } from '../data/matrixColumnsAccess.ts';
 import { pointerTypeFromOrigin } from '../data/ptr.ts';
-import { RefOperator } from '../data/ref.ts';
+import { RefOperator } from './gen/ref.ts';
 import { isMatInstance, isVecInstance } from '../data/wgslTypes.ts';
 import { argumentType } from '../core/function/callArguments.ts';
 import { getName, isNamable, setName } from '../shared/meta.ts';

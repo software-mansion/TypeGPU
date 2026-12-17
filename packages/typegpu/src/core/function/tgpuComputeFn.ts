@@ -1,4 +1,5 @@
 import { rawEntry } from '../../tgsl/gen/raw.ts';
+import { entryFunction } from '../../tgsl/gen/entry.ts';
 import type { AnyComputeBuiltin } from '../../builtin.ts';
 import type * as ir from '../../wgsir/index.ts';
 import { Void } from '../../data/wgslTypes.ts';
@@ -110,7 +111,7 @@ function createComputeFn<ComputeIn extends IORecord<AnyComputeBuiltin>>(
       [$getNameForward]: FnCore;
     };
 
-  const core = createFnCore(implementation, 'compute', rawEntry, workgroupSize);
+  const core = createFnCore(implementation, 'compute', rawEntry, workgroupSize, entryFunction);
 
   const result: This = {
     shell,

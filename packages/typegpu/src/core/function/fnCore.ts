@@ -1,6 +1,5 @@
 import type * as ir from '../../wgsir/index.ts';
 import { generateFunction } from '../../tgsl/gen/functions.ts';
-import { AutoStruct } from '../../data/autoStruct.ts';
 import type { rawFunction } from '../../tgsl/gen/raw.ts';
 import { undecorate } from '../../data/dataTypes.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
@@ -60,23 +59,34 @@ export interface FnCore {
   resolve(ctx: ResolutionCtx, signature: FnCoreSignature): ir.FnDecl | ir.RawDecl;
 }
 
-// A shell supplies the reader for the kind of WGSL it accepts. Shell-less
-// and auto-IO implementations are always callbacks.
+/**
+ * A shell supplies `read`, the reader for the kind of WGSL it accepts. Shell-less and auto-IO
+ * implementations are always callbacks and pass none.
+ *
+ * `generateEntry` is the generator of an entry function's IO (`entryFunction` in
+ * `tgsl/gen/entry.ts`), given by entry function shells only, so that a program without entry
+ * points doesn't carry it.
+ */
 export function createFnCore(
   implementation: Exclude<Implementation, string>,
   functionType: 'normal' | ShaderStage,
+  read?: undefined,
+  workgroupSize?: number[],
+  generateEntry?: typeof generateFunction,
 ): FnCore;
 export function createFnCore(
   implementation: Implementation,
   functionType: 'normal' | ShaderStage,
   read: typeof rawFunction,
   workgroupSize?: number[],
+  generateEntry?: typeof generateFunction,
 ): FnCore;
 export function createFnCore(
   implementation: Implementation,
   functionType: 'normal' | ShaderStage,
   read?: typeof rawFunction,
   workgroupSize?: number[],
+  generateEntry?: typeof generateFunction,
 ): FnCore {
   /**
    * External application has to be deferred until resolution because
@@ -153,15 +163,14 @@ export function createFnCore(
         });
       }
 
-      return generateFunction(ctx, {
+      // An entry function reads its inputs from `argSchemas` and `entryInput`
+      return (generateEntry ?? generateFunction)(ctx, {
         functionType,
         name: getName(this),
         workgroupSize,
         argTypes:
           signature.argTypes ??
-          (argSchemas ?? []).map((schema) =>
-            schema instanceof AutoStruct ? schema.node : ctx.resolveType(schema),
-          ),
+          (generateEntry ? [] : (argSchemas ?? []).map((schema) => ctx.resolveType(schema))),
         argSchemas,
         params: ast.params,
         returnType,

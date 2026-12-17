@@ -1,5 +1,5 @@
 import type * as tinyest from 'tinyest';
-import { copyOf } from '../../tgsl/gen/copy.ts';
+import { copyOf, isCopy } from '../../tgsl/gen/copy.ts';
 import { typeName } from '../../tgsl/gen/typeName.ts';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
@@ -210,6 +210,20 @@ export function knownValue(value: Value): { value: unknown } | undefined {
     return { value: literalValue(value) };
   }
   return undefined;
+}
+
+/** A value known at generation time that no WGSL type fits (`'abc'`, `Math.sin`, `undefined`) */
+export function isUntyped(value: Value): boolean {
+  if (!isBox(value) || isCopy(value)) {
+    return false;
+  }
+  const known = knownValue(value);
+  return (
+    known === undefined ||
+    (typeof known.value !== 'number' &&
+      typeof known.value !== 'boolean' &&
+      (typeof known.value !== 'object' || known.value === null))
+  );
 }
 
 // An f32 literal can retain its original double. Round it when it is read as a value.

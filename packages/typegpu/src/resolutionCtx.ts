@@ -84,12 +84,6 @@ export interface MemoEntry<T = ResolvedNode> {
 
 class ItemStateStackImpl implements ItemStateStack {
   readonly #stack: StackLayer[] = [];
-  #itemDepth = 0;
-
-  get itemDepth(): number {
-    return this.#itemDepth;
-  }
-
   get topItem(): ItemLayer {
     const state = this.#stack[this.#stack.length - 1];
     if (!state || state.type !== 'item') {
@@ -99,7 +93,6 @@ class ItemStateStackImpl implements ItemStateStack {
   }
 
   pushItem() {
-    this.#itemDepth++;
     this.#stack.push({ type: 'item', usedSlots: new Set() });
   }
 
@@ -114,11 +107,7 @@ class ItemStateStackImpl implements ItemStateStack {
     if (!layer || (type && layer.type !== type)) {
       throw new Error(`Internal error, expected a ${type} layer to be on top.`);
     }
-    const popped = this.#stack.pop();
-    if (type === 'item') {
-      this.#itemDepth--;
-    }
-    return popped;
+    return this.#stack.pop();
   }
 
   readSlot<T>(slot: TgpuSlot<T>, track = true, at?: ItemLayer): T | undefined {

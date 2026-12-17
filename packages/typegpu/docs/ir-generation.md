@@ -123,7 +123,3 @@ The table is in code in `core/resolve/effects.ts`. Recursion is detected on item
 ## Targets
 
 A target is a `Target` (`wgsir/flatten/shared.ts`): a language key and `flatten(module, state)`. Nothing subclasses the generator. A target that needs lowering passes (GLSL: entry-point inputs and outputs as globals, texture-sampler pairing) runs them inside `flatten`, as copy-on-write rewrites (`mapChildren`) of the module, and then `flattenWith(itsPrinter, lowered, state)`. Generation reads the language only through `targetLanguageSlot`. `tgpu.resolve` takes `unstable_target`. Roots and linkers take the same option once the `resolution` package has ported them, and `@typegpu/gl`'s `glLinkOptions()` returns `{ unstable_target: glslTarget() }`. The name `main` is reserved in GLSL output: `glslTarget(stage)` prints that stage's entry function as `main`, and any other function called `main` gets a suffix (`main_1`). `glslTarget()` without a stage leaves entry functions and their input and output variables out. `glslProgramTarget()` also reports the program's vertex inputs with their locations (`vertexInputs`), which `@typegpu/gl` checks against `MAX_VERTEX_ATTRIBS`.
-
-## Not ported yet
-
-Every path that isn't on the IR yet throws `NotPortedError` naming its work package, e.g. `Not ported to the IR yet [gen-raw]: tgpu.resolve templates`.

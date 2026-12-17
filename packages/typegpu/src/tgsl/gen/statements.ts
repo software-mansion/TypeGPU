@@ -9,7 +9,7 @@ import { stringifyNode } from '../../shared/tseynit.ts';
 import { getOwnSnippet } from '../../types.ts';
 import { convert } from './calls.ts';
 import { isCopy } from './copy.ts';
-import { RefOperator } from '../../data/ref.ts';
+import { RefOperator } from './ref.ts';
 import { RawDeclaration } from '../../core/resolve/rawSource.ts';
 import {
   argumentType,
@@ -708,23 +708,6 @@ export function ifStatement(g: Generator, node: tinyest.If, out: ir.StmtNode[]):
   ]);
 }
 
-/**
- * Loops that aren't unrolled reset the unrolling depth: `break` and `continue` in their body
- * belong to them.
- */
-export function inLoop<T>(scope: FnScope, body: () => T): T {
-  const unrolling = scope.unrolling;
-  const switchDepth = scope.switchDepth;
-  scope.switchDepth = 0;
-  scope.unrolling = 0;
-  try {
-    return body();
-  } finally {
-    scope.unrolling = unrolling;
-    scope.switchDepth = switchDepth;
-  }
-}
-
 /** The single statement a `for` header slot holds, `undefined` for an empty slot */
 function headerStatement(
   g: Generator,
@@ -755,18 +738,15 @@ export function forStatement(g: Generator, node: tinyest.For, out: ir.StmtNode[]
         ? undefined
         : g.withoutHoisting(() => g.typedExpression(conditionNode, ir.bool));
     const step = headerStatement(g, updateNode, 'update');
-    const block = inLoop(scope, () => g.block(asBlock(body)));
-    out.push([ir.forKind, init, condition, step, block]);
+    out.push([ir.forKind, init, condition, step, g.loopBody(body)]);
   } finally {
     scope.popBlock();
   }
 }
 
 export function whileStatement(g: Generator, node: tinyest.While, out: ir.StmtNode[]): void {
-  const scope = fnScope(g);
   const condition = g.withoutHoisting(() => g.typedExpression(node[1], ir.bool));
-  const block = inLoop(scope, () => g.block(asBlock(node[2])));
-  out.push([ir.whileKind, condition, block]);
+  out.push([ir.whileKind, condition, g.loopBody(node[2])]);
 }
 
 export function continueStatement(g: Generator, _node: tinyest.Continue, out: ir.StmtNode[]): void {

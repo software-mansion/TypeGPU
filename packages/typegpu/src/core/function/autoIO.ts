@@ -1,3 +1,4 @@
+import { entryFunction } from '../../tgsl/gen/entry.ts';
 import { builtin, type OmitBuiltins } from '../../builtin.ts';
 import { AutoStruct } from '../../data/autoStruct.ts';
 import type * as ir from '../../wgsir/index.ts';
@@ -86,7 +87,7 @@ export class AutoFragmentFn implements SelfResolvable {
     if (!getName(impl)) {
       setName(impl, 'fragmentFn');
     }
-    this.#core = createFnCore(impl, 'fragment');
+    this.#core = createFnCore(impl, 'fragment', undefined, undefined, entryFunction);
     this.autoIn = new AutoStruct(
       { ...builtinFragmentIn, ...varyings },
       undefined,
@@ -137,7 +138,7 @@ export class AutoVertexFn implements SelfResolvable {
     if (!getName(impl)) {
       setName(impl, 'vertexFn');
     }
-    this.#core = createFnCore(impl, 'vertex');
+    this.#core = createFnCore(impl, 'vertex', undefined, undefined, entryFunction);
     this.autoIn = new AutoStruct({ ...builtinVertexIn, ...attribs }, undefined);
     setName(this.autoIn, 'VertexIn');
     this.autoOut = new AutoStruct(

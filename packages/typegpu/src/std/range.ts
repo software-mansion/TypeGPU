@@ -1,4 +1,7 @@
 import { comptime } from '../core/function/comptime.ts';
+import { $forOf } from '../tgsl/gen/hooks.ts';
+import { rangeLoop } from '../tgsl/gen/rangeLoop.ts';
+import type { ForOfHook } from '../tgsl/forOfUtils.ts';
 
 export interface TgpuRange extends Array<number> {
   start: number;
@@ -42,6 +45,10 @@ export const range = /* @__PURE__ */ comptime<
   result.start = start;
   result.end = end;
   result.step = step;
+  // A `for...of` loop over the range in a shader is a counted loop
+  const loop: ForOfHook = (g, scope, name, body, out) =>
+    rangeLoop(result, g, scope, name, body, out);
+  Object.defineProperty(result, $forOf, { value: loop });
 
   if (Math.sign(step) !== Math.sign(end - start)) {
     return result;

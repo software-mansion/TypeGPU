@@ -133,7 +133,6 @@ export type StackLayer = ItemLayer | SlotBindingLayer;
 
 /** Slot bindings and the slots each item being generated has read (they become its memo key). */
 export interface ItemStateStack {
-  readonly itemDepth: number;
   readonly topItem: ItemLayer;
 
   pushItem(): void;

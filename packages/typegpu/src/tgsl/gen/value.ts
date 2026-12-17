@@ -49,33 +49,3 @@ export function box<T>(value: T): Box<T> {
 }
 
 export const undefinedBox: Box<undefined> = new Box(undefined);
-
-/**
- * The work packages that port the rest of the generator. Every path that isn't ported yet throws
- * `NotPortedError` naming its package (see `docs/ir-generation.md` and `WORKPACKAGES.md` in the
- * run's report folder).
- */
-export type WorkPackage =
-  | 'gen-expr'
-  | 'gen-stmt'
-  | 'gen-fn'
-  | 'gen-raw'
-  | 'resources'
-  | 'resolution'
-  | 'std'
-  | 'gl'
-  | 'packages';
-
-export class NotPortedError extends Error {
-  readonly workPackage: WorkPackage;
-
-  constructor(workPackage: WorkPackage, what: string) {
-    super(`Not ported to the IR yet [${workPackage}]: ${what}`);
-    this.workPackage = workPackage;
-    this.name = 'NotPortedError';
-  }
-}
-
-export function notPorted(workPackage: WorkPackage, what: string): never {
-  throw new NotPortedError(workPackage, what);
-}

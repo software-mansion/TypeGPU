@@ -3,6 +3,9 @@ import { setName } from '../../shared/meta.ts';
 import type { ComptimeValue, DualFn, WithComptimeValue, WithOwnSnippet } from '../../types.ts';
 import { knownValue } from '../function/callArguments.ts';
 import { box, type Value } from '../../tgsl/gen/value.ts';
+import { $forOf, $forOfCall, $writesArgument } from '../../tgsl/gen/hooks.ts';
+import { unrollCall, unrolled } from '../../tgsl/gen/unroll.ts';
+import type { ForOfHook } from '../../tgsl/forOfUtils.ts';
 
 /**
  * The result of calling `tgpu.unroll(...)` in a shader: a box of this tells a `for...of` loop to
@@ -23,6 +26,11 @@ export class UnrollableIterable implements WithOwnSnippet, WithComptimeValue {
   [$comptimeValueOf](): ComptimeValue {
     const known = knownValue(this.iterable);
     return known ? { comptime: true, value: known.value } : { comptime: false };
+  }
+
+  /** A `for...of` loop over it is unrolled (`tgsl/gen/unroll.ts`) */
+  [$forOf](...[g, scope, name, body, out, source]: Parameters<ForOfHook>): void {
+    unrolled(g, scope, name, this.iterable, source, body, out);
   }
 }
 
@@ -90,6 +98,10 @@ export const unroll = (() => {
   setName(impl, 'unroll');
   impl.toString = () => 'unroll';
   impl[$internal] = true;
+  const hooks = impl as typeof impl & { [$forOfCall]: unknown; [$writesArgument]: true };
+  hooks[$forOfCall] = unrollCall;
+  // The unrolled iterations index the iterable, so its local stays in memory
+  hooks[$writesArgument] = true;
   impl[$gpuCallable] = (_ctx, args) => {
     const [value] = args;
     if (!value || args.length !== 1) {

@@ -21,6 +21,7 @@ import {
   convertNode,
   diagnosticType,
   warnConversions,
+  isUntyped,
   knownValue,
   MissingCpuImplError,
   type TypedCallee,
@@ -218,21 +219,6 @@ function isVoid(value: Value): boolean {
 function unknownOperand(side: 'Left' | 'Right', source: tinyest.Expression, op: string): never {
   throw new WgslTypeError(
     `${side}-hand side '${stringifyNode(source)}' of '${op}' is of unknown type.`,
-  );
-}
-
-/** A value known at generation time that no WGSL type fits (`'abc'`, `Math.sin`, `undefined`) */
-/** A JavaScript value known at generation time that has no shader type (a function, a string) */
-export function isUntyped(value: Value): boolean {
-  if (!isBox(value) || isCopy(value)) {
-    return false;
-  }
-  const known = knownValue(value);
-  return (
-    known === undefined ||
-    (typeof known.value !== 'number' &&
-      typeof known.value !== 'boolean' &&
-      (typeof known.value !== 'object' || known.value === null))
   );
 }
 

@@ -4,7 +4,7 @@ import { MatrixColumnsAccess } from '../data/matrixColumnsAccess.ts';
 import { isMatInstance, isVecInstance } from '../data/wgslTypes.ts';
 import { argumentType, convertNode, knownValue } from '../core/function/callArguments.ts';
 import { getOwnSnippet, type ResolutionCtx } from '../types.ts';
-import { RefOperator } from '../data/ref.ts';
+import { RefOperator } from './gen/ref.ts';
 import { accessProp, deref, knownComponent } from './accessProp.ts';
 import { Copy, copyMember } from './gen/copy.ts';
 import { originOf } from './gen/facts.ts';

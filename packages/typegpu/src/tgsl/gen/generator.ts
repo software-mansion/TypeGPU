@@ -6,7 +6,8 @@ import * as typing from '../../wgsir/typing.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import { WgslTypeError } from '../../errors.ts';
 import type { ResolutionCtx } from '../../types.ts';
-import { type Value, notPorted } from './value.ts';
+import type { Value } from './value.ts';
+import { assertExhaustive } from '../../shared/utilityTypes.ts';
 import { mayHaveSideEffects } from './sideEffects.ts';
 import * as expr from './expressions.ts';
 import * as calls from './calls.ts';
@@ -168,7 +169,7 @@ export class Generator {
       case NODE.postUpdate:
         return stmt.assignmentValue(this, node);
       default:
-        return notPorted('gen-expr', `expression kind ${(node as readonly unknown[])[0]}`);
+        return assertExhaustive(node, 'Generator#expression');
     }
   }
 
@@ -374,6 +375,23 @@ export class Generator {
         return;
       default:
         stmt.expressionStatement(this, node, out);
+    }
+  }
+
+  /**
+   * The body of a loop that isn't unrolled. It resets the unrolling depth: `break` and `continue`
+   * in it belong to this loop.
+   */
+  loopBody(body: tinyest.Statement): ir.BlockNode {
+    const scope = stmt.fnScope(this);
+    const { unrolling, switchDepth } = scope;
+    scope.switchDepth = 0;
+    scope.unrolling = 0;
+    try {
+      return this.block(stmt.asBlock(body));
+    } finally {
+      scope.unrolling = unrolling;
+      scope.switchDepth = switchDepth;
     }
   }
 

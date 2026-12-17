@@ -5,7 +5,7 @@ export { makeResolvable } from './tgsl/makeResolvable.ts';
 export { makeDereferenceable } from './tgsl/makeDereferenceable.ts';
 export { UnknownData, unptr } from './data/dataTypes.ts';
 export { getName, setName } from './shared/meta.ts';
-export { Box, box, isBox, NotPortedError } from './tgsl/gen/value.ts';
+export { Box, box, isBox } from './tgsl/gen/value.ts';
 export { Generator } from './tgsl/gen/generator.ts';
 export { recordDirectives, recordReturnsVoid } from './core/resolve/link.ts';
 export { INTERNAL_setModuleHook } from './core/resolve/moduleHook.ts';
@@ -51,7 +51,7 @@ export type { ResolutionCtx, FunctionArgument } from './types.ts';
 export type { Snippet, ResolvedSnippet, Origin } from './data/snippet.ts';
 export type { AutoStruct } from './data/autoStruct.ts';
 
-export type { Value, WorkPackage } from './tgsl/gen/value.ts';
+export type { Value } from './tgsl/gen/value.ts';
 export type {
   Target,
   Printer,

@@ -1,5 +1,7 @@
 import * as ir from '../../wgsir/index.ts';
 import type { Origin } from '../../data/snippet.ts';
+import type * as tinyest from 'tinyest';
+import type { Generator } from './generator.ts';
 import type { Value } from './value.ts';
 
 /**
@@ -123,6 +125,11 @@ export class FnScope {
 
   recordedOrigin(decl: ir.ValueDecl | ir.RawExprNode): Origin | undefined {
     return this.#origins.get(decl);
+  }
+
+  /** The value of `return <node>` when the function builds it itself (an entry's automatic output) */
+  autoReturn(_g: Generator, _node: tinyest.Expression): ir.ExprNode | undefined {
+    return undefined;
   }
 }
 
