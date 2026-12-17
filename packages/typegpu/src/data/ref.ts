@@ -48,7 +48,7 @@ export const _ref = (() => {
   impl.toString = () => 'ref';
   impl[$internal] = true;
   impl[$gpuCallable] = (ctx, [value]) => {
-    if (value === undefined || isBox(value)) {
+    if (value === undefined || isBox(value) || value[1] === ir.voidType) {
       throw new WgslTypeError(
         `d.ref(${value ? ctx.gen.describe(value) : ''}) is illegal, cannot determine the WGSL type of '${value ? ctx.gen.describe(value) : 'undefined'}'.`,
       );

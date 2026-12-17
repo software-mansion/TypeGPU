@@ -104,6 +104,10 @@ const addressSpaceOrigins: Record<string, Origin> = {
   immediate: 'immediate',
 };
 
+function isConstantOrigin(origin: Origin): boolean {
+  return origin === 'constant' || origin === 'constant-immutable-def';
+}
+
 /**
  * Where a value comes from, derived from its node: globals by address space, parameters,
  * members, indexing and single-component swizzles from what they access. Locals answer what was
@@ -112,10 +116,12 @@ const addressSpaceOrigins: Record<string, Origin> = {
 export function originOf(scope: FnScope | undefined, node: ir.ExprNode): Origin {
   switch (node[0]) {
     case ir.literalKind:
-    case ir.globalConstKind:
     case ir.constKind:
     case ir.overrideKind:
       return 'constant';
+    case ir.globalConstKind:
+      // `tgpu.const` values are frozen in JavaScript too
+      return 'constant-immutable-def';
     case ir.globalVarKind: {
       const space = node[5];
       if (space === 'storage') {
@@ -134,10 +140,28 @@ export function originOf(scope: FnScope | undefined, node: ir.ExprNode): Origin 
     case ir.varKind:
       return scope?.recordedOrigin(node) ?? (node[0] === ir.varKind ? 'function' : 'runtime');
     case ir.memberKind:
-    case ir.indexKind:
       return originOf(scope, node[2]);
+    case ir.indexKind: {
+      const origin = originOf(scope, node[2]);
+      if (isConstantOrigin(originOf(scope, node[3]))) {
+        return origin;
+      }
+      // WGSL doesn't treat a constant indexed with a runtime index as a constant anymore
+      return origin === 'constant-immutable-def'
+        ? 'runtime-immutable-def'
+        : origin === 'constant'
+          ? 'runtime'
+          : origin;
+    }
     case ir.swizzleKind:
       return node[3].length === 1 ? originOf(scope, node[2]) : 'runtime';
+    case ir.unaryKind:
+      // A pointer and what it points to come from the same place
+      return node[2] === '*' || node[2] === '&' ? originOf(scope, node[3]) : 'runtime';
+    case ir.constructKind:
+      return node[2].every((arg) => isConstantOrigin(originOf(scope, arg)))
+        ? 'constant'
+        : 'runtime';
     default:
       return 'runtime';
   }

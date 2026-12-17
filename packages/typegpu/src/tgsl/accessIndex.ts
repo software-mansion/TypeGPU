@@ -83,12 +83,6 @@ export function accessIndex(ctx: ResolutionCtx, target: Value, index: Value): Va
   const node = type === target[1] ? target : deref(target);
 
   if (typing.isArray(type)) {
-    if (node[0] === ir.constructKind && typeof knownIndex === 'number') {
-      const element = node[2][knownIndex];
-      if (element !== undefined) {
-        return element;
-      }
-    }
     return [ir.indexKind, type[1], node, indexNode(ctx, index)];
   }
 
