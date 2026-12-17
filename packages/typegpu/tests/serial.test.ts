@@ -256,7 +256,7 @@ describe('resource snapshot protocol', () => {
     expect(restoredAccessor.schema).toBe(d.vec3f);
     expect(restoredAccessor.defaultValue).toEqual(d.vec3f(1, 2, 3));
 
-    const constant = tgpu['~unstable'].const(d.arrayOf(d.f32, 3), [1, 2, 3]);
+    const constant = tgpu.const(d.arrayOf(d.f32, 3), [1, 2, 3]);
     const restoredConst = roundTrip(constant, root);
     expect(restoredConst.resourceType).toBe('const');
     expect(restoredConst.$).toEqual([1, 2, 3]);
