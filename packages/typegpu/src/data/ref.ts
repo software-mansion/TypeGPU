@@ -82,7 +82,14 @@ export const _ref = (() => {
       );
     }
 
-    if (isConstantReference(value)) {
+    const type = value[1];
+    if (typing.isPtr(type)) {
+      // A pointer used as its pointee (e.g. a pointer parameter) is already a reference
+      return value;
+    }
+
+    const constant = constantRoot(value);
+    if (constant === 'global' || (constant === 'local' && !typing.isScalar(type))) {
       throw new WgslTypeError(
         `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a constant.
 -----
@@ -91,14 +98,8 @@ export const _ref = (() => {
       );
     }
 
-    const type = value[1];
-    if (typing.isPtr(type)) {
-      // A pointer used as its pointee (e.g. a pointer parameter) is already a reference
-      return value;
-    }
-
     const ptrType = pointerTypeFromOrigin(origin, type);
-    if (ptrType && typing.isScalar(type) && isReference(value)) {
+    if (typing.isScalar(type) && (constant === 'local' || (ptrType && isReference(value)))) {
       throw new WgslTypeError(
         `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a scalar value.
 -----
@@ -193,19 +194,21 @@ function isReference(node: ir.ExprNode): boolean {
 }
 
 /** Whether `node` names a constant (`const`, a module-scope constant) or a part of one */
-function isConstantReference(node: ir.ExprNode): boolean {
+/** Whether `node` is (a part of) an immutable declaration, a global or a local one */
+function constantRoot(node: ir.ExprNode): 'global' | 'local' | undefined {
   switch (node[0]) {
     case ir.memberKind:
     case ir.indexKind:
     case ir.swizzleKind:
-      return isConstantReference(node[2]);
+      return constantRoot(node[2]);
     case ir.letKind:
     case ir.constKind:
+      return 'local';
     case ir.globalConstKind:
     case ir.overrideKind:
-      return true;
+      return 'global';
     default:
-      return false;
+      return undefined;
   }
 }
 
