@@ -1,7 +1,7 @@
 import { getName } from '../../shared/meta.ts';
 import { resolveModule, type ResolutionResult } from '../../resolutionCtx.ts';
 import { $internal, $resolve, $soul } from '../../shared/symbols.ts';
-import { isBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
+import { isBindGroupLayout } from '../bindGroup/typeGuards.ts';
 import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
 import { rawTemplate } from '../../tgsl/gen/raw.ts';

@@ -285,13 +285,7 @@ export function INTERNAL_restoreBindGroup(
   return new TgpuBindGroupImpl(ctx.getRoot(soul.device), soul.layout, {}, soul.raw);
 }
 
-export function isBindGroupLayout(value: unknown): value is TgpuBindGroupLayout {
-  return !!value && (value as TgpuBindGroupLayout).resourceType === 'bind-group-layout';
-}
-
-export function isBindGroup(value: unknown): value is TgpuBindGroup {
-  return !!value && (value as TgpuBindGroup).resourceType === 'bind-group';
-}
+export { isBindGroup, isBindGroupLayout } from './core/bindGroup/typeGuards.ts';
 
 /**
  * @category Errors
