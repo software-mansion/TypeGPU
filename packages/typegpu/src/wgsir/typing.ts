@@ -26,8 +26,6 @@ import {
   mat4x4Kind,
   ptrKind,
   structKind,
-  texture1dKind,
-  textureStorage3dKind,
   u32,
   unknownType,
   vec2Kind,
@@ -376,26 +374,6 @@ export function conversion(
     return auto;
   }
   return implicitConversion(src, dest, srcImplicitPtr);
-}
-
-/**
- * The loose rule of the old generator: arrays, pointers, atomics and textures of the same kind
- * convert into each other with rank 0, whatever their parameters. WGSL doesn't allow that. Three
- * places depend on it: `arrayLength`'s signature (a pointer in another address space), pointer
- * parameters given a pointer in another address space, and nested comptime arrays with no common
- * element type. Use it as a fallback where `conversion` says no, until those places are fixed.
- */
-export function legacyTagCompatible(src: TypeNode, dest: TypeNode): boolean {
-  if (typeof src !== 'object' || typeof dest !== 'object' || src[0] !== dest[0]) {
-    return false;
-  }
-  const kind = src[0];
-  return (
-    kind === arrayKind ||
-    kind === ptrKind ||
-    kind === atomicKind ||
-    (kind >= texture1dKind && kind <= textureStorage3dKind)
-  );
 }
 
 /** The result of `convertTo` and `bestConversion`. */
@@ -896,8 +874,8 @@ export function commonBasis(args: readonly TypeNode[], floating = false): Compon
 /**
  * A value constructor or conversion call `target(...args)`, following the WGSL overloads (zero
  * value, splat, component-wise, from columns, member-wise, element-wise, same-shape conversion).
- * Scalar casts keep their argument type, vectors among vector or matrix arguments keep theirs,
- * scalars convert to the component type.
+ * Single-argument conversions keep their argument type. Components of a composite
+ * constructor take the component type of the target.
  */
 export function constructorSignature(target: TypeNode, args: readonly TypeNode[]): Signature {
   const returnType = target;
@@ -924,10 +902,12 @@ export function constructorSignature(target: TypeNode, args: readonly TypeNode[]
   if (!isComposite(target) || !constructorArityValid(target, args)) {
     throw new SignatureError('no matching constructor overload');
   }
-  const scalar = primitiveOf(target);
-  const matrix = isMatrix(target);
+  const scalar = primitiveOf(target) as Component;
   return {
-    argTypes: args.map((arg) => (isVector(arg) || (matrix && isMatrix(arg)) ? arg : scalar)),
+    argTypes: args.map((arg) => {
+      if (args.length === 1 && isComposite(arg)) return arg;
+      return isVector(arg) ? vecOf(componentCount(arg), scalar) : scalar;
+    }),
     returnType,
   };
 }

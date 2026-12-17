@@ -4,10 +4,8 @@ import { $gpuCallable } from '../../shared/symbols.ts';
 import type { DualFn } from '../../types.ts';
 import { constructKind } from '../../wgsir/index.ts';
 import { constructorSignature } from '../../wgsir/typing.ts';
-import { callTyped, type Lowering } from './callArguments.ts';
+import { callTyped } from './callArguments.ts';
 import type { AnyFn } from './fnTypes.ts';
-
-const construct: Lowering = (_ctx, args, type) => [constructKind, type, args];
 
 export function callableSchema<T extends AnyFn>(options: {
   readonly name: string;
@@ -25,7 +23,7 @@ export function callableSchema<T extends AnyFn>(options: {
       {
         name,
         signature: (...types) => constructorSignature(type, types),
-        lower: construct,
+        lower: constructKind,
         cpu: normalImpl,
         ignoreImplicitCastWarning: true,
         sideEffects: false,
