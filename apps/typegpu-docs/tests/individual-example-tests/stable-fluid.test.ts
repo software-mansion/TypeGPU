@@ -48,7 +48,7 @@ describe('stable-fluid example', () => {
       }
 
       fn cellUv(cell: vec2u) -> vec2f {
-        return ((vec2f(cell) + 0.5f) / 512f);
+        return (vec2f(cell) + 0.5f) / 512f;
       }
 
       struct Params {
@@ -62,11 +62,11 @@ describe('stable-fluid example', () => {
 
       @group(0) @binding(0) var<uniform> params: Params;
 
+      @group(1) @binding(0) var velocity: texture_2d<f32>;
+
       fn clampCell(cell: vec2i) -> vec2i {
         return clamp(cell, vec2i(), vec2i(511));
       }
-
-      @group(1) @binding(0) var velocity: texture_2d<f32>;
 
       fn loadVelocity(cell: vec2i) -> vec2f {
         return textureLoad(velocity, clampCell(cell), 0).xy;
@@ -75,32 +75,32 @@ describe('stable-fluid example', () => {
       @group(0) @binding(1) var sampler_1: sampler;
 
       fn brushWeight(uv: vec2f) -> f32 {
-        let offset = ((uv - params.brushTo) / 0.0625f);
+        let offset = (uv - params.brushTo) / 0.0625f;
         let distanceSquared = dot(offset, offset);
-        let inside = ((params.brushDown == 1u) && (distanceSquared < 1f));
-        return select(0f, exp(-(distanceSquared)), inside);
+        let inside = params.brushDown == 1u && distanceSquared < 1f;
+        return select(0f, exp(-distanceSquared), inside);
       }
 
       @group(1) @binding(1) var velocityOut: texture_storage_2d<rgba16float, write>;
 
       @compute @workgroup_size(16, 16) fn advectVelocity(@builtin(global_invocation_id) gid: vec3u) {
-        if (((gid.x >= 512u) || (gid.y >= 512u))) {
+        if (gid.x >= 512u || gid.y >= 512u) {
           return;
         }
         let uv = cellUv(gid.xy);
-        let origin = (uv - ((params.dt * loadVelocity(vec2i(gid.xy))) / 512f));
+        let origin = uv - params.dt * loadVelocity(vec2i(gid.xy)) / 512f;
         let advected = textureSampleLevel(velocity, sampler_1, origin, 0).xy;
-        let stroke = ((params.brushTo - params.brushFrom) * 512f);
-        let flow = (advected + ((params.dt * brushWeight(uv)) * stroke));
-        let interior = (all((gid.xy > vec2u())) && all((gid.xy < vec2u(511))));
+        let stroke = (params.brushTo - params.brushFrom) * 512f;
+        let flow = advected + params.dt * brushWeight(uv) * stroke;
+        let interior = all(gid.xy > vec2u()) && all(gid.xy < vec2u(511));
         textureStore(velocityOut, gid.xy, vec4f(select(vec2f(), flow, interior), 0f, 1f));
       }
+
+      @group(1) @binding(0) var velocity: texture_2d<f32>;
 
       fn clampCell(cell: vec2i) -> vec2i {
         return clamp(cell, vec2i(), vec2i(511));
       }
-
-      @group(1) @binding(0) var velocity: texture_2d<f32>;
 
       fn loadVelocity(cell: vec2i) -> vec2f {
         return textureLoad(velocity, clampCell(cell), 0).xy;
@@ -120,21 +120,21 @@ describe('stable-fluid example', () => {
       @group(1) @binding(1) var velocityOut: texture_storage_2d<rgba16float, write>;
 
       @compute @workgroup_size(16, 16) fn diffuse(@builtin(global_invocation_id) gid: vec3u) {
-        if (((gid.x >= 512u) || (gid.y >= 512u))) {
+        if (gid.x >= 512u || gid.y >= 512u) {
           return;
         }
         let cell = vec2i(gid.xy);
         let center = loadVelocity(cell);
-        let neighbors = (((loadVelocity((cell + vec2i(-1, 0))) + loadVelocity((cell + vec2i(1, 0)))) + loadVelocity((cell + vec2i(0, -1)))) + loadVelocity((cell + vec2i(0, 1))));
-        let diffused = (center + (params.diffusion * (neighbors - (4f * center))));
+        let neighbors = loadVelocity(cell + vec2i(-1, 0)) + loadVelocity(cell + vec2i(1, 0)) + loadVelocity(cell + vec2i(0, -1)) + loadVelocity(cell + vec2i(0, 1));
+        let diffused = center + params.diffusion * (neighbors - 4f * center);
         textureStore(velocityOut, gid.xy, vec4f(diffused, 0f, 1f));
       }
+
+      @group(1) @binding(0) var velocity: texture_2d<f32>;
 
       fn clampCell(cell: vec2i) -> vec2i {
         return clamp(cell, vec2i(), vec2i(511));
       }
-
-      @group(1) @binding(0) var velocity: texture_2d<f32>;
 
       fn loadVelocity(cell: vec2i) -> vec2f {
         return textureLoad(velocity, clampCell(cell), 0).xy;
@@ -143,20 +143,20 @@ describe('stable-fluid example', () => {
       @group(0) @binding(0) var divergence: texture_storage_2d<r32float, read_write>;
 
       @compute @workgroup_size(16, 16) fn computeDivergence(@builtin(global_invocation_id) gid: vec3u) {
-        if (((gid.x >= 512u) || (gid.y >= 512u))) {
+        if (gid.x >= 512u || gid.y >= 512u) {
           return;
         }
         let cell = vec2i(gid.xy);
-        let horizontal = (loadVelocity((cell + vec2i(1, 0))).x - loadVelocity((cell + vec2i(-1, 0))).x);
-        let vertical = (loadVelocity((cell + vec2i(0, 1))).y - loadVelocity((cell + vec2i(0, -1))).y);
-        textureStore(divergence, cell, vec4f((0.5f * (horizontal + vertical))));
+        let horizontal = loadVelocity(cell + vec2i(1, 0)).x - loadVelocity(cell + vec2i(-1, 0)).x;
+        let vertical = loadVelocity(cell + vec2i(0, 1)).y - loadVelocity(cell + vec2i(0, -1)).y;
+        textureStore(divergence, cell, vec4f(0.5f * (horizontal + vertical)));
       }
+
+      @group(0) @binding(0) var pressure: texture_storage_2d<r32float, read_write>;
 
       fn clampCell(cell: vec2i) -> vec2i {
         return clamp(cell, vec2i(), vec2i(511));
       }
-
-      @group(0) @binding(0) var pressure: texture_storage_2d<r32float, read_write>;
 
       fn loadPressure(cell: vec2i) -> f32 {
         return textureLoad(pressure, clampCell(cell)).x;
@@ -165,20 +165,20 @@ describe('stable-fluid example', () => {
       @group(0) @binding(1) var divergence: texture_storage_2d<r32float, read_write>;
 
       @compute @workgroup_size(16, 16) fn relaxPressure(@builtin(global_invocation_id) gid: vec3u) {
-        if ((((gid.x * 2u) >= 512u) || (gid.y >= 512u))) {
+        if (gid.x * 2u >= 512u || gid.y >= 512u) {
           return;
         }
-        let cell = vec2i(vec2u(((gid.x * 2u) + ((gid.y + 0u) & 1u)), gid.y));
-        let neighbors = (((loadPressure((cell + vec2i(-1, 0))) + loadPressure((cell + vec2i(1, 0)))) + loadPressure((cell + vec2i(0, -1)))) + loadPressure((cell + vec2i(0, 1))));
+        let cell = vec2i(vec2u(gid.x * 2u + ((gid.y + 0u) & 1u), gid.y));
+        let neighbors = loadPressure(cell + vec2i(-1, 0)) + loadPressure(cell + vec2i(1, 0)) + loadPressure(cell + vec2i(0, -1)) + loadPressure(cell + vec2i(0, 1));
         let divergenceAtCell = textureLoad(divergence, cell).x;
-        textureStore(pressure, cell, vec4f(((neighbors - divergenceAtCell) / 4f)));
+        textureStore(pressure, cell, vec4f((neighbors - divergenceAtCell) / 4f));
       }
+
+      @group(0) @binding(0) var pressure: texture_storage_2d<r32float, read_write>;
 
       fn clampCell(cell: vec2i) -> vec2i {
         return clamp(cell, vec2i(), vec2i(511));
       }
-
-      @group(0) @binding(0) var pressure: texture_storage_2d<r32float, read_write>;
 
       fn loadPressure(cell: vec2i) -> f32 {
         return textureLoad(pressure, clampCell(cell)).x;
@@ -187,20 +187,20 @@ describe('stable-fluid example', () => {
       @group(0) @binding(1) var divergence: texture_storage_2d<r32float, read_write>;
 
       @compute @workgroup_size(16, 16) fn relaxPressure(@builtin(global_invocation_id) gid: vec3u) {
-        if ((((gid.x * 2u) >= 512u) || (gid.y >= 512u))) {
+        if (gid.x * 2u >= 512u || gid.y >= 512u) {
           return;
         }
-        let cell = vec2i(vec2u(((gid.x * 2u) + ((gid.y + 1u) & 1u)), gid.y));
-        let neighbors = (((loadPressure((cell + vec2i(-1, 0))) + loadPressure((cell + vec2i(1, 0)))) + loadPressure((cell + vec2i(0, -1)))) + loadPressure((cell + vec2i(0, 1))));
+        let cell = vec2i(vec2u(gid.x * 2u + ((gid.y + 1u) & 1u), gid.y));
+        let neighbors = loadPressure(cell + vec2i(-1, 0)) + loadPressure(cell + vec2i(1, 0)) + loadPressure(cell + vec2i(0, -1)) + loadPressure(cell + vec2i(0, 1));
         let divergenceAtCell = textureLoad(divergence, cell).x;
-        textureStore(pressure, cell, vec4f(((neighbors - divergenceAtCell) / 4f)));
+        textureStore(pressure, cell, vec4f((neighbors - divergenceAtCell) / 4f));
       }
+
+      @group(0) @binding(0) var pressure: texture_storage_2d<r32float, read_write>;
 
       fn clampCell(cell: vec2i) -> vec2i {
         return clamp(cell, vec2i(), vec2i(511));
       }
-
-      @group(0) @binding(0) var pressure: texture_storage_2d<r32float, read_write>;
 
       fn loadPressure(cell: vec2i) -> f32 {
         return textureLoad(pressure, clampCell(cell)).x;
@@ -215,17 +215,17 @@ describe('stable-fluid example', () => {
       @group(1) @binding(1) var velocityOut: texture_storage_2d<rgba16float, write>;
 
       @compute @workgroup_size(16, 16) fn project(@builtin(global_invocation_id) gid: vec3u) {
-        if (((gid.x >= 512u) || (gid.y >= 512u))) {
+        if (gid.x >= 512u || gid.y >= 512u) {
           return;
         }
         let cell = vec2i(gid.xy);
-        let gradient = vec2f((loadPressure((cell + vec2i(1, 0))) - loadPressure((cell + vec2i(-1, 0)))), (loadPressure((cell + vec2i(0, 1))) - loadPressure((cell + vec2i(0, -1)))));
-        let projected = (loadVelocity(cell) - (0.5f * gradient));
+        let gradient = vec2f(loadPressure(cell + vec2i(1, 0)) - loadPressure(cell + vec2i(-1, 0)), loadPressure(cell + vec2i(0, 1)) - loadPressure(cell + vec2i(0, -1)));
+        let projected = loadVelocity(cell) - 0.5f * gradient;
         textureStore(velocityOut, gid.xy, vec4f(projected, 0f, 1f));
       }
 
       fn cellUv(cell: vec2u) -> vec2f {
-        return ((vec2f(cell) + 0.5f) / 512f);
+        return (vec2f(cell) + 0.5f) / 512f;
       }
 
       struct Params {
@@ -239,11 +239,11 @@ describe('stable-fluid example', () => {
 
       @group(0) @binding(0) var<uniform> params: Params;
 
+      @group(1) @binding(0) var velocity: texture_2d<f32>;
+
       fn clampCell(cell: vec2i) -> vec2i {
         return clamp(cell, vec2i(), vec2i(511));
       }
-
-      @group(1) @binding(0) var velocity: texture_2d<f32>;
 
       fn loadVelocity(cell: vec2i) -> vec2f {
         return textureLoad(velocity, clampCell(cell), 0).xy;
@@ -254,22 +254,22 @@ describe('stable-fluid example', () => {
       @group(0) @binding(1) var sampler_1: sampler;
 
       fn brushWeight(uv: vec2f) -> f32 {
-        let offset = ((uv - params.brushTo) / 0.0625f);
+        let offset = (uv - params.brushTo) / 0.0625f;
         let distanceSquared = dot(offset, offset);
-        let inside = ((params.brushDown == 1u) && (distanceSquared < 1f));
-        return select(0f, exp(-(distanceSquared)), inside);
+        let inside = params.brushDown == 1u && distanceSquared < 1f;
+        return select(0f, exp(-distanceSquared), inside);
       }
 
       @group(2) @binding(1) var inkOut: texture_storage_2d<rgba16float, write>;
 
       @compute @workgroup_size(16, 16) fn advectInk(@builtin(global_invocation_id) gid: vec3u) {
-        if (((gid.x >= 512u) || (gid.y >= 512u))) {
+        if (gid.x >= 512u || gid.y >= 512u) {
           return;
         }
         let uv = cellUv(gid.xy);
-        let origin = (uv - ((params.dt * loadVelocity(vec2i(gid.xy))) / 512f));
-        let ink_1 = (textureSampleLevel(ink, sampler_1, origin, 0).x * params.inkDecay);
-        let added = mix(ink_1, 1f, (0.05f * brushWeight(uv)));
+        let origin = uv - params.dt * loadVelocity(vec2i(gid.xy)) / 512f;
+        let ink_1 = textureSampleLevel(ink, sampler_1, origin, 0).x * params.inkDecay;
+        let added = mix(ink_1, 1f, 0.05f * brushWeight(uv));
         textureStore(inkOut, gid.xy, vec4f(added, 0f, 0f, 1f));
       }
 
@@ -307,22 +307,22 @@ describe('stable-fluid example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn shade(_arg_0: shade_Input) -> @location(0) vec4f {
-        if ((displayMode == 1u)) {
-          let flow = textureSampleLevel(velocity, sampler_1, _arg_0.uv, 0).xy;
-          return vec4f((((flow * vec2f(1, -1)) + 1f) * 0.5f), (length(flow) * 0.4f), 1f);
+      @fragment fn shade(input: shade_Input) -> @location(0) vec4f {
+        if (displayMode == 1u) {
+          let flow = textureSampleLevel(velocity, sampler_1, input.uv, 0).xy;
+          return vec4f((flow * vec2f(1, -1) + 1f) * 0.5f, length(flow) * 0.4f, 1f);
         }
-        if ((displayMode == 2u)) {
-          let density = sampleInk(_arg_0.uv);
-          return vec4f(density, (density * 0.8f), (density * 0.5f), 1f);
+        if (displayMode == 2u) {
+          let density = sampleInk(input.uv);
+          return vec4f(density, density * 0.8f, density * 0.5f, 1f);
         }
         let texel = vec2f(0.001953125, 0);
-        let slope = vec2f((sampleInk((_arg_0.uv + texel)) - sampleInk((_arg_0.uv - texel))), (sampleInk((_arg_0.uv + texel.yx)) - sampleInk((_arg_0.uv - texel.yx))));
-        let normal = normalize(vec3f((slope * -8f), 1f));
-        let color = vec3f(sampleBackground((_arg_0.uv - (normal.xy * 0.09f))).r, sampleBackground((_arg_0.uv - (normal.xy * 0.1f))).g, sampleBackground((_arg_0.uv - (normal.xy * 0.11f))).b);
+        let slope = vec2f(sampleInk(input.uv + texel) - sampleInk(input.uv - texel), sampleInk(input.uv + texel.yx) - sampleInk(input.uv - texel.yx));
+        let normal = normalize(vec3f(slope * -8f, 1f));
+        let color = vec3f(sampleBackground(input.uv - normal.xy * 0.09f).r, sampleBackground(input.uv - normal.xy * 0.1f).g, sampleBackground(input.uv - normal.xy * 0.11f).b);
         let halfway = vec3f(-0.17047123610973358, -0.2557068467140198, 0.9516057968139648);
-        let specular = (pow(max(dot(normal, halfway), 0f), 80f) * 0.6f);
-        return vec4f((color + specular), 1f);
+        let specular = pow(max(dot(normal, halfway), 0f), 80f) * 0.6f;
+        return vec4f(color + specular, 1f);
       }"
     `);
   });

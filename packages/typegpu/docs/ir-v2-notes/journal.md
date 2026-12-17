@@ -243,3 +243,58 @@ Both merged. Seven of ten packages are in (`gen-expr`, `gl`, `packages` are runn
 - **Hurdle: it does not merge.** The fix branch was cut before the parser and before the port. Meanwhile the parser changed the same two files and seven packages were written against the old typing API. The merge has 18 conflict hunks in three files and changes the meaning of `constructorSignature` under the generator. A separate task integrates it.
 - This is the cost of starting the port while a review of its foundation was still being fixed. The review took one task, the fixes two, the integration a fourth. Reviewing the foundation before the port was right. Starting the port before the fixes landed saved hours of wall time and costs one integration task. With a slower port it would have cost more.
 - What an eager validator would have caught earlier: a test helper of the flattener built `let` declarations of abstract type, which is not valid WGSL. The first validator did not look at types.
+
+## The equivalence tool gets named rules
+
+Merged (`reports/equiv-canon.md`). The checker now reports a strict and a canonical result side by side. Each canonical rule has a name, a WGSL section, a positive and a negative test and a mutation check. A per-file verdict exists for the snapshot rule.
+
+- On a capture of `ir-v2` at `501d2badf` against the baseline: 1,751 entries pass strictly, 2,027 with the rules. 104 of 223 test files are clean. 815 entries are missing, of which 777 are the GL and Three suites that do not load yet.
+- The rules settle 307 of the parser task's 457 differences without assumptions, and all 457 if nearest-even rounding of decimal literals is assumed. WGSL leaves that rounding to the implementation, so the default gate does not assume it.
+- Strict mode still catches all 9,320 mutations. With all rules on, 9,315. The five others delete an empty statement, which is what one rule accepts.
+- What remains different is now a list with causes: 435 module entries. The largest groups are a changed return of a test helper (171), literal types (104), and value statements that used to be invalid and are now phony assignments (62).
+- **Six entries that Naga accepted before are rejected now.** Four are in `sideEffects.test.ts` (a function returning a pointer to a local, builtins without a value returned as values), one returns `120000000000` as `i32`, one enables `subgroups`, which Naga does not support. They go to the expression package or the fix wave.
+- One difference the tool flags as a definite change of evaluation order is the intended one: the old generator printed `Struct(firstImpure(), secondImpure())` for a literal written in the other key order and warned. The new one hoists `let second = secondImpure();` and keeps JavaScript's order.
+- Changes a user can see, to be listed in the report: vertex input member order follows destructuring order (the pipeline descriptor follows the shader), and catch-all binding numbers follow the new order of first use in four cases.
+- This tool should have had these rules from the start. The plan said "an equivalence check instead of byte equality" and five tasks each wrote their own classification script before one task put the rules into the tool.
+
+## The port is in, and what it left at the seams
+
+`gen-expr` and `packages` are merged. Nine of ten packages are finished, `gl` is still running (its work so far is already on `ir-v2` through the others' merges).
+
+`ir-v2` at `43d0cf4c1`, measured here: 3 type errors, all in tests. Unit suite: 4,410 passed, 529 failed, about 420 of them inline snapshots, 54 of them review-A cases that wait for the typing integration. No test file fails to load. At the contract commit it was 2,689 passed, 1,420 failed, 27 files not loading.
+
+- **`gen-expr`** (`reports/port-gen-expr.md`): every expression case builds nodes, the snippet code of expressions is deleted. 543 of 727 tests in its files pass. Its remaining failures are nearly all in other packages' files.
+- **`packages`** (`reports/port-gen-packages-REPORT.md`, per-example table in `port-gen-packages-EXAMPLES.md`): Three is on the IR linker and reads directives from records, 63 of 63 tests. Docs examples: 72 of 76 tests, 277 of 281 captured shaders keep their meaning, no new Naga rejection.
+- **A real defect in real shaders.** Four docs examples compute different numbers. `1.0 / gamma` with a named constant is now abstract-precision arithmetic rounded once, where the old generator computed in f32. The typed-call choke point concretized the result type and not the operation. The differences are in the eighth decimal. No unit test caught it, the first-difference triage hid it behind index suffixes, and the equivalence tool would have accepted it under a naive "numeric spelling" rule. It was found by reading the docs example comparison entry by entry.
+  - This is the strongest argument so far for the corpus of real shaders as the acceptance test, and against trusting a tool's summary line.
+- **Defects at the seams between packages.** Each package handed the defects it saw in another's files to its report. The list is `reports/fixwave-open.md`: return rules against expression origins, expected types leaking into declarations, bindings numbered for resources that were pruned, a copy in a conditional rejected, entry-point interface order.
+  - File ownership made ten parallel packages possible and made nobody responsible for these. v1 had the same shape of problem and found the seams through five review rounds. Here they were listed by the packages themselves on the day they finished, because every report had a "Blocked by another package" section.
+  - Two fix tasks take the list: F1 (GPT) numbers, conversions, std; F2 (Opus) functions, expressions, statements, bindings.
+
+## Review C1: functions, control flow, entry IO
+
+48 failing tests, merged (`reports/review-c1.md`). The old generator passes 21 of the 48 assertions and fails 27, so about half are regressions of the port and half are inherited. Naga rejects 16 of the new outputs, four of which the old generator got right. A differential fuzzer of 384 outputs found nothing. Every finding came from the reviewer reading the design.
+
+The three to fix first all come from decisions of this run:
+
+- **Hoisting (decision 11) had no rule for where a hoisted effect may go.** `while (Pair({b: tick(), a: 0}).b < 3)` hoists `tick()` in front of the loop and the loop never ends. A `for` condition hoists a read of the loop variable out of its scope. A later call is hoisted in front of an earlier read. The decision said "hoist into `let`s when key order differs". It needed: never across repeated or conditional evaluation, never past an earlier read, never out of scope, and reject where none of that is possible. The old generator reordered and warned, which was wrong once. The new rule was wrong in three more ways.
+- **A function boundary did not isolate the caller's context.** A default argument's temporary was declared in the caller and the memoized function kept reading names that exist only there. The caller's expected type leaked into a cold generation. Decision 6 listed effects and keys and missed implicit inputs that the walk carries in the context: the statement destination and the expected type. The first run had the same class of defect and found it by review too. The rule that would have caught it: a cached function must be identical whether generated cold or through any caller, checked as a property test.
+- **An explicit copy lost its marker** before a binding consumed it, and a ternary of a copy wrote through to the source.
+
+Also from the review: a process-wide set of builtin names in `tgsl/gen/facts.ts`, against "no state outside the context".
+
+A third fix task (F3, GPT) takes the F-numbered findings. F2 was told where the two lists overlap.
+
+## The GLSL target
+
+`gl` is merged (`reports/port-gen-gl.md`). All ten packages are in.
+
+- `@typegpu/gl` is a `Target`: four shared lowering passes under `wgsir/passes/` (a generic rewriter, entry-point IO, texture and sampler pairing, pointer removal; 681 lines together) and a GLSL printer on the shared flattening pass. No generator subclass. 189 tests pass, 14 files. None of the 13 files loaded at the start.
+- Checked with a real GLSL ES 3.00 compiler (ANGLE in a headless Chromium). The old corpus: 223 compile, 30 fail. The new: 246 compile, 23 fail. Every shader that compiled before still does. Naga cannot check this (its GLSL front end rejects `#version 300 es`).
+- A defect found by running a WGSL regression row through the GLSL target: an abstract array converted as a whole (`float b[2] = a;` over `int[2]`). Fixed.
+- **What the plan had wrong:**
+  - A copy-on-write pass must report its copies. The linker finds records by node identity and threw when a pass handed it copies.
+  - Raw WGSL under GLSL must be parsed, so the parser is in the GL bundle: about 6.2 kB brotli. "The parser is optional" holds for WGSL only.
+- **Size:** a GL app went from 77,370 to 97,388 B brotli on Rolldown. About half of the growth is the parser. The rest is a printer and passes replacing a subclass that reused the WGSL generator.
+- **Time:** resolve to GLSL ties with the old path within noise. The lowering is 3.6 ms of a 5.3 ms flatten for 300 functions, in several walks. Fusing three of them would save about 1.6 ms and was not done.
+- A JavaScript target started on a free slot, to test whether a second target reuses the first one's passes. WebAssembly is not planned in this run.

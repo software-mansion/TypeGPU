@@ -29,8 +29,7 @@ describe('implicit pointers in GLSL', () => {
       uniform Boid boid;
 
       vec3 foo() {
-        vec3 boidPos = boid.pos;
-        return boidPos;
+        return boid.pos;
       }"
     `);
   });
@@ -93,7 +92,7 @@ describe('implicit pointers in GLSL', () => {
       Boid boids[16];
 
       void bar(int index) {
-        int idx = (firstIndex() + index);
+        int idx = firstIndex() + index;
         boids[idx].pos.x += 1.0;
         boids[idx].pos.y += 1.0;
       }
@@ -135,8 +134,7 @@ describe('implicit pointers in GLSL', () => {
       Cluster clusters[2];
 
       void bar(int index) {
-        int idx = index;
-        clusters[idx].boids[1].pos.x = 1.0;
+        clusters[index].boids[1].pos.x = 1.0;
       }
 
       void main() {
@@ -169,8 +167,7 @@ describe('implicit pointers in GLSL', () => {
       Boid boids[16];
 
       void bar(int index) {
-        int idx = index;
-        boids[idx].pos.x = 1.0;
+        boids[index].pos.x = 1.0;
       }
 
       void main() {
@@ -195,7 +192,7 @@ describe('implicit pointers in GLSL', () => {
       };
 
       float bar() {
-        Boid boid = Boid();
+        Boid boid = Boid(vec3(0), vec3(0));
         boid.pos.x = 1.0;
         return boid.pos.x;
       }"
@@ -228,9 +225,7 @@ describe('implicit pointers in GLSL', () => {
 
       void bar(int index) {
         int idx2 = 4;
-        int idx = index;
-        int idx_1 = idx2;
-        boids[idx][idx_1].pos.x = 1.0;
+        boids[index][idx2].pos.x = 1.0;
       }
 
       void main() {

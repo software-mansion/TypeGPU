@@ -28,7 +28,12 @@ function expand(parts: ir.RawParts, imports: ir.RootNode[], out: (string | ir.No
  * All caches are per invocation. Bindings and imported declarations are shared
  * by identity, while a snippet can mean different things in two lexical scopes.
  */
-export function lowerRaw(module: ir.Module, scope?: Scope): ir.Module {
+export function lowerRaw(
+  module: ir.Module,
+  scope?: Scope,
+  /** Receives the declaration each replaced one was made from (a target reporting to a linker) */
+  origins?: Map<ir.RootNode, ir.RootNode>,
+): ir.Module {
   const copies = new Map<ir.Node, ir.Node>();
   const globals = new Map<string, () => ir.RootNode>();
   const outer: Scope = {
@@ -95,6 +100,7 @@ export function lowerRaw(module: ir.Module, scope?: Scope): ir.Module {
     if (!roots.some((root) => root[0] === ir.fnKind)) {
       for (const dep of unit.imports.flatMap(declarations)) extra.add(dep);
     }
+    if (roots.length === 1) origins?.set(roots[0] as ir.RootNode, decl);
     return roots;
   }
 
@@ -231,6 +237,9 @@ export function lowerRaw(module: ir.Module, scope?: Scope): ir.Module {
   }
 
   const roots = module.roots.flatMap(declarations);
+  for (const [from, to] of origins ? copies : []) {
+    if (from !== to && ir.isRoot(from)) origins?.set(to as ir.RootNode, from);
+  }
   return {
     ...module,
     directives: [...directives.values()],

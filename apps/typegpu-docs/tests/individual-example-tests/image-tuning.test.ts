@@ -68,28 +68,28 @@ describe('image tuning example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(_arg_0: fragment_Input) -> @location(0) vec4f {
-        let color = textureSample(imageView, imageSampler, _arg_0.uv).rgb;
+      @fragment fn fragment(input: fragment_Input) -> @location(0) vec4f {
+        let color = textureSample(imageView, imageSampler, input.uv).rgb;
         let inputLuminance = dot(color, vec3f(0.29899999499320984, 0.5870000123977661, 0.11400000005960464));
-        let normColor = saturate(((color - lut.min) / (lut.max - lut.min)));
+        let normColor = saturate((color - lut.min) / (lut.max - lut.min));
         let lutColor = select(color, textureSampleLevel(currentLUTTexture, lutSampler, normColor, 0).rgb, bool(lut.enabled));
         let lutColorNormalized = saturate(lutColor);
-        let exposureBiased = (adjustments.exposure * 0.25f);
-        let exposureColor = clamp((lutColorNormalized * pow(2f, exposureBiased)), vec3f(), vec3f(2));
-        let exposureLuminance = clamp((inputLuminance * pow(2f, exposureBiased)), 0f, 2f);
-        let contrastColor = (((exposureColor - 0.5f) * adjustments.contrast) + 0.5f);
-        let contrastLuminance = (((exposureLuminance - 0.5f) * adjustments.contrast) + 0.5f);
+        let exposureBiased = adjustments.exposure * 0.25f;
+        let exposureColor = clamp(lutColorNormalized * pow(2f, exposureBiased), vec3f(), vec3f(2));
+        let exposureLuminance = clamp(inputLuminance * pow(2f, exposureBiased), 0f, 2f);
+        let contrastColor = (exposureColor - 0.5f) * adjustments.contrast + 0.5f;
+        let contrastLuminance = (exposureLuminance - 0.5f) * adjustments.contrast + 0.5f;
         let contrastColorLuminance = dot(contrastColor, vec3f(0.29899999499320984, 0.5870000123977661, 0.11400000005960464));
-        let highlightShift = (adjustments.highlights - 1f);
-        let highlightBiased = select((highlightShift * 0.25f), highlightShift, (adjustments.highlights >= 1f));
-        let highlightFactor = (1f + ((highlightBiased * 0.5f) * contrastColorLuminance));
+        let highlightShift = adjustments.highlights - 1f;
+        let highlightBiased = select(highlightShift * 0.25f, highlightShift, adjustments.highlights >= 1f);
+        let highlightFactor = 1f + highlightBiased * 0.5f * contrastColorLuminance;
         let highlightWeight = smoothstep(0.5f, 1f, contrastColorLuminance);
-        let highlightLuminanceAdjust = (contrastLuminance * highlightFactor);
+        let highlightLuminanceAdjust = contrastLuminance * highlightFactor;
         let highlightLuminance = mix(contrastLuminance, saturate(highlightLuminanceAdjust), highlightWeight);
-        let highlightColor = mix(contrastColor, saturate((contrastColor * highlightFactor)), highlightWeight);
-        let shadowWeight = (1f - contrastColorLuminance);
-        let shadowAdjust = pow(highlightColor, vec3f((1f / adjustments.shadows)));
-        let shadowLuminanceAdjust = pow(highlightLuminance, (1f / adjustments.shadows));
+        let highlightColor = mix(contrastColor, saturate(contrastColor * highlightFactor), highlightWeight);
+        let shadowWeight = 1f - contrastColorLuminance;
+        let shadowAdjust = pow(highlightColor, vec3f(1f / adjustments.shadows));
+        let shadowLuminanceAdjust = pow(highlightLuminance, 1f / adjustments.shadows);
         let toneColor = mix(highlightColor, shadowAdjust, shadowWeight);
         let toneLuminance = mix(highlightLuminance, shadowLuminanceAdjust, shadowWeight);
         let finalToneColor = saturate(toneColor);

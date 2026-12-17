@@ -550,7 +550,8 @@ describe('code with side-effects', () => {
   test('creating ref of impure value', () => {
     expectSideEffects(() => {
       'use gpu';
-      return d.ref(impureVec());
+      // A reference made from a value has to be stored before it is returned
+      return d.ref(impureVec()).$;
     }).toEqual(true);
   });
 
