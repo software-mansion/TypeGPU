@@ -68,7 +68,6 @@ export type {
   Align,
   AnyVecInstance,
   AnyWgslData,
-  AnyWgslStruct,
   Atomic,
   atomicI32,
   atomicU32,
