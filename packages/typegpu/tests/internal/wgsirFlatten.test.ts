@@ -297,8 +297,9 @@ describe('WGSL printer', () => {
     const missing = Object.keys(LAYOUT)
       .map(Number)
       .filter((kind) => !reached.has(kind));
-    // `buffer` isn't WGSL yet, Naga doesn't implement `@diagnostic` on statements
-    expect(missing).toStrictEqual([ir.bufferKind, ir.attributedStmtKind]);
+    // `unknownType` only exists during generation, `buffer` isn't WGSL yet,
+    // Naga doesn't implement `@diagnostic` on statements
+    expect(missing).toStrictEqual([ir.unknownType, ir.bufferKind, ir.attributedStmtKind]);
   });
 });
 
