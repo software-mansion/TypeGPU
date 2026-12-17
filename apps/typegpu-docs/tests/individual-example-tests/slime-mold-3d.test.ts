@@ -104,7 +104,7 @@ describe('slime mold 3d example', () => {
 
       @group(0) @binding(2) var<storage, read_write> item_1: array<Agent, 800000>;
 
-      fn wrappedCallback(x: u32, item_2: u32, item_3: u32) {
+      fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
         randSeed(f32(x) / 8e+5f);
         let pos = randInUnitSphere() * 64f + vec3f(128);
         let center = vec3f(128);
@@ -227,9 +227,9 @@ describe('slime mold 3d example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragmentShader(input: fragmentShader_Input) -> @location(0) vec4f {
-        randSeed2(input.uv);
-        let ndc = vec2f(input.uv.x * 2f - 1f, 1f - input.uv.y * 2f);
+      @fragment fn fragmentShader(_arg_0: fragmentShader_Input) -> @location(0) vec4f {
+        randSeed2(_arg_0.uv);
+        let ndc = vec2f(_arg_0.uv.x * 2f - 1f, 1f - _arg_0.uv.y * 2f);
         let ndcNear = vec4f(ndc, -1f, 1f);
         let ndcFar = vec4f(ndc, 1f, 1f);
         let worldNear = cameraData.invViewProj * ndcNear;
