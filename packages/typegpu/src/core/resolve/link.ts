@@ -24,12 +24,12 @@ import {
   numberOnTable,
 } from './bindingTable.ts';
 import { bindingUseProbe, type FixedBindingConfig } from './bindingUse.ts';
-import { resolveRaw } from './externals.ts';
+import { renderRaw } from './externals.ts';
+import { rawSource } from './rawSource.ts';
 import {
   type Captured,
   type CaptureFrame,
   CaptureState,
-  isDirectiveCode,
   LinkRequest,
   type PendingDeclaration,
   stageOfCode,
@@ -48,6 +48,8 @@ export interface DeclarationRecord {
   readonly name: string | undefined;
   /** The declaration alone. Never contains directives (see `header`). */
   readonly code: string;
+  /** Leading raw directives for hosts installing records individually. Also included in `header`. */
+  readonly directives?: string;
   /**
    * The declarations its code references directly, and the ones its generation asked to include
    * without a reference (`tgpu['~unstable'].declare`, a name it asked a linker for)
@@ -119,7 +121,7 @@ export interface LinkDescription {
   readonly roots: readonly DeclarationRecord[];
   /** Declarations this request was the first to name, dependencies first */
   readonly fresh: readonly DeclarationRecord[];
-  /** The request's template with the linker's names substituted (empty without a template) */
+  /** The substituted template body. Leading directives are in the linker's header. */
   readonly tail: string;
   /** The layouts of the variables that `roots` reach, at the linker's group indices */
   readonly usedBindGroupLayouts: TgpuBindGroupLayout[];
@@ -186,51 +188,6 @@ export interface TgpuLink extends LinkOutput {
   output(roots: readonly LinkRoot[]): LinkOutput;
 }
 
-const declarationKeywords = new Set(['fn', 'struct', 'var', 'const', 'override', 'alias']);
-const lexer = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|([\p{XID_Start}_]\p{XID_Continue}*)|(\d[\w.]*)|(\S)/gu;
-
-/**
- * Identifiers that raw text declares at module scope: `fn helper(`, `var<private> x` in WGSL. In
- * other languages (C-like ones), a word that follows another word, and is followed by what ends
- * a declarator: `float helper(`, `uniform sampler2D tex;`.
- */
-export function literalDeclarations(code: string, languageKey = 'wgsl'): string[] {
-  const tokens: [text: string, word: boolean][] = [];
-  for (const match of code.matchAll(lexer)) {
-    if (match[1] !== undefined) tokens.push([match[1], true]);
-    else if (match[2] !== undefined || match[3] !== undefined) tokens.push([match[0], false]);
-  }
-  const names: string[] = [];
-  let depth = 0;
-  let previous: [string, boolean] = ['', false];
-  let candidate: string | undefined;
-  for (let i = 0; i < tokens.length; i++) {
-    const [text, word] = tokens[i] as [string, boolean];
-    if (languageKey !== 'wgsl') {
-      if (depth === 0 && candidate !== undefined && /^[(;=,[{]$/.test(text)) {
-        names.push(candidate);
-      }
-      candidate = depth === 0 && word && previous[1] ? text : undefined;
-      previous = [text, word];
-    } else if (depth === 0 && word && declarationKeywords.has(text)) {
-      let next = i + 1;
-      if (tokens[next]?.[0] === '<') {
-        for (let angle = 0; next < tokens.length; next++) {
-          const part = tokens[next]?.[0];
-          if (part === '<') angle++;
-          else if (part === '>' && --angle === 0) break;
-        }
-        next++;
-      }
-      const name = tokens[next];
-      if (name?.[1]) names.push(name[0]);
-    }
-    if (text === '{' || text === '(' || text === '[') depth++;
-    else if (text === '}' || text === ')' || text === ']') depth--;
-  }
-  return names;
-}
-
 function joinCode(header: string, records: readonly DeclarationRecord[]): string {
   let code = '';
   for (const record of records) {
@@ -278,7 +235,7 @@ class LinkerImpl implements TgpuLinker {
   readonly #byId = new Map<object, DeclarationRecord>();
   readonly #published = new Set<DeclarationRecord>();
   readonly #facts = new Map<DeclarationRecord, Facts>();
-  readonly #directives = new Set<DeclarationRecord>();
+  #directives = '';
   /** The declarations each described item resolved to */
   readonly #items = new WeakMap<object, readonly object[]>();
   #root: ExperimentalTgpuRoot | undefined;
@@ -316,11 +273,18 @@ class LinkerImpl implements TgpuLinker {
     let root = tryFindRoot([...items, ...Object.values(request?.externals ?? {})]);
     this.#assertRoot(root);
     const generator = this.#options.unstable_shaderGenerator?.();
-    const languageKey = generator?.languageKey ?? 'wgsl';
+    const source =
+      request &&
+      rawSource(
+        request.template,
+        request.externals,
+        undefined,
+        generator?.languageKey === 'glsl' ? 'glsl' : 'wgsl',
+      );
 
     // Identifiers spelled out by the host's own text are the host's. They're taken before the
     // generated names are given, and a clash with a name given earlier is an error.
-    const literal = request ? literalDeclarations(request.template, languageKey) : [];
+    const literal = source?.declared ?? [];
     for (const name of literal) {
       if (capture.taken.has(name)) {
         throw new Error(
@@ -347,6 +311,8 @@ class LinkerImpl implements TgpuLinker {
       const requestItem: SelfResolvable = {
         [$internal]: true,
         [$resolve](c): ResolvedSnippet {
+          // An item may also be used inside the template under a local binding.
+          if (source) for (const name of source.locals) c.reserveIdentifier(name, 'global');
           for (const item of items) {
             const { frame } = linkRequest.capture(item, () => {
               // Support for: describe([layout])
@@ -358,12 +324,9 @@ class LinkerImpl implements TgpuLinker {
             });
             frames.set(item, frame);
           }
-          if (request) {
-            const { frame, value } = linkRequest.capture(request, () => {
-              const { directives, body } = resolveRaw(c, request.template, request.externals);
-              return directives + body;
-            });
-            template = { frame, text: value };
+          if (request && source) {
+            const { frame, value } = linkRequest.capture(request, () => renderRaw(c, source));
+            template = { frame, text: value.body };
           }
           return snip('', Void, /* origin */ 'runtime');
         },
@@ -384,11 +347,9 @@ class LinkerImpl implements TgpuLinker {
 
       // What the request commits. Whatever throws from here on does so before anything is
       // committed. Nested requests have committed already.
-      const prepared = linkRequest.prepare(frames, template, (code) =>
-        literalDeclarations(code, languageKey),
-      );
+      const prepared = linkRequest.prepare(frames, template);
       for (const name of prepared.literals) {
-        if (capture.taken.has(name) && !literal.includes(name)) {
+        if (capture.taken.has(name)) {
           throw new Error(
             `A raw declaration declares '${name}', which this linker already gave to another declaration.`,
           );
@@ -479,6 +440,7 @@ class LinkerImpl implements TgpuLinker {
       // Published: from here on, nothing throws
       this.#table = table;
       this.#root ??= root;
+      if (source?.directives.length) this.#directives += source.directives.join('') + '\n';
       const fresh: DeclarationRecord[] = [];
       for (const decl of prepared.fresh) {
         const code = finished.codes.get(decl.id) as string;
@@ -486,12 +448,13 @@ class LinkerImpl implements TgpuLinker {
           id: decl.id,
           name: finished.names.get(decl.id),
           code,
+          ...(decl.id.directives && { directives: decl.id.directives }),
           deps: [],
         };
         this.#byId.set(decl.id, record);
         this.#published.add(record);
         this.#facts.set(record, decl);
-        if (isDirectiveCode(code)) this.#directives.add(record);
+        if (record.directives) this.#directives += record.directives + '\n';
         this.records.push(record);
         fresh.push(record);
       }
@@ -628,7 +591,7 @@ class LinkerImpl implements TgpuLinker {
       }
     }
     const closure = this.#closureOf(rootRecords);
-    const declarations = closure.filter((record) => !this.#directives.has(record));
+    const declarations = closure.filter((record) => record.code);
     const needs = this.#requirementsOf(closure);
 
     // At most one immediate per module, so per output
@@ -672,8 +635,7 @@ class LinkerImpl implements TgpuLinker {
   get header(): string {
     let header = '';
     for (const extension of this.enables) header += `enable ${extension};\n`;
-    for (const record of this.#directives) header += `${record.code}\n`;
-    return header;
+    return header + this.#directives;
   }
 
   get usedBindGroupLayouts(): TgpuBindGroupLayout[] {

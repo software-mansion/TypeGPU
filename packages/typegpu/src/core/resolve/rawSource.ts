@@ -254,12 +254,27 @@ export function rawSource(
   let struct = false;
   let parameterList = false;
   let forLoop = false;
+  let parens = 0;
   const loops = new Set<number>();
   for (; i < tokens.length; i++) {
     const token = tokens[i] as RawToken;
     const word = token.text;
     const prev = tokens[i - 1]?.text;
     const next = tokens[i + 1]?.text;
+    if (language === 'glsl' && !scopes.length) {
+      // GLSL puts the type before a declarator. Exclude parameters and array sizes.
+      if (word === '(' || word === '[') parens++;
+      if (word === ')' || word === ']') parens--;
+      if (
+        !parens &&
+        token.kind === 'ident' &&
+        tokens[i - 1]?.kind === 'ident' &&
+        /^[(;=,[{]$/.test(next ?? '')
+      ) {
+        declared.add(word);
+        continue;
+      }
+    }
     if (word === '{') {
       shadowed = undefined;
       scopes.push(params);
@@ -287,7 +302,10 @@ export function rawSource(
       if (word === 'for') {
         scopes.push(new Set());
         forLoop = true;
-      } else if (['var', 'let', 'const', 'override', 'struct', 'alias', 'fn'].includes(word)) {
+      } else if (
+        language === 'wgsl' &&
+        ['var', 'let', 'const', 'override', 'struct', 'alias', 'fn'].includes(word)
+      ) {
         if (word === 'var' && next === '<') {
           while (i < tokens.length && tokens[i]?.text !== '>') i++;
         }

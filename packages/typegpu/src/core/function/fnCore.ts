@@ -198,8 +198,7 @@ export function createFnCore(
           header = `(${input})${output}`;
         }
 
-        if (directives) ctx.addRawDeclaration(directives, '', false);
-        ctx.addDeclaration(`${attributes}fn ${id}${header}${body}`, id);
+        ctx.addDeclaration(`${attributes}fn ${id}${header}${body}`, id, directives);
 
         return snip(id, returnType, /* origin */ 'runtime');
       }

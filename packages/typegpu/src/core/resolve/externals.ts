@@ -1,5 +1,5 @@
 import { isLooseData } from '../../data/dataTypes.ts';
-import { rawSource, type Parts, type RawShell } from './rawSource.ts';
+import { rawDeclaration, rawSource, type Parts, type RawShell } from './rawSource.ts';
 import { ResolvableString } from './resolvableString.ts';
 import { getName, hasTinyestMetadata, isNamable, setName } from '../../shared/meta.ts';
 import { logger } from '../../tgpuLogger.ts';
@@ -45,6 +45,12 @@ type FreeName = { offset: number; name: string };
 export const snippetNames = new WeakMap<object, FreeName[]>();
 export const declarationNames = new WeakMap<object, Set<string>>();
 
+export function reserveDeclaration(ctx: ResolutionCtx, item: unknown) {
+  (item as { [rawDeclaration]?: (ctx: ResolutionCtx) => void } | undefined)?.[rawDeclaration]?.(
+    ctx,
+  );
+}
+
 export function resolveRaw(
   ctx: ResolutionCtx,
   code: string,
@@ -59,7 +65,22 @@ export function resolveRaw(
     shell || ctx.gen.languageKey !== 'glsl' ? 'wgsl' : 'glsl',
     inline,
   );
+  return renderRaw(ctx, raw, inline);
+}
+
+export function renderRaw(ctx: ResolutionCtx, raw: ReturnType<typeof rawSource>, inline = false) {
   for (const name of raw.declared) ctx.reserveIdentifier(name, 'global');
+  // A later declare can have the same spelling as an earlier external. Only
+  // inspect actual holes, without invoking getters or changing resolution order.
+  for (const part of raw.parts) {
+    if (typeof part !== 'string') {
+      reserveDeclaration(
+        ctx,
+        Object.getOwnPropertyDescriptor(part.externals, part.path[0] as string)?.value,
+      );
+    }
+  }
+  let declared = raw.declared;
 
   const free: FreeName[] = [];
   const directives = raw.directives.join('');
@@ -85,7 +106,10 @@ export function resolveRaw(
           const resolved = ctx.resolve(value);
           if (value instanceof ResolvableString) raw.used.add(resolved.value);
           const names = declarationNames.get(resolved);
-          if (names) for (const name of names) raw.declared.add(name);
+          if (names?.size) {
+            if (declared === raw.declared) declared = new Set(declared);
+            for (const name of names) declared.add(name);
+          }
           let start = 0;
           // The same cached snippet may be pasted into two signatures with
           // different type aliases. Never match a generated name in its text.
@@ -135,8 +159,8 @@ export function resolveRaw(
       body: render(raw.parts),
       used: raw.used,
       directives,
-      declared: raw.declared,
-      free: free.filter(({ name }) => !raw.declared.has(name)),
+      declared,
+      free: free.filter(({ name }) => !declared.has(name)),
     };
   } finally {
     if (raw.locals.size) ctx.popBlockScope();

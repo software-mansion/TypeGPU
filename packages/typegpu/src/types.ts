@@ -310,8 +310,13 @@ export interface ResolutionCtx {
    *   const or alias name), if it declares one. Reported back to the caller
    *   through `ResolutionResult.declarations`.
    */
-  addDeclaration(declaration: string, name?: string): void;
-  addRawDeclaration(directives: string, body: string, template: boolean): string;
+  addDeclaration(
+    declaration: string,
+    name?: string,
+    directives?: string,
+    declared?: ReadonlySet<string>,
+  ): void;
+  addTemplate(directives: string, body: string): string;
   withResetIndentLevel<T>(callback: () => T): T;
 
   /**

@@ -1,8 +1,9 @@
+import type { ResolutionCtx } from '../../types.ts';
 import { snip } from '../../data/snippet.ts';
 import { Void } from '../../data/wgslTypes.ts';
 import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
-import { rawDeclaration } from '../resolve/rawSource.ts';
-import { type ExternalMap, resolveRaw, declarationNames } from '../resolve/externals.ts';
+import { rawDeclaration, rawSource } from '../resolve/rawSource.ts';
+import { type ExternalMap, renderRaw, declarationNames } from '../resolve/externals.ts';
 import type { InferGPU } from '../../data/index.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
@@ -47,13 +48,28 @@ export class TgpuDeclareImpl implements TgpuDeclare {
 
   // prototype properties
   declare [$internal]: true;
-  declare [rawDeclaration]: true;
+  readonly #sources = new WeakMap<ResolutionCtx, ReturnType<typeof rawSource>>();
+
+  [rawDeclaration](ctx: ResolutionCtx) {
+    let source = this.#sources.get(ctx);
+    if (!source) {
+      source = rawSource(
+        this.#declaration,
+        this.#externals ?? {},
+        undefined,
+        ctx.gen.languageKey === 'glsl' ? 'glsl' : 'wgsl',
+      );
+      this.#sources.set(ctx, source);
+      for (const name of source.declared) ctx.reserveIdentifier(name, 'global');
+    }
+    return source;
+  }
+
   declare $: InferGPU<Void>;
   declare readonly [$gpuValueOf]: InferGPU<Void>;
 
   static {
     TgpuDeclareImpl.prototype[$internal] = true;
-    TgpuDeclareImpl.prototype[rawDeclaration] = true;
 
     makeDereferenceable(
       makeResolvable(TgpuDeclareImpl.prototype, {
@@ -61,12 +77,9 @@ export class TgpuDeclareImpl implements TgpuDeclare {
           return `declare: ${this.#declaration}`;
         },
         resolve(ctx) {
-          const { directives, body, declared } = resolveRaw(
-            ctx,
-            this.#declaration,
-            this.#externals ?? {},
-          );
-          ctx.addRawDeclaration(directives, body, false);
+          const raw = this[rawDeclaration](ctx);
+          const { directives, body, declared } = renderRaw(ctx, raw);
+          ctx.addDeclaration(body, undefined, directives, raw.declared);
           const result = snip('', Void, /* origin */ 'constant');
           declarationNames.set(result, declared);
           return result;
