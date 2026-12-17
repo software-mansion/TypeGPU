@@ -4,7 +4,7 @@ import { wgslTarget } from '../../src/wgsir/flatten/wgsl.ts';
 import { expect } from 'vitest';
 import { d, tgpu } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
-import { GenerationMemo, ResolutionCtxImpl } from '../../src/resolutionCtx.ts';
+import { addRoots, generate, GenerationMemo, ResolutionCtxImpl } from '../../src/resolutionCtx.ts';
 import { bindingUseProbe } from '../../src/core/resolve/effects.ts';
 import { vertexFormats } from '../../src/shared/vertexFormat.ts';
 import { formatToWGSLType } from '../../src/data/vertexFormatData.ts';
@@ -147,4 +147,68 @@ it('reserves an explicit template declaration even when a nested type has the sa
   expect(shader).toContain('struct Nested_1');
   expect(shader).toContain('sub: Nested_1');
   expect(shader).toContain('alias Nested = f32;');
+});
+
+function assemble(memo: GenerationMemo, ...items: object[]) {
+  const ctx = new ResolutionCtxImpl(memo);
+  const module = generate(ctx, {}, (roots) => {
+    for (const item of items) addRoots(roots, ctx.resolve(item));
+  });
+  const resources = moduleResources(ctx.rootEffects, undefined);
+  const code = wgslTarget.flatten(
+    { ...module, bindings: resources.bindings },
+    createFlattenState(),
+  ).code;
+  return { ...module, ...resources, code };
+}
+
+it('renumbers both kinds of bindings reached through a cached function', ({ root }) => {
+  const memo = new GenerationMemo();
+  const a = tgpu.bindGroupLayout({ x: { uniform: d.u32 } });
+  const b = tgpu.bindGroupLayout({ y: { uniform: d.u32 } });
+  const fixedA = root.createUniform(d.u32);
+  const fixedB = root.createUniform(d.u32);
+  const readA = tgpu.fn([], d.u32)(() => fixedA.$ + a.$.x);
+  const readB = tgpu.fn([], d.u32)(() => fixedB.$ + b.$.y);
+  const before = assemble(memo, readA, readB);
+  const after = assemble(memo, readB, readA);
+  expect(after.roots[1]).toBe(before.roots[0]);
+  expect(before.usedBindGroupLayouts.slice(1)).toEqual([a, b]);
+  expect(after.usedBindGroupLayouts.slice(1)).toEqual([b, a]);
+  expect(before.code).toContain('@group(1) @binding(0) var<uniform> x');
+  expect(after.code).toContain('@group(2) @binding(0) var<uniform> x');
+  expect(before.code).toContain('@group(0) @binding(0) var<uniform> fixedA');
+  expect(after.code).toContain('@group(0) @binding(1) var<uniform> fixedA');
+});
+
+it('refreshes parameter names and registers immediates reached through cached code', () => {
+  const memo = new GenerationMemo();
+  const Params = d.struct({ x: d.u32 }).$name('Before');
+  const a = tgpu['~unstable'].immediateVar(d.u32);
+  const b = tgpu['~unstable'].immediateVar(d.u32);
+  const read = tgpu.fn([Params], d.u32)((p) => p.x + a.$);
+  const before = assemble(memo, read);
+  Params.$name('After');
+  const after = assemble(memo, read);
+  expect(after.roots[0]).toBe(before.roots[0]);
+  expect(before.code).toContain('struct Before');
+  expect(after.code).toContain('struct After');
+  expect(after.usedImmediate).toBe(a);
+  expect(() => assemble(memo, read, b)).toThrow(/At most one immediate/);
+});
+
+it('specializes a lazy only on slots it reads and caches falsy values', () => {
+  const enabled = tgpu.slot(true);
+  const unused = tgpu.slot(0);
+  let count = 0;
+  const flag = tgpu.lazy(() => {
+    count++;
+    return enabled.$;
+  });
+  const read = tgpu.fn([], d.bool)(() => flag.$);
+  const memo = new GenerationMemo();
+  expect(assemble(memo, read.with(enabled, false)).code).toContain('return false;');
+  expect(assemble(memo, read.with(unused, 1)).code).toContain('return true;');
+  expect(assemble(memo, read.with(unused, 2).with(enabled, false)).code).toContain('return false;');
+  expect(count).toBe(2);
 });
