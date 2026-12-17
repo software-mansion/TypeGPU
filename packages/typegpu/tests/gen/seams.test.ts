@@ -76,3 +76,33 @@ describe('conditional expressions', () => {
     expect(() => tgpu.resolve([pick])).toThrow(/Ternary operator/);
   });
 });
+
+describe('bindings of pruned resources', () => {
+  it('numbers only the resources reachable after an array expression is folded', ({ root }) => {
+    const u1 = root.createUniform(d.u32);
+    const u2 = root.createUniform(d.u32);
+    const u3 = root.createUniform(d.u32);
+    const main = () => {
+      'use gpu';
+      return [u1.$, u2.$][1] + u3.$;
+    };
+    const code = tgpu.resolve([main]);
+    expect(code).not.toContain('u1');
+    expect(code).toContain('@group(0) @binding(0) var<uniform> u2: u32;');
+    expect(code).toContain('@group(0) @binding(1) var<uniform> u3: u32;');
+  });
+
+  it('leaves out a bind group layout used only in a folded expression', ({ root }) => {
+    const layout = tgpu.bindGroupLayout({ a: { uniform: d.u32 } });
+    const fixed = root.createUniform(d.u32);
+    const main = () => {
+      'use gpu';
+      return [layout.$.a, fixed.$][1];
+    };
+    const { code, usedBindGroupLayouts } = tgpu.resolveWithContext([main]);
+    expect(usedBindGroupLayouts).not.toContain(layout);
+    expect(usedBindGroupLayouts).toHaveLength(1);
+    expect(code).not.toContain('var<uniform> a');
+    expect(code).toContain('@group(0) @binding(0) var<uniform> fixed: u32;');
+  });
+});

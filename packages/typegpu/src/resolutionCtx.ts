@@ -59,7 +59,7 @@ import type { WgslEnableExtension } from './wgslExtensions.ts';
 import type { FnScope } from './tgsl/gen/facts.ts';
 import { Generator } from './tgsl/gen/generator.ts';
 import { Box, box, isBox, type Value } from './tgsl/gen/value.ts';
-import { moduleResources } from './tgsl/gen/moduleResources.ts';
+import { moduleResources, reachableResources } from './tgsl/gen/moduleResources.ts';
 import { constructKnown } from './tgsl/gen/construct.ts';
 import { onModule } from './core/resolve/moduleHook.ts';
 
@@ -593,7 +593,8 @@ export function generateModule(
   items: readonly unknown[],
   options: ResolutionCtxImplOptions,
 ): GeneratedModule {
-  const ctx = new ResolutionCtxImpl();
+  const effectsByNode = new WeakMap<ir.RootNode, ProbeSets>();
+  const ctx = new ResolutionCtxImpl(undefined, effectsByNode);
   const logGenerator =
     options.root && (options.languageKey ?? 'wgsl') === 'wgsl'
       ? new LogGeneratorImpl(options.root)
@@ -602,7 +603,8 @@ export function generateModule(
     for (const item of items) addRoots(roots, ctx.resolve(item));
   });
   const effects = ctx.rootEffects;
-  const { bindings, ...resources } = moduleResources(effects, options.root);
+  const reachable = reachableResources(generated.roots, (node) => effectsByNode.get(node));
+  const { bindings, ...resources } = moduleResources(effects, options.root, reachable);
   const module: ir.Module = { ...generated, bindings };
   onModule?.(module);
   return {
