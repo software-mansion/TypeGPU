@@ -605,7 +605,9 @@ export function generateModule(
   const effects = ctx.rootEffects;
   const reachable = reachableResources(generated.roots, (node) => effectsByNode.get(node));
   const { bindings, ...resources } = moduleResources(effects, options.root, reachable);
-  const module: ir.Module = { ...generated, bindings };
+  // Roots take their names before their dependencies (an entry point keeps the plain name of a
+  // helper it calls), as in the old generator and in a linker
+  const module: ir.Module = { ...generated, namePriority: generated.roots, bindings };
   onModule?.(module);
   return {
     module,
