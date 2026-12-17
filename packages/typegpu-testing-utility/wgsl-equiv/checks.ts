@@ -297,6 +297,15 @@ assert.deepEqual(
   compareCanonical(kernel + 'const x:u32=1u;', kernel.replace('4', '4,1') + 'const y=1u;').rules,
   ['annotation', 'workgroup-size'],
 );
+assert.deepEqual(
+  compareCanonical('alias A=f32;fn f(x:vec2<A>){}', 'alias A=f32;fn f(x:vec2f){}').rules,
+  ['shorthand', 'alias'],
+);
+assert.equal(
+  compareCanonical('enable f16,f16;alias A=A;', 'enable f16;alias A=A;').category,
+  'different',
+);
+rule('workgroup-size', kernel, kernel.replace('4', '4,0x1u'), kernel.replace('4', '4,0x2u'));
 const typed = record(0, 'n', 'const n:u32=1u;');
 const get = record(1, 'f', 'fn f(){ let a:u32=n; }', [0]);
 const inferred = [record(2, 'm', 'const m=1u;'), record(3, 'g', 'fn g(){let b=m;}', [2])];

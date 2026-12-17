@@ -108,7 +108,11 @@ for (const [key, e] of entries) {
       emptyDeletions.push(key);
       change = compareCanonical(code, mutation.empty, true);
     }
-    if (change.category !== 'different' || change.strict.category === 'parse error') {
+    if (
+      change.category !== 'different' ||
+      change.strict.category === 'parse error' ||
+      change.detail?.startsWith('parse error')
+    ) {
       failures.push({ key, mutation, change });
     } else {
       const kind = mutation.empty ? 'insert discard' : mutation.kind;

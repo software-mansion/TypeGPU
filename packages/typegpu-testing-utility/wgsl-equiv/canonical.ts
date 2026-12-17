@@ -99,7 +99,6 @@ export function normalize(m: Module, rules: Rules, records = false) {
   for (const n of nodes) {
     if (records && rules.has('directives') && (n.tag === 'enable' || n.tag === 'requires'))
       n.children = directives([n]).flatMap((d) => d.children);
-    if (rules.has('shorthand')) shorthand(n);
     if (n.tag.startsWith('literal:')) {
       const value = numeric(n.tag.slice(8));
       if (value) numbers.set(n, value);
@@ -118,7 +117,7 @@ export function normalize(m: Module, rules: Rules, records = false) {
     if (rules.has('workgroup-size') && n.tag === '@workgroup_size' && n.children.length <= 3) {
       while (n.children.length > 1) {
         const last = ungroup(required(n.children.at(-1)));
-        if (!/^literal:1[iu]?$/.test(last.tag)) break;
+        if (!last.tag.startsWith('literal:') || numeric(last.tag.slice(8))?.exact !== '1') break;
         n.children.pop();
       }
     }
@@ -127,6 +126,7 @@ export function normalize(m: Module, rules: Rules, records = false) {
     const expanded = new Set<Node>();
     for (const d of m.declarations) expandAliases(d, expanded);
   }
+  if (rules.has('shorthand')) for (const n of nodes) shorthand(n);
   const { initializer, element } = typing(nodes, numbers);
   for (const n of nodes) {
     if (rules.has('integer-return') && n.tag === 'fn') {

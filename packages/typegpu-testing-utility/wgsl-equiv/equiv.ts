@@ -281,9 +281,15 @@ export function compareCanonical(oldCode: string, newCode: string, nearestEven =
   const proof = minimize((rules) => {
     const a = parse(oldCode),
       b = parse(newCode);
-    normalize(a, rules);
-    normalize(b, rules);
-    remaining = compareParsed(a, b, rules.has('unreachable'));
+    try {
+      normalize(a, rules);
+      normalize(b, rules);
+      remaining = compareParsed(a, b, rules.has('unreachable'));
+    } catch (error) {
+      // Strict comparison can stop at a directive mismatch before it visits
+      // an invalid declaration graph. Never grant a proof for such a graph.
+      remaining = { category: 'parse error', detail: 'graph ' + String(error) };
+    }
     return remaining.category === 'equivalent' || undefined;
   }, nearestEven);
   if (proof) return { category: 'equivalent-canonical', strict, rules: proof.rules };

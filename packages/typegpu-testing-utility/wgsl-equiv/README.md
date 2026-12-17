@@ -12,6 +12,7 @@ Repeat on the candidate checkout with `SHADER_CORPUS=/tmp/new`. Check the Vitest
 
 ```sh
 timeout 600 node --stack-size=6144 "$tool/compare.ts" /tmp/old /tmp/new
+timeout 600 node --stack-size=6144 "$tool/compare.ts" /tmp/old /tmp/new --file=packages/typegpu/tests/rawFn.test.ts
 timeout 300 node "$tool/validate.ts" /tmp/new > /tmp/new-naga.json
 timeout 600 node --stack-size=6144 "$tool/prove.ts" /tmp/old
 timeout 30 node "$tool/checks.ts"
@@ -30,10 +31,36 @@ Two diagnostic files can accompany a test's JSONL. The `.describes.ndjson` file 
 
 ## Interpreting a comparison
 
-The folder command fails on missing or added keys, changed kind or language, syntax differences, changed record dependencies or new Naga rejections. Options are diagnostic. GLSL text is compared byte for byte. The two-file command checks WGSL syntax only.
+The folder command fails on missing or added keys, changed kind or language, remaining syntax differences, changed record dependencies or new Naga rejections. Options are diagnostic. GLSL text is compared byte for byte. The two-file command checks WGSL syntax only.
 
-WGSL comparison preserves entry point names, field names, attributes, directives, literal spelling, explicit types, local scopes, declaration sharing and statement order. It ignores module declaration order, bound names, redundant grouping, comments, whitespace and trailing commas. An annotation change or extra unreferenced declaration fails. A linker output follows the same rules as any module.
+Use `--file=repo/relative/path.test.ts` for one file's verdict and short reasons. Unknown paths fail. Check the capture for exceptions before refreshing snapshots. Use `--strict` to gate on the original comparison, or `--json` for the summary, verdict and rows.
+
+The strict library functions remain `compare` and `compareRecords`. The module API `compareCanonical` returns the strict result plus `identical`, `equivalent`, `equivalent-canonical` with the rules needed, or `different`. A successful canonical comparison reruns without each rule in turn to remove incidental rewrites. A linker graph is a single proof. Each row in that group receives its result and rule list, so counts refer to entries, including for failed groups.
+
+Strict WGSL comparison preserves entry point names, field names, attributes, directives, literal spelling, explicit types, local scopes, declaration sharing and statement order. It ignores module declaration order, bound names, redundant grouping, comments, whitespace and trailing commas. An annotation change or extra unreferenced declaration fails. A linker output follows the same rules as any module.
 
 For records, the checker parses one declaration or directive per WGSL record and binds references across the same linker. An anonymous empty body, such as a raw declaration containing only directives, is a distinct record with its own dependencies. Check the directives in the output header. It can reorder records within a request and rename bound identifiers consistently. The same one-to-one mapping must preserve each direct dependency set, including edges with no reference in the text. An ID in another run need not have the same number. A record error or mismatch is reported for the affected linker.
 
 Naga checks each WGSL entry independently and caches results by source. A record can be invalid alone because it uses another declaration. Some tests also return incomplete functions, analysis fragments or deliberately malformed template text. Inspect the diagnostics before treating a rejection as a regression. The proof checks self-comparison, reverses declaration order, renames bound identifiers other than members and entry points, and reruns Naga on copies of previously valid shaders. It changes up to three sites per mutation kind per distinct valid WGSL string. Parse errors count as proof failures.
+
+## Canonical rules
+
+These rules assume well-formed WGSL. The independent parser also accepts test fragments. A match never overrides a new Naga rejection. Section numbers refer to the [WGSL specification](https://www.w3.org/TR/WGSL/).
+
+| Rule | Evidence required |
+| --- | --- |
+| `annotation` | Same inferred initializer type, including binding identity for nominal types. Known cases include typed literals, concrete constructors, bound references, declared return types and some operations. Only concrete declarations default abstract numbers to i32 or f32. An unsuffixed const may stay abstract. See §§6.1, 7, 8, 17. |
+| `numeric` | Same literal type and exact rational value. Ambiguous long significands, overflow and inexact hex floats stay distinct. See §§3.5.2, 15.7.6. |
+| `integer-return` | Direct unsuffixed integer literal in range for the declared i32 or u32 result. Preserve arithmetic operands. See §§6.1, 9.4.10. |
+| `array-constructor` | Nonempty argument list with the same known concrete type for every argument, matching the explicit element type and literal count. See §17.1.2. |
+| `shorthand`, `alias` | Built-in vector and matrix aliases or bound user aliases in type and constructor uses. Preserve distinct structures and match alias declarations as usual. See §§6.2, 6.8. |
+| `directives` | Same enable and requires sets separately. Keep diagnostic order. Never coalesce records. See §4. |
+| `workgroup-size` | Only trailing literal ones after the first dimension. See §12.15. |
+| `default-case` | Optional colon, default alone or as a selector, or its position within the same clause. Keep other selectors and clause order. See §9.4.2. |
+| `empty-statement` | Only empty declarations and standalone empty block statements. Preserve for-loop slots. See §§5, 9. |
+| `discarded-call` | A bound value-returning function without `@must_use`, with exactly the same arguments. No unknown calls, built-ins or arbitrary value statements. See §§9.2.3, 9.5, 12.12. |
+| `unreachable` | Surplus named declarations on one side of an entry-point module. The matching graph follows all references from every retained declaration. Entry points, overrides and assertions must stay. No export manifest exists for a library, so every declaration is a root there. Every linker record is public. See §§5, 13. |
+
+For a separate rounding experiment, `--nearest-even` allows the additional `nearest-even` rule. It rounds exact rationals once to binary16, binary32 or binary64 at the literal's type, including subnormals. WGSL §15.7.6 allows either adjacent float for inexact conversion. Keep this option off for portable acceptance.
+
+The proof runs with all rules, including nearest-even. Strict mode must detect every original mutation. Some historical deletions remove only an empty statement. Their keys appear under `emptyDeletions`. The proof requires exactly the empty-statement rule for each and checks an additional `discard` insertion at the same site. Focused checks also mutate each rule's positive example.
