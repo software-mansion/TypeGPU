@@ -71,6 +71,7 @@ Memoized generation is a pure function of its inputs plus recorded effects. An e
 | `console.log` use | effect | `logUseProbe` |
 | Explicit root (`declare`, a nested linker request) | effect | `explicitRootProbe` |
 | Directive a raw snippet needs | effect | `directiveProbe`, from `rawSource` |
+| Raw fragment declarations and free names | effect | `rawScopeProbe`, so each caller can bind its own header aliases in a memoized snippet |
 | Schema whose node was read | effect | `schemaReadProbe`, `ctx.resolveType` |
 | Slot values | key | `ctx.unwrap`, `ctx.readSlot` |
 | Target language | key | `targetLanguageSlot` (`std.getTargetShaderLanguage`) |

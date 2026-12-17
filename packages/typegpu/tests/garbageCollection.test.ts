@@ -127,8 +127,7 @@ describe('garbage collection', () => {
     expect(keptRefs.root?.deref()).toBe(kept);
   });
 
-  // The linker's shell-less function cache holds a strong reference to the closure.
-  it.fails('collects shell-less functions described by a linker that outlives them', async () => {
+  it('collects shell-less functions described by a linker that outlives them', async () => {
     const linker = unstable_linker();
     const describeOne = () => {
       const local = tgpu.bindGroupLayout({ x: { uniform: d.f32 } });

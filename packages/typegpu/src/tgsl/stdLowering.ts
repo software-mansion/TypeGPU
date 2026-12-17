@@ -5,7 +5,6 @@ import * as ir from '../wgsir/index.ts';
 import { vecOf } from '../wgsir/typeNodes.ts';
 import * as typing from '../wgsir/typing.ts';
 import { effectfulBuiltins, originOf } from './gen/facts.ts';
-import { mayHaveSideEffects } from './gen/sideEffects.ts';
 
 type Expr = ir.ExprNode;
 
@@ -107,7 +106,7 @@ function constantExponent(node: Expr): number | undefined {
     : undefined;
 }
 
-export const lowerPow: Lowering = (_ctx, args, type) => {
+export const lowerPow: Lowering = (ctx, args, type) => {
   const [lhs, rhs] = args as readonly [Expr, Expr];
   const call = (name: string, ...operands: Expr[]): Expr => [
     ir.builtinCallKind,
@@ -117,7 +116,7 @@ export const lowerPow: Lowering = (_ctx, args, type) => {
   ];
   const k = constantExponent(rhs);
   if (k === undefined || !Number.isInteger(k)) return call('pow', lhs, rhs);
-  if (mayHaveSideEffects(lhs)) {
+  if (ctx.gen.mayHaveSideEffects(lhs)) {
     return call('pow', k % 2 === 0 ? call('abs', lhs) : lhs, rhs);
   }
   if (k === 0) {
@@ -149,25 +148,11 @@ export const lowerIsCloseTo: Lowering = (_ctx, args) => {
   return [ir.builtinCallKind, ir.bool, 'all', [[ir.binaryKind, mask, '<=', abs, threshold]]];
 };
 
-/*#__NO_SIDE_EFFECTS__*/
-export function lowerSelect(_validTypes?: readonly unknown[]): Lowering {
-  return (_ctx, args, type) => {
-    const [f, t] = args as readonly [Expr, Expr];
-    if (!typing.isScalar(f[1]) && !typing.isVector(f[1])) {
-      throw new Error('std.select requires both branches to be either scalars or vectors.');
-    }
-    if (!typing.typesEqual(f[1], t[1])) {
-      throw new Error('std.select requires both branches to be the same type.');
-    }
-    return [ir.builtinCallKind, type, 'select', args];
-  };
-}
-
 function transform4(build: (value: Expr) => (Expr | number)[]): Lowering {
-  return (_ctx, [arg], type) => {
+  return (ctx, [arg], type) => {
     const value = arg as Expr;
     const param: ir.ParamDecl = [ir.paramKind, value[1], 'value', []];
-    const once = mayHaveSideEffects(value);
+    const once = ctx.gen.mayHaveSideEffects(value);
     const elements = build(once ? param : value).map(
       (e): Expr => (typeof e === 'number' ? [ir.literalKind, ir.abstractInt, e] : e),
     );

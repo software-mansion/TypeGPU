@@ -1,20 +1,30 @@
-import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
-import { Void } from '../../data/wgslTypes.ts';
-import { ResolutionCtxImpl } from '../../resolutionCtx.ts';
+import { addRoots, generate, GenerationMemo, ResolutionCtxImpl } from '../../resolutionCtx.ts';
+import * as ir from '../../wgsir/index.ts';
+import { forEachChild } from '../../wgsir/meta.ts';
+import { createFlattenState, type Target } from '../../wgsir/flatten/shared.ts';
+import { wgslTarget } from '../../wgsir/flatten/wgsl.ts';
+import { moduleBindings } from '../../tgsl/gen/moduleResources.ts';
+import { rawTemplate } from '../../tgsl/gen/raw.ts';
+import { onModule } from './moduleHook.ts';
+import type { ProbeSets } from './probe.ts';
+import {
+  explicitRootProbe,
+  immediateUseProbe,
+  layoutUseProbe,
+  logUseProbe,
+  rawScopeProbe,
+} from './effects.ts';
 import { getName } from '../../shared/meta.ts';
-import { $internal, $resolve } from '../../shared/symbols.ts';
+import { $internal } from '../../shared/symbols.ts';
 import {
   isBindGroupLayout,
   type TgpuBindGroup,
   type TgpuBindGroupLayout,
 } from '../../tgpuBindGroupLayout.ts';
-import { LogGeneratorImpl, LogGeneratorNullImpl } from '../../tgsl/consoleLog/logGenerator.ts';
 import type { LogGenerator, LogResources } from '../../tgsl/consoleLog/types.ts';
-import type { ShaderGenerator } from '../../tgsl/shaderGenerator.ts';
-import type { ResolvableObject, SelfResolvable } from '../../types.ts';
+import type { ResolvableObject } from '../../types.ts';
 import type { WgslEnableExtension } from '../../wgslExtensions.ts';
 import type { TgpuImmediateVar } from '../immediate/immediateVar.ts';
-import { ConfigurableImpl } from '../root/configurableImpl.ts';
 import type { Configurable, ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import {
   type BindingTable,
@@ -24,16 +34,6 @@ import {
   numberOnTable,
 } from './bindingTable.ts';
 import { bindingUseProbe, type FixedBindingConfig } from './bindingUse.ts';
-import { resolveRaw } from './externals.ts';
-import { rawSource } from './rawSource.ts';
-import {
-  type Captured,
-  type CaptureFrame,
-  CaptureState,
-  LinkRequest,
-  type PendingDeclaration,
-  stageOfCode,
-} from './linkCapture.ts';
 import { tryFindRoot } from './tgpuResolve.ts';
 
 /**
@@ -77,10 +77,9 @@ export interface TgpuLinkOptions {
   /**
    * **NOTE: This is an unstable API and may change in the future.**
    *
-   * Creates the code generator of each request of the link (a generator serves one resolution),
-   * e.g. a GLSL one from `@typegpu/gl`. WGSL by default.
+   * The link's flattening target. Defaults to WGSL.
    */
-  unstable_shaderGenerator?: (() => ShaderGenerator) | undefined;
+  unstable_target?: Target | undefined;
 }
 
 /** A complete, self-contained module produced from a link */
@@ -200,18 +199,25 @@ function joinCode(header: string, records: readonly DeclarationRecord[]): string
 function entryPointsOf(records: readonly DeclarationRecord[]): TgpuLink['entryPoints'] {
   const result: { stage: 'vertex' | 'fragment' | 'compute'; record: DeclarationRecord }[] = [];
   for (const record of records) {
-    const stage = stageOfCode(record.code);
+    const node = record.id as ir.RootNode;
+    const attr = node[0] === ir.fnKind && node[5].find(ir.isStageAttribute);
+    const stage =
+      attr === ir.vertex
+        ? 'vertex'
+        : attr === ir.fragment
+          ? 'fragment'
+          : attr === ir.compute
+            ? 'compute'
+            : node[0] === ir.rawDeclKind && record.name
+              ? (/^@(vertex|fragment|compute)\b/.exec(record.code)?.[1] as
+                  | 'vertex'
+                  | 'fragment'
+                  | 'compute'
+                  | undefined)
+              : undefined;
     if (stage) result.push({ stage, record });
   }
   return result;
-}
-
-/** What a declaration needs from whoever compiles and binds the module it's in */
-interface Facts {
-  readonly layouts: readonly TgpuBindGroupLayout[];
-  readonly fixed: readonly FixedBindingConfig[];
-  readonly immediate: TgpuImmediateVar | undefined;
-  readonly logs: readonly number[];
 }
 
 /** What a set of records needs */
@@ -227,26 +233,29 @@ class LinkerImpl implements TgpuLinker {
   readonly records: DeclarationRecord[] = [];
 
   readonly #options: TgpuLinkOptions;
-  readonly #capture = new CaptureState();
+  readonly #state;
+  readonly #memo = new GenerationMemo();
+  readonly #effects = new WeakMap<ir.RootNode, ProbeSets>();
+  #generating: ResolutionCtxImpl | undefined;
   /** The `@group` and `@binding` numbers committed so far */
   #table: BindingTable | undefined;
   /** Catch-all groups by the automatic bindings they hold, and what makes those visible */
   readonly #catchalls = new Map<string, [number, TgpuBindGroup] | undefined>();
   readonly #byId = new Map<object, DeclarationRecord>();
-  readonly #published = new Set<DeclarationRecord>();
-  readonly #facts = new Map<DeclarationRecord, Facts>();
+  readonly #order = new Map<DeclarationRecord, number>();
   #directives = '';
   /** The declarations each described item resolved to */
-  readonly #items = new WeakMap<object, readonly object[]>();
+  readonly #items = new WeakMap<object, readonly DeclarationRecord[]>();
   #root: ExperimentalTgpuRoot | undefined;
   #logGenerator: LogGenerator | undefined;
 
   constructor(options: TgpuLinkOptions) {
     this.#options = options;
+    this.#state = createFlattenState(options.names);
     // A copy: the caller's array is theirs to change
     this.enables = [...new Set(options.enableExtensions)];
     for (const name of options.reservedNames ?? []) {
-      this.#capture.taken.add(name);
+      this.#state.take(name);
     }
   }
 
@@ -256,257 +265,187 @@ class LinkerImpl implements TgpuLinker {
     }
   }
 
-  /** One for the whole linker, so that log IDs are unique in it */
-  #logGeneratorFor(root: ExperimentalTgpuRoot | undefined): LogGenerator {
-    if (!root) return new LogGeneratorNullImpl();
-    this.#logGenerator ??= new LogGeneratorImpl(root);
-    return this.#logGenerator;
+  /** Follow only reachable variables. A folded expression can report unused bindings. */
+  #groups(roots: Iterable<ir.RootNode>, fixed: Set<FixedBindingConfig>): ModuleGroups {
+    const layouts = new Set<TgpuBindGroupLayout>();
+    const stack: ir.Node[] = [...roots];
+    const seen = new Set<ir.Node>();
+    let catchall = false;
+    while (stack.length) {
+      const node = stack.pop() as ir.Node;
+      if (typeof node === 'number' || seen.has(node)) continue;
+      seen.add(node);
+      if (node[0] === ir.globalVarKind) {
+        const effects = this.#effects.get(node);
+        for (const layout of effects?.get(layoutUseProbe) ?? []) layouts.add(layout);
+        for (const { binding } of effects?.get(bindingUseProbe) ?? []) {
+          fixed.add(binding);
+          catchall = true;
+        }
+      }
+      forEachChild(node, (child) => stack.push(child));
+      if (ir.isRoot(node)) {
+        for (const extra of this.#effects.get(node)?.get(explicitRootProbe) ?? [])
+          stack.push(extra);
+      }
+    }
+    return { layouts, catchall };
   }
 
   describe(input: readonly ResolvableObject[], request?: LinkerRequest): LinkDescription {
     const items = [...input];
-    const capture = this.#capture;
-    // The request that is generating while this one runs, if any (e.g. a callback of the host
-    // asked for a name). This one completes and commits first.
-    const outer = capture.active.at(-1);
-
+    const outer = this.#generating;
     let root = tryFindRoot([...items, ...Object.values(request?.externals ?? {})]);
     this.#assertRoot(root);
-    const generator = this.#options.unstable_shaderGenerator?.();
-    const source =
-      request &&
-      rawSource(
-        request.template,
-        request.externals,
-        undefined,
-        generator?.languageKey === 'glsl' ? 'glsl' : 'wgsl',
-      );
-
-    // Identifiers spelled out by the host's own text are the host's. They're taken before the
-    // generated names are given, and a clash with a name given earlier is an error.
-    const literal = source?.declared ?? [];
-    for (const name of literal) {
-      if (capture.taken.has(name)) {
-        throw new Error(
-          `The template declares '${name}', which this linker already gave to another declaration.`,
-        );
-      }
-    }
-    for (const name of literal) capture.taken.add(name);
-
+    const target = this.#options.unstable_target ?? wgslTarget;
+    const ctx = new ResolutionCtxImpl(this.#memo, this.#effects);
+    const itemRoots = new Map<ResolvableObject, Set<ir.RootNode>>();
+    let template: ir.RawDecl | undefined;
+    let generated: ir.Module;
+    this.#generating = ctx;
     try {
-      const linkRequest = new LinkRequest(
-        capture,
-        this.#logGeneratorFor(root ?? this.#root),
-        source?.locals,
-      );
-      const ctx = new ResolutionCtxImpl({
-        names: this.#options.names,
-        minify: false,
-        enableExtensions: [...this.enables],
-        root: root ?? this.#root,
-        shaderGenerator: generator,
-        link: linkRequest,
-      });
-      linkRequest.ctx = ctx;
-
-      const frames = new Map<object, CaptureFrame>();
-      let template: { frame: CaptureFrame; text: string } | undefined;
-      const requestItem: SelfResolvable = {
-        [$internal]: true,
-        [$resolve](c): ResolvedSnippet {
-          for (const item of items) {
-            const { frame } = linkRequest.capture(item, () => {
-              // Support for: describe([layout])
-              if (isBindGroupLayout(item)) {
-                for (const binding of Object.values(item[$internal])) c.resolve(binding);
-              } else {
-                c.resolve(item);
-              }
-            });
-            frames.set(item, frame);
-          }
-          if (request && source) {
-            const { frame, value } = linkRequest.capture(request, () => resolveRaw(c, source));
-            template = { frame, text: value.body };
-          }
-          return snip('', Void, /* origin */ 'runtime');
+      generated = generate(
+        ctx,
+        {
+          root: root ?? this.#root,
+          enableExtensions: this.enables,
+          languageKey: target.languageKey,
+          config: this.#options.config,
         },
-        toString: () => '<root>',
-      };
+        (roots) => {
+          for (const item of items) {
+            const own = new Set<ir.RootNode>();
+            const [, effects] = ctx.collect(() => {
+              if (isBindGroupLayout(item)) {
+                for (const binding of Object.values(item[$internal]))
+                  addRoots(own, ctx.resolve(binding));
+              } else addRoots(own, ctx.resolve(item));
+            });
+            for (const node of effects.get(explicitRootProbe)) own.add(node);
+            itemRoots.set(item, own);
+            for (const node of own) roots.add(node);
+          }
+          if (request) {
+            template = rawTemplate(ctx, request.template, request.externals);
+            roots.add(template);
+          }
+        },
+      );
+    } finally {
+      this.#generating = outer;
+    }
 
-      capture.active.push(linkRequest);
-      try {
-        const config = this.#options.config;
-        if (config) {
-          ctx.withSlots(config(new ConfigurableImpl([])).bindings, () => ctx.resolve(requestItem));
-        } else {
-          ctx.resolve(requestItem);
-        }
-      } finally {
-        capture.active.splice(capture.active.indexOf(linkRequest), 1);
-      }
+    // Nested requests have committed. Number against that table, in first-use order.
+    const fixed = new Set<FixedBindingConfig>();
+    const all = this.#groups(generated.roots, fixed);
+    const effects = ctx.rootEffects;
+    const uses = [...effects.get(bindingUseProbe)].filter((use) => fixed.has(use.binding));
+    const captured = tryFindRoot([...fixed].map((binding) => binding.resource));
+    if (root && captured && root !== captured)
+      throw new Error('A linker can only link the resources of one root.');
+    root ??= captured;
+    this.#assertRoot(root);
+    const layouts = new Set(
+      [...effects.get(layoutUseProbe)].filter((layout) => all.layouts.has(layout)),
+    );
+    for (const layout of all.layouts) layouts.add(layout);
+    const table = numberOnTable(
+      {
+        layouts: [...layouts],
+        fixed: uses.map((use) => use.binding),
+        uses,
+        modules:
+          this.#options.groupsPer === 'item'
+            ? request
+              ? [all]
+              : [...itemRoots.values()].map((roots) => this.#groups(roots, fixed))
+            : undefined,
+      },
+      this.#table,
+    );
 
-      // What the request commits. Whatever throws from here on does so before anything is
-      // committed. Nested requests have committed already.
-      const prepared = linkRequest.prepare(frames, template);
-      for (const name of prepared.literals) {
-        if (capture.taken.has(name)) {
+    const state = this.#state.begin();
+    for (const { node, declared } of effects.get(rawScopeProbe)) {
+      if (node[0] !== ir.rawDeclKind || this.#byId.has(node)) continue;
+      for (const name of declared) {
+        if (state.isTaken(name)) {
           throw new Error(
-            `A raw declaration declares '${name}', which this linker already gave to another declaration.`,
+            `${node === template ? 'The template' : 'A raw declaration'} declares '${name}', which this linker already gave to another declaration.`,
           );
         }
+        state.take(name);
       }
-      const freshById = new Map<object, PendingDeclaration>(
-        prepared.fresh.map((decl) => [decl.id, decl]),
-      );
-      const depsOf = (id: object): readonly object[] =>
-        freshById.get(id)?.deps ??
-        (this.#byId.get(id) as DeclarationRecord).deps.map((dep) => dep.id);
-      const factsOf = (id: object): Facts =>
-        freshById.get(id) ?? (this.#facts.get(this.#byId.get(id) as DeclarationRecord) as Facts);
-      const closureOf = (roots: readonly object[]) => {
-        const seen = new Set<object>();
-        const stack = [...roots];
-        while (stack.length > 0) {
-          const id = stack.pop() as object;
-          if (seen.has(id)) continue;
-          seen.add(id);
-          stack.push(...depsOf(id));
-        }
-        // In capture order, which is the order they were first used in
-        return [...seen].toSorted((a, b) => (a as Captured).seq - (b as Captured).seq);
-      };
-      const groupsOf = (ids: Iterable<object>): ModuleGroups => {
-        const layouts = new Set<TgpuBindGroupLayout>();
-        let catchall = false;
-        for (const id of ids) {
-          const facts = factsOf(id);
-          for (const layout of facts.layouts) layouts.add(layout);
-          if (facts.fixed.length > 0) catchall = true;
-        }
-        return { layouts, catchall };
-      };
-
-      const allRoots = [...[...prepared.itemRoots.values()].flat(), ...prepared.templateRoots];
-      const reached = closureOf(allRoots);
-      // Resources captured by code aren't among the items
-      const resources = prepared.fresh.flatMap((decl) => decl.fixed.map((b) => b.resource));
-      const captured = tryFindRoot(resources);
-      if (captured && root && captured !== root) {
-        throw new Error('A linker can only link the resources of one root.');
-      }
-      root ??= captured;
-      this.#assertRoot(root);
-
-      const layouts: TgpuBindGroupLayout[] = [];
-      const fixed: FixedBindingConfig[] = [];
-      for (const decl of prepared.fresh) {
-        for (const layout of decl.layouts) if (!layouts.includes(layout)) layouts.push(layout);
-        for (const binding of decl.fixed) fixed.push(binding);
-      }
-      // Committed ones too, for their pins
-      for (const layout of groupsOf(reached).layouts) {
-        if (!layouts.includes(layout)) layouts.push(layout);
-      }
-      const known = new Set<FixedBindingConfig>(fixed);
-      const uses = [...ctx.rootProbes.get(bindingUseProbe)].filter(
-        (use) => known.has(use.binding) || this.#table?.fixed.has(use.binding),
-      );
-      const table = numberOnTable(
-        {
-          layouts,
-          fixed,
-          uses,
-          modules:
-            this.#options.groupsPer === 'item'
-              ? // A template can reference anything, so it makes one module out of the request
-                request
-                ? [groupsOf(reached)]
-                : [...prepared.itemRoots.values()].map((roots) => groupsOf(closureOf(roots)))
-              : undefined,
-        },
-        this.#table,
-      );
-
-      const finished = linkRequest.finish(
-        prepared,
-        {
-          group: (layout) => table.groups.get(layout) as number,
-          binding: (binding) => table.fixed.get(binding) as number,
-          catchall: table.groups.get(catchallGroup),
-        },
-        template?.text,
-      );
-
-      // Published: from here on, nothing throws
-      this.#table = table;
-      this.#root ??= root;
-      if (source?.directives.length) this.#directives += source.directives.join('') + '\n';
-      const fresh: DeclarationRecord[] = [];
-      for (const decl of prepared.fresh) {
-        const code = finished.codes.get(decl.id) as string;
-        const record: DeclarationRecord = {
-          id: decl.id,
-          name: finished.names.get(decl.id),
-          code,
-          ...(decl.id.directives && { directives: decl.id.directives }),
-          deps: [],
-        };
-        this.#byId.set(decl.id, record);
-        this.#published.add(record);
-        this.#facts.set(record, decl);
-        if (record.directives) this.#directives += record.directives + '\n';
-        this.records.push(record);
-        fresh.push(record);
-      }
-      for (const record of fresh) {
-        const deps = (freshById.get(record.id) as PendingDeclaration).deps.map(
-          (id) => this.#byId.get(id) as DeclarationRecord,
-        );
-        (record.deps as DeclarationRecord[]).push(...this.#sorted(deps));
-      }
-      linkRequest.commit(prepared, finished.assigned);
-
-      const recordsOf = (ids: readonly object[]) =>
-        ids.map((id) => this.#byId.get(id) as DeclarationRecord);
-      for (const [item, ids] of prepared.itemRoots) this.#items.set(item, ids);
-      const roots: DeclarationRecord[] = [];
-      for (const record of recordsOf(allRoots)) {
-        if (!roots.includes(record)) roots.push(record);
-      }
-      // Whatever asked may spell the names out in its own code, where no reference tells that
-      // the declarations are needed. They're needed wherever that code ends up, cached or not.
-      outer?.include(roots.map((record) => record.id as Captured));
-
-      const first = items[0] && prepared.itemRoots.get(items[0])?.[0];
-      // Read off on demand: a host that binds nothing itself never asks
-      let needs: Requirements | undefined;
-      const requirements = () => (needs ??= this.#requirementsOf(this.#closureOf(roots)));
-      return {
-        entry: first && this.#byId.get(first),
-        roots,
-        fresh,
-        tail: finished.tail,
-        get usedBindGroupLayouts() {
-          return requirements().usedBindGroupLayouts;
-        },
-        get catchall() {
-          return requirements().catchall;
-        },
-      };
-    } catch (error) {
-      for (const name of literal) capture.taken.delete(name);
-      throw error;
     }
-  }
+    const module = { ...generated, bindings: moduleBindings(table) };
+    onModule?.(module);
+    const flat = target.flatten(module, state);
+    const pending = new Map<ir.RootNode, DeclarationRecord>();
+    let tail = '';
+    const roots = new Set(generated.roots);
+    for (const { node, name, code, deps } of flat.declarations) {
+      if (node === template) {
+        roots.delete(node);
+        tail = code;
+        for (const dep of deps) roots.add(dep);
+      } else {
+        pending.set(node, { id: node, name, code, deps: [] });
+      }
+    }
+    const recordsOf = (nodes: Iterable<ir.RootNode>) => {
+      const records: DeclarationRecord[] = [];
+      for (const node of nodes) {
+        const record = this.#byId.get(node) ?? pending.get(node);
+        if (!record)
+          throw new Error('The target did not return a record for a generated declaration');
+        records.push(record);
+      }
+      return records;
+    };
+    for (const { node, deps } of flat.declarations) {
+      const record = pending.get(node);
+      if (!record) continue;
+      const direct = new Set(deps);
+      for (const extra of this.#effects.get(node)?.get(explicitRootProbe) ?? []) {
+        if (extra !== node) direct.add(extra);
+      }
+      (record.deps as DeclarationRecord[]).push(...recordsOf(direct));
+    }
 
-  /**
-   * In the order they were generated, which puts dependencies first (a nested request commits
-   * before the request around it, but generates while it does)
-   */
-  #sorted(records: Iterable<DeclarationRecord>): DeclarationRecord[] {
-    return [...records].toSorted((a, b) => (a.id as Captured).seq - (b.id as Captured).seq);
+    const described = recordsOf(roots);
+    const resolved = new Map<ResolvableObject, DeclarationRecord[]>();
+    for (const [item, nodes] of itemRoots) resolved.set(item, recordsOf(nodes));
+    const fresh = [...pending.values()];
+    state.commit();
+    this.#table = table;
+    this.#root ??= root;
+    for (const directive of flat.directives) this.#directives += directive + '\n';
+    for (const record of fresh) {
+      this.#byId.set(record.id, record);
+      this.#order.set(record, this.records.length);
+      this.records.push(record);
+    }
+    for (const record of fresh) {
+      (record.deps as DeclarationRecord[]).sort(
+        (a, b) => (this.#order.get(a) as number) - (this.#order.get(b) as number),
+      );
+    }
+    for (const [item, records] of resolved) this.#items.set(item, records);
+    for (const record of described) outer?.report(explicitRootProbe, record.id as ir.RootNode);
+
+    let needs: Requirements | undefined;
+    const requirements = () => (needs ??= this.#requirementsOf(this.#closureOf(described)));
+    return {
+      entry: items[0] && resolved.get(items[0])?.[0],
+      roots: described,
+      fresh,
+      tail,
+      get usedBindGroupLayouts() {
+        return requirements().usedBindGroupLayouts;
+      },
+      get catchall() {
+        return requirements().catchall;
+      },
+    };
   }
 
   /** Every record `roots` reach, dependencies first */
@@ -519,7 +458,9 @@ class LinkerImpl implements TgpuLinker {
       seen.add(record);
       stack.push(...record.deps);
     }
-    return this.#sorted(seen);
+    return [...seen].toSorted(
+      (a, b) => (this.#order.get(a) as number) - (this.#order.get(b) as number),
+    );
   }
 
   /** Read off the declarations: the groups of their variables, their immediates, their logs */
@@ -530,11 +471,14 @@ class LinkerImpl implements TgpuLinker {
     const immediates = new Set<TgpuImmediateVar>();
     const logs = new Set<number>();
     for (const record of records) {
-      const facts = this.#facts.get(record) as Facts;
-      for (const layout of facts.layouts) layouts.add(layout);
-      for (const binding of facts.fixed) fixed.add(binding);
-      if (facts.immediate) immediates.add(facts.immediate);
-      for (const log of facts.logs) logs.add(log);
+      const node = record.id as ir.RootNode;
+      const effects = this.#effects.get(node);
+      if (node[0] === ir.globalVarKind) {
+        for (const layout of effects?.get(layoutUseProbe) ?? []) layouts.add(layout);
+        for (const use of effects?.get(bindingUseProbe) ?? []) fixed.add(use.binding);
+        for (const immediate of effects?.get(immediateUseProbe) ?? []) immediates.add(immediate);
+      }
+      for (const log of effects?.get(logUseProbe) ?? []) logs.add(log.id);
     }
     const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
     let catchall: [number, TgpuBindGroup] | undefined;
@@ -585,8 +529,8 @@ class LinkerImpl implements TgpuLinker {
     for (const root of roots) {
       const item = this.#items.get(root);
       if (item) {
-        for (const id of item) rootRecords.push(this.#byId.get(id) as DeclarationRecord);
-      } else if (this.#published.has(root as DeclarationRecord)) {
+        rootRecords.push(...item);
+      } else if (this.#order.has(root as DeclarationRecord)) {
         rootRecords.push(root as DeclarationRecord);
       } else {
         throw new Error(`${getName(root) ?? '<unnamed>'} is not part of this link`);
@@ -626,8 +570,7 @@ class LinkerImpl implements TgpuLinker {
   }
 
   rootsOf(item: ResolvableObject): readonly DeclarationRecord[] {
-    const ids = this.#items.get(item) ?? [];
-    return ids.map((id) => this.#byId.get(id) as DeclarationRecord);
+    return this.#items.get(item) ?? [];
   }
 
   recordOf(id: object): DeclarationRecord | undefined {
@@ -635,9 +578,7 @@ class LinkerImpl implements TgpuLinker {
   }
 
   get header(): string {
-    let header = '';
-    for (const extension of this.enables) header += `enable ${extension};\n`;
-    return header + this.#directives;
+    return this.#directives;
   }
 
   get usedBindGroupLayouts(): TgpuBindGroupLayout[] {

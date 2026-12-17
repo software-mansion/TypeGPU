@@ -40,10 +40,7 @@ import type {
   textureStorage3d,
 } from '../data/texture.ts';
 import type { comparisonSampler, sampler } from '../data/sampler.ts';
-/*#__NO_SIDE_EFFECTS__*/
-function returns(returnType: ir.TypeNode) {
-  return (...argTypes: ir.TypeNode[]): Signature => ({ argTypes, returnType });
-}
+import { returns } from './signatures.ts';
 
 const sampleCompareSignature = returns(ir.f32);
 const sampleColorSignature = returns(vecOf(4, ir.f32));

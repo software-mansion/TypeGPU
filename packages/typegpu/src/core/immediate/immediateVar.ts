@@ -1,7 +1,9 @@
+import { resourceNode } from '../../tgsl/gen/resources.ts';
+import { globalVarKind } from '../../wgsir/index.ts';
+import { immediateUseProbe } from '../resolve/effects.ts';
 import { writeToArrayBuffer } from '../../data/dataIO.ts';
 import { undecorate } from '../../data/dataTypes.ts';
 import { sizeOf } from '../../data/sizeOf.ts';
-import { snip } from '../../data/snippet.ts';
 import {
   type BaseData,
   isBool,
@@ -190,26 +192,22 @@ class TgpuImmediateVarImpl<TDataType extends BaseData> implements TgpuImmediateV
           return `immediateVar:${getName(this) ?? '<unnamed>'}`;
         },
         resolve(ctx) {
-          ctx.registerImmediate(this);
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-
-          return ctx.gen.declareGlobalVar({
-            scope: 'immediate',
-            id,
-            dataType: this[$soul].dataType,
-            init: undefined,
-          });
+          ctx.report(immediateUseProbe, this);
+          return [
+            globalVarKind,
+            ctx.resolveType(this.dataType),
+            getName(this),
+            undefined,
+            [],
+            'immediate',
+            undefined,
+          ];
         },
       }),
       {
         codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(
-              trackingProxy,
-              this[$soul].dataType,
-              'immediate',
-              /* possibleSideEffects */ false,
-            );
+          getBaseSnippet() {
+            return resourceNode(this);
           },
         },
         normalMode: {

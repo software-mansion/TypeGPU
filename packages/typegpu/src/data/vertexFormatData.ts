@@ -5,8 +5,8 @@ import type { VertexFormat } from '../shared/vertexFormat.ts';
 import { f32, i32, u32 } from './numeric.ts';
 import { vec2f, vec2i, vec2u, vec3f, vec3i, vec3u, vec4f, vec4i, vec4u } from './vector.ts';
 import type { ResolutionCtx, WithCast } from '../types.ts';
-import { schemaCallWrapper, schemaCallWrapperGPU } from './schemaCallWrapper.ts';
-import type { Snippet } from './snippet.ts';
+import { schemaCallWrapper } from './schemaCallWrapper.ts';
+import type { Value } from '../tgsl/gen/value.ts';
 import { defineLazyWgsirNode } from './wgsirNode.ts';
 import * as wgsir from '../wgsir/index.ts';
 import type {
@@ -62,8 +62,8 @@ class TgpuVertexFormatDataImpl<T extends VertexFormat> implements TgpuVertexForm
     this.type = type;
   }
 
-  [$gpuCallable](ctx: ResolutionCtx, [v]: [Snippet]): Snippet {
-    return schemaCallWrapperGPU(ctx, formatToWGSLType[this.type], v);
+  [$gpuCallable](ctx: ResolutionCtx, args: readonly Value[]): Value {
+    return formatToWGSLType[this.type][$gpuCallable](ctx, args);
   }
 
   [$cast](v?: Infer<FormatToWGSLType<T>>): Infer<FormatToWGSLType<T>> {

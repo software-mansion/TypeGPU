@@ -1,3 +1,8 @@
+import { resolveData, structNamesOf } from './core/resolve/resolveData.ts';
+import { forEachChild } from './wgsir/meta.ts';
+import { minify } from './minify.ts';
+import { createFlattenState, type Target } from './wgsir/flatten/shared.ts';
+import { wgslTarget } from './wgsir/flatten/wgsl.ts';
 import * as ir from './wgsir/index.ts';
 import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
 import type { TgpuBindGroup } from './tgpuBindGroupLayout.ts';
@@ -7,8 +12,6 @@ import {
   directiveProbe,
   explicitRootProbe,
   extensionsSlot,
-  layoutUseProbe,
-  schemaReadProbe,
   targetLanguageSlot,
 } from './core/resolve/effects.ts';
 import { bindingUseProbe } from './core/resolve/bindingUse.ts';
@@ -29,7 +32,6 @@ import { isData } from './data/dataTypes.ts';
 import type { BaseData } from './data/wgslTypes.ts';
 import { invariant, MissingSlotValueError, ResolutionError, WgslTypeError } from './errors.ts';
 import { provideCtx, topLevelState } from './execMode.ts';
-import { naturalsExcept } from './shared/generators.ts';
 import { safeStringify } from './shared/stringify.ts';
 import { $internal, $providing, $resolve } from './shared/symbols.ts';
 import { hasTinyestMetadata } from './shared/meta.ts';
@@ -47,18 +49,17 @@ import {
   type ResolvedNode,
   type ShaderStage,
   type StackLayer,
-  type Wgsl,
 } from './types.ts';
 import type { WgslEnableExtension } from './wgslExtensions.ts';
 import type { FnScope } from './tgsl/gen/facts.ts';
 import { Generator } from './tgsl/gen/generator.ts';
 import { Box, box, isBox, notPorted, type Value } from './tgsl/gen/value.ts';
-import { groupOf } from './tgsl/gen/resources.ts';
+import { moduleResources } from './tgsl/gen/moduleResources.ts';
 import { constructKnown } from './tgsl/gen/construct.ts';
 import { onModule } from './core/resolve/moduleHook.ts';
 
 export type ResolutionCtxImplOptions = {
-  readonly enableExtensions?: WgslEnableExtension[] | undefined;
+  readonly enableExtensions?: readonly WgslEnableExtension[] | undefined;
   readonly config?: ((cfg: Configurable) => Configurable) | undefined;
   readonly root?: ExperimentalTgpuRoot | undefined;
   /** The language the module is generated for, read by generation through `targetLanguageSlot` */
@@ -116,8 +117,8 @@ class ItemStateStackImpl implements ItemStateStack {
     return popped;
   }
 
-  readSlot<T>(slot: TgpuSlot<T>): T | undefined {
-    for (let i = this.#stack.length - 1; i >= 0; --i) {
+  readSlot<T>(slot: TgpuSlot<T>, at?: ItemLayer): T | undefined {
+    for (let i = at ? this.#stack.indexOf(at) : this.#stack.length - 1; i >= 0; --i) {
       const layer = this.#stack[i];
       if (layer?.type === 'item') {
         // Every item being generated depends on the slot
@@ -133,18 +134,34 @@ class ItemStateStackImpl implements ItemStateStack {
   }
 }
 
+/** Shared only by requests of the same linker. Execution stacks belong to one request. */
+export class GenerationMemo {
+  readonly items = new WeakMap<object, MemoEntry[]>();
+  readonly lazies = new WeakMap<TgpuLazy<unknown>, MemoEntry<unknown>[]>();
+  readonly shelllessRepo = new ShelllessRepository();
+}
+
 export class ResolutionCtxImpl implements ResolutionCtx {
-  readonly #memo = new WeakMap<object, MemoEntry[]>();
-  readonly #memoLazy = new WeakMap<TgpuLazy<unknown>, MemoEntry<unknown>[]>();
+  readonly #memo: GenerationMemo;
+  /** Linkers also need the effects of individual declarations when projecting records. */
+  readonly #effectsByNode: WeakMap<ir.RootNode, ProbeSets> | undefined;
+
+  constructor(memo = new GenerationMemo(), effectsByNode?: WeakMap<ir.RootNode, ProbeSets>) {
+    this.#memo = memo;
+    this.#effectsByNode = effectsByNode;
+  }
+
   /** Functions whose generation is in progress, for recursion detection */
-  readonly #inProgress = new Set<object>();
+  readonly #inProgress = new Map<object, ItemLayer[]>();
   readonly #stack = new ItemStateStackImpl();
   readonly #modeStack: ExecState[] = [];
   readonly #fnStack: FnScope[] = [];
   #frame = new ProbeFrame();
   #shaderStage: ShaderStage | undefined;
 
-  readonly shelllessRepo = new ShelllessRepository();
+  get shelllessRepo() {
+    return this.#memo.shelllessRepo;
+  }
   readonly gen: Generator = new Generator(this);
   readonly [$internal] = { itemStateStack: this.#stack as ItemStateStack };
   expectedType: ir.TypeNode | readonly ir.TypeNode[] | undefined;
@@ -190,7 +207,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     const prev = this.#shaderStage;
     this.#shaderStage = stage;
     try {
-      return this.withSlots([[shaderStageSlot, stage]], callback);
+      return this.withSlots([[shaderStageSlot, stage]], () =>
+        this.withProbeTransform(
+          bindingUseProbe,
+          (use) => (use.entryStage === 'none' ? { ...use, entryStage: stage } : use),
+          callback,
+        ),
+      );
     } finally {
       this.#shaderStage = prev;
     }
@@ -276,34 +299,50 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   #memoized<K extends object, T>(memo: WeakMap<K, MemoEntry<T>[]>, key: K, compute: () => T): T {
     this.#stack.pushItem();
     try {
-      const entries = memo.get(key) ?? [];
-      for (const entry of entries) {
-        if (this.#slotsHaveValues(entry.slotToValueMap)) {
-          if (entry.effects) {
-            this.#replay(entry.effects);
-          }
-          return entry.result;
+      const entries = memo.get(key);
+      const hit = entries?.find((entry) => this.#slotsHaveValues(entry.slotToValueMap));
+      if (hit) {
+        if (hit.effects) this.#replay(hit.effects);
+        return hit.result;
+      }
+
+      const active = this.#inProgress.get(key) ?? [];
+      for (const layer of active) {
+        if (
+          [...layer.usedSlots].every((slot) =>
+            slot.areEqual(this.#stack.readSlot(slot, layer), this.#stack.readSlot(slot)),
+          )
+        ) {
+          throw new Error(
+            `Recursive function ${key} detected. Recursion is not allowed on the GPU.`,
+          );
         }
       }
-
-      const outer = this.#frame;
-      const frame = new ProbeFrame();
-      this.#frame = frame;
-      let result: T;
+      active.push(this.#stack.topItem);
+      this.#inProgress.set(key, active);
+      const previousSize = entries?.length ?? 0;
       try {
-        result = compute();
+        const [result, effects] = this.collect(compute);
+        // A nested describe can finish this very specialization while compute is running.
+        const current = memo.get(key) ?? [];
+        for (let i = previousSize; i < current.length; i++) {
+          const nested = current[i] as MemoEntry<T>;
+          if (this.#slotsHaveValues(nested.slotToValueMap)) {
+            if (nested.effects) this.#replay(nested.effects);
+            return nested.result;
+          }
+        }
+        current.push({
+          slotToValueMap: this.#usedSlots(),
+          result,
+          effects: effects.isEmpty ? undefined : effects,
+        });
+        memo.set(key, current);
+        return result;
       } finally {
-        this.#frame = outer;
-        this.#replay(frame);
+        active.pop();
+        if (!active.length) this.#inProgress.delete(key);
       }
-
-      entries.push({
-        slotToValueMap: this.#usedSlots(),
-        result,
-        effects: frame.isEmpty ? undefined : frame,
-      });
-      memo.set(key, entries);
-      return result;
     } catch (err) {
       if (err instanceof ResolutionError) {
         throw err.appendToTrace(key);
@@ -314,8 +353,20 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     }
   }
 
+  collect<T>(compute: () => T): [T, ProbeSets] {
+    const outer = this.#frame;
+    const frame = new ProbeFrame();
+    this.#frame = frame;
+    try {
+      return [compute(), frame];
+    } finally {
+      this.#frame = outer;
+      this.#replay(frame);
+    }
+  }
+
   #getOrCompute<T>(lazy: TgpuLazy<T>): T {
-    return this.#memoized(this.#memoLazy as WeakMap<TgpuLazy<T>, MemoEntry<T>[]>, lazy, () => {
+    return this.#memoized(this.#memo.lazies as WeakMap<TgpuLazy<T>, MemoEntry<T>[]>, lazy, () => {
       this.pushMode(new NormalState());
       try {
         return lazy[$internal].compute();
@@ -336,31 +387,30 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       return this.resolveType(item);
     }
     if (isProviding(item)) {
-      const { inner, pairs } = item[$providing];
+      const { pairs, inner } = item[$providing];
       return this.withSlots(pairs, () => this.resolve(inner));
     }
     if (isSlot(item) || isLazy(item)) {
-      return this.resolve(this.unwrap(item as Eventual<unknown>));
+      return this.resolve(this.unwrap(item));
     }
     if (isSelfResolvable(item)) {
-      return this.#memoized(this.#memo, item, () => {
-        if (this.#inProgress.has(item)) {
-          throw new Error(
-            `Recursive function ${item} detected. Recursion is not allowed on the GPU.`,
-          );
+      return this.#memoized(this.#memo.items, item, () => {
+        const node = item[$resolve](this);
+        if (
+          this.#effectsByNode &&
+          typeof node === 'object' &&
+          ir.isRoot(node) &&
+          !this.#effectsByNode.has(node)
+        ) {
+          this.#effectsByNode.set(node, this.#frame);
         }
-        this.#inProgress.add(item);
-        try {
-          return item[$resolve](this);
-        } finally {
-          this.#inProgress.delete(item);
-        }
+        return node;
       });
     }
     if (hasTinyestMetadata(item)) {
       // Resolving a function directly means calling it with no arguments
       const fn = item as (...args: never[]) => unknown;
-      return this.#memoized(this.#memo, fn, () =>
+      return this.#memoized(this.#memo.items, fn, () =>
         this.resolve(this.shelllessRepo.get(this, fn, undefined)),
       );
     }
@@ -368,12 +418,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   resolveType(schema: BaseData): ir.TypeNode {
-    const node = ir.nodeOf(schema);
-    if (node === undefined) {
-      return notPorted('resources', `the type node of ${String(schema)} (auto-structs, u16)`);
-    }
-    this.report(schemaReadProbe, schema);
-    return node;
+    return resolveData(this, schema);
   }
 
   valueOf(value: unknown): Value {
@@ -457,88 +502,74 @@ export interface GeneratedModule {
   readonly usedImmediate: TgpuImmediateVar | undefined;
 }
 
-/**
- * Module assembly: generates `items` with a fresh context and turns the effects reported at the
- * root into the module's roots, directives and binding table.
- *
- * - **roots**: the nodes of the items that are declarations, in order, then explicit roots
- *   (`explicitRootProbe`). Everything else is found by reachability.
- * - **directives**: `enable` for each extension the options enable, then the directives raw
- *   snippets asked for (`directiveProbe`). Enables that content needs are derived by the flattener.
- * - **bindings**: the catch-all group takes the first free index, then every used layout its
- *   `$idx` or the next free one (same order as the string generator). Bindings of the catch-all
- *   group are numbered in order of first use.
- */
-export function generateModule(
-  items: readonly unknown[],
-  options: ResolutionCtxImplOptions,
-): GeneratedModule {
-  const ctx = new ResolutionCtxImpl();
-  const roots: ir.RootNode[] = [];
-  const extensions = options.enableExtensions ?? [];
+/** Standalone types and expressions can reference declarations without being roots themselves. */
+export function addRoots(roots: Set<ir.RootNode>, node: ir.Node): void {
+  if (typeof node !== 'object' || node[0] === ir.intrinsicTypeKind) return;
+  if (ir.isRoot(node)) roots.add(node);
+  else forEachChild(node, (child) => addRoots(roots, child));
+}
 
+/** Run one request. The caller chooses how to number the bindings its roots reach. */
+export function generate(
+  ctx: ResolutionCtxImpl,
+  options: ResolutionCtxImplOptions,
+  resolve: (roots: Set<ir.RootNode>) => void,
+): ir.Module {
+  const roots = new Set<ir.RootNode>();
+  const extensions = options.enableExtensions ?? [];
   const bottom: SlotValuePair[] = [
     [targetLanguageSlot, options.languageKey ?? 'wgsl'],
     [extensionsSlot, extensions],
   ];
   const config = options.config ? options.config(new ConfigurableImpl([])).bindings : [];
-
   ctx.pushMode(new CodegenState());
   try {
-    provideCtx(ctx, () =>
-      ctx.withSlots([...bottom, ...config], () => {
-        for (const item of items) {
-          const node = ctx.resolve(item);
-          if (typeof node === 'object' && ir.isRoot(node) && !roots.includes(node)) {
-            roots.push(node);
-          }
-        }
-      }),
-    );
+    provideCtx(ctx, () => ctx.withSlots([...bottom, ...config], () => resolve(roots)));
   } finally {
     ctx.popMode('codegen');
   }
 
   const effects = ctx.rootEffects;
-  for (const root of effects.get(explicitRootProbe)) {
-    if (!roots.includes(root)) roots.push(root);
-  }
-
+  for (const root of effects.get(explicitRootProbe)) roots.add(root);
   const directives: ir.DirectiveNode[] = extensions.map((ext) => [ir.enableKind, ext]);
-  for (const directive of effects.get(directiveProbe)) {
-    directives.push(directive);
-  }
-
-  if (effects.get(bindingUseProbe).size > 0) {
-    notPorted('resources', 'the catch-all bind group (fixed resources)');
-  }
-
-  const layouts = [...effects.get(layoutUseProbe)];
-  const taken = new Set<number>();
-  for (const layout of layouts) {
-    if (layout.index !== undefined) taken.add(layout.index);
-  }
-  const free = naturalsExcept(taken);
-  const bindings = new Map<ir.GroupAttributeNode | ir.BindingAttributeNode, number>();
-  const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
-  for (const layout of layouts) {
-    const index = layout.index ?? free.next().value;
-    bindings.set(groupOf(layout), index);
-    usedBindGroupLayouts[index] = layout;
-  }
-
-  const module: ir.Module = { directives, roots, bindings };
-  onModule?.(module);
-  return {
-    module,
-    usedBindGroupLayouts,
-    catchall: undefined,
-    logResources: undefined,
-    usedImmediate: undefined,
-  };
+  for (const directive of effects.get(directiveProbe)) directives.push(directive);
+  return { directives, roots: [...roots], structNames: structNamesOf(effects) };
 }
 
-/** Kept for the pipelines and the linker until their packages move to `generateModule` */
-export function resolve(_item: Wgsl, _options: ResolutionCtxImplOptions): ResolutionResult {
-  return notPorted('resolution', 'pipelines and the linker resolving through the IR');
+export function generateModule(
+  items: readonly unknown[],
+  options: ResolutionCtxImplOptions,
+): GeneratedModule {
+  const ctx = new ResolutionCtxImpl();
+  const generated = generate(ctx, options, (roots) => {
+    for (const item of items) addRoots(roots, ctx.resolve(item));
+  });
+  const effects = ctx.rootEffects;
+  const { bindings, ...resources } = moduleResources(effects, options.root);
+  const module: ir.Module = { ...generated, bindings };
+  onModule?.(module);
+  return { module, ...resources, logResources: undefined };
+}
+
+/** Standalone resolves and pipelines each have their own generation and flattening state. */
+export function resolveModule(
+  items: readonly unknown[],
+  options: ResolutionCtxImplOptions & {
+    target?: Target | undefined;
+    minify?: boolean | undefined;
+    names?: 'strict' | 'random' | undefined;
+  },
+): ResolutionResult {
+  const target = options.target ?? options.root?.target ?? wgslTarget;
+  const { module, ...resources } = generateModule(items, {
+    ...options,
+    languageKey: target.languageKey,
+  });
+  const flattened = target.flatten(module, createFlattenState(options.names));
+  const format = (code: string) => (options.minify ? minify(code) : code);
+  return {
+    ...resources,
+    code: format(flattened.code.replace(/\n$/, '')),
+    declarations: flattened.declarations.map(({ name, code }) => ({ name, code: format(code) })),
+  };
 }
