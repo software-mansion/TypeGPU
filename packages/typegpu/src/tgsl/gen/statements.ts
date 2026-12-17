@@ -2,9 +2,9 @@ import type * as tinyest from 'tinyest';
 import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
-import { WgslTypeError } from '../../errors.ts';
 import { convert } from './calls.ts';
-import { MUTATED, originOf } from './facts.ts';
+import { MUTATED } from './facts.ts';
+import { returnValue } from './functions.ts';
 import type { Generator } from './generator.ts';
 import { isBox, notPorted } from './value.ts';
 
@@ -16,28 +16,11 @@ function identifierOf(id: tinyest.Identifier): string {
 }
 
 export function returnStatement(g: Generator, node: tinyest.Return, out: ir.StmtNode[]): void {
-  const scope = g.ctx.fn;
-  if (!scope) {
-    throw new Error('return outside of a function');
+  const ret: ir.ReturnNode = [ir.returnKind, returnValue(g, node[1])];
+  if (g.ctx.fn?.returnType === undefined) {
+    g.ctx.fn?.returns.push(ret);
   }
-  const valueNode = node[1];
-  if (valueNode === undefined) {
-    out.push([ir.returnKind, undefined]);
-    return;
-  }
-  const returnType = scope.returnType;
-  if (returnType === undefined) {
-    return notPorted('gen-fn', 'return type inference (shell-less functions)');
-  }
-  const value = g.typedExpression(valueNode, returnType);
-  const origin = originOf(scope, value);
-  if (origin === 'argument' && !typing.isScalar(returnType)) {
-    throw new WgslTypeError(
-      `'return ${typeof valueNode === 'string' ? valueNode : '...'};' is invalid, cannot return references to arguments. Copy the argument before returning it.`,
-    );
-  }
-  scope.returnTypes.push(value[1]);
-  out.push([ir.returnKind, value]);
+  out.push(ret);
 }
 
 export function ifStatement(g: Generator, node: tinyest.If, out: ir.StmtNode[]): void {

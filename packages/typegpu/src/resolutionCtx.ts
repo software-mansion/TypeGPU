@@ -408,7 +408,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       });
     }
     if (hasTinyestMetadata(item)) {
-      return notPorted('gen-fn', 'resolving a shell-less function directly');
+      // Resolving a function directly means calling it with no arguments
+      const fn = item as (...args: never[]) => unknown;
+      return this.#memoized(this.#memo, fn, () =>
+        this.resolve(this.shelllessRepo.get(this, fn, undefined)),
+      );
     }
     throw new WgslTypeError(`Value ${safeStringify(item)} is not resolvable`);
   }
