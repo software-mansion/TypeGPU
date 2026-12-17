@@ -1,9 +1,11 @@
+import type { BindingAttributeNode } from '../../wgsir/index.ts';
 import type { TgpuLayoutEntry } from '../../tgpuBindGroupLayout.ts';
 import type { ShaderStage } from '../../types.ts';
 import { ALL_STAGES } from '../pipeline/webgpuLimitations.ts';
 import { Probe } from './probe.ts';
 
 export interface FixedBindingConfig {
+  readonly attribute: BindingAttributeNode;
   layoutEntry: TgpuLayoutEntry;
   resource: object;
 }

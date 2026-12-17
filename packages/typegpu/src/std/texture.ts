@@ -1,15 +1,13 @@
 import {
-  isWgslExternalTexture,
-  isWgslTexture,
   type WgslExternalTexture,
   type WgslStorageTexture,
   type WgslTexture,
 } from '../data/texture.ts';
 import { builtin, MissingCpuImplError } from '../core/function/dualImpl.ts';
-import { f32, i32, u32 } from '../data/numeric.ts';
-import { vec2u, vec3u, vec4f, vec4i, vec4u } from '../data/vector.ts';
+import * as ir from '../wgsir/index.ts';
+import { vecOf } from '../wgsir/typeNodes.ts';
+import { bestConversion, type Signature } from '../wgsir/typing.ts';
 import {
-  type BaseData,
   type v2f,
   type v2i,
   type v2u,
@@ -19,13 +17,8 @@ import {
   type v4f,
   type v4i,
   type v4u,
-  Void,
 } from '../data/wgslTypes.ts';
-import {
-  getTextureFormatInfo,
-  type StorageTextureFormats,
-  type TextureFormats,
-} from '../core/texture/textureFormats.ts';
+import { type StorageTextureFormats, type TextureFormats } from '../core/texture/textureFormats.ts';
 import type { $internal, $repr } from '../shared/symbols.ts';
 import type {
   texture1d,
@@ -49,13 +42,67 @@ import type {
 import type { comparisonSampler, sampler } from '../data/sampler.ts';
 import { returns } from './signatures.ts';
 
-const sampleCompareSignature = returns(f32);
-const sampleColorSignature = returns(vec4f);
-const textureCountSignature = (texture: BaseData) => ({ argTypes: [texture], returnType: u32 });
+const sampleCompareSignature = returns(ir.f32);
+const sampleColorSignature = returns(vecOf(4, ir.f32));
+const textureCountSignature = returns(ir.u32);
 
-function sampleSignature(...argTypes: (BaseData | undefined)[]) {
-  const isDepth = argTypes[0]?.type.startsWith('texture_depth');
-  return { argTypes: argTypes as BaseData[], returnType: isDepth ? f32 : vec4f };
+function sampleSignature(...argTypes: ir.TypeNode[]): Signature {
+  // Depth textures are bare types. Sampled textures carry their component type.
+  const texture = argTypes[0] as ir.TextureTypeNode;
+  return { argTypes, returnType: typeof texture === 'number' ? ir.f32 : vecOf(4, ir.f32) };
+}
+
+function loadSignature(...argTypes: ir.TypeNode[]): Signature {
+  const texture = argTypes[0] as ir.TextureTypeNode;
+  if (typeof texture === 'number') {
+    return { argTypes, returnType: texture === ir.textureExternal ? vecOf(4, ir.f32) : ir.f32 };
+  }
+  const format = texture[1];
+  const component =
+    typeof format === 'number'
+      ? format
+      : format.endsWith('uint')
+        ? ir.u32
+        : format.endsWith('sint')
+          ? ir.i32
+          : ir.f32;
+  return { argTypes, returnType: vecOf(4, component) };
+}
+
+function dimensionsSignature(...argTypes: ir.TypeNode[]): Signature {
+  const kind = ir.kindOf(argTypes[0] as ir.TypeNode);
+  const returnType =
+    kind === ir.texture1dKind || kind === ir.textureStorage1dKind
+      ? ir.u32
+      : vecOf(kind === ir.texture3dKind || kind === ir.textureStorage3dKind ? 3 : 2, ir.u32);
+  return { argTypes, returnType };
+}
+
+function gatherSignature(...argTypes: ir.TypeNode[]): Signature {
+  // Only the color overload takes a component before the texture.
+  const depth =
+    typeof argTypes[0] === 'number' &&
+    argTypes[0] >= ir.textureDepth2d &&
+    argTypes[0] <= ir.textureDepthMultisampled2d;
+  const texture = argTypes[depth ? 0 : 1] as ir.DepthTextureTypeNode | ir.SampledTextureTypeNode;
+  const kind = ir.kindOf(texture);
+  if (!depth) {
+    argTypes[0] = gatherIndex(argTypes[0] as ir.TypeNode);
+  }
+  if (
+    kind === ir.texture2dArrayKind ||
+    kind === ir.textureCubeArrayKind ||
+    kind === ir.textureDepth2dArray ||
+    kind === ir.textureDepthCubeArray
+  ) {
+    const index = depth ? 3 : 4;
+    argTypes[index] = gatherIndex(argTypes[index] as ir.TypeNode);
+  }
+  return { argTypes, returnType: vecOf(4, typeof texture === 'number' ? ir.f32 : texture[1]) };
+}
+
+function gatherIndex(type: ir.TypeNode): ir.TypeNode {
+  return bestConversion([type], [ir.u32, ir.i32])?.targetType ?? ir.u32;
 }
 
 function sampleCpu<T extends texture1d>(texture: T, sampler: sampler, coords: number): v4f;
@@ -361,39 +408,7 @@ function textureLoadCpu(
   );
 }
 
-export const textureLoad = builtin(
-  'textureLoad',
-  (...args) => {
-    const texture = args[0] as WgslTexture | WgslStorageTexture | WgslExternalTexture;
-    if (isWgslTexture(texture)) {
-      const isDepth = texture.type.startsWith('texture_depth');
-      const sampleType = texture.sampleType;
-      return {
-        argTypes: args,
-        returnType: isDepth
-          ? f32
-          : sampleType.type === 'f32'
-            ? vec4f
-            : sampleType.type === 'u32'
-              ? vec4u
-              : vec4i,
-      };
-    }
-    if (isWgslExternalTexture(texture)) {
-      return {
-        argTypes: args,
-        returnType: vec4f,
-      };
-    }
-    const format = texture.format;
-    const dataType = getTextureFormatInfo(format).vectorType;
-    return {
-      argTypes: args,
-      returnType: dataType,
-    };
-  },
-  textureLoadCpu,
-);
+export const textureLoad = builtin('textureLoad', loadSignature, textureLoadCpu);
 
 function textureStoreCpu<T extends textureStorage1d>(
   texture: T,
@@ -429,7 +444,7 @@ function textureStoreCpu(
 
 export const textureStore = builtin(
   'textureStore',
-  returns(Void),
+  returns(ir.voidType),
   textureStoreCpu,
   /* sideEffects */ true,
 );
@@ -476,25 +491,7 @@ function textureDimensionsCpu(
 
 export const textureDimensions = builtin(
   'textureDimensions',
-  (...args) => {
-    const dim = (args[0] as WgslTexture | WgslStorageTexture | WgslExternalTexture).dimension;
-    if (dim === '1d') {
-      return {
-        argTypes: args,
-        returnType: u32,
-      };
-    }
-    if (dim === '3d') {
-      return {
-        argTypes: args,
-        returnType: vec3u,
-      };
-    }
-    return {
-      argTypes: args,
-      returnType: vec2u,
-    };
-  },
+  dimensionsSignature,
   textureDimensionsCpu,
 );
 
@@ -634,44 +631,7 @@ export const textureGatherCpu: TextureGatherCpuFn = (..._args: TextureGatherCpuA
   );
 };
 
-const sampleTypeToVecType = {
-  f32: vec4f,
-  i32: vec4i,
-  u32: vec4u,
-};
-
-export const textureGather = builtin(
-  'textureGather',
-  (...args) => {
-    if (args[0].type.startsWith('texture')) {
-      const [texture, sampler, coords, _, ...rest] = args;
-
-      const isArrayTexture =
-        texture.type === 'texture_depth_2d_array' || texture.type === 'texture_depth_cube_array';
-
-      const argTypes = isArrayTexture
-        ? [texture, sampler, coords, [u32, i32], ...rest]
-        : (args as BaseData[]);
-
-      return { argTypes: argTypes as BaseData[], returnType: vec4f };
-    }
-
-    const [_, texture, sampler, coords, ...rest] = args;
-
-    const isArrayTexture =
-      texture.type === 'texture_2d_array' || texture.type === 'texture_cube_array';
-
-    const argTypes = isArrayTexture
-      ? [[u32, i32], texture, sampler, coords, [u32, i32], ...rest]
-      : [[u32, i32], texture, sampler, coords, ...rest];
-
-    return {
-      argTypes: argTypes as BaseData[],
-      returnType: sampleTypeToVecType[(texture as WgslTexture).sampleType.type],
-    };
-  },
-  textureGatherCpu,
-);
+export const textureGather = builtin('textureGather', gatherSignature, textureGatherCpu);
 
 function textureGatherCompareCpu<T extends textureDepth2d>(
   texture: T,
@@ -716,16 +676,7 @@ function textureGatherCompareCpu(
 
 export const textureGatherCompare = builtin(
   'textureGatherCompare',
-  (...args) => {
-    const texture = args[0];
-    const isArrayTexture =
-      texture.type === 'texture_depth_2d_array' || texture.type === 'texture_depth_cube_array';
-    const [tex, sampler, coords, _arrayIndex, ...rest] = args;
-    return {
-      argTypes: isArrayTexture ? [tex, sampler, coords, [u32, i32], ...rest] : (args as BaseData[]),
-      returnType: vec4f,
-    };
-  },
+  gatherSignature,
   textureGatherCompareCpu,
 );
 

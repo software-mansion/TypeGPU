@@ -1,10 +1,12 @@
+import { explicitRootProbe, varyingLocationsSlot } from '../resolve/effects.ts';
+import { withLocations } from '../function/ioSchema.ts';
 import type { AnyBuiltin, OmitBuiltins } from '../../builtin.ts';
 import type { IndexFlag, IndirectFlag, TgpuBuffer, VertexFlag } from '../buffer/buffer.ts';
 import type { TgpuQuerySet } from '../querySet/querySet.ts';
 import { isBuiltin } from '../../data/attributes.ts';
 import { type Disarray, getCustomLocation, type UndecorateRecord } from '../../data/dataTypes.ts';
 import { sizeOf } from '../../data/sizeOf.ts';
-import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
+import * as ir from '../../wgsir/index.ts';
 import { formatToWGSLType } from '../../data/vertexFormatData.ts';
 import {
   type AnyVecInstance,
@@ -14,12 +16,11 @@ import {
   type U16,
   type U32,
   type v4f,
-  Void,
+  type Void,
   type WgslArray,
-  type WgslStruct,
 } from '../../data/wgslTypes.ts';
 import { invariant } from '../../errors.ts';
-import { resolve } from '../../resolutionCtx.ts';
+import { resolveModule } from '../../resolutionCtx.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
 import { getName, PERF, setName } from '../../shared/meta.ts';
 import type { InferInput } from '../../shared/repr.ts';
@@ -497,7 +498,7 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
     this[$getNameForward] = core;
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
+  [$resolve](ctx: ResolutionCtx) {
     return ctx.resolve(this[$internal].core);
   }
 
@@ -839,11 +840,11 @@ class RenderPipelineCore implements SelfResolvable {
     return core;
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
+  [$resolve](ctx: ResolutionCtx) {
     const { slotBindings } = this.options;
     const { vertex, fragment, attribs = {} } = this.options.descriptor ?? {};
     if (!vertex) {
-      return snip('', Void, /* origin */ 'runtime');
+      return ir.voidType;
     }
     this.#latestAutoVertexIn = undefined;
     this.#latestAutoFragmentOut = undefined;
@@ -855,38 +856,45 @@ class RenderPipelineCore implements SelfResolvable {
       getName(fragment) ?? '<unnamed>',
     );
 
-    return ctx.withVaryingLocations(locations, () =>
-      ctx.withSlots(slotBindings, () => {
-        let vertexOut: WgslStruct;
-        if (typeof vertex === 'function') {
-          const defaultAttribData = Object.fromEntries(
-            Object.entries(attribs as Record<string, TgpuVertexAttrib>).map(([key, value]) => [
-              key,
-              formatToWGSLType[value.format],
-            ]),
-          );
-          const autoFn = new AutoVertexFn(vertex, defaultAttribData, locations);
-          ctx.resolve(autoFn);
-          this.#latestAutoVertexIn = autoFn.autoIn.completeStruct.propTypes;
-          vertexOut = autoFn.autoOut.completeStruct;
-        } else {
-          vertexOut = ctx.resolve(vertex).dataType as WgslStruct;
-        }
+    return ctx.withSlots([...slotBindings, [varyingLocationsSlot, locations]], () => {
+      let vertexOut: TgpuVertexFn.Out;
+      let entry: ir.FnDecl | ir.RawDecl;
+      if (typeof vertex === 'function') {
+        const defaultAttribData = Object.fromEntries(
+          Object.entries(attribs as Record<string, TgpuVertexAttrib>).map(([key, value]) => [
+            key,
+            formatToWGSLType[value.format],
+          ]),
+        );
+        const autoFn = new AutoVertexFn(vertex, defaultAttribData, locations);
+        entry = ctx.resolve(autoFn) as ir.FnDecl | ir.RawDecl;
+        this.#latestAutoVertexIn = autoFn.autoIn.completeStruct.propTypes;
+        vertexOut = autoFn.autoOut.completeStruct.propTypes;
+      } else {
+        entry = ctx.resolve(vertex) as ir.FnDecl | ir.RawDecl;
+        vertexOut = withLocations(vertex.shell.out, locations);
+      }
 
-        if (fragment) {
-          if (typeof fragment === 'function') {
-            const varyings = Object.fromEntries(
-              Object.entries(vertexOut.propTypes).filter(([, dataType]) => !isBuiltin(dataType)),
-            );
-            const fragOut = ctx.resolve(new AutoFragmentFn(fragment, varyings, locations));
-            this.#latestAutoFragmentOut = fragOut.dataType;
-          } else {
-            ctx.resolve(fragment);
-          }
+      if (fragment) {
+        if (typeof fragment === 'function') {
+          const varyings = Object.fromEntries(
+            Object.entries(vertexOut).filter(([, dataType]) => !isBuiltin(dataType)),
+          );
+          const autoFn = new AutoFragmentFn(fragment, varyings, locations);
+          const frag = ctx.resolve(autoFn) as ir.FnDecl;
+          ctx.report(explicitRootProbe, frag);
+          this.#latestAutoFragmentOut =
+            frag[1] === ir.voidType
+              ? undefined
+              : typeof frag[1] === 'object' && frag[1][0] === ir.structKind
+                ? autoFn.autoOut.completeStruct
+                : formatToWGSLType.float32x4;
+        } else {
+          ctx.report(explicitRootProbe, ctx.resolve(fragment) as ir.RootNode);
         }
-        return snip('', Void, /* origin */ 'runtime');
-      }),
-    );
+      }
+      return entry;
+    });
   }
 
   toString() {
@@ -978,11 +986,10 @@ class RenderPipelineCore implements SelfResolvable {
 
     // Resolving code
     const resolutionResult = this.#performanceTracker.measureResolve(() =>
-      resolve(this, {
+      resolveModule([this], {
         names: root.nameRegistrySetting,
         minify: root.minify,
         enableExtensions,
-        shaderGenerator: root.shaderGeneratorClass ? new root.shaderGeneratorClass() : undefined,
         root,
       }),
     );

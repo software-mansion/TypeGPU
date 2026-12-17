@@ -23,7 +23,7 @@ import type {
   TgpuLayoutEntry,
 } from '../../tgpuBindGroupLayout.ts';
 import type { LogGeneratorOptions } from '../../tgsl/consoleLog/types.ts';
-import type { ShaderGeneratorClass } from '../../tgsl/shaderGenerator.ts';
+import type { Target } from '../../wgsir/flatten/shared.ts';
 import type { Unwrapper } from '../../unwrapper.ts';
 import type { TgpuBuffer } from '../buffer/buffer.ts';
 import type { TgpuMutable, TgpuReadonly, TgpuUniform } from '../buffer/bufferBinding.ts';
@@ -852,7 +852,7 @@ export interface TgpuRoot extends Unwrapper, WithBinding {
     | 'createSampler'
     | 'createTexture'
     | 'nameRegistrySetting'
-    | 'shaderGeneratorClass'
+    | 'target'
     | 'pipe'
     | 'with'
   >;
@@ -862,7 +862,7 @@ export interface ExperimentalTgpuRoot
   extends Omit<TgpuRoot, 'with'>, Withable_Deprecated<WithBinding> {
   readonly nameRegistrySetting: 'strict' | 'random';
   readonly minify: boolean;
-  readonly shaderGeneratorClass?: ShaderGeneratorClass | undefined;
+  readonly target?: Target | undefined;
 
   /** @deprecated Use `root.createTexture` instead. */
   createTexture<

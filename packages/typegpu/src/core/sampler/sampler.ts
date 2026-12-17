@@ -1,5 +1,5 @@
+import { resourceNode, fixedDecl, laidOutDecl } from '../../tgsl/gen/resources.ts';
 import type { WgslComparisonSamplerProps, WgslSamplerProps } from '../../data/sampler.ts';
-import { snip } from '../../data/snippet.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
 import { getName, setName } from '../../shared/meta.ts';
 import type { Infer, InferGPU } from '../../shared/repr.ts';
@@ -116,23 +116,13 @@ export class TgpuLaidOutSamplerImpl<
           return `${this.resourceType}:${getName(this) ?? '<unnamed>'}`;
         },
         resolve(ctx) {
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-          const group = ctx.allocateLayoutEntry(this.#membership.layout);
-
-          return ctx.gen.declareGlobalVar({
-            group,
-            binding: this.#membership.idx,
-            scope: 'handle',
-            id,
-            dataType: this.schema,
-            init: undefined,
-          });
+          return laidOutDecl(ctx, this.#membership, 'handle', this.schema, getName(this));
         },
       }),
       {
         codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(trackingProxy, this.schema, /* origin */ 'handle', false);
+          getBaseSnippet() {
+            return resourceNode(this);
           },
         },
         normalMode: {
@@ -176,29 +166,22 @@ class TgpuFixedSamplerImpl<T extends WgslSampler | WgslComparisonSampler> implem
           return `${this.resourceType}:${getName(this) ?? '<unnamed>'}`;
         },
         resolve(ctx) {
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-
-          const { group, binding } = ctx.allocateFixedEntry(
+          return fixedDecl(
+            ctx,
+            this,
             this.schema.type === 'sampler_comparison'
               ? { sampler: 'comparison' }
               : { sampler: this.#filtering ? 'filtering' : 'non-filtering' },
-            this,
+            'handle',
+            this.schema,
+            getName(this),
           );
-
-          return ctx.gen.declareGlobalVar({
-            group,
-            binding,
-            scope: 'handle',
-            id,
-            dataType: this.schema,
-            init: undefined,
-          });
         },
       }),
       {
         codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(trackingProxy, this.schema, /* origin */ 'handle', false);
+          getBaseSnippet() {
+            return resourceNode(this);
           },
         },
         normalMode: {

@@ -5,6 +5,7 @@ import * as typing from '../../wgsir/typing.ts';
 import { WgslTypeError } from '../../errors.ts';
 import type { ResolutionCtx } from '../../types.ts';
 import { type Value, notPorted } from './value.ts';
+import { mayHaveSideEffects } from './sideEffects.ts';
 import * as expr from './expressions.ts';
 import * as calls from './calls.ts';
 import * as stmt from './statements.ts';
@@ -36,6 +37,9 @@ export class Generator {
   readonly ctx: ResolutionCtx;
   /** The statements of the statement being generated, where `hoist` puts declarations */
   #out: ir.StmtNode[] | undefined;
+
+  // Access the walker through the generator so callable schemas don't import the kind table.
+  readonly mayHaveSideEffects = mayHaveSideEffects;
 
   constructor(ctx: ResolutionCtx) {
     this.ctx = ctx;

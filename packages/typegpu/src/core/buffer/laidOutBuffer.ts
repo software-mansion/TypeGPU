@@ -1,5 +1,4 @@
-import { getResolutionCtx } from '../../execMode.ts';
-import { laidOutBufferDecl } from '../../tgsl/gen/resources.ts';
+import { resourceNode, laidOutDecl } from '../../tgsl/gen/resources.ts';
 import { type BaseData } from '../../data/wgslTypes.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
@@ -7,8 +6,7 @@ import { getName, setName } from '../../shared/meta.ts';
 import type { Infer, InferGPU } from '../../shared/repr.ts';
 import { $gpuValueOf, $internal, $repr, $resolve } from '../../shared/symbols.ts';
 import type { LayoutMembership } from '../../tgpuBindGroupLayout.ts';
-import type { BindableBufferUsage, ResolutionCtx, SelfResolvable } from '../../types.ts';
-import type { ExprNode } from '../../wgsir/index.ts';
+import type { BindableBufferUsage, SelfResolvable } from '../../types.ts';
 
 /**
  * A class representing a buffer accessed via a BindGroupLayout.
@@ -43,20 +41,13 @@ export class TgpuLaidOutBufferImpl<
           return `${this.usage}:${getName(this) ?? '<unnamed>'}`;
         },
         resolve(ctx) {
-          return laidOutBufferDecl(
-            ctx,
-            this.#membership.layout,
-            this.#membership.idx,
-            this.usage,
-            this.dataType,
-            getName(this),
-          );
+          return laidOutDecl(ctx, this.#membership, this.usage, this.dataType, getName(this));
         },
       }),
       {
         codegenMode: {
           getBaseSnippet() {
-            return (getResolutionCtx() as ResolutionCtx).resolve(this) as ExprNode;
+            return resourceNode(this);
           },
         },
         normalMode: {

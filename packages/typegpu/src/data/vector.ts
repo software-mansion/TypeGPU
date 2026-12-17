@@ -45,7 +45,6 @@ import type {
   Vec4i,
   Vec4u,
 } from './wgslTypes.ts';
-import { isVec } from './wgslTypes.ts';
 
 // ----------
 // Public API
@@ -311,7 +310,6 @@ function makeVecSchema<TValue, S extends number | boolean>(
   const construct = callableSchema({
     name: type,
     schema: () => schema,
-    argTypes: (...args) => args.map((arg) => (isVec(arg) ? arg : primitive)),
     normalImpl: cpuConstruct,
   });
 

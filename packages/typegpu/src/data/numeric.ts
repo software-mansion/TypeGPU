@@ -1,10 +1,8 @@
 import * as wgsir from '../wgsir/index.ts';
 import { $internal } from '../shared/symbols.ts';
 import {
-  isBool,
   type AbstractFloat,
   type AbstractInt,
-  type BaseData,
   type Bool,
   type F16,
   type F32,
@@ -13,18 +11,11 @@ import {
   type U32,
 } from './wgslTypes.ts';
 import { callableSchema } from '../core/function/createCallableSchema.ts';
-import { FiniteMathAssumptionError, SignatureNotSupportedError, WgslTypeError } from '../errors.ts';
-import { isSnippetNumeric } from './snippet.ts';
-import { UnknownData } from './dataTypes.ts';
-
-function scalarArgs(arg?: BaseData) {
-  return arg ? [arg] : [];
-}
+import { FiniteMathAssumptionError } from '../errors.ts';
 
 const boolCast = callableSchema({
   name: 'bool',
   schema: () => bool,
-  argTypes: scalarArgs,
   normalImpl(v: number | boolean = false) {
     if (typeof v === 'boolean') {
       return v;
@@ -40,22 +31,6 @@ const boolCast = callableSchema({
     throw new Error(
       `Invalid argument type for 'd.bool'. Got '${typeof v}', expected number or boolean`,
     );
-  },
-  codegenImpl: (ctx, [v]) => {
-    // check if zero arguments were passed
-    if (v === undefined) {
-      return ctx.gen.typeInstantiation(bool, []);
-    }
-
-    if (isBool(v.dataType) || isSnippetNumeric(v)) {
-      return ctx.gen.typeInstantiation(bool, [v]);
-    }
-
-    if (v.dataType === UnknownData) {
-      throw new WgslTypeError("Unknown argument type for 'd.bool'.");
-    }
-
-    throw new SignatureNotSupportedError([v.dataType], [bool, u32, i32, f32, f16]);
   },
 });
 
@@ -82,7 +57,6 @@ export const bool: Bool = Object.assign(boolCast, {
 const u32Cast = callableSchema({
   name: 'u32',
   schema: () => u32,
-  argTypes: scalarArgs,
   normalImpl(v?: number | boolean) {
     if (v === undefined) {
       return 0;
@@ -133,7 +107,6 @@ export const u32: U32 = Object.assign(u32Cast, {
 const i32Cast = callableSchema({
   name: 'i32',
   schema: () => i32,
-  argTypes: scalarArgs,
   normalImpl(v?: number | boolean) {
     if (v === undefined) {
       return 0;
@@ -176,7 +149,6 @@ export const i32: I32 = Object.assign(i32Cast, {
 const f32Cast = callableSchema({
   name: 'f32',
   schema: () => f32,
-  argTypes: scalarArgs,
   normalImpl(v?: number | boolean) {
     if (v === undefined) {
       return 0;
@@ -318,7 +290,6 @@ function roundToF16(x: number): number {
 const f16Cast = callableSchema({
   name: 'f16',
   schema: () => f16,
-  argTypes: scalarArgs,
   normalImpl(v?: number | boolean) {
     if (v === undefined) {
       return 0;

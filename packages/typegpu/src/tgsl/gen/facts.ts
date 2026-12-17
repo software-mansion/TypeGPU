@@ -24,7 +24,7 @@ export class FnScope {
   /** Bindings visible in each block, innermost last */
   readonly blocks: Map<string, Value>[] = [new Map()];
   readonly #flags = new Map<ir.ValueDecl, number>();
-  readonly #origins = new Map<ir.ValueDecl, Origin>();
+  readonly #origins = new Map<ir.ValueDecl | ir.RawExprNode, Origin>();
   /** Types of `return` values, used to infer the return type when the shell doesn't give one */
   readonly returnTypes: ir.TypeNode[] = [];
   /**
@@ -81,12 +81,12 @@ export class FnScope {
     this.#flags.set(decl, (this.#flags.get(decl) ?? 0) | flags);
   }
 
-  /** Records where a local's value comes from. Only locals need it, everything else is derived. */
-  setOrigin(decl: ir.LocalDecl | ir.ParamDecl, origin: Origin): void {
+  /** Records where a local's value comes from. Raw expressions can also supply an explicit origin. */
+  setOrigin(decl: ir.LocalDecl | ir.ParamDecl | ir.RawExprNode, origin: Origin): void {
     this.#origins.set(decl, origin);
   }
 
-  recordedOrigin(decl: ir.ValueDecl): Origin | undefined {
+  recordedOrigin(decl: ir.ValueDecl | ir.RawExprNode): Origin | undefined {
     return this.#origins.get(decl);
   }
 }
@@ -118,6 +118,8 @@ export function originOf(scope: FnScope | undefined, node: ir.ExprNode): Origin 
       }
       return addressSpaceOrigins[space] ?? 'runtime';
     }
+    case ir.rawExprKind:
+      return scope?.recordedOrigin(node) ?? 'runtime';
     case ir.paramKind:
       return (
         scope?.recordedOrigin(node) ??

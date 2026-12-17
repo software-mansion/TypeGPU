@@ -1,9 +1,8 @@
 import { $internal, $resolve } from '../shared/symbols.ts';
-import { constructKnown } from '../tgsl/gen/construct.ts';
-import type * as wgsir from '../wgsir/index.ts';
+import * as ir from '../wgsir/index.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
 import { bool, f16, f32, i32, u32 } from './numeric.ts';
-import { WORKAROUND_getSchema, type BaseData, type VecKind } from './wgslTypes.ts';
+import { type BaseData, type VecKind } from './wgslTypes.ts';
 
 type ElementSchema<S> = BaseData & ((v?: S) => S);
 
@@ -113,8 +112,20 @@ export abstract class VecBase<S> extends Array implements SelfResolvable {
     return this[$internal].elementSchema;
   }
 
-  [$resolve](ctx: ResolutionCtx): wgsir.ExprNode {
-    return constructKnown(ctx, this) as wgsir.ExprNode;
+  declare schema: BaseData;
+
+  [$resolve](ctx: ResolutionCtx): ir.ConstructNode {
+    const type = ctx.resolveType(this.schema) as ir.VectorTypeNode;
+    const values = this.every((e) => Object.is(e, this[0]))
+      ? Object.is(this[0], 0) || this[0] === false
+        ? []
+        : [this[0]]
+      : Array.from(this);
+    return [
+      ir.constructKind,
+      type,
+      values.map((e): ir.LiteralNode => [ir.literalKind, type[1], e]),
+    ];
   }
 
   toString() {

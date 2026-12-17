@@ -4,6 +4,8 @@ import type { AnyAttribute } from './attributes.ts';
 import { isLooseDecorated } from './dataTypes.ts';
 import { isDecorated } from './wgslTypes.ts';
 
+const sealedNodes = new WeakMap<object, wgsir.TypeNode>();
+
 /**
  * Defines a lazily computed `'~wgsir'` getter on `target` (an instance or a shared prototype).
  *
@@ -21,9 +23,18 @@ export function defineLazyWgsirNode<T extends object>(
   Object.defineProperty(target, '~wgsir', {
     configurable: true,
     get(this: T) {
+      const extensible = Object.isExtensible(this);
+      if (!extensible) {
+        const cached = sealedNodes.get(this);
+        if (cached !== undefined) return cached;
+      }
       const node = compute(this);
       if (node !== undefined) {
-        Object.defineProperty(this, '~wgsir', { value: node, configurable: true });
+        if (extensible) {
+          Object.defineProperty(this, '~wgsir', { value: node, configurable: true });
+        } else {
+          sealedNodes.set(this, node);
+        }
       }
       return node;
     },
