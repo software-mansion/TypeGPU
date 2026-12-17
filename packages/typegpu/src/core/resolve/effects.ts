@@ -70,5 +70,10 @@ export const schemaReadProbe = new Probe<BaseData>();
 
 export const targetLanguageSlot = slot<string>('wgsl');
 export const extensionsSlot = slot<readonly WgslEnableExtension[]>([]);
-export const varyingLocationsSlot = slot<Readonly<Record<string, number>> | undefined>(undefined);
+// A pipeline computes a fresh assignment. Equivalent assignments share a specialization.
+export const varyingLocationsSlot = slot<Readonly<Record<string, number>>>({});
+varyingLocationsSlot.areEqual = (a, b) =>
+  a === b ||
+  (Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(a).every((key) => a[key] === b[key]));
 export const logGeneratorSlot = slot<LogGenerator | undefined>(undefined);
