@@ -27,6 +27,11 @@ export class FnScope {
   readonly #origins = new Map<ir.ValueDecl | ir.RawExprNode, Origin>();
   /** Types of `return` values, used to infer the return type when the shell doesn't give one */
   readonly returnTypes: ir.TypeNode[] = [];
+  /**
+   * `return` statements of a function whose return type is inferred. Their values are converted
+   * to the return type once it is known, while the function is still being generated.
+   */
+  readonly returns: ir.ReturnNode[] = [];
 
   /** The declared return type, `undefined` while it is being inferred */
   readonly returnType: ir.TypeNode | undefined;
