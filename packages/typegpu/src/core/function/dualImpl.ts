@@ -1,31 +1,34 @@
-import { type MapValueToSnippet, snip } from '../../data/snippet.ts';
+import { type MapValueToSnippet, snip, type Snippet } from '../../data/snippet.ts';
 import { setName } from '../../shared/meta.ts';
 import { $gpuCallable, $gpuCallableStrictSignature } from '../../shared/symbols.ts';
 import { tryConvertSnippet } from '../../tgsl/conversion.ts';
 import { concretize } from '../../tgsl/generationHelpers.ts';
-import { asComptime, type DualFn, NormalState, type ResolutionCtx } from '../../types.ts';
+import {
+  asComptime,
+  type DualFn,
+  type GPUCallableStrictSignature,
+  NormalState,
+  type ResolutionCtx,
+} from '../../types.ts';
 import { type BaseData, isPtr } from '../../data/wgslTypes.ts';
 
 type MapValueToDataType<T> = { [K in keyof T]: BaseData };
-type AnyFn = (...args: never[]) => unknown;
+export type AnyFn = (...args: never[]) => unknown;
 
 interface DualImplOptions<T extends AnyFn> {
   readonly name: string | undefined;
   readonly normalImpl: T | string;
-  readonly codegenImpl: (
-    ctx: ResolutionCtx,
-    args: MapValueToSnippet<Parameters<T>>,
-    returnType: BaseData,
-  ) => string;
+  /** A WGSL builtin, or a lowering for calls that need more than a name. */
+  readonly codegenImpl:
+    | string
+    | ((
+        ctx: ResolutionCtx,
+        args: MapValueToSnippet<Parameters<T>>,
+        returnType: BaseData,
+      ) => string);
   readonly signature:
-    | {
-        argTypes: (BaseData | BaseData[])[];
-        returnType: BaseData;
-      }
-    | ((...inArgTypes: MapValueToDataType<Parameters<T>>) => {
-        argTypes: (BaseData | BaseData[])[];
-        returnType: BaseData;
-      });
+    | GPUCallableStrictSignature
+    | ((...inArgTypes: MapValueToDataType<Parameters<T>>) => GPUCallableStrictSignature);
   /**
    * Whether the function should skip trying to execute the "normal" implementation if
    * all arguments are known at compile time.
@@ -57,35 +60,34 @@ export class MissingCpuImplError extends Error {
 
 /*#__NO_SIDE_EFFECTS__*/
 export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T> {
+  // Some schemas expose signature through a getter to break initialization cycles.
+  const { name, normalImpl, codegenImpl, sideEffects } = options;
   const impl = ((...args: Parameters<T>) => {
-    if (typeof options.normalImpl === 'string') {
-      throw new MissingCpuImplError(options.normalImpl);
+    if (typeof normalImpl === 'string') {
+      throw new MissingCpuImplError(normalImpl);
     }
-    return options.normalImpl(...args);
+    return normalImpl(...args);
   }) as DualFn<T>;
 
-  if (options.name) {
-    setName(impl, options.name);
+  if (name) {
+    setName(impl, name);
   }
-  impl.toString = () => options.name ?? '<unknown>';
+  impl.toString = () => name ?? '<unknown>';
   Object.defineProperty(impl, $gpuCallableStrictSignature, {
     get() {
       return typeof options.signature !== 'function' ? options.signature : undefined;
     },
   });
   impl[$gpuCallable] = (ctx, args) => {
+    const { signature } = options;
     const { argTypes, returnType } =
-      typeof options.signature === 'function'
-        ? options.signature(
-            ...(args.map((s) => {
-              // Dereference implicit pointers
-              if (isPtr(s.dataType) && s.dataType.implicit) {
-                return s.dataType.inner;
-              }
-              return s.dataType;
-            }) as MapValueToDataType<Parameters<T>>),
+      typeof signature === 'function'
+        ? signature(
+            ...(args.map(({ dataType }) =>
+              isPtr(dataType) && dataType.implicit ? dataType.inner : dataType,
+            ) as MapValueToDataType<Parameters<T>>),
           )
-        : options.signature;
+        : signature;
 
     const converted = args.map((s, idx) => {
       const argType = argTypes[idx];
@@ -95,17 +97,17 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
       return tryConvertSnippet(ctx, s, argType, !options.ignoreImplicitCastWarning);
     }) as MapValueToSnippet<Parameters<T>>;
 
-    if (!options.noComptime && typeof options.normalImpl === 'function') {
-      const comptimeArgs = converted.map((s) => asComptime(s));
+    if (!options.noComptime && typeof normalImpl === 'function') {
+      const comptimeArgs = converted.map(asComptime);
       if (comptimeArgs.every((s) => s !== undefined)) {
         ctx.pushMode(new NormalState());
         try {
           return snip(
-            options.normalImpl(...(comptimeArgs.map((s) => s.value) as never[])),
+            normalImpl(...(comptimeArgs.map((s) => s.value) as never[])),
             returnType,
             // Functions give up ownership of their return value
             /* origin */ 'constant',
-            options.sideEffects,
+            sideEffects,
           );
         } catch (e) {
           // cpuImpl may in some cases be present but implemented only partially.
@@ -120,11 +122,13 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
       }
     }
 
-    const possibleSideEffects = options.sideEffects || args.some((a) => a.possibleSideEffects);
+    const possibleSideEffects = sideEffects || args.some((a) => a.possibleSideEffects);
 
     const concreteReturnType = concretize(returnType);
     return snip(
-      options.codegenImpl(ctx, converted, concreteReturnType),
+      typeof codegenImpl === 'string'
+        ? emitBuiltin(ctx, codegenImpl, converted, concreteReturnType)
+        : codegenImpl(ctx, converted, concreteReturnType),
       concreteReturnType,
       // Functions give up ownership of their return value
       /* origin */ 'runtime',
@@ -133,4 +137,25 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
   };
 
   return impl;
+}
+
+/** The result type and converted arguments come from the same overload. */
+export function emitBuiltin(
+  ctx: ResolutionCtx,
+  name: string,
+  args: readonly Snippet[],
+  _returnType: BaseData,
+  templateParams: readonly Snippet[] = [],
+): string {
+  return ctx.gen.emitCall(name, templateParams, args);
+}
+
+/*#__NO_SIDE_EFFECTS__*/
+export function builtin<T extends AnyFn>(
+  name: string,
+  signature: DualImplOptions<T>['signature'],
+  normalImpl: T | string,
+  sideEffects = false,
+): DualFn<T> {
+  return dualImpl<T>({ name, signature, normalImpl, sideEffects, codegenImpl: name });
 }

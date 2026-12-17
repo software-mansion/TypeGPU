@@ -1,4 +1,4 @@
-import { dualImpl } from '../core/function/dualImpl.ts';
+import { builtin, dualImpl } from '../core/function/dualImpl.ts';
 import { stitch } from '../core/resolve/stitch.ts';
 import { unptr } from '../data/dataTypes.ts';
 import { bool, i32, u32 } from '../data/numeric.ts';
@@ -15,29 +15,21 @@ import { safeStringify } from '../shared/stringify.ts';
 
 type AnyAtomic = atomicI32 | atomicU32;
 
-export const workgroupBarrier = dualImpl({
-  name: 'workgroupBarrier',
-  normalImpl: 'workgroupBarrier is a no-op outside of CODEGEN mode.',
-  signature: { argTypes: [], returnType: Void },
-  codegenImpl: () => 'workgroupBarrier()',
-  sideEffects: true,
-});
+/*#__NO_SIDE_EFFECTS__*/
+function barrier(name: string) {
+  return builtin(
+    name,
+    { argTypes: [], returnType: Void },
+    `${name} is a no-op outside of CODEGEN mode.`,
+    /* sideEffects */ true,
+  );
+}
 
-export const storageBarrier = dualImpl({
-  name: 'storageBarrier',
-  normalImpl: 'storageBarrier is a no-op outside of CODEGEN mode.',
-  signature: { argTypes: [], returnType: Void },
-  codegenImpl: () => 'storageBarrier()',
-  sideEffects: true,
-});
+export const workgroupBarrier = barrier('workgroupBarrier');
 
-export const textureBarrier = dualImpl({
-  name: 'textureBarrier',
-  normalImpl: 'textureBarrier is a no-op outside of CODEGEN mode.',
-  signature: { argTypes: [], returnType: Void },
-  codegenImpl: () => 'textureBarrier()',
-  sideEffects: true,
-});
+export const storageBarrier = barrier('storageBarrier');
+
+export const textureBarrier = barrier('textureBarrier');
 
 interface WorkgroupUniformLoad {
   <T extends AnyAtomic>(value: T | ref<T>): number;

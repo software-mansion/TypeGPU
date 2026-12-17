@@ -1,4 +1,5 @@
-import { dualImpl } from '../core/function/dualImpl.ts';
+import { returns } from './signatures.ts';
+import { builtin, dualImpl } from '../core/function/dualImpl.ts';
 import { stitch } from '../core/resolve/stitch.ts';
 import { bool, f16, f32, i32, u32 } from '../data/numeric.ts';
 import { isSnippetNumeric, snip } from '../data/snippet.ts';
@@ -62,6 +63,8 @@ function correspondingBooleanVectorSchema(dataType: BaseData) {
   return vec4b;
 }
 
+const booleanReduction = returns(bool);
+
 // comparison
 
 /**
@@ -73,7 +76,7 @@ function correspondingBooleanVectorSchema(dataType: BaseData) {
  */
 export const allEq = dualImpl({
   name: 'allEq',
-  signature: (...argTypes) => ({ argTypes, returnType: bool }),
+  signature: booleanReduction,
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuAll(cpuEq(lhs, rhs)),
   codegenImpl: (ctx, [lhs, rhs]) => stitch`all(${ctx.gen.emitBinaryOp(lhs, '==', rhs)})`,
   sideEffects: false,
@@ -295,13 +298,7 @@ const cpuAll = (value: boolean | AnyBooleanVecInstance) => {
  * all(vec2b(false, true)) // returns false
  * all(vec3b(true, true, true)) // returns true
  */
-export const all = dualImpl({
-  name: 'all',
-  signature: (...argTypes) => ({ argTypes, returnType: bool }),
-  normalImpl: cpuAll,
-  codegenImpl: (_ctx, [value]) => stitch`all(${value})`,
-  sideEffects: false,
-});
+export const all = builtin('all', booleanReduction, cpuAll);
 
 /**
  * Returns `true` if any component of `value` is true.
@@ -309,13 +306,11 @@ export const all = dualImpl({
  * any(vec2b(false, true)) // returns true
  * any(vec3b(false, false, false)) // returns false
  */
-export const any = dualImpl({
-  name: 'any',
-  signature: (...argTypes) => ({ argTypes, returnType: bool }),
-  normalImpl: (value: AnyBooleanVecInstance) => !cpuAll(cpuNot(value)),
-  codegenImpl: (_ctx, [arg]) => stitch`any(${arg})`,
-  sideEffects: false,
-});
+export const any = builtin(
+  'any',
+  booleanReduction,
+  (value: AnyBooleanVecInstance) => !cpuAll(cpuNot(value)),
+);
 
 // other
 
