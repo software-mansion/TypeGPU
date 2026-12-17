@@ -465,7 +465,11 @@ describe('lexical boundaries', () => {
   it('parenthesizes a template argument that holds a shift or a comparison', () => {
     const shifted: ir.ArrayTypeNode = [ir.arrayKind, ir.i32, b.bin(ir.u32, '<<', b.u(1), b.u(2))];
     const ored: ir.ArrayTypeNode = [ir.arrayKind, ir.i32, b.bin(ir.u32, '|', b.u(1), b.u(2))];
-    const raw: ir.ArrayTypeNode = [ir.arrayKind, ir.i32, [ir.rawExprKind, ir.u32, 'wgsl', ['8u>>1u']]];
+    const raw: ir.ArrayTypeNode = [
+      ir.arrayKind,
+      ir.i32,
+      [ir.rawExprKind, ir.u32, 'wgsl', ['8u>>1u']],
+    ];
     const code = valid([
       [ir.aliasKind, shifted, 'A'],
       [ir.aliasKind, ored, 'B'],
@@ -481,11 +485,16 @@ describe('lexical boundaries', () => {
     const pair = (first: ir.ExprNode, second: ir.ExprNode) =>
       b.exprStmt(b.construct([ir.vec2Kind, ir.bool], [first, second]));
     const code = valid([
-      b.fn(ir.voidType, 'f', [x, y], [
-        pair(lt, b.bin(ir.bool, '>', x, y)),
-        pair(b.bin(ir.bool, '&&', b.yes, lt), b.bin(ir.bool, '>', x, y)),
-        pair(b.bin(ir.bool, '>', x, y), lt),
-      ]),
+      b.fn(
+        ir.voidType,
+        'f',
+        [x, y],
+        [
+          pair(lt, b.bin(ir.bool, '>', x, y)),
+          pair(b.bin(ir.bool, '&&', b.yes, lt), b.bin(ir.bool, '>', x, y)),
+          pair(b.bin(ir.bool, '>', x, y), lt),
+        ],
+      ),
     ]);
     expect(code).toContain('vec2<bool>((x<y), x > y)');
     expect(code).toContain('vec2<bool>((true && (x<y)), x > y)');
@@ -496,12 +505,17 @@ describe('lexical boundaries', () => {
     const minus = (t: ir.TypeNode, value: number) =>
       b.exprStmt([ir.rawExprKind, t, 'wgsl', ['0-', b.lit(t, value)]]);
     const code = valid([
-      b.fn(ir.voidType, 'f', [], [
-        minus(ir.i32, -2147483648),
-        minus(ir.i32, -1),
-        minus(ir.f32, -2147483648),
-        minus(ir.u32, 0),
-      ]),
+      b.fn(
+        ir.voidType,
+        'f',
+        [],
+        [
+          minus(ir.i32, -2147483648),
+          minus(ir.i32, -1),
+          minus(ir.f32, -2147483648),
+          minus(ir.u32, 0),
+        ],
+      ),
     ]);
     expect(code).toContain('_ = 0-i32(-2147483648);');
     expect(code).toContain('_ = 0-(-1i);');
@@ -539,7 +553,13 @@ describe('lexical boundaries', () => {
   });
 
   it('reserves identifiers in raw text the way WGSL lexes them', () => {
-    const raw = (text: string): ir.RawDecl => [ir.rawDeclKind, ir.voidType, undefined, 'wgsl', [text]];
+    const raw = (text: string): ir.RawDecl => [
+      ir.rawDeclKind,
+      ir.voidType,
+      undefined,
+      'wgsl',
+      [text],
+    ];
     const code = valid([
       raw('fn 𝒙() {}'),
       raw('// note\u2028fn fixed() {}'),

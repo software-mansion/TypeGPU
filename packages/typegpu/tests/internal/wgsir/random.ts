@@ -1640,7 +1640,8 @@ function globalsIn(node: ir.Node): (ir.GlobalVarDecl | ir.GlobalConstDecl | ir.O
     if (typeof child !== 'object') return;
     const kind = child[0];
     if (kind === ir.globalVarKind || kind === ir.globalConstKind || kind === ir.overrideKind) {
-      if (typeof child[2] === 'string' && !found.includes(child as never)) found.push(child as never);
+      if (typeof child[2] === 'string' && !found.includes(child as never))
+        found.push(child as never);
       return;
     }
     if (kind === ir.fnKind) return;
