@@ -23,8 +23,6 @@ std.copy(x)                   // schema-agnostic deep copy (works when exact sch
 std.bitcast(d.u32, d.f32)(x)  // reinterpret bits; any scalar/vector pair of equal size
 ```
 
-The older `std.bitcastU32toF32`, `bitcastU32toI32` and `bitcastF32toU32` are deprecated; use `std.bitcast`.
-
 **Bits** (integer scalars and vectors)
 ```ts
 std.countOneBits  std.countLeadingZeros  std.countTrailingZeros  std.reverseBits
