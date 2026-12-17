@@ -571,7 +571,7 @@ export function flattenWith(
       }
     }
     state.addDirective(text);
-    directives.push(text);
+    directives.push((module.directiveComments?.get(directive) ?? '') + text);
   };
   const explicit = module.directives;
   for (const directive of explicit) {
@@ -584,6 +584,7 @@ export function flattenWith(
 
   let code = directives.join('\n');
   for (const declaration of declarations) {
+    if (!declaration.code) continue;
     code += code === '' ? declaration.code : `\n\n${declaration.code}`;
   }
   if (code !== '') {
