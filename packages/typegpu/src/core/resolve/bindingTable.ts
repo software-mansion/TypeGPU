@@ -167,6 +167,12 @@ export function numberOnTable(
       if (idx === undefined) continue;
       const other = byIndex.get(idx);
       if (other !== undefined) {
+        if (other === catchallGroup || key === catchallGroup) {
+          const layout = other === catchallGroup ? key : other;
+          throw new Error(
+            `Bind group layout '${describeGroup(layout)}' and the catch-all group both have the group index ${idx}. Pin the layout to a different index with '.$idx()' before linking. The catch-all group cannot be pinned.`,
+          );
+        }
         const pinned =
           (other as TgpuBindGroupLayout).index !== undefined ||
           (key as TgpuBindGroupLayout).index !== undefined;

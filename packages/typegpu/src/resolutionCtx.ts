@@ -18,7 +18,7 @@ import {
   logUseProbe,
   targetLanguageSlot,
 } from './core/resolve/effects.ts';
-import { bindingUseProbe } from './core/resolve/bindingUse.ts';
+import { bindingUseProbe, type BindingUse } from './core/resolve/bindingUse.ts';
 import { ShelllessRepository } from './tgsl/shellless.ts';
 import { ConfigurableImpl } from './core/root/configurableImpl.ts';
 import type { Configurable, ExperimentalTgpuRoot } from './core/root/rootTypes.ts';
@@ -145,6 +145,7 @@ export class GenerationMemo {
   readonly items = new WeakMap<object, MemoEntry[]>();
   readonly lazies = new WeakMap<TgpuLazy<unknown>, MemoEntry<unknown>[]>();
   readonly shelllessRepo = new ShelllessRepository();
+  readonly stagedUses = new WeakMap<BindingUse, Partial<Record<ShaderStage, BindingUse>>>();
 }
 
 export class ResolutionCtxImpl implements ResolutionCtx {
@@ -216,7 +217,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       return this.withSlots([[shaderStageSlot, stage]], () =>
         this.withProbeTransform(
           bindingUseProbe,
-          (use) => (use.entryStage === 'none' ? { ...use, entryStage: stage } : use),
+          (use) => {
+            if (use.entryStage !== 'none') return use;
+            // Probe frames deduplicate by identity, including on replay.
+            let stages = this.#memo.stagedUses.get(use);
+            if (!stages) this.#memo.stagedUses.set(use, (stages = {}));
+            return (stages[stage] ??= { binding: use.binding, entryStage: stage });
+          },
           callback,
         ),
       );
