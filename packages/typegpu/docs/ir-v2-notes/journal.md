@@ -615,3 +615,27 @@ A third of the gain on a large module is gone and most of it on a small one. The
 This is the size story again. The last time anyone measured resolve time was before the fix wave. Five fix tasks, four acceptance tasks and a validator task had "the suite passes" and "the corpus gate exits 0" as their checks. Each fix was right and each added a little work per expression or a walk per resolve. **A number that only the final report needs gets measured only for the final report.** The size task wrote a byte budget per task after the fact. Time needs the same, and the check is one command and one minute.
 
 A task has it now (`ir-v2-speed-2`, GPT): attribute per commit, win it back with byte-identical output, target within 5% of the numbers before the fix wave.
+
+## Speed, second pass
+
+Merged (`reports/speed-2.md`, GPT). Output byte-identical over 3,916 records.
+
+**Where the time went**, per commit group, on Node:
+
+- Numbering bindings from what the roots reach (F2): +10% on the small module, +9% on the large one, +1.3 MB allocated.
+- Visiting children in source order with an array per node, diagnostics built eagerly, and the rest of F2, F5 and the acceptance: +8% and +6%, +2.9 MB.
+- Sequencing operands for the hoisting rule (F3): +2 MB allocated, a callback per operand. Time within noise.
+- The numeric range check of today: within noise.
+
+**What won it back**, five commits:
+
+- The resource walk reuses one array and one callback and stops when it has found every resource that was reported. −9.7% on the large module, −3.6 MB.
+- Diagnostic text is built only when an error is thrown. A constant's initializer is walked only once it qualifies.
+- Probe transforms are a stack that ordinary reports do not touch. −11% on the small module.
+- A function body from the plugin is decoded once at metadata normalization and not per specialization. −12% on the small module.
+
+**Final, against the string generator** (median of three processes): Node −34% on particles and −41% on 255 functions. Bun −45% and −42%. Against the port before the fix wave: level on Node (−2% and +1%, the second between +1% and +6% depending on how runs are pooled), allocation 3% and 1% lower. On Bun the large module stays about 10% slower than before the fix wave. What is left is the price of two rules: the source expression recorded for errors inside callees (about 2.4% of a large resolve) and left-to-right evaluation when a later operand hoists (about 1%).
+
++117 and +111 B brotli on the resolve path.
+
+The task's budget proposal: 0.5% time and 1% allocation per task is below the noise of one run, so measure three paired runs per task, flag repeatable changes above 1%, and check the cumulative number at every merge.
