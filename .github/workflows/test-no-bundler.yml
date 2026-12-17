@@ -1,0 +1,40 @@
+name: Test TypeGPU without a bundler
+
+on:
+  push:
+    branches: [main, release]
+  pull_request:
+  workflow_dispatch:
+  merge_group:
+    types:
+      - checks_requested
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  no-bundler-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Uses the Chrome that comes preinstalled on GitHub's Ubuntu runners
+      - name: Load TypeGPU in headless Chrome through an import map
+        run: pnpm --filter no-bundler-test test
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
