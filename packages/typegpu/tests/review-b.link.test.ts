@@ -87,11 +87,13 @@ it('adds the directives of a template to the header again on every describe', ()
   expect(linker.header).toBe('requires packed_4x8_integer_dot_product;\n');
 });
 
-it('reads private-use characters in user WGSL as its own name tokens', () => {
-  const raw = tgpu.fn([], d.f32)`() -> f32 { /* 0 */ return 1.0; }`.$name('raw');
+it('reads private-use characters in user WGSL as its own tokens', () => {
+  const raw = tgpu.fn([], d.f32)`() -> f32 { /* 99 */ return 1.0; }`.$name('raw');
   const linker = unstable_linker();
-  linker.describe([raw]);
-  // The comment becomes `/* raw */`, the name the linker gave its token 0
+  // Throws "Cannot read properties of undefined (reading 'kind')": there is no token 99. A
+  // smaller index turns the comment into a name, and pulls that declaration and its layouts
+  // into the output.
+  expect(() => linker.describe([raw])).not.toThrow();
   expect(linker.output([raw]).code).toBe(tgpu.resolve([raw]));
 });
 
