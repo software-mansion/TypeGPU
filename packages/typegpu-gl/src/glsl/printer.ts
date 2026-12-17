@@ -340,6 +340,11 @@ function printed(node: ir.ExprNode, ctx: PrintContext, expected?: ir.TypeNode): 
   }
   // References to value declarations. An abstract one is declared with its concrete type.
   const name = ctx.name(node);
+  // `isAbstract` sees no component in an array, so arrays of abstract elements are checked first
+  if (expected !== undefined && isArray(node[1]) && isArray(expected)) {
+    const own = typing.concretize(node[1]);
+    return { text: convertArray(name, own, expected, ctx, node), level: PRIMARY };
+  }
   if (expected !== undefined && typing.isAbstract(node[1])) {
     const wanted = concreteFor(node, expected);
     if (!typing.typesEqual(wanted, typing.concretize(node[1]))) {
@@ -347,6 +352,29 @@ function printed(node: ir.ExprNode, ctx: PrintContext, expected?: ir.TypeNode): 
     }
   }
   return { text: name, level: PRIMARY };
+}
+
+const isArray = (t: ir.TypeNode): t is ir.ArrayTypeNode =>
+  typeof t !== 'number' && t[0] === ir.arrayKind;
+
+/** GLSL converts no arrays, so an array of another element type is rebuilt element by element */
+function convertArray(
+  text: string,
+  from: ir.TypeNode,
+  to: ir.TypeNode,
+  ctx: PrintContext,
+  node: ir.Node,
+): string {
+  if (typing.typesEqual(from, to)) {
+    return text;
+  }
+  if (!isArray(from) || !isArray(to) || typeof to[2] !== 'number') {
+    return `${type(to, ctx, node)}(${text})`;
+  }
+  const elements = Array.from({ length: to[2] }, (_, i) =>
+    convertArray(`${text}[${i}]`, from[1], to[1], ctx, node),
+  );
+  return `${type(to, ctx, node)}(${elements.join(', ')})`;
 }
 
 /** `node` as a value of type `target`, converted only when it isn't one already */
