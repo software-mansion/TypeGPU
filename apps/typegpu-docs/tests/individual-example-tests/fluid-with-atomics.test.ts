@@ -57,7 +57,7 @@ describe('fluid with atomics example', () => {
 
       @group(1) @binding(2) var<storage, read_write> nextWater: array<atomic<u32>>;
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         let brushPoint = vec2f(f32(x), f32(y));
         let brush = &brushParams;
         var brushDistance = 0f;
@@ -279,7 +279,7 @@ describe('fluid with atomics example', () => {
         *remainingWater -= flow;
       }
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         let coord = vec2u(x, y);
         if (handleCellFlags(coord)) {
           return;
@@ -348,8 +348,8 @@ describe('fluid with atomics example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
-        let coord = coordFromUv(input.uv);
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+        let coord = coordFromUv(_arg_0.uv);
         let flags = getFlags(coord);
         if (flags == 1u) {
           return vec4f(0.5, 0.5, 0.5, 1);
