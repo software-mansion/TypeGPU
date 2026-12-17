@@ -1,7 +1,7 @@
 import type * as ir from '../../wgsir/index.ts';
 import { generateFunction } from '../../tgsl/gen/functions.ts';
 import { AutoStruct } from '../../data/autoStruct.ts';
-import { rawFunction } from '../../tgsl/gen/raw.ts';
+import type { rawFunction } from '../../tgsl/gen/raw.ts';
 import { undecorate } from '../../data/dataTypes.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import { getFunctionMetadata, getName } from '../../shared/meta.ts';
@@ -60,9 +60,22 @@ export interface FnCore {
   resolve(ctx: ResolutionCtx, signature: FnCoreSignature): ir.FnDecl | ir.RawDecl;
 }
 
+// A shell supplies the reader for the kind of WGSL it accepts. Shell-less
+// and auto-IO implementations are always callbacks.
+export function createFnCore(
+  implementation: Exclude<Implementation, string>,
+  functionType: 'normal' | ShaderStage,
+): FnCore;
 export function createFnCore(
   implementation: Implementation,
   functionType: 'normal' | ShaderStage,
+  read: typeof rawFunction,
+  workgroupSize?: number[],
+): FnCore;
+export function createFnCore(
+  implementation: Implementation,
+  functionType: 'normal' | ShaderStage,
+  read?: typeof rawFunction,
   workgroupSize?: number[],
 ): FnCore {
   /**
@@ -104,7 +117,9 @@ export function createFnCore(
         throw new Error('workgroupSize must contain one to three positive 32-bit integers.');
       }
       if (typeof implementation === 'string') {
-        return rawFunction(ctx, implementation, {
+        if (!returnType || !read)
+          throw new Error('Explicit return type is required for string implementation');
+        return read(ctx, implementation, {
           name: getName(this),
           functionType,
           workgroupSize,

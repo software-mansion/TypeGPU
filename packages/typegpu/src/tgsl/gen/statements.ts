@@ -10,7 +10,7 @@ import { getOwnSnippet } from '../../types.ts';
 import { convert } from './calls.ts';
 import { isCopy } from './copy.ts';
 import { RefOperator } from '../../data/ref.ts';
-import { TgpuDeclareImpl } from '../../core/declare/tgpuDeclare.ts';
+import { RawDeclaration } from '../../core/resolve/rawSource.ts';
 import {
   argumentType,
   convertNode,
@@ -1046,7 +1046,7 @@ function identifierStatement(
   out: ir.StmtNode[],
 ): void {
   const value = g.expression(node);
-  if (isBox(value) && value.value instanceof TgpuDeclareImpl) {
+  if (isBox(value) && value.value instanceof RawDeclaration) {
     const decl = g.ctx.resolve(value.value);
     out.push([ir.useKind, decl as ir.RawDecl]);
     return;

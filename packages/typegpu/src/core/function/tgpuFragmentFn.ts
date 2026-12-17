@@ -1,3 +1,4 @@
+import { rawEntry } from '../../tgsl/gen/raw.ts';
 import type {
   AnyFragmentInputBuiltin,
   AnyFragmentOutputBuiltin,
@@ -185,7 +186,7 @@ function createFragmentFn(
       [$getNameForward]: FnCore;
     };
 
-  const core = createFnCore(implementation, 'fragment');
+  const core = createFnCore(implementation, 'fragment', rawEntry);
   const outputType = shell.returnType;
 
   const result: This = {

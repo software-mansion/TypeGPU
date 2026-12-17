@@ -1,3 +1,4 @@
+import { rawFunction } from '../../tgsl/gen/raw.ts';
 import type { AnyData } from '../../data/dataTypes.ts';
 import * as ir from '../../wgsir/index.ts';
 import type { Signature } from '../../wgsir/typing.ts';
@@ -207,7 +208,7 @@ function createFn<ImplSchema extends AnyFn>(
     implementation = _implementation;
   }
 
-  const core = createFnCore(implementation as Implementation, 'normal');
+  const core = createFnCore(implementation as Implementation, 'normal', rawFunction);
 
   const fnBase = {
     shell,

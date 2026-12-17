@@ -1,3 +1,4 @@
+import { rawEntry } from '../../tgsl/gen/raw.ts';
 import type { AnyVertexInputBuiltin, AnyVertexOutputBuiltin, OmitBuiltins } from '../../builtin.ts';
 import type { UndecorateRecord } from '../../data/dataTypes.ts';
 import type * as ir from '../../wgsir/index.ts';
@@ -163,7 +164,7 @@ function createVertexFn(
       [$getNameForward]: FnCore;
     };
 
-  const core = createFnCore(implementation, 'vertex');
+  const core = createFnCore(implementation, 'vertex', rawEntry);
   const entryInput: SeparatedEntryArgs = separateAllAsPositional(shell.in ?? {});
 
   const result: This = {

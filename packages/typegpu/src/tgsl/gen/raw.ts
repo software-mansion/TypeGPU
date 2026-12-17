@@ -106,100 +106,111 @@ interface RawFunctionOptions {
   functionType: 'normal' | ShaderStage;
   workgroupSize: number[] | undefined;
   argTypes: readonly BaseData[];
-  returnType: BaseData | undefined;
+  returnType: BaseData;
   entryInput: SeparatedEntryArgs | undefined;
   externalMap: ExternalMap;
 }
 
-/** Build the complete signature as parts. Only the flattener assigns names. */
+function finish(
+  ctx: ResolutionCtx,
+  name: string | undefined,
+  raw: ReturnType<typeof resolveRaw>,
+  parts: Part[],
+  result: ir.TypeNode,
+): ir.RawDecl {
+  if (result !== ir.voidType) parts.push(result);
+  parts.push(' ');
+  for (const part of raw.body) parts.push(part);
+  const node: ir.RawDecl = [ir.rawDeclKind, result, name, 'wgsl', parts];
+  const { visible: _, ...scope } = raw.scope;
+  ctx.report(rawScopeProbe, { node, ...scope });
+  return node;
+}
+
+/** A normal function supplies its own parameter list. Only the flattener assigns names. */
 export function rawFunction(
   ctx: ResolutionCtx,
   source: string,
   options: RawFunctionOptions,
 ): ir.RawDecl {
-  const { name, functionType, workgroupSize, argTypes, returnType, entryInput } = options;
-  if (!returnType) throw new Error('Explicit return type is required for string implementation');
-  let externals = options.externalMap;
-  const positional = new Set<string>();
-  if (entryInput) {
-    for (const { schemaKey } of entryInput.positionalArgs) {
-      const result = validateIdentifier(schemaKey);
-      if (!result.success) throw new Error(`Invalid argument name "${schemaKey}": ${result.error}`);
-      if (bannedTokens.has(schemaKey))
-        throw new Error(
-          `Invalid argument name "${schemaKey}", the identifier is a reserved keyword.`,
-        );
-      positional.add(schemaKey);
-    }
-    checkAlias(externals, 'in', positional);
-    externals = Object.defineProperties(
-      { in: positional },
-      Object.getOwnPropertyDescriptors(externals),
-    );
-  }
-  const raw = rawSource(source, externals, entryInput ? undefined : { argTypes, returnType });
-  const { signature, body, used, dependencies, scope } = resolveRaw(
-    ctx,
-    raw,
-    positional,
-    externals,
-  );
-  const parts: Part[] = [...dependencies];
-  if (functionType === 'compute') {
-    const [x = 1, y = 1, z = 1] = workgroupSize ?? [];
-    parts.push(ir.compute, ' ', [ir.workgroupSizeKind, x, y, z], ' ');
-  } else if (functionType !== 'normal') {
-    parts.push(functionType === 'vertex' ? ir.vertex : ir.fragment, ' ');
-  }
-  parts.push('fn ', ir.rawSelf, '(');
-  let first = true;
-  function parameter(id: string, schema: BaseData, provided?: ir.RawParts) {
-    if (!first) parts.push(', ');
-    first = false;
-    const type = ctx.resolveType(schema);
-    if (provided) checkType(`parameter ${id}`, provided, type);
-    else for (const attr of attributesOf(schema)) parts.push(attr, ' ');
-    parts.push(id, ': ', type);
-  }
+  const { name, argTypes, returnType, externalMap } = options;
+  const raw = resolveRaw(ctx, rawSource(source, externalMap, options));
+  const { signature, dependencies } = raw;
+  const parts: Part[] = [...dependencies, 'fn ', ir.rawSelf, '('];
   if (signature) {
     if (signature.args.length !== argTypes.length) {
       throw new Error(
         `WGSL implementation has ${signature.args.length} arguments, while the shell has ${argTypes.length} arguments.`,
       );
     }
-    signature.args.forEach((arg, i) =>
-      parameter(arg.identifier, argTypes[i] as BaseData, arg.type),
-    );
-  } else if (entryInput) {
-    if (entryInput.dataSchema && used.has('in')) parameter('in', entryInput.dataSchema);
-    for (const { schemaKey, type } of entryInput.positionalArgs) {
-      if (used.has(schemaKey)) parameter(schemaKey, type);
-    }
+    signature.args.forEach(({ identifier, type }, i) => {
+      if (i) parts.push(', ');
+      const expected = ctx.resolveType(argTypes[i] as BaseData);
+      checkType(`parameter ${identifier}`, type, expected);
+      parts.push(identifier, ': ', expected);
+    });
   }
   parts.push(')');
   const result = ctx.resolveType(returnType);
   if (signature?.ret) checkType('return type', signature.ret, result);
+  if (result !== ir.voidType) parts.push(' -> ');
+  return finish(ctx, name, raw, parts, result);
+}
+
+/** Entry points supply just the body. The shell selects inputs and attributes. */
+export function rawEntry(
+  ctx: ResolutionCtx,
+  source: string,
+  options: RawFunctionOptions,
+): ir.RawDecl {
+  const { name, functionType, workgroupSize, returnType, externalMap } = options;
+  const { positionalArgs, dataSchema } = options.entryInput as SeparatedEntryArgs;
+  const positional = new Set<string>();
+  for (const { schemaKey } of positionalArgs) {
+    const result = validateIdentifier(schemaKey);
+    if (!result.success) throw new Error(`Invalid argument name "${schemaKey}": ${result.error}`);
+    if (bannedTokens.has(schemaKey))
+      throw new Error(
+        `Invalid argument name "${schemaKey}", the identifier is a reserved keyword.`,
+      );
+    positional.add(schemaKey);
+  }
+  checkAlias(externalMap, 'in', positional);
+  const externals = Object.defineProperties(
+    { in: positional },
+    Object.getOwnPropertyDescriptors(externalMap),
+  );
+  const raw = resolveRaw(ctx, rawSource(source, externals), positional, externals);
+  const parts: Part[] = [];
+  if (functionType === 'compute') {
+    const [x = 1, y = 1, z = 1] = workgroupSize ?? [];
+    parts.push(ir.compute, ' ', [ir.workgroupSizeKind, x, y, z], ' ');
+  } else {
+    parts.push(functionType === 'vertex' ? ir.vertex : ir.fragment, ' ');
+  }
+  parts.push('fn ', ir.rawSelf, '(');
+  let first = true;
+  function parameter(id: string, schema: BaseData) {
+    if (!raw.used.has(id)) return;
+    if (!first) parts.push(', ');
+    first = false;
+    const type = ctx.resolveType(schema);
+    for (const attr of attributesOf(schema)) parts.push(attr, ' ');
+    parts.push(id, ': ', type);
+  }
+  if (dataSchema) parameter('in', dataSchema);
+  for (const { schemaKey, type } of positionalArgs) parameter(schemaKey, type);
+  parts.push(')');
+  const result = ctx.resolveType(returnType);
   if (result !== ir.voidType) {
     parts.push(' -> ');
-    if (entryInput && ir.kindOf(result) !== ir.structKind) {
+    if (ir.kindOf(result) !== ir.structKind) {
       const attributes = attributesOf(returnType);
       if (!attributes.length) parts.push([ir.locationKind, 0], ' ');
       for (const attr of attributes) parts.push(attr, ' ');
     }
-    parts.push(result);
   }
-  parts.push(' ');
-  for (const part of body) parts.push(part);
-  const node: ir.RawDecl = [ir.rawDeclKind, result, name, 'wgsl', parts];
-  ctx.report(rawScopeProbe, {
-    node,
-    directives: scope.directives,
-    directiveComments: scope.directiveComments,
-    declared: scope.declared,
-    fixed: scope.fixed,
-    free: scope.free,
-  });
-  return node;
+  return finish(ctx, name, raw, parts, result);
 }
 
 function language(ctx: ResolutionCtx): ir.Language {

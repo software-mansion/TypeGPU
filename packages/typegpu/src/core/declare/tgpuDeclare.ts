@@ -4,7 +4,7 @@ import { rawTemplate } from '../../tgsl/gen/raw.ts';
 import { explicitRootProbe } from '../resolve/effects.ts';
 import type { Void } from '../../data/wgslTypes.ts';
 import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
-import { rawDeclaration } from '../resolve/rawSource.ts';
+import { RawDeclaration } from '../resolve/rawSource.ts';
 import type { ExternalMap } from '../resolve/externals.ts';
 import type { InferGPU } from '../../data/index.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
@@ -40,15 +40,14 @@ export function declare(declaration: string): TgpuDeclare {
 // Implementation
 // --------------
 
-export class TgpuDeclareImpl implements TgpuDeclare {
+export class TgpuDeclareImpl extends RawDeclaration implements TgpuDeclare {
   #externals: ExternalMap | undefined;
   #declaration: string;
 
   constructor(declaration: string) {
+    super();
     this.#declaration = declaration;
   }
-
-  readonly [rawDeclaration] = true;
 
   // prototype properties
   declare [$internal]: true;

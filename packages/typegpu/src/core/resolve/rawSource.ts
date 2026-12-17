@@ -30,7 +30,11 @@ export interface RawReference {
 export type Parts = (string | RawReference)[];
 
 export const rawSnippet = Symbol('rawSnippet');
-export const rawDeclaration = Symbol('rawDeclaration');
+// The generator and the header reader recognize declarations without
+// importing their implementation (which itself needs the template reader).
+export abstract class RawDeclaration {
+  abstract $uses(dependencyMap: ExternalMap): this;
+}
 type RawToken = Token & { scope?: ExternalMap | undefined };
 type Inline = { [rawSnippet]?: () => { source: string; externals: ExternalMap } };
 
@@ -213,10 +217,8 @@ export function rawSource(
   const dependencies: Token[] = [];
   if (signature) {
     signature.args = signature.args.filter(({ identifier, type }) => {
-      const value = externalValue((identifier as RawToken).scope ?? externals, identifier.text) as
-        | { [rawDeclaration]?: unknown }
-        | undefined;
-      if (type.length || !value?.[rawDeclaration]) return true;
+      const value = externalValue((identifier as RawToken).scope ?? externals, identifier.text);
+      if (type.length || !(value instanceof RawDeclaration)) return true;
       dependencies.push(identifier);
       return false;
     });
