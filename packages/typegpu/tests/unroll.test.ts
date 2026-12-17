@@ -342,9 +342,12 @@ describe('tgpu.unroll', () => {
       "fn f() -> i32 {
         let v = vec3f(7);
         var res = 0;
-        res = i32(f32(res) + v.x);
-        res = i32(f32(res) + v.y);
-        res = i32(f32(res) + v.z);
+        let pos = v.x;
+        res = i32(f32(res) + pos);
+        let pos_1 = v.y;
+        res = i32(f32(res) + pos_1);
+        let pos_2 = v.z;
+        res = i32(f32(res) + pos_2);
         return res;
       }"
     `);
@@ -488,9 +491,12 @@ describe('tgpu.unroll', () => {
       "fn f() -> f32 {
         var arr = array<i32, 3>(1i, 2i, 3i);
         var res = 0f;
-        res += f32(arr[0u]);
-        res += f32(arr[1u]);
-        res += f32(arr[2u]);
+        let foo = arr[0u];
+        res += f32(foo);
+        let foo_1 = arr[1u];
+        res += f32(foo_1);
+        let foo_2 = arr[2u];
+        res += f32(foo_2);
         return res;
       }"
     `);
@@ -594,13 +600,20 @@ describe('tgpu.unroll', () => {
 
       fn f() -> u32 {
         var result = 0u;
-        result += b[0u];
-        result += b[1u];
-        result += b[2u];
-        result += b[3u];
-        result += b[4u];
-        result += b[5u];
-        result += b[6u];
+        let foo = b[0u];
+        result += foo;
+        let foo_1 = b[1u];
+        result += foo_1;
+        let foo_2 = b[2u];
+        result += foo_2;
+        let foo_3 = b[3u];
+        result += foo_3;
+        let foo_4 = b[4u];
+        result += foo_4;
+        let foo_5 = b[5u];
+        result += foo_5;
+        let foo_6 = b[6u];
+        result += foo_6;
         return result;
       }"
     `);
@@ -622,9 +635,12 @@ describe('tgpu.unroll', () => {
       "fn f() {
         var arr = array<i32, 3>(1i, 2i, 3i);
         var r = 0f;
-        r += f32(arr[0u]);
-        r += f32(arr[1u]);
-        r += f32(arr[2u]);
+        let foo = arr[0u];
+        r += f32(foo);
+        let foo_1 = arr[1u];
+        r += f32(foo_1);
+        let foo_2 = arr[2u];
+        r += f32(foo_2);
       }"
     `);
     expect(tgpu.resolve([tgpu.fn(f).with(unroll, false)])).toMatchInlineSnapshot(`
