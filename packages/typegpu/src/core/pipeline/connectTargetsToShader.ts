@@ -12,10 +12,10 @@ export interface ConnectedTarget {
 }
 
 export function connectTargetsToShader(
-  fragmentOut: BaseData,
+  fragmentOut: BaseData | Map<string | undefined, number>,
   targets: AnyFragmentTargets,
 ): (ConnectedTarget | null)[] {
-  if (isVoid(fragmentOut) || isBuiltin(fragmentOut)) {
+  if (!(fragmentOut instanceof Map) && (isVoid(fragmentOut) || isBuiltin(fragmentOut))) {
     return [];
   }
 
@@ -27,26 +27,29 @@ export function connectTargetsToShader(
     result[index] = { key, target };
   }
 
-  if (isWgslStruct(fragmentOut)) {
-    const varyings = Object.entries(fragmentOut.propTypes).filter(([, value]) => !isBuiltin(value));
-
-    for (const [key, outputValue] of varyings) {
-      const matchingTarget = (targets as Record<string, TgpuColorTargetState> | undefined)?.[key];
-      const location = getCustomLocation(outputValue);
-      invariant(location !== undefined, `'withLocations' failed or was not called.`);
-
-      putInResult(location, key, {
-        ...matchingTarget,
-        format: matchingTarget?.format ?? navigator.gpu.getPreferredCanvasFormat(),
-      });
+  const locations =
+    fragmentOut instanceof Map ? fragmentOut : new Map<string | undefined, number>();
+  if (!(fragmentOut instanceof Map)) {
+    if (isWgslStruct(fragmentOut)) {
+      for (const [key, value] of Object.entries(fragmentOut.propTypes)) {
+        if (isBuiltin(value)) continue;
+        const location = getCustomLocation(value);
+        invariant(location !== undefined, `'withLocations' failed or was not called.`);
+        locations.set(key, location);
+      }
+    } else {
+      locations.set(undefined, getCustomLocation(fragmentOut) ?? 0);
     }
-  } else {
-    const singleTarget = targets as TgpuColorTargetState;
-    putInResult(getCustomLocation(fragmentOut) ?? 0, undefined, {
-      ...singleTarget,
-      format: singleTarget?.format ?? navigator.gpu.getPreferredCanvasFormat(),
+  }
+  for (const [key, location] of locations) {
+    const target =
+      key === undefined
+        ? (targets as TgpuColorTargetState)
+        : (targets as Record<string, TgpuColorTargetState> | undefined)?.[key];
+    putInResult(location, key, {
+      ...target,
+      format: target?.format ?? navigator.gpu.getPreferredCanvasFormat(),
     });
   }
-
   return result;
 }

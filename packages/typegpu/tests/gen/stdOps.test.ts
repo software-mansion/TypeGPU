@@ -77,3 +77,34 @@ it('rejects invalid arities before folding or choosing an overload', () => {
   expect(() => tgpu.resolve([missing])).toThrow('clamp expects 3 arguments, got 1');
   expect(() => tgpu.resolve([empty])).toThrow('max expects at least 1 argument');
 });
+
+it('accepts a buffer parameter only when the backing memory is large enough', ({ root }) => {
+  const packet = root.createMutable(d.buffer(64));
+  const smaller = tgpu.fn(
+    [d.ptrStorage(d.buffer(32), 'read-write')],
+    d.u32,
+  )(() => {
+    'use gpu';
+    return 1;
+  });
+  const larger = tgpu.fn(
+    [d.ptrStorage(d.buffer(128), 'read-write')],
+    d.u32,
+  )(() => {
+    'use gpu';
+    return 2;
+  });
+  const fit = tgpu.fn([], d.u32)(() => smaller(d.ref(packet.$)));
+  const overflow = tgpu.fn([], d.u32)(() => larger(d.ref(packet.$)));
+  expect(tgpu.resolve([fit])).toContain('smaller(&packet)');
+  expect(() => tgpu.resolve([overflow])).toThrow(/buffer<64>.*buffer<128>/);
+});
+
+it('casts numeric operands before comparing and shifting', () => {
+  const compare = tgpu.fn([d.i32, d.f32], d.bool)((a, b) => a < b);
+  const shift = tgpu.fn([d.i32, d.f32], d.i32)((a, b) => a << b);
+  const splat = tgpu.fn([d.vec3i, d.f32], d.vec3i)((a, b) => std.bitShiftRight(a, b));
+  expect(tgpu.resolve([compare])).toContain('return f32(a) < b;');
+  expect(tgpu.resolve([shift])).toContain('return a << u32(b);');
+  expect(tgpu.resolve([splat])).toContain('return a >> vec3u(u32(b));');
+});

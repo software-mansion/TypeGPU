@@ -73,6 +73,8 @@ export const _ref = (() => {
       );
     }
 
+    // A local whose address is taken has to be a `var`
+    ctx.fn?.markWritten(value);
     const origin = originOf(ctx.fn, value);
     if (origin === 'argument') {
       throw new WgslTypeError(
@@ -96,7 +98,7 @@ export const _ref = (() => {
     }
 
     const ptrType = pointerTypeFromOrigin(origin, type);
-    if (ptrType && (typing.isScalar(type) || typing.isVector(type)) && isReference(value)) {
+    if (ptrType && typing.isScalar(type) && isReference(value)) {
       throw new WgslTypeError(
         `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a scalar value.
 -----

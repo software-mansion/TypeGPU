@@ -119,7 +119,7 @@ describe('rawCodeSnippet', () => {
       "@group(0) @binding(0) var<uniform> myBuffer: u32;
 
       fn myFn() -> u32 {
-        return (myBuffer + myBuffer);
+        return myBuffer + (myBuffer);
       }"
     `);
   });
@@ -172,7 +172,7 @@ describe('rawCodeSnippet', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(in: fragment_Input) -> @location(0)  vec4f { return vec4f(in.uv, 0, 1); }"
+      @fragment fn fragment(in: fragment_Input) -> @location(0) vec4f { return vec4f(in.uv, 0, 1); }"
     `);
   });
 });

@@ -43,6 +43,8 @@ export function typeName(t: ir.TypeNode): string {
       return t[2] === 0
         ? `array<${typeName(t[1])}>`
         : `array<${typeName(t[1])}, ${typeof t[2] === 'number' ? t[2] : '...'}>`;
+    case ir.bufferKind:
+      return t[1] === 0 ? 'buffer' : `buffer<${typeof t[1] === 'number' ? t[1] : '...'}>`;
     case ir.atomicKind:
       return `atomic<${typeName(t[1] as ir.TypeNode)}>`;
     case ir.ptrKind:

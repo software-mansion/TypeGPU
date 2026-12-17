@@ -123,12 +123,12 @@ class ItemStateStackImpl implements ItemStateStack {
     return popped;
   }
 
-  readSlot<T>(slot: TgpuSlot<T>, at?: ItemLayer): T | undefined {
+  readSlot<T>(slot: TgpuSlot<T>, track = true, at?: ItemLayer): T | undefined {
     for (let i = at ? this.#stack.indexOf(at) : this.#stack.length - 1; i >= 0; --i) {
       const layer = this.#stack[i];
       if (layer?.type === 'item') {
         // Every item being generated depends on the slot
-        layer.usedSlots.add(slot);
+        if (track) layer.usedSlots.add(slot);
       } else if (layer?.type === 'slotBinding') {
         const boundValue = layer.bindingMap.get(slot);
         if (boundValue !== undefined) {
@@ -284,10 +284,12 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   #slotsHaveValues(slotToValueMap: SlotToValueMap): boolean {
     for (const [slot, expected] of slotToValueMap) {
-      if (!slot.areEqual(this.#stack.readSlot(slot), expected)) {
+      if (!slot.areEqual(this.#stack.readSlot(slot, false), expected)) {
         return false;
       }
     }
+    // A miss must not make an unrelated specialization depend on the slots of a candidate.
+    for (const slot of slotToValueMap.keys()) this.#stack.readSlot(slot);
     return true;
   }
 
@@ -317,7 +319,10 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       for (const layer of active) {
         if (
           [...layer.usedSlots].every((slot) =>
-            slot.areEqual(this.#stack.readSlot(slot, layer), this.#stack.readSlot(slot)),
+            slot.areEqual(
+              this.#stack.readSlot(slot, false, layer),
+              this.#stack.readSlot(slot, false),
+            ),
           )
         ) {
           throw new Error(
@@ -329,7 +334,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       this.#inProgress.set(key, active);
       const previousSize = entries?.length ?? 0;
       try {
-        const [result, effects] = this.collect(compute);
+        const [result, effects] = this.#capture(compute);
         // A nested describe can finish this very specialization while compute is running.
         const current = memo.get(key) ?? [];
         for (let i = previousSize; i < current.length; i++) {
@@ -339,6 +344,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
             return nested.result;
           }
         }
+        this.#replay(effects);
         current.push({
           slotToValueMap: this.#usedSlots(),
           result,
@@ -361,6 +367,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   collect<T>(compute: () => T): [T, ProbeSets] {
+    const pair = this.#capture(compute);
+    this.#replay(pair[1]);
+    return pair;
+  }
+
+  // Delay replay until a nested request can no longer replace the result.
+  #capture<T>(compute: () => T): [T, ProbeSets] {
     const outer = this.#frame;
     const frame = new ProbeFrame();
     this.#frame = frame;
@@ -368,7 +381,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       return [compute(), frame];
     } finally {
       this.#frame = outer;
-      this.#replay(frame);
     }
   }
 
@@ -611,6 +623,7 @@ export function resolveModule(
     target?: Target | undefined;
     minify?: boolean | undefined;
     names?: 'strict' | 'random' | undefined;
+    onGenerated?: (module: ir.Module) => void;
     includeDeclaration?: (node: ir.RootNode) => boolean;
   },
 ): ResolutionResult {
@@ -619,6 +632,7 @@ export function resolveModule(
     ...options,
     languageKey: target.languageKey,
   });
+  options.onGenerated?.(module);
   const flattened = target.flatten(module, createFlattenState(options.names));
   const format = (code: string) => (options.minify ? minify(code) : code);
   return {

@@ -84,11 +84,11 @@ describe('shell-less functions', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn half() -> f32 {
-        return 0.5f;
+        return 0.5;
       }
 
       fn one() -> i32 {
-        return 1i;
+        return 1;
       }
 
       fn main() -> f32 {
@@ -225,8 +225,8 @@ describe('shell-less functions', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() -> f32 {
-        const a = 2;
-        return a * 0.5;
+        const a = 2i;
+        return f32(a) * 0.5f;
       }"
     `);
   });
@@ -258,8 +258,8 @@ describe('shell-less functions', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn offset(x: f32) -> f32 {
-        const by = 1;
-        return x + by;
+        const by = 1i;
+        return x + f32(by);
       }
 
       fn offset_1(x: f32, by: f32) -> f32 {
@@ -268,6 +268,31 @@ describe('shell-less functions', () => {
 
       fn main(x: f32) -> f32 {
         return offset(x) + offset(x) + offset_1(x, x);
+      }"
+    `);
+  });
+
+  it('keep a d.ref default in a variable and reference it', () => {
+    function divide(dividend: number, divisor: number, remainder: d.ref<number> = d.ref(0)) {
+      'use gpu';
+      remainder.$ = dividend % divisor;
+      return dividend / divisor;
+    }
+
+    function main() {
+      'use gpu';
+      return divide(10, 3);
+    }
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn divide(dividend: i32, divisor: i32) -> f32 {
+        var remainder = 0i;
+        remainder = dividend % divisor;
+        return f32(dividend) / f32(divisor);
+      }
+
+      fn main() -> f32 {
+        return divide(10i, 3i);
       }"
     `);
   });
@@ -649,7 +674,7 @@ describe('entry functions', () => {
   });
 
   it('give varyings without a shell locations, flat interpolation for integers', () => {
-    const main = (input: { $vertexIndex: number; $instanceIndex: number }) => {
+    const main = (input: { $vertexIndex: number; $instanceIndex: number; pos: d.v4f }) => {
       'use gpu';
       return { $position: input.pos, idx: input.$instanceIndex, w: input.pos.w };
     };

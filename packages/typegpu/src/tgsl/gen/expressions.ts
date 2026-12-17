@@ -1,3 +1,4 @@
+import { operatorSignature } from '../../std/signatures.ts';
 import type * as tinyest from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
@@ -131,7 +132,7 @@ function wgslOperator(
 ): TypedCallee {
   return {
     name: op,
-    signature: (lhs, rhs) => typing.binarySignature(op, lhs as ir.TypeNode, rhs as ir.TypeNode),
+    signature: (lhs, rhs) => operatorSignature(op, lhs, rhs),
     lower: lowerInfix(op),
     cpu: cpu && numbersOnly(cpu),
     sideEffects: false,
