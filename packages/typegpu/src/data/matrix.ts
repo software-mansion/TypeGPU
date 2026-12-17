@@ -1,5 +1,7 @@
 import { numberLiteral } from '../tgsl/generationHelpers.ts';
 import * as wgsir from '../wgsir/index.ts';
+// A named import: bundlers keep top-level reads of a namespace member, see the signatures below
+import { f32 as f32Node } from '../wgsir/index.ts';
 import { matOf, vecOf } from '../wgsir/typeNodes.ts';
 import { comptime } from '../core/function/comptime.ts';
 import { callableSchema } from '../core/function/createCallableSchema.ts';
@@ -45,29 +47,49 @@ type vBase = {
   [n: number]: number;
 };
 
-export abstract class MatBase<TColumn> implements NumberArrayView {
+/** A matrix value, as the matrix types of `wgslTypes.ts` describe it */
+interface MatValue<TColumn> extends NumberArrayView {
+  readonly [$internal]: true;
+  readonly columns: readonly TColumn[];
+}
+
+export abstract class MatBase<TColumn> implements MatValue<TColumn>, SelfResolvable {
   abstract readonly [$internal]: true;
   abstract readonly columns: readonly TColumn[];
+  /** Set on the prototype of each matrix class by its schema */
+  declare readonly schema: BaseData;
+  /** Indices of the elements passed to the WGSL constructor (3-row columns skip their padding) */
+  abstract readonly elementIndices: readonly number[];
 
   abstract readonly length: number;
   abstract [Symbol.iterator](): Iterator<number>;
   [n: number]: number;
+
+  // Here and not in the subclasses: bundlers keep any class that extends another and has a
+  // computed member, so each matrix class would stay in bundles that never use matrices
+  [$resolve](ctx: ResolutionCtx): wgsir.ConstructNode {
+    return [
+      wgsir.constructKind,
+      ctx.resolveType(this.schema),
+      this.elementIndices.map((i) => numberLiteral(this[i] as number)),
+    ];
+  }
 }
 
 interface MatSchemaOptions<TType extends string, ColumnType> {
   type: TType;
   rows: 2 | 3 | 4;
   columns: 2 | 3 | 4;
-  MatImpl: new (...args: number[]) => MatBase<ColumnType>;
+  MatImpl: new (...args: number[]) => MatValue<ColumnType>;
 }
 
-type MatConstructor<ValueType extends MatBase<ColumnType>, ColumnType extends vBase> = (
+type MatConstructor<ValueType extends MatValue<ColumnType>, ColumnType extends vBase> = (
   ...args: (number | ColumnType)[]
 ) => ValueType;
 
 function createMatSchema<
   TType extends string,
-  ValueType extends MatBase<ColumnType>,
+  ValueType extends MatValue<ColumnType>,
   ColumnType extends vBase,
 >(
   options: MatSchemaOptions<TType, ColumnType>,
@@ -108,7 +130,7 @@ function createMatSchema<
 
   const schema = Object.assign(construct, {
     [$internal]: {},
-    '~wgsir': matOf(options.columns, options.rows, wgsir.f32),
+    '~wgsir': matOf(options.columns, options.rows, f32Node),
     type: options.type,
     primitive: f32,
     identity: identityFunctions[options.columns],
@@ -131,10 +153,7 @@ function createMatSchema<
 
 const VALID_MAT2x2_ELEMENTS = [0, 1, 2, 3];
 
-abstract class mat2x2Impl<TColumn extends v2f>
-  extends MatBase<TColumn>
-  implements mat2x2<TColumn>, SelfResolvable
-{
+abstract class mat2x2Impl<TColumn extends v2f> extends MatBase<TColumn> implements mat2x2<TColumn> {
   public readonly [$internal] = true;
   public readonly columns: readonly [TColumn, TColumn];
   public readonly length = 4;
@@ -190,12 +209,8 @@ abstract class mat2x2Impl<TColumn extends v2f>
     yield this[3];
   }
 
-  [$resolve](ctx: ResolutionCtx): wgsir.ConstructNode {
-    return [
-      wgsir.constructKind,
-      ctx.resolveType(mat2x2f),
-      VALID_MAT2x2_ELEMENTS.map((i) => numberLiteral(this[i] as number)),
-    ];
+  get elementIndices() {
+    return VALID_MAT2x2_ELEMENTS;
   }
 
   toString() {
@@ -213,10 +228,7 @@ class mat2x2fImpl extends mat2x2Impl<v2f> {
 
 const VALID_MAT3x3_ELEMENTS = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 
-abstract class mat3x3Impl<TColumn extends v3f>
-  extends MatBase<TColumn>
-  implements mat3x3<TColumn>, SelfResolvable
-{
+abstract class mat3x3Impl<TColumn extends v3f> extends MatBase<TColumn> implements mat3x3<TColumn> {
   public readonly [$internal] = true;
   public readonly columns: readonly [TColumn, TColumn, TColumn];
   public readonly length = 12;
@@ -330,12 +342,8 @@ abstract class mat3x3Impl<TColumn extends v3f>
     }
   }
 
-  [$resolve](ctx: ResolutionCtx): wgsir.ConstructNode {
-    return [
-      wgsir.constructKind,
-      ctx.resolveType(mat3x3f),
-      VALID_MAT3x3_ELEMENTS.map((i) => numberLiteral(this[i] as number)),
-    ];
+  get elementIndices() {
+    return VALID_MAT3x3_ELEMENTS;
   }
 
   toString() {
@@ -352,10 +360,7 @@ class mat3x3fImpl extends mat3x3Impl<v3f> {
 
 const VALID_MAT4x4_ELEMENTS = Array.from({ length: 16 }, (_, i) => i);
 
-abstract class mat4x4Impl<TColumn extends v4f>
-  extends MatBase<TColumn>
-  implements mat4x4<TColumn>, SelfResolvable
-{
+abstract class mat4x4Impl<TColumn extends v4f> extends MatBase<TColumn> implements mat4x4<TColumn> {
   public readonly [$internal] = true;
   public readonly columns: readonly [TColumn, TColumn, TColumn, TColumn];
   public abstract readonly kind: string;
@@ -529,12 +534,8 @@ abstract class mat4x4Impl<TColumn extends v4f>
     }
   }
 
-  [$resolve](ctx: ResolutionCtx): wgsir.ConstructNode {
-    return [
-      wgsir.constructKind,
-      ctx.resolveType(mat4x4f),
-      VALID_MAT4x4_ELEMENTS.map((i) => numberLiteral(this[i] as number)),
-    ];
+  get elementIndices() {
+    return VALID_MAT4x4_ELEMENTS;
   }
 
   toString() {
@@ -598,7 +599,7 @@ export const translation4 = /* @__PURE__ */ dualImpl({
       0, 0, 1, 0,
       vector.x, vector.y, vector.z, 1,
     ),
-  signature: { argTypes: [vecOf(3, wgsir.f32)], returnType: matOf(4, 4, wgsir.f32) },
+  signature: { argTypes: [vecOf(3, f32Node)], returnType: matOf(4, 4, f32Node) },
   codegenImpl: lowerTranslation4,
   sideEffects: false,
 });
@@ -619,7 +620,7 @@ export const scaling4 = /* @__PURE__ */ dualImpl({
       0, 0, vector.z, 0,
       0, 0, 0, 1,
     ),
-  signature: { argTypes: [vecOf(3, wgsir.f32)], returnType: matOf(4, 4, wgsir.f32) },
+  signature: { argTypes: [vecOf(3, f32Node)], returnType: matOf(4, 4, f32Node) },
   codegenImpl: lowerScaling4,
   sideEffects: false,
 });
@@ -640,7 +641,7 @@ export const rotationX4 = /* @__PURE__ */ dualImpl({
       0, -Math.sin(a), Math.cos(a), 0,
       0, 0, 0, 1,
     ),
-  signature: { argTypes: [wgsir.f32], returnType: matOf(4, 4, wgsir.f32) },
+  signature: { argTypes: [f32Node], returnType: matOf(4, 4, f32Node) },
   codegenImpl: lowerRotationX4,
   sideEffects: false,
 });
@@ -661,7 +662,7 @@ export const rotationY4 = /* @__PURE__ */ dualImpl({
       Math.sin(a), 0, Math.cos(a), 0,
       0, 0, 0, 1,
     ),
-  signature: { argTypes: [wgsir.f32], returnType: matOf(4, 4, wgsir.f32) },
+  signature: { argTypes: [f32Node], returnType: matOf(4, 4, f32Node) },
   codegenImpl: lowerRotationY4,
   sideEffects: false,
 });
@@ -682,7 +683,7 @@ export const rotationZ4 = /* @__PURE__ */ dualImpl({
       0, 0, 1, 0,
       0, 0, 0, 1,
     ),
-  signature: { argTypes: [wgsir.f32], returnType: matOf(4, 4, wgsir.f32) },
+  signature: { argTypes: [f32Node], returnType: matOf(4, 4, f32Node) },
   codegenImpl: lowerRotationZ4,
   sideEffects: false,
 });

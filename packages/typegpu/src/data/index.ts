@@ -42,9 +42,11 @@ export const vec4u = (() => (assignInfixOperators(), _vec4u))();
 
 import { mat2x2f as _mat2x2f, mat3x3f as _mat3x3f, mat4x4f as _mat4x4f } from './matrix.ts';
 
-export const mat2x2f = (() => (assignInfixOperators(), _mat2x2f))();
-export const mat3x3f = (() => (assignInfixOperators(), _mat3x3f))();
-export const mat4x4f = (() => (assignInfixOperators(), _mat4x4f))();
+// Pure, unlike the vector ones above: those already install the operators in every bundle that
+// imports this module, so a bundle that never uses a matrix can drop the matrix schemas
+export const mat2x2f = /* @__PURE__ */ (() => (assignInfixOperators(), _mat2x2f))();
+export const mat3x3f = /* @__PURE__ */ (() => (assignInfixOperators(), _mat3x3f))();
+export const mat4x4f = /* @__PURE__ */ (() => (assignInfixOperators(), _mat4x4f))();
 
 export { abstractFloat, abstractInt, bool, f16, f32, i32, u16, u32 } from './numeric.ts';
 export {
