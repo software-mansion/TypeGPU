@@ -681,3 +681,5 @@ Both review-D fix tasks had the 300 B budget and both met it. One of them change
 Not run: the browser test project, anything on a GPU, a visual comparison of the examples.
 
 The report is `report.html` in this folder: the second run on top, the first run's report below it as Legacy.
+
+The artifact "Implementing WGSIR" now has this report: the second run on top, the first run's text below it under "Legacy", byte for byte except heading levels and prefixed anchors. The live page was checked against my copy of the first report by hash before it was replaced.
