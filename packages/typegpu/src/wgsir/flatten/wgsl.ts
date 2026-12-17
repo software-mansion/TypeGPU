@@ -368,16 +368,18 @@ function operand(node: ir.ExprNode, allowed: number, ctx: PrintContext): string 
 }
 
 /**
- * Whether the expression ends in a relational `<` that isn't enclosed in anything. WGSL reads
- * `f(a < b, c > d)` as a template list (`a<b, c>`), so such an argument is parenthesized
- * unless it's the last one.
+ * Whether the expression ends in a `<` that isn't enclosed in anything. WGSL reads an identifier
+ * followed by `<` as the start of a template list when a `>`, `>=` or `>>` follows at the same
+ * nesting level before a `;`, `{`, `:`, `&&`, `||` or a closing bracket. So `f(a < b, c > d)` is
+ * `f(a<b, c> d)`, and such an argument is parenthesized unless it's the last one. `<=` and `<<`
+ * never start a template list.
  */
 function exposesLessThan(node: ir.ExprNode): boolean {
   if (node[0] !== ir.binaryKind) {
     return false;
   }
   const op = node[2];
-  if (op === '<' || op === '<=') {
+  if (op === '<') {
     return true;
   }
   return (op === '&&' || op === '||') && exposesLessThan(node[4]);
@@ -467,7 +469,12 @@ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
     case ir.binaryKind: {
       const [, , op, lhs, rhs] = node;
       const form = opForms[op] as number;
-      return `${operand(lhs, leftOperands(form), ctx)} ${op} ${operand(rhs, rightOperands(form), ctx)}`;
+      // `a < b >> c` would read as the template list `a<b>` followed by `> c`
+      const right =
+        op === '<' && rhs[0] === ir.binaryKind && rhs[2] === '>>'
+          ? `(${expr(rhs, ctx)})`
+          : operand(rhs, rightOperands(form), ctx);
+      return `${operand(lhs, leftOperands(form), ctx)} ${op} ${right}`;
     }
     case ir.callKind: {
       const callee = node[2];

@@ -409,6 +409,13 @@ describe('parentheses', () => {
     const h = b.fn(bool, 'h', [b.param(bool, 'a'), b.param(bool, 'b')], [b.ret(b.yes)]);
     const e = b.call(bool, h, [b.bin(bool, '<', x, y), b.bin(bool, '>', z, x)]);
     expect(printExpr(e, params)).toBe('h((x < y), z > x)');
+    const g = b.fn(bool, 'g', [b.param(bool, 'a'), b.param(ir.i32, 'b')], [b.ret(b.yes)]);
+    const shifted = b.call(bool, g, [b.bin(bool, '<', x, y), b.bin(i32, '>>', z, b.u(1))]);
+    expect(printExpr(shifted, params)).toBe('g((x < y), z >> 1u)');
+    expect(printExpr(b.bin(bool, '<', x, b.bin(i32, '>>', y, b.u(1))), params)).toBe('x < (y >> 1u)');
+    // `<=` never starts a template list
+    const atMost = b.call(bool, h, [b.bin(bool, '<=', x, y), b.bin(bool, '>=', z, x)]);
+    expect(printExpr(atMost, params)).toBe('h(x <= y, z >= x)');
   });
 
   it('dereferences before accessing a member', () => {
@@ -422,6 +429,8 @@ describe('parentheses', () => {
     const h = b.fn(bool, 'h', [b.param(bool, 'a'), b.param(bool, 'b')], [b.ret(b.yes)]);
     const body: ir.StmtNode[] = cases.map(([node]) => b.exprStmt(node));
     body.push(b.exprStmt(b.call(bool, h, [b.bin(bool, '<', x, y), b.bin(bool, '>', z, x)])));
+    body.push(b.exprStmt(b.call(bool, h, [b.bin(bool, '<', x, y), b.bin(bool, '>=', z, x)])));
+    body.push(b.exprStmt(b.bin(bool, '<', x, b.bin(i32, '>>', y, b.u(1)))));
     expect(naga(flatten(b.module([b.fn(ir.voidType, 'f', params, body)])))).toBeUndefined();
   });
 });
