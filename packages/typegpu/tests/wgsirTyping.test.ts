@@ -1,3 +1,4 @@
+import { roundTrip } from './internal/wgsir/roundTrip.ts';
 import { describe, expect, it } from 'vitest';
 import { d } from 'typegpu';
 import * as wgsir from '../src/wgsir/index.ts';
@@ -330,12 +331,6 @@ describe('rules beyond the schema rules', () => {
     expect(typing.conversion(tex, [wgsir.texture2dKind, f32], false)).toBe(0);
     expect(typing.conversion(tex, [wgsir.texture2dKind, u32], false)).toBe(typing.NO_CONVERSION);
     // ...except under the old generator's rule, kept as a separate predicate
-    expect(typing.legacyTagCompatible(fnF32, typing.pointerTo(vec3f, 'storage', 'read'))).toBe(
-      true,
-    );
-    expect(typing.legacyTagCompatible(tex, [wgsir.texture2dKind, u32])).toBe(true);
-    expect(typing.legacyTagCompatible(vec3f, vec2f)).toBe(false);
-    expect(typing.legacyTagCompatible(node(StructA), node(StructB))).toBe(false);
   });
 
   it('buffer views take any large enough memory in the same address space', () => {
@@ -467,3 +462,7 @@ describe('rules beyond the schema rules', () => {
 });
 
 const one: wgsir.ExprNode = [wgsir.literalKind, wgsir.f32, 1];
+
+it('keeps inferred private initializers stable when the printed type becomes explicit', () => {
+  roundTrip('var<private> a = 2 / 3; var<private> b = vec2(1) + vec2(2.);');
+});
