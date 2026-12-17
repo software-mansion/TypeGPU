@@ -4,7 +4,7 @@ import { isBox } from '../tgsl/gen/value.ts';
 import { WgslTypeError } from '../errors.ts';
 import { setName } from '../shared/meta.ts';
 import { $gpuCallable } from '../shared/symbols.ts';
-import { type DualFn } from '../types.ts';
+import { getOwnSnippet, type DualFn } from '../types.ts';
 
 /**
  * Returns `true` if the value passed into it is statically known at comptime (during shader
@@ -80,6 +80,7 @@ export const isKnownAtComptime = /* @__PURE__ */ (() => {
       throw new WgslTypeError('`std.isKnownAtComptime` was called without any arguments');
     }
 
+    if (isBox(value)) value = getOwnSnippet(value.value) ?? value;
     if (!isBox(value) && mayHaveSideEffects(value)) {
       throw new WgslTypeError(
         '`std.isKnownAtComptime` received an argument with possible side effects. The expression is never emitted into the shader, so its side effects would silently not happen, and a side-effectful expression is never known at comptime anyway, so the result would always be `false`. Remove the check, and run the side effect as a separate statement if it is needed.',
