@@ -191,6 +191,54 @@ export function typesEqual(a: TypeNode, b: TypeNode): boolean {
   return true;
 }
 
+/**
+ * Accessors accept independently constructed schemas of the same structure (e.g. two
+ * calls of a runtime-sized struct factory). Only the outer array may vary in length.
+ * This rule does not make the provided and expected types interchangeable in WGSL.
+ */
+export function matchesAccessor(expected: TypeNode, provided: TypeNode): boolean {
+  if (isArray(expected) && expected[2] === 0 && isArray(provided)) {
+    expected = expected[1];
+    provided = provided[1];
+  }
+  if (typesEqual(expected, provided)) return true;
+
+  const pairs: [TypeNode, TypeNode][] = [[expected, provided]];
+  const seen = new Map<StructTypeNode, Set<StructTypeNode>>();
+  for (const [a, b] of pairs) {
+    if (a === b) continue;
+    if (isArray(a) && isArray(b) && a[2] === b[2]) {
+      pairs.push([a[1], b[1]]);
+    } else if (isStruct(a) && isStruct(b)) {
+      if (a[2].length !== b[2].length) return false;
+      const matches = seen.get(a) ?? new Set();
+      if (matches.has(b)) continue;
+      seen.set(a, matches.add(b));
+      for (const [i, [key, type, attrs]] of a[2].entries()) {
+        const other = b[2][i];
+        if (!other || key !== other[0] || attrs.length !== other[2].length) return false;
+        for (const attr of attrs) {
+          if (
+            !other[2].some(
+              (candidate) =>
+                attr === candidate ||
+                (typeof attr === 'object' &&
+                  typeof candidate === 'object' &&
+                  attr.length === candidate.length &&
+                  attr.every((part, j) => part === candidate[j])),
+            )
+          )
+            return false;
+        }
+        pairs.push([type, other[1]]);
+      }
+    } else if (!typesEqual(a, b)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // #endregion
 
 // #region Conversion

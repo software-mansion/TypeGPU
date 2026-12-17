@@ -102,3 +102,37 @@ it('gives every vertex attribute its shader format node', () => {
     expect(ir.nodeOf(layout.attrib)).toBe(ir.nodeOf(formatToWGSLType[format]));
   }
 });
+
+it('resolves constants and explicit zero or false initializers with their declared types', () => {
+  const count = tgpu.const(d.u32, 2);
+  const x = tgpu.privateVar(d.f32, 0);
+  const enabled = tgpu.privateVar(d.bool, false);
+  const ctx = new ResolutionCtxImpl();
+  expect((ctx.resolve(count) as ir.GlobalConstDecl)[3]).toEqual([ir.literalKind, ir.u32, 2]);
+  expect((ctx.resolve(x) as ir.GlobalVarDecl)[3]).toEqual([ir.literalKind, ir.f32, 0]);
+  expect((ctx.resolve(enabled) as ir.GlobalVarDecl)[3]).toEqual([ir.literalKind, ir.bool, false]);
+});
+
+it('preserves an accessor’s provided declaration and validates mutable access', ({ root }) => {
+  const value = root.createMutable(d.f32);
+  const counter = tgpu.mutableAccessor(d.f32, value);
+  const read = tgpu.fn([], d.f32)(() => counter.$);
+  expect(tgpu.resolve([read])).toContain('return value;');
+  const uniform = root.createUniform(d.f32);
+  expect(() => tgpu.resolve([read.with(counter, uniform)])).toThrow(/must be mutable/);
+});
+
+it('uses the declared accessor type for numbers returned by comptime', () => {
+  const speed = tgpu.accessor(
+    d.f32,
+    tgpu.comptime(() => 1),
+  );
+  const read = tgpu.fn([], d.f32)(() => speed.$);
+  expect(tgpu.resolve([read])).toContain('return 1f;');
+});
+
+it('rejects duplicate pinned layouts even without entry functions', () => {
+  const a = tgpu.bindGroupLayout({ x: { uniform: d.u32 } }).$idx(2);
+  const b = tgpu.bindGroupLayout({ y: { uniform: d.u32 } }).$idx(2);
+  expect(() => tgpu.resolve([a, b])).toThrow(/both have the group index 2/);
+});

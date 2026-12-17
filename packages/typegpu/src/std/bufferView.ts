@@ -22,7 +22,8 @@ import {
   isWgslStruct,
   type StorableData,
 } from '../data/wgslTypes.ts';
-import { getName, setName } from '../shared/meta.ts';
+import { typeName as describeType } from '../tgsl/gen/typeName.ts';
+import { setName } from '../shared/meta.ts';
 import type { InferGPU } from '../shared/repr.ts';
 import { $gpuCallable } from '../shared/symbols.ts';
 import { type DualFn } from '../types.ts';
@@ -120,7 +121,7 @@ function createBufferViewFn(name: ViewFnName) {
 
     const schema = unwrapViewSchema(name, schemaArg);
     const viewType = ctx.resolveType(schema);
-    const typeName = getName(schema) ?? String(schema);
+    const typeName = describeType(viewType);
     assertViewable(name, typeName, schema);
     const buffer = pointerArgument(ctx, ctx.toNode(bufferArg));
     const ptr = buffer[1];
@@ -194,10 +195,10 @@ function assertBuffer(name: ViewFnName | 'bufferLength', dataType: ir.TypeNode):
   const inner = derefType(dataType);
   if (typeof inner !== 'object' || inner[0] !== ir.bufferKind) {
     throw new Error(
-      `std.${name} expects a d.buffer, got '${String(inner)}'. Declare the buffer with d.buffer(n).`,
+      `std.${name} expects a d.buffer, got '${describeType(inner)}'. Declare the buffer with d.buffer(n).`,
     );
   }
-  return inner[1];
+  return typeof inner[1] === 'number' ? inner[1] : 0;
 }
 
 /**
