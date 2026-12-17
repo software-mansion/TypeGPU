@@ -157,6 +157,7 @@ IR producers supply holes for local references in both raw expressions and raw s
 
 ```ts
 export interface Module {
+  readonly disabledExtensions?: ReadonlySet<string>;
   readonly directives: readonly DirectiveNode[]; // enable, requires, diagnostic
   readonly roots: readonly RootNode[];
   readonly structNames?: ReadonlyMap<StructTypeNode, string>;
@@ -193,7 +194,7 @@ A source reference doesn't need a slot. A trailing slot would cost memory on eve
 
 `src/wgsir/flatten/shared.ts` is the part every target shares: it finds the declarations, orders them (dependencies first, a stable sort by hint among ordinary roots), names them and stages everything in a `FlattenState` layer that's committed only when the whole call succeeded. A linker keeps one state across calls, so a later call only prints what's new. `wgsl.ts` is the WGSL printer on top of it. A target is `{ languageKey, flatten(module, state) }`.
 
-- **Enables come from content.** The flattener derives `f16`, `clip_distances`, `primitive_index`, `dual_source_blending` `subgroups` and `subgroup_size_control` from the types, builtins and builtin calls it prints, and reports them per declaration. Producers only put what can't be derived (e.g. enables a raw snippet needs) in `Module.directives`. Each directive is printed once per state.
+- **Enables come from content.** The flattener derives `f16`, `clip_distances`, `primitive_index`, `dual_source_blending` `subgroups` and `subgroup_size_control` from the types, builtins and builtin calls it prints, and reports them per declaration. Producers only put what can't be derived (e.g. enables a raw snippet needs) in `Module.directives`. Each directive is printed once per state. `Module.disabledExtensions` records negative feature queries. An inferred or explicit enable that contradicts one fails before commit. For a linker the unit of this check is a projected output, since its catalogue can include unrelated shaders.
 - **Expression statements.** A call to a function that returns nothing, a user function without `@must_use`, or an atomic read-modify-write builtin prints bare (`atomicAdd(&x, 1u);`). Everything else prints as `_ = e;`.
 - **Negative literals.** The smallest i32 prints as `i32(-2147483648)` and the smallest AbstractInt as `(-9223372036854775807 - 1)`, since the positive half of either is out of range. A minus in front of a negative operand gets parentheses (`-(-5i)`, `x - -5i` keeps its space).
 - **Bindings.** `Module.bindings` needs an entry for every distinct `@group` and `@binding` node without an index. Sharing one node per group is allowed but not required, and an index written into the node wins over the table.

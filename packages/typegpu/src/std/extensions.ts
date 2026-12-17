@@ -1,4 +1,4 @@
-import { extensionsSlot } from '../core/resolve/effects.ts';
+import { disabledExtensionProbe, extensionsSlot } from '../core/resolve/effects.ts';
 import { comptime } from '../core/function/comptime.ts';
 import { getResolutionCtx } from '../execMode.ts';
 import { type WgslEnableExtension, wgslEnableExtensions } from '../wgslExtensions.ts';
@@ -17,5 +17,7 @@ export const extensionEnabled = comptime((extensionName: WgslEnableExtension): b
     );
   }
 
-  return resolutionCtx.readSlot(extensionsSlot).includes(extensionName);
+  const enabled = resolutionCtx.readSlot(extensionsSlot).includes(extensionName);
+  if (!enabled) resolutionCtx.report(disabledExtensionProbe, extensionName);
+  return enabled;
 });

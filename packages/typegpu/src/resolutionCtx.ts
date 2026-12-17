@@ -10,6 +10,7 @@ import type { TgpuImmediateVar } from './core/immediate/immediateVar.ts';
 import { type Probe, ProbeFrame, type ProbeSets } from './core/resolve/probe.ts';
 import {
   directiveProbe,
+  disabledExtensionProbe,
   explicitRootProbe,
   externalHintProbe,
   rawScopeProbe,
@@ -614,7 +615,11 @@ export function generateModule(
   });
   const effects = ctx.rootEffects;
   const { bindings, ...resources } = moduleResources(effects, options.root);
-  const module: ir.Module = { ...generated, bindings };
+  const module: ir.Module = {
+    ...generated,
+    bindings,
+    disabledExtensions: effects.get(disabledExtensionProbe),
+  };
   onModule?.(module);
   return {
     module,
