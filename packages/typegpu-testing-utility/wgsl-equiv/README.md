@@ -60,7 +60,6 @@ These rules assume well-formed WGSL. The independent parser also accepts test fr
 | `default-case` | Optional colon, default alone or as a selector, or its position within the same clause. Keep other selectors and clause order. See §9.4.2. |
 | `empty-statement` | Only empty declarations and standalone empty block statements. Preserve for-loop slots. See §§5, 9. |
 | `discarded-call` | A bound value-returning function without `@must_use`, with exactly the same arguments. No unknown calls, built-ins or arbitrary value statements. See §§9.2.3, 9.5, 12.12. |
-| `address-of-indirection` | `&*p` or `&(*p)` and `p`. The operand of `*` is a pointer in valid WGSL, `*p` is the reference with its memory view, address space, store type and access mode, and `&` gives back the pointer with the same. Not `*&r`, and not `&(*p).x`. See §§8.14, 8.15. |
 | `unreachable` | Surplus named declarations on one side of an entry-point module. The matching graph follows all references from every retained declaration. Entry points, overrides and assertions must stay. No export manifest exists for a library, so every declaration is a root there. Every linker record is public. See §§5, 13. |
 
 For a separate rounding experiment, `--nearest-even` allows the additional `nearest-even` rule. It rounds exact rationals once to binary16, binary32 or binary64 at the literal's type, including subnormals. WGSL §15.7.6 allows either adjacent float for inexact conversion. Keep this option off for portable acceptance.

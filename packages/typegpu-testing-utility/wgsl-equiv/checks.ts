@@ -263,20 +263,6 @@ rule(
   call + 'fn f(){get(1);}',
   call + 'fn f(){get(2);}',
 );
-const pointers = 'fn g(r:ptr<function,i32>){}fn f(p:ptr<function,i32>,q:ptr<function,i32>){';
-rule('address-of-indirection', pointers + 'g(&*p);}', pointers + 'g(p);}', pointers + 'g(q);}');
-rule(
-  'address-of-indirection',
-  pointers + 'let a=&(*p);_=a;}',
-  pointers + 'let a=p;_=a;}',
-  pointers + 'let a=&(*q);_=a;}',
-);
-reject(pointers + 'let a=&*p;}', pointers + 'let a=*p;}');
-reject(pointers + 'g(&*p);}', pointers + 'g(&*q);}');
-reject(
-  'struct S{x:i32}fn f(p:ptr<function,S>){let a=&(*p).x;}',
-  'struct S{x:i32}fn f(p:ptr<function,S>){let a=p.x;}',
-);
 
 rule(
   'materialization',
