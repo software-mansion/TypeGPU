@@ -13,8 +13,8 @@
  *   pointer, casting one struct into another, splatting a shift amount. The generator uses these:
  *   `conversion(src, dest, true)`, `convertTo`, `bestConversion`, `unify`, `unifyStrict`,
  *   `addSignature`, `mulSignature`, `divSignature`, `bitShiftSignature`, the std families,
- *   `castConstructorSignature` and `matchesAccessor`. The operator and constructor ones end by passing their argument
- *   types through the WGSL rule, so whatever they return is a signature WGSL accepts.
+ *   `castConstructorSignature` and `matchesAccessor`. Concrete schema calls go through
+ *   `schemaSignature`: their result type is known and only the argument shapes need checking.
  *
  * Whether a pointer reads as its pointee (an implicit pointer) is a property of the expression,
  * not of its type, so the functions that need it take it as an argument.
@@ -978,11 +978,7 @@ export function constructorSignature(target: TypeNode, args: readonly TypeNode[]
     if (target === abstractInt || target === abstractFloat) {
       throw new SignatureError('an abstract scalar has no constructor');
     }
-    if (args.length > 1) throw new SignatureError('a scalar takes at most one argument');
-    if (args.length === 1 && !isScalar(args[0] as TypeNode)) {
-      throw new SignatureError('a scalar converts only from a scalar');
-    }
-    return { argTypes: args.slice(), returnType: target };
+    return scalarConstructor(target, args);
   }
   if (isComposite(target)) {
     return compositeConstructor(target as VectorTypeNode | MatrixTypeNode, args);
@@ -1284,51 +1280,77 @@ export function castConstructorSignature(target: TypeNode, args: readonly TypeNo
     }
     casts = args.map(() => target[1]);
   } else if (isComposite(target)) {
-    if (args.some((arg) => isArray(arg) || isStruct(arg))) {
-      // An array or a struct argument is cast to the component, like a scalar would be, so its
-      // conversion fails with a message that names it and its type (`vec4f([1, 2, 3, 4])`)
-      const component = primitiveOf(target) as Component;
-      return {
-        argTypes: args.map((arg) => (isArray(arg) || isStruct(arg) ? component : arg)),
-        returnType: target,
-      };
-    }
-    if (!constructorArityValid(target, args)) {
-      throw new SignatureError('no matching constructor overload');
-    }
-    const c = primitiveOf(target) as Component;
-    const matrix = isMatrix(target);
-    const conversionCall = args.length === 1 && (matrix ? isMatrix(args[0] as TypeNode) : true);
-    casts = args.map((arg) =>
-      conversionCall && isComposite(arg) ? arg : isVector(arg) ? vecOf(componentCount(arg), c) : c,
-    );
+    return schemaSignature(target, args);
   }
   return constructorSignature(target, casts);
 }
 
-function constructorArityValid(target: TypeNode, args: readonly TypeNode[]): boolean {
-  if (args.length === 0) return true;
-  const arg = args[0] as TypeNode;
-  if (isMatrix(target)) {
-    const columns = matrixColumns(target);
-    const rows = matrixRows(target);
-    if (args.length === 1) return isMatrix(arg) && arg[0] === target[0];
-    // Every component, or every column
-    return args.length === columns * rows
-      ? args.every(isScalar)
-      : args.length === columns && args.every((a) => isVector(a) && componentCount(a) === rows);
+function scalarConstructor(target: TypeNode, args: readonly TypeNode[]): Signature {
+  if (args.length > 1) throw new SignatureError('a scalar takes at most one argument');
+  if (args.length === 1 && !isScalar(args[0] as TypeNode)) {
+    throw new SignatureError('a scalar converts only from a scalar');
   }
-  const expected = componentCount(target as VectorTypeNode);
-  if (args.length === 1) {
-    return isScalar(arg) || (isVector(arg) && componentCount(arg) === expected);
+  return { argTypes: args.slice(), returnType: target };
+}
+
+/**
+ * Callable schemas are concrete scalars, vectors and matrices. Struct and array calls go
+ * through constructFrom. Only the parser and validator need to infer a constructor's
+ * component type or check uncast components against it.
+ */
+export function schemaSignature(target: TypeNode, args: readonly TypeNode[]): Signature {
+  if (isScalar(target)) return scalarConstructor(target, args);
+  const shape = target as VectorTypeNode | MatrixTypeNode;
+  const c = shape[1];
+  if (args.some((arg) => isArray(arg) || isStruct(arg))) {
+    // Let convertNode name the offending argument and its type in the diagnostic.
+    return {
+      argTypes: args.map((arg) => (isArray(arg) || isStruct(arg) ? c : arg)),
+      returnType: target,
+    };
   }
-  let total = 0;
-  for (const a of args) {
-    if (isScalar(a)) total += 1;
-    else if (isVector(a)) total += componentCount(a);
-    else return false;
+  const n = args.length;
+  const first = args[0];
+  if (!first) {
+    if (isAbstract(shape))
+      throw new SignatureError('an abstract vector or matrix has no zero value');
+    return { argTypes: [], returnType: target };
   }
-  return total === expected;
+  if (n === 1 && typeof first === 'object' && first[0] === shape[0]) {
+    // A same-shape conversion is itself the cast. Preserve its input type unless
+    // WGSL would convert the component automatically.
+    const converts = autoConversion(first, shape) !== NO_CONVERSION;
+    if (!converts && isAbstract(shape)) {
+      throw new SignatureError('the argument infers another component type');
+    }
+    return { argTypes: [converts ? shape : first], returnType: target };
+  }
+
+  // Matrices take all columns or all scalars. Vectors mix scalars and shorter
+  // vectors up to their width, or splat one scalar.
+  const matrix = isMatrix(shape);
+  const rows = matrix ? matrixRows(shape) : 0;
+  let width = 0;
+  const argTypes: TypeNode[] = [];
+  for (const arg of args) {
+    if (isScalar(arg)) {
+      width++;
+      argTypes.push(c);
+    } else if (isVector(arg) && (!matrix || componentCount(arg) === rows)) {
+      width += componentCount(arg);
+      argTypes.push(vecOf(componentCount(arg), c));
+    } else {
+      throw new SignatureError('no matching constructor overload');
+    }
+  }
+  if (
+    matrix
+      ? width !== rows * matrixColumns(shape) || (n !== matrixColumns(shape) && n !== width)
+      : width !== componentCount(shape) && !(n === 1 && width === 1)
+  ) {
+    throw new SignatureError('no matching constructor overload');
+  }
+  return { argTypes, returnType: target };
 }
 
 /**

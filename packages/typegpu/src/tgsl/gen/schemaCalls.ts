@@ -1,7 +1,7 @@
 import type { BaseData } from '../../data/wgslTypes.ts';
 import { WgslTypeError } from '../../errors.ts';
 import * as ir from '../../wgsir/index.ts';
-import { castConstructorSignature, isScalar } from '../../wgsir/typing.ts';
+import { schemaSignature, isScalar } from '../../wgsir/typing.ts';
 import { callTyped, knownValue } from '../../core/function/callArguments.ts';
 import type { AnyFn } from '../../core/function/fnTypes.ts';
 import type { ResolutionCtx } from '../../types.ts';
@@ -31,7 +31,7 @@ export function callSchema(
             `Unsupported data types: ${typeName(arg)}. Supported types are: bool, u32, i32, f32, f16.`,
           );
         }
-        return castConstructorSignature(type, types);
+        return schemaSignature(type, types);
       },
       lower: ir.constructKind,
       cpu,
