@@ -1,5 +1,7 @@
 import * as ir from '../index.ts';
 import { sourceOf } from '../source.ts';
+import { tokenize } from '../tokenize.ts';
+import { typesEqual } from '../typing.ts';
 import {
   bannedTokens,
   builtins,
@@ -9,6 +11,8 @@ import {
 } from '../../nameUtils.ts';
 import { describe, flattenWith, type PrintContext, type Printer, type Target } from './shared.ts';
 import type { FlattenState } from './state.ts';
+
+export { typesEqual };
 
 // ---------------------------------------------------------------------------------------------
 // Names
@@ -95,7 +99,12 @@ function fail(message: string, at: ir.IRNode | undefined, ctx: PrintContext): ne
 /** Whether WGSL can spell the type (abstract types and intrinsic structs it can't) */
 function isSpellable(type: ir.TypeNode): boolean {
   if (typeof type === 'number') {
-    return type !== ir.abstractInt && type !== ir.abstractFloat && type !== ir.voidType;
+    return (
+      type !== ir.abstractInt &&
+      type !== ir.abstractFloat &&
+      type !== ir.voidType &&
+      type !== ir.unresolvedType
+    );
   }
   const kind = type[0];
   if (kind === ir.intrinsicTypeKind) {
@@ -158,7 +167,7 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
       const count = t[2];
       return count === 0
         ? `array<${element}>`
-        : `array<${element}, ${typeof count === 'number' ? count : expr(count, ctx)}>`;
+        : `array<${element}, ${typeof count === 'number' ? count : operand(count, TEMPLATE_ARGUMENT, ctx)}>`;
     }
     case ir.atomicKind:
       return `atomic<${type(t[1] as ir.TypeNode, ctx, at)}>`;
@@ -181,7 +190,7 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
       );
     }
     case ir.bufferKind:
-      return t[1] === 0 ? 'buffer' : `buffer<${t[1]}>`;
+      return t[1] === 0 ? 'buffer' : `buffer<${value(t[1], ctx)}>`;
   }
   if (kind >= ir.texture1dKind && kind <= ir.textureMultisampled2dKind) {
     return `${textureNames[kind - ir.texture1dKind]}<${type(t[1] as ir.TypeNode, ctx, at)}>`;
@@ -297,6 +306,11 @@ const ATOM = PRIMARY | UNARY;
 /** Operands of relational operators, and of `&&` and `||` */
 const SHIFT_OR_TIGHTER = ATOM | MULTIPLICATIVE | ADDITIVE | SHIFT;
 const RELATIONAL_OR_TIGHTER = SHIFT_OR_TIGHTER | RELATIONAL;
+/**
+ * Forms allowed in a template list (`array<f32, n + 1>`). A `>` or `>>` there would close the list,
+ * a `<` could open another one, and `&&` or `||` would end the search for its `>`.
+ */
+const TEMPLATE_ARGUMENT = ATOM | MULTIPLICATIVE | ADDITIVE | BIT_AND | BIT_OR | BIT_XOR;
 
 /** The forms allowed on the left of each operator form, by `Math.log2(form)` */
 function leftOperands(form: number): number {
@@ -341,7 +355,9 @@ function formOf(node: ir.ExprNode): number {
   switch (node[0]) {
     case ir.literalKind:
       // `i32(-2147483648)` and `(-9223372036854775807 - 1)` are primary
-      return isNegativeLiteral(node) && node[2] !== -2147483648 && node[2] !== I64_MIN
+      return isNegativeLiteral(node) &&
+        !(node[1] === ir.i32 && node[2] === -2147483648) &&
+        node[2] !== I64_MIN
         ? UNARY
         : PRIMARY;
     case ir.unaryKind:
@@ -367,14 +383,18 @@ function operand(node: ir.ExprNode, allowed: number, ctx: PrintContext): string 
 }
 
 /**
- * Whether the expression ends in a `<` that isn't enclosed in anything. WGSL reads an identifier
- * followed by `<` as the start of a template list when a `>`, `>=` or `>>` follows at the same
- * nesting level before a `;`, `{`, `:`, `&&`, `||` or a closing bracket. So `f(a < b, c > d)` is
- * `f(a<b, c> d)`, and such an argument is parenthesized unless it's the last one. `<=` and `<<`
- * never start a template list.
+ * Whether a `<` in the expression stays open after it, outside any parentheses. WGSL reads an
+ * identifier followed by `<` as the start of a template list when a `>`, `>=` or `>>` follows at
+ * the same nesting level before a `;`, `{`, `:`, `&&`, `||`, `=` or a closing bracket. A comma
+ * doesn't end the search, so `f(a < b, c > d)` is `f(a<b, c> d)`. Raw text that isn't obviously
+ * one primary expression may hold a `<`. `<=` and `<<` never start a template list.
  */
 function exposesLessThan(node: ir.ExprNode): boolean {
-  if (node[0] !== ir.binaryKind) {
+  const kind = node[0];
+  if (kind === ir.rawExprKind) {
+    return formOf(node) === 0;
+  }
+  if (kind !== ir.binaryKind) {
     return false;
   }
   const op = node[2];
@@ -384,11 +404,16 @@ function exposesLessThan(node: ir.ExprNode): boolean {
   return (op === '&&' || op === '||') && exposesLessThan(node[4]);
 }
 
-function list(args: readonly ir.ExprNode[], ctx: PrintContext): string {
+/** A comma separated list, where an argument that exposes a `<` is parenthesized unless last */
+function list(args: readonly (ir.ExprNode | number)[], ctx: PrintContext): string {
   let result = '';
   const last = args.length - 1;
   for (let i = 0; i <= last; i++) {
-    const arg = args[i] as ir.ExprNode;
+    const arg = args[i] as ir.ExprNode | number;
+    if (typeof arg === 'number') {
+      result += i === 0 ? `${arg}` : `, ${arg}`;
+      continue;
+    }
     const text = expr(arg, ctx);
     result += i === 0 ? '' : ', ';
     result += i < last && exposesLessThan(arg) ? `(${text})` : text;
@@ -423,6 +448,10 @@ function construct(node: ir.ConstructNode, ctx: PrintContext): string {
   return `${callee}(${list(args, ctx)})`;
 }
 
+/**
+ * Raw text with its holes filled. A hole that isn't a primary expression is parenthesized, so
+ * nothing in it can join the text around it into another token or operator (`0.0-(-2f)`).
+ */
 function raw(
   parts: ir.RawParts,
   language: ir.Language,
@@ -438,6 +467,8 @@ function raw(
       result += part;
     } else if (part === ir.rawSelf) {
       result += ctx.name(node as ir.RawDecl);
+    } else if (typeof part === 'object' && part[0] === ir.useKind) {
+      continue;
     } else if (ir.isType(part)) {
       result += type(part, ctx, node);
     } else if (ir.isExpr(part)) {
@@ -449,6 +480,15 @@ function raw(
     }
   }
   return result;
+}
+
+function endsInLineComment(text: string): boolean {
+  // `;` can't join the token before it, so it's missing only when a comment swallowed it
+  let end = -1;
+  for (const token of tokenize(`${text};`)) {
+    end = token.start;
+  }
+  return end !== text.length;
 }
 
 export function expr(node: ir.ExprNode, ctx: PrintContext): string {
@@ -482,7 +522,13 @@ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
     }
     case ir.builtinCallKind: {
       const [, t, name, args] = node;
-      // The only builtin with a template argument, which is the result type
+      if (
+        (name === 'bufferView' || name === 'bufferArrayView') &&
+        typeof t === 'object' &&
+        t[0] === ir.ptrKind
+      ) {
+        return `${name}<${type(t[2], ctx, node)}>(${list(args, ctx)})`;
+      }
       return name === 'bitcast'
         ? `bitcast<${type(t, ctx, node)}>(${list(args, ctx)})`
         : `${name}(${list(args, ctx)})`;
@@ -492,8 +538,11 @@ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
       return `${operand(node[2], PRIMARY, ctx)}.${node[3]}`;
     case ir.indexKind:
       return `${operand(node[2], PRIMARY, ctx)}[${expr(node[3], ctx)}]`;
-    case ir.rawExprKind:
-      return raw(node[3], node[2], node, ctx);
+    case ir.rawExprKind: {
+      const text = raw(node[3], node[2], node, ctx);
+      // A line comment at the end would swallow whatever is printed after the expression
+      return text.includes('//') && endsInLineComment(text) ? `${text}\n` : text;
+    }
     case ir.externalValueKind:
       return node[2];
   }
@@ -523,6 +572,7 @@ const attributeNames = [
   'vertex',
   'fragment',
   'compute',
+  'subgroup_size',
 ];
 
 function value(v: ir.AttributeValue, ctx: PrintContext): string {
@@ -547,8 +597,7 @@ function attribute(node: ir.AttributeNode, ctx: PrintContext): string {
     case ir.workgroupSizeKind: {
       // Trailing sizes of 1 are left out, `@workgroup_size(64)`
       const [, x, y, z] = node;
-      const sizes = z !== 1 ? [x, y, z] : y !== 1 ? [x, y] : [x];
-      return `@${name}(${sizes.map((s) => value(s, ctx)).join(', ')})`;
+      return `@${name}(${list(z !== 1 ? [x, y, z] : y !== 1 ? [x, y] : [x], ctx)})`;
     }
   }
   return `@${name}(${value(node[1], ctx)})`;
@@ -566,6 +615,9 @@ function attributes(nodes: readonly ir.AttributeNode[], ctx: PrintContext): stri
 // Statements
 // ---------------------------------------------------------------------------------------------
 
+/** Every line break WGSL knows, each of which ends a line comment */
+const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/;
+
 const INDENTS = ['', '  '];
 
 function indent(depth: number): string {
@@ -575,42 +627,24 @@ function indent(depth: number): string {
   return INDENTS[depth] as string;
 }
 
-/** Structural type equality. Structs and override-sized arrays compare by identity. */
-export function typesEqual(a: ir.TypeNode, b: ir.TypeNode): boolean {
-  if (a === b) {
-    return true;
-  }
-  if (typeof a !== 'object' || typeof b !== 'object' || a[0] !== b[0] || a.length !== b.length) {
-    return false;
-  }
-  const kind = a[0];
-  if (kind === ir.structKind) {
-    return false;
-  }
-  for (let i = 1; i < a.length; i++) {
-    const x = a[i];
-    const y = b[i];
-    if (x === y) continue;
-    if (kind === ir.arrayKind && i === 2) return false;
-    if (typeof x !== 'object' && typeof y !== 'object') return false;
-    if (!typesEqual(x as ir.TypeNode, y as ir.TypeNode)) return false;
-  }
-  return true;
-}
-
 /**
  * `name: type = init`, `name = init` or `name: type`. The type is spelled when there's no
- * initializer, or when it isn't the initializer's (`let x: f32 = 1;`).
+ * initializer, or when it isn't the initializer's (`let x: f32 = 1;`). A type WGSL can't spell is
+ * left to inference outside of `const`, which gives the concrete form of the initializer's type
+ * (`let r = frexp(1.0);` is a `__frexp_result_f32`). That it's the declared type is up to typing.
  */
 function typedName(decl: ir.ValueDecl, init: ir.ExprNode | undefined, ctx: PrintContext): string {
   const name = ctx.name(decl);
+  const declared = decl[1];
   if (init === undefined) {
-    return `${name}: ${type(decl[1], ctx, decl)}`;
+    return `${name}: ${type(declared, ctx, decl)}`;
   }
   const value = expr(init, ctx);
-  return typesEqual(decl[1], init[1])
+  const kind = decl[0];
+  return typesEqual(declared, init[1]) ||
+    (!isSpellable(declared) && kind !== ir.constKind && kind !== ir.globalConstKind)
     ? `${name} = ${value}`
-    : `${name}: ${type(decl[1], ctx, decl)} = ${value}`;
+    : `${name}: ${type(declared, ctx, decl)} = ${value}`;
 }
 
 /** Builtins that return a value but aren't `@must_use`, so they can be called as a statement */
@@ -626,16 +660,20 @@ const callableBuiltins = new Set([
   'atomicCompareExchangeWeak',
 ]);
 
+/** Whether an expression statement is printed bare. One that has no value can't be assigned. */
 function isCallStatement(e: ir.ExprNode): boolean {
+  if (e[1] === ir.voidType) {
+    return true;
+  }
   const kind = e[0];
   if (kind === ir.builtinCallKind) {
-    return e[1] === ir.voidType || callableBuiltins.has(e[2]);
+    return callableBuiltins.has(e[2]);
   }
   if (kind !== ir.callKind) {
     return false;
   }
   const callee = e[2];
-  return e[1] === ir.voidType || (callee[0] === ir.fnKind && !callee[5].includes(ir.mustUse));
+  return callee[0] === ir.fnKind && !callee[5].includes(ir.mustUse);
 }
 
 /** A statement without its trailing `;`, as it appears in a `for` header */
@@ -668,10 +706,11 @@ function simple(node: ir.StmtNode, ctx: PrintContext): string {
 }
 
 function block(node: ir.BlockNode, depth: number, ctx: PrintContext): string {
+  const prefix = node[2] ? attributes(node[2], ctx) : '';
   if (node[1].length === 0) {
-    return '{}';
+    return prefix + '{}';
   }
-  let result = '{\n';
+  let result = prefix + '{\n';
   for (const statement of node[1]) {
     result += stmt(statement, depth + 1, ctx);
   }
@@ -712,7 +751,7 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
     case ir.switchKind: {
       const [, selector, clauses] = node;
       const inner = indent(depth + 1);
-      let result = `${pre}switch (${expr(selector, ctx)}) {\n`;
+      let result = `${pre}switch (${expr(selector, ctx)}) ${node[3] ? attributes(node[3], ctx) : ''}{\n`;
       for (const [, isDefault, selectors, body] of clauses) {
         let head = selectors.length > 0 ? `case ${list(selectors, ctx)}` : '';
         if (isDefault) {
@@ -724,7 +763,7 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
     }
     case ir.loopKind: {
       const [, body, continuing] = node;
-      let result = `${pre}loop {\n`;
+      let result = `${pre}loop ${body[2] ? attributes(body[2], ctx) : ''}{\n`;
       for (const statement of body[1]) {
         result += stmt(statement, depth + 1, ctx);
       }
@@ -749,7 +788,7 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
     case ir.attributedStmtKind:
       return `${pre}${attributes(node[1], ctx)}${stmt(node[2], depth, ctx).slice(pre.length)}`;
     case ir.commentKind:
-      return `${pre}// ${node[1].split('\n').join(`\n${pre}// `)}\n`;
+      return `${pre}// ${node[1].split(LINE_BREAK).join(`\n${pre}// `)}\n`;
     case ir.useKind:
       return '';
     case ir.rawStmtKind:

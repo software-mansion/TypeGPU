@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as ir from '../../src/wgsir/index.ts';
-import { createFlattenState } from '../../src/wgsir/flatten/shared.ts';
-import { wgslTarget } from '../../src/wgsir/flatten/wgsl.ts';
+import { createFlattenState, flattenWith, type Printer } from '../../src/wgsir/flatten/shared.ts';
+import { wgslPrinter, wgslTarget } from '../../src/wgsir/flatten/wgsl.ts';
 import * as b from './wgsir/build.ts';
 
 const flatten = (module: ir.Module, state = createFlattenState()) =>
@@ -45,6 +45,52 @@ describe('discovery', () => {
       ['leaf', ['v']],
       ['root', ['leaf']],
     ]);
+  });
+
+  it('reports every edge, whatever position it is reached through', () => {
+    const n = b.globalConst(ir.u32, 'n', b.u(4));
+    const size: ir.OverrideDecl = [ir.overrideKind, ir.u32, 'size', b.u(8), []];
+    const width = b.globalConst(ir.u32, 'width', b.u(16));
+    const s = b.struct('S', [['a', ir.f32, [[ir.sizeKind, width]]]]);
+    const prelude: ir.RawDecl = [ir.rawDeclKind, ir.voidType, undefined, 'wgsl', ['const k = 1u;']];
+    const scale = b.globalConst(ir.f32, 'scale', b.f(2));
+    const arr: ir.ArrayTypeNode = [ir.arrayKind, ir.f32, n];
+    const holed: ir.RawExprNode = [ir.rawExprKind, ir.f32, 'wgsl', ['2.0 * ', scale]];
+    const main = b.fn(
+      ir.voidType,
+      'main',
+      [b.param(s, 'p')],
+      [[ir.useKind, prelude], b.letDecl(arr, 'a', b.construct(arr)), b.exprStmt(holed)],
+      [ir.compute, [ir.workgroupSizeKind, size, 1, 1]],
+    );
+    const result = flatten(b.module([main]));
+    const names = new Map(result.declarations.map((d) => [d.node, d.name ?? 'prelude']));
+    // Tuple order: a function's attributes come after its body
+    expect(result.declarations.at(-1)?.deps.map((d) => names.get(d))).toStrictEqual([
+      'S',
+      'prelude',
+      'n',
+      'scale',
+      'size',
+    ]);
+    expect(names.get(s)).toBe('S');
+    const struct = result.declarations.find((d) => d.node === s);
+    expect(struct?.deps.map((d) => names.get(d))).toStrictEqual(['width']);
+  });
+
+  it('reports what a function reaches through nodes another function shares', () => {
+    const rate = b.globalConst(ir.u32, 'rate', b.u(1));
+    const shared = b.letDecl(ir.u32, 'value', rate);
+    const x = b.param(ir.f16, 'x');
+    const first = b.fn(ir.voidType, 'first', [x], [shared]);
+    const second = b.fn(ir.voidType, 'second', [x], [b.letDecl(ir.i32, 'rate', b.i(0)), shared]);
+    const result = flatten(b.module([first, second]));
+    expect(result.declarations.map((d) => [d.name, d.deps, d.enables])).toStrictEqual([
+      ['rate', [], []],
+      ['first', [rate], ['f16']],
+      ['second', [rate], ['f16']],
+    ]);
+    expect(result.declarations[2]?.code).toContain('let rate_1 = 0i;');
   });
 
   it('reports a cycle', () => {
@@ -221,6 +267,53 @@ describe('state', () => {
     retry.commit();
     expect(flatten(b.module([caller('a', [])]), state).declarations[0]?.name).toBe('a_3');
     expect(() => retry.commit()).toThrow(/already committed/);
+  });
+
+  it('refuses a flattening started while another one into the same state is printing', () => {
+    const state = createFlattenState();
+    const inner = b.globalConst(ir.i32, 'item', b.i(2));
+    const printer: Printer = {
+      ...wgslPrinter,
+      declaration(node, ctx) {
+        flatten(b.module([inner]), state);
+        return wgslPrinter.declaration(node, ctx);
+      },
+    };
+    const outer = b.globalConst(ir.i32, 'item', b.i(1));
+    expect(() => flattenWith(printer, b.module([outer]), state)).toThrow(/changed while/);
+    // The inner flattening committed, the outer one left nothing
+    expect(flatten(b.module([outer, inner]), state).code).toBe('const item_1 = 1i;\n');
+  });
+
+  it('refuses to commit a layer into a closed or changed parent', () => {
+    const state = createFlattenState();
+    const request = state.begin();
+    const child = request.begin();
+    request.commit();
+    expect(() => child.commit()).toThrow(/already committed/);
+    const first = state.begin();
+    const second = state.begin();
+    first.commit();
+    expect(() => second.commit()).toThrow(/changed while/);
+  });
+
+  it('reports an earlier declaration that raw text spells by its generated name', () => {
+    const state = createFlattenState();
+    const value = b.globalConst(ir.i32, 'value', b.i(1));
+    const name = flatten(b.module([value]), state).declarations[0]?.name as string;
+    const raw: ir.RawExprNode = [ir.rawExprKind, ir.i32, 'wgsl', [`${name} + 1i`]];
+    const second = flatten(b.module([b.fn(ir.i32, 'f', [], [b.ret(raw)])]), state);
+    expect(second.declarations.map((d) => [d.name, d.deps])).toStrictEqual([['f', [value]]]);
+  });
+
+  it('refuses diagnostic directives that set one rule to two severities', () => {
+    const off: ir.DiagnosticAttributeNode = [ir.diagnosticKind, 'off', 'derivative_uniformity'];
+    const error: ir.DiagnosticAttributeNode = [ir.diagnosticKind, 'error', 'derivative_uniformity'];
+    expect(() => flatten(b.module([], [off, error]))).toThrow(/already set to 'off'/);
+    const state = createFlattenState();
+    expect(flatten(b.module([], [off, off]), state).directives).toHaveLength(1);
+    expect(flatten(b.module([], [off]), state).directives).toHaveLength(0);
+    expect(() => flatten(b.module([], [error]), state)).toThrow(/already set to 'off'/);
   });
 
   it('prints each directive once per state, deriving enables from the code', () => {

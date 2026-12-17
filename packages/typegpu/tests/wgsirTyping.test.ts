@@ -623,8 +623,8 @@ describe('rules beyond the schema rules', () => {
     expect(() => bin('&', f32, f32)).toThrow(/integers/);
     expect(bin('<<', vecOf(2, i32), vecOf(2, u32)).returnType).toBe(vecOf(2, i32));
     expect(bin('<<', abstractInt, abstractInt)).toStrictEqual({
-      argTypes: [i32, u32],
-      returnType: i32,
+      argTypes: [abstractInt, u32],
+      returnType: abstractInt,
     });
     expect(() => bin('<<', i32, i32)).toThrow(/unsigned/);
     expect(() => bin('&&', bool, i32)).toThrow(/bool/);

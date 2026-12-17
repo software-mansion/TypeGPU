@@ -115,3 +115,67 @@ What this phase shows against v1, before any generator work:
 | --- | --- | --- |
 | Step 5a: generator contract on the IR, one vertical slice, work packages | Opus | `ir-v2-contract` |
 | Step 3b: WGSL parser, `lowerRaw`, round trip over the corpus, fuzzing | GPT | `ir-v2-parser` |
+| Review A: the IR foundation (spec, validator, typing, flattener), findings as failing tests | GPT | `ir-v2-review-a` |
+| Review B: the string-generator phase (linker, raw WGSL, std as data) | Opus | `ir-v2-review-b` |
+| Fixes A1: flattener, naming transaction, linker records | Opus | `ir-v2-fix-a1` |
+| Fixes A2: typing rules and the validator | Opus | `ir-v2-fix-a2` |
+
+Reviews run across models: GPT reviews what Opus wrote and the other way round. Both reviews happen before anything is built on the reviewed code, which v1 did not do.
+
+## Review A and the contract
+
+- **Review A** (`reports/review-a.md`): 81 failing cases against the foundation, in five test files. 9 printer and names, 7 state and records, 5 integration, 30 typing, 30 validator. Several share a cause.
+  - The most dangerous one (P09): two functions share the tuple `let value = rate`, the second function has a local `rate`. Discovery reserves the global only for the first user of the shared tuple, so the second binds to its local. With equal types Naga accepts the output and the value is wrong. Sharing subtrees between functions is normal in this IR, so this would have reached users.
+  - The flattener had its own scanner for raw text and repeated three mistakes the tokenizer had already fixed (carriage returns, Unicode identifiers, hex literals). One tokenizer was the plan, and a second scanner still appeared within a week.
+  - 20,000 random modules through Naga did not find any of this. The random generator never shares a subtree between functions and never writes raw text with comments. A reviewer who tries to break the code finds a different class of defect than a fuzzer that tries to cover the grammar.
+- **Step 5a, the generator contract** (`reports/contract.md`, work packages in `reports/contract-workpackages.md`), merged as `c7238c12d`. One vertical slice through the public API: a function with a struct parameter, a std call, an implicit conversion, a local, an `if`, two returns and a uniform of a bind group layout. Naga accepts it, `assertValidModule` passes, `wgsl-equiv` says equivalent to the old output.
+  - The old generator class (2,428 lines) and its base are deleted. `resolutionCtx.ts` went from 1,481 to about 530 lines.
+  - The branch is red on purpose: 501 type errors, 2,689 of 4,109 tests pass. Every unported path throws an error tagged with its work package.
+  - Hurdle: Vitest turns a missing named import into `undefined`, so the slice passed while the package did not link as ESM. The size bench caught it. "Links as strict ESM" is now a rule for every commit of the port.
+  - Hurdle: the type checker undercounts. About 13,800 lines in 50 files still use the snippet type and compile. Done is "no import of `data/snippet.ts`", not "no type error".
+  - Hurdle: the bench could not run on a commit that is incomplete on purpose and was copied with two checks removed.
+  - A decision changed: `let` never has to become `var` after the fact for a JavaScript `let`. And the side-effect walk had to move out of the typed-call module, or every callable schema would pull the kind table into the data-only bundle.
+
+## Wave 5: the generator port
+
+Ten work packages, none above about 14% of the work. Six started at once on `c7238c12d`, the other four start as slots free up.
+
+| Package | Model | Branch |
+| --- | --- | --- |
+| `gen-fn`: functions, shell-less functions, entry points (the gate: 435 of 1,420 failing tests stop here) | Opus | `ir-v2-gen-fn` |
+| `gen-expr`: expressions, access, calls, values known at generation time | Opus | `ir-v2-gen-expr` |
+| `std-ops`: signatures on type nodes, operators, numeric, matrix, callable schemas | GPT | `ir-v2-gen-std-ops` |
+| `std-rest`: textures, atomics, lowerings, `console.log` | GPT | `ir-v2-gen-std-rest` |
+| `resources`: buffers, textures, layouts, slots, accessors, lazies | GPT | `ir-v2-gen-resources` |
+| `resolution`: context, pipelines, the linker on flattener records | GPT | `ir-v2-gen-resolution` |
+| `gen-stmt`, `gen-raw`, `gl`, `packages` | later | |
+
+What is different from v1's port (`reports/port-rules.md`):
+
+- All worktrees share one git repository, so an agent merges another package's branch when it needs that work. Milestones others wait for are commits whose message starts with `GATE:`. In v1 each package saw the others only after the orchestrator merged, and the gate packages blocked everyone for hours.
+- Snapshots are not the acceptance test. A test file is accepted when its captured shaders are equivalent to the baseline corpus and Naga accepts what it accepted before. Only then are its snapshots updated.
+- A list of what must not come back (wrapper objects, strings during generation, formatting flags, typing on schemas, state outside the context, hand-written walks) is in every brief. In v1 each of these arrived through a package that had no reason not to.
+
+## Step 3b, the parser
+
+Merged as `795811fdb` (`reports/parser.md`). `gen-raw` started on the freed slot.
+
+- All 2,164 corpus shaders that Naga accepts parse, validate, print, pass Naga again and reparse to an equal graph. 15,000 random programs do the same, also through `lowerRaw`.
+- It costs the default resolve path 0 bytes, and all 358 tree-shake cases are unchanged. The parser alone is 10.4 to 10.6 kB brotli. Parsing 255 functions takes about 3.1 ms.
+- The parser found things the spec had missed, before the generator depends on them: attributes on blocks and switch bodies, symbolic buffer sizes, a `subgroup_size` attribute, a type for unresolved external names, float literals that round twice when they go through a JavaScript number.
+- Hurdle: the strict equivalence checker passes only 78.9% of round trips. All 457 differences are places where the IR has one representation for two spellings (explicit or inferred annotation, `@workgroup_size(8)` or `(8, 1, 1)`, numeric spelling). The checker treats syntax as significant. The plan said "equivalence check" as if one tool settles it. It takes the strict result plus a classification of every difference plus the compiler.
+- v1 wrote the parser last and found eight IR gaps with it after every producer existed. Here the same kind of gaps cost a few optional tuple slots.
+
+## Fixes A1 and review B
+
+- **Fixes A1** (`reports/fix-a1.md`), merged as `ba13d438f`. 20 of its 21 review cases pass. Discovery walks each declaration on its own, so a shared subtree counts for every function that holds it. The flattener's private scanner is deleted and raw text goes through the tokenizer. Record dependencies come from discovery's edges, not from the names the printer asked for. Rules for template lists and comment boundaries are one section of `docs/ir.md`.
+  - The random modules now share `let`s and parameters between functions and put a capturing local in front of them. With the old bug put back, Naga rejects 6 of 200 modules. The fuzzer was extended by the review, which is the right order of blame.
+  - Cost: shared pass +0.3 kB brotli, printer +0.6 kB. Flatten time unchanged.
+  - Hurdle: the fix tasks were split by file, the review by section. One integration case (a 10,000-call chain overflows the validator's stack) sits in the other task's file and stayed open.
+  - Hurdle: two merge conflicts with the parser, which had touched the same printer function for the same reason (types that cannot be spelled). Two tasks fixing one function from two sides is a sign the function was underspecified, here: when a declaration needs a type annotation.
+- **Review B** (`reports/review-b.md`): 7 defects in the string-generator phase, 8 failing tests, merged. About 1.1 million std, operator, constructor and texture cases were compared with the base, and no difference was found where the number of arguments is right.
+  - Five defects survive the move to the IR unless designed against: a failed request leaves its root in the linker's log generator, a template's directives leak into every output of a linker, the header repeats directives on every describe, std calls print extra arguments, the Three port finds `enable` with a regular expression.
+  - The last one was written after the tokenizer existed. Same pattern as the flattener's private scanner: "one tokenizer" as a rule does not stop a second scanner. A lint rule or a grep in review would.
+  - The running `resolution` and `std-ops` agents were told about their findings while working (a note read between tool calls), and the tests are on `ir-v2` for them to merge.
+  - Not a defect, but missing from the plan: pins on an incremental linker depend on the order of describes. 21 of 150 fuzz seeds throw where a one-shot link succeeds. It follows from "numbers never change" and needs a sentence in the docs.
+- `gen-stmt` and `gl` started on the freed slots. `gl` also carries step 8: lowerings that are not GLSL syntax are written as shared passes under `wgsir/passes/`.

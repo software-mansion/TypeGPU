@@ -1,6 +1,7 @@
 import * as ir from '../index.ts';
 import { eachChild } from './children.ts';
 import { sourceOf } from '../source.ts';
+import { tokenize } from '../tokenize.ts';
 import { FlattenState } from './state.ts';
 
 /**
@@ -9,7 +10,9 @@ import { FlattenState } from './state.ts';
  *
  * 1. Discovery walks the declarations reachable from the roots, dependencies first, with an
  *    explicit stack (a chain of 10,000 calls is fine). It records each declaration's direct
- *    references, the identifiers the IR spells itself, and the extensions it needs.
+ *    references, the identifiers the IR spells itself, and the extensions it needs. Each
+ *    declaration is walked on its own: a node two functions share (a parameter, a `let` and its
+ *    initializer) counts for both.
  * 2. Fixed identifiers (external names and values, identifiers in raw text) are reserved before
  *    any name is generated. Global names come from one counter per base name: `foo`, `foo_1`, ...
  * 3. Each declaration is printed in order. Locals are named per function, and avoid only the
@@ -24,8 +27,11 @@ export interface FlattenedDeclaration {
   readonly name: string | undefined;
   readonly code: string;
   /**
-   * The declarations its code spells directly, including ones earlier flattenings into the same
-   * state emitted. A linker turns these into the `deps` of its records.
+   * The declarations it needs directly, including ones earlier flattenings into the same state
+   * emitted: every declaration its node reaches without passing through another declaration
+   * (references, calls, struct types, attributes, array counts, `use`), in first-reference order,
+   * then the earlier declarations whose generated name its raw text spells. A linker turns these
+   * into the `deps` of its records.
    */
   readonly deps: readonly ir.RootNode[];
   /** Extensions its code needs, e.g. 'f16' */
@@ -139,86 +145,25 @@ function addOnce<T>(list: T[], item: T) {
   }
 }
 
-const IDENT_START = /[\p{XID_Start}_]/u;
-const IDENT_CONTINUE = /\p{XID_Continue}/u;
-
-function isIdentStart(c: number, ch: string) {
-  return (
-    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95 || (c > 127 && IDENT_START.test(ch))
-  );
-}
-
-function isIdentContinue(c: number, ch: string) {
-  return (
-    (c >= 97 && c <= 122) ||
-    (c >= 65 && c <= 90) ||
-    (c >= 48 && c <= 57) ||
-    c === 95 ||
-    (c > 127 && IDENT_CONTINUE.test(ch))
-  );
-}
-
 /**
- * Collects the identifiers spelled in a piece of raw text. Comments and member names (`a.b`) are
- * skipped, numbers (`1e5`, `0x1fu`) aren't identifiers. Conservative otherwise: a keyword or a
- * local of the raw code is reserved too, which only costs a suffix on a generated name.
+ * Collects the identifiers spelled in the text of raw parts, with the one WGSL lexer. Member names
+ * (`a.b`) aren't collected. Conservative otherwise: a keyword or a local of the raw code is
+ * reserved too, which only costs a suffix on a generated name.
  */
-export function rawIdentifiers(text: string, out: string[]): void {
-  const length = text.length;
-  let i = 0;
+function rawIdentifiers(parts: ir.RawParts, decl: ir.RootNode, out: string[]): void {
+  // A hole separates tokens. Comments can span holes, so the text is lexed as one piece.
+  let text = '';
+  for (const part of parts) {
+    text += typeof part === 'string' ? part : ' ';
+  }
   let afterDot = false;
-  while (i < length) {
-    const c = text.charCodeAt(i);
-    if (c === 47 && text.charCodeAt(i + 1) === 47) {
-      const end = text.indexOf('\n', i);
-      i = end === -1 ? length : end;
-      continue;
+  for (const token of tokenize(text, () => {
+    throw new Error(`Raw code in ${describe(decl)} ends inside a block comment`);
+  })) {
+    if (token.kind === 'ident' && !afterDot) {
+      out.push(token.text);
     }
-    if (c === 47 && text.charCodeAt(i + 1) === 42) {
-      // Block comments nest in WGSL
-      let depth = 1;
-      i += 2;
-      while (i < length && depth > 0) {
-        if (text.charCodeAt(i) === 47 && text.charCodeAt(i + 1) === 42) {
-          depth++;
-          i += 2;
-        } else if (text.charCodeAt(i) === 42 && text.charCodeAt(i + 1) === 47) {
-          depth--;
-          i += 2;
-        } else {
-          i++;
-        }
-      }
-      continue;
-    }
-    if (c >= 48 && c <= 57) {
-      // A number, with its suffix and exponent: `1.5e-3f`, `0x1fu`
-      i++;
-      while (i < length) {
-        const d = text.charCodeAt(i);
-        const isExponentSign =
-          (d === 43 || d === 45) && /[eEpP]/.test(text[i - 1] as string) && !/^0[xX]/.test(text);
-        if (!isIdentContinue(d, text[i] as string) && d !== 46 && !isExponentSign) break;
-        i++;
-      }
-      afterDot = false;
-      continue;
-    }
-    const ch = text[i] as string;
-    if (isIdentStart(c, ch)) {
-      const start = i;
-      i++;
-      while (i < length && isIdentContinue(text.charCodeAt(i), text[i] as string)) i++;
-      if (!afterDot) {
-        out.push(text.slice(start, i));
-      }
-      afterDot = false;
-      continue;
-    }
-    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) {
-      afterDot = c === 46;
-    }
-    i++;
+    afterDot = token.text === '.';
   }
 }
 
@@ -226,7 +171,7 @@ class Discovery {
   /** New declarations, dependencies first */
   readonly order: ir.RootNode[] = [];
   readonly scanned = new Map<ir.RootNode, Scanned>();
-  /** Value declarations of functions, so that references to them aren't scanned again */
+  /** Value declarations of the declaration being scanned, so that each is scanned once */
   readonly #locals = new Set<object>();
   readonly #stack: ir.IRNode[] = [];
   readonly #state: FlattenState;
@@ -267,14 +212,11 @@ class Discovery {
     const stack = this.#stack;
     const base = stack.length;
     const locals = this.#locals;
+    locals.clear();
     this.#f16 = false;
     this.#selfNamed = false;
     if (decl[0] === ir.rawDeclKind) {
-      for (const part of decl[4]) {
-        if (typeof part === 'string') {
-          rawIdentifiers(part, fixed);
-        }
-      }
+      rawIdentifiers(decl[4], decl, fixed);
     }
     this.#pushChildren(decl);
     while (stack.length > base) {
@@ -310,14 +252,11 @@ class Discovery {
         case ir.rawExprKind:
         case ir.rawStmtKind:
         case ir.rawDeclKind: {
-          const parts = node[
-            kind === ir.rawStmtKind ? 2 : kind === ir.rawExprKind ? 3 : 4
-          ] as ir.RawParts;
-          for (const part of parts) {
-            if (typeof part === 'string') {
-              rawIdentifiers(part, fixed);
-            }
-          }
+          rawIdentifiers(
+            node[kind === ir.rawStmtKind ? 2 : kind === ir.rawExprKind ? 3 : 4] as ir.RawParts,
+            decl,
+            fixed,
+          );
           break;
         }
         case ir.builtinKind: {
@@ -330,6 +269,9 @@ class Discovery {
           if (extension) addOnce(enables, extension);
           break;
         }
+        case ir.subgroupSizeKind:
+          addOnce(enables, 'subgroup_size_control');
+          break;
         case ir.blendSrcKind:
           addOnce(enables, 'dual_source_blending');
           break;
@@ -387,6 +329,8 @@ class Discovery {
 
 const EXIT = Symbol('exit');
 
+const severities: readonly ir.DiagnosticSeverity[] = ['error', 'warning', 'info', 'off'];
+
 export function describe(node: ir.IRNode): string {
   const source = sourceOf(node);
   const hint = typeof node === 'object' && typeof node[1] === 'string' ? node[1] : undefined;
@@ -425,7 +369,9 @@ function orderRoots(roots: readonly ir.RootNode[]): readonly ir.RootNode[] {
         const hb = hintOf(b) as string;
         return ha < hb ? -1 : ha > hb ? 1 : 0;
       });
-      sorted.splice(runStart, run.length, ...run);
+      for (let k = 0; k < run.length; k++) {
+        sorted[runStart + k] = run[k] as ir.RootNode;
+      }
     }
     runStart = i + 1;
   }
@@ -509,13 +455,12 @@ export function flattenWith(
       name = `${base}_${++i}`;
     }
     state.setCounter(base, i + 1);
-    state.take(name);
+    state.take(name, decl);
     state.setName(decl, name);
   }
 
   // Printing
   let current: ir.RootNode = order[0] as ir.RootNode;
-  let deps = new Set<ir.RootNode>();
   let locals: Locals | undefined;
   const ctx: PrintContext = {
     module,
@@ -536,9 +481,6 @@ export function flattenWith(
       if (name === '') {
         throw new Error(`${describe(decl)} has no name to be referenced by`);
       }
-      if (decl !== current) {
-        deps.add(decl as ir.RootNode);
-      }
       return name;
     },
     bindingIndex(attribute) {
@@ -557,7 +499,6 @@ export function flattenWith(
   for (const decl of order) {
     const info = scanned.get(decl) as Scanned;
     current = decl;
-    deps = new Set();
     if (decl[0] === ir.fnKind || decl[0] === ir.rawDeclKind) {
       const avoid = new Set(info.fixed);
       for (const edge of info.edges) {
@@ -570,11 +511,19 @@ export function flattenWith(
     }
     const code = printer.declaration(decl, ctx);
     const name = state.nameOf(decl);
+    // A generated name that raw text spells means that declaration (see the reservation above)
+    const deps = info.edges;
+    for (const fixed of info.fixed) {
+      const owner = state.ownerOf(fixed) as ir.RootNode | undefined;
+      if (owner && owner !== decl) {
+        addOnce(deps, owner);
+      }
+    }
     declarations.push({
       node: decl,
       name: name === '' ? undefined : name,
       code,
-      deps: [...deps],
+      deps,
       enables: info.enables,
     });
     for (const extension of info.enables) addOnce(enables, extension);
@@ -582,14 +531,26 @@ export function flattenWith(
 
   // Directives: the module's own, then the extensions its declarations need
   const directives: string[] = [];
-  const seen = new Set<string>();
   const emit = (directive: ir.DirectiveNode) => {
     const text = printer.directive(directive);
-    if (!seen.has(text) && !state.hasDirective(text)) {
-      seen.add(text);
-      state.addDirective(text);
-      directives.push(text);
+    if (state.hasDirective(text)) {
+      return;
     }
+    if (directive[0] === ir.diagnosticKind) {
+      // One severity per rule in a module
+      for (const severity of severities) {
+        if (
+          severity !== directive[1] &&
+          state.hasDirective(printer.directive([ir.diagnosticKind, severity, directive[2]]))
+        ) {
+          throw new Error(
+            `The diagnostic rule '${directive[2]}' was already set to '${severity}', can't set it to '${directive[1]}'`,
+          );
+        }
+      }
+    }
+    state.addDirective(text);
+    directives.push(text);
   };
   const explicit = module.directives;
   for (const directive of explicit) {
