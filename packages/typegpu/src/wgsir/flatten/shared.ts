@@ -343,7 +343,14 @@ class Discovery {
       scanned.set(top, result);
       active.add(top);
       stack.push(top, EXIT);
-      const edges = result.edges;
+      // Visit shared helpers and resources before stage-specific IO. Removing one entry
+      // from a link then leaves its siblings in standalone order. Keep deps in tuple order.
+      const edges =
+        top[0] === ir.fnKind && top[5].some(ir.isStageAttribute)
+          ? result.edges.toSorted(
+              (a, b) => Number(a[0] === ir.structKind) - Number(b[0] === ir.structKind),
+            )
+          : result.edges;
       for (let i = edges.length - 1; i >= 0; i--) {
         const edge = edges[i] as ir.RootNode;
         if (active.has(edge)) {
