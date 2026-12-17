@@ -132,8 +132,9 @@ export class Copy {
 }
 
 export function copyOf(ctx: ResolutionCtx, node: ir.ExprNode): Value {
-  const origin = originOf(ctx.fn, node);
-  return origin === 'runtime' || origin === 'constant' ? node : box(new Copy(node));
+  if (node[0] === ir.literalKind || node[0] === ir.constructKind) return node;
+  // A copy of a named constant can have its own address, as in d.ref(d.f32(a)).
+  return originOf(ctx.fn, node) === 'runtime' ? node : box(new Copy(node));
 }
 
 /**

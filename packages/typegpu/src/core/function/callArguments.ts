@@ -114,7 +114,7 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     const first = converted[0];
     // A copy of the same type needs no WGSL conversion. The binding owns the copy.
     if (converted.length === 1 && first && first[1] === returnType) {
-      return typing.isScalar(returnType) ? first : copyOf(ctx, first);
+      return copyOf(ctx, first);
     }
     return [ir.constructKind, returnType, converted];
   }
@@ -256,7 +256,7 @@ export function convertNode(
         }
         return [ir.literalKind, castTo, value];
       }
-      if (typing.actionOf(conv) === typing.ACTION_ABSTRACT_CAST) {
+      if (!explicit && typing.actionOf(conv) === typing.ACTION_ABSTRACT_CAST) {
         // An abstract expression is a constant expression, which WGSL converts by itself
         return node;
       }
