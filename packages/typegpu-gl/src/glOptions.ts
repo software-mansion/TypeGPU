@@ -26,3 +26,16 @@ export function dualGlOptions() {
     },
   };
 }
+
+/**
+ * Options for `unstable_link` and `unstable_linker` that generate GLSL. Pass a new object to
+ * each linker: its requests share what GLSL decides per texture (the identifier of its flip
+ * uniform, the sampler it's paired with), so that functions described later read the same ones.
+ */
+export function glLinkOptions() {
+  const sharedState = new CrossShaderStageState();
+
+  return {
+    unstable_shaderGenerator: () => new GlslGenerator('neutral', sharedState),
+  };
+}

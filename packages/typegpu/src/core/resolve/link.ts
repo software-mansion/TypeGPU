@@ -276,7 +276,7 @@ class LinkerImpl implements TgpuLinker {
   /** Catch-all groups by the automatic bindings they hold, and what makes those visible */
   readonly #catchalls = new Map<string, [number, TgpuBindGroup] | undefined>();
   readonly #byId = new Map<object, DeclarationRecord>();
-  readonly #order = new Map<DeclarationRecord, number>();
+  readonly #published = new Set<DeclarationRecord>();
   readonly #facts = new Map<DeclarationRecord, Facts>();
   readonly #directives = new Set<DeclarationRecord>();
   /** The declarations each described item resolved to */
@@ -488,7 +488,7 @@ class LinkerImpl implements TgpuLinker {
           deps: [],
         };
         this.#byId.set(decl.id, record);
-        this.#order.set(record, this.records.length);
+        this.#published.add(record);
         this.#facts.set(record, decl);
         if (isDirectiveCode(code)) this.#directives.add(record);
         this.records.push(record);
@@ -535,12 +535,15 @@ class LinkerImpl implements TgpuLinker {
     }
   }
 
+  /**
+   * In the order they were generated, which puts dependencies first (a nested request commits
+   * before the request around it, but generates while it does)
+   */
   #sorted(records: Iterable<DeclarationRecord>): DeclarationRecord[] {
-    const order = this.#order;
-    return [...records].toSorted((a, b) => (order.get(a) as number) - (order.get(b) as number));
+    return [...records].toSorted((a, b) => (a.id as Captured).seq - (b.id as Captured).seq);
   }
 
-  /** Every record `roots` reach, in commit order (dependencies first) */
+  /** Every record `roots` reach, dependencies first */
   #closureOf(roots: readonly DeclarationRecord[]): DeclarationRecord[] {
     const seen = new Set<DeclarationRecord>();
     const stack = [...roots];
@@ -617,7 +620,7 @@ class LinkerImpl implements TgpuLinker {
       const item = this.#items.get(root);
       if (item) {
         for (const id of item) rootRecords.push(this.#byId.get(id) as DeclarationRecord);
-      } else if (this.#order.has(root as DeclarationRecord)) {
+      } else if (this.#published.has(root as DeclarationRecord)) {
         rootRecords.push(root as DeclarationRecord);
       } else {
         throw new Error(`${getName(root) ?? '<unnamed>'} is not part of this link`);

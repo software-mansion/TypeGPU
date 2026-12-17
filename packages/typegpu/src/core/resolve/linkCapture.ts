@@ -551,7 +551,9 @@ export class LinkRequest implements LinkSession {
       needed.add(decl);
       const owner = ownerOf.get(decl);
       if (!owner) {
-        throw new Error('Internal error, a linker request reached a declaration it did not capture.');
+        throw new Error(
+          'Internal error, a linker request reached a declaration it did not capture.',
+        );
       }
       // An entry is committed whole
       stack.push(...owner.own);
@@ -625,7 +627,9 @@ export class LinkRequest implements LinkSession {
       if (isTaken(name)) {
         // The identifiers spelled out in the request's code, among them every local name
         spelled ??= new Set(
-          prepared.fresh.flatMap(({ id }) => this.plain(id.code).match(/[\p{XID_Start}_]\p{XID_Continue}*/gu) ?? []),
+          prepared.fresh.flatMap(
+            ({ id }) => this.plain(id.code).match(/[\p{XID_Start}_]\p{XID_Continue}*/gu) ?? [],
+          ),
         );
         let index = 0;
         do {
@@ -657,11 +661,24 @@ export class LinkRequest implements LinkSession {
         }
       });
 
+    // Generators that don't pass a name along with a declaration (GLSL) still declare one
+    const declared = new Map<Captured, number>();
+    for (const [index, decl] of prepared.declarers) {
+      if (!declared.has(decl)) declared.set(decl, index);
+    }
     const codes = new Map<Captured, string>();
     const names = new Map<Captured, string | undefined>();
     for (const { id } of prepared.fresh) {
       // Its own name first, so that it keeps the name it was generated with if it can
-      names.set(id, id.name === undefined ? undefined : substitute(id.name));
+      const index = declared.get(id);
+      names.set(
+        id,
+        id.name !== undefined
+          ? substitute(id.name)
+          : index !== undefined
+            ? finalName(state.tokens[index] as Token & { kind: 'name' })
+            : undefined,
+      );
       codes.set(id, substitute(id.code));
     }
     return { codes, names, tail: tail === undefined ? '' : substitute(tail), assigned };
