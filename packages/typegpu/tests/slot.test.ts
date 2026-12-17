@@ -83,8 +83,7 @@ describe('tgpu.slot', () => {
     expect(() => tgpu.resolve([getColor])).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
-      - fn:getColor
-      - slot:color: Missing value for 'slot:color']
+      - fn:getColor: Missing value for 'slot:color']
     `);
   });
 
@@ -287,9 +286,9 @@ describe('tgpu.slot', () => {
       fn func() {
         let pos = vec3f(1, 2, 3);
         const posX = 1f;
-        let vel = (&boid.vel);
+        let vel = &boid.vel;
         let velX = boid.vel.x;
-        let vel_ = (&boid.vel);
+        let vel_ = &boid.vel;
         let velX_ = boid.vel.x;
         let color = getColor();
       }"
@@ -435,7 +434,9 @@ describe('tgpu.slot', () => {
     };
 
     expect(tgpu.resolve([getFloat])).toMatchInlineSnapshot(`
-      "fn getFloat() -> f16 {
+      "enable f16;
+
+      fn getFloat() -> f16 {
         return 0h;
       }"
     `);
