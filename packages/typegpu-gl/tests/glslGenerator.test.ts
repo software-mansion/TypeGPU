@@ -1,50 +1,39 @@
 import { describe, expect, vi } from 'vitest';
 import { tgpu, d, std } from 'typegpu';
 import { dualGlOptions, glOptions, initWithGL } from '@typegpu/gl';
-import { translateWgslTypeToGlsl } from '../src/glslGenerator.ts';
 import { it } from './utils/extendedTest.ts';
 
-describe('translateWgslTypeToGlsl', () => {
-  it('translates scalar types', () => {
-    expect(translateWgslTypeToGlsl('f32')).toBe('float');
-    expect(translateWgslTypeToGlsl('u32')).toBe('uint');
-    expect(translateWgslTypeToGlsl('i32')).toBe('int');
-    expect(translateWgslTypeToGlsl('bool')).toBe('bool');
+describe('GLSL type spelling', () => {
+  it('spells scalar, vector and matrix types', () => {
+    const foo = tgpu.fn([
+      d.f32,
+      d.u32,
+      d.i32,
+      d.bool,
+      d.vec2f,
+      d.vec3u,
+      d.vec4i,
+      d.vec2b,
+      d.mat2x2f,
+      d.mat3x3f,
+      d.mat4x4f,
+    ])((a, b, c, e, f, g, h, i, j, k, l) => {
+      'use gpu';
+    });
+
+    expect(tgpu.resolve([foo], glOptions())).toMatchInlineSnapshot(`
+      "void foo(float a, uint b, int c, bool e, vec2 f, uvec3 g, ivec4 h, bvec2 i, mat2 j, mat3 k, mat4 l) {}"
+    `);
   });
 
-  it('translates float vector types', () => {
-    expect(translateWgslTypeToGlsl('vec2f')).toBe('vec2');
-    expect(translateWgslTypeToGlsl('vec3f')).toBe('vec3');
-    expect(translateWgslTypeToGlsl('vec4f')).toBe('vec4');
-  });
+  it('spells a raw WGSL signature in GLSL', () => {
+    const foo = tgpu.fn([d.vec3f, d.vec2u], d.f32)('(a: vec3f, b: vec2u) -> f32 { return a.x; }');
 
-  it('translates uint vector types', () => {
-    expect(translateWgslTypeToGlsl('vec2u')).toBe('uvec2');
-    expect(translateWgslTypeToGlsl('vec3u')).toBe('uvec3');
-    expect(translateWgslTypeToGlsl('vec4u')).toBe('uvec4');
-  });
-
-  it('translates int vector types', () => {
-    expect(translateWgslTypeToGlsl('vec2i')).toBe('ivec2');
-    expect(translateWgslTypeToGlsl('vec3i')).toBe('ivec3');
-    expect(translateWgslTypeToGlsl('vec4i')).toBe('ivec4');
-  });
-
-  it('translates bool vector types', () => {
-    expect(translateWgslTypeToGlsl('vec2<bool>')).toBe('bvec2');
-    expect(translateWgslTypeToGlsl('vec3<bool>')).toBe('bvec3');
-    expect(translateWgslTypeToGlsl('vec4<bool>')).toBe('bvec4');
-  });
-
-  it('translates matrix types', () => {
-    expect(translateWgslTypeToGlsl('mat2x2f')).toBe('mat2');
-    expect(translateWgslTypeToGlsl('mat3x3f')).toBe('mat3');
-    expect(translateWgslTypeToGlsl('mat4x4f')).toBe('mat4');
-  });
-
-  it('returns unknown types unchanged', () => {
-    expect(translateWgslTypeToGlsl('MyStruct')).toBe('MyStruct');
-    expect(translateWgslTypeToGlsl('unknown_type')).toBe('unknown_type');
+    expect(tgpu.resolve([foo], glOptions())).toMatchInlineSnapshot(`
+      "float foo(vec3 a, uvec2 b) {
+        return a.x;
+      }"
+    `);
   });
 });
 
