@@ -52,7 +52,15 @@ export default defineConfig({
     projects: globSync(['packages/*/package.json', 'apps/*/package.json']).map((manifest) => {
       const root = dirname(manifest);
       const config = globSync(`${root}/vitest.config.{ts,mts}`)[0];
-      return { root, ...(config && { extends: config }), plugins: [instrument()] };
+      return {
+        root,
+        ...(config && { extends: config }),
+        plugins: [instrument()],
+        test:
+          process.env.SHADER_CORPUS_CONTINUE === '1'
+            ? { setupFiles: [resolve(import.meta.dirname, 'continue.ts')] }
+            : {},
+      };
     }),
   },
 });
