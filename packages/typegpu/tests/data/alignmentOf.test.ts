@@ -15,7 +15,7 @@ describe('d.alignmentOf', () => {
 
     expect(tgpu.resolve([next])).toMatchInlineSnapshot(`
       "fn next(offset: u32) -> u32 {
-        return (offset + 16u);
+        return offset + 16u;
       }"
     `);
   });
