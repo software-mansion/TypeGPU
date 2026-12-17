@@ -2,7 +2,12 @@ import { type MapValueToSnippet, snip, type Snippet } from '../../data/snippet.t
 import { setName } from '../../shared/meta.ts';
 import { $gpuCallable, $gpuCallableStrictSignature } from '../../shared/symbols.ts';
 import { concretize } from '../../tgsl/generationHelpers.ts';
-import type { DualFn, GPUCallableStrictSignature, ResolutionCtx } from '../../types.ts';
+import {
+  asComptime,
+  type DualFn,
+  type GPUCallableStrictSignature,
+  type ResolutionCtx,
+} from '../../types.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import {
   argumentTypes,
@@ -89,8 +94,9 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
     );
 
     if (!options.noComptime && typeof normalImpl === 'function') {
+      const known = converted.map(asComptime);
       try {
-        const folded = tryFold(ctx, converted, normalImpl, returnType, sideEffects);
+        const folded = tryFold(ctx, known, normalImpl, returnType, sideEffects);
         if (folded) {
           return folded;
         }

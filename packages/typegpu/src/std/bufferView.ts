@@ -118,7 +118,8 @@ function createBufferViewFn(name: ViewFnName) {
     }
 
     const schema = unwrapViewSchema(name, schemaArg);
-    const typeName = ctx.resolve(schema).value;
+    const viewType = ctx.resolve(schema);
+    const typeName = viewType.value;
     assertViewable(name, typeName, schema);
     const buffer = derefSnippet(bufferArg);
     assertBuffer(name, buffer.dataType);
@@ -138,7 +139,7 @@ function createBufferViewFn(name: ViewFnName) {
     assertViewFits(name, typeName, schema, buffer.dataType, offset, size);
 
     return snip(
-      lowerBufferView(name, typeName, buffer, offset, size),
+      lowerBufferView(ctx, name, ptrType, viewType, buffer, offset, size),
       ptrType,
       buffer.origin,
       buffer.possibleSideEffects || offset.possibleSideEffects || !!size?.possibleSideEffects,

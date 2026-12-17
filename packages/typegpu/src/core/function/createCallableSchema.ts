@@ -2,7 +2,7 @@ import { type MapValueToSnippet, noSideEffects, type ResolvedSnippet } from '../
 import type { BaseData } from '../../data/wgslTypes.ts';
 import { setName } from '../../shared/meta.ts';
 import { $gpuCallable } from '../../shared/symbols.ts';
-import type { DualFn, ResolutionCtx } from '../../types.ts';
+import { asComptime, type DualFn, type ResolutionCtx } from '../../types.ts';
 import {
   argumentTypes,
   convertArguments,
@@ -36,7 +36,7 @@ export function callableSchema<T extends AnyFn>(options: CallableSchemaOptions<T
     const converted = convertArguments<Parameters<T>>(ctx, args, argTypes, false);
     const schema = options.schema();
     const result =
-      tryFold(ctx, converted, options.normalImpl, schema, true) ??
+      tryFold(ctx, converted.map(asComptime), options.normalImpl, schema, /* sideEffects */ true) ??
       (options.codegenImpl
         ? options.codegenImpl(ctx, converted)
         : ctx.gen.typeInstantiation(schema, converted));

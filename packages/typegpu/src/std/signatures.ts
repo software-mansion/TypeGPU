@@ -8,7 +8,10 @@ export function unaryIdentitySignature(arg: BaseData) {
 
 /*#__NO_SIDE_EFFECTS__*/
 export function returns(returnType: BaseData) {
-  return (...argTypes: BaseData[]) => ({ argTypes, returnType });
+  return (...argTypes: (BaseData | undefined)[]) => ({
+    argTypes: argTypes as BaseData[],
+    returnType,
+  });
 }
 
 /*#__NO_SIDE_EFFECTS__*/

@@ -65,6 +65,10 @@ function comparisonSignature(...argTypes: [BaseData, BaseData]) {
   return { argTypes, returnType: correspondingBooleanVectorSchema(argTypes[0]) };
 }
 
+function logicalSignature(...argTypes: [BaseData, BaseData]) {
+  return { argTypes, returnType: argTypes[0] };
+}
+
 const booleanReduction = returns(bool);
 
 // comparison
@@ -243,7 +247,7 @@ const cpuOr = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) => {
  */
 export const or = dualImpl({
   name: 'or',
-  signature: (...argTypes) => ({ argTypes, returnType: argTypes[0] }),
+  signature: logicalSignature,
   normalImpl: cpuOr,
   codegenImpl: infix('|'),
   sideEffects: false,
@@ -260,7 +264,7 @@ const cpuAnd = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) =>
  */
 export const and = dualImpl({
   name: 'and',
-  signature: (...argTypes) => ({ argTypes, returnType: argTypes[0] }),
+  signature: logicalSignature,
   normalImpl: cpuAnd,
   codegenImpl: infix('&'),
   sideEffects: false,
@@ -309,10 +313,7 @@ export const any = builtin(
  */
 export const isCloseTo = dualImpl({
   name: 'isCloseTo',
-  signature: (...args) => ({
-    argTypes: args as AnyWgslData[],
-    returnType: bool,
-  }),
+  signature: booleanReduction,
   normalImpl: <T extends AnyFloatVecInstance | number>(
     lhs: T,
     rhs: T,

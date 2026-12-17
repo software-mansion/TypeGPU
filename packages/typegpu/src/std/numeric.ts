@@ -621,11 +621,7 @@ export const mix = builtin(
       }
       return { argTypes: [e1, e2, uarg[0]], returnType: e1 };
     }
-    const uargs = unify([e1, e2, e3], anyFloat);
-    if (!uargs) {
-      throw new SignatureNotSupportedError([e1, e2, e3], anyFloat);
-    }
-    return { argTypes: uargs, returnType: uargs[0] };
+    return floatSignature(e1, e2, e3);
   },
   cpuMix,
 );

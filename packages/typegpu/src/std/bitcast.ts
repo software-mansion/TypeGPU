@@ -6,7 +6,7 @@ import {
   bitcastU32toI32Impl,
 } from '../data/numberOps.ts';
 import { f16, f32, fromHalfBits, i32, toHalfBits, u32 } from '../data/numeric.ts';
-import { isVec } from '../data/wgslTypes.ts';
+import { type BaseData, isVec } from '../data/wgslTypes.ts';
 import {
   vec2f,
   vec2h,
@@ -50,7 +50,25 @@ type BitcastU32toF32Overload = <T extends number | v2u | v3u | v4u>(
   value: T,
 ) => T extends v2u ? v2f : T extends v3u ? v3f : T extends v4u ? v4f : number;
 
-const u32AllowedSchemas = [u32, vec2u, vec3u, vec4u];
+// Scalar first, then vectors in order of increasing width.
+type BitcastFamily = [BaseData, BaseData, BaseData, BaseData];
+
+const u32AllowedSchemas: BitcastFamily = [u32, vec2u, vec3u, vec4u];
+const i32AllowedSchemas: BitcastFamily = [i32, vec2i, vec3i, vec4i];
+const f32AllowedSchemas: BitcastFamily = [f32, vec2f, vec3f, vec4f];
+
+/*#__NO_SIDE_EFFECTS__*/
+function bitcastSignature(inputs: BitcastFamily, outputs: BitcastFamily) {
+  return (arg: BaseData) => {
+    const argTypes = unifyStrict([arg], inputs);
+    if (!argTypes) {
+      throw new SignatureNotSupportedError([arg], inputs);
+    }
+    const input = argTypes[0];
+    const index = isVec(input) ? input.componentCount - 1 : 0;
+    return { argTypes, returnType: outputs[index] as BaseData };
+  };
+}
 
 // TODO(#2731): Remove deprecated bitcasts. Remember about cpu implementations.
 
@@ -67,22 +85,7 @@ export const bitcastU32toF32 = dualImpl({
     return VectorOps.bitcastU32toF32[value.kind](value);
   }) as BitcastU32toF32Overload,
   codegenImpl: lowerBitcast,
-  signature: (...arg) => {
-    const uargs = unifyStrict(arg, u32AllowedSchemas);
-    if (!uargs) {
-      throw new SignatureNotSupportedError(arg, u32AllowedSchemas);
-    }
-    return {
-      argTypes: uargs,
-      returnType: isVec(uargs[0])
-        ? uargs[0].type === 'vec2u'
-          ? vec2f
-          : uargs[0].type === 'vec3u'
-            ? vec3f
-            : vec4f
-        : f32,
-    };
-  },
+  signature: bitcastSignature(u32AllowedSchemas, f32AllowedSchemas),
   sideEffects: false,
 });
 
@@ -103,30 +106,13 @@ export const bitcastU32toI32 = dualImpl({
     return VectorOps.bitcastU32toI32[value.kind](value);
   }) as BitcastU32toI32Overload,
   codegenImpl: lowerBitcast,
-  signature: (...arg) => {
-    const uargs = unifyStrict(arg, u32AllowedSchemas);
-    if (!uargs) {
-      throw new SignatureNotSupportedError(arg, u32AllowedSchemas);
-    }
-    return {
-      argTypes: uargs,
-      returnType: isVec(uargs[0])
-        ? uargs[0].type === 'vec2u'
-          ? vec2i
-          : uargs[0].type === 'vec3u'
-            ? vec3i
-            : vec4i
-        : i32,
-    };
-  },
+  signature: bitcastSignature(u32AllowedSchemas, i32AllowedSchemas),
   sideEffects: false,
 });
 
 type BitcastF32toU32Overload = <T extends number | v2f | v3f | v4f>(
   value: T,
 ) => T extends v2f ? v2u : T extends v3f ? v3u : T extends v4f ? v4u : number;
-
-const f32AllowedSchemas = [f32, vec2f, vec3f, vec4f];
 
 /**
  * @deprecated Use 'std.bitcast' instead.
@@ -141,22 +127,7 @@ export const bitcastF32toU32 = dualImpl({
     return VectorOps.bitcastF32toU32[value.kind](value);
   }) as BitcastF32toU32Overload,
   codegenImpl: lowerBitcast,
-  signature: (...arg) => {
-    const uargs = unifyStrict(arg, f32AllowedSchemas);
-    if (!uargs) {
-      throw new SignatureNotSupportedError(arg, f32AllowedSchemas);
-    }
-    return {
-      argTypes: uargs,
-      returnType: isVec(uargs[0])
-        ? uargs[0].type === 'vec2f'
-          ? vec2u
-          : uargs[0].type === 'vec3f'
-            ? vec3u
-            : vec4u
-        : u32,
-    };
-  },
+  signature: bitcastSignature(f32AllowedSchemas, u32AllowedSchemas),
   sideEffects: false,
 });
 

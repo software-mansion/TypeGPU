@@ -1,7 +1,7 @@
 import { type MapValueToSnippet, snip, type Snippet } from '../../data/snippet.ts';
 import { type BaseData, isPtr } from '../../data/wgslTypes.ts';
 import { tryConvertSnippet } from '../../tgsl/conversion.ts';
-import { asComptime, NormalState, type ResolutionCtx } from '../../types.ts';
+import { NormalState, type ResolutionCtx } from '../../types.ts';
 import type { AnyFn } from './fnTypes.ts';
 
 export type MapValueToDataType<T> = { [K in keyof T]: BaseData };
@@ -29,12 +29,11 @@ export function convertArguments<T extends unknown[]>(
 
 export function tryFold(
   ctx: ResolutionCtx,
-  args: readonly Snippet[],
+  known: readonly (Snippet | undefined)[],
   cpu: AnyFn,
   returnType: BaseData,
   sideEffects: boolean,
 ) {
-  const known = args.map(asComptime);
   if (!known.every((arg) => arg !== undefined)) {
     return undefined;
   }

@@ -3,8 +3,8 @@ import { $internal } from '../shared/symbols.ts';
 import {
   isBool,
   type AbstractFloat,
-  type BaseData,
   type AbstractInt,
+  type BaseData,
   type Bool,
   type F16,
   type F32,
