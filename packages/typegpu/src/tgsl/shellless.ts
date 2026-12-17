@@ -2,6 +2,7 @@ import { FuncParameterType } from 'tinyest';
 import type * as tinyest from 'tinyest';
 import * as ir from '../wgsir/index.ts';
 import * as typing from '../wgsir/typing.ts';
+import { RefOperator } from '../data/ref.ts';
 import { createShelllessImpl, type ShelllessImpl } from '../core/function/shelllessImpl.ts';
 import { getFunctionMetadata, getName } from '../shared/meta.ts';
 import { stringifyNode } from '../shared/tseynit.ts';
@@ -108,7 +109,7 @@ function argumentTypeOf(
     }
     // Only vectors, matrices and scalars are built: resources, slots, functions and data stay
     // illegal, they have to be dereferenced first.
-    node = constructKnown(ctx, value);
+    node = value instanceof RefOperator ? ctx.toNode(arg) : constructKnown(ctx, value);
     if (node === undefined) {
       const str = describe();
       const valueStr = safeStringify(value);
