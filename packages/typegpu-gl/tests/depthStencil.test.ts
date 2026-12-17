@@ -305,17 +305,31 @@ describe('TgpuRootWebGL - depth testing', () => {
     expect(() => createPipeline(root).draw(3)).toThrow(/requires a depth-stencil attachment/);
   });
 
-  it('throws when the canvas context has no depth buffer', ({ gl, createHTMLCanvas }) => {
-    vi.mocked(gl.getContextAttributes).mockReturnValue({ depth: false });
+  it("gives canvases their own depth buffer, whatever the context's attributes", ({
+    gl,
+    createHTMLCanvas,
+  }) => {
+    vi.mocked(gl.getContextAttributes).mockReturnValue({ depth: false, stencil: false });
     const root = initWithGL({ gl });
-    const context = root.configureContext({ canvas: createHTMLCanvas({}) });
+    const context = root.configureContext({ canvas: createHTMLCanvas({ width: 64, height: 32 }) });
 
-    expect(() =>
-      createPipeline(root)
-        .withColorAttachment({ view: context })
-        .withDepthStencilAttachment({ view: placeholderView, depthLoadOp: 'clear' })
-        .draw(3),
-    ).toThrow(/created with { depth: false }/);
+    createPipeline(root, {
+      format: 'depth24plus-stencil8',
+      depthWriteEnabled: true,
+      depthCompare: 'less',
+      stencilFront: { compare: 'equal' },
+    })
+      .withColorAttachment({ view: context })
+      .withDepthStencilAttachment({ view: placeholderView, depthLoadOp: 'clear' })
+      .draw(3);
+
+    expect(gl.renderbufferStorage).toHaveBeenCalledWith(
+      gl.RENDERBUFFER,
+      gl.DEPTH24_STENCIL8,
+      64,
+      32,
+    );
+    expect(gl.enable).toHaveBeenCalledWith(gl.STENCIL_TEST);
   });
 
   it('cannot write to depth textures from the CPU', ({ gl }) => {
@@ -653,48 +667,6 @@ describe('TgpuRootWebGL - stencil', () => {
     }
   });
 
-  it('needs a canvas stencil buffer only for stencil operations', ({ gl, createHTMLCanvas }) => {
-    // The default for contexts created by the user
-    vi.mocked(gl.getContextAttributes).mockReturnValue({ depth: true, stencil: false });
-    const root = initWithGL({ gl });
-    const context = root.configureContext({ canvas: createHTMLCanvas({}) });
-    const format = 'depth24plus-stencil8';
-
-    createPipeline(root, { format, depthWriteEnabled: true, depthCompare: 'less' })
-      .withColorAttachment({ view: context })
-      .withDepthStencilAttachment({ view: placeholderView })
-      .draw(3);
-
-    expect(() =>
-      createPipeline(root, {
-        format,
-        depthWriteEnabled: true,
-        depthCompare: 'less',
-        stencilFront: { compare: 'equal' },
-      })
-        .withColorAttachment({ view: context })
-        .withDepthStencilAttachment({ view: placeholderView })
-        .draw(3),
-    ).toThrow(/created without { stencil: true }/);
-  });
-
-  it('does not check the canvas buffers of a lost context', ({ gl, createHTMLCanvas }) => {
-    const root = initWithGL({ gl });
-    const context = root.configureContext({ canvas: createHTMLCanvas({}) });
-    vi.mocked(gl.getContextAttributes).mockReturnValue(null);
-
-    expect(() =>
-      createPipeline(root, {
-        format: 'depth24plus-stencil8',
-        depthWriteEnabled: true,
-        depthCompare: 'less',
-      })
-        .withColorAttachment({ view: context })
-        .withDepthStencilAttachment({ view: placeholderView })
-        .draw(3),
-    ).not.toThrow();
-  });
-
   it('leaves the stencil test off for the default stencil state', ({ gl, createHTMLCanvas }) => {
     const root = initWithGL({ gl });
     const context = root.configureContext({ canvas: createHTMLCanvas({}) });
@@ -764,17 +736,40 @@ describe('TgpuRootWebGL - depth-stencil validation', () => {
     ).toThrow("format 'depth24plus' has no stencil aspect");
   });
 
-  it('throws for a depth texture when rendering into a canvas', ({ gl, createHTMLCanvas }) => {
+  it('renders into a canvas with a depth texture, after a depth pre-pass', ({
+    gl,
+    createHTMLCanvas,
+  }) => {
     const root = initWithGL({ gl });
-    const context = root.configureContext({ canvas: createHTMLCanvas({}) });
+    const context = root.configureContext({ canvas: createHTMLCanvas({ width: 64, height: 32 }) });
     const depth = root.createTexture({ size: [64, 32], format: 'depth24plus' }).$usage('render');
+    const depthRaw = vi.mocked(gl.createTexture).mock.results[0]?.value;
 
-    expect(() =>
-      createPipeline(root)
-        .withColorAttachment({ view: context })
-        .withDepthStencilAttachment({ view: depth })
-        .draw(3),
-    ).toThrow('depth textures as attachments when rendering into a canvas');
+    root
+      .createRenderPipeline({
+        vertex: () => {
+          'use gpu';
+          return { $position: d.vec4f(0, 0, 0, 1) };
+        },
+        depthStencil,
+      })
+      .withDepthStencilAttachment({ view: depth, depthLoadOp: 'clear' })
+      .draw(3);
+    vi.mocked(gl.clear).mockClear();
+    createPipeline(root, { ...depthStencil, depthWriteEnabled: false, depthCompare: 'equal' })
+      .withColorAttachment({ view: context })
+      .withDepthStencilAttachment({ view: depth, depthLoadOp: 'load', depthReadOnly: true })
+      .draw(3);
+
+    // Both passes test against the same texture, and the second one keeps its contents
+    const depthAttachments = vi
+      .mocked(gl.framebufferTexture2D)
+      .mock.calls.filter(([, attachment]) => attachment === gl.DEPTH_ATTACHMENT);
+    expect(depthAttachments).toHaveLength(2);
+    for (const [, , , texture] of depthAttachments) {
+      expect(texture).toBe(depthRaw);
+    }
+    expect(gl.clear).toHaveBeenCalledWith(gl.COLOR_BUFFER_BIT);
   });
 
   it('throws for a view that is not an object', ({ gl }) => {

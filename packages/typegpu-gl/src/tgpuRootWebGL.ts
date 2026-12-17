@@ -243,7 +243,7 @@ export class TgpuRootWebGL {
   }
 
   destroy(): void {
-    this.#presenter.flush();
+    this.#presenter.release();
     this.#destroyed = true;
     for (const program of this.#programCache.values()) {
       this.#gl.deleteProgram(program);

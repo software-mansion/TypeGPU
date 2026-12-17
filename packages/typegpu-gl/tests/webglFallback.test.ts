@@ -326,25 +326,26 @@ describe('TgpuRootWebGL - presenting to a canvas', () => {
     expect(bitmapRendererOf(canvas).transferFromImageBitmap).toHaveBeenCalledTimes(1);
   });
 
-  it('presents the pending image before drawing into another canvas', ({
-    gl,
-    createHTMLCanvas,
-  }) => {
+  it('keeps the images of canvases drawn into in turns apart', async ({ gl, createHTMLCanvas }) => {
     const root = initWithGL({ gl });
     const first = createHTMLCanvas({ width: 100, height: 100 });
     const second = createHTMLCanvas({ width: 200, height: 100 });
+    const firstContext = root.configureContext({ canvas: first });
     const pipeline = createPipeline(root);
 
-    pipeline.withColorAttachment({ view: root.configureContext({ canvas: first }) }).draw(3);
+    pipeline.withColorAttachment({ view: firstContext }).draw(3);
+    pipeline.withColorAttachment({ view: root.configureContext({ canvas: second }) }).draw(3);
+    // Each canvas has its own hidden texture, so nothing is lost by going back to the first one
+    pipeline.withColorAttachment({ view: firstContext, loadOp: 'load' }).draw(3);
     expect(bitmapRendererOf(first).transferFromImageBitmap).not.toHaveBeenCalled();
 
-    pipeline.withColorAttachment({ view: root.configureContext({ canvas: second }) }).draw(3);
+    await Promise.resolve();
     expect(bitmapRendererOf(first).transferFromImageBitmap).toHaveBeenCalledTimes(1);
-    expect(bitmapRendererOf(second).transferFromImageBitmap).not.toHaveBeenCalled();
+    expect(bitmapRendererOf(second).transferFromImageBitmap).toHaveBeenCalledTimes(1);
     expect((gl.canvas as OffscreenCanvas).width).toBe(200);
   });
 
-  it('presents the pending image before an attachment-free draw', async ({
+  it('keeps the pending image through an attachment-free draw', async ({
     gl,
     createHTMLCanvas,
   }) => {
@@ -354,17 +355,15 @@ describe('TgpuRootWebGL - presenting to a canvas', () => {
     const offscreen = gl.canvas as OffscreenCanvas;
 
     pipeline.withColorAttachment({ view: root.configureContext({ canvas }) }).draw(3);
-    expect(offscreen.transferToImageBitmap).not.toHaveBeenCalled();
-
-    // Draws into the same drawing buffer, so the canvas image has to be presented first
+    // Draws into the drawing buffer, which only receives the canvas image when presenting
     createPipeline(root).draw(3);
-    expect(bitmapRendererOf(canvas).transferFromImageBitmap).toHaveBeenCalledTimes(1);
+    expect(offscreen.transferToImageBitmap).not.toHaveBeenCalled();
 
     await Promise.resolve();
     expect(offscreen.transferToImageBitmap).toHaveBeenCalledTimes(1);
   });
 
-  it('shares the pending image between roots created with the same context', async ({
+  it('presents the canvases of every root created with the same context', async ({
     gl,
     createHTMLCanvas,
   }) => {
@@ -376,14 +375,10 @@ describe('TgpuRootWebGL - presenting to a canvas', () => {
     createPipeline(firstRoot)
       .withColorAttachment({ view: firstRoot.configureContext({ canvas: first }) })
       .draw(3);
-    expect(bitmapRendererOf(first).transferFromImageBitmap).not.toHaveBeenCalled();
-
-    // The roots share a drawing buffer, so the first image is presented before it gets overwritten
     createPipeline(secondRoot)
       .withColorAttachment({ view: secondRoot.configureContext({ canvas: second }) })
       .draw(3);
-    expect(bitmapRendererOf(first).transferFromImageBitmap).toHaveBeenCalledTimes(1);
-    expect(bitmapRendererOf(second).transferFromImageBitmap).not.toHaveBeenCalled();
+    expect(bitmapRendererOf(first).transferFromImageBitmap).not.toHaveBeenCalled();
 
     await Promise.resolve();
     expect(bitmapRendererOf(first).transferFromImageBitmap).toHaveBeenCalledTimes(1);
@@ -427,7 +422,7 @@ describe('TgpuRootWebGL - presenting to a canvas', () => {
       .draw(3);
     await Promise.resolve();
 
-    // The browser presents it, nothing is copied or resized
+    // The browser presents it, nothing is transferred or resized
     expect(bitmapRendererOf(canvas).transferFromImageBitmap).not.toHaveBeenCalled();
     expect(setWidth).not.toHaveBeenCalled();
     expect(gl.bindFramebuffer).toHaveBeenCalledWith(gl.FRAMEBUFFER, null);
@@ -495,7 +490,7 @@ describe('TgpuRootWebGL - presenting to a canvas', () => {
     expect(() => root.configureContext({ canvas })).toThrow(/'bitmaprenderer' context/);
   });
 
-  it('resizes the drawing buffer only when the size changes', ({ gl, createHTMLCanvas }) => {
+  it('resizes the drawing buffer only when the size changes', async ({ gl, createHTMLCanvas }) => {
     const root = initWithGL({ gl });
     const canvas = createHTMLCanvas({ width: 320, height: 240 });
     const context = root.configureContext({ canvas });
@@ -508,13 +503,61 @@ describe('TgpuRootWebGL - presenting to a canvas', () => {
     });
     Object.defineProperty(offscreen, 'width', { get: () => width, set: setWidth });
 
-    pipeline.withColorAttachment({ view: context }).draw(3);
-    pipeline.withColorAttachment({ view: context, loadOp: 'load' }).draw(3);
+    for (let frame = 0; frame < 2; frame++) {
+      pipeline.withColorAttachment({ view: context }).draw(3);
+      await Promise.resolve();
+    }
 
-    // Resizing clears the drawing buffer, which would wipe the first draw
     expect(setWidth).toHaveBeenCalledTimes(1);
     expect(offscreen.width).toBe(320);
     expect(offscreen.height).toBe(240);
+  });
+
+  it('copies the hidden texture of a canvas into the drawing buffer when presenting', async ({
+    gl,
+    createHTMLCanvas,
+  }) => {
+    const root = initWithGL({ gl });
+    const canvas = createHTMLCanvas({ width: 64, height: 32 });
+    createPipeline(root)
+      .withColorAttachment({ view: root.configureContext({ canvas }) })
+      .draw(3);
+    const [hiddenTexture] = vi.mocked(gl.createTexture).mock.results.map((r) => r.value);
+    // The pass renders into the hidden texture
+    expect(gl.framebufferTexture2D).toHaveBeenCalledWith(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      hiddenTexture,
+      0,
+    );
+    vi.mocked(gl.bindFramebuffer).mockClear();
+
+    await Promise.resolve();
+    expect(gl.bindFramebuffer).toHaveBeenCalledWith(gl.FRAMEBUFFER, null);
+    expect(gl.viewport).toHaveBeenLastCalledWith(0, 0, 64, 32);
+    expect(gl.bindTexture).toHaveBeenLastCalledWith(gl.TEXTURE_2D, hiddenTexture);
+    expect(gl.drawArrays).toHaveBeenLastCalledWith(gl.TRIANGLES, 0, 3);
+    expect(gl.disable).toHaveBeenCalledWith(gl.BLEND);
+  });
+
+  it('recreates the hidden texture when the canvas is resized', ({ gl, createHTMLCanvas }) => {
+    const root = initWithGL({ gl });
+    const canvas = createHTMLCanvas({ width: 64, height: 32 });
+    const pipeline = createPipeline(root).withColorAttachment({
+      view: root.configureContext({ canvas }),
+    });
+
+    pipeline.draw(3);
+    pipeline.draw(3);
+    expect(gl.texStorage2D).toHaveBeenCalledTimes(1);
+
+    canvas.width = 128;
+    pipeline.draw(3);
+    expect(gl.texStorage2D).toHaveBeenCalledTimes(2);
+    expect(gl.texStorage2D).toHaveBeenLastCalledWith(gl.TEXTURE_2D, 1, gl.RGBA8, 128, 32);
+    const [oldTexture] = vi.mocked(gl.createTexture).mock.results.map((r) => r.value);
+    expect(gl.deleteTexture).toHaveBeenCalledWith(oldTexture);
   });
 });
 

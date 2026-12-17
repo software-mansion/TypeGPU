@@ -95,11 +95,11 @@ const context = root.configureContext({
 pipeline.withColorAttachment({ view: context }).draw(3);
 ```
 
-The fallback renders on an internal `OffscreenCanvas`, then transfers the result to the configured canvas. This requires support for `OffscreenCanvas`, WebGL 2, and the `bitmaprenderer` canvas context. Every draw recorded in one synchronous block of code (like a `requestAnimationFrame` callback) is presented as a single image, so passes that load the results of earlier passes (`loadOp: 'load'`) work as expected. Avoid awaiting anything between such passes, since that presents the earlier ones on their own. To skip the transfer altogether, [create the root with the canvas' own context](#initwithgl).
+The fallback renders on an internal `OffscreenCanvas`, then transfers the result to the configured canvas. This requires support for `OffscreenCanvas`, WebGL 2, and the `bitmaprenderer` canvas context. To skip the transfer altogether, [create the root with the canvas' own context](#initwithgl).
 
 The `alphaMode` of `configureContext` isn't applied: whether the canvas is transparent depends on the `alpha` attribute of the WebGL context, which is on by default.
 
-The transfer happens in a microtask, so reading the canvas back in the same task that drew into it (for example with `toDataURL()` or `drawImage()`) gets the previous image. Drawing into another canvas presents the pending image right away, too, so draw everything into one canvas before moving on to the next: going back to a canvas after drawing into another one starts a new image, without the earlier passes.
+Passes render into a hidden texture of the canvas' size, which is presented in a microtask, once the synchronous block of code that drew into it finishes. Passes that load the results of earlier ones (`loadOp: 'load'`) see them, even across an `await` or after drawing into other canvases. Unlike in WebGPU, the texture keeps the previous frame's image, so a frame that starts by loading sees that image instead of a cleared canvas. Reading the canvas back in the same task that drew into it (for example with `toDataURL()` or `drawImage()`) gets the previous image.
 
 ### Dynamic values
 
@@ -237,26 +237,9 @@ The blend constant keeps its default value of 0, as WebGPU only allows changing 
 
 ### Depth and stencil
 
-Pass a depth attachment with `withDepthStencilAttachment`, like with WebGPU. Where the depth buffer comes from depends on the color target:
+Pass a depth attachment with `withDepthStencilAttachment`, like with WebGPU. The view can be a depth texture created by the root (`depth16unorm`, `depth24plus`, `depth24plus-stencil8`, `depth32float` or `depth32float-stencil8`), whether the color target is a texture or a canvas, so depth pre-passes work too.
 
-- When rendering into a texture, the view can be a depth texture created by the root (`depth16unorm`, `depth24plus`, `depth24plus-stencil8`, `depth32float` or `depth32float-stencil8`). Otherwise, the target texture gets its own depth-stencil buffer, which is shared by every pass that renders into it.
-- When rendering into a canvas, the canvas' own depth (and stencil) buffer is always used, as nothing else can be attached to it, so passing a depth texture as the view throws. It's reset whenever the canvas is presented, so `depthLoadOp: 'load'` only carries the depth over between passes of one frame.
-
-This means an app that only creates depth textures for WebGPU can pass any placeholder object as the view on the fallback:
-
-```ts
-import type { DepthStencilAttachment } from 'typegpu';
-import { isGLRoot } from '@typegpu/gl';
-
-const depthView = isGLRoot(root)
-  ? ({} as DepthStencilAttachment['view'])
-  : root.createTexture({ size, format: 'depth24plus' }).$usage('render');
-
-pipeline
-  .withColorAttachment({ view: context })
-  .withDepthStencilAttachment({ view: depthView, depthLoadOp: 'clear', depthClearValue: 1 })
-  .drawIndexed(indexCount);
-```
+Anything else passed as the view (like a placeholder object, in code written before depth textures were supported) gives the color target its own depth-stencil buffer instead, which is shared by every pass that renders into it.
 
 Like in WebGPU, the depth and stencil load operations default to `'clear'` unless the aspect is read-only, the attachment's format has to match the pipeline's `depthStencil.format`, and stencil state requires a format with a stencil aspect.
 
@@ -266,7 +249,7 @@ Depth textures can't be written to from the CPU, or sampled with `texture_depth_
 
 ### Multiple render targets
 
-A fragment shader can return multiple outputs, each written into its own color attachment, matched by name. Every target can have its own blend state and write mask where the browser supports the `OES_draw_buffers_indexed` extension; otherwise, they all have to share the same ones. Rendering into a canvas and other attachments at once is not supported.
+A fragment shader can return multiple outputs, each written into its own color attachment, matched by name. Every target can have its own blend state and write mask where the browser supports the `OES_draw_buffers_indexed` extension; otherwise, they all have to share the same ones.
 
 ### Complete example
 
@@ -338,7 +321,7 @@ function cleanup() {
 | Depth and stencil attachments                       | Depth textures, or an implicit depth buffer of the color target                                               |
 | Multiple render targets                             | Supported, per-target blending needs `OES_draw_buffers_indexed`                                               |
 | 2D textures and samplers                            | CPU uploads, color and depth attachments, sampling, and mipmap generation                                     |
-| Multisampling                                       | Not supported (the canvas is antialiased by the browser)                                                      |
+| Multisampling                                       | Not supported                                                                                                 |
 | Bind groups, readonly buffers, and mutable buffers  | Not supported                                                                                                 |
 | Compute pipelines                                   | Not supported                                                                                                 |
 | `console.log` in shaders                            | Not supported                                                                                                 |
@@ -415,11 +398,11 @@ const root = initWithGL({ gl });
 
 Calling `initWithGL()` without an argument creates the offscreen canvas and context for you.
 
-A context of an `HTMLCanvasElement` works too. The root then renders straight into that canvas, which the browser presents like any other WebGL canvas, skipping the copy from an offscreen canvas. In exchange, it's the only canvas the root can render into (the same goes for rendering into the root's own `OffscreenCanvas`):
+A context of an `HTMLCanvasElement` works too. The root then renders into that canvas, which the browser presents like any other WebGL canvas, skipping the transfer from an offscreen canvas. In exchange, it's the only canvas the root can render into (the same goes for rendering into the root's own `OffscreenCanvas`):
 
 ```ts
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
-const gl = canvas.getContext('webgl2', { depth: true, stencil: true });
+const gl = canvas.getContext('webgl2', { depth: false, stencil: false, antialias: false });
 
 if (!gl) {
   throw new Error('WebGL 2 is unavailable');
@@ -429,7 +412,7 @@ const root = initWithGL({ gl });
 const context = root.configureContext({ canvas });
 ```
 
-Contexts created by the fallback have depth and stencil buffers. When providing your own, request them if you render into the canvas with a depth-stencil attachment.
+Canvases are rendered into through textures with their own depth and stencil buffers, so the context doesn't need any. Turning them off, along with antialiasing (which the fallback doesn't use), saves memory.
 
 The root also sets the context's provoking vertex to the first vertex of each primitive (through the `WEBGL_provoking_vertex` extension, where available), so that `flat` varyings match WGSL's.
 

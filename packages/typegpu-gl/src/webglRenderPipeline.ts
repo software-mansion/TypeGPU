@@ -676,32 +676,6 @@ function resolveDepthTarget(view: WebGLDepthStencilAttachment['view']): DepthTar
   return renderView ?? 'implicit';
 }
 
-/**
- * The default framebuffer only has depth and stencil buffers if the context was created
- * with them, and nothing can be attached to it.
- */
-function assertCanvasAspects(
-  gl: WebGL2RenderingContext,
-  needsDepth: boolean,
-  needsStencil: boolean,
-) {
-  // Null when the context is lost, in which case nothing gets drawn anyway
-  const attributes = gl.getContextAttributes();
-  if (attributes === null) {
-    return;
-  }
-  if (needsDepth && attributes.depth === false) {
-    throw new Error(
-      'Cannot use a depth attachment when rendering to a canvas, because the WebGL 2 context was created with { depth: false }.',
-    );
-  }
-  if (needsStencil && !attributes.stencil) {
-    throw new Error(
-      'Cannot use stencil operations when rendering to a canvas, because the WebGL 2 context was created without { stencil: true }.',
-    );
-  }
-}
-
 class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
   readonly #core: PipelineCore;
   readonly #state: PipelineState;
@@ -969,61 +943,36 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
       (att.stencilLoadOp === 'clear' ||
         (hasStencil && att.stencilLoadOp === undefined && !att.stencilReadOnly));
 
-    const canvasTarget = views.find(
+    // Canvases are rendered into through hidden textures, see CanvasPresenter
+    const canvasTargets = views.filter(
       (view): view is WebGLRenderContext =>
         view !== undefined && !(view instanceof WebGLTextureRenderView),
     );
-    const firstTextureView = views.find(
-      (view): view is WebGLTextureRenderView => view instanceof WebGLTextureRenderView,
+    const textureViews = views.map((view) =>
+      view === undefined || view instanceof WebGLTextureRenderView
+        ? view
+        : presenter.beginDraw(view.canvas),
     );
+    const firstTextureView = textureViews.find((view) => view !== undefined);
     const depthTexture = depthTarget instanceof WebGLTextureRenderView ? depthTarget : undefined;
-    // A pass with only a depth texture attachment (e.g. a shadow map pass)
-    const depthOnly = !canvasTarget && !firstTextureView && depthTexture !== undefined;
+    // A pass with only a depth texture attachment (e.g. a shadow map or a depth pre-pass)
+    const depthOnly = !firstTextureView && depthTexture !== undefined;
 
-    if (canvasTarget || (!firstTextureView && !depthTexture)) {
-      // Rendering into a canvas, or into nothing at all, which the fallback has always
-      // done with the default framebuffer as well.
-      if (views.length > 1) {
-        throw new WebGLFallbackUnsupportedError(
-          'rendering into a canvas and other color attachments at once',
-        );
-      }
-      if (canvasTarget && colorOutputs[0]?.location !== 0) {
-        throw new WebGLFallbackUnsupportedError(
-          `rendering into a canvas from a fragment output at location ${colorOutputs[0]?.location}`,
-        );
-      }
-      if (canvasTarget) {
-        presenter.beginDraw(canvasTarget.canvas);
-      } else if (depthTarget === 'implicit') {
+    if (!firstTextureView && !depthTexture) {
+      // Rendering into nothing at all, which the fallback has always done with the
+      // default framebuffer.
+      if (depthTarget === 'implicit') {
         throw new Error(
           'A render pass without a color attachment needs a depth texture created by the root as its depth-stencil attachment view, a placeholder has nothing to render into.',
         );
-      } else {
-        // Drawing without an attachment still goes into the shared drawing buffer, which
-        // would overwrite an image that is yet to be presented.
-        presenter.flush();
       }
-      // Nothing can be attached to the canvas, so its own depth buffer is used instead
-      if (depthTarget instanceof WebGLTextureRenderView) {
-        throw new WebGLFallbackUnsupportedError(
-          'depth textures as attachments when rendering into a canvas',
-          "the canvas' own depth buffer is used, pass a placeholder object as the view instead",
-        );
-      }
-      // Only the stencil test needs a stencil buffer, clearing a missing one does nothing
-      assertCanvasAspects(
-        gl,
-        depthStencilAttachment !== undefined,
-        depthStencilAttachment !== undefined && depthStencil?.stencil !== undefined,
-      );
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, glCanvas.width, glCanvas.height);
     } else {
       // Indexed by location, which is also the index of the draw buffer
       const colorsByLocation: (WebGLTextureRenderView | null)[] = [];
       colorOutputs.forEach((output, i) => {
-        const view = views[i] as WebGLTextureRenderView | undefined;
+        const view = textureViews[i];
         colorsByLocation[output.location] = view ?? null;
         if (view) view.texture.needsYFlipWhenSampling = true;
       });
@@ -1127,8 +1076,8 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
 
     return () => {
       gl.bindVertexArray(null);
-      if (canvasTarget) {
-        presenter.endDraw(canvasTarget.canvas);
+      for (const { canvas } of canvasTargets) {
+        presenter.endDraw(canvas);
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     };

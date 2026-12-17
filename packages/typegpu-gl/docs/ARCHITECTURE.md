@@ -55,7 +55,9 @@ are cached by the root:
 
 Both release their objects when the resources they reference are destroyed.
 
-Canvas targets are rendered into the default framebuffer of the context's canvas. Unless that's the
-target canvas itself, the result is copied onto the target canvas through an `ImageBitmap`, in a
-microtask after the synchronous block of code that drew into it, since transferring resets the
-drawing buffer (see `CanvasPresenter`).
+Canvas targets are rendered into a hidden color texture of the canvas' size, so that they work
+with depth textures and multiple render targets like any other texture (nothing can be attached to
+the default framebuffer). In a microtask after the synchronous block of code that drew into it, the
+texture is drawn into the default framebuffer of the context's canvas. Unless that's the target
+canvas itself, the result is then transferred onto the target canvas through an `ImageBitmap` (see
+`CanvasPresenter`).
