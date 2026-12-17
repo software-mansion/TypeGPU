@@ -16,7 +16,7 @@ export type Lowering = (
   ctx: ResolutionCtx,
   args: readonly ir.ExprNode[],
   returnType: ir.TypeNode,
-) => ir.ExprNode;
+) => Value;
 
 export type Arity = number | readonly [min: number, max: number];
 
