@@ -51,7 +51,6 @@ interface Options {
   names?: string;
   unstable_target?: Target;
   target?: Target;
-  unstable_shaderGenerator?: Target;
   unstable_minify?: boolean;
   enableExtensions?: string[];
   config?: unknown;
@@ -62,7 +61,7 @@ export function wrapResolve(resolve: (...args: unknown[]) => string | { code: st
     const result = resolve(...args);
     const array = Array.isArray(args[0]);
     const opts = (args[array ? 1 : 0] ?? {}) as Options;
-    const generator = opts.unstable_target ?? opts.target ?? opts.unstable_shaderGenerator;
+    const generator = opts.unstable_target ?? opts.target;
     record(
       'resolve',
       generator?.languageKey ?? 'wgsl',
@@ -83,7 +82,6 @@ export function wrapResolve(resolve: (...args: unknown[]) => string | { code: st
 type LinkOptions = TgpuLinkOptions & {
   target?: Target | undefined;
   unstable_target?: Target | undefined;
-  unstable_shaderGenerator?: (() => Target) | undefined;
 };
 
 function catalogue(opts: LinkOptions = {}) {
@@ -91,7 +89,7 @@ function catalogue(opts: LinkOptions = {}) {
   const ids = new WeakMap<object, number>();
   let nextId = 0;
   let request = 0;
-  let language = opts.target?.languageKey ?? opts.unstable_target?.languageKey ?? 'wgsl';
+  const language = opts.target?.languageKey ?? opts.unstable_target?.languageKey ?? 'wgsl';
   const options = {
     names: opts.names ?? 'strict',
     extensions: opts.enableExtensions,
@@ -99,25 +97,13 @@ function catalogue(opts: LinkOptions = {}) {
     groupsPer: opts.groupsPer ?? 'link',
     link,
   };
-  const factory = opts.unstable_shaderGenerator;
   function id(r: DeclarationRecord) {
     const value = ids.get(r.id) ?? nextId++;
     ids.set(r.id, value);
     return value;
   }
   return {
-    // Observe the actual factory invocation. Calling it to inspect the language
-    // would create extra generator state, even for requests that never run.
-    opts: factory
-      ? {
-          ...opts,
-          unstable_shaderGenerator() {
-            const generator = factory();
-            language = generator.languageKey ?? 'wgsl';
-            return generator;
-          },
-        }
-      : opts,
+    opts,
     watchOutput(linked: Pick<TgpuLink, 'output'>) {
       const output = linked.output.bind(linked);
       linked.output = (roots) => {
