@@ -5,7 +5,7 @@ made `tgpu.resolve` much faster than the old string generator. Then came a wave 
 measured time again. I measured today: about a third of the gain on a large module is gone and most of it on a small one.
 
 `<scratch>` is
-`/private/tmp/claude-502/-Users-iwo--t3-worktrees-wigsill-0ec59958-6e7340dc08233f12/5d18c1a3-73c3-4dd7-90ff-abf3c6f3d2e9/scratchpad/v2`.
+`<scratch>/v2`.
 The benchmark tools are in `<scratch>/size-speed/bench` (README beside them; the report of the task that wrote them is
 `packages/typegpu/docs/ir-v2-notes/reports/size-speed.md`).
 

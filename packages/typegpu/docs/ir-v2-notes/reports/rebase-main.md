@@ -1,8 +1,8 @@
 # ir-v2 on main 70edd1efe: report
 
-Checkout `/Users/iwo/.t3/worktrees/wigsill/f0b4d455-e128a18c55d1fbaf`, local branch `ir-v2-main`, branched from `ffe1a478d`. Nothing was pushed. No PR or issue was touched. No subagents were used.
+Checkout `<checkout>`, local branch `ir-v2-main`, branched from `ffe1a478d`. Nothing was pushed. No PR or issue was touched. No subagents were used.
 
-`<M>` below is my scratch folder `/private/tmp/claude-502/-Users-iwo--t3-worktrees-wigsill-f0b4d455-e128a18c55d1fbaf/fe061385-95c5-483d-aa0f-b30d04a5d9a5/scratchpad`. `<V>` is `<scratch>/v2` from the brief.
+`<M>` below is my scratch folder `<scratch>`. `<V>` is `<scratch>/v2` from the brief.
 
 ## Summary
 

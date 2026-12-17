@@ -13,7 +13,7 @@ onto the latest `main` (`70edd1efe`) and is now `8b3c641d0`: `main` plus five sc
 up to that.
 
 `<scratch>` is
-`/private/tmp/claude-502/-Users-iwo--t3-worktrees-wigsill-0ec59958-6e7340dc08233f12/5d18c1a3-73c3-4dd7-90ff-abf3c6f3d2e9/scratchpad`.
+`<scratch>`.
 
 ## How
 

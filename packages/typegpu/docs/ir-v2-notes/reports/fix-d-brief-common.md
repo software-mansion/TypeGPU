@@ -1,7 +1,7 @@
 ## Common rules of both review-D fix tasks
 
 `<scratch>` is
-`/private/tmp/claude-502/-Users-iwo--t3-worktrees-wigsill-0ec59958-6e7340dc08233f12/5d18c1a3-73c3-4dd7-90ff-abf3c6f3d2e9/scratchpad/v2`.
+`<scratch>/v2`.
 
 Read first:
 
