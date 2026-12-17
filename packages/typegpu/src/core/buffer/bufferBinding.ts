@@ -103,10 +103,6 @@ export function isReadonlyBinding<TData extends BaseData>(
   return isBufferBinding(value) && value.resourceType === 'readonly';
 }
 
-// TODO(#2666) - remove this
-/** @deprecated Use 'isBufferBinding' instead. */
-export const isBufferShorthand = isBufferBinding;
-
 // --------------
 // Implementation
 // --------------

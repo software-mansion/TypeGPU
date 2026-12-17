@@ -45,11 +45,6 @@ export interface UniformFlag {
   usableAsUniform: true;
 }
 
-/**
- * @deprecated Use UniformFlag instead.
- */
-export type Uniform = UniformFlag;
-
 export interface VertexFlag {
   usableAsVertex: true;
 }
@@ -61,11 +56,6 @@ export interface IndexFlag {
 export interface IndirectFlag {
   usableAsIndirect: true;
 }
-
-/**
- * @deprecated Use VertexFlag instead.
- */
-export type Vertex = VertexFlag;
 
 export type TgpuStorageBuffer<T extends BaseData> = TgpuBuffer<T> & StorageFlag;
 export type TgpuUniformBuffer<T extends BaseData> = TgpuBuffer<T> & UniformFlag;
