@@ -267,6 +267,32 @@ describe('TgpuRootWebGL - vertex buffers', () => {
     ).toThrow("Buffer is not usable as a vertex buffer. Add .$usage('vertex').");
   });
 
+  it('shares vertex arrays between pipelines that read the same buffers the same way', ({ gl }) => {
+    const root = initWithGL({ gl });
+    const vertices = root.createBuffer(vertexLayout.schemaForCount(3)).$usage('vertex');
+    const instances = root.createBuffer(instanceLayout.schemaForCount(2)).$usage('vertex');
+
+    // e.g. pipelines recreated on every hot reload
+    for (let i = 0; i < 5; i++) {
+      createPipeline(root).with(vertexLayout, vertices).with(instanceLayout, instances).draw(3);
+    }
+    expect(gl.createVertexArray).toHaveBeenCalledOnce();
+
+    // Stepping through the same buffer per vertex instead takes another vertex array
+    const perVertexLayout = tgpu.vertexLayout(d.arrayOf(d.vec4f));
+    root
+      .createRenderPipeline({
+        attribs: { ...vertexLayout.attrib, offset: perVertexLayout.attrib },
+        vertex,
+        fragment,
+      })
+      .with(vertexLayout, vertices)
+      .with(perVertexLayout, instances)
+      .draw(3);
+    expect(gl.createVertexArray).toHaveBeenCalledTimes(2);
+    expect(gl.vertexAttribDivisor).toHaveBeenLastCalledWith(expect.any(Number), 0);
+  });
+
   it('throws for a missing vertex buffer before touching the canvas', ({
     gl,
     createHTMLCanvas,

@@ -212,8 +212,6 @@ interface TextureBinding {
 interface PipelineCore {
   readonly gl: WebGL2RenderingContext;
   readonly program: WebGLProgram;
-  /** Identifies the pipeline's attribute setup in the VAO cache */
-  readonly id: number;
   readonly attributes: readonly VertexAttribute[];
   readonly vertexArrays: VertexArrays;
   /** The canvas of the WebGL context */
@@ -385,8 +383,6 @@ function collectAttributes(
   return attributes;
 }
 
-let nextPipelineId = 0;
-
 export function createWebGLRenderPipeline(
   options: WebGLRenderPipelineOptions,
 ): TgpuWebGLRenderPipeline {
@@ -527,7 +523,6 @@ export function createWebGLRenderPipeline(
   const core: PipelineCore = {
     gl,
     program,
-    id: nextPipelineId++,
     attributes,
     vertexArrays: options.vertexArrays,
     glCanvas: options.glCanvas,
@@ -817,7 +812,7 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
    * Uploads the data of the bound buffers, and returns the VAO to draw with.
    */
   #prepareVertexArray(): WebGLVertexArrayObject {
-    const { gl, attributes, vertexArrays, id } = this.#core;
+    const { gl, attributes, vertexArrays } = this.#core;
     const { vertexBuffers, indexBuffer } = this.#state;
 
     // Uploading index data binds to the VAO, so it's done without one bound
@@ -842,7 +837,6 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     }
 
     return vertexArrays.vertexArrayFor(
-      id,
       attributes,
       vertexBuffers as ReadonlyMap<TgpuVertexLayout, WebGLBufferImpl<never>>,
       indexBuffer?.buffer as WebGLBufferImpl<never> | undefined,
