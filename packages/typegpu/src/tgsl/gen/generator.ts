@@ -13,7 +13,10 @@ import * as calls from './calls.ts';
 import * as stmt from './statements.ts';
 import { describeType, describeValue } from './describe.ts';
 import { isBox } from './value.ts';
-import { Copy } from './construct.ts';
+import { Copy, constructFrom } from './construct.ts';
+import { callTyped } from '../../core/function/callArguments.ts';
+import { signatureFamilies } from '../../core/function/signatureFamilies.ts';
+import { callComptime, callSchema } from './schemaCalls.ts';
 
 /**
  * The walk from a tinyest body to IR (decision 1): one typed walk that returns nodes. It never
@@ -46,6 +49,14 @@ export class Generator {
     return mayHaveSideEffects(node, this.ctx.fn);
   }
   readonly bufferViewAccepts = bufferViewAccepts;
+
+  // Std functions, operators, callable schemas and comptime functions are descriptors that the
+  // generator runs, so that a data-only import does not carry the typed-call path.
+  readonly callTyped = callTyped;
+  readonly signatureFamilies = signatureFamilies;
+  readonly callSchema = callSchema;
+  readonly callComptime = callComptime;
+  readonly constructFrom = constructFrom;
 
   constructor(ctx: ResolutionCtx) {
     this.ctx = ctx;
