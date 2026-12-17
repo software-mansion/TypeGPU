@@ -42,9 +42,8 @@ export class ProbeFrame implements ProbeSets {
         value = apply(value);
       }
     }
-    let payloads = this.#payloads.get(probe);
-    if (!payloads) this.#payloads.set(probe, (payloads = new Set()));
-    payloads.add(value);
+    const payloads = this.#payloads.get(probe) ?? new Set();
+    this.#payloads.set(probe, payloads.add(value));
   }
 
   withTransform<T, R>(probe: Probe<T>, transform: (payload: T) => T, callback: () => R): R {
