@@ -95,7 +95,7 @@ The table is in code in `core/resolve/effects.ts`. Recursion is detected on item
 
 - **roots**: the nodes of the items that are declarations, in order, then explicit roots.
 - **directives**: `enable` for each extension in the options, then directives raw snippets asked for. Enables that content needs are derived by the flattener.
-- **bindings**: `Module.bindings` maps each layout's shared `@group` node (`groupOf(layout)` in `tgsl/gen/resources.ts`) to the layout's `$idx` or the next free index. A layout's `@binding` carries the entry's index, which belongs to the layout. Fixed resources share one catch-all `@group` node and get `@binding` nodes without an index, numbered per module.
+- **bindings**: `Module.bindings` maps each layout's shared `@group` node (`groupOf(layout)` in `tgsl/gen/resources.ts`) to the layout's `$idx` or the next free index. A layout's `@binding` carries the entry's index, which belongs to the layout. Fixed resources share one catch-all `@group` node and get `@binding` nodes without an index, numbered per module. Only the global variables reachable from the roots count (`reachableResources` in `tgsl/gen/moduleResources.ts`, shared with the linker): a use is reported when a resource is generated, also inside an expression that is folded away afterwards (`[u1.$, u2.$][1]`). The same holds for layouts and the immediate.
 
 `tgpu.resolve` and pipelines generate a module and flatten it with a fresh `FlattenState`. A linker keeps one state and one memo, and commits per request (`wgsir/flatten/state.ts`). Tests validate every generated module with `assertValidModule` through `INTERNAL_setModuleHook`, which `typegpu-testing-utility` sets on import, so the validator stays off the production bundle.
 
