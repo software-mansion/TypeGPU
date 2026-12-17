@@ -411,14 +411,14 @@ describe('mutability tracking', () => {
       const resolved = tgpu.resolve([fn]);
       expect(resolved).toMatchInlineSnapshot(`
         "fn modify(num: ptr<function, u32>, vec: ptr<function, vec4u>) {
-          (*num) += 1u;
-          (*vec) += 1;
+          *num += 1u;
+          *vec += 1u;
         }
 
         fn item(arg: vec4u) -> u32 {
           var a = arg.x;
           var b = arg;
-          modify((&a), (&b));
+          modify(&a, &b);
           return a;
         }"
       `);
@@ -450,12 +450,12 @@ describe('mutability tracking', () => {
         }
 
         fn modify(vec: ptr<function, vec4u>) {
-          (*vec) += 1;
+          *vec += 1u;
         }
 
         fn item(arg: vec4u) -> u32 {
           var struct_1 = Struct();
-          modify((&struct_1.prop));
+          modify(&struct_1.prop);
           return struct_1.prop.x;
         }"
       `);
