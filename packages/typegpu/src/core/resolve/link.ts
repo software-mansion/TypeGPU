@@ -692,6 +692,7 @@ class LinkerImpl implements TgpuLinker {
   }
 
   static recordDirectives(
+    this: void,
     linker: TgpuLinker,
     record: DeclarationRecord,
   ): readonly Readonly<Directive>[] {
