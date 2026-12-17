@@ -98,8 +98,7 @@ function rectangleCutoutDist(position: d.v2f) {
 
 function getMainSceneDist(position: d.v3f) {
   'use gpu';
-  const groundThickness = GroundParams.groundThickness;
-  const groundRoundness = GroundParams.groundRoundness;
+  const { groundThickness, groundRoundness } = GroundParams;
 
   return sdf.opUnion(
     sdf.sdPlane(position, d.vec3f(0, 1, 0), 0.06),
@@ -125,9 +124,7 @@ function sdInflatedPolyline2D(p: d.v2f) {
     clampedUV,
     0,
   );
-  const segUnsigned = sampledColor.x;
-  const progress = sampledColor.y;
-  const normal = sampledColor.zw;
+  const { x: segUnsigned, y: progress, zw: normal } = sampledColor;
 
   return LineInfo({
     t: progress,
@@ -138,8 +135,7 @@ function sdInflatedPolyline2D(p: d.v2f) {
 
 function cap3D(position: d.v3f) {
   'use gpu';
-  const secondLastPoint = layout.$.endCap.xy;
-  const lastPoint = layout.$.endCap.zw;
+  const { xy: secondLastPoint, zw: lastPoint } = layout.$.endCap;
 
   const angle = std.atan2(lastPoint.y - secondLastPoint.y, lastPoint.x - secondLastPoint.x);
   const rot = d.mat2x2f(std.cos(angle), -std.sin(angle), std.sin(angle), std.cos(angle));

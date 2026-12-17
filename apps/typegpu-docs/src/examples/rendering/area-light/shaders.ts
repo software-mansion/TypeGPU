@@ -188,9 +188,7 @@ export const mainFragment = tgpu.fragmentFn({
   out: d.vec4f,
 })(({ worldPos, normal, albedo, material }) => {
   'use gpu';
-  const roughness = material.x;
-  const metallic = material.y;
-  const wetness = material.z;
+  const { x: roughness, y: metallic, z: wetness } = material;
 
   const surfaceNormal = std.normalize(normal);
   const viewDir = std.normalize(sceneLayout.$.camera.position.xyz - worldPos);

@@ -112,9 +112,7 @@ export class IcosphereGenerator {
       in: { gid: d.builtin.globalInvocationId },
       workgroupSize: [WORKGROUP_SIZE, 1, 1],
     })((input) => {
-      const prevVertices = generatorLayout.$.prevVertices;
-      const nextVertices = generatorLayout.$.nextVertices;
-      const smoothFlag = generatorLayout.$.smoothFlag;
+      const { prevVertices, nextVertices, smoothFlag } = generatorLayout.$;
 
       const triangleCount = d.u32(prevVertices.length / 3);
       const triangleIndex = input.gid.x + input.gid.y * MAX_DISPATCH;
