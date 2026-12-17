@@ -1,6 +1,8 @@
 import type { BindingAttributeNode } from '../../wgsir/index.ts';
-import type { TgpuLayoutEntry } from '../../tgpuBindGroupLayout.ts';
+import type { TgpuBindGroup, TgpuLayoutEntry } from '../../tgpuBindGroupLayout.ts';
 import type { ShaderStage } from '../../types.ts';
+import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
+import type { BindingTable } from './bindingTable.ts';
 import { ALL_STAGES } from './bindingVisibility.ts';
 import { Probe } from './probe.ts';
 
@@ -8,6 +10,16 @@ export interface FixedBindingConfig {
   readonly attribute: BindingAttributeNode;
   layoutEntry: TgpuLayoutEntry;
   resource: object;
+  /**
+   * Builds the catch-all bind group of a table, from the automatic bindings that `include`
+   * accepts. Every automatic binding carries the same function (`fixedDecl.ts`), so that only code
+   * with fixed resources depends on bind group layouts.
+   */
+  readonly catchall: (
+    table: BindingTable,
+    root: ExperimentalTgpuRoot | undefined,
+    include: (binding: FixedBindingConfig) => boolean,
+  ) => TgpuBindGroup;
 }
 
 export interface BindingUse {

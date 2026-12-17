@@ -1,13 +1,7 @@
 import { getName } from '../../shared/meta.ts';
-import {
-  bindGroupLayout,
-  type TgpuBindGroup,
-  TgpuBindGroupImpl,
-  type TgpuBindGroupLayout,
-  type TgpuLayoutEntry,
-} from '../../tgpuBindGroupLayout.ts';
+import type { TgpuBindGroup, TgpuBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
-import { type BindingUse, type FixedBindingConfig, layoutEntryForUses } from './bindingUse.ts';
+import type { BindingUse, FixedBindingConfig } from './bindingUse.ts';
 
 /** The key of the catch-all group (the automatic bindings) in a {@link BindingTable} */
 export const catchallGroup: unique symbol = Symbol('catchall');
@@ -204,28 +198,7 @@ export function catchallOf(
   include: (binding: FixedBindingConfig) => boolean = () => true,
 ): [number, TgpuBindGroup] | undefined {
   const idx = table.groups.get(catchallGroup);
-  if (idx === undefined) {
-    return undefined;
-  }
-  const entries: Record<string, TgpuLayoutEntry | null> = {};
-  // oxlint-disable-next-line typescript/no-explicit-any -- it's fine
-  const resources: Record<string, any> = {};
-  let skipped: string[] = [];
-  for (const [binding, i] of table.fixed) {
-    if (!include(binding)) {
-      skipped.push(String(i));
-      continue;
-    }
-    // The bindings in between keep their numbers free
-    for (const key of skipped) entries[key] = null;
-    skipped = [];
-    entries[String(i)] = layoutEntryForUses(binding, table.uses);
-    resources[String(i)] = binding.resource;
-  }
-  const layout = bindGroupLayout(entries);
-  return [
-    idx,
-    // The root is undefined only without one, where the group is never unwrapped
-    new TgpuBindGroupImpl(root as ExperimentalTgpuRoot, layout, resources),
-  ];
+  // A table has a catch-all group only when it has automatic bindings
+  const first = table.fixed.keys().next().value;
+  return idx === undefined || !first ? undefined : [idx, first.catchall(table, root, include)];
 }

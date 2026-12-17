@@ -1,4 +1,5 @@
-import { resourceNode, laidOutDecl, fixedDecl } from '../../tgsl/gen/resources.ts';
+import { resourceNode } from '../../tgsl/gen/resources.ts';
+import { fixedDecl } from '../../tgsl/gen/fixedDecl.ts';
 import type { GlobalVarDecl } from '../../wgsir/index.ts';
 import {
   isWgslStorageTexture,
@@ -31,7 +32,6 @@ import {
   $soul,
 } from '../../shared/symbols.ts';
 import type { Default, TypedArray, UnionToIntersection } from '../../shared/utilityTypes.ts';
-import type { LayoutMembership } from '../../tgpuBindGroupLayout.ts';
 import { type ResolutionCtx, runtimeOnly, type SelfResolvable } from '../../types.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import { valueProxyHandler } from '../valueProxyUtils.ts';
@@ -290,16 +290,7 @@ export function INTERNAL_restoreTextureView(
     : new TgpuFixedTextureViewImpl({ ...soul, schema });
 }
 
-export function isTexture(value: unknown): value is TgpuTexture {
-  return (value as TgpuTexture)?.resourceType === 'texture' && !!(value as TgpuTexture)[$internal];
-}
-
-export function isTextureView(value: unknown): value is TgpuTextureView {
-  return (
-    (value as TgpuTextureView)?.resourceType === 'texture-view' &&
-    !!(value as TgpuTextureView)[$internal]
-  );
-}
+export { isTexture, isTextureView } from './typeGuards.ts';
 
 /**
  * Overrides a texture's flags without checking who owns it, so a texture restored from a
@@ -839,71 +830,6 @@ class TgpuFixedTextureViewImpl<T extends WgslTexture | WgslStorageTexture>
       this.schema,
       getName(this),
     );
-  }
-}
-
-export class TgpuLaidOutTextureViewImpl<T extends WgslTexture | WgslStorageTexture>
-  implements TgpuTextureView<T>, SelfResolvable
-{
-  /** Type-token, not available at runtime */
-  declare readonly [$repr]: Infer<T>;
-  readonly [$internal] = { unwrap: undefined };
-  readonly resourceType = 'texture-view' as const;
-  readonly #membership: LayoutMembership;
-  readonly schema: T;
-
-  constructor(schema: T, membership: LayoutMembership) {
-    this.schema = schema;
-    this.#membership = membership;
-    setName(this, membership.key);
-  }
-
-  toString() {
-    return `textureView:${getName(this) ?? '<unnamed>'}`;
-  }
-
-  [$resolve](ctx: ResolutionCtx): GlobalVarDecl {
-    return laidOutDecl(ctx, this.#membership, 'handle', this.schema, getName(this));
-  }
-
-  // Created once, since shader code can access a view many times
-  #valueProxy: Infer<T> | undefined;
-
-  get [$gpuValueOf](): Infer<T> {
-    if (this.#valueProxy) {
-      return this.#valueProxy;
-    }
-    const read = () => resourceNode(this);
-    this.#valueProxy = new Proxy(
-      {
-        [$internal]: true,
-        get [$ownSnippet]() {
-          return read();
-        },
-        [$comptimeValueOf]: runtimeOnly,
-        [$resolve]: (ctx) => ctx.resolve(this),
-        toString: () => `${this.toString()}.$`,
-      },
-      valueProxyHandler,
-    ) as unknown as Infer<T>;
-    return this.#valueProxy;
-  }
-
-  get $(): Infer<T> {
-    if (inCodegenMode()) {
-      return this[$gpuValueOf];
-    }
-
-    throw new Error(
-      `Accessed view '${
-        getName(this) ?? '<unnamed>'
-      }' outside of codegen mode. Direct access to texture views values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead`,
-    );
-  }
-
-  $name(label: string): this {
-    setName(this, label);
-    return this;
   }
 }
 

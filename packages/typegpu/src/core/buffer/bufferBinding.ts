@@ -1,4 +1,5 @@
-import { resourceNode, fixedDecl } from '../../tgsl/gen/resources.ts';
+import { resourceNode } from '../../tgsl/gen/resources.ts';
+import { fixedDecl } from '../../tgsl/gen/fixedDecl.ts';
 import type { AnyWgslData, BaseData } from '../../data/wgslTypes.ts';
 import { IllegalBufferAccessError } from '../../errors.ts';
 import { isInsideTgpuFn } from '../../execMode.ts';
@@ -10,6 +11,7 @@ import { $getNameForward, $gpuValueOf, $internal, $repr, $soul } from '../../sha
 import { isUsableAsStorage, isUsableAsUniform } from '../../types.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
+import { isBufferBinding } from './typeGuards.ts';
 import { type BufferWriteOptions, type TgpuBuffer, type UniformFlag } from './buffer.ts';
 
 // ----------
@@ -79,29 +81,12 @@ export type TgpuBufferBinding<TData extends BaseData> =
   | TgpuReadonly<TData>
   | TgpuUniform<TData>;
 
-export function isBufferBinding<TData extends BaseData>(
-  value: unknown,
-): value is TgpuBufferBinding<TData> {
-  return value instanceof TgpuBufferBindingImpl;
-}
-
-export function isUniformBinding<TData extends BaseData>(
-  value: unknown,
-): value is TgpuUniform<TData> {
-  return isBufferBinding(value) && value.resourceType === 'uniform';
-}
-
-export function isMutableBinding<TData extends BaseData>(
-  value: unknown,
-): value is TgpuMutable<TData> {
-  return isBufferBinding(value) && value.resourceType === 'mutable';
-}
-
-export function isReadonlyBinding<TData extends BaseData>(
-  value: unknown,
-): value is TgpuReadonly<TData> {
-  return isBufferBinding(value) && value.resourceType === 'readonly';
-}
+export {
+  isBufferBinding,
+  isMutableBinding,
+  isReadonlyBinding,
+  isUniformBinding,
+} from './typeGuards.ts';
 
 // --------------
 // Implementation

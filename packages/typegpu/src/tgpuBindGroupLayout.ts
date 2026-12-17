@@ -1,26 +1,17 @@
 import { visibilityOf } from './core/resolve/bindingVisibility.ts';
 import { type TgpuBuffer, type UniformFlag } from './core/buffer/buffer.ts';
 import { isBuffer, isUsableAsStorage, isUsableAsUniform } from './types.ts';
-import {
-  isComparisonSampler,
-  isSampler,
-  type TgpuComparisonSampler,
-  TgpuLaidOutSamplerImpl,
-  type TgpuSampler,
-} from './core/sampler/sampler.ts';
+import type { TgpuComparisonSampler, TgpuSampler } from './core/sampler/sampler.ts';
+import { isComparisonSampler, isSampler } from './core/sampler/typeGuards.ts';
+import { TgpuLaidOutSamplerImpl } from './core/sampler/laidOutSampler.ts';
 import {
   comparisonSampler as wgslComparisonSampler,
   sampler as wgslSampler,
 } from './data/sampler.ts';
 import { TgpuExternalTextureImpl } from './core/texture/externalTexture.ts';
-import {
-  isTexture,
-  isTextureView,
-  type PropsForSchema,
-  TgpuLaidOutTextureViewImpl,
-  type TgpuTexture,
-  type TgpuTextureView,
-} from './core/texture/texture.ts';
+import type { PropsForSchema, TgpuTexture, TgpuTextureView } from './core/texture/texture.ts';
+import { isTexture, isTextureView } from './core/texture/typeGuards.ts';
+import { TgpuLaidOutTextureViewImpl } from './core/texture/laidOutTextureView.ts';
 import {
   isUsableAsSampled,
   NotSampledError,
@@ -50,15 +41,13 @@ import type { ResolvableObject, ShaderStage } from './types.ts';
 import type { Unwrapper } from './unwrapper.ts';
 import type { WgslComparisonSampler, WgslSampler } from './data/sampler.ts';
 import { TgpuLaidOutBufferImpl } from './core/buffer/laidOutBuffer.ts';
-import {
-  isMutableBinding,
-  isReadonlyBinding,
-  isUniformBinding,
-  type TgpuBufferBinding,
-  type TgpuMutable,
-  type TgpuReadonly,
-  type TgpuUniform,
+import type {
+  TgpuBufferBinding,
+  TgpuMutable,
+  TgpuReadonly,
+  TgpuUniform,
 } from './core/buffer/bufferBinding.ts';
+import { isMutableBinding, isReadonlyBinding, isUniformBinding } from './core/buffer/typeGuards.ts';
 
 // ----------
 // Public API

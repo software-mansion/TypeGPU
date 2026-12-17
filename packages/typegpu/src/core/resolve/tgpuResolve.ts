@@ -10,11 +10,12 @@ import type { SelfResolvable } from '../../types.ts';
 import type { Target } from '../../wgsir/flatten/shared.ts';
 import { isBuffer, type ResolvableObject, type Wgsl } from '../../types.ts';
 import type { WgslEnableExtension } from '../../wgslExtensions.ts';
-import { isBufferBinding } from '../buffer/bufferBinding.ts';
+import { isBufferBinding } from '../buffer/typeGuards.ts';
 import { isPipeline } from '../pipeline/typeGuards.ts';
 import type { Configurable, ExperimentalTgpuRoot } from '../root/rootTypes.ts';
-import { isComparisonSampler, isSampler } from '../sampler/sampler.ts';
-import { isTexture, isTextureView, type TgpuTextureViewSoul } from '../texture/texture.ts';
+import { isComparisonSampler, isSampler } from '../sampler/typeGuards.ts';
+import type { TgpuTextureViewSoul } from '../texture/texture.ts';
+import { isTexture, isTextureView } from '../texture/typeGuards.ts';
 
 export interface TgpuResolveOptions {
   /**

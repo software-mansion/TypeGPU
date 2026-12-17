@@ -2,14 +2,10 @@ import { constructKnown } from './construct.ts';
 import { WgslTypeError } from '../../errors.ts';
 import * as ir from '../../wgsir/index.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
-import type {
-  LayoutMembership,
-  TgpuBindGroupLayout,
-  TgpuLayoutEntry,
-} from '../../tgpuBindGroupLayout.ts';
+import type { LayoutMembership, TgpuBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
 import type { ResolutionCtx } from '../../types.ts';
 import { getResolutionCtx } from '../../execMode.ts';
-import { bindingUseProbe, layoutUseProbe } from '../../core/resolve/effects.ts';
+import { layoutUseProbe } from '../../core/resolve/effects.ts';
 
 // Bind group and binding numbers are per module (decision 7). A declaration holds `@group` and
 // `@binding` attribute nodes without an index, and `Module.bindings` maps those nodes to numbers:
@@ -18,7 +14,7 @@ import { bindingUseProbe, layoutUseProbe } from '../../core/resolve/effects.ts';
 //   its `@binding` carries the entry's index, which belongs to the layout, not to a module;
 // - a fixed resource (catch-all group) gets one shared `@group` node (`catchallGroup`) and its own
 //   `@binding` node without an index, numbered from `bindingUseProbe` when the module is
-//   assembled.
+//   assembled (`fixedDecl.ts`).
 
 const layoutGroups = new WeakMap<TgpuBindGroupLayout, ir.GroupAttributeNode>();
 
@@ -53,22 +49,6 @@ export function laidOutDecl(
   return resourceDecl(ctx, usage, dataType, nameHint, [groupOf(layout), [ir.bindingKind, idx]]);
 }
 
-export function fixedDecl(
-  ctx: ResolutionCtx,
-  resource: object,
-  layoutEntry: TgpuLayoutEntry,
-  usage: BufferUsage | 'handle',
-  dataType: BaseData,
-  nameHint: string | undefined,
-): ir.GlobalVarDecl {
-  const attribute: ir.BindingAttributeNode = [ir.bindingKind, undefined];
-  ctx.report(bindingUseProbe, {
-    binding: { layoutEntry, resource, attribute },
-    entryStage: 'none',
-  });
-  return resourceDecl(ctx, usage, dataType, nameHint, [catchallGroup, attribute]);
-}
-
 /** A byte buffer must be a whole storage, uniform or workgroup variable. */
 export function variableType(
   ctx: ResolutionCtx,
@@ -91,7 +71,7 @@ export function variableType(
   return type;
 }
 
-function resourceDecl(
+export function resourceDecl(
   ctx: ResolutionCtx,
   usage: BufferUsage | 'handle',
   dataType: BaseData,

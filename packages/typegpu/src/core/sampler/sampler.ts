@@ -1,11 +1,11 @@
-import { resourceNode, fixedDecl, laidOutDecl } from '../../tgsl/gen/resources.ts';
+import { resourceNode } from '../../tgsl/gen/resources.ts';
+import { fixedDecl } from '../../tgsl/gen/fixedDecl.ts';
 import type { WgslComparisonSamplerProps, WgslSamplerProps } from '../../data/sampler.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
 import { getName, setName } from '../../shared/meta.ts';
 import type { Infer, InferGPU } from '../../shared/repr.ts';
 import type { TgpuDeviceOwningSoul } from '../../shared/soul.ts';
-import { $gpuValueOf, $internal, $repr, $resolve, $soul } from '../../shared/symbols.ts';
-import type { LayoutMembership } from '../../tgpuBindGroupLayout.ts';
+import { $gpuValueOf, $internal, $repr, $soul } from '../../shared/symbols.ts';
 import {
   comparisonSampler as wgslComparisonSampler,
   sampler as wgslSampler,
@@ -14,10 +14,9 @@ import {
 } from '../../data/sampler.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
-import type { SelfResolvable } from '../../types.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 
-interface SamplerInternals {
+export interface SamplerInternals {
   readonly root?: ExperimentalTgpuRoot;
   readonly materialize?: (() => GPUSampler) | undefined;
 }
@@ -81,70 +80,11 @@ export function INTERNAL_createComparisonSampler(
   ) as TgpuFixedComparisonSampler;
 }
 
-export function isSampler(resource: unknown): resource is TgpuSampler {
-  const maybe = resource as TgpuSampler | undefined;
-  return maybe?.resourceType === 'sampler' && !!maybe[$internal];
-}
-
-export function isComparisonSampler(resource: unknown): resource is TgpuComparisonSampler {
-  const maybe = resource as TgpuComparisonSampler | undefined;
-  return maybe?.resourceType === 'sampler-comparison' && !!maybe[$internal];
-}
+export { isComparisonSampler, isSampler } from './typeGuards.ts';
 
 // --------------
 // Implementation
 // --------------
-
-export class TgpuLaidOutSamplerImpl<
-  T extends WgslSampler | WgslComparisonSampler,
-> implements SelfResolvable {
-  declare readonly [$repr]: Infer<T>;
-  readonly [$internal]: SamplerInternals = { materialize: undefined };
-  readonly resourceType: T extends WgslComparisonSampler ? 'sampler-comparison' : 'sampler';
-  readonly schema: T;
-  readonly #membership: LayoutMembership;
-
-  // prototype properties
-  declare [$resolve]: SelfResolvable[typeof $resolve];
-  declare $: InferGPU<WgslSampler>;
-  declare readonly [$gpuValueOf]: InferGPU<WgslSampler>;
-
-  static {
-    makeDereferenceable(
-      makeResolvable(TgpuLaidOutSamplerImpl.prototype, {
-        asString() {
-          return `${this.resourceType}:${getName(this) ?? '<unnamed>'}`;
-        },
-        resolve(ctx) {
-          return laidOutDecl(ctx, this.#membership, 'handle', this.schema, getName(this));
-        },
-      }),
-      {
-        codegenMode: {
-          getBaseSnippet() {
-            return resourceNode(this);
-          },
-        },
-        normalMode: {
-          get() {
-            throw new Error(
-              'Direct access to sampler values is possible only as part of a compute dispatch or draw call.',
-            );
-          },
-        },
-      },
-    );
-  }
-
-  constructor(schema: T, membership: LayoutMembership) {
-    this.schema = schema;
-    this.#membership = membership;
-    this.resourceType = (
-      schema.type === 'sampler_comparison' ? 'sampler-comparison' : 'sampler'
-    ) as T extends WgslComparisonSampler ? 'sampler-comparison' : 'sampler';
-    setName(this, membership.key);
-  }
-}
 
 class TgpuFixedSamplerImpl<T extends WgslSampler | WgslComparisonSampler> implements TgpuNamable {
   declare readonly [$repr]: Infer<T>;
