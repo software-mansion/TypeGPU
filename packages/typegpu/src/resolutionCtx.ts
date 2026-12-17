@@ -410,7 +410,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     if (hasTinyestMetadata(item)) {
       // Resolving a function directly means calling it with no arguments
       const fn = item as (...args: never[]) => unknown;
-      return this.#memoized(this.#memo, fn, () =>
+      return this.#memoized(this.#memo.items, fn, () =>
         this.resolve(this.shelllessRepo.get(this, fn, undefined)),
       );
     }
