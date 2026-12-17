@@ -2,7 +2,8 @@ import type * as tinyest from 'tinyest';
 import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
-import { convertNode } from '../../core/function/callArguments.ts';
+import { convertNode, knownValue } from '../../core/function/callArguments.ts';
+import { isComptimeFn } from '../../core/function/comptime.ts';
 import type { AnyFn } from '../../core/function/fnTypes.ts';
 import { isGenericFn } from '../../core/function/tgpuFn.ts';
 import { constant } from '../../core/constant/tgpuConstant.ts';
@@ -11,17 +12,18 @@ import { _ref } from '../../data/ref.ts';
 import { ResolutionError, WgslTypeError } from '../../errors.ts';
 import { getName } from '../../shared/meta.ts';
 import {
+  $comptimeValueOf,
   $gpuCallable,
   $gpuCallableStrictSignature,
   isMarkedInternal,
 } from '../../shared/symbols.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
-import { isGPUCallable, type ResolutionCtx } from '../../types.ts';
+import { isGPUCallable, type ResolutionCtx, runtimeOnly } from '../../types.ts';
 import { BoundOperator } from '../accessProp.ts';
 import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
 import { MUTATED } from './facts.ts';
 import type { Generator } from './generator.ts';
-import { isBox, type Value } from './value.ts';
+import { box, isBox, type Value } from './value.ts';
 import { callShellless } from './functions.ts';
 import { constructKnown } from './construct.ts';
 import { arrayLiteral, isArrayExpression } from './expressions.ts';
@@ -61,6 +63,9 @@ function markMutated(g: Generator, node: tinyest.Expression | undefined): void {
  */
 function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value[] {
   const argNodes = node[2];
+  if (isComptimeFn(callee)) {
+    return g.ordered(argNodes, (arg) => comptimeArgument(g, arg));
+  }
   const strict = isGPUCallable(callee) ? callee[$gpuCallableStrictSignature] : undefined;
   if (!strict) {
     return g.ordered(argNodes, (arg) => g.expression(arg));
@@ -94,6 +99,45 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
       ctx.expectedType = prev;
     }
   });
+}
+
+/**
+ * An argument of a comptime function. An array literal whose elements are all known at
+ * generation time is passed as a plain JavaScript array, nested ones too, and never becomes a
+ * shader array: its elements need no common type. A runtime-known argument is replaced by its
+ * source text, which the comptime function rejects.
+ */
+function comptimeArgument(g: Generator, node: tinyest.Expression): Value {
+  const value = isArrayExpression(node) ? knownArray(g, node) : g.expression(node);
+  return value !== undefined && knownValue(value) !== undefined
+    ? value
+    : box(new RuntimeArgument(node));
+}
+
+function knownArray(g: Generator, node: tinyest.ArrayExpression): Value | undefined {
+  const known: unknown[] = [];
+  for (const element of node[1]) {
+    const k = knownValue(comptimeArgument(g, element));
+    if (k === undefined) {
+      return undefined;
+    }
+    known.push(k.value);
+  }
+  return box(known);
+}
+
+/** A runtime-known argument of a comptime function, described by its source text */
+class RuntimeArgument {
+  readonly [$comptimeValueOf] = runtimeOnly;
+  readonly #node: tinyest.Expression;
+
+  constructor(node: tinyest.Expression) {
+    this.#node = node;
+  }
+
+  toString(): string {
+    return stringifyNode(this.#node);
+  }
 }
 
 /**
