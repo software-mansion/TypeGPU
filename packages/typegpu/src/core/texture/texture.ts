@@ -1,3 +1,5 @@
+import { resourceNode, laidOutDecl, fixedDecl } from '../../tgsl/gen/resources.ts';
+import type { GlobalVarDecl } from '../../wgsir/index.ts';
 import {
   isWgslStorageTexture,
   textureDescriptorToSchema,
@@ -8,7 +10,6 @@ import {
 } from '../../data/texture.ts';
 import { inCodegenMode } from '../../execMode.ts';
 import type { StorageFlag } from '../../extension.ts';
-import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
 import type { F32 } from '../../data/wgslTypes.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
 import { getName, setName } from '../../shared/meta.ts';
@@ -790,12 +791,12 @@ class TgpuFixedTextureViewImpl<T extends WgslTexture | WgslStorageTexture>
     if (this.#valueProxy) {
       return this.#valueProxy;
     }
-    const schema = this.schema;
+    const read = () => resourceNode(this);
     this.#valueProxy = new Proxy(
       {
         [$internal]: true,
         get [$ownSnippet]() {
-          return snip(this, schema, /* origin */ 'handle', false);
+          return read();
         },
         [$comptimeValueOf]: runtimeOnly,
         [$resolve]: (ctx) => ctx.resolve(this),
@@ -824,28 +825,20 @@ class TgpuFixedTextureViewImpl<T extends WgslTexture | WgslStorageTexture>
     return `textureView:${getName(this) ?? '<unnamed>'}`;
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-    const { group, binding } = ctx.allocateFixedEntry(
+  [$resolve](ctx: ResolutionCtx): GlobalVarDecl {
+    return fixedDecl(
+      ctx,
+      this,
       isWgslStorageTexture(this.schema)
-        ? {
-            storageTexture: this.schema,
-          }
+        ? { storageTexture: this.schema }
         : {
             texture: this.schema,
             sampleType: this[$soul].descriptor?.sampleType ?? this.schema.bindingSampleType[0],
           },
-      this,
+      'handle',
+      this.schema,
+      getName(this),
     );
-
-    return ctx.gen.declareGlobalVar({
-      group,
-      binding,
-      id,
-      dataType: this.schema,
-      scope: 'handle',
-      init: undefined,
-    });
   }
 }
 
@@ -869,18 +862,8 @@ export class TgpuLaidOutTextureViewImpl<T extends WgslTexture | WgslStorageTextu
     return `textureView:${getName(this) ?? '<unnamed>'}`;
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-    const group = ctx.allocateLayoutEntry(this.#membership.layout);
-
-    return ctx.gen.declareGlobalVar({
-      group,
-      binding: this.#membership.idx,
-      id,
-      dataType: this.schema,
-      scope: 'handle',
-      init: undefined,
-    });
+  [$resolve](ctx: ResolutionCtx): GlobalVarDecl {
+    return laidOutDecl(ctx, this.#membership, 'handle', this.schema, getName(this));
   }
 
   // Created once, since shader code can access a view many times
@@ -890,12 +873,12 @@ export class TgpuLaidOutTextureViewImpl<T extends WgslTexture | WgslStorageTextu
     if (this.#valueProxy) {
       return this.#valueProxy;
     }
-    const schema = this.schema;
+    const read = () => resourceNode(this);
     this.#valueProxy = new Proxy(
       {
         [$internal]: true,
         get [$ownSnippet]() {
-          return snip(this, schema, /* origin */ 'handle', false);
+          return read();
         },
         [$comptimeValueOf]: runtimeOnly,
         [$resolve]: (ctx) => ctx.resolve(this),
