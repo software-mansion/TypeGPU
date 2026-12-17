@@ -4,9 +4,9 @@
  * - **WGSL rules** answer "what type does WGSL give this expression, or is it ill-typed". They
  *   only apply WGSL's feasible automatic conversions (from abstract types). A `SignatureError`
  *   means WGSL rejects the expression. The parser and the validator use only these:
- *   `typesEqual`, `conversion(src, dest, false)`, `concretize`, `isConstructible`, `constantInt`,
- *   `evaluationStage`, `unarySignature`, `binarySignature`, `constructorSignature`, and the access
- *   and pointer queries.
+ *   `typesEqual`, `autoConversion` (or `conversion(src, dest, false)`), `concretize`,
+ *   `isConstructible`, `constantInt`, `evaluationStage`, `unarySignature`, `binarySignature`,
+ *   `constructorSignature`, and the access and pointer queries.
  * - **TypeGPU calls** answer "which conversions does TypeGPU insert to make this call
  *   well-typed": scalar casts the user didn't write, taking a reference, reading an implicit
  *   pointer, casting one struct into another, splatting a shift amount. The generator uses these:
@@ -399,8 +399,12 @@ export function castTarget(dest: TypeNode): TypeNode {
 
 const ABSTRACT_SUFFIX = 'abstract';
 
-/** WGSL's feasible automatic conversions, with WGSL's conversion ranks. */
-function autoConversion(src: TypeNode, dest: TypeNode): number {
+/**
+ * WGSL's feasible automatic conversions: the packed conversion (`rank * 8 + action`, with WGSL's
+ * ranks) from `src` to `dest`, or `NO_CONVERSION`. The same as `conversion(src, dest, false)`,
+ * without pulling TypeGPU's conversions into a bundle.
+ */
+export function autoConversion(src: TypeNode, dest: TypeNode): number {
   if (src === dest) {
     return src === unknownType ? NO_CONVERSION : 0;
   }
@@ -819,7 +823,7 @@ export function binarySignature(
         throw new SignatureError('expected an integer');
       }
       const amount = isVector(l) ? vecOf(componentCount(l), u32) : u32;
-      if (conversion(rhs, amount, false) === NO_CONVERSION) {
+      if (autoConversion(rhs, amount) === NO_CONVERSION) {
         throw new SignatureError('expected an unsigned shift amount of the same shape');
       }
       return { argTypes: [l, amount], returnType: l };
@@ -955,7 +959,7 @@ export function constructorSignature(target: TypeNode, args: readonly TypeNode[]
       throw new SignatureError(`expected ${members.length} arguments`);
     }
     const argTypes = members.map((member, i) => {
-      if (conversion(args[i] as TypeNode, member[1], false) === NO_CONVERSION) {
+      if (autoConversion(args[i] as TypeNode, member[1]) === NO_CONVERSION) {
         throw new SignatureError(`argument ${i} doesn't convert to member '${member[0]}'`);
       }
       return member[1];
@@ -973,7 +977,7 @@ export function constructorSignature(target: TypeNode, args: readonly TypeNode[]
     throw new SignatureError('the arguments must match the element count');
   }
   for (const arg of args) {
-    if (conversion(arg, element, false) === NO_CONVERSION) {
+    if (autoConversion(arg, element) === NO_CONVERSION) {
       throw new SignatureError('every argument must convert to the element type');
     }
   }

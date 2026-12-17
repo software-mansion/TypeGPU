@@ -289,8 +289,27 @@ const categories: Record<string, Category> = {
 const OPTIONAL = 'opqi';
 
 const unaryOps = new Set(['-', '!', '~', '*', '&']);
-const binaryOps = new Set('+ - * / % == != < <= > >= && || & | ^ << >>'.split(' '));
-const assignOps = new Set('= += -= *= /= %= &= |= ^= <<= >>='.split(' '));
+const binaryOps = new Set([
+  '+',
+  '-',
+  '*',
+  '/',
+  '%',
+  '==',
+  '!=',
+  '<',
+  '<=',
+  '>',
+  '>=',
+  '&&',
+  '||',
+  '&',
+  '|',
+  '^',
+  '<<',
+  '>>',
+]);
+const assignOps = new Set(['=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>=']);
 const addressSpaces = new Set([
   'private',
   'workgroup',
@@ -324,11 +343,14 @@ const attributedKinds = new Set([
   ir.whileKind,
 ]);
 
-/** Largest finite magnitudes after rounding to nearest (values from there on overflow). */
-const F32_LIMIT = 2 ** 128 * (1 - 2 ** -25);
+/**
+ * Magnitudes that round to infinity: 2^128 * (1 - 2^-25) for f32, 2^16 * (1 - 2^-12) for f16.
+ * Literals rather than expressions, so bundlers can drop them.
+ */
+const F32_LIMIT = 3.4028235677973366e38;
 const F16_LIMIT = 65520;
-const I64_MIN = -(2n ** 63n);
-const I64_MAX = 2n ** 63n - 1n;
+const I64_MIN = -9223372036854775808n;
+const I64_MAX = 9223372036854775807n;
 
 function isNodeLike(value: unknown): value is IRNode {
   return (
@@ -811,22 +833,14 @@ function newContext(fn: ir.FnDecl | undefined): Context {
   };
 }
 
-const moduleScope = newContext(undefined);
+const moduleScope = /* @__PURE__ */ newContext(undefined);
 
-const scalarNames: Record<number, string> = {
-  [ir.abstractInt]: 'AbstractInt',
-  [ir.abstractFloat]: 'AbstractFloat',
-  [ir.f32]: 'f32',
-  [ir.i32]: 'i32',
-  [ir.u32]: 'u32',
-  [ir.f16]: 'f16',
-  [ir.bool]: 'bool',
-  [ir.voidType]: 'void',
-};
+/** Names of the bare-number types, from `abstractInt` to `voidType`. */
+const scalarNames = ['AbstractInt', 'AbstractFloat', 'f32', 'i32', 'u32', 'f16', 'bool', 'void'];
 
 /** A short spelling of a type for error messages. */
 function show(t: ir.TypeNode): string {
-  if (typeof t === 'number') return scalarNames[t] ?? `kind ${t}`;
+  if (typeof t === 'number') return scalarNames[t - ir.abstractInt] ?? `kind ${t}`;
   if (typing.isVector(t)) return `vec${typing.componentCount(t)}<${show(t[1])}>`;
   if (typing.isMatrix(t)) {
     return `mat${typing.matrixColumns(t)}x${typing.matrixRows(t)}<${show(t[1])}>`;
@@ -881,7 +895,7 @@ function expectType(path: string, actual: ir.TypeNode, expected: ir.TypeNode): v
 }
 
 function expectConverts(path: string, from: ir.TypeNode, to: ir.TypeNode, what: string): void {
-  if (typing.conversion(from, to, false) === typing.NO_CONVERSION) {
+  if (typing.autoConversion(from, to) === typing.NO_CONVERSION) {
     fail(path, `${what} of type ${show(from)} doesn't convert to ${show(to)}`);
   }
 }
