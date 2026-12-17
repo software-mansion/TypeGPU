@@ -24,7 +24,7 @@ import {
   numberOnTable,
 } from './bindingTable.ts';
 import { bindingUseProbe, type FixedBindingConfig } from './bindingUse.ts';
-import { renderRaw } from './externals.ts';
+import { resolveRaw } from './externals.ts';
 import { rawSource } from './rawSource.ts';
 import {
   type Captured,
@@ -295,7 +295,11 @@ class LinkerImpl implements TgpuLinker {
     for (const name of literal) capture.taken.add(name);
 
     try {
-      const linkRequest = new LinkRequest(capture, this.#logGeneratorFor(root ?? this.#root));
+      const linkRequest = new LinkRequest(
+        capture,
+        this.#logGeneratorFor(root ?? this.#root),
+        source?.locals,
+      );
       const ctx = new ResolutionCtxImpl({
         names: this.#options.names,
         minify: false,
@@ -311,8 +315,6 @@ class LinkerImpl implements TgpuLinker {
       const requestItem: SelfResolvable = {
         [$internal]: true,
         [$resolve](c): ResolvedSnippet {
-          // An item may also be used inside the template under a local binding.
-          if (source) for (const name of source.locals) c.reserveIdentifier(name, 'global');
           for (const item of items) {
             const { frame } = linkRequest.capture(item, () => {
               // Support for: describe([layout])
@@ -325,7 +327,7 @@ class LinkerImpl implements TgpuLinker {
             frames.set(item, frame);
           }
           if (request && source) {
-            const { frame, value } = linkRequest.capture(request, () => renderRaw(c, source));
+            const { frame, value } = linkRequest.capture(request, () => resolveRaw(c, source));
             template = { frame, text: value.body };
           }
           return snip('', Void, /* origin */ 'runtime');

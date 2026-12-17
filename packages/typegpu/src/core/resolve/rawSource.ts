@@ -26,6 +26,21 @@ export const rawDeclaration = Symbol('rawDeclaration');
 type RawToken = Token & { scope?: ExternalMap | undefined };
 type Inline = { [rawSnippet]?: () => { source: string; externals: ExternalMap } };
 
+const enumAttributes = ['builtin', 'interpolate', 'diagnostic'];
+
+/** Reading a raw fragment must not invoke an external getter. */
+export function externalValue(map: ExternalMap, key: string): unknown {
+  return Object.getOwnPropertyDescriptor(map, key)?.value;
+}
+
+export function checkAlias(map: ExternalMap, key: string, value: unknown) {
+  if (Object.hasOwn(map, key) && map[key] !== value) {
+    throw new Error(
+      `Key '${key}' appears in externals despite already being used for argument/return type. Please rename this external.`,
+    );
+  }
+}
+
 /** A snippet can supply a parameter list, or even the opening brace. Its own
  * externals retain their scope. Ordinary body snippets stay opaque references. */
 function functionTokens(code: string, externals: ExternalMap) {
@@ -36,7 +51,7 @@ function functionTokens(code: string, externals: ExternalMap) {
   function append(text: string, scope?: ExternalMap) {
     let pos = 0;
     for (const token of tokenize(text, () => {
-      splitComment = inHeader;
+      splitComment ||= inHeader;
     })) {
       if (token.text === '{') inHeader = false;
       if (
@@ -45,10 +60,7 @@ function functionTokens(code: string, externals: ExternalMap) {
         tokens.at(-1)?.text !== '.' &&
         tokens.at(-1)?.text !== '@'
       ) {
-        const value: Inline | undefined = Object.getOwnPropertyDescriptor(
-          scope ?? externals,
-          token.text,
-        )?.value;
+        const value = externalValue(scope ?? externals, token.text) as Inline | undefined;
         const snippet = value?.[rawSnippet]?.();
         if (snippet) {
           source += text.slice(pos, token.start);
@@ -89,18 +101,13 @@ function aliases(header: ReturnType<typeof readHeader>, shell: RawShell, explici
         i += 4;
       } else return;
     }
-    const name = type[i]?.text;
-    if (!name || type[i]?.kind !== 'ident' || type[i + 1]?.text === '.' || !isWgslStruct(schema))
-      return;
-    const scope = type[i]?.scope ?? explicit;
+    const token = type[i];
+    if (token?.kind !== 'ident' || type[i + 1]?.text === '.' || !isWgslStruct(schema)) return;
+    const name = token.text;
     if (name in auto && auto[name] !== schema) {
       throw new Error(`Key '${name}' refers to different structs in the same signature.`);
     }
-    if (Object.hasOwn(scope, name) && scope[name] !== schema) {
-      throw new Error(
-        `Key '${name}' appears in externals despite already being used for argument/return type. Please rename this external.`,
-      );
-    }
+    checkAlias(token.scope ?? explicit, name, schema);
     auto[name] = schema;
   }
   header.args.forEach((arg, i) => bind(arg.type, shell.argTypes[i]));
@@ -170,7 +177,9 @@ export function rawSource(
   const dependencies: Token[] = [];
   if (signature) {
     signature.args = signature.args.filter(({ identifier, type }) => {
-      const value = Object.getOwnPropertyDescriptor(externals, identifier.text)?.value;
+      const value = externalValue((identifier as RawToken).scope ?? externals, identifier.text) as
+        | { [rawDeclaration]?: unknown }
+        | undefined;
       if (type.length || !value?.[rawDeclaration]) return true;
       dependencies.push(identifier);
       return false;
@@ -185,7 +194,7 @@ export function rawSource(
     const map =
       first.scope && Object.hasOwn(first.scope, name)
         ? first.scope
-        : Object.hasOwn(automatic, name)
+        : name in automatic
           ? automatic
           : (first.scope ?? externals);
     if (
@@ -211,10 +220,7 @@ export function rawSource(
   }
 
   function compact(list: RawToken[]): Parts {
-    if (
-      list[0]?.text === '@' &&
-      ['builtin', 'interpolate', 'diagnostic'].includes(list[1]?.text ?? '')
-    ) {
+    if (list[0]?.text === '@' && enumAttributes.includes(list[1]?.text ?? '')) {
       return list.map((t) => t.text);
     }
     const parts: Parts = [];
@@ -291,11 +297,7 @@ export function rawSource(
       shadowed = undefined;
       scopes.at(-1)?.add(local);
       local = undefined;
-    } else if (
-      prev === '@' &&
-      ['builtin', 'interpolate', 'diagnostic'].includes(word) &&
-      next === '('
-    ) {
+    } else if (prev === '@' && enumAttributes.includes(word) && next === '(') {
       // The arguments of these attributes are enumerants, not expressions.
       while (i < tokens.length && tokens[i]?.text !== ')') i++;
     } else if (token.kind === 'ident' && prev !== '.' && prev !== '@') {
@@ -358,5 +360,5 @@ export function rawSource(
       if (typeof part !== 'string' && declared.has(part.path[0] as string)) parts[j] = part.text;
     }
   }
-  return { language, header, parts, directives, declared, locals, used, automatic, free };
+  return { language, header, parts, directives, declared, locals, used, automatic, free, inline };
 }

@@ -14,7 +14,7 @@ import { isPipeline } from '../pipeline/typeGuards.ts';
 import type { Configurable, ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import { isComparisonSampler, isSampler } from '../sampler/sampler.ts';
 import { isTexture, isTextureView, type TgpuTextureViewSoul } from '../texture/texture.ts';
-import { reserveDeclaration, resolveRaw } from './externals.ts';
+import { prepareRaw, reserveDeclaration, resolveRaw } from './externals.ts';
 
 export interface TgpuResolveOptions {
   /**
@@ -207,7 +207,7 @@ function resolveFromTemplate(options: TgpuExtendedResolveOptions): ResolutionRes
   const resolutionObj: SelfResolvable = {
     [$internal]: true,
     [$resolve](ctx): ResolvedSnippet {
-      const { directives, body } = resolveRaw(ctx, template ?? '', externals);
+      const { directives, body } = resolveRaw(ctx, prepareRaw(ctx, template ?? '', externals));
       return snip(ctx.addTemplate(directives, body), Void, /* origin */ 'runtime');
     },
     toString: () => '<root>',

@@ -1,5 +1,12 @@
 import { isLooseData } from '../../data/dataTypes.ts';
-import { rawDeclaration, rawSource, type Parts, type RawShell } from './rawSource.ts';
+import {
+  checkAlias,
+  externalValue,
+  rawDeclaration,
+  rawSource,
+  type Parts,
+  type RawShell,
+} from './rawSource.ts';
 import { ResolvableString } from './resolvableString.ts';
 import { getName, hasTinyestMetadata, isNamable, setName } from '../../shared/meta.ts';
 import { logger } from '../../tgpuLogger.ts';
@@ -27,13 +34,10 @@ export function mergeFunctionExternals(fnExternals: FnExternals): ExternalMap {
   }
   // avoid calling any of the getters
   const result: ExternalMap = Object.defineProperties({}, Object.getOwnPropertyDescriptors(base));
-  for (const flatExternal of [fnExternals.args, fnExternals.out].filter((e) => e !== undefined)) {
+  for (const flatExternal of [fnExternals.args, fnExternals.out]) {
+    if (!flatExternal) continue;
     for (const [key, value] of Object.entries(flatExternal)) {
-      if (key in result && result[key] !== value) {
-        throw new Error(
-          `Key '${key}' appears in externals despite already being used for argument/return type. Please rename this external.`,
-        );
-      }
+      checkAlias(result, key, value);
       result[key] = value;
     }
   }
@@ -51,7 +55,26 @@ export function reserveDeclaration(ctx: ResolutionCtx, item: unknown) {
   );
 }
 
-export function resolveRaw(
+export function reserveRaw(ctx: ResolutionCtx, raw: ReturnType<typeof rawSource>) {
+  for (const name of raw.declared) ctx.reserveIdentifier(name, 'global');
+  // A later declare can have the same spelling as an earlier external. Only
+  // inspect actual holes, without invoking getters or changing resolution order.
+  function reserve(parts: Parts) {
+    for (const part of parts) {
+      if (typeof part === 'string') continue;
+      let value: unknown = part.externals;
+      for (const key of part.path) {
+        value = externalValue(value as ExternalMap, key);
+        if (!value || typeof value !== 'object' || isResolvable(value)) break;
+      }
+      reserveDeclaration(ctx, value);
+    }
+  }
+  if (raw.header) reserve(raw.header.prefix);
+  reserve(raw.parts);
+}
+
+export function prepareRaw(
   ctx: ResolutionCtx,
   code: string,
   externals: ExternalMap,
@@ -65,22 +88,12 @@ export function resolveRaw(
     shell || ctx.gen.languageKey !== 'glsl' ? 'wgsl' : 'glsl',
     inline,
   );
-  return renderRaw(ctx, raw, inline);
+  reserveRaw(ctx, raw);
+  return raw;
 }
 
-export function renderRaw(ctx: ResolutionCtx, raw: ReturnType<typeof rawSource>, inline = false) {
-  for (const name of raw.declared) ctx.reserveIdentifier(name, 'global');
-  // A later declare can have the same spelling as an earlier external. Only
-  // inspect actual holes, without invoking getters or changing resolution order.
-  for (const part of raw.parts) {
-    if (typeof part !== 'string') {
-      reserveDeclaration(
-        ctx,
-        Object.getOwnPropertyDescriptor(part.externals, part.path[0] as string)?.value,
-      );
-    }
-  }
-  let declared = raw.declared;
+export function resolveRaw(ctx: ResolutionCtx, raw: ReturnType<typeof rawSource>) {
+  const declared = new Set(raw.declared);
 
   const free: FreeName[] = [];
   const directives = raw.directives.join('');
@@ -106,17 +119,14 @@ export function renderRaw(ctx: ResolutionCtx, raw: ReturnType<typeof rawSource>,
           const resolved = ctx.resolve(value);
           if (value instanceof ResolvableString) raw.used.add(resolved.value);
           const names = declarationNames.get(resolved);
-          if (names?.size) {
-            if (declared === raw.declared) declared = new Set(declared);
-            for (const name of names) declared.add(name);
-          }
+          if (names) for (const name of names) declared.add(name);
           let start = 0;
           // The same cached snippet may be pasted into two signatures with
           // different type aliases. Never match a generated name in its text.
           for (const { offset, name } of snippetNames.get(resolved) ?? []) {
             if (part.shadowed?.has(name)) continue;
             raw.used.add(name);
-            if (inline) free.push({ offset: directives.length + result.length + offset, name });
+            if (raw.inline) free.push({ offset: directives.length + result.length + offset, name });
             const type = raw.automatic[name];
             if (type) {
               result += resolved.value.slice(start, offset) + ctx.resolve(type).value;

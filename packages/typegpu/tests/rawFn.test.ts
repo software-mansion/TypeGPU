@@ -631,6 +631,7 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
 fn make() -> Pair_1 {return Pair_1(2.0);}`);
   });
 
+  // The renamed shell fails the header check before the shared snippet is bound.
   it('binds constructors in shared snippets separately for each raw function', () => {
     const Pair = d.struct({ f: d.f32 }).$name('Pair');
     const Other = d.struct({ f: d.f32 }).$name('Pair');

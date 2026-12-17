@@ -204,6 +204,7 @@ function pushNew<T>(target: T[], values: Iterable<T>) {
  */
 export class LinkRequest implements LinkSession {
   readonly #state: CaptureState;
+  readonly #templateLocals: ReadonlySet<string> | undefined;
   readonly #frames: CaptureFrame[] = [];
   readonly #resolves = new Map<object, LinkedResolve[]>();
   readonly #lazies = new Map<TgpuLazy<unknown>, LinkedLazy[]>();
@@ -212,7 +213,12 @@ export class LinkRequest implements LinkSession {
   readonly logGenerator: LogGenerator;
   ctx: ResolutionCtxImpl | undefined;
 
-  constructor(state: CaptureState, logGenerator: LogGenerator) {
+  constructor(
+    state: CaptureState,
+    logGenerator: LogGenerator,
+    templateLocals?: ReadonlySet<string>,
+  ) {
+    this.#templateLocals = templateLocals;
     this.#state = state;
     this.logGenerator = logGenerator;
   }
@@ -222,7 +228,7 @@ export class LinkRequest implements LinkSession {
   }
 
   isTaken(name: string): boolean {
-    return this.#state.taken.has(name);
+    return this.#state.taken.has(name) || !!this.#templateLocals?.has(name);
   }
 
   nameToken(name: string, base: string): string {
@@ -628,7 +634,7 @@ export class LinkRequest implements LinkSession {
     const assigned = new Set<string>();
     let spelled: Set<string> | undefined;
     const isTaken = (name: string) =>
-      state.taken.has(name) ||
+      this.isTaken(name) ||
       prepared.literals.includes(name) ||
       assigned.has(name) ||
       others.some((request) =>

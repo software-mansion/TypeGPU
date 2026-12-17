@@ -509,10 +509,27 @@ describe('tgpu.linker: incremental linking', () => {
     expect(code).toBe('const x_1: u32 = 2u;\n\nconst x=1u;');
     expect(unstable_link([value, fixed]).code).toBe(code);
     validateWgsl(code);
-    const template = '\nfn f()->u32{return V+x;} D';
-    const resolved = tgpu.resolve({ template, externals: { V: value, D: fixed } });
-    expect(resolved).toContain('return x_1+x;');
+    const template = '\nfn f(x_1:u32)->u32{return V+x+x_1;} D';
+    const request = { template, externals: { V: value, D: fixed } };
+    const resolved = tgpu.resolve(request);
+    expect(resolved).toContain('return x_2+x+x_1;');
+    const linker = unstable_linker();
+    const host = linker.describe([value], request);
+    expect(linker.output(host.roots).code + host.tail).toBe(resolved);
     validateWgsl(resolved);
+  });
+
+  it('reserves names from nested raw declarations before generating their callers', () => {
+    const fixed = tgpu['~unstable'].declare('const x=1u;');
+    const wrapper = tgpu['~unstable'].declare('ns.D').$uses({ ns: { D: fixed } });
+    const fn = tgpu.fn([], d.u32)('W () {return x;}').$uses({ W: wrapper }).$name('x');
+    const code = tgpu.resolve([fn]);
+    expect(code).toContain('fn x_1() -> u32 {return x;}');
+    validateWgsl(code);
+    const value = tgpu.const(d.u32, 2).$name('x');
+    const together = tgpu.resolve([value, wrapper]);
+    expect(together).toContain('const x_1: u32 = 2u;');
+    validateWgsl(together);
   });
 
   it('commits template directives and literal names only on success', () => {

@@ -3,7 +3,12 @@ import { snip } from '../../data/snippet.ts';
 import { Void } from '../../data/wgslTypes.ts';
 import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
 import { rawDeclaration, rawSource } from '../resolve/rawSource.ts';
-import { type ExternalMap, renderRaw, declarationNames } from '../resolve/externals.ts';
+import {
+  type ExternalMap,
+  resolveRaw,
+  declarationNames,
+  reserveRaw,
+} from '../resolve/externals.ts';
 import type { InferGPU } from '../../data/index.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
@@ -46,8 +51,6 @@ export class TgpuDeclareImpl implements TgpuDeclare {
     this.#declaration = declaration;
   }
 
-  // prototype properties
-  declare [$internal]: true;
   readonly #sources = new WeakMap<ResolutionCtx, ReturnType<typeof rawSource>>();
 
   [rawDeclaration](ctx: ResolutionCtx) {
@@ -60,11 +63,13 @@ export class TgpuDeclareImpl implements TgpuDeclare {
         ctx.gen.languageKey === 'glsl' ? 'glsl' : 'wgsl',
       );
       this.#sources.set(ctx, source);
-      for (const name of source.declared) ctx.reserveIdentifier(name, 'global');
+      reserveRaw(ctx, source);
     }
     return source;
   }
 
+  // prototype properties
+  declare [$internal]: true;
   declare $: InferGPU<Void>;
   declare readonly [$gpuValueOf]: InferGPU<Void>;
 
@@ -78,7 +83,7 @@ export class TgpuDeclareImpl implements TgpuDeclare {
         },
         resolve(ctx) {
           const raw = this[rawDeclaration](ctx);
-          const { directives, body, declared } = renderRaw(ctx, raw);
+          const { directives, body, declared } = resolveRaw(ctx, raw);
           ctx.addDeclaration(body, undefined, directives, raw.declared);
           const result = snip('', Void, /* origin */ 'constant');
           declarationNames.set(result, declared);

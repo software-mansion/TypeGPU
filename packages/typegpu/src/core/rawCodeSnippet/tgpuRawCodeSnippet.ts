@@ -6,7 +6,7 @@ import { makeResolvable } from '../../tgsl/makeResolvable.ts';
 import type { InferGPU } from '../../shared/repr.ts';
 import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
 import { rawSnippet } from '../resolve/rawSource.ts';
-import { type ExternalMap, resolveRaw, snippetNames } from '../resolve/externals.ts';
+import { type ExternalMap, prepareRaw, resolveRaw, snippetNames } from '../resolve/externals.ts';
 
 // ----------
 // Public API
@@ -111,13 +111,8 @@ class TgpuRawCodeSnippetImpl<TDataType extends BaseData> implements TgpuRawCodeS
           return `raw(${String(this.dataType)}): "${this.#expression}"`;
         },
         resolve(ctx) {
-          const { directives, body, free } = resolveRaw(
-            ctx,
-            this.#expression,
-            this.#externals ?? {},
-            undefined,
-            true,
-          );
+          const source = prepareRaw(ctx, this.#expression, this.#externals ?? {}, undefined, true);
+          const { directives, body, free } = resolveRaw(ctx, source);
           const replacedExpression = directives + body;
 
           const result = snip(
