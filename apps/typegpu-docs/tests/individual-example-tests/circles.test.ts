@@ -27,9 +27,9 @@ describe('circles example', () => {
         @location(1) @interpolate(flat) instanceIndex: u32,
       }
 
-      @fragment fn mainFragment(input: mainFragment_Input) -> @location(0) vec4f {
-        let color = vec3f(1f, cos(f32(input.instanceIndex)), sin(5f * f32(input.instanceIndex)));
-        let r = length(input.uv);
+      @fragment fn mainFragment(_arg_0: mainFragment_Input) -> @location(0) vec4f {
+        let color = vec3f(1f, cos(f32(_arg_0.instanceIndex)), sin(5f * f32(_arg_0.instanceIndex)));
+        let r = length(_arg_0.uv);
         return vec4f(mix(color, vec3f(), clamp((r - 0.9f) * 20f, 0f, 0.5f)), 1f);
       }
 
@@ -51,7 +51,7 @@ describe('circles example', () => {
         var totalVertexCount = 0u;
         for (var level = 0u; level < 8u; level += 1u) {
           let pointCount = 3u * (1u << level);
-          let triangleCount = select(1u, u32(3i * (1 << (level - 1u))), level > 0u);
+          let triangleCount = select(1u, u32(3 * (1 << (level - 1u))), level > 0u);
           let vertexCountInLevel = 3u * triangleCount;
           let newVertexCount = totalVertexCount + vertexCountInLevel;
           if (vertexIndex < newVertexCount) {
