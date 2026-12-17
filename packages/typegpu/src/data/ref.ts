@@ -77,7 +77,7 @@ export const _ref = (() => {
     }
 
     const ptrType = pointerTypeFromOrigin(origin, type);
-    if (ptrType && (typing.isScalar(type) || typing.isVector(type)) && isReference(value)) {
+    if (ptrType && typing.isScalar(type) && isReference(value)) {
       throw new WgslTypeError(
         `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a scalar value.
 -----
