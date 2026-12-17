@@ -854,7 +854,9 @@ export function commonBasis(args: readonly TypeNode[], floating = false): Compon
 export function constructorSignature(target: TypeNode, args: readonly TypeNode[]): Signature {
   const returnType = target;
   if (isScalar(target)) {
-    if (args.length > 1) throw new SignatureError('a scalar takes at most one argument');
+    if (args.length > 1 || (args.length === 1 && !isScalar(args[0] as TypeNode))) {
+      throw new SignatureError('a scalar takes zero arguments or one scalar');
+    }
     return { argTypes: args.slice(), returnType };
   }
   if (isStruct(target)) {
