@@ -66,7 +66,7 @@ export type {
   Withable,
   WithBinding,
 } from './core/root/rootTypes.ts';
-export type { Storage, StorageFlag } from './extension.ts';
+export type { StorageFlag } from './extension.ts';
 export type { TgpuVertexLayout } from './core/vertexLayout/vertexLayout.ts';
 export type { TgpuPrimitiveState, TgpuRenderPipeline } from './core/pipeline/renderPipeline.ts';
 export type { ColorAttachment, DepthStencilAttachment } from './core/commandEncoder/attachments.ts';
@@ -86,11 +86,9 @@ export type {
   IndirectFlag,
   IndexFlag,
   TgpuBuffer,
-  Uniform,
   UniformFlag,
   UsageLiteral,
   ValidUsagesFor,
-  Vertex,
   VertexFlag,
   TgpuStorageBuffer,
   TgpuUniformBuffer,
