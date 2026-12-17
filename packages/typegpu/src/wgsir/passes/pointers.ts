@@ -40,7 +40,7 @@ export function removePointers(module: ir.Module): RemovedPointers {
     const kind = node[0];
     return (
       kind === ir.literalKind ||
-      (kind === ir.paramKind && !byReference.has(node as ir.ParamDecl)) ||
+      (kind === ir.paramKind && !byReference.has(node)) ||
       kind === ir.letKind ||
       kind === ir.constKind ||
       kind === ir.globalConstKind ||
