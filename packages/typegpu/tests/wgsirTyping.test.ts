@@ -126,7 +126,13 @@ function show(x: unknown): string {
  * - the schema rules compare arrays, pointers and atomics by their type tag only, so
  *   `array<f32, 4>` converts to `array<u32, 8>` with rank 0,
  * - `mat * vec` and `vec * mat` don't check dimensions or component types in the schema rules,
- * - a pointer to a `d.buffer` accepts large enough memory, which `layout.ts` checks on its own.
+ * - a pointer to a `d.buffer` accepts large enough memory, which `layout.ts` checks on its own,
+ *   and only with the same access mode,
+ * - the schema rules take a reference to an abstract value,
+ * - the schema operator signatures include some that WGSL has no overload for (`mat + f32`,
+ *   arithmetic on booleans), and the std shift reports a scalar amount its lowering splats,
+ * - `length` of an abstract float is abstract in WGSL, and `max` with no common type passes its
+ *   arguments through in the schema rule.
  */
 function explain(labels: string[]): string | undefined {
   const kinds = labels.map((l) => l.replace(/^implicit /, '').split(/[<#]/)[0]);
@@ -211,7 +217,13 @@ describe('node typing agrees with the schema rules', () => {
           const why =
             typing.isPtr(srcNode) && typing.isPtr(destNode) && bufferViewAccepts(srcNode, destNode)
               ? 'buffer view rule, now in layout.ts'
-              : explain([src.label, dest.label]);
+              : typing.isPtr(srcNode) &&
+                  typing.isPtr(destNode) &&
+                  bufferViewAccepts(srcNode, [destNode[0], destNode[1], destNode[2], srcNode[3]])
+                ? 'buffer view of memory with another access mode'
+                : typing.isAbstract(srcNode) && typing.isPtr(destNode)
+                  ? 'reference to an abstract value'
+                  : explain([src.label, dest.label]);
           disagreements.push({
             area: `conversion${why ? ` (${why})` : ''}`,
             input,
@@ -262,7 +274,14 @@ describe('node typing agrees with the schema rules', () => {
               : 'none';
             if (n !== s) {
               const input = `${ins.map((e) => e.label).join(', ')} in ${restrictLabel}`;
-              const why = explain(ins.map((e) => e.label));
+              // The schema rules take a reference to an abstract value (`&1`), which needs a
+              // conversion to a variable first
+              const refToAbstract = schemaResult?.actions.some(
+                (x, i) => x.action === 'ref' && typing.isAbstract(node((ins[i] as Entry).schema)),
+              );
+              const why = refToAbstract
+                ? 'reference to an abstract value'
+                : explain(ins.map((e) => e.label));
               disagreements.push({
                 area: `common type${why ? ` (${why})` : ''}`,
                 input,
@@ -317,12 +336,12 @@ describe('node typing agrees with the schema rules', () => {
 
   it('binary operator signatures', () => {
     const sigs = [
-      ['add', binaryArithmeticSignature, typing.addSignature],
-      ['mul', binaryMulSignature, typing.mulSignature],
-      ['div', binaryDivSignature, typing.divSignature],
-      ['bitShift', bitShiftSignature, typing.bitShiftSignature],
+      ['add', '+', binaryArithmeticSignature, typing.addSignature],
+      ['mul', '*', binaryMulSignature, typing.mulSignature],
+      ['div', '/', binaryDivSignature, typing.divSignature],
+      ['bitShift', '<<', bitShiftSignature, typing.bitShiftSignature],
     ] as const;
-    for (const [name, schemaSig, nodeSig] of sigs) {
+    for (const [name, op, schemaSig, nodeSig] of sigs) {
       for (const a of numeric) {
         for (const b of numeric) {
           let s: string;
@@ -344,13 +363,40 @@ describe('node typing agrees with the schema rules', () => {
             name === 'mul' &&
             (a.label.startsWith('mat') || b.label.startsWith('mat')) &&
             a.label.slice(0, 3) !== b.label.slice(0, 3);
+          // The node signatures end in the WGSL rule, the schema ones can return a signature
+          // that WGSL has no overload for
+          let noOverload = false;
+          if (n === 'throws') {
+            const r = schemaSig(a.schema, b.schema);
+            try {
+              typing.binarySignature(
+                op,
+                node(r.argTypes[0] as BaseData),
+                node(r.argTypes[1] as BaseData),
+              );
+            } catch {
+              noOverload = true;
+            }
+          }
+          // WGSL shifts a vector by a vector, the std lowering splats a scalar amount
+          const splat =
+            name === 'bitShift' &&
+            typing.isVector(node(a.schema)) &&
+            !typing.isVector(node(b.schema));
+          const why = product
+            ? 'matrix product checks'
+            : noOverload
+              ? 'no WGSL overload for the schema signature'
+              : splat
+                ? 'splatted shift amount'
+                : undefined;
           disagreements.push({
-            area: `signature${product ? ' (matrix product checks)' : ''}`,
+            area: `signature${why ? ` (${why})` : ''}`,
             input: `${name}(${a.label}, ${b.label})`,
             schema: s,
             node: n,
           });
-          expect(product, `${name}(${a.label}, ${b.label}): schema ${s}, node ${n}`).toBe(true);
+          expect(why, `${name}(${a.label}, ${b.label}): schema ${s}, node ${n}`).toBeDefined();
         }
       }
     }
@@ -412,13 +458,34 @@ describe('node typing agrees with the schema rules', () => {
           } catch {
             s = 'throws';
           }
+          let abstractResult = false;
           try {
             const r = nodeSig(args.map((e) => node(e.schema)));
             n = show([r.argTypes, r.returnType]);
+            abstractResult = typing.isAbstract(r.returnType);
           } catch {
             n = 'throws';
           }
-          expect(n, `${label}(${args.map((e) => e.label).join(', ')})`).toBe(s);
+          if (n === s) continue;
+          // WGSL keeps `length` and `distance` of abstract floats abstract, the schema rule
+          // returns f32. And with no common type, the schema rule passes the arguments through
+          // unchanged (WGSL rejects the call), the node rule throws.
+          const why =
+            label === 'floatReduction' && abstractResult
+              ? 'abstract float result'
+              : label === 'variadicUnify' && n === 'throws'
+                ? 'no common type'
+                : undefined;
+          disagreements.push({
+            area: `std family${why ? ` (${why})` : ''}`,
+            input: `${label}(${args.map((e) => e.label).join(', ')})`,
+            schema: s,
+            node: n,
+          });
+          expect(
+            why,
+            `${label}(${args.map((e) => e.label).join(', ')}): schema ${s}, node ${n}`,
+          ).toBeDefined();
         }
       }
     }
@@ -487,10 +554,17 @@ describe('node typing agrees with the schema rules', () => {
     for (const x of disagreements) areas[x.area] = (areas[x.area] ?? 0) + 1;
     expect(areas).toMatchInlineSnapshot(`
       {
-        "common type (type tag comparison)": 8,
-        "conversion (buffer view rule, now in layout.ts)": 5,
+        "common type (reference to an abstract value)": 22,
+        "common type (type tag comparison)": 4,
+        "conversion (buffer view of memory with another access mode)": 2,
+        "conversion (buffer view rule, now in layout.ts)": 3,
+        "conversion (reference to an abstract value)": 7,
         "conversion (type tag comparison)": 111,
         "signature (matrix product checks)": 84,
+        "signature (no WGSL overload for the schema signature)": 143,
+        "signature (splatted shift amount)": 42,
+        "std family (abstract float result)": 6,
+        "std family (no common type)": 562,
       }
     `);
   });
@@ -512,21 +586,27 @@ describe('rules beyond the schema rules', () => {
     expect(typing.conversion([arrayKind, i32, 2], [arrayKind, u32, 2], false)).toBe(
       typing.NO_CONVERSION,
     );
-    // Structs only cast one into another at the top level, not as array elements
+    // Structs only cast one into another at the top level, not as array elements. The cast is
+    // TypeGPU's, WGSL has no struct conversions.
     const A = node(StructA);
     const B = node(StructB);
-    expect(typing.actionOf(typing.conversion(A, B, false))).toBe(typing.ACTION_CAST);
+    expect(typing.conversion(A, B, false)).toBe(typing.NO_CONVERSION);
+    expect(typing.actionOf(typing.conversion(A, B, true))).toBe(typing.ACTION_CAST);
     expect(typing.conversion([arrayKind, A, 2], [arrayKind, B, 2], false)).toBe(
       typing.NO_CONVERSION,
     );
   });
 
-  it('override-sized arrays are one type exactly when they share the count node', () => {
+  it('override-sized arrays are one type exactly when they name the same override', () => {
     const n: wgsir.OverrideDecl = [wgsir.overrideKind, u32, 'n', undefined, []];
     const twice: wgsir.ExprNode = [wgsir.binaryKind, u32, '*', n, [wgsir.literalKind, u32, 2]];
     const sameTwice: wgsir.ExprNode = [wgsir.binaryKind, u32, '*', n, [wgsir.literalKind, u32, 2]];
+    const array: wgsir.ArrayTypeNode = [arrayKind, f32, twice];
     expect(typing.typesEqual([arrayKind, f32, n], [arrayKind, f32, n])).toBe(true);
-    expect(typing.typesEqual([arrayKind, f32, twice], [arrayKind, f32, twice])).toBe(true);
+    // WGSL: an override-expression that isn't an identifier makes a new type at each occurrence,
+    // even when two array nodes share the expression node. One array node is one occurrence.
+    expect(typing.typesEqual([arrayKind, f32, twice], [arrayKind, f32, twice])).toBe(false);
+    expect(typing.typesEqual(array, array)).toBe(true);
     expect(typing.typesEqual([arrayKind, f32, twice], [arrayKind, f32, sameTwice])).toBe(false);
     expect(typing.typesEqual([arrayKind, f32, n], [arrayKind, u32, n])).toBe(false);
     expect(typing.conversion([arrayKind, f32, n], [arrayKind, f32, n], false)).toBe(0);
@@ -622,7 +702,13 @@ describe('rules beyond the schema rules', () => {
     expect(bin('&', u32, abstractInt).returnType).toBe(u32);
     expect(() => bin('&', f32, f32)).toThrow(/integers/);
     expect(bin('<<', vecOf(2, i32), vecOf(2, u32)).returnType).toBe(vecOf(2, i32));
+    // An abstract shift stays abstract in a const-expression (`const x = 1 << 40u;`), and
+    // becomes i32 when an operand is only known at run time
     expect(bin('<<', abstractInt, abstractInt)).toStrictEqual({
+      argTypes: [abstractInt, u32],
+      returnType: abstractInt,
+    });
+    expect(bin('<<', abstractInt, u32, true)).toStrictEqual({
       argTypes: [i32, u32],
       returnType: i32,
     });
@@ -639,10 +725,18 @@ describe('rules beyond the schema rules', () => {
   });
 
   it('constructor signatures', () => {
-    const sig = typing.constructorSignature;
+    // TypeGPU casts every argument to the component, member or element type. The result is
+    // checked by the WGSL rule, so `vec3f(vec2i, f32)` becomes `vec3f(vec2f(...), f32)`.
+    const sig = typing.castConstructorSignature;
+    const wgsl = typing.constructorSignature;
     expect(sig(u32, [abstractFloat]).argTypes).toStrictEqual([abstractFloat]);
-    expect(sig(vec3f, [abstractInt, node(d.vec2i)]).argTypes).toStrictEqual([f32, node(d.vec2i)]);
+    expect(wgsl(u32, [abstractFloat]).argTypes).toStrictEqual([abstractFloat]);
+    expect(sig(vec3f, [abstractInt, node(d.vec2i)]).argTypes).toStrictEqual([f32, vec2f]);
+    expect(() => wgsl(vec3f, [abstractInt, node(d.vec2i)])).toThrow(typing.SignatureError);
+    expect(wgsl(vec3f, [abstractInt, vecOf(2, abstractInt)]).argTypes).toStrictEqual([f32, vec2f]);
     expect(sig(vec3f, [i32]).argTypes).toStrictEqual([f32]);
+    expect(() => wgsl(vec3f, [i32])).toThrow(typing.SignatureError);
+    expect(wgsl(vec3f, [node(d.vec3i)]).argTypes).toStrictEqual([node(d.vec3i)]);
     expect(sig(vec3f, []).argTypes).toStrictEqual([]);
     expect(() => sig(vec3f, [i32, i32])).toThrow(typing.SignatureError);
     expect(() => sig(u32, [i32, i32])).toThrow(typing.SignatureError);
@@ -651,9 +745,27 @@ describe('rules beyond the schema rules', () => {
     expect(sig(mat2, [vec2f, vec2f]).argTypes).toStrictEqual([vec2f, vec2f]);
     expect(() => sig(mat2, [vec3f, f32])).toThrow(typing.SignatureError);
     expect(sig(node(StructC), [f32, i32, f16]).argTypes).toStrictEqual([vec3f, u32, vecOf(2, f16)]);
+    expect(() => wgsl(node(StructC), [f32, i32, f16])).toThrow(typing.SignatureError);
     expect(() => sig(node(StructC), [f32])).toThrow(/3 arguments/);
     expect(sig([arrayKind, f32, 2], [abstractInt, i32]).argTypes).toStrictEqual([f32, f32]);
+    expect(() => wgsl([arrayKind, f32, 2], [abstractInt, i32])).toThrow(typing.SignatureError);
     expect(() => sig([arrayKind, f32, 2], [f32])).toThrow(/element count/);
+    expect(
+      wgsl([arrayKind, abstractFloat, 2], [abstractInt, abstractFloat]).argTypes,
+    ).toStrictEqual([abstractFloat, abstractFloat]);
+    expect(() => wgsl([arrayKind, abstractFloat, 2], [abstractInt, abstractInt])).toThrow(
+      /infer another/,
+    );
+    expect(wgsl(vecOf(2, abstractFloat), [abstractInt, abstractFloat]).returnType).toBe(
+      vecOf(2, abstractFloat),
+    );
+    expect(() => wgsl(vecOf(2, abstractFloat), [abstractInt, abstractInt])).toThrow(
+      /infer another/,
+    );
+    expect(
+      wgsl(matOf(2, 2, abstractFloat), [abstractInt, abstractInt, abstractInt, abstractInt])
+        .returnType,
+    ).toBe(matOf(2, 2, abstractFloat));
   });
 
   it('the unknown type converts to nothing and never validates', () => {
