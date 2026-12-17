@@ -41,7 +41,9 @@ export class Generator {
   #out: ir.StmtNode[] | undefined;
 
   // Access the walker through the generator so callable schemas don't import the kind table.
-  readonly mayHaveSideEffects = mayHaveSideEffects;
+  mayHaveSideEffects(node: ir.ExprNode): boolean {
+    return mayHaveSideEffects(node, this.ctx.fn);
+  }
   readonly bufferViewAccepts = bufferViewAccepts;
 
   constructor(ctx: ResolutionCtx) {
@@ -103,11 +105,15 @@ export class Generator {
    * converted to it.
    */
   typedExpression(node: tinyest.Expression, type: ir.TypeNode): ir.ExprNode {
+    return this.withExpectedType(type, () => calls.convert(this, this.expression(node), type));
+  }
+
+  withExpectedType<T>(type: ir.TypeNode, generate: () => T): T {
     const ctx = this.ctx;
     const prev = ctx.expectedType;
     ctx.expectedType = type;
     try {
-      return calls.convert(this, this.expression(node), type);
+      return generate();
     } finally {
       ctx.expectedType = prev;
     }
@@ -116,10 +122,10 @@ export class Generator {
   /** A nested hoist must also sequence any operands already evaluated by the parent. */
   after<T>(previous: Value[] | Map<string, ir.ExprNode>, generate: () => T): T {
     const out = this.#out;
-    const start = out?.length;
+    const start = out?.length ?? 0;
     const result = generate();
     if (out && out.length !== start) {
-      const nested = out.splice(start as number);
+      const nested = out.splice(start);
       if (Array.isArray(previous)) {
         for (const [i, value] of previous.entries()) {
           if (!isBox(value)) {
@@ -141,8 +147,8 @@ export class Generator {
     return result;
   }
 
-  ordered<T, V extends Value>(items: readonly T[], generate: (item: T, i: number) => V): V[] {
-    const values: V[] = [];
+  ordered<T>(items: readonly T[], generate: (item: T, i: number) => Value): Value[] {
+    const values: Value[] = [];
     items.forEach((item, i) => values.push(this.after(values, () => generate(item, i))));
     return values;
   }
@@ -150,7 +156,9 @@ export class Generator {
   inMemberOrder(entries: Map<string, ir.ExprNode>, names: readonly string[]): ir.ExprNode[] {
     const keys = [...entries.keys()];
     if (keys.some((key, i) => names[i] !== key)) {
-      const last = keys.findLastIndex((key) => mayHaveSideEffects(entries.get(key) as ir.ExprNode));
+      const last = keys.findLastIndex((key) =>
+        this.mayHaveSideEffects(entries.get(key) as ir.ExprNode),
+      );
       for (const key of keys.slice(0, last + 1)) {
         entries.set(key, this.#capture(entries.get(key) as ir.ExprNode, key));
       }
@@ -271,6 +279,15 @@ export class Generator {
   blockInScope(statements: readonly tinyest.Statement[]): ir.BlockNode {
     const out = stmt.statementsOf(this, statements);
     const last = out[out.length - 1];
+    const scope = this.ctx.fn;
+    if (
+      scope &&
+      scope.returnType === undefined &&
+      scope.returnTypes.some((t) => t !== ir.voidType) &&
+      (last === undefined || !stmt.endsControlFlow(last))
+    ) {
+      scope.returnTypes.push(ir.voidType);
+    }
     if (typeof last === 'object' && last[0] === ir.returnKind && last[1] === undefined) {
       out.pop();
     }

@@ -1,5 +1,4 @@
 import { knownValue } from '../core/function/callArguments.ts';
-import { mayHaveSideEffects } from '../tgsl/gen/sideEffects.ts';
 import { isBox } from '../tgsl/gen/value.ts';
 import { WgslTypeError } from '../errors.ts';
 import { setName } from '../shared/meta.ts';
@@ -81,7 +80,7 @@ export const isKnownAtComptime = /* @__PURE__ */ (() => {
     }
 
     if (isBox(value)) value = getOwnSnippet(value.value) ?? value;
-    if (!isBox(value) && mayHaveSideEffects(value)) {
+    if (!isBox(value) && ctx.gen.mayHaveSideEffects(value)) {
       throw new WgslTypeError(
         '`std.isKnownAtComptime` received an argument with possible side effects. The expression is never emitted into the shader, so its side effects would silently not happen, and a side-effectful expression is never known at comptime anyway, so the result would always be `false`. Remove the check, and run the side effect as a separate statement if it is needed.',
       );

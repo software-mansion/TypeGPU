@@ -1,6 +1,8 @@
 import { expect } from 'vitest';
-import { d, tgpu } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
+import { dualImpl } from '../../src/core/function/dualImpl.ts';
+import { unaryIdentitySignature } from '../../src/std/signatures.ts';
 import { generateModule } from '../../src/resolutionCtx.ts';
 
 const Pair = d.struct({ a: d.i32, b: d.i32 });
@@ -79,4 +81,68 @@ it('rejects hoisting in loop updates and conditional operands', () => {
   for (const fn of [update, logical, branch]) {
     expect(() => tgpu.resolve([fn])).toThrow(/loop condition|conditional branch/);
   }
+});
+
+it('keeps projected copies independent from their source through bindings and conversions', () => {
+  const Data = d.struct({ v: d.vec2f, rows: d.arrayOf(d.vec2f, 2) });
+  const source = tgpu.privateVar(Data);
+  const main = () => {
+    'use gpu';
+    const v = std.copy(source.$).v;
+    v.x = 2;
+    const row = std.copy(source.$.rows)[0]!;
+    row.y = 3;
+    let next = d.vec2f();
+    next = std.copy(source.$).v;
+    const array = [std.copy(source.$.v)];
+    return v.x + row.y + next.x + array[0]!.x;
+  };
+  const code = tgpu.resolve([main]);
+  expect(code).toContain('var v = source.v;');
+  expect(code).toMatch(/var row = source.rows\[0[ui]?\];/);
+  expect(code).not.toContain('&source');
+});
+
+it('does not import a caller’s builtin effect classification into a cached function', () => {
+  const descriptor = (sideEffects: boolean) =>
+    dualImpl<(n: number) => number>({
+      name: 'probe',
+      normalImpl: 'GPU only',
+      codegenImpl: 'abs',
+      signature: unaryIdentitySignature,
+      sideEffects,
+    });
+  const pure = descriptor(false);
+  const impure = descriptor(true);
+  const helper = () => {
+    'use gpu';
+    return Pair({ b: pure(state.$), a: 0 }).b;
+  };
+  const caller = () => {
+    'use gpu';
+    return impure(state.$) + helper();
+  };
+  const cold = generateModule([helper], {}).module.roots[0];
+  expect(generateModule([caller, helper], {}).module.roots[1]).toStrictEqual(cold);
+  expect(generateModule([helper, caller], {}).module.roots[0]).toStrictEqual(cold);
+});
+
+it('sequences an infix method receiver before an argument that needs a temporary', () => {
+  const values = tgpu.privateVar(d.arrayOf(d.vec2i, 4));
+  const main = () => {
+    'use gpu';
+    return values.$[tick()]!.add(d.vec2i(Pair({ b: tick(), a: 0 }).b));
+  };
+  expect(tgpu.resolve([main])).toMatch(/fn main\([^}]*values\[tick\(\)\][^}]*tick\(\)/);
+});
+
+it('evaluates a swizzle address and overlapping right side once, in order', () => {
+  const values = tgpu.privateVar(d.arrayOf(d.vec2i, 4));
+  const main = () => {
+    'use gpu';
+    values.$[tick()]!.yx = values.$[tick()]!.xy;
+  };
+  const body = tgpu.resolve([main]).split('fn main(')[1];
+  expect(body?.match(/tick\(\)/g)).toHaveLength(2);
+  expect(body).toMatch(/&values\[tick\(\)\][^}]*values\[tick\(\)\]\.xy[^}]*\.y = [^}]*\.x = /);
 });

@@ -875,9 +875,12 @@ class RenderPipelineCore implements SelfResolvable {
         const autoFn = new AutoVertexFn(vertex, defaultAttribData, locations);
         entry = ctx.resolve(autoFn) as ir.FnDecl | ir.RawDecl;
         varyings = Object.fromEntries(
-          autoFn.autoOut.node[2]
-            .filter(([, , attrs]) => attrs.some((a) => ir.kindOf(a) === ir.locationKind))
-            .map(([key, type, attributes]) => [key, { type, attributes }]),
+          autoFn.autoOut.props.flatMap(({ key, type }, index) => {
+            const attributes = autoFn.autoOut.node[2][index]?.[2];
+            return attributes?.some((a) => ir.kindOf(a) === ir.locationKind)
+              ? [[key, { type, attributes }]]
+              : [];
+          }),
         );
       } else {
         entry = ctx.resolve(vertex) as ir.FnDecl | ir.RawDecl;

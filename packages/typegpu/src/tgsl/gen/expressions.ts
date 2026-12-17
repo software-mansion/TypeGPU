@@ -30,7 +30,6 @@ import { boolLiteral, numberLiteral } from '../generationHelpers.ts';
 import { originOf } from './facts.ts';
 import { describeValue } from './describe.ts';
 import type { Generator } from './generator.ts';
-import { mayHaveSideEffects } from './sideEffects.ts';
 import { box, isBox, undefinedBox, type Value } from './value.ts';
 import { isCopy } from './construct.ts';
 
@@ -207,7 +206,7 @@ function unknownOperand(side: 'Left' | 'Right', source: tinyest.Expression, op: 
 
 /** A value known at generation time that no WGSL type fits (`'abc'`, `Math.sin`, `undefined`) */
 function isUntyped(value: Value): boolean {
-  if (!isBox(value)) {
+  if (!isBox(value) || isCopy(value)) {
     return false;
   }
   const known = knownValue(value);
@@ -238,7 +237,7 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
     if ((op === '===' || op === '!==') && (isVoid(lhs) || isVoid(rhs))) {
       // Values with a WGSL type are never `undefined`, so this is known at generation time
       for (const side of [lhs, rhs]) {
-        if (!isBox(side) && mayHaveSideEffects(side)) {
+        if (!isBox(side) && g.mayHaveSideEffects(side)) {
           const str = describeValue(side);
           throw new Error(
             `Cannot compare '${describeValue(lhs)}' and '${describeValue(rhs)}', because it would omit '${str}' side-effects`,
@@ -360,7 +359,7 @@ export function logical(g: Generator, node: tinyest.LogicalExpression): Value {
   }
 
   const rhs = g.withoutHoisting(() => g.expression(node[3]));
-  if (isBox(lhs)) {
+  if (isBox(lhs) && !isCopy(lhs)) {
     unknownOperand('Left', node[1], op);
   }
   if (isUntyped(rhs)) {
@@ -398,7 +397,8 @@ const unaryCallees = {
 export function unary(g: Generator, node: tinyest.UnaryExpression): Value {
   const op = node[1];
   const ctx = g.ctx;
-  const arg = g.expression(node[2]);
+  const value = g.expression(node[2]);
+  const arg = isCopy(value) ? ctx.toNode(value) : value;
   switch (op) {
     case 'void':
       return undefinedBox;
@@ -488,7 +488,10 @@ export function index(g: Generator, node: tinyest.IndexAccess): Value {
     if (
       picked !== undefined &&
       elements.every(
-        (element) => element === picked || isBox(element) || !mayHaveSideEffects(element),
+        (element) =>
+          element === picked ||
+          (isBox(element) && !isCopy(element)) ||
+          !g.mayHaveSideEffects(g.ctx.toNode(element)),
       )
     ) {
       return picked;
@@ -543,13 +546,20 @@ export function arrayLiteral(g: Generator, node: tinyest.ArrayExpression, copied
       g.ordered(valueNodes, (value) => g.expression(value)),
     );
   }
-  const elements = g.ordered(valueNodes, (value) => g.typedExpression(value, expected[1]));
+  const values = g.ordered(valueNodes, (value) =>
+    g.withExpectedType(expected[1], () => g.expression(value)),
+  );
+  const elements = values.map((value) =>
+    g.withExpectedType(expected[1], () => convertNode(ctx, ctx.toNode(value), expected[1])),
+  );
   if (elements.length !== expected[2]) {
     throw new WgslTypeError(
       `Cannot create value of type '${ctx.gen.describe(expected)}' from an array of length: ${elements.length}`,
     );
   }
-  return copied ? [ir.constructKind, expected, elements] : checkedArray(ctx, expected[1], elements);
+  return copied
+    ? [ir.constructKind, expected, elements]
+    : checkedArray(ctx, expected[1], elements, values);
 }
 
 /** The array of generated values, of the type they have in common */
@@ -573,6 +583,7 @@ function arrayOfValues(
     ctx,
     elementType,
     nodes.map((n) => convertNode(ctx, n, elementType)),
+    values,
   );
 }
 
@@ -580,9 +591,10 @@ function checkedArray(
   ctx: ResolutionCtx,
   elementType: ir.TypeNode,
   elements: ir.ExprNode[],
+  values: readonly Value[],
 ): ir.ExprNode {
-  for (const element of elements) {
-    if (isNonEphemeralReference(ctx, element)) {
+  for (const [i, element] of elements.entries()) {
+    if (!isCopy(values[i] as Value) && isNonEphemeralReference(ctx, element)) {
       const str = describeValue(element);
       const type = describeOperandType(ctx, element);
       throw new WgslTypeError(
@@ -659,7 +671,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
     if (memberType === undefined) {
       // Every property is evaluated, even one the struct doesn't have
       const value = g.after(entries, () => g.expression(property[1]));
-      if (DEV && !isBox(value) && mayHaveSideEffects(value)) {
+      if (DEV && !isBox(value) && g.mayHaveSideEffects(value)) {
         logger.warn(
           'suspicious',
           `Object property '${stringifyObjectProperty(property)}' in '${stringifyNode(node)}' does not exist on type '${struct[1] ?? '<unnamed>'}'.\nThe generated shader will omit it, so its runtime side effects will not occur.`,
@@ -720,14 +732,15 @@ export function conditional(g: Generator, node: tinyest.ConditionalExpression): 
   const unified = typing.unify([argumentType(ctx, con), argumentType(ctx, alt)]);
   if (
     !unified ||
-    mayHaveSideEffects(con) ||
-    mayHaveSideEffects(alt) ||
+    g.mayHaveSideEffects(con) ||
+    g.mayHaveSideEffects(alt) ||
     (!conCopied && isNonEphemeralReference(ctx, con)) ||
     (!altCopied && isNonEphemeralReference(ctx, alt))
   ) {
     throw invalid();
   }
   const type = typing.concretize(unified[0] as ir.TypeNode);
+  if (!typing.isScalar(type) && !typing.isVector(type)) throw invalid();
   return [
     ir.builtinCallKind,
     type,

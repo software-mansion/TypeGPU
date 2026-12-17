@@ -17,6 +17,7 @@ export interface AutoMember {
 export interface AutoProp {
   /** The member's name in WGSL, the key without `$` */
   readonly prop: string;
+  readonly key: string;
   readonly type: ir.TypeNode;
 }
 
@@ -26,8 +27,7 @@ export interface AutoProp {
  * (`wgsir/typeNodes.ts`): expressions hold it right away, members are added as the body accesses
  * or returns them, and `complete()` assigns locations and closes it once the body is done.
  *
- * Non-builtin members have the same name in WGSL as in JS, so locations can be matched between
- * the vertex output and the fragment input.
+ * Stage matching uses the original JavaScript key even if WGSL requires a different spelling.
  */
 export class AutoStruct implements BaseData, SelfResolvable {
   // Prototype properties
@@ -89,7 +89,9 @@ export class AutoStruct implements BaseData, SelfResolvable {
       return allocated;
     }
     // If the prop is not found in validProps, we consider it an extra property
-    const known = this.#validProps[key] ?? this.#typeForExtraProps;
+    const known = Object.hasOwn(this.#validProps, key)
+      ? this.#validProps[key]
+      : this.#typeForExtraProps;
     if (!known) {
       return undefined;
     }
@@ -122,7 +124,7 @@ export class AutoStruct implements BaseData, SelfResolvable {
       }
 
       this.#usedWgslKeys.add(wgslKey);
-      alloc = { prop: wgslKey, type, attributes };
+      alloc = { key, prop: wgslKey, type, attributes };
       this.#allocated.set(key, alloc);
     }
     return alloc;
@@ -151,7 +153,7 @@ export class AutoStruct implements BaseData, SelfResolvable {
 
     let next = 0;
     const taken = new Map<number, string>();
-    for (const { prop, type, attributes } of this.#allocated.values()) {
+    for (const { key, prop, type, attributes } of this.#allocated.values()) {
       let attrs = attributes;
       const builtin = attrs.some((a) => ir.kindOf(a) === ir.builtinKind);
       if (
@@ -163,7 +165,7 @@ export class AutoStruct implements BaseData, SelfResolvable {
         attrs = [...attrs, [ir.interpolateKind, 'flat']];
       }
       if (!builtin && locationOf(attrs) === undefined) {
-        let location = locations[prop];
+        let location = Object.hasOwn(locations, key) ? locations[key] : undefined;
         if (location === undefined) {
           while (used.has(next)) next++;
           location = next++;

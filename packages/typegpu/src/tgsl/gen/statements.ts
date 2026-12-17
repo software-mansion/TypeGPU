@@ -7,9 +7,8 @@ import { vecOf } from '../../wgsir/typeNodes.ts';
 import { WgslForbiddenStatementError, WgslTypeError } from '../../errors.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import { getOwnSnippet } from '../../types.ts';
-import { isWgslData } from '../../data/wgslTypes.ts';
-import { copy } from '../../std/copy.ts';
-import { _ref as ref, RefOperator } from '../../data/ref.ts';
+import { isCopy } from './construct.ts';
+import { RefOperator } from '../../data/ref.ts';
 import { TgpuDeclareImpl } from '../../core/declare/tgpuDeclare.ts';
 import { argumentType, convertNode, knownValue } from '../../core/function/callArguments.ts';
 import { forOfStatement as forOf } from '../forOfUtils.ts';
@@ -244,40 +243,6 @@ function initializerNode(
   return node;
 }
 
-/**
- * The JavaScript value of an initializer's callee, when it is a call of a name or a property
- * chain (`d.vec3f(v)`, `std.copy(s)`, `d.ref(x)`). Generating such a callee again is pure.
- */
-export function calleeOf(g: Generator, initNode: tinyest.Expression): unknown {
-  if (typeof initNode !== 'object' || initNode[0] !== NODE.call) {
-    return undefined;
-  }
-  let callee: tinyest.Expression = initNode[1];
-  while (typeof callee === 'object' && callee[0] === NODE.memberAccess) {
-    callee = callee[1];
-  }
-  if (
-    typeof callee !== 'string' &&
-    !(typeof callee === 'object' && callee[0] === NODE.identifier)
-  ) {
-    return undefined;
-  }
-  const value = g.expression(initNode[1]);
-  return isBox(value) ? value.value : undefined;
-}
-
-/**
- * Whether the initializer is a copy that a lowering returned as the value it copies:
- * `d.vec3f(v)`, `Struct(s)` and `std.copy(s)` of a reference can lower to that reference.
- */
-function isCopyCall(g: Generator, initNode: tinyest.Expression, node: ir.ExprNode): boolean {
-  if (isValueOrigin(originOf(g.ctx.fn, node)) && !isConstReference(node)) {
-    return false;
-  }
-  const callee = calleeOf(g, initNode);
-  return callee !== undefined && (callee === copy || isWgslData(callee));
-}
-
 /** `const x = d.ref(value)`: a `var` holding the value, `x` stands for a pointer to it */
 function refLocal(scope: FnScope, id: string, ref: RefOperator): ir.VarDecl {
   const decl: ir.VarDecl = [ir.varKind, ref.ptrType[2], id, ref.value];
@@ -319,7 +284,7 @@ function constLocal(
     return undefined;
   }
 
-  if (node[0] === ir.unaryKind && node[2] === '&' && calleeOf(g, initNode) === ref) {
+  if (node[0] === ir.unaryKind && node[2] === '&') {
     const rhs = stringifyNode(initNode);
     throw new WgslTypeError(
       `'const ${id} = ${rhs}' is invalid, cannot store ${rhs} in a variable if it references another value. Copy the value passed into d.ref() instead, or inline ${rhs}.`,
@@ -327,17 +292,17 @@ function constLocal(
   }
   let origin = originOf(scope, node);
   let flags = 0;
-  if (isCopyCall(g, initNode, node)) {
+  if (isCopy(init)) {
     origin = 'runtime';
     flags = OWNS_COPY;
   }
 
   let decl: ir.LocalDecl;
   let declOrigin: Origin = 'local-def';
-  if (typing.isPtr(type) && scope.flags(node) & IMPLICIT_PTR) {
-    // Another name for an implicit pointer
+  if (typing.isPtr(type)) {
+    // An alias keeps the parameter or local pointer’s access convention.
     decl = [ir.letKind, type, id, node];
-    flags |= IMPLICIT_PTR | ALIAS;
+    flags |= (scope.flags(node) & IMPLICIT_PTR) | ALIAS;
     declOrigin = origin;
   } else if (origin === 'argument') {
     // Arguments are immutable. A scalar copied out of one is a plain local, anything else keeps
@@ -411,7 +376,7 @@ function letLocal(
     );
   }
   let flags = 0;
-  if (isCopyCall(g, initNode, node)) {
+  if (isCopy(init)) {
     flags = OWNS_COPY;
   } else if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, node))) {
     throw new WgslTypeError(
@@ -463,25 +428,37 @@ export function assignment(
   out: ir.StmtNode[],
 ): void {
   const scope = fnScope(g);
-  const lhs = derefImplicit(g, assertWritable(scope, g.expression(node[1]), node));
+  let lhs = derefImplicit(g, assertWritable(scope, g.expression(node[1]), node));
   const type = lhs[1];
   // WGSL shifts unsigned values logically. Keep the compound assignment so the address is evaluated once.
   const op = node[2] === '>>>=' && typing.componentOf(type) === ir.u32 ? '>>=' : node[2];
   scope.markWritten(lhs);
-  if (op === '=') {
-    const rhs = ir.isValueDecl(lhs)
-      ? g.typedExpression(node[3], type)
-      : g.withoutHoisting(() => g.typedExpression(node[3], type));
+  if (lhs[0] === ir.swizzleKind && lhs[3].length > 1) {
+    const [, , base, lanes] = lhs;
+    if (new Set(lanes).size !== lanes.length) {
+      throw new WgslTypeError(`Cannot write a repeated swizzle component in '${lanes}'.`);
+    }
+    // Preserve the address even if the RHS changes an index used by the target.
     if (
-      !typing.isScalar(type) &&
-      !isValueOrigin(originOf(scope, rhs)) &&
-      !isCopyCall(g, node[3], rhs)
+      !ir.isValueDecl(base) &&
+      !(base[0] === ir.unaryKind && base[2] === '*' && ir.isValueDecl(base[3]))
     ) {
+      const ptr = g.hoist([ir.unaryKind, typing.addressOf(base), '&', base], 'target');
+      lhs = [ir.swizzleKind, type, [ir.unaryKind, base[1], '*', ptr], lanes];
+    }
+  }
+  if (op === '=') {
+    const read = () => g.expression(node[3]);
+    const [rhs, copied] = g.withExpectedType(type, () => {
+      const value = ir.isValueDecl(lhs) ? read() : g.withoutHoisting(read);
+      return [convert(g, value, type), isCopy(value)] as const;
+    });
+    if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, rhs)) && !copied) {
       throw new WgslTypeError(
         `'${stringifyNode(node)}' is invalid, because references cannot be assigned.\n-----\nTry '${stringifyNode(node[1])} = ${typeName(type)}(${stringifyNode(node[3])})' to copy the value instead.\n-----`,
       );
     }
-    out.push([ir.assignKind, '=', lhs, rhs]);
+    store(g, out, lhs, '=', rhs);
     return;
   }
   const binaryOp = op.slice(0, -1) as tinyest.BinaryOperator;
@@ -509,16 +486,38 @@ export function assignment(
     }
     if (typing.typesEqual(signature.returnType, type)) {
       const converted = convertNode(g.ctx, rhs, signature.argTypes[1] as ir.TypeNode);
-      out.push([ir.assignKind, op as ir.AssignmentOperator, lhs, converted]);
+      store(g, out, lhs, op as ir.AssignmentOperator, converted);
       return;
     }
   }
-  // Anything else is `a = a op b`. The left-hand side is generated a second time for the read,
-  // so the two uses don't share nodes.
-  const result = g.ctx.toNode(
-    g.expression([NODE.binaryExpr, node[1], binaryOp, node[3]] as tinyest.BinaryExpression),
+  throw new WgslTypeError(`Unsupported assignment operator ${op}.`);
+}
+
+function store(
+  g: Generator,
+  out: ir.StmtNode[],
+  lhs: ir.ExprNode,
+  op: ir.AssignmentOperator,
+  rhs: ir.ExprNode,
+): void {
+  if (lhs[0] !== ir.swizzleKind || lhs[3].length === 1) {
+    out.push([ir.assignKind, op, lhs, rhs]);
+    return;
+  }
+  // Snapshot before the first component store, including for overlapping permutations.
+  const value = g.hoist(
+    op === '=' ? rhs : [ir.binaryKind, lhs[1], op.slice(0, -1) as ir.BinaryOperator, lhs, rhs],
+    'swizzle',
   );
-  out.push([ir.assignKind, '=', lhs, convertNode(g.ctx, result, type)]);
+  const component = typing.componentOf(lhs[1]) as ir.TypeNode;
+  for (const [i, lane] of [...lhs[3]].entries()) {
+    out.push([
+      ir.assignKind,
+      '=',
+      [ir.swizzleKind, component, copyExpr(lhs[2]), lane],
+      [ir.swizzleKind, component, value, 'xyzw'[i] as string],
+    ]);
+  }
 }
 
 /** An assignment or update where a value is expected */
@@ -546,7 +545,16 @@ export function update(
     );
   }
   scope.markWritten(target);
-  out.push([ir.incDecKind, node[1], target]);
+  if (target[1] === ir.f32 || target[1] === ir.f16) {
+    out.push([
+      ir.assignKind,
+      node[1] === '++' ? '+=' : '-=',
+      target,
+      [ir.literalKind, target[1], 1],
+    ]);
+  } else {
+    out.push([ir.incDecKind, node[1], target]);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -563,6 +571,12 @@ export function endsControlFlow(node: ir.StmtNode): boolean {
   }
   if (node[0] === ir.returnKind) {
     return true;
+  }
+  if (node[0] === ir.ifKind) {
+    return node[3] !== undefined && endsControlFlow(node[2]) && endsControlFlow(node[3]);
+  }
+  if (node[0] === ir.switchKind) {
+    return node[2].every((clause) => endsControlFlow(clause[3]) && !mayBreak(clause[3]));
   }
   if (node[0] === ir.blockKind) {
     const last = node[1][node[1].length - 1];
@@ -594,9 +608,7 @@ export function statementsOf(
     const before = out.length;
     g.statement(statement, out);
     const last = out[out.length - 1];
-    // Like v1, a switch pruned to one case never ends the list, even if that case returns
-    const isSwitch = typeof statement === 'object' && statement[0] === NODE.switch;
-    if (out.length > before && last !== undefined && endsControlFlow(last) && !isSwitch) {
+    if (out.length > before && last !== undefined && endsControlFlow(last)) {
       break;
     }
   }
@@ -661,11 +673,14 @@ export function ifStatement(g: Generator, node: tinyest.If, out: ir.StmtNode[]):
  */
 export function inLoop<T>(scope: FnScope, body: () => T): T {
   const unrolling = scope.unrolling;
+  const switchDepth = scope.switchDepth;
+  scope.switchDepth = 0;
   scope.unrolling = 0;
   try {
     return body();
   } finally {
     scope.unrolling = unrolling;
+    scope.switchDepth = switchDepth;
   }
 }
 
@@ -723,7 +738,8 @@ export function continueStatement(g: Generator, _node: tinyest.Continue, out: ir
 }
 
 export function breakStatement(g: Generator, _node: tinyest.Break, out: ir.StmtNode[]): void {
-  if (fnScope(g).unrolling > 0) {
+  const scope = fnScope(g);
+  if (scope.unrolling > scope.switchDepth) {
     throw new WgslTypeError('Cannot unroll loop containing `break`');
   }
   out.push(ir.breakStmt);
@@ -740,14 +756,21 @@ interface Clause {
 }
 
 /**
- * Whether a `break` in `node` could leave an enclosing `switch`. Breaks of nested loops count
- * too, and so does raw code, which may contain one.
+ * Whether a `break` in `node` could leave an enclosing `switch`. Raw code may contain one.
  */
 function mayBreak(node: ir.Node): boolean {
   if (node === ir.breakStmt) {
     return true;
   }
   const kind = ir.kindOf(node as ir.IRNode);
+  if (
+    kind === ir.switchKind ||
+    kind === ir.whileKind ||
+    kind === ir.forKind ||
+    kind === ir.loopKind
+  ) {
+    return false;
+  }
   if (kind === ir.rawStmtKind || kind === ir.rawExprKind) {
     return true;
   }
@@ -779,25 +802,29 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
   const scope = fnScope(g);
   const [, discriminantNode, cases] = node;
   const discriminantValue = g.expression(discriminantNode);
-  const testValues = cases.map(([test]) => (test === null ? undefined : g.expression(test)));
   let consequents = cases.map(([, consequent]) => consequent);
+  const known = knownValue(discriminantValue);
+  const testValues: (Value | undefined)[] = [];
+  let constant = known !== undefined;
+  let matched = -1;
+  for (const [test] of cases) {
+    const value = test === null ? undefined : g.withoutHoisting(() => g.expression(test));
+    testValues.push(value);
+    if (value === undefined) continue;
+    const selector = knownValue(value);
+    if (!selector) constant = false;
+    if (constant && selector?.value === known?.value) {
+      matched = testValues.length - 1;
+      break;
+    }
+  }
 
-  // Known at generation time: only the matching case and the ones it falls into are generated.
-  // The values may be JS-only (strings, for example), so they are compared before lowering.
   let matchedCaseWasNotLast = false;
   let pruned = false;
   let discriminant: ir.ExprNode;
   let tests: (ir.ExprNode | null | undefined)[];
-  const known = knownValue(discriminantValue);
-  const knownTests = testValues.map((test) => (test === undefined ? undefined : knownValue(test)));
-  if (
-    known !== undefined &&
-    testValues.every((test, i) => test === undefined || knownTests[i] !== undefined)
-  ) {
-    let matched = knownTests.findIndex((test) => test !== undefined && test.value === known.value);
-    if (matched === -1) {
-      matched = testValues.findIndex((test) => test === undefined);
-    }
+  if (constant) {
+    if (matched === -1) matched = testValues.indexOf(undefined);
     if (matched === -1) {
       return;
     }
@@ -825,6 +852,7 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
       `Cannot convert '${stringifyNode(discriminantNode)}' of type '${typeName(discriminantType)}' to any of the target types: [i32, u32]`,
     );
   }
+  const seen = new Set<number>();
   const selectors = tests.map((test, i) => {
     if (test === undefined) {
       return undefined;
@@ -849,29 +877,30 @@ Test '${stringifyNode(cases[i]?.[0] as tinyest.Expression)}' is not constant, ma
 This error may be caused by an implicit conversion.
 ${stringifyNode(node)}`);
     }
+    const value = typing.constantInt(converted);
+    if (value !== undefined) {
+      if (seen.has(value)) throw new WgslTypeError(`Duplicate switch selector ${value}.`);
+      seen.add(value);
+    }
     return converted;
   });
 
-  // Each case is a scope of its own. The statements of a case are generated one by one, so that
-  // a trailing `break` written as its own statement can be dropped.
   const bodies = consequents.map((consequent) => {
+    const previous = scope.switchDepth;
+    scope.switchDepth = scope.unrolling;
     scope.pushBlock();
     try {
-      return consequent.map((statement) => {
-        const stmts: ir.StmtNode[] = [];
-        g.statement(statement, stmts);
-        return stmts;
-      });
+      return statementsOf(g, consequent);
     } finally {
       scope.popBlock();
+      scope.switchDepth = previous;
     }
   });
 
   const lastChecked = matchedCaseWasNotLast ? bodies.length : bodies.length - 1;
   for (let i = 0; i < lastChecked; i++) {
-    const statements = (bodies[i] as ir.StmtNode[][]).flat();
-    const last = statements[statements.length - 1];
-    if (last !== undefined && !endsControlFlow(last)) {
+    const last = bodies[i]?.at(-1);
+    if (consequents[i]?.length && (last === undefined || !endsControlFlow(last))) {
       throw new Error(`Switch statement cannot have non-trivial fallthrough.
 The following switch statement is invalid:
 ${stringifyNode(node)}`);
@@ -888,11 +917,10 @@ ${stringifyNode(node)}`);
       group.selectors.push(selector);
     }
     if (body.length > 0 || i === bodies.length - 1) {
-      const lastStatement = body[body.length - 1];
-      if (lastStatement?.length === 1 && lastStatement[0] === ir.breakStmt) {
+      if (body.at(-1) === ir.breakStmt) {
         body = body.slice(0, -1);
       }
-      clauses.push({ ...group, body: body.flat() });
+      clauses.push({ ...group, body });
       group = { isDefault: false, selectors: [] };
     }
   });
@@ -956,6 +984,10 @@ export function expressionStatement(
     if (typeof value.value === 'string') {
       // Throws: a string in a statement reads like an attempt to inject code
       g.ctx.resolve(value.value);
+    }
+    if (isCopy(value)) {
+      const expr = g.ctx.toNode(value);
+      if (g.mayHaveSideEffects(expr)) out.push([ir.exprStmtKind, expr]);
     }
     // A JavaScript value evaluated for nothing, e.g. a comptime call returning `undefined`
     return;

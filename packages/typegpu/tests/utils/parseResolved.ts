@@ -7,7 +7,6 @@ import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../../src/
 import { convertNode } from '../../src/core/function/callArguments.ts';
 import { Copy } from '../../src/tgsl/gen/construct.ts';
 import { originOf } from '../../src/tgsl/gen/facts.ts';
-import { mayHaveSideEffects } from '../../src/tgsl/gen/sideEffects.ts';
 import { isBox, undefinedBox, type Value } from '../../src/tgsl/gen/value.ts';
 import * as ir from '../../src/wgsir/index.ts';
 import type { ResolutionCtx } from '../../src/types.ts';
@@ -15,6 +14,7 @@ import type { ResolutionCtx } from '../../src/types.ts';
 interface Inspected {
   readonly value: ir.ExprNode;
   readonly origin: Origin;
+  readonly sideEffects: boolean;
 }
 
 type Fn = TgpuFn | (() => unknown);
@@ -50,7 +50,11 @@ function inspectReturn(cb: Fn): Inspected {
       if (returnType !== undefined && returnType !== ir.voidType) {
         value = convertNode(ctx, value, returnType);
       }
-      result = { value, origin: copied ? 'runtime' : originOf(ctx.fn, value) };
+      result = {
+        value,
+        origin: copied ? 'runtime' : originOf(ctx.fn, value),
+        sideEffects: ctx.gen.mayHaveSideEffects(value),
+      };
       return undefinedBox;
     },
     [$gpuCallableStrictSignature]:
@@ -115,5 +119,5 @@ export function expectDataTypeOf(cb: () => unknown) {
 }
 
 export function expectSideEffects(cb: () => unknown) {
-  return expect(mayHaveSideEffects(returnedExpression(cb)));
+  return expect(inspectReturn(cb).sideEffects);
 }

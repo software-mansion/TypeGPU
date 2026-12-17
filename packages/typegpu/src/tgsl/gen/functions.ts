@@ -1,6 +1,7 @@
 import { FuncParameterType, NodeTypeCatalog as NODE } from 'tinyest';
 import type * as tinyest from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
+import { deref } from '../accessProp.ts';
 import { RefOperator } from '../../data/ref.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { WgslTypeError } from '../../errors.ts';
@@ -99,14 +100,21 @@ function parameter(
 
 /** A property of a destructured parameter: a struct member, or a vector component */
 function propertyOf(object: ir.ExprNode, name: string): ir.ExprNode {
+  if (typing.isPtr(object[1])) object = deref(object);
   const type = object[1];
   const struct = typing.structOf(type);
   const memberType = struct && typing.memberType(struct, name);
   if (memberType !== undefined) {
     return [ir.memberKind, memberType, object, name];
   }
-  if (typing.isVector(type) && /^[xyzwrgba]$/.test(name)) {
-    return [ir.swizzleKind, type[1] as ir.TypeNode, object, name];
+  if (
+    typing.isVector(type) &&
+    typing.isValidSwizzle(name) &&
+    [...name].every(
+      (c) => Math.max('xyzw'.indexOf(c), 'rgba'.indexOf(c)) < typing.componentCount(type),
+    )
+  ) {
+    return [ir.swizzleKind, typing.swizzleType(type, name.length), object, name];
   }
   throw new WgslTypeError(`Cannot destructure '${name}' from a value of type ${typeName(type)}`);
 }
@@ -343,6 +351,11 @@ export function callShellless(
 /** The scope of an entry function. Without a shell, its outputs are found from its returns. */
 class EntryScope extends FnScope {
   readonly autoOut: AutoStruct | undefined;
+  readonly inputs = new Map<string, () => ir.ExprNode>();
+
+  override lookup(id: string): Value | undefined {
+    return super.lookup(id) ?? this.inputs.get(id)?.();
+  }
 
   constructor(
     returnType: ir.TypeNode | undefined,
@@ -373,7 +386,7 @@ function entryFunction(
 
   return ctx.withFnScope(scope, () => {
     const candidates: ir.ParamDecl[] = [];
-    let propertyOfInput: (key: string) => ir.ExprNode | undefined = () => undefined;
+    let propertyOfInput: (key: string) => ir.ExprNode | undefined = missingInput;
 
     if (options.entryInput) {
       const { dataSchema, positionalArgs } = options.entryInput;
@@ -419,11 +432,13 @@ function entryFunction(
       scope.define(first.name, box(inputRouter(propertyOfInput)));
     } else if (first?.type === FuncParameterType.destructuredObject) {
       for (const { name, alias } of first.props) {
-        const node = propertyOfInput(name);
-        if (node === undefined) {
-          throw new WgslTypeError(`Property '${name}' is not an input of this entry function`);
-        }
-        scope.define(alias, node);
+        scope.inputs.set(alias, () => {
+          const node = propertyOfInput(name);
+          if (node === undefined) {
+            throw new WgslTypeError(`Property '${name}' is not an input of this entry function`);
+          }
+          return node;
+        });
       }
     }
 
@@ -451,16 +466,43 @@ function entryFunction(
     }
 
     const used = referencedParams(body, candidates);
+    const params = candidates.filter((decl) => used.has(decl));
+    const builtins = new Set<string>();
+    for (const param of params) {
+      for (const attr of param[3]) {
+        if (typeof attr === 'object' && attr[0] === ir.builtinKind) {
+          if (builtins.has(attr[1]))
+            throw new WgslTypeError(`Duplicate input builtin '${attr[1]}'`);
+          builtins.add(attr[1]);
+        }
+      }
+    }
+    if (
+      stage === 'vertex' &&
+      !typing
+        .structOf(returnType)?.[2]
+        .some(([, , attrs]) =>
+          attrs.some(
+            (a) => typeof a === 'object' && a[0] === ir.builtinKind && a[1] === 'position',
+          ),
+        )
+    ) {
+      throw new WgslTypeError('A vertex shader must output the position builtin.');
+    }
     return [
       ir.fnKind,
       returnType,
       options.name,
-      candidates.filter((decl) => used.has(decl)),
+      params,
       body,
       stageAttributes(stage, options.workgroupSize),
       returnAttributes,
     ];
   });
+}
+
+function missingInput(): undefined {
+  return undefined;
 }
 
 /**
@@ -568,7 +610,7 @@ export function autoReturnValue(
     values.set(accessed.prop, value);
   }
 
-  const memberOrder = autoOut.props.map((p) => p.prop);
+  const memberOrder = autoOut.complete()[2].map(([name]) => name);
   for (const prop of memberOrder) {
     if (!values.has(prop)) {
       throw new WgslTypeError(`Missing property ${prop} in object literal for ${String(autoOut)}`);

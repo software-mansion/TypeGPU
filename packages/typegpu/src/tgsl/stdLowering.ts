@@ -4,7 +4,6 @@ import type { GPUCallable } from '../types.ts';
 import * as ir from '../wgsir/index.ts';
 import { vecOf } from '../wgsir/typeNodes.ts';
 import * as typing from '../wgsir/typing.ts';
-import { effectfulBuiltins } from './gen/facts.ts';
 
 type Expr = ir.ExprNode;
 
@@ -92,8 +91,8 @@ export function pointerArgument(arg: Expr): Expr {
 
 /*#__NO_SIDE_EFFECTS__*/
 export function pointerBuiltin(name: string, sideEffects = true): Lowering {
-  return (_ctx, [arg, ...rest], type) => {
-    if (sideEffects) effectfulBuiltins.add(name);
+  return (ctx, [arg, ...rest], type) => {
+    if (sideEffects) ctx.fn?.effectfulBuiltins.add(name);
     return [ir.builtinCallKind, type, name, [pointerArgument(arg as Expr), ...rest]];
   };
 }
