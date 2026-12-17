@@ -1,6 +1,8 @@
 import type * as tinyest from 'tinyest';
 import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
+import * as typing from '../../wgsir/typing.ts';
+import { WgslTypeError } from '../../errors.ts';
 import type { ResolutionCtx } from '../../types.ts';
 import { type Value, notPorted } from './value.ts';
 import { mayHaveSideEffects } from './sideEffects.ts';
@@ -31,6 +33,8 @@ import * as stmt from './statements.ts';
  */
 export class Generator {
   readonly ctx: ResolutionCtx;
+  /** The statements of the statement being generated, where `hoist` puts declarations */
+  #out: ir.StmtNode[] | undefined;
 
   // Access the walker through the generator so callable schemas don't import the kind table.
   readonly mayHaveSideEffects = mayHaveSideEffects;
@@ -99,8 +103,47 @@ export class Generator {
     }
   }
 
+  /**
+   * Declares `let <nameHint> = init;` right before the statement being generated, and returns
+   * the declaration (which is also its reference). Used where WGSL would evaluate operands in a
+   * different order than JavaScript (decision 11). Throws where the expression is not evaluated
+   * exactly once right before the statement: a loop condition, a branch of `&&`, `||` or `?:`.
+   */
+  hoist(init: ir.ExprNode, nameHint: string): ir.LetDecl {
+    const out = this.#out;
+    if (!out) {
+      throw new WgslTypeError(
+        'Arguments with side effects in an order WGSL evaluates differently can only be used in a statement, not in a loop condition or a conditional branch of an expression. Assign them to variables first.',
+      );
+    }
+    const decl: ir.LetDecl = [ir.letKind, typing.concretize(init[1]), nameHint, init];
+    out.push(decl);
+    return decl;
+  }
+
+  /** Runs `callback` where an expression may be skipped or repeated, so nothing can be hoisted */
+  withoutHoisting<T>(callback: () => T): T {
+    const prev = this.#out;
+    this.#out = undefined;
+    try {
+      return callback();
+    } finally {
+      this.#out = prev;
+    }
+  }
+
   /** Appends the nodes of one statement to `out`. A JavaScript statement can become several. */
   statement(node: tinyest.Statement, out: ir.StmtNode[]): void {
+    const prev = this.#out;
+    this.#out = out;
+    try {
+      this.#statement(node, out);
+    } finally {
+      this.#out = prev;
+    }
+  }
+
+  #statement(node: tinyest.Statement, out: ir.StmtNode[]): void {
     if (typeof node === 'string' || typeof node === 'boolean') {
       // An expression statement of an identifier or a literal does nothing
       return;
