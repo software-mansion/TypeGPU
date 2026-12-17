@@ -235,7 +235,7 @@ describe('passed into comptime functions', () => {
       - <root>
       - fn*:main
       - fn*:main()
-      - fn:sum: Called comptime function with runtime-known values: '[object Object]']
+      - fn:sum: Called comptime function with runtime-known values: 'tgpu.unroll(values)']
     `);
   });
 

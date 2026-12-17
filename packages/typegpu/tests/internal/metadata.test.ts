@@ -23,8 +23,7 @@ describe('meta', () => {
       const fn = () => {};
 
       expect(() => tgpu.resolve([fn])).toThrowErrorMatchingInlineSnapshot(`
-        [Error: Resolution of the following tree failed:
-        - <root>: Value () => {} is not resolvable]
+        [Error: Value () => {} is not resolvable]
       `);
     });
 
@@ -49,7 +48,7 @@ describe('meta', () => {
       assignMetadata(fn, meta);
 
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-        "const N: u32 = 1u;
+        "const N = 1u;
 
         fn fn_1() {
           let a = N;
@@ -78,7 +77,7 @@ describe('meta', () => {
       assignMetadata(fn, meta);
 
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-        "const N: u32 = 1u;
+        "const N = 1u;
 
         fn fn_1() {
           let a = N;
@@ -103,7 +102,7 @@ describe('meta', () => {
       assignMetadata(fn, meta);
 
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-        "const N: u32 = 1u;
+        "const N = 1u;
 
         fn fn_1() {
           let a = N;
@@ -116,8 +115,7 @@ describe('meta', () => {
       assignMetadata(fn, {} as RawMetadata);
 
       expect(() => tgpu.resolve([fn])).toThrowErrorMatchingInlineSnapshot(`
-        [Error: Resolution of the following tree failed:
-        - <root>: Unrecognized TypeGPU metadata format: {}]
+        [Error: Unrecognized TypeGPU metadata format: {}]
       `);
     });
 
@@ -248,7 +246,7 @@ describe('meta', () => {
       "fn fn_1() {
         let a = 1;
         const b = 1;
-        1;
+        _ = 1;
       }"
     `);
   });
@@ -304,7 +302,7 @@ describe('meta', () => {
 
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() {
-        let fn_2 = 1;
+        let fn_1 = 1;
         let if_1 = 1;
         let for_1 = 1;
         let let_1 = 1;

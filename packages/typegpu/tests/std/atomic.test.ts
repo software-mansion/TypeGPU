@@ -105,14 +105,14 @@ describe('atomic std builtins', () => {
       var<workgroup> counter: atomic<u32>;
 
       fn loadPointer(pointer: ptr<workgroup, vec4u>) -> vec4u {
-        return workgroupUniformLoad(&(*pointer));
+        return workgroupUniformLoad(pointer);
       }
 
       fn testFn() {
         let loadedValue = workgroupUniformLoad(&value);
         let loadedComposite = workgroupUniformLoad(&composite);
         let loadedAtomic = workgroupUniformLoad(&counter);
-        let loadedPointer = loadPointer((&value));
+        let loadedPointer = loadPointer(&value);
       }"
     `);
   });

@@ -177,6 +177,16 @@ function rule(name: Rule, a: string, b: string, mutant: string) {
 }
 const kernel = '@compute @workgroup_size(4) fn main(){}';
 const call = 'fn get(x:i32)->i32{return x;}';
+rule(
+  'pointer-roundtrip',
+  'fn f(p:ptr<function,i32>,q:ptr<function,i32>){let x=&(*p);}',
+  'fn f(p:ptr<function,i32>,q:ptr<function,i32>){let x=p;}',
+  'fn f(p:ptr<function,i32>,q:ptr<function,i32>){let x=q;}',
+);
+reject('fn f(p:i32){let x=&(*p);}', 'fn f(p:i32){let x=p;}');
+rule('private-zero', 'var<private> x:u32;', 'var<private> x=0u;', 'var<private> x=1u;');
+reject('var<private> x:i32;', 'var<private> x=0u;');
+reject('var<workgroup> x:u32;', 'var<workgroup> x=0u;');
 rule('annotation', 'const x:u32=1u;', 'const y=1u;', 'const y=1i;');
 rule(
   'annotation',

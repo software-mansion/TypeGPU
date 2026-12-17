@@ -225,8 +225,8 @@ describe('shell-less functions', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() -> f32 {
-        const a = 2i;
-        return f32(a) * 0.5f;
+        const a = 2;
+        return a * 0.5f;
       }"
     `);
   });
@@ -258,7 +258,7 @@ describe('shell-less functions', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn offset(x: f32) -> f32 {
-        const by = 1i;
+        const by = 1;
         return x + f32(by);
       }
 
@@ -319,8 +319,8 @@ describe('shell-less functions', () => {
         speed: f32,
       }
 
-      fn step_1(item: Particle) -> vec2f {
-        return item.pos * item.speed;
+      fn step_1(_arg_0: Particle) -> vec2f {
+        return _arg_0.pos * _arg_0.speed;
       }
 
       fn main(p: Particle) -> vec2f {
@@ -505,12 +505,12 @@ describe('recursion', () => {
         return 1i;
       }
 
-      fn outer() -> i32 {
+      fn outer_1() -> i32 {
         return leaf() + 1i;
       }
 
-      fn outer_1() -> i32 {
-        return outer() + 1i;
+      fn outer() -> i32 {
+        return outer_1() + 1i;
       }"
     `);
   });
