@@ -418,8 +418,16 @@ export class CrossShaderStageState {
    * represent, which is also the key of the matching attribute in the pipeline's `attribs`.
    */
   readonly vertexInputs: Map<string, VertexInputInfo>;
+  /** Whether the vertex shader should write `gl_PointSize`, for drawing points */
+  readonly writesPointSize: boolean;
+  /**
+   * Names of the fragment entry function's color outputs, if it returns a struct
+   * (builtins excluded). `undefined` if it returns a single value, or wasn't generated yet.
+   */
+  fragmentOutputNames: readonly string[] | undefined;
 
-  constructor() {
+  constructor(options: { writesPointSize?: boolean } = {}) {
+    this.writesPointSize = options.writesPointSize ?? false;
     this.globalIdentifierMap = new Map();
     this.textureSamplerPairs = new Map();
     this.textureFlipIdentifiers = new Map();
@@ -1550,6 +1558,14 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
         }
 
         const entryFnState = this.#entryFnState as EntryFnState;
+        if (options.functionType === 'fragment') {
+          const outStruct = ioStructOf(returnType);
+          this.#crossShaderStageState.fragmentOutputNames = outStruct
+            ? Object.entries(outStruct.propTypes)
+                .filter(([, type]) => getBuiltinKindFromDecorated(type) === undefined)
+                .map(([key]) => key)
+            : undefined;
+        }
 
         for (const { varName, dataType } of entryFnState.outVars) {
           const glslType = this.ctx.resolve(undecorateDataType(dataType)).value;
@@ -1578,6 +1594,9 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
         //     struct-shaped or scalar-shaped arg variables used by the body ---
         const prelude: string[] = [];
         const stage = options.functionType as 'vertex' | 'fragment' | 'compute';
+        if (stage === 'vertex' && this.#crossShaderStageState.writesPointSize) {
+          prelude.push('  gl_PointSize = 1.0;');
+        }
 
         // Every vertex input gets an explicit location, which the WebGL root uses to bind
         // vertex attributes. TypeGPU's IO schemas already assign them, but if one is ever
