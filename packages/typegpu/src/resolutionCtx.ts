@@ -14,6 +14,8 @@ import {
   externalHintProbe,
   rawScopeProbe,
   extensionsSlot,
+  logGeneratorSlot,
+  logUseProbe,
   targetLanguageSlot,
 } from './core/resolve/effects.ts';
 import { bindingUseProbe } from './core/resolve/bindingUse.ts';
@@ -37,7 +39,8 @@ import { provideCtx, topLevelState } from './execMode.ts';
 import { safeStringify } from './shared/stringify.ts';
 import { $internal, $providing, $resolve } from './shared/symbols.ts';
 import { hasTinyestMetadata } from './shared/meta.ts';
-import type { LogResources, SupportedLogOp } from './tgsl/consoleLog/types.ts';
+import { LogGeneratorImpl, nullLogGenerator } from './tgsl/consoleLog/logGenerator.ts';
+import type { LogGenerator, LogResources, SupportedLogOp } from './tgsl/consoleLog/types.ts';
 import {
   CodegenState,
   type ExecMode,
@@ -64,6 +67,7 @@ export type ResolutionCtxImplOptions = {
   readonly enableExtensions?: readonly WgslEnableExtension[] | undefined;
   readonly config?: ((cfg: Configurable) => Configurable) | undefined;
   readonly root?: ExperimentalTgpuRoot | undefined;
+  readonly logGenerator?: LogGenerator | undefined;
   /** The language the module is generated for, read by generation through `targetLanguageSlot` */
   readonly languageKey?: string | undefined;
 };
@@ -459,8 +463,8 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     return constructed;
   }
 
-  generateLog(_op: SupportedLogOp, _args: readonly Value[]): Value {
-    return notPorted('std', 'console.log');
+  generateLog(op: SupportedLogOp, args: readonly Value[]): Value {
+    return (this.readSlot(logGeneratorSlot) ?? nullLogGenerator).generateLog(this, op, args);
   }
 }
 
@@ -522,6 +526,7 @@ export function generate(
   const bottom: SlotValuePair[] = [
     [targetLanguageSlot, options.languageKey ?? 'wgsl'],
     [extensionsSlot, extensions],
+    [logGeneratorSlot, options.logGenerator ?? nullLogGenerator],
   ];
   const config = options.config ? options.config(new ConfigurableImpl([])).bindings : [];
   ctx.pushMode(new CodegenState());
@@ -560,14 +565,22 @@ export function generateModule(
   options: ResolutionCtxImplOptions,
 ): GeneratedModule {
   const ctx = new ResolutionCtxImpl();
-  const generated = generate(ctx, options, (roots) => {
+  const logGenerator =
+    options.root && (options.languageKey ?? 'wgsl') === 'wgsl'
+      ? new LogGeneratorImpl(options.root)
+      : nullLogGenerator;
+  const generated = generate(ctx, { ...options, logGenerator }, (roots) => {
     for (const item of items) addRoots(roots, ctx.resolve(item));
   });
   const effects = ctx.rootEffects;
   const { bindings, ...resources } = moduleResources(effects, options.root);
   const module: ir.Module = { ...generated, bindings };
   onModule?.(module);
-  return { module, ...resources, logResources: undefined };
+  return {
+    module,
+    ...resources,
+    logResources: logGenerator.resourcesFor(effects.get(logUseProbe)),
+  };
 }
 
 /** Standalone resolves and pipelines each have their own generation and flattening state. */
