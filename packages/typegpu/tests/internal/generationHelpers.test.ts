@@ -1,24 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { arrayOf } from '../../src/data/array.ts';
 import { mat2x2f, mat3x3f, mat4x4f } from '../../src/data/matrix.ts';
-import { abstractFloat, abstractInt, bool, f16, f32, i32, u32 } from '../../src/data/numeric.ts';
+import { f32, u32 } from '../../src/data/numeric.ts';
 import { struct } from '../../src/data/struct.ts';
 import { vec2f, vec2i, vec3f, vec3i, vec4f, vec4h } from '../../src/data/vector.ts';
-import { coerceToSnippet, numericLiteralToSnippet } from '../../src/tgsl/generationHelpers.ts';
-import { Swizzle } from '../../src/tgsl/swizzle.ts';
+import { numberLiteral } from '../../src/tgsl/generationHelpers.ts';
 import { accessIndex } from '../../src/tgsl/accessIndex.ts';
 import { accessProp } from '../../src/tgsl/accessProp.ts';
-import { UnknownData } from '../../src/data/dataTypes.ts';
-import { snip } from '../../src/data/snippet.ts';
-import { Void } from '../../src/data/wgslTypes.ts';
+import { constructKnown } from '../../src/tgsl/gen/construct.ts';
 import { INTERNAL_setCtx } from '../../src/execMode.ts';
 import { ResolutionCtxImpl } from '../../src/resolutionCtx.ts';
+import * as ir from '../../src/wgsir/index.ts';
+
+// Values are IR nodes: a literal is `[literalKind, type, value]`, every expression has its type
+// at index 1.
+
+/** A runtime value of the given type, standing in for a parameter or a variable */
+function runtime(schema: unknown): ir.ExprNode {
+  return [ir.paramKind, ir.nodeOf(schema) as ir.TypeNode, 'foo'] as unknown as ir.ExprNode;
+}
 
 describe('generationHelpers', () => {
+  let ctx: ResolutionCtxImpl;
+
   beforeEach(() => {
-    const ctx = new ResolutionCtxImpl({
-      minify: false,
-    });
+    ctx = new ResolutionCtxImpl({ minify: false });
     INTERNAL_setCtx(ctx);
   });
 
@@ -26,35 +32,15 @@ describe('generationHelpers', () => {
     INTERNAL_setCtx(undefined);
   });
 
-  describe('numericLiteralToSnippet', () => {
-    it('should convert numeric literals to correct snippets', () => {
-      expect(numericLiteralToSnippet(1)).toEqual(
-        snip(1, abstractInt, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-
-      expect(numericLiteralToSnippet(1.1)).toEqual(
-        snip(1.1, abstractFloat, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-
-      expect(numericLiteralToSnippet(1e10)).toEqual(
-        snip(1e10, abstractInt, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-
-      expect(numericLiteralToSnippet(0.5)).toEqual(
-        snip(0.5, abstractFloat, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-
-      expect(numericLiteralToSnippet(-45)).toEqual(
-        snip(-45, abstractInt, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-
-      expect(numericLiteralToSnippet(0x1a)).toEqual(
-        snip(0x1a, abstractInt, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-
-      expect(numericLiteralToSnippet(0b101)).toEqual(
-        snip(5, abstractInt, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
+  describe('numberLiteral', () => {
+    it('types integers as AbstractInt and the rest as AbstractFloat', () => {
+      expect(numberLiteral(1)).toStrictEqual([ir.literalKind, ir.abstractInt, 1]);
+      expect(numberLiteral(1.1)).toStrictEqual([ir.literalKind, ir.abstractFloat, 1.1]);
+      expect(numberLiteral(1e10)).toStrictEqual([ir.literalKind, ir.abstractInt, 1e10]);
+      expect(numberLiteral(0.5)).toStrictEqual([ir.literalKind, ir.abstractFloat, 0.5]);
+      expect(numberLiteral(-45)).toStrictEqual([ir.literalKind, ir.abstractInt, -45]);
+      expect(numberLiteral(0x1a)).toStrictEqual([ir.literalKind, ir.abstractInt, 26]);
+      expect(numberLiteral(0b101)).toStrictEqual([ir.literalKind, ir.abstractInt, 5]);
     });
   });
 
@@ -64,155 +50,133 @@ describe('generationHelpers', () => {
       bar: vec3f,
     });
 
-    it('should return struct property types', () => {
-      const target = snip('foo', MyStruct, 'local-def');
-      expect(accessProp(target, 'foo')).toStrictEqual(
-        snip('foo.foo', f32, /* origin */ 'local-def'),
-      );
-      expect(accessProp(target, 'bar')).toStrictEqual(
-        snip('foo.bar', vec3f, /* origin */ 'local-def'),
-      );
-      expect(accessProp(target, 'notfound')).toStrictEqual(undefined);
+    it('accesses struct members', () => {
+      const target = runtime(MyStruct);
+      expect(accessProp(ctx, target, 'foo')).toStrictEqual([ir.memberKind, ir.f32, target, 'foo']);
+      expect(accessProp(ctx, target, 'bar')).toStrictEqual([
+        ir.memberKind,
+        ir.nodeOf(vec3f),
+        target,
+        'bar',
+      ]);
+      expect(accessProp(ctx, target, 'notfound')).toBe(undefined);
     });
 
-    it('should return swizzle types on vectors', () => {
-      const target = snip('foo', vec4f, 'local-def');
-
-      expect(accessProp(target, 'x')).toStrictEqual(
-        snip(new Swizzle(target, 'x'), f32, /* origin */ 'local-def'),
-      );
-      expect(accessProp(target, 'yz')).toStrictEqual(
-        snip(new Swizzle(target, 'yz'), vec2f, /* origin */ 'runtime'),
-      );
-      expect(accessProp(target, 'xyzw')).toStrictEqual(
-        snip(new Swizzle(target, 'xyzw'), vec4f, /* origin */ 'runtime'),
-      );
+    it('swizzles vectors', () => {
+      const target = runtime(vec4f);
+      expect(accessProp(ctx, target, 'x')).toStrictEqual([ir.swizzleKind, ir.f32, target, 'x']);
+      expect(accessProp(ctx, target, 'yz')).toStrictEqual([
+        ir.swizzleKind,
+        ir.nodeOf(vec2f),
+        target,
+        'yz',
+      ]);
+      expect(accessProp(ctx, target, 'xyzw')).toStrictEqual([
+        ir.swizzleKind,
+        ir.nodeOf(vec4f),
+        target,
+        'xyzw',
+      ]);
     });
 
-    it('should return undefined when applied to primitives or invalid', () => {
-      const target1 = snip('foo', u32, /* origin */ 'runtime');
-      const target2 = snip('foo', bool, /* origin */ 'runtime');
-      expect(accessProp(target1, 'x')).toBe(undefined);
-      expect(accessProp(target2, 'x')).toBe(undefined);
+    it('finds nothing on scalars', () => {
+      expect(accessProp(ctx, runtime(u32), 'x')).toBe(undefined);
+      expect(accessProp(ctx, [ir.literalKind, ir.bool, true], 'x')).toBe(undefined);
     });
   });
 
   describe('accessIndex', () => {
-    const arr = arrayOf(f32, 2);
-    const index = snip('0', u32, /* origin */ 'runtime');
+    const index = runtime(u32);
 
-    it('returns element type for arrays', () => {
-      const target = snip('foo', arr, /* origin */ 'runtime');
-      expect(accessIndex(target, index)).toStrictEqual(snip('foo[0]', f32, 'runtime'));
+    it('indexes arrays', () => {
+      const target = runtime(arrayOf(f32, 2));
+      expect(accessIndex(ctx, target, index)).toStrictEqual([ir.indexKind, ir.f32, target, index]);
     });
 
-    it('returns vector component', () => {
-      const target1 = snip('foo', vec2i, /* origin */ 'runtime');
-      const target2 = snip('foo', vec4h, /* origin */ 'runtime');
-      expect(accessIndex(target1, index)).toStrictEqual(snip('foo[0]', i32, 'runtime'));
-      expect(accessIndex(target2, index)).toStrictEqual(snip('foo[0]', f16, 'runtime'));
+    it('indexes vector components', () => {
+      const target1 = runtime(vec2i);
+      const target2 = runtime(vec4h);
+      expect(accessIndex(ctx, target1, index)).toStrictEqual([
+        ir.indexKind,
+        ir.i32,
+        target1,
+        index,
+      ]);
+      expect(accessIndex(ctx, target2, index)).toStrictEqual([
+        ir.indexKind,
+        ir.f16,
+        target2,
+        index,
+      ]);
     });
 
-    it('returns matrix column type', () => {
-      const target1 = accessProp(snip('foo', mat2x2f, /* origin */ 'runtime'), 'columns');
-      const target2 = accessProp(snip('foo', mat3x3f, /* origin */ 'runtime'), 'columns');
-      const target3 = accessProp(snip('foo', mat4x4f, /* origin */ 'runtime'), 'columns');
-      expect(target1 && accessIndex(target1, index)).toStrictEqual(
-        snip('foo[0]', vec2f, 'runtime'),
-      );
-      expect(target2 && accessIndex(target2, index)).toStrictEqual(
-        snip('foo[0]', vec3f, 'runtime'),
-      );
-      expect(target3 && accessIndex(target3, index)).toStrictEqual(
-        snip('foo[0]', vec4f, 'runtime'),
-      );
+    it('indexes matrix columns', () => {
+      for (const [mat, column] of [
+        [mat2x2f, vec2f],
+        [mat3x3f, vec3f],
+        [mat4x4f, vec4f],
+      ] as const) {
+        const target = runtime(mat);
+        const columns = accessProp(ctx, target, 'columns');
+        expect(columns && accessIndex(ctx, columns, index)).toStrictEqual([
+          ir.indexKind,
+          ir.nodeOf(column),
+          target,
+          index,
+        ]);
+      }
     });
 
-    it('returns undefined otherwise', () => {
-      const target = snip('foo', f32, /* origin */ 'runtime');
-      expect(accessIndex(target, index)).toBe(undefined);
+    it('finds nothing on scalars', () => {
+      expect(accessIndex(ctx, runtime(f32), index)).toBe(undefined);
     });
   });
 
-  describe('coerceToSnippet', () => {
-    const arr = arrayOf(f32, 2);
-
-    it('coerces JS numbers', () => {
-      expect(coerceToSnippet(1)).toEqual(
-        snip(1, abstractInt, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-      expect(coerceToSnippet(2.5)).toEqual(
-        snip(2.5, abstractFloat, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-      expect(coerceToSnippet(-10)).toEqual(
-        snip(-10, abstractInt, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-      expect(coerceToSnippet(0.0)).toEqual(
-        snip(0, abstractInt, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
+  describe('constructKnown', () => {
+    it('makes literals of JS numbers and booleans', () => {
+      expect(constructKnown(ctx, 1)).toStrictEqual([ir.literalKind, ir.abstractInt, 1]);
+      expect(constructKnown(ctx, 2.5)).toStrictEqual([ir.literalKind, ir.abstractFloat, 2.5]);
+      expect(constructKnown(ctx, -10)).toStrictEqual([ir.literalKind, ir.abstractInt, -10]);
+      expect(constructKnown(ctx, true)).toStrictEqual([ir.literalKind, ir.bool, true]);
+      expect(constructKnown(ctx, false)).toStrictEqual([ir.literalKind, ir.bool, false]);
     });
 
-    it('coerces JS booleans', () => {
-      expect(coerceToSnippet(true)).toEqual(
-        snip(true, bool, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-      expect(coerceToSnippet(false)).toEqual(
-        snip(false, bool, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
+    it('types numbers with the expected scalar type', () => {
+      expect(constructKnown(ctx, 1, ir.f32)).toStrictEqual([ir.literalKind, ir.f32, 1]);
     });
 
-    it(`coerces schemas to UnknownData (as they're not instance types)`, () => {
-      expect(coerceToSnippet(f32)).toEqual(
-        snip(f32, UnknownData, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-      expect(coerceToSnippet(vec3i)).toEqual(
-        snip(vec3i, UnknownData, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-      expect(coerceToSnippet(arr)).toEqual(
-        snip(arr, UnknownData, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
+    it('constructs vectors', () => {
+      expect(constructKnown(ctx, vec3i(1, 2, 3))).toStrictEqual([
+        ir.constructKind,
+        ir.nodeOf(vec3i),
+        [
+          [ir.literalKind, ir.abstractInt, 1],
+          [ir.literalKind, ir.abstractInt, 2],
+          [ir.literalKind, ir.abstractInt, 3],
+        ],
+      ]);
     });
 
-    it('coerces arrays to unknown', () => {
-      const resInt = coerceToSnippet([1, 2, 3]);
-      expect(resInt.dataType).toBe(UnknownData);
-
-      const resFloat = coerceToSnippet([1.0, 2.5, -0.5]);
-      expect(resFloat.dataType).toBe(UnknownData);
+    it('constructs arrays only of a known type', () => {
+      const arr = arrayOf(f32, 2);
+      expect(constructKnown(ctx, [1, 2])).toBe(undefined);
+      expect(constructKnown(ctx, [1, 2], ir.nodeOf(arr))).toStrictEqual([
+        ir.constructKind,
+        ir.nodeOf(arr),
+        [
+          [ir.literalKind, ir.f32, 1],
+          [ir.literalKind, ir.f32, 2],
+        ],
+      ]);
     });
 
-    it('returns UnknownData for arrays of incompatible types', () => {
-      const res = coerceToSnippet([1, true, 'hello']);
-      expect(res.dataType).toBe(UnknownData);
-      expect(res.value).toEqual([1, true, 'hello']); // Original array value
-    });
-
-    it('returns UnknownData for empty arrays', () => {
-      const res = coerceToSnippet([]);
-      expect(res.dataType).toBe(UnknownData);
-      expect(res.value).toEqual([]);
-    });
-
-    it('returns Void for undefined', () => {
-      expect(coerceToSnippet(undefined)).toEqual(
-        snip(undefined, Void, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-    });
-
-    it('returns UnknownData for other types', () => {
-      expect(coerceToSnippet('foo')).toEqual(
-        snip('foo', UnknownData, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-      expect(coerceToSnippet({})).toEqual(
-        snip({}, UnknownData, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-      expect(coerceToSnippet(null)).toEqual(
-        snip(null, UnknownData, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
-      const fn = () => {};
-      expect(coerceToSnippet(fn)).toEqual(
-        snip(fn, UnknownData, /* origin */ 'constant', /* possibleSideEffects */ false),
-      );
+    it('has no node for values without a shader representation', () => {
+      expect(constructKnown(ctx, f32)).toBe(undefined);
+      expect(constructKnown(ctx, undefined)).toBe(undefined);
+      expect(constructKnown(ctx, 'foo')).toBe(undefined);
+      expect(constructKnown(ctx, {})).toBe(undefined);
+      expect(constructKnown(ctx, null)).toBe(undefined);
+      expect(constructKnown(ctx, () => {})).toBe(undefined);
     });
   });
 });
