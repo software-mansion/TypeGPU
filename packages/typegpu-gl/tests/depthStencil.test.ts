@@ -1,5 +1,5 @@
 import { describe, expect, vi } from 'vitest';
-import { d, type DepthStencilAttachment, type TgpuRoot } from 'typegpu';
+import { d, tgpu, type DepthStencilAttachment, type TgpuRoot } from 'typegpu';
 import { initWithGL } from '@typegpu/gl';
 import type { WebGLTextureImpl } from '../src/webglTexture.ts';
 import { it } from './utils/extendedTest.ts';
@@ -369,7 +369,8 @@ describe('TgpuRootWebGL - depth-only passes', () => {
       depthRaw,
       0,
     );
-    expect(gl.drawBuffers).toHaveBeenCalledWith([]);
+    // The fragment output is written into no draw buffer
+    expect(gl.drawBuffers).toHaveBeenCalledWith([gl.NONE]);
     // The framebuffer bound when drawing (the default one gets bound back after the pass)
     const drawOrder = vi.mocked(gl.drawArrays).mock.invocationCallOrder[0] ?? Number.NaN;
     const bindsBeforeDraw = vi
@@ -754,5 +755,94 @@ describe('TgpuRootWebGL - depth-stencil validation', () => {
     // One for the view on its own, one with the implicit depth buffer
     expect(gl.createFramebuffer).toHaveBeenCalledTimes(2);
     expect(gl.createRenderbuffer).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('TgpuRootWebGL - fragment depth', () => {
+  function fragmentSource(gl: WebGL2RenderingContext): string | undefined {
+    return vi
+      .mocked(gl.shaderSource)
+      .mock.calls.map(([, source]) => source)
+      .find((source) => source.includes('gl_FragDepth'));
+  }
+
+  it('writes $fragDepth into gl_FragDepth', ({ gl, createHTMLCanvas }) => {
+    const root = initWithGL({ gl });
+    const context = root.configureContext({ canvas: createHTMLCanvas({}) });
+
+    root
+      .createRenderPipeline({
+        vertex: () => {
+          'use gpu';
+          return { $position: d.vec4f(0, 0, 0, 1) };
+        },
+        fragment: () => {
+          'use gpu';
+          return { $fragDepth: 0.25, color: d.vec4f(1) };
+        },
+        targets: { color: { format: 'rgba8unorm' } },
+        depthStencil,
+      })
+      .withColorAttachment({ color: { view: context } })
+      .withDepthStencilAttachment({ view: placeholderView })
+      .draw(3);
+
+    const source = fragmentSource(gl);
+    expect(source).toContain('gl_FragDepth = 0.25;');
+    expect(source?.match(/ out /g)).toHaveLength(1);
+    expect(source).toContain('layout(location=0) out vec4 vary_color;');
+  });
+
+  it('writes declared fragDepth outputs into gl_FragDepth', ({ gl }) => {
+    const root = initWithGL({ gl });
+    const fragment = tgpu.fragmentFn({
+      out: { color: d.vec4f, depth: d.builtin.fragDepth, normal: d.vec4f },
+    })(() => {
+      'use gpu';
+      return { color: d.vec4f(1), depth: 0.75, normal: d.vec4f(0, 0, 1, 1) };
+    });
+    const createTarget = () =>
+      root.createTexture({ size: [16, 16], format: 'rgba8unorm' }).$usage('render');
+
+    root
+      .createRenderPipeline({
+        vertex: () => {
+          'use gpu';
+          return { $position: d.vec4f(0, 0, 0, 1) };
+        },
+        fragment,
+        targets: { color: { format: 'rgba8unorm' }, normal: { format: 'rgba8unorm' } },
+        depthStencil,
+      })
+      .withColorAttachment({
+        color: { view: createTarget() },
+        normal: { view: createTarget() },
+      })
+      .withDepthStencilAttachment({ view: placeholderView })
+      .draw(3);
+
+    const source = fragmentSource(gl);
+    expect(source).toContain('gl_FragDepth = 0.75;');
+    expect(source).toContain('layout(location=0) out vec4 vary_color;');
+    expect(source).toContain('layout(location=1) out vec4 vary_normal;');
+    expect(gl.drawBuffers).toHaveBeenCalledWith([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+  });
+
+  it('throws for output builtins GLSL ES 3.00 does not have', ({ gl }) => {
+    const root = initWithGL({ gl });
+
+    expect(() =>
+      root.createRenderPipeline({
+        vertex: () => {
+          'use gpu';
+          return { $position: d.vec4f(0, 0, 0, 1) };
+        },
+        fragment: () => {
+          'use gpu';
+          return { $sampleMask: d.u32(1), color: d.vec4f(1) };
+        },
+        targets: { color: { format: 'rgba8unorm' } },
+      }),
+    ).toThrow("WebGL fallback does not support 'the 'sample_mask' output builtin'");
   });
 });
