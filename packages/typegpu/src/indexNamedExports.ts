@@ -51,11 +51,22 @@ export { patchArrayBuffer } from './data/partialIO.ts';
 export { setGlobalJITPreference } from './data/compiledIO.ts';
 export type { JITPreference } from './data/compiledIO.ts';
 export { warn } from './tgpuLogger.ts';
+export { link as unstable_link, linker as unstable_linker } from './core/resolve/link.ts';
 
 // types
 
 export type { ResolvableObject, ShaderStage } from './types.ts';
 export type { ResolvedDeclaration } from './resolutionCtx.ts';
+export type {
+  DeclarationRecord,
+  LinkDescription,
+  LinkerRequest,
+  LinkOutput,
+  LinkRoot,
+  TgpuLink,
+  TgpuLinker,
+  TgpuLinkOptions,
+} from './core/resolve/link.ts';
 export type {
   Configurable,
   TgpuGuardedComputePipeline,
@@ -174,7 +185,6 @@ export type {
   AutoVertexOut,
 } from './core/function/autoIO.ts';
 export type { TgpuDeclare } from './core/declare/tgpuDeclare.ts';
-export type { Namespace } from './core/resolve/namespace.ts';
 // Exported for being able to track use of these global extensions easier,
 // and to establish a solid contract between tooling using them.
 export type { INTERNAL_GlobalExt } from './shared/meta.ts';

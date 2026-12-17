@@ -13,13 +13,11 @@ import { snip } from '../../src/data/snippet.ts';
 import { Void } from '../../src/data/wgslTypes.ts';
 import { INTERNAL_setCtx } from '../../src/execMode.ts';
 import { ResolutionCtxImpl } from '../../src/resolutionCtx.ts';
-import { namespace } from '../../src/core/resolve/namespace.ts';
 
 describe('generationHelpers', () => {
   beforeEach(() => {
     const ctx = new ResolutionCtxImpl({
       minify: false,
-      namespace: namespace(),
     });
     INTERNAL_setCtx(ctx);
   });
