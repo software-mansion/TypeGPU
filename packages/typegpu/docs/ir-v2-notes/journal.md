@@ -479,3 +479,12 @@ Four tasks, one per area, each with the same brief (`reports/acceptance-brief.md
 - A canonical rule for the order of entry-point parameters, which WGSL identifies by builtin or location (§13.2, 13.3.1). It explains the "changed builtin" and "changed location" rows of four docs examples. Negative controls: swapped reads, a changed location, an ordinary function.
 - **Decided changes a user can see:** automatic binding numbers follow generation order and can differ from before (the bind group still pairs each buffer with its index, checked by a probe on two examples), and Three's GLSL records use GLSL's reserved names, so a local named `var` is no longer renamed there.
 - All 281 docs shader entries were read: 12 identical, 144 equivalent, 119 through a rule, 5 accepted, 1 numeric.
+
+**Top-level tests a to r** (`reports/acceptance-top.md`, Opus). 106 failing tests to 0 of 1,319. The gate exits 0: 92 rows in nine classes, each row re-checked by a script that applies only the class's change to the old output and compares.
+
+- One defect: the linker's error about two layouts on one index named them in reverse. The resource walk now follows source order.
+- 57 of the 92 rows are `foo;` printed as `_ = foo;`. It stays a ledger class. The old statement is not valid WGSL and the canonical rules assume valid input on both sides.
+- **Automatic group numbers changed and this is the entry for the changelog.** Layouts without `$idx` are numbered in the order the code uses them. The old generator numbered a called function's layouts before the operand to its left. A host that hard-coded an index reads the wrong buffer silently when two layouts have the same entries. `usedBindGroupLayouts` or `$idx` avoid it.
+- **One row is a defect of the old linker that the corpus had recorded as truth.** A vertex function shared by two pipelines whose fragments need different locations was reused, so the second pipeline read varyings from the wrong locations. The new linker generates it once per location assignment.
+- The task wrote a canonical rule for `&*p`, then found the same rule on another branch and reverted its own. The `SHARED:` convention worked on the second try.
+- For a person to decide: three error messages now describe the generated code where they used to quote the JavaScript source (`d.ref(myConst)` for `d.ref(myConst.$)`, `sin` for `Math.sin`), and a comptime callback inside a linker request that later fails runs once where it used to run twice.
