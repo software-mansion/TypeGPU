@@ -135,7 +135,7 @@ describe('tgpu.fn', () => {
       }
 
       fn main() -> f32 {
-        return ((valueOf() + toString()) + constructor());
+        return valueOf() + toString() + constructor();
       }"
     `);
   });
