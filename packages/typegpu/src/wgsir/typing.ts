@@ -16,6 +16,12 @@ import {
   f32,
   i32,
   intrinsicTypeKind,
+  memberKind,
+  swizzleKind,
+  indexKind,
+  unaryKind,
+  globalVarKind,
+  type ExprNode,
   mat2x2Kind,
   mat4x4Kind,
   ptrKind,
@@ -158,6 +164,7 @@ export function typesEqual(a: TypeNode, b: TypeNode): boolean {
   if (kind !== b[0] || kind === structKind) {
     return false;
   }
+  if (kind === atomicKind) return typesEqual(a[1], b[1] as TypeNode);
   if (kind === arrayKind) {
     const x = a[1];
     const y = (b as ArrayTypeNode)[1];
@@ -512,6 +519,17 @@ export function concretize(t: TypeNode): TypeNode {
       ? withComponent(t as VectorTypeNode, c === abstractInt ? i32 : f32)
       : t;
   }
+  if (t[0] === intrinsicTypeKind && isStruct(t[1]) && t[1][1]?.endsWith('_abstract')) {
+    const [, name, fields] = t[1];
+    return [
+      intrinsicTypeKind,
+      [
+        structKind,
+        name.slice(0, -8) + 'f32',
+        fields.map(([field, type, attrs]) => [field, concretize(type), attrs]),
+      ],
+    ];
+  }
   if (t[0] === arrayKind) {
     const element = concretize(t[1]);
     return element === t[1] ? t : [arrayKind, element, t[2]];
@@ -728,9 +746,10 @@ export function binarySignature(op: BinaryOperator, lhs: TypeNode, rhs: TypeNode
     }
     case '<<':
     case '>>': {
-      const l = concretize(lhs);
+      const l = lhs;
       const lc = componentOf(l);
-      if (lc !== i32 && lc !== u32) throw new SignatureError('expected an integer');
+      if (lc !== abstractInt && lc !== i32 && lc !== u32)
+        throw new SignatureError('expected an integer');
       const amount = isVector(l) ? vecOf(componentCount(l), u32) : u32;
       if (conversion(rhs, amount, false) === NO_CONVERSION) {
         throw new SignatureError('expected an unsigned shift amount of the same shape');
@@ -813,6 +832,19 @@ export const anyConcreteInteger: readonly TypeNode[] = [i32, u32, ...intVecs];
 
 // #region Constructors
 
+/** Inference for WGSL constructors without an explicit template list. */
+export function commonType(args: readonly TypeNode[]): TypeNode {
+  const match = findBest(args, uniqueTypes(args), false, 0);
+  if (!match) throw new SignatureError('expected a common type');
+  return match.targetType;
+}
+
+export function commonBasis(args: readonly TypeNode[], floating = false): Component {
+  const component = commonType(args.map(primitiveOf));
+  if (!isScalar(component)) throw new SignatureError('expected numeric or boolean components');
+  return floating && component === abstractInt ? abstractFloat : component;
+}
+
 /**
  * A value constructor or conversion call `target(...args)`, following the WGSL overloads (zero
  * value, splat, component-wise, from columns, member-wise, element-wise, same-shape conversion).
@@ -836,7 +868,7 @@ export function constructorSignature(target: TypeNode, args: readonly TypeNode[]
   }
   if (isArray(target)) {
     const count = target[2];
-    if (args.length !== 0 && args.length !== count) {
+    if (typeof count === 'number' && args.length !== 0 && args.length !== count) {
       throw new SignatureError('the arguments must match the element count');
     }
     return { argTypes: args.map(() => target[1]), returnType };
@@ -956,6 +988,26 @@ export function pointerTo(inner: TypeNode, space: AddressSpace, access: AccessMo
 /** Whether a pointer may be written through (`read_write` or `write`). */
 export function isWritablePtr(t: PtrTypeNode): boolean {
   return t[3] !== 'read';
+}
+
+export function defaultAccess(space: AddressSpace): AccessMode {
+  return space === 'function' || space === 'workgroup' || space === 'private'
+    ? 'read_write'
+    : 'read';
+}
+
+/** Follow a chain of accesses back to the variable or pointer that owns the storage. */
+export function addressOf(expr: ExprNode): PtrTypeNode {
+  let root = expr;
+  while (root[0] === memberKind || root[0] === swizzleKind || root[0] === indexKind) {
+    root = root[2];
+    if (isPtr(root[1])) return pointerTo(expr[1], root[1][1], root[1][3]);
+  }
+  if (root[0] === unaryKind && root[2] === '*' && isPtr(root[3][1]))
+    return pointerTo(expr[1], root[3][1][1], root[3][1][3]);
+  if (root[0] === globalVarKind)
+    return pointerTo(expr[1], root[5], root[6] ?? defaultAccess(root[5]));
+  return pointerTo(expr[1], 'function', 'read_write');
 }
 
 // #endregion

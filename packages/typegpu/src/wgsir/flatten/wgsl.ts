@@ -1,4 +1,5 @@
 import * as ir from '../index.ts';
+import { typesEqual } from '../typing.ts';
 import { sourceOf } from '../source.ts';
 import {
   bannedTokens,
@@ -9,6 +10,8 @@ import {
 } from '../../nameUtils.ts';
 import { describe, flattenWith, type PrintContext, type Printer, type Target } from './shared.ts';
 import type { FlattenState } from './state.ts';
+
+export { typesEqual };
 
 // ---------------------------------------------------------------------------------------------
 // Names
@@ -95,7 +98,12 @@ function fail(message: string, at: ir.IRNode | undefined, ctx: PrintContext): ne
 /** Whether WGSL can spell the type (abstract types and intrinsic structs it can't) */
 function isSpellable(type: ir.TypeNode): boolean {
   if (typeof type === 'number') {
-    return type !== ir.abstractInt && type !== ir.abstractFloat && type !== ir.voidType;
+    return (
+      type !== ir.abstractInt &&
+      type !== ir.abstractFloat &&
+      type !== ir.voidType &&
+      type !== ir.unresolvedType
+    );
   }
   const kind = type[0];
   if (kind === ir.intrinsicTypeKind) {
@@ -181,7 +189,7 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
       );
     }
     case ir.bufferKind:
-      return t[1] === 0 ? 'buffer' : `buffer<${t[1]}>`;
+      return t[1] === 0 ? 'buffer' : `buffer<${value(t[1], ctx)}>`;
   }
   if (kind >= ir.texture1dKind && kind <= ir.textureMultisampled2dKind) {
     return `${textureNames[kind - ir.texture1dKind]}<${type(t[1] as ir.TypeNode, ctx, at)}>`;
@@ -438,6 +446,8 @@ function raw(
       result += part;
     } else if (part === ir.rawSelf) {
       result += ctx.name(node as ir.RawDecl);
+    } else if (typeof part === 'object' && part[0] === ir.useKind) {
+      continue;
     } else if (ir.isType(part)) {
       result += type(part, ctx, node);
     } else if (ir.isExpr(part)) {
@@ -529,6 +539,7 @@ const attributeNames = [
   'vertex',
   'fragment',
   'compute',
+  'subgroup_size',
 ];
 
 function value(v: ir.AttributeValue, ctx: PrintContext): string {
@@ -581,29 +592,6 @@ function indent(depth: number): string {
   return INDENTS[depth] as string;
 }
 
-/** Structural type equality. Structs and override-sized arrays compare by identity. */
-export function typesEqual(a: ir.TypeNode, b: ir.TypeNode): boolean {
-  if (a === b) {
-    return true;
-  }
-  if (typeof a !== 'object' || typeof b !== 'object' || a[0] !== b[0] || a.length !== b.length) {
-    return false;
-  }
-  const kind = a[0];
-  if (kind === ir.structKind) {
-    return false;
-  }
-  for (let i = 1; i < a.length; i++) {
-    const x = a[i];
-    const y = b[i];
-    if (x === y) continue;
-    if (kind === ir.arrayKind && i === 2) return false;
-    if (typeof x !== 'object' && typeof y !== 'object') return false;
-    if (!typesEqual(x as ir.TypeNode, y as ir.TypeNode)) return false;
-  }
-  return true;
-}
-
 /**
  * `name: type = init`, `name = init` or `name: type`. The type is spelled when there's no
  * initializer, or when it isn't the initializer's (`let x: f32 = 1;`).
@@ -614,7 +602,7 @@ function typedName(decl: ir.ValueDecl, init: ir.ExprNode | undefined, ctx: Print
     return `${name}: ${type(decl[1], ctx, decl)}`;
   }
   const value = expr(init, ctx);
-  return typesEqual(decl[1], init[1])
+  return typesEqual(decl[1], init[1]) || !isSpellable(decl[1])
     ? `${name} = ${value}`
     : `${name}: ${type(decl[1], ctx, decl)} = ${value}`;
 }
@@ -674,10 +662,11 @@ function simple(node: ir.StmtNode, ctx: PrintContext): string {
 }
 
 function block(node: ir.BlockNode, depth: number, ctx: PrintContext): string {
+  const prefix = node[2] ? attributes(node[2], ctx) : '';
   if (node[1].length === 0) {
-    return '{}';
+    return prefix + '{}';
   }
-  let result = '{\n';
+  let result = prefix + '{\n';
   for (const statement of node[1]) {
     result += stmt(statement, depth + 1, ctx);
   }
@@ -718,7 +707,7 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
     case ir.switchKind: {
       const [, selector, clauses] = node;
       const inner = indent(depth + 1);
-      let result = `${pre}switch (${expr(selector, ctx)}) {\n`;
+      let result = `${pre}switch (${expr(selector, ctx)}) ${node[3] ? attributes(node[3], ctx) : ''}{\n`;
       for (const [, isDefault, selectors, body] of clauses) {
         let head = selectors.length > 0 ? `case ${list(selectors, ctx)}` : '';
         if (isDefault) {
@@ -730,7 +719,7 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
     }
     case ir.loopKind: {
       const [, body, continuing] = node;
-      let result = `${pre}loop {\n`;
+      let result = `${pre}loop ${body[2] ? attributes(body[2], ctx) : ''}{\n`;
       for (const statement of body[1]) {
         result += stmt(statement, depth + 1, ctx);
       }
