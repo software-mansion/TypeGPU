@@ -36,21 +36,18 @@ import { shaderStageSlot } from './core/slot/internalSlots.ts';
 import { isData } from './data/dataTypes.ts';
 import type { BaseData } from './data/wgslTypes.ts';
 import { invariant, MissingSlotValueError, ResolutionError, WgslTypeError } from './errors.ts';
-import { provideCtx, topLevelState } from './execMode.ts';
+import { provideCtx } from './execMode.ts';
 import { safeStringify } from './shared/stringify.ts';
 import { $internal, $providing, $resolve } from './shared/symbols.ts';
 import { getName, hasTinyestMetadata } from './shared/meta.ts';
 import { LogGeneratorImpl, nullLogGenerator } from './tgsl/consoleLog/logGenerator.ts';
 import type { LogGenerator, LogResources, SupportedLogOp } from './tgsl/consoleLog/types.ts';
 import {
-  CodegenState,
   type ExecMode,
-  type ExecState,
   getOwnSnippet,
   isSelfResolvable,
   type ItemLayer,
   type ItemStateStack,
-  NormalState,
   type ResolutionCtx,
   type ResolvedNode,
   type ShaderStage,
@@ -162,7 +159,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   /** Functions whose generation is in progress, for recursion detection */
   readonly #inProgress = new Map<object, ItemLayer[]>();
   readonly #stack = new ItemStateStackImpl();
-  readonly #modeStack: ExecState[] = [];
+  readonly #modeStack: ExecMode[] = [];
   readonly #fnStack: FnScope[] = [];
   #frame = new ProbeFrame();
 
@@ -178,8 +175,8 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     return this.#frame;
   }
 
-  get mode(): ExecState {
-    return this.#modeStack[this.#modeStack.length - 1] ?? topLevelState;
+  get mode(): ExecMode {
+    return this.#modeStack[this.#modeStack.length - 1] ?? 'normal';
   }
 
   get fn(): FnScope | undefined {
@@ -190,14 +187,14 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     return this.readSlot(shaderStageSlot) ?? undefined;
   }
 
-  pushMode(mode: ExecState) {
+  pushMode(mode: ExecMode) {
     this.#modeStack.push(mode);
   }
 
   popMode(expected?: ExecMode) {
     const mode = this.#modeStack.pop();
     if (expected !== undefined) {
-      invariant(mode?.type === expected, 'Unexpected mode');
+      invariant(mode === expected, 'Unexpected mode');
     }
   }
 
@@ -390,7 +387,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   #getOrCompute<T>(lazy: TgpuLazy<T>): T {
     return this.#memoized(this.#memo.lazies as WeakMap<TgpuLazy<T>, MemoEntry<T>[]>, lazy, () => {
-      this.pushMode(new NormalState());
+      this.pushMode('normal');
       try {
         return lazy[$internal].compute();
       } finally {
@@ -560,7 +557,7 @@ export function generate(
     [logGeneratorSlot, options.logGenerator ?? nullLogGenerator],
   ];
   const config = options.config ? options.config(new ConfigurableImpl([])).bindings : [];
-  ctx.pushMode(new CodegenState());
+  ctx.pushMode('codegen');
   try {
     provideCtx(ctx, () => ctx.withSlots([...bottom, ...config], () => resolve(roots)));
   } catch (error) {

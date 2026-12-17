@@ -32,7 +32,6 @@ import type { UnwrapRuntimeConstructor } from '../../tgpuBindGroupLayout.ts';
 import {
   getOwnSnippet,
   isGPUCallable,
-  NormalState,
   type ResolutionCtx,
   type SelfResolvable,
 } from '../../types.ts';
@@ -150,7 +149,7 @@ function providedValue(ctx: ResolutionCtx, accessor: AccessorBase<BaseData, unkn
     value = value();
   }
 
-  ctx.pushMode(new NormalState());
+  ctx.pushMode('normal');
   try {
     const schema = concretizeSchema(accessor.schema, value);
     const known = schemaCallWrapper(schema, value);

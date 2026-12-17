@@ -8,7 +8,7 @@ import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
 import { WgslTypeError } from '../../errors.ts';
 import { $comptimeValueOf } from '../../shared/symbols.ts';
-import { NormalState, type ResolutionCtx, type WithComptimeValue } from '../../types.ts';
+import type { ResolutionCtx, WithComptimeValue } from '../../types.ts';
 import { IMPLICIT_PTR } from '../../tgsl/gen/facts.ts';
 import { checkNumber, isBox, type Value } from '../../tgsl/gen/value.ts';
 import type { AnyFn } from './fnTypes.ts';
@@ -247,7 +247,7 @@ function foldOnCpu(
       return undefined;
     }
   }
-  ctx.pushMode(new NormalState());
+  ctx.pushMode('normal');
   let result: unknown;
   try {
     result = callee.cpu(...(known as never[]));

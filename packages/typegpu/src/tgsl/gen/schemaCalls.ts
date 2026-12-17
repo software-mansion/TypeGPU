@@ -4,7 +4,7 @@ import * as ir from '../../wgsir/index.ts';
 import { castConstructorSignature, isScalar } from '../../wgsir/typing.ts';
 import { callTyped, knownValue } from '../../core/function/callArguments.ts';
 import type { AnyFn } from '../../core/function/fnTypes.ts';
-import { NormalState, type ResolutionCtx } from '../../types.ts';
+import type { ResolutionCtx } from '../../types.ts';
 import { typeName } from './typeName.ts';
 import { isBox, type Value } from './value.ts';
 
@@ -54,7 +54,7 @@ export function callComptime(ctx: ResolutionCtx, func: AnyFn, args: readonly Val
     );
   }
 
-  ctx.pushMode(new NormalState());
+  ctx.pushMode('normal');
   try {
     return ctx.valueOf(func.apply(undefined, known.map((k) => k.value) as never[]));
   } finally {

@@ -180,16 +180,6 @@ export interface ItemStateStack {
  */
 export type ExecMode = 'normal' | 'codegen';
 
-export class NormalState {
-  readonly type = 'normal' as const;
-}
-
-export class CodegenState {
-  readonly type = 'codegen' as const;
-}
-
-export type ExecState = NormalState | CodegenState;
-
 /**
  * What `ctx.resolve(item)` returns, by kind of item (the full table is in `docs/ir-generation.md`):
  *
@@ -227,7 +217,7 @@ export interface ResolutionCtx {
     itemStateStack: ItemStateStack;
   };
 
-  readonly mode: ExecState;
+  readonly mode: ExecMode;
   /** The walk that generates function bodies, one per resolution */
   readonly gen: Generator;
 
@@ -286,7 +276,7 @@ export interface ResolutionCtx {
   withShaderStage<T>(stage: ShaderStage, callback: () => T): T;
   readonly shaderStage: ShaderStage | undefined;
 
-  pushMode(state: ExecState): void;
+  pushMode(mode: ExecMode): void;
   popMode(expected?: ExecMode): void;
 
   /** Runs `callback` with `scope` as the function being generated. */
