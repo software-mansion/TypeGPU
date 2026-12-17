@@ -1,0 +1,99 @@
+# Generation on the IR
+
+How TypeGPU turns `'use gpu'` functions and resources into a `Module` (`docs/ir.md`), which a target then flattens into text. This is the contract every part of the generator follows.
+
+```
+tinyest AST + resources ──(generation: tgsl/gen, core, std)──► Module ──(Target.flatten)──► WGSL, GLSL, ...
+```
+
+Generation never builds a string of code, never invents an identifier, never indents and keeps no declaration list. A module is its roots, declarations are found by reachability.
+
+## Values
+
+Generating an expression returns a `Value` (`tgsl/gen/value.ts`):
+
+- an IR expression node, whose type is the type node at index 1, or
+- a `Box`: one small class holding a JavaScript value that isn't shader code (a captured object, a schema, a function, a slot, a resource, a vector or struct known at generation time, a string, `undefined`).
+
+There is no wrapper around nodes. Tell the two apart with `isBox` (an `instanceof` check), never by shape: a JavaScript array can look like a tuple, and a bare number can look like a kind. A number or boolean known at generation time is a literal node, so folding reads the value at index 2 and needs no box for scalars.
+
+`ctx.valueOf(js)` turns a JavaScript value into a `Value`: numbers and booleans become literals, an object with its own node (the `.$` proxy of a buffer usage, `[$ownSnippet]`) becomes that node, everything else is boxed. `ctx.toNode(value)` turns a `Value` into an expression node: resources resolve to their declaration, values known at generation time are constructed.
+
+## Facts on bindings
+
+A node carries its type and nothing else. Facts that a node can't carry are kept per function being generated, on the binding of a declaration (`FnScope` in `tgsl/gen/facts.ts`). A reference is its declaration node, so `scope.flags(expr)` works on a reference directly.
+
+| Fact | Where |
+| --- | --- |
+| Origin of globals, parameters, members, indexing, single-component swizzles | derived from the node (`originOf`) |
+| Origin of a local | recorded on its binding (`setOrigin`) |
+| An explicit copy, an alias, a borrowed parameter | bits on the binding (`OWNS_COPY`, `ALIAS`, `BORROWED`) |
+| A pointer used as its pointee | `IMPLICIT_PTR` on the binding, passed to the typing functions as an argument |
+| Written after its declaration | `MUTATED` on the binding |
+| Possible side effects | asked where an expression is omitted, duplicated or reordered (`mayHaveSideEffects` in `tgsl/gen/sideEffects.ts`, kept apart so the kind table stays off the call path): std builtins by their effect bit, user functions and raw code count as effectful, references stop the walk |
+
+JavaScript `let` is a `var` local from the start, `const` a `let`. No node is patched after it was built, except inside the function still being generated.
+
+## Types
+
+Types are type nodes. Every type question goes to `wgsir/typing.ts`. Schemas stay only where JavaScript semantics need them: constructing values, `std.typeOf`, attributes that belong to a holder (member, parameter, result), loose and vertex-format layout, auto-structs under construction. There is no map from type node back to schema. `ctx.resolveType(schema)` is how generation reads a schema's node, because the read is an effect (below).
+
+## Typed calls
+
+Std functions, operators and constructors go through one choke point, `callTyped` in `core/function/callArguments.ts`. It takes the argument values, chooses the overload (`Signature` on type nodes, families in `wgsir/typing.ts`), folds on the CPU when every argument is known, converts the arguments (`convertNode`) and builds the node: `[builtinCallKind, type, name, args]` for a builtin name, or whatever the descriptor's lowering returns. No call site supplies a result type or converts arguments on its own. Operators are std functions too, so `a + b` is `std.add[$gpuCallable](ctx, [a, b])`.
+
+## What `ctx.resolve` returns
+
+`ctx.resolve(item)` returns the node that stands for an item (`ResolvedNode` in `types.ts`):
+
+| Item | Node |
+| --- | --- |
+| schema | its type node |
+| `tgpu.fn`, entry function, shell-less function | `FnDecl` |
+| function implemented in WGSL | `RawDecl` |
+| buffer usage, laid-out buffer, variable, constant, texture view, sampler, immediate | its global declaration, which is also the reference |
+| `tgpu['~unstable'].declare` | `RawDecl`, also reported as an explicit root |
+| slot, lazy, accessor, providing | what its value resolves to |
+| number, boolean | `LiteralNode` with an abstract type |
+| vector or matrix instance | `ConstructNode` |
+
+Anything else throws. Self-resolvable items are memoized.
+
+## Memo and effects
+
+Memoized generation is a pure function of its inputs plus recorded effects. An entry is the item, the slot values it read (its key), the node, and the effects generating it reported. Effects are replayed into the current frame on every hit, lazies included. Generation reads and writes nothing else: no names, no counters, no declaration lists, no binding numbers.
+
+| Effect or input | Kind | Reported or read by |
+| --- | --- | --- |
+| Bind group layout used | effect | `layoutUseProbe`, a laid-out resource's resolve |
+| Automatic (catch-all) binding used | effect | `bindingUseProbe`, a fixed resource's resolve |
+| The immediate variable | effect | `immediateUseProbe`, at most one per module, checked at assembly |
+| `console.log` use | effect | `logUseProbe` |
+| Explicit root (`declare`, a nested linker request) | effect | `explicitRootProbe` |
+| Directive a raw snippet needs | effect | `directiveProbe`, from `rawSource` |
+| Schema whose node was read | effect | `schemaReadProbe`, `ctx.resolveType` |
+| Slot values | key | `ctx.unwrap`, `ctx.readSlot` |
+| Target language | key | `targetLanguageSlot` (`std.getTargetShaderLanguage`) |
+| Enabled extensions | key | `extensionsSlot` (`std.extensionEnabled`) |
+| Varying locations | key | `varyingLocationsSlot` (vertex and fragment functions) |
+| Log generator | key | `logGeneratorSlot` (an item with a log use) |
+
+The table is in code in `core/resolve/effects.ts`. Recursion is detected on items whose generation is in progress, never on what's cached.
+
+## Module assembly
+
+`generateModule(items, options)` in `resolutionCtx.ts` generates the items with a fresh context, then reads the effects reported at the root:
+
+- **roots**: the nodes of the items that are declarations, in order, then explicit roots.
+- **directives**: `enable` for each extension in the options, then directives raw snippets asked for. Enables that content needs are derived by the flattener.
+- **bindings**: `Module.bindings` maps each layout's shared `@group` node (`groupOf(layout)` in `tgsl/gen/resources.ts`) to the layout's `$idx` or the next free index. A layout's `@binding` carries the entry's index, which belongs to the layout. Fixed resources share one catch-all `@group` node and get `@binding` nodes without an index, numbered per module.
+
+`tgpu.resolve` and pipelines generate a module and flatten it with a fresh `FlattenState`. A linker keeps one state and one memo, and commits per request (`wgsir/flatten/state.ts`). Tests validate every generated module with `assertValidModule` through `INTERNAL_setModuleHook`, which `typegpu-testing-utility` sets on import, so the validator stays off the production bundle.
+
+## Targets
+
+A target is a `Target` (`wgsir/flatten/shared.ts`): a language key and `flatten(module, state)`. Nothing subclasses the generator. A target that needs lowering passes (GLSL: entry-point inputs and outputs as globals, texture-sampler pairing) runs them inside `flatten`, as copy-on-write rewrites (`mapChildren`) of the module, and then `flattenWith(itsPrinter, lowered, state)`. Generation reads the language only through `targetLanguageSlot`. `tgpu.resolve` takes `unstable_target`. Roots and linkers take the same option once the `resolution` package has ported them, and `@typegpu/gl`'s `glLinkOptions()` returns `{ unstable_target: glslTarget }`.
+
+## Not ported yet
+
+Every path that isn't on the IR yet throws `NotPortedError` naming its work package, e.g. `Not ported to the IR yet [gen-raw]: tgpu.resolve templates`.

@@ -1,3 +1,7 @@
+import type * as ir from '../../wgsir/index.ts';
+import { generateFunction } from '../../tgsl/gen/functions.ts';
+import { rawFunction } from '../../tgsl/gen/raw.ts';
+import { notPorted } from '../../tgsl/gen/value.ts';
 import { stripSourceMap, type Block, type SourceMap } from 'tinyest';
 import { getAttributesString } from '../../data/attributes.ts';
 import { undecorate } from '../../data/dataTypes.ts';
@@ -55,7 +59,7 @@ export interface FnCore {
      * When provided, takes precedence over `argTypes` for WGSL header generation.
      */
     entryInput?: SeparatedEntryArgs,
-  ): ResolvedSnippet;
+  ): ir.FnDecl | ir.RawDecl;
 }
 
 export function createFnCore(
@@ -95,117 +99,15 @@ export function createFnCore(
       argTypes: BaseData[],
       returnType: BaseData | undefined,
       entryInput?: SeparatedEntryArgs,
-    ): ResolvedSnippet {
-      let attributes = '';
-      if (functionType === 'compute') {
-        attributes = `@compute @workgroup_size(${workgroupSize?.join(', ')}) `;
-      } else if (functionType === 'vertex') {
-        attributes = `@vertex `;
-      } else if (functionType === 'fragment') {
-        attributes = `@fragment `;
-      }
-
+    ): ir.FnDecl | ir.RawDecl {
       if (typeof implementation === 'string') {
-        if (!returnType) {
-          throw new Error('Explicit return type is required for string implementation');
-        }
-
-        if (entryInput) {
-          for (const arg of entryInput.positionalArgs) {
-            const result = validateIdentifier(arg.schemaKey);
-            if (!result.success) {
-              throw new Error(
-                `Invalid argument name "${arg.schemaKey}"${result.error ? `: ${result.error}` : ''}`,
-              );
-            }
-            if (ctx.isIdentifierBanned(arg.schemaKey)) {
-              throw new Error(
-                `Invalid argument name "${arg.schemaKey}", the identifier is a reserved keyword.`,
-              );
-            }
-          }
-
-          this.setExternals('args', {
-            in: Object.fromEntries(
-              entryInput.positionalArgs.map((a) => [
-                a.schemaKey,
-                new ResolvableString(a.schemaKey),
-              ]),
-            ),
-          });
-        }
-
-        const source = prepareRaw(
-          ctx,
-          implementation,
-          mergeFunctionExternals(externals),
-          entryInput ? undefined : { argTypes, returnType },
-        );
-        const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-        const { signature: providedArgs, directives, body, used } = resolveRaw(ctx, source);
-        let header = '';
-
-        if (!providedArgs && entryInput) {
-          const { dataSchema, positionalArgs } = entryInput;
-          const parts: string[] = [];
-          if (dataSchema && used.has('in')) {
-            parts.push(`in: ${ctx.resolve(dataSchema).value}`);
-          }
-          for (const a of positionalArgs) {
-            const argName = a.schemaKey;
-            if (used.has(argName)) {
-              parts.push(`${getAttributesString(a.type)}${argName}: ${ctx.resolve(a.type).value}`);
-            }
-          }
-          const input = `(${parts.join(', ')})`;
-
-          const attributes = isWgslData(returnType) ? getAttributesString(returnType) : '';
-          const output =
-            returnType !== Void
-              ? isWgslStruct(returnType)
-                ? ` -> ${ctx.resolve(returnType).value} `
-                : ` -> ${attributes !== '' ? attributes : '@location(0)'} ${
-                    ctx.resolve(returnType).value
-                  } `
-              : ' ';
-
-          header = `${input}${output}`;
-        } else if (providedArgs) {
-          if (providedArgs.args.length !== argTypes.length) {
-            throw new Error(
-              `WGSL implementation has ${providedArgs.args.length} arguments, while the shell has ${argTypes.length} arguments.`,
-            );
-          }
-
-          const input = providedArgs.args
-            .map(
-              (argInfo, i) =>
-                `${argInfo.identifier}: ${checkAndReturnType(
-                  ctx,
-                  `parameter ${argInfo.identifier}`,
-                  argInfo.type,
-                  argTypes[i],
-                )}`,
-            )
-            .join(', ');
-
-          const output =
-            returnType === Void
-              ? ' '
-              : ` -> ${checkAndReturnType(ctx, 'return type', providedArgs.ret?.type, returnType)} `;
-
-          header = `(${input})${output}`;
-        }
-
-        ctx.addDeclaration(`${attributes}fn ${id}${header}${body}`, id, directives);
-
-        return snip(id, returnType, /* origin */ 'runtime');
+        return rawFunction(ctx, implementation);
+      }
+      if (entryInput) {
+        return notPorted('gen-fn', 'entry point inputs');
       }
 
-      const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-      // get data generated by the plugin
       const pluginData = getFunctionMetadata(implementation);
-
       const pluginExternals = pluginData?.externals();
       if (pluginExternals) {
         this.setExternals('pluginProvided', pluginExternals);
@@ -229,46 +131,19 @@ export function createFnCore(
         });
       }
 
-      // generate wgsl string
-
-      const { code, returnType: actualReturnType } = ctx.resolveFunction({
+      return generateFunction(ctx, {
         functionType,
-        name: id,
+        name: getName(this),
         workgroupSize,
-        argTypes,
-        entryInput,
+        argTypes: argTypes.map((schema) => ctx.resolveType(schema)),
+        argSchemas: argTypes,
         params: ast.params,
         returnType,
         body,
         externalMap: mergeFunctionExternals(externals),
       });
-
-      ctx.addDeclaration(code, id);
-
-      return snip(id, actualReturnType, /* origin */ 'runtime');
     },
   };
 
   return core;
-}
-
-function checkAndReturnType(
-  ctx: ResolutionCtx,
-  name: string,
-  wgslType: string | undefined,
-  jsType: unknown,
-) {
-  const resolvedJsType = ctx.resolve(jsType).value.replaceAll(' ', '');
-
-  if (!wgslType) {
-    return resolvedJsType;
-  }
-
-  if (wgslType !== resolvedJsType) {
-    throw new Error(
-      `Type mismatch between TGPU shell and WGSL code string: ${name}, JS type "${resolvedJsType}", WGSL type "${wgslType}".`,
-    );
-  }
-
-  return wgslType;
 }

@@ -1,45 +1,34 @@
-import { UnknownData, WgslGenerator, type Snippet, dualImpl } from 'typegpu/~internal';
-import * as tinyest from 'tinyest';
+import { dualImpl } from 'typegpu/~internal';
 import { tgpu, type TgpuFn } from 'typegpu';
 
-const { NodeTypeCatalog: NODE } = tinyest;
-
-export class CapturingGenerator extends WgslGenerator {
-  public capturedSnippets: Snippet[] = [];
-
-  protected _expression(expression: tinyest.Expression): Snippet {
-    if (Array.isArray(expression) && expression[0] === NODE.call) {
-      const [_, calleeNode, argNodes] = expression;
-      const callee = this._expression(calleeNode);
-      if (callee.value === CAPTURE) {
-        const snippet = this._expression(argNodes[0]);
-        this.capturedSnippets.push(snippet);
-        return snippet;
-      }
-    }
-    return super._expression(expression);
-  }
-}
+/** Nodes of the expressions passed to `CAPTURE` in the function being resolved */
+let captured: unknown[] | undefined;
 
 export const CAPTURE = dualImpl({
   name: 'CAPTURE',
   signature: (arg) => ({ argTypes: [arg], returnType: arg }),
   normalImpl: <T>(expr: T): T => expr,
-  codegenImpl: (ctx, [expr]) => ctx.resolveSnippet(expr).value,
+  codegenImpl: (_ctx, [expr]) => {
+    captured?.push(expr);
+    return expr as never;
+  },
+  noComptime: true,
   sideEffects: false,
 });
 
-export function captureSnippets(fn: TgpuFn | (() => unknown)) {
-  const generator = new CapturingGenerator();
-
-  tgpu.resolve([fn], { unstable_shaderGenerator: generator });
-
-  return generator.capturedSnippets;
+/** Resolves `fn` and returns the IR expression nodes it passed to `CAPTURE`, in order. */
+export function captureSnippets(fn: TgpuFn | (() => unknown)): unknown[] {
+  const outer = captured;
+  captured = [];
+  try {
+    tgpu.resolve([fn]);
+    return captured;
+  } finally {
+    captured = outer;
+  }
 }
 
-export function simplifyType(snippet: Snippet) {
-  return {
-    ...snippet,
-    dataType: snippet.dataType === UnknownData ? 'UnknownData' : snippet.dataType.type,
-  };
+/** @deprecated Captures are IR nodes now, their type is at index 1. */
+export function simplifyType<T>(node: T): T {
+  return node;
 }

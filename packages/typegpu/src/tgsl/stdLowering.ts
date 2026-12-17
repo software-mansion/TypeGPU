@@ -1,3 +1,4 @@
+import * as ir from '../wgsir/index.ts';
 import { emitBuiltin } from '../core/function/dualImpl.ts';
 import { stitch } from '../core/resolve/stitch.ts';
 import { f32 } from '../data/numeric.ts';
@@ -16,13 +17,18 @@ import {
 import { $gpuCallable } from '../shared/symbols.ts';
 import { asComptime, type GPUCallable, type ResolutionCtx } from '../types.ts';
 import { coerceToSnippet } from './generationHelpers.ts';
-import type { BinaryOperator } from './shaderGenerator.ts';
 
 type Pair = readonly [Snippet, Snippet];
 
 /*#__NO_SIDE_EFFECTS__*/
-export function infix(op: BinaryOperator) {
-  return (ctx: ResolutionCtx, [lhs, rhs]: Pair) => ctx.gen.emitBinaryOp(lhs, op, rhs);
+export function infix(op: ir.BinaryOperator) {
+  return (_ctx: ResolutionCtx, [lhs, rhs]: readonly ir.ExprNode[], type: ir.TypeNode): ir.ExprNode => [
+    ir.binaryKind,
+    type,
+    op,
+    lhs as ir.ExprNode,
+    rhs as ir.ExprNode,
+  ];
 }
 
 /*#__NO_SIDE_EFFECTS__*/

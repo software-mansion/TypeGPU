@@ -1,3 +1,4 @@
+import * as typing from '../wgsir/typing.ts';
 import { bitShift, infix, prefix } from '../tgsl/stdLowering.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
 import { abstractFloat, f16, f32, u32 } from '../data/numeric.ts';
@@ -38,58 +39,9 @@ type Mat = AnyMatInstance;
 
 const getPrimitive = (t: BaseData): BaseData => ('primitive' in t ? (t.primitive as BaseData) : t);
 
-const makeBinarySignature =
-  (opts?: { matVecProduct?: boolean; noMat?: boolean; restrict?: BaseData[] }) =>
-  (lhs: BaseData, rhs: BaseData) => {
-    const { restrict } = opts ?? {};
-    const fail = (msg: string): never => {
-      if (restrict) {
-        throw new SignatureNotSupportedError([lhs, rhs], restrict);
-      }
-      throw new Error(`Cannot apply operator to ${lhs.type} and ${rhs.type}: ${msg}`);
-    };
-
-    if (opts?.noMat && (isMat(lhs) || isMat(rhs))) {
-      return fail('matrices not supported');
-    }
-    const lhsC = isVec(lhs) || isMat(lhs);
-    const rhsC = isVec(rhs) || isMat(rhs);
-
-    if (!lhsC && !rhsC) {
-      // scalar × scalar
-      const unified = unify([lhs, rhs], restrict);
-      if (!unified) return fail('incompatible scalar types');
-      return { argTypes: unified, returnType: unified[0] };
-    }
-
-    if (lhsC && rhsC) {
-      // vec × mat or mat × vec
-      if (opts?.matVecProduct && isVec(lhs) !== isVec(rhs)) {
-        return { argTypes: [lhs, rhs], returnType: isVec(lhs) ? lhs : rhs };
-      }
-      // composite × composite (same kind)
-      if (lhs.type !== rhs.type) return fail('operands must have the same type');
-      return { argTypes: [lhs, rhs], returnType: lhs };
-    }
-
-    // scalar × composite
-    const [scalar, composite] = lhsC ? [rhs, lhs] : [lhs, rhs];
-    const unified = unify([scalar], [getPrimitive(composite)]);
-    if (!unified) {
-      return fail(`scalar not convertible to ${getPrimitive(composite).type}`);
-    }
-    return {
-      argTypes: lhsC ? [lhs, unified[0]] : [unified[0], rhs],
-      returnType: composite,
-    };
-  };
-
-export const binaryArithmeticSignature = makeBinarySignature();
-export const binaryMulSignature = makeBinarySignature({ matVecProduct: true });
-export const binaryDivSignature = makeBinarySignature({
-  noMat: true,
-  restrict: [f32, f16, abstractFloat],
-});
+export const binaryArithmeticSignature = typing.addSignature;
+export const binaryMulSignature = typing.mulSignature;
+export const binaryDivSignature = typing.divSignature;
 
 function cpuAdd(lhs: number, rhs: number): number; // default addition
 function cpuAdd<T extends NumVec>(lhs: number, rhs: T): T; // mixed addition
