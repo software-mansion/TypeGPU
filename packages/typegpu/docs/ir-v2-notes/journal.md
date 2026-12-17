@@ -525,3 +525,14 @@ What it cost: four tasks in parallel and about as many messages back to me as th
 - **`TEST_BUILT=1`: 284 tests fail against the built package**, in 20 files. Functions are "not resolvable" and names fall back to `<unnamed>`.
 
 No task of the run was asked to run these. Every brief said `tsc`, the unit suite, and lint on touched files. The built run would have told us at the contract commit that something about the built package differs. A task has them now.
+
+## The validator runs on every module
+
+Merged (`reports/final-validator.md`, GPT). The type-checking validator is now a setup file of every test project. Before, 115 of 258 test files of the main package ran it, and no other package did.
+
+- 395 test files, 2,864 generated modules, zero rejections at the end.
+- It found one more defect, three times: a raw reference from the Three bridge lost its address space and access mode on the way into the IR. The generator keeps both now, and the validator tells a writable reference from a read-only one and from a value.
+- F37 and F43 of review C1 pass with the validator switched off, so production does not depend on it. No validator string is in any production bundle. Size change at most +106 B brotli on the all-exports bundle, +33 and −1 B on the resolve path.
+- Suite time did not grow (median of three runs 28.1 s before, 24.9 s after, inside the noise).
+
+My run of the whole suite on the merged head `fc0f8f3c9`: 5,162 passed, 1 failed, 2 skipped, 1 todo. The failure is a timing assertion (`names 5,000 locals with the same hint in linear time` measures a ratio of two wall-clock times) that fails when 395 files run beside it. Alone it passed three times of three. A ratio of two single measurements is not a stable test. It gets a best-of-three after the gates task merges.
