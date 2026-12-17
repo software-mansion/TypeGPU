@@ -342,12 +342,14 @@ describe('WgslGenerator with console.log', () => {
     linker.describe([helper]);
     const rootless = linker.output([helper]);
     expect(rootless.logResources).toBeUndefined();
+    expect(rootless.declarations).toHaveLength(1);
     expect(rootless.code).not.toContain('atomicAdd(');
     linker.describe([pipeline]);
     const result = linker.output([pipeline]);
 
     expect(result.logResources?.logIdToMeta.size).toBe(1);
     expect(result.code).toContain('atomicAdd(');
+    expect(result.declarations).not.toContain(rootless.declarations[0]);
   });
 
   it('Parses a single console.log in a compute pipeline', ({ root }) => {
