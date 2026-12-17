@@ -28,7 +28,7 @@ describe('radix sort', () => {
     expect(tgpu.resolve([tgpu.fn([d.u32], d.u32)(descending)])).toMatchInlineSnapshot(`
       "fn sortKey(v: u32) -> u32 {
         let sortable = v;
-        return (~sortable & 511u);
+        return ~sortable & 511u;
       }"
     `);
   });
@@ -118,11 +118,11 @@ describe('radix sort', () => {
       }
 
       fn digit(v: u32, shift: u32) -> u32 {
-        return ((sortKey(v) >> shift) & 255u);
+        return (sortKey(v) >> shift) & 255u;
       }
 
       fn sortableI32(v: i32) -> u32 {
-        return (bitcast<u32>(v) ^ 2147483648u);
+        return bitcast<u32>(v) ^ 2147483648u;
       }
 
       fn sortKey_1(v: i32) -> u32 {
@@ -131,12 +131,12 @@ describe('radix sort', () => {
       }
 
       fn digit_1(v: i32, shift: u32) -> u32 {
-        return ((sortKey_1(v) >> shift) & 255u);
+        return (sortKey_1(v) >> shift) & 255u;
       }
 
       fn sortableF32(v: f32) -> u32 {
-        let bits = select(bitcast<u32>(v), 0u, (v == 0f));
-        return (bits ^ select(2147483648u, 4294967295u, (bits >= 2147483648u)));
+        let bits = select(bitcast<u32>(v), 0u, v == 0f);
+        return bits ^ select(2147483648u, 4294967295u, bits >= 2147483648u);
       }
 
       fn sortKey_2(v: f32) -> u32 {
@@ -145,7 +145,7 @@ describe('radix sort', () => {
       }
 
       fn digit_2(v: f32, shift: u32) -> u32 {
-        return ((sortKey_2(v) >> shift) & 255u);
+        return (sortKey_2(v) >> shift) & 255u;
       }"
     `);
   });
@@ -169,25 +169,25 @@ describe('radix sort', () => {
       ]),
     ).toMatchInlineSnapshot(`
       "fn offsetKey(v: i32) -> u32 {
-        return (u32(clamp(v, -100i, 100i)) - 4294967196u);
+        return u32(clamp(v, -100i, 100i)) - 4294967196u;
       }
 
       fn sortKey(v: i32) -> u32 {
         let sortable = offsetKey(v);
-        return (sortable & 255u);
+        return sortable & 255u;
       }
 
       fn quantized(v: f32) -> u32 {
-        return u32(min(((clamp(v, 0.5f, 10f) - 0.5f) * 6898.421052631579f), 65535f));
+        return u32(min((clamp(v, 0.5f, 10f) - 0.5f) * 6898.421052631579f, 65535f));
       }
 
       fn sortKey_1(v: f32) -> u32 {
         let sortable = quantized(v);
-        return (sortable & 65535u);
+        return sortable & 65535u;
       }
 
       fn quantized_1(v: f32) -> u32 {
-        return u32(min(((clamp(v, 0f, 1f) - 0f) * 4294967295f), 4294967040f));
+        return u32(min((clamp(v, 0f, 1f) - 0f) * 4294967295f, 4294967040f));
       }
 
       fn sortKey_2(v: f32) -> u32 {

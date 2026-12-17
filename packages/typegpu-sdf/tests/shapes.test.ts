@@ -16,8 +16,8 @@ describe('sdTorus', () => {
   it('resolves to WGSL', () => {
     expect(tgpu.resolve([sdTorus])).toMatchInlineSnapshot(`
       "fn sdTorus(point: vec3f, majorRadius: f32, minorRadius: f32) -> f32 {
-        let q = vec2f((length(point.xz) - majorRadius), point.y);
-        return (length(q) - minorRadius);
+        let q = vec2f(length(point.xz) - majorRadius, point.y);
+        return length(q) - minorRadius;
       }"
     `);
   });
@@ -61,8 +61,8 @@ describe('sdCappedTorus', () => {
     expect(tgpu.resolve([sdCappedTorus])).toMatchInlineSnapshot(`
       "fn sdCappedTorus(point: vec3f, sc: vec2f, majorRadius: f32, minorRadius: f32) -> f32 {
         let p = vec3f(abs(point.x), point.yz);
-        let dist = select(length(vec2f((length(p.xy) - majorRadius), p.z)), length(vec3f((p.xy - (sc * majorRadius)), p.z)), ((sc.y * p.x) > (sc.x * p.y)));
-        return (dist - minorRadius);
+        let dist = select(length(vec2f(length(p.xy) - majorRadius, p.z)), length(vec3f(p.xy - sc * majorRadius, p.z)), sc.y * p.x > sc.x * p.y);
+        return dist - minorRadius;
       }"
     `);
   });
@@ -85,9 +85,9 @@ describe('sdHexagon2d', () => {
       "fn sdHexagon2d(point: vec2f, radius: f32) -> f32 {
         let k = vec3f(-0.8660253882408142, 0.5, 0.5773502588272095);
         var p = abs(point);
-        p -= (k.xy * (2f * min(dot(k.xy, p), 0f)));
-        p -= vec2f(clamp(p.x, (-(k.z) * radius), (k.z * radius)), radius);
-        return (length(p) * sign(p.y));
+        p -= k.xy * (2f * min(dot(k.xy, p), 0f));
+        p -= vec2f(clamp(p.x, -k.z * radius, k.z * radius), radius);
+        return length(p) * sign(p.y);
       }"
     `);
   });
@@ -133,11 +133,11 @@ describe('sdgHexagon2d', () => {
         let s = sign(point);
         var p = abs(point);
         let w = dot(k.xy, p);
-        p -= (k.xy * (2f * min(w, 0f)));
-        p -= vec2f(clamp(p.x, (-(k.z) * radius), (k.z * radius)), radius);
-        let d = (length(p) * sign(p.y));
-        let g = select(p, vec2f(((-(k.y) * p.x) - (k.x * p.y)), ((-(k.x) * p.x) + (k.y * p.y))), (w < 0f));
-        return vec3f(d, ((s * g) / d));
+        p -= k.xy * (2f * min(w, 0f));
+        p -= vec2f(clamp(p.x, -k.z * radius, k.z * radius), radius);
+        let d = length(p) * sign(p.y);
+        let g = select(p, vec2f(-k.y * p.x - k.x * p.y, -k.x * p.x + k.y * p.y), w < 0f);
+        return vec3f(d, s * g / d);
       }"
     `);
   });
