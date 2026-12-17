@@ -571,7 +571,7 @@ export function flattenWith(
       }
     }
     state.addDirective(text);
-    directives.push(text);
+    directives.push((module.directiveComments?.get(directive) ?? '') + text);
   };
   const explicit = module.directives;
   for (const directive of explicit) {

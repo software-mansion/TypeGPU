@@ -276,7 +276,7 @@ export function rawSource(
     start = (tokens[i] as Token).start;
   }
 
-  const parts: Parts = comments;
+  const parts: Parts = [];
   const scopes: Set<string>[] = [];
   let shadowed: Set<string> | undefined;
   let params = new Set(header?.args.map((a) => a.identifier));
@@ -385,5 +385,17 @@ export function rawSource(
       if (typeof part !== 'string' && declared.has(part.path[0] as string)) parts[j] = part.text;
     }
   }
-  return { language, header, parts, directives, declared, locals, used, automatic, free, inline };
+  return {
+    language,
+    header,
+    parts,
+    directives,
+    directiveComments: comments.join(''),
+    declared,
+    locals,
+    used,
+    automatic,
+    free,
+    inline,
+  };
 }

@@ -183,7 +183,14 @@ export function resolveRaw(
         body,
         used,
         dependencies,
-        scope: { declared: raw.declared, visible: declared, free, fixed },
+        scope: {
+          directives: raw.directives,
+          directiveComments: raw.directiveComments,
+          declared: raw.declared,
+          visible: declared,
+          free,
+          fixed,
+        },
       };
     },
   );

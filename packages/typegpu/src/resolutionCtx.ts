@@ -544,7 +544,11 @@ export function generate(
   const directives: ir.DirectiveNode[] = extensions.map((ext) => [ir.enableKind, ext]);
   for (const directive of effects.get(directiveProbe)) directives.push(directive);
   const rawNames = new Map<ir.RawParts, ReadonlySet<string>>();
-  for (const { node, fixed } of effects.get(rawScopeProbe)) {
+  let directiveComments: Map<ir.DirectiveNode, string> | undefined;
+  for (const { node, fixed, directives: own, directiveComments: comments } of effects.get(
+    rawScopeProbe,
+  )) {
+    if (comments && own?.[0]) (directiveComments ??= new Map()).set(own[0], comments);
     if (fixed) rawNames.set(node[0] === ir.rawDeclKind ? node[4] : node[3], fixed);
   }
   const externalHints = new Map<ir.RootNode, string>();
@@ -553,6 +557,7 @@ export function generate(
   }
   return {
     directives,
+    directiveComments,
     roots: [...roots],
     structNames: structNamesOf(effects),
     rawNames,
