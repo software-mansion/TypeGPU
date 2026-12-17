@@ -232,3 +232,14 @@ Both merged. Seven of ten packages are in (`gen-expr`, `gl`, `packages` are runn
   - The plan's step 9 says "measure at every checkpoint". The measuring happened, each package reported its own number, and nobody owned the total. A budget per package would have been the right form of that rule.
   - A task now attributes the bytes per group against the old generator and trims.
 - **Reviews started before the port is finished**: C1 (GPT) on `gen-fn`, `gen-stmt` and the contract core, C2 (Opus) on resources, raw, the linker and `std-rest`. Each reviewer is the other model than the authors of most of its scope.
+
+## Fixes A2, and what a late foundation fix costs
+
+`ir-v2-fix-a2` finished (`reports/fix-a2.md`): all 60 typing and validator cases of review A pass, plus the stack overflow on long call chains.
+
+- The typing module now has two layers. WGSL rules say what type WGSL gives an expression. TypeGPU calls insert the casts the generator wants and end in the WGSL rule. The review had found the two mixed: 30 cases where the module answered a TypeGPU question when asked a WGSL one.
+- The validator checks scope, types and control flow, without recursion. On 3,000 mutated modules it rejected none that is valid and missed 35 that Naga rejects.
+- Cost: typing on the default path goes from 3.3 to 4.6 kB brotli. The validator is 11 kB brotli and stays out of production bundles.
+- **Hurdle: it does not merge.** The fix branch was cut before the parser and before the port. Meanwhile the parser changed the same two files and seven packages were written against the old typing API. The merge has 18 conflict hunks in three files and changes the meaning of `constructorSignature` under the generator. A separate task integrates it.
+- This is the cost of starting the port while a review of its foundation was still being fixed. The review took one task, the fixes two, the integration a fourth. Reviewing the foundation before the port was right. Starting the port before the fixes landed saved hours of wall time and costs one integration task. With a slower port it would have cost more.
+- What an eager validator would have caught earlier: a test helper of the flattener built `let` declarations of abstract type, which is not valid WGSL. The first validator did not look at types.
