@@ -95,7 +95,6 @@ export function createFlattenState(): FlattenState {
 // Discovery
 // ---------------------------------------------------------------------------------------------
 
-
 /** Kinds that are module-scope declarations when they're reached through a reference */
 function isGlobalDecl(node: ir.IRNode): node is ir.RootNode {
   if (typeof node !== 'object') {
@@ -236,8 +235,18 @@ class Discovery {
     this.#state = state;
   }
 
+  #f16 = false;
+  #selfNamed = false;
+
+  // Leaf numbers are checked here, so that the walk doesn't push and pop them
   #push = (child: ir.Node) => {
-    this.#stack.push(child);
+    if (typeof child !== 'number') {
+      this.#stack.push(child);
+    } else if (child === ir.f16) {
+      this.#f16 = true;
+    } else if (child === ir.rawSelf) {
+      this.#selfNamed = true;
+    }
   };
 
   /** Pushes the children of `node` so that they are popped in tuple order */
@@ -258,6 +267,8 @@ class Discovery {
     const stack = this.#stack;
     const base = stack.length;
     const locals = this.#locals;
+    this.#f16 = false;
+    this.#selfNamed = false;
     if (decl[0] === ir.rawDeclKind) {
       for (const part of decl[4]) {
         if (typeof part === 'string') {
@@ -267,15 +278,7 @@ class Discovery {
     }
     this.#pushChildren(decl);
     while (stack.length > base) {
-      const node = stack.pop() as ir.IRNode;
-      if (typeof node === 'number') {
-        if (node === ir.f16) {
-          addOnce(enables, 'f16');
-        } else if (node === ir.rawSelf) {
-          result.selfNamed = true;
-        }
-        continue;
-      }
+      const node = stack.pop() as Exclude<ir.IRNode, number>;
       const kind = node[0];
       if (isGlobalDecl(node)) {
         addOnce(edges, node);
@@ -333,6 +336,10 @@ class Discovery {
       }
       this.#pushChildren(node);
     }
+    if (this.#f16) {
+      enables.unshift('f16');
+    }
+    result.selfNamed = this.#selfNamed;
     return result;
   }
 
@@ -395,7 +402,7 @@ function isBarrier(root: ir.RootNode): boolean {
 }
 
 function hintOf(decl: ir.RootNode): string | undefined {
-  return (decl[0] === ir.structKind ? decl[1] : decl[2]) as string | undefined;
+  return decl[0] === ir.structKind ? decl[1] : decl[2];
 }
 
 /**

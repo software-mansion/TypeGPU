@@ -59,13 +59,7 @@ export class FlattenState {
   }
 
   nameOf(decl: object): string | undefined {
-    for (let s: FlattenState | undefined = this; s; s = s.#parent) {
-      const name = s.#names.get(decl);
-      if (name !== undefined) {
-        return name;
-      }
-    }
-    return undefined;
+    return this.#names.get(decl) ?? this.#parent?.nameOf(decl);
   }
 
   setName(decl: object, name: string): void {
@@ -73,12 +67,7 @@ export class FlattenState {
   }
 
   isTaken(name: string): boolean {
-    for (let s: FlattenState | undefined = this; s; s = s.#parent) {
-      if (s.#taken.has(name)) {
-        return true;
-      }
-    }
-    return false;
+    return this.#taken.has(name) || (this.#parent?.isTaken(name) ?? false);
   }
 
   take(name: string): void {
@@ -86,12 +75,7 @@ export class FlattenState {
   }
 
   isFixed(name: string): boolean {
-    for (let s: FlattenState | undefined = this; s; s = s.#parent) {
-      if (s.#fixed.has(name)) {
-        return true;
-      }
-    }
-    return false;
+    return this.#fixed.has(name) || (this.#parent?.isFixed(name) ?? false);
   }
 
   fix(name: string): void {
@@ -99,13 +83,7 @@ export class FlattenState {
   }
 
   counter(base: string): number {
-    for (let s: FlattenState | undefined = this; s; s = s.#parent) {
-      const next = s.#counters.get(base);
-      if (next !== undefined) {
-        return next;
-      }
-    }
-    return 0;
+    return this.#counters.get(base) ?? this.#parent?.counter(base) ?? 0;
   }
 
   setCounter(base: string, next: number): void {
@@ -113,12 +91,7 @@ export class FlattenState {
   }
 
   hasDirective(directive: string): boolean {
-    for (let s: FlattenState | undefined = this; s; s = s.#parent) {
-      if (s.#directives.has(directive)) {
-        return true;
-      }
-    }
-    return false;
+    return this.#directives.has(directive) || (this.#parent?.hasDirective(directive) ?? false);
   }
 
   addDirective(directive: string): void {
@@ -127,12 +100,7 @@ export class FlattenState {
 
   /** Target data. Values are replaced, never mutated in place, so that a dropped layer is undone. */
   getData(key: unknown): unknown {
-    for (let s: FlattenState | undefined = this; s; s = s.#parent) {
-      if (s.#data.has(key)) {
-        return s.#data.get(key);
-      }
-    }
-    return undefined;
+    return this.#data.has(key) ? this.#data.get(key) : this.#parent?.getData(key);
   }
 
   setData(key: unknown, value: unknown): void {

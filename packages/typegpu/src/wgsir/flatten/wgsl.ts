@@ -152,10 +152,10 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
   }
   switch (kind) {
     case ir.structKind:
-      return ctx.name(t as ir.StructTypeNode);
+      return ctx.name(t);
     case ir.arrayKind: {
-      const element = type(t[1] as ir.TypeNode, ctx, at);
-      const count = t[2] as number | ir.ExprNode;
+      const element = type(t[1], ctx, at);
+      const count = t[2];
       return count === 0
         ? `array<${element}>`
         : `array<${element}, ${typeof count === 'number' ? count : expr(count, ctx)}>`;
@@ -163,16 +163,16 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
     case ir.atomicKind:
       return `atomic<${type(t[1] as ir.TypeNode, ctx, at)}>`;
     case ir.ptrKind: {
-      const [, space, inner, access] = t as ir.PtrTypeNode;
+      const [, space, inner, access] = t;
       // The access mode is fixed for every address space but storage
       return space === 'storage'
         ? `ptr<storage, ${type(inner, ctx, at)}, ${access}>`
         : `ptr<${space}, ${type(inner, ctx, at)}>`;
     }
     case ir.externalNameKind:
-      return t[1] as string;
+      return t[1];
     case ir.intrinsicTypeKind: {
-      const inner = t[1] as ir.TypeNode;
+      const inner = t[1];
       const name = typeof inner === 'object' && inner[0] === ir.structKind ? inner[1] : undefined;
       return fail(
         `The type '${name ?? 'intrinsic'}' can't be spelled out in WGSL, it can only be inferred (e.g. 'let r = frexp(x);')`,
@@ -271,7 +271,6 @@ const OR = 128;
 const BIT_AND = 256;
 const BIT_OR = 512;
 const BIT_XOR = 1024;
-const ANY = 2047;
 
 const opForms: Record<string, number> = {
   '*': MULTIPLICATIVE,
@@ -547,12 +546,12 @@ function attribute(node: ir.AttributeNode, ctx: PrintContext): string {
       return `@${name}(${node[1]})`;
     case ir.workgroupSizeKind: {
       // Trailing sizes of 1 are left out, `@workgroup_size(64)`
-      const [, x, y, z] = node as ir.WorkgroupSizeAttributeNode;
+      const [, x, y, z] = node;
       const sizes = z !== 1 ? [x, y, z] : y !== 1 ? [x, y] : [x];
       return `@${name}(${sizes.map((s) => value(s, ctx)).join(', ')})`;
     }
   }
-  return `@${name}(${value(node[1] as ir.AttributeValue, ctx)})`;
+  return `@${name}(${value(node[1], ctx)})`;
 }
 
 function attributes(nodes: readonly ir.AttributeNode[], ctx: PrintContext): string {
