@@ -1,3 +1,4 @@
+import type { LogGenerator, LogMeta } from '../../tgsl/consoleLog/types.ts';
 import type * as ir from '../../wgsir/index.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import type { TgpuBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
@@ -46,6 +47,9 @@ export const immediateUseProbe = new Probe<TgpuImmediateVar>();
 export interface LogUse {
   /** The log call's id within its generator */
   readonly id: number;
+  readonly meta: LogMeta;
+  /** Select only the logs reachable from the requested declarations. */
+  readonly decl: ir.FnDecl;
 }
 export const logUseProbe = new Probe<LogUse>();
 
@@ -67,4 +71,4 @@ export const schemaReadProbe = new Probe<BaseData>();
 export const targetLanguageSlot = slot<string>('wgsl');
 export const extensionsSlot = slot<readonly WgslEnableExtension[]>([]);
 export const varyingLocationsSlot = slot<Readonly<Record<string, number>> | undefined>(undefined);
-export const logGeneratorSlot = slot<object | undefined>(undefined);
+export const logGeneratorSlot = slot<LogGenerator | undefined>(undefined);
