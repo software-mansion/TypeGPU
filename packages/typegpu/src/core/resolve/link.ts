@@ -1,6 +1,5 @@
 import { addRoots, generate, GenerationMemo, ResolutionCtxImpl } from '../../resolutionCtx.ts';
 import * as ir from '../../wgsir/index.ts';
-import { forEachChild } from '../../wgsir/meta.ts';
 import { checkEnable, createFlattenState, type Target } from '../../wgsir/flatten/shared.ts';
 import { wgslPrinter, wgslTarget } from '../../wgsir/flatten/wgsl.ts';
 import { moduleBindings, reachableResources } from '../../tgsl/gen/moduleResources.ts';

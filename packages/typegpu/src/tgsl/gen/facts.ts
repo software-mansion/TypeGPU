@@ -139,7 +139,12 @@ const addressSpaceOrigins: Record<string, Origin> = {
   immediate: 'immediate',
 };
 
-function isConstantOrigin(origin: Origin): boolean {
+/** Origins that are values, not references to memory */
+export function isValueOrigin(origin: Origin): boolean {
+  return origin === 'runtime' || origin === 'constant';
+}
+
+export function isConstantOrigin(origin: Origin): boolean {
   return origin === 'constant' || origin === 'constant-immutable-def';
 }
 

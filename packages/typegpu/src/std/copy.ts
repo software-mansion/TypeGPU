@@ -1,6 +1,6 @@
 import type { ExprNode } from '../wgsir/index.ts';
 import { unaryIdentitySignature } from './signatures.ts';
-import { copyOf } from '../tgsl/gen/construct.ts';
+import { copyOf } from '../tgsl/gen/copy.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
 import { isMatInstance, isVecInstance, WORKAROUND_getSchema } from '../data/wgslTypes.ts';
 

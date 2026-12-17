@@ -23,9 +23,9 @@ function assignInfixOperator(
     get() {
       if (!inCodegenMode()) return method;
       // The transform can capture an external vector's method before the call is generated.
-      const lhs = this;
-      const bound = method.bind(lhs) as typeof method & GPUCallable;
-      bound[$gpuCallable] = (ctx, args) => operator[$gpuCallable](ctx, [ctx.valueOf(lhs), ...args]);
+      const bound = method.bind(this) as typeof method & GPUCallable;
+      bound[$gpuCallable] = (ctx, args) =>
+        operator[$gpuCallable](ctx, [ctx.valueOf(this), ...args]);
       return bound;
     },
   });

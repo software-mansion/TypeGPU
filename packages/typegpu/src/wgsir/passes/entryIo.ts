@@ -249,7 +249,7 @@ export function lowerEntryIo(module: ir.Module, options: EntryIoOptions = {}): L
   }
 
   // Vertex outputs first, so that fragment inputs find them
-  const order = [...found].sort(
+  const order = found.toSorted(
     ([, a], [, b]) => (a.stage === ir.vertex ? 0 : 1) - (b.stage === ir.vertex ? 0 : 1),
   );
   const replaced = new Map<ir.RootNode, ir.FnDecl>();

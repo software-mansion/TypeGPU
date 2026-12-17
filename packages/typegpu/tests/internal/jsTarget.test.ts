@@ -52,6 +52,7 @@ describe('JavaScript target', () => {
     linker.describe([main]);
     const { code } = linker.output([main]);
     expect(code.match(/function dot2/g)).toHaveLength(1);
+    // oxlint-disable-next-line typescript/no-implied-eval -- execute the emitted JavaScript to check its result
     expect(new Function('$', code + ';return main()')(jsRuntime)).toBe(30);
   });
 
@@ -257,6 +258,7 @@ describe('JavaScript target', () => {
     expect(second.declarations).toHaveLength(1);
     expect(second.declarations[0]!.deps[0]).toBe(bump);
     expect(run(a!).code).toBe('');
+    // oxlint-disable-next-line typescript/no-implied-eval -- execute the emitted JavaScript to check its result
     expect(new Function('$', first.code + second.code + 'return a()+b();')(jsRuntime)).toBe(8);
   });
 
