@@ -2,7 +2,6 @@ import type { AnyData } from '../data/dataTypes.ts';
 import { isMatInstance, isVecInstance, WORKAROUND_getSchema } from '../data/wgslTypes.ts';
 import { box, isBox, undefinedBox, type Value } from '../tgsl/gen/value.ts';
 import * as ir from '../wgsir/index.ts';
-import { publicSchema } from './reflection.ts';
 import { AtomicCompareExchangeResults } from './atomic.ts';
 import { FrexpResults, ModfResult } from './numeric.ts';
 import { setName } from '../shared/meta.ts';
@@ -67,7 +66,8 @@ export const typeOf = ((): TypeOf => {
         if (result) return box(result);
       }
     }
-    return box(publicSchema(ctx, type));
+    // Through the generator: reflection reaches every vector and matrix schema
+    return box(ctx.gen.publicSchema(ctx, type));
   };
   // Mark as internal
   Object.defineProperty(impl, $internal, { value: true });
