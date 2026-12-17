@@ -69,7 +69,9 @@ type BufferArrayViewFn = <TSchema extends (count: number) => StorableData>(
  * header.count += 1;
  * std.bufferView(d.u32, packet.$, 64).$ = 7;
  */
-export const bufferView = createBufferViewFn('bufferView') as unknown as DualFn<BufferViewFn>;
+export const bufferView = /* @__PURE__ */ createBufferViewFn(
+  'bufferView',
+) as unknown as DualFn<BufferViewFn>;
 
 /**
  * Reads `byteSize` bytes of a `d.buffer` at `byteOffset` as a runtime-sized `schema`,
@@ -80,14 +82,14 @@ export const bufferView = createBufferViewFn('bufferView') as unknown as DualFn<
  * @example
  * const indices = std.bufferArrayView(d.arrayOf(d.u32), packet.$, 16, indexCount * 4);
  */
-export const bufferArrayView = createBufferViewFn(
+export const bufferArrayView = /* @__PURE__ */ createBufferViewFn(
   'bufferArrayView',
 ) as unknown as DualFn<BufferArrayViewFn>;
 
 /**
  * Returns the size of a `d.buffer` in bytes, mirroring WGSL's `bufferLength`.
  */
-export const bufferLength = dualImpl<(buffer: buffer) => number>({
+export const bufferLength = /* @__PURE__ */ dualImpl<(buffer: buffer) => number>({
   name: 'bufferLength',
   arity: 1,
   normalImpl: 'bufferLength is not supported outside of CODEGEN mode.',

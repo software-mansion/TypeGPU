@@ -558,19 +558,21 @@ class mat4x4fImpl extends mat4x4Impl<v4f> {
  * Returns a 2-by-2 identity matrix.
  * @returns {m2x2f} The result matrix.
  */
-export const identity2 = comptime(() => mat2x2f(1, 0, 0, 1)).$name('identity2');
+export const identity2 = /* @__PURE__ */ comptime(() => mat2x2f(1, 0, 0, 1)).$name('identity2');
 
 /**
  * Returns a 3-by-3 identity matrix.
  * @returns {m3x3f} The result matrix.
  */
-export const identity3 = comptime(() => mat3x3f(1, 0, 0, 0, 1, 0, 0, 0, 1)).$name('identity3');
+export const identity3 = /* @__PURE__ */ comptime(() => mat3x3f(1, 0, 0, 0, 1, 0, 0, 0, 1)).$name(
+  'identity3',
+);
 
 /**
  * Returns a 4-by-4 identity matrix.
  * @returns {m4x4f} The result matrix.
  */
-export const identity4 = comptime(() =>
+export const identity4 = /* @__PURE__ */ comptime(() =>
   mat4x4f(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1),
 ).$name('identity4');
 
@@ -585,7 +587,7 @@ const identityFunctions = {
  * @param {v3f} vector - The vector by which to translate.
  * @returns {m4x4f} The translation matrix.
  */
-export const translation4 = dualImpl({
+export const translation4 = /* @__PURE__ */ dualImpl({
   name: 'translation4',
   arity: 1,
   normalImpl: (vector: v3f) =>
@@ -606,7 +608,7 @@ export const translation4 = dualImpl({
  * @param {v3f} vector - A vector of three entries specifying the factor by which to scale in each dimension.
  * @returns {m4x4f} The scaling matrix.
  */
-export const scaling4 = dualImpl({
+export const scaling4 = /* @__PURE__ */ dualImpl({
   name: 'scaling4',
   arity: 1,
   normalImpl: (vector: v3f) =>
@@ -627,7 +629,7 @@ export const scaling4 = dualImpl({
  * @param {number} angle - The angle by which to rotate (in radians).
  * @returns {m4x4f} The rotation matrix.
  */
-export const rotationX4 = dualImpl({
+export const rotationX4 = /* @__PURE__ */ dualImpl({
   name: 'rotationX4',
   arity: 1,
   normalImpl: (a: number) =>
@@ -648,7 +650,7 @@ export const rotationX4 = dualImpl({
  * @param {number} angle - The angle by which to rotate (in radians).
  * @returns {m4x4f} The rotation matrix.
  */
-export const rotationY4 = dualImpl({
+export const rotationY4 = /* @__PURE__ */ dualImpl({
   name: 'rotationY4',
   arity: 1,
   normalImpl: (a: number) =>
@@ -669,7 +671,7 @@ export const rotationY4 = dualImpl({
  * @param {number} angle - The angle by which to rotate (in radians).
  * @returns {m4x4f} The rotation matrix.
  */
-export const rotationZ4 = dualImpl({
+export const rotationZ4 = /* @__PURE__ */ dualImpl({
   name: 'rotationZ4',
   arity: 1,
   normalImpl: (a: number) =>
@@ -710,7 +712,7 @@ export const rotationZ4 = dualImpl({
  * @example
  * const buffer = root.createBuffer(d.mat2x2f, d.mat2x2f(0, 1, 2, 3)); // buffer holding a d.mat2x2f value, with an initial value of ((0, 1), (2, 3))
  */
-export const mat2x2f = createMatSchema<'mat2x2f', m2x2f, v2f>({
+export const mat2x2f = /* @__PURE__ */ createMatSchema<'mat2x2f', m2x2f, v2f>({
   type: 'mat2x2f',
   rows: 2,
   columns: 2,
@@ -740,7 +742,7 @@ export const mat2x2f = createMatSchema<'mat2x2f', m2x2f, v2f>({
  * @example
  * const buffer = root.createBuffer(d.mat3x3f, d.mat3x3f()); // buffer holding a d.mat3x3f value, with an initial value of mat3x3f filled with zeros
  */
-export const mat3x3f = createMatSchema<'mat3x3f', m3x3f, v3f>({
+export const mat3x3f = /* @__PURE__ */ createMatSchema<'mat3x3f', m3x3f, v3f>({
   type: 'mat3x3f',
   rows: 3,
   columns: 3,
@@ -772,7 +774,7 @@ export const mat3x3f = createMatSchema<'mat3x3f', m3x3f, v3f>({
  * @example
  * const buffer = root.createBuffer(d.mat4x4f, d.mat4x4f()); // buffer holding a d.mat4x4f value, with an initial value of mat4x4f filled with zeros
  */
-export const mat4x4f = createMatSchema<'mat4x4f', m4x4f, v4f>({
+export const mat4x4f = /* @__PURE__ */ createMatSchema<'mat4x4f', m4x4f, v4f>({
   type: 'mat4x4f',
   rows: 4,
   columns: 4,
