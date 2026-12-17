@@ -346,3 +346,21 @@ describe('state', () => {
     expect(state.getData('helpers')).toStrictEqual(['a']);
   });
 });
+
+it('can share names across modules that choose different diagnostic settings', () => {
+  const state = createFlattenState();
+  const request = state.begin();
+  const fn = caller('helper', []);
+  flatten(
+    { roots: [fn], directives: [[ir.diagnosticKind, 'off', 'derivative_uniformity']] },
+    request,
+  );
+  request.commit({ directives: false });
+  expect(state.nameOf(fn)).toBe('helper');
+  expect(
+    flatten(
+      { roots: [fn], directives: [[ir.diagnosticKind, 'error', 'derivative_uniformity']] },
+      state,
+    ).directives,
+  ).toEqual(['diagnostic(error, derivative_uniformity);']);
+});

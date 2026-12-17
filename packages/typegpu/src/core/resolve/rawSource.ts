@@ -48,17 +48,24 @@ export function checkAlias(map: ExternalMap, key: string, value: unknown) {
   }
 }
 
+function unclosedComment(): never {
+  throw new SyntaxError('Raw code ends inside a block comment');
+}
+
 /** A snippet can supply a parameter list, or even the opening brace. Its own
  * externals retain their scope. Ordinary body snippets stay opaque references. */
 function functionTokens(code: string, externals: ExternalMap) {
   const tokens: RawToken[] = [];
   let source = '';
   let inHeader = true;
+  // A block comment may start and end in different parameter snippets.
   let inComment = false;
+  const expanding = new Set<Inline>();
   function append(text: string, scope?: ExternalMap) {
     let pos = 0;
     for (const token of tokenize(text, () => {
-      inComment ||= inHeader;
+      if (!inHeader) unclosedComment();
+      inComment = true;
     })) {
       if (inComment && text.startsWith('*/', token.start)) {
         inComment = false;
@@ -74,9 +81,12 @@ function functionTokens(code: string, externals: ExternalMap) {
       ) {
         const value = externalValue(scope ?? externals, token.text) as Inline | undefined;
         const snippet = value?.[rawSnippet]?.();
-        if (snippet) {
+        if (snippet && value) {
+          if (expanding.has(value)) throw new Error('Recursive raw header snippet');
+          expanding.add(value);
           if (!inComment) source += text.slice(pos, token.start);
           append(snippet.source, snippet.externals);
+          expanding.delete(value);
           pos = token.end;
           continue;
         }
@@ -166,7 +176,7 @@ export function rawSource(
   if (invalid) throw new Error(`External key '${invalid}' contains invalid character '.'`);
   const { tokens, source }: { tokens: RawToken[]; source: string } = shell
     ? functionTokens(code, externals)
-    : { tokens: [...tokenize(code)], source: code };
+    : { tokens: [...tokenize(code, unclosedComment)], source: code };
   const declared = new Set<string>();
   const used = new Set<string>();
   // Inline snippets may acquire automatic type bindings from a caller. Keep the
@@ -266,7 +276,7 @@ export function rawSource(
     start = (tokens[i] as Token).start;
   }
 
-  const parts: Parts = comments;
+  const parts: Parts = [];
   const scopes: Set<string>[] = [];
   let shadowed: Set<string> | undefined;
   let params = new Set(header?.args.map((a) => a.identifier));
@@ -375,5 +385,17 @@ export function rawSource(
       if (typeof part !== 'string' && declared.has(part.path[0] as string)) parts[j] = part.text;
     }
   }
-  return { language, header, parts, directives, declared, locals, used, automatic, free, inline };
+  return {
+    language,
+    header,
+    parts,
+    directives,
+    directiveComments: comments.join(''),
+    declared,
+    locals,
+    used,
+    automatic,
+    free,
+    inline,
+  };
 }
