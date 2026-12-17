@@ -208,10 +208,9 @@ export class Generator {
           if (!isBox(value)) {
             const read = places && i && value === first ? (previous[0] as ir.ExprNode) : value;
             previous[i] = this.#capture(read, i < places ? 'target' : 'operand', i < places);
-          } else if (value.value instanceof Copy) {
-            const node = value.value.node;
-            const captured = this.#capture(node, 'copy');
-            if (captured !== node) previous[i] = captured;
+          } else if (value.value instanceof Copy && !isFixed(value.value.node)) {
+            // A copy is constructible and not written: it is copied unless it can't change
+            previous[i] = this.hoist(value.value.node, 'copy');
           }
         }
       } else {
@@ -246,29 +245,35 @@ export class Generator {
   /**
    * An operand evaluated before a nested hoist, so that it means what it meant there (the rule
    * is in `docs/ir-generation.md`, "Evaluation order"). A value that can't change stays as it
-   * is. A place that is written, or can't be copied (an atomic, a runtime-sized array), is kept
-   * by reference: its address is saved in a `let` unless it can't change. A pointer whose
-   * address can change is saved in a `let`. Anything else is copied into a `let`.
+   * is. A value that can be copied and isn't written is copied into a `let`. Anything else (a
+   * place that is written, an atomic, a runtime-sized array, a pointer) is kept as a place, with
+   * the indices in it captured.
    */
   #capture(value: ir.ExprNode, hint: string, written = false): ir.ExprNode {
-    const type = value[1];
     if (isFixed(value)) return value;
-    if (typing.isPtr(type) ? !isFixedPlace(value) : !written && typing.isConstructible(type)) {
-      return this.hoist(value, hint);
+    if (!written && typing.isConstructible(value[1])) return this.hoist(value, hint);
+    const [kind, type, of, at] = value as unknown as [
+      number,
+      ir.TypeNode,
+      ir.ExprNode,
+      ir.ExprNode,
+    ];
+    switch (kind) {
+      case ir.indexKind:
+        return [
+          kind,
+          type,
+          this.#capture(of, hint, true),
+          this.#capture(at, hint),
+        ] as unknown as ir.ExprNode;
+      case ir.memberKind:
+      case ir.swizzleKind:
+        return [kind, type, this.#capture(of, hint, true), at] as unknown as ir.ExprNode;
+      case ir.unaryKind:
+        // `&` or `*`, the only operators that give a place or a pointer
+        return [kind, type, of, this.#capture(at, hint, true)] as unknown as ir.ExprNode;
     }
-    if (isFixedPlace(value)) return value;
-    // WGSL can't take the address of a vector component: keep the vector instead
-    if (
-      (value[0] === ir.swizzleKind || value[0] === ir.indexKind) &&
-      typing.isVector(value[2][1])
-    ) {
-      const vector = this.#capture(value[2], hint, true);
-      const lanes = value[0] === ir.indexKind ? this.#capture(value[3], hint) : value[3];
-      return [value[0], type, vector, lanes] as ir.ExprNode;
-    }
-    this.ctx.fn?.markWritten(value);
-    const ptr = this.hoist([ir.unaryKind, typing.addressOf(value), '&', value], hint);
-    return [ir.unaryKind, type, '*', ptr];
+    return value;
   }
 
   /**
@@ -404,23 +409,6 @@ function isFixed(node: ir.ExprNode): boolean {
     kind === ir.literalKind ||
     (ir.isValueDecl(node) && kind !== ir.varKind && kind !== ir.globalVarKind)
   );
-}
-
-/**
- * A place, or a pointer to one (`&` or `*`, the only unary operators that give either), whose
- * address no statement can change. A texture or sampler is a variable, so it is one.
- */
-function isFixedPlace(node: ir.ExprNode): boolean {
-  switch (node[0]) {
-    case ir.memberKind:
-    case ir.swizzleKind:
-      return isFixedPlace(node[2]);
-    case ir.indexKind:
-      return isFixedPlace(node[2]) && isFixed(node[3]);
-    case ir.unaryKind:
-      return isFixedPlace(node[3]);
-  }
-  return ir.isValueDecl(node);
 }
 
 function isTypeNode(value: Value | ir.TypeNode): value is ir.TypeNode {

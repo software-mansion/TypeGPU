@@ -88,22 +88,22 @@ describe('operands before a nested hoist (D05, D07)', () => {
     expect(wgslOf(main)).toContain('atomicStore(&counter, ');
   });
 
-  it('keeps the address of an atomic element chosen by a variable before the hoist', () => {
+  it('keeps an atomic element chosen by a variable in place, its index saved before the hoist', () => {
     const main = () => {
       'use gpu';
       return std.atomicAdd(atomics.$[idx.$]!, Pair({ b: next(), a: tick() }).a);
     };
     expect(wgslOf(main)).toMatch(
-      /let (\w+) = &atomics\[idx\];\s*let b = i32\(next\(\)\);[^}]*atomicAdd\(\1, Pair\(a, b\)\.a\)/,
+      /let (\w+) = idx;\s*let b = i32\(next\(\)\);[^}]*atomicAdd\(&atomics\[\1\], Pair\(a, b\)\.a\)/,
     );
   });
 
-  it('keeps the address of an atomic element chosen by a call before the hoist', () => {
+  it('keeps an atomic element chosen by a call in place, its index saved before the hoist', () => {
     const main = () => {
       'use gpu';
       return std.atomicAdd(atomics.$[next()]!, Pair({ b: tick(), a: tick() }).a);
     };
-    expect(wgslOf(main)).toMatch(/let (\w+) = &atomics\[next\(\)\];\s*let b = tick\(\);/);
+    expect(wgslOf(main)).toMatch(/let (\w+) = next\(\);\s*let b = tick\(\);[^}]*atomicAdd\(&atomics\[\1\], /);
   });
 
   const bump = (p: d.ref<number>, n: number) => {
@@ -163,7 +163,7 @@ describe('operands before a nested hoist (D05, D07)', () => {
   it.each([
     ['a variable', 'idx'],
     ['a call', 'next()'],
-  ])('saves a pointer to an element chosen by %s before the hoist', (_, index) => {
+  ])('passes an element chosen by %s to a pointer parameter, its index saved before the hoist', (_, index) => {
     const main =
       index === 'idx'
         ? () => {
@@ -178,7 +178,7 @@ describe('operands before a nested hoist (D05, D07)', () => {
           };
     const escaped = index.replace(/[()]/g, '\\$&');
     expect(wgslOf(main)).toMatch(
-      new RegExp(`let (\\w+) = &vecs\\[${escaped}\\];\\s*let b = [^;]*next\\(\\)[^}]*setX\\(\\1, `),
+      new RegExp(`let (\\w+) = ${escaped};\\s*let b = [^;]*next\\(\\)[^}]*setX\\(&vecs\\[\\1\\], `),
     );
   });
 
@@ -402,7 +402,7 @@ describe('assignment targets before a hoisted right side (D06)', () => {
         pairs.$[idx.$]!.a = Pair({ b: d.i32(next()), a: tick() }).b;
         return pairs.$[0]!.a * 10 + pairs.$[1]!.a;
       },
-      /let target\w* = &pairs\[idx\]\.a;\s*let b = i32\(next\(\)\);[^}]*\*target\w* = Pair\(a, b\)\.b;/,
+      /let (target\w*) = idx;\s*let b = i32\(next\(\)\);[^}]*pairs\[\1\]\.a = Pair\(a, b\)\.b;/,
     ],
     [
       'an element chosen by a call',
@@ -411,7 +411,7 @@ describe('assignment targets before a hoisted right side (D06)', () => {
         pairs.$[next()]!.a = Pair({ b: d.i32(next()), a: tick() }).b;
         return pairs.$[0]!.a * 10 + pairs.$[1]!.a;
       },
-      /let target\w* = &pairs\[next\(\)\]\.a;\s*let b = i32\(next\(\)\);/,
+      /let (target\w*) = next\(\);\s*let b = i32\(next\(\)\);[^}]*pairs\[\1\]\.a = /,
     ],
     [
       'a whole element chosen by a call',
@@ -420,7 +420,7 @@ describe('assignment targets before a hoisted right side (D06)', () => {
         pairs.$[next()] = Pair({ b: d.i32(next()), a: tick() });
         return pairs.$[0]!.a * 10 + pairs.$[1]!.b;
       },
-      /let target\w* = &pairs\[next\(\)\];\s*let b = i32\(next\(\)\);[^}]*\*target\w* = Pair\(a, b\);/,
+      /let (target\w*) = next\(\);\s*let b = i32\(next\(\)\);[^}]*pairs\[\1\] = Pair\(a, b\);/,
     ],
     [
       'a vector component of an element chosen by a call',
@@ -429,7 +429,7 @@ describe('assignment targets before a hoisted right side (D06)', () => {
         vecs.$[next()]!.y = d.f32(Pair({ b: d.i32(next()), a: tick() }).b);
         return vecs.$[0]!.y * 10 + vecs.$[1]!.y;
       },
-      /let target\w* = &vecs\[next\(\)\];\s*let b = [^}]*\(\*target\w*\)\.y = /,
+      /let (target\w*) = next\(\);\s*let b = [^}]*vecs\[\1\]\.y = /,
     ],
     [
       'a vector component chosen by a variable',
@@ -475,7 +475,7 @@ describe('assignment targets before a hoisted right side (D06)', () => {
         pairs.$[next()]!.a *= Pair({ b: d.i32(next()) + 5, a: tick() }).b;
         return pairs.$[0]!.a * 100 + pairs.$[1]!.a;
       },
-      /let target\w* = &pairs\[next\(\)\]\.a;\s*let operand = \*target\w*;\s*let b = /,
+      /let (target\w*) = next\(\);\s*let operand = pairs\[\1\]\.a;\s*let b = [^}]*pairs\[\1\]\.a = operand \* /,
       // JavaScript: `pairs[0].a` (2) times `b` (1 + 5). `tgpu.simulate` evaluates the target's
       // index twice for a compound assignment and gives 2103, so the value is written out.
       1203,

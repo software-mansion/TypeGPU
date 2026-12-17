@@ -40,10 +40,9 @@ WGSL constructs a struct in member order. If this differs from source order and 
 
 How an operand is captured depends on what it is (`Generator.#capture`, the only place that decides):
 
-- A value no statement can change stays as it is: a literal, a `let`, `const` or parameter, a texture or a sampler.
-- A pointer stays as it is when its address can't change: `&` of a variable, a pointer parameter or `let`, and members of those or indices into them by values that can't change. Any other pointer is saved in a `let`.
-- A place that is written (an assignment's target), or whose type can't be copied (an atomic, a runtime-sized array), is kept by reference. It stays as it is when its address can't change. Otherwise its address is saved in a `let` and the operand reads through it. A vector component keeps its vector that way and its index as a value, since WGSL can't take a component's address.
-- Anything else is a value and is copied into a `let`, reads of variables included.
+- A value no statement can change stays as it is: a literal, a `let`, `const`, parameter or override.
+- A value that can be copied and isn't written is copied into a `let`, reads of variables included.
+- Anything else stays a place: an assignment's target, an atomic, a runtime-sized array, a texture, a pointer. The indices in it are captured by the same rule, and the pointers it reads through (`*p`), so `a[f()] = e` becomes `let i = f(); … a[i] = e`. No address is saved, so a vector component needs no special case.
 
 An assignment's target is an operand evaluated before the right side. A compound assignment also reads its target before the right side: when the right side needs temporaries, `t op= e` becomes `t = old op e`, where `old` is the target's value captured before them.
 
