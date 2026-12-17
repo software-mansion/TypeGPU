@@ -698,7 +698,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
             proxyEntries.push({ schemaKey: a.schemaKey, arg: arg.access });
           }
           const router = new EntryInputRouter(structArg?.access, proxyEntries);
-          scope.argAccess[firstParam.name] = () => snip('N/A', router, 'argument');
+          scope.argAccess[firstParam.name] = () => snip(router, router, 'argument', false);
         } else {
           // No first param: push positional args with schema key names.
           for (const a of positionalArgs) {
