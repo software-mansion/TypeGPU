@@ -14,6 +14,7 @@ import { isGenericFn } from '../../core/function/tgpuFn.ts';
 import type { Generator } from './generator.ts';
 import { FnScope, IMPLICIT_PTR, originOf } from './facts.ts';
 import { typeName } from './typeName.ts';
+import { Copy } from './construct.ts';
 import { box, isBox, undefinedBox, type Value } from './value.ts';
 
 // Work package `gen-fn`: function declarations, parameters, return types, shell-less functions,
@@ -189,6 +190,7 @@ export function returnValue(
   }
 
   let value: ir.ExprNode;
+  let copied = false;
   if (declared !== undefined) {
     value = g.typedExpression(valueNode, declared);
   } else {
@@ -197,6 +199,7 @@ export function returnValue(
       scope.returnTypes.push(ir.voidType);
       return undefined;
     }
+    copied = isBox(result) && result.value instanceof Copy;
     value = g.ctx.toNode(result);
     if (scope.flags(value) & IMPLICIT_PTR && typing.isPtr(value[1])) {
       value = convertNode(g.ctx, value, typing.derefType(value[1]));
@@ -204,7 +207,7 @@ export function returnValue(
   }
 
   const type = value[1];
-  const origin = originOf(scope, value);
+  const origin = copied ? 'runtime' : originOf(scope, value);
   // An argument returned without a copy would let the caller mutate what it passed by value:
   // `const identity = (x) => x;` then `identity(arg).x = 1`.
   if (origin === 'argument' && !scope.isEntry && !typing.isScalar(type)) {
@@ -214,6 +217,7 @@ export function returnValue(
   }
   if (
     declared === undefined &&
+    !copied &&
     !scope.isEntry &&
     !typing.isScalar(type) &&
     isReference(value) &&
