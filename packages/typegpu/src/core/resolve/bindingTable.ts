@@ -52,6 +52,40 @@ function describeGroup(key: GroupKey): string {
   return key === catchallGroup ? 'the catch-all group' : (getName(key) ?? '<unnamed>');
 }
 
+function pinnedConflict(a: GroupKey, b: GroupKey, idx: number): never {
+  throw new Error(
+    `Bind group layouts '${describeGroup(a)}' and '${describeGroup(b)}' are both used by the shader, and both have the group index ${idx} (set with '.$idx()').`,
+  );
+}
+
+/** Standalone modules have no previous numbers and every layout must get a distinct group. */
+export function numberModule(
+  layouts: readonly TgpuBindGroupLayout[],
+  uses: readonly BindingUse[],
+): BindingTable {
+  const groups = new Map<GroupKey, number>();
+  const fixed = new Map<FixedBindingConfig, number>();
+  for (const { binding } of uses) {
+    if (!fixed.has(binding)) fixed.set(binding, fixed.size);
+  }
+  const taken = new Map<number, GroupKey>();
+  for (const layout of layouts) {
+    const idx = layout.index;
+    if (idx === undefined) continue;
+    const previous = taken.get(idx);
+    if (previous) pinnedConflict(previous, layout, idx);
+    taken.set(idx, layout);
+  }
+  let next = 0;
+  const allocate = () => {
+    while (taken.has(next)) next++;
+    return next++;
+  };
+  if (fixed.size) groups.set(catchallGroup, allocate());
+  for (const layout of layouts) groups.set(layout, layout.index ?? allocate());
+  return { groups, fixed, uses };
+}
+
 /**
  * Numbers the bind groups and automatic bindings of a request. Explicit `$idx` pins come first,
  * then the catch-all group, then the remaining layouts in the order they were first used, each
@@ -136,10 +170,9 @@ export function numberOnTable(
         const pinned =
           (other as TgpuBindGroupLayout).index !== undefined ||
           (key as TgpuBindGroupLayout).index !== undefined;
+        if (pinned) pinnedConflict(other, key, idx);
         throw new Error(
-          pinned
-            ? `Bind group layouts '${describeGroup(other)}' and '${describeGroup(key)}' are both used by the shader, and both have the group index ${idx} (set with '.$idx()').`
-            : `Bind group layouts '${describeGroup(other)}' and '${describeGroup(key)}' were given the group index ${idx} by earlier requests that didn't use them together. Pin one of them with '.$idx()' before it is first linked.`,
+          `Bind group layouts '${describeGroup(other)}' and '${describeGroup(key)}' were given the group index ${idx} by earlier requests that didn't use them together. Pin one of them with '.$idx()' before it is first linked.`,
         );
       }
       byIndex.set(idx, key);
