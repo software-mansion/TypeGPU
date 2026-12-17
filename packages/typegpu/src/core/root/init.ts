@@ -13,7 +13,8 @@ import type {
   TgpuLayoutEntry,
 } from '../../tgpuBindGroupLayout.ts';
 import { isBindGroup, isBindGroupLayout, TgpuBindGroupImpl } from '../../tgpuBindGroupLayout.ts';
-import type { LogGeneratorOptions } from '../../tgsl/consoleLog/types.ts';
+import type { LogGenerator, LogGeneratorOptions } from '../../tgsl/consoleLog/types.ts';
+import { LogGeneratorImpl } from '../../tgsl/consoleLog/logGenerator.ts';
 import type { Target } from '../../wgsir/flatten/shared.ts';
 import { INTERNAL_createBuffer, type TgpuBuffer } from '../buffer/buffer.ts';
 import {
@@ -362,6 +363,7 @@ class TgpuRootImpl extends WithBindingImpl implements TgpuRoot, ExperimentalTgpu
 
   [$internal]: {
     logOptions: LogGeneratorOptions;
+    createLogGenerator(): LogGenerator;
   };
 
   constructor(
@@ -391,6 +393,7 @@ class TgpuRootImpl extends WithBindingImpl implements TgpuRoot, ExperimentalTgpu
     };
     this[$internal] = {
       logOptions,
+      createLogGenerator: () => new LogGeneratorImpl(this),
     };
   }
 

@@ -22,7 +22,7 @@ import type {
   TgpuBindGroupLayout,
   TgpuLayoutEntry,
 } from '../../tgpuBindGroupLayout.ts';
-import type { LogGeneratorOptions } from '../../tgsl/consoleLog/types.ts';
+import type { LogGenerator, LogGeneratorOptions } from '../../tgsl/consoleLog/types.ts';
 import type { Target } from '../../wgsir/flatten/shared.ts';
 import type { Unwrapper } from '../../unwrapper.ts';
 import type { TgpuBuffer } from '../buffer/buffer.ts';
@@ -479,6 +479,11 @@ export interface TgpuRoot extends Unwrapper, WithBinding {
   readonly [$soul]: TgpuRootSoul;
   [$internal]: {
     logOptions: LogGeneratorOptions;
+    /**
+     * A log generator for one resolve. The root makes it, so that code which resolves without a
+     * root doesn't depend on `console.log` support.
+     */
+    createLogGenerator(): LogGenerator;
   };
 
   /**

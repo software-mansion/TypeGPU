@@ -40,7 +40,7 @@ import { provideCtx } from './execMode.ts';
 import { safeStringify } from './shared/stringify.ts';
 import { $internal, $providing, $resolve } from './shared/symbols.ts';
 import { getName, hasTinyestMetadata } from './shared/meta.ts';
-import { LogGeneratorImpl, nullLogGenerator } from './tgsl/consoleLog/logGenerator.ts';
+import { nullLogGenerator } from './tgsl/consoleLog/logGenerator.ts';
 import type { LogGenerator, LogResources, SupportedLogOp } from './tgsl/consoleLog/types.ts';
 import {
   type ExecMode,
@@ -591,7 +591,7 @@ export function generateModule(
   const ctx = new ResolutionCtxImpl(undefined, effectsByNode);
   const logGenerator =
     options.root && (options.languageKey ?? 'wgsl') === 'wgsl'
-      ? new LogGeneratorImpl(options.root)
+      ? options.root[$internal].createLogGenerator()
       : nullLogGenerator;
   const generated = generate(ctx, { ...options, logGenerator }, (roots) => {
     for (const item of items) addRoots(roots, ctx.resolve(item));
