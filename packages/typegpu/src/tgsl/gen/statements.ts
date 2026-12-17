@@ -533,6 +533,12 @@ export function endsControlFlow(node: ir.StmtNode): boolean {
   if (node[0] === ir.returnKind) {
     return true;
   }
+  if (node[0] === ir.ifKind) {
+    return node[3] !== undefined && endsControlFlow(node[2]) && endsControlFlow(node[3]);
+  }
+  if (node[0] === ir.switchKind) {
+    return node[2].every((clause) => endsControlFlow(clause[3]) && !mayBreak(clause[3]));
+  }
   if (node[0] === ir.blockKind) {
     const last = node[1][node[1].length - 1];
     return last !== undefined && endsControlFlow(last);
@@ -563,9 +569,7 @@ export function statementsOf(
     const before = out.length;
     g.statement(statement, out);
     const last = out[out.length - 1];
-    // Like v1, a switch pruned to one case never ends the list, even if that case returns
-    const isSwitch = typeof statement === 'object' && statement[0] === NODE.switch;
-    if (out.length > before && last !== undefined && endsControlFlow(last) && !isSwitch) {
+    if (out.length > before && last !== undefined && endsControlFlow(last)) {
       break;
     }
   }
@@ -630,11 +634,14 @@ export function ifStatement(g: Generator, node: tinyest.If, out: ir.StmtNode[]):
  */
 export function inLoop<T>(scope: FnScope, body: () => T): T {
   const unrolling = scope.unrolling;
+  const switchDepth = scope.switchDepth;
+  scope.switchDepth = 0;
   scope.unrolling = 0;
   try {
     return body();
   } finally {
     scope.unrolling = unrolling;
+    scope.switchDepth = switchDepth;
   }
 }
 
@@ -692,7 +699,8 @@ export function continueStatement(g: Generator, _node: tinyest.Continue, out: ir
 }
 
 export function breakStatement(g: Generator, _node: tinyest.Break, out: ir.StmtNode[]): void {
-  if (fnScope(g).unrolling > 0) {
+  const scope = fnScope(g);
+  if (scope.unrolling > scope.switchDepth) {
     throw new WgslTypeError('Cannot unroll loop containing `break`');
   }
   out.push(ir.breakStmt);
@@ -748,25 +756,29 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
   const scope = fnScope(g);
   const [, discriminantNode, cases] = node;
   const discriminantValue = g.expression(discriminantNode);
-  const testValues = cases.map(([test]) => (test === null ? undefined : g.expression(test)));
   let consequents = cases.map(([, consequent]) => consequent);
+  const known = knownValue(discriminantValue);
+  const testValues: (Value | undefined)[] = [];
+  let constant = known !== undefined;
+  let matched = -1;
+  for (const [test] of cases) {
+    const value = test === null ? undefined : g.withoutHoisting(() => g.expression(test));
+    testValues.push(value);
+    if (value === undefined) continue;
+    const selector = knownValue(value);
+    if (!selector) constant = false;
+    if (constant && selector?.value === known?.value) {
+      matched = testValues.length - 1;
+      break;
+    }
+  }
 
-  // Known at generation time: only the matching case and the ones it falls into are generated.
-  // The values may be JS-only (strings, for example), so they are compared before lowering.
   let matchedCaseWasNotLast = false;
   let pruned = false;
   let discriminant: ir.ExprNode;
   let tests: (ir.ExprNode | null | undefined)[];
-  const known = knownValue(discriminantValue);
-  const knownTests = testValues.map((test) => (test === undefined ? undefined : knownValue(test)));
-  if (
-    known !== undefined &&
-    testValues.every((test, i) => test === undefined || knownTests[i] !== undefined)
-  ) {
-    let matched = knownTests.findIndex((test) => test !== undefined && test.value === known.value);
-    if (matched === -1) {
-      matched = testValues.findIndex((test) => test === undefined);
-    }
+  if (constant) {
+    if (matched === -1) matched = testValues.indexOf(undefined);
     if (matched === -1) {
       return;
     }
@@ -794,6 +806,7 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
       `Cannot convert '${stringifyNode(discriminantNode)}' of type '${typeName(discriminantType)}' to any of the target types: [i32, u32]`,
     );
   }
+  const seen = new Set<number>();
   const selectors = tests.map((test, i) => {
     if (test === undefined) {
       return undefined;
@@ -818,29 +831,30 @@ Test '${stringifyNode(cases[i]?.[0] as tinyest.Expression)}' is not constant, ma
 This error may be caused by an implicit conversion.
 ${stringifyNode(node)}`);
     }
+    const value = typing.constantInt(converted);
+    if (value !== undefined) {
+      if (seen.has(value)) throw new WgslTypeError(`Duplicate switch selector ${value}.`);
+      seen.add(value);
+    }
     return converted;
   });
 
-  // Each case is a scope of its own. The statements of a case are generated one by one, so that
-  // a trailing `break` written as its own statement can be dropped.
   const bodies = consequents.map((consequent) => {
+    const previous = scope.switchDepth;
+    scope.switchDepth = scope.unrolling;
     scope.pushBlock();
     try {
-      return consequent.map((statement) => {
-        const stmts: ir.StmtNode[] = [];
-        g.statement(statement, stmts);
-        return stmts;
-      });
+      return statementsOf(g, consequent);
     } finally {
       scope.popBlock();
+      scope.switchDepth = previous;
     }
   });
 
   const lastChecked = matchedCaseWasNotLast ? bodies.length : bodies.length - 1;
   for (let i = 0; i < lastChecked; i++) {
-    const statements = (bodies[i] as ir.StmtNode[][]).flat();
-    const last = statements[statements.length - 1];
-    if (last !== undefined && !endsControlFlow(last)) {
+    const last = bodies[i]?.at(-1);
+    if (consequents[i]?.length && (last === undefined || !endsControlFlow(last))) {
       throw new Error(`Switch statement cannot have non-trivial fallthrough.
 The following switch statement is invalid:
 ${stringifyNode(node)}`);
@@ -857,11 +871,10 @@ ${stringifyNode(node)}`);
       group.selectors.push(selector);
     }
     if (body.length > 0 || i === bodies.length - 1) {
-      const lastStatement = body[body.length - 1];
-      if (lastStatement?.length === 1 && lastStatement[0] === ir.breakStmt) {
+      if (body.at(-1) === ir.breakStmt) {
         body = body.slice(0, -1);
       }
-      clauses.push({ ...group, body: body.flat() });
+      clauses.push({ ...group, body });
       group = { isDefault: false, selectors: [] };
     }
   });

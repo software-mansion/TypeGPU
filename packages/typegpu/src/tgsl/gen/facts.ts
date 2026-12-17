@@ -37,6 +37,8 @@ export class FnScope {
    * written. A loop that isn't unrolled resets it for its body.
    */
   unrolling = 0;
+  /** Unroll depth at the closest switch. Its breaks belong to that switch. */
+  switchDepth = 0;
 
   /** The declared return type, `undefined` while it is being inferred */
   readonly returnType: ir.TypeNode | undefined;

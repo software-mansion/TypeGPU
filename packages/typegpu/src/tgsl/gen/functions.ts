@@ -14,6 +14,7 @@ import { convertNode, knownValue } from '../../core/function/callArguments.ts';
 import { isGenericFn } from '../../core/function/tgpuFn.ts';
 import type { Generator } from './generator.ts';
 import { FnScope, IMPLICIT_PTR, originOf } from './facts.ts';
+import { endsControlFlow } from './statements.ts';
 import { typeName } from './typeName.ts';
 import { Copy } from './construct.ts';
 import { box, isBox, undefinedBox, type Value } from './value.ts';
@@ -64,6 +65,9 @@ export function generateFunction(ctx: ResolutionCtx, options: ResolveFunctionOpt
 
     const body = ctx.gen.blockInScope(options.body[1]);
     const returnType = declaredReturnType ?? inferReturnType(ctx, scope);
+    if (returnType !== ir.voidType && !endsControlFlow(body)) {
+      throw new WgslTypeError('A value-returning function must return a value on every path.');
+    }
     return [
       ir.fnKind,
       returnType,
