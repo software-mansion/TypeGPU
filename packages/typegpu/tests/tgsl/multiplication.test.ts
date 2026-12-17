@@ -1,8 +1,16 @@
 import { test } from 'typegpu-testing-utility';
 import { expect, vi } from 'vitest';
 
-import { expectSnippetOf } from '../utils/parseResolved.ts';
+import { extractSnippetFromFn } from '../utils/parseResolved.ts';
 import { tgpu, d } from 'typegpu';
+import * as ir from '../../src/wgsir/index.ts';
+
+/** The returned literal's value, its type node and its origin */
+function expectSnippetOf(cb: () => unknown) {
+  const { value, dataType, origin } = extractSnippetFromFn(cb);
+  expect(value[0]).toBe(ir.literalKind);
+  return expect([value[2], dataType, origin]);
+}
 
 test('multiplying i32 with a float literal should implicitly convert to an f32', () => {
   using consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -18,14 +26,14 @@ test('multiplying i32 with a float literal should implicitly convert to an f32',
     "fn main() -> f32 {
       const a = 1e-3f;
       const int = 1i;
-      return (f32(int) * 1e-3f);
+      return f32(int) * 1e-3f;
     }"
   `);
 
   expectSnippetOf(() => {
     'use gpu';
     return d.i32(1) * 0.001;
-  }).toStrictEqual([0.001, d.f32, 'constant']);
+  }).toStrictEqual([0.001, ir.f32, 'constant']);
 
   expect(consoleWarnSpy.mock.calls).toMatchInlineSnapshot(`
     [
@@ -75,7 +83,7 @@ test('multiplying u32 with a float literal should implicitly convert to an f32',
   expectSnippetOf(() => {
     'use gpu';
     return d.u32(1) * 0.001;
-  }).toStrictEqual([0.001, d.f32, 'constant']);
+  }).toStrictEqual([0.001, ir.f32, 'constant']);
 
   expect(consoleWarnSpy.mock.calls).toMatchInlineSnapshot(`
     [
@@ -118,7 +126,7 @@ test('multiplying u32 with an i32 should implicitly convert to an i32', () => {
     "fn main() -> i32 {
       const uint = 5u;
       const int = 3i;
-      return (i32(uint) * int);
+      return i32(uint) * int;
     }"
   `);
 
