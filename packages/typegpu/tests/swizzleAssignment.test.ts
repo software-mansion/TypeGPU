@@ -242,7 +242,7 @@ describe('Swizzle assignment', () => {
         const vecs = tgpu.const(d.arrayOf(d.vec2f, 2), [d.vec2f(), d.vec2f()]);
         const fn = () => {
           'use gpu';
-          const i = 0;
+          let i = 0;
           vecs.$[i]!.xy = d.vec2f(1, 2);
         };
 
@@ -316,7 +316,7 @@ describe('Swizzle assignment', () => {
       it('runtime', () => {
         const fn = () => {
           'use gpu';
-          const x = 7;
+          let x = 7;
           d.vec2f(x).xy = d.vec2f(1, 2);
         };
 
@@ -463,7 +463,7 @@ describe('Swizzle assignment', () => {
 
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "fn fn_1(v: vec4f) {
-          var t = array<i32, 3>(1, 2, 3);
+          var t = array<i32, 3>(1i, 2i, 3i);
           t[u32(v.xy.x)] = 1i;
         }"
       `);

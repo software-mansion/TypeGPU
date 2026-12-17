@@ -75,7 +75,7 @@ describe('boids example', () => {
 
       @group(1) @binding(1) var<storage, read_write> nextTrianglePos: array<TriangleData>;
 
-      fn simulate(index: u32, item: u32, item_1: u32) {
+      fn simulate(index: u32, _arg_1: u32, _arg_2: u32) {
         var self_1 = currentTrianglePos[index];
         var separation = vec2f();
         var alignment = vec2f();
@@ -111,7 +111,7 @@ describe('boids example', () => {
         self_1.velocity = clamp(length(self_1.velocity), 0f, 0.01f) * normalize(self_1.velocity);
         self_1.position += self_1.velocity;
         const domain = 2.06;
-        self_1.position = (fract(self_1.position / f32(domain) + 0.5f) - 0.5f) * f32(domain);
+        self_1.position = (fract(self_1.position / domain + 0.5f) - 0.5f) * domain;
         nextTrianglePos[index] = self_1;
       }
 

@@ -354,7 +354,7 @@ describe('locations', () => {
         @location(6) normal: vec4f,
       }
 
-      @fragment fn fragment(in: fragment_Input) -> @location(0)  vec4f { return in.color + in.normal; }"
+      @fragment fn fragment(in: fragment_Input) -> @location(0) vec4f { return in.color + in.normal; }"
     `);
     expect(code.match(/@location\(5\) color/g)).toHaveLength(2);
     expect(code.match(/@location\(6\) normal/g)).toHaveLength(2);
@@ -390,7 +390,7 @@ describe('locations', () => {
       }
 
       @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
-        return (_arg_0.color + _arg_0.normal);
+        return _arg_0.color + _arg_0.normal;
       }"
     `);
     expect(code.match(/@location\(6\) normal/g)).toHaveLength(2);
@@ -428,7 +428,7 @@ describe('locations', () => {
         @location(0) normal: vec4f,
       }
 
-      @fragment fn fragment(in: fragment_Input) -> @location(0)  vec4f { return in.color + in.normal; }"
+      @fragment fn fragment(in: fragment_Input) -> @location(0) vec4f { return in.color + in.normal; }"
     `);
     expect(code.match(/@location\(5\) color/g)).toHaveLength(2);
   });
@@ -465,7 +465,7 @@ describe('locations', () => {
         @location(0) normal: vec4f,
       }
 
-      @fragment fn fragment(in: fragment_Input) -> @location(0)  vec4f { return in.color + in.normal; }"
+      @fragment fn fragment(in: fragment_Input) -> @location(0) vec4f { return in.color + in.normal; }"
     `);
     expect(code.match(/@location\(0\) normal/g)).toHaveLength(2);
     expect(code.match(/@location\(1\) color/g)).toHaveLength(2);
@@ -505,7 +505,7 @@ describe('locations', () => {
         @location(1) normal: vec4f,
       }
 
-      @fragment fn fragment(in: fragment_Input) -> @location(0)  vec4f { return in.color + in.normal; }"
+      @fragment fn fragment(in: fragment_Input) -> @location(0) vec4f { return in.color + in.normal; }"
     `);
     expect(code.match(/@location\(0\) color/g)).toHaveLength(2);
     expect(code.match(/@location\(1\) normal/g)).toHaveLength(2);
@@ -553,6 +553,7 @@ describe('locations', () => {
 
     expect(() => root.unwrap(pipeline)).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
+      - <root>
       - renderPipelineCore
       - vertexFn:vertex: Location '0' is used by multiple keys: 'color', 'normal'.]
     `);
@@ -579,6 +580,7 @@ describe('locations', () => {
 
     expect(() => root.unwrap(pipeline)).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
+      - <root>
       - renderPipelineCore
       - vertexFn:vertex: Location '0' is used by multiple keys: 'color', 'normal'.]
     `);
@@ -605,6 +607,7 @@ describe('locations', () => {
 
     expect(() => root.unwrap(pipeline)).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
+      - <root>
       - renderPipelineCore
       - vertexFn:vertex: Location '0' is used by multiple keys: 'color', 'normal'.]
     `);
@@ -646,7 +649,7 @@ describe('locations', () => {
         @location(5) color: vec4f,
       }
 
-      @fragment fn fragment(in: fragment_Input) -> @location(0)  vec4f { return in.color; }"
+      @fragment fn fragment(in: fragment_Input) -> @location(0) vec4f { return in.color; }"
     `);
     expect(code.match(/@location\(5\) color/g)?.length).toBe(2);
     expect(code.match(/@location\(0\) color/g)?.length).toBe(1);

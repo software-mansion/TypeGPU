@@ -601,7 +601,7 @@ function builtinCall(node: ir.BuiltinCallNode, ctx: PrintContext): Printed {
   const [, resultType, name, args] = node;
   // Abstract arguments take the component of the first concrete argument, or of the result
   const concrete = args.find((arg) => !typing.isAbstract(arg[1]));
-  const component = typing.componentOf(concrete ? concrete[1] : resultType);
+  const component = typing.componentOf(concrete ? concrete[1] : typing.concretize(resultType));
   const all = (from = 0) => args.slice(from).map((arg) => expr(arg, ctx, component));
   switch (name) {
     case 'select': {
