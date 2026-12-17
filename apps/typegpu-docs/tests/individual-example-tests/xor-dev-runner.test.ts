@@ -72,9 +72,9 @@ describe('xor dev runner example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragmentMain(input: fragmentMain_Input) -> @location(0) vec4f {
+      @fragment fn fragmentMain(_arg_0: fragmentMain_Input) -> @location(0) vec4f {
         let icolor = colorUniform * 4f;
-        let ray = getRayForUV(input.uv);
+        let ray = getRayForUV(_arg_0.uv);
         var acc = vec3f();
         var z = 0f;
         for (var l = 0; l < 30i; l++) {
