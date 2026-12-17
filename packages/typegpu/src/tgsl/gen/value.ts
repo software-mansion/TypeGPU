@@ -1,4 +1,21 @@
-import type * as ir from '../../wgsir/index.ts';
+import * as ir from '../../wgsir/index.ts';
+import { WgslTypeError } from '../../errors.ts';
+import { typeName } from './typeName.ts';
+
+// Check before rounding or integer conversion can hide a non-finite result.
+// The printed double must itself fit the destination, even if it rounds down.
+export function checkNumber(value: number, type: ir.TypeNode): void {
+  if (!Number.isFinite(value)) {
+    throw new WgslTypeError(
+      `Value '${value}' (${typeName(type)}) cannot be resolved due to WGSL's Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). This value might be a result of a comptime-evaluated operation.`,
+    );
+  }
+  if (
+    Math.abs(value) > (type === ir.f16 ? 65504 : type === ir.f32 ? 3.4028234663852886e38 : Infinity)
+  ) {
+    throw new WgslTypeError(`${value} is out of range for ${typeName(type)}`);
+  }
+}
 
 /**
  * A JavaScript value that is not shader code, held while a shader is generated: a captured

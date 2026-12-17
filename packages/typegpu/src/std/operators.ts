@@ -1,5 +1,3 @@
-import * as typing from '../wgsir/typing.ts';
-import { u32, type TypeNode } from '../wgsir/index.ts';
 import { bitShift, infix, prefix } from '../tgsl/stdLowering.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
 import { vec2u, vec3u, vec4u } from '../data/vector.ts';
@@ -28,7 +26,6 @@ import {
   isInteger32VecInstance,
   isUint32VecInstance,
 } from '../data/wgslTypes.ts';
-import { typeName } from '../tgsl/gen/typeName.ts';
 import { WgslTypeError } from '../errors.ts';
 
 type NumVec = AnyNumericVecInstance;
@@ -64,7 +61,7 @@ function cpuAdd(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat): number 
 export const add = /* @__PURE__ */ dualImpl({
   name: 'add',
   arity: 2,
-  signature: typing.addSignature,
+  signature: 'add',
   normalImpl: cpuAdd,
   codegenImpl: /* @__PURE__ */ infix('+'),
   sideEffects: false,
@@ -93,7 +90,7 @@ function cpuSub(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
 export const sub = /* @__PURE__ */ dualImpl({
   name: 'sub',
   arity: 2,
-  signature: typing.addSignature,
+  signature: 'add',
   normalImpl: cpuSub,
   codegenImpl: /* @__PURE__ */ infix('-'),
   sideEffects: false,
@@ -162,7 +159,7 @@ function cpuMul(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
 export const mul = /* @__PURE__ */ dualImpl({
   name: 'mul',
   arity: 2,
-  signature: typing.mulSignature,
+  signature: 'mul',
   normalImpl: cpuMul,
   codegenImpl: /* @__PURE__ */ infix('*'),
   sideEffects: false,
@@ -182,7 +179,7 @@ function cpuDiv(lhs: NumVec | number, rhs: NumVec | number): NumVec | number {
 export const div = /* @__PURE__ */ dualImpl({
   name: 'div',
   arity: 2,
-  signature: typing.divSignature,
+  signature: 'div',
   normalImpl: cpuDiv,
   codegenImpl: /* @__PURE__ */ infix('/'),
   ignoreImplicitCastWarning: true,
@@ -203,7 +200,7 @@ type ModOverload = {
 export const mod = /* @__PURE__ */ dualImpl({
   name: 'mod',
   arity: 2,
-  signature: typing.divSignature,
+  signature: 'div',
   normalImpl: (<T extends NumVec | number>(a: T, b: T): T => {
     assertKind([a, b], numericKind);
     const cast = upCast([a, b]);
@@ -224,28 +221,11 @@ function cpuNeg(value: NumVec | number): NumVec | number {
 export const neg = /* @__PURE__ */ dualImpl({
   name: 'neg',
   arity: 1,
-  signature: (arg) => {
-    try {
-      return typing.unarySignature('-', arg);
-    } catch (error) {
-      if (!(error instanceof typing.SignatureError)) throw error;
-      throw new WgslTypeError(
-        `Unsupported signature. Unary operator - cannot be applied to argument of kind '${typeName(arg)}'.`,
-      );
-    }
-  },
+  signature: 'neg',
   normalImpl: cpuNeg,
   codegenImpl: prefix('-'),
   sideEffects: false,
 });
-
-// The lowering splats a scalar count after it is converted to u32.
-function shiftSignature(lhs: TypeNode, rhs: TypeNode): typing.Signature {
-  const match = typing.bitShiftSignature(lhs, rhs);
-  return typing.isVector(rhs)
-    ? match
-    : { argTypes: [match.returnType, u32], returnType: match.returnType };
-}
 
 const intVecToUnsignedVec = {
   vec2i: vec2u,
@@ -274,7 +254,7 @@ function cpuBitShiftLeft<T extends AnyIntegerVecInstance>(lhs: T, rhs: number | 
 export const bitShiftLeft = /* @__PURE__ */ dualImpl({
   name: 'bitShiftLeft',
   arity: 2,
-  signature: shiftSignature,
+  signature: 'shift',
   normalImpl: cpuBitShiftLeft,
   codegenImpl: bitShift('<<'),
   sideEffects: false,
@@ -298,7 +278,7 @@ function cpuBitShiftRight<T extends AnyIntegerVecInstance>(lhs: T, rhs: number |
 export const bitShiftRight = /* @__PURE__ */ dualImpl({
   name: 'bitShiftRight',
   arity: 2,
-  signature: shiftSignature,
+  signature: 'shift',
   normalImpl: cpuBitShiftRight,
   codegenImpl: bitShift('>>'),
   sideEffects: false,

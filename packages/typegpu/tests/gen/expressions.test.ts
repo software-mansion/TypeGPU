@@ -22,6 +22,7 @@ describe('expressions', () => {
       }
       let v = p.pos[1] + offsets[1]!.x + zero.z;
       let w = ~m & 3;
+      // oxlint-disable-next-line no-constant-binary-expression -- exercise folding the known operand in generated WGSL
       return (true && p.alive ? v : 2) + a + w + p.pos.yx[0];
     });
 

@@ -16,6 +16,7 @@ import { logger } from '../../tgpuLogger.ts';
 import type { GPUCallable, ResolutionCtx } from '../../types.ts';
 import {
   argumentType,
+  operandTypes,
   callTyped,
   convertNode,
   diagnosticType,
@@ -29,11 +30,11 @@ import { isVecInstance } from '../../data/wgslTypes.ts';
 import { accessIndex } from '../accessIndex.ts';
 import { accessProp } from '../accessProp.ts';
 import { boolLiteral, numberLiteral } from '../generationHelpers.ts';
-import { originOf } from './facts.ts';
+import { isConstantOrigin, isValueOrigin, originOf } from './facts.ts';
 import { describeValue } from './describe.ts';
 import type { Generator } from './generator.ts';
 import { box, isBox, undefinedBox, type Value } from './value.ts';
-import { isCopy } from './construct.ts';
+import { isCopy } from './copy.ts';
 
 // Work package `gen-expr`: identifiers, literals, operators, member and index access, array and
 // object literals, conditionals.
@@ -331,14 +332,14 @@ function isVectorValue(value: Value): boolean {
   return isBox(value) ? isVecInstance(value.value) : typing.isVector(value[1]);
 }
 
-function componentWiseHint(lhs: Value, rhs: Value, comparison: GPUCallable): string {
+function componentWiseHint(lhs: Value, rhs: Value, comparison: { toString(): string }): string {
   const bothVectors = isVectorValue(lhs) && isVectorValue(rhs);
   return bothVectors ? ` For component-wise comparison, use 'std.${String(comparison)}'.` : '';
 }
 
 const logicalCallee = (op: '&&' | '||'): TypedCallee => ({
   name: op,
-  signature: (lhs, rhs) => typing.binarySignature(op, lhs as ir.TypeNode, rhs as ir.TypeNode),
+  signature: (lhs, rhs) => typing.binarySignature(op, lhs, rhs),
   lower: lowerInfix(op),
   sideEffects: false,
 });
@@ -393,7 +394,7 @@ const unaryCallee = (
   cpu: ((a: never) => unknown) | undefined,
 ): TypedCallee => ({
   name: op,
-  signature: (arg) => typing.unarySignature(op, arg as ir.TypeNode),
+  signature: (arg) => typing.unarySignature(op, arg),
   lower: lowerPrefix(op),
   cpu,
   sideEffects: false,
@@ -436,10 +437,7 @@ export function unary(g: Generator, node: tinyest.UnaryExpression): Value {
       }
       const argType = argumentType(ctx, arg);
       const origin = originOf(ctx.fn, arg);
-      if (
-        !typing.isScalar(argType) &&
-        (origin === 'constant' || origin === 'constant-immutable-def')
-      ) {
+      if (!typing.isScalar(argType) && isConstantOrigin(origin)) {
         // A constant vector, matrix, struct or array is an object in JavaScript, always truthy
         return boolLiteral(false);
       }
@@ -510,7 +508,7 @@ export function index(g: Generator, node: tinyest.IndexAccess): Value {
         elements.every((v): v is ir.ExprNode => !isBox(v) && typing.isNumericScalar(v[1])) &&
         elements.some((v) => v[0] !== ir.literalKind || !typing.isAbstract(v[1]))
       ) {
-        const common = typing.bestConversion(elements.map((v) => v[1]));
+        const common = typing.bestConversion(operandTypes(g.ctx, elements));
         if (common)
           return convertNode(g.ctx, picked as ir.ExprNode, typing.concretize(common.targetType));
       }
@@ -542,8 +540,7 @@ function isNonEphemeralReference(ctx: ResolutionCtx, node: ir.ExprNode): boolean
   if (typing.isScalar(argumentType(ctx, node))) {
     return false;
   }
-  const origin = originOf(ctx.fn, node);
-  return origin !== 'runtime' && origin !== 'constant';
+  return !isValueOrigin(originOf(ctx.fn, node));
 }
 
 export function isArrayExpression(node: tinyest.Expression): node is tinyest.ArrayExpression {
@@ -594,7 +591,7 @@ function arrayOfValues(
   const nodes = values.some((value) => isBox(value) && typeof value.value === 'string')
     ? []
     : values.map((value) => ctx.toNode(value));
-  const common = typing.bestConversion(nodes.map((n) => argumentType(ctx, n)));
+  const common = typing.bestConversion(operandTypes(ctx, nodes));
   if (!common) {
     throw new WgslTypeError(
       `Values '${stringifyNode(node)}' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema`,
@@ -754,7 +751,7 @@ export function conditional(g: Generator, node: tinyest.ConditionalExpression): 
   }
   const con = ctx.toNode(consequent);
   const alt = ctx.toNode(alternative);
-  const unified = typing.unify([argumentType(ctx, con), argumentType(ctx, alt)]);
+  const unified = typing.unify(operandTypes(ctx, [con, alt]));
   if (
     !unified ||
     g.mayHaveSideEffects(con) ||

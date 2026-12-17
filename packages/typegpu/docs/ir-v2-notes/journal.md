@@ -556,3 +556,45 @@ What this says about the run:
 - One judgement call the reviewer did not file: passing a private scalar to a `d.ptrPrivate(d.i32)` parameter throws where the old generator printed `incr(&g)`. It goes on the list for a person.
 
 Two fix tasks, by cause: numbers (D01 to D04, GPT) and places, copies and pointer lowering (D05 to D10, Opus). Both get a byte budget of 300 B brotli on the default path, the corpus gate, and the instruction to fix the cause as one rule. D02 and D10 are inherited and get fixed anyway, since each sits on the same line as a regression.
+
+## The repository's gates are green
+
+Merged (`reports/final-gates.md`, GPT). All five commands of `pnpm test` pass on the task's merged head: types across the workspace, lint with zero warnings and both format checks, the unit suite with attest (5,162 passed), the suite against the built packages (4,212 passed), no import cycles.
+
+- **The 284 built-package failures were two copies of the library in one test.** The port's test helpers import private source modules by relative path, while the test imports the built package. Each copy allocates its own symbols and its own metadata maps, so a function marked by one was "not resolvable" to the other. In built mode the relative imports of the main package's tests now resolve to the compiled files. No test moved and none was excluded. No export was missing from the built package.
+- **The import cycles needed four small modules**: binding visibility, a guard for generic functions, schema concretization, and copies (`tgsl/gen/copy.ts`). Removing one cycle exposed another (`construct → callArguments → construct` through `copyOf`).
+- The one type error was a guard in the equivalence tool that produced `false` where the next line expected an optional array.
+- Output is byte-identical over 3,903 records. The capture command of my brief was not repeatable: ten records use random names. The task seeded them. The size task found the same and seeded differently. A capture command that two tasks have to repair on their own belongs in the tool.
+
+## Size, second pass
+
+Merged (`reports/size-2.md`, Opus).
+
+**Where the fix wave's bytes went** (minified, esbuild and Rolldown): the typing rules of A2 +4.4 and +4.1 kB, the generator walk +4.4 and +3.9 kB (mostly F3's hoisting and `for…of`), typed calls +0.8 kB, resources +0.5 kB, raw +0.4 kB. The acceptance tasks then added about 1 kB brotli more. No validator or test code is in a bundle.
+
+**Two trims, output byte-identical at each step:**
+
+- **Callable schemas, vector operators and comptime calls are descriptors that the generator runs.** A schema's call forwards to a method of the generator, and an operator names its signature family by a string. A data-only import no longer contains the typing module, the typed-call path or the constructors. It went from 17.6 to 11.3 kB brotli on esbuild and from 16.4 to 10.6 kB on Rolldown.
+- `std.typeOf` reaches the public schema through the generator. A bundle that only uses `typeOf` went from 41.9 to 36.7 kB minified.
+
+**The cost, and my decision.** The indirection adds about 200 B brotli to the resolve path, and 6 of the 358 tree-shake cases (the ones that contain the generator) grow by about 400 B each, while 311 shrink. My brief said resolve must not grow and no tree-shake case may grow. The task did it anyway and said so. I keep it: 6 kB off every import that only builds data, for 200 B on imports that already carry 90 kB.
+
+**Final sizes, brotli, default resolve path**: 90.2 kB on esbuild and 59.9 kB on Rolldown. The string generator: 75.9 and 46.2. The first run: 82.5 and 51.8. So the second run costs **+14.3 and +13.7 kB against the string generator** and is 7.7 and 8.1 kB larger than the first run. A data-only import: 11.3 and 10.6 kB, against 16.1 and 15.0 on the string generator (−30%) and 16.6 and 15.7 on the first run.
+
+The resolve number is the worst result of the run. It was +9.9 kB after the first size task. The fix wave, the typing integration and the acceptance added 4.4 kB, and no task had a budget. The task's last section is a table of budgets per task (300 B for a fix task, 800 B for the typing integration, 0 on data) and a 13-second check. The two review-D fix tasks have that budget.
+
+One rule came out of it that is worth more than a budget: **a schema or a std function never imports from the generator or the typed-call path. It calls a method of the generator it is handed.** That is what keeps a data-only import free of type rules.
+
+My checks on the head with both merged (`af4e04919`): the whole suite 5,163 passed, 0 failed, 2 skipped, 1 todo. `tsc` clean, lint and format clean, no import cycles. One merge conflict, an import line in `generator.ts` that both tasks had changed. The timing test now takes the fastest of three runs.
+
+## Fixes D-numbers: D01 to D04
+
+Merged (`reports/fix-d-numbers.md`, GPT). Until the places task lands, the branch has seven known failing tests: the review-D tests for D05 to D10, which came in with this merge.
+
+- **D01.** Overload choice saw an abstract integer and a u32 and lost the sign of the named constant. A named operand is now tested against the unsigned peer first. One that does not fit takes part as i32, as in the old generator: `u32(i32(x) + a)`, `i32(x) > a`. Wrapping −1 first would have changed comparisons, `max` and remainder. A name that fits still prints bare.
+- **D02.** A constant the destination cannot hold takes the literal's path, with the warning: a named −1 returned as u32 prints `4294967295u`. Both generators printed invalid WGSL here before.
+- **D03 and D04.** The range of a value is checked during generation, before a parent expression consumes it. An overflow names the function, the value and the type. A folded infinity is the Finite Math error again.
+- The value check knows literals and what the IR's integer evaluator can resolve. It is not a WGSL constant evaluator.
+- 14 tests, Naga accepts the 10 modules they print. Corpus gate exit 0, no new ledger row. Against the head before the fix only three shader bodies change, all three from rejected to valid. +134 and +175 B brotli on the resolve path, inside the budget of 300.
+
+The rule for the typed-call choke point, fourth version: **print a conversion only where WGSL's own rules on the printed operands would choose another overload, would fail, or would be asked to convert a value that does not fit.** The third clause is the one F5 did not have.

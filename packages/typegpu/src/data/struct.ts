@@ -3,7 +3,6 @@ import { WgslTypeError } from '../errors.ts';
 import { validateProp } from '../nameUtils.ts';
 import { getName, setName } from '../shared/meta.ts';
 import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../shared/symbols.ts';
-import { constructFrom } from '../tgsl/gen/construct.ts';
 import { isWgslBuffer } from './buffer.ts';
 import { undecorate } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
@@ -134,7 +133,7 @@ const WgslStructImpl = {
     if (args.length > 1) {
       throw new WgslTypeError('Struct schemas should always be called with at most 1 argument');
     }
-    return constructFrom(ctx, ctx.resolveType(this as WgslStruct), args[0]);
+    return ctx.gen.constructFrom(ctx, ctx.resolveType(this as WgslStruct), args[0]);
   },
 } satisfies Partial<WgslStruct>;
 

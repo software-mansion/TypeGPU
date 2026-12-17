@@ -197,7 +197,7 @@ export class AutoStruct implements BaseData, SelfResolvable {
 }
 
 function isAutoMember(value: BaseData | AutoMember): value is AutoMember {
-  return 'attributes' in value && Array.isArray((value as AutoMember).attributes);
+  return 'attributes' in value && Array.isArray(value.attributes);
 }
 
 const ioAttributeKinds = [ir.locationKind, ir.builtinKind, ir.interpolateKind, ir.invariant];

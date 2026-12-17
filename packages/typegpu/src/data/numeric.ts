@@ -5,6 +5,7 @@ import { $internal } from '../shared/symbols.ts';
 import {
   type AbstractFloat,
   type AbstractInt,
+  type BaseData,
   type Bool,
   type F16,
   type F32,
@@ -240,3 +241,14 @@ export const abstractFloat = {
   },
   concretized: f32,
 } as unknown as AbstractFloat;
+
+/** The schema WGSL's concretization turns an abstract schema into. */
+export function concretize<T extends BaseData>(type: T): T | F32 | I32 {
+  if (type.type === 'abstractFloat') {
+    return f32;
+  }
+  if (type.type === 'abstractInt') {
+    return i32;
+  }
+  return type;
+}

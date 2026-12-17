@@ -5,7 +5,7 @@ import { setName } from '../shared/meta.ts';
 import { $gpuCallable, $internal, $ownSnippet } from '../shared/symbols.ts';
 import type { DualFn, ResolutionCtx } from '../types.ts';
 import { getResolutionCtx } from '../execMode.ts';
-import { Copy } from '../tgsl/gen/construct.ts';
+import { isCopy } from '../tgsl/gen/copy.ts';
 import { IMPLICIT_PTR, originOf } from '../tgsl/gen/facts.ts';
 import { box, isBox, type Value } from '../tgsl/gen/value.ts';
 import { pointerTypeFromOrigin } from './ptr.ts';
@@ -75,7 +75,7 @@ export const _ref = (() => {
     }
 
     // A copy needs its own storage. Taking the source's address would alias it.
-    const copied = arg && isBox(arg) && arg.value instanceof Copy;
+    const copied = arg && isCopy(arg);
     if (!copied) ctx.fn?.markWritten(value);
     const origin = copied ? 'runtime' : originOf(ctx.fn, value);
     if (origin === 'argument') {
