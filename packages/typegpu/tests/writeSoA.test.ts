@@ -1,9 +1,13 @@
-import { afterEach, describe, expect, vi } from 'vitest';
+import { afterEach, describe, expect, type MockInstance, vi } from 'vitest';
 import { common, d, setGlobalJITPreference } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 import { writeSoACases } from './writeSoACases.ts';
 
 writeSoACases('compiled');
+
+function scatterCompiles(spy: MockInstance) {
+  return spy.mock.calls.filter((call) => call[0] === 'targets');
+}
 
 describe('writeSoA code generation', () => {
   afterEach(() => {
@@ -26,22 +30,20 @@ describe('writeSoA code generation', () => {
     common.writeSoA(a, columns(40));
     common.writeSoA(a, columns(40));
     common.writeSoA(b, columns(90));
-    const scatters = FunctionSpy.mock.calls.filter((call) => call[0] === 'sources');
+    const scatters = scatterCompiles(FunctionSpy);
     expect(scatters).toHaveLength(1);
     expect(scatters[0]?.at(-1)).toMatchInlineSnapshot(`
-      "const s0 = sources[0];
-      const s1 = sources[1];
-      const s2 = sources[2];
-      for (let i = 0, a0 = 0, a1 = 0, a2 = 0, e32 = base / 4; i < count; i++, a0 += 3, a1 += 3, a2 += 1, e32 += 8) {
-      d32[e32 + 0] = s0[a0 + 0];
-      d32[e32 + 1] = s0[a0 + 1];
-      d32[e32 + 2] = s0[a0 + 2];
-      d32[e32 + 4] = s1[a1 + 0];
-      d32[e32 + 5] = s1[a1 + 1];
-      d32[e32 + 6] = s1[a1 + 2];
-      d32[e32 + 7] = s2[a2 + 0];
-      }
-      "
+      "const { 4: d4 } = targets;
+      const [c0, c1, c2] = columns;
+      for (let i = 0; i < count; i++) {
+      d4[i * 8] = c0[i * 3];
+      d4[i * 8 + 1] = c0[i * 3 + 1];
+      d4[i * 8 + 2] = c0[i * 3 + 2];
+      d4[i * 8 + 4] = c1[i * 3];
+      d4[i * 8 + 5] = c1[i * 3 + 1];
+      d4[i * 8 + 6] = c1[i * 3 + 2];
+      d4[i * 8 + 7] = c2[i];
+      }"
     `);
   });
 
@@ -63,22 +65,13 @@ describe('writeSoA code generation', () => {
       keys.map((key, i) => [key, Float32Array.from({ length: n * 4 }, (_, j) => i * 1000 + j)]),
     );
     common.writeSoA(buffer, data as never);
-    expect(FunctionSpy.mock.calls.filter((call) => call[0] === 'sources')).toHaveLength(0);
+    expect(scatterCompiles(FunctionSpy)).toHaveLength(0);
     expect(new Float32Array(buffer.arrayBuffer)).toStrictEqual(
       Float32Array.from({ length: n * 70 * 4 }, (_, w) => {
         const [e, i, k] = [Math.floor(w / 280), Math.floor(w / 4) % 70, w % 4];
         return i * 1000 + e * 4 + k;
       }),
     );
-  });
-
-  it('writes small arrays with loops instead of compiling', ({ root }) => {
-    const FunctionSpy = vi.spyOn(globalThis, 'Function');
-    const Small = d.struct({ position: d.vec3f, velocity: d.vec3f, mass: d.f32 });
-    common.writeSoA(root.createBuffer(d.arrayOf(Small, 31)), columns(31));
-    expect(FunctionSpy.mock.calls.filter((call) => call[0] === 'sources')).toHaveLength(0);
-    common.writeSoA(root.createBuffer(d.arrayOf(Small, 32)), columns(32));
-    expect(FunctionSpy.mock.calls.filter((call) => call[0] === 'sources')).toHaveLength(1);
   });
 
   it('reuses one compiled scatter for columns at any byte offset', ({ root }) => {
@@ -97,7 +90,7 @@ describe('writeSoA code generation', () => {
       expect([...words.subarray(0, 8)]).toStrictEqual([0, 1, 100, 0, 2, 3, 101, 0]);
       expect([...words.subarray(4 * (n - 1), 4 * n)]).toStrictEqual([78, 79, 139, 0]);
     }
-    expect(FunctionSpy.mock.calls.filter((call) => call[0] === 'sources')).toHaveLength(1);
+    expect(scatterCompiles(FunctionSpy)).toHaveLength(1);
   });
 
   it('keeps a failed compile and does not try again on every write', ({ root }) => {
@@ -106,7 +99,7 @@ describe('writeSoA code generation', () => {
     const FunctionSpy = vi.spyOn(globalThis, 'Function').mockImplementation(function (
       ...args: string[]
     ) {
-      if (args[0] === 'sources') {
+      if (args[0] === 'targets') {
         throw new EvalError('blocked');
       }
       return new RealFunction(...args);
@@ -123,37 +116,35 @@ describe('writeSoA code generation', () => {
     expect([...new Float32Array(buffer.arrayBuffer, 0, 8)]).toStrictEqual([
       0, 1, 2, -0, 3, 4, 5, -1,
     ]);
-    expect(FunctionSpy.mock.calls.filter((call) => call[0] === 'sources')).toHaveLength(1);
+    expect(scatterCompiles(FunctionSpy)).toHaveLength(1);
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it('redoes the fields of a scatter that throws halfway', ({ root }) => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const RealFunction = globalThis.Function;
-    vi.spyOn(globalThis, 'Function').mockImplementation(function (...args: string[]) {
-      if (args[0] === 'sources') {
-        return (_sources: unknown, d32: Uint32Array) => {
-          d32.fill(0xdeadbeef, 0, d32.length >> 1);
-          throw new Error('halfway');
-        };
-      }
-      return new RealFunction(...args);
-    } as never);
-    const n = 40;
-    const S = d.struct({ a: d.vec3f, b: d.f32 });
-    const buffer = root.createBuffer(d.arrayOf(S, n));
-    const b = Float32Array.from({ length: n }, (_, i) => 100 + i);
-    const a = Float32Array.from({ length: n * 3 }, (_, i) => i);
-    common.writeSoA(buffer, { a, b });
+  it('copies long arrays of vectors in a loop', ({ root }) => {
+    const FunctionSpy = vi.spyOn(globalThis, 'Function');
+    const Mesh = d.struct({ points: d.arrayOf(d.vec3f, 30), id: d.u32 });
+    const buffer = root.createBuffer(d.arrayOf(Mesh, 2));
+    common.writeSoA(buffer, {
+      points: Float32Array.from({ length: 180 }, (_, i) => i),
+      id: new Uint32Array([7, 8]),
+    });
+    const compiles = scatterCompiles(FunctionSpy);
+    expect(compiles).toHaveLength(1);
+    expect(compiles[0]?.at(-1)).toContain('for (let r = 0');
     const words = new Float32Array(buffer.arrayBuffer);
-    for (let e = 0; e < n; e++) {
-      expect([...words.subarray(4 * e, 4 * e + 4)]).toStrictEqual([
-        3 * e,
-        3 * e + 1,
-        3 * e + 2,
-        100 + e,
-      ]);
-    }
+    expect([...words.subarray(4 * 29, 4 * 29 + 4)]).toStrictEqual([87, 88, 89, 0]);
+    expect([...words.subarray(124, 128)]).toStrictEqual([90, 91, 92, 0]);
+    expect(new Uint32Array(buffer.arrayBuffer)[120]).toBe(7);
+  });
+
+  it('rejects a struct field before writing anything', ({ root }) => {
+    const Nested = d.struct({ a: d.f32, s: d.struct({ x: d.f32, y: d.f32 }) });
+    const buffer = root.createBuffer(d.arrayOf(Nested, 2));
+    const columns = { a: new Float32Array([1, 2]), s: new Float32Array([3, 4, 5, 6]) };
+    expect(() => common.writeSoA(buffer, columns as never)).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Invariant failed: writeSoA cannot write field 's', it is not made of 16-bit or 32-bit scalars]`,
+    );
+    expect([...new Float32Array(buffer.arrayBuffer)]).toStrictEqual([0, 0, 0, 0, 0, 0]);
   });
 
   it('never compiles when eval is not allowed', async () => {

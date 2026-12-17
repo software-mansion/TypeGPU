@@ -264,6 +264,27 @@ export function writeSoACases(mode: string) {
       expect([...new Float32Array(buffer.arrayBuffer)]).toStrictEqual([42, 0, 0, 0]);
     });
 
+    it('keeps the bytes after an endOffset inside a scalar of a mapped buffer', ({
+      root,
+      device,
+    }) => {
+      const raw = device.createBuffer({
+        size: 16,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        mappedAtCreation: true,
+      });
+      const buffer = root.createBuffer(d.arrayOf(d.struct({ a: d.u32, b: d.u32 }), 2), raw);
+      new Uint8Array(buffer.arrayBuffer).fill(0xee);
+      common.writeSoA(
+        buffer,
+        { a: new Uint32Array([0x01020304]), b: new Uint32Array([0x05060708]) },
+        { endOffset: 6 },
+      );
+      expect([...new Uint8Array(buffer.arrayBuffer, 0, 9)]).toStrictEqual([
+        4, 3, 2, 1, 8, 7, 0xee, 0xee, 0xee,
+      ]);
+    });
+
     it('throws before writing when the data does not fit in a mapped buffer', ({
       root,
       device,
@@ -279,7 +300,7 @@ export function writeSoACases(mode: string) {
       expect(() =>
         common.writeSoA(buffer, { id: new Uint32Array(2), position: new Float32Array(6) }),
       ).toThrowErrorMatchingInlineSnapshot(
-        `[Error: Field 'id' does not fit in the 16 bytes of the buffer]`,
+        `[Error: Cannot write to bytes 0-64 of buffer 'buffer', which has 16 bytes]`,
       );
       expect(() =>
         common.writeSoA(
@@ -288,7 +309,7 @@ export function writeSoACases(mode: string) {
           { endOffset: 32 },
         ),
       ).toThrowErrorMatchingInlineSnapshot(
-        `[Error: Field 'position' does not fit in the 16 bytes of the buffer]`,
+        `[Error: Cannot write to bytes 0-32 of buffer 'buffer', which has 16 bytes]`,
       );
       expect(new Uint8Array(buffer.arrayBuffer)).toStrictEqual(before);
     });
