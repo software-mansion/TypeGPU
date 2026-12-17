@@ -210,7 +210,8 @@ function unknownOperand(side: 'Left' | 'Right', source: tinyest.Expression, op: 
 }
 
 /** A value known at generation time that no WGSL type fits (`'abc'`, `Math.sin`, `undefined`) */
-function isUntyped(value: Value): boolean {
+/** A JavaScript value known at generation time that has no shader type (a function, a string) */
+export function isUntyped(value: Value): boolean {
   if (!isBox(value) || isCopy(value)) {
     return false;
   }
