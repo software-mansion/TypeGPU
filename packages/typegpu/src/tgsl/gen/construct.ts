@@ -54,6 +54,10 @@ export function constructKnown(
   value: unknown,
   type: ir.TypeNode | undefined = ctx.expectedType as ir.TypeNode | undefined,
 ): ir.ExprNode | undefined {
+  const own = getOwnSnippet(value);
+  if (own !== undefined) {
+    return ctx.toNode(own);
+  }
   if (isVecInstance(value) || isMatInstance(value)) {
     const own = ctx.resolveType((value as unknown as { schema: never }).schema);
     if (typing.isVector(own)) {

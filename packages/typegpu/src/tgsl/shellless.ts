@@ -5,6 +5,7 @@ import * as typing from '../wgsir/typing.ts';
 import { createShelllessImpl, type ShelllessImpl } from '../core/function/shelllessImpl.ts';
 import { isLazy, isProviding, isSlot } from '../core/slot/slotTypes.ts';
 import { isData } from '../data/dataTypes.ts';
+import { isMatInstance, isVecInstance } from '../data/wgslTypes.ts';
 import { getFunctionMetadata, getName } from '../shared/meta.ts';
 import { stringifyNode } from '../shared/tseynit.ts';
 import { safeStringify } from '../shared/stringify.ts';
@@ -108,7 +109,7 @@ function argumentTypeOf(
     if (value === undefined) {
       return omitted(fn, params, index);
     }
-    if (!isResource(value)) {
+    if (!isResource(value) || isVecInstance(value) || isMatInstance(value)) {
       node = constructKnown(ctx, value);
     }
     if (node === undefined) {

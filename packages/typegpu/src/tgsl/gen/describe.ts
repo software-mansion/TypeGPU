@@ -1,6 +1,7 @@
 import * as ir from '../../wgsir/index.ts';
 import type { PrintContext } from '../../wgsir/flatten/shared.ts';
 import { expr } from '../../wgsir/flatten/wgsl.ts';
+import { getName } from '../../shared/meta.ts';
 import { safeStringify } from '../../shared/stringify.ts';
 import { isBox, type Value } from './value.ts';
 
@@ -16,7 +17,11 @@ const hintContext: PrintContext = {
 
 export function describeValue(value: Value): string {
   if (isBox(value)) {
-    return typeof value.value === 'string' ? value.value : safeStringify(value.value);
+    const known = value.value;
+    if (typeof known === 'function') {
+      return getName(known) ?? (known.name || '<anonymous function>');
+    }
+    return typeof known === 'string' ? known : safeStringify(known);
   }
   try {
     return expr(value, hintContext);
