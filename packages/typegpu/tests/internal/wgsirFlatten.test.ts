@@ -305,10 +305,12 @@ describe('WGSL printer', () => {
 
 /** Prints `e` as the initializer of a `let` in a function with the given parameters */
 function printExpr(e: ir.ExprNode, params: ir.ParamDecl[] = [], validate = true) {
-  const value = b.letDecl(e[1], 'v', e);
+  // A let takes the concrete type, only a const keeps an abstract one
+  const abstract = e[1] === ir.abstractInt || e[1] === ir.abstractFloat;
+  const value = (abstract ? b.constDecl : b.letDecl)(e[1], 'v', e);
   const m = b.module([b.fn(ir.voidType, 'f', params, [value])]);
   const code = validate ? flatten(m) : wgslTarget.flatten(m, createFlattenState()).code;
-  return /let v(?:: [^=]+)? = (.*);/.exec(code)?.[1];
+  return /(?:let|const) v(?:: [^=]+)? = (.*);/.exec(code)?.[1];
 }
 
 describe('literals', () => {
