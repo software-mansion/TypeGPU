@@ -227,8 +227,8 @@ function latestStage(args: readonly ExprNode[], stage: number): number {
 /**
  * The value of an integer count or attribute slot when it's known at shader creation: a number,
  * or an integer const-expression made of literals, `const` declarations, integer conversions and
- * unary and binary integer operators. `undefined` otherwise (overrides, runtime values, and
- * const-expressions that use builtin functions, which this doesn't evaluate).
+ * unary and binary integer operators, abs, min, max and clamp. `undefined` otherwise
+ * (overrides, runtime values and unsupported const-expressions).
  */
 export function constantInt(value: number | ExprNode): number | undefined {
   return typeof value === 'number' ? value : evaluateInt(value, 0);
@@ -262,6 +262,16 @@ function evaluateInt(e: ExprNode, depth: number): number | undefined {
       if (e[2].length !== 1 || arg === undefined) return undefined;
       const value = evaluateInt(arg, depth + 1);
       return value === undefined ? undefined : inRange(value, type);
+    }
+    case builtinCallKind: {
+      const [a, b, c] = e[3].map((arg) => evaluateInt(arg, depth + 1));
+      if (a === undefined) return undefined;
+      if (e[2] === 'abs') return inRange(Math.abs(a), type);
+      if (b === undefined) return undefined;
+      if (e[2] === 'min') return Math.min(a, b);
+      if (e[2] === 'max') return Math.max(a, b);
+      if (e[2] === 'clamp' && c !== undefined && b <= c) return Math.min(Math.max(a, b), c);
+      return undefined;
     }
     case unaryKind: {
       const value = evaluateInt(e[3], depth + 1);

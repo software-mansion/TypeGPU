@@ -16,6 +16,7 @@ import { logger } from '../../tgpuLogger.ts';
 import type { GPUCallable, ResolutionCtx } from '../../types.ts';
 import {
   argumentType,
+  operandTypes,
   callTyped,
   convertNode,
   diagnosticType,
@@ -507,7 +508,7 @@ export function index(g: Generator, node: tinyest.IndexAccess): Value {
         elements.every((v): v is ir.ExprNode => !isBox(v) && typing.isNumericScalar(v[1])) &&
         elements.some((v) => v[0] !== ir.literalKind || !typing.isAbstract(v[1]))
       ) {
-        const common = typing.bestConversion(elements.map((v) => v[1]));
+        const common = typing.bestConversion(operandTypes(g.ctx, elements));
         if (common)
           return convertNode(g.ctx, picked as ir.ExprNode, typing.concretize(common.targetType));
       }
@@ -590,7 +591,7 @@ function arrayOfValues(
   const nodes = values.some((value) => isBox(value) && typeof value.value === 'string')
     ? []
     : values.map((value) => ctx.toNode(value));
-  const common = typing.bestConversion(nodes.map((n) => argumentType(ctx, n)));
+  const common = typing.bestConversion(operandTypes(ctx, nodes));
   if (!common) {
     throw new WgslTypeError(
       `Values '${stringifyNode(node)}' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema`,
@@ -750,7 +751,7 @@ export function conditional(g: Generator, node: tinyest.ConditionalExpression): 
   }
   const con = ctx.toNode(consequent);
   const alt = ctx.toNode(alternative);
-  const unified = typing.unify([argumentType(ctx, con), argumentType(ctx, alt)]);
+  const unified = typing.unify(operandTypes(ctx, [con, alt]));
   if (
     !unified ||
     g.mayHaveSideEffects(con) ||

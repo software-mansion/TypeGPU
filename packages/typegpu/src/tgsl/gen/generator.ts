@@ -3,7 +3,6 @@ import type * as tinyest from 'tinyest';
 import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
-import { forEachChild } from '../../wgsir/meta.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import { WgslTypeError } from '../../errors.ts';
 import type { ResolutionCtx } from '../../types.ts';
@@ -14,10 +13,9 @@ import * as calls from './calls.ts';
 import * as stmt from './statements.ts';
 import { forOfStatement } from '../forOfUtils.ts';
 import { describeType, describeValue } from './describe.ts';
-import { isBox } from './value.ts';
+import { checkNumber, isBox } from './value.ts';
 import { Copy } from './copy.ts';
 import { constructFrom } from './construct.ts';
-import { typeName } from './typeName.ts';
 import { callTyped } from '../../core/function/callArguments.ts';
 import { signatureFamilies } from '../../core/function/signatureFamilies.ts';
 import { callComptime, callSchema } from './schemaCalls.ts';
@@ -118,6 +116,16 @@ export class Generator {
   }
 
   expression(node: tinyest.Expression): Value {
+    // Check a fold or capture in its enclosing function, before a parent
+    // expression can consume the literal and erase a non-finite value.
+    const value = this.#expression(node);
+    if (!isBox(value) && value[0] === ir.literalKind && typeof value[2] === 'number') {
+      checkNumber(value[2], value[1]);
+    }
+    return value;
+  }
+
+  #expression(node: tinyest.Expression): Value {
     if (typeof node === 'string') {
       return expr.identifier(this, node);
     }
@@ -355,29 +363,8 @@ export class Generator {
     if (typeof last === 'object' && last[0] === ir.returnKind && last[1] === undefined) {
       out.pop();
     }
-    const body: ir.BlockNode = [ir.blockKind, out];
-    if (scope?.nonFinite) {
-      assertFinite(body);
-    }
-    return body;
+    return [ir.blockKind, out];
   }
-}
-
-/**
- * Throws for a float literal WGSL can't spell (infinity, NaN) in a function body, named as the
- * value the user's code produced. Other functions the body calls are checked on their own.
- */
-function assertFinite(body: ir.BlockNode): void {
-  const visit = (node: ir.Node): void => {
-    if (typeof node === 'number' || (node !== body && ir.isRoot(node))) return;
-    if (node[0] === ir.literalKind && typeof node[2] === 'number' && !Number.isFinite(node[2])) {
-      throw new WgslTypeError(
-        `Value '${node[2]}' (${typeName(node[1])}) cannot be resolved due to WGSL's Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). This value might be a result of a comptime-evaluated operation.`,
-      );
-    }
-    forEachChild(node, visit);
-  };
-  visit(body);
 }
 
 function isTypeNode(value: Value | ir.TypeNode): value is ir.TypeNode {

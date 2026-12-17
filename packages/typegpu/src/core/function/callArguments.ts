@@ -10,7 +10,7 @@ import { WgslTypeError } from '../../errors.ts';
 import { $comptimeValueOf } from '../../shared/symbols.ts';
 import { NormalState, type ResolutionCtx, type WithComptimeValue } from '../../types.ts';
 import { IMPLICIT_PTR } from '../../tgsl/gen/facts.ts';
-import { isBox, type Value } from '../../tgsl/gen/value.ts';
+import { checkNumber, isBox, type Value } from '../../tgsl/gen/value.ts';
 import type { AnyFn } from './fnTypes.ts';
 import { MissingCpuImplError } from './dualImpl.ts';
 import type { SignatureFamily } from './signatureFamilies.ts';
@@ -76,9 +76,7 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
       ? ctx.gen.signatureFamilies[callee.signature]
       : callee.signature;
   const chosen =
-    typeof signature === 'function'
-      ? signature(...converted.map((node) => argumentType(ctx, node)))
-      : signature;
+    typeof signature === 'function' ? signature(...operandTypes(ctx, converted)) : signature;
 
   for (let i = 0; i < converted.length; ++i) {
     const target = chosen.argTypes[i];
@@ -118,6 +116,8 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
   let returnType = chosen.returnType;
   if (callee.lower === ir.constructKind) {
     const first = converted[0];
+    const literal = first && checkMaterialization(first, returnType);
+    if (literal) return convertNode(ctx, literal, returnType, false);
     // A copy of the same type needs no WGSL conversion. The binding owns the copy.
     if (converted.length === 1 && first && first[1] === returnType) {
       return copyOf(ctx, first);
@@ -128,15 +128,17 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
   // fixes the overload in WGSL. Two names alone still compute at abstract precision.
   if (
     (typing.isAbstract(returnType) || returnType === ir.bool) &&
-    converted.some((arg) => arg[0] !== ir.literalKind && typing.isAbstract(arg[1]))
+    converted.some((arg) => arg[0] !== ir.literalKind && typing.isAbstract(arg[1])) &&
+    converted.some((arg) => arg[0] === ir.literalKind && typing.isAbstract(arg[1]))
   ) {
     for (let i = 0; i < converted.length; ++i) {
       const arg = converted[i] as ir.ExprNode;
-      if (arg[0] === ir.literalKind && typing.isAbstract(arg[1])) {
-        converted[i] = convertNode(ctx, arg, typing.concretize(arg[1]));
-        returnType = typing.concretize(returnType);
+      const target = typing.concretize(chosen.argTypes[i] as ir.TypeNode);
+      if (arg[0] === ir.literalKind || checkMaterialization(arg, target)) {
+        converted[i] = convertNode(ctx, arg, target);
       }
     }
+    returnType = typing.concretize(returnType);
   }
   // A floating-point overload on integer names needs a float operand (notably for /).
   if (
@@ -170,14 +172,15 @@ function inferredFromPeer(
       peer[1] === ir.i32 &&
       (peer[2] === '<<' || peer[2] === '>>') &&
       peer[3][1] === ir.abstractInt &&
-      Number(node[2]) === (Number(node[2]) | 0)
+      !checkMaterialization(node, target)
     );
   }
   // An omitted parameter has the conversion of a supplied argument.
   if (node[0] === ir.constKind && ctx.fn?.recordedOrigin(node) === 'argument') return false;
   return (
     typing.isFloatScalar(target) &&
-    args.some((peer, i) => i !== index && typing.componentOf(peer[1]) === target)
+    args.some((peer, i) => i !== index && typing.componentOf(peer[1]) === target) &&
+    !checkMaterialization(node, target)
   );
 }
 
@@ -250,9 +253,6 @@ function foldOnCpu(
     ctx.popMode('normal');
   }
   if (typeof result === 'number' || typeof result === 'boolean') {
-    if (typeof result === 'number' && !Number.isFinite(result) && ctx.fn) {
-      ctx.fn.nonFinite = true;
-    }
     if (returnType === ir.f32 && promoted) {
       // Preserve an unchanged literal (1 * 0.001), or the double produced by the
       // fold (1f / 3). The suffix and literalValue both apply the final rounding.
@@ -270,16 +270,38 @@ function foldOnCpu(
   return ctx.valueOf(result);
 }
 
-// WGSL rejects out-of-range abstract integers even inside an explicit i32(...).
-// At default materialization sites apply TypeGPU's integer conversion while the
-// exact literal is available. Representable values can default in WGSL.
-export function defaultInitializer(ctx: ResolutionCtx, node: ir.ExprNode): ir.ExprNode {
-  if (node[1] !== ir.abstractInt) return node;
+// Reject float overflow before emitting the literal or relying on a peer conversion.
+// WGSL cannot materialize an out-of-range AbstractInt, even inside u32(...).
+// Keep the expression when it fits. Otherwise send its exact value through the
+// same conversion (and warning) as a literal at this destination.
+function checkMaterialization(node: ir.ExprNode, target: ir.TypeNode): ir.LiteralNode | undefined {
+  if (node[1] !== ir.abstractInt && node[1] !== ir.abstractFloat) return;
   const init = node[0] === ir.constKind || node[0] === ir.globalConstKind ? node[3] : node;
-  return init[0] === ir.literalKind &&
-    (Number(init[2]) < -2147483648 || Number(init[2]) > 2147483647)
-    ? convertNode(ctx, init, ir.i32)
-    : node;
+  const value = init[0] === ir.literalKind ? init[2] : typing.constantInt(init);
+  if (value === undefined) return;
+  if (node[1] === ir.abstractInt && (target === ir.i32 || target === ir.u32)) {
+    if (castLiteral(value, target) !== value) return [ir.literalKind, ir.abstractInt, value];
+  } else {
+    checkNumber(Number(value), target);
+  }
+}
+
+// A named negative integer used to select signed arithmetic with a u32 peer.
+// Wrapping the operand instead changes comparisons, min/max and remainder.
+// Literals still take the peer type, and names alone stay abstract.
+export function operandTypes(ctx: ResolutionCtx, nodes: readonly ir.ExprNode[]): ir.TypeNode[] {
+  const types = nodes.map((node) => argumentType(ctx, node));
+  if (types.includes(ir.u32)) {
+    nodes.forEach((node, i) => {
+      if (node[0] !== ir.literalKind && checkMaterialization(node, ir.u32)) types[i] = ir.i32;
+    });
+  }
+  return types;
+}
+
+export function defaultInitializer(ctx: ResolutionCtx, node: ir.ExprNode): ir.ExprNode {
+  const literal = checkMaterialization(node, typing.concretize(node[1]));
+  return literal ? convertNode(ctx, literal, ir.i32) : node;
 }
 
 export function diagnosticType(type: ir.TypeNode): string {
@@ -334,6 +356,9 @@ export function convertNode(
     throw new WgslTypeError(
       `Cannot convert '${ctx.gen.describe(node, source)}' of type '${diagnosticType(src)}' to any of the target types: [${typeName(target)}]`,
     );
+  }
+  if (node[0] !== ir.literalKind || typing.isFloatScalar(target)) {
+    node = checkMaterialization(node, target) ?? node;
   }
   switch (typing.actionOf(conv)) {
     case typing.ACTION_NONE:
@@ -420,6 +445,7 @@ function castLiteral(value: number | boolean | bigint, to: ir.TypeNode): number 
     if (to === ir.u32) return Number(BigInt.asUintN(32, value));
   }
   const n = Number(value);
+  checkNumber(n, to);
   if (to === ir.i32) return n | 0;
   if (to === ir.u32)
     return Number.isInteger(n) ? n >>> 0 : Math.max(0, Math.min(0xffffffff, Math.trunc(n)));
