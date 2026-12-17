@@ -102,3 +102,15 @@ it('compares scalar literals in the selected precision', () => {
   const equal = tgpu.fn([], d.bool)(() => d.f32(16777216) === 16777217);
   expect(tgpu.resolve([equal])).toContain('return true;');
 });
+
+it('keeps the common numeric type when a known index elides an array', () => {
+  const scale = tgpu.fn(
+    [],
+    d.f32,
+  )(() => {
+    'use gpu';
+    const value = [d.f32(2), 16777217][1];
+    return value - 16777216;
+  });
+  expect(tgpu.resolve([scale])).toContain('const value = 16777217f;');
+});

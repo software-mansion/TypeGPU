@@ -492,6 +492,15 @@ export function index(g: Generator, node: tinyest.IndexAccess): Value {
         (element) => element === picked || isBox(element) || !mayHaveSideEffects(element),
       )
     ) {
+      // Dropping the array must not drop a conversion selected by its other elements.
+      if (
+        elements.every((v): v is ir.ExprNode => !isBox(v) && typing.isNumericScalar(v[1])) &&
+        elements.some((v) => v[0] !== ir.literalKind || !typing.isAbstract(v[1]))
+      ) {
+        const common = typing.bestConversion(elements.map((v) => v[1]));
+        if (common)
+          return convertNode(g.ctx, picked as ir.ExprNode, typing.concretize(common.targetType));
+      }
       return picked;
     }
     target = arrayOfValues(g.ctx, node[1], elements);
