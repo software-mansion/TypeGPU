@@ -32,9 +32,12 @@ function functionTokens(code: string, externals: ExternalMap) {
   const tokens: RawToken[] = [];
   let source = '';
   let inHeader = true;
+  let splitComment = false;
   function append(text: string, scope?: ExternalMap) {
     let pos = 0;
-    for (const token of tokenize(text)) {
+    for (const token of tokenize(text, () => {
+      splitComment = inHeader;
+    })) {
       if (token.text === '{') inHeader = false;
       if (
         inHeader &&
@@ -64,6 +67,12 @@ function functionTokens(code: string, externals: ExternalMap) {
     source += text.slice(pos);
   }
   append(code);
+  if (splitComment) {
+    // A block comment can open and close in separate header snippets. Keep
+    // the external scope of each surviving token in the expanded signature.
+    const live = new Set(Array.from(tokenize(source), (t) => t.start));
+    return { tokens: tokens.filter((t) => live.has(t.start)), source };
+  }
   return { tokens, source };
 }
 
@@ -84,10 +93,10 @@ function aliases(header: ReturnType<typeof readHeader>, shell: RawShell, explici
     if (!name || type[i]?.kind !== 'ident' || type[i + 1]?.text === '.' || !isWgslStruct(schema))
       return;
     const scope = type[i]?.scope ?? explicit;
-    if (
-      (Object.hasOwn(scope, name) && scope[name] !== schema) ||
-      (name in auto && auto[name] !== schema)
-    ) {
+    if (name in auto && auto[name] !== schema) {
+      throw new Error(`Key '${name}' refers to different structs in the same signature.`);
+    }
+    if (Object.hasOwn(scope, name) && scope[name] !== schema) {
       throw new Error(
         `Key '${name}' appears in externals despite already being used for argument/return type. Please rename this external.`,
       );
@@ -296,7 +305,11 @@ export function rawSource(
           params.add(word);
           locals.add(word);
         }
-      } else if (!scopes.some((scope) => scope.has(word))) {
+      } else if (scopes.some((scope) => scope.has(word))) {
+        if (next === '(' && word in automatic) {
+          throw new Error(`A parameter or local '${word}' shadows the struct constructor.`);
+        }
+      } else {
         const ref = reference(tokens, i, false);
         if (!ref) {
           used.add(word);
