@@ -10,7 +10,13 @@ import {
   type TgpuUniform,
   unstable_linker,
 } from 'typegpu';
-import { CAPTURE, captureOrigins, captureSnippets, it, simplifyType } from 'typegpu-testing-utility';
+import {
+  CAPTURE,
+  captureOrigins,
+  captureSnippets,
+  it,
+  simplifyType,
+} from 'typegpu-testing-utility';
 
 describe('shellless', () => {
   it('is callable from shelled function', () => {
