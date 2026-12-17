@@ -17,6 +17,8 @@ Generating an expression returns a `Value` (`tgsl/gen/value.ts`):
 
 There is no wrapper around nodes. Tell the two apart with `isBox` (an `instanceof` check), never by shape: a JavaScript array can look like a tuple, and a bare number can look like a kind. A number or boolean known at generation time is a literal node, so folding reads the value at index 2 and needs no box for scalars.
 
+A template literal is a box of its parts (`TemplateLiteral` in `tgsl/gen/templateLiteral.ts`). Its value is known at generation time when every part is. Otherwise `console.log` prints its parts as separate arguments. The parameter of an entry function that receives its inputs is not a value either: reading a field or destructuring works, using the whole parameter throws.
+
 `ctx.valueOf(js)` turns a JavaScript value into a `Value`: numbers and booleans become literals, an object with its own node (the `.$` proxy of a buffer usage, `[$ownSnippet]`) becomes that node, everything else is boxed. `ctx.toNode(value)` turns a `Value` into an expression node: resources resolve to their declaration, values known at generation time are constructed.
 
 ## Facts on bindings
@@ -120,7 +122,7 @@ The table is in code in `core/resolve/effects.ts`. Recursion is detected on item
 
 ## Targets
 
-A target is a `Target` (`wgsir/flatten/shared.ts`): a language key and `flatten(module, state)`. Nothing subclasses the generator. A target that needs lowering passes (GLSL: entry-point inputs and outputs as globals, texture-sampler pairing) runs them inside `flatten`, as copy-on-write rewrites (`mapChildren`) of the module, and then `flattenWith(itsPrinter, lowered, state)`. Generation reads the language only through `targetLanguageSlot`. `tgpu.resolve` takes `unstable_target`. Roots and linkers take the same option once the `resolution` package has ported them, and `@typegpu/gl`'s `glLinkOptions()` returns `{ unstable_target: glslTarget }`.
+A target is a `Target` (`wgsir/flatten/shared.ts`): a language key and `flatten(module, state)`. Nothing subclasses the generator. A target that needs lowering passes (GLSL: entry-point inputs and outputs as globals, texture-sampler pairing) runs them inside `flatten`, as copy-on-write rewrites (`mapChildren`) of the module, and then `flattenWith(itsPrinter, lowered, state)`. Generation reads the language only through `targetLanguageSlot`. `tgpu.resolve` takes `unstable_target`. Roots and linkers take the same option once the `resolution` package has ported them, and `@typegpu/gl`'s `glLinkOptions()` returns `{ unstable_target: glslTarget() }`. The name `main` is reserved in GLSL output: `glslTarget(stage)` prints that stage's entry function as `main`, and any other function called `main` gets a suffix (`main_1`). `glslTarget()` without a stage leaves entry functions and their input and output variables out. `glslProgramTarget()` also reports the program's vertex inputs with their locations (`vertexInputs`), which `@typegpu/gl` checks against `MAX_VERTEX_ATTRIBS`.
 
 ## Not ported yet
 
