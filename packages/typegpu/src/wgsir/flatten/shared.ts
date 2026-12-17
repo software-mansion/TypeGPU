@@ -1,5 +1,5 @@
 import * as ir from '../index.ts';
-import { forEachChild } from '../meta.ts';
+import { eachChild } from './children.ts';
 import { sourceOf } from '../source.ts';
 import { FlattenState } from './state.ts';
 
@@ -95,11 +95,6 @@ export function createFlattenState(): FlattenState {
 // Discovery
 // ---------------------------------------------------------------------------------------------
 
-/**
- * The child iteration primitive of discovery, in one place so that it can be swapped for another
- * (a generated switch, layout bits in the kind number). Calls `visit` on every child in tuple order.
- */
-const eachChild: (node: ir.IRNode, visit: (child: ir.Node) => void) => void = forEachChild;
 
 /** Kinds that are module-scope declarations when they're reached through a reference */
 function isGlobalDecl(node: ir.IRNode): node is ir.RootNode {
