@@ -44,6 +44,7 @@ it('F20 selects the iterable once even if the body changes the index', () => {
   const main = () => {
     'use gpu';
     const rows = Table();
+    rows[1]![1] = 9;
     let row = 0;
     for (const x of rows[row]!) {
       row = 1;
@@ -104,4 +105,14 @@ it('F24 checks side effects inside boxed unroll elements before duplicating them
     }
   };
   expect(() => tgpu.resolve([main])).toThrow(/side effects/);
+});
+
+it('F44 rejects a range whose final update would wrap and loop forever', () => {
+  const main = () => {
+    'use gpu';
+    for (const _i of std.range(4294967294, 4294967295, 2)) {
+      total.$ += 1;
+    }
+  };
+  expect(() => tgpu.resolve([main])).toThrow(/range|overflow|wrap/i);
 });

@@ -20,11 +20,12 @@ it('F25 rejects nontrivial fallthrough even when pruning empties the selected ca
 });
 
 it('F26 accepts a case with no fallthrough when both arms return', () => {
+  const enabled = tgpu.privateVar(d.bool);
   const main = () => {
     'use gpu';
     switch (state.$) {
       case 1:
-        if (state.$ === 0) return 1;
+        if (enabled.$) return 1;
         else return 2;
       default:
         return 3;
@@ -79,4 +80,19 @@ it('F30 rejects a value-returning function that falls off the end', () => {
     if (state.$ > 0) return d.f32(2);
   };
   expect(() => tgpu.resolve([main])).toThrow(/return/i);
+});
+
+it('F46 skips later case expressions after a known match', () => {
+  const absent = tgpu.slot<number>();
+  const main = () => {
+    'use gpu';
+    switch (1 as number) {
+      case 1:
+        return 1;
+      case absent.$:
+        return 2;
+    }
+    return 0;
+  };
+  expect(tgpu.resolve([main])).toMatch(/return 1i?;/);
 });

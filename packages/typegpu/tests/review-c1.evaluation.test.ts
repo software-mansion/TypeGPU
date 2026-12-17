@@ -79,7 +79,7 @@ it('F05 rejects hoisting a for condition that reads the loop index out of scope'
   expect(() => tgpu.resolve([main])).toThrow(/loop condition/);
 });
 
-it('F06 evaluates the index of a compound assignment once', () => {
+it('F06 rejects unsupported **= instead of evaluating its index twice', () => {
   const next = () => {
     'use gpu';
     state.$ += 1;
@@ -88,11 +88,11 @@ it('F06 evaluates the index of a compound assignment once', () => {
   const main = () => {
     'use gpu';
     const v = d.vec2f(2, 3);
+    // oxlint-disable-next-line typegpu/no-unsupported-syntax
     v[next()]! **= 2;
     return v.x;
   };
-  const body = tgpu.resolve([main]).split('fn main(')[1];
-  expect(body?.match(/next\(\)/g)).toHaveLength(1);
+  expect(() => tgpu.resolve([main])).toThrow(/unsupported|side effects/i);
 });
 
 it('F07 preserves the side effect in a discarded copy', () => {
@@ -117,4 +117,35 @@ it('F08 emits a void tail call as a statement', () => {
   const code = tgpu.resolve([main]);
   expect(code).toContain('touch();');
   expect(code).not.toMatch(/return\s+touch\(/);
+});
+
+it('F41 rejects a void call as a default initializer', () => {
+  const touch = () => {
+    'use gpu';
+    state.$ += 1;
+  };
+  const main = (_x = touch()) => {
+    'use gpu';
+    state.$ = 0;
+  };
+  expect(() => tgpu.resolve([main])).toThrow(/default value|void/i);
+});
+
+it('F45 evaluates the callee getter once when deciding whether a local owns a copy', () => {
+  let reads = 0;
+  const ns = {
+    get clone() {
+      reads++;
+      return std.copy;
+    },
+  };
+  const source = tgpu.privateVar(d.vec2f);
+  const main = () => {
+    'use gpu';
+    const v = ns.clone(source.$);
+    v.x = 2;
+    return v.x;
+  };
+  tgpu.resolve([main]);
+  expect(reads).toBe(1);
 });
