@@ -641,7 +641,7 @@ To decide whether to unroll based on whether the iteration count is statically k
 **Array expression of primitive elements:**
 ```ts twoslash
 import { tgpu, d } from 'typegpu';
-let result = d.u32(0);
+let result = 0;
 // ---cut---
 for (const foo of tgpu.unroll([1, 2, 3])) {
   result += foo;
