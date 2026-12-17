@@ -185,11 +185,11 @@ describe('names', () => {
       return { time: performance.now() - start, code };
     };
     run(5000);
-    const small = run(5000);
-    const large = run(20000);
-    expect(small.code).toContain('let x_4999 = 1f;');
+    expect(run(5000).code).toContain('let x_4999 = 1f;');
+    // One measurement is noisy when other test files run beside this one, so the fastest of three counts
+    const fastest = (count: number) => Math.min(...[0, 1, 2].map(() => run(count).time));
     // Quadratic naming would take 16 times as long
-    expect(large.time / small.time).toBeLessThan(8);
+    expect(fastest(20000) / fastest(5000)).toBeLessThan(8);
   });
 
   it('names parameters and locals per function', () => {
