@@ -1,4 +1,4 @@
-import { resolveData, structNamesOf } from './core/resolve/resolveData.ts';
+import { resolveData, structNamesOf, templateNames } from './core/resolve/resolveData.ts';
 import { forEachChild } from './wgsir/meta.ts';
 import { minify } from './minify.ts';
 import { createFlattenState, type Target } from './wgsir/flatten/shared.ts';
@@ -548,11 +548,12 @@ export function generate(
   for (const root of effects.get(explicitRootProbe)) roots.add(root);
   const directives: ir.DirectiveNode[] = extensions.map((ext) => [ir.enableKind, ext]);
   for (const directive of effects.get(directiveProbe)) directives.push(directive);
+  const structNames = structNamesOf(effects);
   const rawNames = new Map<ir.RawParts, ReadonlySet<string>>();
   let directiveComments: Map<ir.DirectiveNode, string> | undefined;
-  for (const { node, fixed, directives: own, directiveComments: comments } of effects.get(
-    rawScopeProbe,
-  )) {
+  for (const scope of effects.get(rawScopeProbe)) {
+    const { node, directives: own, directiveComments: comments } = scope;
+    const fixed = templateNames(scope, structNames);
     if (comments && own?.[0]) (directiveComments ??= new Map()).set(own[0], comments);
     if (fixed) rawNames.set(node[0] === ir.rawDeclKind ? node[4] : node[3], fixed);
   }
@@ -564,7 +565,7 @@ export function generate(
     directives,
     directiveComments,
     roots: [...roots],
-    structNames: structNamesOf(effects),
+    structNames,
     rawNames,
     externalHints,
   };

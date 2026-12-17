@@ -136,3 +136,15 @@ it('rejects duplicate pinned layouts even without entry functions', () => {
   const b = tgpu.bindGroupLayout({ y: { uniform: d.u32 } }).$idx(2);
   expect(() => tgpu.resolve([a, b])).toThrow(/both have the group index 2/);
 });
+
+it('reserves an explicit template declaration even when a nested type has the same hint', () => {
+  const Child = d.struct({ value: d.f32 }).$name('Nested');
+  const Holder = d.struct({ sub: Child });
+  const shader = tgpu.resolve({
+    externals: { Holder },
+    template: 'alias Nested = f32; fn read(h: Holder) -> Nested { return h.sub.value; }',
+  });
+  expect(shader).toContain('struct Nested_1');
+  expect(shader).toContain('sub: Nested_1');
+  expect(shader).toContain('alias Nested = f32;');
+});
