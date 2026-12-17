@@ -109,7 +109,7 @@ describe('3d fish example', () => {
 
       @group(0) @binding(3) var<storage, read_write> fish_data_1: array<ModelData, 8192>;
 
-      fn wrappedCallback(x: u32, item: u32, item_1: u32) {
+      fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
         randSeed2(vec2f(f32(x), seedUniform));
         let data = ModelData(vec3f(randFloat01() * 10f - 5f, randFloat01() * 4f - 2f, randFloat01() * 10f - 5f), vec3f(randFloat01() * 0.1f - 0.05f, randFloat01() * 0.1f - 0.05f, randFloat01() * 0.1f - 0.05f), 0.07f * (1f + (randFloat01() - 0.5f) * 0.8f), randFloat01(), 1u, 1u, 1u);
         fish_data_0[x] = data;
@@ -287,8 +287,8 @@ describe('3d fish example', () => {
         const b = 0.8;
         const c = 6.1;
         var posMod = vec3f();
-        posMod.z = sin(f32(index) + (time / f32(a) + vertex.position.x) / f32(b)) / f32(c);
-        let coeff = cos(f32(index) + (time / f32(a) + vertex.position.x) / f32(b)) / f32(c);
+        posMod.z = sin(f32(index) + (time / a + vertex.position.x) / b) / c;
+        let coeff = cos(f32(index) + (time / a + vertex.position.x) / b) / c;
         let newOX = normalize(vec3f(1f, 0f, coeff));
         let newOZ = vec3f(-newOX.z, 0f, newOX.x);
         let newNormalXZ = newOX * vertex.normal.x + newOZ * vertex.normal.z;
@@ -371,7 +371,7 @@ describe('3d fish example', () => {
 
       @group(1) @binding(1) var<storage, read_write> nextFishData: array<ModelData>;
 
-      fn simulate(fishIndex: u32, item: u32, item_1: u32) {
+      fn simulate(fishIndex: u32, _arg_1: u32, _arg_2: u32) {
         let fishData = &currentFishData[fishIndex];
         var separation = vec3f();
         var alignment = vec3f();
@@ -410,12 +410,12 @@ describe('3d fish example', () => {
           const axisAquariumSize = 5f;
           let axisPosition = (*fishData).position.x;
           const distance_1 = 0.1;
-          if (axisPosition > axisAquariumSize - f32(distance_1)) {
-            let str = axisPosition - (axisAquariumSize - f32(distance_1));
+          if (axisPosition > axisAquariumSize - distance_1) {
+            let str = axisPosition - (axisAquariumSize - distance_1);
             wallRepulsion = wallRepulsion - repulsion * str;
           }
-          if (axisPosition < -axisAquariumSize + f32(distance_1)) {
-            let str_1 = -axisAquariumSize + f32(distance_1) - axisPosition;
+          if (axisPosition < -axisAquariumSize + distance_1) {
+            let str_1 = -axisAquariumSize + distance_1 - axisPosition;
             wallRepulsion = wallRepulsion + repulsion * str_1;
           }
         }
@@ -425,12 +425,12 @@ describe('3d fish example', () => {
           const axisAquariumSize_1 = 2f;
           let axisPosition_1 = (*fishData).position.y;
           const distance_2 = 0.1;
-          if (axisPosition_1 > axisAquariumSize_1 - f32(distance_2)) {
-            let str_2 = axisPosition_1 - (axisAquariumSize_1 - f32(distance_2));
+          if (axisPosition_1 > axisAquariumSize_1 - distance_2) {
+            let str_2 = axisPosition_1 - (axisAquariumSize_1 - distance_2);
             wallRepulsion = wallRepulsion - repulsion_1 * str_2;
           }
-          if (axisPosition_1 < -axisAquariumSize_1 + f32(distance_2)) {
-            let str_3 = -axisAquariumSize_1 + f32(distance_2) - axisPosition_1;
+          if (axisPosition_1 < -axisAquariumSize_1 + distance_2) {
+            let str_3 = -axisAquariumSize_1 + distance_2 - axisPosition_1;
             wallRepulsion = wallRepulsion + repulsion_1 * str_3;
           }
         }
@@ -440,19 +440,19 @@ describe('3d fish example', () => {
           const axisAquariumSize_2 = 5f;
           let axisPosition_2 = (*fishData).position.z;
           const distance_3 = 0.1;
-          if (axisPosition_2 > axisAquariumSize_2 - f32(distance_3)) {
-            let str_4 = axisPosition_2 - (axisAquariumSize_2 - f32(distance_3));
+          if (axisPosition_2 > axisAquariumSize_2 - distance_3) {
+            let str_4 = axisPosition_2 - (axisAquariumSize_2 - distance_3);
             wallRepulsion = wallRepulsion - repulsion_2 * str_4;
           }
-          if (axisPosition_2 < -axisAquariumSize_2 + f32(distance_3)) {
-            let str_5 = -axisAquariumSize_2 + f32(distance_3) - axisPosition_2;
+          if (axisPosition_2 < -axisAquariumSize_2 + distance_3) {
+            let str_5 = -axisAquariumSize_2 + distance_3 - axisPosition_2;
             wallRepulsion = wallRepulsion + repulsion_2 * str_5;
           }
         }
         let proj = projectPointOnLine((*fishData).position, mouseRay);
         let diff = (*fishData).position - proj;
         const limit = 1.2;
-        let str_6 = pow(2f, clamp(f32(limit) - length(diff), 0f, f32(limit))) - 1f;
+        let str_6 = pow(2f, clamp(limit - length(diff), 0f, limit)) - 1f;
         rayRepulsion = normalize(diff) * str_6;
         var direction = (*fishData).direction;
         direction += separation * fishBehavior.separationStr;

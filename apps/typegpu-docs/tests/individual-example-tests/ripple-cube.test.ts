@@ -342,7 +342,7 @@ describe('ripple-cube example', () => {
 
       @group(1) @binding(0) var outputTexture: texture_storage_2d<rgba16float, write>;
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         let u = (f32(x) + 0.5f) / 1024f * 2f - 1f;
         let v = (f32(y) + 0.5f) / 1024f * 2f - 1f;
         let basis = &faceBasisUniform;
@@ -377,7 +377,7 @@ describe('ripple-cube example', () => {
 
       fn wrappedCallback(x: u32, y: u32, z: u32) {
         const cellSize = 0.0047169811320754715;
-        let p = (vec3f(f32(x), f32(y), f32(z)) + 0.5f) * f32(cellSize);
+        let p = (vec3f(f32(x), f32(y), f32(z)) + 0.5f) * cellSize;
         let r = timeUniform * 0.15f;
         let iterCount = select(5i, 11i, extendedRippleUniform == 1u);
         var shellD = 1e+10f;
@@ -500,7 +500,7 @@ describe('ripple-cube example', () => {
       fn getNormal(p: vec3f) -> vec3f {
         const e = 1e-3;
         let dist = sceneSDF(p);
-        return normalize(vec3f(sceneSDF(p + vec3f(f32(e), 0f, 0f)) - dist, sceneSDF(p + vec3f(0f, f32(e), 0f)) - dist, sceneSDF(p + vec3f(0f, 0f, f32(e))) - dist));
+        return normalize(vec3f(sceneSDF(p + vec3f(e, 0f, 0f)) - dist, sceneSDF(p + vec3f(0f, e, 0f)) - dist, sceneSDF(p + vec3f(0f, 0f, e)) - dist));
       }
 
       struct Material {
@@ -618,7 +618,7 @@ describe('ripple-cube example', () => {
         return pow(color / (color + 1f), vec3f(0.4545454680919647));
       }
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         randSeed2(vec2f(f32(x), f32(y)) + timeUniform);
         let textureSize = textureDimensions(resultTexture);
         let uv = (vec2f(f32(x), f32(y)) + 0.5f) / vec2f(textureSize);
@@ -671,7 +671,7 @@ describe('ripple-cube example', () => {
 
       @group(1) @binding(2) var outputTexture: texture_storage_2d<rgba16float, write>;
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         let coord = vec2i(i32(x), i32(y));
         let dims = textureDimensions(currentTexture);
         let current = textureLoad(currentTexture, coord, 0);
@@ -759,7 +759,7 @@ describe('ripple-cube example', () => {
 
       @group(1) @binding(1) var outputTexture: texture_storage_2d<rgba16float, write>;
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         let color = textureLoad(inputTexture, vec2i(i32(x), i32(y)), 0);
         textureStore(outputTexture, vec2u(x, y), color);
       }
@@ -786,7 +786,7 @@ describe('ripple-cube example', () => {
 
       @group(0) @binding(1) var<uniform> bloomUniform: BloomParams;
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         let dimensions = textureDimensions(outputTexture);
         let uv = (vec2f(f32(x), f32(y)) + 0.5f) / vec2f(dimensions);
         let color = textureSampleLevel(inputTexture, sampler_1, uv, 0);
@@ -812,7 +812,7 @@ describe('ripple-cube example', () => {
 
       @group(1) @binding(1) var outputTexture: texture_storage_2d<rgba16float, write>;
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         let dimensions = textureDimensions(inputTexture);
         let texelSize = 1f / vec2f(dimensions);
         let uv = (vec2f(f32(x), f32(y)) + 0.5f) / vec2f(dimensions);
@@ -843,7 +843,7 @@ describe('ripple-cube example', () => {
 
       @group(1) @binding(1) var outputTexture: texture_storage_2d<rgba16float, write>;
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         let dimensions = textureDimensions(inputTexture);
         let texelSize = 1f / vec2f(dimensions);
         let uv = (vec2f(f32(x), f32(y)) + 0.5f) / vec2f(dimensions);
@@ -895,11 +895,11 @@ describe('ripple-cube example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragmentMain(input: fragmentMain_Input) -> @location(0) vec4f {
-        let color = textureSample(colorTexture, sampler_1, input.uv);
-        let bloomColor = textureSample(bloomTexture, sampler_1, input.uv);
+      @fragment fn fragmentMain(_arg_0: fragmentMain_Input) -> @location(0) vec4f {
+        let color = textureSample(colorTexture, sampler_1, _arg_0.uv);
+        let bloomColor = textureSample(bloomTexture, sampler_1, _arg_0.uv);
         var final_1 = color.rgb + bloomColor.rgb * bloomUniform.intensity;
-        let centeredUV = (input.uv - 0.5f) * 2f;
+        let centeredUV = (_arg_0.uv - 0.5f) * 2f;
         let vignette = 1f - dot(centeredUV, centeredUV) * 0.15f;
         final_1 *= vignette;
         return vec4f(final_1, 1f);

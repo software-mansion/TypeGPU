@@ -110,13 +110,13 @@ describe('box raytracing example', () => {
         @location(0) rayWorldOrigin: vec3f,
       }
 
-      @fragment fn fragmentFunction(input: FragmentIn) -> @location(0) vec4f {
+      @fragment fn fragmentFunction(_arg_0: FragmentIn) -> @location(0) vec4f {
         let boxSize3 = vec3f(uniforms.boxSize);
         let halfBoxSize3 = 0.5f * boxSize3;
         let halfCanvasDims = 0.5f * uniforms.canvasDims;
         let minDim = min(uniforms.canvasDims.x, uniforms.canvasDims.y);
-        let viewCoords = (input.position.xy - halfCanvasDims) / minDim;
-        let ray = Ray(input.rayWorldOrigin, (uniforms.invViewMatrix * vec4f(normalize(vec3f(viewCoords, 1f)), 0f)).xyz);
+        let viewCoords = (_arg_0.position.xy - halfCanvasDims) / minDim;
+        let ray = Ray(_arg_0.rayWorldOrigin, (uniforms.invViewMatrix * vec4f(normalize(vec3f(viewCoords, 1f)), 0f)).xyz);
         let bigBoxIntersection = getBoxIntersection(AxisAlignedBounds(-1f * halfBoxSize3, vec3f(7) + halfBoxSize3), ray);
         if (!bigBoxIntersection.intersects) {
           discard;
@@ -145,7 +145,7 @@ describe('box raytracing example', () => {
         let linear = 1f / invColor;
         let srgb = linearToSrgb(linear);
         const gamma = 2.2;
-        let corrected = pow(srgb, vec3f(1f / f32(gamma)));
+        let corrected = pow(srgb, vec3f(1f / gamma));
         if (intersectionFound) {
           return min(density, 1f) * vec4f(min(corrected, vec3f(1)), 1f);
         }
@@ -162,10 +162,10 @@ describe('box raytracing example', () => {
         @builtin(vertex_index) vertexIndex: u32,
       }
 
-      @vertex fn mainVertex(input: VertexIn) -> VertexOut {
+      @vertex fn mainVertex(_arg_0: VertexIn) -> VertexOut {
         let pos = array<vec2f, 3>(vec2f(-1), vec2f(3, -1), vec2f(-1, 3));
         let rayWorldOrigin = (uniforms.invViewMatrix * vec4f(0, 0, 0, 1)).xyz;
-        return VertexOut(vec4f(pos[input.vertexIndex], 0f, 1f), rayWorldOrigin);
+        return VertexOut(vec4f(pos[_arg_0.vertexIndex], 0f, 1f), rayWorldOrigin);
       }"
     `);
   });
