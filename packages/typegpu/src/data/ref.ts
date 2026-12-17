@@ -54,6 +54,8 @@ export const _ref = (() => {
       );
     }
 
+    // A local whose address is taken has to be a `var`
+    ctx.fn?.markWritten(value);
     const origin = originOf(ctx.fn, value);
     if (origin === 'argument') {
       throw new WgslTypeError(

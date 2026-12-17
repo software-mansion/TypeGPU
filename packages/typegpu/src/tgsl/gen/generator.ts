@@ -91,7 +91,7 @@ export class Generator {
       case NODE.assignmentExpr:
       case NODE.preUpdate:
       case NODE.postUpdate:
-        return notPorted('gen-stmt', 'assignment and update used as a value');
+        return stmt.assignmentValue(this, node);
       default:
         return notPorted('gen-expr', `expression kind ${(node as readonly unknown[])[0]}`);
     }
