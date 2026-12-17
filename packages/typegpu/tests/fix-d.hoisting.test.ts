@@ -103,7 +103,9 @@ describe('operands before a nested hoist (D05, D07)', () => {
       'use gpu';
       return std.atomicAdd(atomics.$[next()]!, Pair({ b: tick(), a: tick() }).a);
     };
-    expect(wgslOf(main)).toMatch(/let (\w+) = next\(\);\s*let b = tick\(\);[^}]*atomicAdd\(&atomics\[\1\], /);
+    expect(wgslOf(main)).toMatch(
+      /let (\w+) = next\(\);\s*let b = tick\(\);[^}]*atomicAdd\(&atomics\[\1\], /,
+    );
   });
 
   const bump = (p: d.ref<number>, n: number) => {
@@ -163,24 +165,29 @@ describe('operands before a nested hoist (D05, D07)', () => {
   it.each([
     ['a variable', 'idx'],
     ['a call', 'next()'],
-  ])('passes an element chosen by %s to a pointer parameter, its index saved before the hoist', (_, index) => {
-    const main =
-      index === 'idx'
-        ? () => {
-            'use gpu';
-            setX(vecs.$[idx.$] as never, Pair({ b: next(), a: tick() }).a);
-            return vecs.$[0]!.x + vecs.$[1]!.x * 10;
-          }
-        : () => {
-            'use gpu';
-            setX(vecs.$[next()] as never, Pair({ b: d.i32(next()), a: tick() }).a);
-            return vecs.$[0]!.x + vecs.$[1]!.x * 10;
-          };
-    const escaped = index.replace(/[()]/g, '\\$&');
-    expect(wgslOf(main)).toMatch(
-      new RegExp(`let (\\w+) = ${escaped};\\s*let b = [^;]*next\\(\\)[^}]*setX\\(&vecs\\[\\1\\], `),
-    );
-  });
+  ])(
+    'passes an element chosen by %s to a pointer parameter, its index saved before the hoist',
+    (_, index) => {
+      const main =
+        index === 'idx'
+          ? () => {
+              'use gpu';
+              setX(vecs.$[idx.$] as never, Pair({ b: next(), a: tick() }).a);
+              return vecs.$[0]!.x + vecs.$[1]!.x * 10;
+            }
+          : () => {
+              'use gpu';
+              setX(vecs.$[next()] as never, Pair({ b: d.i32(next()), a: tick() }).a);
+              return vecs.$[0]!.x + vecs.$[1]!.x * 10;
+            };
+      const escaped = index.replace(/[()]/g, '\\$&');
+      expect(wgslOf(main)).toMatch(
+        new RegExp(
+          `let (\\w+) = ${escaped};\\s*let b = [^;]*next\\(\\)[^}]*setX\\(&vecs\\[\\1\\], `,
+        ),
+      );
+    },
+  );
 
   it('keeps textures and samplers as they are', () => {
     const layout = tgpu.bindGroupLayout({
