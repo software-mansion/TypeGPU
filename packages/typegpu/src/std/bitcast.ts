@@ -69,6 +69,7 @@ function bitcastSignature(
  */
 export const bitcastU32toF32 = dualImpl({
   name: 'bitcastU32toF32',
+  arity: 1,
   normalImpl: ((value) => {
     assertKind(value, u32Kind);
     if (typeof value === 'number') {
@@ -90,6 +91,7 @@ type BitcastU32toI32Overload = <T extends number | v2u | v3u | v4u>(
  */
 export const bitcastU32toI32 = dualImpl({
   name: 'bitcastU32toI32',
+  arity: 1,
   normalImpl: ((value) => {
     assertKind(value, u32Kind);
     if (typeof value === 'number') {
@@ -111,6 +113,7 @@ type BitcastF32toU32Overload = <T extends number | v2f | v3f | v4f>(
  */
 export const bitcastF32toU32 = dualImpl({
   name: 'bitcastF32toU32',
+  arity: 1,
   normalImpl: ((value) => {
     assertKind(value, f32Kind);
     if (typeof value === 'number') {
@@ -239,6 +242,7 @@ function bitcastFor<In extends BitcastAllowedTypes, Out extends BitcastAllowedTy
   const returnType = ir.nodeOf(outType) as ir.TypeNode;
   return dualImpl({
     name: 'bitcast',
+    arity: 1,
     normalImpl: getCpuBitcast<In, Out>(inType, outType),
     codegenImpl: lowerBitcast,
     signature: (arg) => {

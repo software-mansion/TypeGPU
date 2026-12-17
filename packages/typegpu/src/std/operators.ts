@@ -61,6 +61,7 @@ function cpuAdd(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat): number 
 
 export const add = dualImpl({
   name: 'add',
+  arity: 2,
   signature: typing.addSignature,
   normalImpl: cpuAdd,
   codegenImpl: infix('+'),
@@ -89,6 +90,7 @@ function cpuSub(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
 
 export const sub = dualImpl({
   name: 'sub',
+  arity: 2,
   signature: typing.addSignature,
   normalImpl: cpuSub,
   codegenImpl: infix('-'),
@@ -157,6 +159,7 @@ function cpuMul(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
 
 export const mul = dualImpl({
   name: 'mul',
+  arity: 2,
   signature: typing.mulSignature,
   normalImpl: cpuMul,
   codegenImpl: infix('*'),
@@ -176,6 +179,7 @@ function cpuDiv(lhs: NumVec | number, rhs: NumVec | number): NumVec | number {
 
 export const div = dualImpl({
   name: 'div',
+  arity: 2,
   signature: typing.divSignature,
   normalImpl: cpuDiv,
   codegenImpl: infix('/'),
@@ -196,6 +200,7 @@ type ModOverload = {
  */
 export const mod = dualImpl({
   name: 'mod',
+  arity: 2,
   signature: typing.divSignature,
   normalImpl: (<T extends NumVec | number>(a: T, b: T): T => {
     assertKind([a, b], numericKind);
@@ -216,6 +221,7 @@ function cpuNeg(value: NumVec | number): NumVec | number {
 
 export const neg = dualImpl({
   name: 'neg',
+  arity: 1,
   signature: (arg) => typing.unarySignature('-', arg),
   normalImpl: cpuNeg,
   codegenImpl: prefix('-'),
@@ -248,6 +254,7 @@ function cpuBitShiftLeft<T extends AnyIntegerVecInstance>(lhs: T, rhs: number | 
 
 export const bitShiftLeft = dualImpl({
   name: 'bitShiftLeft',
+  arity: 2,
   signature: typing.bitShiftSignature,
   normalImpl: cpuBitShiftLeft,
   codegenImpl: bitShift('<<'),
@@ -271,6 +278,7 @@ function cpuBitShiftRight<T extends AnyIntegerVecInstance>(lhs: T, rhs: number |
 
 export const bitShiftRight = dualImpl({
   name: 'bitShiftRight',
+  arity: 2,
   signature: typing.bitShiftSignature,
   normalImpl: cpuBitShiftRight,
   codegenImpl: bitShift('>>'),

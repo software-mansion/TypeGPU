@@ -59,6 +59,7 @@ const booleanReduction = returns(ir.bool);
  */
 export const allEq = dualImpl({
   name: 'allEq',
+  arity: 2,
   signature: booleanReduction,
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuAll(cpuEq(lhs, rhs)),
   codegenImpl: lowerAllEq,
@@ -82,6 +83,7 @@ const cpuEq = <T extends AnyVecInstance>(lhs: T, rhs: T) => {
  */
 export const eq = dualImpl({
   name: 'eq',
+  arity: 2,
   signature: equalitySignature,
   normalImpl: cpuEq,
   codegenImpl: infix('=='),
@@ -98,6 +100,7 @@ export const eq = dualImpl({
  */
 export const ne = dualImpl({
   name: 'ne',
+  arity: 2,
   signature: equalitySignature,
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuNot(cpuEq(lhs, rhs)),
   codegenImpl: infix('!='),
@@ -120,6 +123,7 @@ const cpuLt = <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => {
  */
 export const lt = dualImpl({
   name: 'lt',
+  arity: 2,
   signature: comparisonSignature,
   normalImpl: cpuLt,
   codegenImpl: infix('<'),
@@ -136,6 +140,7 @@ export const lt = dualImpl({
  */
 export const le = dualImpl({
   name: 'le',
+  arity: 2,
   signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuOr(cpuLt(lhs, rhs), cpuEq(lhs, rhs)),
@@ -153,6 +158,7 @@ export const le = dualImpl({
  */
 export const gt = dualImpl({
   name: 'gt',
+  arity: 2,
   signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuAnd(cpuNot(cpuLt(lhs, rhs)), cpuNot(cpuEq(lhs, rhs))),
@@ -170,6 +176,7 @@ export const gt = dualImpl({
  */
 export const ge = dualImpl({
   name: 'ge',
+  arity: 2,
   signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => cpuNot(cpuLt(lhs, rhs)),
   codegenImpl: infix('>='),
@@ -195,6 +202,7 @@ function cpuNot<T extends AnyBooleanVecInstance | boolean>(value: T): T {
  */
 export const not = dualImpl({
   name: 'not',
+  arity: 1,
   signature: (arg) => unarySignature('!', arg),
   normalImpl: cpuNot,
   codegenImpl: prefix('!'),
@@ -215,6 +223,7 @@ const cpuOr = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) => {
  */
 export const or = dualImpl({
   name: 'or',
+  arity: 2,
   signature: (lhs, rhs) => binarySignature('|', lhs, rhs),
   normalImpl: cpuOr,
   codegenImpl: infix('|'),
@@ -232,6 +241,7 @@ const cpuAnd = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) =>
  */
 export const and = dualImpl({
   name: 'and',
+  arity: 2,
   signature: (lhs, rhs) => binarySignature('&', lhs, rhs),
   normalImpl: cpuAnd,
   codegenImpl: infix('&'),
@@ -281,6 +291,7 @@ export const any = builtin(
  */
 export const isCloseTo = dualImpl({
   name: 'isCloseTo',
+  arity: [2, 3],
   signature: booleanReduction,
   normalImpl: <T extends AnyFloatVecInstance | number>(
     lhs: T,
@@ -343,6 +354,7 @@ const selectTypes = [
  */
 export const select = dualImpl({
   name: 'select',
+  arity: 3,
   signature: (f, t, cond) => {
     const type = unify([f, t], selectTypes)?.[0];
     if (type === undefined) {
