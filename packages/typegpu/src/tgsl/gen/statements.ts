@@ -325,7 +325,9 @@ function constLocal(
     return decl;
   } else if (
     !(flags & OWNS_COPY) &&
-    (isConstReference(node) || (typing.isScalar(type) && isConstExpr(node)))
+    ((node[0] === ir.rawExprKind && origin === 'constant') ||
+      isConstReference(node) ||
+      (typing.isScalar(type) && isConstExpr(node)))
   ) {
     decl = [ir.constKind, type, id, node];
     declOrigin = 'constant';
