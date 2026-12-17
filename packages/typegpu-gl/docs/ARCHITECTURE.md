@@ -48,8 +48,9 @@ All pipelines share one GL context, so every draw sets all of the state a pipeli
 changed, whether the pipeline uses it or not. The objects that depend on more than one resource
 are cached by the root:
 
-- `VertexArrays`: one VAO per pipeline and combination of vertex and index buffers. Pipelines
-  without vertex attributes share one per index buffer (or lack of one).
+- `VertexArrays`: one VAO per combination of vertex and index buffers, and how the attributes
+  read them (location, format, offset, stride, step mode). Pipelines that read the same buffers
+  the same way share it, so recreating pipelines doesn't add any.
 - `RenderTargets`: one framebuffer per combination of attachments.
 
 Both release their objects when the resources they reference are destroyed.

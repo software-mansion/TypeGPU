@@ -21,9 +21,16 @@ interface CachedVertexArray {
 }
 
 /**
- * Creates and caches vertex array objects (VAOs), one for every combination of a
- * pipeline's attributes and the buffers bound to them, so that attributes are set up
- * once, instead of on every draw.
+ * Describes everything a VAO stores about an attribute, besides its buffer.
+ */
+function attributeKey({ location, layout, offset, format }: VertexAttribute): string {
+  return `${location}:${format.size}${format.type}${format.normalized ? 'n' : ''}${format.integer ? 'i' : ''}@${offset}/${layout.stride}${layout.stepMode === 'instance' ? 'i' : 'v'}`;
+}
+
+/**
+ * Creates and caches vertex array objects (VAOs), one for every combination of attributes
+ * and the buffers bound to them, so that attributes are set up once, instead of on every
+ * draw. Pipelines that read the same buffers the same way share their VAOs.
  */
 export class VertexArrays {
   readonly #gl: WebGL2RenderingContext;
@@ -34,21 +41,18 @@ export class VertexArrays {
   }
 
   /**
-   * @param ownerId Identifies the attribute setup, e.g. a pipeline.
    * @param vertexBuffers The buffer bound to each layout of `attributes`.
    */
   vertexArrayFor(
-    ownerId: number,
     attributes: readonly VertexAttribute[],
     vertexBuffers: ReadonlyMap<TgpuVertexLayout, AnyBuffer>,
     indexBuffer: AnyBuffer | undefined,
   ): WebGLVertexArrayObject {
     const buffers = attributes.map((attribute) => vertexBuffers.get(attribute.layout) as AnyBuffer);
-    // Without attributes, VAOs only differ in their index buffer
-    const key =
-      attributes.length === 0
-        ? `-|${indexBuffer?.id ?? '-'}`
-        : `${ownerId}|${buffers.map((buffer) => buffer.id).join(',')}|${indexBuffer?.id ?? '-'}`;
+    const key = `${attributes
+      .map((attribute, i) => `${attributeKey(attribute)}=${(buffers[i] as AnyBuffer).id}`)
+      .toSorted()
+      .join(',')}|${indexBuffer?.id ?? '-'}`;
 
     const cached = this.#vaos.get(key);
     if (cached) {
