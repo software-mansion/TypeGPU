@@ -15,6 +15,7 @@ import { argumentType, convertNode, knownValue } from '../../core/function/callA
 import { forOfStatement as forOf } from '../forOfUtils.ts';
 import { ALIAS, type FnScope, IMPLICIT_PTR, MUTATED, OWNS_COPY, originOf } from './facts.ts';
 import { returnValue } from './functions.ts';
+import { convert } from './calls.ts';
 import { typeName } from './typeName.ts';
 import type { Generator } from './generator.ts';
 import { isBox, type Value } from './value.ts';
@@ -225,7 +226,7 @@ function initializerNode(
  * The JavaScript value of an initializer's callee, when it is a call of a name or a property
  * chain (`d.vec3f(v)`, `std.copy(s)`, `d.ref(x)`). Generating such a callee again is pure.
  */
-function calleeOf(g: Generator, initNode: tinyest.Expression): unknown {
+export function calleeOf(g: Generator, initNode: tinyest.Expression): unknown {
   if (typeof initNode !== 'object' || initNode[0] !== NODE.call) {
     return undefined;
   }
@@ -597,7 +598,11 @@ export function returnStatement(g: Generator, node: tinyest.Return, out: ir.Stmt
 }
 
 export function ifStatement(g: Generator, node: tinyest.If, out: ir.StmtNode[]): void {
-  const condition = g.typedExpression(node[1], ir.bool);
+  const value = g.expression(node[1]);
+  if (isBox(value) && value.value === null) {
+    throw new WgslTypeError(`'null' is not resolvable. 'null' is only allowed in comptime checks.`);
+  }
+  const condition = convert(g, value, ir.bool);
   const alt = node[3];
   if (condition[0] === ir.literalKind) {
     // Known at generation time, only the branch taken is generated
@@ -733,6 +738,15 @@ function mayBreak(node: ir.Node): boolean {
   return found;
 }
 
+/** `null` when the value has no shader representation, so a test can say which one failed. */
+function toNodeOrNull(g: Generator, value: Value): ir.ExprNode | null {
+  try {
+    return g.ctx.toNode(value);
+  } catch {
+    return null;
+  }
+}
+
 export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.StmtNode[]): void {
   const scope = fnScope(g);
   const [, discriminantNode, cases] = node;
@@ -745,7 +759,7 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
   let matchedCaseWasNotLast = false;
   let pruned = false;
   let discriminant: ir.ExprNode;
-  let tests: (ir.ExprNode | undefined)[];
+  let tests: (ir.ExprNode | null | undefined)[];
   const known = knownValue(discriminantValue);
   const knownTests = testValues.map((test) => (test === undefined ? undefined : knownValue(test)));
   if (
@@ -771,26 +785,35 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
     consequents = [consequent];
   } else {
     discriminant = g.ctx.toNode(discriminantValue);
-    tests = testValues.map((test) => (test === undefined ? undefined : g.ctx.toNode(test)));
+    tests = testValues.map((test) => (test === undefined ? undefined : toNodeOrNull(g, test)));
   }
 
-  const discriminantType = discriminant[1];
-  const switchType =
-    discriminantType === ir.i32 || discriminantType === ir.u32
-      ? discriminantType
-      : discriminantType === ir.abstractInt
-        ? ir.i32
-        : ir.i32;
-  discriminant = convertNode(g.ctx, discriminant, switchType);
+  const discriminantType = argumentType(g.ctx, discriminant);
+  const switchType = discriminantType === ir.u32 ? ir.u32 : ir.i32;
+  try {
+    discriminant = convertNode(g.ctx, discriminant, switchType);
+  } catch {
+    throw new WgslTypeError(
+      `Cannot convert '${stringifyNode(discriminantNode)}' of type '${typeName(discriminantType)}' to any of the target types: [i32, u32]`,
+    );
+  }
   const selectors = tests.map((test, i) => {
     if (test === undefined) {
       return undefined;
     }
     let converted: ir.ExprNode;
     try {
+      if (test === null) {
+        throw new Error('no shader representation');
+      }
       converted = convertNode(g.ctx, test, switchType);
     } catch {
-      throw new Error(`Failed to convert one of the switch tests to '${typeName(switchType)}'`);
+      if (test === null) {
+        throw new Error(`Failed to convert one of the switch tests to '${typeName(switchType)}'`);
+      }
+      throw new WgslTypeError(
+        `Cannot convert '${stringifyNode(cases[i]?.[0] as tinyest.Expression)}' of type '${typeName(argumentType(g.ctx, test))}' to any of the target types: [${typeName(switchType)}]`,
+      );
     }
     if (!isConstExpr(converted)) {
       throw new Error(`All of switch tests must be constant.
@@ -902,6 +925,10 @@ export function expressionStatement(
   }
   const value = g.expression(node);
   if (isBox(value)) {
+    if (typeof value.value === 'string') {
+      // Throws: a string in a statement reads like an attempt to inject code
+      g.ctx.resolve(value.value);
+    }
     // A JavaScript value evaluated for nothing, e.g. a comptime call returning `undefined`
     return;
   }
