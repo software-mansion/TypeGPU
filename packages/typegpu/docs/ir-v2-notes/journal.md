@@ -212,3 +212,23 @@ Both merged. Five of ten packages are in. `ir-v2` at `6049e0fb6`: 28 type errors
   - Also new: the record's dependencies and the printed references answer different questions. An inferred struct type is an edge of the graph but not something the record's text names.
   - Left red on purpose: 11 linker assertions and 15 render pipeline snapshots that pin old spelling (an explicit `u32` annotation on `2u`, a single newline between template and declarations). The agent did not add formatting exceptions. They wait for the improved equivalence tool.
   - Visible to users: a shell-less vertex function's inferred input order now follows destructuring order, and the pipeline descriptor follows the shader. Hosts that inspect attribute indices see a different order.
+
+## Port: `gen-stmt` and `std-ops`, and the size problem
+
+Both merged. Seven of ten packages are in (`gen-expr`, `gl`, `packages` are running). `ir-v2` at `e840c3174`: 3 type errors, all test reads of a removed `origin` property. Unit suite one merge earlier (`3c45b5426`): 4,147 passed, 541 failed, 427 of them snapshots.
+
+- **`gen-stmt`** (`reports/port-gen-stmt.md`): every statement kind is on the IR.
+  - A contract error: the work package said a JavaScript `let` is a WGSL `var`. The old generator printed `let` for both unless the local is written, and `const` for literal values. So a local starts as `let` and a `markWritten` on the function scope turns it into `var`, in place, while the function is still being generated. Decision 7's one exception is needed after all, for a different reason than the decision named.
+  - The equivalence tool could not parse a lone `default:`, so every `switch` compared as different until the agent fixed the tool.
+- **`std-ops`** (`reports/port-gen-std-ops.md`): the answer to the first research question, on real code.
+  - Lines: typing and conversion in std and the call path went from 944 to 509 (minus 46%). The schema conversion module (507 lines) and infix dispatch (89 lines) are deleted. `wgsir/typing.ts` grew by 82 lines over the same time.
+  - Data-only bundle: minus 2.3 to 2.4 kB brotli against the contract commit, and minus 0.5 kB against the string generator (15,358 against 15,876 on esbuild).
+  - Speed: a typed call (overload choice, conversion, building the result) is 2.4 to 4.6 times faster, interleaved in one process. That is the call alone, not a resolve.
+  - All 208 disagreements between the old schema rules and the node rules now go the node way. 111 conversions by tag only are rejected, 84 malformed matrix products are rejected. No valid-call snapshot changed.
+  - Arity is checked once in the typed-call choke point for 107 std functions. It costs 48 to 132 B brotli. The old hand-written emitters bounded arity by accident, std as data lost that, and review B found it.
+- **Size is a problem.** The default resolve path is now 87,282 B brotli on esbuild and 56,241 on Rolldown. The string generator at the start was 74,062 and 44,018. That is +13.2 and +12.2 kB, more than v1's +8.0 kB, which v1's report already called too much.
+  - Known parts: raw path 4.0 to 4.5 kB, flattener and printer about 9 kB (they replace the old printer code, so the net is smaller), typing rules 3.3 kB.
+  - Suspected: modules of the old generator that are still imported (`data/snippet.ts` has importers), error message text, type-name tables that now exist in four places.
+  - The plan's step 9 says "measure at every checkpoint". The measuring happened, each package reported its own number, and nobody owned the total. A budget per package would have been the right form of that rule.
+  - A task now attributes the bytes per group against the old generator and trims.
+- **Reviews started before the port is finished**: C1 (GPT) on `gen-fn`, `gen-stmt` and the contract core, C2 (Opus) on resources, raw, the linker and `std-rest`. Each reviewer is the other model than the authors of most of its scope.
