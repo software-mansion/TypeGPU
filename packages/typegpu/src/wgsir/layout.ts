@@ -7,10 +7,11 @@ import {
   alignKind,
   arrayKind,
   atomicKind,
+  bool,
   bufferKind,
   f16,
+  f32,
   intrinsicTypeKind,
-  literalKind,
   mat2x2Kind,
   mat4x4Kind,
   sizeKind,
@@ -24,20 +25,31 @@ import {
   type VectorTypeNode,
 } from './index.ts';
 import { vecOf } from './typeNodes.ts';
+import { constantInt } from './typing.ts';
 
-/** The number in an attribute or array count slot, when it's a number or a literal. */
+/** The number in an attribute or array count slot, when it's known at shader creation. */
 function constantOf(value: AttributeValue): number {
-  if (typeof value === 'number') return value;
-  if (value[0] === literalKind) return Number(value[2]);
-  throw new Error(
-    'The layout of a type with an override-sized part is not known until pipeline creation',
-  );
+  const constant = constantInt(value);
+  if (constant === undefined) {
+    throw new Error(
+      'The layout of a type with an override-sized part is not known until pipeline creation',
+    );
+  }
+  return constant;
 }
 
-/** Alignment in bytes (`AlignOf`). */
+/** f32, i32, u32, f16 and bool (contiguous, see `index.ts`), the scalars with a layout. */
+function scalarSize(t: number): number {
+  if (t < f32 || t > bool) {
+    throw new Error(`No memory layout for type node ${t}`);
+  }
+  return t === f16 ? 2 : 4;
+}
+
+/** Alignment in bytes (`AlignOf`). Throws for types without a memory layout (handles, pointers, abstract types). */
 export function alignOf(t: TypeNode): number {
   if (typeof t === 'number') {
-    return t === f16 ? 2 : 4;
+    return scalarSize(t);
   }
   const kind = t[0];
   if (kind >= vec2Kind && kind <= vec4Kind) {
@@ -62,13 +74,16 @@ export function alignOf(t: TypeNode): number {
     }
     return align;
   }
-  throw new Error(`No alignment for type node ${JSON.stringify(t)}`);
+  throw new Error(`No memory layout for type node ${JSON.stringify(t)}`);
 }
 
-/** Size in bytes (`SizeOf`). Runtime-sized arrays and buffers have a size of `NaN`. */
+/**
+ * Size in bytes (`SizeOf`). Runtime-sized arrays and buffers have a size of `NaN`. Throws for
+ * types without a memory layout, and for override-sized arrays.
+ */
 export function sizeOf(t: TypeNode): number {
   if (typeof t === 'number') {
-    return t === f16 ? 2 : 4;
+    return scalarSize(t);
   }
   const kind = t[0];
   if (kind >= vec2Kind && kind <= vec4Kind) {
@@ -103,16 +118,22 @@ export function sizeOf(t: TypeNode): number {
     }
     return roundUp(offset, align);
   }
-  throw new Error(`No size for type node ${JSON.stringify(t)}`);
+  throw new Error(`No memory layout for type node ${JSON.stringify(t)}`);
 }
 
 /**
  * Whether a pointer can be passed where a pointer to a `d.buffer` is expected: any memory in the
- * same address space that is large enough. A TypeGPU rule for buffer views, not a WGSL conversion.
+ * same address space, with the same access mode, that is large enough. A TypeGPU rule for buffer
+ * views, not a WGSL conversion. A view never grants access the memory doesn't have.
  */
 export function bufferViewAccepts(src: PtrTypeNode, dest: PtrTypeNode): boolean {
   const destInner = dest[2];
-  if (src[1] !== dest[1] || typeof destInner !== 'object' || destInner[0] !== bufferKind) {
+  if (
+    src[1] !== dest[1] ||
+    src[3] !== dest[3] ||
+    typeof destInner !== 'object' ||
+    destInner[0] !== bufferKind
+  ) {
     return false;
   }
   const destSize = constantOf(destInner[1]);

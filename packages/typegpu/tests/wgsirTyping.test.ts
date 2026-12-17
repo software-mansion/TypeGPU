@@ -221,8 +221,9 @@ describe('type nodes at schema boundaries', () => {
       returnType: f32,
     });
     for (const type of typing.anyFloat) {
+      // WGSL keeps `length` of an abstract float abstract
       expect(typing.floatReductionSignature([type, type]).returnType).toBe(
-        typing.componentOf(type) === f16 ? f16 : f32,
+        typing.componentOf(type) === f16 ? f16 : type === abstractFloat ? abstractFloat : f32,
       );
     }
   });
@@ -297,21 +298,27 @@ describe('rules beyond the schema rules', () => {
     expect(typing.conversion([arrayKind, i32, 2], [arrayKind, u32, 2], false)).toBe(
       typing.NO_CONVERSION,
     );
-    // Structs only cast one into another at the top level, not as array elements
+    // Structs only cast one into another at the top level, not as array elements. The cast is
+    // TypeGPU's, WGSL has no struct conversions.
     const A = node(StructA);
     const B = node(StructB);
-    expect(typing.actionOf(typing.conversion(A, B, false))).toBe(typing.ACTION_CAST);
+    expect(typing.conversion(A, B, false)).toBe(typing.NO_CONVERSION);
+    expect(typing.actionOf(typing.conversion(A, B, true))).toBe(typing.ACTION_CAST);
     expect(typing.conversion([arrayKind, A, 2], [arrayKind, B, 2], false)).toBe(
       typing.NO_CONVERSION,
     );
   });
 
-  it('override-sized arrays are one type exactly when they share the count node', () => {
+  it('override-sized arrays are one type exactly when they name the same override', () => {
     const n: wgsir.OverrideDecl = [wgsir.overrideKind, u32, 'n', undefined, []];
     const twice: wgsir.ExprNode = [wgsir.binaryKind, u32, '*', n, [wgsir.literalKind, u32, 2]];
     const sameTwice: wgsir.ExprNode = [wgsir.binaryKind, u32, '*', n, [wgsir.literalKind, u32, 2]];
+    const array: wgsir.ArrayTypeNode = [arrayKind, f32, twice];
     expect(typing.typesEqual([arrayKind, f32, n], [arrayKind, f32, n])).toBe(true);
-    expect(typing.typesEqual([arrayKind, f32, twice], [arrayKind, f32, twice])).toBe(true);
+    // WGSL: an override-expression that isn't an identifier makes a new type at each occurrence,
+    // even when two array nodes share the expression node. One array node is one occurrence.
+    expect(typing.typesEqual([arrayKind, f32, twice], [arrayKind, f32, twice])).toBe(false);
+    expect(typing.typesEqual(array, array)).toBe(true);
     expect(typing.typesEqual([arrayKind, f32, twice], [arrayKind, f32, sameTwice])).toBe(false);
     expect(typing.typesEqual([arrayKind, f32, n], [arrayKind, u32, n])).toBe(false);
     expect(typing.conversion([arrayKind, f32, n], [arrayKind, f32, n], false)).toBe(0);
@@ -401,9 +408,15 @@ describe('rules beyond the schema rules', () => {
     expect(bin('&', u32, abstractInt).returnType).toBe(u32);
     expect(() => bin('&', f32, f32)).toThrow(/integers/);
     expect(bin('<<', vecOf(2, i32), vecOf(2, u32)).returnType).toBe(vecOf(2, i32));
+    // An abstract shift stays abstract in a const-expression (`const x = 1 << 40u;`), and
+    // becomes i32 when an operand is only known at run time
     expect(bin('<<', abstractInt, abstractInt)).toStrictEqual({
       argTypes: [abstractInt, u32],
       returnType: abstractInt,
+    });
+    expect(bin('<<', abstractInt, u32, true)).toStrictEqual({
+      argTypes: [i32, u32],
+      returnType: i32,
     });
     expect(() => bin('<<', i32, i32)).toThrow(/unsigned/);
     expect(() => bin('&&', bool, i32)).toThrow(/bool/);
@@ -418,10 +431,18 @@ describe('rules beyond the schema rules', () => {
   });
 
   it('constructor signatures', () => {
-    const sig = typing.constructorSignature;
+    // TypeGPU casts every argument to the component, member or element type. The result is
+    // checked by the WGSL rule, so `vec3f(vec2i, f32)` becomes `vec3f(vec2f(...), f32)`.
+    const sig = typing.castConstructorSignature;
+    const wgsl = typing.constructorSignature;
     expect(sig(u32, [abstractFloat]).argTypes).toStrictEqual([abstractFloat]);
+    expect(wgsl(u32, [abstractFloat]).argTypes).toStrictEqual([abstractFloat]);
     expect(sig(vec3f, [abstractInt, node(d.vec2i)]).argTypes).toStrictEqual([f32, vec2f]);
+    expect(() => wgsl(vec3f, [abstractInt, node(d.vec2i)])).toThrow(typing.SignatureError);
+    expect(wgsl(vec3f, [abstractInt, vecOf(2, abstractInt)]).argTypes).toStrictEqual([f32, vec2f]);
     expect(sig(vec3f, [i32]).argTypes).toStrictEqual([f32]);
+    expect(() => wgsl(vec3f, [i32])).toThrow(typing.SignatureError);
+    expect(wgsl(vec3f, [node(d.vec3i)]).argTypes).toStrictEqual([node(d.vec3i)]);
     expect(sig(vec3f, []).argTypes).toStrictEqual([]);
     expect(() => sig(vec3f, [i32, i32])).toThrow(typing.SignatureError);
     expect(() => sig(u32, [i32, i32])).toThrow(typing.SignatureError);
@@ -430,9 +451,27 @@ describe('rules beyond the schema rules', () => {
     expect(sig(mat2, [vec2f, vec2f]).argTypes).toStrictEqual([vec2f, vec2f]);
     expect(() => sig(mat2, [vec3f, f32])).toThrow(typing.SignatureError);
     expect(sig(node(StructC), [f32, i32, f16]).argTypes).toStrictEqual([vec3f, u32, vecOf(2, f16)]);
+    expect(() => wgsl(node(StructC), [f32, i32, f16])).toThrow(typing.SignatureError);
     expect(() => sig(node(StructC), [f32])).toThrow(/3 arguments/);
     expect(sig([arrayKind, f32, 2], [abstractInt, i32]).argTypes).toStrictEqual([f32, f32]);
+    expect(() => wgsl([arrayKind, f32, 2], [abstractInt, i32])).toThrow(typing.SignatureError);
     expect(() => sig([arrayKind, f32, 2], [f32])).toThrow(/element count/);
+    expect(
+      wgsl([arrayKind, abstractFloat, 2], [abstractInt, abstractFloat]).argTypes,
+    ).toStrictEqual([abstractFloat, abstractFloat]);
+    expect(() => wgsl([arrayKind, abstractFloat, 2], [abstractInt, abstractInt])).toThrow(
+      /infer another/,
+    );
+    expect(wgsl(vecOf(2, abstractFloat), [abstractInt, abstractFloat]).returnType).toBe(
+      vecOf(2, abstractFloat),
+    );
+    expect(() => wgsl(vecOf(2, abstractFloat), [abstractInt, abstractInt])).toThrow(
+      /infer another/,
+    );
+    expect(
+      wgsl(matOf(2, 2, abstractFloat), [abstractInt, abstractInt, abstractInt, abstractInt])
+        .returnType,
+    ).toBe(matOf(2, 2, abstractFloat));
   });
 
   it('the unknown type converts to nothing and never validates', () => {
