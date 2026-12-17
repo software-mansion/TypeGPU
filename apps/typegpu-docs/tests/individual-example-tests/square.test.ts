@@ -20,7 +20,15 @@ describe('square example', () => {
     );
 
     expect(shaderCodes).toMatchInlineSnapshot(`
-      "struct vertex_Output {
+      "struct mainFragment_Input {
+        @location(0) color: vec4f,
+      }
+
+      @fragment fn mainFragment(input: mainFragment_Input) -> @location(0) vec4f {
+        return input.color;
+      }
+
+      struct vertex_Output {
         @location(0) color: vec4f,
         @builtin(position) pos: vec4f,
       }
@@ -28,14 +36,6 @@ describe('square example', () => {
       @vertex fn vertex(@builtin(vertex_index) idx: u32, @location(0) color: vec4f) -> vertex_Output {
         let vertices = array<vec2f, 4>(vec2f(-1), vec2f(1, -1), vec2f(1), vec2f(-1, 1));
         return vertex_Output(color, vec4f(vertices[idx], 0f, 1f));
-      }
-
-      struct mainFragment_Input {
-        @location(0) color: vec4f,
-      }
-
-      @fragment fn mainFragment(_arg_0: mainFragment_Input) -> @location(0) vec4f {
-        return _arg_0.color;
       }"
     `);
   });
