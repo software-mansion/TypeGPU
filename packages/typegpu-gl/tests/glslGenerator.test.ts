@@ -1111,7 +1111,9 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       return d.vec3f(constant.$);
     }
 
-    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`[Error: Identifiers starting with 'gl_' are reserved in GLSL ('gl_color')]`);
+    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Identifiers starting with 'gl_' are reserved in GLSL ('gl_color')]`,
+    );
   });
 
   it('fails when defining a global variable starting with gl_', () => {
@@ -1122,7 +1124,9 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       return d.vec3f(globalVar.$);
     }
 
-    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`[Error: Identifiers starting with 'gl_' are reserved in GLSL ('gl_color')]`);
+    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Identifiers starting with 'gl_' are reserved in GLSL ('gl_color')]`,
+    );
   });
 
   it('fails when defining a local variable starting with gl_', () => {
@@ -1132,7 +1136,9 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       return gl_color;
     }
 
-    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`[Error: Identifiers starting with 'gl_' are reserved in GLSL ('gl_color')]`);
+    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Identifiers starting with 'gl_' are reserved in GLSL ('gl_color')]`,
+    );
   });
 
   it('resolves computed properties in entry point return', () => {
@@ -1544,5 +1550,30 @@ describe('GlslGenerator - GL syntax', () => {
         }"
       `);
     });
+  });
+});
+
+describe('GLSL array conversions', () => {
+  it('rebuilds an abstract array element by element for another element type', () => {
+    const f = tgpu.fn(
+      [],
+      d.f32,
+    )(`() -> f32 {
+      const a = array(1, 2);
+      let b: array<f32, 2> = a;
+      var c: array<u32, 2> = a;
+      let e: array<i32, 2> = a;
+      return b[1] + f32(c[0]) + f32(e[0]);
+    }`);
+
+    expect(tgpu.resolve([f], glOptions())).toMatchInlineSnapshot(`
+      "float f() {
+        int a[2] = int[2](1, 2);
+        float b[2] = float[2](float(a[0]), float(a[1]));
+        uint c[2] = uint[2](uint(a[0]), uint(a[1]));
+        int e[2] = a;
+        return b[1] + float(c[0]) + float(e[0]);
+      }"
+    `);
   });
 });
