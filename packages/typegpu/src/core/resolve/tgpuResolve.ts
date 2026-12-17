@@ -1,20 +1,20 @@
-import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
-import { Void } from '../../data/wgslTypes.ts';
-import { getName } from '../../internal.ts';
-import { type ResolutionResult, resolve as resolveImpl } from '../../resolutionCtx.ts';
-import { $internal, $resolve, $soul } from '../../shared/symbols.ts';
+import { getName } from '../../shared/meta.ts';
+import { generateModule, type ResolutionResult } from '../../resolutionCtx.ts';
+import { $internal, $soul } from '../../shared/symbols.ts';
 import { isBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
 import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
-import type { ShaderGenerator } from '../../tgsl/shaderGenerator.ts';
-import { isBuffer, type ResolvableObject, type SelfResolvable, type Wgsl } from '../../types.ts';
+import { minify } from '../../minify.ts';
+import { notPorted } from '../../tgsl/gen/value.ts';
+import { createFlattenState, type Target } from '../../wgsir/flatten/shared.ts';
+import { wgslTarget } from '../../wgsir/flatten/wgsl.ts';
+import { isBuffer, type ResolvableObject, type Wgsl } from '../../types.ts';
 import type { WgslEnableExtension } from '../../wgslExtensions.ts';
 import { isBufferBinding } from '../buffer/bufferBinding.ts';
 import { isPipeline } from '../pipeline/typeGuards.ts';
 import type { Configurable, ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import { isComparisonSampler, isSampler } from '../sampler/sampler.ts';
 import { isTexture, isTextureView, type TgpuTextureViewSoul } from '../texture/texture.ts';
-import { prepareRaw, reserveDeclaration, resolveRaw } from './externals.ts';
 
 export interface TgpuResolveOptions {
   /**
@@ -43,10 +43,10 @@ export interface TgpuResolveOptions {
   /**
    * **NOTE: This is an unstable API and may change in the future.**
    *
-   * A custom shader code generator, used when resolving TypeGPU functions.
-   * If not provided, the default WGSL generator will be used.
+   * The language to generate, as a flattening target (e.g. GLSL from `@typegpu/gl`).
+   * @default wgslTarget
    */
-  unstable_shaderGenerator?: ShaderGenerator | undefined;
+  unstable_target?: Target | undefined;
 }
 
 export interface TgpuExtendedResolveOptions extends TgpuResolveOptions {
@@ -187,85 +187,64 @@ export function resolve(
 }
 
 function resolveFromTemplate(options: TgpuExtendedResolveOptions): ResolutionResult {
-  const {
-    template,
-    externals,
-    unstable_shaderGenerator: shaderGenerator,
-    names = 'strict',
-    unstable_minify,
-    config,
-    enableExtensions,
-  } = options;
-
-  if (DEV && !template) {
+  if (DEV && !options.template) {
     logger.warn(
       'deprecated',
       "Calling resolve with an empty template is deprecated and will soon return an empty string. Consider using the 'tgpu.resolve(resolvableArray, options)' API instead.",
     );
   }
-
-  const resolutionObj: SelfResolvable = {
-    [$internal]: true,
-    [$resolve](ctx): ResolvedSnippet {
-      const { directives, body } = resolveRaw(ctx, prepareRaw(ctx, template ?? '', externals));
-      return snip(ctx.addTemplate(directives, body), Void, /* origin */ 'runtime');
-    },
-    toString: () => '<root>',
-  };
-
-  const maybeRoot = tryFindRoot(Object.values(externals));
-
-  return resolveImpl(resolutionObj, {
-    names,
-    minify: unstable_minify ?? maybeRoot?.minify ?? false,
-    enableExtensions,
-    shaderGenerator,
-    config,
-    root: maybeRoot,
-  });
+  return notPorted('gen-raw', 'tgpu.resolve templates');
 }
 
+/**
+ * `tgpu.resolve` generates a module with a fresh context and flattens it with a fresh state
+ * (decision 8): nothing is shared with other resolves.
+ */
 function resolveFromArray(
   items: ResolvableObject[],
   options?: TgpuResolveOptions,
 ): ResolutionResult {
   const {
-    unstable_shaderGenerator: shaderGenerator,
-    names = 'strict',
+    unstable_target: target = wgslTarget,
     unstable_minify,
     config,
     enableExtensions,
   } = options ?? {};
 
-  const resolutionObj: SelfResolvable = {
-    [$internal]: true,
-    [$resolve](ctx): ResolvedSnippet {
-      for (const item of items) reserveDeclaration(ctx, item);
-      for (const item of items) {
-        // Support for: tgpu.resolve([layout])
-        if (isBindGroupLayout(item)) {
-          for (const binding of Object.values(item[$internal])) {
-            ctx.resolve(binding);
-          }
-        } else {
-          ctx.resolve(item);
-        }
-      }
-      return snip('', Void, 'runtime');
-    },
-    toString: () => '<root>',
-  };
+  const roots: unknown[] = [];
+  for (const item of items) {
+    if (isBindGroupLayout(item)) {
+      roots.push(...Object.values(item[$internal]));
+    } else {
+      roots.push(item);
+    }
+  }
 
   const maybeRoot = tryFindRoot(items);
-
-  return resolveImpl(resolutionObj, {
-    names,
-    minify: unstable_minify ?? maybeRoot?.minify ?? false,
+  const generated = generateModule(roots, {
     enableExtensions,
-    shaderGenerator,
     config,
     root: maybeRoot,
+    languageKey: target.languageKey,
   });
+  const flattened = target.flatten(generated.module, createFlattenState());
+
+  const shouldMinify = unstable_minify ?? maybeRoot?.minify ?? false;
+  let code = flattened.code.replace(/\n$/, '');
+  let declarations = flattened.declarations.map(({ name, code }) => ({ name, code }));
+  if (shouldMinify) {
+    code = minify(code);
+    declarations = declarations.map((entry) => ({ ...entry, code: minify(entry.code) }));
+  }
+
+  return {
+    code,
+    declarations,
+    usedBindGroupLayouts: generated.usedBindGroupLayouts,
+    catchall: generated.catchall,
+    logResources: generated.logResources,
+    usedImmediate: generated.usedImmediate,
+  };
 }
 
 /**

@@ -1,3 +1,5 @@
+import type * as wgsir from '../wgsir/index.ts';
+import { binarySignature } from '../wgsir/typing.ts';
 import { infix, lowerAllEq, lowerIsCloseTo, lowerSelect, prefix } from '../tgsl/stdLowering.ts';
 import { returns } from './signatures.ts';
 import { builtin, dualImpl } from '../core/function/dualImpl.ts';
@@ -61,8 +63,8 @@ function correspondingBooleanVectorSchema(dataType: BaseData) {
   return vec4b;
 }
 
-function comparisonSignature(...argTypes: [BaseData, BaseData]) {
-  return { argTypes, returnType: correspondingBooleanVectorSchema(argTypes[0]) };
+function comparisonSignature(lhs: wgsir.TypeNode, rhs: wgsir.TypeNode) {
+  return binarySignature('<', lhs, rhs);
 }
 
 function logicalSignature(...argTypes: [BaseData, BaseData]) {

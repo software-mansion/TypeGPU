@@ -1,4 +1,4 @@
-import type { Snippet } from '../data/snippet.ts';
+import type { Value } from './gen/value.ts';
 import {
   $comptimeValueOf,
   $gpuValueOf,
@@ -134,7 +134,7 @@ export namespace makeDereferenceable {
            * is provided as the argument.
            * @param trackingProxy
            */
-          getBaseSnippet(this: T, trackingProxy: TValue): Snippet;
+          getBaseSnippet(this: T, trackingProxy: TValue): Value;
         };
     /** @deprecated 'simulate' mode is planned to be removed in the future */
     simulateMode?: {

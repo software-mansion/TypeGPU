@@ -1,0 +1,163 @@
+import type * as tinyest from 'tinyest';
+import { NodeTypeCatalog as NODE } from 'tinyest';
+import * as ir from '../../wgsir/index.ts';
+import type { ResolutionCtx } from '../../types.ts';
+import { type Value, notPorted } from './value.ts';
+import * as expr from './expressions.ts';
+import * as calls from './calls.ts';
+import * as stmt from './statements.ts';
+
+/**
+ * The walk from a tinyest body to IR (decision 1): one typed walk that returns nodes. It never
+ * builds a string of code, never invents an identifier, never indents and keeps no declaration
+ * list.
+ *
+ * This file only dispatches. Each case belongs to an area module, and each area module belongs
+ * to one work package:
+ *
+ * | Module            | Area                                                   | Package    |
+ * | ----------------- | ------------------------------------------------------ | ---------- |
+ * | `expressions.ts`  | identifiers, literals, access, operators, literals of  | `gen-expr` |
+ * |                   | objects and arrays, conditionals                       |            |
+ * | `calls.ts`        | calls of every callee kind, conversions                | `gen-expr` |
+ * | `statements.ts`   | locals, assignment, control flow, `return`             | `gen-stmt` |
+ * | `functions.ts`    | function declarations, parameters, entry points        | `gen-fn`   |
+ * | `raw.ts`          | WGSL-implemented functions, templates, `declare`       | `gen-raw`  |
+ * | `resources.ts`    | global declarations of resources, bindings             | `resources`|
+ *
+ * A target never subclasses the generator. Language differences live in the target's printer
+ * and lowering passes (see `wgsir/flatten/shared.ts`, `Target`).
+ */
+export class Generator {
+  constructor(readonly ctx: ResolutionCtx) {}
+
+  expression(node: tinyest.Expression): Value {
+    if (typeof node === 'string') {
+      return expr.identifier(this, node);
+    }
+    if (typeof node === 'boolean') {
+      return expr.booleanLiteral(this, node);
+    }
+    switch (node[0]) {
+      case NODE.identifier:
+        return expr.identifier(this, node[1]);
+      case NODE.numericLiteral:
+        return expr.numericLiteral(this, node);
+      case NODE.booleanLiteral:
+        return expr.booleanLiteral(this, node[1]);
+      case NODE.stringLiteral:
+        return expr.stringLiteral(this, node);
+      case NODE.nullLiteral:
+        return expr.nullLiteral(this, node);
+      case NODE.binaryExpr:
+        return expr.binary(this, node);
+      case NODE.logicalExpr:
+        return expr.logical(this, node);
+      case NODE.unaryExpr:
+        return expr.unary(this, node);
+      case NODE.memberAccess:
+        return expr.member(this, node);
+      case NODE.indexAccess:
+        return expr.index(this, node);
+      case NODE.arrayExpr:
+        return expr.arrayLiteral(this, node);
+      case NODE.objectExpr:
+        return expr.objectLiteral(this, node);
+      case NODE.conditionalExpr:
+        return expr.conditional(this, node);
+      case NODE.call:
+        return calls.call(this, node);
+      case NODE.assignmentExpr:
+      case NODE.preUpdate:
+      case NODE.postUpdate:
+        return notPorted('gen-stmt', 'assignment and update used as a value');
+      default:
+        return notPorted('gen-expr', `expression kind ${(node as readonly unknown[])[0]}`);
+    }
+  }
+
+  /**
+   * `node` generated with `type` as the expected type (struct and array literals take it) and
+   * converted to it.
+   */
+  typedExpression(node: tinyest.Expression, type: ir.TypeNode): ir.ExprNode {
+    const ctx = this.ctx;
+    const prev = ctx.expectedType;
+    ctx.expectedType = type;
+    try {
+      return calls.convert(this, this.expression(node), type);
+    } finally {
+      ctx.expectedType = prev;
+    }
+  }
+
+  /** Appends the nodes of one statement to `out`. A JavaScript statement can become several. */
+  statement(node: tinyest.Statement, out: ir.StmtNode[]): void {
+    if (typeof node === 'string' || typeof node === 'boolean') {
+      // An expression statement of an identifier or a literal does nothing
+      return;
+    }
+    switch (node[0]) {
+      case NODE.block:
+        out.push(this.block(node));
+        return;
+      case NODE.return:
+        stmt.returnStatement(this, node, out);
+        return;
+      case NODE.if:
+        stmt.ifStatement(this, node, out);
+        return;
+      case NODE.let:
+      case NODE.const:
+        stmt.declaration(this, node, out);
+        return;
+      case NODE.for:
+        stmt.forStatement(this, node, out);
+        return;
+      case NODE.while:
+        stmt.whileStatement(this, node, out);
+        return;
+      case NODE.forOf:
+        stmt.forOfStatement(this, node, out);
+        return;
+      case NODE.switch:
+        stmt.switchStatement(this, node, out);
+        return;
+      case NODE.continue:
+        stmt.continueStatement(this, node, out);
+        return;
+      case NODE.break:
+        stmt.breakStatement(this, node, out);
+        return;
+      case NODE.assignmentExpr:
+        stmt.assignment(this, node, out);
+        return;
+      case NODE.preUpdate:
+      case NODE.postUpdate:
+        stmt.update(this, node, out);
+        return;
+      default:
+        stmt.expressionStatement(this, node, out);
+    }
+  }
+
+  /** A block with its own scope */
+  block(node: tinyest.Block): ir.BlockNode {
+    const scope = this.ctx.fn;
+    scope?.pushBlock();
+    try {
+      return this.blockInScope(node[1]);
+    } finally {
+      scope?.popBlock();
+    }
+  }
+
+  /** Statements in the current scope, stopping after one that always ends control flow */
+  blockInScope(statements: readonly tinyest.Statement[]): ir.BlockNode {
+    const out: ir.StmtNode[] = [];
+    for (const statement of statements) {
+      this.statement(statement, out);
+    }
+    return [ir.blockKind, out];
+  }
+}

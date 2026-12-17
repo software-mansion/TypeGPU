@@ -40,12 +40,6 @@ export { isQuerySet } from './core/querySet/querySet.ts';
 export { isVariable } from './core/variable/tgpuVariable.ts';
 export { isVertexLayout } from './core/vertexLayout/vertexLayout.ts';
 export { isImmediateVar } from './core/immediate/immediateVar.ts';
-export type {
-  /** @deprecated Import from 'typegpu/~internal' instead */ ShaderGenerator,
-} from './tgsl/shaderGenerator.ts';
-export {
-  /** @deprecated Import from 'typegpu/~internal' instead */ WgslGenerator,
-} from './tgsl/wgslGenerator.ts';
 export { readFromArrayBuffer, writeToArrayBuffer } from './data/dataIO.ts';
 export { patchArrayBuffer } from './data/partialIO.ts';
 export { setGlobalJITPreference } from './data/compiledIO.ts';
