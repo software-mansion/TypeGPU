@@ -1,5 +1,7 @@
+import type { ExprNode } from '../wgsir/index.ts';
+import { unaryIdentitySignature } from './signatures.ts';
+import { copyOf } from '../tgsl/gen/copy.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
-import { stitch } from '../core/resolve/stitch.ts';
 import { isMatInstance, isVecInstance, WORKAROUND_getSchema } from '../data/wgslTypes.ts';
 
 export function cpuCopy<T>(e: T): T {
@@ -19,17 +21,11 @@ export function cpuCopy<T>(e: T): T {
   return e;
 }
 
-export const copy = dualImpl({
+export const copy = /* @__PURE__ */ dualImpl({
   name: 'copy',
-  signature: (arg) => {
-    return {
-      argTypes: [arg],
-      returnType: arg,
-    };
-  },
+  arity: 1,
+  signature: unaryIdentitySignature,
   normalImpl: cpuCopy,
-  codegenImpl(_ctx, [a]) {
-    return stitch`${a}`;
-  },
+  codegenImpl: (ctx, args) => copyOf(ctx, args[0] as ExprNode),
   sideEffects: false,
 });

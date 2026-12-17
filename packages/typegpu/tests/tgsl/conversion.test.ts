@@ -2,6 +2,9 @@ import { describe, expect, vi } from 'vitest';
 import { it } from 'typegpu-testing-utility';
 import { expectDataTypeOf } from '../utils/parseResolved.ts';
 import { tgpu, d } from 'typegpu';
+import * as ir from '../../src/wgsir/index.ts';
+import { unifyRestrictedSignature } from '../../src/std/signatures.ts';
+import { dualImpl } from 'typegpu/~internal';
 
 describe('convertToCommonType', () => {
   it('converts identical types', () => {
@@ -11,7 +14,7 @@ describe('convertToCommonType', () => {
       return t[0];
     };
 
-    expectDataTypeOf(fn).toBe(d.f32);
+    expectDataTypeOf(fn).toBe(ir.f32);
   });
 
   it('handles abstract types automatically', () => {
@@ -21,7 +24,7 @@ describe('convertToCommonType', () => {
       return t[0];
     };
 
-    expectDataTypeOf(fn).toBe(d.f32);
+    expectDataTypeOf(fn).toBe(ir.f32);
   });
 
   it('performs implicit casts and warns', () => {
@@ -33,7 +36,7 @@ describe('convertToCommonType', () => {
       return t[0];
     };
 
-    expectDataTypeOf(fn).toBe(d.f32);
+    expectDataTypeOf(fn).toBe(ir.f32);
 
     expect(consoleSpy.mock.calls).toMatchInlineSnapshot(`
       [
@@ -62,7 +65,7 @@ describe('convertToCommonType', () => {
       'use gpu';
       const numRef = d.ref(1);
       return fn(numRef);
-    }).toBe(d.f32);
+    }).toBe(ir.f32);
   });
 
   it('returns undefined for incompatible types', () => {
@@ -117,7 +120,7 @@ describe('convertToCommonType', () => {
       return t[0];
     };
 
-    expectDataTypeOf(fn).toBe(d.f32);
+    expectDataTypeOf(fn).toBe(ir.f32);
   });
 
   const Struct = d.struct({
@@ -217,7 +220,7 @@ describe('convertToCommonType', () => {
 
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() {
-        let arr = array<i32, 4>(1, 2, 3, 4);
+        let arr = array<i32, 4>(1i, 2i, 3i, 4i);
         let x = arr[1u];
         let y = arr[1u];
         let z = arr[1i];
@@ -262,5 +265,36 @@ describe('convertToCommonType', () => {
         a += 4u;
       }"
     `);
+  });
+});
+
+describe('conversion targets', () => {
+  it('follows a list of target types that was changed in place', () => {
+    const targets: ir.TypeNode[] = [ir.f32, ir.f16];
+    const cast = dualImpl<(x: number) => number>({
+      name: 'cast',
+      normalImpl: 'not supported',
+      sideEffects: false,
+      signature: unifyRestrictedSignature(targets),
+      codegenImpl: (_ctx, [arg]) => arg as ir.ExprNode,
+    });
+    const toFloat = tgpu.fn(
+      [d.i32],
+      d.f32,
+    )((x) => {
+      'use gpu';
+      return cast(x);
+    });
+    expect(tgpu.resolve([toFloat])).toContain('return f32(x);');
+
+    targets.splice(0, 2, ir.i32, ir.u32);
+    const toInt = tgpu.fn(
+      [d.i32],
+      d.i32,
+    )((x) => {
+      'use gpu';
+      return cast(x);
+    });
+    expect(tgpu.resolve([toInt])).toContain('return x;');
   });
 });

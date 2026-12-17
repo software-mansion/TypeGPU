@@ -35,9 +35,10 @@ const impureBool = () => {
 
 describe('code without side-effects', () => {
   test('numeric literals', () => {
+    // Returned values are concrete, so the literal has to fit in an f32
     expectSideEffects(() => {
       'use gpu';
-      return 1.7e308;
+      return 1.7e38;
     }).toEqual(false);
 
     expectSideEffects(() => {
@@ -62,7 +63,15 @@ describe('code without side-effects', () => {
     expectSideEffects(fn.with(returnSlot, false)).toEqual(false);
     expectSideEffects(fn.with(returnSlot, d.vec3f())).toEqual(false);
     expectSideEffects(fn.with(returnSlot, d.mat2x2f())).toEqual(false);
-    expectSideEffects(fn.with(returnSlot, Boid())).toEqual(false);
+    // A struct instance in an untyped slot has no type to be generated with
+    expectSideEffects(
+      tgpu
+        .fn(() => {
+          'use gpu';
+          return Boid(returnSlot.$ as d.Infer<typeof Boid>);
+        })
+        .with(returnSlot, Boid()),
+    ).toEqual(false);
   });
 
   test('buffer usage reads', ({ root }) => {
@@ -228,7 +237,8 @@ describe('code without side-effects', () => {
   test('creating ref of pure value', () => {
     expectSideEffects(() => {
       'use gpu';
-      return d.ref(d.vec3f());
+      // A reference made from a value has to be stored before it is returned
+      return d.ref(d.vec3f()).$;
     }).toEqual(false);
   });
 
@@ -326,7 +336,8 @@ describe('code without side-effects', () => {
   test('vector kind property', () => {
     expectSideEffects(() => {
       'use gpu';
-      return d.vec3f().kind;
+      // The kind is a string, known at generation time
+      return d.vec3f().kind === 'vec3f';
     }).toEqual(false);
   });
 
@@ -539,7 +550,8 @@ describe('code with side-effects', () => {
   test('creating ref of impure value', () => {
     expectSideEffects(() => {
       'use gpu';
-      return d.ref(impureVec());
+      // A reference made from a value has to be stored before it is returned
+      return d.ref(impureVec()).$;
     }).toEqual(true);
   });
 
@@ -658,6 +670,44 @@ describe('code with side-effects', () => {
       'use gpu';
       const b1 = false;
       return impureBool() || b1;
+    }).toEqual(true);
+  });
+});
+
+describe('std builtin effects', () => {
+  test('derivatives inherit effects only from their arguments', () => {
+    const input = tgpu.privateVar(d.f32);
+    expectSideEffects(() => {
+      'use gpu';
+      return std.dpdx(input.$);
+    }).toEqual(false);
+
+    expectSideEffects(() => {
+      'use gpu';
+      return std.dpdx(impureVec());
+    }).toEqual(true);
+  });
+
+  test('an atomic read remains effectful inside a pure call', () => {
+    const counter = tgpu.workgroupVar(d.atomic(d.u32));
+    expectSideEffects(() => {
+      'use gpu';
+      return std.max(std.atomicLoad(counter.$), 1);
+    }).toEqual(true);
+  });
+
+  test('texture writes and barriers are effectful by themselves', () => {
+    const layout = tgpu.bindGroupLayout({
+      output: { storageTexture: d.textureStorage2d('rgba8unorm', 'write-only') },
+    });
+    expectSideEffects(() => {
+      'use gpu';
+      return std.textureStore(layout.$.output, d.vec2u(), d.vec4f());
+    }).toEqual(true);
+
+    expectSideEffects(() => {
+      'use gpu';
+      return std.workgroupBarrier();
     }).toEqual(true);
   });
 });

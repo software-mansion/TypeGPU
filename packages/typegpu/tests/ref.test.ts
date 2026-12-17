@@ -98,12 +98,12 @@ describe('d.ref', () => {
       }
 
       fn clearEntity(entity: ptr<function, Entity>) {
-        (*entity) = Entity(vec3f());
+        *entity = Entity(vec3f());
       }
 
       fn main() -> Entity {
         var entity = Entity(vec3f(1, 2, 3));
-        clearEntity((&entity));
+        clearEntity(&entity);
         return entity;
       }"
     `);
@@ -141,7 +141,7 @@ describe('d.ref', () => {
 
       fn main() -> Entity {
         var entity = Entity(vec3f(1, 2, 3));
-        clearPosition((&entity));
+        clearPosition(&entity);
         return entity;
       }"
     `);
@@ -172,7 +172,7 @@ describe('d.ref', () => {
 
       fn main() -> vec3f {
         var pos = vec3f(1, 0, 0);
-        clearX((&pos));
+        clearX(&pos);
         return pos;
       }"
     `);
@@ -197,12 +197,12 @@ describe('d.ref', () => {
     // And on the GPU
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn increment(value: ptr<function, i32>) {
-        (*value) += 1i;
+        *value += 1i;
       }
 
       fn main() -> i32 {
         var value = 0;
-        increment((&value));
+        increment(&value);
         return value;
       }"
     `);
@@ -418,7 +418,7 @@ describe('d.ref', () => {
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() -> f32 {
         let x = vec3f(1, 2, 3);
-        return (x.x + 1f);
+        return x.x + 1f;
       }"
     `);
   });
@@ -520,9 +520,9 @@ describe('d.ref', () => {
       }
 
       fn main() {
-        let pos = (&positions[0i]);
-        advance(pos);
-        pos;
+        let pos = &positions[0];
+        advance(&*pos);
+        _ = &*pos;
       }"
     `);
   });

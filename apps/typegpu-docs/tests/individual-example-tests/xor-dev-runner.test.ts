@@ -24,17 +24,12 @@ describe('xor dev runner example', () => {
     );
 
     expect(shaderCodes).toMatchInlineSnapshot(`
-      "struct vertexMain_Output {
-        @builtin(position) pos: vec4f,
-        @location(0) uv: vec2f,
-      }
+      "@group(0) @binding(0) var<uniform> colorUniform: vec3f;
 
-      @vertex fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> vertexMain_Output {
-        let pos = array<vec2f, 3>(vec2f(-1), vec2f(3, -1), vec2f(-1, 3));
-        return vertexMain_Output(vec4f(pos[vertexIndex], 0f, 1f), pos[vertexIndex]);
+      struct Ray {
+        origin: vec4f,
+        direction: vec4f,
       }
-
-      @group(0) @binding(0) var<uniform> colorUniform: vec3f;
 
       struct Camera {
         pos: vec4f,
@@ -47,16 +42,11 @@ describe('xor dev runner example', () => {
 
       @group(0) @binding(1) var<uniform> cameraUniform: Camera;
 
-      struct Ray {
-        origin: vec4f,
-        direction: vec4f,
-      }
-
       fn getRayForUV(uv: vec2f) -> Ray {
-        let camera = (&cameraUniform);
-        let farView = ((*camera).projectionInverse * vec4f(uv, 1f, 1f));
-        let farWorld = ((*camera).viewInverse * vec4f((farView.xyz / farView.w), 1f));
-        let direction = normalize((farWorld.xyz - (*camera).pos.xyz));
+        let camera = &cameraUniform;
+        let farView = (*camera).projectionInverse * vec4f(uv, 1f, 1f);
+        let farWorld = (*camera).viewInverse * vec4f(farView.xyz / farView.w, 1f);
+        let direction = normalize(farWorld.xyz - (*camera).pos.xyz);
         return Ray((*camera).pos, vec4f(direction, 0f));
       }
 
@@ -69,13 +59,13 @@ describe('xor dev runner example', () => {
       }
 
       fn rotateXZ(angle: f32) -> mat3x3f {
-        return mat3x3f(vec3f(cos(angle), 0f, sin(angle)), vec3f(0, 1, 0), vec3f(-(sin(angle)), 0f, cos(angle)));
+        return mat3x3f(vec3f(cos(angle), 0f, sin(angle)), vec3f(0, 1, 0), vec3f(-sin(angle), 0f, cos(angle)));
       }
 
       @group(0) @binding(4) var<uniform> shiftUniform: f32;
 
       fn safeTanh(v: f32) -> f32 {
-        return select(tanh(v), sign(v), (abs(v) > 10f));
+        return select(tanh(v), sign(v), abs(v) > 10f);
       }
 
       struct fragmentMain_Input {
@@ -83,25 +73,35 @@ describe('xor dev runner example', () => {
       }
 
       @fragment fn fragmentMain(_arg_0: fragmentMain_Input) -> @location(0) vec4f {
-        let icolor = (colorUniform * 4f);
+        let icolor = colorUniform * 4f;
         let ray = getRayForUV(_arg_0.uv);
         var acc = vec3f();
         var z = 0f;
-        for (var l = 0; (l < 30i); l++) {
-          let p = ((((vec3f(3, 0, 3) + controlsOffsetUniform) + autoMoveOffsetUniform) + ray.origin.xyz) + (ray.direction.xyz * z));
+        for (var l = 0; l < 30i; l++) {
+          let p = vec3f(3, 0, 3) + controlsOffsetUniform + autoMoveOffsetUniform + ray.origin.xyz + ray.direction.xyz * z;
           var q = p;
           var prox = p.y;
-          for (var i = 40.1; (i > 0.01f); i *= 0.2f) {
-            q = ((i * 0.9f) - abs((mod_1(q, (i + i)) - i)));
+          for (var i = 40.1; i > 0.01f; i *= 0.2f) {
+            q = i * 0.9f - abs(mod_1(q, i + i) - i);
             let minQ = min(min(q.x, q.y), q.z);
             prox = max(prox, minQ);
-            q = (q * rotateXZ(shiftUniform));
+            q = q * rotateXZ(shiftUniform);
           }
           z += prox;
-          acc = (acc + ((icolor - safeTanh((p.y + 4f))) * ((0.1f * prox) / (1f + z))));
+          acc = acc + (icolor - safeTanh(p.y + 4f)) * (0.1f * prox / (1f + z));
         }
-        acc = tanh((acc * acc));
+        acc = tanh(acc * acc);
         return vec4f(acc, 1f);
+      }
+
+      struct vertexMain_Output {
+        @builtin(position) pos: vec4f,
+        @location(0) uv: vec2f,
+      }
+
+      @vertex fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> vertexMain_Output {
+        let pos = array<vec2f, 3>(vec2f(-1), vec2f(3, -1), vec2f(-1, 3));
+        return vertexMain_Output(vec4f(pos[vertexIndex], 0f, 1f), pos[vertexIndex]);
       }"
     `);
   });

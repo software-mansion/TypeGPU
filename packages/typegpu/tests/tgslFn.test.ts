@@ -1,7 +1,7 @@
 import { attest } from '@ark/attest';
 import { describe, expect } from 'vitest';
 import { builtin } from 'typegpu/data';
-import { tgpu, d, type TgpuFn, type TgpuSlot, std } from 'typegpu';
+import { tgpu, d, type TgpuFn, type TgpuSlot, std, unstable_linker } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
 describe('TGSL tgpu.fn function', () => {
@@ -324,7 +324,7 @@ describe('TGSL tgpu.fn function', () => {
 
     expect(tgpu.resolve([computeFn])).toMatchInlineSnapshot(`
       "@compute @workgroup_size(24) fn computeFn(@builtin(global_invocation_index) globalIndex: u32, @builtin(workgroup_index) workgroupIndex: u32) {
-        let index = (globalIndex + workgroupIndex);
+        let index = globalIndex + workgroupIndex;
       }"
     `);
   });
@@ -399,7 +399,7 @@ describe('TGSL tgpu.fn function', () => {
       @fragment fn fragmentFn(@builtin(position) pos: vec4f, @builtin(sample_mask) sampleMask: u32) -> fragmentFn_Output {
         let pos_1 = pos;
         var sampleMask_1 = 0;
-        if (((sampleMask > 0u) && (pos_1.x > 0f))) {
+        if (sampleMask > 0u && pos_1.x > 0f) {
           sampleMask_1 = 1i;
         }
         return fragmentFn_Output(u32(sampleMask_1), 1f, vec4f());
@@ -441,7 +441,7 @@ describe('TGSL tgpu.fn function', () => {
 
       @fragment fn fragmentFn(@builtin(position) pos: vec4f, @builtin(sample_mask) sampleMask: u32) -> fragmentFn_Output {
         var myOutput = fragmentFn_Output(0u, 1f, vec4f());
-        if (((sampleMask > 0u) && (pos.x > 0f))) {
+        if (sampleMask > 0u && pos.x > 0f) {
           myOutput.sampleMask = 1u;
         }
         return myOutput;
@@ -519,9 +519,9 @@ describe('TGSL tgpu.fn function', () => {
         @location(0) out: vec4f,
       }
 
-      @fragment fn fragmentFn(@builtin(position) position: vec4f, @builtin(sample_mask) sampleMask: u32) -> fragmentFn_Output {
+      @fragment fn fragmentFn(@builtin(position) pos: vec4f, @builtin(sample_mask) sampleMask: u32) -> fragmentFn_Output {
         var out = fragmentFn_Output(0u, 1f, vec4f());
-        if (((sampleMask > 0u) && (position.x > 0f))) {
+        if (sampleMask > 0u && pos.x > 0f) {
           out.sampleMask = 1u;
         }
         return out;
@@ -661,18 +661,9 @@ describe('TGSL tgpu.fn function', () => {
       addOnes(someVec);
     };
 
-    expect(tgpu.resolve([callAddOnes])).toMatchInlineSnapshot(`
-      "fn addOnes(ptr_1: ptr<storage, vec3f, read_write>) {
-        (*ptr_1).x += 1f;
-        (*ptr_1).y += 1f;
-        (*ptr_1).z += 1f;
-      }
-
-      fn callAddOnes() {
-        var someVec = vec3f(1, 2, 3);
-        addOnes((&someVec));
-      }"
-    `);
+    expect(() => tgpu.resolve([callAddOnes])).toThrow(
+      "Cannot convert 'someVec' of type 'ptr<function, vec3f>' to any of the target types: [ptr<storage, vec3f, read_write>]",
+    );
   });
 
   it('allows destructuring the input struct argument', () => {
@@ -906,7 +897,7 @@ describe('tgsl fn when using plugin', () => {
     expect(add(2, 3)).toBe(5);
     expect(tgpu.resolve([add])).toMatchInlineSnapshot(`
       "fn addShellless(x: u32, y: u32) -> u32 {
-        return (x + y);
+        return x + y;
       }"
     `);
   });
@@ -917,7 +908,7 @@ describe('tgsl fn when using plugin', () => {
     expect(add(2, 3)).toBe(5);
     expect(tgpu.resolve([add])).toMatchInlineSnapshot(`
       "fn add(x: u32, y: u32) -> u32 {
-        return (x + y);
+        return x + y;
       }"
     `);
   });
@@ -932,7 +923,7 @@ describe('tgsl fn when using plugin', () => {
       }
 
       fn bar() -> f32 {
-        return (foo() + 2f);
+        return foo() + 2f;
       }"
     `);
   });
@@ -954,6 +945,7 @@ describe('tgsl fn when using plugin', () => {
       - <root>
       - fn*:f1
       - fn*:f1()
+      - fn*:increment(u32, u32)
       - fn*:increment(u32, u32): Recursive function fn*:increment(u32, u32) detected. Recursion is not allowed on the GPU.]
     `);
 
@@ -969,6 +961,7 @@ describe('tgsl fn when using plugin', () => {
       - <root>
       - fn*:f2
       - fn*:f2()
+      - fn*:increment(u32, u32)
       - fn*:increment(u32, u32): Recursive function fn*:increment(u32, u32) detected. Recursion is not allowed on the GPU.]
     `);
   });
@@ -1050,9 +1043,78 @@ describe('tgsl fn when using plugin', () => {
       }
 
       fn one() -> f32 {
-        return (mainFn() + 2f);
+        return mainFn() + 2f;
       }"
     `);
+  });
+
+  it('detects recursion in a specialization after another one was cached', () => {
+    const linker = unstable_linker();
+    const flag = tgpu.slot(false);
+    const rec: TgpuFn<() => d.I32> = tgpu.fn(
+      [],
+      d.i32,
+    )(() => {
+      'use gpu';
+      if (flag.$) {
+        return rec();
+      }
+      return 1;
+    });
+
+    const { roots } = linker.describe([rec]);
+    expect(linker.output(roots).code).toContain('return 1i;');
+    expect(() => linker.describe([rec.with(flag, true)])).toThrow(
+      'Recursive function fn:rec detected. Recursion is not allowed on the GPU.',
+    );
+  });
+
+  function resolveSpecializations(first: 'baseFn' | 'step', second: 'baseFn' | 'step') {
+    const flag = tgpu.slot(false);
+    const outer: TgpuFn<() => d.I32> = tgpu.fn(
+      [],
+      d.i32,
+    )(() => {
+      'use gpu';
+      if (flag.$) {
+        return baseFn();
+      }
+      return 5;
+    });
+    const baseFn = outer.with(flag, false);
+    const step = outer.with(flag, true);
+    const fns = { baseFn, step };
+
+    const code = tgpu.resolve([fns[first], fns[second]]);
+    expect(code).toContain('return 5i;');
+    expect(code).toMatch(/return outer(_1)?\(\);/);
+  }
+
+  it('allows a specialization to call another specialization of the same function (base first)', () => {
+    resolveSpecializations('baseFn', 'step');
+  });
+
+  it('allows a specialization to call another specialization of the same function (step first)', () => {
+    resolveSpecializations('step', 'baseFn');
+  });
+
+  it('detects recursion through a specialization that only differs in a slot read later', () => {
+    const flag = tgpu.slot(false);
+    const other = tgpu.slot(0);
+    const rec: TgpuFn<() => d.I32> = tgpu.fn(
+      [],
+      d.i32,
+    )(() => {
+      'use gpu';
+      if (flag.$) {
+        return rec.with(flag, true).with(other, 1)() + other.$;
+      }
+      return 1;
+    });
+
+    // Both specializations read `flag` first, and see the same value, so the call is treated as
+    // recursion even though they'd differ in `other`
+    expect(() => tgpu.resolve([rec.with(flag, true)])).toThrow(/Recursive function fn:rec/);
   });
 
   it('allows for re-resolves of slotted functions', () => {
@@ -1118,11 +1180,11 @@ describe('tgsl fn when using plugin', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn scale(v: f32) -> f32 {
-        return (v * 1f);
+        return v * 1f;
       }
 
       fn scale_1(v: f32) -> f32 {
-        return (v * 2f);
+        return v * 2f;
       }
 
       fn main() {
@@ -1208,7 +1270,7 @@ describe('tgsl fn when using plugin', () => {
     };
 
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-      "const myConst: u32 = 1u;
+      "const myConst = 1u;
 
       fn fn_1() -> u32 {
         return myConst;
@@ -1224,7 +1286,7 @@ describe('tgsl fn when using plugin', () => {
     };
 
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-      "const EXT_myConst: u32 = 1u;
+      "const EXT_myConst = 1u;
 
       fn fn_1() -> u32 {
         return EXT_myConst;
@@ -1241,16 +1303,16 @@ describe('tgsl fn when using plugin', () => {
     };
 
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-      "struct item_1 {
+      "struct item {
         r: u32,
       }
 
-      struct item {
-        q: item_1,
+      struct item_1 {
+        q: item,
       }
 
       struct Schema {
-        p: item,
+        p: item_1,
       }
 
       fn fn_1() -> Schema {

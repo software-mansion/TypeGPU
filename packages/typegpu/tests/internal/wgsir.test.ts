@@ -116,19 +116,22 @@ describe('kinds', () => {
     }
   });
 
-  it('live in the block of their tag', () => {
-    const attributes = [
-      'alignKind',
-      'sizeKind',
-      'locationKind',
-      'interpolateKind',
-      'builtinKind',
-      'invariant',
+  it('live in the block of a tag', () => {
+    const tags = [
+      wgsir.TAG_TYPE,
+      wgsir.TAG_ATTRIBUTE,
+      wgsir.TAG_EXPR,
+      wgsir.TAG_STMT,
+      wgsir.TAG_DECL,
     ];
     for (const [name, kind] of kinds) {
-      const tag = attributes.includes(name) ? wgsir.TAG_ATTRIBUTE : wgsir.TAG_TYPE;
-      expect(kind - tag, name).toBeGreaterThanOrEqual(0);
-      expect(kind - tag, name).toBeLessThan(256);
+      expect(tags, name).toContain(kind - (kind % 256));
     }
+    expect(wgsir.alignKind & ~255).toBe(wgsir.TAG_ATTRIBUTE);
+    expect(wgsir.groupKind & ~255).toBe(wgsir.TAG_ATTRIBUTE);
+    expect(wgsir.structKind & ~255).toBe(wgsir.TAG_TYPE);
+    expect(wgsir.binaryKind & ~255).toBe(wgsir.TAG_EXPR);
+    expect(wgsir.returnKind & ~255).toBe(wgsir.TAG_STMT);
+    expect(wgsir.fnKind & ~255).toBe(wgsir.TAG_DECL);
   });
 });

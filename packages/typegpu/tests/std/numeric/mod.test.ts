@@ -230,7 +230,7 @@ describe('mod parseResolved test', () => {
 
     expect(tgpu.resolve([modFunction])).toMatchInlineSnapshot(`
       "fn modFunction(a: vec2f, b: vec2f) -> vec2f {
-        return (a % b);
+        return a % b;
       }"
     `);
   });
@@ -244,7 +244,7 @@ describe('mod parseResolved test', () => {
     });
     expect(tgpu.resolve([modScalarVec])).toMatchInlineSnapshot(`
       "fn modScalarVec(scalar: f32, vec: vec3f) -> vec3f {
-        return (scalar % vec);
+        return scalar % vec;
       }"
     `);
   });

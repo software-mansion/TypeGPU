@@ -29,15 +29,15 @@ describe('bitonic sort', () => {
       ]),
     ).toMatchInlineSnapshot(`
       "fn defaultCompare(a: u32, b: u32) -> bool {
-        return (a < b);
+        return a < b;
       }
 
       fn defaultCompare_1(a: i32, b: i32) -> bool {
-        return (a < b);
+        return a < b;
       }
 
       fn defaultCompare_2(a: f32, b: f32) -> bool {
-        return (a < b);
+        return a < b;
       }"
     `);
   });

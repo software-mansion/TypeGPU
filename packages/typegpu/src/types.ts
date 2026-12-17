@@ -9,7 +9,7 @@ import type { SeparatedEntryArgs } from './core/function/fnTypes.ts';
 import type { TgpuVertexFn } from './core/function/tgpuVertexFn.ts';
 import type { TgpuComputePipeline } from './core/pipeline/computePipeline.ts';
 import type { TgpuRenderPipeline } from './core/pipeline/renderPipeline.ts';
-import type { Probe } from './core/resolve/probe.ts';
+import type { Probe, ProbeSets } from './core/resolve/probe.ts';
 import type { TgpuSampler } from './core/sampler/sampler.ts';
 import {
   type Eventual,
@@ -27,7 +27,12 @@ import type { TgpuImmediateVar } from './core/immediate/immediateVar.ts';
 import type { TgpuVar } from './core/variable/tgpuVariable.ts';
 import { type AnyData, UnknownData } from './data/dataTypes.ts';
 import { withValue } from './data/snippet.ts';
-import type { MapValueToSnippet, ResolvedSnippet, Snippet } from './data/snippet.ts';
+import type { Snippet } from './data/snippet.ts';
+import type * as wgsir from './wgsir/index.ts';
+import type * as wgsir_typing from './wgsir/typing.ts';
+import type { Value } from './tgsl/gen/value.ts';
+import type { FnScope } from './tgsl/gen/facts.ts';
+import type { Generator } from './tgsl/gen/generator.ts';
 import {
   type AnyMatInstance,
   type AnyVecInstance,
@@ -44,11 +49,8 @@ import {
   $ownSnippet,
   $resolve,
 } from './shared/symbols.ts';
-import type { TgpuBindGroupLayout, TgpuLayoutEntry } from './tgpuBindGroupLayout.ts';
-import type { WgslEnableExtension } from './wgslExtensions.ts';
+import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
 import type { Infer } from './shared/repr.ts';
-import type { ShaderGenerator } from './tgsl/shaderGenerator.ts';
-import type { Namespace } from './core/resolve/namespace.ts';
 import type { StorageFlag } from './extension.ts';
 import type { TgpuBufferBinding } from './core/buffer/bufferBinding.ts';
 import type { ShelllessRepository } from './tgsl/shellless.ts';
@@ -86,15 +88,19 @@ export type ShaderStage = 'compute' | 'vertex' | 'fragment';
 export interface ResolveFunctionOptions {
   functionType: 'normal' | ShaderStage;
   workgroupSize?: readonly number[] | undefined;
-  name: string;
+  /** The function's name hint, the flattener picks the name */
+  name: string | undefined;
   /**
-   * `Void` marks an argument omitted at the call site (passed as `undefined`), in which
-   * case the parameter's default value is used. Same goes for parameters past the end.
+   * Types of the arguments at the call site. `voidType` marks an argument omitted at the call
+   * site (passed as `undefined`), in which case the parameter's default value is used. Same goes
+   * for parameters past the end.
    */
-  argTypes: BaseData[];
+  argTypes: readonly wgsir.TypeNode[];
+  /** Schemas of the parameters when the shell gives them (attributes belong to the holder) */
+  argSchemas?: readonly BaseData[] | undefined;
   /**
-   * The return type of the function. If undefined, the type should be inferred
-   * from the implementation (relevant for shellless functions).
+   * The return type of the function. If undefined, the type is inferred from the
+   * implementation (shell-less functions).
    */
   returnType: BaseData | undefined;
   body: Block;
@@ -102,7 +108,7 @@ export interface ResolveFunctionOptions {
   externalMap: Record<string, unknown>;
   /**
    * For entry functions: positional args and optional data struct.
-   * When provided, takes precedence over `argTypes` for WGSL header generation.
+   * When provided, takes precedence over `argTypes` for the header.
    */
   entryInput?: SeparatedEntryArgs | undefined;
 }
@@ -112,88 +118,30 @@ export type ItemLayer = {
   usedSlots: Set<TgpuSlot<unknown>>;
 };
 
-export type FunctionArgumentAccess = () => Snippet | undefined;
-
 export interface FunctionArgument {
   name: string;
-  access: FunctionArgumentAccess;
   decoratedType: BaseData;
   used: boolean;
-  /**
-   * The IO schema key of an entry function's positional argument, which `name` can differ from
-   * (e.g. when destructured under an alias).
-   */
-  ioSchemaKey?: string | undefined;
 }
-
-export type FunctionScopeLayer = {
-  type: 'functionScope';
-  functionType: 'normal' | 'compute' | 'vertex' | 'fragment';
-  argAccess: Record<string, FunctionArgumentAccess>;
-  externalMap: Record<string, unknown>;
-  /** Snippets of externals already looked up in this function, so each is only coerced once */
-  externalSnippets: Map<string, Snippet>;
-  /**
-   * The return type of the function. If undefined, the type should be inferred
-   * from the implementation (relevant for shellless functions).
-   */
-  returnType: BaseData | undefined;
-  /**
-   * All types used in `return` statements.
-   */
-  reportedReturnTypes: Set<BaseData>;
-  /**
-   * Maps variables to their modifier placeholders
-   */
-  placeholderForVariable: Map<Snippet, string>;
-  /**
-   * Local variables that need `var` modifier.
-   */
-  modifiedVariables: Set<Snippet>;
-};
 
 export type SlotBindingLayer = {
   type: 'slotBinding';
   bindingMap: WeakMap<TgpuSlot<unknown>, unknown>;
 };
 
-export type BlockScopeLayer = {
-  type: 'blockScope';
-  takenLocalIdentifiers: Set<string>;
-  declarations: Map<string, Snippet>;
-  externals: Map<string, Snippet>;
-};
+export type StackLayer = ItemLayer | SlotBindingLayer;
 
-export type StackLayer = ItemLayer | SlotBindingLayer | FunctionScopeLayer | BlockScopeLayer;
-
+/** Slot bindings and the slots each item being generated has read (they become its memo key). */
 export interface ItemStateStack {
   readonly itemDepth: number;
   readonly topItem: ItemLayer;
-  readonly topBlockScope: BlockScopeLayer | undefined;
-  readonly topFunctionScope: FunctionScopeLayer | undefined;
 
   pushItem(): void;
   pushSlotBindings(pairs: SlotValuePair[]): void;
-  pushFunctionScope(
-    functionType: 'normal' | ShaderStage,
-    argAccess: Record<string, FunctionArgumentAccess>,
-    /**
-     * The return type of the function. If undefined, the type should be inferred
-     * from the implementation (relevant for shellless functions).
-     */
-    returnType: BaseData | undefined,
-    externalMap: Record<string, unknown>,
-  ): FunctionScopeLayer;
-  pushBlockScope(): void;
-  setBlockExternals(externals: Record<string, Snippet>): void;
-  clearBlockExternals(): void;
-
   pop<T extends StackLayer['type']>(type: T): Extract<StackLayer, { type: T }>;
   pop(): StackLayer | undefined;
 
   readSlot<T>(slot: TgpuSlot<T>): T | undefined;
-  getSnippetById(id: string): Snippet | undefined;
-  defineBlockVariable(id: string, snippet: Snippet): void;
 }
 
 /**
@@ -232,87 +180,89 @@ export interface ItemStateStack {
  */
 export type ExecMode = 'normal' | 'codegen';
 
-export class NormalState {
-  readonly type = 'normal' as const;
-}
-
-export class CodegenState {
-  readonly type = 'codegen' as const;
-}
-
-export type ExecState = NormalState | CodegenState;
+/**
+ * What `ctx.resolve(item)` returns, by kind of item (the full table is in `docs/ir-generation.md`):
+ *
+ * | Item                                                        | Node                                  |
+ * | ----------------------------------------------------------- | ------------------------------------- |
+ * | schema                                                      | its type node (`wgsir.nodeOf`)        |
+ * | `tgpu.fn`, entry function, shell-less function              | `FnDecl`                              |
+ * | WGSL-implemented function                                   | `RawDecl`                             |
+ * | buffer usage, laid-out buffer, variable, constant, texture  |                                       |
+ * | view, sampler, immediate                                    | its global declaration (a reference)  |
+ * | `tgpu.declare`                                              | `RawDecl`, reported as an explicit root |
+ * | slot, lazy, accessor, providing                             | what its value resolves to            |
+ * | number, boolean                                             | `LiteralNode` (abstract type)         |
+ * | vector, matrix instance                                     | `ConstructNode`                       |
+ *
+ * Everything else throws. A JavaScript value that has no node is turned into a `Box` by
+ * `ctx.valueOf`, which is what the generator calls for identifiers.
+ */
+export type ResolvedNode =
+  | wgsir.ExprNode
+  | wgsir.TypeNode
+  | wgsir.FnDecl
+  | wgsir.RawDecl
+  | wgsir.AliasDecl;
 
 /**
- * Passed into each resolvable item. All items in a tree share a resolution ctx,
- * but there can be layers added and removed from the item stack when going down
- * and up the tree.
+ * Passed into each resolvable item. All items in a tree share a resolution ctx, but there can be
+ * layers added and removed from the item stack when going down and up the tree.
+ *
+ * Generation reads and writes nothing but what this interface offers. Its effects are reported
+ * (`report`), its inputs are slots (`unwrap`, `readSlot`), see `core/resolve/effects.ts`.
  */
 export interface ResolutionCtx {
   [$internal]: {
     itemStateStack: ItemStateStack;
   };
 
-  readonly pre: string;
-  readonly mode: ExecState;
-  readonly enableExtensions: WgslEnableExtension[] | undefined;
-  readonly gen: ShaderGenerator;
-  /**
-   * The namespace this resolution memoizes items and takes identifiers in.
-   */
-  readonly namespace: Namespace;
+  readonly mode: ExecMode;
+  /** The walk that generates function bodies, one per resolution */
+  readonly gen: Generator;
 
   /**
-   * Used by `typedExpression` to signal downstream
-   * expression resolution what type is expected of them.
-   *
-   * It is used exclusively for inferring the types of structs and arrays.
-   * It is modified exclusively by `typedExpression` function.
+   * Set by `typedExpression` to tell the expression below what type is expected of it. Only used
+   * to infer the types of struct and array literals, and of `&&`/`||` operands that become
+   * `bool`. One type node: a list of types couldn't be told apart from a compound type node.
    */
-  expectedType: (BaseData | BaseData[]) | undefined;
+  expectedType: wgsir.TypeNode | undefined;
 
-  readonly topFunctionScope: FunctionScopeLayer | undefined;
-  readonly topFunctionReturnType: BaseData | undefined;
-  readonly blockDepth: number;
+  /** The function whose body is being generated */
+  readonly fn: FnScope | undefined;
   readonly shelllessRepo: ShelllessRepository;
 
   /**
-   * Adds a module-scope declaration to the resolution output.
-   * @param declaration - The WGSL code of the declaration.
-   * @param name - The identifier the declaration declares (a fn, struct, var,
-   *   const or alias name), if it declares one. Reported back to the caller
-   *   through `ResolutionResult.declarations`.
+   * The node that stands for `item` (see `ResolvedNode`), memoized per item and the slot values
+   * it read, with its effects replayed on every hit.
    */
-  addDeclaration(declaration: string, name?: string): void;
-  withResetIndentLevel<T>(callback: () => T): T;
+  resolve(item: unknown): ResolvedNode;
+
+  /** The type node of a schema. Reports the schema read. */
+  resolveType(schema: BaseData): wgsir.TypeNode;
 
   /**
-   * Reserves a bind group number, and returns a placeholder that will be replaced
-   * with a concrete number at the end of the resolution process.
+   * A JavaScript value as a generation value: a literal node for a number or a boolean, the
+   * declaration node for a resource, a node for a value with its own (a `.$` proxy), a box for
+   * anything else.
    */
-  allocateLayoutEntry(layout: TgpuBindGroupLayout): string;
+  valueOf(value: unknown): Value;
 
   /**
-   * Reserves a spot in the catch-all bind group, without the indirection of a bind-group.
-   * This means the resource is 'fixed', and cannot be swapped between code execution.
+   * An expression node for a value, constructing values known at generation time (vectors,
+   * matrices, structs, arrays) and resolving resources. Throws for a box that has no node.
    */
-  allocateFixedEntry(
-    layoutEntry: TgpuLayoutEntry,
-    resource: object,
-  ): {
-    group: string;
-    binding: number;
-  };
+  toNode(value: Value): wgsir.ExprNode;
 
-  withSlots<T>(pairs: SlotValuePair[], callback: () => T): T;
+  /** Effects of the current frame, including the original schemas for public reflection. */
+  readonly rootEffects: ProbeSets;
 
+  /** Records an effect of the item being generated. Replayed on every memo hit. */
   report<T>(probe: Probe<T>, payload: T): void;
 
   withProbeTransform<T, R>(probe: Probe<T>, transform: (payload: T) => T, callback: () => R): R;
 
-  withShaderStage<T>(stage: ShaderStage, callback: () => T): T;
-
-  pushMode(state: ExecState): void;
-  popMode(expected?: ExecMode): void;
+  withSlots<T>(pairs: SlotValuePair[], callback: () => T): T;
 
   /**
    * Unwraps all layers of slot/lazy indirection and returns the concrete value if available.
@@ -320,97 +270,19 @@ export interface ResolutionCtx {
    */
   unwrap<T>(eventual: Eventual<T>): T;
 
-  /**
-   * Returns the snippet representing `item`.
-   *
-   * @param item The value to resolve
-   * @param schema Additional information about the item's data type
-   */
-  resolve(item: unknown, schema?: BaseData | UnknownData): ResolvedSnippet;
+  /** Reads a slot's value. The value becomes part of the memo key of the items being generated. */
+  readSlot<T>(slot: TgpuSlot<T>): T;
 
-  /**
-   * Equivalent to `snip(ctx.resolve(snippet.value, snippet.dataType).value, snippet.dataType, snippet.origin, snippet.possibleSideEffects)`.
-   */
-  resolveSnippet(snippet: Snippet): ResolvedSnippet;
+  withShaderStage<T>(stage: ShaderStage, callback: () => T): T;
+  readonly shaderStage: ShaderStage | undefined;
 
-  resolveFunction(options: ResolveFunctionOptions): {
-    code: string;
-    returnType: BaseData;
-  };
+  pushMode(mode: ExecMode): void;
+  popMode(expected?: ExecMode): void;
 
-  withVaryingLocations<T>(locations: Record<string, number>, callback: () => T): T;
+  /** Runs `callback` with `scope` as the function being generated. */
+  withFnScope<T>(scope: FnScope, callback: () => T): T;
 
-  get varyingLocations(): Record<string, number> | undefined;
-
-  /**
-   * Temporarily renames the item.
-   * Useful for resolutions with slots,
-   * since functions with different slots should have different names,
-   * and all hold the same inner function that is being resolved multiple times.
-   * @param item the item to rename
-   * @param name the temporary name to assign to the item (if missing, just returns `callback()`)
-   */
-  withRenamed<T>(item: object, name: string | undefined, callback: () => T): T;
-
-  /**
-   * @param primer The basis for the unique identifier. Depending on the strategy, or
-   *               the names already taken, this may be modified to ensure uniqueness.
-   * @param scope The scope in which to generate the identifier. 'global' means
-   *              the identifier is meant to be unique across the entire program, while
-   *              'block' means it cannot shadow any existing identifiers visible from
-   *              within the current block. After the block is popped, any identifiers
-   *              defined within it are no longer visible.
-   * @returns an identifier that is unique within the given scope
-   */
-  makeUniqueIdentifier(primer: string | undefined, scope: 'global' | 'block'): string;
-
-  /**
-   * Registers the use of an immediate variable in the current resolution.
-   * At most one `var<immediate>` is allowed per resolution.
-   * @throws When a different immediate variable has already been registered.
-   */
-  registerImmediate(immediate: TgpuImmediateVar): void;
-
-  isIdentifierBanned(name: string): boolean;
-
-  /**
-   * @param name The name to check.
-   * @param scope The scope in which we want to place the identifier.
-   */
-  isIdentifierTaken(name: string, scope: 'global' | 'block'): boolean;
-
-  /**
-   * Makes sure the given identifier cannot be generated by {@link makeUniqueIdentifier}
-   * within the given scope.
-   * @param name The name to reserve
-   * @param scope See {@link makeUniqueIdentifier} for a description of the scope parameter.
-   */
-  reserveIdentifier(name: string, scope: 'global' | 'block'): void;
-
-  indent(): string;
-  dedent(): string;
-  /**
-   * Returns a version of `code` with one level of indentation less.
-   *
-   * @note If a line has no indentation, it will be kept as is, which
-   * can cause some lines to dedent and some to be left as they are.
-   */
-  getDedented(code: string): string;
-
-  pushBlockScope(): void;
-  popBlockScope(): void;
-  generateLog(op: SupportedLogOp, args: readonly Snippet[]): Snippet;
-  getById(id: string): Snippet | null;
-  defineVariable(id: string, snippet: Snippet): void;
-  setBlockExternals(externals: Record<string, Snippet>): void;
-  clearBlockExternals(): void;
-
-  /**
-   * Types that are used in `return` statements are
-   * reported using this function, and used to infer
-   * the return type of the owning function.
-   */
-  reportReturnType(dataType: BaseData): void;
+  generateLog(op: SupportedLogOp, args: readonly Value[]): Value;
 }
 
 /**
@@ -420,7 +292,7 @@ export interface ResolutionCtx {
  */
 export interface SelfResolvable {
   [$internal]: unknown;
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet;
+  [$resolve](ctx: ResolutionCtx): ResolvedNode;
   toString(): string;
 }
 
@@ -432,11 +304,16 @@ export interface WithGPUValue<T> {
   readonly [$gpuValueOf]: T;
 }
 
+/**
+ * A JavaScript object that stands for shader code it already has, e.g. the `.$` proxy of a
+ * buffer usage (`buffer.$.particles[0]`). Read while generating, so the getter can use
+ * `getResolutionCtx()`.
+ */
 export interface WithOwnSnippet {
-  readonly [$ownSnippet]: Snippet;
+  readonly [$ownSnippet]: Value;
 }
 
-export function getOwnSnippet(value: unknown): Snippet | undefined {
+export function getOwnSnippet(value: unknown): Value | undefined {
   return (value as WithOwnSnippet)?.[$ownSnippet];
 }
 
@@ -457,13 +334,16 @@ export function runtimeOnly(): ComptimeValue {
   return { comptime: false };
 }
 
-export type GPUCallableStrictSignature = {
-  argTypes: (BaseData | BaseData[])[];
-  returnType: BaseData;
-};
+export type GPUCallableStrictSignature = wgsir_typing.Signature;
 
-export interface GPUCallable<TArgs extends unknown[] = unknown[]> {
-  [$gpuCallable](ctx: ResolutionCtx, args: MapValueToSnippet<TArgs>): Snippet;
+/**
+ * Something generation can call: std functions, operators, schemas (constructors), TypeGPU
+ * functions. Std functions, operators and constructors go through the typed-call choke point
+ * (`core/function/callArguments.ts`), which chooses the overload, converts the arguments, folds
+ * on the CPU and builds the call node.
+ */
+export interface GPUCallable<_TArgs extends unknown[] = unknown[]> {
+  [$gpuCallable](ctx: ResolutionCtx, args: readonly Value[]): Value;
   [$gpuCallableStrictSignature]?: GPUCallableStrictSignature | undefined;
 }
 

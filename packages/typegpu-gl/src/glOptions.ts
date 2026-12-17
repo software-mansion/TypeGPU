@@ -1,28 +1,31 @@
-import { CrossShaderStageState, GlslGenerator } from './glslGenerator.ts';
+import { glslTarget } from './glsl/target.ts';
 
+/**
+ * Resolution options that generate GLSL ES 3.00: the module without its entry functions, which only
+ * a stage declares (see `dualGlOptions`).
+ */
 export function glOptions() {
+  return { unstable_target: glslTarget() };
+}
+
+/**
+ * Resolution options for generating a matching pair of GLSL vertex and fragment shaders. Each
+ * stage is flattened together with the other entry functions of the module, so that both agree on
+ * the names of what they share (uniforms, structs, varyings), and the declarations of a varying
+ * follow the vertex output that feeds it. Resolve both stages from the same items.
+ */
+export function dualGlOptions() {
   return {
-    unstable_shaderGenerator: new GlslGenerator('neutral', new CrossShaderStageState()),
+    vertex: { unstable_target: glslTarget('vertex') },
+    fragment: { unstable_target: glslTarget('fragment') },
   };
 }
 
 /**
- * Resolution options for generating a matching pair of GLSL vertex and fragment shaders.
- *
- * The vertex stage has to be resolved before the fragment stage, as the fragment inputs
- * reuse what the vertex stage decided about the varyings between them (e.g. their
- * interpolation qualifiers). A fragment stage resolved on its own derives them from its
- * own input schema instead.
+ * Options for `unstable_link` and `unstable_linker` that generate GLSL. A linker's requests share
+ * what GLSL decides per texture (its flip uniform, the sampler it's paired with) through the
+ * linker's flatten state.
  */
-export function dualGlOptions() {
-  const sharedState = new CrossShaderStageState();
-
-  return {
-    vertex: {
-      unstable_shaderGenerator: new GlslGenerator('vertex', sharedState),
-    },
-    fragment: {
-      unstable_shaderGenerator: new GlslGenerator('fragment', sharedState),
-    },
-  };
+export function glLinkOptions() {
+  return { unstable_target: glslTarget() };
 }

@@ -1,0 +1,315 @@
+import {
+  flattenLowered,
+  originalRecords,
+  trackCopies,
+  lowerEntryIo,
+  lowerRaw,
+  pairTextureSamplers,
+  removePointers,
+  wgsir as ir,
+  type FlattenedDeclaration,
+  type FlattenResult,
+  type FlattenState,
+  type IoVariable,
+  type PrintContext,
+  type SamplerPairs,
+  type Target,
+} from 'typegpu/~internal';
+import { flipOf, helperParts, lowerGlslBuiltins } from './lower.ts';
+import {
+  glslPrinter,
+  ioDeclaration,
+  locationOf,
+  type GlslModuleInfo,
+  type GlslStage,
+} from './printer.ts';
+
+/** Kept in the flatten state, so that a linker's requests share it and a failed one drops it */
+const PAIRS = Symbol('glslSamplerPairs');
+const vec4f: ir.VectorTypeNode = [ir.vec4Kind, ir.f32];
+
+function external(type: ir.TypeNode, name: string): ir.ExternalValueNode {
+  return [ir.externalValueKind, type, name];
+}
+
+function toUint(value: ir.ExprNode): ir.ExprNode {
+  return [ir.constructKind, ir.u32, [value]];
+}
+
+/** GLSL's variables for WGSL's builtin inputs and outputs */
+function builtin(name: string, stage: string, direction: 'in' | 'out'): ir.ExprNode {
+  switch (`${stage} ${direction} ${name}`) {
+    case 'vertex in vertex_index':
+      return toUint(external(ir.i32, 'gl_VertexID'));
+    case 'vertex in instance_index':
+      return toUint(external(ir.i32, 'gl_InstanceID'));
+    case 'vertex out position':
+      return external(vec4f, 'gl_Position');
+    case 'fragment in position':
+      return external(vec4f, 'gl_FragCoord');
+    case 'fragment in front_facing':
+      return external(ir.bool, 'gl_FrontFacing');
+    case 'fragment in sample_index':
+      return toUint(external(ir.i32, 'gl_SampleID'));
+    case 'fragment in sample_mask':
+      return toUint([
+        ir.indexKind,
+        ir.i32,
+        external([ir.arrayKind, ir.i32, 1], 'gl_SampleMaskIn'),
+        [ir.literalKind, ir.i32, 0],
+      ]);
+    case 'fragment out frag_depth':
+      return external(ir.f32, 'gl_FragDepth');
+  }
+  throw new Error(
+    `Unsupported builtin for ${stage} shader: ${name}${direction === 'out' ? ' (as an output)' : ''}`,
+  );
+}
+
+const ioHints = {
+  'vertex in': '_in_',
+  'vertex out': 'vary_',
+  'fragment in': 'vary_',
+} as Record<string, string> & { 'vertex in': string };
+
+/** What lowering a module for GLSL produced */
+export interface LoweredGlsl {
+  readonly module: ir.Module;
+  readonly info: GlslModuleInfo;
+  readonly pairs: SamplerPairs;
+  /**
+   * The declaration of `module` each lowered declaration was made from, for the ones the passes
+   * replaced (raw WGSL parsed into a declaration included)
+   */
+  readonly origins: ReadonlyMap<ir.RootNode, ir.RootNode>;
+}
+
+/**
+ * The passes, in order: raw WGSL parsed into nodes, entry-point inputs and outputs into
+ * variables, samplers paired with their textures, pointers removed (all shared with other targets),
+ * then the GLSL-only lowerings.
+ */
+export function lowerForGlsl(module: ir.Module, previousPairs?: SamplerPairs): LoweredGlsl {
+  const origins = new Map<ir.RootNode, ir.RootNode>();
+  const parsed = lowerRaw(module, undefined, origins);
+  const io = lowerEntryIo(parsed, {
+    builtin: (name, stage, direction) => builtin(name, stage, direction),
+    hint: (entryIo, stage, direction) => {
+      const name = entryIo.member ?? entryIo.param?.[2];
+      if (stage === 'fragment' && direction === 'out') {
+        return entryIo.member === undefined ? '_fragColor' : `vary_${name}`;
+      }
+      return name === undefined ? undefined : `${ioHints[`${stage} ${direction}`] ?? ''}${name}`;
+    },
+  });
+  const paired = pairTextureSamplers(io.module, previousPairs);
+  const direct = removePointers(paired.module);
+  const builtins = lowerGlslBuiltins(direct.module);
+  trackCopies(origins, io.copies);
+  trackCopies(origins, paired.copies);
+  trackCopies(origins, direct.copies);
+  trackCopies(origins, builtins.copies);
+  const lowered = builtins.module;
+  const rawNames = new Map(lowered.rawNames);
+  for (const parts of helperParts) rawNames.set(parts, new Set());
+  // The passes after `lowerEntryIo` copy the entry functions they change, so they're found again
+  const entries = new Map<ir.FnDecl, string>();
+  for (const root of lowered.roots) {
+    const stage = root[0] === ir.fnKind ? root[5].find(ir.isStageAttribute) : undefined;
+    if (stage !== undefined) {
+      entries.set(
+        root as ir.FnDecl,
+        stage === ir.vertex ? 'vertex' : stage === ir.fragment ? 'fragment' : 'compute',
+      );
+    }
+  }
+  return {
+    module: { ...lowered, rawNames },
+    info: { entries, io: io.variables, byReference: direct.byReference },
+    pairs: paired.pairs,
+    origins,
+  };
+}
+
+/** The declarations each stage needs: what its entry function reaches, and what no entry reaches */
+function stageDeclarations(
+  declarations: readonly FlattenedDeclaration[],
+  info: GlslModuleInfo,
+  stage: GlslStage,
+): FlattenedDeclaration[] {
+  const deps = new Map(declarations.map((d) => [d.node, d.deps]));
+  const reach = (from: ir.RootNode, into: Set<ir.RootNode>) => {
+    const stack = [from];
+    while (stack.length > 0) {
+      const node = stack.pop() as ir.RootNode;
+      if (into.has(node)) continue;
+      into.add(node);
+      stack.push(...(deps.get(node) ?? []));
+    }
+  };
+  const own = new Set<ir.RootNode>();
+  const others = new Set<ir.RootNode>();
+  for (const [fn, fnStage] of info.entries) {
+    reach(fn, fnStage === stage ? own : others);
+  }
+  return declarations.filter((d) => own.has(d.node) || !others.has(d.node));
+}
+
+/** Declarations joined like the shared flattener does, without directives (GLSL has none) */
+function join(declarations: readonly FlattenedDeclaration[]): string {
+  return declarations.map((d) => d.code).join('\n\n');
+}
+
+/** A program flattened once for both stages: same names in both, each stage with what it needs */
+export interface GlslProgram {
+  readonly vertex: string;
+  readonly fragment: string;
+  /** Names of the module-scope declarations of both stages */
+  readonly names: ReadonlyMap<ir.RootNode, string>;
+  /** Which sampler each texture is sampled with */
+  readonly pairs: SamplerPairs;
+  /** Whether a varying is flat (WebGL picks the provoking vertex differently than WebGPU) */
+  readonly hasFlatVaryings: boolean;
+  /** The vertex attributes, by the key of the vertex function's input they feed */
+  readonly vertexInputs: ReadonlyMap<string, VertexInput>;
+}
+
+export interface VertexInput {
+  readonly name: string;
+  readonly location: number;
+  readonly type: ir.TypeNode;
+}
+
+function flattenProgram(module: ir.Module, state: FlattenState) {
+  const previous = state.getData(PAIRS) as SamplerPairs | undefined;
+  const lowered = lowerForGlsl(module, previous);
+  const result = flattenLowered(glslPrinter(lowered.info), lowered.module, state, lowered.origins);
+  // Only after the flattening committed: a request that throws records nothing
+  if (lowered.pairs !== previous) {
+    state.setData(PAIRS, lowered.pairs);
+  }
+  return { lowered, result };
+}
+
+/**
+ * One stage's declarations, with the declarations of its input and output variables printed for
+ * that stage (a varying is `out` in one and `in` in the other).
+ */
+function stageResult(
+  declarations: readonly FlattenedDeclaration[],
+  info: GlslModuleInfo,
+  stage: GlslStage,
+  module: ir.Module,
+): FlattenResult {
+  const selected = stageDeclarations(declarations, info, stage).map((d): FlattenedDeclaration => {
+    const variable = info.io.get(d.node as ir.GlobalVarDecl);
+    if (variable && d.name !== undefined) {
+      return { ...d, code: ioDeclaration(variable, d.name, stage, typeContext(module, d.node)) };
+    }
+    // The printer declares the entry function as `main`
+    return info.entries.has(d.node as ir.FnDecl) ? { ...d, name: 'main' } : d;
+  });
+  return { code: join(selected), directives: [], declarations: selected };
+}
+
+/** IO variables are scalars and vectors, so spelling their type needs no names */
+function typeContext(module: ir.Module, decl: ir.RootNode): PrintContext {
+  return {
+    module,
+    decl,
+    name: () => {
+      throw new Error('Internal error: an input or output variable of a struct type');
+    },
+    bindingIndex: () => 0,
+  };
+}
+
+function isVarying(variable: IoVariable): boolean {
+  return variable.output === 'vertex' || variable.input === 'fragment';
+}
+
+export function createGlslProgram(module: ir.Module, state: FlattenState): GlslProgram {
+  const { lowered, result } = flattenProgram(module, state);
+  const names = new Map<ir.RootNode, string>();
+  for (const d of result.declarations) {
+    if (d.name !== undefined) names.set(d.node, d.name);
+  }
+  let hasFlatVaryings = false;
+  const vertexInputs = new Map<string, VertexInput>();
+  for (const [node, variable] of lowered.info.io) {
+    const location = locationOf(variable);
+    const name = names.get(node);
+    const hint = node[2];
+    if (variable.input === 'vertex' && location !== undefined && name && hint) {
+      // Hinted `_in_<key>` in `lowerForGlsl`
+      const key = hint.slice(ioHints['vertex in'].length);
+      vertexInputs.set(key, { name, location, type: variable.type });
+    }
+    if (
+      isVarying(variable) &&
+      variable.attributes.some(
+        (a) => typeof a === 'object' && a[0] === ir.interpolateKind && a[1] === 'flat',
+      )
+    ) {
+      hasFlatVaryings = true;
+    }
+  }
+  return {
+    vertex: stageResult(result.declarations, lowered.info, 'vertex', lowered.module).code,
+    fragment: stageResult(result.declarations, lowered.info, 'fragment', lowered.module).code,
+    names,
+    pairs: lowered.pairs,
+    hasFlatVaryings,
+    vertexInputs,
+  };
+}
+
+/**
+ * **NOTE: This is an unstable API and may change in the future.**
+ *
+ * A GLSL ES 3.00 target. Without a stage, it prints the module without its entry functions (and
+ * their inputs and outputs), since only a stage declares one, as `main`. With a stage, it
+ * flattens every entry function of the module at once, so that both stages agree on names, and
+ * prints what that stage needs.
+ */
+export function glslTarget(stage?: GlslStage): Target {
+  return {
+    languageKey: 'glsl',
+    flatten(module, state) {
+      const { lowered, result } = flattenProgram(module, state);
+      if (stage === undefined) {
+        // No stage is emitted, so neither are entry functions and their inputs and outputs
+        const { entries, io } = lowered.info;
+        const declarations = result.declarations.filter(
+          (d) => !entries.has(d.node as ir.FnDecl) && !io.has(d.node as ir.GlobalVarDecl),
+        );
+        return originalRecords(
+          { code: join(declarations), directives: [], declarations },
+          lowered.origins,
+        );
+      }
+      return originalRecords(
+        stageResult(result.declarations, lowered.info, stage, lowered.module),
+        lowered.origins,
+      );
+    },
+  };
+}
+
+/** A target that keeps the program of its last flattening, for the WebGL root */
+export function glslProgramTarget(): Target & { readonly program: GlslProgram } {
+  let program: GlslProgram | undefined;
+  return {
+    languageKey: 'glsl',
+    flatten(module, state) {
+      program = createGlslProgram(module, state);
+      return { code: program.vertex, directives: [], declarations: [] };
+    },
+    get program() {
+      if (!program) throw new Error('Internal error: no GLSL program was flattened');
+      return program;
+    },
+  };
+}
+
+export { flipOf };

@@ -1,11 +1,14 @@
 import type { AnyData } from '../../data/dataTypes.ts';
-import { type Origin, snip } from '../../data/snippet.ts';
+import { getResolutionCtx } from '../../execMode.ts';
+import { bindRawLocals, rawExpression } from '../../tgsl/gen/raw.ts';
+import type { RawExprNode } from '../../wgsir/index.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
 import type { InferGPU } from '../../shared/repr.ts';
 import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
-import { type ExternalMap, replaceExternalsInWgsl } from '../resolve/externals.ts';
+import { rawSnippet } from '../resolve/rawSource.ts';
+import { type ExternalMap } from '../resolve/externals.ts';
 
 // ----------
 // Public API
@@ -27,10 +30,16 @@ export interface TgpuRawCodeSnippet<TDataType extends BaseData> {
 // the values literally exist in the function we're writing.
 //
 // '*-immutable-def' were excluded because they're a special origin reserved for tgpu.const values.
-export type RawCodeSnippetOrigin = Exclude<
-  Origin,
-  'function' | 'local-def' | 'argument' | 'constant-immutable-def' | 'runtime-immutable-def'
->;
+export type RawCodeSnippetOrigin =
+  | 'uniform'
+  | 'readonly'
+  | 'mutable'
+  | 'workgroup'
+  | 'private'
+  | 'handle'
+  | 'immediate'
+  | 'runtime'
+  | 'constant';
 
 /**
  * An advanced API that creates a typed shader expression which
@@ -92,6 +101,10 @@ class TgpuRawCodeSnippetImpl<TDataType extends BaseData> implements TgpuRawCodeS
   #expression: string;
   #externals: ExternalMap | undefined;
 
+  [rawSnippet]() {
+    return { source: this.#expression, externals: this.#externals ?? {} };
+  }
+
   // prototype properties
   declare [$internal]: true;
   declare readonly [$gpuValueOf]: InferGPU<TDataType>;
@@ -106,19 +119,23 @@ class TgpuRawCodeSnippetImpl<TDataType extends BaseData> implements TgpuRawCodeS
           return `raw(${String(this.dataType)}): "${this.#expression}"`;
         },
         resolve(ctx) {
-          const replacedExpression = replaceExternalsInWgsl(
+          return rawExpression(
             ctx,
-            this.#externals ?? {},
             this.#expression,
+            this.#externals ?? {},
+            this.dataType,
+            this.origin,
           );
-
-          return snip(replacedExpression, this.dataType, this.origin, this.possibleSideEffects);
         },
       }),
       {
         codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(trackingProxy, this.dataType, this.origin, this.possibleSideEffects);
+          getBaseSnippet() {
+            const ctx = getResolutionCtx();
+            if (!ctx) throw new Error('Raw code snippets can only be used on the GPU.');
+            const node = bindRawLocals(ctx, ctx.resolve(this) as RawExprNode);
+            ctx.fn?.setOrigin(node, this.origin);
+            return node;
           },
         },
         normalMode: {

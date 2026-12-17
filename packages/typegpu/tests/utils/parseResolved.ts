@@ -1,77 +1,123 @@
-import type * as tinyest from 'tinyest';
 import { NodeTypeCatalog as NODE } from 'tinyest';
-import { type Assertion, expect } from 'vitest';
-import { tgpu, d, type TgpuFn } from 'typegpu';
-import {
-  type Snippet,
-  UnknownData,
-  type Origin,
-  WgslGenerator,
-  type FunctionDefinitionOptions,
-} from 'typegpu/~internal';
+import { expect } from 'vitest';
+import { tgpu, type TgpuFn } from 'typegpu';
+import type { Origin } from '../../src/data/snippet.ts';
+import { getFunctionMetadata } from '../../src/shared/meta.ts';
+import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../../src/shared/symbols.ts';
+import { convertNode } from '../../src/core/function/callArguments.ts';
+import { isCopy } from '../../src/tgsl/gen/copy.ts';
+import { originOf } from '../../src/tgsl/gen/facts.ts';
+import { undefinedBox, type Value } from '../../src/tgsl/gen/value.ts';
+import * as ir from '../../src/wgsir/index.ts';
+import type { ResolutionCtx } from '../../src/types.ts';
 
-class ExtractingGenerator extends WgslGenerator {
-  #fnDepth: number;
-
-  returnedSnippet: Snippet | undefined;
-
-  constructor() {
-    super();
-    this.#fnDepth = 0;
-  }
-
-  public functionDefinition(options: FunctionDefinitionOptions): string {
-    this.#fnDepth++;
-    try {
-      return super.functionDefinition(options);
-    } finally {
-      this.#fnDepth--;
-    }
-  }
-
-  public _return(statement: tinyest.Return): string {
-    if (this.#fnDepth === 1) {
-      if (this.returnedSnippet) {
-        throw new Error('Cannot inspect multiple return values');
-      }
-      if (statement[1] === undefined) {
-        throw new Error('Cannot inspect if nothing is returned');
-      }
-      const expectedReturnType = this.ctx.topFunctionReturnType;
-      this.returnedSnippet = expectedReturnType
-        ? this._expressionWithTypeConversion(statement[1], expectedReturnType)
-        : this._expression(statement[1]);
-      return super._return([NODE.return]);
-    }
-
-    // Proceed as usual
-    return super._return(statement);
-  }
+interface Inspected {
+  readonly value: ir.ExprNode;
+  readonly origin: Origin;
+  readonly sideEffects: boolean;
 }
 
-export function extractSnippetFromFn(cb: TgpuFn | (() => unknown)): Snippet {
-  const generator = new ExtractingGenerator();
+type Fn = TgpuFn | (() => unknown);
 
-  tgpu.resolve([cb], { unstable_shaderGenerator: generator });
+const inspectName = '__inspectReturn__';
 
-  if (!generator.returnedSnippet) {
+/**
+ * Generates `cb` with each `return <expr>` of its own body (not of the functions it calls)
+ * replaced by `return;`, and hands back `<expr>` as generated: converted to the shell's return
+ * type when there is one, with the origin it had in the function. The return rules don't apply,
+ * so expressions that can't be returned (references, textures) can be inspected too.
+ */
+function inspectReturn(cb: Fn): Inspected {
+  const internal = (cb as { [$internal]?: { implementation?: unknown; inner?: unknown } })[
+    $internal
+  ];
+  const impl = (internal?.implementation ?? internal?.inner ?? cb) as object;
+  const meta = getFunctionMetadata(impl);
+  if (!meta) {
+    throw new Error('The inspected function has no metadata');
+  }
+  const shellReturn = (cb as { shell?: { returnType?: unknown } }).shell?.returnType;
+  const returnType = shellReturn === undefined ? undefined : ir.nodeOf(shellReturn);
+
+  let result: Inspected | undefined;
+  const inspector = {
+    [$gpuCallable](ctx: ResolutionCtx, [arg]: readonly Value[]): Value {
+      if (result) {
+        throw new Error('Cannot inspect multiple return values');
+      }
+      const copied = isCopy(arg as Value);
+      let value = ctx.toNode(arg as Value);
+      if (returnType !== undefined && returnType !== ir.voidType) {
+        value = convertNode(ctx, value, returnType);
+      }
+      result = {
+        value,
+        origin: copied ? 'runtime' : originOf(ctx.fn, value),
+        sideEffects: ctx.gen.mayHaveSideEffects(value),
+      };
+      return undefinedBox;
+    },
+    [$gpuCallableStrictSignature]:
+      returnType === undefined ? undefined : { argTypes: [returnType], returnType: ir.voidType },
+  };
+
+  const patched: unknown[][] = [];
+  const visit = (node: unknown) => {
+    if (!Array.isArray(node)) {
+      if (typeof node === 'object' && node !== null) {
+        Object.values(node).forEach(visit);
+      }
+      return;
+    }
+    if (node[0] === NODE.return && node.length === 2 && node[1] !== undefined) {
+      patched.push(node);
+    }
+    node.forEach(visit);
+  };
+  visit(meta.ast.body);
+  if (patched.length === 0) {
     throw new Error('Something must be returned to be inspected');
   }
 
-  return generator.returnedSnippet;
+  const externals = meta.externals;
+  const originals = patched.map((node) => node[1]);
+  for (const node of patched) {
+    node[1] = [NODE.call, inspectName, [node[1]]];
+  }
+  meta.externals = () => ({ ...externals(), [inspectName]: inspector });
+  try {
+    tgpu.resolve([cb]);
+  } finally {
+    meta.externals = externals;
+    patched.forEach((node, i) => {
+      node[1] = originals[i];
+    });
+  }
+  if (!result) {
+    throw new Error('Something must be returned to be inspected');
+  }
+  return result;
 }
 
-export function expectSnippetOf(
-  cb: () => unknown,
-): Assertion<[unknown, d.BaseData | UnknownData, Origin]> {
-  const snippet = extractSnippetFromFn(cb);
-  return expect([snippet.value, snippet.dataType, snippet.origin]);
+/** Inspect only the requested function, never returns in its dependencies. */
+export function returnedExpression(cb: Fn): ir.ExprNode {
+  return inspectReturn(cb).value;
 }
 
-export function expectDataTypeOf(cb: () => unknown): Assertion<d.BaseData | UnknownData> {
-  return expect<d.BaseData | UnknownData>(extractSnippetFromFn(cb).dataType);
+export function extractSnippetFromFn(cb: Fn) {
+  const { value, origin } = inspectReturn(cb);
+  return { value, dataType: value[1], origin };
 }
 
-export function expectSideEffects(cb: () => unknown): Assertion<boolean> {
-  return expect<boolean>(extractSnippetFromFn(cb).possibleSideEffects);
+export function expectSnippetOf(cb: () => unknown) {
+  const { value, dataType, origin } = extractSnippetFromFn(cb);
+  return expect([value, dataType, origin]);
+}
+
+export function expectDataTypeOf(cb: () => unknown) {
+  return expect(returnedExpression(cb)[1]);
+}
+
+export function expectSideEffects(cb: () => unknown) {
+  return expect(inspectReturn(cb).sideEffects);
 }

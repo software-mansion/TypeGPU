@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest';
 import { tgpu, d } from 'typegpu';
-import { CAPTURE, captureSnippets, it } from 'typegpu-testing-utility';
+import { CAPTURE, captureOrigins, it } from 'typegpu-testing-utility';
 
 describe(`switch statement in 'use gpu' functions`, () => {
   it('allows switch statements', () => {
@@ -24,14 +24,14 @@ describe(`switch statement in 'use gpu' functions`, () => {
       "fn fn_1() {
         var a = 0;
         const value = 1;
-        switch value {
+        switch (value) {
           case 1i: {
             a = 1i;
           }
           case 2i: {
             a = 2i;
           }
-          case default: {
+          default: {
             a = 3i;
           }
         }
@@ -54,14 +54,12 @@ describe(`switch statement in 'use gpu' functions`, () => {
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() {
         let value = 1u;
-        switch value {
+        switch (value) {
           case 1u: {
             var temp = 3;
             temp += 1i;
           }
-          case default: {
-
-          }
+          default: {}
         }
       }"
     `);
@@ -83,13 +81,11 @@ describe(`switch statement in 'use gpu' functions`, () => {
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() -> i32 {
         let value = 1u;
-        switch value {
+        switch (value) {
           case 1u: {
             let temp = 2;
           }
-          case default: {
-
-          }
+          default: {}
         }
         return 1;
       }"
@@ -117,14 +113,14 @@ describe(`switch statement in 'use gpu' functions`, () => {
       "fn fn_1() {
         var a = 0;
         const value = 1i;
-        switch value {
+        switch (value) {
           case -1i: {
             a = 1i;
           }
           case 2i: {
             a = 2i;
           }
-          case default: {
+          default: {
             a = 3i;
           }
         }
@@ -154,7 +150,7 @@ describe(`switch statement in 'use gpu' functions`, () => {
       "fn fn_1() {
         var a = 0;
         const value = 1u;
-        switch value {
+        switch (value) {
           case 1u: {
             a = 1i;
           }
@@ -164,9 +160,7 @@ describe(`switch statement in 'use gpu' functions`, () => {
           case 3u: {
             a = 3i;
           }
-          case default: {
-
-          }
+          default: {}
         }
       }"
     `);
@@ -186,13 +180,9 @@ describe(`switch statement in 'use gpu' functions`, () => {
     expect(tgpu.resolve([tgpu.fn(fn).with(mySlot, 3)])).toMatchInlineSnapshot(`
       "fn fn_1() {
         const value = 1;
-        switch value {
-          case 3i, 4i: {
-
-          }
-          case default: {
-
-          }
+        switch (value) {
+          case 3i, 4i: {}
+          default: {}
         }
       }"
     `);
@@ -211,17 +201,13 @@ describe(`switch statement in 'use gpu' functions`, () => {
     };
 
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-      "const one: i32 = 1i;
+      "const one = 1i;
 
       fn fn_1() {
         const value = 1i;
-        switch value {
-          case one, 2i: {
-
-          }
-          case default: {
-
-          }
+        switch (value) {
+          case one, 2i: {}
+          default: {}
         }
       }"
     `);
@@ -241,11 +227,11 @@ describe(`switch statement in 'use gpu' functions`, () => {
 
     expect(code).toMatchInlineSnapshot(`
       "fn fn_1() {
-        array<i32, 1>()[0i];
+        _ = array<i32, 1>()[0];
       }"
     `);
     expect(code).toContain('array');
-    expect(captureSnippets(fn)[0]?.origin).toBe('constant');
+    expect(captureOrigins(fn)[0]).toBe('constant');
   });
 
   it('allows non-comptime const tests', () => {
@@ -256,19 +242,19 @@ describe(`switch statement in 'use gpu' functions`, () => {
         case d.arrayOf(d.i32, 1)()[0]:
           return 1;
       }
+      return -1;
     };
 
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() -> i32 {
         const value = 1i;
-        switch value {
-          case array<i32, 1>()[0i]: {
+        switch (value) {
+          case array<i32, 1>()[0]: {
             return 1;
           }
-          case default: {
-
-          }
+          default: {}
         }
+        return -1;
       }"
     `);
   });
@@ -289,16 +275,10 @@ describe(`switch statement in 'use gpu' functions`, () => {
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() {
         const value = 1;
-        switch value {
-          case 1i: {
-
-          }
-          case 2i: {
-
-          }
-          case default: {
-
-          }
+        switch (value) {
+          case 1i: {}
+          case 2i: {}
+          default: {}
         }
       }"
     `);
@@ -315,25 +295,42 @@ describe(`switch statement in 'use gpu' functions`, () => {
           return 1;
         default:
       }
+      return -1;
     };
 
-    // TODO(#2917): this is invalid code, not all paths return
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() -> i32 {
         const value = 1;
-        switch value {
+        switch (value) {
           case 1i: {
             return 0;
           }
           case 2i: {
             return 1;
           }
-          case default: {
-
-          }
+          default: {}
         }
+        return -1;
       }"
     `);
+  });
+
+  it('rejects a value return when the default path returns nothing', () => {
+    const fn = () => {
+      'use gpu';
+      const value: number = 1;
+      switch (value) {
+        case 1:
+          return 0;
+        case 2:
+          return 1;
+        default:
+      }
+    };
+
+    expect(() => tgpu.resolve([fn])).toThrow(
+      'Expected function to have a single return type, got [abstractInt, void]',
+    );
   });
 
   it('allows continue', () => {
@@ -353,12 +350,12 @@ describe(`switch statement in 'use gpu' functions`, () => {
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() {
         var total = 0;
-        for (var i = 0; (i < 10i); i++) {
-          switch i {
+        for (var i = 0; i < 10i; i++) {
+          switch (i) {
             case 7i: {
               continue;
             }
-            case default: {
+            default: {
               total += i;
             }
           }
@@ -393,8 +390,8 @@ describe(`switch statement in 'use gpu' functions`, () => {
       "fn fn_1() -> i32 {
         var a = 0;
         const value = 1;
-        switch value {
-          case default: {
+        switch (value) {
+          default: {
             a = 3i;
           }
           case 1i: {
@@ -426,16 +423,14 @@ describe(`switch statement in 'use gpu' functions`, () => {
     expect(code).toMatchInlineSnapshot(`
       "fn fn_1() -> i32 {
         let value = 1;
-        switch value {
+        switch (value) {
           case 1i: {
             return 1;
           }
           case 2i: {
             return 2;
           }
-          case default: {
-
-          }
+          default: {}
         }
         return 3;
       }"
@@ -459,11 +454,11 @@ describe(`switch statement in 'use gpu' functions`, () => {
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() -> i32 {
         const value = 1;
-        switch value {
+        switch (value) {
           case 1i, 2i: {
             return 0;
           }
-          case default: {
+          default: {
             return 1;
           }
         }
@@ -487,7 +482,7 @@ describe(`switch statement in 'use gpu' functions`, () => {
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() -> i32 {
         const value = 1;
-        switch value {
+        switch (value) {
           case 1i: {
             return 0;
           }
@@ -522,19 +517,14 @@ describe(`switch statement in 'use gpu' functions`, () => {
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() -> i32 {
         var value = 1;
-        switch value {
+        switch (value) {
           case 1i: {
             value = -1i;
-            break;
-            value = 1i;
           }
           case 2i: {
             value = -2i;
-            break;
           }
-          case default: {
-
-          }
+          default: {}
         }
         return value;
       }"
@@ -552,10 +542,8 @@ describe(`switch statement in 'use gpu' functions`, () => {
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() {
         const value = 1;
-        switch value {
-          case default: {
-
-          }
+        switch (value) {
+          default: {}
         }
       }"
     `);
@@ -574,26 +562,24 @@ describe(`switch statement in 'use gpu' functions`, () => {
           }
         }
       }
+      return -1;
     };
 
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() -> i32 {
         const value = 1;
-        switch value {
+        switch (value) {
           case 1i: {
             switch (value + 1i) {
               case 2i: {
                 return 3;
               }
-              case default: {
-
-              }
+              default: {}
             }
           }
-          case default: {
-
-          }
+          default: {}
         }
+        return -1;
       }"
     `);
   });
@@ -814,7 +800,6 @@ describe(`switch statement in 'use gpu' functions`, () => {
           {
             return 1;
           }
-          return -1;
         }"
       `);
     });
@@ -864,10 +849,10 @@ describe(`switch statement in 'use gpu' functions`, () => {
       expect(code).toMatchInlineSnapshot(`
         "fn fn_1() {
           var a = 1;
-          switch 0u {
-            case default: {
-              if ((a < 10i)) {
-                if ((a > -10i)) {
+          switch (0u) {
+            default: {
+              if (a < 10i) {
+                if (a > -10i) {
                   break;
                 }
               }
@@ -920,7 +905,6 @@ describe(`switch statement in 'use gpu' functions`, () => {
           {
             return 2.5;
           }
-          return -1;
         }"
       `);
     });
@@ -946,7 +930,6 @@ describe(`switch statement in 'use gpu' functions`, () => {
           {
             return 2.5;
           }
-          return -1;
         }"
       `);
     });
@@ -982,23 +965,23 @@ describe(`switch statement in 'use gpu' functions`, () => {
           case myConst.$:
             return 1;
         }
+        return -1;
       };
 
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-        "const myConst: i32 = 1i;
+        "const myConst = 1i;
 
         fn fn_1() -> i32 {
-          switch 2i {
+          switch (2i) {
             case 0i: {
               return 0;
             }
             case myConst: {
               return 1;
             }
-            case default: {
-
-            }
+            default: {}
           }
+          return -1;
         }"
       `);
     });
@@ -1174,19 +1157,19 @@ describe(`switch statement in 'use gpu' functions`, () => {
       expect(code).toMatchInlineSnapshot(`
         "fn fn_1(value: vec2f) -> vec2f {
           {
-            return (value + vec2f(1, 0));
+            return value + vec2f(1, 0);
           }
         }
 
         fn fn_2(value: vec3f) -> vec3f {
           {
-            return (value + vec3f(1, 0, 0));
+            return value + vec3f(1, 0, 0);
           }
         }
 
         fn fn_3(value: vec4f) -> vec4f {
           {
-            return (value + vec4f(1, 0, 0, 0));
+            return value + vec4f(1, 0, 0, 0);
           }
         }
 
@@ -1267,7 +1250,7 @@ describe(`switch statement in 'use gpu' functions`, () => {
         "fn fn_1() -> i32 {
           const a = 3;
           {
-            if ((a < 3i)) {
+            if (a < 3i) {
               return 3;
             }
             return a;
@@ -1305,10 +1288,9 @@ describe(`switch statement in 'use gpu' functions`, () => {
         "fn fn_1() -> i32 {
           const a = 3;
           {
-            if ((a < 3i)) {
+            if (a < 3i) {
               return 3;
-            }
-            else {
+            } else {
               return a;
             }
           }
@@ -1327,26 +1309,89 @@ describe(`switch statement in 'use gpu' functions`, () => {
           case myConst.$:
             return 0;
         }
+        return -1;
       };
 
       const code = tgpu.resolve([fn]);
 
       expect(code).toMatchInlineSnapshot(`
-        "const myConst: i32 = 1i;
+        "const myConst = 1i;
 
         fn fn_1() -> i32 {
           const a = 3;
-          switch 2i {
+          switch (2i) {
             case myConst: {
               return 0;
             }
-            case default: {
+            default: {}
+          }
+          return -1;
+        }"
+      `);
+      expect(code).toContain('switch');
+    });
 
+    it('does not strip when raw code in the remaining case may break', () => {
+      const stop = tgpu['~unstable'].rawCodeSnippet('break', d.Void);
+      const state = tgpu.privateVar(d.u32);
+      const f = tgpu.fn([d.bool])((cond) => {
+        'use gpu';
+        switch (1) {
+          case 1:
+            if (cond) {
+              stop.$;
+            }
+            state.$++;
+            break;
+        }
+      });
+
+      expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
+        "var<private> state: u32;
+
+        fn f(cond: bool) {
+          switch (0u) {
+            default: {
+              if (cond) {
+                break;
+              }
+              state++;
             }
           }
         }"
       `);
-      expect(code).toContain('switch');
+    });
+
+    it('does not strip when a snippet used by raw code in the remaining case may break', () => {
+      const stop = tgpu['~unstable'].rawCodeSnippet('break', d.Void);
+      const nested = tgpu['~unstable'].rawCodeSnippet('stmt', d.Void).$uses({ stmt: stop });
+      const state = tgpu.privateVar(d.u32);
+      const f = tgpu.fn([d.bool])((cond) => {
+        'use gpu';
+        switch (1) {
+          case 1:
+            if (cond) {
+              nested.$;
+            }
+            state.$++;
+            break;
+        }
+      });
+
+      expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
+        "var<private> state: u32;
+
+        fn f(cond: bool) {
+          switch (0u) {
+            default: {
+              if (cond) {
+                break;
+              }
+              state++;
+            }
+          }
+        }"
+      `);
     });
 
     it('does not strip when discriminant has side effects', () => {
@@ -1372,8 +1417,8 @@ describe(`switch statement in 'use gpu' functions`, () => {
 
         fn fn_1() -> i32 {
           const a = 3;
-          switch helper() {
-            case default: {
+          switch (helper()) {
+            default: {
               return 0;
             }
           }
@@ -1408,8 +1453,8 @@ describe(`switch statement in 'use gpu' functions`, () => {
             n += a;
           }
           {
-            const a = 6;
-            n += a;
+            const a_1 = 6;
+            n += a_1;
           }
         }"
       `);

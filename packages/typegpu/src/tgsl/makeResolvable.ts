@@ -1,6 +1,5 @@
-import { type ResolvedSnippet } from '../data/snippet.ts';
 import { $internal, $resolve, isMarkedInternal } from '../shared/symbols.ts';
-import type { ResolutionCtx, SelfResolvable } from '../types.ts';
+import type { ResolutionCtx, ResolvedNode, SelfResolvable } from '../types.ts';
 
 /**
  * WARNING: This is an API that touches a lot of internals, and is not stable
@@ -32,7 +31,7 @@ export function makeResolvable<T extends object>(
   });
 
   Object.defineProperty(value, $resolve, {
-    value(ctx: ResolutionCtx): ResolvedSnippet {
+    value(ctx: ResolutionCtx): ResolvedNode {
       return options.resolve.apply(this, [ctx]);
     },
   });
@@ -42,7 +41,7 @@ export function makeResolvable<T extends object>(
 
 export namespace makeResolvable {
   export interface Options<T> {
-    resolve(this: T, ctx: ResolutionCtx): ResolvedSnippet;
+    resolve(this: T, ctx: ResolutionCtx): ResolvedNode;
     asString(this: T): string;
   }
 

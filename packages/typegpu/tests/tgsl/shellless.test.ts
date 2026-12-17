@@ -8,8 +8,24 @@ import {
   type TgpuSlot,
   type TgpuTextureView,
   type TgpuUniform,
+  unstable_linker,
 } from 'typegpu';
-import { CAPTURE, captureSnippets, it, simplifyType } from 'typegpu-testing-utility';
+import { CAPTURE, captureOrigins, captureSnippets, it } from 'typegpu-testing-utility';
+import type * as ir from '../../src/wgsir/index.ts';
+import { describeValue } from '../../src/tgsl/gen/describe.ts';
+import { typeName } from '../../src/tgsl/gen/typeName.ts';
+import { mayHaveSideEffects } from '../../src/tgsl/gen/sideEffects.ts';
+
+/** What a v1 snippet carried, read from the captured IR nodes */
+function captureFacts(fn: () => unknown) {
+  const origins = captureOrigins(fn);
+  return (captureSnippets(fn) as ir.ExprNode[]).map((node, i) => ({
+    dataType: typeName(node[1]),
+    origin: origins[i],
+    possibleSideEffects: mayHaveSideEffects(node),
+    value: describeValue(node),
+  }));
+}
 
 describe('shellless', () => {
   it('is callable from shelled function', () => {
@@ -36,7 +52,7 @@ describe('shellless', () => {
       }
 
       fn foo() -> f32 {
-        return (dot2(vec2f(1, 2)) + dot2(vec2f(3, 4)));
+        return dot2(vec2f(1, 2)) + dot2(vec2f(3, 4));
       }
 
       fn main() -> f32 {
@@ -66,7 +82,7 @@ describe('shellless', () => {
       }
 
       fn foo() -> f32 {
-        return (dot2(vec2f(1, 2)) + dot2_1(vec3f(3, 4, 5)));
+        return dot2(vec2f(1, 2)) + dot2_1(vec3f(3, 4, 5));
       }"
     `);
   });
@@ -93,13 +109,13 @@ describe('shellless', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn someFn(a: i32, b: i32) -> f32 {
-        if ((a > b)) {
+        if (a > b) {
           return 12.2;
         }
-        if ((b > a)) {
+        if (b > a) {
           return 2.2;
         }
-        return 1;
+        return 1f;
       }
 
       fn main() -> f32 {
@@ -214,7 +230,7 @@ describe('shellless', () => {
 
       fn main() {
         var pos = vec3f();
-        advance((&pos), vec3f(1, 2, 3));
+        advance(&pos, vec3f(1, 2, 3));
       }"
     `);
   });
@@ -236,13 +252,13 @@ describe('shellless', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn sumComponents(vec: ptr<private, vec3f>) -> f32 {
-        return (((*vec).x + (*vec).y) + (*vec).z);
+        return (*vec).x + (*vec).y + (*vec).z;
       }
 
       var<private> foo: vec3f;
 
       fn main() {
-        sumComponents((&foo));
+        sumComponents(&foo);
       }"
     `);
   });
@@ -264,13 +280,13 @@ describe('shellless', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn sumComponents(vec: ptr<uniform, vec3f>) -> f32 {
-        return (((*vec).x + (*vec).y) + (*vec).z);
+        return (*vec).x + (*vec).y + (*vec).z;
       }
 
       @group(0) @binding(0) var<uniform> posUniform: vec3f;
 
       fn main() {
-        sumComponents((&posUniform));
+        sumComponents(&posUniform);
       }"
     `);
   });
@@ -328,7 +344,7 @@ describe('shellless', () => {
     `);
   });
 
-  it('should cache shellless implementations in namespace', () => {
+  it('should cache shellless implementations across the requests of a linker', () => {
     const foo = () => {
       'use gpu';
       return 4.1;
@@ -339,17 +355,21 @@ describe('shellless', () => {
       return 4.2 * foo();
     };
 
-    const names = tgpu['~unstable'].namespace({ names: 'strict' });
+    const linker = unstable_linker({ names: 'strict' });
+    const first = linker.describe([foo]);
+    const second = linker.describe([bar]);
 
-    expect(tgpu.resolve([foo], { names })).toMatchInlineSnapshot(`
+    expect(first.entry?.code).toMatchInlineSnapshot(`
       "fn foo() -> f32 {
         return 4.1;
       }"
     `);
 
-    expect(tgpu.resolve([bar], { names })).toMatchInlineSnapshot(`
+    // foo was named by the first request
+    expect(second.fresh).toEqual([second.entry]);
+    expect(second.entry?.code).toMatchInlineSnapshot(`
       "fn bar() -> f32 {
-        return (4.2f * foo());
+        return 4.2f * foo();
       }"
     `);
   });
@@ -553,15 +573,15 @@ describe('shellless', () => {
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn scale(v: vec2f) -> vec2f {
         const factor = 2;
-        return (v * f32(factor));
+        return v * f32(factor);
       }
 
       fn scale_1(v: vec2f, factor: f32) -> vec2f {
-        return (v * factor);
+        return v * factor;
       }
 
       fn foo() -> vec2f {
-        return (scale(vec2f(1, 2)) + scale_1(vec2f(3, 4), 0.5f));
+        return scale(vec2f(1, 2)) + scale_1(vec2f(3, 4), 0.5f);
       }"
     `);
   });
@@ -597,7 +617,7 @@ describe('shellless', () => {
       }
 
       fn foo() -> f32 {
-        return (interpolate(1.5f) + interpolate_1(2.5f, true));
+        return interpolate(1.5f) + interpolate_1(2.5f, true);
       }"
     `);
   });
@@ -632,11 +652,11 @@ describe('shellless', () => {
 
       fn offset(x: i32) -> i32 {
         const base = 10;
-        return (base + x);
+        return base + x;
       }
 
       fn foo() -> f32 {
-        return ((interpolate(1.5f) + interpolate(2.5f)) + f32(offset(2i)));
+        return interpolate(1.5f) + interpolate(2.5f) + f32(offset(2i));
       }"
     `);
   });
@@ -655,17 +675,17 @@ describe('shellless', () => {
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn foo() -> f32 {
         const a = 2;
-        let b = (a * 3i);
-        return f32((a + b));
+        let b = a * 3i;
+        return f32(a + b);
       }
 
       fn foo_1(a: i32) -> f32 {
-        let b = (a * 3i);
-        return f32((a + b));
+        let b = a * 3i;
+        return f32(a + b);
       }
 
       fn main() -> f32 {
-        return (foo() + foo_1(1i));
+        return foo() + foo_1(1i);
       }"
     `);
   });
@@ -689,16 +709,16 @@ describe('shellless', () => {
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn madd(a: vec2f) -> vec2f {
         let b = a;
-        return (a + b);
+        return a + b;
       }
 
       fn normalize_1(v: vec2f) -> vec2f {
         let len = length(v);
-        return (v / len);
+        return v / len;
       }
 
       fn foo() -> vec2f {
-        return (madd(vec2f(1, 2)) + normalize_1(vec2f(3, 4)));
+        return madd(vec2f(1, 2)) + normalize_1(vec2f(3, 4));
       }"
     `);
   });
@@ -804,7 +824,7 @@ describe('shellless', () => {
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn scale(a: i32) -> f32 {
         let b = vec2f(1);
-        return (f32(a) * b.x);
+        return f32(a) * b.x;
       }
 
       fn main() -> f32 {
@@ -864,11 +884,11 @@ describe('shellless', () => {
       }
 
       fn interpolate_1(t: f32, period: i32) -> f32 {
-        return fract((t / f32(period)));
+        return fract(t / f32(period));
       }
 
       fn main() -> f32 {
-        return ((interpolate(0.5f) + interpolate_1(1.5f, 2i)) + interpolate(2.5f));
+        return interpolate(0.5f) + interpolate_1(1.5f, 2i) + interpolate(2.5f);
       }"
     `);
   });
@@ -896,11 +916,11 @@ describe('shellless', () => {
       }
 
       fn interpolate_1(t: f32, period: i32) -> f32 {
-        return fract((t / f32(period)));
+        return fract(t / f32(period));
       }
 
       fn main() -> f32 {
-        return ((interpolate(0.5f) + interpolate_1(1.5f, 2i)) + interpolate(2.5f));
+        return interpolate(0.5f) + interpolate_1(1.5f, 2i) + interpolate(2.5f);
       }"
     `);
   });
@@ -925,11 +945,11 @@ describe('shellless', () => {
       }
 
       fn foo_1(a: i32, b: i32) -> i32 {
-        return (a + b);
+        return a + b;
       }
 
       fn main() -> i32 {
-        return (foo(1i) + foo_1(1i, 2i));
+        return foo(1i) + foo_1(1i, 2i);
       }"
     `);
   });
@@ -993,16 +1013,16 @@ describe('shellless', () => {
       "fn foo(a: i32) -> i32 {
         const b = 2;
         const c = 3;
-        return ((a + b) + c);
+        return a + b + c;
       }
 
       fn foo_1(a: i32, c: i32) -> i32 {
         const b = 2;
-        return ((a + b) + c);
+        return a + b + c;
       }
 
       fn main() -> i32 {
-        return ((foo(1i) + foo_1(1i, 3i)) + foo_1(1i, 6i));
+        return foo(1i) + foo_1(1i, 3i) + foo_1(1i, 6i);
       }"
     `);
   });
@@ -1015,8 +1035,7 @@ describe('shellless', () => {
       CAPTURE(v);
     }
 
-    const snippets = captureSnippets(f);
-    expect(snippets[0]?.origin).toMatchInlineSnapshot(`"argument"`);
+    expect(captureOrigins(f)[0]).toMatchInlineSnapshot(`"argument"`);
   });
 
   it('allows default parameters capturing', () => {
@@ -1030,11 +1049,13 @@ describe('shellless', () => {
       return fn();
     };
 
-    expect(captureSnippets(main).map(simplifyType)).toMatchInlineSnapshot(`
+    // The comptime-known default is emitted as `const a = 3;` (as it was before), so the captured
+    // `a` is that abstract-int constant. The old snippet described it as an i32 argument.
+    expect(captureFacts(main)).toMatchInlineSnapshot(`
       [
         {
-          "dataType": "i32",
-          "origin": "argument",
+          "dataType": "abstractInt",
+          "origin": "constant",
           "possibleSideEffects": false,
           "value": "a",
         },
@@ -1089,7 +1110,7 @@ describe('shellless', () => {
       return CAPTURE(v);
     }
 
-    const snippets = captureSnippets(f);
+    const origins = captureOrigins(f);
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn getFive() -> i32 {
         return 5i;
@@ -1100,7 +1121,7 @@ describe('shellless', () => {
         return v;
       }"
     `);
-    expect(snippets[0]?.origin).toMatchInlineSnapshot(`"argument"`);
+    expect(origins[0]).toMatchInlineSnapshot(`"argument"`);
   });
 
   it('allows d.ref as optional type', () => {
@@ -1120,20 +1141,20 @@ describe('shellless', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn divide(dividend: i32, divisor: i32) -> f32 {
-        var remainder = 0;
-        remainder = (dividend % divisor);
-        return (f32(dividend) / f32(divisor));
+        var remainder = 0i;
+        remainder = dividend % divisor;
+        return f32(dividend) / f32(divisor);
       }
 
       fn divide_1(dividend: i32, divisor: i32, remainder: ptr<function, i32>) -> f32 {
-        (*remainder) = (dividend % divisor);
-        return (f32(dividend) / f32(divisor));
+        *remainder = dividend % divisor;
+        return f32(dividend) / f32(divisor);
       }
 
       fn main() {
         let d1 = divide(10i, 3i);
         var r1 = 0;
-        let d2 = divide_1(10i, 3i, (&r1));
+        let d2 = divide_1(10i, 3i, &r1);
       }"
     `);
   });

@@ -1,9 +1,7 @@
-import { WgslTypeError } from '../../errors.ts';
 import { setName, type TgpuNamable } from '../../shared/meta.ts';
 import { $getNameForward, $gpuCallable, $internal } from '../../shared/symbols.ts';
-import { coerceToSnippet } from '../../tgsl/generationHelpers.ts';
-import { stringifySnippet } from '../../tgsl/stringifySnippet.ts';
-import { asComptime, type DualFn, NormalState } from '../../types.ts';
+import type { Value } from '../../tgsl/gen/value.ts';
+import type { DualFn, ResolutionCtx } from '../../types.ts';
 
 type AnyFn = (...args: never[]) => unknown;
 
@@ -63,32 +61,16 @@ const ComptimePrototype = {
     return 'comptime';
   },
 
-  $name(label: string) {
+  $name(this: TgpuComptime, label: string) {
     setName(this[$internal].func, label);
     return this;
   },
 
-  [$gpuCallable](ctx, args) {
-    const comptimeArgs = args.map((s) => asComptime(s));
-    if (!comptimeArgs.every((s) => s !== undefined)) {
-      throw new WgslTypeError(
-        `Called comptime function with runtime-known values: ${args
-          .filter((_, idx) => comptimeArgs[idx] === undefined)
-          .map((s) => `'${stringifySnippet(s)}'`)
-          .join(', ')}`,
-      );
-    }
-
-    ctx.pushMode(new NormalState());
-    try {
-      return coerceToSnippet(
-        this[$internal].func.apply(undefined, comptimeArgs.map((s) => s.value) as never[]),
-      );
-    } finally {
-      ctx.popMode();
-    }
+  [$gpuCallable](this: TgpuComptime, ctx: ResolutionCtx, args: readonly Value[]): Value {
+    // A descriptor the generator runs (`tgsl/gen/schemaCalls.ts`)
+    return ctx.gen.callComptime(ctx, this[$internal].func, args);
   },
-} as TgpuComptime;
+} as unknown as TgpuComptime;
 
 // Comptime functions are still functions, so they should keep `call`, `apply`, `bind`, etc.
 Object.setPrototypeOf(ComptimePrototype, Function.prototype);

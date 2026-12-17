@@ -1,31 +1,31 @@
-import { type MapValueToSnippet, snip } from '../../data/snippet.ts';
 import { setName } from '../../shared/meta.ts';
 import { $gpuCallable, $gpuCallableStrictSignature } from '../../shared/symbols.ts';
-import { tryConvertSnippet } from '../../tgsl/conversion.ts';
-import { concretize } from '../../tgsl/generationHelpers.ts';
-import { asComptime, type DualFn, NormalState, type ResolutionCtx } from '../../types.ts';
-import { type BaseData, isPtr } from '../../data/wgslTypes.ts';
+import type { DualFn } from '../../types.ts';
+import type * as ir from '../../wgsir/index.ts';
+import type { Signature } from '../../wgsir/typing.ts';
+import type { Arity, Lowering, TypedCallee } from './callArguments.ts';
+import type { AnyFn } from './fnTypes.ts';
+import type { SignatureFamily } from './signatureFamilies.ts';
 
-type MapValueToDataType<T> = { [K in keyof T]: BaseData };
-type AnyFn = (...args: never[]) => unknown;
+/** Thrown by a CPU implementation that declines a particular overload. */
+export class MissingCpuImplError extends Error {
+  constructor(message: string | undefined) {
+    super(message);
+    this.name = this.constructor.name;
+  }
+}
 
 interface DualImplOptions<T extends AnyFn> {
   readonly name: string | undefined;
   readonly normalImpl: T | string;
-  readonly codegenImpl: (
-    ctx: ResolutionCtx,
-    args: MapValueToSnippet<Parameters<T>>,
-    returnType: BaseData,
-  ) => string;
-  readonly signature:
-    | {
-        argTypes: (BaseData | BaseData[])[];
-        returnType: BaseData;
-      }
-    | ((...inArgTypes: MapValueToDataType<Parameters<T>>) => {
-        argTypes: (BaseData | BaseData[])[];
-        returnType: BaseData;
-      });
+  readonly arity?: Arity | undefined;
+  /** A WGSL builtin, or a lowering that builds the node from the converted arguments. */
+  readonly codegenImpl: string | Lowering;
+  /**
+   * The overload for the argument types, on type nodes (`wgsir/typing.ts` has the families), or
+   * the key of a family the generator looks up (`signatureFamilies.ts`).
+   */
+  readonly signature: Signature | ((...argTypes: ir.TypeNode[]) => Signature) | SignatureFamily;
   /**
    * Whether the function should skip trying to execute the "normal" implementation if
    * all arguments are known at compile time.
@@ -39,98 +39,57 @@ interface DualImplOptions<T extends AnyFn> {
    *
    * - `discard` -> `true` - it discards the fragment.
    * - `workgroupBarrier()` -> `true` - the barrier synchronizes threads.
-   * - `sin(x)`, `abs(x)` -> `false` - these are purely value-producing; the
-   *   call itself has no observable effect beyond the returned value.
-   *
-   * When `false`, the result inherits side-effects from its arguments: it
-   * only has `possibleSideEffects: true` if at least one argument does.
+   * - `sin(x)`, `abs(x)` -> `false` - these are purely value-producing.
    */
   readonly sideEffects: boolean;
 }
 
-export class MissingCpuImplError extends Error {
-  constructor(message: string | undefined) {
-    super(message);
-    this.name = this.constructor.name;
+/*#__NO_SIDE_EFFECTS__*/
+export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T> {
+  const { name, normalImpl } = options;
+  const impl = ((...args: Parameters<T>) => {
+    if (typeof normalImpl === 'string') {
+      throw new MissingCpuImplError(normalImpl);
+    }
+    return normalImpl(...args);
+  }) as DualFn<T>;
+
+  if (name) {
+    setName(impl, name);
   }
+  impl.toString = () => name ?? '<unknown>';
+  Object.defineProperty(impl, $gpuCallableStrictSignature, {
+    get() {
+      return typeof options.signature === 'object' ? options.signature : undefined;
+    },
+  });
+
+  // Some signatures are getters on `options`, read on every call to break initialization cycles
+  const callee: TypedCallee = {
+    name,
+    get signature() {
+      return options.signature;
+    },
+    arity: options.arity,
+    lower: options.codegenImpl,
+    cpu: typeof normalImpl === 'function' ? normalImpl : undefined,
+    noComptime: options.noComptime,
+    ignoreImplicitCastWarning: options.ignoreImplicitCastWarning,
+    sideEffects: options.sideEffects,
+  };
+  // A descriptor the generator runs: the typed-call path stays out of data-only bundles.
+  impl[$gpuCallable] = (ctx, args) => ctx.gen.callTyped(ctx, callee, args);
+
+  return impl;
 }
 
 /*#__NO_SIDE_EFFECTS__*/
-export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T> {
-  const impl = ((...args: Parameters<T>) => {
-    if (typeof options.normalImpl === 'string') {
-      throw new MissingCpuImplError(options.normalImpl);
-    }
-    return options.normalImpl(...args);
-  }) as DualFn<T>;
-
-  if (options.name) {
-    setName(impl, options.name);
-  }
-  impl.toString = () => options.name ?? '<unknown>';
-  Object.defineProperty(impl, $gpuCallableStrictSignature, {
-    get() {
-      return typeof options.signature !== 'function' ? options.signature : undefined;
-    },
-  });
-  impl[$gpuCallable] = (ctx, args) => {
-    const { argTypes, returnType } =
-      typeof options.signature === 'function'
-        ? options.signature(
-            ...(args.map((s) => {
-              // Dereference implicit pointers
-              if (isPtr(s.dataType) && s.dataType.implicit) {
-                return s.dataType.inner;
-              }
-              return s.dataType;
-            }) as MapValueToDataType<Parameters<T>>),
-          )
-        : options.signature;
-
-    const converted = args.map((s, idx) => {
-      const argType = argTypes[idx];
-      if (!argType) {
-        throw new Error('Function called with invalid arguments');
-      }
-      return tryConvertSnippet(ctx, s, argType, !options.ignoreImplicitCastWarning);
-    }) as MapValueToSnippet<Parameters<T>>;
-
-    if (!options.noComptime && typeof options.normalImpl === 'function') {
-      const comptimeArgs = converted.map((s) => asComptime(s));
-      if (comptimeArgs.every((s) => s !== undefined)) {
-        ctx.pushMode(new NormalState());
-        try {
-          return snip(
-            options.normalImpl(...(comptimeArgs.map((s) => s.value) as never[])),
-            returnType,
-            // Functions give up ownership of their return value
-            /* origin */ 'constant',
-            options.sideEffects,
-          );
-        } catch (e) {
-          // cpuImpl may in some cases be present but implemented only partially.
-          // In that case, if the MissingCpuImplError is thrown, we fallback to codegenImpl.
-          // If it is any other error, we just rethrow.
-          if (!(e instanceof MissingCpuImplError)) {
-            throw e;
-          }
-        } finally {
-          ctx.popMode('normal');
-        }
-      }
-    }
-
-    const possibleSideEffects = options.sideEffects || args.some((a) => a.possibleSideEffects);
-
-    const concreteReturnType = concretize(returnType);
-    return snip(
-      options.codegenImpl(ctx, converted, concreteReturnType),
-      concreteReturnType,
-      // Functions give up ownership of their return value
-      /* origin */ 'runtime',
-      possibleSideEffects,
-    );
-  };
-
-  return impl;
+export function builtin<T extends AnyFn>(
+  name: string,
+  signature: Signature | ((...argTypes: ir.TypeNode[]) => Signature),
+  normalImpl: T | string,
+  arity: Arity = typeof signature === 'function' ? 1 : signature.argTypes.length,
+  sideEffects = false,
+): DualFn<T> {
+  return dualImpl<T>({ name, signature, arity, normalImpl, sideEffects, codegenImpl: name });
 }

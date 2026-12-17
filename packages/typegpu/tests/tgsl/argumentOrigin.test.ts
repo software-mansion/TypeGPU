@@ -43,7 +43,7 @@ describe('function argument origin tracking', () => {
       - <root>
       - fn*:main
       - fn*:main()
-      - fn*:foo(struct:Foo): 'a += 1' is invalid, because non-pointer arguments cannot be mutated.]
+      - fn*:foo(Foo): 'a += 1' is invalid, because non-pointer arguments cannot be mutated.]
     `);
   });
 

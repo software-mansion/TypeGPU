@@ -1,6 +1,6 @@
 import { describe, expect, vi } from 'vitest';
 import { it } from 'typegpu-testing-utility';
-import { tgpu, d } from 'typegpu';
+import { tgpu, d, unstable_linker } from 'typegpu';
 
 describe('WgslGenerator with console.log', () => {
   it('Parses console.log in a stray function to a comment and warns', () => {
@@ -10,11 +10,7 @@ describe('WgslGenerator with console.log', () => {
       console.log(987);
     });
 
-    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-      "fn fn_1() {
-        /* console.log() */;
-      }"
-    `);
+    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`"fn fn_1() {}"`);
 
     expect(consoleWarnSpy.mock.calls[0]).toMatchInlineSnapshot(`
       [
@@ -37,9 +33,7 @@ describe('WgslGenerator with console.log', () => {
       return { pos: d.vec4f() };
     });
     expect(tgpu.resolve([vs])).toMatchInlineSnapshot(`
-      "fn myLog(n: i32) {
-        /* console.log() */;
-      }
+      "fn myLog(n: i32) {}
 
       struct vs_Output {
         @builtin(position) pos: vec4f,
@@ -47,7 +41,6 @@ describe('WgslGenerator with console.log', () => {
 
       @vertex fn vs() -> vs_Output {
         myLog(5i);
-        /* console.log() */;
         return vs_Output(vec4f());
       }"
     `);
@@ -61,7 +54,6 @@ describe('WgslGenerator with console.log', () => {
 
     expect(tgpu.resolve([fs])).toMatchInlineSnapshot(`
       "@fragment fn fs() -> @location(0) vec4f {
-        /* console.log() */;
         return vec4f();
       }"
     `);
@@ -83,15 +75,7 @@ describe('WgslGenerator with console.log', () => {
     });
 
     expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-      "struct vs_Output {
-        @builtin(position) pos: vec4f,
-      }
-
-      @vertex fn vs() -> vs_Output {
-        return vs_Output(vec4f());
-      }
-
-      var<private> dataBlockIndex: u32;
+      "var<private> dataBlockIndex: u32;
 
       @group(0) @binding(0) var<storage, read_write> indexBuffer: atomic<u32>;
 
@@ -110,28 +94,35 @@ describe('WgslGenerator with console.log', () => {
         return i;
       }
 
-      fn serializeU32(n: u32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = n;
+      fn serialize(arg: u32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg;
       }
 
-      fn log1serializer(_arg_0: u32) {
-        serializeU32(_arg_0);
+      fn logSerializer(arg: u32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: u32) {
+      fn log_1(arg: u32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
       @fragment fn fs() -> @location(0) vec4f {
-        log1(321u);
+        log_1(321u);
         return vec4f();
+      }
+
+      struct vs_Output {
+        @builtin(position) pos: vec4f,
+      }
+
+      @vertex fn vs() -> vs_Output {
+        return vs_Output(vec4f());
       }"
     `);
   });
@@ -160,20 +151,7 @@ describe('WgslGenerator with console.log', () => {
     });
 
     expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-      "fn myLog(n: i32) {
-        /* console.log() */;
-      }
-
-      struct vs_Output {
-        @builtin(position) pos: vec4f,
-      }
-
-      @vertex fn vs() -> vs_Output {
-        myLog(6i);
-        return vs_Output(vec4f());
-      }
-
-      var<private> dataBlockIndex: u32;
+      "var<private> dataBlockIndex: u32;
 
       @group(0) @binding(0) var<storage, read_write> indexBuffer: atomic<u32>;
 
@@ -192,32 +170,42 @@ describe('WgslGenerator with console.log', () => {
         return i;
       }
 
-      fn serializeI32(n: i32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: i32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn log1serializer(_arg_0: i32) {
-        serializeI32(_arg_0);
+      fn logSerializer(arg: i32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: i32) {
+      fn log_1(arg: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
-      fn myLog_1(n: i32) {
-        log1(n);
+      fn myLog(n: i32) {
+        log_1(n);
       }
 
       @fragment fn fs() -> @location(0) vec4f {
-        myLog_1(7i);
+        myLog(7i);
         return vec4f();
+      }
+
+      fn myLog_1(n: i32) {}
+
+      struct vs_Output {
+        @builtin(position) pos: vec4f,
+      }
+
+      @vertex fn vs() -> vs_Output {
+        myLog_1(6i);
+        return vs_Output(vec4f());
       }"
     `);
 
@@ -239,7 +227,8 @@ describe('WgslGenerator with console.log', () => {
     const vs = () => {
       'use gpu';
       myLog(6);
-      return { pos: d.vec4f() };
+      // A vertex shader has to output a position (the old snapshot had none and was invalid WGSL)
+      return { $position: d.vec4f() };
     };
     const fs = () => {
       'use gpu';
@@ -254,20 +243,7 @@ describe('WgslGenerator with console.log', () => {
     });
 
     expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-      "fn myLog(n: i32) {
-        /* console.log() */;
-      }
-
-      struct VertexOut {
-        @location(0) pos: vec4f,
-      }
-
-      @vertex fn vs() -> VertexOut {
-        myLog(6i);
-        return VertexOut(vec4f());
-      }
-
-      var<private> dataBlockIndex: u32;
+      "var<private> dataBlockIndex: u32;
 
       @group(0) @binding(0) var<storage, read_write> indexBuffer: atomic<u32>;
 
@@ -286,32 +262,42 @@ describe('WgslGenerator with console.log', () => {
         return i;
       }
 
-      fn serializeI32(n: i32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: i32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn log1serializer(_arg_0: i32) {
-        serializeI32(_arg_0);
+      fn logSerializer(arg: i32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: i32) {
+      fn log_1(arg: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
-      fn myLog_1(n: i32) {
-        log1(n);
+      fn myLog(n: i32) {
+        log_1(n);
       }
 
       @fragment fn fs() -> @location(0) vec4f {
-        myLog_1(7i);
+        myLog(7i);
         return vec4f();
+      }
+
+      fn myLog_1(n: i32) {}
+
+      struct VertexOut {
+        @builtin(position) position: vec4f,
+      }
+
+      @vertex fn vs() -> VertexOut {
+        myLog_1(6i);
+        return VertexOut(vec4f());
       }"
     `);
   });
@@ -324,6 +310,32 @@ describe('WgslGenerator with console.log', () => {
     tgpu.resolve([pipeline]);
 
     expect(createMutableSpy).not.toHaveBeenCalled();
+  });
+
+  it('generates logs for a pipeline after describing its helper without a root', ({ root }) => {
+    using _ = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const helper = () => {
+      'use gpu';
+      console.log('a', 1);
+    };
+    const compute = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      helper();
+    });
+    const pipeline = root.createComputePipeline({ compute });
+    const linker = unstable_linker();
+
+    linker.describe([helper]);
+    const rootless = linker.output([helper]);
+    expect(rootless.logResources).toBeUndefined();
+    expect(rootless.declarations).toHaveLength(1);
+    expect(rootless.code).not.toContain('atomicAdd(');
+    linker.describe([pipeline]);
+    const result = linker.output([pipeline]);
+
+    expect(result.logResources?.logIdToMeta.size).toBe(1);
+    expect(result.code).toContain('atomicAdd(');
+    expect(result.declarations).not.toContain(rootless.declarations[0]);
   });
 
   it('Parses a single console.log in a compute pipeline', ({ root }) => {
@@ -356,27 +368,26 @@ describe('WgslGenerator with console.log', () => {
         return i;
       }
 
-      fn serializeU32(n: u32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = n;
+      fn serialize(arg: u32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg;
       }
 
-      fn log1serializer(_arg_0: u32) {
-        serializeU32(_arg_0);
+      fn logSerializer(arg: u32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: u32) {
+      fn log_1(arg: u32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
       @compute @workgroup_size(1) fn fn_1() {
-        log1(10u);
+        log_1(10u);
       }"
     `);
   });
@@ -414,43 +425,41 @@ describe('WgslGenerator with console.log', () => {
         return i;
       }
 
-      fn serializeU32(n: u32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = n;
+      fn serialize(arg: u32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg;
       }
 
-      fn log1serializer(_arg_0: u32) {
-        serializeU32(_arg_0);
+      fn logSerializer(arg: u32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: u32) {
+      fn log_1(arg: u32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
-      fn log2serializer(_arg_0: u32) {
-        serializeU32(_arg_0);
+      fn logSerializer_1(arg: u32) {
+        serialize(arg);
       }
 
-      fn log2_1(_arg_0: u32) {
+      fn log_2(arg: u32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 2;
         dataByteIndex = 0;
-
-        log2serializer(_arg_0);
+        logSerializer_1(arg);
       }
 
       @compute @workgroup_size(1) fn fn_1() {
-        log1(10u);
-        log2_1(20u);
+        log_1(10u);
+        log_2(20u);
       }"
     `);
   });
@@ -492,35 +501,34 @@ describe('WgslGenerator with console.log', () => {
         return i;
       }
 
-      fn serializeU32(n: u32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = n;
+      fn serialize(arg: u32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg;
       }
 
-      fn serializeVec3u(v: vec3u) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.x;
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.y;
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.z;
+      fn serialize_1(arg: vec3u) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.x;
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.y;
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.z;
       }
 
-      fn log1serializer(_arg_0: u32, _arg_1: vec3u, _arg_2: u32) {
-        serializeU32(_arg_0);
-        serializeVec3u(_arg_1);
-        serializeU32(_arg_2);
+      fn logSerializer(arg: u32, arg_1: vec3u, arg_2: u32) {
+        serialize(arg);
+        serialize_1(arg_1);
+        serialize(arg_2);
       }
 
-      fn log1(_arg_0: u32, _arg_1: vec3u, _arg_2: u32) {
+      fn log_1(arg: u32, arg_1: vec3u, arg_2: u32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0, _arg_1, _arg_2);
+        logSerializer(arg, arg_1, arg_2);
       }
 
       @compute @workgroup_size(1) fn fn_1() {
-        log1(10u, vec3u(2, 3, 4), 50u);
+        log_1(10u, vec3u(2, 3, 4), 50u);
       }"
     `);
   });
@@ -578,65 +586,64 @@ describe('WgslGenerator with console.log', () => {
         return i;
       }
 
-      fn serializeVec3f(v: vec3f) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.x);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.y);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.z);
+      fn serialize(arg: vec3f) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.x);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.y);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.z);
       }
 
-      fn serializeU32(n: u32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = n;
+      fn serialize_1(arg: u32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg;
       }
 
-      fn arraySerializer_1(arg: array<u32,4>) {
-        serializeU32(arg[0]);
-        serializeU32(arg[1]);
-        serializeU32(arg[2]);
-        serializeU32(arg[3]);
+      fn arraySerializer(arg: array<u32, 4>) {
+        serialize_1(arg[0]);
+        serialize_1(arg[1]);
+        serialize_1(arg[2]);
+        serialize_1(arg[3]);
       }
 
-      fn compoundSerializer_1(_arg_0: u32, _arg_1: array<u32,4>) {
-        serializeU32(_arg_0);
-        arraySerializer_1(_arg_1);
+      fn compoundSerializer(arg: u32, arg_1: array<u32, 4>) {
+        serialize_1(arg);
+        arraySerializer(arg_1);
       }
 
-      fn SimpleStructSerializer(arg: SimpleStruct) {
-        compoundSerializer_1(arg.id, arg.data);
+      fn structSerializer(arg: SimpleStruct) {
+        compoundSerializer(arg.id, arg.data);
       }
 
-      fn arraySerializer(arg: array<SimpleStruct,3>) {
-        SimpleStructSerializer(arg[0]);
-        SimpleStructSerializer(arg[1]);
-        SimpleStructSerializer(arg[2]);
+      fn arraySerializer_1(arg: array<SimpleStruct, 3>) {
+        structSerializer(arg[0]);
+        structSerializer(arg[1]);
+        structSerializer(arg[2]);
       }
 
-      fn compoundSerializer(_arg_0: vec3f, _arg_1: array<SimpleStruct,3>) {
-        serializeVec3f(_arg_0);
-        arraySerializer(_arg_1);
+      fn compoundSerializer_1(arg: vec3f, arg_1: array<SimpleStruct, 3>) {
+        serialize(arg);
+        arraySerializer_1(arg_1);
       }
 
-      fn ComplexStructSerializer(arg: ComplexStruct) {
-        compoundSerializer(arg.pos, arg.data);
+      fn structSerializer_1(arg: ComplexStruct) {
+        compoundSerializer_1(arg.pos, arg.data);
       }
 
-      fn log1serializer(_arg_0: ComplexStruct) {
-        ComplexStructSerializer(_arg_0);
+      fn logSerializer(arg: ComplexStruct) {
+        structSerializer_1(arg);
       }
 
-      fn log1(_arg_0: ComplexStruct) {
+      fn log_1(arg: ComplexStruct) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
       @compute @workgroup_size(1) fn fn_1() {
         let complexStruct = ComplexStruct(vec3f(1, 2, 3), array<SimpleStruct, 3>(SimpleStruct(0u, array<u32, 4>(9u, 8u, 7u, 6u)), SimpleStruct(1u, array<u32, 4>(8u, 7u, 6u, 5u)), SimpleStruct(2u, array<u32, 4>(7u, 6u, 5u, 4u))));
-        log1(complexStruct);
+        log_1(complexStruct);
       }"
     `);
   });
@@ -729,32 +736,31 @@ describe('WgslGenerator with console.log', () => {
         return i;
       }
 
-      fn serializeVec2f(v: vec2f) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.x);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.y);
+      fn serialize(arg: vec2f) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.x);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.y);
       }
 
-      fn log1serializer(_arg_0: vec2f) {
-        serializeVec2f(_arg_0);
+      fn logSerializer(arg: vec2f) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: vec2f) {
+      fn log_1(arg: vec2f) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
       fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
-        let v = (&myUniform);
-        log1((*v));
+        let v = &myUniform;
+        log_1(*v);
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -786,26 +792,23 @@ describe('WgslGenerator with console.log', () => {
 
       var<private> dataByteIndex: u32;
 
-      fn log1serializer() {
+      fn logSerializer() {}
 
-      }
-
-      fn log1() {
+      fn log_1() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer();
+        logSerializer();
       }
 
       fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
-        log1();
+        log_1();
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -842,30 +845,29 @@ describe('WgslGenerator with console.log', () => {
         return i;
       }
 
-      fn serializeI32(n: i32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: i32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn log1serializer(_arg_0: i32) {
-        serializeI32(_arg_0);
+      fn logSerializer(arg: i32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: i32) {
+      fn log_1(arg: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
       fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
-        log1(8i);
+        log_1(8i);
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -888,10 +890,6 @@ describe('WgslGenerator with console.log', () => {
     expect(tgpu.resolve([myPipeline.pipeline])).toMatchInlineSnapshot(`
       "@group(0) @binding(0) var<uniform> sizeUniform: vec3u;
 
-      fn helper() -> i32 {
-        return 4;
-      }
-
       var<private> dataBlockIndex: u32;
 
       @group(0) @binding(1) var<storage, read_write> indexBuffer: atomic<u32>;
@@ -911,30 +909,33 @@ describe('WgslGenerator with console.log', () => {
         return i;
       }
 
-      fn serializeI32(n: i32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: i32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn log1serializer(_arg_0: i32) {
-        serializeI32(_arg_0);
+      fn logSerializer(arg: i32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: i32) {
+      fn log_1(arg: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
+        logSerializer(arg);
+      }
 
-        log1serializer(_arg_0);
+      fn helper() -> i32 {
+        return 4;
       }
 
       fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
-        log1((4i + helper()));
+        log_1(4i + helper());
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -967,26 +968,23 @@ describe('WgslGenerator with console.log', () => {
 
       var<private> dataByteIndex: u32;
 
-      fn log1serializer() {
+      fn logSerializer() {}
 
-      }
-
-      fn log1() {
+      fn log_1() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer();
+        logSerializer();
       }
 
       fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
-        log1();
+        log_1();
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -1024,30 +1022,29 @@ describe('WgslGenerator with console.log', () => {
         return i;
       }
 
-      fn serializeI32(n: i32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: i32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn log1serializer(_arg_0: i32) {
-        serializeI32(_arg_0);
+      fn logSerializer(arg: i32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: i32) {
+      fn log_1(arg: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
       fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
-        log1(8i);
+        log_1(8i);
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }

@@ -1,19 +1,38 @@
 import { FuncParameterType } from 'tinyest';
+import type * as tinyest from 'tinyest';
+import * as ir from '../wgsir/index.ts';
+import * as typing from '../wgsir/typing.ts';
+import { RefOperator } from '../data/ref.ts';
 import { createShelllessImpl, type ShelllessImpl } from '../core/function/shelllessImpl.ts';
-import { type AnyData, UnknownData } from '../data/dataTypes.ts';
-import { schemasEqualNominally } from '../data/schemasEqual.ts';
-import type { Snippet } from '../data/snippet.ts';
-import { isPtr, isVoid, Void } from '../data/wgslTypes.ts';
 import { getFunctionMetadata, getName } from '../shared/meta.ts';
-import { concretize } from './generationHelpers.ts';
-import { stringifySnippet } from './stringifySnippet.ts';
+import { stringifyNode } from '../shared/tseynit.ts';
+import { safeStringify } from '../shared/stringify.ts';
+import type { ResolutionCtx } from '../types.ts';
+import { IMPLICIT_PTR } from './gen/facts.ts';
+import { isBox, type Value } from './gen/value.ts';
+import { constructKnown } from './gen/construct.ts';
 
 type AnyFn = (...args: never[]) => unknown;
 
+/**
+ * Specializations of shell-less functions, one per function and argument types. A linker keeps
+ * one context for its lifetime, so the map is weak: a closure the user drops is not retained.
+ */
 export class ShelllessRepository {
-  cache = new Map<AnyFn, ShelllessImpl[]>();
+  readonly #cache = new WeakMap<AnyFn, ShelllessImpl[]>();
 
-  get(fn: AnyFn, argSnippets: readonly Snippet[] | undefined): ShelllessImpl | undefined {
+  /**
+   * The specialization of `fn` for the arguments of a call, or for no arguments at all when
+   * `fn` is resolved directly. `undefined` if `fn` isn't a `'use gpu'` function.
+   *
+   * @param argSources the JavaScript expressions of the arguments, for error messages
+   */
+  get(
+    ctx: ResolutionCtx,
+    fn: AnyFn,
+    args: readonly Value[] | undefined,
+    argSources?: readonly tinyest.Expression[],
+  ): ShelllessImpl | undefined {
     const meta = getFunctionMetadata(fn);
     if (!meta) {
       return undefined;
@@ -23,7 +42,7 @@ export class ShelllessRepository {
     // Resolving directly means omitting every argument, which is only allowed when every param has
     // a default value. TypeScript annotations are not available at this point, so params that are
     // only marked as optional (`t?: number`) are indistinguishable from required ones.
-    if (!argSnippets) {
+    if (!args) {
       const required = params.find(
         (param) => param.type !== FuncParameterType.identifier || param.default === undefined,
       );
@@ -38,75 +57,98 @@ export class ShelllessRepository {
       }
     }
 
-    const argTypes = (argSnippets ?? []).map((s, index) => {
-      if (s.dataType === Void) {
-        if (s.possibleSideEffects) {
-          throw new Error(
-            `Cannot pass '${stringifySnippet(s)}' as a parameter, it would be omitted, and it might contain side effects.`,
-          );
-        }
-
-        if (params[index]?.type !== FuncParameterType.identifier) {
-          throw new Error(
-            `Passed undefined as the #${index} argument to ${getName(fn) ?? '<unnamed>'}(...), but only identifier parameters can be omitted.`,
-          );
-        }
-        // Omitted, the parameter's default value (or `undefined`) is used instead
-        return Void;
-      }
-
-      if (s.dataType === UnknownData) {
-        const snippetStr = stringifySnippet(s);
-        const valueStr = String(s.value);
-        const description =
-          snippetStr === valueStr ? `'${snippetStr}'` : `'${snippetStr}' (${valueStr})`;
-        throw new Error(
-          `Passed illegal value ${description} as the #${index} argument to ${getName(fn) ?? '<unnamed>'}(...)\n` +
-            `Shellless functions can only accept arguments representing WGSL resources: constructible WGSL types, d.refs, samplers or texture views.\n` +
-            `Remember, that arguments such as samplers, texture views, accessors, slots etc. should be dereferenced via '.$' first.`,
-        );
-      }
-
-      let type = concretize(s.dataType);
-
-      if (isPtr(type) && type.implicit) {
-        // If the pointer was made implicitly (e.g. by assigning a reference to a const variable),
-        // then we dereference the pointer before passing it to the function. The main reason for this,
-        // is that in TypeScript, the type of the function accepts a value, not the value wrapped in
-        // d.ref<> (so it's not considered mutable from the perspective of the function)
-
-        // Example:
-        // const foo = layout.$.boids;
-        // bar(foo)
-        //     ^^^
-        type = type.inner;
-      }
-
-      return type;
-    });
+    const argTypes = (args ?? []).map((arg, index) =>
+      argumentTypeOf(ctx, fn, params, arg, index, argSources?.[index]),
+    );
 
     // `fn(a, undefined)` is equivalent to `fn(a)`
-    while (argTypes.length > 0 && isVoid(argTypes.at(-1))) {
+    while (argTypes.length > 0 && argTypes[argTypes.length - 1] === ir.voidType) {
       argTypes.pop();
     }
 
-    let cache = this.cache.get(fn);
-    if (cache) {
-      const variant = cache.find(
+    let variants = this.#cache.get(fn);
+    if (variants) {
+      const variant = variants.find(
         (v) =>
           v.argTypes.length === argTypes.length &&
-          v.argTypes.every((t, i) => schemasEqualNominally(t as AnyData, argTypes[i] as AnyData)),
+          v.argTypes.every((t, i) => typing.typesEqual(t, argTypes[i] as ir.TypeNode)),
       );
       if (variant) {
         return variant;
       }
     } else {
-      cache = [];
-      this.cache.set(fn, cache);
+      variants = [];
+      this.#cache.set(fn, variants);
     }
 
     const shellless = createShelllessImpl(argTypes, fn);
-    cache.push(shellless);
+    variants.push(shellless);
     return shellless;
   }
 }
+
+/**
+ * The parameter type an argument gives a shell-less function: its concrete type, the pointee for
+ * an implicit pointer, `voidType` for an omitted argument (`undefined`).
+ */
+function argumentTypeOf(
+  ctx: ResolutionCtx,
+  fn: AnyFn,
+  params: readonly tinyest.FuncParameter[],
+  arg: Value,
+  index: number,
+  source: tinyest.Expression | undefined,
+): ir.TypeNode {
+  const describe = () => (source !== undefined ? stringifyNode(source) : undefined);
+  let node: ir.ExprNode | undefined;
+  if (isBox(arg)) {
+    const value = arg.value;
+    if (value === undefined) {
+      return omitted(fn, params, index);
+    }
+    // Only vectors, matrices and scalars are built: resources, slots, functions and data stay
+    // illegal, they have to be dereferenced first.
+    node = value instanceof RefOperator ? ctx.toNode(arg) : constructKnown(ctx, value);
+    if (node === undefined) {
+      const str = describe();
+      const valueStr = safeStringify(value);
+      const description =
+        str === undefined || str === valueStr ? `'${valueStr}'` : `'${str}' (${valueStr})`;
+      throw new Error(
+        `Passed illegal value ${description} as the #${index} argument to ${getName(fn) ?? '<unnamed>'}(...)\n` +
+          `Shellless functions can only accept arguments representing WGSL resources: constructible WGSL types, d.refs, samplers or texture views.\n` +
+          `Remember, that arguments such as samplers, texture views, accessors, slots etc. should be dereferenced via '.$' first.`,
+      );
+    }
+  } else {
+    node = arg;
+  }
+
+  const type = node[1];
+  if (type === ir.voidType) {
+    if (ctx.gen.mayHaveSideEffects(node)) {
+      throw new Error(
+        `Cannot pass '${describe() ?? 'a call'}' as a parameter, it would be omitted, and it might contain side effects.`,
+      );
+    }
+    return omitted(fn, params, index);
+  }
+  if (ctx.fn && ctx.fn.flags(node) & IMPLICIT_PTR && typing.isPtr(type)) {
+    // A pointer made implicitly (e.g. by assigning a reference to a const) is passed as its
+    // pointee: in TypeScript the parameter takes a value, not a `d.ref`.
+    return typing.concretize(typing.derefType(type));
+  }
+  return typing.concretize(type);
+}
+
+function omitted(fn: AnyFn, params: readonly tinyest.FuncParameter[], index: number): ir.TypeNode {
+  if (params[index]?.type !== FuncParameterType.identifier) {
+    throw new Error(
+      `Passed undefined as the #${index} argument to ${getName(fn) ?? '<unnamed>'}(...), but only identifier parameters can be omitted.`,
+    );
+  }
+  // Omitted, the parameter's default value (or `undefined`) is used instead
+  return ir.voidType;
+}
+
+/** Values that stand for a resource, which must be dereferenced with `.$` to be passed */

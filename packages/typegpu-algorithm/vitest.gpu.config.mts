@@ -1,5 +1,5 @@
 import { createJiti } from 'jiti';
-import { typegpuBuiltAliases } from 'typegpu-testing-utility/config';
+import { typegpuBuiltAliases, validateModuleSetup } from 'typegpu-testing-utility/config';
 import type TypeGPUPlugin from 'unplugin-typegpu/vite';
 import { defineConfig } from 'vitest/config';
 
@@ -14,6 +14,7 @@ export default defineConfig({
     alias: typegpuBuiltAliases(),
   },
   test: {
+    setupFiles: [validateModuleSetup],
     include: ['tests/**/*.gpu.ts'],
     testTimeout: 60_000,
     hookTimeout: 60_000,

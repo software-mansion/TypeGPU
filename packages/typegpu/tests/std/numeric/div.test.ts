@@ -97,7 +97,7 @@ describe('div', () => {
         expect(foo(1, 2)).toBe(0.5);
         expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
           "fn foo(a: u32, b: u32) -> f32 {
-            return (f32(a) / f32(b));
+            return f32(a) / f32(b);
           }"
         `);
       });
@@ -107,7 +107,7 @@ describe('div', () => {
         expect(foo(1)).toBe(0.5);
         expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
           "fn foo(a: u32) -> f32 {
-            return (f32(a) / 2f);
+            return f32(a) / 2f;
           }"
         `);
       });
@@ -117,7 +117,7 @@ describe('div', () => {
         expect(foo(2)).toBe(0.5);
         expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
           "fn foo(a: u32) -> f32 {
-            return (1f / f32(a));
+            return 1f / f32(a);
           }"
         `);
       });

@@ -19,7 +19,7 @@ describe('inverseSqrt', () => {
 
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn foo(a: u32, b: i32) -> f32 {
-        return (inverseSqrt(f32(a)) + inverseSqrt(f32(b)));
+        return inverseSqrt(f32(a)) + inverseSqrt(f32(b));
       }"
     `);
     expect(warnSpy).toHaveBeenCalledTimes(2);

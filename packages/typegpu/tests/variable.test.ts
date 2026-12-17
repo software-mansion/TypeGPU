@@ -10,7 +10,7 @@ describe('tgpu.privateVar|tgpu.workgroupVar', () => {
     }`.$uses({ x });
 
     expect(tgpu.resolve([fn1])).toMatchInlineSnapshot(`
-      "var<private> x: u32 = 2u;
+      "var<private> x = 2u;
 
       fn fn1() {
             let y = x;
@@ -24,21 +24,18 @@ describe('tgpu.privateVar|tgpu.workgroupVar', () => {
       expect(tgpu.resolve([variable])).toBe(expected);
     }
 
-    test(tgpu.privateVar(d.u32, 2).$name('x'), 'var<private> x: u32 = 2u;');
-    test(tgpu.privateVar(d.f32, 1.5).$name('x'), 'var<private> x: f32 = 1.5f;');
+    test(tgpu.privateVar(d.u32, 2).$name('x'), 'var<private> x = 2u;');
+    test(tgpu.privateVar(d.f32, 1.5).$name('x'), 'var<private> x = 1.5f;');
     test(tgpu.privateVar(d.u32).$name('x'), 'var<private> x: u32;');
     test(tgpu.workgroupVar(d.f32).$name('x'), 'var<workgroup> x: f32;');
 
-    test(
-      tgpu.privateVar(d.vec2u, d.vec2u(1, 2)).$name('x'),
-      'var<private> x: vec2u = vec2u(1, 2);',
-    );
+    test(tgpu.privateVar(d.vec2u, d.vec2u(1, 2)).$name('x'), 'var<private> x = vec2u(1, 2);');
 
-    test(tgpu.privateVar(d.vec3f, d.vec3f()).$name('x'), 'var<private> x: vec3f = vec3f();');
+    test(tgpu.privateVar(d.vec3f, d.vec3f()).$name('x'), 'var<private> x = vec3f();');
 
     test(
       tgpu.privateVar(d.arrayOf(d.u32, 2), [1, 2]).$name('x'),
-      'var<private> x: array<u32, 2> = array<u32, 2>(1u, 2u);',
+      'var<private> x = array<u32, 2>(1u, 2u);',
     );
 
     const s = d.struct({ x: d.u32, y: d.vec2i }).$name('s');
@@ -51,7 +48,7 @@ struct s {
   y: vec2i,
 }
 
-var<private> x: s = s(2u, vec2i(1, 2));`,
+var<private> x = s(2u, vec2i(1, 2));`,
     );
 
     const a = d.arrayOf(s, 2);
@@ -69,7 +66,7 @@ struct s {
   y: vec2i,
 }
 
-var<private> x: array<s, 2> = array<s, 2>(s(1u, vec2i(2, 3)), s(4u, vec2i(5, 6)));`,
+var<private> x = array<s, 2>(s(1u, vec2i(2, 3)), s(4u, vec2i(5, 6)));`,
     );
   });
 
@@ -96,11 +93,11 @@ var<private> x: array<s, 2> = array<s, 2>(s(1u, vec2i(2, 3)), s(4u, vec2i(5, 6))
         vel: vec3u,
       }
 
-      var<private> boid: Boid = Boid(vec3f(1, 2, 3), vec3u(4, 5, 6));
+      var<private> boid = Boid(vec3f(1, 2, 3), vec3u(4, 5, 6));
 
       fn func() {
-        let pos = (&boid);
-        let vel = (&boid.vel);
+        let pos = &boid;
+        let vel = &boid.vel;
         let velX = boid.vel.x;
       }"
     `);

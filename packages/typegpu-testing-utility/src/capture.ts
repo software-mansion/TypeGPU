@@ -1,45 +1,53 @@
-import { UnknownData, WgslGenerator, type Snippet, dualImpl } from 'typegpu/~internal';
-import * as tinyest from 'tinyest';
+import {
+  $gpuCallable,
+  originOf,
+  type Origin,
+  type ResolutionCtx,
+  type Value,
+} from 'typegpu/~internal';
 import { tgpu, type TgpuFn } from 'typegpu';
 
-const { NodeTypeCatalog: NODE } = tinyest;
+interface Capture {
+  node: unknown;
+  /** Read while the capturing function's bindings are still in scope */
+  origin: Origin;
+}
 
-export class CapturingGenerator extends WgslGenerator {
-  public capturedSnippets: Snippet[] = [];
+/** Expressions passed to `CAPTURE` in the function being resolved */
+let captured: Capture[] | undefined;
 
-  protected _expression(expression: tinyest.Expression): Snippet {
-    if (Array.isArray(expression) && expression[0] === NODE.call) {
-      const [_, calleeNode, argNodes] = expression;
-      const callee = this._expression(calleeNode);
-      if (callee.value === CAPTURE) {
-        const snippet = this._expression(argNodes[0]);
-        this.capturedSnippets.push(snippet);
-        return snippet;
-      }
-    }
-    return super._expression(expression);
+// An observation must see the original expression, before any overload materializes it.
+export const CAPTURE = Object.assign(<T>(expr: T): T => expr, {
+  [$gpuCallable](ctx: ResolutionCtx, [expr]: readonly Value[]): Value {
+    const node = ctx.toNode(expr as Value);
+    captured?.push({ node, origin: originOf(ctx.fn, node) });
+    return node;
+  },
+});
+
+function capture(fn: TgpuFn | (() => unknown)): Capture[] {
+  const outer = captured;
+  const current: Capture[] = [];
+  captured = current;
+  try {
+    tgpu.resolve([fn]);
+    return current;
+  } finally {
+    captured = outer;
   }
 }
 
-export const CAPTURE = dualImpl({
-  name: 'CAPTURE',
-  signature: (arg) => ({ argTypes: [arg], returnType: arg }),
-  normalImpl: <T>(expr: T): T => expr,
-  codegenImpl: (ctx, [expr]) => ctx.resolveSnippet(expr).value,
-  sideEffects: false,
-});
-
-export function captureSnippets(fn: TgpuFn | (() => unknown)) {
-  const generator = new CapturingGenerator();
-
-  tgpu.resolve([fn], { unstable_shaderGenerator: generator });
-
-  return generator.capturedSnippets;
+/** Resolves `fn` and returns the IR expression nodes it passed to `CAPTURE`, in order. */
+export function captureSnippets(fn: TgpuFn | (() => unknown)): unknown[] {
+  return capture(fn).map((c) => c.node);
 }
 
-export function simplifyType(snippet: Snippet) {
-  return {
-    ...snippet,
-    dataType: snippet.dataType === UnknownData ? 'UnknownData' : snippet.dataType.type,
-  };
+/** Resolves `fn` and returns the origins of the expressions it passed to `CAPTURE`, in order. */
+export function captureOrigins(fn: TgpuFn | (() => unknown)): Origin[] {
+  return capture(fn).map((c) => c.origin);
+}
+
+/** @deprecated Captures are IR nodes now, their type is at index 1. */
+export function simplifyType<T>(node: T): T {
+  return node;
 }

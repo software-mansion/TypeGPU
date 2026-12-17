@@ -28,8 +28,8 @@ describe('indents', () => {
       }
 
       fn updateParicle(particle: Particle, gravity: vec3f, deltaTime: f32) -> Particle {
-        let newVelocity = ((particle.velocity * gravity) * deltaTime);
-        let newPosition = (particle.position + (newVelocity * deltaTime));
+        let newVelocity = particle.velocity * gravity * deltaTime;
+        let newPosition = particle.position + newVelocity * deltaTime;
         return Particle(newPosition, newVelocity);
       }"
     `);
@@ -90,15 +90,15 @@ describe('indents', () => {
       @group(0) @binding(0) var<storage, read_write> systemData: SystemData;
 
       fn updateParicle(particle: Particle, gravity: vec3f, deltaTime: f32) -> Particle {
-        let newVelocity = ((particle.velocity * gravity) * deltaTime);
-        let newPosition = (particle.position + (newVelocity * deltaTime));
+        let newVelocity = particle.velocity * gravity * deltaTime;
+        let newPosition = particle.position + newVelocity * deltaTime;
         return Particle(newPosition, newVelocity);
       }
 
       fn main() {
-        for (var i = 0; (i < 100i); i++) {
-          let particle = (&systemData.particles[i]);
-          systemData.particles[i] = updateParicle((*particle), systemData.gravity, systemData.deltaTime);
+        for (var i = 0; i < 100i; i++) {
+          let particle = &systemData.particles[i];
+          systemData.particles[i] = updateParicle(*particle, systemData.gravity, systemData.deltaTime);
         }
       }"
     `);
@@ -207,17 +207,17 @@ describe('indents', () => {
 
       fn updateParticle(particle: Particle, gravity: vec3f, deltaTime: f32) -> Particle {
         let density = getDensityAt(particle.physics.position);
-        let force = (gravity * density);
-        let newVelocity = (particle.physics.velocity + (force * deltaTime));
-        let newPosition = (particle.physics.position + (newVelocity * deltaTime));
+        let force = gravity * density;
+        let newVelocity = particle.physics.velocity + force * deltaTime;
+        let newPosition = particle.physics.position + newVelocity * deltaTime;
         return Particle(particle.id, PhysicsData(particle.physics.weight, newVelocity, newPosition));
       }
 
       fn main() {
         incrementCounter();
-        for (var i = 0; (i < 100i); i++) {
-          let particle = (&systemData.particles[i]);
-          systemData.particles[i] = updateParticle((*particle), systemData.gravity, systemData.deltaTime);
+        for (var i = 0; i < 100i; i++) {
+          let particle = &systemData.particles[i];
+          systemData.particles[i] = updateParticle(*particle, systemData.gravity, systemData.deltaTime);
         }
       }"
     `);
@@ -251,10 +251,9 @@ describe('indents', () => {
 
       fn updateParticle(particle: Particle, gravity: vec3f) -> Particle {
         var newParticle = particle;
-        if ((newParticle.velocity.x > 0f)) {
+        if (newParticle.velocity.x > 0f) {
           newParticle.position += newParticle.velocity;
-        }
-        else {
+        } else {
           newParticle.position += gravity;
         }
         return newParticle;
@@ -294,10 +293,10 @@ describe('indents', () => {
       fn updateParticle(particle: Particle, gravity: vec3f) -> Particle {
         var newParticle = particle;
         var iterations = 0;
-        while ((iterations < 10i)) {
+        while (iterations < 10i) {
           newParticle.position += newParticle.velocity;
           iterations += 1i;
-          while ((newParticle.position.x < 0f)) {
+          while (newParticle.position.x < 0f) {
             newParticle.position += gravity;
           }
         }
@@ -373,18 +372,17 @@ describe('indents', () => {
       }
 
       @vertex fn someVertex(@location(0) position: vec4f, @location(1) something: vec4f) -> someVertex_Output {
-        let uniBoid = (&boids);
-        for (var i = 0u; (i < 1u); i++) {
+        let uniBoid = &boids;
+        for (var i = 0u; i < 1u; i++) {
           let sampled_1 = textureSample(sampled, sampler_1, vec2f(0.5), i);
           let someVal = textureLoad(smoothRender, vec2i(), 0);
-          if (((someVal.x + sampled_1.x) > 0.5f)) {
-            let newPos = ((*uniBoid).position + vec4f(1, 2, 3, 4));
-          }
-          else {
+          if (someVal.x + sampled_1.x > 0.5f) {
+            let newPos = (*uniBoid).position + vec4f(1, 2, 3, 4);
+          } else {
             while (true) {
-              let newPos = ((*uniBoid).position + vec4f(1, 2, 3, 4));
-              if ((newPos.x > 0f)) {
-                let evenNewer = (newPos + position);
+              let newPos_1 = (*uniBoid).position + vec4f(1, 2, 3, 4);
+              if (newPos_1.x > 0f) {
+                let evenNewer = newPos_1 + position;
               }
             }
           }

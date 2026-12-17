@@ -1,4 +1,4 @@
-import type { Snippet } from '../data/snippet.ts';
+import type { Value } from './gen/value.ts';
 import {
   $comptimeValueOf,
   $gpuValueOf,
@@ -9,7 +9,6 @@ import {
 import { valueProxyHandler } from '../core/valueProxyUtils.ts';
 import { runtimeOnly } from '../types.ts';
 import { getExecMode } from '../execMode.ts';
-import { assertExhaustive } from '../shared/utilityTypes.ts';
 import type { makeResolvable } from './makeResolvable.ts';
 
 /**
@@ -56,36 +55,21 @@ export function makeDereferenceable<T extends makeResolvable.Resolvable, TValue>
 
   Object.defineProperty(value, '$', {
     get() {
-      const mode = getExecMode();
-
-      if (mode.type === 'codegen') {
+      if (getExecMode() === 'codegen') {
         return this[$gpuValueOf];
       }
-
-      if (mode.type === 'normal') {
-        return options.normalMode.get.apply(this);
-      }
-
-      return assertExhaustive(mode, 'makeDereferenceable.ts#$ (get)');
+      return options.normalMode.get.apply(this);
     },
     set(value: TValue) {
-      const mode = getExecMode();
-
-      if (mode.type === 'normal') {
-        if (!options.normalMode.set) {
-          throw new Error(`'${this.toString()}' cannot be set in normal mode`);
-        }
-        options.normalMode.set.apply(this, [value]);
-        return;
-      }
-
-      if (mode.type === 'codegen') {
+      if (getExecMode() === 'codegen') {
         // The shader generator handles assignment, and does not defer to
         // whatever's being assigned to generate the shader code.
         throw new Error('Unreachable makeDerefenceable.ts#$ (set)');
       }
-
-      return assertExhaustive(mode, 'makeDereferenceable.ts#$ (set)');
+      if (!options.normalMode.set) {
+        throw new Error(`'${this.toString()}' cannot be set in normal mode`);
+      }
+      options.normalMode.set.apply(this, [value]);
     },
   });
 
@@ -115,7 +99,7 @@ export namespace makeDereferenceable {
            * is provided as the argument.
            * @param trackingProxy
            */
-          getBaseSnippet(this: T, trackingProxy: TValue): Snippet;
+          getBaseSnippet(this: T, trackingProxy: TValue): Value;
         };
   }
 }

@@ -1,6 +1,8 @@
 import { describe, expect } from 'vitest';
 import { CAPTURE, captureSnippets, it, test } from 'typegpu-testing-utility';
 import { d, std, tgpu } from 'typegpu';
+import * as ir from '../src/wgsir/index.ts';
+import { originOf } from '../src/tgsl/gen/facts.ts';
 
 describe('Swizzle assignment', () => {
   describe('JS', () => {
@@ -112,9 +114,18 @@ describe('Swizzle assignment', () => {
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "fn fn_1() {
           var vec = vec4f();
-          vec.xy = vec2f(1, 2);
-          vec.wzy = vec3f(1, 2, 3);
-          vec.xyzw = vec;
+          let swizzle = vec2f(1, 2);
+          vec.x = swizzle.x;
+          vec.y = swizzle.y;
+          let swizzle_1 = vec3f(1, 2, 3);
+          vec.w = swizzle_1.x;
+          vec.z = swizzle_1.y;
+          vec.y = swizzle_1.z;
+          let swizzle_2 = vec;
+          vec.x = swizzle_2.x;
+          vec.y = swizzle_2.y;
+          vec.z = swizzle_2.z;
+          vec.w = swizzle_2.w;
         }"
       `);
     });
@@ -129,7 +140,9 @@ describe('Swizzle assignment', () => {
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "fn fn_1() {
           var vec = vec4f();
-          vec.xy += 1;
+          let swizzle = vec.xy + 1f;
+          vec.x = swizzle.x;
+          vec.y = swizzle.y;
         }"
       `);
     });
@@ -159,7 +172,9 @@ describe('Swizzle assignment', () => {
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "fn fn_1() {
           var vec = vec4f();
-          vec.xy += 1;
+          let swizzle = vec.xy + 1f;
+          vec.x = swizzle.x;
+          vec.y = swizzle.y;
         }"
       `);
     });
@@ -227,7 +242,7 @@ describe('Swizzle assignment', () => {
         const vecs = tgpu.const(d.arrayOf(d.vec2f, 2), [d.vec2f(), d.vec2f()]);
         const fn = () => {
           'use gpu';
-          const i = 0;
+          let i = 0;
           vecs.$[i]!.xy = d.vec2f(1, 2);
         };
 
@@ -301,7 +316,7 @@ describe('Swizzle assignment', () => {
       it('runtime', () => {
         const fn = () => {
           'use gpu';
-          const x = 7;
+          let x = 7;
           d.vec2f(x).xy = d.vec2f(1, 2);
         };
 
@@ -325,7 +340,9 @@ describe('Swizzle assignment', () => {
         "@group(0) @binding(0) var<storage, read_write> vec: vec2f;
 
         fn fn_1() {
-          vec.xy = vec2f(1, 2);
+          let swizzle = vec2f(1, 2);
+          vec.x = swizzle.x;
+          vec.y = swizzle.y;
         }"
       `);
     });
@@ -341,7 +358,9 @@ describe('Swizzle assignment', () => {
         "var<private> vec: vec2f;
 
         fn fn_1() {
-          vec.xy = vec2f(1, 2);
+          let swizzle = vec2f(1, 2);
+          vec.x = swizzle.x;
+          vec.y = swizzle.y;
         }"
       `);
     });
@@ -357,7 +376,9 @@ describe('Swizzle assignment', () => {
         "var<workgroup> vec: vec2f;
 
         fn fn_1() {
-          vec.xy = vec2f(1, 2);
+          let swizzle = vec2f(1, 2);
+          vec.x = swizzle.x;
+          vec.y = swizzle.y;
         }"
       `);
     });
@@ -370,7 +391,9 @@ describe('Swizzle assignment', () => {
 
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "fn fn_1(vec: ptr<function, vec2f>) {
-          (*vec).xy = vec2f(1, 2);
+          let swizzle = vec2f(1, 2);
+          (*vec).x = swizzle.x;
+          (*vec).y = swizzle.y;
         }"
       `);
     });
@@ -440,11 +463,11 @@ describe('Swizzle assignment', () => {
 
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "fn fn_1(v: vec4f) {
-          var t = array<i32, 3>(1, 2, 3);
+          var t = array<i32, 3>(1i, 2i, 3i);
           t[u32(v.xy.x)] = 1i;
         }"
       `);
-      expect(captureSnippets(fn)?.[0]?.origin).toBe('runtime'); // swizzle assignment would give 'argument'
+      expect(originOf(undefined, captureSnippets(fn)[0] as ir.ExprNode)).toBe('runtime'); // swizzle assignment would give 'argument'
     });
   });
 });

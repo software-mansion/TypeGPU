@@ -1,9 +1,9 @@
+import { numberLiteral } from '../tgsl/generationHelpers.ts';
 import { $internal, $resolve } from '../shared/symbols.ts';
-import { numericLiteralToSnippet } from '../tgsl/generationHelpers.ts';
+import * as ir from '../wgsir/index.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
 import { bool, f16, f32, i32, u32 } from './numeric.ts';
-import { type ResolvedSnippet } from './snippet.ts';
-import { WORKAROUND_getSchema, type BaseData, type VecKind } from './wgslTypes.ts';
+import { type BaseData, type VecKind } from './wgslTypes.ts';
 
 type ElementSchema<S> = BaseData & ((v?: S) => S);
 
@@ -113,22 +113,23 @@ export abstract class VecBase<S> extends Array implements SelfResolvable {
     return this[$internal].elementSchema;
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    // oxlint-disable-next-line typescript-eslint(no-explicit-any)
-    const vecSchema = WORKAROUND_getSchema(this as any);
+  declare schema: BaseData;
 
-    if (this.every((e) => !e)) {
-      return ctx.gen.typeInstantiation(vecSchema, []);
-    }
-
-    if (this.every((e) => this[0] === e)) {
-      return ctx.gen.typeInstantiation(vecSchema, [numericLiteralToSnippet(this[0])]);
-    }
-
-    return ctx.gen.typeInstantiation(
-      vecSchema,
-      this.map((e) => numericLiteralToSnippet(e)),
-    );
+  [$resolve](ctx: ResolutionCtx): ir.ConstructNode {
+    const type = ctx.resolveType(this.schema) as ir.VectorTypeNode;
+    const values = this.every((e) => Object.is(e, this[0]))
+      ? Object.is(this[0], 0) || this[0] === false
+        ? []
+        : [this[0]]
+      : Array.from(this);
+    return [
+      ir.constructKind,
+      type,
+      values.map(
+        (e): ir.LiteralNode =>
+          typeof e === 'boolean' ? [ir.literalKind, ir.bool, e] : numberLiteral(e as number),
+      ),
+    ];
   }
 
   toString() {

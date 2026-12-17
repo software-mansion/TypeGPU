@@ -20,14 +20,14 @@ test('std.typeOf of a scalar argument', () => {
 
   const code = tgpu.resolve([main]);
 
-  expect(code).toMatchNTimes(/result = \(result \|\| true\)/g, 3);
+  expect(code).toMatchNTimes(/result = \(?result \|\| true\)?/g, 3);
 
   expect(code).toMatchInlineSnapshot(`
     "fn foo(a: f32, b: i32, c: bool) -> bool {
       var result = true;
-      result = (result || true);
-      result = (result || true);
-      result = (result || true);
+      result = result || true;
+      result = result || true;
+      result = result || true;
       return result;
     }
 
@@ -116,11 +116,7 @@ test('std.typeOf of a struct', () => {
 
   const code = tgpu.resolve([fn]);
   expect(code).toMatchInlineSnapshot(`
-    "struct Schema {
-      prop: u32,
-    }
-
-    fn fn_1() -> bool {
+    "fn fn_1() -> bool {
       return true;
     }"
   `);
@@ -144,7 +140,7 @@ test('std.typeOf of UnknownData', () => {
       const t2 = true;
       const t3 = true;
       const t4 = true;
-      return (((t1 && t2) && t3) && t4);
+      return t1 && t2 && t3 && t4;
     }"
   `);
   expect(code).not.toContain('false');
@@ -299,7 +295,7 @@ describe('std.typeOf of an abstruct', () => {
       "fn fn_1(a: f32, b: f32) -> bool {
         const same = true;
         const different = false;
-        return (same && !(different));
+        return same && !different;
       }
 
       fn main() {
@@ -328,7 +324,7 @@ describe('std.typeOf of an abstruct', () => {
         let result = frexp(value);
         const t1 = true;
         const t2 = true;
-        return (t1 && t2);
+        return t1 && t2;
       }
 
       fn main() {

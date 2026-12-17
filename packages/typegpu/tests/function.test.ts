@@ -19,7 +19,7 @@ describe('tgpu.fn', () => {
     expect(wrapped(41)).toBe(42);
     const wgsl = tgpu.resolve([wrapped]);
     expect(wgsl).toContain('(value: u32) -> u32');
-    expect(wgsl).toContain('return (value + 1u);');
+    expect(wgsl).toContain('return value + 1u;');
   });
 
   it('preserves raw WGSL callbacks and their externals when reusing a shell', () => {
@@ -29,7 +29,7 @@ describe('tgpu.fn', () => {
     }`.$uses({ addend });
     const wrapped = tgpu.fn([d.u32], d.u32)(callback);
 
-    expect(tgpu.resolve([wrapped])).toContain('const addend: u32 = 2u;');
+    expect(tgpu.resolve([wrapped])).toContain('const addend = 2u;');
     expect(tgpu.resolve([wrapped])).toContain('return value + addend;');
   });
 
@@ -41,7 +41,7 @@ describe('tgpu.fn', () => {
     const wrapped = tgpu.fn([d.arrayOf(d.u32, 2)], d.arrayOf(d.u32, 2))(callback);
 
     const wgsl = tgpu.resolve([wrapped]);
-    expect(wgsl).toContain('(values: array<u32,2>) -> array<u32,2>');
+    expect(wgsl).toContain('(values: array<u32, 2>) -> array<u32, 2>');
     expect(wgsl).toContain('return values;');
 
     expect(() => tgpu.fn([d.arrayOf(d.u32, 3)], original)(callback)).toThrow(Error);
@@ -62,7 +62,7 @@ describe('tgpu.fn', () => {
       *value += 1u;
     }`;
     const wrapped = tgpu.fn([d.ptrFn(d.u32)])(increment);
-    expect(tgpu.resolve([wrapped])).toContain('(value: ptr<function,u32>)');
+    expect(tgpu.resolve([wrapped])).toContain('(value: ptr<function, u32>)');
     expect(() => tgpu.fn([d.ptrPrivate(d.u32)])(increment)).toThrow(Error);
     expect(() => tgpu.fn([d.ptrFn(d.f32)])(increment)).toThrow(Error);
   });
@@ -135,7 +135,7 @@ describe('tgpu.fn', () => {
       }
 
       fn main() -> f32 {
-        return ((valueOf() + toString()) + constructor());
+        return valueOf() + toString() + constructor();
       }"
     `);
   });

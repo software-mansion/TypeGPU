@@ -29,7 +29,7 @@ describe('increment example', () => {
         counter += 1u;
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }

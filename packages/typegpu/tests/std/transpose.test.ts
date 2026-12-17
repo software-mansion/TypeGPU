@@ -37,7 +37,7 @@ describe('std.transpose', () => {
     }
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "const foo: mat2x2f = mat2x2f(1, 2, 3, 4);
+      "const foo = mat2x2f(1, 2, 3, 4);
 
       fn main() -> mat2x2f {
         return transpose(foo);

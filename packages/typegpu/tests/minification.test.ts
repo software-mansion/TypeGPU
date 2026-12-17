@@ -34,7 +34,7 @@ describe('minification', () => {
           return inner();
         }
 
-        @compute @workgroup_size(1, 1, 1) fn computeFn() {
+        @compute @workgroup_size(1) fn computeFn() {
           outer();
         }"
       `);
@@ -73,7 +73,7 @@ describe('minification', () => {
       const code = tgpu.resolve([pipeline]);
 
       expect(code).toMatchInlineSnapshot(
-        `"fn inner()->i32{return 1;}fn outer()->i32{return inner();}@compute@workgroup_size(1,1,1)fn computeFn(){outer();}"`,
+        `"fn inner()->i32{return 1;}fn outer()->i32{return inner();}@compute@workgroup_size(1)fn computeFn(){outer();}"`,
       );
       expect(code).not.toContain('  ');
     });
@@ -88,7 +88,7 @@ describe('minification', () => {
         [
           [
             {
-              "code": "fn inner()->i32{return 1;}fn outer()->i32{return inner();}@compute@workgroup_size(1,1,1)fn computeFn(){outer();}",
+              "code": "fn inner()->i32{return 1;}fn outer()->i32{return inner();}@compute@workgroup_size(1)fn computeFn(){outer();}",
               "label": "pipeline - Shader",
             },
           ],
@@ -111,7 +111,7 @@ describe('minification', () => {
           return inner();
         }
 
-        @compute @workgroup_size(1, 1, 1) fn computeFn() {
+        @compute @workgroup_size(1) fn computeFn() {
           outer();
         }"
       `);
@@ -144,7 +144,7 @@ describe('minification', () => {
 
       const code = tgpu.resolve([fn], { unstable_minify: true });
 
-      expect(code).toMatchInlineSnapshot(`"fn fn_1(){var a=vec3f();let c=(&a);let b=(1f/(*c));}"`);
+      expect(code).toMatchInlineSnapshot(`"fn fn_1(){var a=vec3f();let c=&a;let b=1f/ *c;}"`);
       expect(code).not.toContain('  ');
       expect(code).not.toContain('/*');
     });
@@ -260,7 +260,11 @@ describe('minification', () => {
       expect(() =>
         tgpu.resolve([rawFn], { unstable_minify: true }),
       ).toThrowErrorMatchingInlineSnapshot(
-        `[SyntaxError: Block comment opening without corresponding closing found during minification.]`,
+        `
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn:rawFn: Raw code ends inside a block comment]
+      `,
       );
     });
   });
@@ -280,7 +284,7 @@ describe('minification', () => {
       const code = tgpu.resolve([fn], { unstable_minify: true });
 
       expect(code).toMatchInlineSnapshot(
-        `"fn helper(a:i32,b:i32,c:i32)->i32{return((a+b)+c);}fn fn_1()->i32{return helper(1i,2i,3i);}"`,
+        `"fn helper(a:i32,b:i32,c:i32)->i32{return a+b+c;}fn fn_1()->i32{return helper(1i,2i,3i);}"`,
       );
       expect(code).not.toContain('  ');
     });
@@ -297,7 +301,7 @@ describe('minification', () => {
       const code = tgpu.resolve([fn], { unstable_minify: true });
 
       expect(code).toMatchInlineSnapshot(
-        `"fn fn_1(){const a=1;let b=(a|2i);const c=true;let d=(c||false);}"`,
+        `"fn fn_1(){const a=1;let b=a|2i;const c=true;let d=c||false;}"`,
       );
       expect(code).not.toContain('  ');
       expect(code).toContain('a|2');

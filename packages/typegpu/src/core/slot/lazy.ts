@@ -1,7 +1,5 @@
 import type { AnyData } from '../../data/dataTypes.ts';
 import { getResolutionCtx } from '../../execMode.ts';
-import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
-import { makeResolvable } from '../../tgsl/makeResolvable.ts';
 import type { GPUValueOf } from '../../shared/repr.ts';
 import { $gpuValueOf, $internal, $providing } from '../../shared/symbols.ts';
 import { getGpuValueRecursively } from '../valueProxyUtils.ts';
@@ -36,32 +34,10 @@ class TgpuLazyImpl<out T> implements TgpuLazy<T> {
   readonly [$internal]: TgpuLazy<T>[typeof $internal];
   readonly [$providing]: Providing | undefined;
 
-  // prototype properties
-  declare resourceType: 'lazy';
+  readonly resourceType = 'lazy';
 
-  static {
-    TgpuLazyImpl.prototype.resourceType = 'lazy';
-
-    makeDereferenceable(
-      makeResolvable(TgpuLazyImpl.prototype, {
-        asString: () => 'lazy',
-        resolve(_ctx) {
-          throw new Error(`Unreachable, is never resolved directly`);
-        },
-      }),
-      {
-        codegenMode: {
-          get() {
-            return this.#getValue();
-          },
-        },
-        normalMode: {
-          get() {
-            return this.#getValue();
-          },
-        },
-      },
-    );
+  toString() {
+    return 'lazy';
   }
 
   constructor(compute: () => T, providing: Providing | undefined) {
@@ -81,14 +57,6 @@ class TgpuLazyImpl<out T> implements TgpuLazy<T> {
 
   get $(): GPUValueOf<T> {
     return this[$gpuValueOf];
-  }
-
-  #getValue() {
-    const ctx = getResolutionCtx();
-    if (!ctx) {
-      throw new Error(`Cannot access tgpu.lazy's value outside of resolution.`);
-    }
-    return getGpuValueRecursively(ctx.unwrap(this));
   }
 
   with<TData extends AnyData>(

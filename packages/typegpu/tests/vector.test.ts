@@ -1,3 +1,4 @@
+import * as ir from '../src/wgsir/index.ts';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { sizeOf } from 'typegpu/data';
 import { tgpu, d, std, readFromArrayBuffer, writeToArrayBuffer } from 'typegpu';
@@ -1245,11 +1246,8 @@ describe('index access', () => {
       const dd = CAPTURE(v[i]);
     };
 
-    const [a, b, c, dd] = captureSnippets(fn);
-    expect(a?.dataType).toBe(d.f32);
-    expect(b?.dataType).toBe(d.f32);
-    expect(c?.dataType).toBe(d.vec3f);
-    expect(dd?.dataType).toBe(d.f32);
+    const captures = captureSnippets(fn) as ir.ExprNode[];
+    expect(captures.map((expr) => expr[1])).toEqual([ir.f32, ir.f32, ir.nodeOf(d.vec3f), ir.f32]);
   });
 
   it('throws a readable error when an invalid access is performed', () => {
@@ -1263,7 +1261,7 @@ describe('index access', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:fn
-      - fn*:fn(): Cannot index vector with '-1'.]
+      - fn*:fn(): Index access 'v[-1]' is invalid. If the value is an array, to address this, consider one of the following approaches: (1) declare the array using 'tgpu.const', (2) store the array in a buffer, or (3) define the array within the GPU function scope.]
     `);
   });
 

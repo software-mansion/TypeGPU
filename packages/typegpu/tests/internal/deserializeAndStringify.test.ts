@@ -112,6 +112,13 @@ describe('deserializeAndStringify', () => {
     );
   });
 
+  it('uses the writer stride for padded arrays and individually packed half values', () => {
+    const data = new Uint32Array([1, 2, 3, 4, 5, 6, 0x3c00, 0x4000, 7]);
+    expect(
+      deserializeAndStringify(data, [d.arrayOf(d.vec3u, 2), d.arrayOf(d.f16, 2), d.u32]),
+    ).toEqual(['[vec3u(1, 2, 3), vec3u(4, 5, 6)]', '[1, 2]', '7']);
+  });
+
   it('works for nested structs', () => {
     const data = new Uint32Array([1, 2, 3, 4, 1]);
     const logInfo: (string | d.AnyWgslData)[] = [

@@ -47,8 +47,8 @@ describe('simple shadow example', () => {
       }
 
       @vertex fn shadowVert(@location(0) position: vec4f) -> shadowVert_Output {
-        let world = (instanceInfo.modelMatrix * position);
-        let clip = (lightSpaceUniform.viewProj * world);
+        let world = instanceInfo.modelMatrix * position;
+        let clip = lightSpaceUniform.viewProj * world;
         return shadowVert_Output(clip);
       }
 
@@ -66,6 +66,13 @@ describe('simple shadow example', () => {
 
       @group(1) @binding(0) var<uniform> instanceInfo: InstanceInfo;
 
+      struct DirectionalLight {
+        direction: vec3f,
+        color: vec3f,
+      }
+
+      @group(0) @binding(1) var<uniform> light: DirectionalLight;
+
       struct Camera {
         projection: mat4x4f,
         view: mat4x4f,
@@ -73,28 +80,6 @@ describe('simple shadow example', () => {
       }
 
       @group(0) @binding(0) var<uniform> cameraUniform: Camera;
-
-      struct mainVert_Output {
-        @builtin(position) pos: vec4f,
-        @location(0) normal: vec4f,
-        @location(1) worldPos: vec3f,
-      }
-
-      @vertex fn mainVert(@location(0) position: vec4f, @location(1) normal: vec4f) -> mainVert_Output {
-        let modelMatrixUniform = (&instanceInfo.modelMatrix);
-        let worldPos = ((*modelMatrixUniform) * position);
-        let viewPos = (cameraUniform.view * worldPos);
-        let clipPos = (cameraUniform.projection * viewPos);
-        let transformedNormal = ((*modelMatrixUniform) * normal);
-        return mainVert_Output(clipPos, transformedNormal, worldPos.xyz);
-      }
-
-      struct DirectionalLight {
-        direction: vec3f,
-        color: vec3f,
-      }
-
-      @group(0) @binding(1) var<uniform> light: DirectionalLight;
 
       struct LightSpace {
         viewProj: mat4x4f,
@@ -119,36 +104,51 @@ describe('simple shadow example', () => {
       }
 
       @fragment fn mainFrag(_arg_0: mainFrag_Input) -> @location(0) vec4f {
-        let instanceInfo_1 = (&instanceInfo);
+        let instanceInfo_1 = &instanceInfo;
         let N = normalize(_arg_0.normal.xyz);
-        let L = normalize(-(light.direction));
-        let V = normalize((cameraUniform.position - _arg_0.worldPos));
-        let R = reflect(-(L), N);
-        let lp4 = (lightSpaceUniform.viewProj * vec4f(_arg_0.worldPos, 1f));
-        let ndc = (lp4.xyz / lp4.w);
-        var uv = ((ndc.xy * 0.5f) + 0.5f);
-        uv = vec2f(uv.x, (1f - uv.y));
+        let L = normalize(-light.direction);
+        let V = normalize(cameraUniform.position - _arg_0.worldPos);
+        let R = reflect(-L, N);
+        let lp4 = lightSpaceUniform.viewProj * vec4f(_arg_0.worldPos, 1f);
+        let ndc = lp4.xyz / lp4.w;
+        var uv = ndc.xy * 0.5f + 0.5f;
+        uv = vec2f(uv.x, 1f - uv.y);
         let currentDepth = ndc.z;
-        let inBounds = (all((uv >= vec2f())) && all((uv <= vec2f(1))));
+        let inBounds = all(uv >= vec2f()) && all(uv <= vec2f(1));
         var shadowFactor = textureSampleCompare(shadowMap, comparisonSampler, uv, currentDepth);
-        if (!(inBounds)) {
+        if (!inBounds) {
           shadowFactor = 1f;
         }
-        let ambient = ((*instanceInfo_1).material.ambient * light.color);
+        let ambient = (*instanceInfo_1).material.ambient * light.color;
         let diff = max(0f, dot(N, L));
-        let diffuse = (((*instanceInfo_1).material.diffuse * light.color) * diff);
+        let diffuse = (*instanceInfo_1).material.diffuse * light.color * diff;
         let spec = pow(max(0f, dot(V, R)), (*instanceInfo_1).material.shininess);
-        let specular = (((*instanceInfo_1).material.specular * light.color) * spec);
-        let lit = ((diffuse + specular) * shadowFactor);
-        let finalColor = (ambient + lit);
-        if ((paramsUniform.shadowOnly == 1f)) {
+        let specular = (*instanceInfo_1).material.specular * light.color * spec;
+        let lit = (diffuse + specular) * shadowFactor;
+        let finalColor = ambient + lit;
+        if (paramsUniform.shadowOnly == 1f) {
           return vec4f(vec3f(shadowFactor), 1f);
         }
-        if ((paramsUniform.lightDepth == 1f)) {
-          let remappedDepth = clamp(((currentDepth - 0.2f) / 0.49999999999999994f), 0f, 1f);
+        if (paramsUniform.lightDepth == 1f) {
+          let remappedDepth = clamp((currentDepth - 0.2f) / 0.49999999999999994f, 0f, 1f);
           return vec4f(vec3f(remappedDepth), 1f);
         }
         return vec4f(finalColor, 1f);
+      }
+
+      struct mainVert_Output {
+        @builtin(position) pos: vec4f,
+        @location(0) normal: vec4f,
+        @location(1) worldPos: vec3f,
+      }
+
+      @vertex fn mainVert(@location(0) position: vec4f, @location(1) normal: vec4f) -> mainVert_Output {
+        let modelMatrixUniform = &instanceInfo.modelMatrix;
+        let worldPos = *modelMatrixUniform * position;
+        let viewPos = cameraUniform.view * worldPos;
+        let clipPos = cameraUniform.projection * viewPos;
+        let transformedNormal = *modelMatrixUniform * normal;
+        return mainVert_Output(clipPos, transformedNormal, worldPos.xyz);
       }"
     `);
   });

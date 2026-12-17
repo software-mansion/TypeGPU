@@ -13,7 +13,7 @@ describe('autogenerating wgsl headers for tgpu entry functions with raw string W
         @location(0) uv: vec2f,
       }
 
-      @fragment fn mainFragment(in: mainFragment_Input) -> @location(0)  vec4f { return vec4f(in.uv[0]); }"
+      @fragment fn mainFragment(in: mainFragment_Input) -> @location(0) vec4f { return vec4f(in.uv[0]); }"
     `);
   });
 
@@ -28,7 +28,7 @@ describe('autogenerating wgsl headers for tgpu entry functions with raw string W
         @location(0) uv: vec2f,
       }
 
-      @fragment fn mainFragment(in: mainFragment_Input) -> @location(1)  vec4f { return vec4f(in.uv[0]); }"
+      @fragment fn mainFragment(in: mainFragment_Input) -> @location(1) vec4f { return vec4f(in.uv[0]); }"
     `);
   });
 
@@ -64,7 +64,7 @@ describe('autogenerating wgsl headers for tgpu entry functions with raw string W
         @location(0) uv: vec2f,
       }
 
-      @fragment fn mainFragment(in: mainFragment_Input, @builtin(position) pos: vec4f) -> @location(0)  vec4f { return vec4f(in.uv[0] + pos.x); }"
+      @fragment fn mainFragment(in: mainFragment_Input, @builtin(position) pos: vec4f) -> @location(0) vec4f { return vec4f(in.uv[0] + pos.x); }"
     `);
   });
 

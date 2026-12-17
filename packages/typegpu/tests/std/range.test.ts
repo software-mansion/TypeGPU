@@ -91,11 +91,11 @@ describe('on the GPU', () => {
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() -> f32 {
         var result = 0f;
-        for (var i = 0u; i < 8u; i += 2u) {
-          result += f32(i);
+        for (var value = 0u; value < 8u; value += 2u) {
+          result += f32(value);
         }
-        for (var i = 10i; i > -10i; i += -1i) {
-          result += f32(i);
+        for (var value_1 = 10i; value_1 > -10i; value_1 += -1i) {
+          result += f32(value_1);
         }
         return result;
       }"
@@ -123,9 +123,12 @@ describe('passed into comptime functions', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
-        // isArray=true value=[1,3,5] start=1 end=7 step=2;
-        // isArray=true value=[0,1,2] start=0 end=3 step=1;
-        // isArray=true value=[3,2,1,0] start=3 end=-1 step=-1;
+        // isArray=true value=[1,3,5] start=1 end=7 step=2
+      ;
+        // isArray=true value=[0,1,2] start=0 end=3 step=1
+      ;
+        // isArray=true value=[3,2,1,0] start=3 end=-1 step=-1
+      ;
       }"
     `);
   });
@@ -140,7 +143,8 @@ describe('passed into comptime functions', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
-        // isArray=true value=[0,1,2,3] start=0 end=4 step=1;
+        // isArray=true value=[0,1,2,3] start=0 end=4 step=1
+      ;
       }"
     `);
   });
@@ -156,7 +160,8 @@ describe('passed into comptime functions', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
-        // isArray=true value=[3,4,5,6] start=3 end=7 step=1;
+        // isArray=true value=[3,4,5,6] start=3 end=7 step=1
+      ;
       }"
     `);
   });
@@ -210,7 +215,8 @@ describe('passed into comptime functions', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
-        // isArray=true value=[0,1,2] start=0 end=3 step=1;
+        // isArray=true value=[0,1,2] start=0 end=3 step=1
+      ;
       }"
     `);
   });

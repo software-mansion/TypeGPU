@@ -34,35 +34,22 @@ describe('bind group layouts', () => {
       "out vec2 vary_uv;
 
       void main() {
-        {
-          gl_Position = vec4(0, 0, 0, 1);
-          vary_uv = vec2(0.5);
-          return;
-        }
-      }
+        gl_Position = vec4(0, 0, 0, 1);
+        vary_uv = vec2(0.5);
+      }"
+    `);
+    expect(tgpu.resolve([pipeline], options.fragment)).toMatchInlineSnapshot(`
+      "in vec2 vary_uv;
 
       uniform sampler2D uTexture;
 
-      uniform bool uTexture_flipY;
-
       vec2 flipYConditionally(vec2 coords, bool flip) {
         return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
       }
 
-      struct Params {
-        vec4 tint;
-      };
-
-      uniform Params params;"
-    `);
-    expect(tgpu.resolve([pipeline], options.fragment)).toMatchInlineSnapshot(`
-      "uniform sampler2D uTexture;
-
       uniform bool uTexture_flipY;
 
-      vec2 flipYConditionally(vec2 coords, bool flip) {
-        return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
-      }
+      layout(location=0) out vec4 _fragColor;
 
       struct Params {
         vec4 tint;
@@ -70,18 +57,14 @@ describe('bind group layouts', () => {
 
       uniform Params params;
 
-      layout(location=0) out vec4 _fragColor;
-
       struct FragmentIn {
         vec2 uv;
       };
 
-      in vec2 vary_uv;
-
       void main() {
         FragmentIn _arg_0 = FragmentIn(vary_uv);
         vec4 color = texture(uTexture, flipYConditionally(_arg_0.uv, uTexture_flipY));
-        _fragColor = (color * params.tint);
+        _fragColor = color * params.tint;
       }"
     `);
   });
@@ -90,16 +73,7 @@ describe('bind group layouts', () => {
     const pipeline = createPipeline(root);
 
     expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-      "struct VertexOut {
-        @builtin(position) position: vec4f,
-        @location(0) uv: vec2f,
-      }
-
-      @vertex fn vertex() -> VertexOut {
-        return VertexOut(vec4f(0, 0, 0, 1), vec2f(0.5));
-      }
-
-      @group(0) @binding(1) var uTexture: texture_2d<f32>;
+      "@group(0) @binding(1) var uTexture: texture_2d<f32>;
 
       @group(0) @binding(2) var uSampler: sampler;
 
@@ -115,7 +89,16 @@ describe('bind group layouts', () => {
 
       @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
         let color = textureSample(uTexture, uSampler, _arg_0.uv);
-        return (color * params.tint);
+        return color * params.tint;
+      }
+
+      struct VertexOut {
+        @builtin(position) position: vec4f,
+        @location(0) uv: vec2f,
+      }
+
+      @vertex fn vertex() -> VertexOut {
+        return VertexOut(vec4f(0, 0, 0, 1), vec2f(0.5));
       }"
     `);
   });
@@ -152,37 +135,26 @@ describe('fixed resources', () => {
       "out vec2 vary_uv;
 
       void main() {
-        {
-          gl_Position = vec4(0, 0, 0, 1);
-          vary_uv = vec2(0.5);
-          return;
-        }
-      }
-
-      uniform sampler2D view;
-
-      uniform bool view_flipY;
-
-      vec2 flipYConditionally(vec2 coords, bool flip) {
-        return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
+        gl_Position = vec4(0, 0, 0, 1);
+        vary_uv = vec2(0.5);
       }"
     `);
     expect(tgpu.resolve([pipeline], options.fragment)).toMatchInlineSnapshot(`
-      "uniform sampler2D view;
+      "in vec2 vary_uv;
 
-      uniform bool view_flipY;
+      layout(location=0) out vec4 _fragColor;
+
+      uniform sampler2D view;
 
       vec2 flipYConditionally(vec2 coords, bool flip) {
         return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
       }
 
-      layout(location=0) out vec4 _fragColor;
+      uniform bool view_flipY;
 
       struct FragmentIn {
         vec2 uv;
       };
-
-      in vec2 vary_uv;
 
       void main() {
         FragmentIn _arg_0 = FragmentIn(vary_uv);
@@ -195,16 +167,7 @@ describe('fixed resources', () => {
     const pipeline = createPipeline(root);
 
     expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-      "struct VertexOut {
-        @builtin(position) position: vec4f,
-        @location(0) uv: vec2f,
-      }
-
-      @vertex fn vertex() -> VertexOut {
-        return VertexOut(vec4f(0, 0, 0, 1), vec2f(0.5));
-      }
-
-      @group(0) @binding(0) var view: texture_2d<f32>;
+      "@group(0) @binding(0) var view: texture_2d<f32>;
 
       @group(0) @binding(1) var fixedSampler: sampler;
 
@@ -214,6 +177,15 @@ describe('fixed resources', () => {
 
       @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
         return textureSample(view, fixedSampler, _arg_0.uv);
+      }
+
+      struct VertexOut {
+        @builtin(position) position: vec4f,
+        @location(0) uv: vec2f,
+      }
+
+      @vertex fn vertex() -> VertexOut {
+        return VertexOut(vec4f(0, 0, 0, 1), vec2f(0.5));
       }"
     `);
   });

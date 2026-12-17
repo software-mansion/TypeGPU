@@ -187,15 +187,11 @@ describe('getShaderStage', () => {
 
     expect(tgpu.resolve([vertex, fragment, compute])).toMatchInlineSnapshot(`
       "fn stageValue() -> i32 {
-        return 1;
+        return 3;
       }
 
-      struct vertex_Output {
-        @builtin(position) position: vec4f,
-      }
-
-      @vertex fn vertex() -> vertex_Output {
-        return vertex_Output(vec4f(f32(stageValue())));
+      @compute @workgroup_size(1) fn compute() {
+        let value = stageValue();
       }
 
       fn stageValue_1() -> i32 {
@@ -207,11 +203,15 @@ describe('getShaderStage', () => {
       }
 
       fn stageValue_2() -> i32 {
-        return 3;
+        return 1;
       }
 
-      @compute @workgroup_size(1) fn compute() {
-        let value = stageValue_2();
+      struct vertex_Output {
+        @builtin(position) position: vec4f,
+      }
+
+      @vertex fn vertex() -> vertex_Output {
+        return vertex_Output(vec4f(f32(stageValue_2())));
       }"
     `);
   });

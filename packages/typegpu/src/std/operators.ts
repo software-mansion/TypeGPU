@@ -1,7 +1,6 @@
+import { bitShift, infix, prefix } from '../tgsl/stdLowering.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
-import { stitch } from '../core/resolve/stitch.ts';
-import { abstractFloat, f16, f32, u32 } from '../data/numeric.ts';
-import { vec2i, vec2u, vec3i, vec3u, vec4i, vec4u } from '../data/vector.ts';
+import { vec2u, vec3u, vec4u } from '../data/vector.ts';
 import { VectorOps } from '../data/vectorOps.ts';
 import {
   generalizeFn,
@@ -18,79 +17,19 @@ import {
   type AnyMatInstance,
   type AnyNumericVecInstance,
   type AnySignedVecInstance,
-  type BaseData,
   type mBaseForVec,
   type vBaseForMat,
   isFloat32VecInstance,
-  isMat,
   isMatInstance,
-  isVec,
   isVecInstance,
   type vecIToVecU,
   isInteger32VecInstance,
   isUint32VecInstance,
 } from '../data/wgslTypes.ts';
-import { SignatureNotSupportedError, typeName, WgslTypeError } from '../errors.ts';
-import { signatureError, unify } from '../tgsl/conversion.ts';
+import { WgslTypeError } from '../errors.ts';
 
 type NumVec = AnyNumericVecInstance;
 type Mat = AnyMatInstance;
-
-const getPrimitive = (t: BaseData): BaseData => ('primitive' in t ? (t.primitive as BaseData) : t);
-
-const makeBinarySignature =
-  (opts?: { matVecProduct?: boolean; noMat?: boolean; restrict?: BaseData[] }) =>
-  (lhs: BaseData, rhs: BaseData) => {
-    const { restrict } = opts ?? {};
-    const fail = (msg: string): never => {
-      throw new Error(`Cannot apply operator to ${typeName(lhs)} and ${typeName(rhs)}: ${msg}`);
-    };
-
-    if (opts?.noMat && (isMat(lhs) || isMat(rhs))) {
-      return fail('matrices not supported');
-    }
-    const lhsC = isVec(lhs) || isMat(lhs);
-    const rhsC = isVec(rhs) || isMat(rhs);
-
-    if (!lhsC && !rhsC) {
-      // scalar × scalar
-      const unified = unify([lhs, rhs], restrict);
-      if (!unified) {
-        // `restrict` only applies to scalars, so it's only worth listing here
-        if (restrict) throw signatureError([lhs, rhs], restrict);
-        return fail('incompatible scalar types');
-      }
-      return { argTypes: unified, returnType: unified[0] };
-    }
-
-    if (lhsC && rhsC) {
-      // vec × mat or mat × vec
-      if (opts?.matVecProduct && isVec(lhs) !== isVec(rhs)) {
-        return { argTypes: [lhs, rhs], returnType: isVec(lhs) ? lhs : rhs };
-      }
-      // composite × composite (same kind)
-      if (lhs.type !== rhs.type) return fail('operands must have the same type');
-      return { argTypes: [lhs, rhs], returnType: lhs };
-    }
-
-    // scalar × composite
-    const [scalar, composite] = lhsC ? [rhs, lhs] : [lhs, rhs];
-    const unified = unify([scalar], [getPrimitive(composite)]);
-    if (!unified) {
-      return fail(`scalar not convertible to ${getPrimitive(composite).type}`);
-    }
-    return {
-      argTypes: lhsC ? [lhs, unified[0]] : [unified[0], rhs],
-      returnType: composite,
-    };
-  };
-
-const binaryArithmeticSignature = makeBinarySignature();
-const binaryMulSignature = makeBinarySignature({ matVecProduct: true });
-const binaryDivSignature = makeBinarySignature({
-  noMat: true,
-  restrict: [f32, f16, abstractFloat],
-});
 
 function cpuAdd(lhs: number, rhs: number): number; // default addition
 function cpuAdd<T extends NumVec>(lhs: number, rhs: T): T; // mixed addition
@@ -119,11 +58,12 @@ function cpuAdd(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat): number 
   return generalizeFn((a, b) => a + b, upCast([lhs, rhs]));
 }
 
-export const add = dualImpl({
+export const add = /* @__PURE__ */ dualImpl({
   name: 'add',
-  signature: binaryArithmeticSignature,
+  arity: 2,
+  signature: 'add',
   normalImpl: cpuAdd,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '+', rhs),
+  codegenImpl: /* @__PURE__ */ infix('+'),
   sideEffects: false,
 });
 
@@ -147,11 +87,12 @@ function cpuSub(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
   return cpuAdd(lhs, cpuMul(-1, rhs));
 }
 
-export const sub = dualImpl({
+export const sub = /* @__PURE__ */ dualImpl({
   name: 'sub',
-  signature: binaryArithmeticSignature,
+  arity: 2,
+  signature: 'add',
   normalImpl: cpuSub,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '-', rhs),
+  codegenImpl: /* @__PURE__ */ infix('-'),
   sideEffects: false,
 });
 
@@ -215,11 +156,12 @@ function cpuMul(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
   );
 }
 
-export const mul = dualImpl({
+export const mul = /* @__PURE__ */ dualImpl({
   name: 'mul',
-  signature: binaryMulSignature,
+  arity: 2,
+  signature: 'mul',
   normalImpl: cpuMul,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '*', rhs),
+  codegenImpl: /* @__PURE__ */ infix('*'),
   sideEffects: false,
 });
 
@@ -234,11 +176,12 @@ function cpuDiv(lhs: NumVec | number, rhs: NumVec | number): NumVec | number {
   return generalizeFn((a, b) => a / b, cast);
 }
 
-export const div = dualImpl({
+export const div = /* @__PURE__ */ dualImpl({
   name: 'div',
-  signature: binaryDivSignature,
+  arity: 2,
+  signature: 'div',
   normalImpl: cpuDiv,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '/', rhs),
+  codegenImpl: /* @__PURE__ */ infix('/'),
   ignoreImplicitCastWarning: true,
   sideEffects: false,
 });
@@ -254,16 +197,17 @@ type ModOverload = {
  * @privateRemarks
  * Both JS and WGSL implementations use truncated definition of modulo
  */
-export const mod = dualImpl({
+export const mod = /* @__PURE__ */ dualImpl({
   name: 'mod',
-  signature: binaryDivSignature,
+  arity: 2,
+  signature: 'div',
   normalImpl: (<T extends NumVec | number>(a: T, b: T): T => {
     assertKind([a, b], numericKind);
     const cast = upCast([a, b]);
     assertEqualKinds(...cast);
     return generalizeFn((a, b) => a % b, cast);
   }) as ModOverload,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '%', rhs),
+  codegenImpl: /* @__PURE__ */ infix('%'),
   sideEffects: false,
 });
 
@@ -274,21 +218,12 @@ function cpuNeg(value: NumVec | number): NumVec | number {
   return generalizeFn((value) => -value, [value]);
 }
 
-export const neg = dualImpl({
+export const neg = /* @__PURE__ */ dualImpl({
   name: 'neg',
-  signature: (arg) => {
-    if (getPrimitive(arg) === u32) {
-      throw new WgslTypeError(
-        `Unsupported signature. Unary operator - cannot be applied to argument of kind '${arg.type}'.`,
-      );
-    }
-    return {
-      argTypes: [arg],
-      returnType: arg,
-    };
-  },
+  arity: 1,
+  signature: 'neg',
   normalImpl: cpuNeg,
-  codegenImpl: (_ctx, [arg]) => stitch`-(${arg})`,
+  codegenImpl: prefix('-'),
   sideEffects: false,
 });
 
@@ -300,25 +235,6 @@ const intVecToUnsignedVec = {
   vec4i: vec4u,
   vec4u: vec4u,
 } as const;
-
-const bitShiftSignature = (lhs: BaseData, rhs: BaseData) => {
-  const lhsUnified = unify([lhs], [vec2i, vec3i, vec4i, vec2u, vec3u, vec4u])?.[0];
-  if (!lhsUnified || !isVec(lhsUnified)) {
-    throw new SignatureNotSupportedError([lhs], [vec2i, vec3i, vec4i, vec2u, vec3u, vec4u]);
-  }
-
-  const cc = lhsUnified.componentCount;
-  const vecU = cc === 2 ? vec2u : cc === 3 ? vec3u : vec4u;
-  const rhsUnified = unify([rhs], [u32, vecU])?.[0];
-  if (!rhsUnified) {
-    throw new SignatureNotSupportedError([rhs], [u32, vecU]);
-  }
-
-  return {
-    argTypes: [lhsUnified, rhsUnified],
-    returnType: lhsUnified,
-  };
-};
 
 function cpuBitShiftLeft<T extends AnyIntegerVecInstance>(lhs: T, rhs: number | vecIToVecU<T>): T {
   if (isInteger32VecInstance(lhs) && isUint32VecInstance(rhs) && lhs.length == rhs.length) {
@@ -335,18 +251,12 @@ function cpuBitShiftLeft<T extends AnyIntegerVecInstance>(lhs: T, rhs: number | 
   );
 }
 
-export const bitShiftLeft = dualImpl({
+export const bitShiftLeft = /* @__PURE__ */ dualImpl({
   name: 'bitShiftLeft',
-  signature: bitShiftSignature,
+  arity: 2,
+  signature: 'shift',
   normalImpl: cpuBitShiftLeft,
-  codegenImpl: (ctx, [lhs, rhs]) => {
-    if (isVec(lhs.dataType) && !isVec(rhs.dataType)) {
-      const cc = lhs.dataType.componentCount;
-      const schema = cc === 2 ? vec2u : cc === 3 ? vec3u : vec4u;
-      return ctx.gen.emitBinaryOp(lhs, '<<', ctx.gen.typeInstantiation(schema, [rhs]));
-    }
-    return ctx.gen.emitBinaryOp(lhs, '<<', rhs);
-  },
+  codegenImpl: bitShift('<<'),
   sideEffects: false,
 });
 
@@ -365,17 +275,11 @@ function cpuBitShiftRight<T extends AnyIntegerVecInstance>(lhs: T, rhs: number |
   );
 }
 
-export const bitShiftRight = dualImpl({
+export const bitShiftRight = /* @__PURE__ */ dualImpl({
   name: 'bitShiftRight',
-  signature: bitShiftSignature,
+  arity: 2,
+  signature: 'shift',
   normalImpl: cpuBitShiftRight,
-  codegenImpl: (ctx, [lhs, rhs]) => {
-    if (isVec(lhs.dataType) && !isVec(rhs.dataType)) {
-      const cc = lhs.dataType.componentCount;
-      const schema = cc === 2 ? vec2u : cc === 3 ? vec3u : vec4u;
-      return ctx.gen.emitBinaryOp(lhs, '>>', ctx.gen.typeInstantiation(schema, [rhs]));
-    }
-    return ctx.gen.emitBinaryOp(lhs, '>>', rhs);
-  },
+  codegenImpl: bitShift('>>'),
   sideEffects: false,
 });

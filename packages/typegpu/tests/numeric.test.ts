@@ -98,7 +98,9 @@ describe('TGSL', () => {
     });
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "fn main() {
+      "enable f16;
+
+      fn main() {
         const f = 0f;
         const h = 0h;
         const i = 0i;
@@ -119,11 +121,13 @@ describe('TGSL', () => {
       });
 
       expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
-        "fn f(b: bool, u: u32, i: i32, f_1: f32, h: f16) {
+        "enable f16;
+
+        fn f(b: bool, u: u32, i: i32, f: f32, h: f16) {
           let _bb = b;
           let _ub = bool(u);
           let _ib = bool(i);
-          let _fb = bool(f_1);
+          let _fb = bool(f);
           let _hb = bool(h);
         }"
       `);
@@ -148,7 +152,7 @@ describe('TGSL', () => {
         - <root>
         - fn*:f
         - fn*:f()
-        - fn:bool: Unknown argument type for 'd.bool'.]
+        - raw(Symbol(UNKNOWN)): "": undefined has no representation in WGSL]
       `);
     });
 

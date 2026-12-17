@@ -20,14 +20,22 @@ describe('boids example', () => {
     );
 
     expect(shaderCodes).toMatchInlineSnapshot(`
-      "fn getRotationFromVelocity(velocity: vec2f) -> f32 {
-        return -(atan2(velocity.x, velocity.y));
+      "struct mainFrag_Input {
+        @location(0) color: vec4f,
+      }
+
+      @fragment fn mainFrag(input: mainFrag_Input) -> @location(0) vec4f {
+        return input.color;
+      }
+
+      fn getRotationFromVelocity(velocity: vec2f) -> f32 {
+        return -atan2(velocity.x, velocity.y);
       }
 
       fn rotate(v: vec2f, angle: f32) -> vec2f {
         let cos_1 = cos(angle);
         let sin_1 = sin(angle);
-        return vec2f(((v.x * cos_1) - (v.y * sin_1)), ((v.x * sin_1) + (v.y * cos_1)));
+        return vec2f(v.x * cos_1 - v.y * sin_1, v.x * sin_1 + v.y * cos_1);
       }
 
       @group(0) @binding(0) var<uniform> colorPalette: vec3f;
@@ -40,17 +48,9 @@ describe('boids example', () => {
       @vertex fn mainVert(@location(0) v: vec2f, @location(1) center: vec2f, @location(2) velocity: vec2f) -> mainVert_Output {
         let angle = getRotationFromVelocity(velocity);
         let rotated = rotate(v, angle);
-        let pos = vec4f((rotated + center), 0f, 1f);
-        let color = vec4f(((sin((colorPalette + angle)) * 0.45f) + 0.45f), 1f);
+        let pos = vec4f(rotated + center, 0f, 1f);
+        let color = vec4f(sin(colorPalette + angle) * 0.45f + 0.45f, 1f);
         return mainVert_Output(pos, color);
-      }
-
-      struct mainFrag_Input {
-        @location(0) color: vec4f,
-      }
-
-      @fragment fn mainFrag(_arg_0: mainFrag_Input) -> @location(0) vec4f {
-        return _arg_0.color;
       }
 
       @group(0) @binding(0) var<uniform> sizeUniform: vec3u;
@@ -82,40 +82,40 @@ describe('boids example', () => {
         var cohesion = vec2f();
         var alignmentCount = 0;
         var cohesionCount = 0;
-        for (var i = 0u; i < arrayLength((&currentTrianglePos)); i += 1u) {
-          let other = (&currentTrianglePos[i]);
+        for (var i = 0u; i < arrayLength(&currentTrianglePos); i += 1u) {
+          let other = &currentTrianglePos[i];
           {
             let dist = distance(self_1.position, (*other).position);
-            if ((dist < paramsBuffer.separationDistance)) {
-              separation += (self_1.position - (*other).position);
+            if (dist < paramsBuffer.separationDistance) {
+              separation += self_1.position - (*other).position;
             }
-            if ((dist < paramsBuffer.alignmentDistance)) {
+            if (dist < paramsBuffer.alignmentDistance) {
               alignment += (*other).velocity;
               alignmentCount++;
             }
-            if ((dist < paramsBuffer.cohesionDistance)) {
+            if (dist < paramsBuffer.cohesionDistance) {
               cohesion += (*other).position;
               cohesionCount++;
             }
           }
         }
-        if ((alignmentCount > 0i)) {
+        if (alignmentCount > 0i) {
           alignment /= f32(alignmentCount);
         }
-        if ((cohesionCount > 0i)) {
+        if (cohesionCount > 0i) {
           cohesion /= f32(cohesionCount);
           cohesion -= self_1.position;
         }
-        let velocity = (((paramsBuffer.separationStrength * separation) + (paramsBuffer.alignmentStrength * alignment)) + (paramsBuffer.cohesionStrength * cohesion));
+        let velocity = paramsBuffer.separationStrength * separation + paramsBuffer.alignmentStrength * alignment + paramsBuffer.cohesionStrength * cohesion;
         self_1.velocity += velocity;
-        self_1.velocity = (clamp(length(self_1.velocity), 0f, 0.01f) * normalize(self_1.velocity));
+        self_1.velocity = clamp(length(self_1.velocity), 0f, 0.01f) * normalize(self_1.velocity);
         self_1.position += self_1.velocity;
         const domain = 2.06;
-        self_1.position = ((fract(((self_1.position / domain) + 0.5f)) - 0.5f) * domain);
+        self_1.position = (fract(self_1.position / domain + 0.5f) - 0.5f) * domain;
         nextTrianglePos[index] = self_1;
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }

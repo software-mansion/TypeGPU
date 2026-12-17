@@ -1,24 +1,16 @@
-import { dualImpl } from '../core/function/dualImpl.ts';
-import { stitch } from '../core/resolve/stitch.ts';
-import { bool, f16, f32, i32, u32 } from '../data/numeric.ts';
-import { isSnippetNumeric, snip } from '../data/snippet.ts';
+import * as ir from '../wgsir/index.ts';
 import {
-  vec2b,
-  vec2f,
-  vec2h,
-  vec2i,
-  vec2u,
-  vec3b,
-  vec3f,
-  vec3h,
-  vec3i,
-  vec3u,
-  vec4b,
-  vec4f,
-  vec4h,
-  vec4i,
-  vec4u,
-} from '../data/vector.ts';
+  binarySignature,
+  unarySignature,
+  isVector,
+  componentCount,
+  unify,
+  SignatureError,
+} from '../wgsir/typing.ts';
+import { vecOf } from '../wgsir/typeNodes.ts';
+import { infix, lowerAllEq, lowerIsCloseTo, prefix } from '../tgsl/stdLowering.ts';
+import { operatorSignature, returns } from './signatures.ts';
+import { builtin, dualImpl } from '../core/function/dualImpl.ts';
 import { VectorOps } from '../data/vectorOps.ts';
 import {
   booleanKind,
@@ -38,29 +30,23 @@ import {
   type AnyVec2Instance,
   type AnyVec3Instance,
   type AnyVecInstance,
-  type AnyWgslData,
-  type BaseData,
-  isBool,
-  isVecBool,
   isVecInstance,
   type v2b,
   type v3b,
   type v4b,
 } from '../data/wgslTypes.ts';
-import { SignatureNotSupportedError, WgslTypeError } from '../errors.ts';
-import { unify } from '../tgsl/conversion.ts';
+import { WgslTypeError } from '../errors.ts';
 import { cpuCopy } from './copy.ts';
-import { coerceToSnippet } from '../tgsl/generationHelpers.ts';
 
-function correspondingBooleanVectorSchema(dataType: BaseData) {
-  if (dataType.type.includes('2')) {
-    return vec2b;
-  }
-  if (dataType.type.includes('3')) {
-    return vec3b;
-  }
-  return vec4b;
+function comparisonSignature(lhs: ir.TypeNode, rhs: ir.TypeNode) {
+  return operatorSignature('<', lhs, rhs);
 }
+
+function equalitySignature(lhs: ir.TypeNode, rhs: ir.TypeNode) {
+  return operatorSignature('==', lhs, rhs);
+}
+
+const booleanReduction = /* @__PURE__ */ returns(ir.bool);
 
 // comparison
 
@@ -71,11 +57,12 @@ function correspondingBooleanVectorSchema(dataType: BaseData) {
  * allEq(vec2f(0.0, 1.0), vec2f(0.0, 2.0)) // returns false
  * allEq(vec3u(0, 1, 2), vec3u(0, 1, 2)) // returns true
  */
-export const allEq = dualImpl({
+export const allEq = /* @__PURE__ */ dualImpl({
   name: 'allEq',
-  signature: (...argTypes) => ({ argTypes, returnType: bool }),
+  arity: 2,
+  signature: booleanReduction,
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuAll(cpuEq(lhs, rhs)),
-  codegenImpl: (ctx, [lhs, rhs]) => stitch`all(${ctx.gen.emitBinaryOp(lhs, '==', rhs)})`,
+  codegenImpl: lowerAllEq,
   sideEffects: false,
 });
 
@@ -94,14 +81,12 @@ const cpuEq = <T extends AnyVecInstance>(lhs: T, rhs: T) => {
  * all(eq(vec4i(4, 3, 2, 1), vec4i(4, 3, 2, 1))) // returns true
  * allEq(vec4i(4, 3, 2, 1), vec4i(4, 3, 2, 1)) // returns true
  */
-export const eq = dualImpl({
+export const eq = /* @__PURE__ */ dualImpl({
   name: 'eq',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  arity: 2,
+  signature: equalitySignature,
   normalImpl: cpuEq,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '==', rhs),
+  codegenImpl: /* @__PURE__ */ infix('=='),
   sideEffects: false,
 });
 
@@ -113,14 +98,12 @@ export const eq = dualImpl({
  * ne(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(true, false, true)
  * any(ne(vec4i(4, 3, 2, 1), vec4i(4, 2, 2, 1))) // returns true
  */
-export const ne = dualImpl({
+export const ne = /* @__PURE__ */ dualImpl({
   name: 'ne',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  arity: 2,
+  signature: equalitySignature,
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuNot(cpuEq(lhs, rhs)),
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '!=', rhs),
+  codegenImpl: /* @__PURE__ */ infix('!='),
   sideEffects: false,
 });
 
@@ -138,14 +121,12 @@ const cpuLt = <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => {
  * lt(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(true, false, false)
  * all(lt(vec4i(1, 2, 3, 4), vec4i(2, 3, 4, 5))) // returns true
  */
-export const lt = dualImpl({
+export const lt = /* @__PURE__ */ dualImpl({
   name: 'lt',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  arity: 2,
+  signature: comparisonSignature,
   normalImpl: cpuLt,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '<', rhs),
+  codegenImpl: /* @__PURE__ */ infix('<'),
   sideEffects: false,
 });
 
@@ -157,15 +138,13 @@ export const lt = dualImpl({
  * le(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(true, true, false)
  * all(le(vec4i(1, 2, 3, 4), vec4i(2, 3, 3, 5))) // returns true
  */
-export const le = dualImpl({
+export const le = /* @__PURE__ */ dualImpl({
   name: 'le',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  arity: 2,
+  signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuOr(cpuLt(lhs, rhs), cpuEq(lhs, rhs)),
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '<=', rhs),
+  codegenImpl: /* @__PURE__ */ infix('<='),
   sideEffects: false,
 });
 
@@ -177,15 +156,13 @@ export const le = dualImpl({
  * gt(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(false, false, true)
  * all(gt(vec4i(2, 3, 4, 5), vec4i(1, 2, 3, 4))) // returns true
  */
-export const gt = dualImpl({
+export const gt = /* @__PURE__ */ dualImpl({
   name: 'gt',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  arity: 2,
+  signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuAnd(cpuNot(cpuLt(lhs, rhs)), cpuNot(cpuEq(lhs, rhs))),
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '>', rhs),
+  codegenImpl: /* @__PURE__ */ infix('>'),
   sideEffects: false,
 });
 
@@ -197,14 +174,12 @@ export const gt = dualImpl({
  * ge(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(false, true, true)
  * all(ge(vec4i(2, 2, 4, 5), vec4i(1, 2, 3, 4))) // returns true
  */
-export const ge = dualImpl({
+export const ge = /* @__PURE__ */ dualImpl({
   name: 'ge',
-  signature: (...argTypes) => ({
-    argTypes: argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  arity: 2,
+  signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => cpuNot(cpuLt(lhs, rhs)),
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '>=', rhs),
+  codegenImpl: /* @__PURE__ */ infix('>='),
   sideEffects: false,
 });
 
@@ -225,20 +200,12 @@ function cpuNot<T extends AnyBooleanVecInstance | boolean>(value: T): T {
  * not(true) // returns false
  * not(vec3b(true, true, false)) // returns vec3b(false, false, true)
  */
-export const not = dualImpl({
+export const not = /* @__PURE__ */ dualImpl({
   name: 'not',
-  signature: (arg) => {
-    if (!isBool(arg) && !isVecBool(arg)) {
-      throw new SignatureNotSupportedError([arg], [bool, vec2b, vec3b, vec4b]);
-    }
-
-    return {
-      argTypes: [arg],
-      returnType: arg,
-    };
-  },
+  arity: 1,
+  signature: (arg) => unarySignature('!', arg),
   normalImpl: cpuNot,
-  codegenImpl: (_ctx, [arg]) => stitch`!(${arg})`,
+  codegenImpl: prefix('!'),
   sideEffects: false,
 });
 
@@ -254,11 +221,12 @@ const cpuOr = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) => {
  * or(vec2b(false, true), vec2b(false, false)) // returns vec2b(false, true)
  * or(vec3b(true, true, false), vec3b(false, true, false)) // returns vec3b(true, true, false)
  */
-export const or = dualImpl({
+export const or = /* @__PURE__ */ dualImpl({
   name: 'or',
-  signature: (...argTypes) => ({ argTypes, returnType: argTypes[0] }),
+  arity: 2,
+  signature: (lhs, rhs) => binarySignature('|', lhs, rhs),
   normalImpl: cpuOr,
-  codegenImpl: (_ctx, [lhs, rhs]) => stitch`(${lhs} | ${rhs})`,
+  codegenImpl: /* @__PURE__ */ infix('|'),
   sideEffects: false,
 });
 
@@ -271,11 +239,12 @@ const cpuAnd = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) =>
  * and(vec2b(false, true), vec2b(true, true)) // returns vec2b(false, true)
  * and(vec3b(true, true, false), vec3b(false, true, false)) // returns vec3b(false, true, false)
  */
-export const and = dualImpl({
+export const and = /* @__PURE__ */ dualImpl({
   name: 'and',
-  signature: (...argTypes) => ({ argTypes, returnType: argTypes[0] }),
+  arity: 2,
+  signature: (lhs, rhs) => binarySignature('&', lhs, rhs),
   normalImpl: cpuAnd,
-  codegenImpl: (_ctx, [lhs, rhs]) => stitch`(${lhs} & ${rhs})`,
+  codegenImpl: /* @__PURE__ */ infix('&'),
   sideEffects: false,
 });
 
@@ -295,13 +264,7 @@ const cpuAll = (value: boolean | AnyBooleanVecInstance) => {
  * all(vec2b(false, true)) // returns false
  * all(vec3b(true, true, true)) // returns true
  */
-export const all = dualImpl({
-  name: 'all',
-  signature: (...argTypes) => ({ argTypes, returnType: bool }),
-  normalImpl: cpuAll,
-  codegenImpl: (_ctx, [value]) => stitch`all(${value})`,
-  sideEffects: false,
-});
+export const all = /* @__PURE__ */ builtin('all', booleanReduction, cpuAll);
 
 /**
  * Returns `true` if any component of `value` is true.
@@ -309,13 +272,11 @@ export const all = dualImpl({
  * any(vec2b(false, true)) // returns true
  * any(vec3b(false, false, false)) // returns false
  */
-export const any = dualImpl({
-  name: 'any',
-  signature: (...argTypes) => ({ argTypes, returnType: bool }),
-  normalImpl: (value: AnyBooleanVecInstance) => !cpuAll(cpuNot(value)),
-  codegenImpl: (_ctx, [arg]) => stitch`any(${arg})`,
-  sideEffects: false,
-});
+export const any = /* @__PURE__ */ builtin(
+  'any',
+  booleanReduction,
+  (value: AnyBooleanVecInstance) => !cpuAll(cpuNot(value)),
+);
 
 // other
 
@@ -328,13 +289,10 @@ export const any = dualImpl({
  *
  * @param {number} precision argument that specifies the maximum allowed difference, 0.01 by default.
  */
-export const isCloseTo = dualImpl({
+export const isCloseTo = /* @__PURE__ */ dualImpl({
   name: 'isCloseTo',
-  signature: (...args) => ({
-    argTypes: args as AnyWgslData[],
-    returnType: bool,
-  }),
-  // CPU implementation
+  arity: [2, 3],
+  signature: booleanReduction,
   normalImpl: <T extends AnyFloatVecInstance | number>(
     lhs: T,
     rhs: T,
@@ -348,16 +306,7 @@ export const isCloseTo = dualImpl({
     );
     return typeof componentResult === 'boolean' ? componentResult : all(componentResult);
   },
-  // GPU implementation
-  codegenImpl: (_ctx, [lhs, rhs, precision = snip(0.01, f32, /* origin */ 'constant', false)]) => {
-    if (isSnippetNumeric(lhs) && isSnippetNumeric(rhs)) {
-      return stitch`(abs(f32(${lhs}) - f32(${rhs})) <= ${precision})`;
-    }
-    if (!isSnippetNumeric(lhs) && !isSnippetNumeric(rhs)) {
-      return stitch`all(abs(${lhs} - ${rhs}) <= ${_ctx.gen.typeInstantiation(lhs.dataType as BaseData, [coerceToSnippet(precision)])})`;
-    }
-    return 'false';
-  },
+  codegenImpl: lowerIsCloseTo,
   sideEffects: false,
 });
 
@@ -388,27 +337,10 @@ function cpuSelect<T extends number | boolean | AnyVecInstance>(
   return generalizeFn((f, t, c) => (c ? t : f), [f, t, cond as T]);
 }
 
-export const validSelectBranchTypes: AnyWgslData[] = [
-  f32,
-  f16,
-  i32,
-  u32,
-  bool,
-  vec2f,
-  vec3f,
-  vec4f,
-  vec2h,
-  vec3h,
-  vec4h,
-  vec2i,
-  vec3i,
-  vec4i,
-  vec2u,
-  vec3u,
-  vec4u,
-  vec2b,
-  vec3b,
-  vec4b,
+const selectScalars = [ir.f32, ir.f16, ir.i32, ir.u32, ir.bool] as const;
+const selectTypes = [
+  ...selectScalars,
+  ...selectScalars.flatMap((c) => [vecOf(2, c), vecOf(3, c), vecOf(4, c)]),
 ];
 
 /**
@@ -420,31 +352,32 @@ export const validSelectBranchTypes: AnyWgslData[] = [
  * select(vec2i(1, 2), vec2i(3, 4), true) // returns vec2i(3, 4)
  * select(vec2i(1, 2), vec2i(3, 4), vec2b(false, true)) // returns vec2i(1, 4)
  */
-export const select = dualImpl({
+export const select = /* @__PURE__ */ dualImpl({
   name: 'select',
+  arity: 3,
   signature: (f, t, cond) => {
-    const [uf, ut] = unify([f, t], validSelectBranchTypes) ?? ([f, t] as const);
-    return { argTypes: [uf, ut, cond], returnType: uf };
+    const type = unify([f, t], selectTypes)?.[0];
+    if (type === undefined) {
+      throw new SignatureError(
+        'std.select requires both branches to be scalars or vectors of the same type.',
+      );
+    }
+    if (
+      cond !== ir.bool &&
+      !(
+        isVector(cond) &&
+        cond[1] === ir.bool &&
+        isVector(type) &&
+        componentCount(cond) === componentCount(type)
+      )
+    ) {
+      throw new SignatureError(
+        'std.select requires a boolean condition or a matching boolean vector.',
+      );
+    }
+    return { argTypes: [type, type, cond], returnType: type };
   },
   normalImpl: cpuSelect,
-  codegenImpl: (ctx, [f, t, cond]) => {
-    const result = ctx.gen.emitCall('select', [], [f, t, cond]);
-    if (
-      !validSelectBranchTypes.includes(f.dataType as AnyWgslData) ||
-      !validSelectBranchTypes.includes(t.dataType as AnyWgslData)
-    ) {
-      throw new Error(
-        `'${result}' is invalid, std.select requires both branches to be either scalars or vectors.`,
-      );
-    }
-    if (f.dataType !== t.dataType) {
-      const fStr = ctx.resolve(f.dataType);
-      const tStr = ctx.resolve(t.dataType);
-      throw new Error(
-        `'${result}' is invalid, std.select requires both branches to be the same type, got [${fStr.value}, ${tStr.value}].`,
-      );
-    }
-    return result;
-  },
+  codegenImpl: 'select',
   sideEffects: false,
 });

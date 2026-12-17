@@ -22,7 +22,18 @@ describe('circles example', () => {
     );
 
     expect(shaderCodes).toMatchInlineSnapshot(`
-      "struct Circle {
+      "struct mainFragment_Input {
+        @location(0) uv: vec2f,
+        @location(1) @interpolate(flat) instanceIndex: u32,
+      }
+
+      @fragment fn mainFragment(_arg_0: mainFragment_Input) -> @location(0) vec4f {
+        let color = vec3f(1f, cos(f32(_arg_0.instanceIndex)), sin(5f * f32(_arg_0.instanceIndex)));
+        let r = length(_arg_0.uv);
+        return vec4f(mix(color, vec3f(), clamp((r - 0.9f) * 20f, 0f, 0.5f)), 1f);
+      }
+
+      struct Circle {
         position: vec2f,
         radius: f32,
       }
@@ -38,13 +49,13 @@ describe('circles example', () => {
 
       fn getSubdivLevel(vertexIndex: u32) -> SubdivLevelResult {
         var totalVertexCount = 0u;
-        for (var level = 0u; (level < 8u); level += 1u) {
-          let pointCount = (3u * (1u << level));
-          let triangleCount = select(1u, u32((3 * (1 << (level - 1u)))), (level > 0u));
-          let vertexCountInLevel = (3u * triangleCount);
-          let newVertexCount = (totalVertexCount + vertexCountInLevel);
-          if ((vertexIndex < newVertexCount)) {
-            return SubdivLevelResult(level, pointCount, vertexCountInLevel, (vertexIndex - totalVertexCount));
+        for (var level = 0u; level < 8u; level += 1u) {
+          let pointCount = 3u * (1u << level);
+          let triangleCount = select(1u, u32(3 * (1 << (level - 1u))), level > 0u);
+          let vertexCountInLevel = 3u * triangleCount;
+          let newVertexCount = totalVertexCount + vertexCountInLevel;
+          if (vertexIndex < newVertexCount) {
+            return SubdivLevelResult(level, pointCount, vertexCountInLevel, vertexIndex - totalVertexCount);
           }
           totalVertexCount = newVertexCount;
         }
@@ -52,16 +63,16 @@ describe('circles example', () => {
       }
 
       fn consecutiveTriangleVertexIndex(i: u32) -> u32 {
-        return u32((f32((2u * (i + 1u))) / 3f));
+        return u32(f32(2u * (i + 1u)) / 3f);
       }
 
-      const PI: f32 = 3.141592653589793f;
+      const PI = 3.141592653589793f;
 
       fn circle(vertexIndex: u32) -> vec2f {
         let subdiv = getSubdivLevel(vertexIndex);
         let i = consecutiveTriangleVertexIndex(subdiv.vertexIndexInLevel);
         let pointCount = subdiv.pointCount;
-        let angle = (((2f * PI) * f32(i)) / f32(pointCount));
+        let angle = 2f * PI * f32(i) / f32(pointCount);
         return vec2f(cos(angle), sin(angle));
       }
 
@@ -71,22 +82,11 @@ describe('circles example', () => {
         @location(1) @interpolate(flat) instanceIndex: u32,
       }
 
-      @vertex fn mainVertexMaxArea(@builtin(vertex_index) vertexIndex: u32, @builtin(instance_index) instanceIndex: u32) -> mainVertexMaxArea_Output {
-        let C = (&circles[instanceIndex]);
+      @vertex fn mainVertexMaxArea(@builtin(instance_index) instanceIndex: u32, @builtin(vertex_index) vertexIndex: u32) -> mainVertexMaxArea_Output {
+        let C = &circles[instanceIndex];
         let unit = circle(vertexIndex);
-        let pos = ((*C).position + (unit * (*C).radius));
+        let pos = (*C).position + unit * (*C).radius;
         return mainVertexMaxArea_Output(vec4f(pos, 0f, 1f), unit, instanceIndex);
-      }
-
-      struct mainFragment_Input {
-        @location(0) uv: vec2f,
-        @location(1) @interpolate(flat) instanceIndex: u32,
-      }
-
-      @fragment fn mainFragment(_arg_0: mainFragment_Input) -> @location(0) vec4f {
-        let color = vec3f(1f, cos(f32(_arg_0.instanceIndex)), sin((5f * f32(_arg_0.instanceIndex))));
-        let r = length(_arg_0.uv);
-        return vec4f(mix(color, vec3f(), clamp(((r - 0.9f) * 20f), 0f, 0.5f)), 1f);
       }"
     `);
   });

@@ -1,5 +1,14 @@
 import { describe, expect, vi } from 'vitest';
-import { tgpu, d, type Configurable, type ResolvableObject } from 'typegpu';
+import {
+  tgpu,
+  d,
+  type Configurable,
+  type ResolvableObject,
+  type TgpuFn,
+  type LinkOutput,
+  type TgpuRoot,
+  unstable_linker,
+} from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
 describe('tgpu resolve', () => {
@@ -19,7 +28,9 @@ describe('tgpu resolve', () => {
       "struct Gradient {
         start: vec3f,
         end: vec3f,
-      }fn foo() { var g: Gradient; }"
+      }
+
+      fn foo() { var g: Gradient; }"
     `);
   });
 
@@ -78,6 +89,8 @@ fn main() {
       fn getPlayerHealth(pInfo: PlayerData) -> f32 {
         return pInfo.health;
       }
+
+
       @compute @workgroup_size(1)
       fn main() {
         var player: PlayerData;
@@ -129,6 +142,8 @@ fn main() {
               r.seed.y = fract(cos(dot(r.seed, vec2f(54.47856553, 345.84153136))) * 534.7645);
               return clamp(r.seed.y, r.range.x, r.range.y);
             }
+
+
             @compute @workgroup_size(1)
             fn main() {
               var value = random();
@@ -154,8 +169,9 @@ fn main() {
         color: vec4f,
         colorHDR: vec4f,
         position2d: vec2f,
+      }
 
-      }fn foo() { var v: VertexInfo; }"
+      fn foo() { var v: VertexInfo; }"
     `);
   });
 
@@ -179,9 +195,22 @@ fn main() {
         colorHDR: vec4f,
         position2d: vec2f,
         extra: array<vec4f, 16>,
+      }
 
-      }fn foo() { var v: VertexInfo; }"
+      fn foo() { var v: VertexInfo; }"
     `);
+  });
+
+  it('should resolve vertex attributes inside loose schemas to the types of their formats', () => {
+    const layout = tgpu.vertexLayout(d.disarrayOf(d.float32x2));
+    // Not allowed by the types, but worked in JS
+    const attrib = layout.attrib as unknown as d.AnyData;
+    const VertexInfo = d.unstruct({ v: attrib, arr: d.disarrayOf(attrib, 2) });
+
+    expect(tgpu.resolve([VertexInfo])).toBe(`struct VertexInfo {
+  v: vec2f,
+  arr: array<vec2f, 2>,
+}`);
   });
 
   it('should resolve an unstruct with a complex nested structure', () => {
@@ -215,13 +244,11 @@ fn main() {
         a: f32,
         b: vec4f,
         c: vec2f,
-
       }
 
       struct More {
         a: f32,
         b: vec4f,
-
       }
 
       struct VertexInfo {
@@ -230,8 +257,9 @@ fn main() {
         position2d: vec2f,
         extra: Extra,
         more: array<More, 16>,
+      }
 
-      }fn foo() { var v: VertexInfo; }"
+      fn foo() { var v: VertexInfo; }"
     `);
   });
 
@@ -269,6 +297,8 @@ fn main() {
             }
 
       @group(0) @binding(0) var<uniform> intensity: u32;
+
+
             fn main () {
               let c = get_color() * intensity;
             }"
@@ -368,9 +398,9 @@ fn main () {
 
       @vertex fn vertex() -> vertex_Output /* impl */
 
-      @fragment fn fragment() -> @location(0)  vec4f /* impl */
+      @compute @workgroup_size(1) fn compute() /* impl */
 
-      @compute @workgroup_size(1, 1, 1) fn compute() /* impl */"
+      @fragment fn fragment() -> @location(0) vec4f /* impl */"
     `);
   });
 
@@ -410,33 +440,23 @@ describe('tgpu resolve - nesting', () => {
     }
 
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
-      "const pi: f32 = 3.141592653589793f;
+      "const pi = 3.141592653589793f;
 
       fn getPi2() -> f32 {
-        return (pi * 2f);
+        return pi * 2f;
       }
 
       fn foo() -> f32 {
-        return ((getPi2() * pi) + 2f);
+        return getPi2() * pi + 2f;
       }"
     `);
   });
 
-  it('should allow for nested use with a shared namespace', () => {
-    const namespace = tgpu['~unstable'].namespace();
+  it('should allow for nested use of a linker', () => {
+    const linker = unstable_linker();
 
     const getGeneratedName = tgpu.comptime((resource: ResolvableObject) => {
-      const { code, declarations } = tgpu.resolveWithContext({
-        template: `resource`,
-        externals: { resource },
-        names: namespace,
-      });
-
-      if (declarations.length > 0) {
-        throw new Error(`Cannot get generated name of something that hasn't been resolved yet.`);
-      }
-
-      return code;
+      return linker.describe([], { template: 'resource', externals: { resource } }).tail;
     });
 
     const comment = tgpu.comptime((msg: string) =>
@@ -452,15 +472,134 @@ describe('tgpu resolve - nesting', () => {
       comment(getGeneratedName(FLAG)).$;
     }
 
-    expect(tgpu.resolve([foo], { names: namespace })).toMatchInlineSnapshot(`
-      "const flag_1: bool = false;
+    expect(linker.output(linker.describe([foo]).roots).code).toMatchInlineSnapshot(`
+      "const flag = false;
 
       fn foo() {
-        const flag = true;
-        let a = (flag_1 && flag);
-        // flag_1;
+        const flag_1 = true;
+        let a = flag && flag_1;
+        // flag
+      ;
       }"
     `);
+  });
+
+  it('commits a constant first reached by a nested template only once', () => {
+    const linker = unstable_linker();
+    const FLAG = tgpu.const(d.bool, false).$name('flag');
+    const recordName = tgpu.comptime(() => {
+      const nested = linker.describe([], { template: 'resource', externals: { resource: FLAG } });
+      expect(nested.tail).toBe('flag');
+      expect(nested.fresh.map((r) => r.name)).toEqual(['flag']);
+    });
+
+    function foo() {
+      'use gpu';
+      recordName();
+      return FLAG.$;
+    }
+
+    const outer = linker.describe([foo]);
+    expect(outer.fresh.map((r) => r.name)).toEqual(['foo']);
+    expect(linker.output([foo]).declarations.map((r) => r.name)).toEqual(['flag', 'foo']);
+  });
+
+  it('includes a folded helper and its dependencies when a nested template names it', () => {
+    const linker = unstable_linker();
+    const K = tgpu.const(d.f32, 2);
+    const Pair = d.arrayOf(d.f32, 2);
+    const pair = tgpu.fn(
+      [],
+      Pair,
+    )(() => {
+      'use gpu';
+      return Pair([K.$, 1]);
+    });
+
+    const nameOfPair = tgpu.comptime(() => {
+      const nested = linker.describe([], { template: 'pair', externals: { pair } });
+      expect(nested.tail).toBe('pair');
+      expect(linker.output(nested.roots).declarations.map((r) => r.name)).toEqual(['K', 'pair']);
+      return 0;
+    });
+    const main = () => {
+      'use gpu';
+      const n = pair().length;
+      return n + nameOfPair();
+    };
+
+    const { entry } = linker.describe([main]);
+    expect(entry?.code).not.toContain('pair()');
+    expect(linker.output([main]).declarations.map((r) => r.name)).toEqual(['K', 'pair', 'main']);
+  });
+
+  it('reuses the logs of a pipeline that a nested request generated first', ({ root }) => {
+    const linker = unstable_linker();
+    const inner = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      console.log('inner');
+    });
+    const p = root.createComputePipeline({ compute: inner });
+    let first: LinkOutput | undefined;
+    const sub = tgpu.comptime(() => {
+      first = linker.output(linker.describe([p]).roots);
+    });
+    const outer = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      sub();
+      console.log('outer');
+    });
+    const q = root.createComputePipeline({ compute: outer });
+
+    const combined = linker.output(linker.describe([q]).roots);
+    const replay = linker.describe([p]);
+    const last = linker.output(replay.roots);
+    expect([...(first?.logResources?.logIdToMeta.keys() ?? [])]).toEqual([1]);
+    expect([...(combined.logResources?.logIdToMeta.keys() ?? [])]).toEqual([1, 2]);
+    expect(replay.fresh).toEqual([]);
+    expect(last.code).toBe(first?.code);
+    expect(last.logResources?.logIdToMeta).toEqual(first?.logResources?.logIdToMeta);
+    expect(last.logResources?.dataBuffer).toBe(combined.logResources?.dataBuffer);
+  });
+
+  it('rejects another root before replaying a lazy that described a logging pipeline', ({
+    root,
+    device,
+  }) => {
+    const otherRoot = tgpu.initFromDevice({ device });
+    const linker = unstable_linker();
+    const h = tgpu.fn(
+      [],
+      d.u32,
+    )(() => {
+      'use gpu';
+      console.log('h');
+      return 1;
+    });
+    const inner = root.createComputePipeline({
+      compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
+        'use gpu';
+        h();
+      }),
+    });
+    const x = tgpu.lazy(() => {
+      linker.describe([inner]);
+      return 2;
+    });
+    const pipeline = (r: TgpuRoot) =>
+      r.createComputePipeline({
+        compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
+          'use gpu';
+          const n = h() + x.$;
+        }),
+      });
+    const first = pipeline(root);
+    linker.describe([first]);
+    const logs = linker.output([first]).logResources;
+    expect([...(logs?.logIdToMeta.keys() ?? [])]).toEqual([1]);
+    expect(() => linker.describe([pipeline(otherRoot)])).toThrow(/one root/);
+    const retry = linker.describe([pipeline(root)]);
+    expect(linker.output(retry.roots).logResources?.logIdToMeta).toEqual(logs?.logIdToMeta);
   });
 });
 
@@ -486,6 +625,8 @@ describe('tgpu resolveWithContext', () => {
         start: vec3f,
         end: vec3f,
       }
+
+
               fn getGradientAngle(gradient: Gradient) -> f32 {
                 return atan(gradient.end.y - gradient.start.y, gradient.end.x - gradient.start.x);
               }
@@ -516,6 +657,8 @@ describe('tgpu resolveWithContext', () => {
         position: vec3f,
         color: vec4f,
       }
+
+
                 fn getVoxelColor(voxel: Voxel) -> vec4f {
                   return voxel.color;
                 }
@@ -552,6 +695,8 @@ describe('tgpu resolveWithContext', () => {
         position: vec3f,
         color: vec4f,
       }
+
+
                 fn getVoxelColor(voxel: Voxel) -> vec4f {
                   return voxel.color * vec4f(1, 0, 1, 0);
                 }
@@ -879,7 +1024,7 @@ describe('tgpu resolveWithContext declarations', () => {
 
     const { declarations } = tgpu.resolveWithContext([main], { names: 'strict' });
 
-    expect(declarations[0]).toStrictEqual({ name: undefined, code: declaration });
+    expect(declarations).toContainEqual({ name: undefined, code: declaration });
   });
 
   it('does not include the template itself in declarations', () => {
@@ -897,7 +1042,7 @@ describe('tgpu resolveWithContext declarations', () => {
     expect(declarations.map((decl) => decl.name)).toEqual(['Gradient']);
   });
 
-  it('reports only newly emitted declarations when sharing a namespace', () => {
+  it('reports only the declarations a linker request was the first to name', () => {
     const Boid = d.struct({
       pos: d.vec3f,
     });
@@ -905,14 +1050,15 @@ describe('tgpu resolveWithContext declarations', () => {
     const getX = tgpu.fn([Boid], d.f32)((boid) => boid.pos.x);
     const getY = tgpu.fn([Boid], d.f32)((boid) => boid.pos.y);
 
-    const names = tgpu['~unstable'].namespace();
+    const linker = unstable_linker();
 
-    const first = tgpu.resolveWithContext([getX], { names });
-    const second = tgpu.resolveWithContext([getY], { names });
+    const first = linker.describe([getX]);
+    const second = linker.describe([getY]);
 
-    expect(first.declarations.map((decl) => decl.name)).toEqual(['Boid', 'getX']);
-    // Boid is memoized in the namespace, so it is neither re-emitted nor re-reported.
-    expect(second.declarations.map((decl) => decl.name)).toEqual(['getY']);
+    expect(first.fresh.map((decl) => decl.name)).toEqual(['Boid', 'getX']);
+    // Boid was named by the first request
+    expect(second.fresh.map((decl) => decl.name)).toEqual(['getY']);
+    expect(second.entry?.deps.map((decl) => decl.name)).toEqual(['Boid']);
   });
 
   it('applies bind group indices to declaration code', () => {
@@ -930,4 +1076,90 @@ describe('tgpu resolveWithContext declarations', () => {
     expect(ambient?.code).toContain('@group(0)');
     expect(ambient?.code).not.toContain('#BIND_GROUP_LAYOUT');
   });
+});
+
+describe('tgpu.resolve name order', () => {
+  it('names template references before declarations they bring along', () => {
+    const declare = tgpu['~unstable'].declare;
+    const A = tgpu.const(d.u32, 1).$name('size');
+    const B = tgpu.const(d.u32, 2).$name('size');
+    const D = declare('const y=B;').$uses({ B });
+    // Both generated names must avoid the template parameter.
+    expect(
+      tgpu.resolve({ externals: { A, D }, template: '\nfn fun(size_1:u32)->u32{return A+y;} D' }),
+    ).toBe(
+      'const size = 1u;\n\nconst size_2 = 2u;\n\nconst y=size_2;\n\n\nfn fun(size_1:u32)->u32{return size+y;} ',
+    );
+
+    const F = tgpu.fn([], d.u32)('(){return 1u;}').$name('size');
+    const viaFn = tgpu.fn([], d.u32)('D () {return y;}').$uses({ D }).$name('f2');
+    expect(
+      tgpu.resolve({
+        externals: { F, viaFn },
+        template: '\nfn fun(size_1:u32)->u32{return F()+viaFn();}',
+      }),
+    ).toBe(
+      'fn size() -> u32 {return 1u;}\n\nconst size_2 = 2u;\n\nconst y=size_2;\n\nfn f2() -> u32 {return y;}\n\n\nfn fun(size_1:u32)->u32{return size()+f2();}',
+    );
+
+    const G = tgpu.fn([], d.u32)('(){return 2u;}').$name('size');
+    const DD = declare('fn getSize()->u32{return G();}').$uses({ G });
+    expect(
+      tgpu.resolve({
+        externals: { F, DD },
+        template: '\nfn fun(size_1:u32)->u32{return F()+getSize();} DD',
+      }),
+    ).toBe(
+      'fn size() -> u32 {return 1u;}\n\nfn size_2() -> u32 {return 2u;}\n\nfn getSize()->u32{return size_2();}\n\n\nfn fun(size_1:u32)->u32{return size()+getSize();} ',
+    );
+  });
+
+  it('names an anonymous struct after the header on the first resolve', ({ root, device }) => {
+    // Built by a helper, so that the struct isn't named after a variable
+    const anon = () => d.struct({ x: d.f32 });
+    const cases: Record<string, (P: ReturnType<typeof anon>) => TgpuFn> = {
+      result: (P) =>
+        tgpu.fn([d.f32], P)('(item: f32) -> Pair {return Pair(item);}').$uses({ Pair: P }),
+      explicit: (P) => tgpu.fn([], P)('()->Pair{return Pair(1);}').$uses({ Pair: P }),
+      argument: (P) => tgpu.fn([P], P)('(p:Pair)->Pair{return Pair(p.x);}').$uses({ Pair: P }),
+      array: (P) =>
+        tgpu
+          .fn(
+            [],
+            d.arrayOf(P, 2),
+          )('()->array<Pair,2>{return array<Pair,2>();}')
+          .$uses({ Pair: P }),
+      nested: (P) => tgpu.fn([], P)('()->ns.P{return ns.P(1);}').$uses({ ns: { P } }),
+    };
+    for (const [key, make] of Object.entries(cases)) {
+      const fn = make(anon()).$name('make');
+      const first = tgpu.resolve([fn]);
+      expect(first, key).toBe(tgpu.resolve([fn]));
+      expect(first, key).toMatch(key === 'nested' ? /^struct ns_P \{/ : /^struct Pair \{/);
+    }
+
+    const P = anon();
+    const make = tgpu
+      .fn(
+        [d.f32],
+        P,
+      )('(item: f32) -> Pair {return Pair(item);}')
+      .$uses({ Pair: P })
+      .$name('make');
+    const main = tgpu
+      .computeFn({ workgroupSize: [1] })('{_=make(1);}')
+      .$uses({ make });
+    root.createComputePipeline({ compute: main }).dispatchWorkgroups(1);
+    const code = (device.mock.createShaderModule.mock.calls[0] as { code: string }[])[0]?.code;
+    expect(code).toContain('struct Pair {');
+    expect(code).toContain('fn make(item: f32) -> Pair {return Pair(item);}');
+  });
+});
+
+it('maps loose vertex attributes and their arrays to the format type', () => {
+  const layout = tgpu.vertexLayout(d.disarrayOf(d.float32x2));
+  const attr = layout.attrib as unknown as d.AnyData;
+  const code = tgpu.resolve([d.unstruct({ v: attr, arr: d.disarrayOf(attr, 2) })]);
+  expect(code).toContain('v: vec2f,');
+  expect(code).toContain('arr: array<vec2f, 2>,');
 });

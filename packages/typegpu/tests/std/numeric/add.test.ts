@@ -1,3 +1,4 @@
+import * as ir from '../../../src/wgsir/index.ts';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { tgpu } from 'typegpu';
 import type { m3x3f, v2f, v3f, v4f } from 'typegpu/data';
@@ -123,10 +124,10 @@ describe('add', () => {
         return 1 + 2.3;
       };
 
-      expectDataTypeOf(int_int).toMatchObject({ type: 'abstractInt' });
-      expectDataTypeOf(float_float).toMatchObject({ type: 'abstractFloat' });
-      expectDataTypeOf(int_float).toMatchObject({ type: 'abstractFloat' });
-      expectDataTypeOf(float_int).toMatchObject({ type: 'abstractFloat' });
+      expectDataTypeOf(int_int).toBe(ir.abstractInt);
+      expectDataTypeOf(float_float).toBe(ir.abstractFloat);
+      expectDataTypeOf(int_float).toBe(ir.abstractFloat);
+      expectDataTypeOf(float_int).toBe(ir.abstractFloat);
     });
   });
 });

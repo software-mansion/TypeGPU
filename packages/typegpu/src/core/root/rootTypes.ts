@@ -23,7 +23,7 @@ import type {
   TgpuLayoutEntry,
 } from '../../tgpuBindGroupLayout.ts';
 import type { LogGeneratorOptions } from '../../tgsl/consoleLog/types.ts';
-import type { ShaderGeneratorClass } from '../../tgsl/shaderGenerator.ts';
+import type { Target } from '../../wgsir/flatten/shared.ts';
 import type { Unwrapper } from '../../unwrapper.ts';
 import type { TgpuBuffer } from '../buffer/buffer.ts';
 import type { TgpuMutable, TgpuReadonly, TgpuUniform } from '../buffer/bufferBinding.ts';
@@ -821,17 +821,14 @@ export interface TgpuRoot extends Unwrapper, WithBinding {
 
   '~unstable': Pick<
     ExperimentalTgpuRoot,
-    | 'createCommandEncoder'
-    | 'createRenderBundleEncoder'
-    | 'nameRegistrySetting'
-    | 'shaderGeneratorClass'
+    'createCommandEncoder' | 'createRenderBundleEncoder' | 'nameRegistrySetting' | 'target'
   >;
 }
 
 export interface ExperimentalTgpuRoot extends TgpuRoot {
   readonly nameRegistrySetting: 'strict' | 'random';
   readonly minify: boolean;
-  readonly shaderGeneratorClass?: ShaderGeneratorClass | undefined;
+  readonly target?: Target | undefined;
 
   /** @deprecated This feature is now stable, use {@link TgpuRoot.createCommandEncoder | root.createCommandEncoder}. */
   createCommandEncoder(descriptor?: GPUCommandEncoderDescriptor): TgpuCommandEncoder;

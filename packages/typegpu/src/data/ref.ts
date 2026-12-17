@@ -1,27 +1,14 @@
-import { stitch } from '../core/resolve/stitch.ts';
-import { concretize } from '../tgsl/generationHelpers.ts';
-import { stringifySnippet } from '../tgsl/stringifySnippet.ts';
-import { WgslTypeError } from '../errors.ts';
+import * as ir from '../wgsir/index.ts';
+import * as typing from '../wgsir/typing.ts';
+import { ResolutionError, WgslTypeError } from '../errors.ts';
 import { setName } from '../shared/meta.ts';
-import {
-  $comptimeValueOf,
-  $gpuCallable,
-  $internal,
-  $ownSnippet,
-  $resolve,
-} from '../shared/symbols.ts';
-import type { ComptimeValue, DualFn, SelfResolvable, WithComptimeValue } from '../types.ts';
-import { UnknownData } from './dataTypes.ts';
-import { createPtrFromOrigin, explicitFrom, ptrFn } from './ptr.ts';
-import {
-  isAddressableOrigin,
-  isStoredInMemory,
-  type ResolvedSnippet,
-  snip,
-  type Snippet,
-  withDataType,
-} from './snippet.ts';
-import { isNaturallyEphemeral, isPtr, isVoid, type Ptr, type StorableData } from './wgslTypes.ts';
+import { $gpuCallable, $internal, $ownSnippet } from '../shared/symbols.ts';
+import type { DualFn, ResolutionCtx } from '../types.ts';
+import { getResolutionCtx } from '../execMode.ts';
+import { isCopy } from '../tgsl/gen/copy.ts';
+import { IMPLICIT_PTR, originOf } from '../tgsl/gen/facts.ts';
+import { box, isBox, type Value } from '../tgsl/gen/value.ts';
+import { pointerTypeFromOrigin } from './ptr.ts';
 
 // ----------
 // Public API
@@ -55,72 +42,88 @@ export type _ref<T> = T extends object ? T & ref<T> : ref<T>;
 
 type RefFn = DualFn<<T>(value: T) => _ref<T>> & { [$internal]: true };
 
+/** The node of a value, `undefined` for a known value without a shader representation */
+function representable(ctx: ResolutionCtx, value: Value): ir.ExprNode | undefined {
+  if (!isBox(value)) {
+    return value;
+  }
+  if (typeof value.value === 'function') {
+    return undefined;
+  }
+  try {
+    return ctx.toNode(value);
+  } catch (err) {
+    if (err instanceof WgslTypeError) {
+      return undefined;
+    }
+    throw err;
+  }
+}
+
 export const _ref = (() => {
   const impl = (<T>(value: T) => INTERNAL_createRef(value)) as unknown as RefFn;
 
   setName(impl, 'ref');
   impl.toString = () => 'ref';
   impl[$internal] = true;
-  impl[$gpuCallable] = (ctx, [value]) => {
-    if (value.origin === 'argument') {
+  impl[$gpuCallable] = (ctx, [arg]) => {
+    const value = arg && representable(ctx, arg);
+    if (value === undefined || value[1] === ir.voidType) {
       throw new WgslTypeError(
-        `d.ref(${stringifySnippet(value)}) is illegal, cannot take a reference of an argument. Copy the value first, and take a reference of the copy.`,
+        `d.ref(${arg ? ctx.gen.describe(arg) : ''}) is illegal, cannot determine the WGSL type of '${arg ? ctx.gen.describe(arg) : 'undefined'}'.`,
       );
     }
 
-    if (value.origin === 'constant-immutable-def' || value.origin === 'runtime-immutable-def') {
-      const typeStr = ctx.resolve(value.dataType).value;
+    // A copy needs its own storage. Taking the source's address would alias it.
+    const copied = arg && isCopy(arg);
+    if (!copied) ctx.fn?.markWritten(value);
+    const origin = copied ? 'runtime' : originOf(ctx.fn, value);
+    if (origin === 'argument') {
       throw new WgslTypeError(
-        `d.ref(${stringifySnippet(value)}) is illegal, cannot take a reference to a constant.
+        `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference of an argument. Copy the value first, and take a reference of the copy.`,
+      );
+    }
+
+    const type = value[1];
+    if (typing.isPtr(type)) {
+      if (ctx.fn && ctx.fn.flags(value) & IMPLICIT_PTR) {
+        // A pointer used as its pointee (`const pos = positions[0]`) is a reference already. The
+        // implicit-pointer fact belongs to its declaration, so the explicit pointer is a new node.
+        return [ir.unaryKind, type, '&', [ir.unaryKind, typing.derefType(type), '*', value]];
+      }
+      return value;
+    }
+
+    const constant = copied ? undefined : constantRoot(value);
+    if (constant === 'global' || (constant === 'local' && !typing.isScalar(type))) {
+      throw new WgslTypeError(
+        `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a constant.
 -----
-- Try 'd.ref(${typeStr}(${stringifySnippet(value)}));' instead to create a new referencable value.
+- Try 'd.ref(${ctx.gen.describe(value[1])}(${ctx.gen.describe(value)}));' instead to create a new referencable value.
 -----`,
       );
     }
 
-    if (isStoredInMemory(value) && isNaturallyEphemeral(value.dataType)) {
-      const typeStr = ctx.resolve(value.dataType).value;
+    const ptrType = pointerTypeFromOrigin(origin, type);
+    if (typing.isScalar(type) && (constant === 'local' || (ptrType && isReference(value)))) {
       throw new WgslTypeError(
-        `d.ref(${stringifySnippet(value)}) is illegal, cannot take a reference to a scalar value.
+        `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a scalar value.
 -----
-- Try 'd.ref(${typeStr}(${stringifySnippet(value)}));' instead to create a new referencable scalar.
+- Try 'd.ref(${ctx.gen.describe(type)}(${ctx.gen.describe(value)}));' instead to create a new referencable scalar.
 -----`,
       );
     }
 
-    if (isPtr(value.dataType)) {
-      // This can happen if we take a reference of an *implicit* pointer, one
-      // made by assigning a reference to a `const`.
-      return withDataType(explicitFrom(value.dataType), value);
+    if (ptrType && isReference(value)) {
+      return [ir.unaryKind, ptrType, '&', value];
     }
 
-    if (value.dataType === UnknownData || isVoid(value.dataType)) {
-      throw new WgslTypeError(
-        `d.ref(${stringifySnippet(value)}) is illegal, cannot determine the WGSL type of '${stringifySnippet(value)}'.`,
-      );
-    }
-
-    /**
-     * The value is addressable only if the ref was created from a reference (buttery-butter).
-     *
-     * @example
-     * ```ts
-     * const life = ref(42); // created from a value, has to be stored in a variable
-     * const boid = ref(layout.$.boids[0]); // created from a reference
-     * ```
-     */
-    const ptrType =
-      createPtrFromOrigin(value.origin, value.dataType as StorableData) ??
-      // Values that are not addressable become addressable once stored in a
-      // function-scope variable (`const life = d.ref(42)`), so that's the type they get.
-      ptrFn(concretize(value.dataType as StorableData));
-
-    return snip(
-      new RefOperator(value, ptrType),
-      ptrType,
-      /* origin */ 'runtime',
-      value.possibleSideEffects,
-    );
+    // Not an existing value: it becomes one once stored in a variable (`const life = d.ref(42)`)
+    return new RefOperator(
+      value,
+      typing.pointerTo(typing.concretize(type), 'function', 'read_write'),
+      copied,
+    ).boxed;
   };
 
   return impl;
@@ -182,76 +185,83 @@ export function INTERNAL_createRef<T>(value: T): ref<T> {
   return target as ref<T>;
 }
 
-/**
- * The result of calling `d.ref(...)`. The code responsible for
- * generating shader code can check if the value of a snippet is
- * an instance of `RefOperator`, and act accordingly.
- */
-export class RefOperator implements SelfResolvable, WithComptimeValue {
-  readonly [$internal]: true;
-  readonly snippet: Snippet;
-  readonly ptrType: Ptr;
+/** Whether `node` names memory: a variable, a parameter, or a part of one */
+function isReference(node: ir.ExprNode): boolean {
+  switch (node[0]) {
+    case ir.memberKind:
+    case ir.indexKind:
+      return isReference(node[2]);
+    case ir.swizzleKind:
+      return node[3].length === 1 && isReference(node[2]);
+    case ir.unaryKind:
+      return node[2] === '*';
+    default:
+      return ir.isValueDecl(node);
+  }
+}
 
-  constructor(snippet: Snippet, ptrType: Ptr) {
-    this[$internal] = true;
-    this.snippet = snippet;
+/** Whether `node` names a constant (`const`, a module-scope constant) or a part of one */
+/** Whether `node` is (a part of) an immutable declaration, a global or a local one */
+function constantRoot(node: ir.ExprNode): 'global' | 'local' | undefined {
+  switch (node[0]) {
+    case ir.memberKind:
+    case ir.indexKind:
+    case ir.swizzleKind:
+      return constantRoot(node[2]);
+    case ir.letKind:
+    case ir.constKind:
+      return 'local';
+    case ir.globalConstKind:
+    case ir.overrideKind:
+      return 'global';
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * `d.ref(value)` of a value that isn't an existing value in memory (e.g. `d.ref(42)`). It has to
+ * be stored in a variable before it can be used (`const life = d.ref(42)`), which is what a local
+ * declaration does with it. Dereferencing it gives back `value`.
+ */
+export class RefOperator {
+  readonly value: ir.ExprNode;
+  readonly ptrType: ir.PtrTypeNode;
+
+  readonly copied: boolean;
+
+  constructor(value: ir.ExprNode, ptrType: ir.PtrTypeNode, copied = false) {
+    this.copied = copied;
+    this.value = value;
     this.ptrType = ptrType;
   }
 
-  /**
-   * Whether `snippet` refers to an existing value in memory. If not (e.g. `d.ref(42)`),
-   * the ref has to be stored in a variable (`const life = d.ref(42)`) before it can be used.
-   */
-  get addressable(): boolean {
-    return isAddressableOrigin(this.snippet.origin);
+  get boxed(): Value {
+    return box(this);
   }
 
-  get [$ownSnippet](): Snippet {
-    return snip(this, this.ptrType, this.snippet.origin, this.snippet.possibleSideEffects);
-  }
-
-  toString(): string {
-    return `d.ref(${stringifySnippet(this.snippet)})`;
-  }
-
-  [$comptimeValueOf](): ComptimeValue {
-    // References only exist in the generated shader code
-    return { comptime: false };
-  }
-
-  [$resolve](): ResolvedSnippet {
-    if (!this.addressable) {
-      const valueStr = stringifySnippet(this.snippet);
-      throw new WgslTypeError(
+  /** Used anywhere but in a declaration, it has no node */
+  get [$ownSnippet](): Value {
+    const source = (getResolutionCtx() as ResolutionCtx).gen.describe(this.value);
+    const valueStr = this.copied ? `std.copy(${source})` : source;
+    // The `d.ref(...)` is the innermost item of the trace, not the function it was passed to
+    throw new ResolutionError(
+      new WgslTypeError(
         `d.ref(${valueStr}) has to be stored in a variable before use, since '${valueStr}' is not an existing value that can be referenced.
 -----
 - Try 'const ref = d.ref(${valueStr});', and use 'ref' instead.
 -----`,
-      );
-    }
-    return snip(
-      stitch`(&${this.snippet})`,
-      this.ptrType,
-      this.snippet.origin,
-      this.snippet.possibleSideEffects,
+      ),
+      [`d.ref(${valueStr})`],
     );
+  }
+
+  toString(): string {
+    return 'd.ref(...)';
   }
 }
 
-export function derefSnippet(snippet: Snippet): Snippet {
-  if (!isPtr(snippet.dataType)) {
-    return snippet;
-  }
-
-  const innerType = snippet.dataType.inner;
-
-  if (snippet.value instanceof RefOperator) {
-    // Dereferencing gives back the value the ref was created from, along with its origin.
-    // For non-addressable refs (e.g. `d.ref(1)`), that makes the result a non-reference,
-    // which in turn disallows mutating it (e.g. `d.ref(1).$ = 2`).
-    const inner = snippet.value.snippet;
-    return snip(stitch`${inner}`, innerType, inner.origin, snippet.possibleSideEffects);
-  }
-
-  return snip(stitch`(*${snippet})`, innerType, snippet.origin, snippet.possibleSideEffects);
+/** @deprecated Dereference nodes with `deref` from `tgsl/accessProp.ts`. */
+export function derefSnippet(..._args: unknown[]): never {
+  throw new Error('derefSnippet was replaced by `deref` on nodes (tgsl/accessProp.ts)');
 }

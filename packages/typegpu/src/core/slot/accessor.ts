@@ -1,14 +1,24 @@
-import { type AnyData, isData, undecorate } from '../../data/dataTypes.ts';
+import { type AnyData, isData } from '../../data/dataTypes.ts';
 import { schemaCallWrapper } from '../../data/schemaCallWrapper.ts';
-import { isSnippet, type Origin, snip, type Snippet } from '../../data/snippet.ts';
-import { schemasEqualStructurally } from '../../data/schemasEqual.ts';
+import { originOf } from '../../tgsl/gen/facts.ts';
+import { callShellless } from '../../tgsl/gen/functions.ts';
+import { initializer } from '../../tgsl/gen/resources.ts';
+import { box, isBox, type Value } from '../../tgsl/gen/value.ts';
+import { typeName } from '../../tgsl/gen/typeName.ts';
+import { isAbstract, matchesAccessor } from '../../wgsir/typing.ts';
+import { literalKind } from '../../wgsir/index.ts';
 import { arrayOf } from '../../data/array.ts';
-import { UnknownData } from '../../data/dataTypes.ts';
-import { type AnyWgslData, type BaseData, isAbstract, isWgslArray } from '../../data/wgslTypes.ts';
+import {
+  type AnyWgslData,
+  type BaseData,
+  isWgslArray,
+  isVecInstance,
+  isMatInstance,
+} from '../../data/wgslTypes.ts';
 import { getResolutionCtx } from '../../execMode.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
-import { getName, hasTinyestMetadata, setName } from '../../shared/meta.ts';
+import { getName, setName } from '../../shared/meta.ts';
 import type { InferGPU } from '../../shared/repr.ts';
 import {
   $getNameForward,
@@ -19,8 +29,12 @@ import {
   $soul,
 } from '../../shared/symbols.ts';
 import type { UnwrapRuntimeConstructor } from '../../tgpuBindGroupLayout.ts';
-import { getOwnSnippet, isGPUCallable, NormalState, type SelfResolvable } from '../../types.ts';
-import { isTgpuFn } from '../function/tgpuFn.ts';
+import {
+  getOwnSnippet,
+  isGPUCallable,
+  type ResolutionCtx,
+  type SelfResolvable,
+} from '../../types.ts';
 import { getGpuValueRecursively } from '../valueProxyUtils.ts';
 import { slot } from './slot.ts';
 import type { TgpuAccessor, TgpuAccessorSoul, TgpuMutableAccessor, TgpuSlot } from './slotTypes.ts';
@@ -92,105 +106,56 @@ function concretizeSchema(accessorSchema: BaseData, value: unknown): BaseData {
  * Accessors can only refer to module-scope resources, so function-scope origins
  * ('function', 'local-def') are never provided to them.
  */
-const mutableOrigins = new Set<Origin>(['mutable', 'workgroup', 'private', 'handle']);
+const mutableOrigins = new Set(['mutable', 'workgroup', 'private', 'handle']);
 
-/**
- * Whether a value of type `providedType` can be used in place of `accessorSchema` without
- * any conversion. Runtime-sized array schemas accept arrays of any length with a matching element type.
- */
-function matchesSchema(accessorSchema: BaseData, providedType: BaseData | UnknownData): boolean {
-  if (providedType === UnknownData) {
-    return false;
-  }
-  const expected = undecorate(accessorSchema);
-  const provided = undecorate(providedType);
-  if (isWgslArray(expected) && expected.elementCount === 0 && isWgslArray(provided)) {
-    return schemasEqualStructurally(
-      expected.elementType as AnyData,
-      provided.elementType as AnyData,
-    );
-  }
-  return schemasEqualStructurally(expected as AnyData, provided as AnyData);
-}
-
-/**
- * Values with a concrete WGSL type (buffers, variables, GPU functions, ...) are used as-is,
- * so they have to match the accessor's schema exactly. Mutable accessors are also assigned to,
- * so the provided value has to be mutable.
- */
-function validateAccessorSnippet(accessor: AccessorBase<BaseData, unknown>, snippet: Snippet) {
-  const isMutable = accessor.resourceType === 'mutable-accessor';
-  const description = `${isMutable ? 'mutable accessor' : 'accessor'} '${getName(accessor) ?? '<unnamed>'}'`;
-
-  if (isMutable && !mutableOrigins.has(snippet.origin)) {
+function accessorValue(ctx: ResolutionCtx, accessor: AccessorBase<BaseData, unknown>): Value {
+  const value = providedValue(ctx, accessor);
+  const mutable = accessor.resourceType === 'mutable-accessor';
+  const description = `${mutable ? 'mutable accessor' : 'accessor'} '${getName(accessor) ?? '<unnamed>'}'`;
+  const origin = isBox(value) ? 'constant' : originOf(ctx.fn, value);
+  if (mutable && !mutableOrigins.has(origin)) {
     throw new Error(
-      `Values provided to ${description} must be mutable (e.g. mutable buffers, private or workgroup variables), got a value with origin '${snippet.origin}'. Use tgpu.accessor for read-only access.`,
+      `Values provided to ${description} must be mutable (e.g. mutable buffers, private or workgroup variables), got a value with origin '${origin}'. Use tgpu.accessor for read-only access.`,
     );
   }
-
-  if (!matchesSchema(accessor.schema, snippet.dataType)) {
+  if (!isBox(value) && !matchesAccessor(ctx.resolveType(accessor.schema), value[1])) {
     throw new Error(
-      `Value of type '${String(snippet.dataType)}' does not match the schema of ${description}: '${String(accessor.schema)}'.`,
+      `Value of type '${typeName(value[1])}' does not match the schema of ${description}: '${String(accessor.schema)}'.`,
     );
   }
+  return value;
 }
 
-/**
- * @returns A snippet representing the accessor.
- */
-function createAccessorSnippet(accessor: AccessorBase<BaseData, unknown>): Snippet {
-  const snippet = createUnvalidatedAccessorSnippet(accessor);
-  validateAccessorSnippet(accessor, snippet);
-  return snippet;
-}
-
-function createUnvalidatedAccessorSnippet(accessor: AccessorBase<BaseData, unknown>): Snippet {
-  // oxlint-disable-next-line typescript/no-non-null-assertion -- it's there
-  const ctx = getResolutionCtx()!;
-  let value = getGpuValueRecursively(ctx.unwrap(accessor.slot));
-
-  while (
-    typeof value === 'function' &&
-    !isTgpuFn(value) &&
-    !isGPUCallable(value) &&
-    !hasTinyestMetadata(value)
-  ) {
-    // Not a GPU function, so has to be a resource accessor (ran in codegen mode) or comptime
-    value = value();
-    if (isSnippet(value)) {
-      value = value.value;
-    }
+function providedValue(ctx: ResolutionCtx, accessor: AccessorBase<BaseData, unknown>): Value {
+  let value: unknown = ctx.unwrap(accessor.slot);
+  // A callback, including a comptime callback, can itself return a callback or a resource.
+  while (true) {
     value = getGpuValueRecursively(value);
-  }
-
-  const ownSnippet = getOwnSnippet(value);
-  if (ownSnippet) {
-    return ownSnippet;
-  }
-
-  if (isGPUCallable(value)) {
-    const result = value[$gpuCallable](ctx, []);
-    if (result.dataType !== UnknownData && !isAbstract(result.dataType)) {
-      return result;
+    const own = getOwnSnippet(value);
+    if (own !== undefined) return ctx.toNode(own);
+    if (isGPUCallable(value)) {
+      const result = value[$gpuCallable](ctx, []);
+      if (isBox(result)) {
+        value = result.value;
+        continue;
+      }
+      if (result[0] !== literalKind || !isAbstract(result[1])) return result;
+      value = result[2];
+      break;
     }
-    // The result is a plain JS value (e.g. an array literal or a number returned from
-    // `tgpu.comptime`), so we treat it the same way as a directly provided JS value.
-    value = result.value;
+    if (typeof value !== 'function') break;
+    const call = callShellless(ctx.gen, value as () => unknown, []);
+    if (call) return call;
+    value = value();
   }
 
-  if (isTgpuFn(value) || hasTinyestMetadata(value)) {
-    const fn = ctx.resolve(value);
-    return ctx.withResetIndentLevel(() =>
-      snip(`${fn.value}()`, fn.dataType, /* origin */ 'runtime', fn.possibleSideEffects),
-    );
-  }
-
-  ctx.pushMode(new NormalState());
+  ctx.pushMode('normal');
   try {
     const schema = concretizeSchema(accessor.schema, value);
-    // Doing a deep copy each time so that we don't have to deal with refs
-    const cloned = schemaCallWrapper(schema, value);
-    return snip(cloned, schema, 'constant', /* possibleSideEffects */ false);
+    const known = schemaCallWrapper(schema, value);
+    // Keep typed components available to subsequent property access and folding.
+    if (isVecInstance(known) || isMatInstance(known)) return box(known);
+    return initializer(ctx, ctx.resolveType(schema), known);
   } finally {
     ctx.popMode('normal');
   }
@@ -220,7 +185,8 @@ abstract class AccessorBase<
         return `${this.resourceType}:${getName(this) ?? '<unnamed>'}`;
       },
       resolve(ctx) {
-        return ctx.resolveSnippet(createAccessorSnippet(this));
+        const value = accessorValue(ctx, this);
+        return isBox(value) ? initializer(ctx, ctx.resolveType(this.schema), value.value) : value;
       },
     });
   }
@@ -281,8 +247,8 @@ export class TgpuAccessorImpl<T extends BaseData>
 
     makeDereferenceable(TgpuAccessorImpl.prototype, {
       codegenMode: {
-        get() {
-          return createAccessorSnippet(this);
+        getBaseSnippet() {
+          return accessorValue(getResolutionCtx() as ResolutionCtx, this);
         },
       },
       normalMode: {
@@ -316,8 +282,8 @@ export class TgpuMutableAccessorImpl<T extends BaseData>
 
     makeDereferenceable(TgpuMutableAccessorImpl.prototype, {
       codegenMode: {
-        get() {
-          return createAccessorSnippet(this);
+        getBaseSnippet() {
+          return accessorValue(getResolutionCtx() as ResolutionCtx, this);
         },
       },
       normalMode: {

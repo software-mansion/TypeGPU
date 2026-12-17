@@ -80,7 +80,7 @@ it('spans multiple dispatch rows without evaluating vertices', ({
     "@group(0) @binding(0) var<storage, read_write> output: array<u32, 4194241>;
 
     fn indexAt(i: u32) -> u32 {
-      return (i % 4u);
+      return i % 4u;
     }
 
     fn item(i: u32) {
@@ -88,8 +88,8 @@ it('spans multiple dispatch rows without evaluating vertices', ({
     }
 
     @compute @workgroup_size(64) fn compute(@builtin(global_invocation_id) gid: vec3u) {
-      let i = (gid.x + (gid.y * 4194240u));
-      if ((i < 4194241u)) {
+      let i = gid.x + gid.y * 4194240u;
+      if (i < 4194241u) {
         item(i);
       }
     }"

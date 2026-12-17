@@ -1,9 +1,8 @@
 import type { AnyComputeBuiltin } from '../../builtin.ts';
 import type { TgpuQuerySet } from '../querySet/querySet.ts';
-import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
+import * as ir from '../../wgsir/index.ts';
 import type { AnyWgslData } from '../../data/wgslTypes.ts';
-import { Void } from '../../data/wgslTypes.ts';
-import { resolve } from '../../resolutionCtx.ts';
+import { resolveModule } from '../../resolutionCtx.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
 import { getName, PERF, setName } from '../../shared/meta.ts';
 import type { InferInput } from '../../shared/repr.ts';
@@ -42,7 +41,6 @@ import { isGPUBuffer, type ResolutionCtx, type SelfResolvable } from '../../type
 import { wgslEnableExtensions, wgslEnableExtensionToFeatureName } from '../../wgslExtensions.ts';
 import type { IORecord } from '../function/fnTypes.ts';
 import type { TgpuComputeFn } from '../function/tgpuComputeFn.ts';
-import { namespace } from '../resolve/namespace.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import type { TgpuSlot } from '../slot/slotTypes.ts';
 
@@ -262,7 +260,7 @@ class TgpuComputePipelineImpl implements TgpuComputePipeline {
     this[$getNameForward] = core;
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
+  [$resolve](ctx: ResolutionCtx) {
     return ctx.resolve(this[$internal].core);
   }
 
@@ -467,11 +465,10 @@ class ComputePipelineCore implements SelfResolvable {
     const descriptor = this.#descriptor;
     if (!descriptor) {
       // Precompiled pipelines have nothing to contribute to the shader
-      return snip('', Void, /* origin */ 'runtime');
+      return ir.voidType;
     }
     return ctx.withSlots(this.#slotBindings, () => {
-      ctx.resolve(descriptor.compute);
-      return snip('', Void, /* origin */ 'runtime');
+      return ctx.resolve(descriptor.compute);
     });
   }
 
@@ -569,15 +566,11 @@ class ComputePipelineCore implements SelfResolvable {
     );
 
     // Resolving code
-    const ns = namespace({ names: this.root.nameRegistrySetting });
     const resolutionResult = this.#performanceTracker.measureResolve(() =>
-      resolve(this, {
-        namespace: ns,
+      resolveModule([this], {
+        names: this.root.nameRegistrySetting,
         minify: this.root.minify,
         enableExtensions,
-        shaderGenerator: this.root.shaderGeneratorClass
-          ? new this.root.shaderGeneratorClass()
-          : undefined,
         root: this.root,
       }),
     );

@@ -1,4 +1,4 @@
-import { type ExecState, NormalState, type ResolutionCtx } from './types.ts';
+import type { ExecMode, ResolutionCtx } from './types.ts';
 
 /**
  * Used to track if the code we're currently
@@ -51,18 +51,11 @@ export function getResolutionCtx(): ResolutionCtx | undefined {
   return resolutionCtx;
 }
 
-/**
- * Applicable when code is being executed outside of any
- * execution-altering APIs.
- */
-export const topLevelState = new NormalState();
-
-export function getExecMode(): ExecState {
-  return resolutionCtx?.mode ?? topLevelState;
+/** 'normal' outside of any execution-altering APIs */
+export function getExecMode(): ExecMode {
+  return resolutionCtx?.mode ?? 'normal';
 }
 
 export function inCodegenMode() {
-  return resolutionCtx?.mode.type === 'codegen';
+  return resolutionCtx?.mode === 'codegen';
 }
-
-// You can add getters for more modes if necessary...

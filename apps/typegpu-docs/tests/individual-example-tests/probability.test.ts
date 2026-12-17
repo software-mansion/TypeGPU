@@ -23,57 +23,57 @@ describe('probability distribution plot example', () => {
     expect(shaderCodes).toMatchInlineSnapshot(`
       "@group(0) @binding(1) var<storage, read_write> samplesBuffer: array<vec3f>;
 
-      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
-
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed(value: f32) -> u32 {
-        return hash((bitcast<u32>(value) ^ 1253408251u));
+        return hash(bitcast<u32>(value) ^ 1253408251u);
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
-      fn seed_1(value: f32) {
+      fn seed(value: f32) {
         let scrambled = scrambleSeed(value);
         let newSeed = vec2u(hash(scrambled), hash(rotl(scrambled, 16u)));
         gpuSeed = newSeed;
       }
 
-      fn randSeed(seed: f32) {
-        seed_1(seed);
+      fn randSeed(seed_1: f32) {
+        seed(seed_1);
       }
+
+      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
 
       fn next() -> u32 {
         {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -82,25 +82,25 @@ describe('probability distribution plot example', () => {
       }
 
       fn randUniformExclusive() -> f32 {
-        return ((sample() * 0.9999998f) + 1e-7f);
+        return sample() * 0.9999998f + 1e-7f;
       }
 
       fn randNormal(mu: f32, sigma: f32) -> f32 {
-        let theta = (6.283185307179586f * randUniformExclusive());
-        let R = sqrt((-2f * log(randUniformExclusive())));
-        return (((R * sin(theta)) * sigma) + mu);
+        let theta = 6.283185307179586f * randUniformExclusive();
+        let R = sqrt(-2f * log(randUniformExclusive()));
+        return R * sin(theta) * sigma + mu;
       }
 
       fn randInUnitSphere() -> vec3f {
         let u = sample();
         let v = vec3f(randNormal(0f, 1f), randNormal(0f, 1f), randNormal(0f, 1f));
         let vNorm = normalize(v);
-        return (vNorm * pow(u, 0.33f));
+        return vNorm * pow(u, 0.33f);
       }
 
       @compute @workgroup_size(64) fn dataMoreWorkersFunc(@builtin(global_invocation_id) gid: vec3u) {
         let id = gid.x;
-        if ((id >= arrayLength(&samplesBuffer))) {
+        if (id >= arrayLength(&samplesBuffer)) {
           return;
         }
         randSeed(seedBuffer[id]);
@@ -109,57 +109,57 @@ describe('probability distribution plot example', () => {
 
       @group(0) @binding(1) var<storage, read_write> samplesBuffer: array<vec3f>;
 
-      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
-
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed(value: f32) -> u32 {
-        return hash((bitcast<u32>(value) ^ 1253408251u));
+        return hash(bitcast<u32>(value) ^ 1253408251u);
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
-      fn seed_1(value: f32) {
+      fn seed(value: f32) {
         let scrambled = scrambleSeed(value);
         let newSeed = vec2u(hash(scrambled), hash(rotl(scrambled, 16u)));
         gpuSeed = newSeed;
       }
 
-      fn randSeed(seed: f32) {
-        seed_1(seed);
+      fn randSeed(seed_1: f32) {
+        seed(seed_1);
       }
+
+      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
 
       fn next() -> u32 {
         {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -168,17 +168,17 @@ describe('probability distribution plot example', () => {
       }
 
       fn randOnUnitSphere() -> vec3f {
-        let z = ((2f * sample()) - 1f);
-        let oneMinusZSq = sqrt((1f - (z * z)));
-        let theta = (6.283185307179586f * sample());
-        let x = (cos(theta) * oneMinusZSq);
-        let y = (sin(theta) * oneMinusZSq);
+        let z = 2f * sample() - 1f;
+        let oneMinusZSq = sqrt(1f - z * z);
+        let theta = 6.283185307179586f * sample();
+        let x = cos(theta) * oneMinusZSq;
+        let y = sin(theta) * oneMinusZSq;
         return vec3f(x, y, z);
       }
 
       @compute @workgroup_size(64) fn dataMoreWorkersFunc(@builtin(global_invocation_id) gid: vec3u) {
         let id = gid.x;
-        if ((id >= arrayLength(&samplesBuffer))) {
+        if (id >= arrayLength(&samplesBuffer)) {
           return;
         }
         randSeed(seedBuffer[id]);
@@ -187,57 +187,57 @@ describe('probability distribution plot example', () => {
 
       @group(0) @binding(1) var<storage, read_write> samplesBuffer: array<vec3f>;
 
-      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
-
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed(value: f32) -> u32 {
-        return hash((bitcast<u32>(value) ^ 1253408251u));
+        return hash(bitcast<u32>(value) ^ 1253408251u);
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
-      fn seed_1(value: f32) {
+      fn seed(value: f32) {
         let scrambled = scrambleSeed(value);
         let newSeed = vec2u(hash(scrambled), hash(rotl(scrambled, 16u)));
         gpuSeed = newSeed;
       }
 
-      fn randSeed(seed: f32) {
-        seed_1(seed);
+      fn randSeed(seed_1: f32) {
+        seed(seed_1);
       }
+
+      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
 
       fn next() -> u32 {
         {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -247,8 +247,8 @@ describe('probability distribution plot example', () => {
 
       fn randInUnitCircle() -> vec2f {
         let radius = sqrt(sample());
-        let angle = (sample() * 6.283185307179586f);
-        return vec2f((cos(angle) * radius), (sin(angle) * radius));
+        let angle = sample() * 6.283185307179586f;
+        return vec2f(cos(angle) * radius, sin(angle) * radius);
       }
 
       fn prng() -> vec3f {
@@ -257,7 +257,7 @@ describe('probability distribution plot example', () => {
 
       @compute @workgroup_size(64) fn dataMoreWorkersFunc(@builtin(global_invocation_id) gid: vec3u) {
         let id = gid.x;
-        if ((id >= arrayLength(&samplesBuffer))) {
+        if (id >= arrayLength(&samplesBuffer)) {
           return;
         }
         randSeed(seedBuffer[id]);
@@ -266,57 +266,57 @@ describe('probability distribution plot example', () => {
 
       @group(0) @binding(1) var<storage, read_write> samplesBuffer: array<vec3f>;
 
-      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
-
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed(value: f32) -> u32 {
-        return hash((bitcast<u32>(value) ^ 1253408251u));
+        return hash(bitcast<u32>(value) ^ 1253408251u);
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
-      fn seed_1(value: f32) {
+      fn seed(value: f32) {
         let scrambled = scrambleSeed(value);
         let newSeed = vec2u(hash(scrambled), hash(rotl(scrambled, 16u)));
         gpuSeed = newSeed;
       }
 
-      fn randSeed(seed: f32) {
-        seed_1(seed);
+      fn randSeed(seed_1: f32) {
+        seed(seed_1);
       }
+
+      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
 
       fn next() -> u32 {
         {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -325,7 +325,7 @@ describe('probability distribution plot example', () => {
       }
 
       fn randOnUnitCircle() -> vec2f {
-        let angle = (sample() * 6.283185307179586f);
+        let angle = sample() * 6.283185307179586f;
         return vec2f(cos(angle), sin(angle));
       }
 
@@ -335,7 +335,7 @@ describe('probability distribution plot example', () => {
 
       @compute @workgroup_size(64) fn dataMoreWorkersFunc(@builtin(global_invocation_id) gid: vec3u) {
         let id = gid.x;
-        if ((id >= arrayLength(&samplesBuffer))) {
+        if (id >= arrayLength(&samplesBuffer)) {
           return;
         }
         randSeed(seedBuffer[id]);
@@ -344,57 +344,57 @@ describe('probability distribution plot example', () => {
 
       @group(0) @binding(1) var<storage, read_write> samplesBuffer: array<vec3f>;
 
-      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
-
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed(value: f32) -> u32 {
-        return hash((bitcast<u32>(value) ^ 1253408251u));
+        return hash(bitcast<u32>(value) ^ 1253408251u);
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
-      fn seed_1(value: f32) {
+      fn seed(value: f32) {
         let scrambled = scrambleSeed(value);
         let newSeed = vec2u(hash(scrambled), hash(rotl(scrambled, 16u)));
         gpuSeed = newSeed;
       }
 
-      fn randSeed(seed: f32) {
-        seed_1(seed);
+      fn randSeed(seed_1: f32) {
+        seed(seed_1);
       }
+
+      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
 
       fn next() -> u32 {
         {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -408,7 +408,7 @@ describe('probability distribution plot example', () => {
 
       @compute @workgroup_size(64) fn dataMoreWorkersFunc(@builtin(global_invocation_id) gid: vec3u) {
         let id = gid.x;
-        if ((id >= arrayLength(&samplesBuffer))) {
+        if (id >= arrayLength(&samplesBuffer)) {
           return;
         }
         randSeed(seedBuffer[id]);
@@ -417,57 +417,57 @@ describe('probability distribution plot example', () => {
 
       @group(0) @binding(1) var<storage, read_write> samplesBuffer: array<vec3f>;
 
-      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
-
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed(value: f32) -> u32 {
-        return hash((bitcast<u32>(value) ^ 1253408251u));
+        return hash(bitcast<u32>(value) ^ 1253408251u);
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
-      fn seed_1(value: f32) {
+      fn seed(value: f32) {
         let scrambled = scrambleSeed(value);
         let newSeed = vec2u(hash(scrambled), hash(rotl(scrambled, 16u)));
         gpuSeed = newSeed;
       }
 
-      fn randSeed(seed: f32) {
-        seed_1(seed);
+      fn randSeed(seed_1: f32) {
+        seed(seed_1);
       }
+
+      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
 
       fn next() -> u32 {
         {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -476,18 +476,18 @@ describe('probability distribution plot example', () => {
       }
 
       fn randOnUnitCube() -> vec3f {
-        let face = u32((sample() * 6f));
-        let axis = (face % 3u);
+        let face = u32(sample() * 6f);
+        let axis = face % 3u;
         var result = vec3f();
-        result[axis] = f32(select(0i, 1i, (face > 2u)));
-        result[((axis + 1u) % 3u)] = sample();
-        result[((axis + 2u) % 3u)] = sample();
+        result[axis] = f32(select(0i, 1i, face > 2u));
+        result[(axis + 1u) % 3u] = sample();
+        result[(axis + 2u) % 3u] = sample();
         return result;
       }
 
       @compute @workgroup_size(64) fn dataMoreWorkersFunc(@builtin(global_invocation_id) gid: vec3u) {
         let id = gid.x;
-        if ((id >= arrayLength(&samplesBuffer))) {
+        if (id >= arrayLength(&samplesBuffer)) {
           return;
         }
         randSeed(seedBuffer[id]);
@@ -496,57 +496,57 @@ describe('probability distribution plot example', () => {
 
       @group(0) @binding(1) var<storage, read_write> samplesBuffer: array<vec3f>;
 
-      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
-
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed(value: f32) -> u32 {
-        return hash((bitcast<u32>(value) ^ 1253408251u));
+        return hash(bitcast<u32>(value) ^ 1253408251u);
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
-      fn seed_1(value: f32) {
+      fn seed(value: f32) {
         let scrambled = scrambleSeed(value);
         let newSeed = vec2u(hash(scrambled), hash(rotl(scrambled, 16u)));
         gpuSeed = newSeed;
       }
 
-      fn randSeed(seed: f32) {
-        seed_1(seed);
+      fn randSeed(seed_1: f32) {
+        seed(seed_1);
       }
+
+      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
 
       fn next() -> u32 {
         {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -555,26 +555,26 @@ describe('probability distribution plot example', () => {
       }
 
       fn randUniformExclusive() -> f32 {
-        return ((sample() * 0.9999998f) + 1e-7f);
+        return sample() * 0.9999998f + 1e-7f;
       }
 
       fn randNormal(mu: f32, sigma: f32) -> f32 {
-        let theta = (6.283185307179586f * randUniformExclusive());
-        let R = sqrt((-2f * log(randUniformExclusive())));
-        return (((R * sin(theta)) * sigma) + mu);
+        let theta = 6.283185307179586f * randUniformExclusive();
+        let R = sqrt(-2f * log(randUniformExclusive()));
+        return R * sin(theta) * sigma + mu;
       }
 
       fn randInUnitSphere() -> vec3f {
         let u = sample();
         let v = vec3f(randNormal(0f, 1f), randNormal(0f, 1f), randNormal(0f, 1f));
         let vNorm = normalize(v);
-        return (vNorm * pow(u, 0.33f));
+        return vNorm * pow(u, 0.33f);
       }
 
       fn randInUnitHemisphere(normal: vec3f) -> vec3f {
         let value = randInUnitSphere();
         let alignment = dot(normal, value);
-        return (sign(alignment) * value);
+        return sign(alignment) * value;
       }
 
       fn prng() -> vec3f {
@@ -583,7 +583,7 @@ describe('probability distribution plot example', () => {
 
       @compute @workgroup_size(64) fn dataMoreWorkersFunc(@builtin(global_invocation_id) gid: vec3u) {
         let id = gid.x;
-        if ((id >= arrayLength(&samplesBuffer))) {
+        if (id >= arrayLength(&samplesBuffer)) {
           return;
         }
         randSeed(seedBuffer[id]);
@@ -592,57 +592,57 @@ describe('probability distribution plot example', () => {
 
       @group(0) @binding(1) var<storage, read_write> samplesBuffer: array<vec3f>;
 
-      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
-
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed(value: f32) -> u32 {
-        return hash((bitcast<u32>(value) ^ 1253408251u));
+        return hash(bitcast<u32>(value) ^ 1253408251u);
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
-      fn seed_1(value: f32) {
+      fn seed(value: f32) {
         let scrambled = scrambleSeed(value);
         let newSeed = vec2u(hash(scrambled), hash(rotl(scrambled, 16u)));
         gpuSeed = newSeed;
       }
 
-      fn randSeed(seed: f32) {
-        seed_1(seed);
+      fn randSeed(seed_1: f32) {
+        seed(seed_1);
       }
+
+      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
 
       fn next() -> u32 {
         {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -651,18 +651,18 @@ describe('probability distribution plot example', () => {
       }
 
       fn randOnUnitSphere() -> vec3f {
-        let z = ((2f * sample()) - 1f);
-        let oneMinusZSq = sqrt((1f - (z * z)));
-        let theta = (6.283185307179586f * sample());
-        let x = (cos(theta) * oneMinusZSq);
-        let y = (sin(theta) * oneMinusZSq);
+        let z = 2f * sample() - 1f;
+        let oneMinusZSq = sqrt(1f - z * z);
+        let theta = 6.283185307179586f * sample();
+        let x = cos(theta) * oneMinusZSq;
+        let y = sin(theta) * oneMinusZSq;
         return vec3f(x, y, z);
       }
 
       fn randOnUnitHemisphere(normal: vec3f) -> vec3f {
         let value = randOnUnitSphere();
         let alignment = dot(normal, value);
-        return (sign(alignment) * value);
+        return sign(alignment) * value;
       }
 
       fn prng() -> vec3f {
@@ -671,7 +671,7 @@ describe('probability distribution plot example', () => {
 
       @compute @workgroup_size(64) fn dataMoreWorkersFunc(@builtin(global_invocation_id) gid: vec3u) {
         let id = gid.x;
-        if ((id >= arrayLength(&samplesBuffer))) {
+        if (id >= arrayLength(&samplesBuffer)) {
           return;
         }
         randSeed(seedBuffer[id]);
@@ -680,57 +680,57 @@ describe('probability distribution plot example', () => {
 
       @group(0) @binding(1) var<storage, read_write> samplesBuffer: array<vec3f>;
 
-      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
-
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed(value: f32) -> u32 {
-        return hash((bitcast<u32>(value) ^ 1253408251u));
+        return hash(bitcast<u32>(value) ^ 1253408251u);
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
-      fn seed_1(value: f32) {
+      fn seed(value: f32) {
         let scrambled = scrambleSeed(value);
         let newSeed = vec2u(hash(scrambled), hash(rotl(scrambled, 16u)));
         gpuSeed = newSeed;
       }
 
-      fn randSeed(seed: f32) {
-        seed_1(seed);
+      fn randSeed(seed_1: f32) {
+        seed(seed_1);
       }
+
+      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
 
       fn next() -> u32 {
         {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -740,7 +740,7 @@ describe('probability distribution plot example', () => {
 
       fn randBernoulli(p: f32) -> f32 {
         let u = sample();
-        return select(0f, 1f, (u < p));
+        return select(0f, 1f, u < p);
       }
 
       fn prng() -> vec3f {
@@ -749,7 +749,7 @@ describe('probability distribution plot example', () => {
 
       @compute @workgroup_size(64) fn dataMoreWorkersFunc(@builtin(global_invocation_id) gid: vec3u) {
         let id = gid.x;
-        if ((id >= arrayLength(&samplesBuffer))) {
+        if (id >= arrayLength(&samplesBuffer)) {
           return;
         }
         randSeed(seedBuffer[id]);
@@ -758,57 +758,57 @@ describe('probability distribution plot example', () => {
 
       @group(0) @binding(1) var<storage, read_write> samplesBuffer: array<vec3f>;
 
-      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
-
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed(value: f32) -> u32 {
-        return hash((bitcast<u32>(value) ^ 1253408251u));
+        return hash(bitcast<u32>(value) ^ 1253408251u);
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
-      fn seed_1(value: f32) {
+      fn seed(value: f32) {
         let scrambled = scrambleSeed(value);
         let newSeed = vec2u(hash(scrambled), hash(rotl(scrambled, 16u)));
         gpuSeed = newSeed;
       }
 
-      fn randSeed(seed: f32) {
-        seed_1(seed);
+      fn randSeed(seed_1: f32) {
+        seed(seed_1);
       }
+
+      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
 
       fn next() -> u32 {
         {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -826,7 +826,7 @@ describe('probability distribution plot example', () => {
 
       @compute @workgroup_size(64) fn dataMoreWorkersFunc(@builtin(global_invocation_id) gid: vec3u) {
         let id = gid.x;
-        if ((id >= arrayLength(&samplesBuffer))) {
+        if (id >= arrayLength(&samplesBuffer)) {
           return;
         }
         randSeed(seedBuffer[id]);
@@ -835,57 +835,57 @@ describe('probability distribution plot example', () => {
 
       @group(0) @binding(1) var<storage, read_write> samplesBuffer: array<vec3f>;
 
-      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
-
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed(value: f32) -> u32 {
-        return hash((bitcast<u32>(value) ^ 1253408251u));
+        return hash(bitcast<u32>(value) ^ 1253408251u);
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
-      fn seed_1(value: f32) {
+      fn seed(value: f32) {
         let scrambled = scrambleSeed(value);
         let newSeed = vec2u(hash(scrambled), hash(rotl(scrambled, 16u)));
         gpuSeed = newSeed;
       }
 
-      fn randSeed(seed: f32) {
-        seed_1(seed);
+      fn randSeed(seed_1: f32) {
+        seed(seed_1);
       }
+
+      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
 
       fn next() -> u32 {
         {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -894,12 +894,12 @@ describe('probability distribution plot example', () => {
       }
 
       fn randUniformExclusive() -> f32 {
-        return ((sample() * 0.9999998f) + 1e-7f);
+        return sample() * 0.9999998f + 1e-7f;
       }
 
       fn randExponential(rate: f32) -> f32 {
         let u = randUniformExclusive();
-        return ((-1f / rate) * log(u));
+        return -1f / rate * log(u);
       }
 
       fn prng() -> vec3f {
@@ -908,7 +908,7 @@ describe('probability distribution plot example', () => {
 
       @compute @workgroup_size(64) fn dataMoreWorkersFunc(@builtin(global_invocation_id) gid: vec3u) {
         let id = gid.x;
-        if ((id >= arrayLength(&samplesBuffer))) {
+        if (id >= arrayLength(&samplesBuffer)) {
           return;
         }
         randSeed(seedBuffer[id]);
@@ -917,57 +917,57 @@ describe('probability distribution plot example', () => {
 
       @group(0) @binding(1) var<storage, read_write> samplesBuffer: array<vec3f>;
 
-      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
-
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed(value: f32) -> u32 {
-        return hash((bitcast<u32>(value) ^ 1253408251u));
+        return hash(bitcast<u32>(value) ^ 1253408251u);
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
-      fn seed_1(value: f32) {
+      fn seed(value: f32) {
         let scrambled = scrambleSeed(value);
         let newSeed = vec2u(hash(scrambled), hash(rotl(scrambled, 16u)));
         gpuSeed = newSeed;
       }
 
-      fn randSeed(seed: f32) {
-        seed_1(seed);
+      fn randSeed(seed_1: f32) {
+        seed(seed_1);
       }
+
+      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
 
       fn next() -> u32 {
         {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -976,13 +976,13 @@ describe('probability distribution plot example', () => {
       }
 
       fn randUniformExclusive() -> f32 {
-        return ((sample() * 0.9999998f) + 1e-7f);
+        return sample() * 0.9999998f + 1e-7f;
       }
 
       fn randNormal(mu: f32, sigma: f32) -> f32 {
-        let theta = (6.283185307179586f * randUniformExclusive());
-        let R = sqrt((-2f * log(randUniformExclusive())));
-        return (((R * sin(theta)) * sigma) + mu);
+        let theta = 6.283185307179586f * randUniformExclusive();
+        let R = sqrt(-2f * log(randUniformExclusive()));
+        return R * sin(theta) * sigma + mu;
       }
 
       fn prng() -> vec3f {
@@ -991,7 +991,7 @@ describe('probability distribution plot example', () => {
 
       @compute @workgroup_size(64) fn dataMoreWorkersFunc(@builtin(global_invocation_id) gid: vec3u) {
         let id = gid.x;
-        if ((id >= arrayLength(&samplesBuffer))) {
+        if (id >= arrayLength(&samplesBuffer)) {
           return;
         }
         randSeed(seedBuffer[id]);
@@ -1000,57 +1000,57 @@ describe('probability distribution plot example', () => {
 
       @group(0) @binding(1) var<storage, read_write> samplesBuffer: array<vec3f>;
 
-      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
-
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed(value: f32) -> u32 {
-        return hash((bitcast<u32>(value) ^ 1253408251u));
+        return hash(bitcast<u32>(value) ^ 1253408251u);
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
-      fn seed_1(value: f32) {
+      fn seed(value: f32) {
         let scrambled = scrambleSeed(value);
         let newSeed = vec2u(hash(scrambled), hash(rotl(scrambled, 16u)));
         gpuSeed = newSeed;
       }
 
-      fn randSeed(seed: f32) {
-        seed_1(seed);
+      fn randSeed(seed_1: f32) {
+        seed(seed_1);
       }
+
+      @group(0) @binding(0) var<storage, read> seedBuffer: array<f32>;
 
       fn next() -> u32 {
         {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -1059,12 +1059,12 @@ describe('probability distribution plot example', () => {
       }
 
       fn randUniformExclusive() -> f32 {
-        return ((sample() * 0.9999998f) + 1e-7f);
+        return sample() * 0.9999998f + 1e-7f;
       }
 
       fn randCauchy(x0: f32, gamma: f32) -> f32 {
         let u = randUniformExclusive();
-        return (x0 + (gamma * tan((3.141592653589793f * (u - 0.5f)))));
+        return x0 + gamma * tan(3.141592653589793f * (u - 0.5f));
       }
 
       fn prng() -> vec3f {
@@ -1073,7 +1073,7 @@ describe('probability distribution plot example', () => {
 
       @compute @workgroup_size(64) fn dataMoreWorkersFunc(@builtin(global_invocation_id) gid: vec3u) {
         let id = gid.x;
-        if ((id >= arrayLength(&samplesBuffer))) {
+        if (id >= arrayLength(&samplesBuffer)) {
           return;
         }
         randSeed(seedBuffer[id]);

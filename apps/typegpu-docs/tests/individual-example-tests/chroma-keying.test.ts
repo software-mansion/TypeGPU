@@ -38,7 +38,7 @@ describe('chroma keying example', () => {
 
       @group(0) @binding(1) var sampler_1: sampler;
 
-      const rgbToYcbcrMatrix: mat3x3f = mat3x3f(0.29899999499320984, 0.5870000123977661, 0.11400000005960464, -0.16873599588871002, -0.3312639892101288, 0.5, 0.5, -0.41868799924850464, -0.08131200075149536);
+      const rgbToYcbcrMatrix = mat3x3f(0.29899999499320984, 0.5870000123977661, 0.11400000005960464, -0.16873599588871002, -0.3312639892101288, 0.5, 0.5, -0.41868799924850464, -0.08131200075149536);
 
       @group(0) @binding(2) var<uniform> color: vec3f;
 
@@ -49,14 +49,14 @@ describe('chroma keying example', () => {
       }
 
       @fragment fn fragment(_arg_0: fragment_Input) -> @location(0) vec4f {
-        let uv2 = ((uvTransform * (_arg_0.uv - 0.5f)) + 0.5f);
+        let uv2 = uvTransform * (_arg_0.uv - 0.5f) + 0.5f;
         let col = textureSampleBaseClampToEdge(inputTexture, sampler_1, uv2);
-        let ycbcr = (col.rgb * rgbToYcbcrMatrix);
-        let colycbcr = (color * rgbToYcbcrMatrix);
-        let crDiff = abs((ycbcr.y - colycbcr.y));
-        let cbDiff = abs((ycbcr.z - colycbcr.z));
+        let ycbcr = col.rgb * rgbToYcbcrMatrix;
+        let colycbcr = color * rgbToYcbcrMatrix;
+        let crDiff = abs(ycbcr.y - colycbcr.y);
+        let cbDiff = abs(ycbcr.z - colycbcr.z);
         let distance_1 = length(vec2f(crDiff, cbDiff));
-        if ((distance_1 < (threshold * threshold))) {
+        if (distance_1 < threshold * threshold) {
           return vec4f();
         }
         return col;

@@ -1,5 +1,8 @@
+import { unsupportedTypes } from './signatures.ts';
+import { lowerBitcast } from '../tgsl/stdLowering.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
 import { f16, f32, fromHalfBits, i32, toHalfBits, u32 } from '../data/numeric.ts';
+import * as ir from '../wgsir/index.ts';
 import {
   vec2f,
   vec2h,
@@ -15,12 +18,10 @@ import {
   vec4u,
 } from '../data/vector.ts';
 import type { AnyNumericVecInstance, AnyWgslData, F16, F32, I32, U32 } from '../data/wgslTypes.ts';
-import { unifyStrict } from '../tgsl/conversion.ts';
-import { SignatureNotSupportedError } from '../errors.ts';
+import { unifyStrict } from '../wgsir/typing.ts';
 import { getName } from '../shared/meta.ts';
 import type { Infer } from '../shared/repr.ts';
 import { comptime } from '../core/function/comptime.ts';
-import { coerceToSnippet } from '../tgsl/generationHelpers.ts';
 
 const bitcastAllowedSchemas = [
   /* 2 bytes */
@@ -134,19 +135,17 @@ function bitcastFor<In extends BitcastAllowedTypes, Out extends BitcastAllowedTy
   inType: In,
   outType: Out,
 ): (value: Infer<In>) => Infer<Out> {
+  const source = ir.nodeOf(inType) as ir.TypeNode;
+  const returnType = ir.nodeOf(outType) as ir.TypeNode;
   return dualImpl({
     name: 'bitcast',
+    arity: 1,
     normalImpl: getCpuBitcast<In, Out>(inType, outType),
-    codegenImpl: (ctx, [n]) => ctx.gen.emitCall('bitcast', [coerceToSnippet(outType)], [n]),
+    codegenImpl: lowerBitcast,
     signature: (arg) => {
-      const uarg = unifyStrict([arg], [inType]);
-      if (!uarg) {
-        throw new SignatureNotSupportedError([arg], [inType]);
-      }
-      return {
-        argTypes: uarg,
-        returnType: outType,
-      };
+      const argTypes = unifyStrict([arg], [source]);
+      if (!argTypes) throw unsupportedTypes([arg], [source]);
+      return { argTypes, returnType };
     },
     sideEffects: false,
   });
@@ -265,4 +264,4 @@ function getBitcast<
   throw new Error(`Incorrect bitcast from ${getName(from)} to ${getName(to)}.`);
 }
 
-export const bitcast = comptime(getBitcast);
+export const bitcast = /* @__PURE__ */ comptime(getBitcast);

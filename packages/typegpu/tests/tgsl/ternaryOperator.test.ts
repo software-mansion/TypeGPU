@@ -18,12 +18,12 @@ describe('ternary operator', () => {
         myFn.with(mySlot, false).$name('falseFn'),
       ]),
     ).toMatchInlineSnapshot(`
-      "fn trueFn() -> u32 {
-        return 10u;
+      "fn falseFn() -> u32 {
+        return 20u;
       }
 
-      fn falseFn() -> u32 {
-        return 20u;
+      fn trueFn() -> u32 {
+        return 10u;
       }"
     `);
   });
@@ -80,12 +80,12 @@ describe('ternary operator', () => {
         return 10u;
       }
 
-      fn twoFn() -> u32 {
-        return 20u;
-      }
-
       fn threeFn() -> u32 {
         return 30u;
+      }
+
+      fn twoFn() -> u32 {
+        return 20u;
       }"
     `);
   });
@@ -154,7 +154,7 @@ describe('ternary operator', () => {
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn foo() -> vec2f {
         const count = 10;
-        let anchor = select(vec2f(), vec2f(1, 2), (count > 0i));
+        let anchor = select(vec2f(), vec2f(1, 2), count > 0i);
         return anchor;
       }"
     `);
@@ -170,9 +170,9 @@ describe('ternary operator', () => {
 
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn foo() -> vec2f {
-        let array_1 = array<i32, 1>(0);
+        let array_1 = array<i32, 1>(0i);
         const cond = false;
-        return select(vec2f(), vec2f(f32(array_1[0i])), cond);
+        return select(vec2f(), vec2f(f32(array_1[0])), cond);
       }"
     `);
   });
@@ -202,7 +202,7 @@ describe('ternary operator', () => {
 
     expect(tgpu.resolve([myFn])).toMatchInlineSnapshot(`
       "fn myFn(n: i32) -> i32 {
-        return select(-(n), n, (n > 0i));
+        return select(-n, n, n > 0i);
       }"
     `);
   });
@@ -217,7 +217,7 @@ describe('ternary operator', () => {
 
     expect(tgpu.resolve([myFn])).toMatchInlineSnapshot(`
       "fn myFn(b: u32, w: u32) -> u32 {
-        return select((w - b), (b - w), (b > w));
+        return select(w - b, b - w, b > w);
       }"
     `);
   });
@@ -234,12 +234,12 @@ describe('ternary operator', () => {
     });
 
     expect(tgpu.resolve([myFn])).toMatchInlineSnapshot(`
-      "const RotLut2Gpu: array<u32, 2> = array<u32, 2>(10u, 20u);
+      "const RotLut3Gpu = array<u32, 3>(30u, 40u, 50u);
 
-      const RotLut3Gpu: array<u32, 3> = array<u32, 3>(30u, 40u, 50u);
+      const RotLut2Gpu = array<u32, 2>(10u, 20u);
 
       fn myFn(r: u32, bitU: u32) -> u32 {
-        return select(RotLut3Gpu[bitU], RotLut2Gpu[bitU], (r == 2u));
+        return select(RotLut3Gpu[bitU], RotLut2Gpu[bitU], r == 2u);
       }"
     `);
   });
@@ -254,7 +254,7 @@ describe('ternary operator', () => {
 
     expect(tgpu.resolve([myFn])).toMatchInlineSnapshot(`
       "fn myFn(r: u32, v1: u32, v2: u32, v3: u32) -> u32 {
-        return select(select(v3, v2, (r == 2u)), v1, (r == 1u));
+        return select(select(v3, v2, r == 2u), v1, r == 1u);
       }"
     `);
   });
@@ -269,7 +269,7 @@ describe('ternary operator', () => {
 
     expect(tgpu.resolve([myFn])).toMatchInlineSnapshot(`
       "fn myFn(isCustom: bool) -> u32 {
-        return select(0u, (1u << 20u), isCustom);
+        return select(0u, 1u << 20u, isCustom);
       }"
     `);
   });
@@ -331,7 +331,7 @@ describe('ternary operator', () => {
       @group(0) @binding(0) var<uniform> layout_1: Layout;
 
       fn myFn(isCustom: bool, cwIdx: u32) -> u32 {
-        return select(layout_1.codewords[(cwIdx + 1u)].low, layout_1.codewords[cwIdx].low, isCustom);
+        return select(layout_1.codewords[cwIdx + 1u].low, layout_1.codewords[cwIdx].low, isCustom);
       }"
     `);
   });

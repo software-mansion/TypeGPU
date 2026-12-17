@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { anyIdent, boundedPropChain } from '../../src/core/resolve/externals.ts';
+import { rawSource } from '../../src/core/resolve/rawSource.ts';
+import { tokenize } from '../../src/wgsir/tokenize.ts';
 import { tgpu, d } from 'typegpu';
 
 describe('external name collisions', () => {
@@ -42,12 +43,12 @@ describe('external name collisions', () => {
     });
 
     expect(tgpu.resolve([vertexFn])).toMatchInlineSnapshot(`
-      "struct Out {
-        prop: u32,
+      "struct vertexFn_Output {
+        @builtin(position) position: vec4f,
       }
 
-      struct vertexFn_Output {
-        @builtin(position) position: vec4f,
+      struct Out {
+        prop: u32,
       }
 
       @vertex fn vertexFn() -> vertexFn_Output {
@@ -172,57 +173,66 @@ describe('external name collisions', () => {
   });
 });
 
-function matches(str: string, regex: RegExp) {
-  const globalRegex = regex.flags.includes('g')
-    ? regex
-    : new RegExp(regex.source, regex.flags + 'g');
-  return [...str.matchAll(globalRegex)].map((m) => m[0]).join(' ');
+function identifiers(str: string) {
+  return [...tokenize(str)]
+    .filter((t) => t.kind === 'ident')
+    .map((t) => t.text)
+    .join(' ');
 }
 
-describe('regexes in externals', () => {
-  describe('anyIdent', () => {
+function chains(str: string) {
+  const keys = Object.fromEntries(
+    identifiers(str)
+      .split(' ')
+      .map((key) => [key, 1]),
+  );
+  return rawSource(str, keys)
+    .parts.flatMap((part) => (typeof part === 'string' ? [] : [part.text]))
+    .join(' ');
+}
+
+describe('external tokens', () => {
+  describe('identifiers', () => {
     it('correctly recognizes wgsl identifiers', () => {
-      expect(matches(' ident ', anyIdent)).toMatchInlineSnapshot(`"ident"`);
-      expect(matches(' _ident ', anyIdent)).toMatchInlineSnapshot(`"_ident"`);
-      expect(matches(' ident_1 ', anyIdent)).toMatchInlineSnapshot(`"ident_1"`);
-      expect(matches(' café_ඞඞඞ ', anyIdent)).toMatchInlineSnapshot(`"café_ඞඞඞ"`);
+      expect(identifiers(' ident ')).toMatchInlineSnapshot(`"ident"`);
+      expect(identifiers(' _ident ')).toMatchInlineSnapshot(`"_ident"`);
+      expect(identifiers(' ident_1 ')).toMatchInlineSnapshot(`"ident_1"`);
+      expect(identifiers(' café_ඞඞඞ ')).toMatchInlineSnapshot(`"café_ඞඞඞ"`);
     });
 
     it('stops at non-ident characters', () => {
-      expect(matches(' ident;ident ', anyIdent)).toMatchInlineSnapshot(`"ident ident"`);
-      expect(matches(' ident.ident ', anyIdent)).toMatchInlineSnapshot(`"ident ident"`);
-      expect(matches(' ident)ident ', anyIdent)).toMatchInlineSnapshot(`"ident ident"`);
-      expect(matches(' ident+ident ', anyIdent)).toMatchInlineSnapshot(`"ident ident"`);
-      expect(matches(' ident/ident ', anyIdent)).toMatchInlineSnapshot(`"ident ident"`);
+      expect(identifiers(' ident;ident ')).toMatchInlineSnapshot(`"ident ident"`);
+      expect(identifiers(' ident.ident ')).toMatchInlineSnapshot(`"ident ident"`);
+      expect(identifiers(' ident)ident ')).toMatchInlineSnapshot(`"ident ident"`);
+      expect(identifiers(' ident+ident ')).toMatchInlineSnapshot(`"ident ident"`);
+      expect(identifiers(' ident/ident ')).toMatchInlineSnapshot(`"ident ident"`);
     });
 
     it('accepts dollar signs', () => {
-      expect(matches(' $ ', anyIdent)).toMatchInlineSnapshot(`"$"`);
-      expect(matches(' $ident ', anyIdent)).toMatchInlineSnapshot(`"$ident"`);
-      expect(matches(' ident$ident ', anyIdent)).toMatchInlineSnapshot(`"ident$ident"`);
-      expect(matches(' ident$$ident ', anyIdent)).toMatchInlineSnapshot(`"ident$$ident"`);
+      expect(identifiers(' $ ')).toMatchInlineSnapshot(`"$"`);
+      expect(identifiers(' $ident ')).toMatchInlineSnapshot(`"$ident"`);
+      expect(identifiers(' ident$ident ')).toMatchInlineSnapshot(`"ident$ident"`);
+      expect(identifiers(' ident$$ident ')).toMatchInlineSnapshot(`"ident$$ident"`);
     });
   });
 
-  describe('boundedPropChain', () => {
+  describe('chains', () => {
     it('correctly recognizes prop chains', () => {
-      expect(matches(' p1 ', boundedPropChain)).toMatchInlineSnapshot(`"p1"`);
-      expect(matches(' p1.p2 ', boundedPropChain)).toMatchInlineSnapshot(`"p1.p2"`);
-      expect(matches(' p1.p2.p3.p4.p5 ', boundedPropChain)).toMatchInlineSnapshot(
-        `"p1.p2.p3.p4.p5"`,
-      );
-      expect(matches(' p1.$ ', boundedPropChain)).toMatchInlineSnapshot(`"p1.$"`);
+      expect(chains(' p1 ')).toMatchInlineSnapshot(`"p1"`);
+      expect(chains(' p1.p2 ')).toMatchInlineSnapshot(`"p1.p2"`);
+      expect(chains(' p1.p2.p3.p4.p5 ')).toMatchInlineSnapshot(`"p1.p2.p3.p4.p5"`);
+      expect(chains(' p1.$ ')).toMatchInlineSnapshot(`"p1.$"`);
     });
 
     it('does not match non prop chains', () => {
-      expect(matches(' 1.0 ', boundedPropChain)).toMatchInlineSnapshot(`""`);
-      expect(matches(' .5f ', boundedPropChain)).toMatchInlineSnapshot(`""`);
-      expect(matches(' .prop ', boundedPropChain)).toMatchInlineSnapshot(`""`);
-      expect(matches(' p1 . p2 ', boundedPropChain)).toMatchInlineSnapshot(`"p1 p2"`);
-      expect(matches(' call().x ', boundedPropChain)).toMatchInlineSnapshot(`"call"`);
-      expect(matches(' arr[i].x ', boundedPropChain)).toMatchInlineSnapshot(`"arr i"`);
-      expect(matches(' (v1 + v2).x ', boundedPropChain)).toMatchInlineSnapshot(`"v1 v2"`);
-      expect(matches(' x,y ', boundedPropChain)).toMatchInlineSnapshot(`"x y"`);
+      expect(chains(' 1.0 ')).toMatchInlineSnapshot(`""`);
+      expect(chains(' .5f ')).toMatchInlineSnapshot(`""`);
+      expect(chains(' .prop ')).toMatchInlineSnapshot(`""`);
+      expect(chains(' p1 . p2 ')).toBe('p1 . p2');
+      expect(chains(' call().x ')).toMatchInlineSnapshot(`"call"`);
+      expect(chains(' arr[i].x ')).toMatchInlineSnapshot(`"arr i"`);
+      expect(chains(' (v1 + v2).x ')).toMatchInlineSnapshot(`"v1 v2"`);
+      expect(chains(' x,y ')).toMatchInlineSnapshot(`"x y"`);
     });
   });
 });

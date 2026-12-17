@@ -125,7 +125,7 @@ describe('root.createMutable', () => {
       @group(0) @binding(0) var<storage, read_write> boid: Boid;
 
       fn func() {
-        let pos = (&boid.pos);
+        let pos = &boid.pos;
         let velX = boid.vel.x;
       }"
     `);
@@ -225,6 +225,8 @@ fn helper() -> i32 {
       }),
     ).toMatchInlineSnapshot(`
       "@group(0) @binding(0) var<storage, read_write> buf: i32;
+
+
       fn helper() -> i32 {
         return buf;
       }"
@@ -341,7 +343,7 @@ describe('root.createReadonly', () => {
       @group(0) @binding(0) var<storage, read> boid: Boid;
 
       fn func() {
-        let pos = (&boid.pos);
+        let pos = &boid.pos;
         let velX = boid.vel.x;
       }"
     `);
@@ -498,6 +500,8 @@ fn helper() -> i32 {
       }),
     ).toMatchInlineSnapshot(`
       "@group(0) @binding(0) var<storage, read> buf: i32;
+
+
       fn helper() -> i32 {
         return buf;
       }"
@@ -616,7 +620,7 @@ describe('root.createUniform', () => {
       @group(0) @binding(0) var<uniform> boid: Boid;
 
       fn func() {
-        let pos = (&boid.pos);
+        let pos = &boid.pos;
         let velX = boid.vel.x;
       }"
     `);
@@ -747,6 +751,8 @@ fn helper() -> i32 {
       }),
     ).toMatchInlineSnapshot(`
       "@group(0) @binding(0) var<uniform> buf: i32;
+
+
       fn helper() -> i32 {
         return buf;
       }"

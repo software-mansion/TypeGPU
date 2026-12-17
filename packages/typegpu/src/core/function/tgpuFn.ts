@@ -1,5 +1,6 @@
 import type { AnyData } from '../../data/dataTypes.ts';
-import type { ResolvedSnippet } from '../../data/snippet.ts';
+import * as ir from '../../wgsir/index.ts';
+import type { Signature } from '../../wgsir/typing.ts';
 import { schemaCallWrapper } from '../../data/schemaCallWrapper.ts';
 import { schemasEqualNominally } from '../../data/schemasEqual.ts';
 import { type BaseData, Void } from '../../data/wgslTypes.ts';
@@ -11,8 +12,7 @@ import { isMarkedInternal } from '../../shared/symbols.ts';
 import type { InferGPU } from '../../shared/repr.ts';
 import { $getNameForward, $internal, $providing, $resolve } from '../../shared/symbols.ts';
 import type { Prettify } from '../../shared/utilityTypes.ts';
-import type { DualFn, ResolutionCtx, SelfResolvable } from '../../types.ts';
-import { stitch } from '../resolve/stitch.ts';
+import type { DualFn, ResolutionCtx, ResolvedNode, SelfResolvable } from '../../types.ts';
 import {
   isAccessor,
   isMutableAccessor,
@@ -24,6 +24,7 @@ import {
 } from '../slot/slotTypes.ts';
 import { dualImpl } from './dualImpl.ts';
 import { createFnCore, type FnCore } from './fnCore.ts';
+import { isGenericFn } from './fnTypes.ts';
 import type {
   AnyFn,
   Implementation,
@@ -153,18 +154,17 @@ export function isTgpuFn<Args extends BaseData[] | [], Return extends BaseData>(
   );
 }
 
-export function isGenericFn<Callback extends AnyFn>(
-  value: unknown,
-): value is TgpuGenericFn<Callback> {
-  return (
-    (value as TgpuGenericFn<Callback>)?.resourceType === 'generic-function' &&
-    isMarkedInternal(value)
-  );
-}
-
 // --------------
 // Implementation
 // --------------
+
+/** The shell's signature on type nodes, for the typed-call choke point */
+function signatureOf(shell: TgpuFnShellHeader<BaseData[], BaseData>): Signature {
+  return {
+    argTypes: shell.argTypes.map((schema) => ir.nodeOf(schema) as ir.TypeNode),
+    returnType: ir.nodeOf(shell.returnType) as ir.TypeNode,
+  };
+}
 
 function stringifyPair([slot, value]: SlotValuePair): string {
   return `${getName(slot) ?? '<unnamed>'}=${value}`;
@@ -240,15 +240,17 @@ function createFn<ImplSchema extends AnyFn>(
         createBoundFunction(fn, bindingsOf(transform)),
     ) as TgpuFn['pipe'],
 
-    [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-      return core.resolve(ctx, shell.argTypes, shell.returnType);
+    [$resolve](ctx: ResolutionCtx): ir.FnDecl | ir.RawDecl {
+      return core.resolve(ctx, { argSchemas: shell.argTypes, returnType: shell.returnType });
     },
   } as This;
 
   const call = dualImpl<InferImplSchema<ImplSchema>>({
     name: undefined, // the name is forwarded to the core anyway
     noComptime: true,
-    signature: { argTypes: shell.argTypes, returnType: shell.returnType },
+    get signature() {
+      return signatureOf(shell);
+    },
     normalImpl: (...args) =>
       provideInsideTgpuFn(() => {
         try {
@@ -270,8 +272,12 @@ function createFn<ImplSchema extends AnyFn>(
           throw new ExecutionError(err, [fn]);
         }
       }),
-    codegenImpl: (ctx, args) =>
-      ctx.withResetIndentLevel(() => stitch`${ctx.resolve(fn).value}(${args})`),
+    codegenImpl: (ctx, args, returnType) => [
+      ir.callKind,
+      returnType,
+      ctx.resolve(fn) as ir.FnDecl | ir.RawDecl,
+      args,
+    ],
     sideEffects: true,
   });
 
@@ -330,13 +336,16 @@ function createBoundFunction<ImplSchema extends AnyFn>(
   const call = dualImpl<InferImplSchema<ImplSchema>>({
     name: undefined, // setting name here would override autonaming
     noComptime: true,
-    signature: {
-      argTypes: innerFn.shell.argTypes,
-      returnType: innerFn.shell.returnType,
+    get signature() {
+      return signatureOf(innerFn.shell);
     },
     normalImpl: innerFn,
-    codegenImpl: (ctx, args) =>
-      ctx.withResetIndentLevel(() => stitch`${ctx.resolve(fn).value}(${args})`),
+    codegenImpl: (ctx, args, returnType) => [
+      ir.callKind,
+      returnType,
+      ctx.resolve(fn) as ir.FnDecl | ir.RawDecl,
+      args,
+    ],
     sideEffects: true,
   });
 
@@ -373,8 +382,8 @@ function createGenericFn<T extends AnyFn>(inner: T, pairs: SlotValuePair[]): Tgp
       return this as TgpuGenericFn<T> & SelfResolvable;
     },
 
-    [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-      return ctx.resolve(inner);
+    [$resolve](ctx: ResolutionCtx): ResolvedNode {
+      return ctx.withSlots(pairs, () => ctx.resolve(inner));
     },
 
     with: comptime(

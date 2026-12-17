@@ -98,12 +98,41 @@ struct Output {
     });
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "@group(0) @binding(0) var<uniform> val: f32;
-
-      fn main() -> f32 {
+      "fn main() -> f32 {
         return 2f;
-      }"
+      }
+
+      @group(0) @binding(0) var<uniform> val: f32;"
     `);
+  });
+
+  it('keeps a declaration whose only user was folded away', () => {
+    const A = d.arrayOf(d.f32, 2);
+    const decl = tgpu['~unstable'].declare('const K = 9;');
+    const assertion = tgpu['~unstable'].declare('const_assert K == 9;');
+    const k = tgpu['~unstable'].rawCodeSnippet('K', d.i32);
+    const h = tgpu.fn(
+      [],
+      A,
+    )(() => {
+      'use gpu';
+      decl.$;
+      assertion.$;
+      return A();
+    });
+    const run = () => {
+      'use gpu';
+      // The length is known at compile time, so the call to `h` is dropped
+      return h().length + k.$;
+    };
+
+    expect(tgpu.resolve([run])).toBe(`fn run() -> i32 {
+  return 2i + K;
+}
+
+const K = 9;
+
+const_assert K == 9;`);
   });
 
   it('is a noop in JS', () => {
@@ -154,9 +183,257 @@ fn helper() -> i32 {
     ).toMatchInlineSnapshot(`
       "const C = 4;
 
+
+
       fn helper() -> i32 {
         return C;
       }"
     `);
   });
+
+  it('puts directives first, even when the function using them was folded away', () => {
+    const Pair = d.arrayOf(d.f32, 2);
+    const enable = tgpu['~unstable'].declare('enable f16;');
+    const diagnostic = tgpu['~unstable'].declare('diagnostic(off, derivative_uniformity);');
+    const helper = tgpu.fn(
+      [],
+      Pair,
+    )(() => {
+      'use gpu';
+      enable.$;
+      diagnostic.$;
+      return Pair();
+    });
+    const run = () => {
+      'use gpu';
+      return d.f16(helper().length);
+    };
+
+    expect(tgpu.resolve([run])).toBe(`enable f16;
+diagnostic(off, derivative_uniformity);
+
+fn run() -> f16 {
+  return 2h;
+}`);
+  });
+
+  it('moves comments with directives reached through a folded call', () => {
+    const Pair = d.arrayOf(d.f32, 2);
+    const half = '// use half floats\nenable f16;';
+    const rule = '/* /* inner */ ; */ diagnostic(off, derivative_uniformity);';
+    const enable = tgpu['~unstable'].declare(half);
+    const diagnostic = tgpu['~unstable'].declare(rule);
+    const helper = tgpu.fn(
+      [],
+      Pair,
+    )(() => {
+      'use gpu';
+      enable.$;
+      diagnostic.$;
+      return Pair();
+    });
+    const run = () => {
+      'use gpu';
+      return d.f16(helper().length);
+    };
+
+    expect(tgpu.resolve([run])).toContain(half + '\n' + rule + '\n\nfn run');
+  });
+
+  it('moves only leading directives from mixed declarations', () => {
+    const K = tgpu.const(d.f32, 1);
+    const first = tgpu['~unstable'].declare('enable /* ; */ f16; // keep\nconst qq=1;');
+    const second = tgpu['~unstable'].declare(
+      '/* feature */ requires readonly_and_readwrite_storage_textures;\ndiagnostic(off, derivative_uniformity); const rr=2;',
+    );
+    const { code, declarations } = tgpu.resolveWithContext([K, first, second]);
+    expect(code).toContain(
+      '/* ; */ enable f16;\n/* feature */ requires readonly_and_readwrite_storage_textures;\ndiagnostic(off, derivative_uniformity);',
+    );
+    expect(declarations.map(({ code }) => code)).toEqual([
+      'const K = 1f;',
+      ' // keep\nconst qq=1;',
+      ' const rr=2;',
+    ]);
+  });
+
+  it('hoists template directives before dependencies without rewriting repeated enables', () => {
+    const f = tgpu.fn([], d.f16)('(){return 1h;}');
+    const template =
+      '\n// half\nenable f16;\ndiagnostic(off, derivative_uniformity);\nfn g()->f16{return f();}';
+    const code = tgpu.resolve({ externals: { f }, template });
+    expect(code).toBe(
+      '\n// half\nenable f16;\ndiagnostic(off, derivative_uniformity);\n\nfn f() -> f16 {return 1h;}\n\n\nfn g()->f16{return f();}',
+    );
+    const again = tgpu.resolve({ externals: { f }, template, enableExtensions: ['f16'] });
+    expect(again.match(/enable f16;/g)).toHaveLength(1);
+    expect(again).toContain('// half');
+  });
+
+  it('excludes template directives from the list of generated declarations', () => {
+    const template = 'enable f16;\nconst X=1h;';
+    const result = tgpu.resolveWithContext({ externals: {}, template });
+    expect(result.code).toBe('enable f16;\n\n\nconst X=1h;');
+    expect(result.declarations).toEqual([]);
+
+    const dep = tgpu['~unstable'].declare('enable f16; const X=1h;');
+    const diagnostic = 'diagnostic(off, derivative_uniformity);';
+    const mixed = tgpu.resolveWithContext({ externals: { dep }, template: diagnostic + '\ndep' });
+    expect(mixed.code).toContain('enable f16;\n' + diagnostic + '\n\n const X=1h;');
+    expect(mixed.declarations.map(({ code }) => code)).toEqual([' const X=1h;']);
+  });
+
+  it('leaves text that only starts like a directive untouched', () => {
+    const K = tgpu.const(d.f32, 1);
+    for (const prefix of [
+      'enable=1;enable=1;done',
+      'enable 3 of 3;',
+      'enable "something";',
+      'enable foo bar;',
+      'enable foo,,bar;',
+      'requires=1;',
+      'requires;',
+      'diagnostic print;',
+      'diagnostic(off);',
+      'diagnostic(off, x) extra;',
+    ]) {
+      const template = prefix + '\nK';
+      expect(tgpu.resolve({ externals: { K }, template })).toBe('const K = 1f;\n\n' + template);
+    }
+  });
+
+  it('preserves comments when only some of the extensions were enabled before', () => {
+    const decl = tgpu['~unstable'].declare('enable f16, /* feature */ clip_distances, f16;');
+    const code = tgpu.resolve([decl], { enableExtensions: ['f16', 'f16'] });
+    expect(code).toContain('/* feature */');
+    expect(code.match(/enable f16;/g)).toHaveLength(1);
+    expect(code).toContain('enable clip_distances;');
+  });
+
+  it('puts directives first when the function using them is called after other code', () => {
+    const K = tgpu.const(d.f32, 1);
+    const enable = tgpu['~unstable'].declare('enable f16;');
+    const helper = () => {
+      'use gpu';
+      enable.$;
+      return d.f16(K.$);
+    };
+    const run = () => {
+      'use gpu';
+      const k = K.$;
+      return helper() + d.f16(k);
+    };
+
+    expect(tgpu.resolve([run])).toBe(`enable f16;
+
+const K = 1f;
+
+fn helper() -> f16 {
+  return f16(K);
+}
+
+fn run() -> f16 {
+  const k = K;
+  return helper() + f16(k);
+}`);
+  });
+
+  it('keeps a line boundary after dependencies made of comments and directives', () => {
+    const body = 'fn demo()->f16{return 1h;}\nfn outer()->f16{return demo();}';
+    for (const text of [
+      '// shader',
+      '/* shader */',
+      'diagnostic(off,derivative_uniformity); // shader',
+      'enable f16; // shader',
+    ]) {
+      const D = tgpu['~unstable'].declare(text);
+      const code = tgpu.resolve({ externals: { D }, template: `\nenable f16; D ${body}` });
+      expect(code.startsWith('enable f16;')).toBe(true);
+      if (text.startsWith('diagnostic'))
+        expect(code).toContain('diagnostic(off, derivative_uniformity);');
+      expect(code).toContain(text.includes('//') ? '// shader' : '/* shader */');
+      expect(code.endsWith(`\n\n  ${body}`)).toBe(true);
+    }
+  });
+
+  it('keeps the line break of hoisted template directives', () => {
+    const K = tgpu.const(d.f16, 1).$name('K');
+    for (const text of ['// shader', 'diagnostic(off,derivative_uniformity); // shader']) {
+      const D = tgpu['~unstable'].declare(text);
+      const code = tgpu.resolve({
+        externals: { K, D },
+        template:
+          '\nenable f16; const k=K; D fn demo()->f16{return k;}\nfn outer()->f16{return demo();}',
+      });
+      // A trailing line comment can't reach `fn demo`
+      expect(code).toContain('\n const k=K;  fn demo()->f16{return k;}\nfn outer');
+      expect(code).toContain('// shader\n\n const k=K;');
+    }
+  });
+});
+
+describe('directives next to comments', () => {
+  const { declare } = tgpu['~unstable'];
+
+  it.each(['enable f16;', 'diagnostic(off,derivative_uniformity);'])(
+    'keeps %s active after a declaration ending in a line comment',
+    (directive) => {
+      const A = tgpu.const(d.u32, 1).$name('size');
+      const D = declare('// shader');
+      const code = tgpu.resolve({
+        externals: { A, D },
+        template: directive + '\nfn fun()->u32{return A;} D',
+      });
+
+      expect(code.startsWith(directive.replace(',', ', '))).toBe(true);
+      expect(code).toContain('// shader\n\n\nfn fun()->u32{return size;}');
+    },
+  );
+
+  it('moves a declared directive before a comment-only declaration', () => {
+    const code = tgpu.resolve([declare('// a'), declare('enable f16;')]);
+    expect(code).toBe('enable f16;\n\n// a');
+  });
+
+  it('preserves repeated enables from separate declarations and their comments', () => {
+    const code = tgpu.resolve([declare('enable f16;'), declare('enable f16; // x')]);
+    expect(code.match(/enable f16;/g)).toHaveLength(1);
+    expect(code).toContain('// x');
+  });
+});
+
+it('retains explicit roots but folds away their only call site', () => {
+  const { declare, rawCodeSnippet } = tgpu['~unstable'];
+  const enable = declare('// half precision\nenable f16;');
+  const K = declare('const K = 9;');
+  const assertion = declare('const_assert K == 9;');
+  const k = rawCodeSnippet('K', d.i32);
+  const Arr = d.arrayOf(d.f32, 2);
+  const helper = tgpu.fn(
+    [],
+    Arr,
+  )(() => {
+    'use gpu';
+    enable.$;
+    K.$;
+    assertion.$;
+    return Arr();
+  });
+  const run = () => {
+    'use gpu';
+    return d.f16(helper().length + k.$);
+  };
+
+  const code = tgpu.resolve([run]);
+  expect(code).toMatch(/^\/\/ half precision\nenable f16;/);
+  expect(code).toContain('const K = 9;');
+  expect(code).toContain('const_assert K == 9;');
+  expect(code).toContain('return f16(2i + K);');
+});
+
+it('excludes a leading directive from declarations in a template with no dependencies', () => {
+  const template = 'enable f16;\nconst X=1h;';
+  const result = tgpu.resolveWithContext({ externals: {}, template });
+  expect(result.code).toBe('enable f16;\n\n\nconst X=1h;');
+  expect(result.declarations).toEqual([]);
 });

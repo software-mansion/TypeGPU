@@ -222,14 +222,7 @@ describe('render pipeline behavior', () => {
       expect(resolved).toContain('@builtin(primitive_index) primitiveIndex: u32');
       expect(resolved).not.toContain('@interpolate(flat) @builtin(primitive_index)');
       expect(resolved).toMatchInlineSnapshot(`
-        "struct VertexOut {
-          @builtin(position) position: vec4f,
-          @location(0) @interpolate(flat) count: u32,
-        }
-
-        @vertex fn vertex() -> VertexOut {
-          return VertexOut(vec4f(), 1u);
-        }
+        "enable primitive_index;
 
         struct FragmentIn {
           @location(0) @interpolate(flat) count: u32,
@@ -237,7 +230,16 @@ describe('render pipeline behavior', () => {
         }
 
         @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
-          return vec4f(f32((_arg_0.count + _arg_0.primitiveIndex)));
+          return vec4f(f32(_arg_0.count + _arg_0.primitiveIndex));
+        }
+
+        struct VertexOut {
+          @builtin(position) position: vec4f,
+          @location(0) @interpolate(flat) count: u32,
+        }
+
+        @vertex fn vertex() -> VertexOut {
+          return VertexOut(vec4f(), 1u);
         }"
       `);
     });
@@ -267,16 +269,16 @@ describe('render pipeline behavior', () => {
         '@fragment fn fragmentMain() -> @location(0) @interpolate(flat) vec4u',
       );
       expect(resolved).toMatchInlineSnapshot(`
-        "struct vertexMain_Output {
+        "@fragment fn fragmentMain() -> @location(0) vec4u {
+          return vec4u(1);
+        }
+
+        struct vertexMain_Output {
           @builtin(position) position: vec4f,
         }
 
         @vertex fn vertexMain(@location(0) index: u32) -> vertexMain_Output {
           return vertexMain_Output(vec4f(f32(index), 0f, 0f, 1f));
-        }
-
-        @fragment fn fragmentMain() -> @location(0) vec4u {
-          return vec4u(1);
         }"
       `);
     });
@@ -378,7 +380,11 @@ describe('render pipeline behavior', () => {
       });
 
       expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-        "struct vertexMain_Output {
+        "@fragment fn fragmentMain() -> @location(0) vec4f {
+          return vec4f();
+        }
+
+        struct vertexMain_Output {
           @location(2) foo: vec3f,
           @location(1) bar: vec3f,
           @location(0) baz: vec3f,
@@ -389,10 +395,6 @@ describe('render pipeline behavior', () => {
 
         @vertex fn vertexMain() -> vertexMain_Output {
           return vertexMain_Output(vec3f(), vec3f(), vec3f(), 0f, 0u, vec4f());
-        }
-
-        @fragment fn fragmentMain() -> @location(0) vec4f {
-          return vec4f();
         }"
       `);
     });
@@ -447,7 +449,7 @@ describe('render pipeline behavior', () => {
           @location(5) baz2: f32,
         }
 
-        @fragment fn fragmentMain(in: fragmentMain_Input) -> @location(0)  vec4f { return vec4f(in.bar, 1); }"
+        @fragment fn fragmentMain(in: fragmentMain_Input) -> @location(0) vec4f { return vec4f(in.bar, 1); }"
       `);
     });
 
@@ -492,10 +494,12 @@ describe('render pipeline behavior', () => {
 
       const vertexMain = tgpu.vertexFn({
         out: {
+          position: d.builtin.position,
           foo: d.vec3f,
           bar: d.location(0, d.vec3f),
         },
       })(() => ({
+        position: d.vec4f(),
         foo: d.vec3f(),
         bar: d.vec3f(),
       }));
@@ -1097,21 +1101,21 @@ describe('root.createRenderPipeline', () => {
     });
 
     expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-      "struct VertexOut {
+      "struct FragmentIn {
+        @location(0) @interpolate(flat) prop: i32,
+      }
+
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+        return vec4f(f32(_arg_0.prop), 1f, 2f, 3f);
+      }
+
+      struct VertexOut {
         @builtin(position) position: vec4f,
         @location(0) @interpolate(flat) prop: i32,
       }
 
       @vertex fn vertex() -> VertexOut {
         return VertexOut(vec4f(), 0i);
-      }
-
-      struct FragmentIn {
-        @location(0) @interpolate(flat) prop: i32,
-      }
-
-      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
-        return vec4f(f32(_arg_0.prop), 1f, 2f, 3f);
       }"
     `);
   });
@@ -1136,7 +1140,7 @@ describe('root.createRenderPipeline', () => {
       - <root>
       - renderPipeline:pipeline
       - renderPipelineCore
-      - autoFragmentFn: Identifier prop not found]
+      - autoFragmentFn: Property 'prop' is not an input of this entry function]
     `);
   });
 
@@ -1277,21 +1281,7 @@ describe('root.createRenderPipeline', () => {
     expectTypeOf(pipeline).toEqualTypeOf<TgpuRenderPipeline<{ color: d.Vec4f }>>();
 
     expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-      "struct VertexOut {
-        @builtin(position) position: vec4f,
-        @location(0) uv: vec2f,
-      }
-
-      struct VertexIn {
-        @builtin(vertex_index) vertexIndex: u32,
-      }
-
-      @vertex fn vertex(_arg_0: VertexIn) -> VertexOut {
-        let pos = array<vec2f, 3>(vec2f(0, 0.5), vec2f(-0.5), vec2f(0.5, -0.5));
-        return VertexOut(vec4f(pos[_arg_0.vertexIndex], 0f, 1f), (pos[_arg_0.vertexIndex] + vec2f(0.5)));
-      }
-
-      struct FragmentOut {
+      "struct FragmentOut {
         @location(0) color: vec4f,
         @builtin(frag_depth) fragDepth: f32,
       }
@@ -1302,6 +1292,20 @@ describe('root.createRenderPipeline', () => {
 
       @fragment fn fragment(_arg_0: FragmentIn) -> FragmentOut {
         return FragmentOut(vec4f(_arg_0.uv, 0f, 1f), 0f);
+      }
+
+      struct VertexOut {
+        @builtin(position) position: vec4f,
+        @location(0) uv: vec2f,
+      }
+
+      struct VertexIn {
+        @builtin(vertex_index) vertexIndex: u32,
+      }
+
+      @vertex fn vertex(_arg_0: VertexIn) -> VertexOut {
+        let pos = array<vec2f, 3>(vec2f(0, 0.5), vec2f(-0.5), vec2f(0.5, -0.5));
+        return VertexOut(vec4f(pos[_arg_0.vertexIndex], 0f, 1f), pos[_arg_0.vertexIndex] + vec2f(0.5));
       }"
     `);
   });
@@ -1339,7 +1343,17 @@ describe('root.createRenderPipeline', () => {
     expect(wgsl).not.toContain('ptr<function, vec4f>');
 
     expect(wgsl).toMatchInlineSnapshot(`
-      "struct VertexOut {
+      "struct FragmentOut {
+        @location(0) color: vec4f,
+      }
+
+      @fragment fn fragment() -> FragmentOut {
+        var color = vec4f(1, 0, 0, 1);
+        let alias_1 = &color;
+        return FragmentOut(*alias_1);
+      }
+
+      struct VertexOut {
         @builtin(position) position: vec4f,
         @location(0) local: vec2f,
       }
@@ -1350,18 +1364,8 @@ describe('root.createRenderPipeline', () => {
 
       @vertex fn vertex(_arg_0: VertexIn) -> VertexOut {
         var pos = array<vec2f, 3>(vec2f(0, 0.5), vec2f(-0.5), vec2f(0.5, -0.5));
-        let local = (&pos[_arg_0.vertexIndex]);
-        return VertexOut(vec4f((*local), 0f, 1f), (*local));
-      }
-
-      struct FragmentOut {
-        @location(0) color: vec4f,
-      }
-
-      @fragment fn fragment() -> FragmentOut {
-        var color = vec4f(1, 0, 0, 1);
-        let alias_1 = (&color);
-        return FragmentOut((*alias_1));
+        let local = &pos[_arg_0.vertexIndex];
+        return VertexOut(vec4f(*local, 0f, 1f), *local);
       }"
     `);
   });
@@ -1386,7 +1390,15 @@ describe('root.createRenderPipeline', () => {
     expectTypeOf(pipeline).toEqualTypeOf<TgpuRenderPipeline<d.Vec4f>>();
 
     expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-      "struct VertexOut {
+      "struct FragmentIn {
+        @location(0) uv: vec2f,
+      }
+
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+        return vec4f(_arg_0.uv, 0f, 1f);
+      }
+
+      struct VertexOut {
         @builtin(position) position: vec4f,
         @location(0) uv: vec2f,
       }
@@ -1399,14 +1411,6 @@ describe('root.createRenderPipeline', () => {
       @vertex fn vertex(_arg_0: VertexIn) -> VertexOut {
         let uv = array<vec2f, 3>(vec2f(0.5, 1), vec2f(), vec2f(1, 0));
         return VertexOut(vec4f(_arg_0.localPos, 1f), uv[_arg_0.vertexIndex]);
-      }
-
-      struct FragmentIn {
-        @location(0) uv: vec2f,
-      }
-
-      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
-        return vec4f(_arg_0.uv, 0f, 1f);
       }"
     `);
   });
@@ -1628,7 +1632,15 @@ describe('root.createRenderPipeline', () => {
     });
 
     expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-      "const positions: array<vec2f, 3> = array<vec2f, 3>(vec2f(), vec2f(1, 0), vec2f(0, 1));
+      "struct FragmentIn {
+        @builtin(position) position: vec4f,
+      }
+
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+        return _arg_0.position;
+      }
+
+      const positions = array<vec2f, 3>(vec2f(), vec2f(1, 0), vec2f(0, 1));
 
       struct VertexOut {
         @builtin(position) position: vec4f,
@@ -1640,14 +1652,6 @@ describe('root.createRenderPipeline', () => {
 
       @vertex fn vertex(_arg_0: VertexIn) -> VertexOut {
         return VertexOut(vec4f(positions[_arg_0.vertexIndex], 0f, 1f));
-      }
-
-      struct FragmentIn {
-        @builtin(position) position: vec4f,
-      }
-
-      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
-        return _arg_0.position;
       }"
     `);
   });

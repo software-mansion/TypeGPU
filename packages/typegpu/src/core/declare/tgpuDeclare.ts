@@ -1,7 +1,11 @@
-import { snip } from '../../data/snippet.ts';
-import { Void } from '../../data/wgslTypes.ts';
+import { getResolutionCtx } from '../../execMode.ts';
+import { undefinedBox } from '../../tgsl/gen/value.ts';
+import { rawTemplate } from '../../tgsl/gen/raw.ts';
+import { explicitRootProbe } from '../resolve/effects.ts';
+import type { Void } from '../../data/wgslTypes.ts';
 import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
-import { type ExternalMap, replaceExternalsInWgsl } from '../resolve/externals.ts';
+import { rawDeclaration } from '../resolve/rawSource.ts';
+import type { ExternalMap } from '../resolve/externals.ts';
 import type { InferGPU } from '../../data/index.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
@@ -44,6 +48,8 @@ export class TgpuDeclareImpl implements TgpuDeclare {
     this.#declaration = declaration;
   }
 
+  readonly [rawDeclaration] = true;
+
   // prototype properties
   declare [$internal]: true;
   declare $: InferGPU<Void>;
@@ -58,25 +64,16 @@ export class TgpuDeclareImpl implements TgpuDeclare {
           return `declare: ${this.#declaration}`;
         },
         resolve(ctx) {
-          const replacedDeclaration = replaceExternalsInWgsl(
-            ctx,
-            this.#externals ?? {},
-            this.#declaration,
-          );
-
-          ctx.addDeclaration(replacedDeclaration);
-          return snip('', Void, /* origin */ 'constant');
+          const node = rawTemplate(ctx, this.#declaration, this.#externals ?? {});
+          ctx.report(explicitRootProbe, node);
+          return node;
         },
       }),
       {
         codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(
-              trackingProxy,
-              Void,
-              /* origin */ 'constant',
-              /* possibleSideEffects */ false,
-            );
+          getBaseSnippet() {
+            getResolutionCtx()?.resolve(this);
+            return undefinedBox;
           },
         },
         normalMode: { get() {} },

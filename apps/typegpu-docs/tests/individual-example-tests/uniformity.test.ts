@@ -58,14 +58,14 @@ describe('uniformity test example', () => {
       }
 
       fn getBoxIntersection(rayOrigin: vec3f, rayDir: vec3f, boxMin: vec3f, boxMax: vec3f) -> BoxIntersection {
-        let invDir = (1f / rayDir);
-        let t0 = ((boxMin - rayOrigin) * invDir);
-        let t1 = ((boxMax - rayOrigin) * invDir);
+        let invDir = 1f / rayDir;
+        let t0 = (boxMin - rayOrigin) * invDir;
+        let t1 = (boxMax - rayOrigin) * invDir;
         let tmin = min(t0, t1);
         let tmax = max(t0, t1);
         let tNear = max(max(tmin.x, tmin.y), tmin.z);
         let tFar = min(min(tmax.x, tmax.y), tmax.z);
-        return BoxIntersection(tNear, tFar, (tFar >= tNear));
+        return BoxIntersection(tNear, tFar, tFar >= tNear);
       }
 
       @group(1) @binding(0) var texture: texture_storage_3d<r32float, read>;
@@ -75,32 +75,32 @@ describe('uniformity test example', () => {
       }
 
       @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
-        let ndc = vec2f(((_arg_0.uv.x * 2f) - 1f), (1f - (_arg_0.uv.y * 2f)));
-        let invViewProj = (&cameraUniform.viewProjectionInverse);
-        let worldNear = ((*invViewProj) * vec4f(ndc, 0f, 1f));
-        let worldFar = ((*invViewProj) * vec4f(ndc, 1f, 1f));
-        let rayOrigin = (worldNear.xyz / worldNear.w);
-        let rayDir = normalize(((worldFar.xyz / worldFar.w) - rayOrigin));
+        let ndc = vec2f(_arg_0.uv.x * 2f - 1f, 1f - _arg_0.uv.y * 2f);
+        let invViewProj = &cameraUniform.viewProjectionInverse;
+        let worldNear = *invViewProj * vec4f(ndc, 0f, 1f);
+        let worldFar = *invViewProj * vec4f(ndc, 1f, 1f);
+        let rayOrigin = worldNear.xyz / worldNear.w;
+        let rayDir = normalize(worldFar.xyz / worldFar.w - rayOrigin);
         let gridSize = configUniform.gridSize;
         let boxMax = vec3f(gridSize);
         let isect = getBoxIntersection(rayOrigin, rayDir, vec3f(), boxMax);
-        if (!(isect.hit)) {
+        if (!isect.hit) {
           return vec4f();
         }
-        let stepSize = ((isect.tFar - isect.tNear) / 64f);
-        let opacity = ((stepSize / gridSize) * 3f);
+        let stepSize = (isect.tFar - isect.tNear) / 64f;
+        let opacity = stepSize / gridSize * 3f;
         var transmittance = 1f;
         var accum = 0f;
         var i = 0;
-        while (((i < 64i) && (transmittance > 1e-3f))) {
-          let t = (isect.tNear + ((f32(i) + 0.5f) * stepSize));
-          let pos = (rayOrigin + (rayDir * t));
-          let value = textureLoad(texture, vec3u(clamp(pos, vec3f(), (boxMax - 1f)))).r;
-          accum += ((value * opacity) * transmittance);
-          transmittance *= (1f - opacity);
+        while (i < 64i && transmittance > 1e-3f) {
+          let t = isect.tNear + (f32(i) + 0.5f) * stepSize;
+          let pos = rayOrigin + rayDir * t;
+          let value = textureLoad(texture, vec3u(clamp(pos, vec3f(), boxMax - 1f))).r;
+          accum += value * opacity * transmittance;
+          transmittance *= 1f - opacity;
           i += 1i;
         }
-        return vec4f(vec3f(accum), (1f - transmittance));
+        return vec4f(vec3f(accum), 1f - transmittance);
       }
 
       @group(0) @binding(0) var<uniform> sizeUniform: vec3u;
@@ -117,31 +117,31 @@ describe('uniformity test example', () => {
 
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed2(value: vec2f) -> vec2u {
         let u32Value = bitcast<vec2u>(value);
-        return vec2u(hash((u32Value.x ^ 1253408251u)), hash((u32Value.y ^ 2900286023u)));
+        return vec2u(hash(u32Value.x ^ 1253408251u), hash(u32Value.y ^ 2900286023u));
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
       fn seed2(value: vec2f) {
         let scrambled = scrambleSeed2(value);
-        let newSeed = vec2u(hash((scrambled.x ^ scrambled.y)), hash((rotl(scrambled.x, 16u) ^ scrambled.y)));
+        let newSeed = vec2u(hash(scrambled.x ^ scrambled.y), hash(rotl(scrambled.x, 16u) ^ scrambled.y));
         gpuSeed = newSeed;
       }
 
@@ -154,17 +154,17 @@ describe('uniformity test example', () => {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -180,21 +180,21 @@ describe('uniformity test example', () => {
 
       fn computeFn(x: u32, y: u32, z: u32) {
         let multiplier = configUniform.multiplier;
-        randSeed2(((vec2f(f32(x), f32(y)) - (configUniform.gridSize / 2f)) * multiplier));
+        randSeed2((vec2f(f32(x), f32(y)) - configUniform.gridSize / 2f) * multiplier);
         let samplesPerThread = configUniform.samplesPerThread;
         let takeAverage = configUniform.takeAverage;
         var sum = 0f;
-        for (var i = 0i; (i < (samplesPerThread - 1i)); i++) {
+        for (var i = 0i; i < samplesPerThread - 1i; i++) {
           sum += randFloat01();
         }
         var result = randFloat01();
-        result += (sum * f32(takeAverage));
-        let denominator = f32((1i + ((samplesPerThread - 1i) * takeAverage)));
+        result += sum * f32(takeAverage);
+        let denominator = f32(1i + (samplesPerThread - 1i) * takeAverage);
         result /= denominator;
         textureStore(texture, vec3u(x, y, z), vec4f(result, 0f, 0f, 0f));
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -215,38 +215,38 @@ describe('uniformity test example', () => {
 
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed2(value: vec2f) -> vec2u {
         let u32Value = bitcast<vec2u>(value);
-        return vec2u(hash((u32Value.x ^ 1253408251u)), hash((u32Value.y ^ 2900286023u)));
+        return vec2u(hash(u32Value.x ^ 1253408251u), hash(u32Value.y ^ 2900286023u));
       }
 
+      var<private> seed: vec2f;
+
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
-
-      var<private> seed_1: vec2f;
 
       fn seed2(value: vec2f) {
         let scrambled = scrambleSeed2(value);
-        seed_1 = ((vec2f(u32To01F32(hash((scrambled.x ^ scrambled.y))), u32To01F32(hash((rotl(scrambled.x, 16u) ^ scrambled.y)))) * 2f) - 1f);
+        seed = vec2f(u32To01F32(hash(scrambled.x ^ scrambled.y)), u32To01F32(hash(rotl(scrambled.x, 16u) ^ scrambled.y))) * 2f - 1f;
       }
 
       fn randSeed2(seed: vec2f) {
@@ -254,11 +254,11 @@ describe('uniformity test example', () => {
       }
 
       fn sample() -> f32 {
-        let a = dot(seed_1, vec2f(23.140779495239258, 232.6168975830078));
-        let b = dot(seed_1, vec2f(54.47856521606445, 345.8415222167969));
-        seed_1.x = fract((cos(a) * 136.8168f));
-        seed_1.y = fract((cos(b) * 534.7645f));
-        return seed_1.y;
+        let a = dot(seed, vec2f(23.140779495239258, 232.6168975830078));
+        let b = dot(seed, vec2f(54.47856521606445, 345.8415222167969));
+        seed.x = fract(cos(a) * 136.8168f);
+        seed.y = fract(cos(b) * 534.7645f);
+        return seed.y;
       }
 
       fn randFloat01() -> f32 {
@@ -269,21 +269,21 @@ describe('uniformity test example', () => {
 
       fn computeFn(x: u32, y: u32, z: u32) {
         let multiplier = configUniform.multiplier;
-        randSeed2(((vec2f(f32(x), f32(y)) - (configUniform.gridSize / 2f)) * multiplier));
+        randSeed2((vec2f(f32(x), f32(y)) - configUniform.gridSize / 2f) * multiplier);
         let samplesPerThread = configUniform.samplesPerThread;
         let takeAverage = configUniform.takeAverage;
         var sum = 0f;
-        for (var i = 0i; (i < (samplesPerThread - 1i)); i++) {
+        for (var i = 0i; i < samplesPerThread - 1i; i++) {
           sum += randFloat01();
         }
         var result = randFloat01();
-        result += (sum * f32(takeAverage));
-        let denominator = f32((1i + ((samplesPerThread - 1i) * takeAverage)));
+        result += sum * f32(takeAverage);
+        let denominator = f32(1i + (samplesPerThread - 1i) * takeAverage);
         result /= denominator;
         textureStore(texture, vec3u(x, y, z), vec4f(result, 0f, 0f, 0f));
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -304,31 +304,31 @@ describe('uniformity test example', () => {
 
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed2(value: vec2f) -> vec2u {
         let u32Value = bitcast<vec2u>(value);
-        return vec2u(hash((u32Value.x ^ 1253408251u)), hash((u32Value.y ^ 2900286023u)));
+        return vec2u(hash(u32Value.x ^ 1253408251u), hash(u32Value.y ^ 2900286023u));
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: u32;
 
       fn seed2(value: vec2f) {
         let scrambled = scrambleSeed2(value);
-        let newSeed = (hash((scrambled.x ^ scrambled.y)) ^ hash((rotl(scrambled.x, 16u) ^ scrambled.y)));
+        let newSeed = hash(scrambled.x ^ scrambled.y) ^ hash(rotl(scrambled.x, 16u) ^ scrambled.y);
         gpuSeed = newSeed;
       }
 
@@ -337,14 +337,14 @@ describe('uniformity test example', () => {
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
-        gpuSeed = ((1664525u * gpuSeed) + 1013904223u);
+        gpuSeed = 1664525u * gpuSeed + 1013904223u;
         return u32To01F32(gpuSeed);
       }
 
@@ -356,21 +356,21 @@ describe('uniformity test example', () => {
 
       fn computeFn(x: u32, y: u32, z: u32) {
         let multiplier = configUniform.multiplier;
-        randSeed2(((vec2f(f32(x), f32(y)) - (configUniform.gridSize / 2f)) * multiplier));
+        randSeed2((vec2f(f32(x), f32(y)) - configUniform.gridSize / 2f) * multiplier);
         let samplesPerThread = configUniform.samplesPerThread;
         let takeAverage = configUniform.takeAverage;
         var sum = 0f;
-        for (var i = 0i; (i < (samplesPerThread - 1i)); i++) {
+        for (var i = 0i; i < samplesPerThread - 1i; i++) {
           sum += randFloat01();
         }
         var result = randFloat01();
-        result += (sum * f32(takeAverage));
-        let denominator = f32((1i + ((samplesPerThread - 1i) * takeAverage)));
+        result += sum * f32(takeAverage);
+        let denominator = f32(1i + (samplesPerThread - 1i) * takeAverage);
         result /= denominator;
         textureStore(texture, vec3u(x, y, z), vec4f(result, 0f, 0f, 0f));
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }

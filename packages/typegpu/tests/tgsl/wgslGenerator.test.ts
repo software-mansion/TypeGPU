@@ -2,11 +2,25 @@ import { beforeEach, describe, expect, vi } from 'vitest';
 import { CAPTURE, captureSnippets, it } from 'typegpu-testing-utility';
 import { expectDataTypeOf, extractSnippetFromFn } from '../utils/parseResolved.ts';
 import { tgpu, d, std } from 'typegpu';
+import * as ir from '../../src/wgsir/index.ts';
+import { originOf } from '../../src/tgsl/gen/facts.ts';
+
+/** The origins of the expressions passed to `CAPTURE`, derived from their nodes */
+function capturedOrigins(cb: () => unknown) {
+  return (captureSnippets(cb) as ir.ExprNode[]).map((node) => originOf(undefined, node));
+}
+
+/** The type of the expression passed to `CAPTURE`, before a return converts it */
+function capturedType(cb: () => unknown) {
+  return (captureSnippets(cb)[0] as ir.ExprNode | undefined)?.[1];
+}
 
 const numberSlot = tgpu.slot(44);
 const lazyV4u = tgpu.lazy(() => d.vec4u(1, 2, 3, 4).mul(numberSlot.$));
 const lazyV2f = tgpu.lazy(() => d.vec2f(1, 2).mul(numberSlot.$));
 
+// The generator class these cases tested is gone. Expression cases go through the public API or
+// read IR nodes (type at index 1).
 describe('WgslGenerator', () => {
   it('creates a simple return statement', () => {
     const main = () => {
@@ -40,32 +54,32 @@ describe('WgslGenerator', () => {
 
   it('creates correct resources for numeric literals', () => {
     expect(
-      extractSnippetFromFn(() => {
+      capturedType(() => {
         'use gpu';
-        return 12;
-      }).dataType.toString(),
-    ).toBe('abstractInt');
+        return CAPTURE(12);
+      }),
+    ).toBe(ir.abstractInt);
 
     expect(
-      extractSnippetFromFn(() => {
+      capturedType(() => {
         'use gpu';
-        return 12.5;
-      }).dataType.toString(),
-    ).toBe('abstractFloat');
+        return CAPTURE(12.5);
+      }),
+    ).toBe(ir.abstractFloat);
 
     expect(
-      extractSnippetFromFn(() => {
+      capturedType(() => {
         'use gpu';
-        return 12e10;
-      }).dataType.toString(),
-    ).toBe('abstractInt');
+        return CAPTURE(12e10);
+      }),
+    ).toBe(ir.abstractInt);
 
     expect(
-      extractSnippetFromFn(() => {
+      capturedType(() => {
         'use gpu';
-        return 1.2e-3;
-      }).dataType.toString(),
-    ).toBe('abstractFloat');
+        return CAPTURE(1.2e-3);
+      }),
+    ).toBe(ir.abstractFloat);
   });
 
   it('generates correct resources for member access expressions', ({ root }) => {
@@ -80,17 +94,17 @@ describe('WgslGenerator', () => {
     expectDataTypeOf(() => {
       'use gpu';
       return testUsage.$.a;
-    }).toStrictEqual(d.u32);
+    }).toStrictEqual(ir.nodeOf(d.u32));
 
     expectDataTypeOf(() => {
       'use gpu';
       return testUsage.$.b.x;
-    }).toStrictEqual(d.u32);
+    }).toStrictEqual(ir.nodeOf(d.u32));
 
     expectDataTypeOf(() => {
       'use gpu';
       return testUsage.$.a + testUsage.$.b.x;
-    }).toStrictEqual(d.u32);
+    }).toStrictEqual(ir.nodeOf(d.u32));
   });
 
   it('generates correct resources for external resource array index access', ({ root }) => {
@@ -101,7 +115,7 @@ describe('WgslGenerator', () => {
     expectDataTypeOf(() => {
       'use gpu';
       return testUsage.$[3];
-    }).toStrictEqual(d.u32);
+    }).toStrictEqual(ir.nodeOf(d.u32));
   });
 
   it('generates correct resources for nested struct with atomics in a complex expression', ({
@@ -133,7 +147,7 @@ describe('WgslGenerator', () => {
       'use gpu';
       const idx = d.u32(0);
       return std.atomicLoad(testUsage.$.b.aa[idx]!.y);
-    }).toStrictEqual(d.i32);
+    }).toStrictEqual(ir.nodeOf(d.i32));
 
     // Check for: const vec = std.mix(d.vec4f(), testUsage.$.a, value);
     //                        ^ this part should be a vec4f
@@ -141,7 +155,7 @@ describe('WgslGenerator', () => {
       'use gpu';
       const value = std.atomicLoad(testUsage.$.b.aa[0]!.y);
       return std.mix(d.vec4f(), testUsage.$.a, value);
-    }).toStrictEqual(d.vec4f);
+    }).toStrictEqual(ir.nodeOf(d.vec4f));
 
     // Check for: std.atomicStore(testUsage.$.b.aa[idx]!.x, vec.y);
     //                            ^ this part should be an atomic u32
@@ -149,7 +163,7 @@ describe('WgslGenerator', () => {
       'use gpu';
       const idx = d.u32(0);
       return testUsage.$.b.aa[idx]!.x;
-    }).toStrictEqual(d.atomic(d.u32));
+    }).toStrictEqual(ir.nodeOf(d.atomic(d.u32)));
   });
 
   it('parses correctly "for ... of ..." statements', () => {
@@ -171,7 +185,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([main1])).toMatchInlineSnapshot(`
       "fn main1() {
-        var arr = array<i32, 3>(1, 2, 3);
+        var arr = array<i32, 3>(1i, 2i, 3i);
         for (var i = 0u; i < 3u; i += 1u) {
           let foo = arr[i];
           continue;
@@ -229,7 +243,7 @@ describe('WgslGenerator', () => {
           let foo = arr[i];
           for (var i_1 = 0u; i_1 < 3u; i_1 += 1u) {
             let boo = arr[i_1];
-            res += (foo * boo);
+            res += foo * boo;
           }
         }
       }"
@@ -256,7 +270,7 @@ describe('WgslGenerator', () => {
           let foo = arr[i];
           for (var i_1 = 0u; i_1 < 3u; i_1 += 1u) {
             let foo_1 = arr[i_1];
-            res += (foo_1 * foo_1);
+            res += foo_1 * foo_1;
           }
         }
       }"
@@ -283,7 +297,7 @@ describe('WgslGenerator', () => {
         var acc = vec3f();
         for (var i = 0u; i < 4u; i += 1u) {
           let v = arr[i];
-          acc = (acc + v);
+          acc = acc + v;
         }
         return acc;
       }"
@@ -305,7 +319,7 @@ describe('WgslGenerator', () => {
         var arr = array<vec2f, 3>(vec2f(1), vec2f(2), vec2f(3));
         var res = 0;
         for (var i = 0u; i < 3u; i += 1u) {
-          let foo = (&arr[i]);
+          let foo = &arr[i];
           res += i32((*foo).x);
         }
       }"
@@ -330,7 +344,7 @@ describe('WgslGenerator', () => {
 
       fn main() {
         var res = 0f;
-        for (var i = 0u; i < arrayLength((&arr)); i += 1u) {
+        for (var i = 0u; i < arrayLength(&arr); i += 1u) {
           let foo = arr[i];
           res += foo;
         }
@@ -364,24 +378,24 @@ describe('WgslGenerator', () => {
     };
 
     expect(tgpu.resolve([sum, main])).toMatchInlineSnapshot(`
-      "fn sum(values: ptr<storage, array<f32, 4>, read>) -> f32 {
+      "@group(0) @binding(0) var<storage, read> arr: array<f32>;
+
+      fn main() {
+        let values = &arr;
+        var res = 0f;
+        for (var i = 0u; i < arrayLength(values); i += 1u) {
+          let foo = (*values)[i];
+          res += foo;
+        }
+      }
+
+      fn sum(values: ptr<storage, array<f32, 4>, read>) -> f32 {
         var res = 0f;
         for (var i = 0u; i < 4u; i += 1u) {
           let foo = (*values)[i];
           res += foo;
         }
         return res;
-      }
-
-      @group(0) @binding(0) var<storage, read> arr: array<f32>;
-
-      fn main() {
-        let values = (&arr);
-        var res = 0f;
-        for (var i = 0u; i < arrayLength(values); i += 1u) {
-          let foo = (*values)[i];
-          res += foo;
-        }
       }"
     `);
   });
@@ -410,8 +424,8 @@ describe('WgslGenerator', () => {
           continue;
         }
         var v2 = vec2f(1, 2);
-        for (var i = 0u; i < 2u; i += 1u) {
-          let foo = v2[i];
+        for (var i_1 = 0u; i_1 < 2u; i_1 += 1u) {
+          let foo_1 = v2[i_1];
           continue;
         }
       }"
@@ -482,13 +496,13 @@ describe('WgslGenerator', () => {
           let foo = v1[i];
           res1 += foo;
         }
-        for (var i = 0u; i < 3u; i += 1u) {
-          let foo = v2[i];
-          res2 *= foo;
+        for (var i_1 = 0u; i_1 < 3u; i_1 += 1u) {
+          let foo_1 = v2[i_1];
+          res2 *= foo_1;
         }
-        for (var i = 0u; i < 2u; i += 1u) {
-          let foo = v3[i];
-          res3 = (foo != res3);
+        for (var i_2 = 0u; i_2 < 2u; i_2 += 1u) {
+          let foo_2 = v3[i_2];
+          res3 = foo_2 != res3;
         }
       }"
     `);
@@ -592,7 +606,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
-        var arr = array<i32, 3>(1, 2, 3);
+        var arr = array<i32, 3>(1i, 2i, 3i);
         for (var i = 0u; i < 3u; i += 1u) {
           let item = arr[i];
           continue;
@@ -612,7 +626,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([f1])).toMatchInlineSnapshot(`
       "fn f1() {
-        var arr = array<i32, 3>(1, 2, 3);
+        var arr = array<i32, 3>(1i, 2i, 3i);
         for (var i = 0u; i < 3u; i += 1u) {
           let foo = arr[i];
           {
@@ -634,7 +648,7 @@ describe('WgslGenerator', () => {
     expect(tgpu.resolve([f2])).toMatchInlineSnapshot(`
       "fn f2() {
         const i = 7;
-        var arr = array<i32, 3>(1, 2, 3);
+        var arr = array<i32, 3>(1i, 2i, 3i);
         for (var i_1 = 0u; i_1 < 3u; i_1 += 1u) {
           let foo = arr[i_1];
           continue;
@@ -682,14 +696,14 @@ describe('WgslGenerator', () => {
     };
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
-      "@group(0) @binding(0) var<uniform> i_1: u32;
+      "@group(0) @binding(0) var<uniform> i: u32;
 
       fn f() {
-        var arr = array<i32, 3>(1, 2, 3);
-        for (var i = 0u; i < 3u; i += 1u) {
-          let foo = arr[i];
+        var arr = array<i32, 3>(1i, 2i, 3i);
+        for (var i_1 = 0u; i_1 < 3u; i_1 += 1u) {
+          let foo = arr[i_1];
           {
-            let x = (foo + i32(i_1));
+            let x = foo + i32(i);
           }
         }
       }"
@@ -712,14 +726,14 @@ describe('WgslGenerator', () => {
     };
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
-      "@group(0) @binding(0) var<uniform> i_1: u32;
+      "@group(0) @binding(0) var<uniform> i: u32;
 
       fn f() {
-        var arr = array<i32, 3>(1, 2, 3);
-        for (var i = 0u; i < 3u; i += 1u) {
-          let foo = arr[i];
+        var arr = array<i32, 3>(1i, 2i, 3i);
+        for (var i_1 = 0u; i_1 < 3u; i_1 += 1u) {
+          let foo = arr[i_1];
           {
-            let x = (foo + i32(i_1));
+            let x = foo + i32(i);
           }
         }
       }"
@@ -738,7 +752,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() {
-        var arr = array<i32, 3>(1, 2, 3);
+        var arr = array<i32, 3>(1i, 2i, 3i);
         var res = 0;
         for (var i = 0u; i < 3u; i += 1u) {
           let i_1 = arr[i];
@@ -789,8 +803,8 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([testFn])).toMatchInlineSnapshot(`
       "fn testFn() -> f32 {
-        for (var i = 0u; i < 12u; i += 1u) {
-          let test = (2u + i);
+        for (var bounce = 0u; bounce < 12u; bounce += 1u) {
+          let test = 2u + bounce;
           return f32(test);
         }
         return 0f;
@@ -827,7 +841,7 @@ describe('WgslGenerator', () => {
     expectDataTypeOf(() => {
       'use gpu';
       return lazyV4u.$;
-    }).toStrictEqual(d.vec4u);
+    }).toStrictEqual(ir.nodeOf(d.vec4u));
 
     const testFn = tgpu.fn([], d.vec4u)(() => lazyV4u.$);
 
@@ -843,7 +857,7 @@ describe('WgslGenerator', () => {
       'use gpu';
       const idx = d.u32(0);
       return lazyV2f.$[idx];
-    }).toStrictEqual(d.f32);
+    }).toStrictEqual(ir.nodeOf(d.f32));
   });
 
   it('generates correct code for array expressions', () => {
@@ -858,7 +872,7 @@ describe('WgslGenerator', () => {
     expect(tgpu.resolve([testFn])).toMatchInlineSnapshot(`
       "fn testFn() -> u32 {
         let arr = array<u32, 3>(1u, 2u, 3u);
-        return arr[1i];
+        return arr[1];
       }"
     `);
   });
@@ -879,7 +893,7 @@ describe('WgslGenerator', () => {
     expect(tgpu.resolve([testFn])).toMatchInlineSnapshot(`
       "fn testFn() -> u32 {
         let arr = array<vec2u, 3>(vec2u(1, 2), vec2u(3, 4), vec2u(5, 6));
-        return arr[1i].x;
+        return arr[1].x;
       }"
     `);
   });
@@ -928,7 +942,7 @@ describe('WgslGenerator', () => {
 
       fn testFn() -> f32 {
         let arr = array<TestStruct, 2>(TestStruct(1u, 2f), TestStruct(3u, 4f));
-        return arr[1i].y;
+        return arr[1].y;
       }"
     `);
 
@@ -938,9 +952,7 @@ describe('WgslGenerator', () => {
       return arr;
     });
 
-    expect(d.isWgslArray(arraySnippet.dataType)).toBe(true);
-    expect((arraySnippet.dataType as unknown as d.WgslArray).elementCount).toBe(2);
-    expect((arraySnippet.dataType as unknown as d.WgslArray).elementType).toBe(TestStruct);
+    expect(arraySnippet.dataType).toStrictEqual(ir.nodeOf(d.arrayOf(TestStruct, 2)));
   });
 
   it('generates correct code for array expressions with lazy elements', () => {
@@ -955,7 +967,7 @@ describe('WgslGenerator', () => {
     expect(tgpu.resolve([testFn])).toMatchInlineSnapshot(`
       "fn testFn() -> f32 {
         let arr = array<vec2f, 2>(vec2f(44, 88), vec2f(88, 176));
-        return arr[1i].y;
+        return arr[1].y;
       }"
     `);
   });
@@ -998,7 +1010,7 @@ describe('WgslGenerator', () => {
     expectDataTypeOf(() => {
       'use gpu';
       return fnOne().y.x;
-    }).toStrictEqual(d.f32);
+    }).toStrictEqual(ir.nodeOf(d.f32));
   });
 
   it('generates correct code for conditional with single statement', () => {
@@ -1036,8 +1048,7 @@ describe('WgslGenerator', () => {
         var y = 0;
         if (cond) {
           y = 1i;
-        }
-        else {
+        } else {
           y = 2i;
         }
         return y;
@@ -1062,8 +1073,7 @@ describe('WgslGenerator', () => {
         var y = 0;
         if (cond) {
           y = 1i;
-        }
-        else {
+        } else {
           y = 2i;
         }
         return y;
@@ -1080,7 +1090,7 @@ describe('WgslGenerator', () => {
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
         var i = 0;
-        while ((i < 10i)) {
+        while (i < 10i) {
           i += 1i;
         }
       }"
@@ -1152,7 +1162,8 @@ describe('WgslGenerator', () => {
     expect(() => tgpu.resolve([testFn])).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
-      - fn:testFn: Cannot convert '[1, 23, 3]' of type 'arrayOf(i32, 3)' to any of the target types: [vec2f]]
+      - fn:testFn
+      - fn:internalTestFn: Cannot convert '[1, 23, 3]' of type 'arrayOf(i32, 3)' to any of the target types: [vec2f]]
     `);
   });
 
@@ -1169,7 +1180,7 @@ describe('WgslGenerator', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn:testFn
-      - fn:translate4: Cannot read properties of undefined (reading 'x')]
+      - fn:translate4: translate4 expects 2 arguments, got 0.]
     `);
   });
 
@@ -1198,7 +1209,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([increment])).toMatchInlineSnapshot(`
       "fn increment(val: ptr<function, f32>) {
-        (*val) += 1f;
+        *val += 1f;
       }"
     `);
   });
@@ -1237,13 +1248,13 @@ describe('WgslGenerator', () => {
     };
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "const item: u32 = 1u;
+      "const item = 1u;
 
-      const item_1: u32 = 1u;
+      const item_1 = 1u;
 
-      const item_2: u32 = 1u;
+      const item_2 = 1u;
 
-      const struct_1: u32 = 1u;
+      const struct_1 = 1u;
 
       fn main() {
         const a = item;
@@ -1279,7 +1290,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main(n: i32, macro_1: i32) -> i32 {
-        return (n + macro_1);
+        return n + macro_1;
       }"
     `);
   });
@@ -1353,7 +1364,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([power])).toMatchInlineSnapshot(`
       "fn power() {
-        const n = 16.;
+        const n = 16.0;
       }"
     `);
   });
@@ -1384,7 +1395,7 @@ describe('WgslGenerator', () => {
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1() {
         const a = 2u;
-        let b = (sign(f32(a)) * pow(abs(f32(a)), 3f));
+        let b = sign(f32(a)) * pow(abs(f32(a)), 3f);
       }"
     `);
   });
@@ -1426,19 +1437,19 @@ describe('WgslGenerator', () => {
       }
 
       fn power(x: f32, i: i32, v: vec3f) {
-        let a = ((x - 1f) * (x - 1f));
-        let b = (f32(i) * f32(i));
-        let c = (v * v);
-        let e = (sign(x) * pow(abs(x), 3f));
+        let a = (x - 1f) * (x - 1f);
+        let b = f32(i) * f32(i);
+        let c = v * v;
+        let e = sign(x) * pow(abs(x), 3f);
         let f = pow(abs(next()), 2f);
         let p = pow(next(), 3f);
         let g = pow(abs(x), 4f);
-        let h = (sign(x) * pow(abs(x), 5f));
-        let j = (sign(x) * pow(abs(x), -1f));
-        let k = 1f;
+        let h = sign(x) * pow(abs(x), 5f);
+        let j = sign(x) * pow(abs(x), -1f);
+        const k = 1f;
         let l = x;
         let m = pow(x, 2.5f);
-        let n = (sign(v) * pow(abs(v), vec3f(5)));
+        let n = sign(v) * pow(abs(v), vec3f(5));
         let o = pow(v, vec3f(4, 4, 2));
       }"
     `);
@@ -1468,9 +1479,9 @@ describe('WgslGenerator', () => {
     expect(tgpu.resolve([testFn])).toMatchInlineSnapshot(`
       "fn testFn() {
         var matrix = mat4x4f(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        let column = (&matrix[1i]);
+        let column = &matrix[1];
         let element = (*column).x;
-        let directElement = matrix[1i].x;
+        let directElement = matrix[1].x;
       }"
     `);
   });
@@ -1489,7 +1500,7 @@ describe('WgslGenerator', () => {
       var<workgroup> index: u32;
 
       fn testFn() {
-        let element = (&matrix[index]);
+        let element = &matrix[index];
       }"
     `);
   });
@@ -1659,14 +1670,13 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() -> i32 {
-        var list = array<i32, 1>(1);
-        // unrolled iteration #0
+        var list = array<i32, 1>(1i);
+        let x = list[0u];
         {
           const y = 100;
-          let x = y;
-          return x;
+          let x_1 = y;
+          return x_1;
         }
-        // ---
       }"
     `);
   });
@@ -1681,11 +1691,9 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() {
-        // unrolled iteration #0
         {
           const y = 1;
         }
-        // ---
       }"
     `);
   });
@@ -1706,10 +1714,9 @@ describe('WgslGenerator', () => {
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() {
         var result = 0i;
-        var list = array<i32, 1>(1);
-        // unrolled iteration #0
-        result += list[0u];
-        // ---
+        var list = array<i32, 1>(1i);
+        let elem = list[0u];
+        result += elem;
       }"
     `);
   });
@@ -1738,8 +1745,8 @@ describe('WgslGenerator', () => {
           const temp = 0;
           a = temp;
         }
-        let temp = (a * 2i);
-        return temp;
+        let temp_1 = a * 2i;
+        return temp_1;
       }"
     `);
 
@@ -1750,8 +1757,8 @@ describe('WgslGenerator', () => {
           const temp = 1;
           a = temp;
         }
-        let temp = (a * 2i);
-        return temp;
+        let temp_1 = a * 2i;
+        return temp_1;
       }"
     `);
 
@@ -1769,16 +1776,15 @@ describe('WgslGenerator', () => {
 
       fn fn_1() -> i32 {
         var a = -1;
-        if ((item() == 0u)) {
+        if (item() == 0u) {
           const temp = 0;
           a = temp;
+        } else {
+          const temp_1 = 1;
+          a = temp_1;
         }
-        else {
-          const temp = 1;
-          a = temp;
-        }
-        let temp = (a * 2i);
-        return temp;
+        let temp_2 = a * 2i;
+        return temp_2;
       }"
     `);
   });
@@ -1824,10 +1830,9 @@ describe('WgslGenerator', () => {
 
       fn fn_1() -> i32 {
         var a = -1;
-        if ((item() == 0u)) {
+        if (item() == 0u) {
           a = 0i;
-        }
-        else {
+        } else {
           a = 1i;
         }
         return a;
@@ -1982,7 +1987,7 @@ describe('WgslGenerator', () => {
 
       expect(tgpu.resolve([testFn])).toMatchInlineSnapshot(`
         "fn testFn(b: bool) -> bool {
-          return !(b);
+          return !b;
         }"
       `);
     });
@@ -2068,7 +2073,7 @@ describe('WgslGenerator', () => {
 
       expect(tgpu.resolve([testFn])).toMatchInlineSnapshot(`
         "fn testFn(b: bool) -> bool {
-          return (!(!(!(b))) || false);
+          return !!!b || false;
         }"
       `);
     });
@@ -2109,7 +2114,7 @@ describe('WgslGenerator', () => {
         }
 
         fn main() -> bool {
-          return !((f() && f()));
+          return !(f() && f());
         }"
       `);
     });
@@ -2194,7 +2199,7 @@ describe('WgslGenerator', () => {
       - <root>
       - fn*:f
       - fn*:f()
-      - fn*:innerF(ptr<function, vec3f, read-write>): 'buf.$ = v' is invalid, because references cannot be assigned.
+      - fn*:innerF(ptr<function, vec3f>): 'buf.$ = v' is invalid, because references cannot be assigned.
       -----
       Try 'buf.$ = vec3f(v)' to copy the value instead.
       -----]
@@ -2281,10 +2286,10 @@ describe('WgslGenerator', () => {
       const c = CAPTURE([y, 8]);
     };
 
-    const snippets = captureSnippets(fn);
-    expect(snippets[0]?.origin).toBe('constant');
-    expect(snippets[1]?.origin).toBe('constant');
-    expect(snippets[2]?.origin).toBe('runtime');
+    const origins = capturedOrigins(fn);
+    expect(origins[0]).toBe('constant');
+    expect(origins[1]).toBe('constant');
+    expect(origins[2]).toBe('runtime');
   });
 
   it('d.arrayOf origin should be constant when all of its elements are constant', () => {
@@ -2297,10 +2302,10 @@ describe('WgslGenerator', () => {
       const b = CAPTURE(d.arrayOf(d.i32, 2)([y, 7]));
     };
 
-    const snippets = captureSnippets(fn);
-    expect(snippets[0]?.origin).toBe('constant');
-    expect(snippets[1]?.origin).toBe('constant');
-    expect(snippets[2]?.origin).toBe('runtime');
+    const origins = capturedOrigins(fn);
+    expect(origins[0]).toBe('constant');
+    expect(origins[1]).toBe('constant');
+    expect(origins[2]).toBe('runtime');
   });
 
   it('sets origin of external arrays to constant', () => {
@@ -2310,8 +2315,8 @@ describe('WgslGenerator', () => {
       const a = CAPTURE(d.arrayOf(d.u32, 3)(t));
     };
 
-    const snippets = captureSnippets(fn);
-    expect(snippets[0]?.origin).toBe('constant');
+    const origins = capturedOrigins(fn);
+    expect(origins[0]).toBe('constant');
   });
 
   it('evaluates object properties in the order they are written', () => {
@@ -2397,7 +2402,9 @@ describe('WgslGenerator', () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
-  it('warns when struct constructor reorders properties with side effects', () => {
+  // The old generator evaluated these in declaration order and warned about it. Struct
+  // construction now keeps JavaScript's evaluation order by hoisting into `let`s, with no warning.
+  it('evaluates struct properties with side effects in source order', () => {
     using warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     const Struct = d.struct({
@@ -2430,19 +2437,38 @@ describe('WgslGenerator', () => {
       };
     });
 
-    void tgpu.resolve([f]);
+    const code = tgpu.resolve([f]);
 
-    expect(warnSpy.mock.calls[0]).toMatchInlineSnapshot(`
-      [
-        "⚠️ [suspicious] ",
-        "Properties with possible side effects in '{ second: secondImpure(), first: firstImpure() }' do not match 'struct:Struct' declaration order:
+    expect(code).toMatchInlineSnapshot(`
+      "struct Struct {
+        first: u32,
+        second: u32,
+      }
 
-        Source order:           [second, first]
-        Declaration order:      [first, second]
+      var<private> state: u32;
 
-      The generated shader will evaluate them in declaration order.",
-      ]
+      fn secondImpure() -> u32 {
+        state = 2u;
+        return state;
+      }
+
+      fn firstImpure() -> u32 {
+        state = 1u;
+        return state;
+      }
+
+      fn f() -> Struct {
+        let second = secondImpure();
+        let first = firstImpure();
+        return Struct(first, second);
+      }"
     `);
+    const second = code.indexOf('let second = secondImpure();');
+    const first = code.indexOf('let first = firstImpure();');
+    expect(second).toBeGreaterThan(-1);
+    expect(first).toBeGreaterThan(second);
+    expect(code).toContain('return Struct(first, second);');
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
   it('does not warn when reordered properties are pure', () => {
@@ -2548,21 +2574,21 @@ describe('WgslGenerator', () => {
       });
 
       expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-        "struct VertexOut {
+        "struct FragmentIn {
+          @location(0) uv: vec2f,
+        }
+
+        @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+          return vec4f(_arg_0.uv, 0f, 1f);
+        }
+
+        struct VertexOut {
           @builtin(position) position: vec4f,
           @location(0) uv: vec2f,
         }
 
         @vertex fn vertex() -> VertexOut {
           return VertexOut(vec4f(), vec2f());
-        }
-
-        struct FragmentIn {
-          @location(0) uv: vec2f,
-        }
-
-        @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
-          return vec4f(_arg_0.uv, 0f, 1f);
         }"
       `);
     });
@@ -2780,13 +2806,9 @@ describe('WgslGenerator', () => {
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() -> i32 {
         var sum = 0;
-        // unrolled iteration #0
         sum += 3i;
-        // unrolled iteration #1
         sum += 2i;
-        // unrolled iteration #2
         sum += 1i;
-        // ---
         return sum;
       }"
     `);
@@ -2826,13 +2848,13 @@ describe('WgslGenerator', () => {
       };
 
       expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-        "var<private> index: i32;
+        "const source = vec3i();
+
+        var<private> index: i32;
 
         fn getRuntimeInt() -> i32 {
           return index;
         }
-
-        const source: vec3i = vec3i();
 
         fn main() {
           let _value = source[getRuntimeInt()];
@@ -2867,13 +2889,13 @@ describe('WgslGenerator', () => {
       };
 
       expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-        "var<private> index: i32;
+        "const source = mat2x2f(0, 0, 0, 0);
+
+        var<private> index: i32;
 
         fn getRuntimeInt() -> i32 {
           return index;
         }
-
-        const source: mat2x2f = mat2x2f(0, 0, 0, 0);
 
         fn main() {
           let _value = source[getRuntimeInt()];

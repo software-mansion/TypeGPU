@@ -1,4 +1,4 @@
-import type { Block, FuncParameter, SourceMappedNode } from 'tinyest';
+import { stripSourceMap, type Block, type FuncParameter, type SourceMappedNode } from 'tinyest';
 import { safeStringify } from './stringify.ts';
 
 export interface RawMetadataV1 {
@@ -27,7 +27,7 @@ export type RawMetadata = RawMetadataV1 | RawMetadataV2;
  * Holds normalized function metadata required for WGSL generation
  */
 export interface Metadata {
-  ast: { params: FuncParameter[]; body: Block | SourceMappedNode };
+  ast: { params: FuncParameter[]; body: Block };
   externals: () => Record<string, unknown>;
   filename?: string;
 }
@@ -56,8 +56,10 @@ export function normalizeMetadata(meta: RawMetadata): Metadata {
   }
 
   if (meta.v === 2) {
-    const externals = normalizeExternalsV2(meta?.externals);
-    return { ...meta, externals: () => externals };
+    const externals = normalizeExternalsV2(meta.externals);
+    // All specializations read the same normalized body. Keep only the decoded tree.
+    const ast = { ...meta.ast, body: stripSourceMap(meta.ast.body)[0] as Block };
+    return { ...meta, ast, externals: () => externals };
   }
 
   throw new Error(`Unrecognized TypeGPU metadata format: ${safeStringify(meta)}`);

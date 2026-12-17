@@ -1,20 +1,24 @@
+import { numberLiteral } from '../tgsl/generationHelpers.ts';
 import * as wgsir from '../wgsir/index.ts';
+import { matOf, vecOf } from '../wgsir/typeNodes.ts';
 import { comptime } from '../core/function/comptime.ts';
 import { callableSchema } from '../core/function/createCallableSchema.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
-import { stitch } from '../core/resolve/stitch.ts';
+import {
+  lowerTranslation4,
+  lowerScaling4,
+  lowerRotationX4,
+  lowerRotationY4,
+  lowerRotationZ4,
+} from '../tgsl/stdLowering.ts';
 import { $repr } from '../shared/symbols.ts';
 import { $internal, $resolve } from '../shared/symbols.ts';
-import { numericLiteralToSnippet } from '../tgsl/generationHelpers.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
 import { f32 } from './numeric.ts';
-import { type ResolvedSnippet } from './snippet.ts';
 import { vec2f, vec3f, vec4f } from './vector.ts';
 import {
   type BaseData,
-  isMat,
   isMatInstance,
-  isVec,
   type m2x2f,
   type m3x3f,
   type m4x4f,
@@ -100,17 +104,11 @@ function createMatSchema<
 
       return new options.MatImpl(...elements) as ValueType;
     },
-    argTypes: (...args) => args.map((arg) => (isVec(arg) || isMat(arg) ? arg : f32)),
-    codegenImpl: (ctx, args) => ctx.gen.typeInstantiation(schema, args),
   });
 
   const schema = Object.assign(construct, {
     [$internal]: {},
-    // mat2x2Kind..mat4x4Kind are contiguous, ordered by columns, then rows
-    '~wgsir': [
-      wgsir.mat2x2Kind + (options.columns - 2) * 3 + (options.rows - 2),
-      wgsir.f32,
-    ] as wgsir.MatrixTypeNode,
+    '~wgsir': matOf(options.columns, options.rows, wgsir.f32),
     type: options.type,
     primitive: f32,
     identity: identityFunctions[options.columns],
@@ -192,12 +190,12 @@ abstract class mat2x2Impl<TColumn extends v2f>
     yield this[3];
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    return ctx.gen.typeInstantiation(
-      mat2x2f,
-      // oxlint-disable-next-line typescript-eslint(no-non-null-assertion)
-      VALID_MAT2x2_ELEMENTS.map((i) => numericLiteralToSnippet(this[i]!)),
-    );
+  [$resolve](ctx: ResolutionCtx): wgsir.ConstructNode {
+    return [
+      wgsir.constructKind,
+      ctx.resolveType(mat2x2f),
+      VALID_MAT2x2_ELEMENTS.map((i) => numberLiteral(this[i] as number)),
+    ];
   }
 
   toString() {
@@ -332,12 +330,12 @@ abstract class mat3x3Impl<TColumn extends v3f>
     }
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    return ctx.gen.typeInstantiation(
-      mat3x3f,
-      // oxlint-disable-next-line typescript-eslint(no-non-null-assertion)
-      VALID_MAT3x3_ELEMENTS.map((i) => numericLiteralToSnippet(this[i]!)),
-    );
+  [$resolve](ctx: ResolutionCtx): wgsir.ConstructNode {
+    return [
+      wgsir.constructKind,
+      ctx.resolveType(mat3x3f),
+      VALID_MAT3x3_ELEMENTS.map((i) => numberLiteral(this[i] as number)),
+    ];
   }
 
   toString() {
@@ -531,12 +529,12 @@ abstract class mat4x4Impl<TColumn extends v4f>
     }
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    return ctx.gen.typeInstantiation(
-      mat4x4f,
-      // oxlint-disable-next-line typescript-eslint(no-non-null-assertion)
-      VALID_MAT4x4_ELEMENTS.map((i) => numericLiteralToSnippet(this[i]!)),
-    );
+  [$resolve](ctx: ResolutionCtx): wgsir.ConstructNode {
+    return [
+      wgsir.constructKind,
+      ctx.resolveType(mat4x4f),
+      VALID_MAT4x4_ELEMENTS.map((i) => numberLiteral(this[i] as number)),
+    ];
   }
 
   toString() {
@@ -560,19 +558,21 @@ class mat4x4fImpl extends mat4x4Impl<v4f> {
  * Returns a 2-by-2 identity matrix.
  * @returns {m2x2f} The result matrix.
  */
-export const identity2 = comptime(() => mat2x2f(1, 0, 0, 1)).$name('identity2');
+export const identity2 = /* @__PURE__ */ comptime(() => mat2x2f(1, 0, 0, 1)).$name('identity2');
 
 /**
  * Returns a 3-by-3 identity matrix.
  * @returns {m3x3f} The result matrix.
  */
-export const identity3 = comptime(() => mat3x3f(1, 0, 0, 0, 1, 0, 0, 0, 1)).$name('identity3');
+export const identity3 = /* @__PURE__ */ comptime(() => mat3x3f(1, 0, 0, 0, 1, 0, 0, 0, 1)).$name(
+  'identity3',
+);
 
 /**
  * Returns a 4-by-4 identity matrix.
  * @returns {m4x4f} The result matrix.
  */
-export const identity4 = comptime(() =>
+export const identity4 = /* @__PURE__ */ comptime(() =>
   mat4x4f(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1),
 ).$name('identity4');
 
@@ -587,8 +587,9 @@ const identityFunctions = {
  * @param {v3f} vector - The vector by which to translate.
  * @returns {m4x4f} The translation matrix.
  */
-export const translation4 = dualImpl({
+export const translation4 = /* @__PURE__ */ dualImpl({
   name: 'translation4',
+  arity: 1,
   normalImpl: (vector: v3f) =>
     // oxfmt-ignore
     mat4x4f(
@@ -597,11 +598,8 @@ export const translation4 = dualImpl({
       0, 0, 1, 0,
       vector.x, vector.y, vector.z, 1,
     ),
-  get signature() {
-    return { argTypes: [vec3f], returnType: mat4x4f };
-  },
-  codegenImpl: (_ctx, [v]) =>
-    stitch`mat4x4f(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ${v}.x, ${v}.y, ${v}.z, 1)`,
+  signature: { argTypes: [vecOf(3, wgsir.f32)], returnType: matOf(4, 4, wgsir.f32) },
+  codegenImpl: lowerTranslation4,
   sideEffects: false,
 });
 
@@ -610,8 +608,9 @@ export const translation4 = dualImpl({
  * @param {v3f} vector - A vector of three entries specifying the factor by which to scale in each dimension.
  * @returns {m4x4f} The scaling matrix.
  */
-export const scaling4 = dualImpl({
+export const scaling4 = /* @__PURE__ */ dualImpl({
   name: 'scaling4',
+  arity: 1,
   normalImpl: (vector: v3f) =>
     // oxfmt-ignore
     mat4x4f(
@@ -620,11 +619,8 @@ export const scaling4 = dualImpl({
       0, 0, vector.z, 0,
       0, 0, 0, 1,
     ),
-  get signature() {
-    return { argTypes: [vec3f], returnType: mat4x4f };
-  },
-  codegenImpl: (_ctx, [v]) =>
-    stitch`mat4x4f(${v}.x, 0, 0, 0, 0, ${v}.y, 0, 0, 0, 0, ${v}.z, 0, 0, 0, 0, 1)`,
+  signature: { argTypes: [vecOf(3, wgsir.f32)], returnType: matOf(4, 4, wgsir.f32) },
+  codegenImpl: lowerScaling4,
   sideEffects: false,
 });
 
@@ -633,8 +629,9 @@ export const scaling4 = dualImpl({
  * @param {number} angle - The angle by which to rotate (in radians).
  * @returns {m4x4f} The rotation matrix.
  */
-export const rotationX4 = dualImpl({
+export const rotationX4 = /* @__PURE__ */ dualImpl({
   name: 'rotationX4',
+  arity: 1,
   normalImpl: (a: number) =>
     // oxfmt-ignore
     mat4x4f(
@@ -643,11 +640,8 @@ export const rotationX4 = dualImpl({
       0, -Math.sin(a), Math.cos(a), 0,
       0, 0, 0, 1,
     ),
-  get signature() {
-    return { argTypes: [f32], returnType: mat4x4f };
-  },
-  codegenImpl: (_ctx, [a]) =>
-    stitch`mat4x4f(1, 0, 0, 0, 0, cos(${a}), sin(${a}), 0, 0, -sin(${a}), cos(${a}), 0, 0, 0, 0, 1)`,
+  signature: { argTypes: [wgsir.f32], returnType: matOf(4, 4, wgsir.f32) },
+  codegenImpl: lowerRotationX4,
   sideEffects: false,
 });
 
@@ -656,8 +650,9 @@ export const rotationX4 = dualImpl({
  * @param {number} angle - The angle by which to rotate (in radians).
  * @returns {m4x4f} The rotation matrix.
  */
-export const rotationY4 = dualImpl({
+export const rotationY4 = /* @__PURE__ */ dualImpl({
   name: 'rotationY4',
+  arity: 1,
   normalImpl: (a: number) =>
     // oxfmt-ignore
     mat4x4f(
@@ -666,11 +661,8 @@ export const rotationY4 = dualImpl({
       Math.sin(a), 0, Math.cos(a), 0,
       0, 0, 0, 1,
     ),
-  get signature() {
-    return { argTypes: [f32], returnType: mat4x4f };
-  },
-  codegenImpl: (_ctx, [a]) =>
-    stitch`mat4x4f(cos(${a}), 0, -sin(${a}), 0, 0, 1, 0, 0, sin(${a}), 0, cos(${a}), 0, 0, 0, 0, 1)`,
+  signature: { argTypes: [wgsir.f32], returnType: matOf(4, 4, wgsir.f32) },
+  codegenImpl: lowerRotationY4,
   sideEffects: false,
 });
 
@@ -679,8 +671,9 @@ export const rotationY4 = dualImpl({
  * @param {number} angle - The angle by which to rotate (in radians).
  * @returns {m4x4f} The rotation matrix.
  */
-export const rotationZ4 = dualImpl({
+export const rotationZ4 = /* @__PURE__ */ dualImpl({
   name: 'rotationZ4',
+  arity: 1,
   normalImpl: (a: number) =>
     // oxfmt-ignore
     mat4x4f(
@@ -689,11 +682,8 @@ export const rotationZ4 = dualImpl({
       0, 0, 1, 0,
       0, 0, 0, 1,
     ),
-  get signature() {
-    return { argTypes: [f32], returnType: mat4x4f };
-  },
-  codegenImpl: (_ctx, [a]) =>
-    stitch`mat4x4f(cos(${a}), sin(${a}), 0, 0, -sin(${a}), cos(${a}), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)`,
+  signature: { argTypes: [wgsir.f32], returnType: matOf(4, 4, wgsir.f32) },
+  codegenImpl: lowerRotationZ4,
   sideEffects: false,
 });
 
@@ -722,7 +712,7 @@ export const rotationZ4 = dualImpl({
  * @example
  * const buffer = root.createBuffer(d.mat2x2f, d.mat2x2f(0, 1, 2, 3)); // buffer holding a d.mat2x2f value, with an initial value of ((0, 1), (2, 3))
  */
-export const mat2x2f = createMatSchema<'mat2x2f', m2x2f, v2f>({
+export const mat2x2f = /* @__PURE__ */ createMatSchema<'mat2x2f', m2x2f, v2f>({
   type: 'mat2x2f',
   rows: 2,
   columns: 2,
@@ -752,7 +742,7 @@ export const mat2x2f = createMatSchema<'mat2x2f', m2x2f, v2f>({
  * @example
  * const buffer = root.createBuffer(d.mat3x3f, d.mat3x3f()); // buffer holding a d.mat3x3f value, with an initial value of mat3x3f filled with zeros
  */
-export const mat3x3f = createMatSchema<'mat3x3f', m3x3f, v3f>({
+export const mat3x3f = /* @__PURE__ */ createMatSchema<'mat3x3f', m3x3f, v3f>({
   type: 'mat3x3f',
   rows: 3,
   columns: 3,
@@ -784,7 +774,7 @@ export const mat3x3f = createMatSchema<'mat3x3f', m3x3f, v3f>({
  * @example
  * const buffer = root.createBuffer(d.mat4x4f, d.mat4x4f()); // buffer holding a d.mat4x4f value, with an initial value of mat4x4f filled with zeros
  */
-export const mat4x4f = createMatSchema<'mat4x4f', m4x4f, v4f>({
+export const mat4x4f = /* @__PURE__ */ createMatSchema<'mat4x4f', m4x4f, v4f>({
   type: 'mat4x4f',
   rows: 4,
   columns: 4,

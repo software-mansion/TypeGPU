@@ -128,7 +128,7 @@ describe('GlslGenerator - uniform resolution', () => {
     expect(result).toMatchInlineSnapshot(`
       "uniform float time;
 
-      float fn_1() {
+      float fn() {
         return time;
       }"
     `);
@@ -158,7 +158,7 @@ describe('GlslGenerator - uniform resolution', () => {
       "uniform float time;
 
       float vertexHelper() {
-        return (time * 2.0);
+        return time * 2.0;
       }"
     `);
 
@@ -167,7 +167,7 @@ describe('GlslGenerator - uniform resolution', () => {
 
       float fragmentHelper() {
         float time_1 = 10.5;
-        return (time * time_1);
+        return time * time_1;
       }"
     `);
   });
@@ -185,7 +185,7 @@ describe('GlslGenerator - uniform resolution', () => {
     expect(result).toMatchInlineSnapshot(`
       "uniform vec3 color;
 
-      vec3 fn_1() {
+      vec3 fn() {
         return color;
       }"
     `);
@@ -207,8 +207,8 @@ describe('GlslGenerator - uniform resolution', () => {
 
       uniform float time_1;
 
-      float fn_1() {
-        return (time * time_1);
+      float fn() {
+        return time * time_1;
       }"
     `);
   });
@@ -231,12 +231,12 @@ describe('GlslGenerator - uniform resolution', () => {
     expect(result).toMatchInlineSnapshot(`
       "uniform mat2 transform;
 
-      vec2 fn_1(vec2 v) {
-        return (transform * v);
+      vec2 fn(vec2 v) {
+        return transform * v;
       }
 
       vec2 main_1() {
-        return fn_1(vec2(1, 2));
+        return fn(vec2(1, 2));
       }"
     `);
   });

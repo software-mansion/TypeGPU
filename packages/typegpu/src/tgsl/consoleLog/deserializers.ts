@@ -1,6 +1,7 @@
+import { undecorate } from '../../data/dataTypes.ts';
 import { mat2x2f, mat3x3f, mat4x4f } from '../../data/matrix.ts';
 import { f32, i32, u32 } from '../../data/numeric.ts';
-import { sizeOf } from '../../data/sizeOf.ts';
+import { wordCount } from './wordCount.ts';
 import {
   vec2b,
   vec2f,
@@ -22,7 +23,6 @@ import {
   type AnyWgslData,
   type BaseData,
   isWgslArray,
-  isWgslData,
   isWgslStruct,
 } from '../../data/wgslTypes.ts';
 import type { Infer } from '../../shared/repr.ts';
@@ -138,11 +138,11 @@ function deserialize(data: Uint32Array, dataType: BaseData): unknown {
 function deserializeCompound(data: Uint32Array, dataTypes: (BaseData | string)[]): unknown[] {
   let index = 0;
   return dataTypes.map((info) => {
-    if (!isWgslData(info)) {
+    if (typeof info === 'string') {
       return info;
     }
-    const size = Math.ceil(sizeOf(info) / 4);
-    const value = deserialize(data.subarray(index, index + size), info);
+    const size = wordCount(info);
+    const value = deserialize(data.subarray(index, index + size), undecorate(info));
     index += size;
     return value;
   });

@@ -119,7 +119,7 @@ describe('rawCodeSnippet', () => {
       "@group(0) @binding(0) var<uniform> myBuffer: u32;
 
       fn myFn() -> u32 {
-        return (myBuffer + myBuffer);
+        return myBuffer + (myBuffer);
       }"
     `);
   });
@@ -151,4 +151,39 @@ describe('rawCodeSnippet', () => {
       }"
     `);
   });
+
+  it('keeps the inputs of raw entry functions that only a snippet uses', () => {
+    const index = tgpu['~unstable'].rawCodeSnippet('i', d.u32);
+    const compute = tgpu
+      .computeFn({ in: { i: d.builtin.localInvocationIndex }, workgroupSize: [4] })(
+        '{ let k = index; }',
+      )
+      .$uses({ index });
+
+    const uv = tgpu['~unstable'].rawCodeSnippet('in.uv', d.vec2f);
+    const fragment = tgpu
+      .fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })('{ return vec4f(uv, 0, 1); }')
+      .$uses({ uv });
+
+    expect(tgpu.resolve([compute, fragment])).toMatchInlineSnapshot(`
+      "@compute @workgroup_size(4) fn compute(@builtin(local_invocation_index) i: u32) { let k = i; }
+
+      struct fragment_Input {
+        @location(0) uv: vec2f,
+      }
+
+      @fragment fn fragment(in: fragment_Input) -> @location(0) vec4f { return vec4f(in.uv, 0, 1); }"
+    `);
+  });
+});
+
+it('uses the external when its generated name matches a raw entry input', () => {
+  const arg = tgpu.const(d.u32, 10).$name('foo');
+  const compute = tgpu
+    .computeFn({ in: { foo: d.builtin.localInvocationIndex }, workgroupSize: [4] })('{let n=arg;}')
+    .$uses({ arg });
+
+  const code = tgpu.resolve([compute]);
+  expect(code).toContain('const foo = 10u;');
+  expect(code).toContain('fn compute() {let n=foo;}');
 });

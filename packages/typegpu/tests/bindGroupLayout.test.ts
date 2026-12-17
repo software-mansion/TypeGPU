@@ -198,6 +198,19 @@ describe('TgpuBindGroupLayout', () => {
     `);
   });
 
+  it('rejects two layouts with the same explicit group index in one shader', () => {
+    const first = tgpu.bindGroupLayout({ a: { uniform: d.u32 } }).$idx(0);
+    const second = tgpu.bindGroupLayout({ b: { uniform: d.u32 } }).$idx(0);
+    const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      const sum = first.$.a + second.$.b;
+    });
+
+    expect(() => tgpu.resolve([main])).toThrow(
+      `Bind group layouts 'first' and 'second' are both used by the shader, and both have the group index 0 (set with '.$idx()').`,
+    );
+  });
+
   it('infers atomics as GPU atomic types in layout.$', () => {
     const layout = tgpu.bindGroupLayout({
       counter: { storage: d.atomic(d.u32), access: 'mutable' },
@@ -232,11 +245,11 @@ describe('TgpuBindGroupLayout', () => {
         vel: vec3f,
       }
 
-      @group(0) @binding(0) var<storage, read_write> boids_1: array<Boid>;
+      @group(0) @binding(0) var<storage, read_write> boids: array<Boid>;
 
       fn getFirst() -> Boid {
-        let boids = (&boids_1);
-        return (*boids)[0i];
+        let boids_1 = &boids;
+        return (*boids_1)[0];
       }"
     `);
   });

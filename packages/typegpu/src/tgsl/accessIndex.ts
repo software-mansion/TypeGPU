@@ -1,121 +1,133 @@
-import { stitch } from '../core/resolve/stitch.ts';
-import { isDisarray } from '../data/dataTypes.ts';
+import * as ir from '../wgsir/index.ts';
+import * as typing from '../wgsir/typing.ts';
 import { MatrixColumnsAccess } from '../data/matrixColumnsAccess.ts';
-import { derefSnippet } from '../data/ref.ts';
-import { snip } from '../data/snippet.ts';
-import type { Origin, Snippet } from '../data/snippet.ts';
-import { vec2f, vec3f, vec4f } from '../data/vector.ts';
-import { type BaseData, isPtr, isVec, isWgslArray } from '../data/wgslTypes.ts';
-import { asComptime } from '../types.ts';
-import { accessProp } from './accessProp.ts';
-import { ArrayExpression, coerceToSnippet } from './generationHelpers.ts';
-import { Swizzle } from './swizzle.ts';
+import { isMatInstance, isVecInstance } from '../data/wgslTypes.ts';
+import { argumentType, convertNode, knownValue } from '../core/function/callArguments.ts';
+import { getOwnSnippet, type ResolutionCtx } from '../types.ts';
+import { RefOperator } from '../data/ref.ts';
+import { accessProp, deref, knownComponent } from './accessProp.ts';
+import { Copy, copyMember } from './gen/copy.ts';
+import { originOf } from './gen/facts.ts';
+import { box, isBox, type Value } from './gen/value.ts';
 
-const indexableTypeToResult = {
-  mat2x2f: vec2f,
-  mat3x3f: vec3f,
-  mat4x4f: vec4f,
-} as const;
+const indexTypes: readonly ir.TypeNode[] = [ir.u32, ir.i32];
 
-function deriveIndexAccessOrigin(targetOrigin: Origin, indexOrigin: Origin): Origin {
-  if (targetOrigin === 'constant-immutable-def') {
-    // Constant refs stay const unless the index forces runtime materialization
-    return indexOrigin === 'constant' || indexOrigin === 'constant-immutable-def'
-      ? 'constant-immutable-def'
-      : 'runtime-immutable-def';
+/** An index converted to `i32` or `u32` (abstract integers stay abstract) */
+function indexNode(ctx: ResolutionCtx, index: Value): ir.ExprNode {
+  const node = ctx.toNode(index);
+  const type = argumentType(ctx, node);
+  if (type === ir.abstractInt) {
+    return node;
   }
-  if (targetOrigin === 'constant') {
-    // Ephemeral constants indexed with constants stay constant, otherwise they become runtime-known
-    return indexOrigin === 'constant' || indexOrigin === 'constant-immutable-def'
-      ? 'constant'
-      : 'runtime';
-  }
-  // Fallthrough
-  return targetOrigin;
+  const target = typing.unify([type], indexTypes)?.[0];
+  return target === undefined ? node : convertNode(ctx, node, target);
 }
 
-export function accessIndex(target: Snippet, indexArg: Snippet | number): Snippet | undefined {
-  const index = typeof indexArg === 'number' ? coerceToSnippet(indexArg) : indexArg;
-  const knownIndex = asComptime(index);
-  const possibleSideEffects = target.possibleSideEffects || index.possibleSideEffects;
+/** An element of a vector, matrix or array known at generation time */
+function jsIndex(ctx: ResolutionCtx, target: object, index: number | string): Value | undefined {
+  const element = (target as Record<string | number, unknown>)[index];
+  return isVecInstance(target) || isMatInstance(target)
+    ? knownComponent(ctx, target, element)
+    : ctx.valueOf(element);
+}
 
-  // array
-  if (isWgslArray(target.dataType) || isDisarray(target.dataType)) {
-    const elementType = target.dataType.elementType;
+/**
+ * `target[index]`, or `undefined` when `target` can't be indexed with `index`.
+ *
+ * Arrays, vectors, `matrix.columns` and pointers to them are indexed in the shader. A vector
+ * indexed with a number known at generation time is a swizzle, an array literal indexed with one
+ * is its element. JavaScript values known at generation time are indexed in JavaScript.
+ */
+export function accessIndex(ctx: ResolutionCtx, target: Value, index: Value): Value | undefined {
+  const known = knownValue(index);
+  const knownIndex =
+    known && (typeof known.value === 'number' || typeof known.value === 'string')
+      ? known.value
+      : undefined;
 
-    if (target.value instanceof ArrayExpression && knownIndex) {
-      return target.value.elements[knownIndex.value as number];
+  if (isBox(target)) {
+    if (target.value instanceof Copy) {
+      return copyMember(ctx, accessIndex(ctx, target.value.node, index));
     }
-
-    const origin = deriveIndexAccessOrigin(target.origin, index.origin);
-    const knownTarget = knownIndex && asComptime(target);
-    return snip(
-      knownTarget && knownIndex
-        ? // oxlint-disable-next-line typescript/no-explicit-any -- it's fine, it's there
-          (knownTarget.value as any)[knownIndex.value as number]
-        : stitch`${target}[${index}]`,
-      elementType,
-      /* origin */ origin,
-      possibleSideEffects,
-    );
-  }
-
-  // vector
-  if (isVec(target.dataType)) {
-    const comptimeIndex = knownIndex?.value;
-
-    if (typeof comptimeIndex === 'number' || typeof comptimeIndex === 'string') {
-      const swizzle = new Swizzle(target, comptimeIndex);
-      return snip(swizzle, swizzle.dataType, swizzle.origin, possibleSideEffects);
-    }
-
-    return snip(
-      stitch`${target}[${index}]`,
-      target.dataType.primitive,
-      deriveIndexAccessOrigin(target.origin, index.origin),
-      possibleSideEffects,
-    );
-  }
-
-  if (isPtr(target.dataType)) {
-    // Sometimes values that are typed as pointers aren't instances of `d.ref`, so we
-    // allow indexing as if it wasn't a pointer.
-    return accessIndex(derefSnippet(target), index);
-  }
-
-  // matrix.columns
-  if (target.value instanceof MatrixColumnsAccess) {
-    const propType =
-      indexableTypeToResult[
-        (target.value.matrix.dataType as BaseData).type as keyof typeof indexableTypeToResult
+    const value = target.value;
+    if (value instanceof MatrixColumnsAccess) {
+      const matrix = value.matrix;
+      if (isMatInstance(matrix)) {
+        if (knownIndex !== undefined) {
+          return jsIndex(ctx, matrix.columns, knownIndex);
+        }
+        return accessIndex(ctx, box(new MatrixColumnsAccess(ctx.toNode(box(matrix)))), index);
+      }
+      return [
+        ir.indexKind,
+        typing.matrixColumnType(matrix[1] as ir.MatrixTypeNode),
+        matrix,
+        indexNode(ctx, index),
       ];
-
-    return snip(
-      stitch`${target.value.matrix}[${index}]`,
-      propType,
-      deriveIndexAccessOrigin(target.origin, index.origin),
-      possibleSideEffects,
-    );
+    }
+    if (knownIndex === undefined && isVecInstance(value)) {
+      // A vector known at generation time, indexed at runtime
+      return accessIndex(ctx, ctx.toNode(target), index);
+    }
+    const own = value instanceof RefOperator ? undefined : getOwnSnippet(value);
+    if (own !== undefined) {
+      return accessIndex(ctx, own, index);
+    }
+    if (knownIndex === undefined || value === null || typeof value !== 'object') {
+      return typeof value === 'string' && typeof knownIndex === 'number'
+        ? ctx.valueOf(value[knownIndex])
+        : undefined;
+    }
+    return jsIndex(ctx, value, knownIndex);
   }
 
-  // matrix
-  if ((target.dataType as BaseData).type in indexableTypeToResult) {
+  const type = argumentType(ctx, target);
+  if (typing.isPtr(type)) {
+    return accessIndex(ctx, deref(target), index);
+  }
+  const node = type === target[1] ? target : deref(target);
+
+  if (typing.isArray(type)) {
+    // Only an array of constants can drop its other elements
+    if (
+      node[0] === ir.constructKind &&
+      typeof knownIndex === 'number' &&
+      originOf(ctx.fn, node) === 'constant'
+    ) {
+      const element = node[2][knownIndex];
+      if (element !== undefined) {
+        return element;
+      }
+    }
+    return [ir.indexKind, type[1], node, indexNode(ctx, index)];
+  }
+
+  if (typing.isVector(type)) {
+    if (typeof knownIndex === 'number') {
+      const component = 'xyzw'[knownIndex];
+      if (component === undefined || knownIndex >= typing.componentCount(type)) {
+        return undefined;
+      }
+      return [ir.swizzleKind, type[1], node, component];
+    }
+    if (typeof knownIndex === 'string') {
+      const accessed = accessProp(ctx, node, knownIndex);
+      if (accessed === undefined) {
+        throw new Error(`The swizzle '${knownIndex}' is invalid.`);
+      }
+      return accessed;
+    }
+    return [ir.indexKind, type[1], node, indexNode(ctx, index)];
+  }
+
+  if (typing.isMatrix(type)) {
     throw new Error(
       "The only way of accessing matrix elements in TypeGPU functions is through the 'columns' property.",
     );
   }
 
-  const knownTarget = knownIndex && asComptime(target);
-  if (knownTarget && knownIndex) {
-    // No idea what the type is, so we act on the snippet's value and try to guess
-    return coerceToSnippet(
-      // oxlint-disable-next-line typescript/no-explicit-any -- we're inspecting the value, and it could be any value
-      (knownTarget.value as any)[knownIndex.value as number],
-    );
-  }
-
-  if (typeof knownIndex?.value === 'string') {
-    return accessProp(target, knownIndex.value);
+  if (typeof knownIndex === 'string') {
+    return accessProp(ctx, node, knownIndex);
   }
 
   return undefined;

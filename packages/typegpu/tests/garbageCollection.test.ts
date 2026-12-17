@@ -1,7 +1,7 @@
 import * as v8 from 'node:v8';
 import * as vm from 'node:vm';
 import { describe, expect } from 'vitest';
-import { d, tgpu, type TgpuRoot } from 'typegpu';
+import { d, tgpu, type TgpuRoot, unstable_linker } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
 v8.setFlagsFromString('--expose-gc');
@@ -126,4 +126,55 @@ describe('garbage collection', () => {
     expect(await collect(keptRefs)).toStrictEqual(['root']);
     expect(keptRefs.root?.deref()).toBe(kept);
   });
+
+  it('collects shell-less functions described by a linker that outlives them', async () => {
+    const linker = unstable_linker();
+    const describeOne = () => {
+      const local = tgpu.bindGroupLayout({ x: { uniform: d.f32 } });
+      const read = () => {
+        'use gpu';
+        return local.$.x;
+      };
+      linker.describe([read]);
+      return { fn: new WeakRef(read) };
+    };
+
+    const refs = describeOne();
+    const alive = await collect(refs);
+    // The committed layout must remain available to outputs even after the closure is gone.
+    expect(linker.output(linker.records).usedBindGroupLayouts).toHaveLength(1);
+    expect(alive).toStrictEqual([]);
+  });
+
+  it.for(['a message', 'a message and a number'])(
+    'collects roots whose pipelines logged %s from a function that outlives them',
+    async (logged, { device }) => {
+      const logging = tgpu.computeFn({ workgroupSize: [1] })(() => {
+        'use gpu';
+        if (logged === 'a message') {
+          console.log('message');
+        } else {
+          // Serialized by functions shared by every root
+          console.log('message', d.u32(3));
+        }
+      });
+      const resolveOnce = (i: number): Record<string, WeakRef<object>> => {
+        const root = tgpu.initFromDevice({ device });
+        const pipeline = root.createComputePipeline({ compute: logging });
+        const linker = unstable_linker();
+        linker.describe([pipeline]);
+        const { logResources } = linker.output([pipeline]);
+        if (!logResources) throw new Error('Missing log resources');
+        return {
+          [`root${i}`]: new WeakRef(root),
+          [`dataBuffer${i}`]: new WeakRef(logResources.dataBuffer),
+        };
+      };
+
+      const refs = Object.assign({}, ...Array.from({ length: 5 }, (_, i) => resolveOnce(i)));
+
+      expect(await collect(refs)).toStrictEqual([]);
+      expect(logging).toBeDefined();
+    },
+  );
 });

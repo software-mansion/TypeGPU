@@ -1,4 +1,4 @@
-import { snip } from '../../data/snippet.ts';
+import { resourceNode, laidOutDecl } from '../../tgsl/gen/resources.ts';
 import { type BaseData } from '../../data/wgslTypes.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
@@ -41,23 +41,13 @@ export class TgpuLaidOutBufferImpl<
           return `${this.usage}:${getName(this) ?? '<unnamed>'}`;
         },
         resolve(ctx) {
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-          const group = ctx.allocateLayoutEntry(this.#membership.layout);
-
-          return ctx.gen.declareGlobalVar({
-            group,
-            binding: this.#membership.idx,
-            scope: this.usage,
-            id,
-            dataType: this.dataType,
-            init: undefined,
-          });
+          return laidOutDecl(ctx, this.#membership, this.usage, this.dataType, getName(this));
         },
       }),
       {
         codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(trackingProxy, this.dataType, this.usage, /* possibleSideEffects */ false);
+          getBaseSnippet() {
+            return resourceNode(this);
           },
         },
         normalMode: {

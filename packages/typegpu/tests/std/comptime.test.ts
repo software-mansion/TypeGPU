@@ -66,9 +66,7 @@ describe('isKnownAtComptime', () => {
     };
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
-      "@group(0) @binding(0) var<storage, read> items: array<u32>;
-
-      fn f() -> i32 {
+      "fn f() -> i32 {
         return -7;
       }"
     `);
@@ -105,13 +103,9 @@ describe('isKnownAtComptime', () => {
 
       fn sum() -> vec2f {
         var total = vec2f();
-        // unrolled iteration #0
         total += boids[0u];
-        // unrolled iteration #1
         total += boids[1u];
-        // unrolled iteration #2
         total += boids[2u];
-        // ---
         return total;
       }
 
@@ -119,9 +113,9 @@ describe('isKnownAtComptime', () => {
 
       fn sum_1() -> vec2f {
         var total = vec2f();
-        for (var i = 0u; i < arrayLength((&boids_1)); i += 1u) {
-          let boid = (&boids_1[i]);
-          total += (*boid);
+        for (var i = 0u; i < arrayLength(&boids_1); i += 1u) {
+          let boid = &boids_1[i];
+          total += *boid;
         }
         return total;
       }"

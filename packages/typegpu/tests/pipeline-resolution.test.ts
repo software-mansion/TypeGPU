@@ -1,5 +1,5 @@
 import { describe, expect } from 'vitest';
-import { tgpu, d } from 'typegpu';
+import { tgpu, d, unstable_linker, type TgpuRoot } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
 describe('resolve', () => {
@@ -40,9 +40,12 @@ describe('resolve', () => {
     });
 
     expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-      "struct Boid {
-        position: vec2f,
-        color: vec4f,
+      "struct fragmentFn_Input {
+        @location(0) color: vec4f,
+      }
+
+      @fragment fn fragmentFn(input: fragmentFn_Input) -> @location(0) vec4f {
+        return input.color;
       }
 
       struct vertexFn_Output {
@@ -50,17 +53,14 @@ describe('resolve', () => {
         @location(0) color: vec4f,
       }
 
+      struct Boid {
+        position: vec2f,
+        color: vec4f,
+      }
+
       @vertex fn vertexFn() -> vertexFn_Output {
         let myBoid = Boid();
         return vertexFn_Output(vec4f(myBoid.position, 0f, 1f), myBoid.color);
-      }
-
-      struct fragmentFn_Input {
-        @location(0) color: vec4f,
-      }
-
-      @fragment fn fragmentFn(_arg_0: fragmentFn_Input) -> @location(0) vec4f {
-        return _arg_0.color;
       }"
     `);
   });
@@ -74,7 +74,7 @@ describe('resolve', () => {
         color: vec4f,
       }
 
-      @compute @workgroup_size(1, 1, 1) fn computeFn() {
+      @compute @workgroup_size(1) fn computeFn() {
         let myBoid = Boid(vec2f(), vec4f(1, 0, 0, 1));
       }"
     `);
@@ -108,5 +108,83 @@ describe('resolve', () => {
         wrappedCallback(id.x, id.y, id.z);
       }"
     `);
+  });
+
+  describe('varying locations across linker requests', () => {
+    const vert = tgpu.vertexFn({
+      out: { pos: d.builtin.position, a: d.vec4f, b: d.vec4f },
+    })(() => ({ pos: d.vec4f(), a: d.vec4f(), b: d.vec4f() }));
+
+    // Puts `a` at location 1, so `b` gets location 0
+    const fragFlipped = tgpu.fragmentFn({
+      in: { a: d.location(1, d.vec4f), b: d.vec4f },
+      out: d.vec4f,
+    })((input) => {
+      'use gpu';
+      return input.a + input.b;
+    });
+
+    const fragPlain = tgpu.fragmentFn({
+      in: { a: d.vec4f, b: d.vec4f },
+      out: d.vec4f,
+    })((input) => {
+      'use gpu';
+      return input.a - input.b;
+    });
+
+    const fragPlainToo = tgpu.fragmentFn({
+      in: { a: d.vec4f, b: d.vec4f },
+      out: d.vec4f,
+    })((input) => {
+      'use gpu';
+      return input.a * input.b;
+    });
+
+    function pipeline(root: TgpuRoot, fragment: typeof fragPlain | typeof fragFlipped) {
+      return root.createRenderPipeline({
+        vertex: vert,
+        fragment,
+        targets: { format: 'rgba8unorm' },
+      });
+    }
+
+    it.for(['first', 'second'])(
+      'generates the vertex function again for another assignment (custom location %s)',
+      (order, { root }) => {
+        const linker = unstable_linker();
+        const plain = pipeline(root, fragPlain);
+        const flipped = pipeline(root, fragFlipped);
+        const requests = order === 'first' ? [flipped, plain] : [plain, flipped];
+        for (const request of requests) {
+          linker.describe([request]);
+        }
+
+        for (const request of requests) {
+          const { code } = linker.output([request]);
+          const a = request === flipped ? 1 : 0;
+          // The vertex output and fragment input must both use this pipeline's locations.
+          expect(code.match(/@location\(\d+\) [ab]: vec4f/g)).toEqual([
+            `@location(${a}) a: vec4f`,
+            `@location(${1 - a}) b: vec4f`,
+            `@location(${a}) a: vec4f`,
+            `@location(${1 - a}) b: vec4f`,
+          ]);
+        }
+      },
+    );
+
+    it('reuses the vertex function for the same assignment', ({ root }) => {
+      const linker = unstable_linker();
+      const first = pipeline(root, fragPlain);
+      const second = pipeline(root, fragPlainToo);
+      linker.describe([first]);
+      linker.describe([second]);
+
+      const vertex = linker.output([first]).declarations.find((r) => r.code.includes('@vertex'));
+      expect(vertex).toBeDefined();
+      expect(linker.output([second]).declarations).toContain(vertex);
+      expect(linker.output([first, second]).code.match(/@vertex/g)).toHaveLength(1);
+      expect(linker.describe([first]).fresh).toEqual([]);
+    });
   });
 });

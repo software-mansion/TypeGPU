@@ -1,140 +1,172 @@
-import { stitch } from '../core/resolve/stitch.ts';
-import { AutoStruct } from '../data/autoStruct.ts';
-import { EntryInputRouter } from '../core/function/entryInputRouter.ts';
-import { isUnstruct, UnknownData } from '../data/dataTypes.ts';
+import * as ir from '../wgsir/index.ts';
+import * as typing from '../wgsir/typing.ts';
 import { MatrixColumnsAccess } from '../data/matrixColumnsAccess.ts';
-import { u32 } from '../data/numeric.ts';
-import { derefSnippet } from '../data/ref.ts';
-import { isSnippet, snip, type Snippet } from '../data/snippet.ts';
-import {
-  type BaseData,
-  isMat,
-  isPtr,
-  isVec,
-  isWgslArray,
-  isWgslStruct,
-} from '../data/wgslTypes.ts';
-import { asComptime } from '../types.ts';
-import { coerceToSnippet, numericLiteralToSnippet } from './generationHelpers.ts';
-import { isValidSwizzle, Swizzle } from './swizzle.ts';
-import { InfixDispatch, type InfixOperatorName, infixOperators } from './infixDispatch.ts';
-import { accessStructProp } from './accessStructProp.ts';
+import { pointerTypeFromOrigin } from '../data/ptr.ts';
+import { RefOperator } from '../data/ref.ts';
+import { isMatInstance, isVecInstance } from '../data/wgslTypes.ts';
+import { argumentType } from '../core/function/callArguments.ts';
 import { getName, isNamable, setName } from '../shared/meta.ts';
+import { $comptimeValueOf, $gpuCallable } from '../shared/symbols.ts';
+import { infixOperators } from '../data/assignInfixOperators.ts';
+import { getOwnSnippet, runtimeOnly, type ResolutionCtx } from '../types.ts';
+import { Copy, copyMember } from './gen/copy.ts';
+import { originOf } from './gen/facts.ts';
+import { box, isBox, type Value } from './gen/value.ts';
+import { typedLiteral } from './generationHelpers.ts';
 
-const infixKinds = [
-  'vec2f',
-  'vec3f',
-  'vec4f',
-  'vec2h',
-  'vec3h',
-  'vec4h',
-  'vec2i',
-  'vec3i',
-  'vec4i',
-  'vec2u',
-  'vec3u',
-  'vec4u',
-  'mat2x2f',
-  'mat3x3f',
-  'mat4x4f',
-];
+/** `v.add` and the like: the operator with `v` bound as its left-hand side */
+export class BoundOperator {
+  readonly lhs: Value;
+  readonly key: keyof typeof infixOperators;
+  readonly [$comptimeValueOf] = runtimeOnly;
 
-export function accessProp(target: Snippet, propName: string): Snippet | undefined {
-  if (infixKinds.includes((target.dataType as BaseData).type) && propName in infixOperators) {
-    const operator = infixOperators[propName as InfixOperatorName];
-    return snip(
-      new InfixDispatch(target, operator),
-      UnknownData,
-      /* origin */ target.origin,
-      target.possibleSideEffects,
-    );
+  constructor(name: keyof typeof infixOperators, lhs: Value) {
+    this.key = name;
+    this.lhs = lhs;
   }
 
-  if (isWgslArray(target.dataType) && propName === 'length') {
-    if (target.dataType.elementCount === 0) {
-      // Dynamically-sized array
-      return snip(
-        stitch`arrayLength(&${target})`,
-        u32,
-        /* origin */ 'runtime',
-        target.possibleSideEffects,
-      );
+  [$gpuCallable](ctx: ResolutionCtx, args: readonly Value[]): Value {
+    return infixOperators[this.key][$gpuCallable](ctx, [this.lhs, ...args]);
+  }
+
+  toString() {
+    return String(infixOperators[this.key]);
+  }
+}
+
+/** `*node`, collapsing `*&x` into `x`. `node` is typed as a pointer. */
+export function deref(node: ir.ExprNode): ir.ExprNode {
+  if (node[0] === ir.unaryKind && node[2] === '&') {
+    return node[3];
+  }
+  return [ir.unaryKind, typing.derefType(node[1]), '*', node];
+}
+
+/**
+ * The value an expression is accessed through: an implicit pointer (a pointer parameter used as
+ * its pointee) reads its pointee.
+ */
+export function accessed(ctx: ResolutionCtx, node: ir.ExprNode): ir.ExprNode {
+  return argumentType(ctx, node) !== node[1] ? deref(node) : node;
+}
+
+const componentSuffixes: Partial<Record<number, string>> = {
+  [ir.f32]: 'f',
+  [ir.f16]: 'h',
+  [ir.i32]: 'i',
+  [ir.u32]: 'u',
+  [ir.bool]: 'b',
+};
+
+/** A component of a vector or matrix known at generation time, typed by its schema */
+export function knownComponent(ctx: ResolutionCtx, instance: object, value: unknown): Value {
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    const type = ir.nodeOf((instance as { schema?: unknown }).schema);
+    const component = type !== undefined ? typing.componentOf(type) : undefined;
+    if (component !== undefined) {
+      return typedLiteral(component, value);
     }
-
-    return numericLiteralToSnippet(target.dataType.elementCount);
   }
+  return ctx.valueOf(value);
+}
 
-  if (isMat(target.dataType) && propName === 'columns') {
-    return snip(
-      new MatrixColumnsAccess(target),
-      UnknownData,
-      /* origin */ target.origin,
-      target.possibleSideEffects,
-    );
-  }
-
-  if (isWgslStruct(target.dataType) || isUnstruct(target.dataType)) {
-    return accessStructProp(target, propName);
-  }
-
-  if (target.dataType instanceof AutoStruct) {
-    const result = target.dataType.accessProp(propName);
-    if (!result) {
-      return undefined;
-    }
-    return snip(
-      stitch`${target}.${result.prop}`,
-      result.type,
-      'argument',
-      target.possibleSideEffects,
-    );
-  }
-
-  if (target.dataType instanceof EntryInputRouter) {
-    const result = target.dataType.accessProp(propName);
-    if (isSnippet(result)) {
-      return result;
-    }
-    if (result) {
-      return accessProp(result.target, result.prop);
-    }
+/** A property of a JavaScript value known at generation time */
+function jsProp(ctx: ResolutionCtx, target: unknown, propName: string): Value | undefined {
+  if (target === undefined || target === null) {
     return undefined;
   }
+  if (target instanceof RefOperator) {
+    return propName === '$' ? target.value : accessProp(ctx, target.value, propName);
+  }
+  if (target instanceof MatrixColumnsAccess) {
+    return undefined;
+  }
+  const own = getOwnSnippet(target);
+  if (own !== undefined) {
+    return accessProp(ctx, own, propName);
+  }
+  if (isMatInstance(target) && propName === 'columns') {
+    return box(new MatrixColumnsAccess(target));
+  }
+  const prop = (target as Record<string, unknown>)[propName];
+  if (isNamable(prop) && getName(prop) === undefined) {
+    setName(prop, propName);
+  }
+  if (isVecInstance(target) || isMatInstance(target)) {
+    return knownComponent(ctx, target, prop);
+  }
+  return ctx.valueOf(prop);
+}
 
-  if (isPtr(target.dataType)) {
-    const derefed = derefSnippet(target);
-
-    if (propName === '$') {
-      // Dereference pointer
-      return derefed;
+/**
+ * `target.propName`, or `undefined` when `target` has no such property.
+ *
+ * Shader values are accessed by their type: struct members, vector swizzles, `array.length`,
+ * `matrix.columns`, operators as methods (`v.add(w)`), `ptr.$`. JavaScript values known at
+ * generation time are accessed in JavaScript.
+ */
+export function accessProp(ctx: ResolutionCtx, target: Value, propName: string): Value | undefined {
+  if (isBox(target)) {
+    if (target.value instanceof Copy) {
+      return copyMember(ctx, accessProp(ctx, target.value.node, propName));
     }
-
-    // Sometimes values that are typed as pointers aren't instances of `d.ref`, so we
-    // allow access to member props as if it wasn't a pointer.
-    return accessProp(derefed, propName);
+    return jsProp(ctx, target.value, propName);
   }
 
-  if (isVec(target.dataType)) {
-    // Example: d.vec3f().kind === 'vec3f'
+  const type = argumentType(ctx, target);
+  if (typing.isPtr(type)) {
+    const pointee = deref(target);
+    return propName === '$' ? pointee : accessProp(ctx, pointee, propName);
+  }
+  const node = type === target[1] ? target : deref(target);
+
+  if (typing.isVector(type) || typing.isMatrix(type)) {
+    if (Object.hasOwn(infixOperators, propName)) {
+      return box(new BoundOperator(propName as keyof typeof infixOperators, node));
+    }
+  }
+
+  if (typing.isArray(type) && propName === 'length') {
+    const count = type[2];
+    if (typeof count === 'object') {
+      return count;
+    }
+    if (count !== 0) {
+      return typedLiteral(ir.abstractInt, count);
+    }
+    // A runtime-sized array, which only a storage buffer can hold
+    const pointer: ir.ExprNode =
+      node !== target
+        ? target
+        : node[0] === ir.unaryKind && node[2] === '*'
+          ? node[3]
+          : [
+              ir.unaryKind,
+              pointerTypeFromOrigin(originOf(ctx.fn, node), type) ??
+                typing.pointerTo(type, 'storage', 'read'),
+              '&',
+              node,
+            ];
+    return [ir.builtinCallKind, ir.u32, 'arrayLength', [pointer]];
+  }
+
+  if (typing.isMatrix(type) && propName === 'columns') {
+    return box(new MatrixColumnsAccess(node));
+  }
+
+  const struct = typing.structOf(type);
+  if (struct) {
+    const memberType = typing.memberType(struct, propName);
+    return memberType === undefined ? undefined : [ir.memberKind, memberType, node, propName];
+  }
+
+  if (typing.isVector(type)) {
     if (propName === 'kind') {
-      // The snippet has no side-effects
-      return snip(target.dataType.type, UnknownData, 'constant', /* possibleSideEffects */ false);
+      return box(`vec${typing.componentCount(type)}${componentSuffixes[type[1]] ?? ''}`);
     }
-  }
-
-  if (isVec(target.dataType) && isValidSwizzle(propName)) {
-    const swizzle = new Swizzle(target, propName);
-    return snip(swizzle, swizzle.dataType, swizzle.origin, target.possibleSideEffects);
-  }
-
-  const knownTarget = asComptime(target);
-  if (knownTarget) {
-    // oxlint-disable-next-line typescript/no-explicit-any
-    const prop = (knownTarget.value as any)[propName];
-    if (isNamable(prop) && getName(prop) === undefined) {
-      setName(prop, propName);
+    if (typing.isValidSwizzle(propName)) {
+      return [ir.swizzleKind, typing.swizzleType(type, propName.length), node, propName];
     }
-    return coerceToSnippet(prop);
   }
 
   return undefined;

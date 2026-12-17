@@ -23,7 +23,7 @@ describe('d.buffer', () => {
     });
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "@group(1) @binding(0) var<storage, read> mesh_1: buffer;
+      "@group(1) @binding(0) var<storage, read> mesh: buffer;
 
       var<workgroup> scratch: buffer<1024>;
 
@@ -32,9 +32,9 @@ describe('d.buffer', () => {
       @group(0) @binding(0) var<storage, read_write> packet: buffer<256>;
 
       @compute @workgroup_size(1) fn main() {
-        let mesh = (&mesh_1);
-        let local = (&scratch);
-        fill((&packet));
+        let mesh_1 = &mesh;
+        let local = &scratch;
+        fill(&packet);
       }"
     `);
   });
@@ -53,18 +53,21 @@ describe('d.buffer', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn:readLocal
-      - d.ref(local.$)
-      - var:local.$
       - var:local: d.buffer(16) cannot be used in the 'private' address space, only in storage, uniform and workgroup variables.]
     `);
     expect(() => tgpu.resolve([readPage])).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
       - fn:readPage
-      - d.ref(layout.$.page)
-      - uniform:page.$
       - uniform:page: d.buffer needs a size in the 'uniform' address space, only storage allows runtime-sized buffers. Give it a size, e.g. d.buffer(256).]
     `);
+  });
+
+  it('requires a size for workgroup buffers', () => {
+    const scratch = tgpu.workgroupVar(d.buffer());
+    expect(() => tgpu.resolve([scratch])).toThrow(
+      "d.buffer needs a size in the 'workgroup' address space",
+    );
   });
 
   it('rejects buffers nested in other schemas', () => {
@@ -92,10 +95,7 @@ describe('d.buffer', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn:main
-      - d.ref(scratch.$)
-      - var:scratch.$
-      - var:scratch
-      - buffer(6): d.buffer(6) needs the 'f16' extension, without it buffer sizes have to be a multiple of 4.]
+      - var:scratch: d.buffer(6) needs the 'f16' extension, without it buffer sizes have to be a multiple of 4.]
     `);
     expect(tgpu.resolve([main], { enableExtensions: ['f16'] })).toMatchInlineSnapshot(`
       "enable f16;
@@ -103,7 +103,7 @@ describe('d.buffer', () => {
       var<workgroup> scratch: buffer<6>;
 
       fn main() {
-        let bytes = (&scratch);
+        let bytes = &scratch;
       }"
     `);
   });
@@ -167,7 +167,7 @@ describe('d.buffer', () => {
 
       @compute @workgroup_size(1) fn main() {
         let bufferView_1 = bufferView<u32>(&buffer_1, 0u);
-        (*bufferView_1) = bufferLength(&buffer_1);
+        *bufferView_1 = bufferLength(&buffer_1);
       }"
     `);
   });

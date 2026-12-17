@@ -1,6 +1,7 @@
 import type { WgslBuffer } from '../../data/buffer.ts';
 import type { AnyData } from '../../data/dataTypes.ts';
-import { snip } from '../../data/snippet.ts';
+import { resourceNode, initializer, variableType } from '../../tgsl/gen/resources.ts';
+import { globalVarKind } from '../../wgsir/index.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import { IllegalVarAccessError } from '../../errors.ts';
 import { isInsideTgpuFn } from '../../execMode.ts';
@@ -106,28 +107,17 @@ class TgpuVarImpl<TScope extends VariableScope, TDataType extends BaseData> impl
           return `var:${getName(this) ?? '<unnamed>'}`;
         },
         resolve(ctx) {
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-          const init = this[$soul].initialValue
-            ? snip(this[$soul].initialValue, this[$soul].dataType, 'constant')
-            : undefined;
-
-          return ctx.gen.declareGlobalVar({
-            scope: this[$soul].scope,
-            id,
-            dataType: this[$soul].dataType,
-            init,
-          });
+          const { dataType, initialValue, scope } = this[$soul];
+          const type = variableType(ctx, dataType, scope);
+          const init =
+            initialValue === undefined ? undefined : initializer(ctx, type, initialValue);
+          return [globalVarKind, type, getName(this), init, [], scope, undefined];
         },
       }),
       {
         codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(
-              trackingProxy,
-              this[$soul].dataType,
-              this[$soul].scope,
-              /* possibleSideEffects */ false,
-            );
+          getBaseSnippet() {
+            return resourceNode(this);
           },
         },
         normalMode: {

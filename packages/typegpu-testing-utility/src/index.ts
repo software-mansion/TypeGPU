@@ -39,4 +39,4 @@ export {
   type MockRenderBundleEncoder,
   type MockRenderPassEncoder,
 } from './extendedIt.ts';
-export { CAPTURE, captureSnippets, simplifyType } from './capture.ts';
+export { CAPTURE, captureOrigins, captureSnippets, simplifyType } from './capture.ts';
