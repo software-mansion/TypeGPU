@@ -558,7 +558,9 @@ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
       return `${operand(node[2], PRIMARY, ctx)}[${expr(node[3], ctx)}]`;
     case ir.rawExprKind: {
       const text = raw(node[3], node[2], node, ctx);
-      // A line comment at the end would swallow whatever is printed after the expression
+      // Generated expressions already terminate trailing comments at their source boundary.
+      if (ctx.module.rawNames?.has(node[3])) return text;
+      // Hand-authored parts may include a comment spanning holes.
       return text.includes('//') && endsInLineComment(text) ? `${text}\n` : text;
     }
     case ir.externalValueKind:
