@@ -1,8 +1,8 @@
 import { describe, expect } from 'vitest';
-import { tgpu, d } from 'typegpu';
+import { tgpu, d, unstable_linker } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
-describe('tgpu.namespace', () => {
+describe('declaration names', () => {
   it('does not name a declaration after a template enumerant', ({ root }) => {
     const counter = root.createMutable(d.u32).$name('read_write');
     const scale = tgpu.privateVar(d.f32).$name('rgba8unorm');
@@ -48,34 +48,33 @@ describe('tgpu.namespace', () => {
       }"
     `);
   });
+});
 
+describe('names across the requests of a linker', () => {
   it('defines direct dependencies only once', () => {
     const Boid = d.struct({
       pos: d.vec3f,
     });
 
-    const names = tgpu['~unstable'].namespace();
-
-    const code1 = tgpu.resolve({
-      names,
-      template: 'var<private> foo: Boid',
+    const linker = unstable_linker();
+    const first = linker.describe([], { template: 'var<private> foo: Boid;', externals: { Boid } });
+    const second = linker.describe([], {
+      template: 'var<private> bar: Boid;',
       externals: { Boid },
     });
 
-    const code2 = tgpu.resolve({
-      names,
-      template: 'var<private> foo: Boid',
-      externals: { Boid },
-    });
-
-    expect(code1).toMatchInlineSnapshot(`
-      "struct Boid {
+    expect(first.fresh.map((r) => r.code)).toMatchInlineSnapshot(`
+      [
+        "struct Boid {
         pos: vec3f,
-      }var<private> foo: Boid"
+      }",
+      ]
     `);
-
-    // Should be just the template, as Boid was already defined in the namespace
-    expect(code2).toMatchInlineSnapshot(`"var<private> foo: Boid"`);
+    expect(first.tail).toMatchInlineSnapshot(`"var<private> foo: Boid;"`);
+    // Boid was named by the first request, so the second one adds nothing
+    expect(second.fresh).toEqual([]);
+    expect(second.roots).toEqual(first.roots);
+    expect(second.tail).toMatchInlineSnapshot(`"var<private> bar: Boid;"`);
   });
 
   it('defines transitive dependencies only once', () => {
@@ -94,13 +93,11 @@ describe('tgpu.namespace', () => {
       boid.$.pos.x += 1;
     });
 
-    const names = tgpu['~unstable'].namespace();
+    const linker = unstable_linker();
+    const first = linker.describe([createBoid]);
+    const second = linker.describe([updateBoid]);
 
-    const code1 = tgpu.resolve([createBoid], { names });
-
-    const code2 = tgpu.resolve([updateBoid], { names });
-
-    expect(code1).toMatchInlineSnapshot(`
+    expect(first.fresh.map((r) => r.code).join('\n\n')).toMatchInlineSnapshot(`
       "struct Boid {
         pos: vec3f,
       }
@@ -109,17 +106,25 @@ describe('tgpu.namespace', () => {
         return Boid();
       }"
     `);
-
-    expect(code2).toMatchInlineSnapshot(`
+    expect(second.fresh.map((r) => r.code).join('\n\n')).toMatchInlineSnapshot(`
       "fn updateBoid(boid: ptr<function, Boid>) {
+        (*boid).pos.x += 1f;
+      }"
+    `);
+    expect(linker.output([updateBoid]).code).toMatchInlineSnapshot(`
+      "struct Boid {
+        pos: vec3f,
+      }
+
+      fn updateBoid(boid: ptr<function, Boid>) {
         (*boid).pos.x += 1f;
       }"
     `);
   });
 
   it('handles name collision', () => {
-    let code1: string, code2: string;
-    const names = tgpu['~unstable'].namespace();
+    const linker = unstable_linker();
+    let first: string, second: string;
     {
       const Boid = d.struct({
         pos: d.vec3f,
@@ -130,7 +135,7 @@ describe('tgpu.namespace', () => {
       )(() => {
         return Boid();
       });
-      code1 = tgpu.resolve([createBoid], { names });
+      first = linker.output(linker.describe([createBoid]).roots).code;
     }
 
     {
@@ -143,10 +148,10 @@ describe('tgpu.namespace', () => {
       )(() => {
         return Boid();
       });
-      code2 = tgpu.resolve([createBoid], { names });
+      second = linker.output(linker.describe([createBoid]).roots).code;
     }
 
-    expect(code1).toMatchInlineSnapshot(`
+    expect(first).toMatchInlineSnapshot(`
       "struct Boid {
         pos: vec3f,
       }
@@ -155,8 +160,7 @@ describe('tgpu.namespace', () => {
         return Boid();
       }"
     `);
-
-    expect(code2).toMatchInlineSnapshot(`
+    expect(second).toMatchInlineSnapshot(`
       "struct Boid_1 {
         pos: vec3i,
       }

@@ -8,6 +8,7 @@ import {
   type TgpuSlot,
   type TgpuTextureView,
   type TgpuUniform,
+  unstable_linker,
 } from 'typegpu';
 import { CAPTURE, captureSnippets, it, simplifyType } from 'typegpu-testing-utility';
 
@@ -328,7 +329,7 @@ describe('shellless', () => {
     `);
   });
 
-  it('should cache shellless implementations in namespace', () => {
+  it('should cache shellless implementations across the requests of a linker', () => {
     const foo = () => {
       'use gpu';
       return 4.1;
@@ -339,15 +340,19 @@ describe('shellless', () => {
       return 4.2 * foo();
     };
 
-    const names = tgpu['~unstable'].namespace({ names: 'strict' });
+    const linker = unstable_linker({ names: 'strict' });
+    const first = linker.describe([foo]);
+    const second = linker.describe([bar]);
 
-    expect(tgpu.resolve([foo], { names })).toMatchInlineSnapshot(`
+    expect(first.entry?.code).toMatchInlineSnapshot(`
       "fn foo() -> f32 {
         return 4.1;
       }"
     `);
 
-    expect(tgpu.resolve([bar], { names })).toMatchInlineSnapshot(`
+    // foo was named by the first request
+    expect(second.fresh).toEqual([second.entry]);
+    expect(second.entry?.code).toMatchInlineSnapshot(`
       "fn bar() -> f32 {
         return (4.2f * foo());
       }"
