@@ -32,6 +32,7 @@ import { describeValue } from './describe.ts';
 import type { Generator } from './generator.ts';
 import { mayHaveSideEffects } from './sideEffects.ts';
 import { box, isBox, undefinedBox, type Value } from './value.ts';
+import { isCopy } from './construct.ts';
 
 // Work package `gen-expr`: identifiers, literals, operators, member and index access, array and
 // object literals, conditionals.
@@ -713,9 +714,12 @@ export function conditional(g: Generator, node: tinyest.ConditionalExpression): 
     new Error(
       `Ternary operator '${stringifyNode(node)}' is invalid. For more complex branching, please use 'std.select' or if/else statements.`,
     );
+  // An explicit copy (`d.vec2f(p)` of a local) is a value even though it lowers to `p`
+  const conCopied = isCopy(consequent);
+  const altCopied = isCopy(alternative);
   if (
-    (isBox(consequent) && !knownValue(consequent)) ||
-    (isBox(alternative) && !knownValue(alternative))
+    (isBox(consequent) && !conCopied && !knownValue(consequent)) ||
+    (isBox(alternative) && !altCopied && !knownValue(alternative))
   ) {
     throw invalid();
   }
@@ -726,8 +730,8 @@ export function conditional(g: Generator, node: tinyest.ConditionalExpression): 
     !unified ||
     mayHaveSideEffects(con) ||
     mayHaveSideEffects(alt) ||
-    isNonEphemeralReference(ctx, con) ||
-    isNonEphemeralReference(ctx, alt)
+    (!conCopied && isNonEphemeralReference(ctx, con)) ||
+    (!altCopied && isNonEphemeralReference(ctx, alt))
   ) {
     throw invalid();
   }

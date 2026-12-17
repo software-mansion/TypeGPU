@@ -136,6 +136,11 @@ export class Copy {
   }
 }
 
+/** Whether `value` is an explicit copy of a reference (see `Copy`) */
+export function isCopy(value: Value): boolean {
+  return isBox(value) && value.value instanceof Copy;
+}
+
 export function copyOf(ctx: ResolutionCtx, node: ir.ExprNode): Value {
   if (node[0] === ir.literalKind || node[0] === ir.constructKind) return node;
   // A copy of a named constant can have its own address, as in d.ref(d.f32(a)).
