@@ -72,9 +72,7 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
   const converted = args.map((arg) => ctx.toNode(arg));
   const { signature } = callee;
   const chosen =
-    typeof signature === 'function'
-      ? signature(...converted.map((node) => argumentType(ctx, node)))
-      : signature;
+    typeof signature === 'function' ? signature(...operandTypes(ctx, converted)) : signature;
 
   for (let i = 0; i < converted.length; ++i) {
     const target = chosen.argTypes[i];
@@ -114,6 +112,9 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
   let returnType = chosen.returnType;
   if (callee.lower === ir.constructKind) {
     const first = converted[0];
+    if (first && overflowingInt(first, returnType)) {
+      return convertNode(ctx, first, returnType, false);
+    }
     // A copy of the same type needs no WGSL conversion. The binding owns the copy.
     if (converted.length === 1 && first && first[1] === returnType) {
       return copyOf(ctx, first);
@@ -266,16 +267,34 @@ function foldOnCpu(
   return ctx.valueOf(result);
 }
 
-// WGSL rejects out-of-range abstract integers even inside an explicit i32(...).
-// At default materialization sites apply TypeGPU's integer conversion while the
-// exact literal is available. Representable values can default in WGSL.
-export function defaultInitializer(ctx: ResolutionCtx, node: ir.ExprNode): ir.ExprNode {
-  if (node[1] !== ir.abstractInt) return node;
+// WGSL cannot materialize an out-of-range AbstractInt, even inside u32(...).
+// Keep the expression when it fits. Otherwise send its exact value through the
+// same conversion (and warning) as a literal at this destination.
+function overflowingInt(node: ir.ExprNode, target: ir.TypeNode): ir.LiteralNode | undefined {
+  if (node[1] !== ir.abstractInt || (target !== ir.i32 && target !== ir.u32)) return;
   const init = node[0] === ir.constKind || node[0] === ir.globalConstKind ? node[3] : node;
-  return init[0] === ir.literalKind &&
-    (Number(init[2]) < -2147483648 || Number(init[2]) > 2147483647)
-    ? convertNode(ctx, init, ir.i32)
-    : node;
+  const value = init[0] === ir.literalKind ? init[2] : typing.constantInt(init);
+  if (value !== undefined && castLiteral(value, target) !== value) {
+    return [ir.literalKind, ir.abstractInt, value];
+  }
+}
+
+// A named negative integer used to select signed arithmetic with a u32 peer.
+// Wrapping the operand instead changes comparisons, min/max and remainder.
+// Literals still take the peer type, and names alone stay abstract.
+export function operandTypes(ctx: ResolutionCtx, nodes: readonly ir.ExprNode[]): ir.TypeNode[] {
+  const types = nodes.map((node) => argumentType(ctx, node));
+  if (types.includes(ir.u32)) {
+    nodes.forEach((node, i) => {
+      if (node[0] !== ir.literalKind && overflowingInt(node, ir.u32)) types[i] = ir.i32;
+    });
+  }
+  return types;
+}
+
+export function defaultInitializer(ctx: ResolutionCtx, node: ir.ExprNode): ir.ExprNode {
+  const literal = overflowingInt(node, ir.i32);
+  return literal ? convertNode(ctx, literal, ir.i32) : node;
 }
 
 export function diagnosticType(type: ir.TypeNode): string {
@@ -350,6 +369,9 @@ export function convertNode(
       }
       if (DEV && warn && typing.actionOf(conv) === typing.ACTION_CAST) {
         warnConversions(ctx, [node], castTo, [source]);
+      }
+      if (node[0] !== ir.literalKind) {
+        node = overflowingInt(node, castTo) ?? node;
       }
       if (node[0] === ir.literalKind) {
         const value = castLiteral(
