@@ -622,7 +622,7 @@ export function generateModule(
     disabledExtensions:
       (options.languageKey ?? 'wgsl') === 'wgsl' ? effects.get(disabledExtensionProbe) : undefined,
   };
-  onModule?.(module);
+  onModule?.(module, options.languageKey ?? 'wgsl');
   return {
     module,
     ...resources,

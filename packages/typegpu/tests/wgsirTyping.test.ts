@@ -505,3 +505,24 @@ const one: wgsir.ExprNode = [wgsir.literalKind, wgsir.f32, 1];
 it('keeps inferred private initializers stable when the printed type becomes explicit', () => {
   roundTrip('var<private> a = 2 / 3; var<private> b = vec2(1) + vec2(2.);');
 });
+
+describe('argumentConversion', () => {
+  const ptr = (size: number, access: wgsir.AccessMode = 'read_write'): wgsir.PtrTypeNode => [
+    wgsir.ptrKind,
+    'storage',
+    [wgsir.bufferKind, size],
+    access,
+  ];
+
+  it('passes a pointer to a buffer for a smaller or runtime-sized one at rank 1', () => {
+    expect(typing.rankOf(typing.argumentConversion(ptr(32), ptr(16)))).toBe(1);
+    expect(typing.rankOf(typing.argumentConversion(ptr(32), ptr(0)))).toBe(1);
+    expect(typing.argumentConversion(ptr(32), ptr(32))).toBe(0);
+  });
+
+  it('rejects a larger buffer, a runtime-sized source and a different access', () => {
+    expect(typing.argumentConversion(ptr(16), ptr(32))).toBe(typing.NO_CONVERSION);
+    expect(typing.argumentConversion(ptr(0), ptr(16))).toBe(typing.NO_CONVERSION);
+    expect(typing.argumentConversion(ptr(32, 'read'), ptr(16))).toBe(typing.NO_CONVERSION);
+  });
+});
