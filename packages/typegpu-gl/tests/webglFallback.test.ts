@@ -278,10 +278,15 @@ describe('TgpuRootWebGL - pipeline builders', () => {
     expect(gl.bindFramebuffer).toHaveBeenCalledWith(gl.FRAMEBUFFER, framebufferA);
     expect(gl.clearColor).toHaveBeenLastCalledWith(1, 0, 0, 1);
 
-    // The base pipeline has no attachment, so it draws into the default framebuffer
+    // The base pipeline has no attachment, so it draws into the canvas of the context
     vi.mocked(gl.bindFramebuffer).mockClear();
     base.draw(3);
-    expect(gl.bindFramebuffer).toHaveBeenNthCalledWith(1, gl.FRAMEBUFFER, null);
+    const [[, canvasFramebuffer]] = vi.mocked(gl.bindFramebuffer).mock.calls as [
+      [number, WebGLFramebuffer],
+    ];
+    expect(canvasFramebuffer).not.toBe(framebufferA);
+    expect(canvasFramebuffer).not.toBe(framebufferB);
+    expect(canvasFramebuffer).not.toBeNull();
     // Creating derived pipelines doesn't recompile anything
     expect(gl.linkProgram).toHaveBeenCalledTimes(1);
   });
@@ -326,6 +331,22 @@ describe('TgpuRootWebGL - presenting to a canvas', () => {
     expect(bitmapRendererOf(canvas).transferFromImageBitmap).toHaveBeenCalledTimes(1);
   });
 
+  it('flips the image back when presenting', async ({ gl, createHTMLCanvas }) => {
+    const root = initWithGL({ gl });
+    const canvas = createHTMLCanvas({});
+    createPipeline(root)
+      .withColorAttachment({ view: root.configureContext({ canvas }) })
+      .draw(3);
+    await Promise.resolve();
+
+    // Rendered textures store the top row first, while GL's window Y points up
+    const sources = vi.mocked(gl.shaderSource).mock.calls.map((call) => call[1]);
+    const copyFragment = sources.find((source) => source.includes('sampler2D source'));
+    expect(copyFragment).toContain(
+      'texelFetch(source, ivec2(texel.x, textureSize(source, 0).y - 1 - texel.y), 0)',
+    );
+  });
+
   it('keeps the images of canvases drawn into in turns apart', async ({ gl, createHTMLCanvas }) => {
     const root = initWithGL({ gl });
     const first = createHTMLCanvas({ width: 100, height: 100 });
@@ -355,7 +376,7 @@ describe('TgpuRootWebGL - presenting to a canvas', () => {
     const offscreen = gl.canvas as OffscreenCanvas;
 
     pipeline.withColorAttachment({ view: root.configureContext({ canvas }) }).draw(3);
-    // Draws into the drawing buffer, which only receives the canvas image when presenting
+    // Draws into the hidden texture of the context's own canvas, not the pending image
     createPipeline(root).draw(3);
     expect(offscreen.transferToImageBitmap).not.toHaveBeenCalled();
 
@@ -707,7 +728,7 @@ describe('TgpuRootWebGL - textures', () => {
     expect(sources.some((source) => source.includes('texture('))).toBe(true);
   });
 
-  it('flips render-to-texture samples and preserves CPU upload orientation', ({ gl }) => {
+  it('stores rendered textures top row first, like CPU uploads', ({ gl }) => {
     const root = initWithGL({ gl });
     const texture = root
       .createTexture({ size: [2, 2], format: 'rgba8unorm' })
@@ -724,7 +745,7 @@ describe('TgpuRootWebGL - textures', () => {
     });
     renderPipeline.withColorAttachment({ view: texture.createView('render') }).draw(3);
 
-    const view = texture.createView();
+    const view = texture.createView().$name('view');
     const sampler = root.createSampler({});
     const samplePipeline = root.createRenderPipeline({
       vertex: () => {
@@ -733,31 +754,22 @@ describe('TgpuRootWebGL - textures', () => {
       },
       fragment: ({ uv }) => {
         'use gpu';
-        return std.textureSample(view.$, sampler.$, uv);
+        return std.textureSample(view.$, sampler.$, uv) + std.textureLoad(view.$, d.vec2i(0), 0);
       },
     });
-
-    vi.mocked(gl.uniform1i).mockClear();
     samplePipeline.draw(3);
-    const renderTargetFlipCalls = vi
-      .mocked(gl.uniform1i)
-      .mock.calls.filter(
-        ([location]) => (location as unknown as { name?: string }).name?.includes('flipY') === true,
-      );
-    expect(renderTargetFlipCalls).toEqual([[expect.anything(), 1]]);
 
-    texture.write(new Uint8Array(2 * 2 * 4));
-    vi.mocked(gl.uniform1i).mockClear();
-    samplePipeline.draw(3);
-    const cpuUploadFlipCalls = vi
-      .mocked(gl.uniform1i)
-      .mock.calls.filter(
-        ([location]) => (location as unknown as { name?: string }).name?.includes('flipY') === true,
-      );
-    expect(cpuUploadFlipCalls).toEqual([[expect.anything(), 0]]);
-
-    const sources = vi.mocked(gl.shaderSource).mock.calls.map((call) => call[1]);
-    expect(sources.some((source) => source.includes('1.0 -'))).toBe(true);
+    const [renderVertex, , , sampleFragment] = vi
+      .mocked(gl.shaderSource)
+      .mock.calls.map((call) => call[1]);
+    // Flipping clip space Y makes GL's window Y point down, like in WebGPU
+    expect(renderVertex).toContain(`\
+    gl_Position = vec4(0, 0, 0, 1);
+    gl_Position.y = -gl_Position.y;
+    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;`);
+    // So textures are sampled the same way whether they were rendered into or not
+    expect(sampleFragment).toContain('(texture(view, _arg_0.uv) + texelFetch(view, ivec2(0), 0))');
+    expect(sampleFragment).not.toContain('flip');
   });
 });
 

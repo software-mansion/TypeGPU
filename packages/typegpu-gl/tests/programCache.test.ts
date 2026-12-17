@@ -1,5 +1,5 @@
 import { describe, expect, vi } from 'vitest';
-import { d, std } from 'typegpu';
+import { d, std, type TgpuRenderPipeline, type TgpuRoot } from 'typegpu';
 import { initWithGL } from '@typegpu/gl';
 import { it } from './utils/extendedTest.ts';
 
@@ -14,6 +14,15 @@ function descriptor(depth = 0, blue = 0) {
       return d.vec4f(1, 0, blue, 1);
     },
   };
+}
+
+/**
+ * Draws into a texture, since drawing without an attachment goes to the canvas of the
+ * context, whose presenting uses a program of its own.
+ */
+function drawIntoTexture(root: TgpuRoot, pipeline: TgpuRenderPipeline<d.Vec4f>) {
+  const target = root.createTexture({ size: [2, 2], format: 'rgba8unorm' }).$usage('render');
+  pipeline.withColorAttachment({ view: target }).draw(3);
 }
 
 /** The VAO that was bound during each draw */
@@ -64,7 +73,7 @@ describe('TgpuRootWebGL - program cache', () => {
     expect(vi.mocked(gl.attachShader).mock.calls).toEqual(
       shaders.map((shader, i) => [programs[Math.floor(i / 2)], shader]),
     );
-    for (const pipeline of pipelines) pipeline.draw(3);
+    for (const pipeline of pipelines) drawIntoTexture(root, pipeline);
     expect(vi.mocked(gl.useProgram).mock.calls).toEqual(
       pipelines.map((_, i) => [programs[i % variants.length]]),
     );
@@ -132,8 +141,8 @@ describe('TgpuRootWebGL - program cache', () => {
     expect(gl.deleteVertexArray).not.toHaveBeenCalled();
     expect(gl.deleteProgram).not.toHaveBeenCalled();
 
-    pipeline.draw(3);
-    root.createRenderPipeline(pipelineDescriptor).draw(3);
+    drawIntoTexture(root, pipeline);
+    drawIntoTexture(root, root.createRenderPipeline(pipelineDescriptor));
     expect(gl.createVertexArray).toHaveBeenCalledOnce();
     const vao = vi.mocked(gl.createVertexArray).mock.results[0]!.value;
     expect(drawnVertexArrays(gl)).toEqual([vao, vao]);
@@ -185,15 +194,18 @@ describe('TgpuRootWebGL - program cache', () => {
       expect(locationNames.get(location)).toBe('tint');
       colors.push(Array.from(value));
     });
+    const target = root.createTexture({ size: [2, 2], format: 'rgba8unorm' }).$usage('render');
+    const drawA = a.pipeline.withColorAttachment({ view: target });
+    const drawB = b.pipeline.withColorAttachment({ view: target });
     vi.mocked(gl.bindTexture).mockClear();
     vi.mocked(gl.bindSampler).mockClear();
-    a.pipeline.draw(3);
-    b.pipeline.draw(3);
+    drawA.draw(3);
+    drawB.draw(3);
     // Program uniforms keep the last draw's values, even if this pipeline's data is unchanged.
-    a.pipeline.draw(3);
-    b.pipeline.draw(3);
+    drawA.draw(3);
+    drawB.draw(3);
     a.tint.write(d.vec4f(0.5, 0, 0, 1));
-    a.pipeline.draw(3);
+    drawA.draw(3);
 
     expect(colors).toEqual([
       [1, 0, 0, 1],
@@ -228,69 +240,16 @@ describe('TgpuRootWebGL - program cache', () => {
       vi
         .mocked(gl.uniform1i)
         .mock.calls.map(([location, value]) => [locationNames.get(location), value]),
-    ).toEqual(
-      Array.from({ length: 5 }, () => [
-        ['image', 0],
-        ['image_flipY', 0],
-      ]).flat(),
-    );
-    root.destroy();
-  });
-
-  it('restores texture orientation when switching pipelines sharing a program', ({ gl }) => {
-    const root = initWithGL({ gl });
-    const create = () => {
-      const texture = root
-        .createTexture({ size: [2, 2], format: 'rgba8unorm' })
-        .$usage('render', 'sampled');
-      const view = texture.createView().$name('image');
-      const sampler = root.createSampler({});
-      const pipeline = root.createRenderPipeline({
-        vertex: () => {
-          'use gpu';
-          return { $position: d.vec4f(0, 0, 0, 1), uv: d.vec2f(0.5) };
-        },
-        fragment: ({ uv }) => {
-          'use gpu';
-          return std.textureSample(view.$, sampler.$, uv);
-        },
-      });
-      return { texture, pipeline };
-    };
-    const a = create();
-    const b = create();
-    const render = root.createRenderPipeline(descriptor());
-    expect(gl.linkProgram).toHaveBeenCalledTimes(2);
-    render.withColorAttachment({ view: a.texture.createView('render') }).draw(3);
-
-    vi.mocked(gl.uniform1i).mockClear();
-    a.pipeline.draw(3);
-    b.pipeline.draw(3);
-    a.pipeline.draw(3);
-    a.texture.write(new Uint8Array(2 * 2 * 4));
-    a.pipeline.draw(3);
-
-    const locationNames = new Map(
-      vi
-        .mocked(gl.getUniformLocation)
-        .mock.results.map(({ value }, i) => [
-          value,
-          vi.mocked(gl.getUniformLocation).mock.calls[i]![1],
-        ]),
-    );
-    const flips = vi
-      .mocked(gl.uniform1i)
-      .mock.calls.filter(([location]) => locationNames.get(location) === 'image_flipY')
-      .map(([, value]) => value);
-    expect(flips).toEqual([1, 0, 1, 0]);
+    ).toEqual(Array.from({ length: 5 }, () => ['image', 0]));
     root.destroy();
   });
 
   it('does not share programs or VAOs between roots, even with the same context', ({ gl }) => {
     const a = initWithGL({ gl });
     const b = initWithGL({ gl });
-    a.createRenderPipeline(descriptor()).draw(3);
-    const pipeline = b.createRenderPipeline(descriptor());
+    drawIntoTexture(a, a.createRenderPipeline(descriptor()));
+    const target = b.createTexture({ size: [2, 2], format: 'rgba8unorm' }).$usage('render');
+    const pipeline = b.createRenderPipeline(descriptor()).withColorAttachment({ view: target });
     pipeline.draw(3);
     expect(gl.createProgram).toHaveBeenCalledTimes(2);
     const programs = vi.mocked(gl.createProgram).mock.results.map(({ value }) => value);

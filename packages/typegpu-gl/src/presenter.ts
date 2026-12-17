@@ -15,7 +15,9 @@ precision highp float;
 uniform highp sampler2D source;
 out vec4 color;
 void main() {
-  color = texelFetch(source, ivec2(gl_FragCoord.xy), 0);
+  // Rendered textures store the top row first, GL's window Y points up
+  ivec2 texel = ivec2(gl_FragCoord.xy);
+  color = texelFetch(source, ivec2(texel.x, textureSize(source, 0).y - 1 - texel.y), 0);
 }`;
 
 interface CanvasTarget {

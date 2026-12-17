@@ -146,7 +146,8 @@ export function glPrimitiveState(
   return {
     mode: glTopology(gl, primitive?.topology),
     cullFace: cullMode === 'none' ? undefined : cullMode === 'front' ? gl.FRONT : gl.BACK,
-    frontFace: primitive?.frontFace === 'cw' ? gl.CW : gl.CCW,
+    // The vertex shaders of the root flip Y, which reverses the winding of every triangle
+    frontFace: primitive?.frontFace === 'cw' ? gl.CCW : gl.CW,
   };
 }
 

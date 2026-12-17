@@ -78,11 +78,7 @@ describe('TgpuRootWebGL - texture/sampler pairing', () => {
     // Texture uniform locations point at consecutive units.
     const unitCalls = vi
       .mocked(gl.uniform1i)
-      .mock.calls.filter(
-        ([location]) =>
-          (location as { name?: string }).name?.startsWith('view') &&
-          !(location as { name?: string }).name?.includes('flipY'),
-      );
+      .mock.calls.filter(([location]) => (location as { name?: string }).name?.startsWith('view'));
     expect(unitCalls).toMatchInlineSnapshot(`
       [
         [
@@ -102,31 +98,6 @@ describe('TgpuRootWebGL - texture/sampler pairing', () => {
       ]
     `);
 
-    // Each texture has its own flipY uniform.
-    const flipCalls = vi
-      .mocked(gl.uniform1i)
-      .mock.calls.filter(
-        ([location]) => (location as { name?: string }).name?.includes('flipY') === true,
-      );
-    expect(flipCalls).toMatchInlineSnapshot(`
-      [
-        [
-          {
-            "_type": "uniform-location",
-            "name": "viewA_flipY",
-          },
-          0,
-        ],
-        [
-          {
-            "_type": "uniform-location",
-            "name": "viewB_flipY",
-          },
-          0,
-        ],
-      ]
-    `);
-
     const sources = vi.mocked(gl.shaderSource).mock.calls.map((call) => call[1]);
     expect(sources[1]).toMatchInlineSnapshot(`
       "#version 300 es
@@ -135,15 +106,7 @@ describe('TgpuRootWebGL - texture/sampler pairing', () => {
 
       uniform sampler2D viewA;
 
-      uniform bool viewA_flipY;
-
-      vec2 flipYConditionally(vec2 coords, bool flip) {
-        return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
-      }
-
       uniform sampler2D viewB;
-
-      uniform bool viewB_flipY;
 
       layout(location=0) out vec4 _fragColor;
 
@@ -155,8 +118,8 @@ describe('TgpuRootWebGL - texture/sampler pairing', () => {
 
       void main() {
         FragmentIn _arg_0 = FragmentIn(vary_uv);
-        vec4 a = texture(viewA, flipYConditionally(_arg_0.uv, viewA_flipY));
-        vec4 b = texture(viewB, flipYConditionally(_arg_0.uv, viewB_flipY));
+        vec4 a = texture(viewA, _arg_0.uv);
+        vec4 b = texture(viewB, _arg_0.uv);
         _fragColor = vec4(((a.rgb * 0.5) + (b.rgb * 0.5)), 1.0);
       }"
     `); // fragment shader

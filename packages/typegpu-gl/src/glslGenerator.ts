@@ -330,15 +330,25 @@ const gl_PositionSnippet = tgpu['~unstable'].rawCodeSnippet('gl_Position', d.vec
  */
 const GL_POSITION_DEPTH_REMAP = 'gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;';
 
-/** Inserts `line` before the last `return;` of a generated block */
-function insertBeforeReturn(block: string, line: string): string {
+/**
+ * GL's window Y points up, so without it, the first row of a render target would hold the
+ * bottom of the image, unlike WebGPU's (and unlike textures written from the CPU). Flipping
+ * clip space Y stores the top first, which also makes `gl_FragCoord.y`, `dFdy`, and the
+ * viewport count from the top, like in WebGPU. Flipping reverses the winding of triangles,
+ * which the root makes up for with the opposite front face.
+ */
+const GL_POSITION_Y_FLIP = 'gl_Position.y = -gl_Position.y;';
+
+/** Inserts `lines` before the last `return;` of a generated block */
+function insertBeforeReturn(block: string, lines: readonly string[]): string {
   const returnIdx = block.lastIndexOf('return;');
   if (returnIdx === -1) {
     throw new Error(`Expected the generated block to end with a return: ${block}`);
   }
   const lineStart = block.lastIndexOf('\n', returnIdx) + 1;
   const indent = block.slice(lineStart, returnIdx);
-  return `${block.slice(0, lineStart)}${indent}${line}\n${block.slice(lineStart)}`;
+  const inserted = lines.map((line) => `${indent}${line}\n`).join('');
+  return `${block.slice(0, lineStart)}${inserted}${block.slice(lineStart)}`;
 }
 
 interface OutVarInfo {
@@ -437,7 +447,6 @@ export interface VertexInputInfo {
 export class CrossShaderStageState {
   readonly globalIdentifierMap: Map<object, string>;
   readonly textureSamplerPairs: Map<string, string>;
-  readonly textureFlipIdentifiers: Map<string, string>;
   /**
    * Interpolation qualifiers of varyings, keyed by their GLSL identifier. Decided on the
    * vertex side, so that the fragment side can declare matching inputs.
@@ -462,17 +471,23 @@ export class CrossShaderStageState {
   /** Whether the vertex shader should write `gl_PointSize`, for drawing points */
   readonly writesPointSize: boolean;
   /**
+   * Whether the vertex shader should flip clip space Y, see {@link GL_POSITION_Y_FLIP}.
+   * Set by the WebGL root, which renders everything into textures. Shaders generated on
+   * their own (e.g. with `glOptions()`) render the GL way, since nothing flips them back.
+   */
+  readonly flipsY: boolean;
+  /**
    * The uniform holding a draw's `firstInstance`, declared when the vertex shader reads
    * `instance_index`. `gl_InstanceID` starts at 0 even when drawing with a base instance,
    * while WGSL's `instance_index` starts at `firstInstance`.
    */
   baseInstanceUniform: string | undefined;
 
-  constructor(options: { writesPointSize?: boolean } = {}) {
+  constructor(options: { writesPointSize?: boolean; flipsY?: boolean } = {}) {
     this.writesPointSize = options.writesPointSize ?? false;
+    this.flipsY = options.flipsY ?? false;
     this.globalIdentifierMap = new Map();
     this.textureSamplerPairs = new Map();
-    this.textureFlipIdentifiers = new Map();
     this.varyingQualifiers = new Map();
     this.vertexInputs = new Map();
     this.vertexInputSwizzles = new Map();
@@ -525,10 +540,6 @@ const HELPERS = {
     'use gpu';
     const truncDiv = std.sign(x / y) * std.floor(std.abs(x / y));
     return x - y * truncDiv;
-  },
-  flipYConditionally: (coords: d.v2f, flip: boolean): d.v2f => {
-    'use gpu';
-    return std.select(coords, d.vec2f(coords.x, 1 - coords.y), flip);
   },
   // WGSL specifies floor(x + 0.5); GLSL round leaves half ties implementation-defined.
   pack4x8unorm: (value: d.v4f): number => {
@@ -748,9 +759,6 @@ export class GlslGenerator extends WgslGenerator {
     for (const id of this.#crossShaderStageState.globalIdentifierMap.values()) {
       ctx.reserveIdentifier(id, 'global');
     }
-    for (const id of this.#crossShaderStageState.textureFlipIdentifiers.values()) {
-      ctx.reserveIdentifier(id, 'global');
-    }
   }
 
   protected override _generateLog(): Snippet {
@@ -797,13 +805,7 @@ export class GlslGenerator extends WgslGenerator {
         const sampleType = (options.dataType as d.WgslTexture2d).sampleType.type;
         const glslType =
           sampleType === 'u32' ? 'usampler2D' : sampleType === 'i32' ? 'isampler2D' : 'sampler2D';
-        let flipId = this.#crossShaderStageState.textureFlipIdentifiers.get(options.id);
-        if (!flipId) {
-          flipId = this.ctx.makeUniqueIdentifier(`${options.id}_flipY`, 'global');
-          this.#crossShaderStageState.textureFlipIdentifiers.set(options.id, flipId);
-        }
         this.ctx.addDeclaration(`uniform ${glslType} ${options.id};`, options.id);
-        this.ctx.addDeclaration(`uniform bool ${flipId};`, flipId);
         return snip(options.id, options.dataType, 'handle');
       }
 
@@ -870,45 +872,29 @@ export class GlslGenerator extends WgslGenerator {
       return newArgs;
     }
 
-    const isTextureArray = (texture.dataType as d.WgslTexture).dimension === '2d-array';
+    if ((texture.dataType as d.WgslTexture).dimension !== '2d-array') {
+      return newArgs;
+    }
 
     // Find the first vector parameter (the uv coordinates)
     const coordsIdx = args.findIndex((arg) => (arg.dataType as d.AnyWgslData).type.includes('vec'));
     const coords = args[coordsIdx];
-
-    if (!coords) {
+    // We need to merge the array_index parameter with the preceding coordinates
+    const arrayIdx = args[coordsIdx + 1];
+    if (!coords || !arrayIdx) {
       // Opt out of normalization
       return newArgs;
     }
 
-    const textureName = this.ctx.resolveSnippet(texture).value;
-    const flipId = this.#crossShaderStageState.textureFlipIdentifiers.get(textureName);
-    const orientedCoords = flipId
-      ? (this._callShellless(HELPERS.flipYConditionally, [
-          coords,
-          snip(flipId, d.bool, 'uniform'),
-        ]) ?? coords)
-      : coords;
-
-    if (isTextureArray) {
-      // We need to merge the array_index parameter with the preceding coordinates
-      const arrayIdx = args[coordsIdx + 1];
-      if (!coords || !arrayIdx) {
-        // Opt out of normalization
-        return newArgs;
-      }
-      const coordsType = coords.dataType as d.Vec2f | d.Vec2u | d.Vec2i;
-      if (coordsType.primitive.type === 'f32') {
-        newArgs.splice(coordsIdx, 2, this.typeInstantiation(d.vec3f, [orientedCoords, arrayIdx]));
-      }
-      if (coordsType.primitive.type === 'u32') {
-        newArgs.splice(coordsIdx, 2, this.typeInstantiation(d.vec3u, [orientedCoords, arrayIdx]));
-      }
-      if (coordsType.primitive.type === 'i32') {
-        newArgs.splice(coordsIdx, 2, this.typeInstantiation(d.vec3i, [orientedCoords, arrayIdx]));
-      }
-    } else {
-      newArgs.splice(coordsIdx, 1, orientedCoords);
+    const coordsType = coords.dataType as d.Vec2f | d.Vec2u | d.Vec2i;
+    if (coordsType.primitive.type === 'f32') {
+      newArgs.splice(coordsIdx, 2, this.typeInstantiation(d.vec3f, [coords, arrayIdx]));
+    }
+    if (coordsType.primitive.type === 'u32') {
+      newArgs.splice(coordsIdx, 2, this.typeInstantiation(d.vec3u, [coords, arrayIdx]));
+    }
+    if (coordsType.primitive.type === 'i32') {
+      newArgs.splice(coordsIdx, 2, this.typeInstantiation(d.vec3i, [coords, arrayIdx]));
     }
 
     return newArgs;
@@ -999,8 +985,6 @@ export class GlslGenerator extends WgslGenerator {
       const textureName = this.ctx.resolveSnippet(texture).value;
       const samplerName = this.ctx.resolveSnippet(sampler).value;
       const coordsValue = this.ctx.resolveSnippet(coords).value;
-      const flipId = this.#crossShaderStageState.textureFlipIdentifiers.get(textureName);
-
       this.#pairTextureWithSampler(textureName, samplerName);
 
       if (name === 'textureSampleLevel') {
@@ -1009,7 +993,7 @@ export class GlslGenerator extends WgslGenerator {
 
         const levelValue = this.ctx.resolveSnippet(level).value;
         return offset
-          ? `textureLodOffset(${textureName}, ${coordsValue}, ${levelValue}, ${this.#orientedTextureOffset(offset, flipId)})`
+          ? `textureLodOffset(${textureName}, ${coordsValue}, ${levelValue}, ${this.ctx.resolveSnippet(offset).value})`
           : `textureLod(${textureName}, ${coordsValue}, ${levelValue})`;
       }
       if (name === 'textureSampleBias') {
@@ -1017,13 +1001,13 @@ export class GlslGenerator extends WgslGenerator {
         if (!bias) throw new Error(`Invalid number of arguments for '${name}'`);
         const biasValue = this.ctx.resolveSnippet(bias).value;
         return offset
-          ? `textureOffset(${textureName}, ${coordsValue}, ${this.#orientedTextureOffset(offset, flipId)}, ${biasValue})`
+          ? `textureOffset(${textureName}, ${coordsValue}, ${this.ctx.resolveSnippet(offset).value}, ${biasValue})`
           : `texture(${textureName}, ${coordsValue}, ${biasValue})`;
       }
 
       const [offset] = rest;
       return offset
-        ? `textureOffset(${textureName}, ${coordsValue}, ${this.#orientedTextureOffset(offset, flipId)})`
+        ? `textureOffset(${textureName}, ${coordsValue}, ${this.ctx.resolveSnippet(offset).value})`
         : `texture(${textureName}, ${coordsValue})`;
     }
 
@@ -1035,11 +1019,7 @@ export class GlslGenerator extends WgslGenerator {
       const textureName = this.ctx.resolveSnippet(texture).value;
       const coordsValue = this.ctx.resolveSnippet(coords).value;
       const levelValue = this.ctx.resolveSnippet(level).value;
-      const flipId = this.#crossShaderStageState.textureFlipIdentifiers.get(textureName);
-      const orientedCoords = flipId
-        ? `ivec2(${coordsValue}.x, ${flipId} ? textureSize(${textureName}, ${levelValue}).y - 1 - int(${coordsValue}.y) : int(${coordsValue}.y))`
-        : coordsValue;
-      return `texelFetch(${textureName}, ${orientedCoords}, ${levelValue})`;
+      return `texelFetch(${textureName}, ${coordsValue}, ${levelValue})`;
     }
 
     if (name === 'textureDimensions') {
@@ -1125,9 +1105,11 @@ export class GlslGenerator extends WgslGenerator {
     return super.emitCall(name, templateParams, args);
   }
 
-  #orientedTextureOffset(offset: Snippet, flipId: string | undefined): string {
-    const value = this.ctx.resolveSnippet(offset).value;
-    return flipId ? `(${flipId} ? ivec2(${value}.x, -${value}.y) : ${value})` : value;
+  /** Statements that turn a WebGPU clip space position in `gl_Position` into a GL one */
+  #positionFixups(): string[] {
+    return this.#crossShaderStageState.flipsY
+      ? [GL_POSITION_Y_FLIP, GL_POSITION_DEPTH_REMAP]
+      : [GL_POSITION_DEPTH_REMAP];
   }
 
   override typeInstantiation(schema: d.BaseData, args: Snippet[]): ResolvedSnippet {
@@ -1421,7 +1403,7 @@ export class GlslGenerator extends WgslGenerator {
         /* allowInlining */ true,
         { gl_Position: gl_PositionSnippet.$ },
       );
-      return `${this.ctx.pre}${insertBeforeReturn(block.code, GL_POSITION_DEPTH_REMAP)}`;
+      return `${this.ctx.pre}${insertBeforeReturn(block.code, this.#positionFixups())}`;
     }
 
     return super._return(statement);
@@ -1552,7 +1534,7 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
     }
 
     if (writesPosition) {
-      lines.push(`${this.ctx.pre}  ${GL_POSITION_DEPTH_REMAP}`);
+      lines.push(...this.#positionFixups().map((line) => `${this.ctx.pre}  ${line}`));
     }
     lines.push(`${this.ctx.pre}  return;`);
 
