@@ -9,7 +9,7 @@ type IR = typeof ir;
 type KindName = {
   [K in keyof IR]: K extends `TAG_${string}` ? never : IR[K] extends number ? K : never;
 }[keyof IR];
-/** Every kind exported by `index.ts`. A new kind without an entry in `LAYOUT` is a type error. */
+/** Every kind exported by `index.ts`. A test checks that each one has an entry in `LAYOUT`. */
 export type Kind = IR[KindName];
 
 /**
@@ -26,122 +26,49 @@ export type Kind = IR[KindName];
  *
  * Bare-number kinds have an empty layout. Walkers only look at the case of a character, and at
  * `_`, `v`, `R` and `M`. The rest is for the validator.
+ *
+ * The table is written as runs of consecutive kinds: each string lists the layouts of the kinds
+ * from its key on, separated by commas. A test checks that every kind has an entry.
  */
-export const LAYOUT = {
-  [ir.abstractInt]: '',
-  [ir.abstractFloat]: '',
-  [ir.f32]: '',
-  [ir.i32]: '',
-  [ir.u32]: '',
-  [ir.f16]: '',
-  [ir.bool]: '',
-  [ir.voidType]: '',
-  [ir.unknownType]: '',
-  [ir.unresolvedType]: '',
-  [ir.vec2Kind]: 't',
-  [ir.vec3Kind]: 't',
-  [ir.vec4Kind]: 't',
-  [ir.mat2x2Kind]: 't',
-  [ir.mat2x3Kind]: 't',
-  [ir.mat2x4Kind]: 't',
-  [ir.mat3x2Kind]: 't',
-  [ir.mat3x3Kind]: 't',
-  [ir.mat3x4Kind]: 't',
-  [ir.mat4x2Kind]: 't',
-  [ir.mat4x3Kind]: 't',
-  [ir.mat4x4Kind]: 't',
-  [ir.structKind]: '_M',
-  [ir.arrayKind]: 'tv',
-  [ir.atomicKind]: 't',
-  [ir.ptrKind]: '_t_',
-  [ir.externalNameKind]: '_',
-  [ir.intrinsicTypeKind]: 't',
-  [ir.bufferKind]: 'v',
-  [ir.texture1dKind]: 't',
-  [ir.texture2dKind]: 't',
-  [ir.texture2dArrayKind]: 't',
-  [ir.texture3dKind]: 't',
-  [ir.textureCubeKind]: 't',
-  [ir.textureCubeArrayKind]: 't',
-  [ir.textureMultisampled2dKind]: 't',
-  [ir.textureDepth2d]: '',
-  [ir.textureDepth2dArray]: '',
-  [ir.textureDepthCube]: '',
-  [ir.textureDepthCubeArray]: '',
-  [ir.textureDepthMultisampled2d]: '',
-  [ir.textureExternal]: '',
-  [ir.textureStorage1dKind]: '__',
-  [ir.textureStorage2dKind]: '__',
-  [ir.textureStorage2dArrayKind]: '__',
-  [ir.textureStorage3dKind]: '__',
-  [ir.sampler]: '',
-  [ir.samplerComparison]: '',
+const RUNS: Record<number, string> = {
+  // abstractInt, abstractFloat, f32, i32, u32, f16, bool, voidType, unknownType, unresolvedType
+  [ir.abstractInt]: ',,,,,,,,,',
+  // vec2 to vec4
+  [ir.vec2Kind]: 't,t,t',
+  // mat2x2 to mat4x4
+  [ir.mat2x2Kind]: 't,t,t,t,t,t,t,t,t',
+  // struct, array, atomic, ptr, externalName, intrinsicType, buffer
+  [ir.structKind]: '_M,tv,t,_t_,_,t,v',
+  // texture1d to textureMultisampled2d, textureDepth2d to textureExternal
+  [ir.texture1dKind]: 't,t,t,t,t,t,t,,,,,,',
+  // textureStorage1d to textureStorage3d
+  [ir.textureStorage1dKind]: '__,__,__,__',
+  // sampler, samplerComparison
+  [ir.sampler]: ',',
+  // align, size, location, interpolate, builtin, invariant, group, binding, id, blendSrc,
+  // workgroupSize, diagnostic, mustUse, vertex, fragment, compute, subgroupSize
+  [ir.alignKind]: 'v,v,v,__,_,,v,v,v,v,vvv,__,,,,,v',
+  // literal, construct, unary, binary, call, builtinCall, member, swizzle, index, rawExpr,
+  // externalValue
+  [ir.literalKind]: 't_,tE,t_e,t_ee,tcE,t_E,te_,te_,tee,t_R__,t_',
+  // param, override, globalVar, globalConst, let, var, const
+  [ir.paramKind]: 't_A,t_oA,t_oA__,t_e,t_e,t_o,t_e',
+  // block, assign, incDec, if, switch, loop, for, while, break, breakIf, continue, return,
+  // discard, exprStmt, constAssert, attributedStmt, comment, use, rawStmt, caseClause
+  [ir.blockKind]: 'SA,_ee,_e,ebi,eKA,bq,popb,eb,,e,,o,,e,e,As,_,d,_R,_Eb',
+  // fn, rawDecl, alias, enable, requires, rawSelf
+  [ir.fnKind]: 't_PbAA,t__R,t_,_,_,',
+};
 
-  [ir.alignKind]: 'v',
-  [ir.sizeKind]: 'v',
-  [ir.locationKind]: 'v',
-  [ir.interpolateKind]: '__',
-  [ir.builtinKind]: '_',
-  [ir.invariant]: '',
-  [ir.groupKind]: 'v',
-  [ir.bindingKind]: 'v',
-  [ir.idKind]: 'v',
-  [ir.blendSrcKind]: 'v',
-  [ir.subgroupSizeKind]: 'v',
-  [ir.workgroupSizeKind]: 'vvv',
-  [ir.diagnosticKind]: '__',
-  [ir.mustUse]: '',
-  [ir.vertex]: '',
-  [ir.fragment]: '',
-  [ir.compute]: '',
-
-  [ir.literalKind]: 't_',
-  [ir.constructKind]: 'tE',
-  [ir.unaryKind]: 't_e',
-  [ir.binaryKind]: 't_ee',
-  [ir.callKind]: 'tcE',
-  [ir.builtinCallKind]: 't_E',
-  [ir.memberKind]: 'te_',
-  [ir.swizzleKind]: 'te_',
-  [ir.indexKind]: 'tee',
-  [ir.rawExprKind]: 't_R__',
-  [ir.externalValueKind]: 't_',
-  [ir.paramKind]: 't_A',
-  [ir.overrideKind]: 't_oA',
-  [ir.globalVarKind]: 't_oA__',
-  [ir.globalConstKind]: 't_e',
-  [ir.letKind]: 't_e',
-  [ir.varKind]: 't_o',
-  [ir.constKind]: 't_e',
-
-  [ir.blockKind]: 'SA',
-  [ir.assignKind]: '_ee',
-  [ir.incDecKind]: '_e',
-  [ir.ifKind]: 'ebi',
-  [ir.switchKind]: 'eKA',
-  [ir.loopKind]: 'bq',
-  [ir.forKind]: 'popb',
-  [ir.whileKind]: 'eb',
-  [ir.breakStmt]: '',
-  [ir.breakIfKind]: 'e',
-  [ir.continueStmt]: '',
-  [ir.returnKind]: 'o',
-  [ir.discardStmt]: '',
-  [ir.exprStmtKind]: 'e',
-  [ir.constAssertKind]: 'e',
-  [ir.attributedStmtKind]: 'As',
-  [ir.commentKind]: '_',
-  [ir.useKind]: 'd',
-  [ir.rawStmtKind]: '_R',
-  [ir.caseClauseKind]: '_Eb',
-
-  [ir.fnKind]: 't_PbAA',
-  [ir.rawDeclKind]: 't__R',
-  [ir.aliasKind]: 't_',
-  [ir.enableKind]: '_',
-  [ir.requiresKind]: '_',
-  [ir.rawSelf]: '',
-} satisfies Record<Kind, string> as Record<number, string | undefined>;
+export const LAYOUT: Record<number, string | undefined> = /* @__PURE__ */ (() => {
+  const table: string[] = [];
+  for (const [first, run] of Object.entries(RUNS)) {
+    run.split(',').forEach((layout, i) => {
+      table[Number(first) + i] = layout;
+    });
+  }
+  return table;
+})();
 
 // Character codes of the layout characters that walkers look at
 const DATA = 95; // '_'
