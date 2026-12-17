@@ -108,3 +108,8 @@ it('casts numeric operands before comparing and shifting', () => {
   expect(tgpu.resolve([shift])).toContain('return a << u32(b);');
   expect(tgpu.resolve([splat])).toContain('return a >> vec3u(u32(b));');
 });
+
+it('converts an integer subvector when constructing a float vector', () => {
+  const assemble = tgpu.fn([d.vec2i, d.f32], d.vec3f)((xy, z) => d.vec3f(xy, z));
+  expect(tgpu.resolve([assemble])).toContain('return vec3f(vec2f(xy), z);');
+});

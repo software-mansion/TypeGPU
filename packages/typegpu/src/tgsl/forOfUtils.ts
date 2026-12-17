@@ -81,8 +81,6 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
 You can wrap iterable with \`tgpu.unroll(...)\`. If iterable is known at comptime, the loop will be unrolled.
 -----`);
     }
-    // The loop variable may alias an element, so a local iterable has to be a `var`
-    if (!typing.isPtr(iterable[1])) scope.markWritten(iterable);
     elementLoop(g, scope, name, iterable, body, out);
   } finally {
     scope.popBlock();
@@ -182,6 +180,8 @@ function elementLoop(
   if (typing.isScalar(element[1]) || !addressableOrigins.has(origin)) {
     decl = [ir.letKind, element[1], name, element];
   } else {
+    // The loop variable aliases an element, so a local iterable has to be a `var`
+    scope.markWritten(element);
     const ptr = typing.addressOf(element);
     decl = [ir.letKind, ptr, name, [ir.unaryKind, ptr, '&', element]];
     scope.setFlags(decl, IMPLICIT_PTR | ALIAS);

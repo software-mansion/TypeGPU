@@ -5,6 +5,7 @@ import { setName } from '../shared/meta.ts';
 import { $gpuCallable, $internal, $ownSnippet } from '../shared/symbols.ts';
 import type { DualFn, ResolutionCtx } from '../types.ts';
 import { getResolutionCtx } from '../execMode.ts';
+import { Copy } from '../tgsl/gen/construct.ts';
 import { originOf } from '../tgsl/gen/facts.ts';
 import { box, isBox, type Value } from '../tgsl/gen/value.ts';
 import { pointerTypeFromOrigin } from './ptr.ts';
@@ -73,16 +74,17 @@ export const _ref = (() => {
       );
     }
 
-    // A local whose address is taken has to be a `var`
-    ctx.fn?.markWritten(value);
-    const origin = originOf(ctx.fn, value);
+    // A copy needs its own storage. Taking the source's address would alias it.
+    const copied = arg && isBox(arg) && arg.value instanceof Copy;
+    if (!copied) ctx.fn?.markWritten(value);
+    const origin = copied ? 'runtime' : originOf(ctx.fn, value);
     if (origin === 'argument') {
       throw new WgslTypeError(
         `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference of an argument. Copy the value first, and take a reference of the copy.`,
       );
     }
 
-    if (isConstantReference(value)) {
+    if (!copied && isConstantReference(value)) {
       throw new WgslTypeError(
         `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a constant.
 -----
@@ -115,6 +117,7 @@ export const _ref = (() => {
     return new RefOperator(
       value,
       typing.pointerTo(typing.concretize(type), 'function', 'read_write'),
+      copied,
     ).boxed;
   };
 
@@ -218,7 +221,10 @@ export class RefOperator {
   readonly value: ir.ExprNode;
   readonly ptrType: ir.PtrTypeNode;
 
-  constructor(value: ir.ExprNode, ptrType: ir.PtrTypeNode) {
+  readonly copied: boolean;
+
+  constructor(value: ir.ExprNode, ptrType: ir.PtrTypeNode, copied = false) {
+    this.copied = copied;
     this.value = value;
     this.ptrType = ptrType;
   }
@@ -229,7 +235,8 @@ export class RefOperator {
 
   /** Used anywhere but in a declaration, it has no node */
   get [$ownSnippet](): Value {
-    const valueStr = (getResolutionCtx() as ResolutionCtx).gen.describe(this.value);
+    const source = (getResolutionCtx() as ResolutionCtx).gen.describe(this.value);
+    const valueStr = this.copied ? `std.copy(${source})` : source;
     throw new WgslTypeError(
       `d.ref(${valueStr}) has to be stored in a variable before use, since '${valueStr}' is not an existing value that can be referenced.
 -----
