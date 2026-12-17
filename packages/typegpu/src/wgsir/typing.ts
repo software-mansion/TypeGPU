@@ -256,7 +256,7 @@ function autoConversion(src: TypeNode, dest: TypeNode): number {
   }
 
   if (kind === ptrKind) {
-    const srcInner = (src)[2];
+    const srcInner = src[2];
     const destInner = (dest as PtrTypeNode)[2];
     if (isBuffer(destInner) && src[1] === dest[1]) {
       // A buffer view can look at any memory in the same address space that's large enough
@@ -868,7 +868,7 @@ export function alignOf(t: TypeNode): number {
   if (kind === intrinsicTypeKind) return alignOf(t[1]);
   if (kind === structKind) {
     let align = 1;
-    for (const [, type, attributes] of (t)[2]) {
+    for (const [, type, attributes] of t[2]) {
       let memberAlign = alignOf(type);
       for (const attr of attributes) {
         if (typeof attr === 'object' && attr[0] === alignKind) memberAlign = attr[1];
@@ -899,12 +899,12 @@ export function sizeOf(t: TypeNode): number {
     return count === 0 ? Number.NaN : count * roundUp(sizeOf(element), alignOf(element));
   }
   if (kind === atomicKind) return 4;
-  if (kind === bufferKind) return (t[1]) === 0 ? Number.NaN : (t[1]);
+  if (kind === bufferKind) return t[1] === 0 ? Number.NaN : t[1];
   if (kind === intrinsicTypeKind) return sizeOf(t[1]);
   if (kind === structKind) {
     let offset = 0;
     let align = 1;
-    for (const [, type, attributes] of (t)[2]) {
+    for (const [, type, attributes] of t[2]) {
       let memberAlign = alignOf(type);
       let memberSize = sizeOf(type);
       for (const attr of attributes) {
