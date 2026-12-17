@@ -11,7 +11,6 @@ import { $getNameForward, $gpuValueOf, $internal, $repr, $soul } from '../../sha
 import { isUsableAsStorage, isUsableAsUniform } from '../../types.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
-import { isBufferBinding } from './typeGuards.ts';
 import { type BufferWriteOptions, type TgpuBuffer, type UniformFlag } from './buffer.ts';
 
 // ----------

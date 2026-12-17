@@ -1,4 +1,4 @@
-import { vec2f, vec2i, vec2u, vec3f, vec3h, vec3i, vec3u, vec4f, vec4i, vec4u } from './vector.ts';
+import { vec2i, vec2u, vec3f, vec3h, vec3i, vec3u, vec4i, vec4u } from './vector.ts';
 import type * as wgsl from './wgslTypes.ts';
 import type { VecKind } from './wgslTypes.ts';
 
