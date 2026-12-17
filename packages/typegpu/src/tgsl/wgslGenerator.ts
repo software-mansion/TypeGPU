@@ -1,4 +1,5 @@
 import * as tinyest from 'tinyest';
+import { EntryInputRouter } from '../core/function/entryInputRouter.ts';
 import { stitch } from '../core/resolve/stitch.ts';
 import { arrayOf } from '../data/array.ts';
 import { isWgslBuffer, type WgslBuffer } from '../data/buffer.ts';
@@ -1620,6 +1621,16 @@ Try 'return ${typeStr}(${str});' instead.
       );
     }
 
+    if (definitionDataType instanceof EntryInputRouter) {
+      const rhsStr = stringifyNode(eqNode);
+      throw new WgslTypeError(
+        `'let ${rawId} = ${rhsStr}' is invalid, because entry function inputs cannot be assigned to 'let' variable declarations.
+-----
+- Try 'const ${rawId} = ${rhsStr}' instead.
+-----`,
+      );
+    }
+
     if (isStoredInMemory(eq) && !wgsl.isNaturallyEphemeral(eq.dataType)) {
       // `let` declarations cannot store references
       const rhsStr = stringifyNode(eqNode);
@@ -1721,7 +1732,7 @@ Try 'return ${typeStr}(${str});' instead.
       );
     }
 
-    if (isHandleData(definitionDataType)) {
+    if (isHandleData(definitionDataType) || definitionDataType instanceof EntryInputRouter) {
       return this._aliasHandleStatement(rawId, eq);
     }
 
