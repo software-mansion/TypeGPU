@@ -1,3 +1,4 @@
+import { visibilityOf } from './core/resolve/bindingVisibility.ts';
 import { type TgpuBuffer, type UniformFlag } from './core/buffer/buffer.ts';
 import { isBuffer, isUsableAsStorage, isUsableAsUniform } from './types.ts';
 import {
@@ -318,19 +319,6 @@ export class MissingBindingError extends Error {
 // --------------
 // Implementation
 // --------------
-
-const DEFAULT_MUTABLE_VISIBILITY: ShaderStage[] = ['compute', 'fragment'];
-const DEFAULT_READONLY_VISIBILITY: ShaderStage[] = ['compute', 'vertex', 'fragment'];
-
-export function visibilityOf(entry: TgpuLayoutEntry): ShaderStage[] {
-  if (entry.visibility) {
-    return entry.visibility;
-  }
-  const writable =
-    ('storage' in entry && entry.access === 'mutable') ||
-    ('storageTexture' in entry && entry.storageTexture.access !== 'read-only');
-  return writable ? DEFAULT_MUTABLE_VISIBILITY : DEFAULT_READONLY_VISIBILITY;
-}
 
 class TgpuBindGroupLayoutImpl<
   Entries extends Record<string, TgpuLayoutEntry | null>,

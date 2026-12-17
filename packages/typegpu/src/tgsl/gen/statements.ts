@@ -8,7 +8,7 @@ import { WgslForbiddenStatementError, WgslTypeError } from '../../errors.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import { getOwnSnippet } from '../../types.ts';
 import { convert } from './calls.ts';
-import { isCopy } from './construct.ts';
+import { isCopy } from './copy.ts';
 import { RefOperator } from '../../data/ref.ts';
 import { TgpuDeclareImpl } from '../../core/declare/tgpuDeclare.ts';
 import {
@@ -17,8 +17,15 @@ import {
   defaultInitializer,
   knownValue,
 } from '../../core/function/callArguments.ts';
-import { forOfStatement as forOf } from '../forOfUtils.ts';
-import { ALIAS, type FnScope, IMPLICIT_PTR, MUTATED, OWNS_COPY, originOf } from './facts.ts';
+import {
+  ALIAS,
+  type FnScope,
+  IMPLICIT_PTR,
+  MUTATED,
+  OWNS_COPY,
+  isValueOrigin,
+  originOf,
+} from './facts.ts';
 import { returnValue } from './functions.ts';
 import { typeName } from './typeName.ts';
 import type { Generator } from './generator.ts';
@@ -52,11 +59,6 @@ const mutableOrigins: ReadonlySet<Origin> = new Set<Origin>([
   'function',
   'local-def',
 ]);
-
-/** Origins that are values, not references to memory */
-function isValueOrigin(origin: Origin): boolean {
-  return origin === 'runtime' || origin === 'constant';
-}
 
 const immutabilityReasons: Partial<Record<Origin, string>> = {
   constant: 'the left side is a constant',
@@ -744,10 +746,6 @@ export function whileStatement(g: Generator, node: tinyest.While, out: ir.StmtNo
   const condition = g.withoutHoisting(() => g.typedExpression(node[1], ir.bool));
   const block = inLoop(scope, () => g.block(asBlock(node[2])));
   out.push([ir.whileKind, condition, block]);
-}
-
-export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNode[]): void {
-  forOf(g, node, out);
 }
 
 export function continueStatement(g: Generator, _node: tinyest.Continue, out: ir.StmtNode[]): void {

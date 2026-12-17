@@ -29,11 +29,11 @@ import { isVecInstance } from '../../data/wgslTypes.ts';
 import { accessIndex } from '../accessIndex.ts';
 import { accessProp } from '../accessProp.ts';
 import { boolLiteral, numberLiteral } from '../generationHelpers.ts';
-import { originOf } from './facts.ts';
+import { isConstantOrigin, isValueOrigin, originOf } from './facts.ts';
 import { describeValue } from './describe.ts';
 import type { Generator } from './generator.ts';
 import { box, isBox, undefinedBox, type Value } from './value.ts';
-import { isCopy } from './construct.ts';
+import { isCopy } from './copy.ts';
 
 // Work package `gen-expr`: identifiers, literals, operators, member and index access, array and
 // object literals, conditionals.
@@ -436,10 +436,7 @@ export function unary(g: Generator, node: tinyest.UnaryExpression): Value {
       }
       const argType = argumentType(ctx, arg);
       const origin = originOf(ctx.fn, arg);
-      if (
-        !typing.isScalar(argType) &&
-        (origin === 'constant' || origin === 'constant-immutable-def')
-      ) {
+      if (!typing.isScalar(argType) && isConstantOrigin(origin)) {
         // A constant vector, matrix, struct or array is an object in JavaScript, always truthy
         return boolLiteral(false);
       }
@@ -542,8 +539,7 @@ function isNonEphemeralReference(ctx: ResolutionCtx, node: ir.ExprNode): boolean
   if (typing.isScalar(argumentType(ctx, node))) {
     return false;
   }
-  const origin = originOf(ctx.fn, node);
-  return origin !== 'runtime' && origin !== 'constant';
+  return !isValueOrigin(originOf(ctx.fn, node));
 }
 
 export function isArrayExpression(node: tinyest.Expression): node is tinyest.ArrayExpression {

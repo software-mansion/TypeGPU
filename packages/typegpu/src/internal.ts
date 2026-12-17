@@ -1,10 +1,9 @@
 // Each export here is available as a member on the 'typegpu/~internal' import.
 
-export { abstractInt, abstractFloat } from './data/numeric.ts';
+export { abstractInt, abstractFloat, concretize } from './data/numeric.ts';
 export { makeResolvable } from './tgsl/makeResolvable.ts';
 export { makeDereferenceable } from './tgsl/makeDereferenceable.ts';
 export { UnknownData, unptr } from './data/dataTypes.ts';
-export { concretize } from './tgsl/generationHelpers.ts';
 export { getName, setName } from './shared/meta.ts';
 export { Box, box, isBox, NotPortedError } from './tgsl/gen/value.ts';
 export { Generator } from './tgsl/gen/generator.ts';

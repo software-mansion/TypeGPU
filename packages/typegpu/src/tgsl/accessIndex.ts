@@ -6,7 +6,7 @@ import { argumentType, convertNode, knownValue } from '../core/function/callArgu
 import { getOwnSnippet, type ResolutionCtx } from '../types.ts';
 import { RefOperator } from '../data/ref.ts';
 import { accessProp, deref, knownComponent } from './accessProp.ts';
-import { Copy, copyOf } from './gen/construct.ts';
+import { Copy, copyMember } from './gen/copy.ts';
 import { originOf } from './gen/facts.ts';
 import { box, isBox, type Value } from './gen/value.ts';
 
@@ -47,8 +47,7 @@ export function accessIndex(ctx: ResolutionCtx, target: Value, index: Value): Va
 
   if (isBox(target)) {
     if (target.value instanceof Copy) {
-      const member = accessIndex(ctx, target.value.node, index);
-      return member && !isBox(member) && !typing.isScalar(member[1]) ? copyOf(ctx, member) : member;
+      return copyMember(ctx, accessIndex(ctx, target.value.node, index));
     }
     const value = target.value;
     if (value instanceof MatrixColumnsAccess) {

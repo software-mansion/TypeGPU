@@ -11,18 +11,16 @@ import { AutoStruct, ioAttributesOf } from '../../data/autoStruct.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import type { ResolutionCtx, ResolveFunctionOptions, ShaderStage } from '../../types.ts';
 import { convertNode, defaultInitializer, knownValue } from '../../core/function/callArguments.ts';
-import { isGenericFn } from '../../core/function/tgpuFn.ts';
+import { type AnyFn, isGenericFn } from '../../core/function/fnTypes.ts';
 import type { Generator } from './generator.ts';
-import { FnScope, IMPLICIT_PTR, originOf } from './facts.ts';
+import { FnScope, IMPLICIT_PTR, isValueOrigin, originOf } from './facts.ts';
 import { typeName } from './typeName.ts';
-import { isCopy } from './construct.ts';
+import { isCopy } from './copy.ts';
 import { isUntyped } from './expressions.ts';
 import { box, isBox, undefinedBox, type Value } from './value.ts';
 
 // Work package `gen-fn`: function declarations, parameters, return types, shell-less functions,
 // entry points with their inputs and outputs.
-
-type AnyFn = (...args: never[]) => unknown;
 
 /**
  * The declaration node of a function implemented in JavaScript. The caller (`fnCore`) memoizes
@@ -269,8 +267,7 @@ export function returnValue(
     declared === undefined &&
     !scope.isEntry &&
     !typing.isScalar(type) &&
-    origin !== 'runtime' &&
-    origin !== 'constant' &&
+    !isValueOrigin(origin) &&
     origin !== 'local-def'
   ) {
     throw new WgslTypeError(
@@ -332,7 +329,7 @@ export function callShellless(
   const ctx = g.ctx;
   const generic = isGenericFn(callee);
   const pairs = generic ? (callee[$providing]?.pairs ?? []) : [];
-  const fn = generic ? (callee[$internal].inner as AnyFn) : callee;
+  const fn = generic ? callee[$internal].inner : callee;
 
   return ctx.withSlots(pairs, () => {
     const shellless = ctx.shelllessRepo.get(ctx, fn, args, argSources);

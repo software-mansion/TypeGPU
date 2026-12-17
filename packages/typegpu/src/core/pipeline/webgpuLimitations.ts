@@ -6,12 +6,10 @@ import { isWgslArray, isWgslStruct, type BaseData } from '../../data/wgslTypes.t
 import { invariant } from '../../errors.ts';
 import { roundUp } from '../../mathUtils.ts';
 import { getName } from '../../shared/meta.ts';
-import { visibilityOf, type TgpuBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
+import type { TgpuBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
 import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
-import type { ShaderStage } from '../../types.ts';
-
-export const ALL_STAGES: ShaderStage[] = ['compute', 'vertex', 'fragment'];
+import { ALL_STAGES, visibilityOf } from '../resolve/bindingVisibility.ts';
 
 /**
  * Warns if the layouts give any shader stage more buffers than it supports.

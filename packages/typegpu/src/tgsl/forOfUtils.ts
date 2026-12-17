@@ -10,7 +10,7 @@ import { arrayLength } from '../std/array.ts';
 import { isTgpuRange } from '../std/range.ts';
 import { UnrollableIterable, unroll } from '../core/unroll/tgpuUnroll.ts';
 import { convertNode } from '../core/function/callArguments.ts';
-import { ALIAS, type FnScope, IMPLICIT_PTR, originOf } from './gen/facts.ts';
+import { ALIAS, type FnScope, IMPLICIT_PTR, isValueOrigin, originOf } from './gen/facts.ts';
 import type { Generator } from './gen/generator.ts';
 import {
   asBlock,
@@ -23,7 +23,7 @@ import {
   statementsOf,
 } from './gen/statements.ts';
 import { call } from './gen/calls.ts';
-import { isCopy } from './gen/construct.ts';
+import { isCopy } from './gen/copy.ts';
 import { deref } from './accessProp.ts';
 import { isBox, type Value } from './gen/value.ts';
 
@@ -122,10 +122,6 @@ function isNamedPlace(node: tinyest.Expression): boolean {
     node = node[1];
   }
   return typeof node === 'string' || (typeof node === 'object' && node[0] === NODE.identifier);
-}
-
-function isValueOrigin(origin: Origin): boolean {
-  return origin === 'runtime' || origin === 'constant';
 }
 
 /** `for (var i = start; i < end; i += step)`, the loop variable bound to `i` */
