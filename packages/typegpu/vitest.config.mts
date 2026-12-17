@@ -1,7 +1,11 @@
 import { createJiti } from 'jiti';
 import type TypeGPUPlugin from 'unplugin-typegpu/vite';
 import { configDefaults, defineConfig } from 'vitest/config';
-import { isTestingBuiltTypegpu, typegpuBuiltAliases } from 'typegpu-testing-utility/config';
+import {
+  isTestingBuiltTypegpu,
+  typegpuBuiltAliases,
+  validateModuleSetup,
+} from 'typegpu-testing-utility/config';
 
 const jiti = createJiti(import.meta.url);
 const typegpu = await jiti.import<typeof TypeGPUPlugin>('unplugin-typegpu/vite', { default: true });
@@ -13,6 +17,7 @@ export default defineConfig({
     alias: typegpuBuiltAliases(),
   },
   test: {
+    setupFiles: [validateModuleSetup],
     exclude: testBuilt
       ? [...configDefaults.exclude, 'tests/internal/**/*.{test,spec}.?(c|m)[jt]s?(x)']
       : configDefaults.exclude,
