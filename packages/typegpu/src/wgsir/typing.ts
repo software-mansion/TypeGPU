@@ -249,12 +249,21 @@ function autoConversion(src: TypeNode, dest: TypeNode): number {
     return pack(1, ACTION_CAST);
   }
 
+  if (kind === arrayKind) {
+    // array<S, N> converts to array<T, N> when S converts to T (WGSL's ConversionRank)
+    if (src[2] !== dest[2]) return NO_CONVERSION;
+    return autoConversion(src[1] as TypeNode, dest[1] as TypeNode);
+  }
+
   if (kind === ptrKind) {
     const srcInner = (src as PtrTypeNode)[2];
     const destInner = (dest as PtrTypeNode)[2];
-    if (isBuffer(srcInner) && isBuffer(destInner)) {
-      const srcSize = (srcInner as readonly [number, number])[1];
+    if (isBuffer(destInner) && src[1] === dest[1]) {
+      // A buffer view can look at any memory in the same address space that's large enough
       const destSize = (destInner as readonly [number, number])[1];
+      const srcSize = isBuffer(srcInner)
+        ? (srcInner as readonly [number, number])[1]
+        : byteSize(srcInner);
       return destSize === 0 || (srcSize !== 0 && destSize <= srcSize) ? 0 : NO_CONVERSION;
     }
   }
@@ -402,6 +411,8 @@ export function conversionUncached(
 // #region Best conversion and unification
 
 export interface BestConversion {
+  /** Index of the winning candidate. */
+  readonly candidateIndex: number;
   /** The type every operand ends up as. */
   readonly targetType: TypeNode;
   /** One packed conversion per operand (see `actionOf`). */
@@ -409,7 +420,8 @@ export interface BestConversion {
   readonly hasImplicitConversions: boolean;
 }
 
-function findBest(
+/** Like `bestConversion`, over candidates that are already unique, in one mode. */
+export function findBest(
   types: readonly TypeNode[],
   candidates: readonly TypeNode[],
   allowImplicit: boolean,
@@ -465,7 +477,7 @@ function findBest(
     conversions.push(conv);
     if ((conv & 7) === ACTION_CAST) hasImplicitConversions = true;
   }
-  return { targetType: bestDest, conversions, hasImplicitConversions };
+  return { candidateIndex: bestIndex, targetType: bestDest, conversions, hasImplicitConversions };
 }
 
 function uniqueTypes(types: readonly TypeNode[]): TypeNode[] {
@@ -698,6 +710,17 @@ export function dotSignature(args: readonly TypeNode[]): Signature {
   return { argTypes: args, returnType: primitiveOf(args[0] as TypeNode) };
 }
 
+/** `mix`: a vector blend may take a scalar factor of the vector's component type. */
+export function mixSignature(args: readonly TypeNode[]): Signature {
+  const [e1, e2, e3] = args as [TypeNode, TypeNode, TypeNode];
+  if (isVector(e1) && !isVector(e3)) {
+    const factor = unify([e3], [e1[1] as TypeNode]);
+    if (!factor) throw new SignatureError('no matching overload');
+    return { argTypes: [e1, e2, factor[0] as TypeNode], returnType: e1 };
+  }
+  return unifyRestrictedSignature(args, anyFloat);
+}
+
 /** Candidate sets used by the std signatures, built from the canonical nodes. */
 export const anyFloat: readonly TypeNode[] = [
   f32,
@@ -714,11 +737,15 @@ export const anyFloatVec: readonly TypeNode[] = anyFloat.slice(3);
 export const anyConcreteInteger: readonly TypeNode[] = [i32, u32, ...intVecs];
 
 /**
- * Argument targets of a vector or matrix constructor call. Mirrors the schemas' `argTypes`:
- * vector (and, for matrices, matrix) arguments are passed through, scalars convert to the
- * component type.
+ * Argument targets of a scalar, vector or matrix constructor call. Mirrors the schemas'
+ * `argTypes`: scalar casts keep their argument, vector (and, for matrices, matrix) arguments are
+ * passed through, and scalars convert to the component type.
  */
 export function constructorArgTypes(target: TypeNode, args: readonly TypeNode[]): TypeNode[] {
+  if (typeof target === 'number') {
+    // Scalar casts take their argument as is, e.g. `u32(1.5)` or `f32(x)`
+    return args.slice();
+  }
   const scalar = primitiveOf(target);
   const matrix = isMatrix(target);
   return args.map((arg) => (isVector(arg) || (matrix && isMatrix(arg)) ? arg : scalar));
@@ -891,6 +918,16 @@ export function sizeOf(t: TypeNode): number {
     return roundUp(offset, align);
   }
   throw new Error(`No size for type node ${JSON.stringify(t)}`);
+}
+
+/** Byte size for buffer views, 0 for runtime-sized types and types without a layout. */
+function byteSize(t: TypeNode): number {
+  try {
+    const size = sizeOf(t);
+    return Number.isNaN(size) ? 0 : size;
+  } catch {
+    return 0;
+  }
 }
 
 function roundUp(value: number, modulo: number): number {

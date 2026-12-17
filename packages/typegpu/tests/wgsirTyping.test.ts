@@ -419,6 +419,54 @@ describe('node typing agrees with the schema rules', () => {
     }
   });
 
+  it('rules that go beyond the schema rules', () => {
+    const { arrayKind, ptrKind, bufferKind, abstractInt, u32, f32, i32 } = wgsir;
+    // array<S, N> converts to array<T, N> like S converts to T
+    const conv = typing.conversion([arrayKind, abstractInt, 4], [arrayKind, u32, 4], false);
+    expect(typing.rankOf(conv)).toBe(4);
+    expect(typing.actionOf(conv)).toBe(typing.ACTION_ABSTRACT_CAST);
+    expect(typing.conversion([arrayKind, abstractInt, 4], [arrayKind, u32, 3], true)).toBe(
+      typing.NO_CONVERSION,
+    );
+    expect(typing.conversion([arrayKind, i32, 2], [arrayKind, u32, 2], false)).toBe(
+      typing.NO_CONVERSION,
+    );
+    // Buffer views take any large enough memory in the same address space
+    const view = (size: number) => [ptrKind, 'storage', [bufferKind, size], 'read'] as const;
+    const data = [ptrKind, 'storage', [arrayKind, f32, 4], 'read'] as const;
+    expect(typing.conversion(data, view(16), false)).toBe(0);
+    expect(typing.conversion(data, view(0), false)).toBe(0);
+    expect(typing.conversion(data, view(32), false)).toBe(typing.NO_CONVERSION);
+    expect(
+      typing.conversion([ptrKind, 'function', [arrayKind, f32, 4], 'read_write'], view(16), false),
+    ).toBe(typing.NO_CONVERSION);
+    // Pointers don't convert into each other otherwise
+    expect(
+      typing.conversion(
+        [ptrKind, 'function', f32, 'read_write'],
+        [ptrKind, 'storage', f32, 'read_write'],
+        true,
+      ),
+    ).toBe(typing.NO_CONVERSION);
+  });
+
+  it('constructor argument types', () => {
+    const { abstractInt, abstractFloat, f32, u32, i32 } = wgsir;
+    expect(typing.constructorArgTypes(u32, [abstractFloat])).toStrictEqual([abstractFloat]);
+    expect(typing.constructorArgTypes(node(d.vec3f), [abstractInt, node(d.vec2i)])).toStrictEqual([
+      f32,
+      node(d.vec2i),
+    ]);
+    expect(typing.constructorArgTypes(node(d.mat2x2f), [node(d.mat2x2f)])).toStrictEqual([
+      node(d.mat2x2f),
+    ]);
+    expect(typing.constructorArityValid(node(d.vec3f), [i32, node(d.vec2f)])).toBe(true);
+    expect(typing.constructorArityValid(node(d.vec3f), [i32, i32])).toBe(false);
+    expect(typing.constructorArityValid(node(d.mat2x2f), [node(d.vec2f), node(d.vec2f)])).toBe(
+      true,
+    );
+  });
+
   it('writes the disagreements', () => {
     const out = process.env.TYPING_DISAGREEMENTS;
     if (out) {
@@ -429,7 +477,7 @@ describe('node typing agrees with the schema rules', () => {
     expect(areas).toMatchInlineSnapshot(`
       {
         "common type (type tag comparison)": 8,
-        "conversion (type tag comparison)": 113,
+        "conversion (type tag comparison)": 111,
       }
     `);
   });
