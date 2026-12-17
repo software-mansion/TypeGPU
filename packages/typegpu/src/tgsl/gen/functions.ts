@@ -1,6 +1,7 @@
 import { FuncParameterType, NodeTypeCatalog as NODE } from 'tinyest';
 import type * as tinyest from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
+import { RefOperator } from '../../data/ref.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { WgslTypeError } from '../../errors.ts';
 import { $internal, $ownSnippet, $providing } from '../../shared/symbols.ts';
@@ -133,6 +134,15 @@ function omittedParameter(
   const value = ctx.gen.expression(param.default);
   if (isBox(value) && value.value === undefined) {
     scope.define(name, undefinedBox);
+    return;
+  }
+  if (isBox(value) && value.value instanceof RefOperator) {
+    // `remainder = d.ref(0)`: the default lives in a variable, the parameter is a reference to it
+    const ref = value.value;
+    const type = typing.derefType(ref.ptrType);
+    const decl: ir.LocalDecl = [ir.varKind, type, name, convertNode(ctx, ref.value, type)];
+    scope.define(name, [ir.unaryKind, ref.ptrType, '&', decl]);
+    out.push(decl);
     return;
   }
   let init: ir.ExprNode | undefined;
