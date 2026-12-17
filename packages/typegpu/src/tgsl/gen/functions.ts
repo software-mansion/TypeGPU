@@ -167,14 +167,10 @@ function omittedParameter(
       `Default value '${str}' of parameter '${name}' is invalid, cannot determine WGSL type of '${str}'\n-----\n- Try using or defining a schema that matches your desired value the most, and wrap the value with it: '${name} = Schema(${str})'\n-----`,
     );
   }
-  // The parameter has the type it would have if it was passed: `factor = 2` is an `i32`
-  const type = typing.concretize(init[1]);
-  const decl: ir.LocalDecl = [
-    init[0] === ir.literalKind ? ir.constKind : ir.letKind,
-    type,
-    name,
-    convertNode(ctx, init, type),
-  ];
+  const decl: ir.LocalDecl =
+    init[0] === ir.literalKind
+      ? [ir.constKind, init[1], name, init]
+      : [ir.letKind, typing.concretize(init[1]), name, defaultInitializer(ctx, init)];
   scope.setOrigin(decl, 'argument');
   scope.define(name, decl);
   out.push(decl);
