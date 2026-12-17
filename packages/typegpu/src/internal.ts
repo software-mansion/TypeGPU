@@ -54,3 +54,6 @@ export type {
   FlattenResult,
   FlattenedDeclaration,
 } from './wgsir/flatten/shared.ts';
+export { createJsTarget, jsTarget } from './wgsir/js/target.ts';
+export { compileJs } from './wgsir/js/compile.ts';
+export { jsRuntime } from './wgsir/js/runtime.ts';

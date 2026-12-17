@@ -15,7 +15,7 @@ import {
 import { callableSchema } from '../core/function/createCallableSchema.ts';
 import { FiniteMathAssumptionError } from '../errors.ts';
 
-const boolCast = callableSchema({
+const boolCast = /* @__PURE__ */ callableSchema({
   name: 'bool',
   schema: () => bool,
   normalImpl(v: number | boolean = false) {
@@ -56,7 +56,7 @@ export const bool: Bool = Object.assign(boolCast, {
   type: 'bool',
 }) as unknown as Bool;
 
-const u32Cast = callableSchema({
+const u32Cast = /* @__PURE__ */ callableSchema({
   name: 'u32',
   schema: () => u32,
   normalImpl(v?: number | boolean) {
@@ -106,7 +106,7 @@ export const u32: U32 = Object.assign(u32Cast, {
   type: 'u32',
 }) as unknown as U32;
 
-const i32Cast = callableSchema({
+const i32Cast = /* @__PURE__ */ callableSchema({
   name: 'i32',
   schema: () => i32,
   normalImpl(v?: number | boolean) {
@@ -148,7 +148,7 @@ export const i32: I32 = Object.assign(i32Cast, {
   type: 'i32',
 }) as unknown as I32;
 
-const f32Cast = callableSchema({
+const f32Cast = /* @__PURE__ */ callableSchema({
   name: 'f32',
   schema: () => f32,
   normalImpl(v?: number | boolean) {
@@ -184,7 +184,7 @@ export const f32: F32 = Object.assign(f32Cast, {
 }) as unknown as F32;
 
 // TODO: make usage of f16() in GPU mode check for feature availability and throw if not available
-const f16Cast = callableSchema({
+const f16Cast = /* @__PURE__ */ callableSchema({
   name: 'f16',
   schema: () => f16,
   normalImpl(v?: number | boolean) {

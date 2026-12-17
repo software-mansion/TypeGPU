@@ -61,12 +61,12 @@ function cpuAdd(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat): number 
   return generalizeFn((a, b) => a + b, upCast([lhs, rhs]));
 }
 
-export const add = dualImpl({
+export const add = /* @__PURE__ */ dualImpl({
   name: 'add',
   arity: 2,
   signature: typing.addSignature,
   normalImpl: cpuAdd,
-  codegenImpl: infix('+'),
+  codegenImpl: /* @__PURE__ */ infix('+'),
   sideEffects: false,
 });
 
@@ -90,12 +90,12 @@ function cpuSub(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
   return cpuAdd(lhs, cpuMul(-1, rhs));
 }
 
-export const sub = dualImpl({
+export const sub = /* @__PURE__ */ dualImpl({
   name: 'sub',
   arity: 2,
   signature: typing.addSignature,
   normalImpl: cpuSub,
-  codegenImpl: infix('-'),
+  codegenImpl: /* @__PURE__ */ infix('-'),
   sideEffects: false,
 });
 
@@ -159,12 +159,12 @@ function cpuMul(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
   );
 }
 
-export const mul = dualImpl({
+export const mul = /* @__PURE__ */ dualImpl({
   name: 'mul',
   arity: 2,
   signature: typing.mulSignature,
   normalImpl: cpuMul,
-  codegenImpl: infix('*'),
+  codegenImpl: /* @__PURE__ */ infix('*'),
   sideEffects: false,
 });
 
@@ -179,12 +179,12 @@ function cpuDiv(lhs: NumVec | number, rhs: NumVec | number): NumVec | number {
   return generalizeFn((a, b) => a / b, cast);
 }
 
-export const div = dualImpl({
+export const div = /* @__PURE__ */ dualImpl({
   name: 'div',
   arity: 2,
   signature: typing.divSignature,
   normalImpl: cpuDiv,
-  codegenImpl: infix('/'),
+  codegenImpl: /* @__PURE__ */ infix('/'),
   ignoreImplicitCastWarning: true,
   sideEffects: false,
 });
@@ -200,7 +200,7 @@ type ModOverload = {
  * @privateRemarks
  * Both JS and WGSL implementations use truncated definition of modulo
  */
-export const mod = dualImpl({
+export const mod = /* @__PURE__ */ dualImpl({
   name: 'mod',
   arity: 2,
   signature: typing.divSignature,
@@ -210,7 +210,7 @@ export const mod = dualImpl({
     assertEqualKinds(...cast);
     return generalizeFn((a, b) => a % b, cast);
   }) as ModOverload,
-  codegenImpl: infix('%'),
+  codegenImpl: /* @__PURE__ */ infix('%'),
   sideEffects: false,
 });
 
@@ -221,7 +221,7 @@ function cpuNeg(value: NumVec | number): NumVec | number {
   return generalizeFn((value) => -value, [value]);
 }
 
-export const neg = dualImpl({
+export const neg = /* @__PURE__ */ dualImpl({
   name: 'neg',
   arity: 1,
   signature: (arg) => {
@@ -271,7 +271,7 @@ function cpuBitShiftLeft<T extends AnyIntegerVecInstance>(lhs: T, rhs: number | 
   );
 }
 
-export const bitShiftLeft = dualImpl({
+export const bitShiftLeft = /* @__PURE__ */ dualImpl({
   name: 'bitShiftLeft',
   arity: 2,
   signature: shiftSignature,
@@ -295,7 +295,7 @@ function cpuBitShiftRight<T extends AnyIntegerVecInstance>(lhs: T, rhs: number |
   );
 }
 
-export const bitShiftRight = dualImpl({
+export const bitShiftRight = /* @__PURE__ */ dualImpl({
   name: 'bitShiftRight',
   arity: 2,
   signature: shiftSignature,
