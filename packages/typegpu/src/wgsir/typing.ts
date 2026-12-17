@@ -1,20 +1,17 @@
 /**
- * Type rules over IR type nodes only (no schemas): categories, equality, conversion ranks,
- * unification, operator and std signature results, access and swizzle types, size and alignment.
+ * Type rules over IR type nodes only (no schemas), for the generator: categories, equality,
+ * conversion ranks, best conversion, unification, operator and constructor signatures, access
+ * and pointer types. Follows WGSL, except where a TypeGPU rule says otherwise (noted on each).
  *
- * Mirrors the schema-based rules in `src/tgsl/conversion.ts`, `src/std/operators.ts`,
- * `src/std/numeric.ts`, `src/tgsl/swizzle.ts` and the `access*` helpers. Where the schema rules
- * compare type tags only (arrays, pointers, atomics, textures), these rules compare the whole type.
+ * Whether a pointer reads as its pointee (an implicit pointer) is a property of the expression,
+ * not of its type, so the functions that need it take it as an argument.
  */
 import {
   abstractFloat,
   abstractInt,
-  alignKind,
   arrayKind,
   atomicKind,
   bool,
-  bufferKind,
-  externalNameKind,
   f16,
   f32,
   i32,
@@ -22,9 +19,11 @@ import {
   mat2x2Kind,
   mat4x4Kind,
   ptrKind,
-  sizeKind,
   structKind,
+  texture1dKind,
+  textureStorage3dKind,
   u32,
+  unknownType,
   vec2Kind,
   vec4Kind,
   type AccessMode,
@@ -32,125 +31,121 @@ import {
   type ArrayTypeNode,
   type MatrixTypeNode,
   type PtrTypeNode,
-  type ScalarTypeNode,
   type StructTypeNode,
   type TypeNode,
   type VectorTypeNode,
 } from './index.ts';
+import { matOf, vecOf } from './typeNodes.ts';
+
+type Component = VectorTypeNode[1];
+type Dim = 2 | 3 | 4;
 
 // #region Categories
 
-/** abstractInt, abstractFloat, f32, i32, u32, f16 (contiguous, see `index.ts`). */
+/** abstractInt, abstractFloat, f32, i32, u32 or f16 (contiguous, see `index.ts`). */
 export function isNumericScalar(t: TypeNode): boolean {
   return typeof t === 'number' && t >= abstractInt && t <= f16;
 }
 
-export function isScalar(t: TypeNode): boolean {
+/** A numeric scalar or bool. */
+export function isScalar(t: TypeNode): t is Component {
   return typeof t === 'number' && t >= abstractInt && t <= bool;
 }
 
-export function isAbstractScalar(t: TypeNode): boolean {
-  return t === abstractInt || t === abstractFloat;
-}
-
+/** abstractFloat, f32 or f16. */
 export function isFloatScalar(t: TypeNode): boolean {
   return t === f32 || t === f16 || t === abstractFloat;
 }
 
+/** abstractInt, i32 or u32. */
 export function isIntegerScalar(t: TypeNode): boolean {
   return t === i32 || t === u32 || t === abstractInt;
 }
 
+/** An abstract scalar, or a vector or matrix of one. */
+export function isAbstract(t: TypeNode): boolean {
+  const c = componentOf(t);
+  return c === abstractInt || c === abstractFloat;
+}
+
+/** `vecN<T>`, concrete or abstract. */
 export function isVector(t: TypeNode): t is VectorTypeNode {
   return typeof t === 'object' && t[0] >= vec2Kind && t[0] <= vec4Kind;
 }
 
+/** `matCxR<T>`, concrete or abstract. */
 export function isMatrix(t: TypeNode): t is MatrixTypeNode {
   return typeof t === 'object' && t[0] >= mat2x2Kind && t[0] <= mat4x4Kind;
 }
 
+/** A struct node (not an intrinsic one, see `structOf`). */
 export function isStruct(t: TypeNode): t is StructTypeNode {
   return typeof t === 'object' && t[0] === structKind;
 }
 
+/** `array<T, N>`, fixed, override-sized or runtime-sized. */
 export function isArray(t: TypeNode): t is ArrayTypeNode {
   return typeof t === 'object' && t[0] === arrayKind;
 }
 
+/** `ptr<AS, T, AM>`. */
 export function isPtr(t: TypeNode): t is PtrTypeNode {
   return typeof t === 'object' && t[0] === ptrKind;
 }
 
+/** `atomic<T>`. */
 export function isAtomic(t: TypeNode): boolean {
   return typeof t === 'object' && t[0] === atomicKind;
 }
 
-export function isBuffer(t: TypeNode): boolean {
-  return typeof t === 'object' && t[0] === bufferKind;
-}
-
-/** The scalar of a scalar, vector or matrix, otherwise `undefined`. */
-export function scalarOf(t: TypeNode): ScalarTypeNode | undefined {
+/** The scalar of a scalar, vector or matrix (abstract ones included), otherwise `undefined`. */
+export function componentOf(t: TypeNode): Component | undefined {
   if (typeof t === 'number') {
-    return t >= f32 && t <= bool ? (t as ScalarTypeNode) : undefined;
+    return t >= abstractInt && t <= bool ? (t as Component) : undefined;
   }
-  const kind = t[0];
-  return kind >= vec2Kind && kind <= mat4x4Kind
-    ? ((t as VectorTypeNode | MatrixTypeNode)[1] as ScalarTypeNode)
-    : undefined;
+  return isComposite(t) ? (t as VectorTypeNode)[1] : undefined;
 }
 
-/** Like `scalarOf`, but abstract scalars are their own scalar. */
+/** N of `vecN<T>`. */
+export function componentCount(t: VectorTypeNode): Dim {
+  return (t[0] - vec2Kind + 2) as Dim;
+}
+
+/** C of `matCxR<T>`. */
+export function matrixColumns(t: MatrixTypeNode): Dim {
+  return ((((t[0] - mat2x2Kind) / 3) | 0) + 2) as Dim;
+}
+
+/** R of `matCxR<T>`. */
+export function matrixRows(t: MatrixTypeNode): Dim {
+  return (((t[0] - mat2x2Kind) % 3) + 2) as Dim;
+}
+
+function isComposite(t: TypeNode): boolean {
+  return typeof t === 'object' && t[0] >= vec2Kind && t[0] <= mat4x4Kind;
+}
+
+/** The component of a vector or matrix, the type itself otherwise. */
 function primitiveOf(t: TypeNode): TypeNode {
-  return typeof t === 'object' && t[0] >= vec2Kind && t[0] <= mat4x4Kind
-    ? ((t as VectorTypeNode)[1] as TypeNode)
-    : t;
+  return isComposite(t) ? (t as VectorTypeNode)[1] : t;
 }
 
-export function componentCount(t: VectorTypeNode): 2 | 3 | 4 {
-  return (t[0] - vec2Kind + 2) as 2 | 3 | 4;
-}
-
-export function matrixColumns(t: MatrixTypeNode): 2 | 3 | 4 {
-  return ((((t[0] - mat2x2Kind) / 3) | 0) + 2) as 2 | 3 | 4;
-}
-
-export function matrixRows(t: MatrixTypeNode): 2 | 3 | 4 {
-  return (((t[0] - mat2x2Kind) % 3) + 2) as 2 | 3 | 4;
-}
-
-/** Scalars and abstract scalars, which JS holds by value. Mirrors `isNaturallyEphemeral`. */
-export function isNaturallyEphemeral(t: TypeNode): boolean {
-  return isScalar(t);
+/** The same vector or matrix shape with another component. */
+function withComponent(t: VectorTypeNode | MatrixTypeNode, component: Component): TypeNode {
+  return isVector(t)
+    ? vecOf(componentCount(t), component)
+    : matOf(matrixColumns(t), matrixRows(t), component as MatrixTypeNode[1]);
 }
 
 // #endregion
 
-// #region Canonical nodes and equality
-
-const canonicalVectors: VectorTypeNode[] = [];
-const canonicalMatrices: MatrixTypeNode[] = [];
-
-/** The shared node of `vec{count}<scalar>`. Equal vectors made here are identical. */
-export function vecOf(count: 2 | 3 | 4, scalar: ScalarTypeNode): VectorTypeNode {
-  const key = (count - 2) * 8 + (scalar - abstractInt);
-  return (canonicalVectors[key] ??= [(vec2Kind + count - 2) as VectorTypeNode[0], scalar]);
-}
-
-/** The shared node of `mat{columns}x{rows}<scalar>`. */
-export function matOf(
-  columns: 2 | 3 | 4,
-  rows: 2 | 3 | 4,
-  scalar: typeof f32 | typeof f16,
-): MatrixTypeNode {
-  const kind = mat2x2Kind + (columns - 2) * 3 + (rows - 2);
-  const key = (kind - mat2x2Kind) * 2 + (scalar === f16 ? 1 : 0);
-  return (canonicalMatrices[key] ??= [kind as MatrixTypeNode[0], scalar]);
-}
+// #region Equality
 
 /**
- * Type equality. Structs are nominal (node identity, and each struct schema caches one node),
- * everything else is structural, so two `arrayOf(f32, 4)` schemas are the same type.
+ * Type equality. Hot call sites check `a === b` inline first, which settles scalars and the
+ * shared vector and matrix nodes (`vecOf`, `matOf`). Structs are nominal (node identity). Array
+ * counts that are expressions are equal only as the same node, so `array<f32, n>` with one
+ * override `n` is one type. External names compare by identifier. Everything else is structural.
  */
 export function typesEqual(a: TypeNode, b: TypeNode): boolean {
   if (a === b) {
@@ -160,57 +155,70 @@ export function typesEqual(a: TypeNode, b: TypeNode): boolean {
     return false;
   }
   const kind = a[0];
-  if (kind !== b[0] || a.length !== b.length || kind === structKind) {
+  if (kind !== b[0] || kind === structKind) {
     return false;
   }
-  if (kind === externalNameKind) {
-    return a[1] === b[1];
+  if (kind === arrayKind) {
+    const x = a[1];
+    const y = (b as ArrayTypeNode)[1];
+    return a[2] === b[2] && (x === y || typesEqual(x, y));
+  }
+  if (kind === ptrKind) {
+    const x = a[2];
+    const y = (b as PtrTypeNode)[2];
+    return a[1] === b[1] && a[3] === b[3] && (x === y || typesEqual(x, y));
+  }
+  if (kind === intrinsicTypeKind) {
+    const x = a[1];
+    const y = b[1] as TypeNode;
+    // Intrinsic structs are language types, named by the spec
+    return isStruct(x) && isStruct(y) ? x[1] === y[1] : typesEqual(x, y);
+  }
+  // The remaining kinds only hold bare numbers and strings
+  if (a.length !== b.length) {
+    return false;
   }
   for (let i = 1; i < a.length; i++) {
-    const x = a[i];
-    const y = b[i];
-    if (x === y) continue;
-    if (typeof x !== 'object' || typeof y !== 'object' || x === null || y === null) {
-      return false;
-    }
-    if (!typesEqual(x as TypeNode, y as TypeNode)) {
-      return false;
-    }
+    if (a[i] !== b[i]) return false;
   }
   return true;
 }
 
 // #endregion
 
-// #region Conversion ranks
+// #region Conversion
 
+/** The value is used as is. */
 export const ACTION_NONE = 0;
+/** The value is turned into a pointer to it. */
 export const ACTION_REF = 1;
+/** An implicit pointer is read through. */
 export const ACTION_DEREF = 2;
+/** A cast the user didn't write (e.g. `i32` to `f32`), worth a warning. */
 export const ACTION_CAST = 3;
+/** An abstract integer becomes concrete, which is always exact. */
 export const ACTION_ABSTRACT_CAST = 4;
 
-/**
- * A conversion is packed into one integer, `rank * 8 + action`, so ranking allocates nothing.
- * The cast target is always the destination type, except for a cast to abstractFloat, which
- * lands on f32 (see `castTarget`).
- */
+/** No conversion exists. Larger than every packed conversion. */
 export const NO_CONVERSION = 0x7fffffff;
 
 const pack = (rank: number, action: number) => rank * 8 + action;
 
+/** The rank of a packed conversion (lower is better), `Infinity` for `NO_CONVERSION`. */
 export const rankOf = (conversion: number): number =>
   conversion === NO_CONVERSION ? Number.POSITIVE_INFINITY : conversion >>> 3;
 
+/** The action of a packed conversion, one of the `ACTION_*` constants. */
 export const actionOf = (conversion: number): number => conversion & 7;
 
+/** The type a cast to `dest` lands on: a cast never produces an abstractFloat, it gives f32. */
 export function castTarget(dest: TypeNode): TypeNode {
   return dest === abstractFloat ? f32 : dest;
 }
 
 function autoConversion(src: TypeNode, dest: TypeNode): number {
   if (src === dest) {
-    return 0;
+    return src === unknownType ? NO_CONVERSION : 0;
   }
 
   if (typeof src === 'number') {
@@ -236,38 +244,28 @@ function autoConversion(src: TypeNode, dest: TypeNode): number {
     return NO_CONVERSION;
   }
 
-  if (kind >= vec2Kind && kind <= vec4Kind) {
+  if (kind >= vec2Kind && kind <= mat4x4Kind) {
+    // vecN<S> to vecN<T> and matCxR<S> to matCxR<T> rank like S to T
     return autoConversion(src[1] as TypeNode, dest[1] as TypeNode);
   }
 
-  if (kind >= mat2x2Kind && kind <= mat4x4Kind) {
-    return src[1] === dest[1] ? 0 : NO_CONVERSION;
-  }
-
   if (kind === structKind) {
-    // Different struct types with the same props can be cast into one another
+    // TypeGPU rule: one struct casts into another member by member, which fails later if the
+    // members don't match. WGSL has no struct conversions.
     return pack(1, ACTION_CAST);
   }
 
   if (kind === arrayKind) {
-    // array<S, N> converts to array<T, N> when S converts to T (WGSL's ConversionRank)
+    // array<S, N> converts to array<T, N> with the rank of S to T, and N must be the same
     if (src[2] !== dest[2]) return NO_CONVERSION;
-    return autoConversion(src[1], dest[1] as TypeNode);
+    const element = src[1];
+    const destElement = (dest as ArrayTypeNode)[1];
+    if (element === destElement) return 0;
+    const conv = autoConversion(element, destElement);
+    return (conv & 7) === ACTION_CAST ? NO_CONVERSION : conv;
   }
 
-  if (kind === ptrKind) {
-    const srcInner = src[2];
-    const destInner = (dest as PtrTypeNode)[2];
-    if (isBuffer(destInner) && src[1] === dest[1]) {
-      // A buffer view can look at any memory in the same address space that's large enough
-      const destSize = (destInner as readonly [number, number])[1];
-      const srcSize = isBuffer(srcInner)
-        ? (srcInner as readonly [number, number])[1]
-        : byteSize(srcInner);
-      return destSize === 0 || (srcSize !== 0 && destSize <= srcSize) ? 0 : NO_CONVERSION;
-    }
-  }
-
+  // Pointers, atomics, textures and the rest only "convert" to an equal type
   return typesEqual(src, dest) ? 0 : NO_CONVERSION;
 }
 
@@ -283,6 +281,7 @@ function implicitConversion(src: TypeNode, dest: TypeNode, srcImplicitPtr: boole
     return pack(1, ACTION_REF);
   }
 
+  // TypeGPU rule: only scalars convert implicitly, vectors don't
   if (typeof src !== 'number' || typeof dest !== 'number') {
     return NO_CONVERSION;
   }
@@ -307,70 +306,9 @@ function implicitConversion(src: TypeNode, dest: TypeNode, srcImplicitPtr: boole
 }
 
 /**
- * Small integer ids for scalars, vectors and matrices, so their conversions are a table lookup.
- * 0..6 scalars (`node - abstractInt`), 8..31 vectors, 32..49 matrices, -1 for everything else.
- */
-export function typeId(t: TypeNode): number {
-  if (typeof t === 'number') {
-    return t >= abstractInt && t <= bool ? t - abstractInt : -1;
-  }
-  const kind = t[0];
-  if (kind >= vec2Kind && kind <= vec4Kind) {
-    const scalar = t[1] as number;
-    return scalar >= f32 && scalar <= bool
-      ? 8 + (kind - vec2Kind) * 8 + (scalar - abstractInt)
-      : -1;
-  }
-  if (kind >= mat2x2Kind && kind <= mat4x4Kind) {
-    return 32 + (kind - mat2x2Kind) * 2 + (t[1] === f16 ? 1 : 0);
-  }
-  return -1;
-}
-
-const TYPE_IDS = 50;
-let conversionTable: Int32Array | undefined;
-const idToType: TypeNode[] = [];
-
-function getConversionTable(): Int32Array {
-  if (conversionTable) {
-    return conversionTable;
-  }
-  for (let s = 0; s <= 6; s++) idToType[s] = (abstractInt + s) as TypeNode;
-  for (let count = 2; count <= 4; count++) {
-    for (let s = f32; s <= bool; s++) {
-      const v = vecOf(count as 2 | 3 | 4, s as ScalarTypeNode);
-      idToType[typeId(v)] = v;
-    }
-  }
-  for (let c = 2; c <= 4; c++) {
-    for (let r = 2; r <= 4; r++) {
-      for (const s of [f32, f16] as const) {
-        const m = matOf(c as 2 | 3 | 4, r as 2 | 3 | 4, s);
-        idToType[typeId(m)] = m;
-      }
-    }
-  }
-  const table = new Int32Array(TYPE_IDS * TYPE_IDS * 2).fill(NO_CONVERSION);
-  for (let a = 0; a < TYPE_IDS; a++) {
-    const src = idToType[a];
-    if (src === undefined) continue;
-    for (let b = 0; b < TYPE_IDS; b++) {
-      const dest = idToType[b];
-      if (dest === undefined) continue;
-      const auto = autoConversion(src, dest);
-      table[(a * TYPE_IDS + b) * 2] = auto;
-      table[(a * TYPE_IDS + b) * 2 + 1] =
-        auto !== NO_CONVERSION ? auto : implicitConversion(src, dest, false);
-    }
-  }
-  conversionTable = table;
-  return table;
-}
-
-/**
- * The packed conversion from `src` to `dest`, or `NO_CONVERSION`.
- * `srcImplicitPtr` says whether `src` is a pointer that reads as its pointee (an implicit
- * pointer). That's a property of the expression, not of its type, so it's passed separately.
+ * The packed conversion (`rank * 8 + action`) from `src` to `dest`, or `NO_CONVERSION`.
+ * `allowImplicit` also allows the conversions TypeGPU inserts that WGSL doesn't have (scalar
+ * casts, taking a reference, reading an implicit pointer).
  */
 export function conversion(
   src: TypeNode,
@@ -378,13 +316,6 @@ export function conversion(
   allowImplicit: boolean,
   srcImplicitPtr = false,
 ): number {
-  const a = typeId(src);
-  if (a >= 0) {
-    const b = typeId(dest);
-    if (b >= 0) {
-      return getConversionTable()[(a * TYPE_IDS + b) * 2 + (allowImplicit ? 1 : 0)] as number;
-    }
-  }
   const auto = autoConversion(src, dest);
   if (auto !== NO_CONVERSION || !allowImplicit) {
     return auto;
@@ -392,23 +323,25 @@ export function conversion(
   return implicitConversion(src, dest, srcImplicitPtr);
 }
 
-/** Uncached conversion, used to check the table and to measure it. */
-export function conversionUncached(
-  src: TypeNode,
-  dest: TypeNode,
-  allowImplicit: boolean,
-  srcImplicitPtr = false,
-): number {
-  const auto = autoConversion(src, dest);
-  if (auto !== NO_CONVERSION || !allowImplicit) {
-    return auto;
+/**
+ * The loose rule of the old generator: arrays, pointers, atomics and textures of the same kind
+ * convert into each other with rank 0, whatever their parameters. WGSL doesn't allow that. Three
+ * places depend on it: `arrayLength`'s signature (a pointer in another address space), pointer
+ * parameters given a pointer in another address space, and nested comptime arrays with no common
+ * element type. Use it as a fallback where `conversion` says no, until those places are fixed.
+ */
+export function legacyTagCompatible(src: TypeNode, dest: TypeNode): boolean {
+  if (typeof src !== 'object' || typeof dest !== 'object' || src[0] !== dest[0]) {
+    return false;
   }
-  return implicitConversion(src, dest, srcImplicitPtr);
+  const kind = src[0];
+  return (
+    kind === arrayKind ||
+    kind === ptrKind ||
+    kind === atomicKind ||
+    (kind >= texture1dKind && kind <= textureStorage3dKind)
+  );
 }
-
-// #endregion
-
-// #region Best conversion and unification
 
 export interface BestConversion {
   /** Index of the winning candidate. */
@@ -417,11 +350,40 @@ export interface BestConversion {
   readonly targetType: TypeNode;
   /** One packed conversion per operand (see `actionOf`). */
   readonly conversions: readonly number[];
+  /** Whether any operand needs a cast the user didn't write. */
   readonly hasImplicitConversions: boolean;
 }
 
-/** Like `bestConversion`, over candidates that are already unique, in one mode. */
-export function findBest(
+const isPtrBit = (mask: number, i: number) => ((mask >>> i) & 1) === 1;
+
+function conversionsTo(
+  types: readonly TypeNode[],
+  candidate: TypeNode,
+  candidateIndex: number,
+  allowImplicit: boolean,
+  implicitPtrMask: number,
+): BestConversion {
+  const conversions: number[] = [];
+  let hasImplicitConversions = false;
+  let targetType = candidate;
+  for (let i = 0; i < types.length; i++) {
+    const conv = conversion(
+      types[i] as TypeNode,
+      candidate,
+      allowImplicit,
+      isPtrBit(implicitPtrMask, i),
+    );
+    conversions.push(conv);
+    const action = conv & 7;
+    if (action === ACTION_CAST) hasImplicitConversions = true;
+    if (action === ACTION_CAST || action === ACTION_ABSTRACT_CAST) {
+      targetType = castTarget(candidate);
+    }
+  }
+  return { candidateIndex, targetType, conversions, hasImplicitConversions };
+}
+
+function findBest(
   types: readonly TypeNode[],
   candidates: readonly TypeNode[],
   allowImplicit: boolean,
@@ -429,62 +391,46 @@ export function findBest(
 ): BestConversion | undefined {
   let bestSum = Number.POSITIVE_INFINITY;
   let bestIndex = -1;
-  let bestDest: TypeNode = 0 as TypeNode;
 
   for (let c = 0; c < candidates.length; c++) {
     const candidate = candidates[c] as TypeNode;
-    let dest = candidate;
     let sum = 0;
     for (let i = 0; i < types.length; i++) {
       const conv = conversion(
         types[i] as TypeNode,
         candidate,
         allowImplicit,
-        ((implicitPtrMask >>> i) & 1) === 1,
+        isPtrBit(implicitPtrMask, i),
       );
       if (conv === NO_CONVERSION) {
         sum = Number.POSITIVE_INFINITY;
         break;
       }
       sum += conv >>> 3;
-      const action = conv & 7;
-      if (action === ACTION_CAST || action === ACTION_ABSTRACT_CAST) {
-        dest = castTarget(candidate);
-      }
     }
     // Ties keep the earlier candidate, so callers order their candidates by preference
     if (sum < bestSum) {
       bestSum = sum;
       bestIndex = c;
-      bestDest = dest;
     }
   }
 
-  if (bestIndex < 0) {
-    return undefined;
-  }
-
-  const candidate = candidates[bestIndex] as TypeNode;
-  const conversions: number[] = [];
-  let hasImplicitConversions = false;
-  for (let i = 0; i < types.length; i++) {
-    const conv = conversion(
-      types[i] as TypeNode,
-      candidate,
-      allowImplicit,
-      ((implicitPtrMask >>> i) & 1) === 1,
-    );
-    conversions.push(conv);
-    if ((conv & 7) === ACTION_CAST) hasImplicitConversions = true;
-  }
-  return { candidateIndex: bestIndex, targetType: bestDest, conversions, hasImplicitConversions };
+  return bestIndex < 0
+    ? undefined
+    : conversionsTo(
+        types,
+        candidates[bestIndex] as TypeNode,
+        bestIndex,
+        allowImplicit,
+        implicitPtrMask,
+      );
 }
 
 function uniqueTypes(types: readonly TypeNode[]): TypeNode[] {
   const unique: TypeNode[] = [];
   outer: for (const t of types) {
     for (const u of unique) {
-      if (typesEqual(t, u)) continue outer;
+      if (t === u || typesEqual(t, u)) continue outer;
     }
     unique.push(t);
   }
@@ -492,9 +438,24 @@ function uniqueTypes(types: readonly TypeNode[]): TypeNode[] {
 }
 
 /**
- * Picks the type that `types` convert to with the lowest total rank, among `candidates` (or
- * the types themselves), first without implicit conversions, then with them.
- * Bit `i` of `implicitPtrMask` marks operand `i` as an implicit pointer.
+ * How every operand converts to one `target`, first without implicit conversions, then with
+ * them. Bit `i` of `implicitPtrMask` marks operand `i` as an implicit pointer.
+ */
+export function convertTo(
+  types: readonly TypeNode[],
+  target: TypeNode,
+  implicitPtrMask = 0,
+): BestConversion | undefined {
+  for (const allowImplicit of [false, true]) {
+    const result = conversionsTo(types, target, 0, allowImplicit, implicitPtrMask);
+    if (!result.conversions.includes(NO_CONVERSION)) return result;
+  }
+  return undefined;
+}
+
+/**
+ * The type `types` convert to with the lowest total rank, among `candidates` (or the types
+ * themselves), first without implicit conversions, then with them. Earlier candidates win ties.
  */
 export function bestConversion(
   types: readonly TypeNode[],
@@ -509,9 +470,13 @@ export function bestConversion(
   );
 }
 
+// #endregion
+
+// #region Unification
+
 /**
- * Unifies operand types. Vectors and matrices keep their own type, every other operand
- * takes the common type. Mirrors `unify` in `conversion.ts`.
+ * The types operands take to meet: vectors and matrices keep their own type, every other operand
+ * takes the best common type (implicit conversions allowed). `undefined` if there is none.
  */
 export function unify(
   types: readonly TypeNode[],
@@ -519,7 +484,7 @@ export function unify(
 ): TypeNode[] | undefined {
   const best = bestConversion(types, restrictTo);
   if (!best) return undefined;
-  return types.map((t) => (isVector(t) || isMatrix(t) ? t : best.targetType));
+  return types.map((t) => (isComposite(t) ? t : best.targetType));
 }
 
 /** Like `unify`, without implicit conversions. */
@@ -529,18 +494,35 @@ export function unifyStrict(
 ): TypeNode[] | undefined {
   const best = findBest(types, uniqueTypes(restrictTo ?? types), false, 0);
   if (!best) return undefined;
-  return types.map((t) => (isVector(t) || isMatrix(t) ? t : best.targetType));
+  return types.map((t) => (isComposite(t) ? t : best.targetType));
 }
 
-/** abstractFloat becomes f32 and abstractInt becomes i32, everything else stays. */
+/**
+ * The concrete type an abstract value takes when nothing else decides (WGSL's concretization):
+ * abstractInt becomes i32, abstractFloat f32, also inside vectors, matrices and arrays.
+ */
 export function concretize(t: TypeNode): TypeNode {
-  return t === abstractFloat ? f32 : t === abstractInt ? i32 : t;
+  if (typeof t === 'number') {
+    return t === abstractFloat ? f32 : t === abstractInt ? i32 : t;
+  }
+  if (isComposite(t)) {
+    const c = (t as VectorTypeNode)[1];
+    return c === abstractInt || c === abstractFloat
+      ? withComponent(t as VectorTypeNode, c === abstractInt ? i32 : f32)
+      : t;
+  }
+  if (t[0] === arrayKind) {
+    const element = concretize(t[1]);
+    return element === t[1] ? t : [arrayKind, element, t[2]];
+  }
+  return t;
 }
 
 // #endregion
 
-// #region Operators and std signatures
+// #region Operators
 
+/** The types arguments convert to, and the result type. */
 export interface Signature {
   readonly argTypes: readonly TypeNode[];
   readonly returnType: TypeNode;
@@ -548,19 +530,21 @@ export interface Signature {
 
 export class SignatureError extends Error {}
 
-const anyFloatPrimitive: readonly TypeNode[] = [f32, f16, abstractFloat];
+/** The common component of two components, without implicit conversions. */
+function commonComponent(a: TypeNode, b: TypeNode): Component | undefined {
+  if (a === b) return a as Component;
+  return findBest([a, b], [a, b], false, 0)?.targetType as Component | undefined;
+}
 
-interface BinaryOptions {
-  readonly matVecProduct?: boolean;
+interface ArithmeticOptions {
+  /** `*`: matrix times vector, vector times matrix and matrix times matrix. */
+  readonly products?: boolean;
   readonly noMat?: boolean;
+  /** Candidates for two scalar operands. */
   readonly restrict?: readonly TypeNode[];
 }
 
-function isComposite(t: TypeNode): boolean {
-  return typeof t === 'object' && t[0] >= vec2Kind && t[0] <= mat4x4Kind;
-}
-
-function binarySignature(lhs: TypeNode, rhs: TypeNode, opts: BinaryOptions): Signature {
+function arithmetic(lhs: TypeNode, rhs: TypeNode, opts: ArithmeticOptions): Signature {
   if (opts.noMat && (isMatrix(lhs) || isMatrix(rhs))) {
     throw new SignatureError('matrices not supported');
   }
@@ -574,48 +558,90 @@ function binarySignature(lhs: TypeNode, rhs: TypeNode, opts: BinaryOptions): Sig
   }
 
   if (lhsC && rhsC) {
-    if (opts.matVecProduct && isVector(lhs) !== isVector(rhs)) {
-      return { argTypes: [lhs, rhs], returnType: isVector(lhs) ? lhs : rhs };
+    if (opts.products && (isMatrix(lhs) || isMatrix(rhs))) {
+      return product(
+        lhs as VectorTypeNode | MatrixTypeNode,
+        rhs as VectorTypeNode | MatrixTypeNode,
+      );
     }
-    if (!typesEqual(lhs, rhs)) throw new SignatureError('operands must have the same type');
-    return { argTypes: [lhs, rhs], returnType: lhs };
+    const l = lhs as VectorTypeNode | MatrixTypeNode;
+    const r = rhs as VectorTypeNode | MatrixTypeNode;
+    const component = l[0] === r[0] ? commonComponent(l[1], r[1]) : undefined;
+    if (component === undefined) throw new SignatureError('operands must have the same type');
+    const t = withComponent(l, component);
+    return { argTypes: [t, t], returnType: t };
   }
 
+  // A scalar meets a vector or matrix
   const scalar = lhsC ? rhs : lhs;
-  const composite = lhsC ? lhs : rhs;
-  const unified = unify([scalar], [primitiveOf(composite)]);
+  let composite = (lhsC ? lhs : rhs) as VectorTypeNode;
+  if (isAbstract(composite)) {
+    const common = bestConversion([scalar, composite[1]], undefined)?.targetType;
+    if (common === undefined || !isScalar(common)) {
+      throw new SignatureError('scalar not convertible to the component type');
+    }
+    composite = withComponent(composite, common) as VectorTypeNode;
+  }
+  const unified = unify([scalar], [composite[1]]);
   if (!unified) throw new SignatureError('scalar not convertible to the component type');
+  const s = unified[0] as TypeNode;
+  return { argTypes: lhsC ? [composite, s] : [s, composite], returnType: composite };
+}
+
+/**
+ * `matCxR * vecC` is `vecR`, `vecR * matCxR` is `vecC`, `matKxR * matCxK` is `matCxR`, with one
+ * component type.
+ */
+function product(
+  lhs: VectorTypeNode | MatrixTypeNode,
+  rhs: VectorTypeNode | MatrixTypeNode,
+): Signature {
+  const component = commonComponent(lhs[1], rhs[1]);
+  if (component === undefined || !isFloatScalar(component)) {
+    throw new SignatureError('operands must have the same float component type');
+  }
+  const c = component as MatrixTypeNode[1];
+  let result: TypeNode;
+  if (isMatrix(lhs) && isMatrix(rhs)) {
+    if (matrixColumns(lhs) !== matrixRows(rhs)) throw new SignatureError('dimension mismatch');
+    result = matOf(matrixColumns(rhs), matrixRows(lhs), c);
+  } else if (isMatrix(lhs)) {
+    if (matrixColumns(lhs) !== componentCount(rhs as VectorTypeNode)) {
+      throw new SignatureError('dimension mismatch');
+    }
+    result = vecOf(matrixRows(lhs), c);
+  } else {
+    const m = rhs as MatrixTypeNode;
+    if (matrixRows(m) !== componentCount(lhs as VectorTypeNode)) {
+      throw new SignatureError('dimension mismatch');
+    }
+    result = vecOf(matrixColumns(m), c);
+  }
   return {
-    argTypes: lhsC ? [lhs, unified[0] as TypeNode] : [unified[0] as TypeNode, rhs],
-    returnType: composite,
+    argTypes: [withComponent(lhs, c), withComponent(rhs, c)],
+    returnType: result,
   };
 }
 
-const arithmeticOptions: BinaryOptions = {};
-const mulOptions: BinaryOptions = { matVecProduct: true };
-const divOptions: BinaryOptions = { noMat: true, restrict: anyFloatPrimitive };
+const anyFloatPrimitive: readonly TypeNode[] = [f32, f16, abstractFloat];
+const addOptions: ArithmeticOptions = {};
+const mulOptions: ArithmeticOptions = { products: true };
+const divOptions: ArithmeticOptions = { noMat: true, restrict: anyFloatPrimitive };
+const remOptions: ArithmeticOptions = { noMat: true };
 
-/** `+` and `-` (and `std.add`, `std.sub`). */
+/** `std.add` and `std.sub`: WGSL `+` and `-`. */
 export function addSignature(lhs: TypeNode, rhs: TypeNode): Signature {
-  return binarySignature(lhs, rhs, arithmeticOptions);
+  return arithmetic(lhs, rhs, addOptions);
 }
 
-/** `*` and `std.mul`. */
+/** `std.mul`: WGSL `*`, products of matrices and vectors included. */
 export function mulSignature(lhs: TypeNode, rhs: TypeNode): Signature {
-  return binarySignature(lhs, rhs, mulOptions);
+  return arithmetic(lhs, rhs, mulOptions);
 }
 
-/** `/`, `%`, `std.div` and `std.mod`. */
+/** `std.div` and `std.mod`, and JS `/`: two scalars divide as floats (TypeGPU rule). */
 export function divSignature(lhs: TypeNode, rhs: TypeNode): Signature {
-  return binarySignature(lhs, rhs, divOptions);
-}
-
-/** Unary `-` and `std.neg`. */
-export function negSignature(arg: TypeNode): Signature {
-  if (primitiveOf(arg) === u32) {
-    throw new SignatureError('unary - cannot be applied to unsigned integers');
-  }
-  return { argTypes: [arg], returnType: arg };
+  return arithmetic(lhs, rhs, divOptions);
 }
 
 const intVecs: readonly TypeNode[] = [
@@ -627,63 +653,124 @@ const intVecs: readonly TypeNode[] = [
   vecOf(4, u32),
 ];
 
-/** `std.bitShiftLeft` and `std.bitShiftRight`. */
+/** `std.bitShiftLeft` and `std.bitShiftRight`: an integer vector, and a u32 count or vector. */
 export function bitShiftSignature(lhs: TypeNode, rhs: TypeNode): Signature {
   const lhsUnified = unify([lhs], intVecs)?.[0];
   if (!lhsUnified || !isVector(lhsUnified)) {
     throw new SignatureError('expected an integer vector');
   }
-  const vecU = vecOf(componentCount(lhsUnified), u32);
-  const rhsUnified = unify([rhs], [u32, vecU])?.[0];
+  const rhsUnified = unify([rhs], [u32, vecOf(componentCount(lhsUnified), u32)])?.[0];
   if (!rhsUnified) throw new SignatureError('expected u32 or an unsigned vector');
   return { argTypes: [lhsUnified, rhsUnified], returnType: lhsUnified };
 }
 
-/** The right-hand side target of `<<` and `>>` operators, given the left-hand side. */
-export function shiftAmountType(lhs: TypeNode): TypeNode {
-  return isVector(lhs) ? vecOf(componentCount(lhs), u32) : u32;
+export type UnaryOperator = '-' | '!' | '~' | '*';
+
+/** A WGSL unary operator (`&` is `pointerTo`, since the address space isn't part of a value). */
+export function unarySignature(op: UnaryOperator, operand: TypeNode): Signature {
+  if (op === '*') {
+    if (!isPtr(operand)) throw new SignatureError('only pointers can be dereferenced');
+    return { argTypes: [operand], returnType: operand[2] };
+  }
+  const c = componentOf(operand);
+  const valid =
+    c !== undefined &&
+    (op === '!'
+      ? c === bool
+      : op === '~'
+        ? isIntegerScalar(c) && !isMatrix(operand)
+        : c !== bool && c !== u32);
+  if (!valid) throw new SignatureError(`unary ${op} cannot be applied to this type`);
+  return { argTypes: [operand], returnType: operand };
 }
 
-/** Result type of an operator applied to already converted operands. */
-export function operatorResultType(op: string, lhs: TypeNode, rhs?: TypeNode): TypeNode {
-  if (rhs === undefined) {
-    return op === '!' ? bool : lhs;
-  }
+export type BinaryOperator =
+  | '+'
+  | '-'
+  | '*'
+  | '/'
+  | '%'
+  | '<<'
+  | '>>'
+  | '&'
+  | '|'
+  | '^'
+  | '=='
+  | '!='
+  | '<'
+  | '<='
+  | '>'
+  | '>='
+  | '&&'
+  | '||';
+
+/**
+ * A WGSL binary operator, with WGSL's rules: integer `/` and `%` stay integer, comparisons give
+ * `bool` or `vecN<bool>`. JS operators with other meanings (`/` on integers) map to other
+ * signatures in the generator, e.g. `divSignature`.
+ */
+export function binarySignature(op: BinaryOperator, lhs: TypeNode, rhs: TypeNode): Signature {
   switch (op) {
-    case '===':
-    case '!==':
-    case '==':
-    case '!=':
-    case '<':
-    case '<=':
-    case '>':
-    case '>=':
+    case '+':
+    case '-':
+      return arithmetic(lhs, rhs, addOptions);
+    case '*':
+      return arithmetic(lhs, rhs, mulOptions);
+    case '/':
+    case '%': {
+      const sig = arithmetic(lhs, rhs, remOptions);
+      if (componentOf(sig.returnType) === bool) throw new SignatureError('expected numbers');
+      return sig;
+    }
+    case '<<':
+    case '>>': {
+      const l = concretize(lhs);
+      const lc = componentOf(l);
+      if (lc !== i32 && lc !== u32) throw new SignatureError('expected an integer');
+      const amount = isVector(l) ? vecOf(componentCount(l), u32) : u32;
+      if (conversion(rhs, amount, false) === NO_CONVERSION) {
+        throw new SignatureError('expected an unsigned shift amount of the same shape');
+      }
+      return { argTypes: [l, amount], returnType: l };
+    }
     case '&&':
     case '||':
-      return bool;
-    case '=':
-      return rhs;
-    default:
-      return lhs;
+      if (lhs !== bool || rhs !== bool) throw new SignatureError('expected bool operands');
+      return { argTypes: [bool, bool], returnType: bool };
   }
+  // Bitwise operators and comparisons take two operands of one type
+  if (isComposite(lhs) !== isComposite(rhs) || isMatrix(lhs) || isMatrix(rhs)) {
+    throw new SignatureError('operands must have the same type');
+  }
+  const sig = arithmetic(lhs, rhs, remOptions);
+  const t = sig.argTypes[0] as TypeNode;
+  const c = componentOf(t);
+  if (op === '&' || op === '|' || op === '^') {
+    if (c !== bool && !isIntegerScalar(c as TypeNode)) {
+      throw new SignatureError('expected integers or booleans');
+    }
+    return sig;
+  }
+  if (c === bool && op !== '==' && op !== '!=') {
+    throw new SignatureError('booleans can only be compared for equality');
+  }
+  return {
+    argTypes: sig.argTypes,
+    returnType: isVector(t) ? vecOf(componentCount(t), bool) : bool,
+  };
 }
 
-/** Comparisons take numeric scalars, equality also takes booleans. */
-export function comparisonOperandsValid(lhs: TypeNode, rhs: TypeNode, equality: boolean): boolean {
-  return (
-    (isNumericScalar(lhs) && isNumericScalar(rhs)) || (equality && lhs === bool && rhs === bool)
-  );
-}
+// #endregion
 
-export function unaryIdentitySignature(arg: TypeNode): Signature {
-  return { argTypes: [arg], returnType: arg };
-}
+// #region Standard library signature families
 
+/** Every argument takes the common type, which is also the result (`std.max`, `std.min`). */
 export function variadicUnifySignature(args: readonly TypeNode[]): Signature {
   const unified = unify(args) ?? args;
   return { argTypes: unified, returnType: unified[0] as TypeNode };
 }
 
+/** Like `variadicUnifySignature`, with the common type taken from `restrict`. */
 export function unifyRestrictedSignature(
   args: readonly TypeNode[],
   restrict: readonly TypeNode[],
@@ -694,11 +781,8 @@ export function unifyRestrictedSignature(
 }
 
 /** `length` and `distance`: float arguments, a scalar result of the same precision. */
-export function floatReductionSignature(
-  args: readonly TypeNode[],
-  restrict: readonly TypeNode[],
-): Signature {
-  const unified = unify(args, restrict);
+export function floatReductionSignature(args: readonly TypeNode[]): Signature {
+  const unified = unify(args, anyFloat);
   if (!unified) throw new SignatureError('no matching overload');
   return {
     argTypes: unified,
@@ -706,26 +790,9 @@ export function floatReductionSignature(
   };
 }
 
-export function dotSignature(args: readonly TypeNode[]): Signature {
-  return { argTypes: args, returnType: primitiveOf(args[0] as TypeNode) };
-}
-
-/** `mix`: a vector blend may take a scalar factor of the vector's component type. */
-export function mixSignature(args: readonly TypeNode[]): Signature {
-  const [e1, e2, e3] = args as [TypeNode, TypeNode, TypeNode];
-  if (isVector(e1) && !isVector(e3)) {
-    const factor = unify([e3], [e1[1] as TypeNode]);
-    if (!factor) throw new SignatureError('no matching overload');
-    return { argTypes: [e1, e2, factor[0] as TypeNode], returnType: e1 };
-  }
-  return unifyRestrictedSignature(args, anyFloat);
-}
-
-/** Candidate sets used by the std signatures, built from the canonical nodes. */
+/** Float scalars and vectors, as the std candidate set. */
 export const anyFloat: readonly TypeNode[] = [
-  f32,
-  f16,
-  abstractFloat,
+  ...anyFloatPrimitive,
   vecOf(2, f32),
   vecOf(3, f32),
   vecOf(4, f32),
@@ -733,47 +800,75 @@ export const anyFloat: readonly TypeNode[] = [
   vecOf(3, f16),
   vecOf(4, f16),
 ];
+/** Float vectors. */
 export const anyFloatVec: readonly TypeNode[] = anyFloat.slice(3);
+/** i32, u32 and their vectors. */
 export const anyConcreteInteger: readonly TypeNode[] = [i32, u32, ...intVecs];
 
+// #endregion
+
+// #region Constructors
+
 /**
- * Argument targets of a scalar, vector or matrix constructor call. Mirrors the schemas'
- * `argTypes`: scalar casts keep their argument, vector (and, for matrices, matrix) arguments are
- * passed through, and scalars convert to the component type.
+ * A value constructor or conversion call `target(...args)`, following the WGSL overloads (zero
+ * value, splat, component-wise, from columns, member-wise, element-wise, same-shape conversion).
+ * Scalar casts keep their argument type, vectors among vector or matrix arguments keep theirs,
+ * scalars convert to the component type.
  */
-export function constructorArgTypes(target: TypeNode, args: readonly TypeNode[]): TypeNode[] {
-  if (typeof target === 'number') {
-    // Scalar casts take their argument as is, e.g. `u32(1.5)` or `f32(x)`
-    return args.slice();
+export function constructorSignature(target: TypeNode, args: readonly TypeNode[]): Signature {
+  const returnType = target;
+  if (isScalar(target)) {
+    if (args.length > 1) throw new SignatureError('a scalar takes at most one argument');
+    return { argTypes: args.slice(), returnType };
+  }
+  if (isStruct(target)) {
+    const members = target[2];
+    if (args.length !== 0 && args.length !== members.length) {
+      throw new SignatureError(`expected ${members.length} arguments`);
+    }
+    return { argTypes: args.length === 0 ? [] : members.map((m) => m[1]), returnType };
+  }
+  if (isArray(target)) {
+    const count = target[2];
+    if (args.length !== 0 && args.length !== count) {
+      throw new SignatureError('the arguments must match the element count');
+    }
+    return { argTypes: args.map(() => target[1]), returnType };
+  }
+  if (!isComposite(target) || !constructorArityValid(target, args)) {
+    throw new SignatureError('no matching constructor overload');
   }
   const scalar = primitiveOf(target);
   const matrix = isMatrix(target);
-  return args.map((arg) => (isVector(arg) || (matrix && isMatrix(arg)) ? arg : scalar));
+  return {
+    argTypes: args.map((arg) => (isVector(arg) || (matrix && isMatrix(arg)) ? arg : scalar)),
+    returnType,
+  };
 }
 
-/**
- * Whether the components of `args` add up to a valid `target` constructor call, following
- * the WGSL overloads (zero value, splat, component-wise, or a same-shape conversion).
- */
-export function constructorArityValid(target: TypeNode, args: readonly TypeNode[]): boolean {
+function constructorArityValid(target: TypeNode, args: readonly TypeNode[]): boolean {
   if (args.length === 0) return true;
-  const expected = isVector(target)
-    ? componentCount(target)
-    : isMatrix(target)
-      ? matrixColumns(target) * matrixRows(target)
-      : 1;
+  const arg = args[0] as TypeNode;
+  if (isMatrix(target)) {
+    const columns = matrixColumns(target);
+    const rows = matrixRows(target);
+    if (args.length === 1) return isMatrix(arg) && arg[0] === target[0];
+    // Every component, or every column
+    return args.length === columns * rows
+      ? args.every(isScalar)
+      : args.length === columns && args.every((a) => isVector(a) && componentCount(a) === rows);
+  }
+  const expected = componentCount(target as VectorTypeNode);
   if (args.length === 1) {
-    const arg = args[0] as TypeNode;
-    if (isMatrix(target)) return isMatrix(arg) && arg[0] === target[0];
     return isScalar(arg) || (isVector(arg) && componentCount(arg) === expected);
   }
   let total = 0;
-  for (const arg of args) {
-    if (isScalar(arg)) total += 1;
-    else if (isVector(arg)) total += componentCount(arg);
+  for (const a of args) {
+    if (isScalar(a)) total += 1;
+    else if (isVector(a)) total += componentCount(a);
     else return false;
   }
-  return total === expected || (isMatrix(target) && args.length === matrixColumns(target));
+  return total === expected;
 }
 
 // #endregion
@@ -782,24 +877,19 @@ export function constructorArityValid(target: TypeNode, args: readonly TypeNode[
 
 const SWIZZLE_RE = /^[xyzw]{1,4}$|^[rgba]{1,4}$/;
 
+/** Whether `prop` is a swizzle (`xyzw` or `rgba`, one to four components, not mixed). */
 export function isValidSwizzle(prop: string): boolean {
   return SWIZZLE_RE.test(prop);
 }
 
-/** The type of `vector.<swizzle>` with `length` components. */
+/** The type of `vector.<swizzle>` with `length` components: the component or a shared vector. */
 export function swizzleType(vector: VectorTypeNode, length: number): TypeNode {
-  const scalar = vector[1] as ScalarTypeNode;
-  return length === 1 ? scalar : vecOf(length as 2 | 3 | 4, scalar);
+  return length === 1 ? vector[1] : vecOf(length as Dim, vector[1]);
 }
 
-/** The type of `vector[i]` with a runtime index. */
-export function vectorElementType(vector: VectorTypeNode): TypeNode {
-  return vector[1] as TypeNode;
-}
-
-/** The type of `matrix.columns[i]`. */
-export function matrixColumnType(matrix: MatrixTypeNode): TypeNode {
-  return vecOf(matrixRows(matrix), matrix[1] as ScalarTypeNode);
+/** The type of `matrix[i]` and `matrix.columns[i]`: a column vector. */
+export function matrixColumnType(matrix: MatrixTypeNode): VectorTypeNode {
+  return vecOf(matrixRows(matrix), matrix[1]);
 }
 
 /** The struct behind a struct or intrinsic struct node, otherwise `undefined`. */
@@ -820,118 +910,46 @@ export function memberType(struct: StructTypeNode, name: string): TypeNode | und
   return undefined;
 }
 
-/** Strips one level of pointer (references read as their pointee). */
-export function derefType(t: TypeNode): TypeNode {
-  return isPtr(t) ? t[2] : t;
-}
-
-/** The type of `target[index]`, or `undefined` if `target` can't be indexed at runtime. */
+/**
+ * The type of `target[index]` for an array, vector or matrix, or a pointer to one (indexing
+ * reads through it). `undefined` if `target` can't be indexed.
+ */
 export function indexType(target: TypeNode): TypeNode | undefined {
   const t = derefType(target);
   if (typeof t === 'number') return undefined;
   const kind = t[0];
   if (kind === arrayKind) return t[1];
   if (kind >= vec2Kind && kind <= vec4Kind) return t[1] as TypeNode;
+  if (kind >= mat2x2Kind && kind <= mat4x4Kind) return matrixColumnType(t as MatrixTypeNode);
   return undefined;
 }
 
-/** `array.length`: u32 at runtime for runtime-sized arrays, otherwise a comptime abstractInt. */
+/**
+ * The type of `array.length`: u32 at runtime for runtime-sized arrays, the override's type for
+ * override-sized ones, otherwise a comptime abstractInt.
+ */
 export function arrayLengthType(array: ArrayTypeNode): TypeNode {
-  return array[2] === 0 ? u32 : abstractInt;
-}
-
-/** The pointer type of `&value` for a value that lives in `space`. */
-export function pointerTo(inner: TypeNode, space: AddressSpace, access: AccessMode): PtrTypeNode {
-  return [ptrKind, space, inner, access];
+  const count = array[2];
+  return typeof count === 'object' ? count[1] : count === 0 ? u32 : abstractInt;
 }
 
 // #endregion
 
-// #region Layout
+// #region Pointers
 
-/** Alignment in bytes, per the WGSL spec (`AlignOf`). */
-export function alignOf(t: TypeNode): number {
-  if (typeof t === 'number') {
-    return t === f16 ? 2 : 4;
-  }
-  const kind = t[0];
-  if (kind >= vec2Kind && kind <= vec4Kind) {
-    const s = alignOf(t[1] as TypeNode);
-    return kind === vec2Kind ? 2 * s : 4 * s;
-  }
-  if (kind >= mat2x2Kind && kind <= mat4x4Kind) {
-    return alignOf(vecOf(matrixRows(t as MatrixTypeNode), t[1] as ScalarTypeNode));
-  }
-  if (kind === arrayKind) return alignOf(t[1]);
-  if (kind === atomicKind) return 4;
-  if (kind === bufferKind) return 1;
-  if (kind === intrinsicTypeKind) return alignOf(t[1]);
-  if (kind === structKind) {
-    let align = 1;
-    for (const [, type, attributes] of t[2]) {
-      let memberAlign = alignOf(type);
-      for (const attr of attributes) {
-        if (typeof attr === 'object' && attr[0] === alignKind) memberAlign = attr[1];
-      }
-      if (memberAlign > align) align = memberAlign;
-    }
-    return align;
-  }
-  throw new Error(`No alignment for type node ${JSON.stringify(t)}`);
+/** The pointee of a pointer, the type itself otherwise. */
+export function derefType(t: TypeNode): TypeNode {
+  return isPtr(t) ? t[2] : t;
 }
 
-/** Size in bytes, per the WGSL spec (`SizeOf`). Runtime-sized arrays have a size of `NaN`. */
-export function sizeOf(t: TypeNode): number {
-  if (typeof t === 'number') {
-    return t === f16 ? 2 : 4;
-  }
-  const kind = t[0];
-  if (kind >= vec2Kind && kind <= vec4Kind) {
-    return componentCount(t as VectorTypeNode) * sizeOf(t[1] as TypeNode);
-  }
-  if (kind >= mat2x2Kind && kind <= mat4x4Kind) {
-    const column = vecOf(matrixRows(t as MatrixTypeNode), t[1] as ScalarTypeNode);
-    return matrixColumns(t as MatrixTypeNode) * roundUp(sizeOf(column), alignOf(column));
-  }
-  if (kind === arrayKind) {
-    const element = t[1];
-    const count = t[2];
-    return count === 0 ? Number.NaN : count * roundUp(sizeOf(element), alignOf(element));
-  }
-  if (kind === atomicKind) return 4;
-  if (kind === bufferKind) return t[1] === 0 ? Number.NaN : t[1];
-  if (kind === intrinsicTypeKind) return sizeOf(t[1]);
-  if (kind === structKind) {
-    let offset = 0;
-    let align = 1;
-    for (const [, type, attributes] of t[2]) {
-      let memberAlign = alignOf(type);
-      let memberSize = sizeOf(type);
-      for (const attr of attributes) {
-        if (typeof attr !== 'object') continue;
-        if (attr[0] === alignKind) memberAlign = attr[1];
-        else if (attr[0] === sizeKind) memberSize = attr[1];
-      }
-      offset = roundUp(offset, memberAlign) + memberSize;
-      if (memberAlign > align) align = memberAlign;
-    }
-    return roundUp(offset, align);
-  }
-  throw new Error(`No size for type node ${JSON.stringify(t)}`);
+/** The type of `&value` for a value of type `inner` that lives in `space`. */
+export function pointerTo(inner: TypeNode, space: AddressSpace, access: AccessMode): PtrTypeNode {
+  return [ptrKind, space, inner, access];
 }
 
-/** Byte size for buffer views, 0 for runtime-sized types and types without a layout. */
-function byteSize(t: TypeNode): number {
-  try {
-    const size = sizeOf(t);
-    return Number.isNaN(size) ? 0 : size;
-  } catch {
-    return 0;
-  }
-}
-
-function roundUp(value: number, modulo: number): number {
-  return Math.ceil(value / modulo) * modulo;
+/** Whether a pointer may be written through (`read_write` or `write`). */
+export function isWritablePtr(t: PtrTypeNode): boolean {
+  return t[3] !== 'read';
 }
 
 // #endregion

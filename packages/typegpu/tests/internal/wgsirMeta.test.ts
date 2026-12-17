@@ -77,6 +77,7 @@ const examples: Record<Kind, unknown> = {
   [ir.f16]: ir.f16,
   [ir.bool]: ir.bool,
   [ir.voidType]: ir.voidType,
+  [ir.unknownType]: ir.unknownType,
   [ir.vec2Kind]: [ir.vec2Kind, ir.abstractInt],
   [ir.vec3Kind]: vec3f,
   [ir.vec4Kind]: [ir.vec4Kind, ir.u32],
@@ -259,6 +260,11 @@ describe('assertValidNode', () => {
   it.each(kindExports)('accepts the example of %s', (_, kind) => {
     // rawSelf is only valid among the parts of a raw declaration
     const node = kind === ir.rawSelf ? rawFn : examples[kind as Kind];
+    if (kind === ir.unknownType) {
+      // Only exists during generation
+      expect(() => assertValidNode(node)).toThrow(/not known yet/);
+      return;
+    }
     expect(() => assertValidNode(node)).not.toThrow();
   });
 

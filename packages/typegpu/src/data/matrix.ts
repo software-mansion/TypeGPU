@@ -1,4 +1,5 @@
 import * as wgsir from '../wgsir/index.ts';
+import { matOf } from '../wgsir/typeNodes.ts';
 import { comptime } from '../core/function/comptime.ts';
 import { callableSchema } from '../core/function/createCallableSchema.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
@@ -111,11 +112,7 @@ function createMatSchema<
 
   const schema = Object.assign(construct, {
     [$internal]: {},
-    // mat2x2Kind..mat4x4Kind are contiguous, ordered by columns, then rows
-    '~wgsir': [
-      wgsir.mat2x2Kind + (options.columns - 2) * 3 + (options.rows - 2),
-      wgsir.f32,
-    ] as wgsir.MatrixTypeNode,
+    '~wgsir': matOf(options.columns, options.rows, wgsir.f32),
     type: options.type,
     primitive: f32,
     identity: identityFunctions[options.columns],
