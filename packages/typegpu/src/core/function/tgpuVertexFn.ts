@@ -1,6 +1,7 @@
 import type { AnyVertexInputBuiltin, AnyVertexOutputBuiltin, OmitBuiltins } from '../../builtin.ts';
 import type { UndecorateRecord } from '../../data/dataTypes.ts';
-import type { ResolvedSnippet } from '../../data/snippet.ts';
+import type * as ir from '../../wgsir/index.ts';
+import { varyingLocationsSlot } from '../resolve/effects.ts';
 import type { BaseData, Decorated, Interpolate, Location } from '../../data/wgslTypes.ts';
 import { getName, setName, type TgpuNamable } from '../../shared/meta.ts';
 import { $getNameForward, $internal, $resolve } from '../../shared/symbols.ts';
@@ -180,21 +181,21 @@ function createVertexFn(
       return this;
     },
 
-    [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
+    [$resolve](ctx: ResolutionCtx): ir.FnDecl | ir.RawDecl {
       assertIntegerVaryingsInterpolated(
         shell.out,
         `vertexFn (${getName(this) ?? '<unnamed>'}) output`,
       );
-      const outputWithLocation = createIoSchema(shell.out, ctx.varyingLocations).$name(
-        `${getName(this) ?? ''}_Output`,
-      );
+      const outputWithLocation = createIoSchema(shell.out, {
+        ...ctx.readSlot(varyingLocationsSlot),
+      }).$name(`${getName(this) ?? ''}_Output`);
 
       if (typeof implementation === 'string') {
         core.setExternals('out', { Out: outputWithLocation });
       }
 
       return ctx.withShaderStage('vertex', () =>
-        core.resolve(ctx, [], outputWithLocation, entryInput),
+        core.resolve(ctx, { returnType: outputWithLocation, entryInput }),
       );
     },
 
