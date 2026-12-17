@@ -5,6 +5,7 @@ import { accessIndex } from '../../src/tgsl/accessIndex.ts';
 import { accessProp } from '../../src/tgsl/accessProp.ts';
 import { originOf } from '../../src/tgsl/gen/facts.ts';
 import { isBox } from '../../src/tgsl/gen/value.ts';
+import { constructKnown } from '../../src/tgsl/gen/construct.ts';
 import { numberLiteral } from '../../src/tgsl/generationHelpers.ts';
 import * as ir from '../../src/wgsir/index.ts';
 import { matOf, vecOf } from '../../src/wgsir/typeNodes.ts';
@@ -121,6 +122,37 @@ describe('generation helpers', () => {
         expect(isBox(result)).toBe(true);
         if (isBox(result)) expect(result.value).toBe(value);
       }
+    });
+  });
+
+  describe('constructKnown', () => {
+    it('types numbers with the expected scalar type', () => {
+      expect(constructKnown(ctx, 1, ir.f32)).toStrictEqual([ir.literalKind, ir.f32, 1]);
+    });
+
+    it('constructs vectors', () => {
+      expect(constructKnown(ctx, d.vec3i(1, 2, 3))).toStrictEqual([
+        ir.constructKind,
+        vecOf(3, ir.i32),
+        [
+          [ir.literalKind, ir.abstractInt, 1],
+          [ir.literalKind, ir.abstractInt, 2],
+          [ir.literalKind, ir.abstractInt, 3],
+        ],
+      ]);
+    });
+
+    it('constructs arrays only of a known type', () => {
+      const arr = d.arrayOf(d.f32, 2);
+      expect(constructKnown(ctx, [1, 2])).toBe(undefined);
+      expect(constructKnown(ctx, [1, 2], ctx.resolveType(arr))).toStrictEqual([
+        ir.constructKind,
+        ctx.resolveType(arr),
+        [
+          [ir.literalKind, ir.f32, 1],
+          [ir.literalKind, ir.f32, 2],
+        ],
+      ]);
     });
   });
 });
