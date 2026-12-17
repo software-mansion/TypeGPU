@@ -448,6 +448,8 @@ function raw(
       result += ctx.name(node as ir.RawDecl);
     } else if (typeof part === 'object' && part[0] === ir.useKind) {
       continue;
+    } else if (ir.isAttribute(part)) {
+      result += attribute(part, ctx);
     } else if (ir.isType(part)) {
       result += type(part, ctx, node);
     } else if (ir.isExpr(part)) {
