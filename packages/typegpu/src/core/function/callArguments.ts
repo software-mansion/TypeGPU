@@ -136,9 +136,9 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
       const target = typing.concretize(chosen.argTypes[i] as ir.TypeNode);
       if (arg[0] === ir.literalKind || checkMaterialization(arg, target)) {
         converted[i] = convertNode(ctx, arg, target);
-        returnType = typing.concretize(returnType);
       }
     }
+    returnType = typing.concretize(returnType);
   }
   // A floating-point overload on integer names needs a float operand (notably for /).
   if (
@@ -172,19 +172,16 @@ function inferredFromPeer(
       peer[1] === ir.i32 &&
       (peer[2] === '<<' || peer[2] === '>>') &&
       peer[3][1] === ir.abstractInt &&
-      Number(node[2]) === (Number(node[2]) | 0)
+      !checkMaterialization(node, target)
     );
   }
   // An omitted parameter has the conversion of a supplied argument.
   if (node[0] === ir.constKind && ctx.fn?.recordedOrigin(node) === 'argument') return false;
-  if (
+  return (
     typing.isFloatScalar(target) &&
-    args.some((peer, i) => i !== index && typing.componentOf(peer[1]) === target)
-  ) {
-    checkMaterialization(node, target);
-    return true;
-  }
-  return false;
+    args.some((peer, i) => i !== index && typing.componentOf(peer[1]) === target) &&
+    !checkMaterialization(node, target)
+  );
 }
 
 /** The type an argument is matched with: an implicit pointer counts as its pointee. */
@@ -256,14 +253,10 @@ function foldOnCpu(
     ctx.popMode('normal');
   }
   if (typeof result === 'number' || typeof result === 'boolean') {
-    if (typeof result === 'number' && !Number.isFinite(result) && ctx.fn) {
-      ctx.fn.nonFinite = true;
-    }
     if (returnType === ir.f32 && promoted) {
       // Preserve an unchanged literal (1 * 0.001), or the double produced by the
       // fold (1f / 3). The suffix and literalValue both apply the final rounding.
       const value = Object.is(result, literalValue(promoted)) ? promoted[2] : result;
-      checkNumber(Number(value), ir.f32);
       return [ir.literalKind, ir.f32, value];
     }
     return [
@@ -286,13 +279,10 @@ function checkMaterialization(node: ir.ExprNode, target: ir.TypeNode): ir.Litera
   const init = node[0] === ir.constKind || node[0] === ir.globalConstKind ? node[3] : node;
   const value = init[0] === ir.literalKind ? init[2] : typing.constantInt(init);
   if (value === undefined) return;
-  if (typing.isFloatScalar(target)) checkNumber(Number(value), target);
-  if (
-    node[1] === ir.abstractInt &&
-    (target === ir.i32 || target === ir.u32) &&
-    castLiteral(value, target) !== value
-  ) {
-    return [ir.literalKind, ir.abstractInt, value];
+  if (node[1] === ir.abstractInt && (target === ir.i32 || target === ir.u32)) {
+    if (castLiteral(value, target) !== value) return [ir.literalKind, ir.abstractInt, value];
+  } else {
+    checkNumber(Number(value), target);
   }
 }
 
@@ -367,9 +357,11 @@ export function convertNode(
       `Cannot convert '${ctx.gen.describe(node, source)}' of type '${diagnosticType(src)}' to any of the target types: [${typeName(target)}]`,
     );
   }
+  if (node[0] !== ir.literalKind || typing.isFloatScalar(target)) {
+    node = checkMaterialization(node, target) ?? node;
+  }
   switch (typing.actionOf(conv)) {
     case typing.ACTION_NONE:
-      checkMaterialization(node, target);
       if (node[0] === ir.literalKind) {
         const value = typeof node[2] === 'bigint' ? Number(node[2]) : node[2];
         return [ir.literalKind, target, value];
@@ -387,9 +379,6 @@ export function convertNode(
       }
       if (DEV && warn && typing.actionOf(conv) === typing.ACTION_CAST) {
         warnConversions(ctx, [node], castTo, [source]);
-      }
-      if (node[0] !== ir.literalKind) {
-        node = checkMaterialization(node, castTo) ?? node;
       }
       if (node[0] === ir.literalKind) {
         const value = castLiteral(

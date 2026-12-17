@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 import { d, std, tgpu } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
@@ -62,7 +62,12 @@ it('D02 a named negative constant returned as u32 gives valid WGSL like the lite
     const a = -1;
     return a;
   });
+  using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const code = tgpu.resolve([wrap]);
+  expect(warn).toHaveBeenCalledWith(
+    expect.stringContaining('implicit-conversion'),
+    expect.stringContaining('from -1: abstractInt to u32 changes the value to 4294967295'),
+  );
   expectValidWgsl(code);
   expect(code).toContain('return 4294967295u;');
 });
