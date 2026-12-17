@@ -112,8 +112,12 @@ function functionTokens(code: string, externals: ExternalMap) {
   return { tokens, source };
 }
 
-function aliases(header: ReturnType<typeof readHeader>, shell: RawShell, explicit: ExternalMap) {
-  const auto: ExternalMap = Object.create(null);
+function aliases(
+  header: ReturnType<typeof readHeader>,
+  shell: RawShell,
+  explicit: ExternalMap,
+  auto: ExternalMap,
+) {
   function bind(type: RawToken[], schema: unknown) {
     let i = 0;
     while (type[i + 1]?.text === '<') {
@@ -138,7 +142,6 @@ function aliases(header: ReturnType<typeof readHeader>, shell: RawShell, explici
   }
   header.args.forEach((arg, i) => bind(arg.type, shell.argTypes[i]));
   if (header.ret) bind(header.ret.type, shell.returnType);
-  return auto;
 }
 
 /** Only move complete, leading WGSL directives. Templates can also contain arbitrary text. */
@@ -174,18 +177,82 @@ function directiveEnd(tokens: Token[], i: number, out: DirectiveNode[]): number 
   return i;
 }
 
+/** Only a function with a written parameter list needs header expansion and aliases. */
 export function rawSource(
   code: string,
   externals: ExternalMap,
   shell?: RawShell,
   language: Language = 'wgsl',
+) {
+  return rawFragment(
+    code,
+    externals,
+    language,
+    false,
+    shell && {
+      shell,
+      expand: functionTokens,
+      read: readSignature,
+    },
+  );
+}
+
+function readSignature(
+  shell: RawShell,
+  externals: ExternalMap,
+  tokens: RawToken[],
+  i: number,
+  automatic: ExternalMap,
+  reference: (list: RawToken[], index: number, compact: boolean) => RawReference | undefined,
+) {
+  const signature = readHeader(tokens, i);
+  const dependencies: Token[] = [];
+  signature.args = signature.args.filter(({ identifier, type }) => {
+    const value = externalValue((identifier as RawToken).scope ?? externals, identifier.text);
+    if (type.length || !(value instanceof RawDeclaration)) return true;
+    dependencies.push(identifier);
+    return false;
+  });
+
+  aliases(signature, shell, externals, automatic);
+  function compact(list: RawToken[]): Parts {
+    if (list[0]?.text === '@' && enumAttributes.includes(list[1]?.text ?? '')) {
+      return list.map((t) => t.text);
+    }
+    const parts: Parts = [];
+    for (let j = 0; j < list.length; j++) {
+      const t = list[j] as RawToken;
+      const prev = list[j - 1]?.text;
+      const ref = t.kind === 'ident' && prev !== '.' && prev !== '@' && reference(list, j, true);
+      parts.push(ref || t.text);
+      if (ref) j += 2 * (ref.path.length - 1);
+    }
+    return parts;
+  }
+
+  function field(arg: { attributes: Token[][]; type: Token[] }) {
+    return { attributes: arg.attributes.map(compact), type: compact(arg.type) };
+  }
+  return {
+    end: signature.end,
+    prefix: compact(tokens.slice(i, signature.begin).concat(dependencies)),
+    args: signature.args.map((a) => ({ identifier: a.identifier.text, ...field(a) })),
+    ret: signature.ret && field(signature.ret),
+  };
+}
+
+export function rawFragment(
+  code: string,
+  externals: ExternalMap,
+  language: Language = 'wgsl',
   inline = false,
+  reader?: { shell: RawShell; expand: typeof functionTokens; read: typeof readSignature },
 ) {
   const invalid = Object.keys(externals).find((key) => key.includes('.'));
   if (invalid) throw new Error(`External key '${invalid}' contains invalid character '.'`);
   let trailingLineComment = false;
-  const { tokens, source }: { tokens: RawToken[]; source: string } = shell
-    ? functionTokens(code, externals)
+  const { tokens, source }: { tokens: RawToken[]; source: string } = reader
+    ? reader.expand(code, externals)
     : {
         tokens: [
           ...tokenize(code, unclosedComment, () => {
@@ -212,19 +279,7 @@ export function rawSource(
     }
   }
 
-  const signature = shell && readHeader(tokens, i);
-  const dependencies: Token[] = [];
-  if (signature) {
-    signature.args = signature.args.filter(({ identifier, type }) => {
-      const value = externalValue((identifier as RawToken).scope ?? externals, identifier.text);
-      if (type.length || !(value instanceof RawDeclaration)) return true;
-      dependencies.push(identifier);
-      return false;
-    });
-  }
-  const automatic: ExternalMap =
-    signature && shell ? aliases(signature, shell, externals) : Object.create(null);
-
+  const automatic: ExternalMap = Object.create(null);
   function reference(list: RawToken[], index: number, compact: boolean): RawReference | undefined {
     const first = list[index] as RawToken;
     const name = first.text;
@@ -259,31 +314,9 @@ export function rawSource(
     };
   }
 
-  function compact(list: RawToken[]): Parts {
-    if (list[0]?.text === '@' && enumAttributes.includes(list[1]?.text ?? '')) {
-      return list.map((t) => t.text);
-    }
-    const parts: Parts = [];
-    for (let j = 0; j < list.length; j++) {
-      const t = list[j] as RawToken;
-      const prev = list[j - 1]?.text;
-      const ref = t.kind === 'ident' && prev !== '.' && prev !== '@' && reference(list, j, true);
-      parts.push(ref || t.text);
-      if (ref) j += 2 * (ref.path.length - 1);
-    }
-    return parts;
-  }
-
-  function field(arg: { attributes: Token[][]; type: Token[] }) {
-    return { attributes: arg.attributes.map(compact), type: compact(arg.type) };
-  }
-  const header = signature && {
-    prefix: compact(tokens.slice(i, signature.begin).concat(dependencies)),
-    args: signature.args.map((a) => ({ identifier: a.identifier.text, ...field(a) })),
-    ret: signature.ret && field(signature.ret),
-  };
-  if (signature) {
-    i = signature.end;
+  const header = reader?.read(reader.shell, externals, tokens, i, automatic, reference);
+  if (header) {
+    i = header.end;
     start = (tokens[i] as Token).start;
   }
 

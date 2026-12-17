@@ -9,7 +9,7 @@ import type { ResolutionCtx, ShaderStage } from '../../types.ts';
 import type { SeparatedEntryArgs } from '../../core/function/fnTypes.ts';
 import { rawScopeProbe, targetLanguageSlot } from '../../core/resolve/effects.ts';
 import { resolveRaw, type ExternalMap } from '../../core/resolve/externals.ts';
-import { checkAlias, rawSource } from '../../core/resolve/rawSource.ts';
+import { checkAlias, rawFragment, rawSource } from '../../core/resolve/rawSource.ts';
 import { bannedTokens, validateIdentifier } from '../../nameUtils.ts';
 import { typeName } from './typeName.ts';
 import { isBox } from './value.ts';
@@ -20,16 +20,9 @@ type Part = string | ir.Node;
  * is needed here, with JS type holes and literal counts supplied by the shell. */
 function headerType(parts: ir.RawParts): ir.TypeNode | undefined {
   let i = 0;
-  let closer = false;
   function take(text: string) {
-    if (closer) {
-      if (text !== '>') return false;
-      closer = false;
-    } else if (text === '>' && parts[i] === '>>') {
-      closer = true;
-      i++;
-    } else if (parts[i] === text) i++;
-    else return false;
+    if (parts[i] !== text) return false;
+    i++;
     return true;
   }
   function count() {
@@ -75,7 +68,7 @@ function headerType(parts: ir.RawParts): ir.TypeNode | undefined {
     return take('>') ? result : undefined;
   }
   const result = type();
-  return i === parts.length && !closer ? result : undefined;
+  return i === parts.length ? result : undefined;
 }
 
 function checkType(label: string, parts: ir.RawParts, expected: ir.TypeNode) {
@@ -180,7 +173,7 @@ export function rawEntry(
     { in: positional },
     Object.getOwnPropertyDescriptors(externalMap),
   );
-  const fragment = rawSource(source, externals);
+  const fragment = rawFragment(source, externals);
   const raw = resolveRaw(ctx, fragment, ({ path, text, ends }, out) => {
     const field = path[1];
     if (field && positional.has(field)) {
@@ -233,7 +226,7 @@ export function rawTemplate(
   template: string,
   externals: ExternalMap,
 ): ir.RawDecl {
-  const raw = rawSource(template, externals, undefined, language(ctx), true);
+  const raw = rawFragment(template, externals, language(ctx), true);
   const { body, scope } = resolveRaw(ctx, raw);
   for (const [part, name] of scope.free) if (raw.locals.has(name)) scope.free.delete(part);
   const node: ir.RawDecl = [ir.rawDeclKind, ir.voidType, undefined, raw.language, body];
@@ -248,7 +241,7 @@ export function rawExpression(
   schema: BaseData,
   origin: RawCodeSnippetOrigin,
 ): ir.RawExprNode {
-  const raw = rawSource(code, externals, undefined, language(ctx), true);
+  const raw = rawFragment(code, externals, language(ctx), true);
   const { body, scope } = resolveRaw(ctx, raw);
   // The fragment may be pasted into another raw node. Terminate its comment
   // before the caller adds punctuation, without scanning the printed text.

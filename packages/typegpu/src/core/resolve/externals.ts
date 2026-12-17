@@ -13,10 +13,6 @@ import type { FnExternals } from '../function/fnCore.ts';
  */
 export type ExternalMap = Record<string, unknown>;
 
-function isResolvable(value: unknown) {
-  return isWgsl(value) || isLooseData(value) || hasTinyestMetadata(value);
-}
-
 /**
  * Merges function externals into one map.
  */
@@ -64,7 +60,13 @@ export function resolveRaw(
     let i = 0;
     for (;;) {
       value = (value as ExternalMap)[path[i] as string];
-      if (isResolvable(value) || typeof value === 'string') break;
+      if (
+        isWgsl(value) ||
+        isLooseData(value) ||
+        hasTinyestMetadata(value) ||
+        typeof value === 'string'
+      )
+        break;
       if (typeof value !== 'object' || value === null || i === path.length - 1) {
         logger.warn(
           'external-omitted',
@@ -124,6 +126,9 @@ export function resolveRaw(
     const result: Output = [];
     for (const part of partsOf(parts)) {
       if (typeof part === 'object' && part[0] === ir.useKind) dependencies.push(part);
+      // Split nested type closers after inserting snippets. Shift expressions
+      // are not part of the shell's type grammar.
+      else if (part === '>>' && !discard) result.push('>', '>');
       else if (!discard) result.push(part);
       else if (typeof part === 'object' && ir.isRoot(part)) dependencies.push([ir.useKind, part]);
     }
