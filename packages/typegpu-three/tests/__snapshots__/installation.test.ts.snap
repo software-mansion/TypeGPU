@@ -7,23 +7,23 @@ exports[`installation (glsl) > produces these builder strings 1`] = `
     "H()",
     "A()",
   ],
-  "codes": "float var_1;
+  "codes": "float var;
 struct S {
   float v;
 };
 S H() {
-  return S(var_1);
+  return S(var);
 }
 float B() {
-  return (H().v + 2.0);
+  return H().v + 2.0;
 }
 float A() {
-  return (H().v + 1.0);
+  return H().v + 1.0;
 }
 ",
-  "flow": "	var_1 = 7.0;
-	var_1 = 7.0;
-	var_1 = 7.0;
+  "flow": "	var = 7.0;
+	var = 7.0;
+	var = 7.0;
 ",
 }
 `;
@@ -43,10 +43,10 @@ fn H() -> S {
   return S(var_1);
 }
 fn B() -> f32 {
-  return (H().v + 2f);
+  return H().v + 2f;
 }
 fn A() -> f32 {
-  return (H().v + 1f);
+  return H().v + 1f;
 }
 ",
   "flow": "	var_1 = 7.0;
