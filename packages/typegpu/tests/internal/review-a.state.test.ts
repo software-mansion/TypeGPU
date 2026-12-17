@@ -12,23 +12,29 @@ function flatten(roots: ir.RootNode[], state = createFlattenState()) {
   return wgslTarget.flatten(module, state);
 }
 
-it.skipIf(!hasNaga)('S01 Reentrant printing commits two declarations with the same name', () => {
+// The review allowed serializing, isolating or rejecting reentry. The flattener rejects it: a layer
+// commits only if its parent didn't change while it was open. The nested flattening commits first,
+// so the outer one throws instead of committing a second `item`, and the state keeps only `item`.
+it.skipIf(!hasNaga)('S01 Reentrant printing is rejected instead of committing a name twice', () => {
   const state = createFlattenState();
   const a = b.globalConst(ir.i32, 'item', b.i(1));
   const bNode = b.globalConst(ir.i32, 'item', b.i(2));
   let nested = '';
-  const outer = flattenWith(
-    {
-      ...wgslPrinter,
-      declaration(node, ctx) {
-        nested = flatten([bNode], state).code;
-        return wgslPrinter.declaration(node, ctx);
+  expect(() =>
+    flattenWith(
+      {
+        ...wgslPrinter,
+        declaration(node, ctx) {
+          nested = flatten([bNode], state).code;
+          return wgslPrinter.declaration(node, ctx);
+        },
       },
-    },
-    b.module([a]),
-    state,
-  );
-  const code = nested + outer.code;
+      b.module([a]),
+      state,
+    ),
+  ).toThrow(/changed while this layer was open/);
+  const code = nested + flatten([a], state).code;
+  expect(code).toBe('const item = 2i;\nconst item_1 = 1i;\n');
   expect(naga(code), code).toBeUndefined();
 });
 
