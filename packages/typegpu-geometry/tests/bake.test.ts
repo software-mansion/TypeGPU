@@ -13,24 +13,24 @@ it('maps and unindexes in a shader', () => {
   const read = tgpu.fn([d.u32], d.f32)(flat.vertexAt);
 
   expect(tgpu.resolve([read])).toMatchInlineSnapshot(`
-    "fn indexAt(i: u32) -> u32 {
-      return (i % 4u);
-    }
-
-    fn vertexAt_2(i: u32) -> f32 {
-      return f32(i);
-    }
-
-    fn item(value: f32) -> f32 {
-      return (value * 2f);
+    "fn item(value: f32) -> f32 {
+      return value * 2f;
     }
 
     fn vertexAt_1(i: u32) -> f32 {
-      return item(vertexAt_2(i));
+      return f32(i);
+    }
+
+    fn vertexAt_2(i: u32) -> f32 {
+      return item(vertexAt_1(i));
+    }
+
+    fn indexAt(i: u32) -> u32 {
+      return i % 4u;
     }
 
     fn vertexAt(i: u32) -> f32 {
-      return vertexAt_1(indexAt(i));
+      return vertexAt_2(indexAt(i));
     }"
   `);
 });
@@ -50,8 +50,8 @@ it('prepares vertex and index fills before submitting', ({ root, device }) => {
     }
 
     @compute @workgroup_size(64) fn compute(@builtin(global_invocation_id) gid: vec3u) {
-      let i = (gid.x + (gid.y * 64u));
-      if ((i < 4u)) {
+      let i = gid.x + gid.y * 64u;
+      if (i < 4u) {
         item(i);
       }
     }
@@ -59,7 +59,7 @@ it('prepares vertex and index fills before submitting', ({ root, device }) => {
     @group(0) @binding(0) var<storage, read_write> output: array<u32, 6>;
 
     fn indexAt(i: u32) -> u32 {
-      return (i % 4u);
+      return i % 4u;
     }
 
     fn item(i: u32) {
@@ -67,8 +67,8 @@ it('prepares vertex and index fills before submitting', ({ root, device }) => {
     }
 
     @compute @workgroup_size(64) fn compute(@builtin(global_invocation_id) gid: vec3u) {
-      let i = (gid.x + (gid.y * 64u));
-      if ((i < 6u)) {
+      let i = gid.x + gid.y * 64u;
+      if (i < 6u) {
         item(i);
       }
     }"
@@ -134,17 +134,17 @@ it('exposes writable vertices and allows mapped reads in another shader', ({ roo
     "@group(0) @binding(0) var<storage, read_write> output: array<f32, 4>;
 
     @compute @workgroup_size(1) fn edit() {
-      output[0i] = 1f;
+      output[0] = 1f;
+    }
+
+    fn item(value: f32) -> f32 {
+      return value + 1f;
     }
 
     @group(0) @binding(1) var<storage, read> output_1: array<f32, 4>;
 
     fn vertexAt_1(i: u32) -> f32 {
       return output_1[i];
-    }
-
-    fn item(value: f32) -> f32 {
-      return (value + 1f);
     }
 
     fn vertexAt(i: u32) -> f32 {
@@ -188,8 +188,8 @@ it('bakes several meshes into shared buffers at offsets', ({ root, device }) => 
   );
 
   const fills = shaderCodes(device).slice(2).join('\n\n');
-  expect(fills).toContain('vertices[(4u + i)] = vertexAt(i);');
-  expect(fills).toContain('indices[(6u + i)] = indexAt(i);');
+  expect(fills).toContain('vertices[4u + i] = vertexAt(i);');
+  expect(fills).toContain('indices[6u + i] = indexAt(i);');
 
   const read = tgpu.fn(
     [d.u32],
@@ -199,16 +199,16 @@ it('bakes several meshes into shared buffers at offsets', ({ root, device }) => 
     return second.vertexAt(second.indexAt(i));
   });
   expect(tgpu.resolve([read])).toMatchInlineSnapshot(`
-    "@group(0) @binding(0) var<storage, read> indices: array<u32, 12>;
-
-    fn indexAt(i: u32) -> u32 {
-      return indices[(6u + i)];
-    }
-
-    @group(0) @binding(1) var<storage, read> vertices: array<f32, 8>;
+    "@group(0) @binding(1) var<storage, read> vertices: array<f32, 8>;
 
     fn vertexAt(i: u32) -> f32 {
-      return vertices[(4u + i)];
+      return vertices[4u + i];
+    }
+
+    @group(0) @binding(0) var<storage, read> indices: array<u32, 12>;
+
+    fn indexAt(i: u32) -> u32 {
+      return indices[6u + i];
     }
 
     fn read_1(i: u32) -> f32 {
@@ -231,7 +231,7 @@ it('bakes only the indices and keeps reading vertices from the source', ({ root,
     "@group(0) @binding(0) var<storage, read_write> output: array<u32, 6>;
 
     fn indexAt(i: u32) -> u32 {
-      return (i % 4u);
+      return i % 4u;
     }
 
     fn item(i: u32) {
@@ -239,21 +239,21 @@ it('bakes only the indices and keeps reading vertices from the source', ({ root,
     }
 
     @compute @workgroup_size(64) fn compute(@builtin(global_invocation_id) gid: vec3u) {
-      let i = (gid.x + (gid.y * 64u));
-      if ((i < 6u)) {
+      let i = gid.x + gid.y * 64u;
+      if (i < 6u) {
         item(i);
       }
     }"
   `);
   expect(tgpu.resolve([read])).toMatchInlineSnapshot(`
-    "@group(0) @binding(0) var<storage, read> output: array<u32, 6>;
+    "fn vertexAt(i: u32) -> f32 {
+      return f32(i);
+    }
+
+    @group(0) @binding(0) var<storage, read> output: array<u32, 6>;
 
     fn indexAt(i: u32) -> u32 {
       return output[i];
-    }
-
-    fn vertexAt(i: u32) -> f32 {
-      return f32(i);
     }
 
     fn read_1(i: u32) -> f32 {
@@ -292,7 +292,7 @@ it('bakes indices into a caller-owned buffer at an offset', ({ root, device }) =
   expect([baked.firstIndex, baked.indexCount]).toEqual([6, 6]);
   expect(baked.indices).toBe(indices);
   expect(indices.destroyed).toBe(false);
-  expect(shaderCodes(device).join('\n\n')).toContain('indices[(6u + i)] = indexAt(i);');
+  expect(shaderCodes(device).join('\n\n')).toContain('indices[6u + i] = indexAt(i);');
   expect(() => meshes.bakeIndices(root, scalars, { indices, firstIndex: 7 })).toThrow(
     'The index range 7..13 exceeds the buffer capacity 12',
   );
