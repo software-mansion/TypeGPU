@@ -55,53 +55,56 @@ function indexedSubgroup<T extends IdentityNumOrVecWithIdx>(name: string, unsign
   );
 }
 
-export const subgroupAdd = subgroup('subgroupAdd');
-export const subgroupExclusiveAdd = subgroup('subgroupExclusiveAdd');
-export const subgroupInclusiveAdd = subgroup('subgroupInclusiveAdd');
-export const subgroupAll = builtin<(e: boolean) => boolean>(
+export const subgroupAdd = /* @__PURE__ */ subgroup('subgroupAdd');
+export const subgroupExclusiveAdd = /* @__PURE__ */ subgroup('subgroupExclusiveAdd');
+export const subgroupInclusiveAdd = /* @__PURE__ */ subgroup('subgroupInclusiveAdd');
+export const subgroupAll = /* @__PURE__ */ builtin<(e: boolean) => boolean>(
   'subgroupAll',
   { argTypes: [bool], returnType: bool },
   errorMessage,
 );
-export const subgroupAnd = subgroup<IdentityIntNumOrVec>('subgroupAnd');
-export const subgroupAny = builtin<(e: boolean) => boolean>(
+export const subgroupAnd = /* @__PURE__ */ subgroup<IdentityIntNumOrVec>('subgroupAnd');
+export const subgroupAny = /* @__PURE__ */ builtin<(e: boolean) => boolean>(
   'subgroupAny',
   { argTypes: [bool], returnType: bool },
   errorMessage,
 );
-export const subgroupBallot = builtin<(e: boolean) => v4u>(
+export const subgroupBallot = /* @__PURE__ */ builtin<(e: boolean) => v4u>(
   'subgroupBallot',
-  { argTypes: [bool], returnType: vecOf(4, u32) },
+  { argTypes: [bool], returnType: /* @__PURE__ */ vecOf(4, u32) },
   errorMessage,
 );
-export const subgroupBroadcast = indexedSubgroup<IdentityNumOrVecWithIdx>('subgroupBroadcast');
-export const subgroupBroadcastFirst = subgroup('subgroupBroadcastFirst');
-export const subgroupElect = builtin<() => boolean>(
+export const subgroupBroadcast =
+  /* @__PURE__ */ indexedSubgroup<IdentityNumOrVecWithIdx>('subgroupBroadcast');
+export const subgroupBroadcastFirst = /* @__PURE__ */ subgroup('subgroupBroadcastFirst');
+export const subgroupElect = /* @__PURE__ */ builtin<() => boolean>(
   'subgroupElect',
   { argTypes: [], returnType: bool },
   errorMessage,
 );
-export const subgroupMax = subgroup('subgroupMax');
-export const subgroupMin = subgroup('subgroupMin');
-export const subgroupMul = subgroup('subgroupMul');
-export const subgroupExclusiveMul = subgroup('subgroupExclusiveMul');
-export const subgroupInclusiveMul = subgroup('subgroupInclusiveMul');
-export const subgroupOr = subgroup<IdentityIntNumOrVec>('subgroupOr');
-export const subgroupShuffle = indexedSubgroup<IdentityNumOrVecWithIdx>('subgroupShuffle');
-export const subgroupShuffleDown = indexedSubgroup<IdentityNumOrVecWithDelta>(
+export const subgroupMax = /* @__PURE__ */ subgroup('subgroupMax');
+export const subgroupMin = /* @__PURE__ */ subgroup('subgroupMin');
+export const subgroupMul = /* @__PURE__ */ subgroup('subgroupMul');
+export const subgroupExclusiveMul = /* @__PURE__ */ subgroup('subgroupExclusiveMul');
+export const subgroupInclusiveMul = /* @__PURE__ */ subgroup('subgroupInclusiveMul');
+export const subgroupOr = /* @__PURE__ */ subgroup<IdentityIntNumOrVec>('subgroupOr');
+export const subgroupShuffle =
+  /* @__PURE__ */ indexedSubgroup<IdentityNumOrVecWithIdx>('subgroupShuffle');
+export const subgroupShuffleDown = /* @__PURE__ */ indexedSubgroup<IdentityNumOrVecWithDelta>(
   'subgroupShuffleDown',
   true,
 );
-export const subgroupShuffleUp = indexedSubgroup<IdentityNumOrVecWithDelta>(
+export const subgroupShuffleUp = /* @__PURE__ */ indexedSubgroup<IdentityNumOrVecWithDelta>(
   'subgroupShuffleUp',
   true,
 );
-export const subgroupShuffleXor = indexedSubgroup<IdentityNumOrVecWithMask>(
+export const subgroupShuffleXor = /* @__PURE__ */ indexedSubgroup<IdentityNumOrVecWithMask>(
   'subgroupShuffleXor',
   true,
 );
-export const subgroupXor = subgroup<IdentityIntNumOrVec>('subgroupXor');
-export const quadBroadcast = indexedSubgroup<IdentityNumOrVecWithIdx>('quadBroadcast');
-export const quadSwapDiagonal = subgroup('quadSwapDiagonal');
-export const quadSwapX = subgroup('quadSwapX');
-export const quadSwapY = subgroup('quadSwapY');
+export const subgroupXor = /* @__PURE__ */ subgroup<IdentityIntNumOrVec>('subgroupXor');
+export const quadBroadcast =
+  /* @__PURE__ */ indexedSubgroup<IdentityNumOrVecWithIdx>('quadBroadcast');
+export const quadSwapDiagonal = /* @__PURE__ */ subgroup('quadSwapDiagonal');
+export const quadSwapX = /* @__PURE__ */ subgroup('quadSwapX');
+export const quadSwapY = /* @__PURE__ */ subgroup('quadSwapY');

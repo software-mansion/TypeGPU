@@ -62,7 +62,7 @@ import type {
  * @example
  * const buffer = root.createBuffer(d.vec2f, d.vec2f(0, 1)); // buffer holding a d.vec2f value, with an initial value of vec2f(0, 1);
  */
-export const vec2f = makeVecSchema(Vec2fImpl, f32) as Vec2f;
+export const vec2f = /* @__PURE__ */ makeVecSchema(Vec2fImpl, f32) as Vec2f;
 
 /**
  * Schema representing vec2h - a vector with 2 elements of type f16.
@@ -76,7 +76,7 @@ export const vec2f = makeVecSchema(Vec2fImpl, f32) as Vec2f;
  * @example
  * const buffer = root.createBuffer(d.vec2h, d.vec2h(0, 1)); // buffer holding a d.vec2h value, with an initial value of vec2h(0, 1);
  */
-export const vec2h = makeVecSchema(Vec2hImpl, f16) as Vec2h;
+export const vec2h = /* @__PURE__ */ makeVecSchema(Vec2hImpl, f16) as Vec2h;
 
 /**
  * Schema representing vec2i - a vector with 2 elements of type i32.
@@ -90,7 +90,7 @@ export const vec2h = makeVecSchema(Vec2hImpl, f16) as Vec2h;
  * @example
  * const buffer = root.createBuffer(d.vec2i, d.vec2i(0, 1)); // buffer holding a d.vec2i value, with an initial value of vec2i(0, 1);
  */
-export const vec2i = makeVecSchema(Vec2iImpl, i32) as Vec2i;
+export const vec2i = /* @__PURE__ */ makeVecSchema(Vec2iImpl, i32) as Vec2i;
 
 /**
  * Schema representing vec2u - a vector with 2 elements of type u32.
@@ -104,7 +104,7 @@ export const vec2i = makeVecSchema(Vec2iImpl, i32) as Vec2i;
  * @example
  * const buffer = root.createBuffer(d.vec2u, d.vec2u(0, 1)); // buffer holding a d.vec2u value, with an initial value of vec2u(0, 1);
  */
-export const vec2u = makeVecSchema(Vec2uImpl, u32) as Vec2u;
+export const vec2u = /* @__PURE__ */ makeVecSchema(Vec2uImpl, u32) as Vec2u;
 
 /**
  * Schema representing `vec2<bool>` - a vector with 2 elements of type `bool`.
@@ -115,7 +115,7 @@ export const vec2u = makeVecSchema(Vec2uImpl, u32) as Vec2u;
  * const vector = d.vec2b(true); // (true, true)
  * const vector = d.vec2b(false, true); // (false, true)
  */
-export const vec2b = makeVecSchema(Vec2bImpl, bool) as Vec2b;
+export const vec2b = /* @__PURE__ */ makeVecSchema(Vec2bImpl, bool) as Vec2b;
 
 /**
  * Schema representing vec3f - a vector with 3 elements of type f32.
@@ -129,7 +129,7 @@ export const vec2b = makeVecSchema(Vec2bImpl, bool) as Vec2b;
  * @example
  * const buffer = root.createBuffer(d.vec3f, d.vec3f(0, 1, 2)); // buffer holding a d.vec3f value, with an initial value of vec3f(0, 1, 2);
  */
-export const vec3f = makeVecSchema(Vec3fImpl, f32) as Vec3f;
+export const vec3f = /* @__PURE__ */ makeVecSchema(Vec3fImpl, f32) as Vec3f;
 
 /**
  * Schema representing vec3h - a vector with 3 elements of type f16.
@@ -143,7 +143,7 @@ export const vec3f = makeVecSchema(Vec3fImpl, f32) as Vec3f;
  * @example
  * const buffer = root.createBuffer(d.vec3h, d.vec3h(0, 1, 2)); // buffer holding a d.vec3h value, with an initial value of vec3h(0, 1, 2);
  */
-export const vec3h = makeVecSchema(Vec3hImpl, f16) as Vec3h;
+export const vec3h = /* @__PURE__ */ makeVecSchema(Vec3hImpl, f16) as Vec3h;
 
 /**
  * Schema representing vec3i - a vector with 3 elements of type i32.
@@ -157,7 +157,7 @@ export const vec3h = makeVecSchema(Vec3hImpl, f16) as Vec3h;
  * @example
  * const buffer = root.createBuffer(d.vec3i, d.vec3i(0, 1, 2)); // buffer holding a d.vec3i value, with an initial value of vec3i(0, 1, 2);
  */
-export const vec3i = makeVecSchema(Vec3iImpl, i32) as Vec3i;
+export const vec3i = /* @__PURE__ */ makeVecSchema(Vec3iImpl, i32) as Vec3i;
 
 /**
  * Schema representing vec3u - a vector with 3 elements of type u32.
@@ -171,7 +171,7 @@ export const vec3i = makeVecSchema(Vec3iImpl, i32) as Vec3i;
  * @example
  * const buffer = root.createBuffer(d.vec3u, d.vec3u(0, 1, 2)); // buffer holding a d.vec3u value, with an initial value of vec3u(0, 1, 2);
  */
-export const vec3u = makeVecSchema(Vec3uImpl, u32) as Vec3u;
+export const vec3u = /* @__PURE__ */ makeVecSchema(Vec3uImpl, u32) as Vec3u;
 
 /**
  * Schema representing `vec3<bool>` - a vector with 3 elements of type `bool`.
@@ -182,7 +182,7 @@ export const vec3u = makeVecSchema(Vec3uImpl, u32) as Vec3u;
  * const vector = d.vec3b(true); // (true, true, true)
  * const vector = d.vec3b(false, true, false); // (false, true, false)
  */
-export const vec3b = makeVecSchema(Vec3bImpl, bool) as Vec3b;
+export const vec3b = /* @__PURE__ */ makeVecSchema(Vec3bImpl, bool) as Vec3b;
 
 /**
  * Schema representing vec4f - a vector with 4 elements of type f32.
@@ -196,7 +196,7 @@ export const vec3b = makeVecSchema(Vec3bImpl, bool) as Vec3b;
  * @example
  * const buffer = root.createBuffer(d.vec4f, d.vec4f(0, 1, 2, 3)); // buffer holding a d.vec4f value, with an initial value of vec4f(0, 1, 2, 3);
  */
-export const vec4f = makeVecSchema(Vec4fImpl, f32) as Vec4f;
+export const vec4f = /* @__PURE__ */ makeVecSchema(Vec4fImpl, f32) as Vec4f;
 
 /**
  * Schema representing vec4h - a vector with 4 elements of type f16.
@@ -210,7 +210,7 @@ export const vec4f = makeVecSchema(Vec4fImpl, f32) as Vec4f;
  * @example
  * const buffer = root.createBuffer(d.vec4h, d.vec4h(0, 1, 2, 3)); // buffer holding a d.vec4h value, with an initial value of vec4h(0, 1, 2, 3);
  */
-export const vec4h = makeVecSchema(Vec4hImpl, f16) as Vec4h;
+export const vec4h = /* @__PURE__ */ makeVecSchema(Vec4hImpl, f16) as Vec4h;
 
 /**
  * Schema representing vec4i - a vector with 4 elements of type i32.
@@ -224,7 +224,7 @@ export const vec4h = makeVecSchema(Vec4hImpl, f16) as Vec4h;
  * @example
  * const buffer = root.createBuffer(d.vec4i, d.vec4i(0, 1, 2, 3)); // buffer holding a d.vec4i value, with an initial value of vec4i(0, 1, 2, 3);
  */
-export const vec4i = makeVecSchema(Vec4iImpl, i32) as Vec4i;
+export const vec4i = /* @__PURE__ */ makeVecSchema(Vec4iImpl, i32) as Vec4i;
 
 /**
  * Schema representing vec4u - a vector with 4 elements of type u32.
@@ -238,7 +238,7 @@ export const vec4i = makeVecSchema(Vec4iImpl, i32) as Vec4i;
  * @example
  * const buffer = root.createBuffer(d.vec4u, d.vec4u(0, 1, 2, 3)); // buffer holding a d.vec4u value, with an initial value of vec4u(0, 1, 2, 3);
  */
-export const vec4u = makeVecSchema(Vec4uImpl, u32) as Vec4u;
+export const vec4u = /* @__PURE__ */ makeVecSchema(Vec4uImpl, u32) as Vec4u;
 
 /**
  * Schema representing `vec4<bool>` - a vector with 4 elements of type `bool`.
@@ -249,7 +249,7 @@ export const vec4u = makeVecSchema(Vec4uImpl, u32) as Vec4u;
  * const vector = d.vec4b(true); // (true, true, true, true)
  * const vector = d.vec4b(false, true, false, true); // (false, true, false, true)
  */
-export const vec4b = makeVecSchema(Vec4bImpl, bool) as Vec4b;
+export const vec4b = /* @__PURE__ */ makeVecSchema(Vec4bImpl, bool) as Vec4b;
 
 // --------------
 // Implementation

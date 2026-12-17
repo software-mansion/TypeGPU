@@ -69,7 +69,7 @@ function bitcastSignature(
 /**
  * @deprecated Use 'std.bitcast' instead.
  */
-export const bitcastU32toF32 = dualImpl({
+export const bitcastU32toF32 = /* @__PURE__ */ dualImpl({
   name: 'bitcastU32toF32',
   arity: 1,
   normalImpl: ((value) => {
@@ -91,7 +91,7 @@ type BitcastU32toI32Overload = <T extends number | v2u | v3u | v4u>(
 /**
  * @deprecated Use 'std.bitcast' instead.
  */
-export const bitcastU32toI32 = dualImpl({
+export const bitcastU32toI32 = /* @__PURE__ */ dualImpl({
   name: 'bitcastU32toI32',
   arity: 1,
   normalImpl: ((value) => {
@@ -113,7 +113,7 @@ type BitcastF32toU32Overload = <T extends number | v2f | v3f | v4f>(
 /**
  * @deprecated Use 'std.bitcast' instead.
  */
-export const bitcastF32toU32 = dualImpl({
+export const bitcastF32toU32 = /* @__PURE__ */ dualImpl({
   name: 'bitcastF32toU32',
   arity: 1,
   normalImpl: ((value) => {
@@ -369,4 +369,4 @@ function getBitcast<
   throw new Error(`Incorrect bitcast from ${getName(from)} to ${getName(to)}.`);
 }
 
-export const bitcast = comptime(getBitcast);
+export const bitcast = /* @__PURE__ */ comptime(getBitcast);

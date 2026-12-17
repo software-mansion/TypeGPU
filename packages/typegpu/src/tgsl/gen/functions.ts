@@ -15,7 +15,7 @@ import { isGenericFn } from '../../core/function/tgpuFn.ts';
 import type { Generator } from './generator.ts';
 import { FnScope, IMPLICIT_PTR, originOf } from './facts.ts';
 import { typeName } from './typeName.ts';
-import { Copy } from './construct.ts';
+import { isCopy } from './construct.ts';
 import { box, isBox, undefinedBox, type Value } from './value.ts';
 
 // Work package `gen-fn`: function declarations, parameters, return types, shell-less functions,
@@ -210,27 +210,28 @@ export function returnValue(
   }
 
   const ctx = g.ctx;
+  const str = stringifyNode(valueNode);
   const prevExpected = ctx.expectedType;
+  // A struct or array known at generation time is constructed with the declared type too
   ctx.expectedType = declared;
   let result: Value;
+  let value: ir.ExprNode | undefined;
   try {
     result = g.expression(valueNode);
+    if (isBox(result) && result.value instanceof RefOperator) {
+      throw new WgslTypeError(`Cannot return '${str}' because it is a d.ref`);
+    }
+    if (!isBox(result) || result.value !== undefined) {
+      value = ctx.toNode(result);
+    }
   } finally {
     ctx.expectedType = prevExpected;
   }
-  if (isBox(result) && result.value === undefined) {
+  if (value === undefined) {
     scope.returnTypes.push(ir.voidType);
     return undefined;
   }
-  const str = stringifyNode(valueNode);
-  if (isBox(result) && result.value instanceof RefOperator) {
-    throw new WgslTypeError(`Cannot return '${str}' because it is a d.ref`);
-  }
-  const copied = isBox(result) && result.value instanceof Copy;
-  let value =
-    declared === undefined
-      ? ctx.toNode(result)
-      : g.withExpectedType(declared, () => ctx.toNode(result));
+  const copied = isCopy(result);
   if (value[1] === ir.voidType && (declared === undefined || declared === ir.voidType)) {
     // `return voidCall();` is the call followed by `return;`
     out.push([ir.exprStmtKind, value]);

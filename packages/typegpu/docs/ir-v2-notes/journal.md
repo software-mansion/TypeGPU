@@ -298,3 +298,47 @@ A third fix task (F3, GPT) takes the F-numbered findings. F2 was told where the 
 - **Size:** a GL app went from 77,370 to 97,388 B brotli on Rolldown. About half of the growth is the parser. The rest is a printer and passes replacing a subclass that reused the WGSL generator.
 - **Time:** resolve to GLSL ties with the old path within noise. The lowering is 3.6 ms of a 5.3 ms flatten for 300 functions, in several walks. Fusing three of them would save about 1.6 ms and was not done.
 - A JavaScript target started on a free slot, to test whether a second target reuses the first one's passes. WebAssembly is not planned in this run.
+
+## Review C2: resources, raw code, the linker, std lowerings
+
+Five defects, eight failing tests, merged (`reports/review-c2.md`). Three are regressions, one cosmetic, one inherited.
+
+- **Two numberings of one module.** The linker numbers what is reachable. A standalone resolve numbers every reported effect. A layout used only by code that was folded away takes a group number and the pipeline throws. The same root cause was already on the seam list from `gen-expr`. The effect table of decision 6 says what to replay, and says nothing about an effect of code that does not end up in the module.
+- **Reserving free names of raw code (decision 9) breaks snippets.** A raw snippet that spells a local of the calling function meant that local in the old generator. Now the local is renamed away from it and Naga rejects the output. The decision was written for raw functions and applied to raw expressions.
+- Extensions are enabled from use while `std.extensionEnabled` still answers false in the same resolve.
+- What held up: memo keys and effect replay, binding numbers in the linker, names, raw headers, the std lowerings. A linker fuzzer with injected failures made 454 requests and 1,367 Naga checks without a failure.
+- The count against review C1 (5 against 48) is partly scope: functions and control flow carry JavaScript semantics, resources mostly do not. It is also the area the first run had reviewed five times, and whose findings were tests before the port started.
+
+F2 takes the numbering (it had it already), a fourth fix task F4 (GPT) the rest.
+
+## A JavaScript target, to test the shared passes
+
+Merged (`reports/js-target.md`). `compileToJs` from a new opt-in entry `typegpu/cpu` turns a shader function into a JavaScript function that rounds like a shader.
+
+- It runs the same passes as GLSL (raw lowering, entry-point IO, pointer removal) and the same flattening pass, with a 405-line printer and a 197-line runtime. 1,452 lines are shared with GLSL, 716 are specific to JavaScript. The first run's JavaScript flattener was 619 lines plus 686 lines of helpers of its own.
+- What the passes had to give up to be shared: the entry-point pass no longer decides where an input or output lives. A target supplies a callback. The pointer pass needed no change.
+- A helper now composes the identities that passes change and reports records under the original nodes. It replaced code that the GLSL target had written for itself one task earlier. The second target is what turned "a pass must report its copies" from a GLSL fix into shared code.
+- Checked three ways on the same inputs: the original function called directly, the generated JavaScript, and `tgpu.simulate`. 1,504 of 1,504 library cases (SDF, color, noise) agree, and 1,000 of 1,000 random arithmetic cases. 46 Perlin cases differ from the simulation because the simulation multiplies by a double where a shader multiplies by an f32. The generated code is the one that is right.
+- The default bundles and all 358 tree-shake cases are unchanged.
+- Not done: textures, atomics, derivatives. No WebAssembly target in this run.
+
+## Size and speed, attributed
+
+Merged (`reports/size-speed.md`). All numbers are the task's, measured with the run's scripts on one machine, three-way against the last string generator and against v1.
+
+**Size of the default resolve path, brotli.** String generator 75.9 kB (esbuild) and 46.2 kB (Rolldown). v1 82.5 and 51.8. v2 after two trims 85.8 and 56.0. So v2 costs +9.9 and +9.8 kB against the string generator and is 3.3 and 4.2 kB larger than v1.
+
+- **"New capabilities behind their own entry points" held, and it was the wrong thing to watch.** Linker, validator, parser, raw lowering and the GLSL passes add 0 bytes to the default path. The cost is the default path's own design: a separate flattener and printer (5.5 kB) in place of inline printing, type rules for all of WGSL on nodes (+2.9 kB), a larger walk (+2.8 kB), the raw front end (+1.4 kB), the kind table (+1.1 kB), paid back in part by a smaller context (−2.3 kB).
+- Against v1 the extra is the typing module (+2.7 kB: v1 still typed with the old schema conversion), the walk (+3.0 kB) and the raw front end (+2.1 kB), minus the context (−2.5 kB).
+- Old-generator code is gone from the bundles (276 B left).
+- The data-only entry shrank by 0.6 kB brotli. Half of it is still the typed-call path: a callable schema and a vector operator are closures over the generator's call function. "Std as data" made descriptors and wrapped each one in a closure. Making the schema hold the descriptor and the generator call it would remove about 7 kB brotli from a data-only import. Not done, it sits in files the fix tasks are changing.
+- Two findings that are older than the IR and larger than any IR trim, for esbuild users only: `export * as default from './tgpu.ts'` makes esbuild keep about 100 kB minified (22.7 kB brotli) of root and pipeline code in a bundle that only resolves, and esbuild ignores `__NO_SIDE_EFFECTS__` across files. The second is fixed by 278 call-site pure annotations (−1.6 kB brotli on esbuild). The first needs a plugin change and is described only.
+- `std.typeOf` alone doubled in a tree-shaken bundle: with no map from a type node back to its schema (decision 4), reflection imports every vector and matrix schema.
+- Tree-shake app, 358 entries: median bundle 20% smaller, 82 entries larger.
+
+**Speed.** Against the string generator a resolve of 255 functions is 43 to 49% faster on Node and 48 to 56% on Bun, particles 26 to 35% and 43 to 48%. Allocation per resolve falls from 26.3 to 15.8 MB. **Against v1 there is no gain**: level on the large module, v1 5 to 10 points faster on the small one.
+
+- Generation is 72 to 78% of a resolve, discovery 7 to 10%, printing 9 to 11%, naming 1 to 2%. v1 spent half as much in flattening because it named during generation.
+- **The first research question, end to end:** typing and conversion as a whole got 2.6 times faster. That is 2.9 of 17.1 ms saved per profiled resolve: 17% of the saving, about 8% of the old resolve time. Most of the speed comes from what both IR runs dropped: source mapping of snippets, searching names in the context, assembling strings.
+
+What this says about the second order: it did not buy speed or size over the first. It bought the things the review counts measure, and a typing module that follows WGSL, which costs bytes.
