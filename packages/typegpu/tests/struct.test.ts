@@ -701,6 +701,17 @@ describe('struct', () => {
     `);
   });
 
+  it('resolves structs that share nested structs in linear time', () => {
+    // 31 distinct structs, but 2^30 paths from the outermost one to the innermost one
+    let Nested: d.AnyWgslStruct = d.struct({ v: d.f32 });
+    for (let i = 0; i < 30; ++i) {
+      Nested = d.struct({ a: Nested, b: Nested });
+    }
+
+    const code = tgpu.resolve([Nested]);
+    expect(code.match(/struct /g)).toHaveLength(31);
+  });
+
   it('throws a descriptive error when resolving fails', () => {
     const Boid = d.struct({ pos: d.vec2u, id: d.u32 });
     const Bird = d.struct({ pos: d.vec2u, id: d.vec2u });
@@ -717,6 +728,52 @@ describe('struct', () => {
       - <root>
       - fn:main: Cannot auto-convert struct 'Boid' to 'Bird' because type 'u32' is not convertible to 'vec2u'.]
     `);
+  });
+
+  it('uses the name given after an earlier resolve', () => {
+    const S = d.struct({ x: d.f32 }).$name('Foo');
+    expect(tgpu.resolve([S])).toContain('struct Foo');
+
+    S.$name('Bar');
+    expect(tgpu.resolve([S])).toMatchInlineSnapshot(`
+      "struct Bar {
+        x: f32,
+      }"
+    `);
+  });
+
+  it('uses the name given to a nested struct after its parent was resolved', () => {
+    const Child = d.struct({ v: d.f32 }).$name('Old');
+    const Holder = d.struct({ sub: Child }).$name('Holder');
+    expect(tgpu.resolve([Holder])).toContain('sub: Old');
+
+    Child.$name('New');
+    expect(
+      tgpu.resolve({
+        externals: { Holder },
+        template: '\nfn f(p: Holder) -> New {return p.sub;}',
+      }),
+    ).toMatchInlineSnapshot(`
+      "struct New {
+        v: f32,
+      }
+
+      struct Holder {
+        sub: New,
+      }
+      fn f(p: Holder) -> New {return p.sub;}"
+    `);
+  });
+
+  it('resolves frozen structs', () => {
+    const Frozen = Object.freeze(d.struct({ x: d.f32 }).$name('Frozen'));
+    expect(tgpu.resolve([Frozen])).toMatchInlineSnapshot(`
+      "struct Frozen {
+        x: f32,
+      }"
+    `);
+    // Twice, the second time with the cached node
+    expect(tgpu.resolve([d.arrayOf(Frozen, 2)])).toContain('struct Frozen');
   });
 
   it('can be copied when containing m3x3f', () => {

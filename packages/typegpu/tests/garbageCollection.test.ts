@@ -126,4 +126,55 @@ describe('garbage collection', () => {
     expect(await collect(keptRefs)).toStrictEqual(['root']);
     expect(keptRefs.root?.deref()).toBe(kept);
   });
+
+  // The namespace keeps the resolved closure and its layout alive.
+  it.fails('collects shell-less functions resolved in a namespace that outlives them', async () => {
+    const names = tgpu['~unstable'].namespace();
+    const resolveOne = (): Record<string, WeakRef<object>> => {
+      const local = tgpu.bindGroupLayout({ x: { uniform: d.f32 } });
+      const read = () => {
+        'use gpu';
+        return local.$.x;
+      };
+      tgpu.resolve([read], { names });
+      return { layout: new WeakRef(local), fn: new WeakRef(read) };
+    };
+
+    const refs = resolveOne();
+
+    expect(await collect(refs)).toStrictEqual([]);
+    expect(names).toBeDefined();
+  });
+
+  // The cached logging function retains the first root.
+  it.fails.for(['a message', 'a message and a number'])(
+    'collects roots whose pipelines logged %s from a function that outlives them',
+    async (logged, { device }) => {
+      const names = tgpu['~unstable'].namespace();
+      const logging = tgpu.computeFn({ workgroupSize: [1] })(() => {
+        'use gpu';
+        if (logged === 'a message') {
+          console.log('message');
+        } else {
+          // Serialized by functions shared by every root
+          console.log('message', d.u32(3));
+        }
+      });
+      const resolveOnce = (i: number): Record<string, WeakRef<object>> => {
+        const root = tgpu.initFromDevice({ device });
+        const pipeline = root.createComputePipeline({ compute: logging });
+        const result = tgpu.resolveWithContext([pipeline], { names });
+        return {
+          [`root${i}`]: new WeakRef(root),
+          [`dataBuffer${i}`]: new WeakRef(result.logResources?.dataBuffer ?? {}),
+        };
+      };
+
+      const refs = Object.assign({}, ...Array.from({ length: 5 }, (_, i) => resolveOnce(i)));
+
+      expect(await collect(refs)).toStrictEqual([]);
+      expect(names).toBeDefined();
+      expect(logging).toBeDefined();
+    },
+  );
 });

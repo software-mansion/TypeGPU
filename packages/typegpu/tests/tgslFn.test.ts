@@ -1021,6 +1021,78 @@ describe('tgsl fn when using plugin', () => {
     `);
   });
 
+  // The cached specialization masks recursion until the stack overflows.
+  it.fails('detects recursion in a specialization after another one was cached', () => {
+    const names = tgpu['~unstable'].namespace();
+    const flag = tgpu.slot(false);
+    const rec: TgpuFn<() => d.I32> = tgpu.fn(
+      [],
+      d.i32,
+    )(() => {
+      'use gpu';
+      if (flag.$) {
+        return rec();
+      }
+      return 1;
+    });
+
+    expect(tgpu.resolve([rec], { names })).toContain('return 1i;');
+    expect(() => tgpu.resolve([rec], { names, config: (cfg) => cfg.with(flag, true) }))
+      .toThrow(`Resolution of the following tree failed:
+- <root>
+- fn:rec
+- fn:rec: Recursive function fn:rec detected. Recursion is not allowed on the GPU.`);
+  });
+
+  function resolveSpecializations(first: 'baseFn' | 'step', second: 'baseFn' | 'step') {
+    const flag = tgpu.slot(false);
+    const outer: TgpuFn<() => d.I32> = tgpu.fn(
+      [],
+      d.i32,
+    )(() => {
+      'use gpu';
+      if (flag.$) {
+        return baseFn();
+      }
+      return 5;
+    });
+    const baseFn = outer.with(flag, false);
+    const step = outer.with(flag, true);
+    const fns = { baseFn, step };
+
+    const code = tgpu.resolve([fns[first], fns[second]]);
+    expect(code).toContain('return 5i;');
+    expect(code).toMatch(/return outer(_1)?\(\);/);
+  }
+
+  it('allows a specialization to call another specialization of the same function (base first)', () => {
+    resolveSpecializations('baseFn', 'step');
+  });
+
+  // Starting with the caller makes the recursion guard reject a distinct specialization.
+  it.fails('allows a specialization to call another specialization of the same function (step first)', () => {
+    resolveSpecializations('step', 'baseFn');
+  });
+
+  it('detects recursion through a specialization that only differs in a slot read later', () => {
+    const flag = tgpu.slot(false);
+    const other = tgpu.slot(0);
+    const rec: TgpuFn<() => d.I32> = tgpu.fn(
+      [],
+      d.i32,
+    )(() => {
+      'use gpu';
+      if (flag.$) {
+        return rec.with(flag, true).with(other, 1)() + other.$;
+      }
+      return 1;
+    });
+
+    // Both specializations read `flag` first, and see the same value, so the call is treated as
+    // recursion even though they'd differ in `other`
+    expect(() => tgpu.resolve([rec.with(flag, true)])).toThrow(/Recursive function fn:rec/);
+  });
+
   it('allows for re-resolves of slotted functions', () => {
     const slot = tgpu.slot<number>(1);
     const helper = tgpu

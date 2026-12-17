@@ -198,6 +198,20 @@ describe('TgpuBindGroupLayout', () => {
     `);
   });
 
+  // The second layout silently overwrites the first group index.
+  it.fails('rejects two layouts with the same explicit group index in one shader', () => {
+    const first = tgpu.bindGroupLayout({ a: { uniform: d.u32 } }).$idx(0);
+    const second = tgpu.bindGroupLayout({ b: { uniform: d.u32 } }).$idx(0);
+    const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      const sum = first.$.a + second.$.b;
+    });
+
+    expect(() => tgpu.resolve([main])).toThrow(
+      `Bind group layouts 'first' and 'second' are both used by the shader, and both have the group index 0 (set with '.$idx()').`,
+    );
+  });
+
   it('infers atomics as GPU atomic types in layout.$', () => {
     const layout = tgpu.bindGroupLayout({
       counter: { storage: d.atomic(d.u32), access: 'mutable' },

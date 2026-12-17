@@ -166,4 +166,29 @@ describe('tgpu.namespace', () => {
       }"
     `);
   });
+
+  // The failed resolve consumes both names and the retry omits A.
+  it.fails('forgets the names of a resolution that failed', () => {
+    const A = tgpu.const(d.f32, 1).$name('A');
+    const reader = tgpu
+      .fn(
+        [d.ptrStorage(d.buffer(6))],
+        d.f32,
+      )((_bytes) => {
+        'use gpu';
+        return A.$;
+      })
+      .$name('reader');
+    const names = tgpu['~unstable'].namespace();
+
+    expect(() => tgpu.resolve([reader], { names })).toThrow(/needs the 'f16' extension/);
+    // Neither `reader` nor `A` was emitted, so both are declared under their own names
+    expect(tgpu.resolve([reader], { names, enableExtensions: ['f16'] })).toBe(`enable f16;
+
+const A: f32 = 1f;
+
+fn reader(_bytes: ptr<storage, buffer<6>, read>) -> f32 {
+  return A;
+}`);
+  });
 });
