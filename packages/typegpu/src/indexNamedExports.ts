@@ -102,11 +102,6 @@ export type {
   BufferInitialData,
 } from './core/buffer/buffer.ts';
 export type {
-  TgpuBufferMutable,
-  TgpuBufferReadonly,
-  TgpuBufferUniform,
-} from './core/buffer/bufferUsage.ts';
-export type {
   TgpuBufferBinding,
   TgpuMutable,
   TgpuReadonly,
