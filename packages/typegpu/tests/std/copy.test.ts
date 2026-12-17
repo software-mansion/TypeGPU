@@ -100,7 +100,7 @@ describe('std.copy', () => {
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "fn fn_1() {
           const a = 1;
-          let b = a;
+          let b = i32(a);
         }"
       `);
     });
@@ -165,7 +165,7 @@ describe('std.copy', () => {
 
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "fn fn_1() {
-          let arr = array<i32, 3>(1, 2, 3);
+          let arr = array<i32, 3>(1i, 2i, 3i);
           let copy = arr;
         }"
       `);
@@ -245,8 +245,8 @@ describe('std.copy', () => {
 
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "fn fn_1() {
-          let arr = array<i32, 3>(1, 2, 3);
-          let elem = arr[0i];
+          let arr = array<i32, 3>(1i, 2i, 3i);
+          let elem = arr[0];
         }"
       `);
     });
@@ -261,7 +261,7 @@ describe('std.copy', () => {
       };
 
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-        "const v: vec2u = vec2u(1, 2);
+        "const v = vec2u(1, 2);
 
         fn fn_1() {
           var a = v;
