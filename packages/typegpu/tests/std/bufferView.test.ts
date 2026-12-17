@@ -197,11 +197,11 @@ describe('buffer views', () => {
     expect(() => tgpu.resolve([tgpu.fn([])(() => smaller(d.ref(packet.$)))])).not.toThrow();
     expect(() => tgpu.resolve([tgpu.fn([])(() => larger(d.ref(packet.$)))]))
       .toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - fn:<unnamed>
-      - fn:larger: Cannot convert '&packet' of type 'ptr<storage, buffer<64>, read_write>' to any of the target types: [ptr<storage, buffer<128>, read_write>]]
-    `);
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn:<unnamed>
+        - fn:larger: Cannot convert 'd.ref(packet.$)' of type 'ptr<storage, buffer<64>, read_write>' to any of the target types: [ptr<storage, buffer<128>, read_write>]]
+      `);
   });
 
   it('rejects views that the shader cannot hold', ({ root }) => {

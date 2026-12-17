@@ -628,7 +628,7 @@ describe('TGSL tgpu.fn function', () => {
     };
 
     expect(() => tgpu.resolve([callAddOnes])).toThrow(
-      "Cannot convert '&someVec' of type 'ptr<function, vec3f>' to any of the target types: [ptr<storage, vec3f, read_write>]",
+      "Cannot convert 'someVec' of type 'ptr<function, vec3f>' to any of the target types: [ptr<storage, vec3f, read_write>]",
     );
   });
 
