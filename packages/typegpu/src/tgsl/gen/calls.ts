@@ -25,6 +25,7 @@ import type { Generator } from './generator.ts';
 import { box, isBox, type Value } from './value.ts';
 import { callShellless } from './functions.ts';
 import { constructKnown } from './construct.ts';
+import { isCopy, ownNode } from './copy.ts';
 import { arrayLiteral, isArrayExpression } from './expressions.ts';
 import { isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
 
@@ -90,9 +91,9 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
         isWgslArray(callee) && isArrayExpression(arg)
           ? arrayLiteral(g, arg, true)
           : g.expression(arg);
-      if (typing.isPtr(argType) && !isBox(value) && !typing.isPtr(value[1])) {
+      if (typing.isPtr(argType) && (isCopy(value) || (!isBox(value) && !typing.isPtr(value[1])))) {
         // A value passed for a pointer is referenced implicitly, by `d.ref`'s rules
-        return _ref[$gpuCallable](ctx, [value]);
+        return _ref[$gpuCallable](ctx, [ownNode(g, value)]);
       }
       const known = knownAsArgument(ctx, value, argType);
       g.noteSource(known, arg);
