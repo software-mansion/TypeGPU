@@ -8,12 +8,13 @@ import { $gpuCallable } from '../shared/symbols.ts';
 import { isVecInstance } from '../data/wgslTypes.ts';
 import { arrayLength } from '../std/array.ts';
 import { isTgpuRange } from '../std/range.ts';
-import { UnrollableIterable } from '../core/unroll/tgpuUnroll.ts';
+import { UnrollableIterable, unroll } from '../core/unroll/tgpuUnroll.ts';
 import { convertNode } from '../core/function/callArguments.ts';
 import { ALIAS, type FnScope, IMPLICIT_PTR, originOf } from './gen/facts.ts';
 import type { Generator } from './gen/generator.ts';
 import {
   asBlock,
+  calleeOf,
   copyExpr,
   derefImplicit,
   endsControlFlow,
@@ -60,6 +61,11 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
 
   scope.pushBlock();
   try {
+    const items = unrolledArrayItems(g, iterableNode);
+    if (items !== undefined) {
+      unrolledOver(g, scope, name, checkElements(g, items, iterableNode), body, out);
+      return;
+    }
     let iterable = g.expression(iterableNode);
     if (isBox(iterable) && iterable.value instanceof UnrollableIterable) {
       unrolled(g, scope, name, iterable.value.iterable, iterableNode, body, out);
@@ -81,10 +87,25 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
 You can wrap iterable with \`tgpu.unroll(...)\`. If iterable is known at comptime, the loop will be unrolled.
 -----`);
     }
+    if (isNamedPlace(iterableNode) && !typing.isPtr(iterable[1])) {
+      // Like v1: an iterable named in the loop header becomes a `var`, even if only read
+      scope.markWritten(iterable);
+    }
     elementLoop(g, scope, name, iterable, body, out);
   } finally {
     scope.popBlock();
   }
+}
+
+/** An identifier, or members and indices of one, as written in the source. */
+function isNamedPlace(node: tinyest.Expression): boolean {
+  while (
+    typeof node === 'object' &&
+    (node[0] === NODE.memberAccess || node[0] === NODE.indexAccess)
+  ) {
+    node = node[1];
+  }
+  return typeof node === 'string' || (typeof node === 'object' && node[0] === NODE.identifier);
 }
 
 function isValueOrigin(origin: Origin): boolean {
@@ -239,9 +260,45 @@ function unrolledElements(g: Generator, iterable: Value, source: tinyest.Express
       elementOf(i === 0 ? target : copyExpr(target), literal(ir.u32, i)),
     );
   }
+  return checkElements(g, elements, source);
+}
+
+/**
+ * `tgpu.unroll([a, b])` written in place: the items are the elements, so references to locals
+ * stay references instead of going through an array constructor, which can't hold them.
+ */
+function unrolledArrayItems(g: Generator, node: tinyest.Expression): Value[] | undefined {
+  if (typeof node !== 'object' || node[0] !== NODE.call) {
+    return undefined;
+  }
+  const args = node[2];
+  const arg = args[0];
+  if (args.length !== 1 || typeof arg !== 'object' || arg[0] !== NODE.arrayExpr) {
+    return undefined;
+  }
+  if (calleeOf(g, node) !== unroll) {
+    return undefined;
+  }
+  return arg[1].map((item) => {
+    const value = g.expression(item);
+    if (!isBox(value) && g.mayHaveSideEffects(value)) {
+      throw new Error(sideEffectsError);
+    }
+    return value;
+  });
+}
+
+function checkElements<T extends Value>(
+  g: Generator,
+  elements: T[],
+  source: tinyest.Expression,
+): T[] {
   const scope = g.ctx.fn;
-  const constructedInPlace = (e: ir.ExprNode) =>
-    e[0] !== ir.literalKind && !typing.isScalar(e[1]) && isValueOrigin(originOf(scope, e));
+  const constructedInPlace = (e: Value) =>
+    !isBox(e) &&
+    e[0] !== ir.literalKind &&
+    !typing.isScalar(e[1]) &&
+    isValueOrigin(originOf(scope, e));
   if (elements.some(constructedInPlace)) {
     throw new WgslTypeError(
       `Cannot unroll '${stringifyNode(source)}'. The elements of iterable are constructed in place but are not value types.`,
@@ -264,7 +321,17 @@ function unrolled(
   body: tinyest.Statement,
   out: ir.StmtNode[],
 ): void {
-  const elements = unrolledElements(g, iterable, source);
+  unrolledOver(g, scope, name, unrolledElements(g, iterable, source), body, out);
+}
+
+function unrolledOver(
+  g: Generator,
+  scope: FnScope,
+  name: string,
+  elements: readonly Value[],
+  body: tinyest.Statement,
+  out: ir.StmtNode[],
+): void {
   const statements = asBlock(body)[1];
   for (const element of elements) {
     scope.pushBlock();

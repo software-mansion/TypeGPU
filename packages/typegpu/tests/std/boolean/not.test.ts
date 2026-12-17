@@ -39,7 +39,7 @@ describe('not', () => {
     });
     expect(tgpu.resolve([testFn])).toMatchInlineSnapshot(`
       "fn testFn(b: bool) -> bool {
-        return !(b);
+        return !b;
       }"
     `);
   });
@@ -53,7 +53,7 @@ describe('not', () => {
     });
     expect(tgpu.resolve([testFn])).toMatchInlineSnapshot(`
       "fn testFn(vb: vec3<bool>) -> vec3<bool> {
-        return !(vb);
+        return !vb;
       }"
     `);
   });
@@ -71,7 +71,7 @@ describe('not', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn:testFn1
-      - fn:not: Unsupported data types: i32. Supported types are: bool, vec2<bool>, vec3<bool>, vec4<bool>.]
+      - fn:not: unary ! cannot be applied to this type]
     `);
 
     const Boid = d.struct({ pos: d.vec3f });
@@ -86,7 +86,7 @@ describe('not', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn:testFn2
-      - fn:not: Unsupported data types: struct. Supported types are: bool, vec2<bool>, vec3<bool>, vec4<bool>.]
+      - fn:not: unary ! cannot be applied to this type]
     `);
   });
 

@@ -14,7 +14,7 @@ test('intdiv with i32', () => {
   expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
     "fn foo() -> i32 {
       const ten = 10i;
-      return (-((ten + 2i)) / 5i);
+      return -(ten + 2i) / 5i;
     }"
   `);
 });
@@ -30,7 +30,7 @@ test('intdiv with u32', () => {
   expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
     "fn foo() -> u32 {
       const ten = 10u;
-      return ((ten + 2u) / 5u);
+      return (ten + 2u) / 5u;
     }"
   `);
 });
@@ -48,7 +48,7 @@ test('intdiv with u32 mixed with i32', () => {
   expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
     "fn foo() -> i32 {
       const ten = 10i;
-      return ((ten + 2i) / 5i);
+      return (ten + 2i) / 5i;
     }"
   `);
   expect(captureSnippets(foo)).toEqual([[ir.literalKind, ir.i32, 10]]);
@@ -57,31 +57,19 @@ test('intdiv with u32 mixed with i32', () => {
     [
       [
         "⚠️ [implicit-conversion] ",
-        "Implicit conversions from [
-      d.u32(101): u32
-    ] to i32 are supported, but not recommended.
-    Consider using explicit conversions instead.",
+        "Implicit conversion from u32 to i32. Consider using an explicit conversion.",
       ],
       [
         "⚠️ [implicit-conversion] ",
-        "Implicit conversions from [
-      d.u32(5): u32
-    ] to i32 are supported, but not recommended.
-    Consider using explicit conversions instead.",
+        "Implicit conversion from u32 to i32. Consider using an explicit conversion.",
       ],
       [
         "⚠️ [implicit-conversion] ",
-        "Implicit conversions from [
-      d.u32(101): u32
-    ] to i32 are supported, but not recommended.
-    Consider using explicit conversions instead.",
+        "Implicit conversion from u32 to i32. Consider using an explicit conversion.",
       ],
       [
         "⚠️ [implicit-conversion] ",
-        "Implicit conversions from [
-      d.u32(5): u32
-    ] to i32 are supported, but not recommended.
-    Consider using explicit conversions instead.",
+        "Implicit conversion from u32 to i32. Consider using an explicit conversion.",
       ],
     ]
   `);
@@ -105,10 +93,7 @@ test('intdiv coerces float arguments to integers', () => {
     [
       [
         "⚠️ [implicit-conversion] ",
-        "Implicit conversions from [
-      d.f32(5.5): f32
-    ] to i32 are supported, but not recommended.
-    Consider using explicit conversions instead.",
+        "Implicit conversion from f32 to i32. Consider using an explicit conversion.",
       ],
     ]
   `);
@@ -128,7 +113,7 @@ test('intdiv throws with vector arguments', () => {
     - <root>
     - fn*:undefined
     - fn*:<unnamed>()
-    - fn:intdiv: Unsupported data types: vec3u, abstractInt. Supported types are: i32, u32, abstractInt.]
+    - fn:intdiv: Unsupported data types: vec3u, abstractInt. Supported types are: i32, u32.]
   `);
 
   expect(() =>
@@ -144,6 +129,6 @@ test('intdiv throws with vector arguments', () => {
     - <root>
     - fn*:undefined
     - fn*:<unnamed>()
-    - fn:intdiv: Unsupported data types: abstractInt, vec3i. Supported types are: i32, u32, abstractInt.]
+    - fn:intdiv: Unsupported data types: abstractInt, vec3i. Supported types are: i32, u32.]
   `);
 });
