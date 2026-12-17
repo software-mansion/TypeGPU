@@ -116,6 +116,24 @@ class ItemStateStackImpl implements ItemStateStack {
     return popped;
   }
 
+  /**
+   * The value `slot` has for the item `layer` (the top of the stack by default), without
+   * recording a use.
+   */
+  peekSlot<T>(slot: TgpuSlot<T>, layer?: ItemLayer): T | undefined {
+    const start = layer ? this.#stack.lastIndexOf(layer) : this.#stack.length - 1;
+    for (let i = start; i >= 0; --i) {
+      const l = this.#stack[i];
+      if (l?.type === 'slotBinding') {
+        const boundValue = l.bindingMap.get(slot);
+        if (boundValue !== undefined) {
+          return boundValue as T;
+        }
+      }
+    }
+    return slot.defaultValue;
+  }
+
   readSlot<T>(slot: TgpuSlot<T>): T | undefined {
     for (let i = this.#stack.length - 1; i >= 0; --i) {
       const layer = this.#stack[i];
@@ -136,8 +154,8 @@ class ItemStateStackImpl implements ItemStateStack {
 export class ResolutionCtxImpl implements ResolutionCtx {
   readonly #memo = new WeakMap<object, MemoEntry[]>();
   readonly #memoLazy = new WeakMap<TgpuLazy<unknown>, MemoEntry<unknown>[]>();
-  /** Functions whose generation is in progress, for recursion detection */
-  readonly #inProgress = new Set<object>();
+  /** Items whose generation is in progress, with their item layers, for recursion detection */
+  readonly #inProgress = new Map<object, ItemLayer[]>();
   readonly #stack = new ItemStateStackImpl();
   readonly #modeStack: ExecState[] = [];
   readonly #fnStack: FnScope[] = [];
@@ -314,6 +332,26 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     }
   }
 
+  /**
+   * Whether generating `item` now would generate a specialization that is already in progress:
+   * one that saw the same values of every slot it has read so far. A specialization that differs
+   * in a slot is a different function (`fn.with(slot, x)` calling `fn`), not recursion.
+   */
+  #isRecursive(item: object): boolean {
+    const layers = this.#inProgress.get(item);
+    if (!layers) {
+      return false;
+    }
+    return layers.some((layer) => {
+      for (const slot of layer.usedSlots) {
+        if (!slot.areEqual(this.#stack.peekSlot(slot), this.#stack.peekSlot(slot, layer))) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+
   #getOrCompute<T>(lazy: TgpuLazy<T>): T {
     return this.#memoized(this.#memoLazy as WeakMap<TgpuLazy<T>, MemoEntry<T>[]>, lazy, () => {
       this.pushMode(new NormalState());
@@ -344,16 +382,21 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     }
     if (isSelfResolvable(item)) {
       return this.#memoized(this.#memo, item, () => {
-        if (this.#inProgress.has(item)) {
+        if (this.#isRecursive(item)) {
           throw new Error(
             `Recursive function ${item} detected. Recursion is not allowed on the GPU.`,
           );
         }
-        this.#inProgress.add(item);
+        const layers = this.#inProgress.get(item) ?? [];
+        layers.push(this.#stack.topItem);
+        this.#inProgress.set(item, layers);
         try {
           return item[$resolve](this);
         } finally {
-          this.#inProgress.delete(item);
+          layers.pop();
+          if (layers.length === 0) {
+            this.#inProgress.delete(item);
+          }
         }
       });
     }

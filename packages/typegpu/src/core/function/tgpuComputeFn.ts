@@ -1,5 +1,5 @@
 import type { AnyComputeBuiltin } from '../../builtin.ts';
-import type { ResolvedSnippet } from '../../data/snippet.ts';
+import type * as ir from '../../wgsir/index.ts';
 import { Void } from '../../data/wgslTypes.ts';
 import { getName, setName, type TgpuNamable } from '../../shared/meta.ts';
 import { $getNameForward, $internal, $resolve } from '../../shared/symbols.ts';
@@ -126,9 +126,9 @@ function createComputeFn<ComputeIn extends IORecord<AnyComputeBuiltin>>(
       return this;
     },
 
-    [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
+    [$resolve](ctx: ResolutionCtx): ir.FnDecl | ir.RawDecl {
       return ctx.withShaderStage('compute', () =>
-        core.resolve(ctx, [], shell.returnType, entryInput),
+        core.resolve(ctx, { returnType: shell.returnType, entryInput }),
       );
     },
 

@@ -1,5 +1,6 @@
 import type * as ir from '../../wgsir/index.ts';
 import { generateFunction } from '../../tgsl/gen/functions.ts';
+import { AutoStruct } from '../../data/autoStruct.ts';
 import { rawFunction } from '../../tgsl/gen/raw.ts';
 import { notPorted } from '../../tgsl/gen/value.ts';
 import { stripSourceMap, type Block, type SourceMap } from 'tinyest';
@@ -106,9 +107,6 @@ export function createFnCore(
       if (typeof implementation === 'string') {
         return rawFunction(ctx, implementation);
       }
-      if (entryInput) {
-        return notPorted('gen-fn', 'entry point inputs');
-      }
 
       const pluginData = getFunctionMetadata(implementation);
       const pluginExternals = pluginData?.externals();
@@ -138,12 +136,17 @@ export function createFnCore(
         functionType,
         name: getName(this),
         workgroupSize,
-        argTypes: signature.argTypes ?? (argSchemas ?? []).map((schema) => ctx.resolveType(schema)),
+        argTypes:
+          signature.argTypes ??
+          (argSchemas ?? []).map((schema) =>
+            schema instanceof AutoStruct ? schema.node : ctx.resolveType(schema),
+          ),
         argSchemas,
         params: ast.params,
         returnType,
         body,
         externalMap: mergeFunctionExternals(externals),
+        entryInput,
       });
     },
   };
