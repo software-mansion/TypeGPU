@@ -24,7 +24,7 @@ import {
   numberOnTable,
 } from './bindingTable.ts';
 import { bindingUseProbe, type FixedBindingConfig } from './bindingUse.ts';
-import { replaceExternalsInWgsl } from './externals.ts';
+import { resolveRaw } from './externals.ts';
 import {
   type Captured,
   type CaptureFrame,
@@ -359,9 +359,10 @@ class LinkerImpl implements TgpuLinker {
             frames.set(item, frame);
           }
           if (request) {
-            const { frame, value } = linkRequest.capture(request, () =>
-              replaceExternalsInWgsl(c, request.externals, request.template),
-            );
+            const { frame, value } = linkRequest.capture(request, () => {
+              const { directives, body } = resolveRaw(c, request.template, request.externals);
+              return directives + body;
+            });
             template = { frame, text: value };
           }
           return snip('', Void, /* origin */ 'runtime');

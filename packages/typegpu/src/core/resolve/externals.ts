@@ -1,5 +1,6 @@
 import { isLooseData } from '../../data/dataTypes.ts';
-import { isWgslStruct } from '../../data/wgslTypes.ts';
+import { rawSource, type Parts, type RawShell } from './rawSource.ts';
+import { ResolvableString } from './resolvableString.ts';
 import { getName, hasTinyestMetadata, isNamable, setName } from '../../shared/meta.ts';
 import { logger } from '../../tgpuLogger.ts';
 import { isWgsl, type ResolutionCtx } from '../../types.ts';
@@ -39,104 +40,105 @@ export function mergeFunctionExternals(fnExternals: FnExternals): ExternalMap {
   return result;
 }
 
-export function addArgTypesToExternals(
-  implementation: string,
-  argTypes: unknown[],
-  core: { setExternals: (key: 'args', externals: ExternalMap) => void },
-) {
-  const argTypeNames = [...implementation.matchAll(/:\s*(?<arg>.*?)\s*[,)]/g)].map(
-    (found) => found?.[1],
-  );
+/** Free names travel with memoized inline snippets, never with independent declarations. */
+type FreeName = { offset: number; name: string };
+export const snippetNames = new WeakMap<object, FreeName[]>();
+export const declarationNames = new WeakMap<object, Set<string>>();
 
-  const args = Object.fromEntries(
-    argTypes.flatMap((argType, i) => {
-      const argTypeName = argTypeNames?.[i];
-      return isWgslStruct(argType) && argTypeName !== undefined ? [[argTypeName, argType]] : [];
-    }),
-  );
-
-  core.setExternals('args', args);
-}
-
-export function addReturnTypeToExternals(
-  implementation: string,
-  returnType: unknown,
-  core: { setExternals: (key: 'out', externals: ExternalMap) => void },
-) {
-  const matched = implementation.match(/->\s(?<output>[\w\d_]+)\s{/);
-  const outputName = matched ? matched[1]?.trim() : undefined;
-
-  if (isWgslStruct(returnType) && outputName && !/\s/g.test(outputName)) {
-    core.setExternals('out', { [outputName]: returnType });
-  }
-}
-
-export const anyIdent = /([$_\p{XID_Start}][$\p{XID_Continue}]*)/u; // WGSL ident, modified to include $
-const anyPropChain = new RegExp(`(${anyIdent.source})(\\.${anyIdent.source})*`, 'ug');
-export const boundedPropChain = new RegExp(
-  `(?<![\\p{XID_Continue}\\$.])${anyPropChain.source}(?![\\p{XID_Continue}\\$])`,
-  'ug',
-);
-
-/**
- * Replaces all occurrences of external names in WGSL code with their resolved values.
- * It adds all necessary definitions to the resolution context.
- * @param ctx - The resolution context.
- * @param externalMap - The external map. Assumes that keys don't contain dots.
- * @param wgsl - The WGSL code.
- *
- * @returns The WGSL code with all external names replaced with their resolved values.
- */
-export function replaceExternalsInWgsl(
+export function resolveRaw(
   ctx: ResolutionCtx,
-  externalMap: ExternalMap,
-  wgsl: string,
-): string {
-  const keys = Object.keys(externalMap);
-  if (keys.length === 0) {
-    return wgsl;
-  }
+  code: string,
+  externals: ExternalMap,
+  shell?: RawShell,
+  inline = false,
+) {
+  const raw = rawSource(
+    code,
+    externals,
+    shell,
+    shell || ctx.gen.languageKey !== 'glsl' ? 'wgsl' : 'glsl',
+    inline,
+  );
+  for (const name of raw.declared) ctx.reserveIdentifier(name, 'global');
 
-  const maybeInvalidKey = keys.find((key) => key.includes('.'));
-  if (maybeInvalidKey) {
-    throw new Error(`External key '${maybeInvalidKey}' contains invalid character '.'`);
-  }
-
-  return wgsl.replaceAll(boundedPropChain, (match) => {
-    const chain = match.split('.');
-
-    if (!Object.hasOwn(externalMap, chain.at(0) as string)) {
-      // this prop access does not start with an external
-      return match;
-    }
-
-    let currentItem: unknown = externalMap;
-    let suffix = '';
-
-    for (const [i, elem] of chain.entries()) {
-      currentItem = (currentItem as ExternalMap)[elem];
-      if (isResolvable(currentItem) || typeof currentItem === 'string') {
-        suffix = chain
-          .slice(i + 1)
-          .map((s) => `.${s}`)
-          .join('');
-
-        if (isNamable(currentItem) && getName(currentItem) === undefined) {
-          setName(currentItem, chain.slice(0, i + 1).join('_'));
+  const free: FreeName[] = [];
+  const directives = raw.directives.join('');
+  function render(parts: Parts) {
+    let result = '';
+    let cursor = 0;
+    for (const [index, part] of parts.entries()) {
+      if (typeof part === 'string') {
+        while (raw.free[cursor]?.part === index) {
+          const { offset, name } = raw.free[cursor++] as FreeName;
+          free.push({ offset: directives.length + result.length + offset, name });
         }
-
-        break;
+        result += part;
+        continue;
       }
-
-      if (typeof currentItem !== 'object' || currentItem === null || i === chain.length - 1) {
-        logger.warn(
-          'external-omitted',
-          `During resolution, the external '${chain.slice(0, i + 1).join('.')}' has been omitted. Only TGPU resources, 'use gpu' functions, primitives, and plain JS objects can be used as externals.`,
-        );
-        return match;
+      const { path, text, ends } = part;
+      let value: unknown = part.externals;
+      for (const [i, key] of path.entries()) {
+        value = (value as ExternalMap)[key];
+        if (isResolvable(value) || typeof value === 'string') {
+          if (isNamable(value) && getName(value) === undefined)
+            setName(value, path.slice(0, i + 1).join('_'));
+          const resolved = ctx.resolve(value);
+          if (value instanceof ResolvableString) raw.used.add(resolved.value);
+          const names = declarationNames.get(resolved);
+          if (names) for (const name of names) raw.declared.add(name);
+          let start = 0;
+          // The same cached snippet may be pasted into two signatures with
+          // different type aliases. Never match a generated name in its text.
+          for (const { offset, name } of snippetNames.get(resolved) ?? []) {
+            if (part.shadowed?.has(name)) continue;
+            raw.used.add(name);
+            if (inline) free.push({ offset: directives.length + result.length + offset, name });
+            const type = raw.automatic[name];
+            if (type) {
+              result += resolved.value.slice(start, offset) + ctx.resolve(type).value;
+              start = offset + name.length;
+            }
+          }
+          result += resolved.value.slice(start) + text.slice(ends[i]);
+          break;
+        }
+        if (typeof value !== 'object' || value === null || i === path.length - 1) {
+          raw.used.add(path[0] as string);
+          logger.warn(
+            'external-omitted',
+            `During resolution, the external '${path.slice(0, i + 1).join('.')}' has been omitted. Only TGPU resources, 'use gpu' functions, primitives, and plain JS objects can be used as externals.`,
+          );
+          result += text;
+          break;
+        }
       }
     }
+    return result;
+  }
 
-    return ctx.resolve(currentItem).value + suffix;
-  });
+  // Resolve discarded signature dependencies in source order before emitting the shell.
+  const header = raw.header;
+  function typeOf(field: { attributes: Parts[]; type: Parts }) {
+    for (const attr of field.attributes) render(attr);
+    return render(field.type).replaceAll(' ', '');
+  }
+  if (raw.locals.size) ctx.pushBlockScope();
+  try {
+    for (const name of raw.locals) ctx.reserveIdentifier(name, 'block');
+    if (header) render(header.prefix);
+    const signature = header && {
+      args: header.args.map((arg) => ({ identifier: arg.identifier, type: typeOf(arg) })),
+      ret: header.ret && { type: typeOf(header.ret) },
+    };
+    return {
+      signature,
+      body: render(raw.parts),
+      used: raw.used,
+      directives,
+      declared: raw.declared,
+      free: free.filter(({ name }) => !raw.declared.has(name)),
+    };
+  } finally {
+    if (raw.locals.size) ctx.popBlockScope();
+  }
 }

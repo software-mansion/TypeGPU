@@ -20,7 +20,6 @@ import { getName, isNamable, setName, type TgpuNamable } from '../../shared/meta
 import { $getNameForward, $internal, $resolve } from '../../shared/symbols.ts';
 import type { Prettify } from '../../shared/utilityTypes.ts';
 import type { ResolutionCtx, SelfResolvable } from '../../types.ts';
-import { addReturnTypeToExternals } from '../resolve/externals.ts';
 import type { AnyAutoCustoms, AutoFragmentIn, AutoFragmentOut } from './autoIO.ts';
 import { createFnCore, type FnCore } from './fnCore.ts';
 import type { BaseIOData, Implementation, InferIO, IOLayout, IORecord } from './fnTypes.ts';
@@ -187,9 +186,6 @@ function createFragmentFn(
 
   const core = createFnCore(implementation, 'fragment');
   const outputType = shell.returnType;
-  if (typeof implementation === 'string') {
-    addReturnTypeToExternals(implementation, outputType, core);
-  }
 
   const result: This = {
     shell,

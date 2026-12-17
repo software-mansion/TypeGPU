@@ -12,7 +12,6 @@ import type { InferGPU } from '../../shared/repr.ts';
 import { $getNameForward, $internal, $providing, $resolve } from '../../shared/symbols.ts';
 import type { Prettify } from '../../shared/utilityTypes.ts';
 import type { DualFn, ResolutionCtx, SelfResolvable } from '../../types.ts';
-import { addArgTypesToExternals, addReturnTypeToExternals } from '../resolve/externals.ts';
 import { stitch } from '../resolve/stitch.ts';
 import {
   isAccessor,
@@ -241,11 +240,6 @@ function createFn<ImplSchema extends AnyFn>(
     ) as TgpuFn['pipe'],
 
     [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-      if (typeof implementation === 'string') {
-        addArgTypesToExternals(implementation, shell.argTypes, core);
-        addReturnTypeToExternals(implementation, shell.returnType, core);
-      }
-
       return core.resolve(ctx, shell.argTypes, shell.returnType);
     },
   } as This;

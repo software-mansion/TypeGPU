@@ -1,7 +1,8 @@
 import { snip } from '../../data/snippet.ts';
 import { Void } from '../../data/wgslTypes.ts';
 import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
-import { type ExternalMap, replaceExternalsInWgsl } from '../resolve/externals.ts';
+import { rawDeclaration } from '../resolve/rawSource.ts';
+import { type ExternalMap, resolveRaw, declarationNames } from '../resolve/externals.ts';
 import type { InferGPU } from '../../data/index.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
@@ -46,11 +47,13 @@ export class TgpuDeclareImpl implements TgpuDeclare {
 
   // prototype properties
   declare [$internal]: true;
+  declare [rawDeclaration]: true;
   declare $: InferGPU<Void>;
   declare readonly [$gpuValueOf]: InferGPU<Void>;
 
   static {
     TgpuDeclareImpl.prototype[$internal] = true;
+    TgpuDeclareImpl.prototype[rawDeclaration] = true;
 
     makeDereferenceable(
       makeResolvable(TgpuDeclareImpl.prototype, {
@@ -58,14 +61,15 @@ export class TgpuDeclareImpl implements TgpuDeclare {
           return `declare: ${this.#declaration}`;
         },
         resolve(ctx) {
-          const replacedDeclaration = replaceExternalsInWgsl(
+          const { directives, body, declared } = resolveRaw(
             ctx,
-            this.#externals ?? {},
             this.#declaration,
+            this.#externals ?? {},
           );
-
-          ctx.addDeclaration(replacedDeclaration);
-          return snip('', Void, /* origin */ 'constant');
+          ctx.addRawDeclaration(directives, body, false);
+          const result = snip('', Void, /* origin */ 'constant');
+          declarationNames.set(result, declared);
+          return result;
         },
       }),
       {
