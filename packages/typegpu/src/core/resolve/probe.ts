@@ -10,13 +10,17 @@ export interface ProbeSets {
   readonly isEmpty: boolean;
 }
 
-type Transform = (payload: unknown) => unknown;
+interface Transform {
+  probe: Probe<unknown>;
+  apply: (payload: unknown) => unknown;
+  outer: Transform | undefined;
+}
 
 const noPayloads: ReadonlySet<never> = new Set();
 
 export class ProbeFrame implements ProbeSets {
   readonly #payloads = new Map<Probe<unknown>, Set<unknown>>();
-  readonly #transforms = new Map<Probe<unknown>, Transform[]>();
+  #transform: Transform | undefined;
 
   get<T>(probe: Probe<T>): ReadonlySet<T> {
     return (this.#payloads.get(probe) ?? noPayloads) as ReadonlySet<T>;
@@ -31,23 +35,24 @@ export class ProbeFrame implements ProbeSets {
   }
 
   report<T>(probe: Probe<T>, payload: T): void {
-    const transforms = this.#transforms.get(probe) ?? [];
-    const transformed = transforms.reduceRight<unknown>(
-      (acc, transform) => transform(acc),
-      payload,
-    );
-
+    let value: unknown = payload;
+    for (let t = this.#transform; t; t = t.outer) {
+      if (t.probe === probe) {
+        const { apply } = t;
+        value = apply(value);
+      }
+    }
     const payloads = this.#payloads.get(probe) ?? new Set();
-    this.#payloads.set(probe, payloads.add(transformed));
+    this.#payloads.set(probe, payloads.add(value));
   }
 
   withTransform<T, R>(probe: Probe<T>, transform: (payload: T) => T, callback: () => R): R {
-    const outer = this.#transforms.get(probe) ?? [];
-    this.#transforms.set(probe, [...outer, transform as Transform]);
+    const outer = this.#transform;
+    this.#transform = { probe, apply: transform as Transform['apply'], outer };
     try {
       return callback();
     } finally {
-      this.#transforms.set(probe, outer);
+      this.#transform = outer;
     }
   }
 }
