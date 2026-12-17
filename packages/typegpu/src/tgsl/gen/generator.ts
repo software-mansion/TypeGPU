@@ -8,6 +8,8 @@ import { type Value, notPorted } from './value.ts';
 import * as expr from './expressions.ts';
 import * as calls from './calls.ts';
 import * as stmt from './statements.ts';
+import { describeType, describeValue } from './describe.ts';
+import { isBox } from './value.ts';
 
 /**
  * The walk from a tinyest body to IR (decision 1): one typed walk that returns nodes. It never
@@ -37,6 +39,11 @@ export class Generator {
 
   constructor(ctx: ResolutionCtx) {
     this.ctx = ctx;
+  }
+
+  /** `value` spelled for an error message, with the name hints of declarations */
+  describe(value: Value | ir.TypeNode): string {
+    return isTypeNode(value) ? describeType(value) : describeValue(value);
   }
 
   expression(node: tinyest.Expression): Value {
@@ -207,4 +214,8 @@ export class Generator {
     }
     return [ir.blockKind, out];
   }
+}
+
+function isTypeNode(value: Value | ir.TypeNode): value is ir.TypeNode {
+  return !isBox(value as Value) && ir.isType(value as ir.IRNode);
 }
