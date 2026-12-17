@@ -110,6 +110,35 @@ describe('max', () => {
     `);
   });
 
+  it('works with thousands of arguments', () => {
+    // A plugin-transformed function with three arguments, whose AST gets more of them below
+    const template = (a: number) => {
+      'use gpu';
+      return std.max(a, a, a);
+    };
+    const meta = (globalThis as { __TYPEGPU_META__?: WeakMap<object, unknown> }).__TYPEGPU_META__;
+    // oxlint-disable-next-line typescript/no-explicit-any -- the plugin's raw metadata
+    const raw = meta?.get(template) as any;
+    const call = raw.ast.body[1][0][1];
+    expect(call).toStrictEqual([6, 'std.max', ['a', 'a', 'a']]);
+
+    const wide = (a: number) => a;
+    meta?.set(wide, {
+      ...raw,
+      name: 'wide',
+      ast: { ...raw.ast, body: [0, [[10, [6, 'std.max', Array<string>(3000).fill('a')]]]] },
+    });
+    const myMax = tgpu.fn([d.f32], d.f32)(wide);
+
+    // max(max(max(a, a), a), ...) used to overflow the stack when flattened
+    const wgsl = tgpu.resolve([myMax]);
+    expect(wgsl.length).toBe(24030);
+    expect(wgsl.split('max(').length - 1).toBe(2999);
+    expect(wgsl.startsWith('fn wide(a: f32) -> f32 {\n  return max(max(max(')).toBe(true);
+    expect(wgsl.includes('(max(max(a, a), a), a), a)')).toBe(true);
+    expect(wgsl.endsWith(', a), a);\n}')).toBe(true);
+  });
+
   it('cannot be called with invalid arguments', () => {
     // @ts-expect-error
     expect(() => std.max(1, d.vec2f())).toThrowErrorMatchingInlineSnapshot(
