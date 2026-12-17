@@ -2,7 +2,7 @@ import * as ir from '../index.ts';
 import { eachChild } from './children.ts';
 import { sourceOf } from '../source.ts';
 import { tokenize } from '../tokenize.ts';
-import { FlattenState } from './state.ts';
+import { createStandaloneState, FlattenState, type FlattenStore } from './state.ts';
 
 /**
  * The one pass every text target shares: discovery from the roots, names, declaration order and
@@ -92,13 +92,21 @@ export interface Target {
    * Prints what `module` needs and `state` hasn't emitted yet. Commits to `state` only when it
    * succeeds, a flattening that throws leaves `state` as it was.
    */
-  flatten(module: ir.Module, state: FlattenState): FlattenResult;
+  flatten(module: ir.Module, state: FlattenStore): FlattenResult;
 }
 
 const randomNames = Symbol('randomNames');
 
+/** A state that layers its changes, for a linker that keeps it across calls (see `FlattenState`) */
 export function createFlattenState(names?: 'strict' | 'random'): FlattenState {
   const state = new FlattenState();
+  if (names === 'random') state.setData(randomNames, true);
+  return state;
+}
+
+/** A state for one flattening that nothing else shares (see `createStandaloneState`) */
+export function createResolveState(names?: 'strict' | 'random'): FlattenStore {
+  const state = createStandaloneState();
   if (names === 'random') state.setData(randomNames, true);
   return state;
 }
@@ -191,10 +199,10 @@ class Discovery {
   /** Value declarations of the declaration being scanned, so that each is scanned once */
   readonly #locals = new Set<object>();
   readonly #stack: ir.IRNode[] = [];
-  readonly #state: FlattenState;
+  readonly #state: FlattenStore;
 
   readonly #module: ir.Module;
-  constructor(state: FlattenState, module: ir.Module) {
+  constructor(state: FlattenStore, module: ir.Module) {
     this.#module = module;
     this.#state = state;
   }
@@ -475,7 +483,7 @@ export function checkEnable(disabled: ReadonlySet<string> | undefined, extension
 export function flattenWith(
   printer: Printer,
   module: ir.Module,
-  outer: FlattenState,
+  outer: FlattenStore,
 ): FlattenResult {
   const state = outer.begin();
   const rules = printer.rules;

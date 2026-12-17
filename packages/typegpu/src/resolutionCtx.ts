@@ -1,7 +1,7 @@
 import { resolveData, structNamesOf, templateNames } from './core/resolve/resolveData.ts';
 import { forEachChild } from './wgsir/meta.ts';
 import { minify } from './minify.ts';
-import { createFlattenState, type Target } from './wgsir/flatten/shared.ts';
+import { createResolveState, type Target } from './wgsir/flatten/shared.ts';
 import { wgslTarget } from './wgsir/flatten/wgsl.ts';
 import * as ir from './wgsir/index.ts';
 import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
@@ -644,7 +644,7 @@ export function resolveModule(
     languageKey: target.languageKey,
   });
   options.onGenerated?.(module);
-  const flattened = target.flatten(module, createFlattenState(options.names));
+  const flattened = target.flatten(module, createResolveState(options.names));
   const format = (code: string) => (options.minify ? minify(code) : code);
   return {
     ...resources,

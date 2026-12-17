@@ -10,7 +10,7 @@ import {
   validateIdentifier,
 } from '../../nameUtils.ts';
 import { describe, flattenWith, type PrintContext, type Printer, type Target } from './shared.ts';
-import type { FlattenState } from './state.ts';
+import type { FlattenStore } from './state.ts';
 
 export { typesEqual };
 
@@ -891,5 +891,5 @@ export const wgslPrinter: Printer = { rules: wgslNaming, declaration, directive 
  */
 export const wgslTarget: Target = {
   languageKey: 'wgsl',
-  flatten: (module: ir.Module, state: FlattenState) => flattenWith(wgslPrinter, module, state),
+  flatten: (module: ir.Module, state: FlattenStore) => flattenWith(wgslPrinter, module, state),
 };

@@ -1,4 +1,58 @@
 /**
+ * What a flattening reads and writes. `FlattenState` stages changes in layers for a linker that
+ * keeps one state across calls. `createStandaloneState` is for a flattening nothing else shares.
+ */
+export interface FlattenStore {
+  begin(): FlattenStore;
+  commit(options?: { directives?: boolean }): void;
+  nameOf(decl: object): string | undefined;
+  setName(decl: object, name: string): void;
+  isTaken(name: string): boolean;
+  ownerOf(name: string): object | undefined;
+  take(name: string, decl: object): void;
+  isFixed(name: string): boolean;
+  fix(name: string): void;
+  counter(base: string): number;
+  setCounter(base: string, next: number): void;
+  hasDirective(directive: string): boolean;
+  addDirective(directive: string): void;
+  getData(key: unknown): unknown;
+  setData(key: unknown, value: unknown): void;
+}
+
+/**
+ * The state of one standalone flattening (a `tgpu.resolve`, a pipeline). Nothing else reads it and
+ * it is dropped when the flattening throws, so it has no layers: `begin()` returns itself and
+ * `commit()` does nothing.
+ */
+export function createStandaloneState(): FlattenStore {
+  const names = new Map<object, string>();
+  const taken = new Map<string, object>();
+  const fixed = new Set<string>();
+  const counters = new Map<string, number>();
+  const directives = new Set<string>();
+  const data = new Map<unknown, unknown>();
+  const state: FlattenStore = {
+    begin: () => state,
+    commit() {},
+    nameOf: (decl) => names.get(decl),
+    setName: (decl, name) => void names.set(decl, name),
+    isTaken: (name) => taken.has(name),
+    ownerOf: (name) => taken.get(name),
+    take: (name, decl) => void taken.set(name, decl),
+    isFixed: (name) => fixed.has(name),
+    fix: (name) => void fixed.add(name),
+    counter: (base) => counters.get(base) ?? 0,
+    setCounter: (base, next) => void counters.set(base, next),
+    hasDirective: (directive) => directives.has(directive),
+    addDirective: (directive) => void directives.add(directive),
+    getData: (key) => data.get(key),
+    setData: (key, value) => void data.set(key, value),
+  };
+  return state;
+}
+
+/**
  * What flattenings into one output stream share: the names of the declarations they emitted, the
  * names they took, and the directives they printed. A fresh state per `tgpu.resolve`, one kept
  * across calls by a linker.
@@ -15,7 +69,7 @@
  * state of the flattening that is printing). A layer whose parent was committed can't be
  * committed either.
  */
-export class FlattenState {
+export class FlattenState implements FlattenStore {
   readonly #parent: FlattenState | undefined;
   /** Emitted global declarations, '' for those that declare no name of their own */
   readonly #names: Map<object, string> | WeakMap<object, string>;
