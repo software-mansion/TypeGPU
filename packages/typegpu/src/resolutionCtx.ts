@@ -618,7 +618,8 @@ export function generateModule(
   const module: ir.Module = {
     ...generated,
     bindings,
-    disabledExtensions: effects.get(disabledExtensionProbe),
+    disabledExtensions:
+      (options.languageKey ?? 'wgsl') === 'wgsl' ? effects.get(disabledExtensionProbe) : undefined,
   };
   onModule?.(module);
   return {

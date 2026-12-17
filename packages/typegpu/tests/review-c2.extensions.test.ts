@@ -1,6 +1,7 @@
 import { expect } from 'vitest';
 import { d, std, tgpu, unstable_linker } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
+import { compileToJs } from 'typegpu/cpu';
 
 it('checks f16 whether the first use precedes or follows the branch', () => {
   const before = tgpu.fn(
@@ -25,6 +26,8 @@ it('checks f16 whether the first use precedes or follows the branch', () => {
     const code = tgpu.resolve([fn], { enableExtensions: ['f16'] });
     expect(code.match(/enable f16;/g)).toHaveLength(1);
     expect(code).toMatch(/offset = 1/);
+    // The JS target can evaluate half precision without enabling a WGSL feature.
+    expect(compileToJs(fn)(3)).toBe(5);
   }
 });
 
