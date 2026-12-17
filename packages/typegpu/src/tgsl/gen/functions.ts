@@ -65,7 +65,7 @@ export function generateFunction(ctx: ResolutionCtx, options: ResolveFunctionOpt
 
     const body = ctx.gen.blockInScope(options.body[1]);
     const returnType = declaredReturnType ?? inferReturnType(ctx, scope);
-    if (returnType !== ir.voidType && !endsControlFlow(body)) {
+    if (shellless && returnType !== ir.voidType && !endsControlFlow(body)) {
       throw new WgslTypeError('A value-returning function must return a value on every path.');
     }
     return [
@@ -231,7 +231,10 @@ export function returnValue(
     throw new WgslTypeError(`Cannot return '${str}' because it is a d.ref`);
   }
   const copied = isBox(result) && result.value instanceof Copy;
-  let value = ctx.toNode(result);
+  let value =
+    declared === undefined
+      ? ctx.toNode(result)
+      : g.withExpectedType(declared, () => ctx.toNode(result));
   if (value[1] === ir.voidType && (declared === undefined || declared === ir.voidType)) {
     // `return voidCall();` is the call followed by `return;`
     out.push([ir.exprStmtKind, value]);
