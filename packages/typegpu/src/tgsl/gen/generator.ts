@@ -152,12 +152,12 @@ export class Generator {
 
   #statement(node: tinyest.Statement, out: ir.StmtNode[]): void {
     if (typeof node === 'string' || typeof node === 'boolean') {
-      // An expression statement of an identifier or a literal does nothing
+      stmt.expressionStatement(this, node, out);
       return;
     }
     switch (node[0]) {
       case NODE.block:
-        out.push(this.block(node));
+        stmt.blockStatement(this, node, out);
         return;
       case NODE.return:
         stmt.returnStatement(this, node, out);
@@ -204,17 +204,21 @@ export class Generator {
     const scope = this.ctx.fn;
     scope?.pushBlock();
     try {
-      return this.blockInScope(node[1]);
+      return [ir.blockKind, stmt.statementsOf(this, node[1])];
     } finally {
       scope?.popBlock();
     }
   }
 
-  /** Statements in the current scope, stopping after one that always ends control flow */
+  /**
+   * Statements in the current scope, stopping after one that always ends control flow. A bare
+   * `return;` at the end of a function body is left out.
+   */
   blockInScope(statements: readonly tinyest.Statement[]): ir.BlockNode {
-    const out: ir.StmtNode[] = [];
-    for (const statement of statements) {
-      this.statement(statement, out);
+    const out = stmt.statementsOf(this, statements);
+    const last = out[out.length - 1];
+    if (typeof last === 'object' && last[0] === ir.returnKind && last[1] === undefined) {
+      out.pop();
     }
     return [ir.blockKind, out];
   }
