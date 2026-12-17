@@ -74,9 +74,9 @@ test('multiplying u32 with a float literal should implicitly convert to an f32',
 
   expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
     "fn main() -> f32 {
-      const a = 0.01f;
+      const a = 0.010000000474974513f;
       const int = 100u;
-      return (f32(int) * 1e-3f);
+      return f32(int) * 1e-3f;
     }"
   `);
 

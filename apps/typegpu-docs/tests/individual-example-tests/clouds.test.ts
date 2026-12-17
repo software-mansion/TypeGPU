@@ -201,7 +201,7 @@ describe('clouds example', () => {
             let shadowDensity = densities.y;
             let shadow = saturate(cloudDensity - shadowDensity);
             let lightVal = mix(0.3f, 1f, shadow);
-            let light = vec3f(0.6600000262260437, 0.4949999749660492, 0.824999988079071) + vec3f(1, 0.699999988079071, 0.30000001192092896) * lightVal * 0.9f;
+            let light = vec3f(0.6600000262260437, 0.4950000047683716, 0.8250000476837158) + vec3f(1, 0.699999988079071, 0.30000001192092896) * lightVal * 0.9f;
             let color = mix(vec3f(1), vec3f(0.20000000298023224), cloudDensity);
             let lit = color * light;
             let sampleOpacity = 1f - exp(-cloudDensity * 4f * stepLength);
@@ -221,11 +221,11 @@ describe('clouds example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
         let time = params.time;
-        randSeed2(input.uv * time);
+        randSeed2(_arg_0.uv * time);
         let rayOrigin = vec3f(sin(time * 0.6f) * 0.5f, cos(time * 0.8f) * 0.5f - 1f, time * 1f);
-        let rayDir = getRayDirection(input.uv);
+        let rayDir = getRayDirection(_arg_0.uv);
         return raymarch(rayOrigin, rayDir);
       }
 
@@ -258,8 +258,8 @@ describe('clouds example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
-        let rayDir = getRayDirection(input.uv);
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+        let rayDir = getRayDirection(_arg_0.uv);
         let sunDir = vec3f(1, 0, 0);
         let sunDot = saturate(dot(rayDir, sunDir));
         let sunGlow = pow(sunDot, 1.371742112482853f);
@@ -268,11 +268,11 @@ describe('clouds example', () => {
         var skyCol = vec3f(0.75, 0.6600000262260437, 0.8999999761581421) - vec3f(1, 0.699999988079071, 0.4300000071525574) * (up * 0.35f + down * 0.15f);
         skyCol += vec3f(1, 0.3700000047683716, 0.17000000178813934) * sunGlow;
         let halfTexel = 0.5f / vec2f(textureDimensions(cloudTexture));
-        var cloudCol = textureSample(cloudTexture, sampler_1, input.uv) * 0.5f;
-        cloudCol += textureSample(cloudTexture, sampler_1, input.uv + halfTexel * vec2f(-1)) * 0.125f;
-        cloudCol += textureSample(cloudTexture, sampler_1, input.uv + halfTexel * vec2f(-1, 1)) * 0.125f;
-        cloudCol += textureSample(cloudTexture, sampler_1, input.uv + halfTexel * vec2f(1, -1)) * 0.125f;
-        cloudCol += textureSample(cloudTexture, sampler_1, input.uv + halfTexel * vec2f(1)) * 0.125f;
+        var cloudCol = textureSample(cloudTexture, sampler_1, _arg_0.uv) * 0.5f;
+        cloudCol += textureSample(cloudTexture, sampler_1, _arg_0.uv + halfTexel * vec2f(-1)) * 0.125f;
+        cloudCol += textureSample(cloudTexture, sampler_1, _arg_0.uv + halfTexel * vec2f(-1, 1)) * 0.125f;
+        cloudCol += textureSample(cloudTexture, sampler_1, _arg_0.uv + halfTexel * vec2f(1, -1)) * 0.125f;
+        cloudCol += textureSample(cloudTexture, sampler_1, _arg_0.uv + halfTexel * vec2f(1)) * 0.125f;
         let finalCol = skyCol * (1.1f - cloudCol.a) + cloudCol.rgb;
         return vec4f(finalCol, 1f);
       }"
