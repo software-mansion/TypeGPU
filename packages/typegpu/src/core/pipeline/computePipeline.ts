@@ -15,7 +15,6 @@ import {
   isBindGroupLayout,
   type TgpuBindGroup,
   type TgpuBindGroupLayout,
-  type TgpuLayoutEntry,
 } from '../../tgpuBindGroupLayout.ts';
 import {
   INTERNAL_adoptCommandEncoder,
@@ -100,14 +99,6 @@ export interface TgpuComputePipeline extends TgpuNamable, SelfResolvable, Timeab
   readonly [$soul]: TgpuComputePipelineSoul;
   readonly resourceType: 'compute-pipeline';
 
-  /**
-   * @deprecated This overload is outdated.
-   * Call `pipeline.with(bindGroup)` instead.
-   */
-  with<Entries extends Record<string, TgpuLayoutEntry | null>>(
-    bindGroupLayout: TgpuBindGroupLayout<Entries>,
-    bindGroup: TgpuBindGroup<Entries>,
-  ): this;
   with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
   with(bindGroup: TgpuBindGroup): this;
   /**
@@ -281,10 +272,6 @@ class TgpuComputePipelineImpl implements TgpuComputePipeline {
     return new TgpuComputePipelineImpl(core, { ...priors, ...patch }) as this;
   }
 
-  with<Entries extends Record<string, TgpuLayoutEntry | null>>(
-    bindGroupLayout: TgpuBindGroupLayout<Entries>,
-    bindGroup: TgpuBindGroup<Entries>,
-  ): this;
   with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
   with(bindGroup: TgpuBindGroup): this;
   with<T extends AnyWgslData>(
@@ -344,7 +331,7 @@ class TgpuComputePipelineImpl implements TgpuComputePipeline {
     if (isBindGroup(first) || isBindGroupLayout(first)) {
       const [layout, group] = isBindGroup(first)
         ? [first.layout, first]
-        : [first, resource as TgpuBindGroup | GPUBindGroup];
+        : [first, resource as GPUBindGroup];
 
       return this.#withPriors({
         bindGroupLayoutMap: new Map([

@@ -31,7 +31,6 @@ import {
   isBindGroupLayout,
   type TgpuBindGroup,
   type TgpuBindGroupLayout,
-  type TgpuLayoutEntry,
 } from '../../tgpuBindGroupLayout.ts';
 import type { LogResources } from '../../tgsl/consoleLog/types.ts';
 import type { ResolutionCtx, SelfResolvable } from '../../types.ts';
@@ -184,14 +183,6 @@ export interface TgpuRenderPipeline<in Targets = never>
   with<TData extends WgslArray | Disarray>(
     vertexLayout: TgpuVertexLayout<TData>,
     buffer: (TgpuBuffer<TData> & VertexFlag) | GPUBuffer,
-  ): this;
-  /**
-   * @deprecated This overload is outdated.
-   * Call `pipeline.with(bindGroup)` instead.
-   */
-  with<Entries extends Record<string, TgpuLayoutEntry | null>>(
-    bindGroupLayout: TgpuBindGroupLayout<Entries>,
-    bindGroup: TgpuBindGroup<Entries>,
   ): this;
   with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
   with(bindGroup: TgpuBindGroup): this;
@@ -521,7 +512,6 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
     vertexLayout: TgpuVertexLayout<TData>,
     buffer: TgpuBuffer<TData> & VertexFlag,
   ): this;
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: TgpuBindGroup): this;
   with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
   with(bindGroup: TgpuBindGroup): this;
   with<TData extends WgslArray | Disarray>(
@@ -579,7 +569,7 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
     if (isBindGroup(first) || isBindGroupLayout(first)) {
       const [layout, group] = isBindGroup(first)
         ? [first.layout, first]
-        : [first, resource as TgpuBindGroup | GPUBindGroup];
+        : [first, resource as GPUBindGroup];
 
       return this.#withPriors({
         bindGroupLayoutMap: new Map([
