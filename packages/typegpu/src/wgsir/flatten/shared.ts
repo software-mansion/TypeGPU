@@ -552,6 +552,13 @@ export function flattenWith(
 
   // Directives: the module's own, then the extensions its declarations need
   const directives: string[] = [];
+  // A configured or inferred enable can precede a commented raw enable.
+  // Deduplicate their spelling without losing comments from either source.
+  const comments = new Map<string, string>();
+  for (const [directive, comment] of module.directiveComments ?? []) {
+    const text = printer.directive(directive);
+    comments.set(text, (comments.get(text) ?? '') + comment);
+  }
   const emit = (directive: ir.DirectiveNode) => {
     const text = printer.directive(directive);
     if (state.hasDirective(text)) {
@@ -571,7 +578,7 @@ export function flattenWith(
       }
     }
     state.addDirective(text);
-    directives.push((module.directiveComments?.get(directive) ?? '') + text);
+    directives.push((comments.get(text) ?? '') + text);
   };
   const explicit = module.directives;
   for (const directive of explicit) {
