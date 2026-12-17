@@ -143,3 +143,57 @@ it('materializes a named angle at f32 precision before the rotation uses it', ()
   expect(shader).toContain('sin(f32(angle))');
   expect(shader).toContain('cos(f32(angle))');
 });
+
+it('evaluates a side-effecting signed shift index exactly once', () => {
+  const count = tgpu.privateVar(d.i32);
+  const next = tgpu.fn(
+    [],
+    d.i32,
+  )(() => {
+    'use gpu';
+    count.$ += 1;
+    return count.$;
+  });
+  const shift = tgpu.fn(
+    [],
+    d.i32,
+  )(() => {
+    'use gpu';
+    let v = d.vec2i(-32, -64);
+    v[next() as 0 | 1] >>= 4;
+    return v.y;
+  });
+  const shader = tgpu.resolve([shift]);
+  expect(shader.match(/v\[next\(\)\]/g)).toHaveLength(1);
+  expect(shader).toContain('v[next()] >>= 4u;');
+});
+
+it('preserves ownership of a vector copy without a redundant constructor', () => {
+  const replace = tgpu.fn(
+    [d.vec4u],
+    d.u32,
+  )((arg) => {
+    'use gpu';
+    const local = d.vec4u(arg);
+    local.x = 2;
+    return local.x + arg.x;
+  });
+  const shader = tgpu.resolve([replace]);
+  expect(shader).toContain('var local = arg;');
+  expect(shader).toContain('local.x = 2u;');
+});
+
+it('defaults a mutable negative literal to i32 and converts vector components', () => {
+  const make = tgpu.fn(
+    [d.f32],
+    d.vec3i,
+  )((input) => {
+    'use gpu';
+    let x = -1;
+    x += 2;
+    return d.vec3i(x, input, 3);
+  });
+  const shader = tgpu.resolve([make]);
+  expect(shader).toMatch(/var x = -1i?;/);
+  expect(shader).toContain('vec3i(x, i32(input), 3i)');
+});
