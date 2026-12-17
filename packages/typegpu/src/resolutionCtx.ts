@@ -1,4 +1,4 @@
-import { resolveData, structNamesOf } from './core/resolve/resolveData.ts';
+import { resolveData, structNamesOf, templateNames } from './core/resolve/resolveData.ts';
 import { forEachChild } from './wgsir/meta.ts';
 import { minify } from './minify.ts';
 import { createFlattenState, type Target } from './wgsir/flatten/shared.ts';
@@ -38,7 +38,7 @@ import { invariant, MissingSlotValueError, ResolutionError, WgslTypeError } from
 import { provideCtx, topLevelState } from './execMode.ts';
 import { safeStringify } from './shared/stringify.ts';
 import { $internal, $providing, $resolve } from './shared/symbols.ts';
-import { hasTinyestMetadata } from './shared/meta.ts';
+import { getName, hasTinyestMetadata } from './shared/meta.ts';
 import { LogGeneratorImpl, nullLogGenerator } from './tgsl/consoleLog/logGenerator.ts';
 import type { LogGenerator, LogResources, SupportedLogOp } from './tgsl/consoleLog/types.ts';
 import {
@@ -58,7 +58,7 @@ import {
 import type { WgslEnableExtension } from './wgslExtensions.ts';
 import type { FnScope } from './tgsl/gen/facts.ts';
 import { Generator } from './tgsl/gen/generator.ts';
-import { Box, box, isBox, notPorted, type Value } from './tgsl/gen/value.ts';
+import { Box, box, isBox, type Value } from './tgsl/gen/value.ts';
 import { moduleResources } from './tgsl/gen/moduleResources.ts';
 import { constructKnown } from './tgsl/gen/construct.ts';
 import { onModule } from './core/resolve/moduleHook.ts';
@@ -273,6 +273,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       if (isSlot(maybeEventual)) {
         maybeEventual = this.readSlot(maybeEventual);
       } else if (isLazy(maybeEventual)) {
+        if (isProviding(maybeEventual)) return this.unwrap(maybeEventual);
         maybeEventual = this.#getOrCompute(maybeEventual);
       } else {
         break;
@@ -399,7 +400,16 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     }
     if (isProviding(item)) {
       const { pairs, inner } = item[$providing];
-      return this.withSlots(pairs, () => this.resolve(inner));
+      const node = this.withSlots(pairs, () => this.resolve(inner));
+      const hint = getName(item);
+      if (
+        hint &&
+        typeof node === 'object' &&
+        (node[0] === ir.fnKind || node[0] === ir.rawDeclKind)
+      ) {
+        this.report(externalHintProbe, [node, hint]);
+      }
+      return node;
     }
     if (isSlot(item) || isLazy(item)) {
       return this.resolve(this.unwrap(item));
@@ -548,11 +558,12 @@ export function generate(
   for (const root of effects.get(explicitRootProbe)) roots.add(root);
   const directives: ir.DirectiveNode[] = extensions.map((ext) => [ir.enableKind, ext]);
   for (const directive of effects.get(directiveProbe)) directives.push(directive);
+  const structNames = structNamesOf(effects);
   const rawNames = new Map<ir.RawParts, ReadonlySet<string>>();
   let directiveComments: Map<ir.DirectiveNode, string> | undefined;
-  for (const { node, fixed, directives: own, directiveComments: comments } of effects.get(
-    rawScopeProbe,
-  )) {
+  for (const scope of effects.get(rawScopeProbe)) {
+    const { node, directives: own, directiveComments: comments } = scope;
+    const fixed = templateNames(scope, structNames);
     if (comments && own?.[0]) (directiveComments ??= new Map()).set(own[0], comments);
     if (fixed) rawNames.set(node[0] === ir.rawDeclKind ? node[4] : node[3], fixed);
   }
@@ -564,7 +575,7 @@ export function generate(
     directives,
     directiveComments,
     roots: [...roots],
-    structNames: structNamesOf(effects),
+    structNames,
     rawNames,
     externalHints,
   };

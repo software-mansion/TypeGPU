@@ -960,7 +960,7 @@ export type Node =
 export interface Module {
   /** Fixed identifiers collected when raw parts were tokenized, if available. */
   readonly rawNames?: ReadonlyMap<RawParts, ReadonlySet<string>> | undefined;
-  /** Fallback hints from this module's references to anonymous declarations. */
+  /** Names of provided specializations and anonymous externals in this module. */
   readonly externalHints?: ReadonlyMap<RootNode, string> | undefined;
   /** Late name hints for structs named after their type nodes were cached. */
   readonly structNames?: ReadonlyMap<StructTypeNode, string> | undefined;

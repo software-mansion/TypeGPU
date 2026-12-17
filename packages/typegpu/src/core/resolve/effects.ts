@@ -34,7 +34,7 @@ export { bindingUseProbe } from './bindingUse.ts';
  * | Explicit root (`declare`, nested request)| effect | `explicitRootProbe`                                   |
  * | Directive a raw snippet needs            | effect | `directiveProbe`, from `rawSource`                    |
  * | Raw identifiers, declarations, directives         | effect | `rawScopeProbe`, for binding snippets at each use    |
- * | Hint for an unnamed external             | effect | `externalHintProbe`, the first path to a declaration |
+ * | Provider or anonymous external hint     | effect | `externalHintProbe`, the first path to a declaration |
  * | Schema whose node was read               | effect | `schemaReadProbe`, `ctx.resolveType`                  |
  * | Slot values                              | key    | `ctx.unwrap`, `ctx.readSlot`                          |
  * | Target language                          | key    | `targetLanguageSlot` (`std.getTargetShaderLanguage`)  |
