@@ -38,9 +38,9 @@ describe('gradient tiles example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: fragment_Input) -> @location(0) vec4f {
-        let red = floor(input.uv.x * spanUniform.x) / spanUniform.x;
-        let green = floor(input.uv.y * spanUniform.y) / spanUniform.y;
+      @fragment fn fragment(_arg_0: fragment_Input) -> @location(0) vec4f {
+        let red = floor(_arg_0.uv.x * spanUniform.x) / spanUniform.x;
+        let green = floor(_arg_0.uv.y * spanUniform.y) / spanUniform.y;
         return vec4f(red, green, 0.5f, 1f);
       }"
     `);

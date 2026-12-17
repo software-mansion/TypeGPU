@@ -39,7 +39,7 @@ describe('function visualizer example', () => {
 
       @group(1) @binding(0) var<storage, read_write> lineVertices: array<vec2f>;
 
-      fn computePointsFn(x: u32, item: u32, item_1: u32) {
+      fn computePointsFn(x: u32, _arg_1: u32, _arg_2: u32) {
         let properties = &propertiesUniform;
         let start = ((*properties).transformation * vec4f(-1, 0, 0, 1)).x;
         let end = ((*properties).transformation * vec4f(1, 0, 0, 1)).x;
@@ -73,7 +73,7 @@ describe('function visualizer example', () => {
 
       @group(1) @binding(0) var<storage, read_write> lineVertices: array<vec2f>;
 
-      fn computePointsFn(x: u32, item: u32, item_1: u32) {
+      fn computePointsFn(x: u32, _arg_1: u32, _arg_2: u32) {
         let properties = &propertiesUniform;
         let start = ((*properties).transformation * vec4f(-1, 0, 0, 1)).x;
         let end = ((*properties).transformation * vec4f(1, 0, 0, 1)).x;
@@ -107,7 +107,7 @@ describe('function visualizer example', () => {
 
       @group(1) @binding(0) var<storage, read_write> lineVertices: array<vec2f>;
 
-      fn computePointsFn(x: u32, item: u32, item_1: u32) {
+      fn computePointsFn(x: u32, _arg_1: u32, _arg_2: u32) {
         let properties = &propertiesUniform;
         let start = ((*properties).transformation * vec4f(-1, 0, 0, 1)).x;
         let end = ((*properties).transformation * vec4f(1, 0, 0, 1)).x;

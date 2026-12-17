@@ -57,9 +57,9 @@ describe('global wind map example', () => {
         @location(1) trailPosition: f32,
       }
 
-      @fragment fn mainFragment(input: mainFragment_Input) -> @location(0) vec4f {
-        let opacity = clamp(3f * (1f - input.trailPosition), 0f, 1f);
-        return mix(vec4f(0.77f, 0.39f, 1f, opacity), vec4f(0.11f, 0.44f, 0.94f, opacity), input.position.x * 0.5f + 0.5f);
+      @fragment fn mainFragment(_arg_0: mainFragment_Input) -> @location(0) vec4f {
+        let opacity = clamp(3f * (1f - _arg_0.trailPosition), 0f, 1f);
+        return mix(vec4f(0.77f, 0.39f, 1f, opacity), vec4f(0.11f, 0.44f, 0.94f, opacity), _arg_0.position.x * 0.5f + 0.5f);
       }
 
       struct Uniforms {

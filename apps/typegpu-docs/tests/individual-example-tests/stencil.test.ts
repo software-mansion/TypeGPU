@@ -44,8 +44,8 @@ describe('stencil example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragmentFn(input: fragmentFn_Input) -> @location(0) vec4f {
-        return vec4f(input.uv, 0f, 1f);
+      @fragment fn fragmentFn(_arg_0: fragmentFn_Input) -> @location(0) vec4f {
+        return vec4f(_arg_0.uv, 0f, 1f);
       }
 
       const vertices = array<vec2f, 3>(vec2f(0, 0.5), vec2f(-0.5), vec2f(0.5, -0.5));

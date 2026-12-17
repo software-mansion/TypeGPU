@@ -86,7 +86,7 @@ describe('cubemap reflection example', () => {
           const triBase = 0;
           var normal = *reprojectedVertex;
           if (smoothFlag_1 == 0u) {
-            normal = getAverageNormal(newVertices[triBase], newVertices[triBase + 1], newVertices[triBase + 2]);
+            normal = getAverageNormal(newVertices[triBase], newVertices[triBase + 1i], newVertices[triBase + 2i]);
           }
           let outIndex = baseIndexNext + 0u;
           let nextVertex = &(*nextVertices_1)[outIndex];
@@ -98,7 +98,7 @@ describe('cubemap reflection example', () => {
           const triBase_1 = 0;
           var normal_1 = *reprojectedVertex_1;
           if (smoothFlag_1 == 0u) {
-            normal_1 = getAverageNormal(newVertices[triBase_1], newVertices[triBase_1 + 1], newVertices[triBase_1 + 2]);
+            normal_1 = getAverageNormal(newVertices[triBase_1], newVertices[triBase_1 + 1i], newVertices[triBase_1 + 2i]);
           }
           let outIndex_1 = baseIndexNext + 1u;
           let nextVertex_1 = &(*nextVertices_1)[outIndex_1];
@@ -110,7 +110,7 @@ describe('cubemap reflection example', () => {
           const triBase_2 = 0;
           var normal_2 = *reprojectedVertex_2;
           if (smoothFlag_1 == 0u) {
-            normal_2 = getAverageNormal(newVertices[triBase_2], newVertices[triBase_2 + 1], newVertices[triBase_2 + 2]);
+            normal_2 = getAverageNormal(newVertices[triBase_2], newVertices[triBase_2 + 1i], newVertices[triBase_2 + 2i]);
           }
           let outIndex_2 = baseIndexNext + 2u;
           let nextVertex_2 = &(*nextVertices_1)[outIndex_2];
@@ -122,7 +122,7 @@ describe('cubemap reflection example', () => {
           const triBase_3 = 3;
           var normal_3 = *reprojectedVertex_3;
           if (smoothFlag_1 == 0u) {
-            normal_3 = getAverageNormal(newVertices[triBase_3], newVertices[triBase_3 + 1], newVertices[triBase_3 + 2]);
+            normal_3 = getAverageNormal(newVertices[triBase_3], newVertices[triBase_3 + 1i], newVertices[triBase_3 + 2i]);
           }
           let outIndex_3 = baseIndexNext + 3u;
           let nextVertex_3 = &(*nextVertices_1)[outIndex_3];
@@ -134,7 +134,7 @@ describe('cubemap reflection example', () => {
           const triBase_4 = 3;
           var normal_4 = *reprojectedVertex_4;
           if (smoothFlag_1 == 0u) {
-            normal_4 = getAverageNormal(newVertices[triBase_4], newVertices[triBase_4 + 1], newVertices[triBase_4 + 2]);
+            normal_4 = getAverageNormal(newVertices[triBase_4], newVertices[triBase_4 + 1i], newVertices[triBase_4 + 2i]);
           }
           let outIndex_4 = baseIndexNext + 4u;
           let nextVertex_4 = &(*nextVertices_1)[outIndex_4];
@@ -146,7 +146,7 @@ describe('cubemap reflection example', () => {
           const triBase_5 = 3;
           var normal_5 = *reprojectedVertex_5;
           if (smoothFlag_1 == 0u) {
-            normal_5 = getAverageNormal(newVertices[triBase_5], newVertices[triBase_5 + 1], newVertices[triBase_5 + 2]);
+            normal_5 = getAverageNormal(newVertices[triBase_5], newVertices[triBase_5 + 1i], newVertices[triBase_5 + 2i]);
           }
           let outIndex_5 = baseIndexNext + 5u;
           let nextVertex_5 = &(*nextVertices_1)[outIndex_5];
@@ -158,7 +158,7 @@ describe('cubemap reflection example', () => {
           const triBase_6 = 6;
           var normal_6 = *reprojectedVertex_6;
           if (smoothFlag_1 == 0u) {
-            normal_6 = getAverageNormal(newVertices[triBase_6], newVertices[triBase_6 + 1], newVertices[triBase_6 + 2]);
+            normal_6 = getAverageNormal(newVertices[triBase_6], newVertices[triBase_6 + 1i], newVertices[triBase_6 + 2i]);
           }
           let outIndex_6 = baseIndexNext + 6u;
           let nextVertex_6 = &(*nextVertices_1)[outIndex_6];
@@ -170,7 +170,7 @@ describe('cubemap reflection example', () => {
           const triBase_7 = 6;
           var normal_7 = *reprojectedVertex_7;
           if (smoothFlag_1 == 0u) {
-            normal_7 = getAverageNormal(newVertices[triBase_7], newVertices[triBase_7 + 1], newVertices[triBase_7 + 2]);
+            normal_7 = getAverageNormal(newVertices[triBase_7], newVertices[triBase_7 + 1i], newVertices[triBase_7 + 2i]);
           }
           let outIndex_7 = baseIndexNext + 7u;
           let nextVertex_7 = &(*nextVertices_1)[outIndex_7];
@@ -182,7 +182,7 @@ describe('cubemap reflection example', () => {
           const triBase_8 = 6;
           var normal_8 = *reprojectedVertex_8;
           if (smoothFlag_1 == 0u) {
-            normal_8 = getAverageNormal(newVertices[triBase_8], newVertices[triBase_8 + 1], newVertices[triBase_8 + 2]);
+            normal_8 = getAverageNormal(newVertices[triBase_8], newVertices[triBase_8 + 1i], newVertices[triBase_8 + 2i]);
           }
           let outIndex_8 = baseIndexNext + 8u;
           let nextVertex_8 = &(*nextVertices_1)[outIndex_8];
@@ -194,7 +194,7 @@ describe('cubemap reflection example', () => {
           const triBase_9 = 9;
           var normal_9 = *reprojectedVertex_9;
           if (smoothFlag_1 == 0u) {
-            normal_9 = getAverageNormal(newVertices[triBase_9], newVertices[triBase_9 + 1], newVertices[triBase_9 + 2]);
+            normal_9 = getAverageNormal(newVertices[triBase_9], newVertices[triBase_9 + 1i], newVertices[triBase_9 + 2i]);
           }
           let outIndex_9 = baseIndexNext + 9u;
           let nextVertex_9 = &(*nextVertices_1)[outIndex_9];
@@ -206,7 +206,7 @@ describe('cubemap reflection example', () => {
           const triBase_10 = 9;
           var normal_10 = *reprojectedVertex_10;
           if (smoothFlag_1 == 0u) {
-            normal_10 = getAverageNormal(newVertices[triBase_10], newVertices[triBase_10 + 1], newVertices[triBase_10 + 2]);
+            normal_10 = getAverageNormal(newVertices[triBase_10], newVertices[triBase_10 + 1i], newVertices[triBase_10 + 2i]);
           }
           let outIndex_10 = baseIndexNext + 10u;
           let nextVertex_10 = &(*nextVertices_1)[outIndex_10];
@@ -218,7 +218,7 @@ describe('cubemap reflection example', () => {
           const triBase_11 = 9;
           var normal_11 = *reprojectedVertex_11;
           if (smoothFlag_1 == 0u) {
-            normal_11 = getAverageNormal(newVertices[triBase_11], newVertices[triBase_11 + 1], newVertices[triBase_11 + 2]);
+            normal_11 = getAverageNormal(newVertices[triBase_11], newVertices[triBase_11 + 1i], newVertices[triBase_11 + 2i]);
           }
           let outIndex_11 = baseIndexNext + 11u;
           let nextVertex_11 = &(*nextVertices_1)[outIndex_11];

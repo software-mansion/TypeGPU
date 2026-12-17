@@ -307,19 +307,19 @@ describe('stable-fluid example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn shade(input: shade_Input) -> @location(0) vec4f {
+      @fragment fn shade(_arg_0: shade_Input) -> @location(0) vec4f {
         if (displayMode == 1u) {
-          let flow = textureSampleLevel(velocity, sampler_1, input.uv, 0).xy;
+          let flow = textureSampleLevel(velocity, sampler_1, _arg_0.uv, 0).xy;
           return vec4f((flow * vec2f(1, -1) + 1f) * 0.5f, length(flow) * 0.4f, 1f);
         }
         if (displayMode == 2u) {
-          let density = sampleInk(input.uv);
+          let density = sampleInk(_arg_0.uv);
           return vec4f(density, density * 0.8f, density * 0.5f, 1f);
         }
         let texel = vec2f(0.001953125, 0);
-        let slope = vec2f(sampleInk(input.uv + texel) - sampleInk(input.uv - texel), sampleInk(input.uv + texel.yx) - sampleInk(input.uv - texel.yx));
+        let slope = vec2f(sampleInk(_arg_0.uv + texel) - sampleInk(_arg_0.uv - texel), sampleInk(_arg_0.uv + texel.yx) - sampleInk(_arg_0.uv - texel.yx));
         let normal = normalize(vec3f(slope * -8f, 1f));
-        let color = vec3f(sampleBackground(input.uv - normal.xy * 0.09f).r, sampleBackground(input.uv - normal.xy * 0.1f).g, sampleBackground(input.uv - normal.xy * 0.11f).b);
+        let color = vec3f(sampleBackground(_arg_0.uv - normal.xy * 0.09f).r, sampleBackground(_arg_0.uv - normal.xy * 0.1f).g, sampleBackground(_arg_0.uv - normal.xy * 0.11f).b);
         let halfway = vec3f(-0.17047123610973358, -0.2557068467140198, 0.9516057968139648);
         let specular = pow(max(dot(normal, halfway), 0f), 80f) * 0.6f;
         return vec4f(color + specular, 1f);

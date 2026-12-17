@@ -186,20 +186,20 @@ describe('smoky triangle', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
         let params = &paramsUniform;
         let t = (*params).time * 0.1f;
-        let ouv = input.uv * 5f + vec2f(0f, -t);
+        let ouv = _arg_0.uv * 5f + vec2f(0f, -t);
         var off = vec2f(sample(vec3f(ouv, t)), sample(vec3f(ouv * 2f, t + 10f)) * 0.5f) + -0.1f;
         off = tanhVec(off * (*params).sharpness);
-        let p = input.uv + off * (*params).distortion;
+        let p = _arg_0.uv + off * (*params).distortion;
         var factor = 0f;
         if ((*params).polarCoords == 1u) {
           factor = length((p - vec2f(0.5, 0.30000001192092896)) * 2f);
         } else {
           factor = (p.x + p.y) * 0.7f;
         }
-        return vec4f(grain(getGradientColor(factor), input.uv), 1f);
+        return vec4f(grain(getGradientColor(factor), _arg_0.uv), 1f);
       }
 
       const positions = array<vec2f, 3>(vec2f(0, 0.800000011920929), vec2f(-0.800000011920929), vec2f(0.800000011920929, -0.800000011920929));
@@ -215,8 +215,8 @@ describe('smoky triangle', () => {
         @builtin(vertex_index) vertexIndex: u32,
       }
 
-      @vertex fn vertex(input: VertexIn) -> VertexOut {
-        return VertexOut(vec4f(positions[input.vertexIndex], 0f, 1f), uvs[input.vertexIndex]);
+      @vertex fn vertex(_arg_0: VertexIn) -> VertexOut {
+        return VertexOut(vec4f(positions[_arg_0.vertexIndex], 0f, 1f), uvs[_arg_0.vertexIndex]);
       }"
     `);
   });
