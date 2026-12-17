@@ -1,41 +1,28 @@
-import { CrossShaderStageState, GlslGenerator } from './glslGenerator.ts';
+import { glslTarget } from './glsl/target.ts';
 
+/** Resolution options that generate GLSL ES 3.00: the whole module, with one entry function at most. */
 export function glOptions() {
-  return {
-    unstable_shaderGenerator: new GlslGenerator('neutral', new CrossShaderStageState()),
-  };
+  return { unstable_target: glslTarget() };
 }
 
 /**
- * Resolution options for generating a matching pair of GLSL vertex and fragment shaders.
- *
- * The vertex stage has to be resolved before the fragment stage, as the fragment inputs
- * reuse what the vertex stage decided about the varyings between them (e.g. their
- * interpolation qualifiers). A fragment stage resolved on its own derives them from its
- * own input schema instead.
+ * Resolution options for generating a matching pair of GLSL vertex and fragment shaders. Each
+ * stage is flattened together with the other entry functions of the module, so that both agree on
+ * the names of what they share (uniforms, structs, varyings), and the declarations of a varying
+ * follow the vertex output that feeds it. Resolve both stages from the same items.
  */
 export function dualGlOptions() {
-  const sharedState = new CrossShaderStageState();
-
   return {
-    vertex: {
-      unstable_shaderGenerator: new GlslGenerator('vertex', sharedState),
-    },
-    fragment: {
-      unstable_shaderGenerator: new GlslGenerator('fragment', sharedState),
-    },
+    vertex: { unstable_target: glslTarget('vertex') },
+    fragment: { unstable_target: glslTarget('fragment') },
   };
 }
 
 /**
- * Options for `unstable_link` and `unstable_linker` that generate GLSL. Pass a new object to
- * each linker: its requests share what GLSL decides per texture (the identifier of its flip
- * uniform, the sampler it's paired with), so that functions described later read the same ones.
+ * Options for `unstable_link` and `unstable_linker` that generate GLSL. A linker's requests share
+ * what GLSL decides per texture (its flip uniform, the sampler it's paired with) through the
+ * linker's flatten state.
  */
 export function glLinkOptions() {
-  const sharedState = new CrossShaderStageState();
-
-  return {
-    unstable_shaderGenerator: () => new GlslGenerator('neutral', sharedState),
-  };
+  return { unstable_target: glslTarget() };
 }
