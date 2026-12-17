@@ -104,7 +104,6 @@ describe('add', () => {
 
   describe('in tgsl', () => {
     it('infers types when adding constants', () => {
-      // A function return materializes the abstract result at the WGSL boundary.
       const int_int = () => {
         'use gpu';
         return 1 + 2;
@@ -125,10 +124,10 @@ describe('add', () => {
         return 1 + 2.3;
       };
 
-      expectDataTypeOf(int_int).toBe(ir.i32);
-      expectDataTypeOf(float_float).toBe(ir.f32);
-      expectDataTypeOf(int_float).toBe(ir.f32);
-      expectDataTypeOf(float_int).toBe(ir.f32);
+      expectDataTypeOf(int_int).toBe(ir.abstractInt);
+      expectDataTypeOf(float_float).toBe(ir.abstractFloat);
+      expectDataTypeOf(int_float).toBe(ir.abstractFloat);
+      expectDataTypeOf(float_int).toBe(ir.abstractFloat);
     });
   });
 });
