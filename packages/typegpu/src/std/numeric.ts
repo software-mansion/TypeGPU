@@ -2,24 +2,13 @@ import { infix, lowerPow, variadicBuiltin } from '../tgsl/stdLowering.ts';
 import { unaryIdentitySignature, unifyRestrictedSignature } from './signatures.ts';
 import type { AnyFn } from '../core/function/fnTypes.ts';
 import { builtin, dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
-import { mat2x2f, mat3x3f, mat4x4f } from '../data/matrix.ts';
+import * as ir from '../wgsir/index.ts';
+import * as typing from '../wgsir/typing.ts';
+import { vecOf } from '../wgsir/typeNodes.ts';
 import { clampScalar, smoothstepScalar } from '../data/numberOps.ts';
-import { abstractFloat, abstractInt, f16, f32, i32, u32 } from '../data/numeric.ts';
+import { abstractFloat, abstractInt, f16, f32, i32 } from '../data/numeric.ts';
 import { abstruct } from '../data/struct.ts';
-import {
-  vec2f,
-  vec2h,
-  vec2i,
-  vec2u,
-  vec3f,
-  vec3h,
-  vec3i,
-  vec3u,
-  vec4f,
-  vec4h,
-  vec4i,
-  vec4u,
-} from '../data/vector.ts';
+import { vec2f, vec2h, vec2i, vec3f, vec3h, vec3i, vec4f, vec4h, vec4i } from '../data/vector.ts';
 import { VectorOps } from '../data/vectorOps.ts';
 import {
   floatKind,
@@ -40,7 +29,6 @@ import {
   type AnyNumericVecInstance,
   type AnySignedVecInstance,
   type BaseData,
-  isHalfPrecisionSchema,
   type v2f,
   type v2h,
   type v2i,
@@ -50,27 +38,17 @@ import {
   type v4f,
   type v4h,
   type v4i,
-  type Vec2f,
-  type VecData,
   WORKAROUND_getSchema,
 } from '../data/wgslTypes.ts';
-import { SignatureNotSupportedError } from '../errors.ts';
 import type { Infer } from '../shared/repr.ts';
 import { assertExhaustive } from '../shared/utilityTypes.ts';
-import { unify } from '../tgsl/conversion.ts';
 import { mul, sub } from './operators.ts';
 
 type NumVec = AnyNumericVecInstance;
 
 // helpers
 
-export const variadicUnifySignature = (...args: BaseData[]) => {
-  const uargs = unify(args) ?? args;
-  return {
-    argTypes: uargs,
-    returnType: uargs[0] as BaseData,
-  };
-};
+const variadicUnifySignature = (...args: ir.TypeNode[]) => typing.variadicUnifySignature(args);
 
 function variadicReduce<T>(fn: (a: T, b: T) => T) {
   return (fst: T, ...rest: T[]): T => {
@@ -82,30 +60,22 @@ function variadicReduce<T>(fn: (a: T, b: T) => T) {
   };
 }
 
-const anyFloatPrimitive = [f32, f16, abstractFloat];
-const anyFloatVec = [vec2f, vec3f, vec4f, vec2h, vec3h, vec4h];
-const anyFloat = [...anyFloatPrimitive, ...anyFloatVec];
-const anyConcreteIntegerPrimitive = [i32, u32];
-const anyConcreteIntegerVec = [vec2i, vec3i, vec4i, vec2u, vec3u, vec4u];
-const anyConcreteInteger = [...anyConcreteIntegerPrimitive, ...anyConcreteIntegerVec];
-
-const floatSignature = unifyRestrictedSignature(anyFloat);
-const integerSignature = unifyRestrictedSignature(anyConcreteInteger);
-const floatVectorSignature = unifyRestrictedSignature(anyFloatVec);
+const floatSignature = unifyRestrictedSignature(typing.anyFloat);
+const integerSignature = unifyRestrictedSignature(typing.anyConcreteInteger);
+const floatVectorSignature = unifyRestrictedSignature(typing.anyFloatVec);
 
 /*#__NO_SIDE_EFFECTS__*/
 function floatBuiltin<T extends AnyFn>(name: string, cpu: T | string) {
   return builtin<T>(name, floatSignature, cpu);
 }
 
-export function floatReduction(...args: BaseData[]) {
-  const { argTypes, returnType } = floatSignature(...args);
-  return { argTypes, returnType: isHalfPrecisionSchema(returnType) ? f16 : f32 };
+function floatReduction(...args: ir.TypeNode[]) {
+  return typing.floatReductionSignature(args);
 }
 
-function bitFieldSignature(...args: BaseData[]) {
+function bitFieldSignature(...args: ir.TypeNode[]): typing.Signature {
   const { argTypes, returnType } = integerSignature(...args.slice(0, -2));
-  return { argTypes: [...argTypes, u32, u32], returnType };
+  return { argTypes: [...argTypes, ir.u32, ir.u32], returnType };
 }
 
 // std
@@ -258,7 +228,7 @@ export const countTrailingZeros = builtin<typeof cpuCountTrailingZeros>(
 
 export const cross = builtin(
   'cross',
-  unifyRestrictedSignature([vec3f, vec3h]),
+  unifyRestrictedSignature([vecOf(3, ir.f32), vecOf(3, ir.f16)]),
   <T extends v3f | v3h>(a: T, b: T): T => {
     assertKind([a, b], crossKind);
     assertEqualKinds(a, b);
@@ -283,10 +253,10 @@ export const degrees = floatBuiltin<typeof cpuDegrees>('degrees', cpuDegrees);
 export const determinant = builtin<(value: AnyMatInstance) => number>(
   'determinant',
   (arg) => {
-    if (!(arg.type === 'mat2x2f' || arg.type === 'mat3x3f' || arg.type === 'mat4x4f')) {
-      throw new SignatureNotSupportedError([arg], [mat2x2f, mat3x3f, mat4x4f]);
+    if (!typing.isMatrix(arg) || typing.matrixColumns(arg) !== typing.matrixRows(arg)) {
+      throw new typing.SignatureError('determinant requires a square matrix');
     }
-    return { argTypes: [arg], returnType: f32 };
+    return { argTypes: [arg], returnType: arg[1] };
   },
   'CPU implementation for determinant not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
@@ -306,10 +276,12 @@ export const distance = builtin('distance', floatReduction, cpuDistance);
 
 export const dot = builtin(
   'dot',
-  (...args) => ({
-    argTypes: args,
-    returnType: (args[0] as VecData).primitive,
-  }),
+  (lhs, rhs) => {
+    if (!typing.isVector(lhs) || !typing.typesEqual(lhs, rhs) || lhs[1] === ir.bool) {
+      throw new typing.SignatureError('dot requires two numeric vectors of the same type');
+    }
+    return { argTypes: [lhs, rhs], returnType: lhs[1] };
+  },
   <T extends NumVec>(lhs: T, rhs: T): number => {
     assertKind([lhs, rhs], numericKind, true);
     assertEqualKinds(lhs, rhs);
@@ -319,13 +291,13 @@ export const dot = builtin(
 
 export const dot4U8Packed = builtin<(e1: number, e2: number) => number>(
   'dot4U8Packed',
-  { argTypes: [u32, u32], returnType: u32 },
+  { argTypes: [ir.u32, ir.u32], returnType: ir.u32 },
   'CPU implementation for dot4U8Packed not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
 export const dot4I8Packed = builtin<(e1: number, e2: number) => number>(
   'dot4I8Packed',
-  { argTypes: [u32, u32], returnType: i32 },
+  { argTypes: [ir.u32, ir.u32], returnType: ir.i32 },
   'CPU implementation for dot4I8Packed not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
@@ -443,17 +415,23 @@ type FrexpOverload = {
   <T extends AnyFloatVecInstance>(value: T): Infer<(typeof FrexpResults)[T['kind']]>;
 };
 
+function intrinsicResult(results: Record<keyof typeof FrexpResults, BaseData>) {
+  // The fract member has the operand type in both families of intrinsic records.
+  const nodes = Object.values(results).map((result) => ir.nodeOf(result) as ir.IntrinsicTypeNode);
+  return (value: ir.TypeNode) => {
+    const { argTypes, returnType } = floatSignature(value);
+    const result = nodes.find(([, struct]) => {
+      const fract = typing.isStruct(struct) && typing.memberType(struct, 'fract');
+      return fract && typing.typesEqual(fract, returnType);
+    });
+    if (!result) throw new typing.SignatureError('expected a floating-point scalar or vector');
+    return { argTypes, returnType: result };
+  };
+}
+
 export const frexp = builtin<FrexpOverload>(
   'frexp',
-  (value) => {
-    const returnType = FrexpResults[value.type as keyof typeof FrexpResults];
-
-    if (!returnType) {
-      throw new SignatureNotSupportedError([value], anyFloat);
-    }
-
-    return { argTypes: [value], returnType };
-  },
+  intrinsicResult(FrexpResults),
   'CPU implementation for frexp not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
@@ -506,27 +484,14 @@ function cpuLdexp<T extends AnyFloatVecInstance | number>(
 
 export const ldexp = builtin<typeof cpuLdexp>(
   'ldexp',
-  (e1, _e2) => {
-    switch (e1.type) {
-      case 'abstractFloat':
-        return { argTypes: [e1, abstractInt], returnType: e1 };
-      case 'f32':
-      case 'f16':
-        return { argTypes: [e1, i32], returnType: e1 };
-      case 'vec2f':
-      case 'vec2h':
-        return { argTypes: [e1, vec2i], returnType: e1 };
-      case 'vec3f':
-      case 'vec3h':
-        return { argTypes: [e1, vec3i], returnType: e1 };
-      case 'vec4f':
-      case 'vec4h':
-        return { argTypes: [e1, vec4i], returnType: e1 };
-      default:
-        throw new Error(
-          `Unsupported data type for ldexp: ${e1.type}. Supported types are abstractFloat, f32, f16, vec2f, vec2h, vec3f, vec3h, vec4f, vec4h.`,
-        );
-    }
+  (value) => {
+    const { returnType } = floatSignature(value);
+    const exponent = typing.isVector(returnType)
+      ? vecOf(typing.componentCount(returnType), ir.i32)
+      : returnType === ir.abstractFloat
+        ? ir.abstractInt
+        : ir.i32;
+    return { argTypes: [returnType, exponent], returnType };
   },
   'CPU implementation for ldexp not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
@@ -614,12 +579,9 @@ function cpuMix<T extends AnyFloatVecInstance | number>(e1: T, e2: T, e3: T): T 
 export const mix = builtin(
   'mix',
   (e1, e2, e3) => {
-    if (e1.type.startsWith('vec') && !e3.type.startsWith('vec')) {
-      const uarg = unify([e3], [(e1 as unknown as Vec2f).primitive]);
-      if (!uarg) {
-        throw new SignatureNotSupportedError([e3], [(e1 as unknown as Vec2f).primitive]);
-      }
-      return { argTypes: [e1, e2, uarg[0]], returnType: e1 };
+    if (typing.isVector(e1) && !typing.isVector(e3)) {
+      const { returnType } = floatVectorSignature(e1, e2);
+      return { argTypes: [returnType, returnType, e1[1]], returnType };
     }
     return floatSignature(e1, e2, e3);
   },
@@ -652,17 +614,7 @@ function cpuModf<T extends AnyFloatVecInstance | number>(
 
 export const modf: ModfOverload = builtin<typeof cpuModf>(
   'modf',
-  (e) => {
-    const returnType = ModfResult[e.type as keyof typeof ModfResult];
-
-    if (!returnType) {
-      throw new Error(
-        `Unsupported data type for modf: ${e.type}. Supported types are f32, f16, abstractFloat, vec2f, vec3f, vec4f, vec2h, vec3h, vec4h.`,
-      );
-    }
-
-    return { argTypes: [e], returnType };
-  },
+  intrinsicResult(ModfResult),
   'CPU implementation for modf not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
@@ -702,7 +654,7 @@ function cpuQuantizeToF16<T extends AnyFloat32VecInstance | number>(_value: T): 
 
 export const quantizeToF16 = builtin<typeof cpuQuantizeToF16>(
   'quantizeToF16',
-  unifyRestrictedSignature([vec2f, vec3f, vec4f, f32]),
+  unifyRestrictedSignature([vecOf(2, ir.f32), vecOf(3, ir.f32), vecOf(4, ir.f32), ir.f32]),
   'CPU implementation for quantizeToF16 not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
@@ -732,10 +684,10 @@ export const reflect = builtin(
 
 export const refract = builtin<<T extends AnyFloatVecInstance>(e1: T, e2: T, e3: number) => T>(
   'refract',
-  (e1, e2, _e3) => ({
-    argTypes: [e1, e2, isHalfPrecisionSchema(e1) ? f16 : f32],
-    returnType: e1,
-  }),
+  (e1, e2) => {
+    const { returnType } = floatVectorSignature(e1, e2);
+    return { argTypes: [returnType, returnType, (returnType as ir.VectorTypeNode)[1]], returnType };
+  },
   'CPU implementation for refract not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 function cpuReverseBits(value: number): number;
@@ -789,7 +741,13 @@ function cpuSign<T extends AnySignedVecInstance | number>(e: T): T {
 
 export const sign = builtin(
   'sign',
-  unifyRestrictedSignature([...anyFloat, i32, vec2i, vec3i, vec4i]),
+  unifyRestrictedSignature([
+    ...typing.anyFloat,
+    ir.i32,
+    vecOf(2, ir.i32),
+    vecOf(3, ir.i32),
+    vecOf(4, ir.i32),
+  ]),
   cpuSign,
 );
 
@@ -954,13 +912,7 @@ function cpuIntdiv(lhs: number, rhs: number): number {
  */
 export const intdiv = dualImpl({
   name: 'intdiv',
-  signature: (lhs, rhs) => {
-    const unified = unify([lhs, rhs], [i32, u32]);
-    if (!unified) {
-      throw new SignatureNotSupportedError([lhs, rhs], [i32, u32, abstractInt]);
-    }
-    return { argTypes: unified, returnType: unified[0] };
-  },
+  signature: unifyRestrictedSignature([ir.i32, ir.u32]),
   normalImpl: cpuIntdiv,
   codegenImpl: infix('/'),
   sideEffects: false,

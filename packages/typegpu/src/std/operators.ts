@@ -32,10 +32,6 @@ import { WgslTypeError } from '../errors.ts';
 type NumVec = AnyNumericVecInstance;
 type Mat = AnyMatInstance;
 
-export const binaryArithmeticSignature = typing.addSignature;
-export const binaryMulSignature = typing.mulSignature;
-export const binaryDivSignature = typing.divSignature;
-
 function cpuAdd(lhs: number, rhs: number): number; // default addition
 function cpuAdd<T extends NumVec>(lhs: number, rhs: T): T; // mixed addition
 function cpuAdd<T extends NumVec>(lhs: T, rhs: number): T; // mixed addition
@@ -65,7 +61,7 @@ function cpuAdd(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat): number 
 
 export const add = dualImpl({
   name: 'add',
-  signature: binaryArithmeticSignature,
+  signature: typing.addSignature,
   normalImpl: cpuAdd,
   codegenImpl: infix('+'),
   sideEffects: false,
@@ -93,7 +89,7 @@ function cpuSub(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
 
 export const sub = dualImpl({
   name: 'sub',
-  signature: binaryArithmeticSignature,
+  signature: typing.addSignature,
   normalImpl: cpuSub,
   codegenImpl: infix('-'),
   sideEffects: false,
@@ -161,7 +157,7 @@ function cpuMul(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
 
 export const mul = dualImpl({
   name: 'mul',
-  signature: binaryMulSignature,
+  signature: typing.mulSignature,
   normalImpl: cpuMul,
   codegenImpl: infix('*'),
   sideEffects: false,
@@ -180,7 +176,7 @@ function cpuDiv(lhs: NumVec | number, rhs: NumVec | number): NumVec | number {
 
 export const div = dualImpl({
   name: 'div',
-  signature: binaryDivSignature,
+  signature: typing.divSignature,
   normalImpl: cpuDiv,
   codegenImpl: infix('/'),
   ignoreImplicitCastWarning: true,
@@ -200,7 +196,7 @@ type ModOverload = {
  */
 export const mod = dualImpl({
   name: 'mod',
-  signature: binaryDivSignature,
+  signature: typing.divSignature,
   normalImpl: (<T extends NumVec | number>(a: T, b: T): T => {
     assertKind([a, b], numericKind);
     const cast = upCast([a, b]);
@@ -235,8 +231,6 @@ const intVecToUnsignedVec = {
   vec4u: vec4u,
 } as const;
 
-export const bitShiftSignature = typing.bitShiftSignature;
-
 function cpuBitShiftLeft<T extends AnyIntegerVecInstance>(lhs: T, rhs: number | vecIToVecU<T>): T {
   if (isInteger32VecInstance(lhs) && isUint32VecInstance(rhs) && lhs.length == rhs.length) {
     return VectorOps.bitShiftLeft[lhs.kind](lhs, rhs);
@@ -254,7 +248,7 @@ function cpuBitShiftLeft<T extends AnyIntegerVecInstance>(lhs: T, rhs: number | 
 
 export const bitShiftLeft = dualImpl({
   name: 'bitShiftLeft',
-  signature: bitShiftSignature,
+  signature: typing.bitShiftSignature,
   normalImpl: cpuBitShiftLeft,
   codegenImpl: bitShift('<<'),
   sideEffects: false,
@@ -277,7 +271,7 @@ function cpuBitShiftRight<T extends AnyIntegerVecInstance>(lhs: T, rhs: number |
 
 export const bitShiftRight = dualImpl({
   name: 'bitShiftRight',
-  signature: bitShiftSignature,
+  signature: typing.bitShiftSignature,
   normalImpl: cpuBitShiftRight,
   codegenImpl: bitShift('>>'),
   sideEffects: false,

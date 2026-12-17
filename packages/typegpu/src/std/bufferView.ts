@@ -1,16 +1,17 @@
-import { pointerBuiltin, lowerBufferView } from '../tgsl/stdLowering.ts';
+import { pointerBuiltin, pointerArgument } from '../tgsl/stdLowering.ts';
+import { callTyped, knownValue } from '../core/function/callArguments.ts';
+import * as ir from '../wgsir/index.ts';
+import { derefType, isPtr, pointerTo } from '../wgsir/typing.ts';
+import type { Value } from '../tgsl/gen/value.ts';
 import { dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
 import { warnIfNotUniformAligned } from '../core/pipeline/webgpuLimitations.ts';
 import { alignmentOf } from '../data/alignmentOf.ts';
-import { type buffer, isWgslBuffer, type WgslBuffer } from '../data/buffer.ts';
-import { undecorate, unptr } from '../data/dataTypes.ts';
-import { i32, u32 } from '../data/numeric.ts';
+import { type buffer } from '../data/buffer.ts';
+import { undecorate } from '../data/dataTypes.ts';
 import { offsetsForProps } from '../data/offsets.ts';
 import { strideOf } from '../data/schemaMemoryLayout.ts';
-import { createPtrFromOrigin } from '../data/ptr.ts';
-import { type _ref as ref, derefSnippet } from '../data/ref.ts';
+import { type _ref as ref } from '../data/ref.ts';
 import { sizeOf } from '../data/sizeOf.ts';
-import { snip, type Snippet } from '../data/snippet.ts';
 import {
   type BaseData,
   isMat,
@@ -21,11 +22,10 @@ import {
   isWgslStruct,
   type StorableData,
 } from '../data/wgslTypes.ts';
-import { setName } from '../shared/meta.ts';
+import { getName, setName } from '../shared/meta.ts';
 import type { InferGPU } from '../shared/repr.ts';
 import { $gpuCallable } from '../shared/symbols.ts';
-import { tryConvertSnippet } from '../tgsl/conversion.ts';
-import { asComptime, type DualFn } from '../types.ts';
+import { type DualFn } from '../types.ts';
 
 // ----------
 // Public API
@@ -91,9 +91,9 @@ export const bufferLength = dualImpl<(buffer: buffer) => number>({
   normalImpl: 'bufferLength is not supported outside of CODEGEN mode.',
   signature: (buffer) => {
     assertBuffer('bufferLength', buffer);
-    return { argTypes: [buffer], returnType: u32 };
+    return { argTypes: [buffer], returnType: ir.u32 };
   },
-  codegenImpl: pointerBuiltin('bufferLength'),
+  codegenImpl: pointerBuiltin('bufferLength', false),
   sideEffects: false,
 });
 
@@ -118,43 +118,42 @@ function createBufferViewFn(name: ViewFnName) {
     }
 
     const schema = unwrapViewSchema(name, schemaArg);
-    const viewType = ctx.resolve(schema);
-    const typeName = viewType.value;
+    const viewType = ctx.resolveType(schema);
+    const typeName = getName(schema) ?? String(schema);
     assertViewable(name, typeName, schema);
-    const buffer = derefSnippet(bufferArg);
-    assertBuffer(name, buffer.dataType);
-    const ptrType = createPtrFromOrigin(buffer.origin, schema as StorableData);
-    if (!ptrType) {
+    const buffer = pointerArgument(ctx, ctx.toNode(bufferArg));
+    const ptr = buffer[1];
+    const bytes = assertBuffer(name, ptr);
+    if (!isPtr(ptr) || (ptr[1] !== 'storage' && ptr[1] !== 'uniform' && ptr[1] !== 'workgroup')) {
       throw new Error(
         `std.${name} needs a buffer in the storage, uniform or workgroup address space.`,
       );
     }
+    if (ptr[1] === 'uniform') warnIfNotUniformAligned(schema);
 
-    if (ptrType.addressSpace === 'uniform') {
-      warnIfNotUniformAligned(schema);
-    }
-
-    const offset = tryConvertSnippet(ctx, offsetArg, indexTypeOf(offsetArg));
-    const size = sizeArg && tryConvertSnippet(ctx, sizeArg, indexTypeOf(sizeArg));
-    assertViewFits(name, typeName, schema, buffer.dataType, offset, size);
-
-    return snip(
-      lowerBufferView(ctx, name, ptrType, viewType, buffer, offset, size),
-      ptrType,
-      buffer.origin,
-      buffer.possibleSideEffects || offset.possibleSideEffects || !!size?.possibleSideEffects,
+    return callTyped(
+      ctx,
+      {
+        name,
+        sideEffects: false,
+        signature: (bufferType, ...indices) => ({
+          argTypes: [bufferType, ...indices.map((t) => (t === ir.i32 ? ir.i32 : ir.u32))],
+          returnType: pointerTo(viewType, ptr[1], ptr[3]),
+        }),
+        lower: (_ctx, args, type) => {
+          assertViewFits(name, typeName, schema, bytes, args[1] as ir.ExprNode, args[2]);
+          return [ir.builtinCallKind, type, name, args];
+        },
+      },
+      sizeArg ? [buffer, offsetArg, sizeArg] : [buffer, offsetArg],
     );
   };
 
   return impl;
 }
 
-function indexTypeOf(arg: Snippet): typeof u32 | typeof i32 {
-  return arg.dataType === i32 ? i32 : u32;
-}
-
-function unwrapViewSchema(name: ViewFnName, arg: Snippet): BaseData {
-  const value = asComptime(arg)?.value;
+function unwrapViewSchema(name: ViewFnName, arg: Value): BaseData {
+  const value = knownValue(arg)?.value;
   const schema = !isWgslData(value) && typeof value === 'function' ? value(0) : value;
   if (!isWgslData(schema)) {
     throw new Error(`std.${name} expects a schema as its first argument.`);
@@ -190,16 +189,14 @@ function assertViewable(name: ViewFnName, typeName: string, schema: BaseData): v
   }
 }
 
-function assertBuffer(
-  name: ViewFnName | 'bufferLength',
-  dataType: unknown,
-): asserts dataType is WgslBuffer {
-  const inner = unptr(dataType as BaseData);
-  if (!isWgslBuffer(inner)) {
+function assertBuffer(name: ViewFnName | 'bufferLength', dataType: ir.TypeNode): number {
+  const inner = derefType(dataType);
+  if (typeof inner !== 'object' || inner[0] !== ir.bufferKind) {
     throw new Error(
       `std.${name} expects a d.buffer, got '${String(inner)}'. Declare the buffer with d.buffer(n).`,
     );
   }
+  return inner[1];
 }
 
 /**
@@ -226,14 +223,14 @@ function assertViewFits(
   name: ViewFnName,
   typeName: string,
   schema: BaseData,
-  buffer: WgslBuffer,
-  offsetArg: Snippet,
-  sizeArg: Snippet | undefined,
+  byteSize: number,
+  offsetArg: ir.ExprNode,
+  sizeArg: ir.ExprNode | undefined,
 ): void {
   const tail = runtimeArrayOf(schema);
   const minSize = tail ? tail.offset + tail.stride : sizeOf(schema);
 
-  const size = sizeArg && asComptime(sizeArg)?.value;
+  const size = sizeArg && knownValue(sizeArg)?.value;
   if (tail && typeof size === 'number') {
     if (size < minSize) {
       throw new Error(
@@ -247,7 +244,7 @@ function assertViewFits(
     }
   }
 
-  const offset = asComptime(offsetArg)?.value;
+  const offset = knownValue(offsetArg)?.value;
   if (typeof offset !== 'number') {
     return;
   }
@@ -260,9 +257,9 @@ function assertViewFits(
   }
 
   const viewSize = typeof size === 'number' ? size : minSize;
-  if (buffer.byteSize > 0 && offset + viewSize > buffer.byteSize) {
+  if (byteSize > 0 && offset + viewSize > byteSize) {
     throw new Error(
-      `std.${name} cannot view '${typeName}' at byte ${offset} of d.${buffer}, because the view needs ${viewSize} bytes and only ${Math.max(buffer.byteSize - offset, 0)} are left.`,
+      `std.${name} cannot view '${typeName}' at byte ${offset} of d.buffer(${byteSize}), because the view needs ${viewSize} bytes and only ${Math.max(byteSize - offset, 0)} are left.`,
     );
   }
 }
