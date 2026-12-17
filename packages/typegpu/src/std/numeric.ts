@@ -228,7 +228,10 @@ export const countTrailingZeros = /* @__PURE__ */ builtin<typeof cpuCountTrailin
 
 export const cross = /* @__PURE__ */ builtin(
   'cross',
-  unifyRestrictedSignature([vecOf(3, ir.f32), vecOf(3, ir.f16)]),
+  /* @__PURE__ */ unifyRestrictedSignature([
+    /* @__PURE__ */ vecOf(3, ir.f32),
+    /* @__PURE__ */ vecOf(3, ir.f16),
+  ]),
   <T extends v3f | v3h>(a: T, b: T): T => {
     assertKind([a, b], crossKind);
     assertEqualKinds(a, b);
@@ -251,7 +254,7 @@ function cpuDegrees<T extends AnyFloatVecInstance | number>(value: T): T {
 
 export const degrees = /* @__PURE__ */ floatBuiltin<typeof cpuDegrees>('degrees', cpuDegrees);
 
-export const determinant = builtin<(value: AnyMatInstance) => number>(
+export const determinant = /* @__PURE__ */ builtin<(value: AnyMatInstance) => number>(
   'determinant',
   (arg) => {
     if (!typing.isMatrix(arg) || typing.matrixColumns(arg) !== typing.matrixRows(arg)) {
@@ -291,13 +294,13 @@ export const dot = /* @__PURE__ */ builtin(
   2,
 );
 
-export const dot4U8Packed = builtin<(e1: number, e2: number) => number>(
+export const dot4U8Packed = /* @__PURE__ */ builtin<(e1: number, e2: number) => number>(
   'dot4U8Packed',
   { argTypes: [ir.u32, ir.u32], returnType: ir.u32 },
   'CPU implementation for dot4U8Packed not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
-export const dot4I8Packed = builtin<(e1: number, e2: number) => number>(
+export const dot4I8Packed = /* @__PURE__ */ builtin<(e1: number, e2: number) => number>(
   'dot4I8Packed',
   { argTypes: [ir.u32, ir.u32], returnType: ir.i32 },
   'CPU implementation for dot4I8Packed not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
@@ -437,7 +440,7 @@ function intrinsicResult(results: Record<keyof typeof FrexpResults, BaseData>) {
 
 export const frexp = /* @__PURE__ */ builtin<FrexpOverload>(
   'frexp',
-  intrinsicResult(FrexpResults),
+  /* @__PURE__ */ intrinsicResult(FrexpResults),
   'CPU implementation for frexp not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
@@ -551,8 +554,8 @@ export const max = /* @__PURE__ */ dualImpl({
   name: 'max',
   arity: [1, Infinity],
   signature: variadicUnifySignature,
-  normalImpl: variadicReduce(cpuMax) as VariadicOverload,
-  codegenImpl: variadicBuiltin('max'),
+  normalImpl: /* @__PURE__ */ variadicReduce(cpuMax) as VariadicOverload,
+  codegenImpl: /* @__PURE__ */ variadicBuiltin('max'),
   sideEffects: false,
 });
 
@@ -568,8 +571,8 @@ export const min = /* @__PURE__ */ dualImpl({
   name: 'min',
   arity: [1, Infinity],
   signature: variadicUnifySignature,
-  normalImpl: variadicReduce(cpuMin) as VariadicOverload,
-  codegenImpl: variadicBuiltin('min'),
+  normalImpl: /* @__PURE__ */ variadicReduce(cpuMin) as VariadicOverload,
+  codegenImpl: /* @__PURE__ */ variadicBuiltin('min'),
   sideEffects: false,
 });
 
@@ -625,7 +628,7 @@ function cpuModf<T extends AnyFloatVecInstance | number>(
 
 export const modf: ModfOverload = /* @__PURE__ */ builtin<typeof cpuModf>(
   'modf',
-  intrinsicResult(ModfResult),
+  /* @__PURE__ */ intrinsicResult(ModfResult),
   'CPU implementation for modf not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
@@ -666,7 +669,12 @@ function cpuQuantizeToF16<T extends AnyFloat32VecInstance | number>(_value: T): 
 
 export const quantizeToF16 = /* @__PURE__ */ builtin<typeof cpuQuantizeToF16>(
   'quantizeToF16',
-  unifyRestrictedSignature([vecOf(2, ir.f32), vecOf(3, ir.f32), vecOf(4, ir.f32), ir.f32]),
+  /* @__PURE__ */ unifyRestrictedSignature([
+    /* @__PURE__ */ vecOf(2, ir.f32),
+    /* @__PURE__ */ vecOf(3, ir.f32),
+    /* @__PURE__ */ vecOf(4, ir.f32),
+    ir.f32,
+  ]),
   'CPU implementation for quantizeToF16 not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
@@ -757,12 +765,12 @@ function cpuSign<T extends AnySignedVecInstance | number>(e: T): T {
 
 export const sign = /* @__PURE__ */ builtin(
   'sign',
-  unifyRestrictedSignature([
+  /* @__PURE__ */ unifyRestrictedSignature([
     ...typing.anyFloat,
     ir.i32,
-    vecOf(2, ir.i32),
-    vecOf(3, ir.i32),
-    vecOf(4, ir.i32),
+    /* @__PURE__ */ vecOf(2, ir.i32),
+    /* @__PURE__ */ vecOf(3, ir.i32),
+    /* @__PURE__ */ vecOf(4, ir.i32),
   ]),
   cpuSign,
 );
@@ -929,8 +937,8 @@ function cpuIntdiv(lhs: number, rhs: number): number {
 export const intdiv = /* @__PURE__ */ dualImpl({
   name: 'intdiv',
   arity: 2,
-  signature: unifyRestrictedSignature([ir.i32, ir.u32]),
+  signature: /* @__PURE__ */ unifyRestrictedSignature([ir.i32, ir.u32]),
   normalImpl: cpuIntdiv,
-  codegenImpl: infix('/'),
+  codegenImpl: /* @__PURE__ */ infix('/'),
   sideEffects: false,
 });

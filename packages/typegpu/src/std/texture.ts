@@ -43,7 +43,7 @@ import type { comparisonSampler, sampler } from '../data/sampler.ts';
 import { returns } from './signatures.ts';
 
 const sampleCompareSignature = /* @__PURE__ */ returns(ir.f32);
-const sampleColorSignature = /* @__PURE__ */ returns(vecOf(4, ir.f32));
+const sampleColorSignature = /* @__PURE__ */ returns(/* @__PURE__ */ vecOf(4, ir.f32));
 const textureCountSignature = /* @__PURE__ */ returns(ir.u32);
 
 function sampleSignature(...argTypes: ir.TypeNode[]): Signature {

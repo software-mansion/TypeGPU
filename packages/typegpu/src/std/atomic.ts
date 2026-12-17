@@ -122,7 +122,7 @@ type AtomicCompareExchangeResult = {
   exchanged: boolean;
 };
 
-export const atomicCompareExchangeWeak = dualImpl<
+export const atomicCompareExchangeWeak = /* @__PURE__ */ dualImpl<
   <T extends AnyAtomic>(a: T, compare: number, value: number) => AtomicCompareExchangeResult
 >({
   name: 'atomicCompareExchangeWeak',

@@ -89,7 +89,7 @@ export const bufferArrayView = /* @__PURE__ */ createBufferViewFn(
 /**
  * Returns the size of a `d.buffer` in bytes, mirroring WGSL's `bufferLength`.
  */
-export const bufferLength = dualImpl<(buffer: buffer) => number>({
+export const bufferLength = /* @__PURE__ */ dualImpl<(buffer: buffer) => number>({
   name: 'bufferLength',
   arity: 1,
   normalImpl: 'bufferLength is not supported outside of CODEGEN mode.',

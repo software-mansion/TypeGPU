@@ -86,7 +86,7 @@ export const eq = /* @__PURE__ */ dualImpl({
   arity: 2,
   signature: equalitySignature,
   normalImpl: cpuEq,
-  codegenImpl: infix('=='),
+  codegenImpl: /* @__PURE__ */ infix('=='),
   sideEffects: false,
 });
 
@@ -103,7 +103,7 @@ export const ne = /* @__PURE__ */ dualImpl({
   arity: 2,
   signature: equalitySignature,
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuNot(cpuEq(lhs, rhs)),
-  codegenImpl: infix('!='),
+  codegenImpl: /* @__PURE__ */ infix('!='),
   sideEffects: false,
 });
 
@@ -126,7 +126,7 @@ export const lt = /* @__PURE__ */ dualImpl({
   arity: 2,
   signature: comparisonSignature,
   normalImpl: cpuLt,
-  codegenImpl: infix('<'),
+  codegenImpl: /* @__PURE__ */ infix('<'),
   sideEffects: false,
 });
 
@@ -144,7 +144,7 @@ export const le = /* @__PURE__ */ dualImpl({
   signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuOr(cpuLt(lhs, rhs), cpuEq(lhs, rhs)),
-  codegenImpl: infix('<='),
+  codegenImpl: /* @__PURE__ */ infix('<='),
   sideEffects: false,
 });
 
@@ -162,7 +162,7 @@ export const gt = /* @__PURE__ */ dualImpl({
   signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuAnd(cpuNot(cpuLt(lhs, rhs)), cpuNot(cpuEq(lhs, rhs))),
-  codegenImpl: infix('>'),
+  codegenImpl: /* @__PURE__ */ infix('>'),
   sideEffects: false,
 });
 
@@ -179,7 +179,7 @@ export const ge = /* @__PURE__ */ dualImpl({
   arity: 2,
   signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => cpuNot(cpuLt(lhs, rhs)),
-  codegenImpl: infix('>='),
+  codegenImpl: /* @__PURE__ */ infix('>='),
   sideEffects: false,
 });
 
@@ -226,7 +226,7 @@ export const or = /* @__PURE__ */ dualImpl({
   arity: 2,
   signature: (lhs, rhs) => binarySignature('|', lhs, rhs),
   normalImpl: cpuOr,
-  codegenImpl: infix('|'),
+  codegenImpl: /* @__PURE__ */ infix('|'),
   sideEffects: false,
 });
 
@@ -244,7 +244,7 @@ export const and = /* @__PURE__ */ dualImpl({
   arity: 2,
   signature: (lhs, rhs) => binarySignature('&', lhs, rhs),
   normalImpl: cpuAnd,
-  codegenImpl: infix('&'),
+  codegenImpl: /* @__PURE__ */ infix('&'),
   sideEffects: false,
 });
 

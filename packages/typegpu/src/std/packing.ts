@@ -33,7 +33,7 @@ function writePacked(write: (writer: TB.BufferWriter) => void): number {
  */
 export const unpack2x16float = /* @__PURE__ */ builtin(
   'unpack2x16float',
-  { argTypes: [ir.u32], returnType: vecOf(2, ir.f32) },
+  { argTypes: [ir.u32], returnType: /* @__PURE__ */ vecOf(2, ir.f32) },
   (e: number): v2f => {
     const reader = readPacked(e);
     return vec2f(readFloat16(reader), readFloat16(reader));
@@ -46,7 +46,7 @@ export const unpack2x16float = /* @__PURE__ */ builtin(
  */
 export const pack2x16float = /* @__PURE__ */ builtin(
   'pack2x16float',
-  { argTypes: [vecOf(2, ir.f32)], returnType: ir.u32 },
+  { argTypes: [/* @__PURE__ */ vecOf(2, ir.f32)], returnType: ir.u32 },
   (e: v2f): number =>
     writePacked((writer) => {
       writeFloat16(writer, e.x);
@@ -60,7 +60,7 @@ export const pack2x16float = /* @__PURE__ */ builtin(
  */
 export const pack2x16snorm = /* @__PURE__ */ builtin(
   'pack2x16snorm',
-  { argTypes: [vecOf(2, ir.f32)], returnType: ir.u32 },
+  { argTypes: [/* @__PURE__ */ vecOf(2, ir.f32)], returnType: ir.u32 },
   (e: v2f): number => {
     const x = Math.floor(0.5 + 32767 * clampScalar(e.x, -1, 1));
     const y = Math.floor(0.5 + 32767 * clampScalar(e.y, -1, 1));
@@ -77,7 +77,7 @@ export const pack2x16snorm = /* @__PURE__ */ builtin(
  */
 export const pack2x16unorm = /* @__PURE__ */ builtin(
   'pack2x16unorm',
-  { argTypes: [vecOf(2, ir.f32)], returnType: ir.u32 },
+  { argTypes: [/* @__PURE__ */ vecOf(2, ir.f32)], returnType: ir.u32 },
   (e: v2f): number => {
     const x = Math.floor(0.5 + 65535 * clampScalar(e.x, 0, 1));
     const y = Math.floor(0.5 + 65535 * clampScalar(e.y, 0, 1));
@@ -94,7 +94,7 @@ export const pack2x16unorm = /* @__PURE__ */ builtin(
  */
 export const unpack4x8unorm = /* @__PURE__ */ builtin(
   'unpack4x8unorm',
-  { argTypes: [ir.u32], returnType: vecOf(4, ir.f32) },
+  { argTypes: [ir.u32], returnType: /* @__PURE__ */ vecOf(4, ir.f32) },
   (e: number): v4f => {
     const reader = readPacked(e);
     return vec4f(
@@ -112,7 +112,7 @@ export const unpack4x8unorm = /* @__PURE__ */ builtin(
  */
 export const unpack4x8snorm = /* @__PURE__ */ builtin(
   'unpack4x8snorm',
-  { argTypes: [ir.u32], returnType: vecOf(4, ir.f32) },
+  { argTypes: [ir.u32], returnType: /* @__PURE__ */ vecOf(4, ir.f32) },
   (e: number): v4f => {
     const reader = readPacked(e);
     return vec4f(
@@ -130,7 +130,7 @@ export const unpack4x8snorm = /* @__PURE__ */ builtin(
  */
 export const unpack4xI8 = /* @__PURE__ */ builtin(
   'unpack4xI8',
-  { argTypes: [ir.u32], returnType: vecOf(4, ir.i32) },
+  { argTypes: [ir.u32], returnType: /* @__PURE__ */ vecOf(4, ir.i32) },
   (e: number): v4i => {
     const reader = readPacked(e);
     return vec4i(reader.readInt8(), reader.readInt8(), reader.readInt8(), reader.readInt8());
@@ -143,7 +143,7 @@ export const unpack4xI8 = /* @__PURE__ */ builtin(
  */
 export const unpack4xU8 = /* @__PURE__ */ builtin(
   'unpack4xU8',
-  { argTypes: [ir.u32], returnType: vecOf(4, ir.u32) },
+  { argTypes: [ir.u32], returnType: /* @__PURE__ */ vecOf(4, ir.u32) },
   (e: number): v4u => {
     const reader = readPacked(e);
     return vec4u(reader.readUint8(), reader.readUint8(), reader.readUint8(), reader.readUint8());
@@ -156,7 +156,7 @@ export const unpack4xU8 = /* @__PURE__ */ builtin(
  */
 export const unpack2x16snorm = /* @__PURE__ */ builtin(
   'unpack2x16snorm',
-  { argTypes: [ir.u32], returnType: vecOf(2, ir.f32) },
+  { argTypes: [ir.u32], returnType: /* @__PURE__ */ vecOf(2, ir.f32) },
   (e: number): v2f => {
     const reader = readPacked(e);
     return vec2f(
@@ -172,7 +172,7 @@ export const unpack2x16snorm = /* @__PURE__ */ builtin(
  */
 export const unpack2x16unorm = /* @__PURE__ */ builtin(
   'unpack2x16unorm',
-  { argTypes: [ir.u32], returnType: vecOf(2, ir.f32) },
+  { argTypes: [ir.u32], returnType: /* @__PURE__ */ vecOf(2, ir.f32) },
   (e: number): v2f => {
     const reader = readPacked(e);
     return vec2f(reader.readUint16() / 65535, reader.readUint16() / 65535);
@@ -185,7 +185,7 @@ export const unpack2x16unorm = /* @__PURE__ */ builtin(
  */
 export const pack4x8unorm = /* @__PURE__ */ builtin(
   'pack4x8unorm',
-  { argTypes: [vecOf(4, ir.f32)], returnType: ir.u32 },
+  { argTypes: [/* @__PURE__ */ vecOf(4, ir.f32)], returnType: ir.u32 },
   (e: v4f): number =>
     writePacked((writer) => {
       writer.writeUint8(Math.floor(0.5 + 255 * clampScalar(e.x, 0, 1)));
@@ -201,7 +201,7 @@ export const pack4x8unorm = /* @__PURE__ */ builtin(
  */
 export const pack4x8snorm = /* @__PURE__ */ builtin(
   'pack4x8snorm',
-  { argTypes: [vecOf(4, ir.f32)], returnType: ir.u32 },
+  { argTypes: [/* @__PURE__ */ vecOf(4, ir.f32)], returnType: ir.u32 },
   (e: v4f): number =>
     writePacked((writer) => {
       writer.writeInt8(Math.floor(0.5 + 127 * clampScalar(e.x, -1, 1)));
@@ -217,7 +217,7 @@ export const pack4x8snorm = /* @__PURE__ */ builtin(
  */
 export const pack4xI8 = /* @__PURE__ */ builtin(
   'pack4xI8',
-  { argTypes: [vecOf(4, ir.i32)], returnType: ir.u32 },
+  { argTypes: [/* @__PURE__ */ vecOf(4, ir.i32)], returnType: ir.u32 },
   (e: v4i): number =>
     writePacked((writer) => {
       writer.writeInt8(e.x);
@@ -233,7 +233,7 @@ export const pack4xI8 = /* @__PURE__ */ builtin(
  */
 export const pack4xU8 = /* @__PURE__ */ builtin(
   'pack4xU8',
-  { argTypes: [vecOf(4, ir.u32)], returnType: ir.u32 },
+  { argTypes: [/* @__PURE__ */ vecOf(4, ir.u32)], returnType: ir.u32 },
   (e: v4u): number =>
     writePacked((writer) => {
       writer.writeUint8(e.x);
@@ -249,7 +249,7 @@ export const pack4xU8 = /* @__PURE__ */ builtin(
  */
 export const pack4xI8Clamp = /* @__PURE__ */ builtin(
   'pack4xI8Clamp',
-  { argTypes: [vecOf(4, ir.i32)], returnType: ir.u32 },
+  { argTypes: [/* @__PURE__ */ vecOf(4, ir.i32)], returnType: ir.u32 },
   (e: v4i): number =>
     writePacked((writer) => {
       writer.writeInt8(clampScalar(e.x, -128, 127));
@@ -265,7 +265,7 @@ export const pack4xI8Clamp = /* @__PURE__ */ builtin(
  */
 export const pack4xU8Clamp = /* @__PURE__ */ builtin(
   'pack4xU8Clamp',
-  { argTypes: [vecOf(4, ir.u32)], returnType: ir.u32 },
+  { argTypes: [/* @__PURE__ */ vecOf(4, ir.u32)], returnType: ir.u32 },
   (e: v4u): number =>
     writePacked((writer) => {
       writer.writeUint8(clampScalar(e.x, 0, 255));

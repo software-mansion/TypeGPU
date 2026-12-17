@@ -58,26 +58,26 @@ function indexedSubgroup<T extends IdentityNumOrVecWithIdx>(name: string, unsign
 export const subgroupAdd = /* @__PURE__ */ subgroup('subgroupAdd');
 export const subgroupExclusiveAdd = /* @__PURE__ */ subgroup('subgroupExclusiveAdd');
 export const subgroupInclusiveAdd = /* @__PURE__ */ subgroup('subgroupInclusiveAdd');
-export const subgroupAll = builtin<(e: boolean) => boolean>(
+export const subgroupAll = /* @__PURE__ */ builtin<(e: boolean) => boolean>(
   'subgroupAll',
   { argTypes: [bool], returnType: bool },
   errorMessage,
 );
 export const subgroupAnd = /* @__PURE__ */ subgroup<IdentityIntNumOrVec>('subgroupAnd');
-export const subgroupAny = builtin<(e: boolean) => boolean>(
+export const subgroupAny = /* @__PURE__ */ builtin<(e: boolean) => boolean>(
   'subgroupAny',
   { argTypes: [bool], returnType: bool },
   errorMessage,
 );
-export const subgroupBallot = builtin<(e: boolean) => v4u>(
+export const subgroupBallot = /* @__PURE__ */ builtin<(e: boolean) => v4u>(
   'subgroupBallot',
-  { argTypes: [bool], returnType: vecOf(4, u32) },
+  { argTypes: [bool], returnType: /* @__PURE__ */ vecOf(4, u32) },
   errorMessage,
 );
 export const subgroupBroadcast =
   /* @__PURE__ */ indexedSubgroup<IdentityNumOrVecWithIdx>('subgroupBroadcast');
 export const subgroupBroadcastFirst = /* @__PURE__ */ subgroup('subgroupBroadcastFirst');
-export const subgroupElect = builtin<() => boolean>(
+export const subgroupElect = /* @__PURE__ */ builtin<() => boolean>(
   'subgroupElect',
   { argTypes: [], returnType: bool },
   errorMessage,

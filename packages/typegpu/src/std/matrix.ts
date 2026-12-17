@@ -6,8 +6,8 @@ import { mul } from './operators.ts';
 import { matOf, vecOf } from '../wgsir/typeNodes.ts';
 import { f32 } from '../wgsir/index.ts';
 
-const mat4 = matOf(4, 4, f32);
-const transformSignature = { argTypes: [mat4, vecOf(3, f32)], returnType: mat4 };
+const mat4 = /* @__PURE__ */ matOf(4, 4, f32);
+const transformSignature = { argTypes: [mat4, /* @__PURE__ */ vecOf(3, f32)], returnType: mat4 };
 
 /**
  * Translates the given 4-by-4 matrix by the given vector.

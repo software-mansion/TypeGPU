@@ -65,7 +65,7 @@ export const add = /* @__PURE__ */ dualImpl({
   arity: 2,
   signature: typing.addSignature,
   normalImpl: cpuAdd,
-  codegenImpl: infix('+'),
+  codegenImpl: /* @__PURE__ */ infix('+'),
   sideEffects: false,
 });
 
@@ -94,7 +94,7 @@ export const sub = /* @__PURE__ */ dualImpl({
   arity: 2,
   signature: typing.addSignature,
   normalImpl: cpuSub,
-  codegenImpl: infix('-'),
+  codegenImpl: /* @__PURE__ */ infix('-'),
   sideEffects: false,
 });
 
@@ -163,7 +163,7 @@ export const mul = /* @__PURE__ */ dualImpl({
   arity: 2,
   signature: typing.mulSignature,
   normalImpl: cpuMul,
-  codegenImpl: infix('*'),
+  codegenImpl: /* @__PURE__ */ infix('*'),
   sideEffects: false,
 });
 
@@ -183,7 +183,7 @@ export const div = /* @__PURE__ */ dualImpl({
   arity: 2,
   signature: typing.divSignature,
   normalImpl: cpuDiv,
-  codegenImpl: infix('/'),
+  codegenImpl: /* @__PURE__ */ infix('/'),
   ignoreImplicitCastWarning: true,
   sideEffects: false,
 });
@@ -209,7 +209,7 @@ export const mod = /* @__PURE__ */ dualImpl({
     assertEqualKinds(...cast);
     return generalizeFn((a, b) => a % b, cast);
   }) as ModOverload,
-  codegenImpl: infix('%'),
+  codegenImpl: /* @__PURE__ */ infix('%'),
   sideEffects: false,
 });
 
