@@ -74,7 +74,7 @@ export class Generator {
 
   /** Records that `value` was generated from `source`, so `describe` can spell it as written */
   noteSource(value: Value, source: tinyest.Expression): void {
-    if (!isBox(value) && !ir.isValueDecl(value) && !ir.isRoot(value)) {
+    if (!isBox(value) && !ir.isValueDecl(value)) {
       this.#sources.set(value, source);
     }
   }

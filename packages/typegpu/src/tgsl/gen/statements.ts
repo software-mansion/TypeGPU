@@ -325,10 +325,10 @@ function constLocal(
     return decl;
   } else if (
     !(flags & OWNS_COPY) &&
-    !refersToLocalConst(node) &&
     ((node[0] === ir.rawExprKind && origin === 'constant') ||
       isConstReference(node) ||
-      (typing.isScalar(type) && isConstExpr(node)))
+      (typing.isScalar(type) && isConstExpr(node))) &&
+    !refersToLocalConst(node)
   ) {
     decl = [ir.constKind, type, id, node];
     declOrigin = 'constant';
@@ -363,8 +363,8 @@ function letLocal(
   initNode: tinyest.Expression,
   init: Value,
 ): ir.LocalDecl {
-  const rhs = stringifyNode(initNode);
   if (isBox(init) && init.value instanceof RefOperator) {
+    const rhs = stringifyNode(initNode);
     throw new WgslTypeError(
       `'let ${id} = ${rhs}' is invalid, cannot initialize 'let' variables with d.ref()
 -----
@@ -378,6 +378,7 @@ function letLocal(
   }
   const type = node[1];
   if (isHandleType(type)) {
+    const rhs = stringifyNode(initNode);
     throw new WgslTypeError(
       `'let ${id} = ${rhs}' is invalid, because textures and samplers cannot be assigned to 'let' variable declarations.
 -----
@@ -389,6 +390,7 @@ function letLocal(
   if (isCopy(init)) {
     flags = OWNS_COPY;
   } else if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, node))) {
+    const rhs = stringifyNode(initNode);
     throw new WgslTypeError(
       `'let ${id} = ${rhs}' is invalid, because references cannot be assigned to 'let' variable declarations.
 -----

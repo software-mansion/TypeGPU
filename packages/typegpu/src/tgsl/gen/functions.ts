@@ -212,7 +212,6 @@ export function returnValue(
   }
 
   const ctx = g.ctx;
-  const str = stringifyNode(valueNode);
   const prevExpected = ctx.expectedType;
   // A struct or array known at generation time is constructed with the declared type too
   ctx.expectedType = declared;
@@ -221,7 +220,7 @@ export function returnValue(
   try {
     result = g.expression(valueNode);
     if (isBox(result) && result.value instanceof RefOperator) {
-      throw new WgslTypeError(`Cannot return '${str}' because it is a d.ref`);
+      throw new WgslTypeError(`Cannot return '${stringifyNode(valueNode)}' because it is a d.ref`);
     }
     if (!isBox(result) || result.value !== undefined) {
       value = ctx.toNode(result);
@@ -243,7 +242,7 @@ export function returnValue(
   if (typing.isPtr(value[1])) {
     if (value[0] === ir.unaryKind && value[2] === '&') {
       // The address of a local: a `d.ref` stored in a `const`, or taken right here
-      throw new WgslTypeError(`Cannot return '${str}' because it is a d.ref`);
+      throw new WgslTypeError(`Cannot return '${stringifyNode(valueNode)}' because it is a d.ref`);
     }
     // Pointers are returned as the value they point to
     value = convertNode(ctx, value, typing.derefType(value[1]));
@@ -258,7 +257,7 @@ export function returnValue(
   // `const identity = (x) => x;` then `identity(arg).x = 1`.
   if (origin === 'argument' && !scope.isEntry && !typing.isScalar(type)) {
     throw new WgslTypeError(
-      `'return ${str};' is invalid, cannot return references to arguments. Copy the argument before returning it.`,
+      `'return ${stringifyNode(valueNode)};' is invalid, cannot return references to arguments. Copy the argument before returning it.`,
     );
   }
   // A shell copies the returned value. Without one, returning memory the function doesn't own
@@ -270,6 +269,7 @@ export function returnValue(
     !isValueOrigin(origin) &&
     origin !== 'local-def'
   ) {
+    const str = stringifyNode(valueNode);
     throw new WgslTypeError(
       `'return ${str};' is invalid, cannot return references.\n-----\nTry 'return ${typeName(type)}(${str});' instead.\n-----`,
     );
@@ -472,8 +472,7 @@ function entryFunction(
       }
     }
 
-    const used = referencedParams(body, candidates);
-    const params = candidates.filter((decl) => used.has(decl));
+    const params = referencedParams(body, candidates);
     const builtins = new Set<string>();
     for (const param of params) {
       for (const attr of param[3]) {
@@ -551,17 +550,16 @@ function stageAttributes(
 }
 
 /** The parameters among `params` that `body` refers to. Stops at module-scope declarations. */
-function referencedParams(body: ir.BlockNode, params: readonly ir.ParamDecl[]): Set<ir.ParamDecl> {
-  const found = new Set<ir.ParamDecl>();
-  const candidates = new Set<ir.IRNode>(params);
+function referencedParams(body: ir.BlockNode, params: readonly ir.ParamDecl[]): ir.ParamDecl[] {
+  const unused = new Set<ir.IRNode>(params);
   const seen = new Set<ir.IRNode>();
   const visit = (node: ir.IRNode) => {
-    if (typeof node !== 'object' || seen.has(node)) {
+    if (!unused.size || typeof node !== 'object' || seen.has(node)) {
       return;
     }
     seen.add(node);
-    if (candidates.has(node)) {
-      found.add(node as ir.ParamDecl);
+    if (node[0] === ir.paramKind) {
+      unused.delete(node);
       return;
     }
     if (ir.isRoot(node) || ir.isType(node)) {
@@ -569,8 +567,8 @@ function referencedParams(body: ir.BlockNode, params: readonly ir.ParamDecl[]): 
     }
     forEachChild(node, visit);
   };
-  forEachChild(body, visit);
-  return found;
+  visit(body);
+  return params.filter((param) => !unused.has(param));
 }
 
 /**
