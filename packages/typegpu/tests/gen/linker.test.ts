@@ -1,5 +1,5 @@
 import { expect } from 'vitest';
-import { d, tgpu, unstable_linker } from 'typegpu';
+import { d, tgpu, unstable_link, unstable_linker } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 import { wgslTarget } from '../../src/wgsir/flatten/wgsl.ts';
 
@@ -90,4 +90,19 @@ it('keeps the target preamble when projecting an already printed record', () => 
   const first = linker.describe([point]);
   expect(linker.describe([point]).fresh).toEqual([]);
   expect(linker.output(first.roots).code).toMatch(/^#version 1\n\nstruct/);
+});
+
+it('keeps the vertex stage first even when the fragment sorts before it', ({ root }) => {
+  const vertex = tgpu.vertexFn({ out: { position: d.builtin.position } })(() => ({
+    position: d.vec4f(),
+  }));
+  const fragment = tgpu.fragmentFn({ out: d.vec4f })(() => d.vec4f());
+  const pipeline = root.createRenderPipeline({
+    vertex,
+    fragment,
+    targets: { format: 'rgba8unorm' },
+  });
+  const linked = unstable_link([pipeline]);
+  expect(linked.entryPoints.map(({ stage }) => stage)).toEqual(['vertex', 'fragment']);
+  expect(linked.entryPoints.map(({ record }) => record)).toEqual(linked.rootsOf(pipeline));
 });
