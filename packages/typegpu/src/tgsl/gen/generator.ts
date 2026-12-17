@@ -3,6 +3,7 @@ import type * as tinyest from 'tinyest';
 import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
+import { stringifyNode } from '../../shared/tseynit.ts';
 import { WgslTypeError } from '../../errors.ts';
 import type { ResolutionCtx } from '../../types.ts';
 import { type Value, notPorted } from './value.ts';
@@ -49,7 +50,8 @@ export class Generator {
   }
 
   /** `value` spelled for an error message, with the name hints of declarations */
-  describe(value: Value | ir.TypeNode): string {
+  describe(value: Value | ir.TypeNode, source?: tinyest.Expression): string {
+    if (source !== undefined) return stringifyNode(source);
     return isTypeNode(value) ? describeType(value) : describeValue(value);
   }
 
