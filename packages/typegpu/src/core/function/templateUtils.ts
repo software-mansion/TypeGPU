@@ -4,7 +4,9 @@ export function stripTemplate(
   arg: Implementation | TemplateStringsArray,
   ...values: unknown[]
 ): Implementation {
-  return isTemplateStringsArray(arg) ? templateLiteralIdentity(arg, ...values) : arg;
+  // Use the cooked segments as String.raw's input so WGSL receives
+  // the same escapes and interpolations as an ordinary template literal.
+  return isTemplateStringsArray(arg) ? String.raw({ raw: arg }, ...values) : arg;
 }
 
 function isTemplateStringsArray(value: unknown): value is TemplateStringsArray {
@@ -14,10 +16,4 @@ function isTemplateStringsArray(value: unknown): value is TemplateStringsArray {
     Array.isArray(value.raw) &&
     value.raw.every((item) => typeof item === 'string')
   );
-}
-
-function templateLiteralIdentity(strings: TemplateStringsArray, ...values: unknown[]): string {
-  return strings
-    .slice(1)
-    .reduce((acc, elem, index) => `${acc}${values[index]}${elem}`, strings[0] as string);
 }

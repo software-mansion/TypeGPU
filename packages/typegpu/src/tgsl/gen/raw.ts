@@ -180,7 +180,17 @@ export function rawEntry(
     { in: positional },
     Object.getOwnPropertyDescriptors(externalMap),
   );
-  const raw = resolveRaw(ctx, rawSource(source, externals), positional, externals);
+  const fragment = rawSource(source, externals);
+  const raw = resolveRaw(ctx, fragment, ({ path, text, ends }, out) => {
+    const field = path[1];
+    if (field && positional.has(field)) {
+      fragment.used.add(field);
+      out.push(field, text.slice(ends[1]));
+    } else {
+      fragment.used.add('in');
+      out.push(text);
+    }
+  });
   const parts: Part[] = [];
   if (functionType === 'compute') {
     const [x = 1, y = 1, z = 1] = workgroupSize ?? [];

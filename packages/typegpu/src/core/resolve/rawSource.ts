@@ -27,7 +27,9 @@ export interface RawReference {
   ends: number[];
   shadowed?: ReadonlySet<string>;
 }
-export type Parts = (string | RawReference)[];
+// A bare token marks a free name in an inline fragment. Its final part
+// index is known only after the preceding external references are bound.
+export type Parts = (string | RawReference | Token)[];
 
 export const rawSnippet = Symbol('rawSnippet');
 // The generator and the header reader recognize declarations without
@@ -194,11 +196,8 @@ export function rawSource(
       };
   const declared = new Set<string>();
   const used = new Set<string>();
-  // Inline snippets may acquire automatic type bindings from a caller. Keep the
-  // free token positions relative to their text part, independent of hole lengths.
-  const free: { part: number; offset: number; name: string }[] = [];
   const directives: DirectiveNode[] = [];
-  const comments: string[] = [];
+  let directiveComments = '';
   let start = 0;
   let i = 0;
   if (language === 'wgsl') {
@@ -207,7 +206,7 @@ export function rawSource(
       while (i < end) {
         const token = tokens[i++] as Token;
         const gap = source.slice(start, token.start);
-        if (gap.includes('/')) comments.push(gap);
+        if (gap.includes('/')) directiveComments += gap;
         start = token.end;
       }
     }
@@ -240,20 +239,23 @@ export function rawSource(
       (list[index + 1]?.text === '<' && builtins.has(name) && map === automatic)
     )
       return;
-    const path = [name];
-    const ends = [name.length];
-    let last = first;
-    while (list[index + 1]?.text === '.' && list[index + 2]?.kind === 'ident') {
+    const path: string[] = [];
+    const ends: number[] = [];
+    let length = 0;
+    do {
+      const field = list[index] as Token;
+      length = compact
+        ? length + (path.length ? 1 : 0) + field.text.length
+        : field.end - first.start;
+      path.push(field.text);
+      ends.push(length);
       index += 2;
-      last = list[index] as RawToken;
-      path.push(last.text);
-      ends.push(compact ? last.text.length + 1 + (ends.at(-1) as number) : last.end - first.start);
-    }
+    } while (list[index - 1]?.text === '.' && list[index]?.kind === 'ident');
     return {
       externals: map,
       path,
       ends,
-      text: compact ? path.join('.') : source.slice(first.start, last.end),
+      text: compact ? path.join('.') : source.slice(first.start, first.start + length),
     };
   }
 
@@ -272,17 +274,13 @@ export function rawSource(
     return parts;
   }
 
+  function field(arg: { attributes: Token[][]; type: Token[] }) {
+    return { attributes: arg.attributes.map(compact), type: compact(arg.type) };
+  }
   const header = signature && {
     prefix: compact(tokens.slice(i, signature.begin).concat(dependencies)),
-    args: signature.args.map((a) => ({
-      identifier: a.identifier.text,
-      attributes: a.attributes.map(compact),
-      type: compact(a.type),
-    })),
-    ret: signature.ret && {
-      attributes: signature.ret.attributes.map(compact),
-      type: compact(signature.ret.type),
-    },
+    args: signature.args.map((a) => ({ identifier: a.identifier.text, ...field(a) })),
+    ret: signature.ret && field(signature.ret),
   };
   if (signature) {
     i = signature.end;
@@ -295,11 +293,9 @@ export function rawSource(
   let params = new Set(header?.args.map((a) => a.identifier));
   const locals = new Set(params);
   let local: string | undefined;
-  let struct = false;
-  let parameterList = false;
+  let declaration = '';
   let forLoop = false;
   let parens = 0;
-  const loops = new Set<number>();
   for (; i < tokens.length; i++) {
     const token = tokens[i] as RawToken;
     const word = token.text;
@@ -321,16 +317,16 @@ export function rawSource(
     }
     if (word === '{') {
       shadowed = undefined;
-      scopes.push(params);
+      // A for initializer and its body leave scope together. The initializer
+      // already pushed the scope, so a loop needs only one pop.
+      if (!forLoop) scopes.push(params);
       params = new Set();
-      parameterList = false;
-      if (forLoop) loops.add(scopes.length);
+      if (declaration === 'fn') declaration = '';
       forLoop = false;
     } else if (word === '}') {
       shadowed = undefined;
-      if (loops.delete(scopes.length)) scopes.pop();
       scopes.pop();
-      struct = false;
+      declaration = '';
     } else if (word === ';' && local) {
       shadowed = undefined;
       scopes.at(-1)?.add(local);
@@ -356,10 +352,9 @@ export function rawSource(
           locals.add(name);
           local = name; // the initializer can still read the outer binding
         }
-        struct = word === 'struct';
-        parameterList = word === 'fn';
-      } else if ((struct || parameterList) && next === ':') {
-        if (parameterList) {
+        declaration = word;
+      } else if ((declaration === 'struct' || declaration === 'fn') && next === ':') {
+        if (declaration === 'fn') {
           params.add(word);
           locals.add(word);
         }
@@ -371,31 +366,32 @@ export function rawSource(
         const ref = reference(tokens, i, false);
         if (!ref) {
           used.add(word);
-          if (inline && !(next === '<' && builtins.has(word))) {
-            free.push({ part: parts.length, offset: token.start - start, name: word });
-          }
-          continue;
+          if (!inline || (next === '<' && builtins.has(word))) continue;
         }
         if (token.start > start) parts.push(source.slice(start, token.start));
         // A pasted snippet sees the bindings at this occurrence, including
         // the outer binding in the initializer of a shadowing declaration.
-        if (locals.size) {
-          if (!shadowed) {
-            shadowed = new Set();
-            for (const scope of scopes) for (const name of scope) shadowed.add(name);
+        if (ref) {
+          if (locals.size) {
+            if (!shadowed) {
+              shadowed = new Set();
+              for (const scope of scopes) for (const name of scope) shadowed.add(name);
+            }
+            ref.shadowed = shadowed;
           }
-          ref.shadowed = shadowed;
+          i += 2 * (ref.path.length - 1);
         }
-        parts.push(ref);
-        start = token.start + ref.text.length;
-        i += 2 * (ref.path.length - 1);
+        const part = ref ?? token;
+        parts.push(part);
+        start = token.start + part.text.length;
       }
     }
   }
   if (start < source.length) parts.push(source.slice(start));
   if (declared.size) {
     for (const [j, part] of parts.entries()) {
-      if (typeof part !== 'string' && declared.has(part.path[0] as string)) parts[j] = part.text;
+      if (typeof part !== 'string' && 'path' in part && declared.has(part.path[0] as string))
+        parts[j] = part.text;
     }
   }
   return {
@@ -404,12 +400,11 @@ export function rawSource(
     header,
     parts,
     directives,
-    directiveComments: comments.join(''),
+    directiveComments,
     declared,
     locals,
     used,
     automatic,
-    free,
     inline,
   };
 }

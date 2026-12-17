@@ -41,79 +41,58 @@ export function mergeFunctionExternals(fnExternals: FnExternals): ExternalMap {
 type Source = ReturnType<typeof rawSource>;
 type Output = (string | ir.Node)[];
 
-/** A namespace ends at its first resolvable value. The rest is shader syntax. */
-function external(ref: RawReference) {
-  let value: unknown = ref.externals;
-  for (const [i, key] of ref.path.entries()) {
-    value = (value as ExternalMap)[key];
-    if (isResolvable(value) || typeof value === 'string') {
-      return { value, index: i, suffix: ref.text.slice(ref.ends[i]) };
-    }
-    if (typeof value !== 'object' || value === null || i === ref.path.length - 1) {
-      logger.warn(
-        'external-omitted',
-        `During resolution, the external '${ref.path.slice(0, i + 1).join('.')}' has been omitted. Only TGPU resources, 'use gpu' functions, primitives, and plain JS objects can be used as externals.`,
-      );
-      return;
-    }
-  }
-}
-
 /** Resolve token holes once, retaining free identifiers by part index for each caller. */
 export function resolveRaw(
   ctx: ResolutionCtx,
   raw: Source,
-  positional?: ReadonlySet<string>,
-  entryExternals?: ExternalMap,
+  input?: (ref: RawReference, out: Output) => void,
 ) {
   const scopes = new Map<ir.Node, RawScope>();
   const declared = new Set(raw.declared);
   const free = new Map<number, string>();
-  const used = new Set(raw.used);
+  const { used, automatic, directives, directiveComments } = raw;
   const fixed = new Set([...raw.locals, ...raw.declared]);
   const dependencies: ir.UseNode[] = [];
-  for (const directive of raw.directives) ctx.report(directiveProbe, directive);
+  for (const directive of directives) ctx.report(directiveProbe, directive);
 
   function insert(out: Output, ref: RawReference) {
-    const [key, field] = ref.path;
-    if (key === 'in' && positional && ref.externals === entryExternals) {
-      if (field && positional.has(field)) {
-        used.add(field);
-        out.push(field, ref.text.slice(ref.ends[1]));
-      } else {
-        used.add('in');
-        out.push(ref.text);
+    const { path, text, ends, externals } = ref;
+    if (input && path[0] === 'in') return input(ref, out);
+
+    // A namespace ends at its first resolvable value. The rest is shader syntax.
+    let value: unknown = externals;
+    let i = 0;
+    for (;;) {
+      value = (value as ExternalMap)[path[i] as string];
+      if (isResolvable(value) || typeof value === 'string') break;
+      if (typeof value !== 'object' || value === null || i === path.length - 1) {
+        logger.warn(
+          'external-omitted',
+          `During resolution, the external '${path.slice(0, i + 1).join('.')}' has been omitted. Only TGPU resources, 'use gpu' functions, primitives, and plain JS objects can be used as externals.`,
+        );
+        used.add(path[0] as string);
+        out.push(text);
+        return;
       }
-      return;
+      i++;
     }
-    const match = external(ref);
-    if (!match) {
-      used.add(key as string);
-      out.push(ref.text);
-      return;
-    }
-    const own = getOwnSnippet(match.value);
-    const node = own === undefined ? ctx.resolve(match.value) : ctx.toNode(own);
+    const own = getOwnSnippet(value);
+    const node = own === undefined ? ctx.resolve(value) : ctx.toNode(own);
     const scope = scopes.get(node);
     if (scope?.visible) for (const name of scope.visible) declared.add(name);
-    if (
-      own === undefined &&
-      ir.isRoot(node) &&
-      isNamable(match.value) &&
-      getName(match.value) === undefined
-    ) {
-      ctx.report(externalHintProbe, [node, ref.path.slice(0, match.index + 1).join('_')]);
+    if (own === undefined && ir.isRoot(node) && isNamable(value) && getName(value) === undefined) {
+      ctx.report(externalHintProbe, [node, path.slice(0, i + 1).join('_')]);
     }
     if (scope && typeof node === 'object' && node[0] === ir.rawExprKind) {
       // A raw snippet can be a fragment (a constructor head, even a single token).
       // Pasting its parts keeps its JS externals and lets the caller bind its aliases.
-      for (const name of scope.fixed ?? []) if (!raw.automatic[name]) fixed.add(name);
+      for (const name of scope.fixed ?? []) if (!automatic[name]) fixed.add(name);
       for (const [i, part] of node[3].entries()) {
         const name = scope.free.get(i);
         if (name && !ref.shadowed?.has(name)) {
           if (raw.inline) free.set(out.length, name);
-          if (raw.automatic[name]) {
-            out.push(ctx.resolve(raw.automatic[name]));
+          if (automatic[name]) {
+            out.push(ctx.resolve(automatic[name]));
             continue;
           }
           used.add(name);
@@ -125,26 +104,18 @@ export function resolveRaw(
     } else {
       out.push(node);
     }
-    if (match.suffix) out.push(match.suffix);
+    if (ends[i] !== text.length) out.push(text.slice(ends[i]));
   }
 
   function partsOf(parts: Parts): Output {
     const out: Output = [];
-    let cursor = 0;
-    for (const [index, part] of parts.entries()) {
-      if (typeof part !== 'string') {
-        insert(out, part);
-        continue;
+    for (const part of parts) {
+      if (typeof part === 'string') out.push(part);
+      else if ('path' in part) insert(out, part);
+      else {
+        free.set(out.length, part.text);
+        out.push(part.text);
       }
-      let start = 0;
-      while (raw.free[cursor]?.part === index) {
-        const { offset, name } = raw.free[cursor++] as Source['free'][number];
-        if (start < offset) out.push(part.slice(start, offset));
-        free.set(out.length, name);
-        out.push(name);
-        start = offset + name.length;
-      }
-      if (start < part.length) out.push(part.slice(start));
     }
     return out;
   }
@@ -186,8 +157,8 @@ export function resolveRaw(
         used,
         dependencies,
         scope: {
-          directives: raw.directives,
-          directiveComments: raw.directiveComments,
+          directives,
+          directiveComments,
           declared: raw.declared,
           visible: declared,
           free,
