@@ -41,16 +41,35 @@ export type _ref<T> = T extends object ? T & ref<T> : ref<T>;
 
 type RefFn = DualFn<<T>(value: T) => _ref<T>> & { [$internal]: true };
 
+/** The node of a value, `undefined` for a known value without a shader representation */
+function representable(ctx: ResolutionCtx, value: Value): ir.ExprNode | undefined {
+  if (!isBox(value)) {
+    return value;
+  }
+  if (typeof value.value === 'function') {
+    return undefined;
+  }
+  try {
+    return ctx.toNode(value);
+  } catch (err) {
+    if (err instanceof WgslTypeError) {
+      return undefined;
+    }
+    throw err;
+  }
+}
+
 export const _ref = (() => {
   const impl = (<T>(value: T) => INTERNAL_createRef(value)) as unknown as RefFn;
 
   setName(impl, 'ref');
   impl.toString = () => 'ref';
   impl[$internal] = true;
-  impl[$gpuCallable] = (ctx, [value]) => {
-    if (value === undefined || isBox(value) || value[1] === ir.voidType) {
+  impl[$gpuCallable] = (ctx, [arg]) => {
+    const value = arg && representable(ctx, arg);
+    if (value === undefined || value[1] === ir.voidType) {
       throw new WgslTypeError(
-        `d.ref(${value ? ctx.gen.describe(value) : ''}) is illegal, cannot determine the WGSL type of '${value ? ctx.gen.describe(value) : 'undefined'}'.`,
+        `d.ref(${arg ? ctx.gen.describe(arg) : ''}) is illegal, cannot determine the WGSL type of '${arg ? ctx.gen.describe(arg) : 'undefined'}'.`,
       );
     }
 

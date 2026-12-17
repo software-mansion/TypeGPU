@@ -153,8 +153,14 @@ export function originOf(scope: FnScope | undefined, node: ir.ExprNode): Origin 
           ? 'runtime'
           : origin;
     }
-    case ir.swizzleKind:
-      return node[3].length === 1 ? originOf(scope, node[2]) : 'runtime';
+    case ir.swizzleKind: {
+      const origin = originOf(scope, node[2]);
+      // Several components are a new vector, constant only when the vector is
+      if (node[3].length === 1) {
+        return origin;
+      }
+      return isConstantOrigin(origin) ? 'constant' : 'runtime';
+    }
     case ir.unaryKind:
       // A pointer and what it points to come from the same place
       return node[2] === '*' || node[2] === '&' ? originOf(scope, node[3]) : 'runtime';
