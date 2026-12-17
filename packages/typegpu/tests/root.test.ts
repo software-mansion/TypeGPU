@@ -251,7 +251,7 @@ describe('TgpuRoot', () => {
       const encoder = root.createCommandEncoder();
       const pass = encoder.beginRenderPass({ colorAttachments: [] });
       pass.setPipeline(pipeline);
-      pass.setBindGroup(layout, group);
+      pass.setBindGroup(group);
       pass.draw(1);
       pass.end();
       encoder.submit();
@@ -274,7 +274,7 @@ describe('TgpuRoot', () => {
       const encoder = root.createCommandEncoder();
       const pass = encoder.beginRenderPass({ colorAttachments: [] });
       pass.setPipeline(pipeline);
-      pass.setBindGroup(layout, group);
+      pass.setBindGroup(group);
       pass.draw(1);
       pass.end();
       encoder.submit();
