@@ -86,7 +86,9 @@ describe('wgsl generator type inference', () => {
     });
 
     expect(tgpu.resolve([myFn])).toMatchInlineSnapshot(`
-      "fn myFn() {
+      "enable f16;
+
+      fn myFn() {
         let myArrayF32 = array<f32, 2>(1f, 2f);
         let myArrayF16 = array<f16, 2>(3h, 4h);
         let myArrayI32 = array<i32, 2>(5i, 6i);
@@ -520,7 +522,9 @@ describe('wgsl generator js type inference', () => {
     });
 
     expect(tgpu.resolve([myFn])).toMatchInlineSnapshot(`
-      "fn myFn() {
+      "enable f16;
+
+      fn myFn() {
         let myArrayF32 = array<f32, 2>(1f, 2f);
         let myArrayF16 = array<f16, 2>(3h, 4h);
         let myArrayI32 = array<i32, 2>(5i, 6i);
@@ -683,7 +687,7 @@ describe('wgsl generator js type inference', () => {
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn interpolate(progress: f32, from_1: array<f32, 3>, to: array<i32, 3>) -> array<f32, 3> {
         var result = array<f32, 3>();
-        for (var i = 0; (i < 3i); i++) {
+        for (var i = 0; i < 3i; i++) {
           result[i] = mix(from_1[i], f32(to[i]), progress);
         }
         return result;
@@ -691,15 +695,15 @@ describe('wgsl generator js type inference', () => {
 
       fn interpolate_1(progress: f32, from_1: array<f32, 2>, to: array<f32, 2>) -> array<f32, 2> {
         var result = array<f32, 2>();
-        for (var i = 0; (i < 2i); i++) {
+        for (var i = 0; i < 2i; i++) {
           result[i] = mix(from_1[i], to[i], progress);
         }
         return result;
       }
 
       fn main() {
-        let foo = interpolate(0.1f, array<f32, 3>(0., 0.5, 1.), array<i32, 3>(100, 200, 100));
-        let bar = interpolate_1(0.6f, array<f32, 2>(0., 0.5), array<f32, 2>(100., 40.5));
+        let foo = interpolate(0.1f, array<f32, 3>(0f, 0.5f, 1f), array<i32, 3>(100i, 200i, 100i));
+        let bar = interpolate_1(0.6f, array<f32, 2>(0f, 0.5f), array<f32, 2>(100f, 40.5f));
       }"
     `);
   });
