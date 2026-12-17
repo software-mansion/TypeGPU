@@ -139,30 +139,6 @@ export interface Withable<TSelf> {
   ): TSelf;
 }
 
-export interface Withable_Deprecated<TSelf> {
-  /**
-   * @deprecated This feature is stable, remove the `['~unstable']`
-   * @param slot
-   * @param value
-   */
-  with<T>(slot: TgpuSlot<T>, value: Eventual<T>): TSelf;
-  /**
-   * @deprecated This feature is stable, remove the `['~unstable']`
-   * @param slot
-   * @param value
-   */
-  with<T extends BaseData>(accessor: TgpuAccessor<T>, value: TgpuAccessor.In<NoInfer<T>>): TSelf;
-  /**
-   * @deprecated This feature is stable, remove the `['~unstable']`
-   * @param slot
-   * @param value
-   */
-  with<T extends BaseData>(
-    accessor: TgpuMutableAccessor<T>,
-    value: TgpuMutableAccessor.In<NoInfer<T>>,
-  ): TSelf;
-}
-
 export interface Configurable extends Withable<Configurable> {
   readonly bindings: [slot: TgpuSlot<unknown>, value: unknown][];
 
@@ -854,12 +830,10 @@ export interface TgpuRoot extends Unwrapper, WithBinding {
     | 'nameRegistrySetting'
     | 'shaderGeneratorClass'
     | 'pipe'
-    | 'with'
   >;
 }
 
-export interface ExperimentalTgpuRoot
-  extends Omit<TgpuRoot, 'with'>, Withable_Deprecated<WithBinding> {
+export interface ExperimentalTgpuRoot extends TgpuRoot {
   readonly nameRegistrySetting: 'strict' | 'random';
   readonly minify: boolean;
   readonly shaderGeneratorClass?: ShaderGeneratorClass | undefined;
