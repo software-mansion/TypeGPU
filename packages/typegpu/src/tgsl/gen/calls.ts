@@ -122,9 +122,10 @@ export function call(g: Generator, node: tinyest.Call, calleeValue = g.expressio
     markMutated(g, node[2][0]);
   }
   if (callee instanceof BoundOperator) {
-    const receiver = [callee.lhs];
+    const receiver: [Value] = [callee.lhs];
     const args = g.after(receiver, () => callArguments(g, callee, node));
-    return callValue(g, callee.operator, [...receiver, ...args], node);
+    const bound = receiver[0] === callee.lhs ? callee : new BoundOperator(callee.key, receiver[0]);
+    return callValue(g, bound, args, node);
   }
   const args = callArguments(g, callee, node);
   return callValue(g, callee, args, node);

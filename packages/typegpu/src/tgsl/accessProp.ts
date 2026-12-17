@@ -6,7 +6,7 @@ import { RefOperator } from '../data/ref.ts';
 import { isMatInstance, isVecInstance } from '../data/wgslTypes.ts';
 import { argumentType } from '../core/function/callArguments.ts';
 import { getName, isNamable, setName } from '../shared/meta.ts';
-import { $comptimeValueOf } from '../shared/symbols.ts';
+import { $comptimeValueOf, $gpuCallable } from '../shared/symbols.ts';
 import { infixOperators } from '../data/assignInfixOperators.ts';
 import { getOwnSnippet, runtimeOnly, type ResolutionCtx } from '../types.ts';
 import { Copy, copyOf } from './gen/construct.ts';
@@ -17,16 +17,20 @@ import { typedLiteral } from './generationHelpers.ts';
 /** `v.add` and the like: the operator with `v` bound as its left-hand side */
 export class BoundOperator {
   readonly lhs: Value;
-  readonly operator: (typeof infixOperators)[keyof typeof infixOperators];
+  readonly key: keyof typeof infixOperators;
   readonly [$comptimeValueOf] = runtimeOnly;
 
   constructor(name: keyof typeof infixOperators, lhs: Value) {
-    this.operator = infixOperators[name];
+    this.key = name;
     this.lhs = lhs;
   }
 
+  [$gpuCallable](ctx: ResolutionCtx, args: readonly Value[]): Value {
+    return infixOperators[this.key][$gpuCallable](ctx, [this.lhs, ...args]);
+  }
+
   toString() {
-    return String(this.operator);
+    return String(infixOperators[this.key]);
   }
 }
 
