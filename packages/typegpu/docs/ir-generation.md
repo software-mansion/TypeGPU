@@ -81,10 +81,15 @@ Memoized generation is a pure function of its inputs plus recorded effects. An e
 | Slot values | key | `ctx.unwrap`, `ctx.readSlot` |
 | Target language | key | `targetLanguageSlot` (`std.getTargetShaderLanguage`) |
 | Enabled extensions | key | `extensionsSlot` (`std.extensionEnabled`) |
+| Extension observed to be disabled | effect | `disabledExtensionProbe`, checked per WGSL output |
 | Varying locations | key | `varyingLocationsSlot` (vertex and fragment functions) |
 | Log generator | key | `logGeneratorSlot` (an item with a log use) |
 
 The table is in code in `core/resolve/effects.ts`. Recursion is detected on items whose generation is in progress, never on what's cached.
+
+## Extension checks
+
+`std.extensionEnabled` reads the caller's `enableExtensions` (the enabled device features for a pipeline). Its answer is independent of generation order. WGSL can infer an enable for a feature the shader uses without querying it. Once a query returned false, the same output cannot enable that feature, even through a raw directive. Such a conflict is an error. Enable the feature explicitly or guard every use. The linker checks each output separately, since two records can be described together and emitted separately.
 
 ## Module assembly
 
