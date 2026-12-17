@@ -10,7 +10,7 @@ import { WgslTypeError } from '../../errors.ts';
 import { $comptimeValueOf } from '../../shared/symbols.ts';
 import { NormalState, type ResolutionCtx, type WithComptimeValue } from '../../types.ts';
 import { IMPLICIT_PTR } from '../../tgsl/gen/facts.ts';
-import { isBox, type Value } from '../../tgsl/gen/value.ts';
+import { checkNumber, isBox, type Value } from '../../tgsl/gen/value.ts';
 import type { AnyFn } from './fnTypes.ts';
 
 /** Builds the node of a call from arguments already converted to the overload's types. */
@@ -112,9 +112,8 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
   let returnType = chosen.returnType;
   if (callee.lower === ir.constructKind) {
     const first = converted[0];
-    if (first && overflowingInt(first, returnType)) {
-      return convertNode(ctx, first, returnType, false);
-    }
+    const literal = first && checkMaterialization(first, returnType);
+    if (literal) return convertNode(ctx, literal, returnType, false);
     // A copy of the same type needs no WGSL conversion. The binding owns the copy.
     if (converted.length === 1 && first && first[1] === returnType) {
       return copyOf(ctx, first);
@@ -125,12 +124,14 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
   // fixes the overload in WGSL. Two names alone still compute at abstract precision.
   if (
     (typing.isAbstract(returnType) || returnType === ir.bool) &&
-    converted.some((arg) => arg[0] !== ir.literalKind && typing.isAbstract(arg[1]))
+    converted.some((arg) => arg[0] !== ir.literalKind && typing.isAbstract(arg[1])) &&
+    converted.some((arg) => arg[0] === ir.literalKind && typing.isAbstract(arg[1]))
   ) {
     for (let i = 0; i < converted.length; ++i) {
       const arg = converted[i] as ir.ExprNode;
-      if (arg[0] === ir.literalKind && typing.isAbstract(arg[1])) {
-        converted[i] = convertNode(ctx, arg, typing.concretize(arg[1]));
+      const target = typing.concretize(chosen.argTypes[i] as ir.TypeNode);
+      if (arg[0] === ir.literalKind || checkMaterialization(arg, target)) {
+        converted[i] = convertNode(ctx, arg, target);
         returnType = typing.concretize(returnType);
       }
     }
@@ -172,10 +173,14 @@ function inferredFromPeer(
   }
   // An omitted parameter has the conversion of a supplied argument.
   if (node[0] === ir.constKind && ctx.fn?.recordedOrigin(node) === 'argument') return false;
-  return (
+  if (
     typing.isFloatScalar(target) &&
     args.some((peer, i) => i !== index && typing.componentOf(peer[1]) === target)
-  );
+  ) {
+    checkMaterialization(node, target);
+    return true;
+  }
+  return false;
 }
 
 /** The type an argument is matched with: an implicit pointer counts as its pointee. */
@@ -254,6 +259,7 @@ function foldOnCpu(
       // Preserve an unchanged literal (1 * 0.001), or the double produced by the
       // fold (1f / 3). The suffix and literalValue both apply the final rounding.
       const value = Object.is(result, literalValue(promoted)) ? promoted[2] : result;
+      checkNumber(Number(value), ir.f32);
       return [ir.literalKind, ir.f32, value];
     }
     return [
@@ -267,14 +273,21 @@ function foldOnCpu(
   return ctx.valueOf(result);
 }
 
+// Reject float overflow before emitting the literal or relying on a peer conversion.
 // WGSL cannot materialize an out-of-range AbstractInt, even inside u32(...).
 // Keep the expression when it fits. Otherwise send its exact value through the
 // same conversion (and warning) as a literal at this destination.
-function overflowingInt(node: ir.ExprNode, target: ir.TypeNode): ir.LiteralNode | undefined {
-  if (node[1] !== ir.abstractInt || (target !== ir.i32 && target !== ir.u32)) return;
+function checkMaterialization(node: ir.ExprNode, target: ir.TypeNode): ir.LiteralNode | undefined {
+  if (node[1] !== ir.abstractInt && node[1] !== ir.abstractFloat) return;
   const init = node[0] === ir.constKind || node[0] === ir.globalConstKind ? node[3] : node;
   const value = init[0] === ir.literalKind ? init[2] : typing.constantInt(init);
-  if (value !== undefined && castLiteral(value, target) !== value) {
+  if (value === undefined) return;
+  if (typing.isFloatScalar(target)) checkNumber(Number(value), target);
+  if (
+    node[1] === ir.abstractInt &&
+    (target === ir.i32 || target === ir.u32) &&
+    castLiteral(value, target) !== value
+  ) {
     return [ir.literalKind, ir.abstractInt, value];
   }
 }
@@ -286,14 +299,14 @@ export function operandTypes(ctx: ResolutionCtx, nodes: readonly ir.ExprNode[]):
   const types = nodes.map((node) => argumentType(ctx, node));
   if (types.includes(ir.u32)) {
     nodes.forEach((node, i) => {
-      if (node[0] !== ir.literalKind && overflowingInt(node, ir.u32)) types[i] = ir.i32;
+      if (node[0] !== ir.literalKind && checkMaterialization(node, ir.u32)) types[i] = ir.i32;
     });
   }
   return types;
 }
 
 export function defaultInitializer(ctx: ResolutionCtx, node: ir.ExprNode): ir.ExprNode {
-  const literal = overflowingInt(node, ir.i32);
+  const literal = checkMaterialization(node, typing.concretize(node[1]));
   return literal ? convertNode(ctx, literal, ir.i32) : node;
 }
 
@@ -352,6 +365,7 @@ export function convertNode(
   }
   switch (typing.actionOf(conv)) {
     case typing.ACTION_NONE:
+      checkMaterialization(node, target);
       if (node[0] === ir.literalKind) {
         const value = typeof node[2] === 'bigint' ? Number(node[2]) : node[2];
         return [ir.literalKind, target, value];
@@ -371,7 +385,7 @@ export function convertNode(
         warnConversions(ctx, [node], castTo, [source]);
       }
       if (node[0] !== ir.literalKind) {
-        node = overflowingInt(node, castTo) ?? node;
+        node = checkMaterialization(node, castTo) ?? node;
       }
       if (node[0] === ir.literalKind) {
         const value = castLiteral(
@@ -438,6 +452,7 @@ function castLiteral(value: number | boolean | bigint, to: ir.TypeNode): number 
     if (to === ir.u32) return Number(BigInt.asUintN(32, value));
   }
   const n = Number(value);
+  checkNumber(n, to);
   if (to === ir.i32) return n | 0;
   if (to === ir.u32)
     return Number.isInteger(n) ? n >>> 0 : Math.max(0, Math.min(0xffffffff, Math.trunc(n)));

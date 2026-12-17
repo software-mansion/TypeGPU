@@ -13,9 +13,8 @@ import * as expr from './expressions.ts';
 import * as calls from './calls.ts';
 import * as stmt from './statements.ts';
 import { describeType, describeValue } from './describe.ts';
-import { isBox } from './value.ts';
+import { checkNumber, isBox } from './value.ts';
 import { Copy } from './construct.ts';
-import { typeName } from './typeName.ts';
 
 /**
  * The walk from a tinyest body to IR (decision 1): one typed walk that returns nodes. It never
@@ -355,10 +354,8 @@ export class Generator {
 function assertFinite(body: ir.BlockNode): void {
   const visit = (node: ir.Node): void => {
     if (typeof node === 'number' || (node !== body && ir.isRoot(node))) return;
-    if (node[0] === ir.literalKind && typeof node[2] === 'number' && !Number.isFinite(node[2])) {
-      throw new WgslTypeError(
-        `Value '${node[2]}' (${typeName(node[1])}) cannot be resolved due to WGSL's Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). This value might be a result of a comptime-evaluated operation.`,
-      );
+    if (node[0] === ir.literalKind && typeof node[2] === 'number') {
+      checkNumber(node[2], node[1]);
     }
     forEachChild(node, visit);
   };
