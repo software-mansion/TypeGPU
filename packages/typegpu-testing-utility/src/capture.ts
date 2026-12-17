@@ -1,31 +1,47 @@
-import { dualImpl } from 'typegpu/~internal';
+import { dualImpl, originOf, type Origin, type wgsir } from 'typegpu/~internal';
 import { tgpu, type TgpuFn } from 'typegpu';
 
-/** Nodes of the expressions passed to `CAPTURE` in the function being resolved */
-let captured: unknown[] | undefined;
+interface Capture {
+  node: unknown;
+  /** Read while the capturing function's bindings are still in scope */
+  origin: Origin;
+}
+
+/** Expressions passed to `CAPTURE` in the function being resolved */
+let captured: Capture[] | undefined;
 
 export const CAPTURE = dualImpl({
   name: 'CAPTURE',
   signature: (arg) => ({ argTypes: [arg], returnType: arg }),
   normalImpl: <T>(expr: T): T => expr,
-  codegenImpl: (_ctx, [expr]) => {
-    captured?.push(expr);
+  codegenImpl: (ctx, [expr]) => {
+    captured?.push({ node: expr, origin: originOf(ctx.fn, expr as wgsir.ExprNode) });
     return expr as never;
   },
   noComptime: true,
   sideEffects: false,
 });
 
-/** Resolves `fn` and returns the IR expression nodes it passed to `CAPTURE`, in order. */
-export function captureSnippets(fn: TgpuFn | (() => unknown)): unknown[] {
+function capture(fn: TgpuFn | (() => unknown)): Capture[] {
   const outer = captured;
-  captured = [];
+  const current: Capture[] = [];
+  captured = current;
   try {
     tgpu.resolve([fn]);
-    return captured;
+    return current;
   } finally {
     captured = outer;
   }
+}
+
+/** Resolves `fn` and returns the IR expression nodes it passed to `CAPTURE`, in order. */
+export function captureSnippets(fn: TgpuFn | (() => unknown)): unknown[] {
+  return capture(fn).map((c) => c.node);
+}
+
+/** Resolves `fn` and returns the origins of the expressions it passed to `CAPTURE`, in order. */
+export function captureOrigins(fn: TgpuFn | (() => unknown)): Origin[] {
+  return capture(fn).map((c) => c.origin);
 }
 
 /** @deprecated Captures are IR nodes now, their type is at index 1. */

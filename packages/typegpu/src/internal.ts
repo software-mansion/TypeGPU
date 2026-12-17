@@ -19,6 +19,7 @@ export { flattenWith, describe as describeIrNode } from './wgsir/flatten/shared.
 export { FlattenState } from './wgsir/flatten/state.ts';
 export { lowerRaw } from './wgsir/lowerRaw.ts';
 export { resourceNode } from './tgsl/gen/resources.ts';
+export { originOf } from './tgsl/gen/facts.ts';
 export * from './wgsir/passes/index.ts';
 export { snip, withValue, withDataType, withSideEffects } from './data/snippet.ts';
 export { stringifyNode, stringifyObjectProperty } from './shared/tseynit.ts';

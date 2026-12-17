@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest';
 import { tgpu, d } from 'typegpu';
-import { CAPTURE, captureSnippets, it } from 'typegpu-testing-utility';
+import { CAPTURE, captureOrigins, it } from 'typegpu-testing-utility';
 
 describe(`switch statement in 'use gpu' functions`, () => {
   it('allows switch statements', () => {
@@ -245,7 +245,7 @@ describe(`switch statement in 'use gpu' functions`, () => {
       }"
     `);
     expect(code).toContain('array');
-    expect(captureSnippets(fn)[0]?.origin).toBe('constant');
+    expect(captureOrigins(fn)[0]).toBe('constant');
   });
 
   it('allows non-comptime const tests', () => {
