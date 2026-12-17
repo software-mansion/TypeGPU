@@ -198,8 +198,7 @@ describe('TgpuBindGroupLayout', () => {
     `);
   });
 
-  // The second layout silently overwrites the first group index.
-  it.fails('rejects two layouts with the same explicit group index in one shader', () => {
+  it('rejects two layouts with the same explicit group index in one shader', () => {
     const first = tgpu.bindGroupLayout({ a: { uniform: d.u32 } }).$idx(0);
     const second = tgpu.bindGroupLayout({ b: { uniform: d.u32 } }).$idx(0);
     const main = tgpu.computeFn({ workgroupSize: [1] })(() => {

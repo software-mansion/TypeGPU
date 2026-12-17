@@ -1,5 +1,5 @@
+import { resourceNode, fixedDecl } from '../../tgsl/gen/resources.ts';
 import { schemaCallWrapper } from '../../data/schemaCallWrapper.ts';
-import { snip } from '../../data/snippet.ts';
 import type { AnyWgslData, BaseData } from '../../data/wgslTypes.ts';
 import { IllegalBufferAccessError } from '../../errors.ts';
 import { isInsideTgpuFn } from '../../execMode.ts';
@@ -142,33 +142,22 @@ export class TgpuBufferBindingImpl<
         },
         resolve(ctx) {
           const dataType = this.buffer.dataType;
-          const id = ctx.makeUniqueIdentifier(getName(this), 'global');
-          const { group, binding } = ctx.allocateFixedEntry(
+          return fixedDecl(
+            ctx,
+            this.buffer,
             this.resourceType === 'uniform'
               ? { uniform: dataType }
               : { storage: dataType, access: this.resourceType },
-            this.buffer,
-          );
-
-          return ctx.gen.declareGlobalVar({
-            group,
-            binding,
-            scope: this.resourceType,
-            id,
+            this.resourceType,
             dataType,
-            init: undefined,
-          });
+            getName(this),
+          );
         },
       }),
       {
         codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(
-              trackingProxy,
-              this.buffer.dataType,
-              /* origin */ this.resourceType,
-              /* possibleSideEffects */ false,
-            );
+          getBaseSnippet() {
+            return resourceNode(this);
           },
         },
         simulateMode: {

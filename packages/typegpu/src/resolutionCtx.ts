@@ -7,7 +7,6 @@ import {
   directiveProbe,
   explicitRootProbe,
   extensionsSlot,
-  layoutUseProbe,
   schemaReadProbe,
   targetLanguageSlot,
 } from './core/resolve/effects.ts';
@@ -29,7 +28,6 @@ import { isData } from './data/dataTypes.ts';
 import type { BaseData } from './data/wgslTypes.ts';
 import { invariant, MissingSlotValueError, ResolutionError, WgslTypeError } from './errors.ts';
 import { provideCtx, topLevelState } from './execMode.ts';
-import { naturalsExcept } from './shared/generators.ts';
 import { safeStringify } from './shared/stringify.ts';
 import { $internal, $providing, $resolve } from './shared/symbols.ts';
 import { hasTinyestMetadata } from './shared/meta.ts';
@@ -53,7 +51,7 @@ import type { WgslEnableExtension } from './wgslExtensions.ts';
 import type { FnScope } from './tgsl/gen/facts.ts';
 import { Generator } from './tgsl/gen/generator.ts';
 import { Box, box, isBox, notPorted, type Value } from './tgsl/gen/value.ts';
-import { groupOf } from './tgsl/gen/resources.ts';
+import { moduleResources } from './tgsl/gen/moduleResources.ts';
 import { constructKnown } from './tgsl/gen/construct.ts';
 import { onModule } from './core/resolve/moduleHook.ts';
 
@@ -190,7 +188,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     const prev = this.#shaderStage;
     this.#shaderStage = stage;
     try {
-      return this.withSlots([[shaderStageSlot, stage]], callback);
+      return this.withSlots([[shaderStageSlot, stage]], () =>
+        this.withProbeTransform(
+          bindingUseProbe,
+          (use) => (use.entryStage === 'none' ? { ...use, entryStage: stage } : use),
+          callback,
+        ),
+      );
     } finally {
       this.#shaderStage = prev;
     }
@@ -501,33 +505,10 @@ export function generateModule(
     directives.push(directive);
   }
 
-  if (effects.get(bindingUseProbe).size > 0) {
-    notPorted('resources', 'the catch-all bind group (fixed resources)');
-  }
-
-  const layouts = [...effects.get(layoutUseProbe)];
-  const taken = new Set<number>();
-  for (const layout of layouts) {
-    if (layout.index !== undefined) taken.add(layout.index);
-  }
-  const free = naturalsExcept(taken);
-  const bindings = new Map<ir.GroupAttributeNode | ir.BindingAttributeNode, number>();
-  const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
-  for (const layout of layouts) {
-    const index = layout.index ?? free.next().value;
-    bindings.set(groupOf(layout), index);
-    usedBindGroupLayouts[index] = layout;
-  }
-
+  const { bindings, ...resources } = moduleResources(effects, options.root);
   const module: ir.Module = { directives, roots, bindings };
   onModule?.(module);
-  return {
-    module,
-    usedBindGroupLayouts,
-    catchall: undefined,
-    logResources: undefined,
-    usedImmediate: undefined,
-  };
+  return { module, ...resources, logResources: undefined };
 }
 
 /** Kept for the pipelines and the linker until their packages move to `generateModule` */
