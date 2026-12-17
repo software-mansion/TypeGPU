@@ -3,7 +3,7 @@ import { setName } from '../../shared/meta.ts';
 import { $gpuCallable } from '../../shared/symbols.ts';
 import type { DualFn } from '../../types.ts';
 import { constructKind } from '../../wgsir/index.ts';
-import { constructorSignature } from '../../wgsir/typing.ts';
+import { castConstructorSignature } from '../../wgsir/typing.ts';
 import { callTyped } from './callArguments.ts';
 import type { AnyFn } from './fnTypes.ts';
 
@@ -22,7 +22,7 @@ export function callableSchema<T extends AnyFn>(options: {
       ctx,
       {
         name,
-        signature: (...types) => constructorSignature(type, types),
+        signature: (...types) => castConstructorSignature(type, types),
         lower: constructKind,
         cpu: normalImpl,
         ignoreImplicitCastWarning: true,

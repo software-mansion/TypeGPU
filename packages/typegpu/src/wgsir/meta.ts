@@ -346,11 +346,11 @@ const attributedKinds = new Set([
 ]);
 
 /**
- * Magnitudes that round to infinity: 2^128 * (1 - 2^-25) for f32, 2^16 * (1 - 2^-12) for f16.
- * Literals rather than expressions, so bundlers can drop them.
+ * The largest finite f32 and f16. Above them an implementation may round a literal to infinity
+ * (WGSL 15.7.3), which is an overflow. Literals rather than expressions, so bundlers can drop them.
  */
-const F32_LIMIT = 3.4028235677973366e38;
-const F16_LIMIT = 65520;
+const F32_LIMIT = 3.4028234663852886e38;
+const F16_LIMIT = 65504;
 const I64_MIN = -9223372036854775808n;
 const I64_MAX = 9223372036854775807n;
 
@@ -419,7 +419,7 @@ function checkData(node: readonly unknown[]): string | undefined {
           return 'a float literal must be a finite number';
         }
         const limit = type === ir.f32 ? F32_LIMIT : type === ir.f16 ? F16_LIMIT : Infinity;
-        return Math.abs(value) < limit
+        return Math.abs(value) <= limit
           ? undefined
           : `${value} is out of the range of ${type === ir.f32 ? 'f32' : 'f16'}`;
       }
@@ -778,9 +778,21 @@ function checkShape(node: readonly unknown[], path: string, children: Frame[]): 
           }
           continue;
         }
-        // The holes a target can print in place
-        if (!isNodeLike(item) || !(ir.isType(item) || ir.isExpr(item) || ir.isDecl(item))) {
-          fail(itemPath, 'a raw hole must be a type, an expression or a declaration');
+        // The holes a target can print in place, and uses, which print nothing
+        if (
+          !isNodeLike(item) ||
+          !(
+            ir.isType(item) ||
+            ir.isExpr(item) ||
+            ir.isDecl(item) ||
+            ir.isAttribute(item) ||
+            ir.kindOf(item) === ir.useKind
+          )
+        ) {
+          fail(
+            itemPath,
+            'a raw hole must be a type, an expression, a declaration, an attribute or a use',
+          );
         }
         children.push([item, itemPath, false]);
         continue;
@@ -863,6 +875,8 @@ function show(t: ir.TypeNode): string {
       return `ptr<${t[1]}, ${show(t[2])}, ${t[3]}>`;
     case ir.atomicKind:
       return `atomic<${show(t[1])}>`;
+    case ir.bufferKind:
+      return t[1] === 0 ? 'buffer' : `buffer<${typeof t[1] === 'number' ? t[1] : 'expression'}>`;
     case ir.intrinsicTypeKind:
       return show(t[1]);
     case ir.externalNameKind:
@@ -1092,9 +1106,15 @@ function checkExpr(e: ir.ExprNode, ctx: Context, path: string, allowVoid = false
       if (args.length !== params.length) {
         fail(path, `${labelOf(callee)} takes ${params.length} arguments, not ${args.length}`);
       }
-      args.forEach((arg, i) =>
-        expectConverts(`${path}[3][${i}]`, arg[1], (params[i] as ir.ParamDecl)[1], 'an argument'),
-      );
+      args.forEach((arg, i) => {
+        const param = (params[i] as ir.ParamDecl)[1];
+        if (typing.argumentConversion(arg[1], param) === typing.NO_CONVERSION) {
+          fail(
+            `${path}[3][${i}]`,
+            `an argument of type ${show(arg[1])} doesn't convert to ${show(param)}`,
+          );
+        }
+      });
       return;
     }
     case ir.builtinCallKind:

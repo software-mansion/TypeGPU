@@ -4,9 +4,10 @@
  * - **WGSL rules** answer "what type does WGSL give this expression, or is it ill-typed". They
  *   only apply WGSL's feasible automatic conversions (from abstract types). A `SignatureError`
  *   means WGSL rejects the expression. The parser and the validator use only these:
- *   `typesEqual`, `autoConversion` (or `conversion(src, dest, false)`), `concretize`,
- *   `isConstructible`, `constantInt`, `evaluationStage`, `unarySignature`, `binarySignature`,
- *   `constructorSignature`, `commonType`, `commonBasis`, and the access and pointer queries.
+ *   `typesEqual`, `autoConversion` (or `conversion(src, dest, false)`), `argumentConversion`,
+ *   `concretize`, `isConstructible`, `constantInt`, `evaluationStage`, `unarySignature`,
+ *   `binarySignature`, `constructorSignature`, `commonType`, `commonBasis`, and the access and
+ *   pointer queries.
  * - **TypeGPU calls** answer "which conversions does TypeGPU insert to make this call
  *   well-typed": scalar casts the user didn't write, taking a reference, reading an implicit
  *   pointer, casting one struct into another, splatting a shift amount. The generator uses these:
@@ -24,6 +25,7 @@ import {
   arrayKind,
   atomicKind,
   binaryKind,
+  bufferKind,
   bool,
   builtinCallKind,
   constKind,
@@ -460,6 +462,34 @@ export function autoConversion(src: TypeNode, dest: TypeNode): number {
 
   // Structs, pointers, atomics, textures and the rest only "convert" to an equal type
   return typesEqual(src, dest) ? 0 : NO_CONVERSION;
+}
+
+/**
+ * The conversion from an argument of type `src` to a parameter of type `dest` in a function call:
+ * the automatic conversions, plus a pointer to a fixed-size buffer passed for a pointer to a
+ * smaller or runtime-sized buffer in the same address space with the same access (rank 1, WGSL
+ * buffer_view).
+ */
+export function argumentConversion(src: TypeNode, dest: TypeNode): number {
+  const auto = autoConversion(src, dest);
+  if (auto !== NO_CONVERSION || !isPtr(src) || !isPtr(dest)) return auto;
+  const from = src[2];
+  const to = dest[2];
+  if (
+    src[1] !== dest[1] ||
+    src[3] !== dest[3] ||
+    typeof from !== 'object' ||
+    typeof to !== 'object' ||
+    from[0] !== bufferKind ||
+    to[0] !== bufferKind
+  ) {
+    return NO_CONVERSION;
+  }
+  const n1 = constantInt(from[1] as number | ExprNode);
+  const n2 = constantInt(to[1] as number | ExprNode);
+  return n1 !== undefined && n1 !== 0 && (n2 === 0 || (n2 !== undefined && n2 < n1))
+    ? pack(1, ACTION_NONE)
+    : NO_CONVERSION;
 }
 
 // f32, f16, i32, u32, bool. Indexed by `node - abstractInt`, -1 for the abstract scalars.
