@@ -20,21 +20,32 @@ export function returns(returnType: TypeNode) {
 }
 
 /*#__NO_SIDE_EFFECTS__*/
-export function unifyRestrictedSignature(restrict: readonly TypeNode[]) {
+export function unifyRestrictedSignature(
+  restrict: readonly TypeNode[],
+  /** The types the error message lists, when they differ from `restrict`. */
+  listed: readonly TypeNode[] = restrict,
+) {
   return (...args: TypeNode[]): Signature => {
     try {
       return restricted(args, restrict);
     } catch (error) {
       if (!(error instanceof SignatureError)) throw error;
-      throw unsupportedTypes(args, restrict);
+      throw unsupportedTypes(args, listed);
     }
   };
 }
 
+/**
+ * Names the arguments that no type of `allowed` takes, or, when each one is taken on its own,
+ * explains that they have no common type.
+ */
 export function unsupportedTypes(args: readonly TypeNode[], allowed: readonly TypeNode[]) {
-  return new SignatureError(
-    `Unsupported data types: ${args.map(typeName).join(', ')}. Supported types are: ${allowed.map(typeName).join(', ')}.`,
-  );
+  const culprits = args.filter((arg) => !unify([arg], allowed));
+  const message =
+    culprits.length === 0 && args.length > 1
+      ? `Data types ${args.map(typeName).join(', ')} cannot be used together, because they have no common type. Use arguments of the same type.`
+      : `Unsupported data types: ${(culprits.length ? culprits : args).map(typeName).join(', ')}.`;
+  return new SignatureError(`${message} Supported types are: ${allowed.map(typeName).join(', ')}.`);
 }
 
 /** TypeGPU can cast numeric scalars before matching WGSL operators. */

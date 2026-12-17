@@ -4,6 +4,7 @@ import {
   type WgslTexture,
 } from '../data/texture.ts';
 import { builtin, MissingCpuImplError } from '../core/function/dualImpl.ts';
+import { WgslTypeError } from '../errors.ts';
 import * as ir from '../wgsir/index.ts';
 import { vecOf } from '../wgsir/typeNodes.ts';
 import { bestConversion, type Signature } from '../wgsir/typing.ts';
@@ -464,7 +465,17 @@ function textureStoreCpu(
 
 export const textureStore = /* @__PURE__ */ builtin(
   'textureStore',
-  returns(ir.voidType),
+  (...args: ir.TypeNode[]): Signature => {
+    const texture = args[0] as ir.StorageTextureTypeNode;
+    if (texture[0] >= ir.textureStorage1dKind && texture[0] <= ir.textureStorage3dKind) {
+      if (texture[2] === 'read') {
+        throw new WgslTypeError(
+          `\`textureStore\` requires a storage texture with 'write-only' or 'read-write' access, got 'read-only'.`,
+        );
+      }
+    }
+    return { argTypes: args, returnType: ir.voidType };
+  },
   textureStoreCpu,
   [3, 4],
   /* sideEffects */ true,

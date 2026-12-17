@@ -52,6 +52,8 @@ export interface TypedCallee {
  * known, and builds the call node with its result type. No call site supplies a result type or
  * converts arguments on its own.
  */
+const unknownOperand: ir.ExprNode = [ir.literalKind, ir.unknownType as never, 0];
+
 export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonly Value[]): Value {
   const { arity } = callee;
   if (arity !== undefined) {
@@ -69,7 +71,10 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     ctx.fn?.effectfulBuiltins.add(callee.lower);
   }
 
-  const converted = args.map((arg) => ctx.toNode(arg));
+  // A string has no shader representation. The signature names it as an unknown argument.
+  const converted = args.map((arg) =>
+    isBox(arg) && typeof arg.value === 'string' ? unknownOperand : ctx.toNode(arg),
+  );
   // Families are reached through the generator, so a call with its own signature doesn't carry them
   const signature =
     typeof callee.signature === 'string'
@@ -77,6 +82,8 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
       : callee.signature;
   const chosen =
     typeof signature === 'function' ? signature(...operandTypes(ctx, converted)) : signature;
+  const unknown = converted.indexOf(unknownOperand);
+  if (unknown !== -1) ctx.toNode(args[unknown] as Value);
 
   for (let i = 0; i < converted.length; ++i) {
     const target = chosen.argTypes[i];

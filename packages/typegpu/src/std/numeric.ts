@@ -1,9 +1,10 @@
 import { infix, lowerPow, variadicBuiltin } from '../tgsl/stdLowering.ts';
-import { unaryIdentitySignature, unifyRestrictedSignature } from './signatures.ts';
+import { unaryIdentitySignature, unifyRestrictedSignature, unsupportedTypes } from './signatures.ts';
 import type { AnyFn } from '../core/function/fnTypes.ts';
 import { builtin, dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
 import * as ir from '../wgsir/index.ts';
 import * as typing from '../wgsir/typing.ts';
+import { typeName } from '../tgsl/gen/typeName.ts';
 import { vecOf } from '../wgsir/typeNodes.ts';
 import { clampScalar, smoothstepScalar } from '../data/numberOps.ts';
 import { abstractFloat, abstractInt, f16, f32, i32 } from '../data/numeric.ts';
@@ -63,6 +64,7 @@ function variadicReduce<T>(fn: (a: T, b: T) => T) {
 const floatSignature = /* @__PURE__ */ unifyRestrictedSignature(typing.anyFloat);
 const integerSignature = /* @__PURE__ */ unifyRestrictedSignature(typing.anyConcreteInteger);
 const floatVectorSignature = /* @__PURE__ */ unifyRestrictedSignature(typing.anyFloatVec);
+const anyNumericVec = [...typing.anyFloatVec, ...typing.anyConcreteInteger.slice(2)];
 
 /*#__NO_SIDE_EFFECTS__*/
 function floatBuiltin<T extends AnyFn>(name: string, cpu: T | string, arity = 1) {
@@ -70,7 +72,12 @@ function floatBuiltin<T extends AnyFn>(name: string, cpu: T | string, arity = 1)
 }
 
 function floatReduction(...args: ir.TypeNode[]) {
-  return typing.floatReductionSignature(args);
+  try {
+    return typing.floatReductionSignature(args);
+  } catch (error) {
+    if (!(error instanceof typing.SignatureError)) throw error;
+    throw unsupportedTypes(args, typing.anyFloat);
+  }
 }
 
 function bitFieldSignature(...args: ir.TypeNode[]): typing.Signature {
@@ -280,11 +287,15 @@ export const distance = /* @__PURE__ */ builtin('distance', floatReduction, cpuD
 
 export const dot = /* @__PURE__ */ builtin(
   'dot',
-  (lhs, rhs) => {
-    if (!typing.isVector(lhs) || !typing.typesEqual(lhs, rhs) || lhs[1] === ir.bool) {
-      throw new typing.SignatureError('dot requires two numeric vectors of the same type');
+  (...args) => {
+    const argTypes = typing.unify(args, anyNumericVec);
+    if (!argTypes) {
+      // main lists every argument here, not only the unsupported ones
+      throw new typing.SignatureError(
+        `Unsupported data types: ${args.map(typeName).join(', ')}. Supported types are: ${anyNumericVec.map(typeName).join(', ')}.`,
+      );
     }
-    return { argTypes: [lhs, rhs], returnType: lhs[1] };
+    return { argTypes, returnType: (argTypes[0] as ir.VectorTypeNode)[1] };
   },
   <T extends NumVec>(lhs: T, rhs: T): number => {
     assertKind([lhs, rhs], numericKind, true);
@@ -358,7 +369,7 @@ function cpuFirstLeadingBit<T extends AnyIntegerVecInstance | number>(_value: T)
 
 export const firstLeadingBit = /* @__PURE__ */ builtin<typeof cpuFirstLeadingBit>(
   'firstLeadingBit',
-  unaryIdentitySignature,
+  integerSignature,
   'CPU implementation for firstLeadingBit not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
@@ -937,7 +948,11 @@ function cpuIntdiv(lhs: number, rhs: number): number {
 export const intdiv = /* @__PURE__ */ dualImpl({
   name: 'intdiv',
   arity: 2,
-  signature: /* @__PURE__ */ unifyRestrictedSignature([ir.i32, ir.u32]),
+  signature: /* @__PURE__ */ unifyRestrictedSignature([ir.i32, ir.u32], [
+    ir.i32,
+    ir.u32,
+    ir.abstractInt,
+  ]),
   normalImpl: cpuIntdiv,
   codegenImpl: /* @__PURE__ */ infix('/'),
   sideEffects: false,

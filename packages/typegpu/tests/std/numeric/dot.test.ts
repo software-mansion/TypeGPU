@@ -47,7 +47,7 @@ describe('dot', () => {
       "fn main() -> f32 {
         let a = vec3f(1, 2, 3);
         let b = vec3i(1, 2, 3);
-        return (dot(a, vec3f(1)) + f32(dot(b, b)));
+        return dot(a, vec3f(1)) + f32(dot(b, b));
       }"
     `);
   });

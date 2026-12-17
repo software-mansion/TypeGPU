@@ -14,7 +14,7 @@ describe('firstLeadingBit', () => {
       "fn main() -> i32 {
         const a = 8u;
         let b = vec3i(1, 2, 3);
-        return ((firstLeadingBit(5i) + firstLeadingBit(b).x) + i32(firstLeadingBit(a)));
+        return firstLeadingBit(5i) + firstLeadingBit(b).x + i32(firstLeadingBit(a));
       }"
     `);
   });
