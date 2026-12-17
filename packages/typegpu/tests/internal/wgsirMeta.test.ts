@@ -7,9 +7,8 @@ import {
   type Kind,
   LAYOUT,
   mapChildren,
-  sourceOf,
-  withSource,
 } from '../../src/wgsir/meta.ts';
+import { sourceOf, withSource } from '../../src/wgsir/source.ts';
 import { entryPointOf } from '../../src/wgsir/entryIo.ts';
 
 const vec3f = [ir.vec3Kind, ir.f32] as const;

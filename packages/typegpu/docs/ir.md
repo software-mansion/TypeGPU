@@ -163,7 +163,7 @@ withSource(node, { label: 'main' });
 sourceOf(node); // { label: 'main' }
 ```
 
-A source reference doesn't need a slot. A trailing slot would cost memory on every node of a producer that never sets it, couldn't exist on bare-number nodes, and every walker would have to know about it. A `WeakMap` costs nothing until something is recorded, and is only read when an error is raised. `mapChildren` carries the reference over to the copy.
+A source reference doesn't need a slot. A trailing slot would cost memory on every node of a producer that never sets it, couldn't exist on bare-number nodes, and every walker would have to know about it. A `WeakMap` costs nothing until something is recorded, and is only read when an error is raised. They live in `src/wgsir/source.ts`, and `mapChildren` carries the reference over to the copy.
 
 ### Entry-point inputs and outputs
 
