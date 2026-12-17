@@ -184,6 +184,6 @@ it('uses the external when its generated name matches a raw entry input', () => 
     .$uses({ arg });
 
   const code = tgpu.resolve([compute]);
-  expect(code).toContain('const foo: u32 = 10u;');
+  expect(code).toContain('const foo = 10u;');
   expect(code).toContain('fn compute() {let n=foo;}');
 });
