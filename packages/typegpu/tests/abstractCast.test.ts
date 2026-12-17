@@ -18,7 +18,7 @@ describe('abstract numeric casts', () => {
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() -> u32 {
         const x = 0u;
-        return (x ^ 3164612939u);
+        return x ^ 3164612939u;
       }"
     `);
   });
@@ -138,7 +138,7 @@ describe('abstract numeric casts', () => {
       "@group(0) @binding(0) var<uniform> buf: u32;
 
       fn fn_1() -> bool {
-        if ((buf > 4294967295u)) {
+        if (buf > 4294967295u) {
           return true;
         }
         return false;

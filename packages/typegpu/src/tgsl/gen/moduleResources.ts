@@ -50,7 +50,9 @@ export function reachableResources(
   effectsOf: (node: ir.RootNode) => ProbeSets | undefined,
 ): ReachableResources {
   const found: ReachableResources = { layouts: new Set(), fixed: new Set(), immediates: new Set() };
-  const stack: ir.Node[] = [...roots].reverse();
+  const stack: ir.Node[] = [];
+  const given = [...roots];
+  for (let i = given.length - 1; i >= 0; i--) stack.push(given[i] as ir.Node);
   const seen = new Set<ir.Node>();
   while (stack.length) {
     const node = stack.pop() as ir.Node;

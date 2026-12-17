@@ -259,7 +259,7 @@ describe('array', () => {
     expect(tgpu.resolve([testFn])).toMatchInlineSnapshot(`
       "fn testFn() {
         let myArrays = array<array<i32, 1>, 1>(array<i32, 1>(10i));
-        let myClone = myArrays[0i];
+        let myClone = myArrays[0];
       }"
     `);
   });
@@ -295,8 +295,8 @@ describe('array', () => {
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn f(v: vec4f) {
         var v2 = vec4f(3);
-        let v3 = (&v2);
-        let arr = array<vec4f, 3>(v, v2, (*v3));
+        let v3 = &v2;
+        let arr = array<vec4f, 3>(v, v2, *v3);
       }
 
       fn main() {
@@ -430,8 +430,7 @@ describe('array', () => {
     expect(() => tgpu.resolve([foo])).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
-      - fn:foo
-      - ArrayExpression: 'myVec' reference cannot be used in an array constructor.
+      - fn:foo: 'myVec' reference cannot be used in an array constructor.
       -----
       Try 'vec2f(myVec)' or 'arrayOf(vec2f, count)([...])' to copy the value instead.
       -----]
@@ -446,8 +445,7 @@ describe('array', () => {
     expect(() => tgpu.resolve([foo])).toThrowErrorMatchingInlineSnapshot(`
       [Error: Resolution of the following tree failed:
       - <root>
-      - fn:foo
-      - ArrayExpression: 'myVec' reference cannot be used in an array constructor.
+      - fn:foo: 'myVec' reference cannot be used in an array constructor.
       -----
       Try 'vec2f(myVec)' or 'arrayOf(vec2f, count)([...])' to copy the value instead.
       -----]
@@ -495,7 +493,7 @@ describe('array', () => {
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn foo() {
         const i = 0;
-        let a = array<i32, 2>(1, 2)[i];
+        let a = array<i32, 2>(1i, 2i)[i];
       }"
     `);
   });
@@ -513,9 +511,9 @@ describe('array', () => {
 
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn foo() -> vec3f {
-        let x = vec3f(1, 2, 3);
-        let y = (&x);
-        return (*y);
+        var x = vec3f(1, 2, 3);
+        let y = &x;
+        return *y;
       }"
     `);
   });
@@ -631,7 +629,7 @@ describe('array.length', () => {
 
       fn foo() {
         var acc = 1f;
-        for (var i = 0u; (i < arrayLength(&values)); i++) {
+        for (var i = 0u; i < arrayLength(&values); i++) {
           values[i] = acc;
           acc *= 2f;
         }
@@ -660,7 +658,7 @@ describe('array.length', () => {
 
       fn foo() {
         var acc = 1f;
-        for (var i = 0; (i < 128i); i++) {
+        for (var i = 0; i < 128i; i++) {
           values[i] = acc;
           acc *= 2f;
         }
@@ -687,7 +685,7 @@ describe('array.length', () => {
 
       expect(tgpu.resolve([testFn])).toMatchInlineSnapshot(`
         "fn testFn() -> i32 {
-          return 5;
+          return 5i;
         }"
       `);
     });
@@ -712,7 +710,7 @@ describe('array.length', () => {
         "@group(0) @binding(0) var<storage, read_write> values: array<f32>;
 
         fn testFn() -> u32 {
-          return arrayLength((&values));
+          return arrayLength(&values);
         }"
       `);
     });

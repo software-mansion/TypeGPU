@@ -41,11 +41,7 @@ describe('external prop access', () => {
       console.log(1); // externals: { ...: () => console.log }
     };
 
-    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-      "fn fn_1() {
-        /* console.log() */;
-      }"
-    `);
+    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`"fn fn_1() {}"`);
   });
 
   it('supports Math.sin', () => {
@@ -105,7 +101,7 @@ describe('external prop access', () => {
     const cls = new Cls();
 
     expect(tgpu.resolve([cls.fn])).toMatchInlineSnapshot(`
-      "const const_1: u32 = 1u;
+      "const const_1 = 1u;
 
       fn fn_1() {
         const a = const_1;
@@ -124,7 +120,7 @@ describe('external prop access', () => {
     })();
 
     expect(tgpu.resolve([cls.fn])).toMatchInlineSnapshot(`
-      "const const_1: u32 = 1u;
+      "const const_1 = 1u;
 
       fn fn_1() {
         const a = const_1;
@@ -143,7 +139,7 @@ describe('external prop access', () => {
     })();
 
     expect(tgpu.resolve([cls.fn])).toMatchInlineSnapshot(`
-      "const item: u32 = 0u;
+      "const item = 0u;
 
       fn fn_1() {
         const a = item;
