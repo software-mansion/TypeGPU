@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import {
-  addArgTypesToExternals,
-  anyIdent,
-  boundedPropChain,
-  type ExternalMap,
-} from '../../src/core/resolve/externals.ts';
+import { rawSource } from '../../src/core/resolve/rawSource.ts';
+import { tokenize } from '../../src/wgsir/tokenize.ts';
 import { tgpu, d } from 'typegpu';
 
-describe('addArgTypesToExternals', () => {
+describe('automatic externals', () => {
+  function aliases(code: string, argTypes: unknown[]) {
+    return { ...rawSource(code, {}, { argTypes, returnType: d.Void }).automatic };
+  }
+
   const Particle = d.struct({
     position: d.vec3f,
     color: d.vec4f,
@@ -19,59 +19,44 @@ describe('addArgTypesToExternals', () => {
   });
 
   it('extracts struct argument types with their names', () => {
-    const externals: ExternalMap[] = [];
-    addArgTypesToExternals('(a: vec4f, b: Particle, c: Light) {}', [d.vec4f, Particle, Light], {
-      setExternals(_, result) {
-        externals.push(result);
-      },
-    });
-    expect(externals).toStrictEqual([{ Particle, Light }]);
+    expect(
+      aliases('(a: vec4f, b: Particle, c: Light) {}', [d.vec4f, Particle, Light]),
+    ).toStrictEqual({ Particle, Light });
   });
 
   it('gets the names from argument list in WGSL implementation', () => {
-    const externals: ExternalMap[] = [];
-    addArgTypesToExternals('(b: P, a: vec4f, c: L) -> L {}', [Particle, d.vec4f, Light], {
-      setExternals(_, result) {
-        externals.push(result);
-      },
+    expect(aliases('(b: P, a: vec4f, c: L) -> L {}', [Particle, d.vec4f, Light])).toStrictEqual({
+      P: Particle,
+      L: Light,
     });
-    expect(externals).toStrictEqual([{ P: Particle, L: Light }]);
   });
 
   it('works when builtins are present', () => {
-    const externals: ExternalMap[] = [];
-    addArgTypesToExternals(
-      '(@builtin(workgroup_id) WorkGroupID : vec3u, a: vec4f, b: Particle, c: Light) {}',
-      [d.vec3u, d.vec4f, Particle, Light],
-      {
-        setExternals(_, result) {
-          externals.push(result);
-        },
-      },
-    );
-    expect(externals).toStrictEqual([{ Particle, Light }]);
+    expect(
+      aliases('(@builtin(workgroup_id) WorkGroupID : vec3u, a: vec4f, b: Particle, c: Light) {}', [
+        d.vec3u,
+        d.vec4f,
+        Particle,
+        Light,
+      ]),
+    ).toStrictEqual({ Particle, Light });
   });
 
   it('works with unusual whitespace', () => {
-    const externals: ExternalMap[] = [];
-    addArgTypesToExternals(
-      ` WorkGroupID : vec3u
+    expect(
+      aliases(
+        `( WorkGroupID : vec3u
       , 
         a   : A   , 
-        (@builtin(workgroup_id) b
+        @builtin(workgroup_id) b
         
   : B, 
          
         c: C
       ) -> vec4f {}`,
-      [d.vec3u, Particle, Particle, Particle],
-      {
-        setExternals(_, result) {
-          externals.push(result);
-        },
-      },
-    );
-    expect(externals).toStrictEqual([{ A: Particle, B: Particle, C: Particle }]);
+        [d.vec3u, Particle, Particle, Particle],
+      ),
+    ).toStrictEqual({ A: Particle, B: Particle, C: Particle });
   });
 });
 
@@ -282,57 +267,66 @@ describe('external name collisions', () => {
   });
 });
 
-function matches(str: string, regex: RegExp) {
-  const globalRegex = regex.flags.includes('g')
-    ? regex
-    : new RegExp(regex.source, regex.flags + 'g');
-  return [...str.matchAll(globalRegex)].map((m) => m[0]).join(' ');
+function identifiers(str: string) {
+  return [...tokenize(str)]
+    .filter((t) => t.kind === 'ident')
+    .map((t) => t.text)
+    .join(' ');
 }
 
-describe('regexes in externals', () => {
-  describe('anyIdent', () => {
+function chains(str: string) {
+  const keys = Object.fromEntries(
+    identifiers(str)
+      .split(' ')
+      .map((key) => [key, 1]),
+  );
+  return rawSource(str, keys)
+    .parts.flatMap((part) => (typeof part === 'string' ? [] : [part.text]))
+    .join(' ');
+}
+
+describe('external tokens', () => {
+  describe('identifiers', () => {
     it('correctly recognizes wgsl identifiers', () => {
-      expect(matches(' ident ', anyIdent)).toMatchInlineSnapshot(`"ident"`);
-      expect(matches(' _ident ', anyIdent)).toMatchInlineSnapshot(`"_ident"`);
-      expect(matches(' ident_1 ', anyIdent)).toMatchInlineSnapshot(`"ident_1"`);
-      expect(matches(' café_ඞඞඞ ', anyIdent)).toMatchInlineSnapshot(`"café_ඞඞඞ"`);
+      expect(identifiers(' ident ')).toMatchInlineSnapshot(`"ident"`);
+      expect(identifiers(' _ident ')).toMatchInlineSnapshot(`"_ident"`);
+      expect(identifiers(' ident_1 ')).toMatchInlineSnapshot(`"ident_1"`);
+      expect(identifiers(' café_ඞඞඞ ')).toMatchInlineSnapshot(`"café_ඞඞඞ"`);
     });
 
     it('stops at non-ident characters', () => {
-      expect(matches(' ident;ident ', anyIdent)).toMatchInlineSnapshot(`"ident ident"`);
-      expect(matches(' ident.ident ', anyIdent)).toMatchInlineSnapshot(`"ident ident"`);
-      expect(matches(' ident)ident ', anyIdent)).toMatchInlineSnapshot(`"ident ident"`);
-      expect(matches(' ident+ident ', anyIdent)).toMatchInlineSnapshot(`"ident ident"`);
-      expect(matches(' ident/ident ', anyIdent)).toMatchInlineSnapshot(`"ident ident"`);
+      expect(identifiers(' ident;ident ')).toMatchInlineSnapshot(`"ident ident"`);
+      expect(identifiers(' ident.ident ')).toMatchInlineSnapshot(`"ident ident"`);
+      expect(identifiers(' ident)ident ')).toMatchInlineSnapshot(`"ident ident"`);
+      expect(identifiers(' ident+ident ')).toMatchInlineSnapshot(`"ident ident"`);
+      expect(identifiers(' ident/ident ')).toMatchInlineSnapshot(`"ident ident"`);
     });
 
     it('accepts dollar signs', () => {
-      expect(matches(' $ ', anyIdent)).toMatchInlineSnapshot(`"$"`);
-      expect(matches(' $ident ', anyIdent)).toMatchInlineSnapshot(`"$ident"`);
-      expect(matches(' ident$ident ', anyIdent)).toMatchInlineSnapshot(`"ident$ident"`);
-      expect(matches(' ident$$ident ', anyIdent)).toMatchInlineSnapshot(`"ident$$ident"`);
+      expect(identifiers(' $ ')).toMatchInlineSnapshot(`"$"`);
+      expect(identifiers(' $ident ')).toMatchInlineSnapshot(`"$ident"`);
+      expect(identifiers(' ident$ident ')).toMatchInlineSnapshot(`"ident$ident"`);
+      expect(identifiers(' ident$$ident ')).toMatchInlineSnapshot(`"ident$$ident"`);
     });
   });
 
-  describe('boundedPropChain', () => {
+  describe('chains', () => {
     it('correctly recognizes prop chains', () => {
-      expect(matches(' p1 ', boundedPropChain)).toMatchInlineSnapshot(`"p1"`);
-      expect(matches(' p1.p2 ', boundedPropChain)).toMatchInlineSnapshot(`"p1.p2"`);
-      expect(matches(' p1.p2.p3.p4.p5 ', boundedPropChain)).toMatchInlineSnapshot(
-        `"p1.p2.p3.p4.p5"`,
-      );
-      expect(matches(' p1.$ ', boundedPropChain)).toMatchInlineSnapshot(`"p1.$"`);
+      expect(chains(' p1 ')).toMatchInlineSnapshot(`"p1"`);
+      expect(chains(' p1.p2 ')).toMatchInlineSnapshot(`"p1.p2"`);
+      expect(chains(' p1.p2.p3.p4.p5 ')).toMatchInlineSnapshot(`"p1.p2.p3.p4.p5"`);
+      expect(chains(' p1.$ ')).toMatchInlineSnapshot(`"p1.$"`);
     });
 
     it('does not match non prop chains', () => {
-      expect(matches(' 1.0 ', boundedPropChain)).toMatchInlineSnapshot(`""`);
-      expect(matches(' .5f ', boundedPropChain)).toMatchInlineSnapshot(`""`);
-      expect(matches(' .prop ', boundedPropChain)).toMatchInlineSnapshot(`""`);
-      expect(matches(' p1 . p2 ', boundedPropChain)).toMatchInlineSnapshot(`"p1 p2"`);
-      expect(matches(' call().x ', boundedPropChain)).toMatchInlineSnapshot(`"call"`);
-      expect(matches(' arr[i].x ', boundedPropChain)).toMatchInlineSnapshot(`"arr i"`);
-      expect(matches(' (v1 + v2).x ', boundedPropChain)).toMatchInlineSnapshot(`"v1 v2"`);
-      expect(matches(' x,y ', boundedPropChain)).toMatchInlineSnapshot(`"x y"`);
+      expect(chains(' 1.0 ')).toMatchInlineSnapshot(`""`);
+      expect(chains(' .5f ')).toMatchInlineSnapshot(`""`);
+      expect(chains(' .prop ')).toMatchInlineSnapshot(`""`);
+      expect(chains(' p1 . p2 ')).toBe('p1 . p2');
+      expect(chains(' call().x ')).toMatchInlineSnapshot(`"call"`);
+      expect(chains(' arr[i].x ')).toMatchInlineSnapshot(`"arr i"`);
+      expect(chains(' (v1 + v2).x ')).toMatchInlineSnapshot(`"v1 v2"`);
+      expect(chains(' x,y ')).toMatchInlineSnapshot(`"x y"`);
     });
   });
 });

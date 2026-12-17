@@ -5,7 +5,8 @@ import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
 import type { InferGPU } from '../../shared/repr.ts';
 import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
-import { type ExternalMap, replaceExternalsInWgsl } from '../resolve/externals.ts';
+import { rawSnippet } from '../resolve/rawSource.ts';
+import { type ExternalMap, resolveRaw } from '../resolve/externals.ts';
 
 // ----------
 // Public API
@@ -92,6 +93,10 @@ class TgpuRawCodeSnippetImpl<TDataType extends BaseData> implements TgpuRawCodeS
   #expression: string;
   #externals: ExternalMap | undefined;
 
+  [rawSnippet]() {
+    return { source: this.#expression, externals: this.#externals ?? {} };
+  }
+
   // prototype properties
   declare [$internal]: true;
   declare readonly [$gpuValueOf]: InferGPU<TDataType>;
@@ -106,11 +111,8 @@ class TgpuRawCodeSnippetImpl<TDataType extends BaseData> implements TgpuRawCodeS
           return `raw(${String(this.dataType)}): "${this.#expression}"`;
         },
         resolve(ctx) {
-          const replacedExpression = replaceExternalsInWgsl(
-            ctx,
-            this.#externals ?? {},
-            this.#expression,
-          );
+          const { directives, body } = resolveRaw(ctx, this.#expression, this.#externals ?? {});
+          const replacedExpression = directives + body;
 
           return snip(replacedExpression, this.dataType, this.origin, this.possibleSideEffects);
         },

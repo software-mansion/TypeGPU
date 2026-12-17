@@ -859,6 +859,26 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     this._declarations.push({ name, code: declaration });
   }
 
+  #directiveCount = 0;
+  #templateDirectives = '';
+
+  addRawDeclaration(directives: string, body: string, template: boolean): string {
+    if (template) {
+      if (!directives || !this._declarations.length) return directives + body;
+      this.#templateDirectives = directives + '\n\n';
+      // A trailing line comment in the last dependency must not swallow the template.
+      return '\n' + body;
+    }
+    if (directives && this._declarations.length > this.#directiveCount) {
+      this._declarations.splice(this.#directiveCount++, 0, { name: undefined, code: directives });
+      if (body) this.addDeclaration(body);
+    } else {
+      this.addDeclaration(directives + body);
+      if (directives && !body) this.#directiveCount++;
+    }
+    return '';
+  }
+
   get declarations(): readonly ResolvedDeclaration[] {
     return this._declarations;
   }
@@ -1168,7 +1188,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           this.pushMode(new CodegenState());
           const result = provideCtx(this, () => this._getOrInstantiate(item));
           return snip(
-            `${this._declarations.map((decl) => decl.code).join('\n\n')}${result.value}`,
+            `${this.#templateDirectives}${this._declarations.map((decl) => decl.code).join('\n\n')}${result.value}`,
             Void,
             /* origin */ 'runtime', // arbitrary
           );

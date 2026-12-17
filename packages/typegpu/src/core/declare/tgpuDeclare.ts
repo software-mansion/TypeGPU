@@ -1,7 +1,7 @@
 import { snip } from '../../data/snippet.ts';
 import { Void } from '../../data/wgslTypes.ts';
 import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
-import { type ExternalMap, replaceExternalsInWgsl } from '../resolve/externals.ts';
+import { type ExternalMap, resolveRaw } from '../resolve/externals.ts';
 import type { InferGPU } from '../../data/index.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
@@ -58,13 +58,8 @@ export class TgpuDeclareImpl implements TgpuDeclare {
           return `declare: ${this.#declaration}`;
         },
         resolve(ctx) {
-          const replacedDeclaration = replaceExternalsInWgsl(
-            ctx,
-            this.#externals ?? {},
-            this.#declaration,
-          );
-
-          ctx.addDeclaration(replacedDeclaration);
+          const { directives, body } = resolveRaw(ctx, this.#declaration, this.#externals ?? {});
+          ctx.addRawDeclaration(directives, body, false);
           return snip('', Void, /* origin */ 'constant');
         },
       }),

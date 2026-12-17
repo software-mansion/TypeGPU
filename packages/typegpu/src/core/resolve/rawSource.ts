@@ -1,0 +1,264 @@
+import { isPtr, isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
+import { builtins, validateIdentifier } from '../../nameUtils.ts';
+import type { Language } from '../../wgsir/index.ts';
+import { tokenize, type Token } from '../../wgsir/tokenize.ts';
+import { readHeader } from '../function/extractArgs.ts';
+import type { ExternalMap } from './externals.ts';
+
+export interface RawShell {
+  argTypes: readonly unknown[];
+  returnType: unknown;
+}
+
+/** Lookup is deferred so a module declaration can shadow an earlier use, even a getter. */
+export interface RawReference {
+  externals: ExternalMap;
+  path: string[];
+  /** Original source, including trivia between namespace components. */
+  text: string;
+  ends: number[];
+}
+export type Parts = (string | RawReference)[];
+
+export const rawSnippet = Symbol('rawSnippet');
+type RawToken = Token & { scope?: ExternalMap | undefined };
+type Inline = { [rawSnippet]?: () => { source: string; externals: ExternalMap } };
+
+/** A snippet can supply a parameter list, or even the opening brace. Its own
+ * externals retain their scope. Ordinary body snippets stay opaque references. */
+function functionTokens(code: string, externals: ExternalMap) {
+  const tokens: RawToken[] = [];
+  let source = '';
+  let inHeader = true;
+  function append(text: string, scope?: ExternalMap) {
+    let pos = 0;
+    for (const token of tokenize(text)) {
+      if (token.text === '{') inHeader = false;
+      if (inHeader && token.kind === 'ident' && tokens.at(-1)?.text !== '.') {
+        const value: Inline | undefined = Object.getOwnPropertyDescriptor(
+          scope ?? externals,
+          token.text,
+        )?.value;
+        const snippet = value?.[rawSnippet]?.();
+        if (snippet) {
+          source += text.slice(pos, token.start);
+          append(snippet.source, snippet.externals);
+          pos = token.end;
+          continue;
+        }
+      }
+      const offset = source.length - pos;
+      tokens.push(
+        offset || scope
+          ? { ...token, start: token.start + offset, end: token.end + offset, scope }
+          : token,
+      );
+    }
+    source += text.slice(pos);
+  }
+  append(code);
+  return { tokens, source };
+}
+
+function aliases(header: ReturnType<typeof readHeader>, shell: RawShell, explicit: ExternalMap) {
+  const auto: ExternalMap = Object.create(null);
+  function bind(type: Token[], schema: unknown) {
+    let i = 0;
+    while (type[i + 1]?.text === '<') {
+      if (isWgslArray(schema) && type[i]?.text === 'array') {
+        schema = schema.elementType;
+        i += 2;
+      } else if (isPtr(schema) && type[i]?.text === 'ptr') {
+        schema = schema.inner;
+        i += 4;
+      } else return;
+    }
+    const name = type[i]?.text;
+    if (!name || type[i]?.kind !== 'ident' || type[i + 1]?.text === '.' || !isWgslStruct(schema))
+      return;
+    if (
+      (Object.hasOwn(explicit, name) && explicit[name] !== schema) ||
+      (name in auto && auto[name] !== schema)
+    ) {
+      throw new Error(
+        `Key '${name}' appears in externals despite already being used for argument/return type. Please rename this external.`,
+      );
+    }
+    auto[name] = schema;
+  }
+  header.args.forEach((arg, i) => bind(arg.type, shell.argTypes[i]));
+  if (header.ret) bind(header.ret.type, shell.returnType);
+  return auto;
+}
+
+/** Only move complete, leading WGSL directives. Templates can also contain arbitrary text. */
+function directiveEnd(tokens: Token[], i: number): number {
+  const kind = tokens[i++]?.text;
+  const name = () => validateIdentifier(tokens[i++]?.text ?? '').success;
+  const take = (s: string) => tokens[i]?.text === s && ++i;
+  if (kind === 'diagnostic') {
+    if (
+      !take('(') ||
+      !['error', 'warning', 'info', 'off'].includes(tokens[i++]?.text ?? '') ||
+      !take(',') ||
+      !name() ||
+      (take('.') && !name())
+    )
+      return 0;
+    take(',');
+    if (!take(')')) return 0;
+  } else if (kind === 'enable' || kind === 'requires') {
+    do {
+      if (!name()) return 0;
+    } while (take(',') && tokens[i]?.text !== ';');
+  } else return 0;
+  return take(';') || 0;
+}
+
+export function rawSource(
+  code: string,
+  externals: ExternalMap,
+  shell?: RawShell,
+  language: Language = 'wgsl',
+) {
+  const invalid = Object.keys(externals).find((key) => key.includes('.'));
+  if (invalid) throw new Error(`External key '${invalid}' contains invalid character '.'`);
+  const { tokens, source }: { tokens: RawToken[]; source: string } = shell
+    ? functionTokens(code, externals)
+    : { tokens: [...tokenize(code)], source: code };
+  const signature = shell && readHeader(tokens);
+  const automatic: ExternalMap =
+    signature && shell ? aliases(signature, shell, externals) : Object.create(null);
+  const declared = new Set<string>();
+  const used = new Set<string>();
+  const directives: string[] = [];
+  let start = 0;
+  let i = 0;
+  if (language === 'wgsl' && !shell) {
+    let end;
+    while ((end = directiveEnd(tokens, i))) {
+      i = end;
+      const offset = (tokens[i - 1] as Token).end;
+      directives.push(source.slice(start, offset));
+      start = offset;
+    }
+  }
+
+  function reference(list: RawToken[], index: number, compact: boolean) {
+    const first = list[index] as RawToken;
+    const name = first.text;
+    const map = first.scope ?? (Object.hasOwn(automatic, name) ? automatic : externals);
+    if (
+      !Object.hasOwn(map, name) ||
+      (list[index + 1]?.text === '<' && builtins.has(name) && map === automatic)
+    )
+      return;
+    const path = [name];
+    const ends = [name.length];
+    let last = first;
+    while (list[index + 1]?.text === '.' && list[index + 2]?.kind === 'ident') {
+      index += 2;
+      last = list[index] as RawToken;
+      path.push(last.text);
+      ends.push(compact ? last.text.length + 1 + (ends.at(-1) as number) : last.end - first.start);
+    }
+    return {
+      externals: map,
+      path,
+      ends,
+      text: compact ? path.join('.') : source.slice(first.start, last.end),
+    };
+  }
+
+  function compact(list: RawToken[]): Parts {
+    const parts: Parts = [];
+    for (let j = 0; j < list.length; j++) {
+      const t = list[j] as RawToken;
+      const prev = list[j - 1]?.text;
+      const ref = t.kind === 'ident' && prev !== '.' && prev !== '@' && reference(list, j, true);
+      parts.push(ref || t.text);
+      if (ref) j += 2 * (ref.path.length - 1);
+    }
+    return parts;
+  }
+
+  const header = signature && {
+    prefix: compact(tokens.slice(0, signature.begin)),
+    args: signature.args.map((a) => ({
+      identifier: a.identifier.text,
+      attributes: a.attributes.map(compact),
+      type: compact(a.type),
+    })),
+    ret: signature.ret && {
+      attributes: signature.ret.attributes.map(compact),
+      type: compact(signature.ret.type),
+    },
+  };
+  if (signature) {
+    i = signature.end;
+    start = (tokens[i] as Token).start;
+  }
+
+  const parts: Parts = [];
+  const scopes: Set<string>[] = [];
+  let params = new Set(header?.args.map((a) => a.identifier));
+  let local: string | undefined;
+  let struct = false;
+  let parameterList = false;
+  let forLoop = false;
+  const loops = new Set<number>();
+  for (; i < tokens.length; i++) {
+    const token = tokens[i] as RawToken;
+    const word = token.text;
+    const prev = tokens[i - 1]?.text;
+    const next = tokens[i + 1]?.text;
+    if (word === '{') {
+      scopes.push(params);
+      params = new Set();
+      parameterList = false;
+      if (forLoop) loops.add(scopes.length);
+      forLoop = false;
+    } else if (word === '}') {
+      if (loops.delete(scopes.length)) scopes.pop();
+      scopes.pop();
+      struct = false;
+    } else if (word === ';' && local) {
+      scopes.at(-1)?.add(local);
+      local = undefined;
+    } else if (token.kind === 'ident' && prev !== '.' && prev !== '@') {
+      if (word === 'for') {
+        scopes.push(new Set());
+        forLoop = true;
+      } else if (['var', 'let', 'const', 'override', 'struct', 'alias', 'fn'].includes(word)) {
+        if (word === 'var' && next === '<') {
+          while (i < tokens.length && tokens[i]?.text !== '>') i++;
+        }
+        const name = tokens[++i]?.text;
+        if (!name) break;
+        if (!scopes.length) declared.add(name);
+        else local = name; // the initializer can still read the outer binding
+        struct = word === 'struct';
+        parameterList = word === 'fn';
+      } else if ((struct || parameterList) && next === ':') {
+        if (parameterList) params.add(word);
+      } else if (!scopes.some((scope) => scope.has(word))) {
+        const ref = reference(tokens, i, false);
+        if (!ref) {
+          used.add(word);
+          continue;
+        }
+        if (token.start > start) parts.push(source.slice(start, token.start));
+        parts.push(ref);
+        start = token.start + ref.text.length;
+        i += 2 * (ref.path.length - 1);
+      }
+    }
+  }
+  if (start < source.length) parts.push(source.slice(start));
+  if (declared.size) {
+    for (const [j, part] of parts.entries()) {
+      if (typeof part !== 'string' && declared.has(part.path[0] as string)) parts[j] = part.text;
+    }
+  }
+  return { language, header, parts, directives, declared, used, automatic };
+}

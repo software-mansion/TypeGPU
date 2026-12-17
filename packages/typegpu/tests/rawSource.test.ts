@@ -32,12 +32,12 @@ describe('raw source boundaries', () => {
     expect(tgpu.resolve([f])).toContain('fn f(a: Real) -> Real {return Real(a.x);}');
   });
 
-  it('misses compact return aliases and miscounts omitted types', () => {
+  it('binds compact return aliases and counts omitted types', () => {
     const T = d.struct({ x: d.u32 }).$name('Real');
-    expect(() => tgpu.resolve([tgpu.fn([], T)('()->Pair{return Pair(1);}')])).toThrow(
-      'Type mismatch',
+    expect(tgpu.resolve([tgpu.fn([], T)('()->Pair{return Pair(1);}')])).toContain(
+      '-> Real {return Real(1);}',
     );
-    expect(() => tgpu.resolve([tgpu.fn([T, d.f32])('(a,b:f32){}')])).toThrow('Type mismatch');
+    expect(tgpu.resolve([tgpu.fn([T, d.f32])('(a,b:f32){}')])).toContain('(a: Real, b: f32)');
   });
 
   it('keeps suffixes after the first resolvable nested property', () => {
@@ -47,27 +47,25 @@ describe('raw source boundaries', () => {
     ).toBe('const real: vec2u = vec2u(1);\nreal.x + real.y');
   });
 
-  it('substitutes in comments and spaced fields, but skips contiguous fields and numbers', () => {
+  it('skips comments, fields and numbers', () => {
     const template = '/* /* Pair */ Pair */ a.Pair+a. Pair+1.5e-2f // Pair';
-    expect(tgpu.resolve({ template, externals: { Pair: 3, f: 4 } })).toBe(
-      '/* /* 3 */ 3 */ a.Pair+a. 3+1.5e-2f // 3',
-    );
+    expect(tgpu.resolve({ template, externals: { Pair: 3, f: 4 } })).toBe(template);
   });
 
-  it('substitutes parameters and local declarations, including their uses', () => {
+  it('protects parameters and local declarations, including their uses', () => {
     const f = tgpu.fn([d.u32], d.u32)('(x:u32){let y=x; return y;}').$uses({ x: 1, y: 2 });
-    expect(tgpu.resolve([f])).toBe('fn f(1: u32) -> u32 {let 2=1; return 2;}');
+    expect(tgpu.resolve([f])).toBe('fn f(x: u32) -> u32 {let y=x; return y;}');
   });
 
   it('resolves declarations and snippets with their own external maps', () => {
     const D = declare('const k=N; // N').$uses({ N: 2 });
     const S = rawCodeSnippet('k+N /* N */', d.u32).$uses({ N: 3 });
     expect(tgpu.resolve({ template: 'D\nconst v=S+N;', externals: { D, S, N: 4 } })).toBe(
-      'const k=2; // 2\nconst v=k+3 /* 3 */+4;',
+      'const k=2; // N\nconst v=k+3 /* N */+4;',
     );
   });
 
-  it('leaves directives in place after generated dependencies', () => {
+  it('moves leading directives before generated dependencies', () => {
     const preamble =
       '/* ; */ enable f16; requires readonly_and_readwrite_storage_textures; diagnostic(off, derivative_uniformity);';
     const value = tgpu.const(d.u32, 1).$name('real');
@@ -76,21 +74,21 @@ describe('raw source boundaries', () => {
       template: source,
       externals: { V: value },
     });
-    expect(code).toBe('const real: u32 = 1u;' + preamble + '\nconst k=real;');
+    expect(code).toBe(preamble + '\n\nconst real: u32 = 1u;\n\nconst k=real;');
     expect(declarations).toHaveLength(1);
     expect(tgpu.resolve([declare(source).$uses({ V: value })])).toBe(
-      'const real: u32 = 1u;\n\n' + preamble + '\nconst k=real;',
+      preamble + '\n\nconst real: u32 = 1u;\n\n\nconst k=real;',
     );
   });
 
-  it('detects positional entry arguments in comments and in resolved names', () => {
+  it('ignores comments and coincidental generated names when choosing entry inputs', () => {
     const c = tgpu.computeFn({ in: { idx: d.builtin.localInvocationIndex }, workgroupSize: [1] })(
       '{ // idx\n}',
     );
-    expect(tgpu.resolve([c])).toContain('idx: u32');
+    expect(tgpu.resolve([c])).toContain('fn c()');
     const f = tgpu
       .computeFn({ in: { idx: d.builtin.localInvocationIndex }, workgroupSize: [1] })('{let k=v;}')
       .$uses({ v: tgpu.const(d.u32, 1).$name('idx') });
-    expect(tgpu.resolve([f])).toContain('fn f(@builtin(local_invocation_index) idx: u32)');
+    expect(tgpu.resolve([f])).toContain('fn f() {let k=idx;}');
   });
 });

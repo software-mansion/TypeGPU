@@ -311,6 +311,7 @@ export interface ResolutionCtx {
    *   through `ResolutionResult.declarations`.
    */
   addDeclaration(declaration: string, name?: string): void;
+  addRawDeclaration(directives: string, body: string, template: boolean): string;
   withResetIndentLevel<T>(callback: () => T): T;
 
   /**

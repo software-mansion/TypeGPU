@@ -7,13 +7,8 @@ import { validateIdentifier } from '../../nameUtils.ts';
 import { getFunctionMetadata, getName } from '../../shared/meta.ts';
 import { $getNameForward } from '../../shared/symbols.ts';
 import type { ResolutionCtx, ShaderStage } from '../../types.ts';
-import {
-  type ExternalMap,
-  replaceExternalsInWgsl,
-  mergeFunctionExternals,
-} from '../resolve/externals.ts';
+import { type ExternalMap, resolveRaw, mergeFunctionExternals } from '../resolve/externals.ts';
 import { ResolvableString } from '../resolve/resolvableString.ts';
-import { extractArgs } from './extractArgs.ts';
 import type { Implementation, SeparatedEntryArgs } from './fnTypes.ts';
 
 export type FnExternals = {
@@ -137,24 +132,28 @@ export function createFnCore(
           });
         }
 
-        const replacedImpl = replaceExternalsInWgsl(
+        const {
+          signature: providedArgs,
+          body,
+          used,
+        } = resolveRaw(
           ctx,
-          mergeFunctionExternals(externals),
           implementation,
+          mergeFunctionExternals(externals),
+          entryInput ? undefined : { argTypes, returnType },
         );
 
         let header = '';
-        let body = '';
 
-        if (functionType !== 'normal' && entryInput) {
+        if (!providedArgs && entryInput) {
           const { dataSchema, positionalArgs } = entryInput;
           const parts: string[] = [];
-          if (dataSchema && isArgUsedInBody('in', replacedImpl)) {
+          if (dataSchema && used.has('in')) {
             parts.push(`in: ${ctx.resolve(dataSchema).value}`);
           }
           for (const a of positionalArgs) {
             const argName = a.schemaKey;
-            if (isArgUsedInBody(argName, replacedImpl)) {
+            if (used.has(argName)) {
               parts.push(`${getAttributesString(a.type)}${argName}: ${ctx.resolve(a.type).value}`);
             }
           }
@@ -171,10 +170,7 @@ export function createFnCore(
               : ' ';
 
           header = `${input}${output}`;
-          body = replacedImpl;
-        } else {
-          const providedArgs = extractArgs(replacedImpl);
-
+        } else if (providedArgs) {
           if (providedArgs.args.length !== argTypes.length) {
             throw new Error(
               `WGSL implementation has ${providedArgs.args.length} arguments, while the shell has ${argTypes.length} arguments.`,
@@ -199,8 +195,6 @@ export function createFnCore(
               : ` -> ${checkAndReturnType(ctx, 'return type', providedArgs.ret?.type, returnType)} `;
 
           header = `(${input})${output}`;
-
-          body = replacedImpl.slice(providedArgs.range.end);
         }
 
         ctx.addDeclaration(`${attributes}fn ${id}${header}${body}`, id);
@@ -257,10 +251,6 @@ export function createFnCore(
   return core;
 }
 
-function isArgUsedInBody(argName: string, body: string): boolean {
-  return new RegExp(`\\b${argName}\\b`).test(body);
-}
-
 function checkAndReturnType(
   ctx: ResolutionCtx,
   name: string,
@@ -273,7 +263,7 @@ function checkAndReturnType(
     return resolvedJsType;
   }
 
-  const resolvedWgslType = wgslType.replace(/\s/g, '');
+  const resolvedWgslType = wgslType;
 
   if (resolvedWgslType !== resolvedJsType) {
     throw new Error(
