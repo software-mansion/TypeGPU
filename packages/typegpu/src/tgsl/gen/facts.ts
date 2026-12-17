@@ -38,9 +38,17 @@ export class FnScope {
   /** What identifiers that aren't locals or parameters refer to */
   readonly externals: Readonly<Record<string, unknown>>;
 
-  constructor(returnType: ir.TypeNode | undefined, externals: Readonly<Record<string, unknown>>) {
+  /** Whether the function is an entry point, whose parameters are its own to return */
+  readonly isEntry: boolean;
+
+  constructor(
+    returnType: ir.TypeNode | undefined,
+    externals: Readonly<Record<string, unknown>>,
+    isEntry = false,
+  ) {
     this.returnType = returnType;
     this.externals = externals;
+    this.isEntry = isEntry;
   }
 
   lookup(id: string): Value | undefined {
