@@ -611,8 +611,7 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
     `);
   });
 
-  // The compact header still says Pair after the shell type is renamed.
-  it.fails('renames a struct spelled out in a compact header in the body too', () => {
+  it('renames a struct spelled out in a compact header in the body too', () => {
     const Pair = d.struct({ f: d.f32 }).$name('Pair');
     const make = tgpu.fn([], Pair)('()->Pair{return Pair(2.0);}');
 
@@ -621,8 +620,7 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
     );
   });
 
-  // The header check compares the literal Pair with an internal linker token, even before a collision.
-  it.fails.each(['free', 'taken'])(
+  it.each(['free', 'taken'])(
     'links a compact header and constructor when the struct name is %s',
     (name) => {
       const linker = unstable_linker();
@@ -642,7 +640,6 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
     },
   );
 
-  // The renamed shell fails the header check before the shared snippet is bound.
   it('binds constructors in shared snippets separately for each raw function', () => {
     const Pair = d.struct({ f: d.f32 }).$name('Pair');
     const Other = d.struct({ f: d.f32 }).$name('Pair');
