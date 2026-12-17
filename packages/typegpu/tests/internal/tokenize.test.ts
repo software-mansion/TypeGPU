@@ -43,3 +43,9 @@ it('takes a complete numeric literal before operators, fields, or external ident
     '0',
   ]);
 });
+
+it('reports unterminated block comments to strict consumers', () => {
+  const starts: number[] = [];
+  expect([...tokenize('x /* /* */', (i) => starts.push(i))]).toHaveLength(1);
+  expect(starts).toEqual([2]);
+});

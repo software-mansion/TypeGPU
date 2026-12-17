@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const count = Number(process.argv[2] ?? 12000);
@@ -16,35 +16,26 @@ const dir = mkdtempSync(join(tmpdir(), 'typegpu-raw-'));
 // production path imports a second scanner or branches on a test flag.
 async function generator(legacy) {
   const outfile = join(dir, legacy ? 'old.mjs' : 'new.mjs');
+  if (legacy) {
+    const archive = execFileSync(
+      'git',
+      [
+        'archive',
+        '5e8bcafb6a89067080a59ce24d4581aafb4269a5',
+        'packages/typegpu/src',
+        'packages/typegpu/package.json',
+      ],
+      { cwd: root, maxBuffer: 16 * 1024 * 1024 },
+    );
+    execFileSync('tar', ['-xf', '-'], { cwd: dir, input: archive });
+  }
   await esbuild.build({
-    entryPoints: [join(root, 'packages/typegpu/src/index.js')],
+    entryPoints: [join(legacy ? dir : root, 'packages/typegpu/src/index.js')],
+    nodePaths: [join(root, 'packages/typegpu/node_modules')],
     outfile,
     format: 'esm',
     bundle: true,
     define: { 'process.env.NODE_ENV': '"production"' },
-    plugins: legacy
-      ? [
-          {
-            name: 'legacy-raw',
-            setup(build) {
-              build.onLoad(
-                {
-                  filter:
-                    /\/typegpu\/src\/.*\/(?:externals|tgpuFn|fnCore|extractArgs|tgpuFragmentFn|tgpuDeclare|tgpuRawCodeSnippet|tgpuResolve)\.ts$|\/typegpu\/src\/(?:resolutionCtx|types)\.ts$/,
-                },
-                ({ path }) => ({
-                  contents: execFileSync(
-                    'git',
-                    ['show', '5e8bcafb6a89067080a59ce24d4581aafb4269a5:' + relative(root, path)],
-                    { cwd: root },
-                  ),
-                  loader: 'ts',
-                }),
-              );
-            },
-          },
-        ]
-      : [],
   });
   return import(pathToFileURL(outfile).href);
 }
@@ -101,8 +92,18 @@ function sample(i) {
       'snippet',
       'loop',
       'partial',
+      'minified',
     )
   ) {
+    case 'minified':
+      return {
+        category: 'minified',
+        source: `fn ${fn}(${param}:i32) -> i32 { return ${param} - /* ${n} */ -${n}; }`,
+        expected: `fn ${fn}(${param}:i32)->i32{return ${param}- -${n};}`,
+        run({ tgpu }) {
+          return tgpu.resolve({ template: this.source, externals: {}, unstable_minify: true });
+        },
+      };
     case 'control':
       return scalar(
         'control',

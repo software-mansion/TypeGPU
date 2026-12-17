@@ -11,7 +11,10 @@ export interface Token {
  * Keep maximal operators (the parser splits >> in template lists). Unknown
  * punctuation and unfinished comments are tolerated for partial snippets.
  */
-export function* tokenize(source: string): Generator<Token> {
+export function* tokenize(
+  source: string,
+  onUnclosedComment?: (start: number) => void,
+): Generator<Token> {
   const token =
     /[\t-\r \u0085\u200e\u200f\u2028\u2029]+|\/\/[^\n\r\v\f\u0085\u2028\u2029]*|\/\*|([$_\p{XID_Start}][$\p{XID_Continue}]*)|(0[xX](?:(?:[\da-fA-F]+\.[\da-fA-F]*|\.[\da-fA-F]+)(?:[pP][+-]?\d+[fh]?)?|[\da-fA-F]+(?:[pP][+-]?\d+[fh]?|[iu]?))|(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?[fh]?|\d+[eE][+-]?\d+[fh]?|(?:0|[1-9]\d*)[iufh]?)|(>>=?|<<=?|->|\+\+|--|&&|\|\||[=!<>+*/%&|^-]=|.)/gsu;
   const delimiter = /\/\*|\*\//g;
@@ -22,7 +25,10 @@ export function* tokenize(source: string): Generator<Token> {
       let depth = 1;
       while (depth) {
         const next = delimiter.exec(source);
-        if (!next) return;
+        if (!next) {
+          onUnclosedComment?.(match.index);
+          return;
+        }
         depth += next[0] === '/*' ? 1 : -1;
       }
       token.lastIndex = delimiter.lastIndex;

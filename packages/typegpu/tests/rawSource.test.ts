@@ -167,3 +167,8 @@ describe('raw lexical scopes', () => {
     expect(tgpu.resolve([f])).toBe('fn f(a: array<f32,2>) {}');
   });
 });
+
+it('preserves a gap between binary and unary minus when minifying', () => {
+  const f = tgpu.fn([d.i32], d.i32)('(a){ return a - /* space */ -1; }');
+  expect(tgpu.resolve([f], { unstable_minify: true })).toBe('fn f(a:i32)->i32{return a- -1;}');
+});
