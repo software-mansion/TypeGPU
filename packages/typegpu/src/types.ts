@@ -272,9 +272,10 @@ export interface ResolutionCtx {
 
   /**
    * Set by `typedExpression` to tell the expression below what type is expected of it. Only used
-   * to infer the types of struct and array literals.
+   * to infer the types of struct and array literals, and of `&&`/`||` operands that become
+   * `bool`. One type node: a list of types couldn't be told apart from a compound type node.
    */
-  expectedType: wgsir.TypeNode | readonly wgsir.TypeNode[] | undefined;
+  expectedType: wgsir.TypeNode | undefined;
 
   /** The function whose body is being generated */
   readonly fn: FnScope | undefined;
