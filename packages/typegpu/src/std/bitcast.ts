@@ -1,3 +1,4 @@
+import { unsupportedTypes } from './signatures.ts';
 import { lowerBitcast } from '../tgsl/stdLowering.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
 import {
@@ -40,7 +41,7 @@ import type {
   v4i,
   v4u,
 } from '../data/wgslTypes.ts';
-import { unifyStrict, isVector, componentCount, SignatureError } from '../wgsir/typing.ts';
+import { unifyStrict, isVector, componentCount } from '../wgsir/typing.ts';
 import { getName } from '../shared/meta.ts';
 import type { Infer } from '../shared/repr.ts';
 import { comptime } from '../core/function/comptime.ts';
@@ -56,8 +57,9 @@ function bitcastSignature(
 ) {
   return (arg: ir.TypeNode) => {
     const width = isVector(arg) ? componentCount(arg) : undefined;
-    const argTypes = unifyStrict([arg], [width ? vecOf(width, input) : input]);
-    if (!argTypes) throw new SignatureError('unsupported bitcast source type');
+    const source = width ? vecOf(width, input) : input;
+    const argTypes = unifyStrict([arg], [source]);
+    if (!argTypes) throw unsupportedTypes([arg], [source]);
     return { argTypes, returnType: width ? vecOf(width, output) : output };
   };
 }
@@ -247,7 +249,7 @@ function bitcastFor<In extends BitcastAllowedTypes, Out extends BitcastAllowedTy
     codegenImpl: lowerBitcast,
     signature: (arg) => {
       const argTypes = unifyStrict([arg], [source]);
-      if (!argTypes) throw new SignatureError(`bitcast requires a value of type ${inType.type}`);
+      if (!argTypes) throw unsupportedTypes([arg], [source]);
       return { argTypes, returnType };
     },
     sideEffects: false,
