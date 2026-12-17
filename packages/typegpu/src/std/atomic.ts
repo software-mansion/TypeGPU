@@ -21,11 +21,11 @@ function barrier(name: string) {
   );
 }
 
-export const workgroupBarrier = barrier('workgroupBarrier');
+export const workgroupBarrier = /* @__PURE__ */ barrier('workgroupBarrier');
 
-export const storageBarrier = barrier('storageBarrier');
+export const storageBarrier = /* @__PURE__ */ barrier('storageBarrier');
 
-export const textureBarrier = barrier('textureBarrier');
+export const textureBarrier = /* @__PURE__ */ barrier('textureBarrier');
 
 interface WorkgroupUniformLoad {
   <T extends AnyAtomic>(value: T | ref<T>): number;
@@ -33,7 +33,7 @@ interface WorkgroupUniformLoad {
   <T>(value: T): T;
 }
 
-export const workgroupUniformLoad = dualImpl<WorkgroupUniformLoad>({
+export const workgroupUniformLoad = /* @__PURE__ */ dualImpl<WorkgroupUniformLoad>({
   name: 'workgroupUniformLoad',
   arity: 1,
   normalImpl: 'workgroupUniformLoad is not supported outside of CODEGEN mode.',
@@ -58,7 +58,7 @@ const unwrapAtomic = (a: ir.TypeNode) => {
   return inner[1];
 };
 
-export const atomicLoad = dualImpl<<T extends AnyAtomic>(a: T) => number>({
+export const atomicLoad = /* @__PURE__ */ dualImpl<<T extends AnyAtomic>(a: T) => number>({
   name: 'atomicLoad',
   arity: 1,
   normalImpl: atomicNormalError,
@@ -80,7 +80,9 @@ const atomicOpSignature = (a: ir.TypeNode) => {
   };
 };
 
-export const atomicStore = dualImpl<<T extends AnyAtomic>(a: T, value: number) => void>({
+export const atomicStore = /* @__PURE__ */ dualImpl<
+  <T extends AnyAtomic>(a: T, value: number) => void
+>({
   name: 'atomicStore',
   arity: 2,
   normalImpl: atomicNormalError,
@@ -101,14 +103,14 @@ function atomicOp(name: string) {
   });
 }
 
-export const atomicAdd = atomicOp('atomicAdd');
-export const atomicSub = atomicOp('atomicSub');
-export const atomicMax = atomicOp('atomicMax');
-export const atomicMin = atomicOp('atomicMin');
-export const atomicAnd = atomicOp('atomicAnd');
-export const atomicOr = atomicOp('atomicOr');
-export const atomicXor = atomicOp('atomicXor');
-export const atomicExchange = atomicOp('atomicExchange');
+export const atomicAdd = /* @__PURE__ */ atomicOp('atomicAdd');
+export const atomicSub = /* @__PURE__ */ atomicOp('atomicSub');
+export const atomicMax = /* @__PURE__ */ atomicOp('atomicMax');
+export const atomicMin = /* @__PURE__ */ atomicOp('atomicMin');
+export const atomicAnd = /* @__PURE__ */ atomicOp('atomicAnd');
+export const atomicOr = /* @__PURE__ */ atomicOp('atomicOr');
+export const atomicXor = /* @__PURE__ */ atomicOp('atomicXor');
+export const atomicExchange = /* @__PURE__ */ atomicOp('atomicExchange');
 
 export const AtomicCompareExchangeResults = {
   i32: abstruct('__atomic_compare_exchange_result<i32>', { old_value: i32, exchanged: bool }),
@@ -120,7 +122,7 @@ type AtomicCompareExchangeResult = {
   exchanged: boolean;
 };
 
-export const atomicCompareExchangeWeak = dualImpl<
+export const atomicCompareExchangeWeak = /* @__PURE__ */ dualImpl<
   <T extends AnyAtomic>(a: T, compare: number, value: number) => AtomicCompareExchangeResult
 >({
   name: 'atomicCompareExchangeWeak',
