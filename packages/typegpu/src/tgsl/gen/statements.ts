@@ -3,6 +3,7 @@ import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { forEachChild, mapChildren } from '../../wgsir/meta.ts';
+import { vecOf } from '../../wgsir/typeNodes.ts';
 import { WgslForbiddenStatementError, WgslTypeError } from '../../errors.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import { getOwnSnippet } from '../../types.ts';
@@ -10,7 +11,7 @@ import { isMatInstance, isVecInstance, isWgslData } from '../../data/wgslTypes.t
 import { copy } from '../../std/copy.ts';
 import { _ref as ref, RefOperator } from '../../data/ref.ts';
 import { TgpuDeclareImpl } from '../../core/declare/tgpuDeclare.ts';
-import { argumentType, convertNode } from '../../core/function/callArguments.ts';
+import { argumentType, convertNode, knownValue } from '../../core/function/callArguments.ts';
 import { forOfStatement as forOf } from '../forOfUtils.ts';
 import { ALIAS, type FnScope, IMPLICIT_PTR, MUTATED, OWNS_COPY, originOf } from './facts.ts';
 import { returnValue } from './functions.ts';
@@ -449,21 +450,40 @@ export function assignment(
     out.push([ir.assignKind, '=', lhs, rhs]);
     return;
   }
-  // `a op= b` is typed as `a op b`. The left-hand side is generated a second time for the read,
-  // so the two uses don't share nodes.
   const binaryOp = op.slice(0, -1) as tinyest.BinaryOperator;
+  if (compoundOperators.has(binaryOp)) {
+    // The right-hand side takes the type of the left-hand side when it can (a shift amount is
+    // unsigned), so the operator keeps the type of what it writes
+    let rhs = g.ctx.toNode(g.expression(node[3]));
+    const shift = binaryOp === '<<' || binaryOp === '>>';
+    const target = shift
+      ? typing.isVector(type)
+        ? vecOf(typing.componentCount(type), ir.u32)
+        : ir.u32
+      : type;
+    if (typing.conversion(argumentType(g.ctx, rhs), target, true) !== typing.NO_CONVERSION) {
+      rhs = convertNode(g.ctx, rhs, target);
+    }
+    let signature: typing.Signature;
+    try {
+      signature = typing.binarySignature(binaryOp as typing.BinaryOperator, type, rhs[1]);
+    } catch (err) {
+      if (err instanceof typing.SignatureError) {
+        throw new WgslTypeError(`Expression '${stringifyNode(node)}' is invalid: ${err.message}.`);
+      }
+      throw err;
+    }
+    if (typing.typesEqual(signature.returnType, type)) {
+      const converted = convertNode(g.ctx, rhs, signature.argTypes[1] as ir.TypeNode);
+      out.push([ir.assignKind, op as ir.AssignmentOperator, lhs, converted]);
+      return;
+    }
+  }
+  // Anything else is `a = a op b`. The left-hand side is generated a second time for the read,
+  // so the two uses don't share nodes.
   const result = g.ctx.toNode(
     g.expression([NODE.binaryExpr, node[1], binaryOp, node[3]] as tinyest.BinaryExpression),
   );
-  if (
-    result[0] === ir.binaryKind &&
-    compoundOperators.has(result[2]) &&
-    typing.typesEqual(result[1], type) &&
-    typing.typesEqual(argumentType(g.ctx, result[3]), type)
-  ) {
-    out.push([ir.assignKind, `${result[2]}=` as ir.AssignmentOperator, lhs, result[4]]);
-    return;
-  }
   out.push([ir.assignKind, '=', lhs, convertNode(g.ctx, result, type)]);
 }
 
@@ -704,27 +724,28 @@ function mayBreak(node: ir.Node): boolean {
   return found;
 }
 
-function knownLiteral(node: ir.ExprNode): number | boolean | bigint | undefined {
-  return node[0] === ir.literalKind ? node[2] : undefined;
-}
-
 export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.StmtNode[]): void {
   const scope = fnScope(g);
   const [, discriminantNode, cases] = node;
-  let discriminant = g.ctx.toNode(g.expression(discriminantNode));
-  let tests = cases.map(([test]) => (test === null ? undefined : g.ctx.toNode(g.expression(test))));
+  const discriminantValue = g.expression(discriminantNode);
+  const testValues = cases.map(([test]) => (test === null ? undefined : g.expression(test)));
   let consequents = cases.map(([, consequent]) => consequent);
 
-  // Known at generation time: only the matching case and the ones it falls into are generated
+  // Known at generation time: only the matching case and the ones it falls into are generated.
+  // The values may be JS-only (strings, for example), so they are compared before lowering.
   let matchedCaseWasNotLast = false;
-  const known = knownLiteral(discriminant);
+  let pruned = false;
+  let discriminant: ir.ExprNode;
+  let tests: (ir.ExprNode | undefined)[];
+  const known = knownValue(discriminantValue);
+  const knownTests = testValues.map((test) => (test === undefined ? undefined : knownValue(test)));
   if (
     known !== undefined &&
-    tests.every((test) => test === undefined || knownLiteral(test) !== undefined)
+    testValues.every((test, i) => test === undefined || knownTests[i] !== undefined)
   ) {
-    let matched = tests.findIndex((test) => test !== undefined && test[2] === known);
+    let matched = knownTests.findIndex((test) => test !== undefined && test.value === known.value);
     if (matched === -1) {
-      matched = tests.findIndex((test) => test === undefined);
+      matched = testValues.findIndex((test) => test === undefined);
     }
     if (matched === -1) {
       return;
@@ -735,9 +756,13 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
     }
     // JavaScript falls through into the next case if this one doesn't end control flow
     matchedCaseWasNotLast = consequent !== consequents[consequents.length - 1];
+    pruned = true;
     discriminant = [ir.literalKind, ir.u32, 0];
     tests = [undefined];
     consequents = [consequent];
+  } else {
+    discriminant = g.ctx.toNode(discriminantValue);
+    tests = testValues.map((test) => (test === undefined ? undefined : g.ctx.toNode(test)));
   }
 
   const discriminantType = discriminant[1];
@@ -817,12 +842,7 @@ ${stringifyNode(node)}`);
 
   // A pruned switch whose case can't break out of it is just a block
   const only = clauses.length === 1 ? clauses[0] : undefined;
-  if (
-    knownLiteral(discriminant) !== undefined &&
-    only !== undefined &&
-    only.selectors.length === 0 &&
-    !only.body.some(mayBreak)
-  ) {
+  if (pruned && only !== undefined && only.selectors.length === 0 && !only.body.some(mayBreak)) {
     out.push([ir.blockKind, only.body]);
     return;
   }
