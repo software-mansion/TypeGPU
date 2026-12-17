@@ -239,7 +239,8 @@ describe('WgslGenerator with console.log', () => {
     const vs = () => {
       'use gpu';
       myLog(6);
-      return { pos: d.vec4f() };
+      // A vertex shader has to output a position (the old snapshot had none and was invalid WGSL)
+      return { $position: d.vec4f() };
     };
     const fs = () => {
       'use gpu';
