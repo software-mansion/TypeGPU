@@ -31,6 +31,8 @@ type Token =
 /** One `addDeclaration` call: the text of one module-scope declaration, with tokens */
 export interface Captured {
   readonly code: string;
+  readonly directives: string;
+  readonly declared: ReadonlySet<string> | undefined;
   /** The token of the identifier it declares */
   readonly name: string | undefined;
   /** Capture order across the linker. Dependencies are captured first. */
@@ -97,7 +99,12 @@ export interface LinkSession {
     matches: (other: MemoizedResolve) => boolean,
   ): ResolvedSnippet;
   storeLazy(lazy: TgpuLazy<unknown>, instance: MemoizedLazy, frame: unknown): void;
-  declare(code: string, name: string | undefined): void;
+  declare(
+    code: string,
+    name: string | undefined,
+    directives: string,
+    declared?: ReadonlySet<string>,
+  ): void;
   immediate(immediate: TgpuImmediateVar): void;
   generateLog(ctx: ResolutionCtxImpl, op: SupportedLogOp, args: readonly Snippet[]): Snippet;
 }
@@ -164,12 +171,6 @@ function tokensIn(code: string): number[] {
   return result;
 }
 
-const directivePattern = /^\s*(enable|requires|diagnostic)\b/;
-
-export function isDirectiveCode(code: string): boolean {
-  return directivePattern.test(code);
-}
-
 const stagePattern = /^@(vertex|fragment|compute)\b/;
 
 /** The shader stage of an entry function, read off its attributes */
@@ -203,6 +204,7 @@ function pushNew<T>(target: T[], values: Iterable<T>) {
  */
 export class LinkRequest implements LinkSession {
   readonly #state: CaptureState;
+  readonly #templateLocals: ReadonlySet<string> | undefined;
   readonly #frames: CaptureFrame[] = [];
   readonly #resolves = new Map<object, LinkedResolve[]>();
   readonly #lazies = new Map<TgpuLazy<unknown>, LinkedLazy[]>();
@@ -211,7 +213,12 @@ export class LinkRequest implements LinkSession {
   readonly logGenerator: LogGenerator;
   ctx: ResolutionCtxImpl | undefined;
 
-  constructor(state: CaptureState, logGenerator: LogGenerator) {
+  constructor(
+    state: CaptureState,
+    logGenerator: LogGenerator,
+    templateLocals?: ReadonlySet<string>,
+  ) {
+    this.#templateLocals = templateLocals;
     this.#state = state;
     this.logGenerator = logGenerator;
   }
@@ -221,7 +228,7 @@ export class LinkRequest implements LinkSession {
   }
 
   isTaken(name: string): boolean {
-    return this.#state.taken.has(name);
+    return this.#state.taken.has(name) || !!this.#templateLocals?.has(name);
   }
 
   nameToken(name: string, base: string): string {
@@ -402,8 +409,21 @@ export class LinkRequest implements LinkSession {
     this.#lazies.set(lazy, pending);
   }
 
-  declare(code: string, name: string | undefined): void {
-    this.#top.own.push({ code, name, seq: this.#state.seq++, immediate: undefined, logs: [] });
+  declare(
+    code: string,
+    name: string | undefined,
+    directives: string,
+    declared?: ReadonlySet<string>,
+  ): void {
+    this.#top.own.push({
+      code,
+      name,
+      directives,
+      declared,
+      seq: this.#state.seq++,
+      immediate: undefined,
+      logs: [],
+    });
   }
 
   immediate(immediate: TgpuImmediateVar): void {
@@ -444,7 +464,6 @@ export class LinkRequest implements LinkSession {
   prepare(
     items: ReadonlyMap<object, CaptureFrame>,
     template: { frame: CaptureFrame; text: string } | undefined,
-    literalDeclarations: (code: string) => string[],
   ): Prepared {
     const state = this.#state;
 
@@ -571,7 +590,7 @@ export class LinkRequest implements LinkSession {
         if (token.kind === 'group') pushNew(layouts, [token.layout]);
         else if (token.kind === 'binding') pushNew(fixed, [token.config]);
       }
-      pushNew(literals, literalDeclarations(decl.code));
+      if (decl.declared) pushNew(literals, decl.declared);
       fresh.push({
         id: decl,
         deps: depsOfPending.get(decl) as Captured[],
@@ -615,7 +634,7 @@ export class LinkRequest implements LinkSession {
     const assigned = new Set<string>();
     let spelled: Set<string> | undefined;
     const isTaken = (name: string) =>
-      state.taken.has(name) ||
+      this.isTaken(name) ||
       prepared.literals.includes(name) ||
       assigned.has(name) ||
       others.some((request) =>

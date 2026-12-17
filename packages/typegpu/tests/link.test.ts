@@ -463,6 +463,95 @@ describe('tgpu.linker: incremental linking', () => {
     validateWgsl(`${linker.records.map((r) => r.code).join('\n\n')}\n${host.tail}`);
   });
 
+  it('reserves template declarations before naming items and puts only the body in the tail', () => {
+    const value = tgpu.const(d.f16, 1).$name('item');
+    const template =
+      '/* /* inner */ const item_1=0; */ enable f16;\nconst item=2h;\nfn sum()->f16{return V+item;}';
+    const externals = { V: value };
+    const linker = unstable_linker();
+    const host = linker.describe([value], { template, externals });
+    expect(host.entry?.name).toBe('item_1');
+    expect(linker.header).toBe('/* /* inner */ const item_1=0; */ enable f16;\n');
+    expect(host.tail).toBe('\nconst item=2h;\nfn sum()->f16{return item_1+item;}');
+    const code = linker.output(host.roots).code + '\n' + host.tail;
+    expect(code).toBe(tgpu.resolve({ template, externals }));
+    validateWgsl(code);
+  });
+
+  it('keeps a mixed declaration with its directives and direct dependencies', () => {
+    const linker = unstable_linker();
+    const value = tgpu.const(d.u32, 2).$name('fixed');
+    const rule = tgpu['~unstable'].declare('diagnostic(off, derivative_uniformity);');
+    const mixed = tgpu['~unstable']
+      .declare('/* half */ enable f16; const fixed=f16(V); D')
+      .$uses({ V: value, D: rule });
+    const read = tgpu.fn([], d.f16)('M () {return fixed;}').$uses({ M: mixed });
+    const { entry, fresh } = linker.describe([read]);
+    const [constant, diagnostic, fragment] = fresh;
+    expect(fresh).toHaveLength(4);
+    expect(constant?.name).toBe('fixed_1');
+    expect(diagnostic?.directives).toBe('diagnostic(off, derivative_uniformity);');
+    expect(fragment?.directives).toBe('/* half */ enable f16;');
+    expect(fragment?.code).toBe(' const fixed=f16(fixed_1); ');
+    expect(fragment?.deps).toEqual([constant, diagnostic]);
+    expect(entry?.deps).toEqual([fragment]);
+    expect(linker.header).toBe('diagnostic(off, derivative_uniformity);\n/* half */ enable f16;\n');
+    expect(linker.describe([mixed]).fresh).toEqual([]);
+    const output = linker.output([read]);
+    expect(output.declarations).toEqual([constant, fragment, entry]);
+    validateWgsl(output.code);
+  });
+
+  it('reserves later raw declarations in a single resolve and a link', () => {
+    const value = tgpu.const(d.u32, 2).$name('x');
+    const fixed = tgpu['~unstable'].declare('const x=1u;');
+    const code = tgpu.resolve([value, fixed]);
+    expect(code).toBe('const x_1: u32 = 2u;\n\nconst x=1u;');
+    expect(unstable_link([value, fixed]).code).toBe(code);
+    validateWgsl(code);
+    const template = '\nfn f(x_1:u32)->u32{return V+x+x_1;} D';
+    const request = { template, externals: { V: value, D: fixed } };
+    const resolved = tgpu.resolve(request);
+    expect(resolved).toContain('return x_2+x+x_1;');
+    const linker = unstable_linker();
+    const host = linker.describe([value], request);
+    expect(linker.output(host.roots).code + host.tail).toBe(resolved);
+    validateWgsl(resolved);
+  });
+
+  it('reserves names from nested raw declarations before generating their callers', () => {
+    const fixed = tgpu['~unstable'].declare('const x=1u;');
+    const wrapper = tgpu['~unstable'].declare('ns.D').$uses({ ns: { D: fixed } });
+    const fn = tgpu.fn([], d.u32)('W () {return x;}').$uses({ W: wrapper }).$name('x');
+    const code = tgpu.resolve([fn]);
+    expect(code).toContain('fn x_1() -> u32 {return x;}');
+    validateWgsl(code);
+    const value = tgpu.const(d.u32, 2).$name('x');
+    const together = tgpu.resolve([value, wrapper]);
+    expect(together).toContain('const x_1: u32 = 2u;');
+    validateWgsl(together);
+  });
+
+  it('commits template directives and literal names only on success', () => {
+    const linker = unstable_linker();
+    const template = 'enable f16; const k=V;';
+    expect(() => linker.describe([], { template, externals: { V: 'invalid' } })).toThrow();
+    expect(linker.header).toBe('');
+    const { tail } = linker.describe([], { template, externals: { V: 1 } });
+    expect(linker.header).toBe('enable f16;\n');
+    validateWgsl(linker.header + tail);
+  });
+
+  it('keeps a raw function prefix on its named record', () => {
+    const half = tgpu.fn([], d.f16)('enable f16; () {return 1h;}');
+    const linker = unstable_linker();
+    const { entry } = linker.describe([half]);
+    expect(entry?.name).toBe('half');
+    expect(entry?.directives).toBe('enable f16;');
+    expect(entry?.code).toBe('fn half() -> f16 {return 1h;}');
+    validateWgsl(linker.output([half]).code);
+  });
+
   it('keeps the extensions it was created with, whatever generated code reads (V27)', () => {
     const pick = tgpu.fn(
       [],

@@ -14,7 +14,7 @@ import { isPipeline } from '../pipeline/typeGuards.ts';
 import type { Configurable, ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import { isComparisonSampler, isSampler } from '../sampler/sampler.ts';
 import { isTexture, isTextureView, type TgpuTextureViewSoul } from '../texture/texture.ts';
-import { resolveRaw } from './externals.ts';
+import { prepareRaw, reserveDeclaration, resolveRaw } from './externals.ts';
 
 export interface TgpuResolveOptions {
   /**
@@ -207,8 +207,8 @@ function resolveFromTemplate(options: TgpuExtendedResolveOptions): ResolutionRes
   const resolutionObj: SelfResolvable = {
     [$internal]: true,
     [$resolve](ctx): ResolvedSnippet {
-      const { directives, body } = resolveRaw(ctx, template ?? '', externals);
-      return snip(ctx.addRawDeclaration(directives, body, true), Void, /* origin */ 'runtime');
+      const { directives, body } = resolveRaw(ctx, prepareRaw(ctx, template ?? '', externals));
+      return snip(ctx.addTemplate(directives, body), Void, /* origin */ 'runtime');
     },
     toString: () => '<root>',
   };
@@ -240,6 +240,7 @@ function resolveFromArray(
   const resolutionObj: SelfResolvable = {
     [$internal]: true,
     [$resolve](ctx): ResolvedSnippet {
+      for (const item of items) reserveDeclaration(ctx, item);
       for (const item of items) {
         // Support for: tgpu.resolve([layout])
         if (isBindGroupLayout(item)) {

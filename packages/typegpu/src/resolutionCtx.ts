@@ -898,32 +898,34 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     }
   }
 
-  addDeclaration(declaration: string, name?: string): void {
+  #directiveCount = 0;
+  #templateDirectives = '';
+
+  addDeclaration(
+    declaration: string,
+    name?: string,
+    directives = '',
+    declared?: ReadonlySet<string>,
+  ): void {
     if (this.#link) {
-      this.#link.declare(declaration, name);
+      this.#link.declare(declaration, name, directives, declared);
       return;
+    }
+    if (directives && (name || this._declarations.length > this.#directiveCount)) {
+      this._declarations.splice(this.#directiveCount++, 0, { name: undefined, code: directives });
+      if (!declaration) return;
+    } else if (directives) {
+      if (!declaration) this.#directiveCount++;
+      declaration = directives + declaration;
     }
     this._declarations.push({ name, code: declaration });
   }
 
-  #directiveCount = 0;
-  #templateDirectives = '';
-
-  addRawDeclaration(directives: string, body: string, template: boolean): string {
-    if (template) {
-      if (!directives || !this._declarations.length) return directives + body;
-      this.#templateDirectives = directives + '\n\n';
-      // A trailing line comment in the last dependency must not swallow the template.
-      return '\n' + body;
-    }
-    if (directives && this._declarations.length > this.#directiveCount) {
-      this._declarations.splice(this.#directiveCount++, 0, { name: undefined, code: directives });
-      if (body) this.addDeclaration(body);
-    } else {
-      this.addDeclaration(directives + body);
-      if (directives && !body) this.#directiveCount++;
-    }
-    return '';
+  addTemplate(directives: string, body: string): string {
+    if (!directives || !this._declarations.length) return directives + body;
+    this.#templateDirectives = directives + '\n\n';
+    // A trailing line comment in the last dependency must not swallow the template.
+    return '\n' + body;
   }
 
   get declarations(): readonly ResolvedDeclaration[] {

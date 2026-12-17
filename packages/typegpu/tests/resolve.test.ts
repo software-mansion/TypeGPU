@@ -1069,11 +1069,11 @@ describe('tgpu.resolve name order', () => {
     const A = tgpu.const(d.u32, 1).$name('size');
     const B = tgpu.const(d.u32, 2).$name('size');
     const D = declare('const y=B;').$uses({ B });
-    // `size_1` would shadow A if B took its name
+    // Both generated names must avoid the template parameter.
     expect(
       tgpu.resolve({ externals: { A, D }, template: '\nfn fun(size_1:u32)->u32{return A+y;} D' }),
     ).toBe(
-      'const size: u32 = 1u;\n\nconst size_1: u32 = 2u;\n\nconst y=size_1;\nfn fun(size_1:u32)->u32{return size+y;} ',
+      'const size: u32 = 1u;\n\nconst size_2: u32 = 2u;\n\nconst y=size_2;\nfn fun(size_1:u32)->u32{return size+y;} ',
     );
 
     const F = tgpu.fn([], d.u32)('(){return 1u;}').$name('size');
@@ -1084,7 +1084,7 @@ describe('tgpu.resolve name order', () => {
         template: '\nfn fun(size_1:u32)->u32{return F()+viaFn();}',
       }),
     ).toBe(
-      'fn size() -> u32 {return 1u;}\n\nconst size_1: u32 = 2u;\n\nconst y=size_1;\n\nfn f2() -> u32 {return y;}\nfn fun(size_1:u32)->u32{return size()+f2();}',
+      'fn size() -> u32 {return 1u;}\n\nconst size_2: u32 = 2u;\n\nconst y=size_2;\n\nfn f2() -> u32 {return y;}\nfn fun(size_1:u32)->u32{return size()+f2();}',
     );
 
     const G = tgpu.fn([], d.u32)('(){return 2u;}').$name('size');
@@ -1095,7 +1095,7 @@ describe('tgpu.resolve name order', () => {
         template: '\nfn fun(size_1:u32)->u32{return F()+getSize();} DD',
       }),
     ).toBe(
-      'fn size() -> u32 {return 1u;}\n\nfn size_1() -> u32 {return 2u;}\n\nfn getSize()->u32{return size_1();}\nfn fun(size_1:u32)->u32{return size()+getSize();} ',
+      'fn size() -> u32 {return 1u;}\n\nfn size_2() -> u32 {return 2u;}\n\nfn getSize()->u32{return size_2();}\nfn fun(size_1:u32)->u32{return size()+getSize();} ',
     );
   });
 

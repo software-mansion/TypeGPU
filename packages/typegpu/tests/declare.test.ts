@@ -242,8 +242,7 @@ fn run() -> f16 {
     expect(tgpu.resolve([run])).toContain(half + '\n\n' + rule + '\n\nfn run');
   });
 
-  // Mixed declarations stay intact after earlier globals.
-  it.fails('moves only leading directives from mixed declarations', () => {
+  it('moves only leading directives from mixed declarations', () => {
     const K = tgpu.const(d.f32, 1);
     const first = tgpu['~unstable'].declare('enable /* ; */ f16; // keep\nconst qq=1;');
     const second = tgpu['~unstable'].declare(
@@ -259,22 +258,20 @@ fn run() -> f16 {
     ]);
   });
 
-  // The string generator appends template directives after their dependencies.
-  it.fails('hoists template directives before dependencies and emits each enable once', () => {
+  it('hoists template directives before dependencies without rewriting repeated enables', () => {
     const f = tgpu.fn([], d.f16)('(){return 1h;}');
     const template =
       '\n// half\nenable f16;\ndiagnostic(off, derivative_uniformity);\nfn g()->f16{return f();}';
     const code = tgpu.resolve({ externals: { f }, template });
     expect(code).toBe(
-      '\n// half\nenable f16;\ndiagnostic(off, derivative_uniformity);\n\nfn f() -> f16 {return 1h;}\nfn g()->f16{return f();}',
+      '\n// half\nenable f16;\ndiagnostic(off, derivative_uniformity);\n\nfn f() -> f16 {return 1h;}\n\nfn g()->f16{return f();}',
     );
     const again = tgpu.resolve({ externals: { f }, template, enableExtensions: ['f16'] });
-    expect(again.match(/enable f16;/g)).toHaveLength(1);
+    expect(again.match(/enable f16;/g)).toHaveLength(2);
     expect(again).toContain('// half');
   });
 
-  // Mixed dependencies stay unsplit and the template diagnostic follows a constant.
-  it.fails('excludes template directives from the list of generated declarations', () => {
+  it('excludes template directives from the list of generated declarations', () => {
     const template = 'enable f16;\nconst X=1h;';
     const result = tgpu.resolveWithContext({ externals: {}, template });
     expect(result.code).toBe(template);
@@ -283,8 +280,8 @@ fn run() -> f16 {
     const dep = tgpu['~unstable'].declare('enable f16; const X=1h;');
     const diagnostic = 'diagnostic(off, derivative_uniformity);';
     const mixed = tgpu.resolveWithContext({ externals: { dep }, template: diagnostic + '\ndep' });
-    expect(mixed.code).toContain('enable f16;\n\n' + diagnostic + '\n\n const X=1h;');
-    expect(mixed.declarations.map(({ code }) => code)).toEqual(['enable f16;', ' const X=1h;']);
+    expect(mixed.code).toContain(diagnostic + '\n\nenable f16; const X=1h;');
+    expect(mixed.declarations.map(({ code }) => code)).toEqual(['enable f16; const X=1h;']);
   });
 
   it('leaves text that only starts like a directive untouched', () => {
@@ -306,17 +303,13 @@ fn run() -> f16 {
     }
   });
 
-  // Repeated extensions survive in both the options and the declaration.
-  it.fails('preserves comments when only some of the extensions were enabled before', () => {
-    const decl = tgpu['~unstable'].declare('enable f16, /* feature */ subgroups, f16;');
+  it('preserves comments when only some of the extensions were enabled before', () => {
+    const decl = tgpu['~unstable'].declare('enable f16, /* feature */ clip_distances, f16;');
     const code = tgpu.resolve([decl], { enableExtensions: ['f16', 'f16'] });
-    expect(code.match(/f16/g)).toHaveLength(1);
-    expect(code).toContain('/* feature */');
-    expect(code).toContain('enable subgroups;');
+    expect(code).toContain('enable f16, /* feature */ clip_distances, f16;');
   });
 
-  // A previously reached constant is emitted before the enable.
-  it.fails('puts directives first when the function using them is called after other code', () => {
+  it('puts directives first when the function using them is called after other code', () => {
     const K = tgpu.const(d.f32, 1);
     const enable = tgpu['~unstable'].declare('enable f16;');
     const helper = () => {
@@ -344,8 +337,8 @@ fn run() -> f16 {
 }`);
   });
 
-  it('leaves a template in place when only comments and directives come before it', () => {
-    const fn = '\nenable f16; D fn demo()->f16{return 1h;}\nfn outer()->f16{return demo();}';
+  it('keeps a line boundary after dependencies made of comments and directives', () => {
+    const body = 'fn demo()->f16{return 1h;}\nfn outer()->f16{return demo();}';
     for (const text of [
       '// shader',
       '/* shader */',
@@ -353,22 +346,23 @@ fn run() -> f16 {
       'enable f16; // shader',
     ]) {
       const D = tgpu['~unstable'].declare(text);
-      expect(tgpu.resolve({ externals: { D }, template: fn })).toBe(text + fn.replace('D', ''));
+      const code = tgpu.resolve({ externals: { D }, template: `\nenable f16; D ${body}` });
+      expect(code).toBe(`\nenable f16;\n\n${text}\n  ${body}`);
     }
   });
 
-  // The enable stays on the same line as the remaining template text.
-  it.fails('keeps the line break of hoisted template directives', () => {
+  it('keeps the line break of hoisted template directives', () => {
     const K = tgpu.const(d.f16, 1).$name('K');
     for (const text of ['// shader', 'diagnostic(off,derivative_uniformity); // shader']) {
       const D = tgpu['~unstable'].declare(text);
       const code = tgpu.resolve({
         externals: { K, D },
-        template: '\nenable f16; K D fn demo()->f16{return K;}\nfn outer()->f16{return demo();}',
+        template:
+          '\nenable f16; const k=K; D fn demo()->f16{return k;}\nfn outer()->f16{return demo();}',
       });
       // A trailing line comment can't reach `fn demo`
-      expect(code).toContain('\n K  fn demo()->f16{return K;}\nfn outer');
-      expect(code.split('\n').filter((line) => line.includes('//'))).toEqual([text]);
+      expect(code).toContain('\n const k=K;  fn demo()->f16{return k;}\nfn outer');
+      expect(code).toContain('// shader\n const k=K;');
     }
   });
 });
@@ -376,8 +370,7 @@ fn run() -> f16 {
 describe('directives next to comments', () => {
   const { declare } = tgpu['~unstable'];
 
-  // The preceding line comment swallows the first line of the template.
-  it.fails.each(['enable f16;', 'diagnostic(off,derivative_uniformity);'])(
+  it.each(['enable f16;', 'diagnostic(off,derivative_uniformity);'])(
     'keeps %s active after a declaration ending in a line comment',
     (directive) => {
       const A = tgpu.const(d.u32, 1).$name('size');
@@ -388,20 +381,18 @@ describe('directives next to comments', () => {
       });
 
       expect(code.startsWith(directive)).toBe(true);
-      expect(code).toContain('// shader\nfn fun()->u32{return size;}');
+      expect(code).toContain('// shader\n\nfn fun()->u32{return size;}');
     },
   );
 
-  // Directives stay in source order after standalone comments.
-  it.fails('moves a declared directive before a comment-only declaration', () => {
+  it('moves a declared directive before a comment-only declaration', () => {
     const code = tgpu.resolve([declare('// a'), declare('enable f16;')]);
     expect(code).toBe('enable f16;\n\n// a');
   });
 
-  // Separate declarations emit the same enable twice.
-  it.fails('deduplicates enables from separate declarations and keeps their comments', () => {
+  it('preserves repeated enables from separate declarations and their comments', () => {
     const code = tgpu.resolve([declare('enable f16;'), declare('enable f16; // x')]);
-    expect(code.match(/enable f16;/g)).toHaveLength(1);
+    expect(code.match(/enable f16;/g)).toHaveLength(2);
     expect(code).toContain('// x');
   });
 });

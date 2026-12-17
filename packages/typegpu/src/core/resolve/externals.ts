@@ -1,5 +1,12 @@
 import { isLooseData } from '../../data/dataTypes.ts';
-import { rawSource, type Parts, type RawShell } from './rawSource.ts';
+import {
+  checkAlias,
+  externalValue,
+  rawDeclaration,
+  rawSource,
+  type Parts,
+  type RawShell,
+} from './rawSource.ts';
 import { ResolvableString } from './resolvableString.ts';
 import { getName, hasTinyestMetadata, isNamable, setName } from '../../shared/meta.ts';
 import { logger } from '../../tgpuLogger.ts';
@@ -27,13 +34,10 @@ export function mergeFunctionExternals(fnExternals: FnExternals): ExternalMap {
   }
   // avoid calling any of the getters
   const result: ExternalMap = Object.defineProperties({}, Object.getOwnPropertyDescriptors(base));
-  for (const flatExternal of [fnExternals.args, fnExternals.out].filter((e) => e !== undefined)) {
+  for (const flatExternal of [fnExternals.args, fnExternals.out]) {
+    if (!flatExternal) continue;
     for (const [key, value] of Object.entries(flatExternal)) {
-      if (key in result && result[key] !== value) {
-        throw new Error(
-          `Key '${key}' appears in externals despite already being used for argument/return type. Please rename this external.`,
-        );
-      }
+      checkAlias(result, key, value);
       result[key] = value;
     }
   }
@@ -45,7 +49,32 @@ type FreeName = { offset: number; name: string };
 export const snippetNames = new WeakMap<object, FreeName[]>();
 export const declarationNames = new WeakMap<object, Set<string>>();
 
-export function resolveRaw(
+export function reserveDeclaration(ctx: ResolutionCtx, item: unknown) {
+  (item as { [rawDeclaration]?: (ctx: ResolutionCtx) => void } | undefined)?.[rawDeclaration]?.(
+    ctx,
+  );
+}
+
+export function reserveRaw(ctx: ResolutionCtx, raw: ReturnType<typeof rawSource>) {
+  for (const name of raw.declared) ctx.reserveIdentifier(name, 'global');
+  // A later declare can have the same spelling as an earlier external. Only
+  // inspect actual holes, without invoking getters or changing resolution order.
+  function reserve(parts: Parts) {
+    for (const part of parts) {
+      if (typeof part === 'string') continue;
+      let value: unknown = part.externals;
+      for (const key of part.path) {
+        value = externalValue(value as ExternalMap, key);
+        if (!value || typeof value !== 'object' || isResolvable(value)) break;
+      }
+      reserveDeclaration(ctx, value);
+    }
+  }
+  if (raw.header) reserve(raw.header.prefix);
+  reserve(raw.parts);
+}
+
+export function prepareRaw(
   ctx: ResolutionCtx,
   code: string,
   externals: ExternalMap,
@@ -59,7 +88,12 @@ export function resolveRaw(
     shell || ctx.gen.languageKey !== 'glsl' ? 'wgsl' : 'glsl',
     inline,
   );
-  for (const name of raw.declared) ctx.reserveIdentifier(name, 'global');
+  reserveRaw(ctx, raw);
+  return raw;
+}
+
+export function resolveRaw(ctx: ResolutionCtx, raw: ReturnType<typeof rawSource>) {
+  const declared = new Set(raw.declared);
 
   const free: FreeName[] = [];
   const directives = raw.directives.join('');
@@ -85,14 +119,14 @@ export function resolveRaw(
           const resolved = ctx.resolve(value);
           if (value instanceof ResolvableString) raw.used.add(resolved.value);
           const names = declarationNames.get(resolved);
-          if (names) for (const name of names) raw.declared.add(name);
+          if (names) for (const name of names) declared.add(name);
           let start = 0;
           // The same cached snippet may be pasted into two signatures with
           // different type aliases. Never match a generated name in its text.
           for (const { offset, name } of snippetNames.get(resolved) ?? []) {
             if (part.shadowed?.has(name)) continue;
             raw.used.add(name);
-            if (inline) free.push({ offset: directives.length + result.length + offset, name });
+            if (raw.inline) free.push({ offset: directives.length + result.length + offset, name });
             const type = raw.automatic[name];
             if (type) {
               result += resolved.value.slice(start, offset) + ctx.resolve(type).value;
@@ -135,8 +169,8 @@ export function resolveRaw(
       body: render(raw.parts),
       used: raw.used,
       directives,
-      declared: raw.declared,
-      free: free.filter(({ name }) => !raw.declared.has(name)),
+      declared,
+      free: free.filter(({ name }) => !declared.has(name)),
     };
   } finally {
     if (raw.locals.size) ctx.popBlockScope();
