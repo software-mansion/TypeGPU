@@ -5,7 +5,6 @@ import { validateProp } from '../nameUtils.ts';
 import { getName } from '../shared/meta.ts';
 import { $internal, $repr, $resolve } from '../shared/symbols.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
-import { notPorted } from '../tgsl/gen/value.ts';
 import { attributesOf } from './wgsirNode.ts';
 import type { BaseData } from './wgslTypes.ts';
 
@@ -184,11 +183,6 @@ export class AutoStruct implements BaseData, SelfResolvable {
       addMember(node, [prop, type, attrs]);
     }
     return closeStruct(node);
-  }
-
-  /** @deprecated Auto-structs have no schema. Read `node` (or `entryPointOf` of the function). */
-  get completeStruct(): never {
-    return notPorted('resolution', 'AutoStruct.completeStruct (read the node instead)');
   }
 
   [$resolve](_ctx: ResolutionCtx): ir.StructTypeNode {

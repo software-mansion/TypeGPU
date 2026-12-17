@@ -100,3 +100,11 @@ it('keeps comments when configured extensions duplicate a raw directive', () => 
   expect(code).toContain('// half\n');
   expect(code).toContain('/* feature */');
 });
+
+it('terminates line comments before pasting a snippet into its caller', () => {
+  const x = rawCodeSnippet('1u // one', d.u32);
+  const y = rawCodeSnippet('2u /* // */', d.u32);
+  const f = tgpu.fn([], d.u32)('(){return x+y;}').$uses({ x, y });
+  expect(tgpu.resolve([f])).toContain('return 1u // one\n+2u /* // */;');
+  assertValidModule(lowerRaw(generateModule([f], {}).module));
+});

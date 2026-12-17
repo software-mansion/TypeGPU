@@ -3,12 +3,10 @@ import type * as tinyest from 'tinyest';
 import * as ir from '../wgsir/index.ts';
 import * as typing from '../wgsir/typing.ts';
 import { createShelllessImpl, type ShelllessImpl } from '../core/function/shelllessImpl.ts';
-import { isLazy, isProviding, isSlot } from '../core/slot/slotTypes.ts';
-import { isData } from '../data/dataTypes.ts';
 import { getFunctionMetadata, getName } from '../shared/meta.ts';
 import { stringifyNode } from '../shared/tseynit.ts';
 import { safeStringify } from '../shared/stringify.ts';
-import { isSelfResolvable, type ResolutionCtx } from '../types.ts';
+import type { ResolutionCtx } from '../types.ts';
 import { IMPLICIT_PTR } from './gen/facts.ts';
 import { mayHaveSideEffects } from './gen/sideEffects.ts';
 import { isBox, type Value } from './gen/value.ts';
@@ -108,9 +106,9 @@ function argumentTypeOf(
     if (value === undefined) {
       return omitted(fn, params, index);
     }
-    if (!isResource(value)) {
-      node = constructKnown(ctx, value);
-    }
+    // Only vectors, matrices and scalars are built: resources, slots, functions and data stay
+    // illegal, they have to be dereferenced first.
+    node = constructKnown(ctx, value);
     if (node === undefined) {
       const str = describe();
       const valueStr = safeStringify(value);
@@ -154,13 +152,3 @@ function omitted(fn: AnyFn, params: readonly tinyest.FuncParameter[], index: num
 }
 
 /** Values that stand for a resource, which must be dereferenced with `.$` to be passed */
-function isResource(value: unknown): boolean {
-  return (
-    isSelfResolvable(value) ||
-    isSlot(value) ||
-    isLazy(value) ||
-    isProviding(value) ||
-    isData(value) ||
-    typeof value === 'function'
-  );
-}

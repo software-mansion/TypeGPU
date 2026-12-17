@@ -611,6 +611,7 @@ export function resolveModule(
     target?: Target | undefined;
     minify?: boolean | undefined;
     names?: 'strict' | 'random' | undefined;
+    onGenerated?: (module: ir.Module) => void;
     includeDeclaration?: (node: ir.RootNode) => boolean;
   },
 ): ResolutionResult {
@@ -619,6 +620,7 @@ export function resolveModule(
     ...options,
     languageKey: target.languageKey,
   });
+  options.onGenerated?.(module);
   const flattened = target.flatten(module, createFlattenState(options.names));
   const format = (code: string) => (options.minify ? minify(code) : code);
   return {

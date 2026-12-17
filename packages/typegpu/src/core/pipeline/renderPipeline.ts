@@ -1,4 +1,6 @@
 import { explicitRootProbe, varyingLocationsSlot } from '../resolve/effects.ts';
+import { entryPointOf, type EntryIo } from '../../wgsir/entryIo.ts';
+import type { AutoMember } from '../../data/autoStruct.ts';
 import { withLocations } from '../function/ioSchema.ts';
 import type { AnyBuiltin, OmitBuiltins } from '../../builtin.ts';
 import type { IndexFlag, IndirectFlag, TgpuBuffer, VertexFlag } from '../buffer/buffer.ts';
@@ -811,6 +813,14 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
   }
 }
 
+function locationOf(io: EntryIo): number | undefined {
+  for (const attr of io.attributes) {
+    if (typeof attr === 'object' && attr[0] === ir.locationKind && typeof attr[1] === 'number')
+      return attr[1];
+  }
+  return undefined;
+}
+
 class RenderPipelineCore implements SelfResolvable {
   readonly [$internal] = true;
   readonly options: RenderPipelineCoreOptions;
@@ -819,8 +829,6 @@ class RenderPipelineCore implements SelfResolvable {
   #initAsyncPromise: Promise<void> | undefined;
   #memo: Memo | undefined;
 
-  #latestAutoVertexIn: TgpuVertexFn.In | undefined;
-  #latestAutoFragmentOut: BaseData | undefined;
   #performanceCallbackQuerySet: TgpuQuerySet<'timestamp'> | undefined;
 
   constructor(options: RenderPipelineCoreOptions) {
@@ -846,8 +854,6 @@ class RenderPipelineCore implements SelfResolvable {
     if (!vertex) {
       return ir.voidType;
     }
-    this.#latestAutoVertexIn = undefined;
-    this.#latestAutoFragmentOut = undefined;
 
     const locations = matchUpVaryingLocations(
       (vertex as TgpuVertexFn | undefined)?.shell?.out,
@@ -857,7 +863,7 @@ class RenderPipelineCore implements SelfResolvable {
     );
 
     return ctx.withSlots([...slotBindings, [varyingLocationsSlot, locations]], () => {
-      let vertexOut: TgpuVertexFn.Out;
+      let varyings: Record<string, BaseData | AutoMember>;
       let entry: ir.FnDecl | ir.RawDecl;
       if (typeof vertex === 'function') {
         const defaultAttribData = Object.fromEntries(
@@ -868,27 +874,24 @@ class RenderPipelineCore implements SelfResolvable {
         );
         const autoFn = new AutoVertexFn(vertex, defaultAttribData, locations);
         entry = ctx.resolve(autoFn) as ir.FnDecl | ir.RawDecl;
-        this.#latestAutoVertexIn = autoFn.autoIn.completeStruct.propTypes;
-        vertexOut = autoFn.autoOut.completeStruct.propTypes;
+        varyings = Object.fromEntries(
+          autoFn.autoOut.node[2]
+            .filter(([, , attrs]) => attrs.some((a) => ir.kindOf(a) === ir.locationKind))
+            .map(([key, type, attributes]) => [key, { type, attributes }]),
+        );
       } else {
         entry = ctx.resolve(vertex) as ir.FnDecl | ir.RawDecl;
-        vertexOut = withLocations(vertex.shell.out, locations);
+        varyings = Object.fromEntries(
+          Object.entries(withLocations(vertex.shell.out, locations)).filter(
+            ([, dataType]) => !isBuiltin(dataType),
+          ),
+        );
       }
 
       if (fragment) {
         if (typeof fragment === 'function') {
-          const varyings = Object.fromEntries(
-            Object.entries(vertexOut).filter(([, dataType]) => !isBuiltin(dataType)),
-          );
           const autoFn = new AutoFragmentFn(fragment, varyings, locations);
-          const frag = ctx.resolve(autoFn) as ir.FnDecl;
-          ctx.report(explicitRootProbe, frag);
-          this.#latestAutoFragmentOut =
-            frag[1] === ir.voidType
-              ? undefined
-              : typeof frag[1] === 'object' && frag[1][0] === ir.structKind
-                ? autoFn.autoOut.completeStruct
-                : formatToWGSLType.float32x4;
+          ctx.report(explicitRootProbe, ctx.resolve(autoFn) as ir.FnDecl);
         } else {
           ctx.report(explicitRootProbe, ctx.resolve(fragment) as ir.RootNode);
         }
@@ -984,6 +987,10 @@ class RenderPipelineCore implements SelfResolvable {
       root.enabledFeatures.has(wgslEnableExtensionToFeatureName[extension]),
     );
 
+    // Auto IO is part of this generated module. Reading it here keeps it local even when
+    // resolution re-enters the pipeline or a linker reuses an entry function.
+    const inputs = new Map<string, number>();
+    const outputs = new Map<string | undefined, number>();
     // Resolving code
     const resolutionResult = this.#performanceTracker.measureResolve(() =>
       resolveModule([this], {
@@ -991,6 +998,23 @@ class RenderPipelineCore implements SelfResolvable {
         minify: root.minify,
         enableExtensions,
         root,
+        onGenerated(module) {
+          for (const node of module.roots) {
+            if (node[0] !== ir.fnKind) continue;
+            const entry = entryPointOf(node);
+            if (entry?.stage === ir.vertex) {
+              for (const input of entry.inputs) {
+                const location = locationOf(input);
+                if (input.member && location !== undefined) inputs.set(input.member, location);
+              }
+            } else if (entry?.stage === ir.fragment) {
+              for (const output of entry.outputs) {
+                const location = locationOf(output);
+                if (location !== undefined) outputs.set(output.member, location);
+              }
+            }
+          }
+        },
       }),
     );
 
@@ -1013,17 +1037,14 @@ class RenderPipelineCore implements SelfResolvable {
 
     const { vertex, fragment, attribs = {}, targets } = tgpuDescriptor;
     const connectedAttribs = connectAttributesToShader(
-      (vertex as TgpuVertexFn)?.shell?.in ?? this.#latestAutoVertexIn ?? {},
+      (vertex as TgpuVertexFn)?.shell?.in ?? inputs,
       attribs,
     );
 
-    // If the fragment output is a single builtin, then this.#latestAutoFragmentOut doesn't
-    // retain that information, that's why we use that here and fallback to this.#latestAutoFragmentOut.
-    // One other reason is that if the shelled fragment has already been resolved in this resolution,
-    // then this.#latestAutoFragmentOut will be undefined.
-    const fragmentOut =
-      (fragment as TgpuFragmentFn)?.shell?.returnType ?? this.#latestAutoFragmentOut;
-    const connectedTargets = fragmentOut ? connectTargetsToShader(fragmentOut, targets) : [];
+    const connectedTargets = connectTargetsToShader(
+      (fragment as TgpuFragmentFn)?.shell?.returnType ?? outputs,
+      targets,
+    );
 
     const descriptor: GPURenderPipelineDescriptor = {
       layout: device.createPipelineLayout({
