@@ -10,7 +10,7 @@ import { forEachChild } from '../../wgsir/meta.ts';
 import { AutoStruct, ioAttributesOf } from '../../data/autoStruct.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import type { ResolutionCtx, ResolveFunctionOptions, ShaderStage } from '../../types.ts';
-import { convertNode, knownValue } from '../../core/function/callArguments.ts';
+import { convertNode, defaultInitializer, knownValue } from '../../core/function/callArguments.ts';
 import { isGenericFn } from '../../core/function/tgpuFn.ts';
 import type { Generator } from './generator.ts';
 import { FnScope, IMPLICIT_PTR, originOf } from './facts.ts';
@@ -248,7 +248,7 @@ export function returnValue(
     value = convertNode(ctx, value, typing.derefType(value[1]));
   }
   if (declared !== undefined) {
-    value = convertNode(ctx, value, declared);
+    value = convertNode(ctx, value, declared, true, false, valueNode);
   }
 
   const type = value[1];
@@ -303,10 +303,13 @@ function inferReturnType(ctx: ResolutionCtx, scope: FnScope): ir.TypeNode {
   const returnType = typing.concretize(best ? best.targetType : (types[0] as ir.TypeNode));
   for (const ret of scope.returns) {
     const value = ret[1];
-    // An abstract value that concretizes to the return type is converted by WGSL at the
-    // `return`: `return 1;` in a function returning `i32` stays as it is
-    if (value !== undefined && !typing.typesEqual(typing.concretize(value[1]), returnType)) {
-      (ret as unknown as ir.ExprNode[])[1] = convertNode(ctx, value, returnType);
+    if (value !== undefined) {
+      (ret as unknown as ir.ExprNode[])[1] = typing.typesEqual(
+        typing.concretize(value[1]),
+        returnType,
+      )
+        ? defaultInitializer(ctx, value)
+        : convertNode(ctx, value, returnType);
     }
   }
   return returnType;

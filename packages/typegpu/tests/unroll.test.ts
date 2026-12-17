@@ -26,14 +26,14 @@ describe('tgpu.unroll', () => {
     };
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
-      "@group(0) @binding(0) var<storage, read> arr_1: array<f32>;
+      "@group(0) @binding(0) var<storage, read> arr: array<f32>;
 
       fn f() -> f32 {
-        let a = array<i32, 3>(1, 2, 3);
+        let a = array<i32, 3>(1i, 2i, 3i);
         var v1 = vec2f(7);
-        let v2 = (&v1);
-        let arr = (&arr_1);
-        return (*arr)[0i];
+        let v2 = &v1;
+        let arr_1 = &arr;
+        return (*arr_1)[0];
       }"
     `);
   });
@@ -51,13 +51,9 @@ describe('tgpu.unroll', () => {
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() -> i32 {
         var res = 0;
-        // unrolled iteration #0
         res += 1i;
-        // unrolled iteration #1
         res += 2i;
-        // unrolled iteration #2
         res += 3i;
-        // ---
         return res;
       }"
     `);
@@ -75,15 +71,12 @@ describe('tgpu.unroll', () => {
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() {
         let foo = vec3f(6);
-        // unrolled iteration #0
         {
           const boo = 1;
         }
-        // unrolled iteration #1
         {
-          const boo = 2;
+          const boo_1 = 2;
         }
-        // ---
       }"
     `);
   });
@@ -107,7 +100,6 @@ describe('tgpu.unroll', () => {
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() -> f32 {
         var fooResult = 0f;
-        // unrolled iteration #0
         {
           const boo = 1;
           {
@@ -116,16 +108,14 @@ describe('tgpu.unroll', () => {
           }
           const bar = 1;
         }
-        // unrolled iteration #1
         {
-          const boo = 2;
+          const boo_1 = 2;
           {
-            let foo = boo;
-            fooResult += f32(foo);
+            let foo_1 = boo_1;
+            fooResult += f32(foo_1);
           }
-          const bar = 2;
+          const bar_1 = 2;
         }
-        // ---
         return fooResult;
       }"
     `);
@@ -161,19 +151,16 @@ describe('tgpu.unroll', () => {
         var b1 = Boid(vec2i(1), vec2f(1));
         var b2 = Boid(vec2i(2), vec2f(2));
         var res = vec2f();
-        // unrolled iteration #0
         {
-          let boo = (&b1);
-          res = (res + b1.vel);
+          let boo = &b1;
+          res = res + b1.vel;
           (*boo).pos = vec2i();
         }
-        // unrolled iteration #1
         {
-          let boo = (&b2);
-          res = (res + b2.vel);
-          (*boo).pos = vec2i();
+          let boo_1 = &b2;
+          res = res + b2.vel;
+          (*boo_1).pos = vec2i();
         }
-        // ---
         return res;
       }"
     `);
@@ -216,13 +203,9 @@ describe('tgpu.unroll', () => {
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() -> u32 {
         var result = 0u;
-        // unrolled iteration #0
         result += 1u;
-        // unrolled iteration #1
         result += 2u;
-        // unrolled iteration #2
         result += 3u;
-        // ---
         return result;
       }"
     `);
@@ -261,26 +244,23 @@ describe('tgpu.unroll', () => {
     });
 
     expect(tgpu.resolve([computeWeight])).toMatchInlineSnapshot(`
-      "fn foo(x: f32) -> f32 {
-        return (6f * x);
-      }
-
-      fn boo(x: f32) -> f32 {
-        return (7f * x);
-      }
-
-      struct Weights {
+      "struct Weights {
         foo: f32,
         boo: f32,
       }
 
+      fn foo(x: f32) -> f32 {
+        return 6f * x;
+      }
+
+      fn boo(x: f32) -> f32 {
+        return 7f * x;
+      }
+
       fn computeWeight(weights: Weights) -> f32 {
         var p = 0f;
-        // unrolled iteration #0
-        p += (weights.foo * foo(p));
-        // unrolled iteration #1
-        p += (weights.boo * boo(p));
-        // ---
+        p += weights.foo * foo(p);
+        p += weights.boo * boo(p);
         return p;
       }"
     `);
@@ -306,19 +286,16 @@ describe('tgpu.unroll', () => {
         var res = vec2f();
         var v1 = vec2f(7);
         var v2 = vec2f(3);
-        // unrolled iteration #0
         {
-          let boo = (&v1);
-          res = (res + v1);
+          let boo = &v1;
+          res = res + v1;
           (*boo).x = 6f;
         }
-        // unrolled iteration #1
         {
-          let boo = (&v2);
-          res = (res + v2);
-          (*boo).x = 6f;
+          let boo_1 = &v2;
+          res = res + v2;
+          (*boo_1).x = 6f;
         }
-        // ---
         return res;
       }"
     `);
@@ -338,15 +315,10 @@ describe('tgpu.unroll', () => {
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() -> u32 {
         var res = 0u;
-        // unrolled iteration #0
         res += 1u;
-        // unrolled iteration #1
         res += 2u;
-        // unrolled iteration #2
         res += 3u;
-        // unrolled iteration #3
         res += 4u;
-        // ---
         return res;
       }"
     `);
@@ -370,13 +342,9 @@ describe('tgpu.unroll', () => {
       "fn f() -> i32 {
         let v = vec3f(7);
         var res = 0;
-        // unrolled iteration #0
-        res = i32((f32(res) + v.x));
-        // unrolled iteration #1
-        res = i32((f32(res) + v.y));
-        // unrolled iteration #2
-        res = i32((f32(res) + v.z));
-        // ---
+        res = i32(f32(res) + v.x);
+        res = i32(f32(res) + v.y);
+        res = i32(f32(res) + v.z);
         return res;
       }"
     `);
@@ -398,13 +366,9 @@ describe('tgpu.unroll', () => {
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() -> i32 {
         var result = 0;
-        // unrolled iteration #0
         result += 1i;
-        // unrolled iteration #1
         result += 2i;
-        // unrolled iteration #2
         result += 3i;
-        // ---
         return result;
       }"
     `);
@@ -431,11 +395,8 @@ describe('tgpu.unroll', () => {
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn f(p: vec2i) -> i32 {
         var result = 0i;
-        // unrolled iteration #0
         result += (p + vec2i(-1, 0)).x;
-        // unrolled iteration #1
         result += (p + vec2i(1, 0)).x;
-        // ---
         return result;
       }
 
@@ -479,15 +440,12 @@ describe('tgpu.unroll', () => {
     };
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
-      "const arr: array<vec3f, 2> = array<vec3f, 2>(vec3f(1), vec3f(2));
+      "const arr = array<vec3f, 2>(vec3f(1), vec3f(2));
 
       fn f() -> vec3f {
         var result = vec3f();
-        // unrolled iteration #0
         result += arr[0u];
-        // unrolled iteration #1
         result += arr[1u];
-        // ---
         return result;
       }"
     `);
@@ -528,15 +486,11 @@ describe('tgpu.unroll', () => {
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() -> f32 {
-        var arr = array<i32, 3>(1, 2, 3);
+        var arr = array<i32, 3>(1i, 2i, 3i);
         var res = 0f;
-        // unrolled iteration #0
         res += f32(arr[0u]);
-        // unrolled iteration #1
         res += f32(arr[1u]);
-        // unrolled iteration #2
         res += f32(arr[2u]);
-        // ---
         return res;
       }"
     `);
@@ -567,19 +521,14 @@ describe('tgpu.unroll', () => {
         let v3 = vec2f(2);
         var arr = array<vec2f, 4>(v1, v2, v2, v3);
         var res = vec2f();
-        // unrolled iteration #0
-        res = (res + arr[0u]);
+        res = res + arr[0u];
         arr[0u].x = 7f;
-        // unrolled iteration #1
-        res = (res + arr[1u]);
+        res = res + arr[1u];
         arr[1u].x = 7f;
-        // unrolled iteration #2
-        res = (res + arr[2u]);
+        res = res + arr[2u];
         arr[2u].x = 7f;
-        // unrolled iteration #3
-        res = (res + arr[3u]);
+        res = res + arr[3u];
         arr[3u].x = 7f;
-        // ---
         return res;
       }"
     `);
@@ -617,13 +566,10 @@ describe('tgpu.unroll', () => {
         let b2 = Boid(vec2i(2), vec2f(2));
         var arr = array<Boid, 2>(b1, b2);
         var res = vec2f();
-        // unrolled iteration #0
-        res = (res + arr[0u].vel);
+        res = res + arr[0u].vel;
         arr[0u].pos.x = 7i;
-        // unrolled iteration #1
-        res = (res + arr[1u].vel);
+        res = res + arr[1u].vel;
         arr[1u].pos.x = 7i;
-        // ---
         return res;
       }"
     `);
@@ -648,21 +594,13 @@ describe('tgpu.unroll', () => {
 
       fn f() -> u32 {
         var result = 0u;
-        // unrolled iteration #0
         result += b[0u];
-        // unrolled iteration #1
         result += b[1u];
-        // unrolled iteration #2
         result += b[2u];
-        // unrolled iteration #3
         result += b[3u];
-        // unrolled iteration #4
         result += b[4u];
-        // unrolled iteration #5
         result += b[5u];
-        // unrolled iteration #6
         result += b[6u];
-        // ---
         return result;
       }"
     `);
@@ -682,20 +620,16 @@ describe('tgpu.unroll', () => {
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() {
-        var arr = array<i32, 3>(1, 2, 3);
+        var arr = array<i32, 3>(1i, 2i, 3i);
         var r = 0f;
-        // unrolled iteration #0
         r += f32(arr[0u]);
-        // unrolled iteration #1
         r += f32(arr[1u]);
-        // unrolled iteration #2
         r += f32(arr[2u]);
-        // ---
       }"
     `);
     expect(tgpu.resolve([tgpu.fn(f).with(unroll, false)])).toMatchInlineSnapshot(`
       "fn f() {
-        let arr = array<i32, 3>(1, 2, 3);
+        let arr = array<i32, 3>(1i, 2i, 3i);
         var r = 0f;
         for (var i = 0u; i < 3u; i += 1u) {
           let foo = arr[i];
@@ -781,42 +715,39 @@ describe('tgpu.unroll', () => {
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() {
-        var arr = array<i32, 3>(1, 2, 3);
-        // unrolled iteration #0
+        var arr = array<i32, 3>(1i, 2i, 3i);
         {
-          for (var i = 0; (i < 2i); i++) {
-            if ((i == 1i)) {
+          for (var i = 0; i < 2i; i++) {
+            if (i == 1i) {
               continue;
             }
           }
-          var i = 2;
-          while ((i > 2i)) {
-            i--;
+          var i_1 = 2;
+          while (i_1 > 2i) {
+            i_1--;
             break;
           }
-          for (var i_1 = 0u; i_1 < 3u; i_1 += 1u) {
-            let boo = arr[i_1];
+          for (var i_2 = 0u; i_2 < 3u; i_2 += 1u) {
+            let boo = arr[i_2];
             continue;
           }
         }
-        // unrolled iteration #1
         {
-          for (var i = 0; (i < 2i); i++) {
-            if ((i == 2i)) {
+          for (var i_3 = 0; i_3 < 2i; i_3++) {
+            if (i_3 == 2i) {
               continue;
             }
           }
-          var i = 2;
-          while ((i > 2i)) {
-            i--;
+          var i_4 = 2;
+          while (i_4 > 2i) {
+            i_4--;
             break;
           }
-          for (var i_1 = 0u; i_1 < 3u; i_1 += 1u) {
-            let boo = arr[i_1];
+          for (var i_5 = 0u; i_5 < 3u; i_5 += 1u) {
+            let boo_1 = arr[i_5];
             continue;
           }
         }
-        // ---
       }"
     `);
   });
@@ -874,15 +805,10 @@ describe('tgpu.unroll', () => {
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() -> f32 {
         var a = 0f;
-        // unrolled iteration #0
         a += 1f;
-        // unrolled iteration #1
         a += 3f;
-        // unrolled iteration #2
         a += 5f;
-        // unrolled iteration #3
         a += 7f;
-        // ---
         return a;
       }"
     `);
@@ -934,17 +860,12 @@ describe('tgpu.unroll', () => {
       }
 
       fn dynamicDispatch(fnIdx: i32, color: vec3f) -> vec3f {
-        // unrolled iteration #0
-
-        // unrolled iteration #1
-        if ((fnIdx == 1i)) {
+        if (fnIdx == 1i) {
           return power(color);
         }
-        // unrolled iteration #2
-        if ((fnIdx == 2i)) {
+        if (fnIdx == 2i) {
           return tanh_1(color);
         }
-        // ---
         return color;
       }
 
@@ -971,14 +892,10 @@ describe('tgpu.unroll', () => {
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() -> u32 {
         var result = 0u;
-        // unrolled iteration #0
         result += 1u;
-        // unrolled iteration #1
         result += 2u;
-        // unrolled iteration #2
         result += 3u;
         return result;
-        // ---
       }"
     `);
   });
@@ -1029,13 +946,10 @@ describe('tgpu.unroll', () => {
         @location(1) b: vec4f,
       }
 
-      @fragment fn main(_arg_0: main_Input) -> @location(0) vec4f {
+      @fragment fn main(input: main_Input) -> @location(0) vec4f {
         var sum = vec4f();
-        // unrolled iteration #0
-        sum += _arg_0.a;
-        // unrolled iteration #1
-        sum += _arg_0.b;
-        // ---
+        sum += input.a;
+        sum += input.b;
         return sum;
       }"
     `);

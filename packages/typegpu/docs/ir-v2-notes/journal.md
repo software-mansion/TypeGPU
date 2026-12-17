@@ -342,3 +342,50 @@ Merged (`reports/size-speed.md`). All numbers are the task's, measured with the 
 - **The first research question, end to end:** typing and conversion as a whole got 2.6 times faster. That is 2.9 of 17.1 ms saved per profiled resolve: 17% of the saving, about 8% of the old resolve time. Most of the speed comes from what both IR runs dropped: source mapping of snippets, searching names in the context, assembling strings.
 
 What this says about the second order: it did not buy speed or size over the first. It bought the things the review counts measure, and a typing module that follows WGSL, which costs bytes.
+
+## Fixes F4: the findings of review C2
+
+Merged (`reports/fix-f4.md`). GPT, one task.
+
+- R01: an identifier in a raw snippet is bound at each use, to the local or parameter of the function that uses it. R02: the error spells the texture type. R05: the shader and the vertex layout now take locations from one shared function.
+- An extension query (`std.extensionEnabled`) and a later use that enables the extension can no longer disagree inside one resolve. A contradiction is an error.
+- `describe()` gives the same answer on repeated reads, and a binding replayed from the memo is counted once.
+- Suite failures 585 to 581, no new ones. `tsc` 3 errors, all in older tests.
+
+What the task says about the design, in its own section:
+
+- Decision 9 (fixed names and holes in raw code) described a raw function. It left out what a name means when raw code sits inside a TGSL function. Caching the fragment is what made the difference visible.
+- The memo contract of decision 6 recorded what a piece of code requires. It had no place for what it requires to be absent ("this branch was generated with the extension off").
+- A transaction protected the linker's writes. A description handed out earlier could still read state written by a later transaction.
+
+## Fixes F3: the findings of review C1
+
+Merged (`reports/fix-f3.md`). GPT, one task, 47 of 48 findings. F12 stays an expected failure: a pointer to a variable that is reassigned afterwards. The string generator had it too, and a fix needs separate storage lifetimes.
+
+- The hoisting rule is now written down (`docs/ir-generation.md`) and implemented in one place (`Generator.after`, `ordered`, `inMemberOrder`, `withDestination`). A temporary goes into the same block right before the statement, or into the callee's prologue for a default argument. It never crosses a short circuit, a ternary arm, a loop test or a loop update. Where a required hoist would cross one, generation throws.
+- Function isolation has a property test: four functions generated cold and in eight module orders must produce the same four nodes.
+- A value copy is recorded on the value until a binding or a conversion consumes it. Rebuilding "was this a copy" from syntax lost branch results and called JavaScript getters twice.
+- Suite: 577 failing at the task's start, 460 on its merged head. 33 new failures: 19 GL tests that the stricter validator of A2 rejects (GLSL globals have no group and binding), 8 that come from F1's number changes, 6 review C2 tests that F4 fixed in parallel.
+
+Where the task says the design invited the defects:
+
+- The list of statements being written belonged to the generator. The lexical scope belonged to the function. A callee could write into its caller.
+- "May have side effects" answers who writes. Ordering also depends on who reads. Two implementations of member ordering disagreed about that.
+- A node for a copy is often equal to the node for its source. The distinction has to travel with the value.
+
+One hurdle worth keeping: the A2 validator walked a graph of 31 shared structs along every path, more than a billion of them, and two suite runs stalled. The validator now visits a shared struct once per walk.
+
+## Fixes F1: numbers, conversions and std
+
+Merged (`reports/fix-f1.md`). GPT, one task, all seven items.
+
+- **Precision.** The typed call chose abstract argument types and, when a named constant stopped folding, made only the result concrete. WGSL picks the overload from the operands, so the printed expression computed at a different precision than the node said. Now the chosen argument types are materialized together with the result. The four docs examples that had changed in the eighth decimal: box-raytracing compares clean. The other three still differ in one expression each, because the task also materializes when **both** operands are named constants, where the old generator let WGSL compute in abstract precision. Hable's `e / f` moves from 0.06666667014 to 0.06666666269. That is a change against the old output and it is not accepted yet.
+- The rule that was missing from the contract: overload resolution on the printed operands must give back the signature the generator chose. A type stored on a node cannot force the precision of a child expression.
+- The equivalence tool got a `materialization` rule with negative controls (`1.0 / gamma`, 16777217, changed signedness and others stay different). 195 checks, all 10,753 mutations caught.
+- `120000000000` as an i32 wraps with a warning at generation time, as before. The test helper `CAPTURE` was itself a typed call and changed what it observed.
+- Diagnostics pass the original expression to the conversion and name structs and arrays again.
+- Suite: 529 failing at the task's start, 448 on its merged head, 74 new by name, each explained in the task's `new-reasons.md` (41 are review tests added meanwhile, 19 the GL validator case above).
+
+Both tasks merged the other fix branches while they ran, so their counts overlap. The count that matters is the one of the merged head, taken after F2 and the A2 integration land.
+
+Merging F3 and F1 gave three conflicts in three files (`resolutionCtx.ts`, `generator.ts`, `expressions.ts`) and two type errors that no conflict marker showed (a field one side had removed, a call whose signature the other side had changed). Fixed by hand, `tsc` is back to the three old test errors.

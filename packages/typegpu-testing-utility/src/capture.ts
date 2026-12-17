@@ -1,4 +1,10 @@
-import { dualImpl, originOf, type Origin, type wgsir } from 'typegpu/~internal';
+import {
+  $gpuCallable,
+  originOf,
+  type Origin,
+  type ResolutionCtx,
+  type Value,
+} from 'typegpu/~internal';
 import { tgpu, type TgpuFn } from 'typegpu';
 
 interface Capture {
@@ -10,16 +16,13 @@ interface Capture {
 /** Expressions passed to `CAPTURE` in the function being resolved */
 let captured: Capture[] | undefined;
 
-export const CAPTURE = dualImpl({
-  name: 'CAPTURE',
-  signature: (arg) => ({ argTypes: [arg], returnType: arg }),
-  normalImpl: <T>(expr: T): T => expr,
-  codegenImpl: (ctx, [expr]) => {
-    captured?.push({ node: expr, origin: originOf(ctx.fn, expr as wgsir.ExprNode) });
-    return expr as never;
+// An observation must see the original expression, before any overload materializes it.
+export const CAPTURE = Object.assign(<T>(expr: T): T => expr, {
+  [$gpuCallable](ctx: ResolutionCtx, [expr]: readonly Value[]): Value {
+    const node = ctx.toNode(expr as Value);
+    captured?.push({ node, origin: originOf(ctx.fn, node) });
+    return node;
   },
-  noComptime: true,
-  sideEffects: false,
 });
 
 function capture(fn: TgpuFn | (() => unknown)): Capture[] {

@@ -460,6 +460,14 @@ class Locals {
   }
 }
 
+export function checkEnable(disabled: ReadonlySet<string> | undefined, extension: string): void {
+  if (disabled?.has(extension)) {
+    throw new Error(
+      `This shader requires '${extension}', but std.extensionEnabled('${extension}') returned false. Add '${extension}' to enableExtensions or guard every use of the feature.`,
+    );
+  }
+}
+
 /**
  * Flattens `module` into `state` with `printer`: discovery, names, order and printing. Commits
  * to `state` only when every declaration printed.
@@ -589,6 +597,7 @@ export function flattenWith(
     comments.set(text, (comments.get(text) ?? '') + comment);
   }
   const emit = (directive: ir.DirectiveNode) => {
+    if (directive[0] === ir.enableKind) checkEnable(module.disabledExtensions, directive[1]);
     const text = printer.directive(directive);
     if (state.hasDirective(text)) {
       return;

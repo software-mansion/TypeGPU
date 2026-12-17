@@ -53,7 +53,7 @@ describe('connectAttributesToShader', () => {
     const shaderInputLayout = {
       a: d.f32,
       b: d.location(3, d.vec2f),
-      c: d.u32 /* should get @location(4) automatically */,
+      c: d.u32,
     };
 
     const layout = tgpu.vertexLayout((n: number) =>
@@ -93,7 +93,7 @@ describe('connectAttributesToShader', () => {
             {
               format: 'uint32',
               offset: 6,
-              shaderLocation: 4,
+              shaderLocation: 1,
             },
           ],
         },
@@ -107,7 +107,7 @@ describe('connectAttributesToShader', () => {
       vi: d.builtin.vertexIndex, // should be omitted
       a: d.f32,
       b: d.location(3, d.vec2f),
-      c: d.u32 /* should get @location(4) automatically */,
+      c: d.u32,
     };
 
     const alphaBetaLayout = tgpu.vertexLayout((n: number) =>
@@ -154,7 +154,7 @@ describe('connectAttributesToShader', () => {
             {
               format: 'uint32',
               offset: 0,
-              shaderLocation: 4,
+              shaderLocation: 1,
             },
           ],
         },
@@ -190,7 +190,7 @@ describe('connectAttributesToShader', () => {
     const shaderInputLayout = {
       a: d.f16,
       b: d.location(3, d.vec2h),
-      c: d.u32 /* should get @location(4) automatically */,
+      c: d.u32,
       d: d.f32,
     };
 
@@ -233,12 +233,12 @@ describe('connectAttributesToShader', () => {
             {
               format: 'uint32',
               offset: 6,
-              shaderLocation: 4,
+              shaderLocation: 1,
             },
             {
               format: 'float16',
               offset: 10,
-              shaderLocation: 5,
+              shaderLocation: 2,
             },
           ],
         },

@@ -307,6 +307,11 @@ rule(
   call + 'fn f(){_=get(1i);}',
   call + 'fn f(){_=get(2i);}',
 );
+const small = 'fn f(){const a=3;';
+rule('materialization', small + 'let b=a;}', small + 'let b=i32(a);}', small + 'let b=u32(a);}');
+rule('materialization', small + '_=a+1i;}', small + '_=i32(a)+1i;}', small + '_=a+1;}');
+reject('fn f(){const a=2147483648;let b=a;}', 'fn f(){const a=2147483648;let b=i32(a);}');
+reject(small + 'const b=a;}', small + 'const b=i32(a);}');
 const gamma = 'const gamma=2.2;fn f()->f32{return ';
 rule('materialization', gamma + '1f/gamma;}', gamma + '1f/f32(gamma);}', gamma + '1.0/gamma;}');
 reject(gamma + '1f/gamma;}', gamma + 'f32(1.0/gamma);}');

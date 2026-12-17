@@ -23,6 +23,7 @@ export { originOf } from './tgsl/gen/facts.ts';
 export * from './wgsir/passes/index.ts';
 export { snip, withValue, withDataType, withSideEffects } from './data/snippet.ts';
 export { stringifyNode, stringifyObjectProperty } from './shared/tseynit.ts';
+export { $gpuCallable } from './shared/symbols.ts';
 export { dualImpl } from './core/function/dualImpl.ts';
 export { getLogResources } from './core/pipeline/pipelineUtils.ts';
 export {

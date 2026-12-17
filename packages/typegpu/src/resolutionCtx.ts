@@ -10,6 +10,7 @@ import type { TgpuImmediateVar } from './core/immediate/immediateVar.ts';
 import { type Probe, ProbeFrame, type ProbeSets } from './core/resolve/probe.ts';
 import {
   directiveProbe,
+  disabledExtensionProbe,
   explicitRootProbe,
   externalHintProbe,
   rawScopeProbe,
@@ -18,7 +19,7 @@ import {
   logUseProbe,
   targetLanguageSlot,
 } from './core/resolve/effects.ts';
-import { bindingUseProbe } from './core/resolve/bindingUse.ts';
+import { bindingUseProbe, type BindingUse } from './core/resolve/bindingUse.ts';
 import { ShelllessRepository } from './tgsl/shellless.ts';
 import { ConfigurableImpl } from './core/root/configurableImpl.ts';
 import type { Configurable, ExperimentalTgpuRoot } from './core/root/rootTypes.ts';
@@ -145,6 +146,7 @@ export class GenerationMemo {
   readonly items = new WeakMap<object, MemoEntry[]>();
   readonly lazies = new WeakMap<TgpuLazy<unknown>, MemoEntry<unknown>[]>();
   readonly shelllessRepo = new ShelllessRepository();
+  readonly stagedUses = new WeakMap<BindingUse, Partial<Record<ShaderStage, BindingUse>>>();
 }
 
 export class ResolutionCtxImpl implements ResolutionCtx {
@@ -215,7 +217,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     return this.withSlots([[shaderStageSlot, stage]], () =>
       this.withProbeTransform(
         bindingUseProbe,
-        (use) => (use.entryStage === 'none' ? { ...use, entryStage: stage } : use),
+        (use) => {
+          if (use.entryStage !== 'none') return use;
+          // Probe frames deduplicate by identity, including on replay.
+          let stages = this.#memo.stagedUses.get(use);
+          if (!stages) this.#memo.stagedUses.set(use, (stages = {}));
+          return (stages[stage] ??= { binding: use.binding, entryStage: stage });
+        },
         callback,
       ),
     );
@@ -605,9 +613,15 @@ export function generateModule(
   const effects = ctx.rootEffects;
   const reachable = reachableResources(generated.roots, (node) => effectsByNode.get(node));
   const { bindings, ...resources } = moduleResources(effects, options.root, reachable);
-  // Roots take their names before their dependencies (an entry point keeps the plain name of a
-  // helper it calls), as in the old generator and in a linker
-  const module: ir.Module = { ...generated, namePriority: generated.roots, bindings };
+  const module: ir.Module = {
+    ...generated,
+    // Roots take their names before their dependencies (an entry point keeps the plain name of a
+    // helper it calls), as in the old generator and in a linker
+    namePriority: generated.roots,
+    bindings,
+    disabledExtensions:
+      (options.languageKey ?? 'wgsl') === 'wgsl' ? effects.get(disabledExtensionProbe) : undefined,
+  };
   onModule?.(module);
   return {
     module,

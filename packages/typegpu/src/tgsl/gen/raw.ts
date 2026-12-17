@@ -10,6 +10,7 @@ import { resolveRaw, type ExternalMap } from '../../core/resolve/externals.ts';
 import { checkAlias, rawSource } from '../../core/resolve/rawSource.ts';
 import { bannedTokens, validateIdentifier } from '../../nameUtils.ts';
 import { typeName } from './typeName.ts';
+import { isBox } from './value.ts';
 
 type Part = string | ir.Node;
 
@@ -227,5 +228,30 @@ export function rawExpression(
   if (raw.trailingLineComment) body.push('\n');
   const node: ir.RawExprNode = [ir.rawExprKind, ctx.resolveType(schema), raw.language, body];
   ctx.report(rawScopeProbe, { node, ...scope });
+  return node;
+}
+
+/** Bind only at a TGSL use site. The same memoized fragment can also be pasted into raw WGSL. */
+export function bindRawLocals(ctx: ResolutionCtx, node: ir.RawExprNode): ir.RawExprNode {
+  const fn = ctx.fn;
+  if (!fn) return node;
+  for (const scope of ctx.rootEffects.get(rawScopeProbe)) {
+    if (scope.node !== node) continue;
+    let parts: Part[] | undefined;
+    let fixed: Set<string> | undefined;
+    for (const [index, name] of scope.free) {
+      const binding = fn.lookup(name);
+      if (binding === undefined || isBox(binding)) continue;
+      (parts ??= [...node[3]])[index] = binding;
+      (fixed ??= new Set(scope.fixed)).delete(name);
+      // A raw statement may be the only write to a JavaScript let.
+      if (node[1] === ir.voidType) fn.markWritten(binding);
+    }
+    if (!parts || !fixed) break;
+    const bound: ir.RawExprNode = [ir.rawExprKind, node[1], node[2], parts];
+    const free = new Map([...scope.free].filter(([i]) => typeof parts[i] === 'string'));
+    ctx.report(rawScopeProbe, { ...scope, node: bound, free, fixed });
+    return bound;
+  }
   return node;
 }

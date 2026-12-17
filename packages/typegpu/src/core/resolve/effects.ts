@@ -40,6 +40,7 @@ export { bindingUseProbe } from './bindingUse.ts';
  * | Shader stage | key | `shaderStageSlot` (stage queries and log generation) |
  * | Target language                          | key    | `targetLanguageSlot` (`std.getTargetShaderLanguage`)  |
  * | Enabled extensions                       | key    | `extensionsSlot` (`std.extensionEnabled`)             |
+ * | Extension observed to be disabled        | effect | `disabledExtensionProbe`, checked per WGSL output     |
  * | Varying locations                        | key    | `varyingLocationsSlot` (vertex and fragment functions)|
  * | Log generator                            | key    | `logGeneratorSlot` (an item with a log use)           |
  */
@@ -64,6 +65,9 @@ export const explicitRootProbe = new Probe<ir.RootNode>();
 
 /** `enable`, `requires` and `diagnostic` directives a raw snippet asks for. */
 export const directiveProbe = new Probe<ir.DirectiveNode>();
+
+/** A false extensionEnabled result rules out enabling that extension in the same output. */
+export const disabledExtensionProbe = new Probe<WgslEnableExtension>();
 
 /** Token positions in a cached snippet are part indices, independent of printed names. */
 export interface RawScope {

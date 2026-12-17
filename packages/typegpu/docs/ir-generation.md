@@ -65,6 +65,10 @@ Std functions, operators and constructors go through one choke point, `callTyped
 
 Anything else throws. Self-resolvable items are memoized.
 
+## User WGSL (decision 9)
+
+`rawSource` tokenizes a fragment once. Explicit external references become holes, directives become module directives and declared names are reserved before naming. The memoized fragment keeps its free tokens by part index. At each TGSL use of a raw expression or statement, `bindRawLocals` looks up those names in the current function scope. A matching local or parameter becomes a node hole in a copy of the parts. Unmatched names stay reserved against generated globals. In a raw function the source already spells the local names, so pasting a snippet preserves lexical shadowing there. No use changes the cached fragment.
+
 ## Memo and effects
 
 Memoized generation is a pure function of its inputs plus recorded effects. An entry is the item, the slot values it read (its key), the node, and the effects generating it reported. Effects are replayed into the current frame on every hit, lazies included. Generation reads and writes nothing else: no names, no counters, no declaration lists, no binding numbers.
@@ -84,12 +88,17 @@ Memoized generation is a pure function of its inputs plus recorded effects. An e
 | Shader stage | key | `shaderStageSlot` (stage queries and log generation) |
 | Target language | key | `targetLanguageSlot` (`std.getTargetShaderLanguage`) |
 | Enabled extensions | key | `extensionsSlot` (`std.extensionEnabled`) |
+| Extension observed to be disabled | effect | `disabledExtensionProbe`, checked per WGSL output |
 | Varying locations | key | `varyingLocationsSlot` (vertex and fragment functions) |
 | Log generator | key | `logGeneratorSlot` (an item with a log use) |
 
 Each function gets a fresh scope, including bindings, return facts, control flow and the builtin effect names its descriptors report. These facts and its statement destination never enter the memo key. Expected types are local to the conversion that requests them. Function generation restores the caller's context even on failure. Execution mode selects generation or CPU evaluation, and does not specialize shader code.
 
 The table is in code in `core/resolve/effects.ts`. Recursion is detected on items whose generation is in progress, never on what's cached.
+
+## Extension checks
+
+`std.extensionEnabled` reads the caller's `enableExtensions` (the enabled device features for a pipeline). Its answer is independent of generation order. WGSL can infer an enable for a feature the shader uses without querying it. Once a query returned false, the same output cannot enable that feature, even through a raw directive. Such a conflict is an error. Enable the feature explicitly or guard every use. The linker checks each output separately, since two records can be described together and emitted separately.
 
 ## Module assembly
 
