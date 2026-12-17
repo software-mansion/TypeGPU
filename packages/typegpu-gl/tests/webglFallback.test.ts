@@ -1,5 +1,5 @@
 import { describe, expect, vi } from 'vitest';
-import { tgpu, d, std } from 'typegpu';
+import { tgpu, d, std, type Configurable } from 'typegpu';
 import { glOptions, initWithGL } from '@typegpu/gl';
 import { isTestingBuiltTypegpu } from 'typegpu-testing-utility/config';
 import * as env from '../src/env.ts';
@@ -84,6 +84,91 @@ describe('TgpuRootWebGL - configureContext', () => {
     expect(ctx.canvas).toBe(targetCanvas);
     // oxlint-disable-next-line typescript-eslint(no-explicit-any)
     expect((ctx as any).alphaMode).toBe('premultiplied');
+  });
+});
+
+describe('TgpuRootWebGL - slot bindings', () => {
+  it('specializes both stages without changing earlier bindings or the root', ({ gl }) => {
+    const root = initWithGL({ gl });
+    const depth = tgpu.slot(0.125);
+    const blue = tgpu.slot(0.25);
+    const descriptor = {
+      vertex: () => {
+        'use gpu';
+        return { $position: d.vec4f(0, 0, depth.$, 1) };
+      },
+      fragment: () => {
+        'use gpu';
+        return d.vec4f(1, 0, blue.$, 1);
+      },
+    };
+
+    const configure = vi.fn((cfg: Configurable) => cfg.pipe((c) => c.with(blue, 0.75)));
+    const base = root.with(depth, 0.5).with(blue, 0.625);
+    const piped = base.pipe(configure);
+    const branch = piped.with(depth, tgpu.slot(0.875));
+    expect(configure).toHaveBeenCalledOnce();
+
+    branch.createRenderPipeline(descriptor);
+    piped.createRenderPipeline(descriptor);
+    base.createRenderPipeline(descriptor);
+    root.createRenderPipeline(descriptor);
+    piped.createRenderPipeline(descriptor);
+
+    const sources = vi.mocked(gl.shaderSource).mock.calls.map(([, source]) => source);
+    expect(sources).toEqual([
+      expect.stringContaining('gl_Position = vec4(0, 0, 0.875, 1);'),
+      expect.stringContaining('_fragColor = vec4(1, 0, 0.75, 1);'),
+      expect.stringContaining('gl_Position = vec4(0, 0, 0.5, 1);'),
+      expect.stringContaining('_fragColor = vec4(1, 0, 0.75, 1);'),
+      expect.stringContaining('gl_Position = vec4(0, 0, 0.5, 1);'),
+      expect.stringContaining('_fragColor = vec4(1, 0, 0.625, 1);'),
+      expect.stringContaining('gl_Position = vec4(0, 0, 0.125, 1);'),
+      expect.stringContaining('_fragColor = vec4(1, 0, 0.25, 1);'),
+    ]);
+    expect(configure).toHaveBeenCalledOnce();
+    expect(gl.linkProgram).toHaveBeenCalledTimes(4);
+    expect(gl.createVertexArray).toHaveBeenCalledOnce();
+
+    root.destroy();
+    expect(gl.deleteProgram).toHaveBeenCalledTimes(4);
+    expect(() => branch.createRenderPipeline(descriptor)).toThrow(/destroyed/i);
+  });
+
+  it('shares programs but not uniform bindings across independently configured pipelines', ({
+    gl,
+  }) => {
+    const root = initWithGL({ gl });
+    const factor = tgpu.accessor(d.f32);
+    const a = root.createUniform(d.f32, 0.25).$name('gain');
+    const b = root.createUniform(d.f32, 0.5).$name('gain');
+    const descriptor = {
+      vertex: () => {
+        'use gpu';
+        return { $position: d.vec4f(factor.$, 0, 0, 1) };
+      },
+      fragment: () => {
+        'use gpu';
+        return d.vec4f(factor.$);
+      },
+    };
+
+    const first = root.with(factor, a).createRenderPipeline(descriptor);
+    const second = root.pipe((cfg) => cfg.with(factor, b)).createRenderPipeline(descriptor);
+    expect(() => root.createRenderPipeline(descriptor)).toThrow(/Missing value for/);
+    expect(gl.linkProgram).toHaveBeenCalledOnce();
+    const sources = vi.mocked(gl.shaderSource).mock.calls.map(([, source]) => source);
+    expect(sources).toEqual([
+      expect.stringContaining('uniform float gain;'),
+      expect.stringContaining('uniform float gain;'),
+    ]);
+
+    first.draw(3);
+    second.draw(3);
+    a.write(0.75);
+    first.draw(3);
+    expect(vi.mocked(gl.uniform1f).mock.calls.map(([, value]) => value)).toEqual([0.25, 0.5, 0.75]);
+    root.destroy();
   });
 });
 

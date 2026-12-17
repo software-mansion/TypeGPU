@@ -14,13 +14,18 @@ import {
   writeToArrayBuffer,
   type BufferInitialData,
   type BufferWriteOptions,
+  type Configurable,
+  type TgpuAccessor,
   type TgpuBuffer,
   type TgpuFixedSampler,
+  type TgpuMutableAccessor,
   type TgpuRenderPipeline,
   type TgpuRoot,
+  type TgpuSlot,
   type TgpuTexture,
   type TgpuVertexFn,
   type TextureProps,
+  type Withable,
 } from 'typegpu';
 import { getName, makeDereferenceable, makeResolvable, setName, snip } from 'typegpu/~internal';
 
@@ -388,7 +393,50 @@ class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TDat
   }
 }
 
-export class TgpuRootWebGL {
+type SlotOrAccessor = TgpuSlot<unknown> | TgpuAccessor | TgpuMutableAccessor;
+type Configure = (cfg: Configurable) => Configurable;
+type CompilePipeline = (pipeline: TgpuRenderPipeline) => TgpuWebGLRenderPipeline;
+
+// Forward the already type-checked arguments without repeating WithBinding's overloads.
+interface ShaderBuilder {
+  with(slot: SlotOrAccessor, value: unknown): ShaderBuilder;
+  pipe(transform: Configure): ShaderBuilder;
+  createRenderPipeline(descriptor: TgpuRenderPipeline.Descriptor): TgpuRenderPipeline;
+}
+
+// Keep slot bindings on TypeGPU's immutable pipeline builder. All branches compile
+// through the same WebGL root, which owns the program cache and native resources.
+class WebGLWithBinding {
+  readonly #builder: ShaderBuilder;
+  readonly #compile: CompilePipeline;
+
+  constructor(builder: ShaderBuilder, compile: CompilePipeline) {
+    this.#builder = builder;
+    this.#compile = compile;
+  }
+
+  readonly with: Withable<WebGLWithBinding>['with'] = (slot: SlotOrAccessor, value: unknown) =>
+    new WebGLWithBinding(this.#builder.with(slot, value), this.#compile);
+
+  pipe(transform: Configure): WebGLWithBinding {
+    return new WebGLWithBinding(this.#builder.pipe(transform), this.#compile);
+  }
+
+  createRenderPipeline(descriptor: TgpuRenderPipeline.Descriptor): TgpuWebGLRenderPipeline {
+    const fakePipeline = this.#builder.createRenderPipeline(descriptor);
+    return this.#compile(fakePipeline);
+  }
+
+  createComputePipeline(): never {
+    throw new WebGLFallbackUnsupportedError('createComputePipeline');
+  }
+
+  createGuardedComputePipeline(): never {
+    throw new WebGLFallbackUnsupportedError('createGuardedComputePipeline');
+  }
+}
+
+export class TgpuRootWebGL extends WebGLWithBinding {
   #gl: WebGL2RenderingContext;
   #offscreen: OffscreenCanvas;
   #buffers: WebGLBuffer[] = [];
@@ -411,6 +459,10 @@ export class TgpuRootWebGL {
   #warnedAboutProvokingVertex = false;
 
   constructor(gl: WebGL2RenderingContext) {
+    // Only used to resolve shaders, never to materialize a WebGPU pipeline.
+    super(tgpu.initFromDevice({ device: {} as GPUDevice }), (pipeline) =>
+      this.#compilePipeline(pipeline),
+    );
     this.#gl = gl;
     this.#offscreen = gl.canvas as OffscreenCanvas;
     // Pipelines use vertex/instance builtins only; no API configures vertex attributes.
@@ -452,14 +504,6 @@ export class TgpuRootWebGL {
 
   createBindGroup(): never {
     throw new WebGLFallbackUnsupportedError('createBindGroup');
-  }
-
-  createComputePipeline(): never {
-    throw new WebGLFallbackUnsupportedError('createComputePipeline');
-  }
-
-  createGuardedComputePipeline(): never {
-    throw new WebGLFallbackUnsupportedError('createGuardedComputePipeline');
   }
 
   createCommandEncoder(): never {
@@ -513,19 +557,15 @@ export class TgpuRootWebGL {
     };
   }
 
-  createRenderPipeline(descriptor: TgpuRenderPipeline.Descriptor): TgpuWebGLRenderPipeline {
+  #compilePipeline(pipeline: TgpuRenderPipeline): TgpuWebGLRenderPipeline {
     if (!this.#vao) throw new Error('Cannot create a pipeline on a destroyed WebGL root');
-    const fakeRoot = tgpu.initFromDevice({ device: {} as GPUDevice });
-    // oxlint-disable-next-line typescript/no-explicit-any
-    const fakePipeline = fakeRoot.createRenderPipeline(descriptor as any);
-
     const crossShaderStageState = new CrossShaderStageState();
 
-    const vertexCode = tgpu.resolve([fakePipeline], {
+    const vertexCode = tgpu.resolve([pipeline], {
       unstable_shaderGenerator: new GlslGenerator('vertex', crossShaderStageState),
     });
 
-    const fragmentCode = tgpu.resolve([fakePipeline], {
+    const fragmentCode = tgpu.resolve([pipeline], {
       unstable_shaderGenerator: new GlslGenerator('fragment', crossShaderStageState),
     });
 
@@ -559,11 +599,6 @@ export class TgpuRootWebGL {
     );
   }
 
-  with(_slot: unknown, _value: unknown): this {
-    // TODO(#2818): Implement this
-    return this;
-  }
-
   withVertex(_entryFn: TgpuVertexFn): never {
     throw new WebGLFallbackUnsupportedError('withVertex is deprecated (use createRenderPipeline)');
   }
@@ -572,11 +607,6 @@ export class TgpuRootWebGL {
     throw new WebGLFallbackUnsupportedError(
       'withCompute is deprecated (use createComputePipeline)',
     );
-  }
-
-  pipe(): this {
-    // TODO(#2818): Implement this
-    return this;
   }
 
   destroy(): void {
