@@ -592,6 +592,7 @@ const identityFunctions = {
  */
 export const translation4 = dualImpl({
   name: 'translation4',
+  arity: 1,
   normalImpl: (vector: v3f) =>
     // oxfmt-ignore
     mat4x4f(
@@ -612,6 +613,7 @@ export const translation4 = dualImpl({
  */
 export const scaling4 = dualImpl({
   name: 'scaling4',
+  arity: 1,
   normalImpl: (vector: v3f) =>
     // oxfmt-ignore
     mat4x4f(
@@ -632,6 +634,7 @@ export const scaling4 = dualImpl({
  */
 export const rotationX4 = dualImpl({
   name: 'rotationX4',
+  arity: 1,
   normalImpl: (a: number) =>
     // oxfmt-ignore
     mat4x4f(
@@ -652,6 +655,7 @@ export const rotationX4 = dualImpl({
  */
 export const rotationY4 = dualImpl({
   name: 'rotationY4',
+  arity: 1,
   normalImpl: (a: number) =>
     // oxfmt-ignore
     mat4x4f(
@@ -672,6 +676,7 @@ export const rotationY4 = dualImpl({
  */
 export const rotationZ4 = dualImpl({
   name: 'rotationZ4',
+  arity: 1,
   normalImpl: (a: number) =>
     // oxfmt-ignore
     mat4x4f(
