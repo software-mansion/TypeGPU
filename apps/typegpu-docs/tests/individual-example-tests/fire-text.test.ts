@@ -675,8 +675,8 @@ describe('fire-text example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn smokeFragment(input: smokeFragment_Input) -> @location(0) vec4f {
-        let texel = sampleDisplay(input.uv);
+      @fragment fn smokeFragment(_arg_0: smokeFragment_Input) -> @location(0) vec4f {
+        let texel = sampleDisplay(_arg_0.uv);
         let density = texel.z;
         let rawTemperature = texel.w;
         let temperature = pow(rawTemperature, shadingUniform.tempPower);

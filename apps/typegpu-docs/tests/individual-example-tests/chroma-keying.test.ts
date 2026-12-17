@@ -48,8 +48,8 @@ describe('chroma keying example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: fragment_Input) -> @location(0) vec4f {
-        let uv2 = uvTransform * (input.uv - 0.5f) + 0.5f;
+      @fragment fn fragment(_arg_0: fragment_Input) -> @location(0) vec4f {
+        let uv2 = uvTransform * (_arg_0.uv - 0.5f) + 0.5f;
         let col = textureSampleBaseClampToEdge(inputTexture, sampler_1, uv2);
         let ycbcr = col.rgb * rgbToYcbcrMatrix;
         let colycbcr = color * rgbToYcbcrMatrix;

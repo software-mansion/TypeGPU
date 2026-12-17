@@ -134,17 +134,17 @@ describe('liquid-glass example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragmentShader(input: fragmentShader_Input) -> @location(0) vec4f {
-        let posInBoxSpace = input.uv - mousePosUniform;
+      @fragment fn fragmentShader(_arg_0: fragmentShader_Input) -> @location(0) vec4f {
+        let posInBoxSpace = _arg_0.uv - mousePosUniform;
         let sdfDist = sdRoundedBox2d(posInBoxSpace, paramsUniform.rectDims, paramsUniform.radius);
         let dir = normalize(posInBoxSpace * paramsUniform.rectDims.yx);
         let normalizedDist = (sdfDist - paramsUniform.start) / (paramsUniform.end - paramsUniform.start);
         let texDim = textureDimensions(sampledView, 0);
         let featherUV = paramsUniform.edgeFeather / f32(max(texDim.x, texDim.y));
         let weights = calculateWeights(sdfDist, paramsUniform.start, paramsUniform.end, featherUV);
-        let blurSample = textureSampleBias(sampledView, sampler_1, input.uv, paramsUniform.blur);
-        let refractedSample = sampleWithChromaticAberration(sampledView, sampler_1, input.uv + dir * (paramsUniform.refractionStrength * normalizedDist), paramsUniform.chromaticStrength * normalizedDist, dir, paramsUniform.blur * paramsUniform.edgeBlurMultiplier);
-        let normalSample = textureSampleLevel(sampledView, sampler_1, input.uv, 0);
+        let blurSample = textureSampleBias(sampledView, sampler_1, _arg_0.uv, paramsUniform.blur);
+        let refractedSample = sampleWithChromaticAberration(sampledView, sampler_1, _arg_0.uv + dir * (paramsUniform.refractionStrength * normalizedDist), paramsUniform.chromaticStrength * normalizedDist, dir, paramsUniform.blur * paramsUniform.edgeBlurMultiplier);
+        let normalSample = textureSampleLevel(sampledView, sampler_1, _arg_0.uv, 0);
         let tint = TintParams(paramsUniform.tintColor, paramsUniform.tintStrength);
         let tintedBlur = applyTint(blurSample.rgb, tint);
         let tintedRing = applyTint(refractedSample, tint);
