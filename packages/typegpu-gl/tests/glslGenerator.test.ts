@@ -849,7 +849,7 @@ describe('GlslGenerator - function definitions', () => {
     expect(warnSpy.mock.calls[0]).toMatchInlineSnapshot(`
       [
         "⚠️ [suspicious] ",
-        "Object property 'extra: impure()' in '{ value: 7, extra: impure() }' does not exist on type 'Box'.
+        "Object property 'extra: impure()' in '{ value: 7, extra: impure() }' does not exist on type 'struct:Box'.
       The generated shader will omit it, so its runtime side effects will not occur.",
       ]
     `);
@@ -1074,8 +1074,8 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       };
 
       void main() {
-        FragmentIn input_1 = FragmentIn(vary_t, vary_s, vary_id);
-        _fragColor = vec4(float(input_1.t), input_1.s, float(input_1.id), 1.0);
+        FragmentIn _arg_0 = FragmentIn(vary_t, vary_s, vary_id);
+        _fragColor = vec4(float(_arg_0.t), _arg_0.s, float(_arg_0.id), 1.0);
       }",
       ]
     `);
@@ -1275,7 +1275,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
     expect(warnSpy.mock.calls[0]).toMatchInlineSnapshot(`
       [
         "⚠️ [suspicious] ",
-        "Object property 'extra: impure()' in '{ position: d.vec4f(), extra: impure() }' does not exist on type 'vertFn_Output'.
+        "Object property 'extra: impure()' in '{ position: d.vec4f(), extra: impure() }' does not exist on type 'struct:vertFn_Output'.
       The generated shader will omit it, so its runtime side effects will not occur.",
       ]
     `);

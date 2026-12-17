@@ -147,9 +147,9 @@ describe('TgpuRootWebGL - texture/sampler pairing', () => {
       };
 
       void main() {
-        FragmentIn input_1 = FragmentIn(vary_uv);
-        vec4 a = texture(viewA, flipYConditionally(input_1.uv, viewA_flipY));
-        vec4 b = texture(viewB, flipYConditionally(input_1.uv, viewB_flipY));
+        FragmentIn _arg_0 = FragmentIn(vary_uv);
+        vec4 a = texture(viewA, flipYConditionally(_arg_0.uv, viewA_flipY));
+        vec4 b = texture(viewB, flipYConditionally(_arg_0.uv, viewB_flipY));
         _fragColor = vec4(a.rgb * 0.5 + b.rgb * 0.5, 1.0);
       }"
     `); // fragment shader
