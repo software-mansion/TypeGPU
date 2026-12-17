@@ -314,7 +314,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           )
         ) {
           throw new Error(
-            `Recursive function ${key} detected. Recursion is not allowed on the GPU.`,
+            `Recursive function ${safeStringify(key)} detected. Recursion is not allowed on the GPU.`,
           );
         }
       }
@@ -525,6 +525,9 @@ export function generate(
   ctx.pushMode(new CodegenState());
   try {
     provideCtx(ctx, () => ctx.withSlots([...bottom, ...config], () => resolve(roots)));
+  } catch (error) {
+    if (error instanceof ResolutionError) throw error.appendToTrace('<root>');
+    throw error;
   } finally {
     ctx.popMode('codegen');
   }
@@ -558,6 +561,7 @@ export function resolveModule(
     target?: Target | undefined;
     minify?: boolean | undefined;
     names?: 'strict' | 'random' | undefined;
+    includeDeclaration?: (node: ir.RootNode) => boolean;
   },
 ): ResolutionResult {
   const target = options.target ?? options.root?.target ?? wgslTarget;
@@ -570,6 +574,8 @@ export function resolveModule(
   return {
     ...resources,
     code: format(flattened.code.replace(/\n$/, '')),
-    declarations: flattened.declarations.map(({ name, code }) => ({ name, code: format(code) })),
+    declarations: flattened.declarations
+      .filter(({ node }) => options.includeDeclaration?.(node) ?? true)
+      .map(({ name, code }) => ({ name, code: format(code) })),
   };
 }

@@ -234,6 +234,7 @@ class LinkerImpl implements TgpuLinker {
 
   readonly #options: TgpuLinkOptions;
   readonly #state;
+  readonly #declared = new Set<string>();
   readonly #memo = new GenerationMemo();
   readonly #effects = new WeakMap<ir.RootNode, ProbeSets>();
   #generating: ResolutionCtxImpl | undefined;
@@ -255,7 +256,8 @@ class LinkerImpl implements TgpuLinker {
     // A copy: the caller's array is theirs to change
     this.enables = [...new Set(options.enableExtensions)];
     for (const name of options.reservedNames ?? []) {
-      this.#state.take(name);
+      this.#state.fix(name);
+      this.#declared.add(name);
     }
   }
 
@@ -365,15 +367,17 @@ class LinkerImpl implements TgpuLinker {
     );
 
     const state = this.#state.begin();
+    const literals = new Set<string>();
     for (const { node, declared } of effects.get(rawScopeProbe)) {
       if (node[0] !== ir.rawDeclKind || this.#byId.has(node)) continue;
       for (const name of declared) {
-        if (state.isTaken(name)) {
+        if (state.isTaken(name) || this.#declared.has(name) || literals.has(name)) {
           throw new Error(
             `${node === template ? 'The template' : 'A raw declaration'} declares '${name}', which this linker already gave to another declaration.`,
           );
         }
-        state.take(name);
+        state.fix(name);
+        literals.add(name);
       }
     }
     const module = { ...generated, bindings: moduleBindings(table) };
@@ -416,6 +420,7 @@ class LinkerImpl implements TgpuLinker {
     for (const [item, nodes] of itemRoots) resolved.set(item, recordsOf(nodes));
     const fresh = [...pending.values()];
     state.commit();
+    for (const name of literals) this.#declared.add(name);
     this.#table = table;
     this.#root ??= root;
     for (const directive of flat.directives) this.#directives += directive + '\n';
