@@ -70,8 +70,8 @@ describe('tgpu.immediateVar', () => {
         var<immediate> params: Params;
 
         fn fn1() -> vec3f {
-          let p = (&params);
-          return ((*p).color * (*p).intensity);
+          let p = &params;
+          return (*p).color * (*p).intensity;
         }"
       `);
     });
@@ -91,8 +91,8 @@ describe('tgpu.immediateVar', () => {
         "var<immediate> offset: vec4f;
 
         fn fn1() -> vec2f {
-          let o = (&offset);
-          return ((*o).xy * (*o).w);
+          let o = &offset;
+          return (*o).xy * (*o).w;
         }"
       `);
     });
@@ -102,13 +102,7 @@ describe('tgpu.immediateVar', () => {
       const second = tgpu['~unstable'].immediateVar(d.f32);
       const fn1 = tgpu.fn([], d.f32)(() => first.$ + second.$);
 
-      expect(() => tgpu.resolve([fn1])).toThrowErrorMatchingInlineSnapshot(`
-        [Error: Resolution of the following tree failed:
-        - <root>
-        - fn:fn1
-        - immediateVar:second.$
-        - immediateVar:second: Cannot use both immediate variables 'first' and 'second' in a single shader. At most one immediate variable is allowed per resolution.]
-      `);
+      expect(() => tgpu.resolve([fn1])).toThrowErrorMatchingInlineSnapshot(`[Error: Cannot use both immediate variables 'first' and 'second' in a single shader. At most one immediate variable is allowed per resolution.]`);
     });
 
     it('allows multiple immediates when comptime prunes all but one', () => {
@@ -151,7 +145,7 @@ describe('tgpu.immediateVar', () => {
         }
 
         fn outer() -> f32 {
-          return (inner() + level);
+          return inner() + level;
         }"
       `);
     });
