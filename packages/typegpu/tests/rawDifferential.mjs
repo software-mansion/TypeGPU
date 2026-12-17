@@ -92,6 +92,8 @@ function sample(i) {
       'parameter',
       'local',
       'struct local',
+      'struct parameter',
+      'mixed',
       'compound',
       'template',
       'directives',
@@ -108,11 +110,14 @@ function sample(i) {
         `{return ${param}+${n};${suffix}}`,
       );
     case 'comment':
-      return scalar(
-        'comment',
-        `{ /* ${key} /* ${chain} */ */ return ${key}; // ${key}\n}`,
-        `{ /* ${key} /* ${chain} */ */ return ${n}; // ${key}\n}`,
-      );
+      return {
+        ...scalar(
+          'comment',
+          `{ /* ${key} /* ${chain} */ */ return ${key}; // ${key}\n}`,
+          `{ /* ${key} /* ${chain} */ */ return ${n}; // ${key}\n}`,
+        ),
+        legacy: `fn ${fn}(${arg}) -> u32 { /* ${n} /* ${n} */ */ return ${n}; // ${n}\n}`,
+      };
     case 'parameter':
       return scalar(
         'parameter',
@@ -223,11 +228,38 @@ function sample(i) {
           ]);
         },
       };
+    case 'mixed': {
+      const field = pick('x', 'Pair', 'δ');
+      const body = `{ /* ${key} */ { let ${key}=p. ${field}; _=${key}; } return ${alias}${gap}(p.${field}+${chain}); }`;
+      return {
+        category: 'mixed',
+        source: `(${attr}p:/* , */${alias})->${alias}${body}`,
+        expected: `struct Real {\n  ${field}: u32,\n}\n\nfn ${fn}(p: Real) -> Real ${body.replace('return ' + alias, 'return Real').replace(chain, String(n))}`,
+        run({ tgpu, d }) {
+          const T = d.struct({ [field]: d.u32 }).$name('Real');
+          return tgpu.resolve([tgpu.fn([T], T)(this.source).$name(fn).$uses(base)]);
+        },
+      };
+    }
+    case 'struct parameter': {
+      const name = pick('Pair', '型', 'Thing');
+      return {
+        category: 'struct parameter',
+        source: `(p:${name},${attr}${name}${gap}:u32){return ${name}+p.x+${chain};}`,
+        expected: struct + `fn ${fn}(p: Real, ${name}: u32) -> u32 {return ${name}+p.x+${n};}`,
+        legacy: struct + `fn ${fn}(p: Real, Real: u32) -> u32 {return Real+p.x+${n};}`,
+        run({ tgpu, d }) {
+          const T = d.struct({ x: d.u32 }).$name('Real');
+          return tgpu.resolve([tgpu.fn([T, d.u32], d.u32)(this.source).$name(fn).$uses(base)]);
+        },
+      };
+    }
     case 'struct local': {
       const shadow = pick('Pair', '型', 'Thing');
       const body = `{let ${shadow}=p.x;return ${shadow}+${chain};}`;
       return {
         category: 'struct local',
+        legacy: struct + `fn ${fn}(p: Real) -> u32 {let Real=p.x;return Real+${n};}`,
         source: `(p:${shadow})${body}`,
         expected: struct + `fn ${fn}(p: Real) -> u32 ${body.replace(chain, String(n))}`,
         run({ tgpu, d }) {
@@ -338,7 +370,11 @@ try {
     if (
       current.code !== test.expected ||
       rejected.has('current' + i + '.wgsl') ||
-      (test.category === 'control' && old.code !== current.code)
+      (test.category === 'control' && old.code !== current.code) ||
+      (old.code !== current.code &&
+        old.code !== undefined &&
+        !rejected.has('old' + i + '.wgsl') &&
+        old.code !== test.legacy)
     ) {
       verdict = 'investigate';
       if (++failures <= 8) console.error({ i, test, old, current });

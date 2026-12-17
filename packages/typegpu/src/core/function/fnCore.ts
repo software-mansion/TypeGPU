@@ -134,6 +134,7 @@ export function createFnCore(
 
         const {
           signature: providedArgs,
+          directives,
           body,
           used,
         } = resolveRaw(
@@ -197,6 +198,7 @@ export function createFnCore(
           header = `(${input})${output}`;
         }
 
+        if (directives) ctx.addRawDeclaration(directives, '', false);
         ctx.addDeclaration(`${attributes}fn ${id}${header}${body}`, id);
 
         return snip(id, returnType, /* origin */ 'runtime');
@@ -257,17 +259,15 @@ function checkAndReturnType(
   wgslType: string | undefined,
   jsType: unknown,
 ) {
-  const resolvedJsType = ctx.resolve(jsType).value.replace(/\s/g, '');
+  const resolvedJsType = ctx.resolve(jsType).value.replaceAll(' ', '');
 
   if (!wgslType) {
     return resolvedJsType;
   }
 
-  const resolvedWgslType = wgslType;
-
-  if (resolvedWgslType !== resolvedJsType) {
+  if (wgslType !== resolvedJsType) {
     throw new Error(
-      `Type mismatch between TGPU shell and WGSL code string: ${name}, JS type "${resolvedJsType}", WGSL type "${resolvedWgslType}".`,
+      `Type mismatch between TGPU shell and WGSL code string: ${name}, JS type "${resolvedJsType}", WGSL type "${wgslType}".`,
     );
   }
 

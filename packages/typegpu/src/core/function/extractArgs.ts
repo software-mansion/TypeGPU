@@ -1,8 +1,7 @@
 import { tokenize, type Token } from '../../wgsir/tokenize.ts';
 
 /** Read just the signature. A shell accepts untyped parameters and an optional return. */
-export function readHeader(tokens: Token[]) {
-  let i = 0;
+export function readHeader(tokens: Token[], i = 0) {
   const at = () => tokens[i]?.text;
   const attributes = () => {
     const attrs: Token[][] = [];

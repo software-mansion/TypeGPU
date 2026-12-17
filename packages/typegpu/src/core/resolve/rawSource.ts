@@ -34,7 +34,12 @@ function functionTokens(code: string, externals: ExternalMap) {
     let pos = 0;
     for (const token of tokenize(text)) {
       if (token.text === '{') inHeader = false;
-      if (inHeader && token.kind === 'ident' && tokens.at(-1)?.text !== '.') {
+      if (
+        inHeader &&
+        token.kind === 'ident' &&
+        tokens.at(-1)?.text !== '.' &&
+        tokens.at(-1)?.text !== '@'
+      ) {
         const value: Inline | undefined = Object.getOwnPropertyDescriptor(
           scope ?? externals,
           token.text,
@@ -62,7 +67,7 @@ function functionTokens(code: string, externals: ExternalMap) {
 
 function aliases(header: ReturnType<typeof readHeader>, shell: RawShell, explicit: ExternalMap) {
   const auto: ExternalMap = Object.create(null);
-  function bind(type: Token[], schema: unknown) {
+  function bind(type: RawToken[], schema: unknown) {
     let i = 0;
     while (type[i + 1]?.text === '<') {
       if (isWgslArray(schema) && type[i]?.text === 'array') {
@@ -76,8 +81,9 @@ function aliases(header: ReturnType<typeof readHeader>, shell: RawShell, explici
     const name = type[i]?.text;
     if (!name || type[i]?.kind !== 'ident' || type[i + 1]?.text === '.' || !isWgslStruct(schema))
       return;
+    const scope = type[i]?.scope ?? explicit;
     if (
-      (Object.hasOwn(explicit, name) && explicit[name] !== schema) ||
+      (Object.hasOwn(scope, name) && scope[name] !== schema) ||
       (name in auto && auto[name] !== schema)
     ) {
       throw new Error(
@@ -95,7 +101,11 @@ function aliases(header: ReturnType<typeof readHeader>, shell: RawShell, explici
 function directiveEnd(tokens: Token[], i: number): number {
   const kind = tokens[i++]?.text;
   const name = () => validateIdentifier(tokens[i++]?.text ?? '').success;
-  const take = (s: string) => tokens[i]?.text === s && ++i;
+  function take(s: string) {
+    if (tokens[i]?.text !== s) return false;
+    i++;
+    return true;
+  }
   if (kind === 'diagnostic') {
     if (
       !take('(') ||
@@ -112,7 +122,7 @@ function directiveEnd(tokens: Token[], i: number): number {
       if (!name()) return 0;
     } while (take(',') && tokens[i]?.text !== ';');
   } else return 0;
-  return take(';') || 0;
+  return take(';') ? i : 0;
 }
 
 export function rawSource(
@@ -126,15 +136,12 @@ export function rawSource(
   const { tokens, source }: { tokens: RawToken[]; source: string } = shell
     ? functionTokens(code, externals)
     : { tokens: [...tokenize(code)], source: code };
-  const signature = shell && readHeader(tokens);
-  const automatic: ExternalMap =
-    signature && shell ? aliases(signature, shell, externals) : Object.create(null);
   const declared = new Set<string>();
   const used = new Set<string>();
   const directives: string[] = [];
   let start = 0;
   let i = 0;
-  if (language === 'wgsl' && !shell) {
+  if (language === 'wgsl') {
     let end;
     while ((end = directiveEnd(tokens, i))) {
       i = end;
@@ -144,10 +151,19 @@ export function rawSource(
     }
   }
 
+  const signature = shell && readHeader(tokens, i);
+  const automatic: ExternalMap =
+    signature && shell ? aliases(signature, shell, externals) : Object.create(null);
+
   function reference(list: RawToken[], index: number, compact: boolean) {
     const first = list[index] as RawToken;
     const name = first.text;
-    const map = first.scope ?? (Object.hasOwn(automatic, name) ? automatic : externals);
+    const map =
+      first.scope && Object.hasOwn(first.scope, name)
+        ? first.scope
+        : Object.hasOwn(automatic, name)
+          ? automatic
+          : (first.scope ?? externals);
     if (
       !Object.hasOwn(map, name) ||
       (list[index + 1]?.text === '<' && builtins.has(name) && map === automatic)
@@ -171,6 +187,12 @@ export function rawSource(
   }
 
   function compact(list: RawToken[]): Parts {
+    if (
+      list[0]?.text === '@' &&
+      ['builtin', 'interpolate', 'diagnostic'].includes(list[1]?.text ?? '')
+    ) {
+      return list.map((t) => t.text);
+    }
     const parts: Parts = [];
     for (let j = 0; j < list.length; j++) {
       const t = list[j] as RawToken;
@@ -183,7 +205,7 @@ export function rawSource(
   }
 
   const header = signature && {
-    prefix: compact(tokens.slice(0, signature.begin)),
+    prefix: compact(tokens.slice(i, signature.begin)),
     args: signature.args.map((a) => ({
       identifier: a.identifier.text,
       attributes: a.attributes.map(compact),
@@ -202,6 +224,7 @@ export function rawSource(
   const parts: Parts = [];
   const scopes: Set<string>[] = [];
   let params = new Set(header?.args.map((a) => a.identifier));
+  const locals = new Set(params);
   let local: string | undefined;
   let struct = false;
   let parameterList = false;
@@ -225,6 +248,13 @@ export function rawSource(
     } else if (word === ';' && local) {
       scopes.at(-1)?.add(local);
       local = undefined;
+    } else if (
+      prev === '@' &&
+      ['builtin', 'interpolate', 'diagnostic'].includes(word) &&
+      next === '('
+    ) {
+      // The arguments of these attributes are enumerants, not expressions.
+      while (i < tokens.length && tokens[i]?.text !== ')') i++;
     } else if (token.kind === 'ident' && prev !== '.' && prev !== '@') {
       if (word === 'for') {
         scopes.push(new Set());
@@ -236,11 +266,17 @@ export function rawSource(
         const name = tokens[++i]?.text;
         if (!name) break;
         if (!scopes.length) declared.add(name);
-        else local = name; // the initializer can still read the outer binding
+        else {
+          locals.add(name);
+          local = name; // the initializer can still read the outer binding
+        }
         struct = word === 'struct';
         parameterList = word === 'fn';
       } else if ((struct || parameterList) && next === ':') {
-        if (parameterList) params.add(word);
+        if (parameterList) {
+          params.add(word);
+          locals.add(word);
+        }
       } else if (!scopes.some((scope) => scope.has(word))) {
         const ref = reference(tokens, i, false);
         if (!ref) {
@@ -260,5 +296,5 @@ export function rawSource(
       if (typeof part !== 'string' && declared.has(part.path[0] as string)) parts[j] = part.text;
     }
   }
-  return { language, header, parts, directives, declared, used, automatic };
+  return { language, header, parts, directives, declared, locals, used, automatic };
 }

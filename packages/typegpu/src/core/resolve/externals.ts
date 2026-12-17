@@ -40,6 +40,9 @@ export function mergeFunctionExternals(fnExternals: FnExternals): ExternalMap {
   return result;
 }
 
+/** Free names travel with memoized inline snippets, never with independent declarations. */
+export const snippetNames = new WeakMap<object, Set<string>>();
+
 export function resolveRaw(
   ctx: ResolutionCtx,
   code: string,
@@ -68,9 +71,11 @@ export function resolveRaw(
         if (isResolvable(value) || typeof value === 'string') {
           if (isNamable(value) && getName(value) === undefined)
             setName(value, path.slice(0, i + 1).join('_'));
-          const resolved = ctx.resolve(value).value;
-          if (value instanceof ResolvableString) raw.used.add(resolved);
-          result += resolved + text.slice(ends[i]);
+          const resolved = ctx.resolve(value);
+          if (value instanceof ResolvableString) raw.used.add(resolved.value);
+          const nested = snippetNames.get(resolved);
+          if (nested) for (const name of nested) raw.used.add(name);
+          result += resolved.value + text.slice(ends[i]);
           break;
         }
         if (typeof value !== 'object' || value === null || i === path.length - 1) {
@@ -89,19 +94,25 @@ export function resolveRaw(
 
   // Resolve discarded signature dependencies in source order before emitting the shell.
   const header = raw.header;
-  if (header) render(header.prefix);
   function typeOf(field: { attributes: Parts[]; type: Parts }) {
     for (const attr of field.attributes) render(attr);
-    return render(field.type);
+    return render(field.type).replaceAll(' ', '');
   }
-  const signature = header && {
-    args: header.args.map((arg) => ({ identifier: arg.identifier, type: typeOf(arg) })),
-    ret: header.ret && { type: typeOf(header.ret) },
-  };
-  return {
-    signature,
-    body: render(raw.parts),
-    used: raw.used,
-    directives: raw.directives.join(''),
-  };
+  if (raw.locals.size) ctx.pushBlockScope();
+  try {
+    for (const name of raw.locals) ctx.reserveIdentifier(name, 'block');
+    if (header) render(header.prefix);
+    const signature = header && {
+      args: header.args.map((arg) => ({ identifier: arg.identifier, type: typeOf(arg) })),
+      ret: header.ret && { type: typeOf(header.ret) },
+    };
+    return {
+      signature,
+      body: render(raw.parts),
+      used: raw.used,
+      directives: raw.directives.join(''),
+    };
+  } finally {
+    if (raw.locals.size) ctx.popBlockScope();
+  }
 }
