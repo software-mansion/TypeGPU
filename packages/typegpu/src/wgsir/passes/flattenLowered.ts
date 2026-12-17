@@ -25,8 +25,8 @@ export function flattenLowered(
   const copies = new Map<ir.RootNode, ir.RootNode>();
   for (const [copy, original] of origins) {
     copies.set(original, copy);
-    const name = state.nameOf(original);
-    if (name !== undefined) layer.setName(copy, name);
+    const name = state.names.get(original);
+    if (name !== undefined) layer.names.set(copy, name);
   }
   const priority = module.namePriority?.map((node) => copies.get(node) ?? node);
   const result = flattenWith(
@@ -36,7 +36,7 @@ export function flattenLowered(
   );
   for (const { node, name } of result.declarations) {
     const original = origins.get(node);
-    if (original) layer.setName(original, name ?? '');
+    if (original) layer.names.set(original, name ?? '');
   }
   layer.commit();
   return result;

@@ -341,7 +341,7 @@ class Discovery {
         this.order.push(decl);
         continue;
       }
-      if (scanned.has(top) || state.nameOf(top) !== undefined) {
+      if (scanned.has(top) || state.names.get(top) !== undefined) {
         if (active.has(top)) {
           throw new Error(`${describe(top)} depends on itself`);
         }
@@ -497,7 +497,7 @@ export function flattenWith(
   // name the linker returned).
   for (const decl of order) {
     for (const name of (scanned.get(decl) as Scanned).fixed) {
-      state.fix(name);
+      state.fixed.set(name, true);
     }
   }
 
@@ -506,18 +506,20 @@ export function flattenWith(
     : order;
   for (const decl of namingOrder) {
     if (!needsName(decl, scanned.get(decl) as Scanned)) {
-      state.setName(decl, '');
+      state.names.set(decl, '');
       continue;
     }
     const base = rules.base(hintOf(decl, module));
-    let i = state.getData(randomNames) ? 1 + Math.floor(Math.random() * 1e9) : state.counter(base);
+    let i = state.getData(randomNames)
+      ? 1 + Math.floor(Math.random() * 1e9)
+      : (state.counters.get(base) ?? 0);
     let name = i === 0 ? base : `${base}_${i}`;
-    while (rules.isReserved(name) || state.isFixed(name) || state.isTaken(name)) {
+    while (rules.isReserved(name) || state.fixed.has(name) || state.taken.has(name)) {
       name = `${base}_${++i}`;
     }
-    state.setCounter(base, i + 1);
-    state.take(name, decl);
-    state.setName(decl, name);
+    state.counters.set(base, i + 1);
+    state.taken.set(name, decl);
+    state.names.set(decl, name);
   }
 
   // Printing
@@ -537,7 +539,7 @@ export function flattenWith(
         return locals.names.get(decl) ?? locals.name(decl as ir.ValueDecl);
       }
       if (decl[0] === ir.structKind) inferredTypes?.delete(decl);
-      const name = state.nameOf(decl);
+      const name = state.names.get(decl);
       if (name === undefined) {
         throw new Error(`Internal error: ${describe(decl)} was printed but not discovered`);
       }
@@ -566,7 +568,7 @@ export function flattenWith(
     if (decl[0] === ir.fnKind || decl[0] === ir.rawDeclKind) {
       const avoid = new Set(info.fixed);
       for (const edge of info.edges) {
-        const name = state.nameOf(edge);
+        const name = state.names.get(edge);
         if (name) avoid.add(name);
       }
       locals = new Locals(rules, avoid);
@@ -574,11 +576,11 @@ export function flattenWith(
       locals = undefined;
     }
     const code = printer.declaration(decl, ctx);
-    const name = state.nameOf(decl);
+    const name = state.names.get(decl);
     // A generated name that raw text spells means that declaration (see the reservation above)
     const deps = info.edges;
     for (const fixed of info.fixed) {
-      const owner = state.ownerOf(fixed) as ir.RootNode | undefined;
+      const owner = state.taken.get(fixed) as ir.RootNode | undefined;
       if (owner && owner !== decl) {
         addOnce(deps, owner);
         if (owner[0] === ir.structKind) inferredTypes?.delete(owner);
@@ -607,7 +609,7 @@ export function flattenWith(
   const emit = (directive: ir.DirectiveNode) => {
     if (directive[0] === ir.enableKind) checkEnable(module.disabledExtensions, directive[1]);
     const text = printer.directive(directive);
-    if (state.hasDirective(text)) {
+    if (state.directives.has(text)) {
       return;
     }
     if (directive[0] === ir.diagnosticKind) {
@@ -615,7 +617,7 @@ export function flattenWith(
       for (const severity of severities) {
         if (
           severity !== directive[1] &&
-          state.hasDirective(printer.directive([ir.diagnosticKind, severity, directive[2]]))
+          state.directives.has(printer.directive([ir.diagnosticKind, severity, directive[2]]))
         ) {
           throw new Error(
             `The diagnostic rule '${directive[2]}' was already set to '${severity}', can't set it to '${directive[1]}'`,
@@ -623,7 +625,7 @@ export function flattenWith(
         }
       }
     }
-    state.addDirective(text);
+    state.directives.set(text, true);
     directives.push((comments.get(text) ?? '') + text);
   };
   const explicit = module.directives;
