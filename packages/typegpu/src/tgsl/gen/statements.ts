@@ -247,7 +247,7 @@ function calleeOf(g: Generator, initNode: tinyest.Expression): unknown {
  * `d.vec3f(v)`, `Struct(s)` and `std.copy(s)` of a reference can lower to that reference.
  */
 function isCopyCall(g: Generator, initNode: tinyest.Expression, node: ir.ExprNode): boolean {
-  if (originOf(g.ctx.fn, node) === 'runtime') {
+  if (isValueOrigin(originOf(g.ctx.fn, node)) && !isConstReference(node)) {
     return false;
   }
   const callee = calleeOf(g, initNode);
