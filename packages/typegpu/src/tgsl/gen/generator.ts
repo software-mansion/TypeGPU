@@ -20,7 +20,6 @@ import { callTyped } from '../../core/function/callArguments.ts';
 import { signatureFamilies } from '../../core/function/signatureFamilies.ts';
 import { callComptime, callSchema } from './schemaCalls.ts';
 import { publicSchema } from '../../std/reflection.ts';
-import { originOf } from './facts.ts';
 
 /**
  * The walk from a tinyest body to IR (decision 1): one typed walk that returns nodes. It never
@@ -254,10 +253,9 @@ export class Generator {
   #capture(value: ir.ExprNode, hint: string, written = false): ir.ExprNode {
     const type = value[1];
     if (isFixed(value)) return value;
-    if (typing.isPtr(type)) {
-      return isFixedPlace(value) ? value : this.hoist(value, hint);
+    if (typing.isPtr(type) ? !isFixedPlace(value) : !written && typing.isConstructible(type)) {
+      return this.hoist(value, hint);
     }
-    if (!written && typing.isConstructible(type)) return this.hoist(value, hint);
     if (isFixedPlace(value)) return value;
     // WGSL can't take the address of a vector component: keep the vector instead
     if (
@@ -270,7 +268,6 @@ export class Generator {
     }
     this.ctx.fn?.markWritten(value);
     const ptr = this.hoist([ir.unaryKind, typing.addressOf(value), '&', value], hint);
-    this.ctx.fn?.setOrigin(ptr, originOf(this.ctx.fn, value));
     return [ir.unaryKind, type, '*', ptr];
   }
 
@@ -400,22 +397,19 @@ export class Generator {
   }
 }
 
-/** A value no statement can change: a literal, a `let`, `const` or parameter, a texture or sampler */
+/** A value no statement can change: a literal, a `let`, `const`, parameter or override */
 function isFixed(node: ir.ExprNode): boolean {
   const kind = node[0];
-  const type = ir.kindOf(node[1]);
   return (
     kind === ir.literalKind ||
-    kind === ir.letKind ||
-    kind === ir.constKind ||
-    kind === ir.paramKind ||
-    kind === ir.globalConstKind ||
-    kind === ir.overrideKind ||
-    (type >= ir.texture1dKind && type <= ir.samplerComparison)
+    (ir.isValueDecl(node) && kind !== ir.varKind && kind !== ir.globalVarKind)
   );
 }
 
-/** A place, or a pointer to one, whose address no statement can change */
+/**
+ * A place, or a pointer to one (`&` or `*`, the only unary operators that give either), whose
+ * address no statement can change. A texture or sampler is a variable, so it is one.
+ */
 function isFixedPlace(node: ir.ExprNode): boolean {
   switch (node[0]) {
     case ir.memberKind:
@@ -424,7 +418,7 @@ function isFixedPlace(node: ir.ExprNode): boolean {
     case ir.indexKind:
       return isFixedPlace(node[2]) && isFixed(node[3]);
     case ir.unaryKind:
-      return (node[2] === '&' || node[2] === '*') && isFixedPlace(node[3]);
+      return isFixedPlace(node[3]);
   }
   return ir.isValueDecl(node);
 }
