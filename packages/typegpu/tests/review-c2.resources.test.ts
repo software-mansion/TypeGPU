@@ -56,7 +56,8 @@ it('R04 an immediate only inspected with std.typeOf does not conflict with the o
     d.u32,
   )(() => {
     'use gpu';
-    const T = std.typeOf(inspected.$);
+    // A schema can't be stored in a `const` (std/typeOf.test.ts), compare it instead
+    const inspectedIsF32 = std.typeOf(inspected.$) === d.f32;
     return used.$;
   });
   // `unstable_link([f])` declares only `used` and succeeds. The standalone resolve throws
@@ -73,7 +74,8 @@ it('R04 a fixed buffer only inspected with std.typeOf takes no automatic binding
     d.f32,
   )(() => {
     'use gpu';
-    const T = std.typeOf(inspected.$);
+    // A schema can't be stored in a `const` (std/typeOf.test.ts), compare it instead
+    const inspectedIsF32 = std.typeOf(inspected.$) === d.f32;
     return used.$;
   });
   const linked = unstable_link([f]);
