@@ -522,12 +522,7 @@ function validate(
       continue;
     }
     if (slot === undefined) {
-      if (
-        OPTIONAL.includes(code) ||
-        kind === ir.groupKind ||
-        kind === ir.bindingKind ||
-        (kind === ir.workgroupSizeKind && i > 0)
-      ) {
+      if (OPTIONAL.includes(code) || kind === ir.groupKind || kind === ir.bindingKind) {
         continue;
       }
       fail(slotPath, 'missing a required child');

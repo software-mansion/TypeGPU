@@ -140,7 +140,7 @@ const examples: Record<Kind, unknown> = {
   [ir.bindingKind]: [ir.bindingKind, 2],
   [ir.idKind]: [ir.idKind, 3],
   [ir.blendSrcKind]: [ir.blendSrcKind, 1],
-  [ir.workgroupSizeKind]: [ir.workgroupSizeKind, 8, capacity],
+  [ir.workgroupSizeKind]: [ir.workgroupSizeKind, 8, capacity, 1],
   [ir.diagnosticKind]: [ir.diagnosticKind, 'off', 'derivative_uniformity'],
   [ir.mustUse]: ir.mustUse,
   [ir.vertex]: ir.vertex,
@@ -311,6 +311,7 @@ describe('assertValidNode', () => {
     ['a callee that is not a function', [ir.callKind, ir.f32, x, []], /function/],
     ['a case clause without a selector', [ir.caseClauseKind, false, [], emptyBlock], /selector/],
     ['an align without a value', [ir.alignKind, undefined], /required/],
+    ['a workgroup size with one dimension', [ir.workgroupSizeKind, 64], /required/],
     ['a negative array count', [ir.arrayKind, ir.f32, -1], /non-negative/],
     ['an attribute in a statement list', [ir.blockKind, [ir.invariant]], /statement/],
     [
@@ -335,7 +336,7 @@ describe('assertValidModule', () => {
     'main',
     [],
     [ir.blockKind, [[ir.exprStmtKind, [ir.indexKind, boid, boids, zeroI]]]],
-    [ir.compute, [ir.workgroupSizeKind, 1]],
+    [ir.compute, [ir.workgroupSizeKind, 1, 1, 1]],
     [],
   ];
 
@@ -384,7 +385,7 @@ describe('forEachChild', () => {
     expect(visited).toStrictEqual([ir.f32, x]);
 
     visited.length = 0;
-    forEachChild([ir.workgroupSizeKind, 8, capacity], (child) => visited.push(child));
+    forEachChild([ir.workgroupSizeKind, 8, capacity, 1], (child) => visited.push(child));
     expect(visited).toStrictEqual([capacity]);
 
     visited.length = 0;

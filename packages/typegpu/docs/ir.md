@@ -93,7 +93,7 @@ Everything below was specified from the WGSL grammar (the grammar summary of the
 
 - Parentheses don't exist. The printer adds them from operator precedence.
 - Empty statements (`;`) don't exist.
-- A grammar production with two spellings of one thing gets one node. `enable f16, clip_distances;` is two `enableKind` nodes, `case 1, default:` is a case clause with `isDefault`, `var<storage>` always carries its access mode, and `default:` and `case default:` are the same clause.
+- A grammar production with two spellings of one thing gets one node. `enable f16, clip_distances;` is two `enableKind` nodes, `case 1, default:` is a case clause with `isDefault`, `var<storage>` always carries its access mode, `@workgroup_size(64)` is `[workgroupSizeKind, 64, 1, 1]`, and `default:` and `case default:` are the same clause.
 - Attributes on loop and switch bodies (`loop @diagnostic(...) {`) aren't representable. `@diagnostic` is the only attribute allowed there, and putting it on the statement instead covers the body too.
 - `@const` is only for declaring builtin functions, so user code never has it.
 

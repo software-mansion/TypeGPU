@@ -103,7 +103,8 @@ export const idKind = 520;
 export const blendSrcKind = 521;
 /**
  * `'@' 'workgroup_size' '(' expression (',' expression (',' expression)?)? ')'`. Each size is a
- * number or an override expression. e.g. [workgroupSizeKind, 64, 1, 1] or [workgroupSizeKind, 8, 8]
+ * number or an override expression. Sizes left out in WGSL are 1 here, so each size has one form.
+ * e.g. [workgroupSizeKind, 64, 1, 1] or [workgroupSizeKind, blockSize, blockSize, 1]
  */
 export const workgroupSizeKind = 522;
 /**
@@ -327,7 +328,7 @@ export const caseClauseKind = 1043;
 
 /**
  * `function_decl`: `attribute* 'fn' ident '(' param_list? ')' ('->' attribute* template_elaborated_ident)? compound_statement`
- * e.g. [fnKind, f32, 'add', [a, b], body, [], []], [fnKind, voidType, 'main', [], body, [compute, [workgroupSizeKind, 64]], []]
+ * e.g. [fnKind, f32, 'add', [a, b], body, [], []], [fnKind, voidType, 'main', [], body, [compute, [workgroupSizeKind, 64, 1, 1]], []]
  */
 export const fnKind = 1280; // TAG_DECL | 0 (and so on)
 /**
@@ -549,8 +550,8 @@ export type BindingAttributeNode = readonly [typeof bindingKind, index: Attribut
 export type WorkgroupSizeAttributeNode = readonly [
   typeof workgroupSizeKind,
   x: AttributeValue,
-  y?: AttributeValue,
-  z?: AttributeValue,
+  y: AttributeValue,
+  z: AttributeValue,
 ];
 
 export type DiagnosticSeverity = 'error' | 'warning' | 'info' | 'off';
@@ -886,7 +887,7 @@ export type FnDecl = readonly [
   nameHint: string | undefined,
   params: readonly ParamDecl[],
   body: BlockNode,
-  /** e.g. [compute, [workgroupSizeKind, 64]] */
+  /** e.g. [compute, [workgroupSizeKind, 64, 1, 1]] */
   attributes: readonly AttributeNode[],
   returnAttributes: readonly AttributeNode[],
 ];
