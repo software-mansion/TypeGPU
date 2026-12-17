@@ -533,7 +533,7 @@ export class WgslGenerator implements ShaderGenerator {
         return this.ctx.withResetIndentLevel(() => {
           const snippet = this.ctx.resolve(shellless);
           return snip(
-            stitch`${snippet.value}(${converted})`,
+            this.emitCall(snippet.value, [], converted),
             snippet.dataType,
             /* origin */ 'runtime',
           );
