@@ -482,6 +482,9 @@ function validate(
     fail(path, `not a node: ${String(value)}`);
   }
   if (typeof value === 'number') {
+    if (LAYOUT[value] !== '') {
+      fail(path, `kind ${value} is a tuple, not a bare number`);
+    }
     if (value === ir.rawSelf && !inRawDecl) {
       fail(path, 'rawSelf outside of a raw declaration');
     }
