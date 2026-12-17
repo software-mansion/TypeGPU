@@ -4,6 +4,7 @@ import { createFlattenState } from '../../src/wgsir/flatten/shared.ts';
 import { wgslTarget } from '../../src/wgsir/flatten/wgsl.ts';
 import { hasNaga, nagaAll } from './wgsir/naga.ts';
 import { randomModule } from './wgsir/random.ts';
+import { recordProblems } from './wgsir/records.ts';
 
 // The full run (10,000+ modules) is a script, see the flattener report. This keeps a sample in CI.
 const SEEDS = Array.from({ length: 200 }, (_, i) => i * 7919);
@@ -15,6 +16,13 @@ describe('random modules', () => {
       assertValidModule(module);
       const first = wgslTarget.flatten(module, createFlattenState()).code;
       expect(wgslTarget.flatten(randomModule(seed), createFlattenState()).code).toBe(first);
+    }
+  });
+
+  it('report what each declaration needs, also for nodes functions share', () => {
+    for (const seed of SEEDS) {
+      const result = wgslTarget.flatten(randomModule(seed), createFlattenState());
+      expect(recordProblems(result), `seed ${seed}`).toStrictEqual([]);
     }
   });
 
