@@ -491,7 +491,7 @@ export function member(g: Generator, node: tinyest.MemberAccess): Value {
 export function index(g: Generator, node: tinyest.IndexAccess): Value {
   let target: Value;
   let property: Value;
-  if (node[1][0] === NODE.arrayExpr) {
+  if (typeof node[1] !== 'boolean' && node[1][0] === NODE.arrayExpr) {
     // `[a, b][i]` with `i` known is the element itself: JavaScript never builds the array, so
     // references may be picked (`[x, y][0]` is `x`). The array is built after all when dropping
     // the other elements would drop side effects.

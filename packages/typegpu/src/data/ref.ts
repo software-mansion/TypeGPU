@@ -88,7 +88,7 @@ export const _ref = (() => {
       return value;
     }
 
-    const constant = constantRoot(value);
+    const constant = copied ? undefined : constantRoot(value);
     if (constant === 'global' || (constant === 'local' && !typing.isScalar(type))) {
       throw new WgslTypeError(
         `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a constant.
@@ -193,7 +193,6 @@ function isReference(node: ir.ExprNode): boolean {
   }
 }
 
-/** Whether `node` names a constant (`const`, a module-scope constant) or a part of one */
 /** Whether `node` is (a part of) an immutable declaration, a global or a local one */
 function constantRoot(node: ir.ExprNode): 'global' | 'local' | undefined {
   switch (node[0]) {
