@@ -192,10 +192,14 @@ export class Generator {
   }
 
   /** A nested hoist must also sequence any operands already evaluated by the parent. */
-  after<T>(previous: Value[] | Map<string, ir.ExprNode>, generate: () => T): T {
+  after<T, Args extends unknown[]>(
+    previous: Value[] | Map<string, ir.ExprNode>,
+    generate: (...args: Args) => T,
+    ...args: Args
+  ): T {
     const out = this.#out;
     const start = out?.length ?? 0;
-    const result = generate();
+    const result = generate(...args);
     if (out && out.length !== start) {
       const nested = out.splice(start);
       if (Array.isArray(previous)) {
@@ -221,7 +225,9 @@ export class Generator {
 
   ordered<T>(items: readonly T[], generate: (item: T, i: number) => Value): Value[] {
     const values: Value[] = [];
-    items.forEach((item, i) => values.push(this.after(values, () => generate(item, i))));
+    for (let i = 0; i < items.length; i++) {
+      values.push(this.after(values, generate, items[i] as T, i));
+    }
     return values;
   }
 
