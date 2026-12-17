@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tgpu, d } from 'typegpu';
+import { tgpu, d, unstable_linker } from 'typegpu';
 
 describe('tgpu.fn with raw string WGSL implementation', () => {
   it('is namable', () => {
@@ -619,17 +619,28 @@ describe('tgpu.fn with raw wgsl and missing types', () => {
     expect(tgpu.resolve([make], { names: 'random' })).toMatch(
       /^struct (Pair_\d+) \{\n {2}f: f32,\n\}\n\nfn make_\d+\(\) -> \1 \{return \1\(2\.0\);\}$/,
     );
-
-    // Another struct already took the name
-    const names = tgpu['~unstable'].namespace();
-    const Other = d.struct({ g: d.u32 }).$name('Pair');
-    tgpu.resolve([Other], { names });
-    expect(tgpu.resolve([make], { names })).toBe(`struct Pair_1 {
-  f: f32,
-}
-
-fn make() -> Pair_1 {return Pair_1(2.0);}`);
   });
+
+  // The header check compares the literal Pair with an internal linker token, even before a collision.
+  it.fails.each(['free', 'taken'])(
+    'links a compact header and constructor when the struct name is %s',
+    (name) => {
+      const linker = unstable_linker();
+      const Pair = d.struct({ f: d.f32 }).$name('Pair');
+      const make = tgpu.fn([], Pair)('()->Pair{return Pair(2.0);}');
+
+      if (name === 'taken') {
+        const Other = d.struct({ g: d.u32 }).$name('Pair');
+        linker.describe([Other]);
+      }
+      const { roots } = linker.describe([make]);
+      const { code } = linker.output(roots);
+      const expected = name === 'taken' ? 'Pair_1' : 'Pair';
+      expect(code).toContain(`struct ${expected} {`);
+      const signature = code.match(/-> (\w+)\s*\{\s*return (\w+)\(2\.0\);/);
+      expect(signature?.slice(1)).toEqual([expected, expected]);
+    },
+  );
 
   // The renamed shell fails the header check before the shared snippet is bound.
   it.fails('binds constructors in shared snippets separately for each raw function', () => {

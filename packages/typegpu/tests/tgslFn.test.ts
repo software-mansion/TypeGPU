@@ -1,7 +1,7 @@
 import { attest } from '@ark/attest';
 import { describe, expect } from 'vitest';
 import { builtin } from 'typegpu/data';
-import { tgpu, d, type TgpuFn, type TgpuSlot, std } from 'typegpu';
+import { tgpu, d, type TgpuFn, type TgpuSlot, std, unstable_linker } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
 describe('TGSL tgpu.fn function', () => {
@@ -1023,7 +1023,7 @@ describe('tgsl fn when using plugin', () => {
 
   // The cached specialization masks recursion until the stack overflows.
   it.fails('detects recursion in a specialization after another one was cached', () => {
-    const names = tgpu['~unstable'].namespace();
+    const linker = unstable_linker();
     const flag = tgpu.slot(false);
     const rec: TgpuFn<() => d.I32> = tgpu.fn(
       [],
@@ -1036,12 +1036,11 @@ describe('tgsl fn when using plugin', () => {
       return 1;
     });
 
-    expect(tgpu.resolve([rec], { names })).toContain('return 1i;');
-    expect(() => tgpu.resolve([rec], { names, config: (cfg) => cfg.with(flag, true) }))
-      .toThrow(`Resolution of the following tree failed:
-- <root>
-- fn:rec
-- fn:rec: Recursive function fn:rec detected. Recursion is not allowed on the GPU.`);
+    const { roots } = linker.describe([rec]);
+    expect(linker.output(roots).code).toContain('return 1i;');
+    expect(() => linker.describe([rec.with(flag, true)])).toThrow(
+      'Recursive function fn:rec detected. Recursion is not allowed on the GPU.',
+    );
   });
 
   function resolveSpecializations(first: 'baseFn' | 'step', second: 'baseFn' | 'step') {
