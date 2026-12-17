@@ -196,6 +196,17 @@ rule(
   'fn f(p:ptr<function,i32>,q:ptr<function,i32>){let x=q;}',
 );
 reject('fn f(p:i32){let x=&(*p);}', 'fn f(p:i32){let x=p;}');
+const storagePointers =
+  '@group(0) @binding(0) var<storage,read> data:array<u32>;' +
+  '@group(0) @binding(1) var<storage,read> other:array<u32>;' +
+  'fn f(){let p=&data;let q=&other;let n=arrayLength(';
+rule(
+  'pointer-roundtrip',
+  storagePointers + '&(*p));}',
+  storagePointers + 'p);}',
+  storagePointers + 'q);}',
+);
+reject(storagePointers + '&(*p));}', storagePointers.replace('read', 'read_write') + 'p);}');
 rule('private-zero', 'var<private> x:u32;', 'var<private> x=0u;', 'var<private> x=1u;');
 reject('var<private> x:i32;', 'var<private> x=0u;');
 reject('var<workgroup> x:u32;', 'var<workgroup> x=0u;');

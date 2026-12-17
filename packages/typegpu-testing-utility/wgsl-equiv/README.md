@@ -61,7 +61,7 @@ These rules assume well-formed WGSL. The independent parser also accepts test fr
 | `default-case` | Optional colon, default alone or as a selector, or its position within the same clause. Keep other selectors and clause order. See §9.4.2. |
 | `empty-statement` | Only empty declarations and standalone empty block statements. Preserve for-loop slots. See §§5, 9. |
 | `discarded-call` | A bound value-returning function without `@must_use`, with exactly the same arguments. No unknown calls, built-ins or arbitrary value statements. See §§9.2.3, 9.5, 12.12. |
-| `pointer-roundtrip` | `&(*p)` returns the same pointer for a bound identifier of known pointer type. Preserve the binding, address space and access mode. See §§8.14–8.15. |
+| `pointer-roundtrip` | `&(*p)` returns the same pointer for a bound identifier of known pointer type, including a let bound to the address of a storage buffer with explicit access. Preserve the binding, address space and access mode. See §§8.14–8.15. |
 | `private-zero` | A private i32 or u32 variable with no initializer has the corresponding typed zero value. Preserve signedness and all other address spaces. See §7.3. |
 | `unreachable` | Surplus named declarations on one side of an entry-point module. The matching graph follows all references from every retained declaration. Entry points, overrides and assertions must stay. No export manifest exists for a library, so every declaration is a root there. Every linker record is public. See §§5, 13. |
 
