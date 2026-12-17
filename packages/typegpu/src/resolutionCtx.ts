@@ -527,7 +527,7 @@ export function resolveModule(
     ...options,
     languageKey: target.languageKey,
   });
-  const flattened = target.flatten(module, createFlattenState());
+  const flattened = target.flatten(module, createFlattenState(options.names));
   const format = (code: string) => (options.minify ? minify(code) : code);
   return {
     ...resources,
