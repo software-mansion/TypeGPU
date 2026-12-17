@@ -34,20 +34,28 @@ describe('confetti example', () => {
 
       @group(0) @binding(3) var<uniform> deltaTime: f32;
 
-      fn wrappedCallback(index: u32, _arg_1: u32, _arg_2: u32) {
-        let phase = ((time / 300f) + particleDataBuffer[index].seed);
-        particleDataBuffer[index].position += (((particleDataBuffer[index].velocity * deltaTime) / 20f) + vec2f((sin(phase) / 600f), (cos(phase) / 500f)));
+      fn wrappedCallback(index: u32, item: u32, item_1: u32) {
+        let phase = time / 300f + particleDataBuffer[index].seed;
+        particleDataBuffer[index].position += particleDataBuffer[index].velocity * deltaTime / 20f + vec2f(sin(phase) / 600f, cos(phase) / 500f);
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
         wrappedCallback(id.x, id.y, id.z);
       }
 
+      struct FragmentIn {
+        @location(0) color: vec4f,
+      }
+
+      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
+        return input.color;
+      }
+
       fn rotate(v: vec2f, angle: f32) -> vec2f {
-        return vec2f(((v.x * cos(angle)) - (v.y * sin(angle))), ((v.x * sin(angle)) + (v.y * cos(angle))));
+        return vec2f(v.x * cos(angle) - v.y * sin(angle), v.x * sin(angle) + v.y * cos(angle));
       }
 
       @group(0) @binding(0) var<uniform> aspectRatio: f32;
@@ -59,32 +67,23 @@ describe('confetti example', () => {
 
       struct VertexIn {
         @location(0) tilt: f32,
-        @builtin(vertex_index) vertexIndex: u32,
         @location(1) angle: f32,
-        @location(2) center: vec2f,
-        @location(3) color: vec4f,
+        @location(2) color: vec4f,
+        @location(3) center: vec2f,
+        @builtin(vertex_index) vertexIndex: u32,
       }
 
-      @vertex fn vertex(_arg_0: VertexIn) -> VertexOut {
-        let width = (_arg_0.tilt / 350f);
-        let height = (width / 2f);
+      @vertex fn vertex(input: VertexIn) -> VertexOut {
+        let width = input.tilt / 350f;
+        let height = width / 2f;
         let local = array<vec2f, 4>(vec2f(), vec2f(width, 0f), vec2f(0f, height), vec2f(width, height));
-        var pos = (rotate(local[_arg_0.vertexIndex], _arg_0.angle) + _arg_0.center);
-        if ((aspectRatio < 1f)) {
+        var pos = rotate(local[input.vertexIndex], input.angle) + input.center;
+        if (aspectRatio < 1f) {
           pos.x /= aspectRatio;
-        }
-        else {
+        } else {
           pos.y *= aspectRatio;
         }
-        return VertexOut(vec4f(pos, 0f, 1f), _arg_0.color);
-      }
-
-      struct FragmentIn {
-        @location(0) color: vec4f,
-      }
-
-      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
-        return _arg_0.color;
+        return VertexOut(vec4f(pos, 0f, 1f), input.color);
       }"
     `);
   });

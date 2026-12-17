@@ -111,7 +111,7 @@ describe('boids example', () => {
         self_1.velocity = clamp(length(self_1.velocity), 0f, 0.01f) * normalize(self_1.velocity);
         self_1.position += self_1.velocity;
         const domain = 2.06;
-        self_1.position = (fract(self_1.position / domain + 0.5f) - 0.5f) * domain;
+        self_1.position = (fract(self_1.position / f32(domain) + 0.5f) - 0.5f) * f32(domain);
         nextTrianglePos[index] = self_1;
       }
 

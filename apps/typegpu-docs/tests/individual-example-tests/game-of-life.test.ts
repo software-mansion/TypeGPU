@@ -152,7 +152,7 @@ describe('game of life example', () => {
         const minimapSize = 0.2;
         let inMinimap = (*zoom).enabled == 1u && input.uv.x >= minimapMin.x && input.uv.x <= minimapMax.x && input.uv.y >= minimapMin.y && input.uv.y <= minimapMax.y;
         if (inMinimap) {
-          let localUv = (input.uv - minimapMin) / minimapSize;
+          let localUv = (input.uv - minimapMin) / f32(minimapSize);
           let edgeDist = sdRoundedBox2d(localUv - 0.5f, vec2f(0.5), 0.02f);
           if (edgeDist > -0.02f) {
             let alpha = 1f - smoothstep(0f, 0.02f, edgeDist);
@@ -161,9 +161,9 @@ describe('game of life example', () => {
           let viewSize = 1f / (*zoom).level;
           let dist = sdRoundedBox2d(localUv - clampedCenter, vec2f(viewSize / 2f), 0.01f);
           const borderWidth = 0.015;
-          if (dist > -borderWidth && dist < borderWidth) {
+          if (dist > -borderWidth && dist < f32(borderWidth)) {
             let borderColor = mix(vec4f(0.7689999938011169, 0.3919999897480011, 1, 1), vec4f(0.11400000005960464, 0.44699999690055847, 0.9409999847412109, 1), localUv.x);
-            let a = 1f - smoothstep(0f, borderWidth, abs(dist));
+            let a = 1f - smoothstep(0f, f32(borderWidth), abs(dist));
             return vec4f(borderColor.x, borderColor.y, borderColor.z, a);
           }
           let value = sampleRegular(localUv, gs);

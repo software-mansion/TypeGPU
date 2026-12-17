@@ -163,9 +163,9 @@ describe('react/spinning-triangle example', () => {
               let b2 = -0.0041960863f * ldt2 - 0.7034186147f * mdt2 + 1.707614701f * sdt2;
               let u_b = b1 / (b1 * b1 - 0.5f * b_1 * b2);
               var t_b = -b_1 * u_b;
-              t_r = select(FLT_MAX, t_r, u_r >= 0f);
-              t_g = select(FLT_MAX, t_g, u_g >= 0f);
-              t_b = select(FLT_MAX, t_b, u_b >= 0f);
+              t_r = select(f32(FLT_MAX), t_r, u_r >= 0f);
+              t_g = select(f32(FLT_MAX), t_g, u_g >= 0f);
+              t_b = select(f32(FLT_MAX), t_b, u_b >= 0f);
               t += min(t_r, min(t_g, t_b));
             }
           }
@@ -177,7 +177,7 @@ describe('react/spinning-triangle example', () => {
         const alpha = 0.20000000298023224f;
         let L = lab.x;
         const eps = 1e-5;
-        let C = max(eps, length(lab.yz));
+        let C = max(f32(eps), length(lab.yz));
         let a_ = lab.y / C;
         let b_ = lab.z / C;
         let Ld = L - 0.5f;

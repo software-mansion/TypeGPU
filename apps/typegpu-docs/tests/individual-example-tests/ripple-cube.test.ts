@@ -377,7 +377,7 @@ describe('ripple-cube example', () => {
 
       fn wrappedCallback(x: u32, y: u32, z: u32) {
         const cellSize = 0.0047169811320754715;
-        let p = (vec3f(f32(x), f32(y), f32(z)) + 0.5f) * cellSize;
+        let p = (vec3f(f32(x), f32(y), f32(z)) + 0.5f) * f32(cellSize);
         let r = timeUniform * 0.15f;
         let iterCount = select(5i, 11i, extendedRippleUniform == 1u);
         var shellD = 1e+10f;
@@ -500,7 +500,7 @@ describe('ripple-cube example', () => {
       fn getNormal(p: vec3f) -> vec3f {
         const e = 1e-3;
         let dist = sceneSDF(p);
-        return normalize(vec3f(sceneSDF(p + vec3f(e, 0f, 0f)) - dist, sceneSDF(p + vec3f(0f, e, 0f)) - dist, sceneSDF(p + vec3f(0f, 0f, e)) - dist));
+        return normalize(vec3f(sceneSDF(p + vec3f(f32(e), 0f, 0f)) - dist, sceneSDF(p + vec3f(0f, f32(e), 0f)) - dist, sceneSDF(p + vec3f(0f, 0f, f32(e))) - dist));
       }
 
       struct Material {
