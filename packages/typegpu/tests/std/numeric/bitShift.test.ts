@@ -14,7 +14,7 @@ describe('bit shift', () => {
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() -> i32 {
         const x = 256i;
-        return ((x << 4u) | (x >> 4u));
+        return (x << 4u) | (x >> 4u);
       }"
     `);
   });
@@ -31,7 +31,7 @@ describe('bit shift', () => {
       "fn f() -> i32 {
         const shift = 4f;
         const x = 256i;
-        return ((x << u32(shift)) | (x >> u32(shift)));
+        return (x << u32(shift)) | (x >> u32(shift));
       }"
     `);
   });
@@ -47,9 +47,7 @@ describe('bit shift', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:f
-      - fn*:f(): Expression: x << 4
-      Left-hand side of '<<' must be an integer or vector of integers.
-      Got f32.]
+      - fn*:f(): Expression 'x << 4' is invalid: expected an integer.]
     `);
   });
 
@@ -66,9 +64,7 @@ describe('bit shift', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:f
-      - fn*:f(): Expression: x >> shift
-      Left-hand side of '>>' must be an integer or vector of integers.
-      Got vec3f.]
+      - fn*:f(): Expression 'x >> shift' is invalid: expected an integer.]
     `);
   });
 
@@ -85,7 +81,7 @@ describe('bit shift', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:f
-      - fn*:f(): Cannot convert 'shift' of type 'vec2u' to any of the target types: [vec3u]]
+      - fn*:f(): Expression 'x << shift' is invalid: expected an unsigned shift amount of the same shape.]
     `);
   });
 });
@@ -103,7 +99,7 @@ describe('bit shifts << and <<=', () => {
       "fn f() -> i32 {
         const x = 256i;
         const y = 256u;
-        return ((x << 4u) | i32((y << 4u)));
+        return (x << 4u) | i32(y << 4u);
       }"
     `);
   });
@@ -125,8 +121,8 @@ describe('bit shifts << and <<=', () => {
         let shift = vec3u(4);
         let x = vec3i(256);
         let y = vec3u(256);
-        let _z = (x << shift);
-        let _w = (y << shift);
+        let _z = x << shift;
+        let _w = y << shift;
       }"
     `);
   });
@@ -157,7 +153,7 @@ describe('bit shift >> and >>=', () => {
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() -> i32 {
         const x = 256i;
-        return (x >> 4u);
+        return x >> 4u;
       }"
     `);
   });
@@ -173,7 +169,7 @@ describe('bit shift >> and >>=', () => {
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() -> u32 {
         const x = 256u;
-        return (x >> 4u);
+        return x >> 4u;
       }"
     `);
 
@@ -202,7 +198,7 @@ describe('bit shift >> and >>=', () => {
       "fn f() {
         let shift = vec3u(4);
         let x = vec3i(256);
-        let _z = (x >> shift);
+        let _z = x >> shift;
       }"
     `);
   });
@@ -222,7 +218,7 @@ describe('bit shift >> and >>=', () => {
       "fn f() {
         let shift = vec3u(4);
         let x = vec3u(256);
-        let _z = (x >> shift);
+        let _z = x >> shift;
       }"
     `);
 
@@ -264,7 +260,7 @@ describe('bit shift >>> and >>>=', () => {
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() -> u32 {
         const x = 256u;
-        return (x >> 4u);
+        return x >> 4u;
       }"
     `);
   });
@@ -282,7 +278,6 @@ describe('bit shift >>> and >>>=', () => {
       - fn*:f
       - fn*:f(): Expression: x >>> 4
       Left-hand side of '>>>' must be an unsigned integer or vector of unsigned integers.
-      Got i32.
       Use >> instead.]
     `);
   });
@@ -300,7 +295,7 @@ describe('bit shift >>> and >>>=', () => {
       "fn f() {
         let shift = vec3u(4);
         let x = vec3u(256);
-        let _z = (x >> shift);
+        let _z = x >> shift;
       }"
     `);
   });
@@ -320,7 +315,6 @@ describe('bit shift >>> and >>>=', () => {
       - fn*:f
       - fn*:f(): Expression: x >>> shift
       Left-hand side of '>>>' must be an unsigned integer or vector of unsigned integers.
-      Got vec3i.
       Use >> instead.]
     `);
   });
@@ -376,7 +370,7 @@ describe('std.bitShift', () => {
       - <root>
       - fn*:f1
       - fn*:f1()
-      - fn:bitShiftLeft: Unsupported data types: i32. Supported types are: vec2i, vec3i, vec4i, vec2u, vec3u, vec4u.]
+      - fn:bitShiftLeft: expected an integer vector]
     `);
 
     const f2 = () => {
@@ -390,7 +384,7 @@ describe('std.bitShift', () => {
       - <root>
       - fn*:f2
       - fn*:f2()
-      - fn:bitShiftRight: Unsupported data types: i32. Supported types are: vec2i, vec3i, vec4i, vec2u, vec3u, vec4u.]
+      - fn:bitShiftRight: expected an integer vector]
     `);
   });
 
@@ -409,8 +403,8 @@ describe('std.bitShift', () => {
         let shift = vec3u(4);
         let x = vec3i(256);
         let y = vec3u(256);
-        let _z = (x << shift);
-        let _w = (y >> shift);
+        let _z = x << shift;
+        let _w = y >> shift;
       }"
     `);
   });
@@ -430,8 +424,8 @@ describe('std.bitShift', () => {
         let shift = vec3u(4);
         let x = vec3i(256);
         let y = vec3u(256);
-        let _z = (x << shift);
-        let _w = (y >> shift);
+        let _z = x << shift;
+        let _w = y >> shift;
       }"
     `);
   });
@@ -447,8 +441,8 @@ describe('std.bitShift', () => {
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() {
         let x = vec3i(256);
-        let _z = (x << vec3u(4u));
-        let _w = (x >> vec3u(4u));
+        let _z = x << vec3u(4u);
+        let _w = x >> vec3u(4u);
       }"
     `);
   });
@@ -489,7 +483,8 @@ describe('std.bitShift', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:f1
-      - fn*:f1(): Unsupported data types: vec2u. Supported types are: u32, vec3u.]
+      - fn*:f1()
+      - fn:undefined: expected u32 or an unsigned vector]
     `);
 
     const f2 = () => {
@@ -504,7 +499,8 @@ describe('std.bitShift', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:f2
-      - fn*:f2(): Unsupported data types: vec2u. Supported types are: u32, vec3u.]
+      - fn*:f2()
+      - fn:undefined: expected u32 or an unsigned vector]
     `);
   });
 

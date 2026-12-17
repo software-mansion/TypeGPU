@@ -1,3 +1,4 @@
+import { copyOf } from '../../tgsl/gen/construct.ts';
 import { typeName } from '../../tgsl/gen/typeName.ts';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
@@ -109,7 +110,14 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     typeof result === 'object' && result[0] === ir.intrinsicTypeKind
       ? result
       : typing.concretize(result);
-  if (callee.lower === ir.constructKind) return [ir.constructKind, returnType, converted];
+  if (callee.lower === ir.constructKind) {
+    const first = converted[0];
+    // A copy of the same type needs no WGSL conversion. The binding owns the copy.
+    if (converted.length === 1 && first && first[1] === returnType) {
+      return typing.isScalar(returnType) ? first : copyOf(ctx, first);
+    }
+    return [ir.constructKind, returnType, converted];
+  }
   return typeof callee.lower === 'string'
     ? [ir.builtinCallKind, returnType, callee.lower, converted]
     : callee.lower(ctx, converted, returnType);

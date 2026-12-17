@@ -79,7 +79,7 @@ describe('mix', () => {
       }
 
       fn main() -> vec3f {
-        return (lerp(vec3f(1), vec3f(2), 0.5f) * blend(0f, 1f, 0.5f));
+        return lerp(vec3f(1), vec3f(2), 0.5f) * blend(0f, 1f, 0.5f);
       }"
     `);
   });
