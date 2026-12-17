@@ -99,3 +99,12 @@ it('accepts a buffer parameter only when the backing memory is large enough', ({
   expect(tgpu.resolve([fit])).toContain('smaller(&packet)');
   expect(() => tgpu.resolve([overflow])).toThrow(/buffer<64>.*buffer<128>/);
 });
+
+it('casts numeric operands before comparing and shifting', () => {
+  const compare = tgpu.fn([d.i32, d.f32], d.bool)((a, b) => a < b);
+  const shift = tgpu.fn([d.i32, d.f32], d.i32)((a, b) => a << b);
+  const splat = tgpu.fn([d.vec3i, d.f32], d.vec3i)((a, b) => std.bitShiftRight(a, b));
+  expect(tgpu.resolve([compare])).toContain('return f32(a) < b;');
+  expect(tgpu.resolve([shift])).toContain('return a << u32(b);');
+  expect(tgpu.resolve([splat])).toContain('return a >> vec3u(u32(b));');
+});
