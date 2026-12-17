@@ -838,50 +838,9 @@ export interface ExperimentalTgpuRoot extends TgpuRoot {
   readonly minify: boolean;
   readonly shaderGeneratorClass?: ShaderGeneratorClass | undefined;
 
-  /** @deprecated Use `root.createTexture` instead. */
-  createTexture<
-    TWidth extends number,
-    THeight extends number,
-    TDepth extends number,
-    TSize extends
-      | readonly [TWidth]
-      | readonly [TWidth, THeight]
-      | readonly [TWidth, THeight, TDepth],
-    TFormat extends GPUTextureFormat,
-    TMipLevelCount extends number,
-    TSampleCount extends number,
-    TViewFormats extends GPUTextureFormat[],
-    TDimension extends GPUTextureDimension,
-  >(
-    props: CreateTextureOptions<
-      TSize,
-      TFormat,
-      TMipLevelCount,
-      TSampleCount,
-      TViewFormats,
-      TDimension
-    >,
-  ): TgpuTexture<
-    CreateTextureResult<TSize, TFormat, TMipLevelCount, TSampleCount, TViewFormats, TDimension>
-  >;
-
   /** @deprecated This feature is now stable, use {@link TgpuRoot.createCommandEncoder | root.createCommandEncoder}. */
   createCommandEncoder(descriptor?: GPUCommandEncoderDescriptor): TgpuCommandEncoder;
 
   /** @deprecated This feature is now stable, use {@link TgpuRoot.createRenderBundleEncoder | root.createRenderBundleEncoder}. */
   createRenderBundleEncoder(descriptor: GPURenderBundleEncoderDescriptor): TgpuRenderBundleEncoder;
-
-  /** @deprecated Use `root.createSampler` instead. */
-  createSampler(props: WgslSamplerProps): TgpuFixedSampler;
-
-  /** @deprecated Use `root.createComparisonSampler` instead. */
-  createComparisonSampler(props: WgslComparisonSamplerProps): TgpuFixedComparisonSampler;
-
-  /** @deprecated This feature is now stable, use `root.createGuardedComputePipeline`. */
-  createGuardedComputePipeline<TArgs extends number[]>(
-    callback: (...args: TArgs) => void,
-  ): TgpuGuardedComputePipeline<TArgs>;
-
-  /** @deprecated This feature is now stable, use `root.pipe`. */
-  pipe(transform: (cfg: Configurable) => Configurable): WithBinding;
 }
