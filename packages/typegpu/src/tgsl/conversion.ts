@@ -266,10 +266,10 @@ function findBestType(
 }
 
 export function getBestConversion(
-  types: BaseData[],
+  types: (BaseData | UnknownData)[],
   targetTypes?: BaseData[],
 ): ConversionResult | undefined {
-  if (types.length === 0) return undefined;
+  if (types.length === 0 || !types.every((type) => type !== UnknownData)) return undefined;
 
   const uniqueTargetTypes = [...new Set((targetTypes || types).map(undecorate))];
 
@@ -374,11 +374,7 @@ export function unify<T extends (BaseData | UnknownData)[] | []>(
   inTypes: T,
   restrictTo?: BaseData[],
 ): { [K in keyof T]: BaseData } | undefined {
-  if (inTypes.some((type) => type === UnknownData)) {
-    return undefined;
-  }
-
-  const conversion = getBestConversion(inTypes as BaseData[], restrictTo);
+  const conversion = getBestConversion(inTypes, restrictTo);
   if (!conversion) {
     return undefined;
   }
@@ -433,10 +429,6 @@ export function convertToCommonType<T extends Snippet[]>(
 ): T | undefined {
   const types = values.map((value) => value.dataType);
 
-  if (types.some((type) => type === UnknownData)) {
-    return undefined;
-  }
-
   // Calling convertToCommonType with an empty restrictTo array
   // prevents any conversions from being made. If you intend to allow
   // all conversions, pass undefined instead. If this was intended call
@@ -446,11 +438,23 @@ export function convertToCommonType<T extends Snippet[]>(
     "Internal error, expected 'restrictTo' to not be an empty array.",
   );
 
-  const conversion = getBestConversion(types as BaseData[], restrictTo);
+  const conversion = getBestConversion(types, restrictTo);
   if (!conversion) {
     return undefined;
   }
 
+  return applyConversion(ctx, values, conversion, verbose);
+}
+
+/**
+ * Apply a previously inferred conversion, including any warnings it produces.
+ */
+export function applyConversion<T extends Snippet[]>(
+  ctx: ResolutionCtx,
+  values: T,
+  conversion: ConversionResult,
+  verbose = true,
+): T {
   if (DEV && verbose && conversion.hasImplicitConversions) {
     logger.warn(
       'implicit-conversion',

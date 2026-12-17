@@ -104,18 +104,45 @@ export function coerceToSnippet(value: unknown): Snippet {
 }
 
 /**
- * Intermediate representation for WGSL array expressions.
+ * Intermediate representation for array expressions.
  * Defers resolution. Stores array elements as snippets so the
  * generator can access them when needed.
  */
 export class ArrayExpression implements SelfResolvable, WithComptimeValue {
   readonly [$internal] = true;
-  readonly type: WgslArray<AnyWgslData>;
+  /**
+   * `undefined` when the elements have no common WGSL type. Such an array
+   * cannot be expressed in WGSL, but can still be used at comptime.
+   */
+  readonly type: WgslArray<AnyWgslData> | undefined;
+  /**
+   * Elements before any implicit conversion to a common WGSL type.
+   */
   readonly elements: Snippet[];
+  #wgslElements: Snippet[] | (() => Snippet[]);
 
-  constructor(type: WgslArray<AnyWgslData>, elements: Snippet[]) {
+  /**
+   * @param convert converts `elements` to the element type. Called at most once,
+   *   and only if the array ends up being used in WGSL. Omit if no conversion is needed.
+   */
+  constructor(
+    type: WgslArray<AnyWgslData> | undefined,
+    elements: Snippet[],
+    convert?: () => Snippet[],
+  ) {
     this.type = type;
     this.elements = elements;
+    this.#wgslElements = convert ?? elements;
+  }
+
+  /**
+   * The elements converted to the element type.
+   */
+  get wgslElements(): Snippet[] {
+    if (typeof this.#wgslElements === 'function') {
+      this.#wgslElements = this.#wgslElements();
+    }
+    return this.#wgslElements;
   }
 
   toString(): string {
@@ -136,7 +163,13 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
   }
 
   [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    for (const elem of this.elements) {
+    if (!this.type) {
+      throw new WgslTypeError(
+        `Values '[${this.elements.map(stringifySnippet).join(', ')}]' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema`,
+      );
+    }
+
+    for (const elem of this.wgslElements) {
       // We check if there are no references among the elements
       if (isStoredInMemory(elem) && !isNaturallyEphemeral(elem.dataType)) {
         const snippetStr = stringifySnippet(elem);
@@ -147,8 +180,18 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
       }
     }
 
-    return ctx.gen.typeInstantiation(this.type, this.elements);
+    return ctx.gen.typeInstantiation(this.type, this.wgslElements);
   }
+}
+
+/**
+ * Explain why a value has no WGSL type when a shader needs one.
+ */
+export function missingTypeReason(value: unknown): string | undefined {
+  if (value instanceof ArrayExpression && !value.type) {
+    return 'its elements cannot be automatically converted to a common type';
+  }
+  return undefined;
 }
 
 export class TemplateLiteralExpression implements WithComptimeValue {

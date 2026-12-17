@@ -51,6 +51,45 @@ describe('convertToCommonType', () => {
     consoleSpy.mockRestore();
   });
 
+  it('keeps array literal elements as written when indexing with a known index', () => {
+    using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    function main() {
+      'use gpu';
+      const first = [-1, d.u32(4)][0];
+      // The elements don't even need a common type.
+      const vector = [d.vec2f(1, 2), d.u32(3)][0];
+      const second = [d.vec2f(1, 2), d.u32(3)][1];
+    }
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn main() {
+        const first = -1;
+        let vector = vec2f(1, 2);
+        const second = 3u;
+      }"
+    `);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('converts array literals when stored or indexed at runtime', () => {
+    using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const main = tgpu.fn([d.u32])((index) => {
+      'use gpu';
+      const arr = [-1, d.u32(4)];
+      const item = [-1, d.u32(4)][index];
+    });
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn main(index: u32) {
+        let arr = array<u32, 2>(4294967295u, 4u);
+        let item = array<u32, 2>(4294967295u, 4u)[index];
+      }"
+    `);
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
   it('performs pointer dereferencing', () => {
     function fn(a: d.ref<number>) {
       'use gpu';
@@ -76,7 +115,10 @@ describe('convertToCommonType', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:fn
-      - fn*:fn(): Values '[d.vec2f(1), d.f32(2)]' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema]
+      - fn*:fn(): 'const t = [d.vec2f(1), d.f32(2)]' is invalid, cannot determine WGSL type of '[d.vec2f(1), d.f32(2)]', because its elements cannot be automatically converted to a common type
+      -----
+      - Try using or defining a schema that matches your desired value the most, and wrap the value with it: 'const t = Schema([d.vec2f(1), d.f32(2)])'
+      -----]
     `);
   });
 
@@ -91,7 +133,10 @@ describe('convertToCommonType', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:fn
-      - fn*:fn(): Values '["unknownData", d.f32(2)]' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema]
+      - fn*:fn(): 'const t = ["unknownData", d.f32(2)]' is invalid, cannot determine WGSL type of '["unknownData", d.f32(2)]', because its elements cannot be automatically converted to a common type
+      -----
+      - Try using or defining a schema that matches your desired value the most, and wrap the value with it: 'const t = Schema(["unknownData", d.f32(2)])'
+      -----]
     `);
   });
 

@@ -1,4 +1,4 @@
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import { it } from 'typegpu-testing-utility';
 import { tgpu, std, d } from 'typegpu';
 
@@ -61,6 +61,32 @@ describe('tgpu.unroll', () => {
         return res;
       }"
     `);
+  });
+
+  it('preserves the original elements when unrolling an array literal', () => {
+    using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    function main() {
+      'use gpu';
+      for (const element of tgpu.unroll([-1, d.u32(4)])) {
+        const item = element;
+      }
+    }
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn main() {
+        // unrolled iteration #0
+        {
+          const item = -1;
+        }
+        // unrolled iteration #1
+        {
+          const item = 4u;
+        }
+        // ---
+      }"
+    `);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('unrolls correctly when loop variable is overriding', () => {

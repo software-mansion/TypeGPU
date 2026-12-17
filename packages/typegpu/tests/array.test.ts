@@ -480,7 +480,7 @@ describe('array', () => {
       "fn foo() {
         const i = 2;
         let a = i;
-        const b = 2i;
+        const b = 2;
       }"
     `);
   });
