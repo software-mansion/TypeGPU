@@ -1,10 +1,7 @@
 <div align="center">
 
-<picture>
-<source media="(prefers-color-scheme: dark)" srcset="https://typegpu.com/typegpu-logo-dark.svg" />
-<source media="(prefers-color-scheme: light)" srcset="https://typegpu.com/typegpu-logo-light.svg" />
-<img alt="TypeGPU" src="https://typegpu.com/typegpu-logo-light.svg" />
-</picture>
+![TypeGPU](apps/typegpu-docs/public/typegpu-logo-light.svg#gh-light-mode-only)
+![TypeGPU](apps/typegpu-docs/public/typegpu-logo-dark.svg#gh-dark-mode-only)
 
 [Website](https://docs.swmansion.com/TypeGPU) —
 [Documentation](https://docs.swmansion.com/TypeGPU/getting-started)
