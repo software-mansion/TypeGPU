@@ -598,3 +598,20 @@ Merged (`reports/fix-d-numbers.md`, GPT). Until the places task lands, the branc
 - 14 tests, Naga accepts the 10 modules they print. Corpus gate exit 0, no new ledger row. Against the head before the fix only three shader bodies change, all three from rejected to valid. +134 and +175 B brotli on the resolve path, inside the budget of 300.
 
 The rule for the typed-call choke point, fourth version: **print a conversion only where WGSL's own rules on the printed operands would choose another overload, would fail, or would be asked to convert a value that does not fit.** The third clause is the one F5 did not have.
+
+## Resolve time was lost in the fix wave, and nobody looked
+
+While the last fix task ran I built the benchmark workloads for the current head, to have the tooling ready for the final numbers. Four builds interleaved in one Node process, twice, same picture:
+
+| Build | Particles | Procedural, 255 functions | Allocated per procedural resolve |
+| --- | --- | --- | --- |
+| String generator | 0.287 ms | 11.28 ms | 26.4 MB |
+| First run | 0.172 ms (−39%) | 6.82 ms (−39%) | 15.4 MB |
+| Second run after the port, before the fixes | 0.193 ms (−32%) | 6.27 ms (−44%) | 15.8 MB |
+| Second run today (`e8c1bee0d`) | 0.257 ms (−11%) | 7.42 ms (−33%) | 21.6 MB |
+
+A third of the gain on a large module is gone and most of it on a small one. The profile points at two places: `reachableResources`, the walk over the finished roots that F2 added so that binding numbers follow what the module reaches (6.2% of a resolve, it was not there before), and the generator's own module (2.3% to 7.3%: the hoisting rule and since today a range check per expression result).
+
+This is the size story again. The last time anyone measured resolve time was before the fix wave. Five fix tasks, four acceptance tasks and a validator task had "the suite passes" and "the corpus gate exits 0" as their checks. Each fix was right and each added a little work per expression or a walk per resolve. **A number that only the final report needs gets measured only for the final report.** The size task wrote a byte budget per task after the fact. Time needs the same, and the check is one command and one minute.
+
+A task has it now (`ir-v2-speed-2`, GPT): attribute per commit, win it back with byte-identical output, target within 5% of the numbers before the fix wave.
