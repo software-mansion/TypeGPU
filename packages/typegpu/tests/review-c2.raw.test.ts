@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect } from 'vitest';
-import { d, tgpu } from 'typegpu';
+import { d, tgpu, unstable_linker } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
 function expectValidWgsl(code: string) {
@@ -116,6 +116,14 @@ it('R01 a cached snippet binds separately in each function and reserves an unmat
     expect(code.match(/return x;/g)).toHaveLength(2);
     expectValidWgsl('const x = 1f;\n' + code);
   }
+
+  // A name handed out earlier is a dependency of only the unbound occurrence.
+  const linker = unstable_linker();
+  const prior = linker.describe([generated]).entry;
+  linker.describe([local, external]);
+  expect(linker.rootsOf(local)[0]?.deps).toHaveLength(0);
+  expect(linker.rootsOf(external)[0]?.deps).toEqual([prior]);
+  expectValidWgsl(linker.output([local, external]).code);
 });
 
 it('R01 a raw reference follows a local renamed to avoid a referenced global', () => {
