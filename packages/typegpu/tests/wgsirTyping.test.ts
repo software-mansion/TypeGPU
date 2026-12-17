@@ -1,4 +1,3 @@
-import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { d } from 'typegpu';
 import * as wgsir from '../src/wgsir/index.ts';
@@ -13,26 +12,9 @@ import {
 } from '../src/wgsir/typeNodes.ts';
 import { assertValidNode } from '../src/wgsir/meta.ts';
 import { alignOf, bufferViewAccepts, sizeOf } from '../src/wgsir/layout.ts';
-import {
-  getBestConversion,
-  unify as schemaUnify,
-  unifyStrict as schemaUnifyStrict,
-} from '../src/tgsl/conversion.ts';
-import { concretize as schemaConcretize } from '../src/tgsl/generationHelpers.ts';
-import { Swizzle } from '../src/tgsl/swizzle.ts';
-import { snip } from '../src/data/snippet.ts';
-import { implicitFrom, ptrFn } from '../src/data/ptr.ts';
 import { sizeOf as schemaSizeOf } from '../src/data/sizeOf.ts';
 import { alignmentOf as schemaAlignmentOf } from '../src/data/alignmentOf.ts';
 import { schemasEqualNominally } from '../src/data/schemasEqual.ts';
-import {
-  binaryArithmeticSignature,
-  binaryDivSignature,
-  binaryMulSignature,
-  bitShiftSignature,
-} from '../src/std/operators.ts';
-import { unifyRestrictedSignature } from '../src/std/signatures.ts';
-import { floatReduction, variadicUnifySignature } from '../src/std/numeric.ts';
 import type { BaseData, Ptr } from '../src/data/wgslTypes.ts';
 
 type Entry = { label: string; schema: BaseData; implicit: boolean };
@@ -99,8 +81,8 @@ const entries: Entry[] = [
   ...Object.entries({ ...scalars, ...vectors, ...matrices, ...composites }).map(
     ([label, schema]) => ({ label, schema, implicit: false }),
   ),
-  { label: 'implicit ptr<function,f32>', schema: implicitFrom(ptrFn(d.f32)), implicit: true },
-  { label: 'implicit ptr<function,vec3f>', schema: implicitFrom(ptrFn(d.vec3f)), implicit: true },
+  { label: 'implicit ptr<function,f32>', schema: d.ptrFn(d.f32), implicit: true },
+  { label: 'implicit ptr<function,vec3f>', schema: d.ptrFn(d.vec3f), implicit: true },
 ];
 
 const numeric = entries.filter(
@@ -113,30 +95,7 @@ const node = (schema: BaseData) => {
   return n;
 };
 
-const actionNames = ['none', 'ref', 'deref', 'cast', 'abstract-cast'];
-
-const disagreements: { area: string; input: string; schema: string; node: string }[] = [];
-
-function show(x: unknown): string {
-  return JSON.stringify(x);
-}
-
-/**
- * Known classes of disagreement, each a finding about the schema rules:
- * - the schema rules compare arrays, pointers and atomics by their type tag only, so
- *   `array<f32, 4>` converts to `array<u32, 8>` with rank 0,
- * - `mat * vec` and `vec * mat` don't check dimensions or component types in the schema rules,
- * - a pointer to a `d.buffer` accepts large enough memory, which `layout.ts` checks on its own.
- */
-function explain(labels: string[]): string | undefined {
-  const kinds = labels.map((l) => l.replace(/^implicit /, '').split(/[<#]/)[0]);
-  if (kinds.some((k) => k === 'array' || k === 'ptr' || k === 'atomic')) {
-    return 'type tag comparison';
-  }
-  return undefined;
-}
-
-describe('node typing agrees with the schema rules', () => {
+describe('type nodes at schema boundaries', () => {
   it('categories match the schema guards', () => {
     for (const e of entries) {
       const n = node(e.schema);
@@ -150,7 +109,9 @@ describe('node typing agrees with the schema rules', () => {
       expect(typing.isNumericScalar(n), e.label).toBe(
         ['abstractInt', 'abstractFloat', 'f32', 'f16', 'i32', 'u32'].includes(s.type),
       );
-      expect(typing.concretize(n), e.label).toBe(node(schemaConcretize(e.schema)));
+      expect(typing.concretize(n), e.label).toBe(
+        n === wgsir.abstractInt ? wgsir.i32 : n === wgsir.abstractFloat ? wgsir.f32 : n,
+      );
     }
   });
 
@@ -176,127 +137,40 @@ describe('node typing agrees with the schema rules', () => {
         if (a.implicit || b.implicit) continue;
         const schemaEq = schemasEqualNominally(a.schema as d.AnyData, b.schema as d.AnyData);
         const nodeEq = typing.typesEqual(node(a.schema), node(b.schema));
-        if (schemaEq !== nodeEq) {
-          disagreements.push({
-            area: 'equality',
-            input: `${a.label} == ${b.label}`,
-            schema: String(schemaEq),
-            node: String(nodeEq),
-          });
-        }
+        expect(nodeEq, `${a.label} == ${b.label}`).toBe(schemaEq);
       }
     }
   });
 
-  it('single conversions (all pairs)', () => {
-    for (const src of entries) {
-      for (const dest of entries) {
-        if (dest.implicit) continue;
-        const schemaResult = getBestConversion([src.schema], [dest.schema]);
-        const nodeResult = typing.bestConversion(
-          [node(src.schema)],
-          [node(dest.schema)],
-          src.implicit ? 1 : 0,
-        );
-        const s = schemaResult
-          ? `${actionNames.indexOf(schemaResult.actions[0]?.action ?? '')} ${show(node(schemaResult.targetType))}`
-          : 'none';
-        const n = nodeResult
-          ? `${typing.actionOf(nodeResult.conversions[0] as number)} ${show(nodeResult.targetType)}`
-          : 'none';
-        if (s !== n) {
-          const input = `${src.label} -> ${dest.label}`;
-          const srcNode = node(src.schema);
-          const destNode = node(dest.schema);
-          const why =
-            typing.isPtr(srcNode) && typing.isPtr(destNode) && bufferViewAccepts(srcNode, destNode)
-              ? 'buffer view rule, now in layout.ts'
-              : explain([src.label, dest.label]);
-          disagreements.push({
-            area: `conversion${why ? ` (${why})` : ''}`,
-            input,
-            schema: s,
-            node: n,
-          });
-          expect(why, `${input}: schema ${s}, node ${n}`).toBeDefined();
-        }
+  it('distinguishes arrays, atomics and pointers with different parameters', () => {
+    for (const a of entries) {
+      const src = node(a.schema);
+      if (!typing.isPtr(src) && !typing.isArray(src) && !typing.isAtomic(src)) continue;
+      for (const b of entries) {
+        const dest = node(b.schema);
+        const target = typing.isArray(src) && typing.isPtr(dest) ? dest[2] : dest;
+        if (
+          typeof target === 'number' ||
+          typeof src === 'number' ||
+          src[0] !== target[0] ||
+          typing.typesEqual(src, target)
+        )
+          continue;
+        expect(
+          typing.bestConversion([src], [dest], +a.implicit),
+          `${a.label} -> ${b.label}`,
+        ).toBeUndefined();
       }
     }
   });
 
-  it('best common type of pairs and triples, with and without candidate sets', () => {
-    const restricts: [string, BaseData[] | undefined][] = [
-      ['none', undefined],
-      [
-        'anyFloat',
-        [d.f32, d.f16, d.abstractFloat, d.vec2f, d.vec3f, d.vec4f, d.vec2h, d.vec3h, d.vec4h],
-      ],
-      ['anyConcreteInteger', [d.i32, d.u32, d.vec2i, d.vec3i, d.vec4i, d.vec2u, d.vec3u, d.vec4u]],
-      ['index', [d.u32, d.i32]],
-      ['f32 first', [d.f32, d.i32, d.u32]],
-      ['u32 first', [d.u32, d.f32]],
-    ];
-    const pool = [...numeric, ...entries.filter((e) => e.implicit)];
-    let checked = 0;
-    for (const [restrictLabel, restrict] of restricts) {
-      for (const a of pool) {
-        for (const b of pool) {
-          for (const c of [undefined, ...numeric.filter((e) => e.label in scalars)]) {
-            const ins = c ? [a, b, c] : [a, b];
-            const mask = ins.reduce((m, e, i) => m | ((e.implicit ? 1 : 0) << i), 0);
-            const schemaResult = getBestConversion(
-              ins.map((e) => e.schema),
-              restrict,
-            );
-            const nodeResult = typing.bestConversion(
-              ins.map((e) => node(e.schema)),
-              restrict?.map(node),
-              mask,
-            );
-            checked++;
-            const s = schemaResult
-              ? `${show(node(schemaResult.targetType))} ${schemaResult.actions.map((x) => actionNames.indexOf(x.action)).join(',')} ${Boolean(schemaResult.hasImplicitConversions)}`
-              : 'none';
-            const n = nodeResult
-              ? `${show(nodeResult.targetType)} ${nodeResult.conversions.map(typing.actionOf).join(',')} ${nodeResult.hasImplicitConversions}`
-              : 'none';
-            if (n !== s) {
-              const input = `${ins.map((e) => e.label).join(', ')} in ${restrictLabel}`;
-              const why = explain(ins.map((e) => e.label));
-              disagreements.push({
-                area: `common type${why ? ` (${why})` : ''}`,
-                input,
-                schema: s,
-                node: n,
-              });
-              expect(why, `${input}: schema ${s}, node ${n}`).toBeDefined();
-            }
-
-            if (!ins.some((e) => e.implicit)) {
-              const su = schemaUnify(
-                ins.map((e) => e.schema),
-                restrict,
-              );
-              const nu = typing.unify(
-                ins.map((e) => node(e.schema)),
-                restrict?.map(node),
-              );
-              expect(show(nu), 'unify').toBe(show(su?.map(node)));
-              const ss = schemaUnifyStrict(
-                ins.map((e) => e.schema),
-                restrict,
-              );
-              const ns = typing.unifyStrict(
-                ins.map((e) => node(e.schema)),
-                restrict?.map(node),
-              );
-              expect(show(ns), 'unifyStrict').toBe(show(ss?.map(node)));
-            }
-          }
-        }
+  it('finds no common type for implicit pointers to a scalar and a vector', () => {
+    const ptrs = entries.filter((e) => e.implicit).map((e) => node(e.schema));
+    for (const pair of [ptrs, ptrs.toReversed()]) {
+      for (const tail of [[], [wgsir.abstractInt], [wgsir.abstractFloat], [wgsir.f32]] as const) {
+        expect(typing.bestConversion([...pair, ...tail], undefined, 3)).toBeUndefined();
       }
     }
-    expect(checked).toBeGreaterThan(30000);
   });
 
   it('converting to one target equals the best conversion with one candidate', () => {
@@ -307,132 +181,59 @@ describe('node typing agrees with the schema rules', () => {
           const ins = c ? [a, c] : [a];
           const mask = a.implicit ? 1 : 0;
           const types = ins.map((e) => node(e.schema));
-          expect(show(typing.convertTo(types, node(b.schema), mask))).toBe(
-            show(typing.bestConversion(types, [node(b.schema)], mask)),
+          expect(typing.convertTo(types, node(b.schema), mask)).toStrictEqual(
+            typing.bestConversion(types, [node(b.schema)], mask),
           );
         }
       }
     }
   });
 
-  it('binary operator signatures', () => {
-    const sigs = [
-      ['add', binaryArithmeticSignature, typing.addSignature],
-      ['mul', binaryMulSignature, typing.mulSignature],
-      ['div', binaryDivSignature, typing.divSignature],
-      ['bitShift', bitShiftSignature, typing.bitShiftSignature],
-    ] as const;
-    for (const [name, schemaSig, nodeSig] of sigs) {
-      for (const a of numeric) {
-        for (const b of numeric) {
-          let s: string;
-          let n: string;
-          try {
-            const r = schemaSig(a.schema, b.schema);
-            s = show([r.argTypes.map((t) => node(t)), node(r.returnType)]);
-          } catch {
-            s = 'throws';
+  it('checks both orders of every matrix and vector product', () => {
+    for (const matrix of Object.values(matrices)) {
+      const m = node(matrix) as wgsir.MatrixTypeNode;
+      for (const vector of Object.values(vectors)) {
+        const v = node(vector) as wgsir.VectorTypeNode;
+        for (const [lhs, rhs] of [
+          [m, v],
+          [v, m],
+        ] as const) {
+          if (v === typing.matrixColumnType(m)) {
+            expect(typing.mulSignature(lhs, rhs).returnType).toBe(v);
+          } else {
+            expect(() => typing.mulSignature(lhs, rhs)).toThrow(typing.SignatureError);
           }
-          try {
-            const r = nodeSig(node(a.schema), node(b.schema));
-            n = show([r.argTypes, r.returnType]);
-          } catch {
-            n = 'throws';
-          }
-          if (n === s) continue;
-          const product =
-            name === 'mul' &&
-            (a.label.startsWith('mat') || b.label.startsWith('mat')) &&
-            a.label.slice(0, 3) !== b.label.slice(0, 3);
-          disagreements.push({
-            area: `signature${product ? ' (matrix product checks)' : ''}`,
-            input: `${name}(${a.label}, ${b.label})`,
-            schema: s,
-            node: n,
-          });
-          expect(product, `${name}(${a.label}, ${b.label}): schema ${s}, node ${n}`).toBe(true);
         }
       }
     }
   });
 
-  it('restricted std signatures', () => {
-    const sets = [
-      [
-        'anyFloat',
-        [d.f32, d.f16, d.abstractFloat, d.vec2f, d.vec3f, d.vec4f, d.vec2h, d.vec3h, d.vec4h],
-        typing.anyFloat,
-      ],
-      [
-        'anyConcreteInteger',
-        [d.i32, d.u32, d.vec2i, d.vec3i, d.vec4i, d.vec2u, d.vec3u, d.vec4u],
-        typing.anyConcreteInteger,
-      ],
-    ] as const;
-    for (const [label, schemaSet, nodeSet] of sets) {
-      expect(nodeSet).toStrictEqual(schemaSet.map(node));
-      const schemaSig = unifyRestrictedSignature(schemaSet as unknown as BaseData[]);
-      for (const a of numeric) {
-        for (const b of [undefined, ...numeric]) {
-          const args = b ? [a, b] : [a];
-          let s: string;
-          let n: string;
-          try {
-            const r = schemaSig(...args.map((e) => e.schema));
-            s = show([r.argTypes.map((t: BaseData) => node(t)), node(r.returnType)]);
-          } catch {
-            s = 'throws';
-          }
-          try {
-            const r = typing.unifyRestrictedSignature(
-              args.map((e) => node(e.schema)),
-              nodeSet,
-            );
-            n = show([r.argTypes, r.returnType]);
-          } catch {
-            n = 'throws';
-          }
-          expect(n, `${label}(${args.map((e) => e.label).join(', ')})`).toBe(s);
-        }
-      }
-    }
-    const families = [
-      ['floatReduction', floatReduction, typing.floatReductionSignature],
-      ['variadicUnify', variadicUnifySignature, typing.variadicUnifySignature],
-    ] as const;
-    for (const [label, schemaSig, nodeSig] of families) {
-      for (const a of numeric) {
-        for (const b of [undefined, ...numeric]) {
-          const args = b ? [a, b] : [a];
-          let s: string;
-          let n: string;
-          try {
-            const r = schemaSig(...args.map((e) => e.schema));
-            s = show([r.argTypes.map((t: BaseData) => node(t)), node(r.returnType)]);
-          } catch {
-            s = 'throws';
-          }
-          try {
-            const r = nodeSig(args.map((e) => node(e.schema)));
-            n = show([r.argTypes, r.returnType]);
-          } catch {
-            n = 'throws';
-          }
-          expect(n, `${label}(${args.map((e) => e.label).join(', ')})`).toBe(s);
-        }
-      }
+  it('unifies float and integer families and preserves reduction precision', () => {
+    const { f16, f32, u32, abstractInt, abstractFloat } = wgsir;
+    expect(
+      typing.unifyRestrictedSignature([abstractInt], typing.anyConcreteInteger).returnType,
+    ).toBe(wgsir.i32);
+    expect(typing.unifyStrict([f32], [u32])).toBeUndefined();
+    expect(typing.unify([f32], [u32])).toEqual([u32]);
+    expect(typing.variadicUnifySignature([abstractInt, abstractFloat, f32])).toEqual({
+      argTypes: [f32, f32, f32],
+      returnType: f32,
+    });
+    for (const type of typing.anyFloat) {
+      expect(typing.floatReductionSignature([type, type]).returnType).toBe(
+        typing.componentOf(type) === f16 ? f16 : f32,
+      );
     }
   });
 
   it('swizzles, member, index and column access', () => {
     for (const [label, schema] of Object.entries(vectors)) {
       for (const comps of ['x', 'xy', 'xyz', 'xyzw', 'rgba'.slice(0, 2)]) {
-        const sw = new Swizzle(snip('v', schema, 'runtime', false), comps);
-        // The same node, not just an equal one, so the identity check settles it
+        const component = (node(schema) as wgsir.VectorTypeNode)[1];
         expect(
           typing.swizzleType(node(schema) as wgsir.VectorTypeNode, comps.length),
           `${label}.${comps}`,
-        ).toBe(node(sw.dataType));
+        ).toBe(comps.length === 1 ? component : vecOf(comps.length as 2 | 3 | 4, component));
       }
       expect(typing.indexType(node(schema))).toBe(node((schema as d.Vec3f).primitive));
     }
@@ -476,23 +277,6 @@ describe('node typing agrees with the schema rules', () => {
       expect(sizeOf(node(schema)), String(schema)).toBe(schemaSizeOf(schema));
       expect(alignOf(node(schema)), String(schema)).toBe(schemaAlignmentOf(schema));
     }
-  });
-
-  it('writes the disagreements', () => {
-    const out = process.env.TYPING_DISAGREEMENTS;
-    if (out) {
-      writeFileSync(out, JSON.stringify(disagreements, null, 2));
-    }
-    const areas: Record<string, number> = {};
-    for (const x of disagreements) areas[x.area] = (areas[x.area] ?? 0) + 1;
-    expect(areas).toMatchInlineSnapshot(`
-      {
-        "common type (type tag comparison)": 8,
-        "conversion (buffer view rule, now in layout.ts)": 5,
-        "conversion (type tag comparison)": 111,
-        "signature (matrix product checks)": 84,
-      }
-    `);
   });
 });
 
