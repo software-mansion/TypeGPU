@@ -205,6 +205,23 @@ describe('TGSL tgpu.fn function', () => {
     );
   });
 
+  it('rejects const aliases of the whole vertex input', () => {
+    const vertexFn = tgpu.vertexFn({
+      in: { vi: builtin.vertexIndex, ii: builtin.instanceIndex },
+      out: { pos: builtin.position },
+    })((input) => {
+      const alias = input;
+      return { pos: d.vec4f(d.f32(alias.vi)) };
+    });
+
+    expect(() => tgpu.resolve([vertexFn])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - vertexFn:vertexFn
+      - entry-input-router: The entry function input cannot be used as a single WGSL value. Access its fields or destructure the input parameter instead.]
+    `);
+  });
+
   it('allows destructuring the input argument in vertexFn', () => {
     const vertexFn = tgpu
       .vertexFn({
@@ -450,6 +467,23 @@ describe('TGSL tgpu.fn function', () => {
         let hmm = vec4f(1.25);
         return hmm;
       }"
+    `);
+  });
+
+  it('rejects let aliases of the whole fragment input', () => {
+    const fragmentFn = tgpu.fragmentFn({
+      in: { uv: d.vec2f, pos: builtin.position },
+      out: d.vec4f,
+    })((input) => {
+      let alias = input;
+      return d.vec4f(alias.uv, alias.pos.xy);
+    });
+
+    expect(() => tgpu.resolve([fragmentFn])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fragmentFn:fragmentFn
+      - entry-input-router: The entry function input cannot be used as a single WGSL value. Access its fields or destructure the input parameter instead.]
     `);
   });
 
