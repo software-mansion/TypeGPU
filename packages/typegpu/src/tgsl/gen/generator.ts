@@ -103,11 +103,15 @@ export class Generator {
    * converted to it.
    */
   typedExpression(node: tinyest.Expression, type: ir.TypeNode): ir.ExprNode {
+    return this.withExpectedType(type, () => calls.convert(this, this.expression(node), type));
+  }
+
+  withExpectedType<T>(type: ir.TypeNode, generate: () => T): T {
     const ctx = this.ctx;
     const prev = ctx.expectedType;
     ctx.expectedType = type;
     try {
-      return calls.convert(this, this.expression(node), type);
+      return generate();
     } finally {
       ctx.expectedType = prev;
     }

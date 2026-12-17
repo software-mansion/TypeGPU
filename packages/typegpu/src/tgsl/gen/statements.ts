@@ -7,9 +7,9 @@ import { vecOf } from '../../wgsir/typeNodes.ts';
 import { WgslForbiddenStatementError, WgslTypeError } from '../../errors.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import { getOwnSnippet } from '../../types.ts';
-import { isMatInstance, isVecInstance, isWgslData } from '../../data/wgslTypes.ts';
-import { copy } from '../../std/copy.ts';
-import { _ref as ref, RefOperator } from '../../data/ref.ts';
+import { isMatInstance, isVecInstance } from '../../data/wgslTypes.ts';
+import { isCopy } from './construct.ts';
+import { RefOperator } from '../../data/ref.ts';
 import { TgpuDeclareImpl } from '../../core/declare/tgpuDeclare.ts';
 import { argumentType, convertNode, knownValue } from '../../core/function/callArguments.ts';
 import { forOfStatement as forOf } from '../forOfUtils.ts';
@@ -244,40 +244,6 @@ function initializerNode(
   return node;
 }
 
-/**
- * The JavaScript value of an initializer's callee, when it is a call of a name or a property
- * chain (`d.vec3f(v)`, `std.copy(s)`, `d.ref(x)`). Generating such a callee again is pure.
- */
-export function calleeOf(g: Generator, initNode: tinyest.Expression): unknown {
-  if (typeof initNode !== 'object' || initNode[0] !== NODE.call) {
-    return undefined;
-  }
-  let callee: tinyest.Expression = initNode[1];
-  while (typeof callee === 'object' && callee[0] === NODE.memberAccess) {
-    callee = callee[1];
-  }
-  if (
-    typeof callee !== 'string' &&
-    !(typeof callee === 'object' && callee[0] === NODE.identifier)
-  ) {
-    return undefined;
-  }
-  const value = g.expression(initNode[1]);
-  return isBox(value) ? value.value : undefined;
-}
-
-/**
- * Whether the initializer is a copy that a lowering returned as the value it copies:
- * `d.vec3f(v)`, `Struct(s)` and `std.copy(s)` of a reference can lower to that reference.
- */
-function isCopyCall(g: Generator, initNode: tinyest.Expression, node: ir.ExprNode): boolean {
-  if (isValueOrigin(originOf(g.ctx.fn, node)) && !isConstReference(node)) {
-    return false;
-  }
-  const callee = calleeOf(g, initNode);
-  return callee !== undefined && (callee === copy || isWgslData(callee));
-}
-
 /** `const x = d.ref(value)`: a `var` holding the value, `x` stands for a pointer to it */
 function refLocal(scope: FnScope, id: string, ref: RefOperator): ir.VarDecl {
   const decl: ir.VarDecl = [ir.varKind, ref.ptrType[2], id, ref.value];
@@ -321,7 +287,7 @@ function constLocal(
     return undefined;
   }
 
-  if (node[0] === ir.unaryKind && node[2] === '&' && calleeOf(g, initNode) === ref) {
+  if (node[0] === ir.unaryKind && node[2] === '&') {
     const rhs = stringifyNode(initNode);
     throw new WgslTypeError(
       `'const ${id} = ${rhs}' is invalid, cannot store ${rhs} in a variable if it references another value. Copy the value passed into d.ref() instead, or inline ${rhs}.`,
@@ -329,17 +295,17 @@ function constLocal(
   }
   let origin = originOf(scope, node);
   let flags = 0;
-  if (isCopyCall(g, initNode, node)) {
+  if (isCopy(init)) {
     origin = 'runtime';
     flags = OWNS_COPY;
   }
 
   let decl: ir.LocalDecl;
   let declOrigin: Origin = 'local-def';
-  if (typing.isPtr(type) && scope.flags(node) & IMPLICIT_PTR) {
-    // Another name for an implicit pointer
+  if (typing.isPtr(type)) {
+    // An alias keeps the parameter or local pointer’s access convention.
     decl = [ir.letKind, type, id, node];
-    flags |= IMPLICIT_PTR | ALIAS;
+    flags |= (scope.flags(node) & IMPLICIT_PTR) | ALIAS;
     declOrigin = origin;
   } else if (origin === 'argument') {
     // Arguments are immutable. A scalar copied out of one is a plain local, anything else keeps
@@ -413,7 +379,7 @@ function letLocal(
     );
   }
   let flags = 0;
-  if (isCopyCall(g, initNode, node)) {
+  if (isCopy(init)) {
     flags = OWNS_COPY;
   } else if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, node))) {
     throw new WgslTypeError(
@@ -471,20 +437,21 @@ export function assignment(
   const op = node[2] === '>>>=' && typing.componentOf(type) === ir.u32 ? '>>=' : node[2];
   scope.markWritten(lhs);
   if (op === '=') {
-    const rhs = ir.isValueDecl(lhs)
-      ? g.typedExpression(node[3], type)
-      : g.withoutHoisting(() => g.typedExpression(node[3], type));
-    if (
-      !typing.isScalar(type) &&
-      !isValueOrigin(originOf(scope, rhs)) &&
-      !isCopyCall(g, node[3], rhs)
-    ) {
+    const read = () => g.expression(node[3]);
+    const [rhs, copied] = g.withExpectedType(type, () => {
+      const value = ir.isValueDecl(lhs) ? read() : g.withoutHoisting(read);
+      return [convert(g, value, type), isCopy(value)] as const;
+    });
+    if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, rhs)) && !copied) {
       throw new WgslTypeError(
         `'${stringifyNode(node)}' is invalid, because references cannot be assigned.\n-----\nTry '${stringifyNode(node[1])} = ${typeName(type)}(${stringifyNode(node[3])})' to copy the value instead.\n-----`,
       );
     }
     out.push([ir.assignKind, '=', lhs, rhs]);
     return;
+  }
+  if (op === '**=') {
+    throw new WgslTypeError('Unsupported assignment operator **=.');
   }
   const binaryOp = op.slice(0, -1) as tinyest.BinaryOperator;
   if (compoundOperators.has(binaryOp)) {
@@ -958,6 +925,10 @@ export function expressionStatement(
     if (typeof value.value === 'string') {
       // Throws: a string in a statement reads like an attempt to inject code
       g.ctx.resolve(value.value);
+    }
+    if (isCopy(value)) {
+      const expr = g.ctx.toNode(value);
+      if (g.mayHaveSideEffects(expr)) out.push([ir.exprStmtKind, expr]);
     }
     // A JavaScript value evaluated for nothing, e.g. a comptime call returning `undefined`
     return;

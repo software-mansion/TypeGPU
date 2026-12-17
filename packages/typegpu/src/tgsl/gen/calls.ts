@@ -112,8 +112,7 @@ function knownAsArgument(ctx: ResolutionCtx, value: Value, type: ir.TypeNode): V
   return (plain && constructKnown(ctx, known, type)) || value;
 }
 
-export function call(g: Generator, node: tinyest.Call): Value {
-  const calleeValue = g.expression(node[1]);
+export function call(g: Generator, node: tinyest.Call, calleeValue = g.expression(node[1])): Value {
   if (!isBox(calleeValue)) {
     throw new WgslTypeError(`'${stringifyNode(node[1])}' is not a function and cannot be called`);
   }

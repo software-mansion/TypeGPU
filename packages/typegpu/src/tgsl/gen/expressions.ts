@@ -207,7 +207,7 @@ function unknownOperand(side: 'Left' | 'Right', source: tinyest.Expression, op: 
 
 /** A value known at generation time that no WGSL type fits (`'abc'`, `Math.sin`, `undefined`) */
 function isUntyped(value: Value): boolean {
-  if (!isBox(value)) {
+  if (!isBox(value) || isCopy(value)) {
     return false;
   }
   const known = knownValue(value);
@@ -551,13 +551,20 @@ export function arrayLiteral(g: Generator, node: tinyest.ArrayExpression, copied
       g.ordered(valueNodes, (value) => g.expression(value)),
     );
   }
-  const elements = g.ordered(valueNodes, (value) => g.typedExpression(value, expected[1]));
+  const values = g.ordered(valueNodes, (value) =>
+    g.withExpectedType(expected[1], () => g.expression(value)),
+  );
+  const elements = values.map((value) =>
+    g.withExpectedType(expected[1], () => convertNode(ctx, ctx.toNode(value), expected[1])),
+  );
   if (elements.length !== expected[2]) {
     throw new WgslTypeError(
       `Cannot create value of type '${ctx.gen.describe(expected)}' from an array of length: ${elements.length}`,
     );
   }
-  return copied ? [ir.constructKind, expected, elements] : checkedArray(ctx, expected[1], elements);
+  return copied
+    ? [ir.constructKind, expected, elements]
+    : checkedArray(ctx, expected[1], elements, values);
 }
 
 /** The array of generated values, of the type they have in common */
@@ -581,6 +588,7 @@ function arrayOfValues(
     ctx,
     elementType,
     nodes.map((n) => convertNode(ctx, n, elementType)),
+    values,
   );
 }
 
@@ -588,9 +596,10 @@ function checkedArray(
   ctx: ResolutionCtx,
   elementType: ir.TypeNode,
   elements: ir.ExprNode[],
+  values: readonly Value[],
 ): ir.ExprNode {
-  for (const element of elements) {
-    if (isNonEphemeralReference(ctx, element)) {
+  for (const [i, element] of elements.entries()) {
+    if (!isCopy(values[i] as Value) && isNonEphemeralReference(ctx, element)) {
       const str = describeValue(element);
       const type = describeOperandType(ctx, element);
       throw new WgslTypeError(
@@ -736,6 +745,7 @@ export function conditional(g: Generator, node: tinyest.ConditionalExpression): 
     throw invalid();
   }
   const type = typing.concretize(unified[0] as ir.TypeNode);
+  if (!typing.isScalar(type) && !typing.isVector(type)) throw invalid();
   return [
     ir.builtinCallKind,
     type,

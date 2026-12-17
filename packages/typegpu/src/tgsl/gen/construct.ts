@@ -2,7 +2,7 @@ import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { isMatInstance, isVecInstance } from '../../data/wgslTypes.ts';
 import { getOwnSnippet, type ResolutionCtx } from '../../types.ts';
-import { $ownSnippet } from '../../shared/symbols.ts';
+import { $comptimeValueOf, $ownSnippet } from '../../shared/symbols.ts';
 import { numberLiteral, typedLiteral } from '../generationHelpers.ts';
 import { originOf } from './facts.ts';
 import { box, isBox, type Value } from './value.ts';
@@ -125,6 +125,10 @@ export function constructKnown(
  * as the reference anywhere else.
  */
 export class Copy {
+  [$comptimeValueOf]() {
+    return { comptime: false } as const;
+  }
+
   readonly node: ir.ExprNode;
 
   constructor(node: ir.ExprNode) {

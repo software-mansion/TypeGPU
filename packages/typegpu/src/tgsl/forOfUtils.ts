@@ -14,9 +14,7 @@ import { ALIAS, type FnScope, IMPLICIT_PTR, originOf } from './gen/facts.ts';
 import type { Generator } from './gen/generator.ts';
 import {
   asBlock,
-  calleeOf,
   copyExpr,
-  derefImplicit,
   endsControlFlow,
   fnScope,
   identifierOf,
@@ -24,6 +22,9 @@ import {
   pushInlined,
   statementsOf,
 } from './gen/statements.ts';
+import { call } from './gen/calls.ts';
+import { isCopy } from './gen/construct.ts';
+import { deref } from './accessProp.ts';
 import { isBox, type Value } from './gen/value.ts';
 
 // Work package `gen-stmt`: `for (const x of iterable)`, as a counted loop or unrolled.
@@ -61,12 +62,25 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
 
   scope.pushBlock();
   try {
-    const items = unrolledArrayItems(g, iterableNode);
-    if (items !== undefined) {
-      unrolledOver(g, scope, name, checkElements(g, items, iterableNode), body, out);
-      return;
+    let iterable: Value;
+    if (typeof iterableNode === 'object' && iterableNode[0] === NODE.call) {
+      const callee = g.expression(iterableNode[1]);
+      const [arg] = iterableNode[2];
+      if (
+        isBox(callee) &&
+        callee.value === unroll &&
+        iterableNode[2].length === 1 &&
+        typeof arg === 'object' &&
+        arg[0] === NODE.arrayExpr
+      ) {
+        const items = g.withoutHoisting(() => arg[1].map((item) => g.expression(item)));
+        unrolledOver(g, scope, name, checkElements(g, items, iterableNode), body, out);
+        return;
+      }
+      iterable = call(g, iterableNode, callee);
+    } else {
+      iterable = g.expression(iterableNode);
     }
-    let iterable = g.expression(iterableNode);
     if (isBox(iterable) && iterable.value instanceof UnrollableIterable) {
       unrolled(g, scope, name, iterable.value.iterable, iterableNode, body, out);
       return;
@@ -240,10 +254,10 @@ function unrolledElements(g: Generator, iterable: Value, source: tinyest.Express
   if (g.mayHaveSideEffects(node)) {
     throw new Error(sideEffectsError);
   }
-  const target = derefImplicit(g, node);
+  const target = typing.isPtr(node[1]) ? deref(node) : node;
   const type = target[1];
   let elements: ir.ExprNode[];
-  if (node[0] === ir.constructKind && typing.isArray(type)) {
+  if (node[0] === ir.constructKind && node[2].length > 0 && typing.isArray(type)) {
     elements = [...node[2]];
   } else {
     let count: number;
@@ -263,42 +277,24 @@ function unrolledElements(g: Generator, iterable: Value, source: tinyest.Express
   return checkElements(g, elements, source);
 }
 
-/**
- * `tgpu.unroll([a, b])` written in place: the items are the elements, so references to locals
- * stay references instead of going through an array constructor, which can't hold them.
- */
-function unrolledArrayItems(g: Generator, node: tinyest.Expression): Value[] | undefined {
-  if (typeof node !== 'object' || node[0] !== NODE.call) {
-    return undefined;
-  }
-  const args = node[2];
-  const arg = args[0];
-  if (args.length !== 1 || typeof arg !== 'object' || arg[0] !== NODE.arrayExpr) {
-    return undefined;
-  }
-  if (calleeOf(g, node) !== unroll) {
-    return undefined;
-  }
-  return arg[1].map((item) => {
-    const value = g.expression(item);
-    if (!isBox(value) && g.mayHaveSideEffects(value)) {
-      throw new Error(sideEffectsError);
-    }
-    return value;
-  });
-}
-
 function checkElements<T extends Value>(
   g: Generator,
   elements: T[],
   source: tinyest.Expression,
 ): T[] {
   const scope = g.ctx.fn;
+  for (const element of elements) {
+    if ((!isBox(element) || isCopy(element)) && g.mayHaveSideEffects(g.ctx.toNode(element))) {
+      throw new Error(sideEffectsError);
+    }
+  }
   const constructedInPlace = (e: Value) =>
-    !isBox(e) &&
-    e[0] !== ir.literalKind &&
-    !typing.isScalar(e[1]) &&
-    isValueOrigin(originOf(scope, e));
+    isCopy(e)
+      ? !typing.isScalar(g.ctx.toNode(e)[1])
+      : !isBox(e) &&
+        e[0] !== ir.literalKind &&
+        !typing.isScalar(e[1]) &&
+        isValueOrigin(originOf(scope, e));
   if (elements.some(constructedInPlace)) {
     throw new WgslTypeError(
       `Cannot unroll '${stringifyNode(source)}'. The elements of iterable are constructed in place but are not value types.`,

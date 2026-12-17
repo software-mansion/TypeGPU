@@ -9,6 +9,7 @@ import { getName, isNamable, setName } from '../shared/meta.ts';
 import { $gpuCallable, $comptimeValueOf } from '../shared/symbols.ts';
 import { infixOperators } from '../data/assignInfixOperators.ts';
 import { getOwnSnippet, runtimeOnly, type GPUCallable, type ResolutionCtx } from '../types.ts';
+import { Copy, copyOf } from './gen/construct.ts';
 import { originOf } from './gen/facts.ts';
 import { box, isBox, type Value } from './gen/value.ts';
 import { typedLiteral } from './generationHelpers.ts';
@@ -99,6 +100,10 @@ function jsProp(ctx: ResolutionCtx, target: unknown, propName: string): Value | 
  */
 export function accessProp(ctx: ResolutionCtx, target: Value, propName: string): Value | undefined {
   if (isBox(target)) {
+    if (target.value instanceof Copy) {
+      const member = accessProp(ctx, target.value.node, propName);
+      return member && !isBox(member) && !typing.isScalar(member[1]) ? copyOf(ctx, member) : member;
+    }
     return jsProp(ctx, target.value, propName);
   }
 

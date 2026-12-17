@@ -1,5 +1,5 @@
 import { expect } from 'vitest';
-import { d, tgpu } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 import { generateModule } from '../../src/resolutionCtx.ts';
 
@@ -79,4 +79,24 @@ it('rejects hoisting in loop updates and conditional operands', () => {
   for (const fn of [update, logical, branch]) {
     expect(() => tgpu.resolve([fn])).toThrow(/loop condition|conditional branch/);
   }
+});
+
+it('keeps projected copies independent from their source through bindings and conversions', () => {
+  const Data = d.struct({ v: d.vec2f, rows: d.arrayOf(d.vec2f, 2) });
+  const source = tgpu.privateVar(Data);
+  const main = () => {
+    'use gpu';
+    const v = std.copy(source.$).v;
+    v.x = 2;
+    const row = std.copy(source.$.rows)[0]!;
+    row.y = 3;
+    let next = d.vec2f();
+    next = std.copy(source.$).v;
+    const array = [std.copy(source.$.v)];
+    return v.x + row.y + next.x + array[0]!.x;
+  };
+  const code = tgpu.resolve([main]);
+  expect(code).toContain('var v = source.v;');
+  expect(code).toMatch(/var row = source.rows\[0[ui]?\];/);
+  expect(code).not.toContain('&source');
 });
