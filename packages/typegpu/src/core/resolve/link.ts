@@ -296,11 +296,14 @@ class LinkerImpl implements TgpuLinker {
   readonly #logUses = new WeakMap<ir.RootNode, LogUse>();
 
   constructor(options: TgpuLinkOptions) {
-    this.#options = options;
+    this.#options = { ...options };
     this.#state = createFlattenState(options.names);
     // A copy: the caller's array is theirs to change
     this.enables = [...new Set(options.enableExtensions)];
-    this.#base = this.enables.map((name) => printed([ir.enableKind, name]));
+    this.#base =
+      (options.unstable_target ?? wgslTarget).languageKey === 'wgsl'
+        ? this.enables.map((name) => printed([ir.enableKind, name]))
+        : [];
     for (const directive of this.#base) this.#catalogue.set(directive.key, directive);
     for (const name of options.reservedNames ?? []) {
       this.#state.fix(name);
@@ -451,15 +454,18 @@ class LinkerImpl implements TgpuLinker {
     const module = { ...generated, namePriority: generated.roots, bindings: moduleBindings(table) };
     onModule?.(module);
     const flat = target.flatten(module, state);
+    // A non-WGSL target owns its directive syntax and may require a language preamble.
+    const preamble =
+      target.languageKey !== 'wgsl' && flat.directives.map((text) => ({ key: text, text }));
     const pending = new Map<ir.RootNode, DeclarationRecord>();
     const local = new Map<ir.RootNode, Directive[]>();
     let tail = '';
     const roots = new Set(generated.roots);
     for (const { node, name, code, deps, enables } of flat.declarations) {
       const prefix = node[0] === ir.rawDeclKind && prefixes.get(node);
-      const directives = prefix ? [...prefix] : [];
+      const directives: Directive[] = preamble || (prefix ? [...prefix] : []);
       // Inline snippets have no declaration. Their directives belong to the enclosing record.
-      const inline = node === template ? effects : this.#effects.get(node);
+      const inline = preamble ? undefined : node === template ? effects : this.#effects.get(node);
       for (const directive of inline?.get(directiveProbe) ?? []) {
         if (!owned.has(directive)) directives.push(printed(directive, generated));
       }
