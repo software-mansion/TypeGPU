@@ -123,7 +123,7 @@ function createBufferViewFn(name: ViewFnName) {
     const viewType = ctx.resolveType(schema);
     const typeName = describeType(viewType);
     assertViewable(name, typeName, schema);
-    const buffer = pointerArgument(ctx, ctx.toNode(bufferArg));
+    const buffer = pointerArgument(ctx.toNode(bufferArg));
     const ptr = buffer[1];
     const bytes = assertBuffer(name, ptr);
     if (!isPtr(ptr) || (ptr[1] !== 'storage' && ptr[1] !== 'uniform' && ptr[1] !== 'workgroup')) {
