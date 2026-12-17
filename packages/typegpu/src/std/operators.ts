@@ -1,7 +1,7 @@
 import { bitShift, infix, prefix } from '../tgsl/stdLowering.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
 import { vec2u, vec3u, vec4u } from '../data/vector.ts';
-import { VectorOps } from '../data/vectorOps.ts';
+import * as VectorOps from '../data/vectorOps.ts';
 import {
   generalizeFn,
   kindOf,

@@ -11,7 +11,7 @@ import { vecOf } from '../wgsir/typeNodes.ts';
 import { infix, lowerAllEq, lowerIsCloseTo, prefix } from '../tgsl/stdLowering.ts';
 import { operatorSignature, returns } from './signatures.ts';
 import { builtin, dualImpl } from '../core/function/dualImpl.ts';
-import { VectorOps } from '../data/vectorOps.ts';
+import * as VectorOps from '../data/vectorOps.ts';
 import {
   booleanKind,
   floatKind,

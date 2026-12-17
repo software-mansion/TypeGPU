@@ -42,186 +42,184 @@ const binaryComponentWise4i4u = (op: BinaryOp) => (a: wgsl.v4i, b: wgsl.v4u) =>
  * Functions that cannot be simply generalized via `generalizeFn`
  * have their overloads listed explicitly here.
  */
-export const VectorOps = {
-  all: {
-    'vec2<bool>': (e: wgsl.v2b) => e.x && e.y,
-    'vec3<bool>': (e: wgsl.v3b) => e.x && e.y && e.z,
-    'vec4<bool>': (e: wgsl.v4b) => e.x && e.y && e.z && e.w,
-  } as Record<VecKind, (v: wgsl.AnyBooleanVecInstance) => boolean>,
+export const all = {
+  'vec2<bool>': (e: wgsl.v2b) => e.x && e.y,
+  'vec3<bool>': (e: wgsl.v3b) => e.x && e.y && e.z,
+  'vec4<bool>': (e: wgsl.v4b) => e.x && e.y && e.z && e.w,
+} as Record<VecKind, (v: wgsl.AnyBooleanVecInstance) => boolean>;
 
-  length: {
-    vec2f: lengthVec2,
-    vec2h: lengthVec2,
+export const length = {
+  vec2f: lengthVec2,
+  vec2h: lengthVec2,
 
-    vec3f: lengthVec3,
-    vec3h: lengthVec3,
+  vec3f: lengthVec3,
+  vec3h: lengthVec3,
 
-    vec4f: lengthVec4,
-    vec4h: lengthVec4,
-  } as Record<VecKind, (v: vBase) => number>,
+  vec4f: lengthVec4,
+  vec4h: lengthVec4,
+} as Record<VecKind, (v: vBase) => number>;
 
-  mulMxM: {
-    mat2x2f: (a: wgsl.m2x2f, b: wgsl.m2x2f) => {
-      const a_ = a.columns;
-      const b_ = b.columns;
+export const mulMxM = {
+  mat2x2f: (a: wgsl.m2x2f, b: wgsl.m2x2f) => {
+    const a_ = a.columns;
+    const b_ = b.columns;
 
-      return mat2x2f(
-        a_[0].x * b_[0].x + a_[1].x * b_[0].y,
-        a_[0].y * b_[0].x + a_[1].y * b_[0].y,
-        a_[0].x * b_[1].x + a_[1].x * b_[1].y,
-        a_[0].y * b_[1].x + a_[1].y * b_[1].y,
-      );
-    },
+    return mat2x2f(
+      a_[0].x * b_[0].x + a_[1].x * b_[0].y,
+      a_[0].y * b_[0].x + a_[1].y * b_[0].y,
+      a_[0].x * b_[1].x + a_[1].x * b_[1].y,
+      a_[0].y * b_[1].x + a_[1].y * b_[1].y,
+    );
+  },
 
-    mat3x3f: (a: wgsl.m3x3f, b: wgsl.m3x3f) => {
-      const a_ = a.columns;
-      const b_ = b.columns;
+  mat3x3f: (a: wgsl.m3x3f, b: wgsl.m3x3f) => {
+    const a_ = a.columns;
+    const b_ = b.columns;
 
-      return mat3x3f(
-        a_[0].x * b_[0].x + a_[1].x * b_[0].y + a_[2].x * b_[0].z,
-        a_[0].y * b_[0].x + a_[1].y * b_[0].y + a_[2].y * b_[0].z,
-        a_[0].z * b_[0].x + a_[1].z * b_[0].y + a_[2].z * b_[0].z,
-        a_[0].x * b_[1].x + a_[1].x * b_[1].y + a_[2].x * b_[1].z,
-        a_[0].y * b_[1].x + a_[1].y * b_[1].y + a_[2].y * b_[1].z,
-        a_[0].z * b_[1].x + a_[1].z * b_[1].y + a_[2].z * b_[1].z,
-        a_[0].x * b_[2].x + a_[1].x * b_[2].y + a_[2].x * b_[2].z,
-        a_[0].y * b_[2].x + a_[1].y * b_[2].y + a_[2].y * b_[2].z,
-        a_[0].z * b_[2].x + a_[1].z * b_[2].y + a_[2].z * b_[2].z,
-      );
-    },
+    return mat3x3f(
+      a_[0].x * b_[0].x + a_[1].x * b_[0].y + a_[2].x * b_[0].z,
+      a_[0].y * b_[0].x + a_[1].y * b_[0].y + a_[2].y * b_[0].z,
+      a_[0].z * b_[0].x + a_[1].z * b_[0].y + a_[2].z * b_[0].z,
+      a_[0].x * b_[1].x + a_[1].x * b_[1].y + a_[2].x * b_[1].z,
+      a_[0].y * b_[1].x + a_[1].y * b_[1].y + a_[2].y * b_[1].z,
+      a_[0].z * b_[1].x + a_[1].z * b_[1].y + a_[2].z * b_[1].z,
+      a_[0].x * b_[2].x + a_[1].x * b_[2].y + a_[2].x * b_[2].z,
+      a_[0].y * b_[2].x + a_[1].y * b_[2].y + a_[2].y * b_[2].z,
+      a_[0].z * b_[2].x + a_[1].z * b_[2].y + a_[2].z * b_[2].z,
+    );
+  },
 
-    mat4x4f: (a: wgsl.m4x4f, b: wgsl.m4x4f) => {
-      const a_ = a.columns;
-      const b_ = b.columns;
+  mat4x4f: (a: wgsl.m4x4f, b: wgsl.m4x4f) => {
+    const a_ = a.columns;
+    const b_ = b.columns;
 
-      return mat4x4f(
-        a_[0].x * b_[0].x + a_[1].x * b_[0].y + a_[2].x * b_[0].z + a_[3].x * b_[0].w,
-        a_[0].y * b_[0].x + a_[1].y * b_[0].y + a_[2].y * b_[0].z + a_[3].y * b_[0].w,
-        a_[0].z * b_[0].x + a_[1].z * b_[0].y + a_[2].z * b_[0].z + a_[3].z * b_[0].w,
-        a_[0].w * b_[0].x + a_[1].w * b_[0].y + a_[2].w * b_[0].z + a_[3].w * b_[0].w,
-        a_[0].x * b_[1].x + a_[1].x * b_[1].y + a_[2].x * b_[1].z + a_[3].x * b_[1].w,
-        a_[0].y * b_[1].x + a_[1].y * b_[1].y + a_[2].y * b_[1].z + a_[3].y * b_[1].w,
-        a_[0].z * b_[1].x + a_[1].z * b_[1].y + a_[2].z * b_[1].z + a_[3].z * b_[1].w,
-        a_[0].w * b_[1].x + a_[1].w * b_[1].y + a_[2].w * b_[1].z + a_[3].w * b_[1].w,
-        a_[0].x * b_[2].x + a_[1].x * b_[2].y + a_[2].x * b_[2].z + a_[3].x * b_[2].w,
-        a_[0].y * b_[2].x + a_[1].y * b_[2].y + a_[2].y * b_[2].z + a_[3].y * b_[2].w,
-        a_[0].z * b_[2].x + a_[1].z * b_[2].y + a_[2].z * b_[2].z + a_[3].z * b_[2].w,
-        a_[0].w * b_[2].x + a_[1].w * b_[2].y + a_[2].w * b_[2].z + a_[3].w * b_[2].w,
-        a_[0].x * b_[3].x + a_[1].x * b_[3].y + a_[2].x * b_[3].z + a_[3].x * b_[3].w,
-        a_[0].y * b_[3].x + a_[1].y * b_[3].y + a_[2].y * b_[3].z + a_[3].y * b_[3].w,
-        a_[0].z * b_[3].x + a_[1].z * b_[3].y + a_[2].z * b_[3].z + a_[3].z * b_[3].w,
-        a_[0].w * b_[3].x + a_[1].w * b_[3].y + a_[2].w * b_[3].z + a_[3].w * b_[3].w,
-      );
-    },
-  } as Record<VecKind | MatKind, <T extends vBase | wgsl.AnyMatInstance>(lhs: T, rhs: T) => T>,
+    return mat4x4f(
+      a_[0].x * b_[0].x + a_[1].x * b_[0].y + a_[2].x * b_[0].z + a_[3].x * b_[0].w,
+      a_[0].y * b_[0].x + a_[1].y * b_[0].y + a_[2].y * b_[0].z + a_[3].y * b_[0].w,
+      a_[0].z * b_[0].x + a_[1].z * b_[0].y + a_[2].z * b_[0].z + a_[3].z * b_[0].w,
+      a_[0].w * b_[0].x + a_[1].w * b_[0].y + a_[2].w * b_[0].z + a_[3].w * b_[0].w,
+      a_[0].x * b_[1].x + a_[1].x * b_[1].y + a_[2].x * b_[1].z + a_[3].x * b_[1].w,
+      a_[0].y * b_[1].x + a_[1].y * b_[1].y + a_[2].y * b_[1].z + a_[3].y * b_[1].w,
+      a_[0].z * b_[1].x + a_[1].z * b_[1].y + a_[2].z * b_[1].z + a_[3].z * b_[1].w,
+      a_[0].w * b_[1].x + a_[1].w * b_[1].y + a_[2].w * b_[1].z + a_[3].w * b_[1].w,
+      a_[0].x * b_[2].x + a_[1].x * b_[2].y + a_[2].x * b_[2].z + a_[3].x * b_[2].w,
+      a_[0].y * b_[2].x + a_[1].y * b_[2].y + a_[2].y * b_[2].z + a_[3].y * b_[2].w,
+      a_[0].z * b_[2].x + a_[1].z * b_[2].y + a_[2].z * b_[2].z + a_[3].z * b_[2].w,
+      a_[0].w * b_[2].x + a_[1].w * b_[2].y + a_[2].w * b_[2].z + a_[3].w * b_[2].w,
+      a_[0].x * b_[3].x + a_[1].x * b_[3].y + a_[2].x * b_[3].z + a_[3].x * b_[3].w,
+      a_[0].y * b_[3].x + a_[1].y * b_[3].y + a_[2].y * b_[3].z + a_[3].y * b_[3].w,
+      a_[0].z * b_[3].x + a_[1].z * b_[3].y + a_[2].z * b_[3].z + a_[3].z * b_[3].w,
+      a_[0].w * b_[3].x + a_[1].w * b_[3].y + a_[2].w * b_[3].z + a_[3].w * b_[3].w,
+    );
+  },
+} as Record<VecKind | MatKind, <T extends vBase | wgsl.AnyMatInstance>(lhs: T, rhs: T) => T>;
 
-  mulMxV: {
-    mat2x2f: (m: wgsl.m2x2f, v: wgsl.v2f) => {
-      const m_ = m.columns;
-      return vec2f(m_[0].x * v.x + m_[1].x * v.y, m_[0].y * v.x + m_[1].y * v.y);
-    },
+export const mulMxV = {
+  mat2x2f: (m: wgsl.m2x2f, v: wgsl.v2f) => {
+    const m_ = m.columns;
+    return vec2f(m_[0].x * v.x + m_[1].x * v.y, m_[0].y * v.x + m_[1].y * v.y);
+  },
 
-    mat3x3f: (m: wgsl.m3x3f, v: wgsl.v3f) => {
-      const m_ = m.columns;
-      return vec3f(
-        m_[0].x * v.x + m_[1].x * v.y + m_[2].x * v.z,
-        m_[0].y * v.x + m_[1].y * v.y + m_[2].y * v.z,
-        m_[0].z * v.x + m_[1].z * v.y + m_[2].z * v.z,
-      );
-    },
+  mat3x3f: (m: wgsl.m3x3f, v: wgsl.v3f) => {
+    const m_ = m.columns;
+    return vec3f(
+      m_[0].x * v.x + m_[1].x * v.y + m_[2].x * v.z,
+      m_[0].y * v.x + m_[1].y * v.y + m_[2].y * v.z,
+      m_[0].z * v.x + m_[1].z * v.y + m_[2].z * v.z,
+    );
+  },
 
-    mat4x4f: (m: wgsl.m4x4f, v: wgsl.v4f) => {
-      const m_ = m.columns;
-      return vec4f(
-        m_[0].x * v.x + m_[1].x * v.y + m_[2].x * v.z + m_[3].x * v.w,
-        m_[0].y * v.x + m_[1].y * v.y + m_[2].y * v.z + m_[3].y * v.w,
-        m_[0].z * v.x + m_[1].z * v.y + m_[2].z * v.z + m_[3].z * v.w,
-        m_[0].w * v.x + m_[1].w * v.y + m_[2].w * v.z + m_[3].w * v.w,
-      );
-    },
-  } as Record<
-    MatKind,
-    <T extends wgsl.AnyMatInstance>(m: T, v: wgsl.vBaseForMat<T>) => wgsl.vBaseForMat<T>
-  >,
+  mat4x4f: (m: wgsl.m4x4f, v: wgsl.v4f) => {
+    const m_ = m.columns;
+    return vec4f(
+      m_[0].x * v.x + m_[1].x * v.y + m_[2].x * v.z + m_[3].x * v.w,
+      m_[0].y * v.x + m_[1].y * v.y + m_[2].y * v.z + m_[3].y * v.w,
+      m_[0].z * v.x + m_[1].z * v.y + m_[2].z * v.z + m_[3].z * v.w,
+      m_[0].w * v.x + m_[1].w * v.y + m_[2].w * v.z + m_[3].w * v.w,
+    );
+  },
+} as Record<
+  MatKind,
+  <T extends wgsl.AnyMatInstance>(m: T, v: wgsl.vBaseForMat<T>) => wgsl.vBaseForMat<T>
+>;
 
-  mulVxM: {
-    mat2x2f: (v: wgsl.v2f, m: wgsl.m2x2f) => {
-      const m_ = m.columns;
-      return vec2f(v.x * m_[0].x + v.y * m_[0].y, v.x * m_[1].x + v.y * m_[1].y);
-    },
+export const mulVxM = {
+  mat2x2f: (v: wgsl.v2f, m: wgsl.m2x2f) => {
+    const m_ = m.columns;
+    return vec2f(v.x * m_[0].x + v.y * m_[0].y, v.x * m_[1].x + v.y * m_[1].y);
+  },
 
-    mat3x3f: (v: wgsl.v3f, m: wgsl.m3x3f) => {
-      const m_ = m.columns;
-      return vec3f(
-        v.x * m_[0].x + v.y * m_[0].y + v.z * m_[0].z,
-        v.x * m_[1].x + v.y * m_[1].y + v.z * m_[1].z,
-        v.x * m_[2].x + v.y * m_[2].y + v.z * m_[2].z,
-      );
-    },
+  mat3x3f: (v: wgsl.v3f, m: wgsl.m3x3f) => {
+    const m_ = m.columns;
+    return vec3f(
+      v.x * m_[0].x + v.y * m_[0].y + v.z * m_[0].z,
+      v.x * m_[1].x + v.y * m_[1].y + v.z * m_[1].z,
+      v.x * m_[2].x + v.y * m_[2].y + v.z * m_[2].z,
+    );
+  },
 
-    mat4x4f: (v: wgsl.v4f, m: wgsl.m4x4f) => {
-      const m_ = m.columns;
-      return vec4f(
-        v.x * m_[0].x + v.y * m_[0].y + v.z * m_[0].z + v.w * m_[0].w,
-        v.x * m_[1].x + v.y * m_[1].y + v.z * m_[1].z + v.w * m_[1].w,
-        v.x * m_[2].x + v.y * m_[2].y + v.z * m_[2].z + v.w * m_[2].w,
-        v.x * m_[3].x + v.y * m_[3].y + v.z * m_[3].z + v.w * m_[3].w,
-      );
-    },
-  } as Record<
-    MatKind,
-    <T extends wgsl.AnyMatInstance>(v: wgsl.vBaseForMat<T>, m: T) => wgsl.vBaseForMat<T>
-  >,
+  mat4x4f: (v: wgsl.v4f, m: wgsl.m4x4f) => {
+    const m_ = m.columns;
+    return vec4f(
+      v.x * m_[0].x + v.y * m_[0].y + v.z * m_[0].z + v.w * m_[0].w,
+      v.x * m_[1].x + v.y * m_[1].y + v.z * m_[1].z + v.w * m_[1].w,
+      v.x * m_[2].x + v.y * m_[2].y + v.z * m_[2].z + v.w * m_[2].w,
+      v.x * m_[3].x + v.y * m_[3].y + v.z * m_[3].z + v.w * m_[3].w,
+    );
+  },
+} as Record<
+  MatKind,
+  <T extends wgsl.AnyMatInstance>(v: wgsl.vBaseForMat<T>, m: T) => wgsl.vBaseForMat<T>
+>;
 
-  dot: {
-    vec2f: dotVec2,
-    vec2h: dotVec2,
-    vec2i: dotVec2,
-    vec2u: dotVec2,
-    vec3f: dotVec3,
-    vec3h: dotVec3,
-    vec3i: dotVec3,
-    vec3u: dotVec3,
-    vec4f: dotVec4,
-    vec4h: dotVec4,
-    vec4i: dotVec4,
-    vec4u: dotVec4,
-  } as Record<VecKind, <T extends vBase>(lhs: T, rhs: T) => number>,
+export const dot = {
+  vec2f: dotVec2,
+  vec2h: dotVec2,
+  vec2i: dotVec2,
+  vec2u: dotVec2,
+  vec3f: dotVec3,
+  vec3h: dotVec3,
+  vec3i: dotVec3,
+  vec3u: dotVec3,
+  vec4f: dotVec4,
+  vec4h: dotVec4,
+  vec4i: dotVec4,
+  vec4u: dotVec4,
+} as Record<VecKind, <T extends vBase>(lhs: T, rhs: T) => number>;
 
-  cross: {
-    vec3f: (a: wgsl.v3f, b: wgsl.v3f) => {
-      return vec3f(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
-    },
-    vec3h: (a: wgsl.v3h, b: wgsl.v3h) => {
-      return vec3h(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
-    },
-  } as Record<'vec3f' | 'vec3h', <T extends wgsl.v3f | wgsl.v3h>(a: T, b: T) => T>,
+export const cross = {
+  vec3f: (a: wgsl.v3f, b: wgsl.v3f) => {
+    return vec3f(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+  },
+  vec3h: (a: wgsl.v3h, b: wgsl.v3h) => {
+    return vec3h(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+  },
+} as Record<'vec3f' | 'vec3h', <T extends wgsl.v3f | wgsl.v3h>(a: T, b: T) => T>;
 
-  bitShiftLeft: {
-    vec2i: binaryComponentWise2i2u((a, b) => a << b),
-    vec2u: binaryComponentWise2u((a, b) => a << b),
+export const bitShiftLeft = {
+  vec2i: binaryComponentWise2i2u((a, b) => a << b),
+  vec2u: binaryComponentWise2u((a, b) => a << b),
 
-    vec3i: binaryComponentWise3i3u((a, b) => a << b),
-    vec3u: binaryComponentWise3u((a, b) => a << b),
+  vec3i: binaryComponentWise3i3u((a, b) => a << b),
+  vec3u: binaryComponentWise3u((a, b) => a << b),
 
-    vec4i: binaryComponentWise4i4u((a, b) => a << b),
-    vec4u: binaryComponentWise4u((a, b) => a << b),
-  } as Record<
-    VecKind,
-    <T extends wgsl.AnyIntegerVecInstance, U extends wgsl.AnyUnsignedVecInstance>(a: T, b: U) => T
-  >,
+  vec4i: binaryComponentWise4i4u((a, b) => a << b),
+  vec4u: binaryComponentWise4u((a, b) => a << b),
+} as Record<
+  VecKind,
+  <T extends wgsl.AnyIntegerVecInstance, U extends wgsl.AnyUnsignedVecInstance>(a: T, b: U) => T
+>;
 
-  bitShiftRight: {
-    vec2i: binaryComponentWise2i2u((a, b) => a >> b),
-    vec2u: binaryComponentWise2u((a, b) => a >>> b),
+export const bitShiftRight = {
+  vec2i: binaryComponentWise2i2u((a, b) => a >> b),
+  vec2u: binaryComponentWise2u((a, b) => a >>> b),
 
-    vec3i: binaryComponentWise3i3u((a, b) => a >> b),
-    vec3u: binaryComponentWise3u((a, b) => a >>> b),
+  vec3i: binaryComponentWise3i3u((a, b) => a >> b),
+  vec3u: binaryComponentWise3u((a, b) => a >>> b),
 
-    vec4i: binaryComponentWise4i4u((a, b) => a >> b),
-    vec4u: binaryComponentWise4u((a, b) => a >>> b),
-  } as Record<
-    VecKind,
-    <T extends wgsl.AnyIntegerVecInstance, U extends wgsl.AnyUnsignedVecInstance>(a: T, b: U) => T
-  >,
-};
+  vec4i: binaryComponentWise4i4u((a, b) => a >> b),
+  vec4u: binaryComponentWise4u((a, b) => a >>> b),
+} as Record<
+  VecKind,
+  <T extends wgsl.AnyIntegerVecInstance, U extends wgsl.AnyUnsignedVecInstance>(a: T, b: U) => T
+>;

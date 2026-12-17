@@ -14,7 +14,7 @@ import { clampScalar, smoothstepScalar } from '../data/numberOps.ts';
 import { abstractFloat, abstractInt, f16, f32, i32 } from '../data/numeric.ts';
 import { abstruct } from '../data/struct.ts';
 import { vec2f, vec2h, vec2i, vec3f, vec3h, vec3i, vec4f, vec4h, vec4i } from '../data/vector.ts';
-import { VectorOps } from '../data/vectorOps.ts';
+import * as VectorOps from '../data/vectorOps.ts';
 import {
   floatKind,
   matrixKind,
