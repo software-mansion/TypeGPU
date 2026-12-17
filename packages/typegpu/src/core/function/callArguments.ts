@@ -246,6 +246,8 @@ export function convertNode(
     case typing.ACTION_DEREF:
       return [ir.unaryKind, typing.derefType(src), '*', node];
     case typing.ACTION_REF:
+      // A local whose address is taken has to be a `var`
+      ctx.fn?.markWritten(node);
       return [ir.unaryKind, target, '&', node];
     default:
       throw new Error(`Unknown conversion action ${typing.actionOf(conv)}`);
