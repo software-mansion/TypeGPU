@@ -18,14 +18,9 @@ import {
   transpileBabelObjectProperty,
 } from './transpilers.ts';
 import { extractFunctionParts } from './functionParts.ts';
+import { extractBindingNames, parseObjectPattern } from './patterns.ts';
 
 const { NodeTypeCatalog: NODE } = tinyest;
-
-function paramNames(param: tinyest.FuncParameter): string[] {
-  return param.type === tinyest.FuncParameterType.identifier
-    ? [param.name]
-    : param.props.map((prop) => prop.alias);
-}
 
 function createContext(opts: TranspilationOptions): Context {
   return {
@@ -121,19 +116,27 @@ function createParser(kind: 'acorn' | 'babel' | 'legacy') {
 
   return {
     transpileFn(rootNode: JsNode, options: TranspilationOptions): TranspilationResult {
-      const { params: rawParams, paramDefaults, body } = extractFunctionParts(rootNode);
+      const { params: rawParams, body } = extractFunctionParts(rootNode);
       const ctx = createContext(options);
       const paramScope = ctx.stack[0] as Scope;
 
       // Just like in JS, a default value can only reference params declared before it,
       // so a param is declared only after its own default value has been transpiled.
-      const params = rawParams.map((param, i) => {
-        const defaultNode = paramDefaults[i];
-        const transpiled =
-          defaultNode && param.type === tinyest.FuncParameterType.identifier
-            ? { ...param, default: transpile(ctx, defaultNode) as tinyest.Expression }
-            : param;
-        paramScope.declaredNames.push(...paramNames(param));
+      const params = rawParams.map((param): tinyest.FuncParameter => {
+        let transpiled: tinyest.FuncParameter;
+
+        if (param.type === 'Identifier') {
+          transpiled = param.name;
+        } else if (param.type === 'ObjectPattern') {
+          transpiled = parseObjectPattern(param);
+        } else {
+          // AssignmentPattern - validateFunction guarantees `param.left` is an Identifier
+          const binding = (param.left as babel.Identifier | acorn.Identifier).name;
+          const defaultValue = transpile(ctx, param.right) as tinyest.Expression;
+          transpiled = [NODE.assignmentPattern, binding, defaultValue];
+        }
+
+        paramScope.declaredNames.push(...extractBindingNames(transpiled));
         return transpiled;
       });
 

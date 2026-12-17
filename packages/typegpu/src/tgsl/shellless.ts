@@ -1,4 +1,4 @@
-import { FuncParameterType } from 'tinyest';
+import { isAssignmentPattern, isIdentifier, unwrapId } from 'tinyest';
 import { createShelllessImpl, type ShelllessImpl } from '../core/function/shelllessImpl.ts';
 import { type AnyData, UnknownData } from '../data/dataTypes.ts';
 import { schemasEqualNominally } from '../data/schemasEqual.ts';
@@ -24,14 +24,11 @@ export class ShelllessRepository {
     // a default value. TypeScript annotations are not available at this point, so params that are
     // only marked as optional (`t?: number`) are indistinguishable from required ones.
     if (!argSnippets) {
-      const required = params.find(
-        (param) => param.type !== FuncParameterType.identifier || param.default === undefined,
-      );
+      const required = params.find((param) => !isAssignmentPattern(param));
       if (required) {
-        const reason =
-          required.type === FuncParameterType.identifier
-            ? `parameter '${required.name}' has no default value. Give it one ('${required.name} = undefined' if it's optional)`
-            : `it has a destructured parameter, which cannot be omitted`;
+        const reason = isIdentifier(required)
+          ? `parameter '${unwrapId(required)}' has no default value. Give it one ('${unwrapId(required)} = undefined' if it's optional)`
+          : `it has a destructured parameter, which cannot be omitted`;
         throw new Error(
           `Cannot resolve '${getName(fn)}' directly, because ${reason}. Call it from another function, or wrap it in a shell`,
         );
@@ -46,7 +43,8 @@ export class ShelllessRepository {
           );
         }
 
-        if (params[index]?.type !== FuncParameterType.identifier) {
+        const param = params[index];
+        if (param === undefined || (!isIdentifier(param) && !isAssignmentPattern(param))) {
           throw new Error(
             `Passed undefined as the #${index} argument to ${getName(fn) ?? '<unnamed>'}(...), but only identifier parameters can be omitted.`,
           );
