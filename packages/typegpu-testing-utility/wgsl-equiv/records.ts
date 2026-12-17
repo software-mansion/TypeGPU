@@ -15,7 +15,11 @@ function graph(entries: Entry[], rules?: Rules) {
     const { id, name } = required(row.record);
     if (byId.has(id)) throw new Error('Duplicate record id ' + id);
     let node: Node;
-    if (language === 'glsl') {
+    if (code === '' && name === null) {
+      // A raw declaration consisting solely of directives has an empty body. Keep its
+      // identity, request and edges. The directives themselves are in the output header.
+      node = { tag: 'empty-body', start: 0, end: 0, children: [] };
+    } else if (language === 'glsl') {
       node = { tag: JSON.stringify([name, code]), start: 0, end: code.length, children: [] };
     } else {
       const m = parse(code);

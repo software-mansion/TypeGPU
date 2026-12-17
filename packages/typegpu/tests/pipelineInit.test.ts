@@ -13,7 +13,7 @@ describe('pipeline initialization', () => {
 
         expect(device.mock.createComputePipeline).toHaveBeenCalled();
         expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(
-          `"@compute @workgroup_size(1, 1, 1) fn computeFn() {}"`,
+          `"@compute @workgroup_size(1) fn computeFn() {}"`,
         );
       });
     });
@@ -27,7 +27,7 @@ describe('pipeline initialization', () => {
         expect(device.mock.createComputePipelineAsync).toHaveBeenCalled();
         expect(() => root.unwrap(pipeline)).not.toThrow(); // this means that memo already exists
         expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(
-          `"@compute @workgroup_size(1, 1, 1) fn computeFn() {}"`,
+          `"@compute @workgroup_size(1) fn computeFn() {}"`,
         );
         expect(device.mock.createComputePipeline).not.toHaveBeenCalled();
       });
@@ -77,9 +77,9 @@ describe('pipeline initialization', () => {
         expect(tgpu.resolve([pipeline.pipeline])).toMatchInlineSnapshot(`
           "@group(0) @binding(0) var<uniform> sizeUniform: vec3u;
 
-          fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {}
+          fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {}
 
-          @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+          @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
             if (any(id >= sizeUniform)) {
               return;
             }
@@ -102,9 +102,9 @@ describe('pipeline initialization', () => {
         expect(tgpu.resolve([pipeline.pipeline])).toMatchInlineSnapshot(`
           "@group(0) @binding(0) var<uniform> sizeUniform: vec3u;
 
-          fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {}
+          fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {}
 
-          @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+          @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
             if (any(id >= sizeUniform)) {
               return;
             }
@@ -172,16 +172,16 @@ describe('pipeline initialization', () => {
 
         expect(device.mock.createRenderPipeline).toHaveBeenCalled();
         expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-          "struct vertexFn_Output {
+          "@fragment fn fragmentFn() -> @location(0) vec4f {
+            return vec4f();
+          }
+
+          struct vertexFn_Output {
             @builtin(position) pos: vec4f,
           }
 
           @vertex fn vertexFn() -> vertexFn_Output {
             return vertexFn_Output(vec4f());
-          }
-
-          @fragment fn fragmentFn() -> @location(0) vec4f {
-            return vec4f();
           }"
         `);
       });
@@ -196,16 +196,16 @@ describe('pipeline initialization', () => {
         expect(device.mock.createRenderPipelineAsync).toHaveBeenCalled();
         expect(() => root.unwrap(pipeline)).not.toThrow(); // this means that memo already exists
         expect(tgpu.resolve([pipeline])).toMatchInlineSnapshot(`
-          "struct vertexFn_Output {
+          "@fragment fn fragmentFn() -> @location(0) vec4f {
+            return vec4f();
+          }
+
+          struct vertexFn_Output {
             @builtin(position) pos: vec4f,
           }
 
           @vertex fn vertexFn() -> vertexFn_Output {
             return vertexFn_Output(vec4f());
-          }
-
-          @fragment fn fragmentFn() -> @location(0) vec4f {
-            return vec4f();
           }"
         `);
         expect(device.mock.createRenderPipeline).not.toHaveBeenCalled();
