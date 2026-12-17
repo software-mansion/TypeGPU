@@ -389,3 +389,40 @@ Merged (`reports/fix-f1.md`). GPT, one task, all seven items.
 Both tasks merged the other fix branches while they ran, so their counts overlap. The count that matters is the one of the merged head, taken after F2 and the A2 integration land.
 
 Merging F3 and F1 gave three conflicts in three files (`resolutionCtx.ts`, `generator.ts`, `expressions.ts`) and two type errors that no conflict marker showed (a field one side had removed, a call whose signature the other side had changed). Fixed by hand, `tsc` is back to the three old test errors.
+
+## Fixes F2: functions, expressions, statements and bindings
+
+Merged (`reports/fix-f2.md`). Opus, one task, all eleven items.
+
+- Return rules: F08, F09, F10 and F48 of review C1 pass. Most "rejected returns" came from the old test helper, which replaced the returned value before the generator saw it. The helper now observes and no longer rewrites.
+- **One reachability pass for numbering.** A binding, a layout or an immediate was an effect reported when the resource was generated, which is earlier than knowing whether its node survives folding. Numbers are now a function of the module: what the roots reach. Standalone resolve and the linker share the function. R03 and R04 pass.
+- Names are back to what the old generator printed: `_arg_<i>` for a destructured parameter, and an entry point keeps the plain name because roots are named first.
+- `ctx.expectedType` is one type node or none and is reset at function and declaration boundaries.
+- `tsc` is clean for the first time since the contract.
+
+Where the task says the design invited the defects:
+
+- **Origins.** The contract made the origin a function of scope and node. An explicit copy changes the origin and disappears when the value is lowered. Every check that has to honour a copy (return, conditional, `d.ref`, `arrayOf`) missed it once.
+- **Expected types** were an ambient field set and reset by hand, and nobody had written down where its scope ends.
+- **When an effect counts.** The contract named the effects and not the moment. "Reported during generation" and "part of the module" are different sets.
+- **Test helpers are part of the contract.** A helper that rewrites what it observes hid the return rules in both generators and changed the meaning of 171 corpus keys.
+- **Names are behaviour.** Parameter hints and the naming order of roots are in snapshots and in users' debugging. The port treated them as the flattener's free choice.
+
+## The first comparison of the whole corpus after the fixes
+
+Captured at `259c471c8` (F1, F3, F4 in, F2 partly), compared against the baseline of the old generator: 2,502 of 3,298 baseline entries are identical or equivalent (1,213 identical, 891 equivalent, 398 through a canonical rule). 85 entries that Naga used to reject are valid now.
+
+What is left, by cause:
+
+- **Numbers, 33 entries, and it is the F1 fix.** It materialized every operand of a typed call. Docs shaders now print `self_1.position / f32(domain)` where the old output was `self_1.position / domain` with `const domain = 2.06;`, tonemapping prints `rgb * (f32(a) * rgb + f32(b))`, and three examples add two named constants in f32 where WGSL used to add them in abstract precision. A folded `1 / 3` is spelled after rounding to f32. The first fix made the node's type concrete and left the operands abstract. The second made everything concrete. The rule that was missing both times: the printed operands must select the overload the generator chose, and a conversion WGSL performs by itself is not spelled. Task F5 (GPT) has it.
+  - My part: the F1 brief said "compute at the selected precision" and did not say that the old output is the reference for spelling.
+  - One difference is probably right as it is: `SKY_AMBIENT * 1.1` folded on the CPU multiplied f32 components by a double, which is what the CPU implementation of the operator does, and a GPU multiplies in f32. F5 is asked to confirm.
+- **103 entries where the old module had declarations nothing reached** (a helper whose only call was folded, a resource only inspected). The new module omits them.
+- **About 40 where a bare `foo;` became `_ = foo;`.** The old statement is not valid WGSL.
+- **GLSL: 119 changed, 158 missing, 74 with another role.** The tool compares GLSL byte for byte, so a new target changes everything. The missing ones are tests that stopped at the stricter validator before uploading a shader.
+- **Three: 143 groups of records differ**, mostly parentheses and a local named `var` that the WGSL name rules used to rename. In 10 groups a record lost a dependency. That one needs a look.
+- Binding numbers, a location, an entry name: F2's, fixed in the merge above.
+
+A gate script and a ledger now define "accepted": every baseline entry is clean, or fixed, or listed under a class of decided change with one sentence a user would understand. Snapshots are updated per file after that.
+
+Then merged F2 and the current state of the typing integration (its validator fix for GLSL globals was needed; the task is still running). Three more conflicts, in a validator function two tasks had both fixed and in two tests where two tasks had removed the same type errors in different ways. Suite at `0fdb71aa8`: 4,698 passed, 376 failed of 5,077, in 62 files. `tsc` clean.
