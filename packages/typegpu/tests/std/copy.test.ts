@@ -100,7 +100,7 @@ describe('std.copy', () => {
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "fn fn_1() {
           const a = 1;
-          let b = i32(a);
+          let b = a;
         }"
       `);
     });

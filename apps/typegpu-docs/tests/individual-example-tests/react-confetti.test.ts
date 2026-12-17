@@ -36,7 +36,7 @@ describe('react/confetti example', () => {
 
       @group(1) @binding(1) var<uniform> deltaTime: f32;
 
-      fn simulate(idx: u32, item: u32, item_1: u32) {
+      fn simulate(idx: u32, _arg_1: u32, _arg_2: u32) {
         let particleData_1 = &particleData[idx];
         let phase = time / 300f + (*particleData_1).seed;
         (*particleData_1).position += (*particleData_1).velocity * deltaTime / 20f + vec2f(sin(phase) / 600f, cos(phase) / 500f);
@@ -53,8 +53,8 @@ describe('react/confetti example', () => {
         @location(0) color: vec4f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
-        return input.color;
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+        return _arg_0.color;
       }
 
       fn rotate(v: vec2f, angle: f32) -> vec2f {

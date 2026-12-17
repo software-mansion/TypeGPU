@@ -1,7 +1,15 @@
 import { it } from 'typegpu-testing-utility';
 import { describe, expect } from 'vitest';
 import { tgpu, d } from 'typegpu';
-import { expectSnippetOf } from '../utils/parseResolved.ts';
+import { extractSnippetFromFn } from '../utils/parseResolved.ts';
+import * as ir from '../../src/wgsir/index.ts';
+import { describeValue } from '../../src/tgsl/gen/describe.ts';
+
+/** The returned expression as WGSL (with name hints), its type node and its origin */
+function expectSnippetOf(cb: () => unknown) {
+  const { value, dataType, origin } = extractSnippetFromFn(cb);
+  return expect([describeValue(value), dataType, origin]);
+}
 
 describe('let declarations', () => {
   it('rejects let assigning the result of a void function', () => {
@@ -25,7 +33,7 @@ describe('let declarations', () => {
       return a;
     }
 
-    expectSnippetOf(foo).toStrictEqual(['a', d.f32, 'local-def']);
+    expectSnippetOf(foo).toStrictEqual(['a', ir.f32, 'local-def']);
 
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn foo() -> f32 {
@@ -42,7 +50,7 @@ describe('let declarations', () => {
       return a;
     }
 
-    expectSnippetOf(foo).toStrictEqual(['a', d.i32, 'local-def']);
+    expectSnippetOf(foo).toStrictEqual(['a', ir.i32, 'local-def']);
 
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn foo() -> i32 {

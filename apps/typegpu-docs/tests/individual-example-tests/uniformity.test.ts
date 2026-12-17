@@ -74,8 +74,8 @@ describe('uniformity test example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
-        let ndc = vec2f(input.uv.x * 2f - 1f, 1f - input.uv.y * 2f);
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+        let ndc = vec2f(_arg_0.uv.x * 2f - 1f, 1f - _arg_0.uv.y * 2f);
         let invViewProj = &cameraUniform.viewProjectionInverse;
         let worldNear = *invViewProj * vec4f(ndc, 0f, 1f);
         let worldFar = *invViewProj * vec4f(ndc, 1f, 1f);

@@ -426,3 +426,113 @@ What is left, by cause:
 A gate script and a ledger now define "accepted": every baseline entry is clean, or fixed, or listed under a class of decided change with one sentence a user would understand. Snapshots are updated per file after that.
 
 Then merged F2 and the current state of the typing integration (its validator fix for GLSL globals was needed; the task is still running). Three more conflicts, in a validator function two tasks had both fixed and in two tests where two tasks had removed the same type errors in different ways. Suite at `0fdb71aa8`: 4,698 passed, 376 failed of 5,077, in 62 files. `tsc` clean.
+
+## The typing integration (A2 into the ported generator)
+
+Finished (`reports/fix-a2-integrated.md`); its head was already merged above. Opus, one task.
+
+- The two-layer typing module and the iterative validator are the base. Schema calls go through `castConstructorSignature`. The report has a table "For branches merged later" with twelve old calls and their replacements.
+- **The validator was run on every generated module of the suite for the first time**: 61 rejections. 47 of them were wrong validator rules, eight kinds, all fixed (GLSL globals have no binding, repeated directives, swizzle `=`, a pointer to a larger buffer passed for a smaller one, two blowups on shared structs and on a call with 3,000 arguments).
+- 26 rejections are generator defects, 13 kinds. The largest is the one F5 is on, seen from the other side: a typed call gives a concrete type to an operation on abstract operands. The node says `f32`, WGSL says AbstractFloat. Eight docs examples are rejected for it.
+  - The task tried the obvious fix (all-abstract results stay abstract) and reverted it: GLSL then printed `clamp(scalar, …)` without `float()`. GLSL has no abstract numbers, so that target has to materialize in its own pass. Passed on to F5.
+- **The validator covers less than I assumed.** It runs in the test files that import the testing utility, 115 of 258. Two review findings "pass" because the validator throws in tests while production still builds the module.
+- Naga rejects every assignment to a swizzle. WGSL allows `=` with distinct components. For that rule Naga is the wrong judge.
+- Cost: +1.0 to +1.2 kB brotli on the resolve path and +1.4 kB on a data-only import, nearly all in `typing.ts`. The validator itself is in no production bundle.
+
+To do after acceptance: turn the validator on for every test file through a setup file, and bring the rejections to zero.
+
+## Fixes F5: numbers print as before
+
+Merged (`reports/fix-f5.md`). GPT, one task.
+
+- The rule, in `callTyped`: fold on the CPU first. In a call that cannot fold, a literal next to an abstract name gets its default type and that literal selects the precision. A concrete peer converts a name by itself. Two abstract names keep an abstract result. A cast is printed only where WGSL would pick another overload without it (`f32(a) / b` for a float division of integer names).
+- How the old generator got the same output, found by reading it: a reference to a local constant had a concrete type internally and still printed the original initializer. So the peer literal was converted against it and the name stayed bare.
+- GLSL has no abstract numbers. Its printer now makes an abstract builtin result concrete when it chooses the argument (`max(float(scalar), limit)`). The WGSL output does not pay for it.
+- Of the 33 numeric differences, 27 compare clean. Clean entries of the whole corpus 2,502 to 2,535, none lost. Four numeric differences stay, each checked with Naga's constant evaluator:
+  - clouds: an f32 vector times a scalar is folded in f32, as a GPU computes it. The old fold multiplied by a double.
+  - a u32 multiplication example: `10f * 0.001f` folded in f32, one f32 step from the old `0.01f`.
+  - an f16 sum rounds after each step.
+  - `i32(-2147483648)` in place of `-2147483648i`, which is not a valid literal.
+- Both tests of the typing integration pass and all eight docs examples it saw rejected build valid modules.
+- Two docs examples (circles, lines-combinations) still differ in the order of two vertex builtins. That belongs to the acceptance of the docs examples.
+
+What the contract should have said, in the task's words: the type at every node agrees with WGSL's overload resolution on the printed children; the old precision of every intermediate is kept; only the operands needed to select it are spelled; check again when a lowering splits a call or removes an operand; a target without abstract numbers chooses its own concrete representation.
+
+This is the third version of one rule. The first was written from the design, the second from a defect, the third from the old output.
+
+## Acceptance, area by area
+
+Four tasks, one per area, each with the same brief (`reports/acceptance-brief.md`) and the same gate (`reports/acceptance-check.py`): every entry of the old generator's corpus is clean, or fixed, or in a ledger under a class of decided change. Snapshots are updated per file after that. A second size task and F5 ran beside them, so seven tasks shared one repository. Fixes that others needed went into commits marked `SHARED:`.
+
+**Tests s to z, `internal`, `std`, `data`, `gen`** (`reports/acceptance-rest.md`, GPT). Failing tests in the area 115 to 1. The gate is clean except one row that is F5's decision.
+
+- Two defects of the port, both behaviour the old generator had and the new one lost without a failing snapshot saying so: a named buffer view was taken for a temporary, so `for…of` over a view stopped resolving; and the checks on byte buffers (address space, explicit size) were gone.
+- Two canonical rules with evidence: a pointer taken from a dereferenced pointer is that pointer (§8.14, 8.15), and an uninitialized private integer is zero (§7.3). 10,753 of 10,753 mutations still caught.
+- 32 rows in nine classes of decided change. The ones a user notices: a function whose switch can fall through without returning is rejected at generation (Naga rejected all five old outputs), a write to several lanes of a vector reads its source once, an unrolled loop reads each scalar once per iteration.
+- 98 snapshots in 20 files, one file per run, each diff read.
+
+**GL, Three, the other packages and the docs examples** (`reports/acceptance-pkg.md`, GPT). No generator defect in this area. Package tests: 952 passed. Docs examples: 75 of 76, the one left is the clouds snapshot that waits for the numeric ledger.
+
+- **The dependency a Three record lost was redundant.** Record 0 is a private bridge variable. `outer` reaches it through `H`, and Three installs includes before their consumers. New assertions check declaration and assignment order in both languages and both traversal orders.
+- **GLSL is accepted by three checks, since bytes cannot match a new target**: it compiles in ANGLE wherever the old one compiled (387 of 387, and 14 that failed before compile now), the interface is the same (uniforms with fields, stage inputs and outputs, precision, qualifiers), and the tests pass with their assertions. 346 rows in one class.
+- The "missing" GLSL entries were a counting effect. The old WebGL root resolved once per stage. The new one resolves both stages in one call. A probe that records the second stage found all 103.
+- A canonical rule for the order of entry-point parameters, which WGSL identifies by builtin or location (§13.2, 13.3.1). It explains the "changed builtin" and "changed location" rows of four docs examples. Negative controls: swapped reads, a changed location, an ordinary function.
+- **Decided changes a user can see:** automatic binding numbers follow generation order and can differ from before (the bind group still pairs each buffer with its index, checked by a probe on two examples), and Three's GLSL records use GLSL's reserved names, so a local named `var` is no longer renamed there.
+- All 281 docs shader entries were read: 12 identical, 144 equivalent, 119 through a rule, 5 accepted, 1 numeric.
+
+**Top-level tests a to r** (`reports/acceptance-top.md`, Opus). 106 failing tests to 0 of 1,319. The gate exits 0: 92 rows in nine classes, each row re-checked by a script that applies only the class's change to the old output and compares.
+
+- One defect: the linker's error about two layouts on one index named them in reverse. The resource walk now follows source order.
+- 57 of the 92 rows are `foo;` printed as `_ = foo;`. It stays a ledger class. The old statement is not valid WGSL and the canonical rules assume valid input on both sides.
+- **Automatic group numbers changed and this is the entry for the changelog.** Layouts without `$idx` are numbered in the order the code uses them. The old generator numbered a called function's layouts before the operand to its left. A host that hard-coded an index reads the wrong buffer silently when two layouts have the same entries. `usedBindGroupLayouts` or `$idx` avoid it.
+- **One row is a defect of the old linker that the corpus had recorded as truth.** A vertex function shared by two pipelines whose fragments need different locations was reused, so the second pipeline read varyings from the wrong locations. The new linker generates it once per location assignment.
+- The task wrote a canonical rule for `&*p`, then found the same rule on another branch and reverted its own. The `SHARED:` convention worked on the second try.
+- For a person to decide: three error messages now describe the generated code where they used to quote the JavaScript source (`d.ref(myConst)` for `d.ref(myConst.$)`, `sin` for `Math.sin`), and a comptime callback inside a linker request that later fails runs once where it used to run twice.
+
+**`tests/tgsl`** (`reports/acceptance-tgsl.md`, Opus). 147 failing tests to 2, both numeric decisions of F5. 112 rows in ten classes.
+
+- 92 rows are declarations the old module contained and nothing reached. The task checked per test that the declaration that disappeared is not what the test is about.
+- **Error messages were the real work here.** Seven messages had become less specific than the old generator's, and a GPU callable's errors quoted the lowered argument where they used to quote the source. All restored: `d.ref(myConst.$)`, `d.ref(Math.sin)`, `d.i32(1)` and not `1i`. This also took back three messages the top-level task had accepted in their weaker form an hour earlier. Two tasks, two answers to "is a worse message acceptable". The brief said a less specific message is a defect. One task read it, one did not apply it.
+- Comptime callees get their arguments as JavaScript values again. Nothing in the corpus showed that. A test of an error message did.
+- Three tests compared old snippet objects. With `-u` they would have stored a dump of IR tuples as the expectation. They now compare readable facts.
+- Cosmetic changes a user will see: log helpers have other names, the `// unrolled iteration` comments are gone, a `console.log` that does nothing leaves no comment line.
+
+## The output is accepted
+
+All four areas merged at `ef7f7214c`. Two assertions about a conversion error then failed: one area had updated them to the lowered spelling (`'&packet'`) while another restored the source spelling (`'d.ref(packet.$)'`), which is what the old generator printed. Fixed by hand. Then the four numeric decisions of F5 went into a ledger of their own and their four snapshot files were updated, one per command.
+
+Final head of the acceptance, `ba707c886`:
+
+- **Suite, including the docs examples: 5,161 passed, 0 failed, 2 skipped, 1 todo.** `tsc` clean.
+- **Gate: exit 0.** Of the 3,298 entries of the old generator's corpus, 1,238 are identical, 900 equivalent, 416 equivalent under a named canonical rule, 744 accepted as decided changes in 37 classes, 0 unexplained. 301 entries are new tests.
+  - 499 of the 744 are GLSL (WebGL and Three), where bytes cannot match a new target and acceptance is compile, interface and tests.
+  - 100 are declarations nothing reached. 63 are `foo;` printed as `_ = foo;`.
+  - 4 change a number in the last bit, all four toward what a GPU computes.
+- **Naga:** no complete module of the baseline is newly rejected. 103 entries it rejected before are valid now. Entries it calls invalid: 154 before, 68 now, and the 7 new ones among them are test fixtures (an experimental buffer type Naga does not know, a helper that empties a function body, a raw snippet with a name left unbound on purpose).
+
+What the acceptance step found that nothing before it had: a view taken for a temporary, byte-buffer checks that were gone, comptime arguments, seven weaker messages, a reversed error. All five are behaviour the old generator had and no snapshot of shader text pinned. The corpus compares shaders. It cannot see an error that got worse or a check that disappeared. The tests that caught these were the old suite's own assertions, read one by one because the brief said a failing test is not fixed by `-u`.
+
+What it cost: four tasks in parallel and about as many messages back to me as the whole port. It is the step the first run did not have, and the first run shipped byte-identical output instead.
+
+## The repository's own gates
+
+"The suite is green" was the unit suite. The repository's `pnpm test` has more, and I ran them on the accepted head only now:
+
+- `ENABLE_ATTEST=1` unit run: passes.
+- `test:style`: 25 lint warnings against a limit of 0, in 15 files of the port.
+- `test:types`: one error, in the equivalence tool, from two acceptance tasks extending the same function.
+- `test:circular-deps`: 8 import cycles, all through the new generator (`tgsl/gen` against `core/function`, `core/resolve` and `tgsl/forOfUtils`).
+- **`TEST_BUILT=1`: 284 tests fail against the built package**, in 20 files. Functions are "not resolvable" and names fall back to `<unnamed>`.
+
+No task of the run was asked to run these. Every brief said `tsc`, the unit suite, and lint on touched files. The built run would have told us at the contract commit that something about the built package differs. A task has them now.
+
+## The validator runs on every module
+
+Merged (`reports/final-validator.md`, GPT). The type-checking validator is now a setup file of every test project. Before, 115 of 258 test files of the main package ran it, and no other package did.
+
+- 395 test files, 2,864 generated modules, zero rejections at the end.
+- It found one more defect, three times: a raw reference from the Three bridge lost its address space and access mode on the way into the IR. The generator keeps both now, and the validator tells a writable reference from a read-only one and from a value.
+- F37 and F43 of review C1 pass with the validator switched off, so production does not depend on it. No validator string is in any production bundle. Size change at most +106 B brotli on the all-exports bundle, +33 and −1 B on the resolve path.
+- Suite time did not grow (median of three runs 28.1 s before, 24.9 s after, inside the noise).
+
+My run of the whole suite on the merged head `fc0f8f3c9`: 5,162 passed, 1 failed, 2 skipped, 1 todo. The failure is a timing assertion (`names 5,000 locals with the same hint in linear time` measures a ratio of two wall-clock times) that fails when 395 files run beside it. Alone it passed three times of three. A ratio of two single measurements is not a stable test. It gets a best-of-three after the gates task merges.

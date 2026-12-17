@@ -147,9 +147,9 @@ describe('TgpuLazy', () => {
       fn func() {
         let pos = vec3f(2, 4, 6);
         const posX = 2f;
-        let vel = (&boid.vel);
+        let vel = &boid.vel;
         let velX = boid.vel.x;
-        let vel_ = (&boid.vel);
+        let vel_ = &boid.vel;
         let velX_ = boid.vel.x;
       }"
     `);
@@ -229,7 +229,9 @@ describe('TgpuLazy', () => {
     expectTypeOf(ResultArray).toEqualTypeOf<TgpuLazy<d.WgslArray<d.F16 | d.F32>>>();
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "fn foo() {
+      "enable f16;
+
+      fn foo() {
         let array_1 = array<f32, 4>();
       }
 

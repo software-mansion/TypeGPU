@@ -69,6 +69,28 @@ export function fixedDecl(
   return resourceDecl(ctx, usage, dataType, nameHint, [catchallGroup, attribute]);
 }
 
+/** A byte buffer must be a whole storage, uniform or workgroup variable. */
+export function variableType(
+  ctx: ResolutionCtx,
+  schema: BaseData,
+  space: ir.AddressSpace,
+): ir.TypeNode {
+  const type = ctx.resolveType(schema);
+  if (typeof type === 'object' && type[0] === ir.bufferKind && space !== 'storage') {
+    if (space !== 'uniform' && space !== 'workgroup') {
+      throw new WgslTypeError(
+        `d.${schema} cannot be used in the '${space}' address space, only in storage, uniform and workgroup variables.`,
+      );
+    }
+    if (type[1] === 0) {
+      throw new WgslTypeError(
+        `d.${schema} needs a size in the '${space}' address space, only storage allows runtime-sized buffers. Give it a size, e.g. d.buffer(256).`,
+      );
+    }
+  }
+  return type;
+}
+
 function resourceDecl(
   ctx: ResolutionCtx,
   usage: BufferUsage | 'handle',
@@ -76,13 +98,14 @@ function resourceDecl(
   nameHint: string | undefined,
   attributes: readonly ir.AttributeNode[],
 ): ir.GlobalVarDecl {
+  const space = usage === 'readonly' || usage === 'mutable' ? 'storage' : usage;
   return [
     ir.globalVarKind,
-    ctx.resolveType(dataType),
+    variableType(ctx, dataType, space),
     nameHint,
     undefined,
     attributes,
-    usage === 'readonly' || usage === 'mutable' ? 'storage' : usage,
+    space,
     usage === 'readonly' ? 'read' : usage === 'mutable' ? 'read_write' : undefined,
   ];
 }

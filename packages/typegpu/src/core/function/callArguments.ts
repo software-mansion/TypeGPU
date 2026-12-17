@@ -95,6 +95,14 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     ) {
       continue;
     }
+    if (
+      node[1] === ir.abstractInt &&
+      callee.lower !== ir.constructKind &&
+      typeof signature === 'function' &&
+      inferredFromPeer(ctx, node, target, converted, i)
+    ) {
+      continue;
+    }
     converted[i] = convertNode(
       ctx,
       node,
@@ -107,12 +115,7 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
   const folded = foldOnCpu(ctx, callee, args, converted, chosen.returnType);
   if (folded !== undefined) return folded;
 
-  // An abstract frexp/modf result remains observable by typeOf until it is stored.
-  const result = chosen.returnType;
-  const returnType =
-    typeof result === 'object' && result[0] === ir.intrinsicTypeKind
-      ? result
-      : typing.concretize(result);
+  let returnType = chosen.returnType;
   if (callee.lower === ir.constructKind) {
     const first = converted[0];
     // A copy of the same type needs no WGSL conversion. The binding owns the copy.
@@ -121,25 +124,61 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     }
     return [ir.constructKind, returnType, converted];
   }
-  // WGSL chooses the overload from the operands, never from the result's context.
-  // Materialize the signature only after folding: JS-only abstract arithmetic stays abstract.
-  if (typing.isAbstract(result)) {
+  // A local const used to give a peer literal its default concrete type. The literal
+  // fixes the overload in WGSL. Two names alone still compute at abstract precision.
+  if (
+    (typing.isAbstract(returnType) || returnType === ir.bool) &&
+    converted.some((arg) => arg[0] !== ir.literalKind && typing.isAbstract(arg[1]))
+  ) {
     for (let i = 0; i < converted.length; ++i) {
-      const target = chosen.argTypes[i] as ir.TypeNode;
-      if (typing.isAbstract(target)) {
-        converted[i] = convertNode(
-          ctx,
-          converted[i] as ir.ExprNode,
-          typing.concretize(target),
-          true,
-          true,
-        );
+      const arg = converted[i] as ir.ExprNode;
+      if (arg[0] === ir.literalKind && typing.isAbstract(arg[1])) {
+        converted[i] = convertNode(ctx, arg, typing.concretize(arg[1]));
+        returnType = typing.concretize(returnType);
       }
     }
+  }
+  // A floating-point overload on integer names needs a float operand (notably for /).
+  if (
+    returnType === ir.abstractFloat &&
+    converted.length &&
+    converted.every((arg) => arg[1] === ir.abstractInt)
+  ) {
+    converted[0] = convertNode(ctx, converted[0] as ir.ExprNode, ir.f32, false, true);
+    returnType = ir.f32;
   }
   return typeof callee.lower === 'string'
     ? [ir.builtinCallKind, returnType, callee.lower, converted]
     : callee.lower(ctx, converted, returnType);
+}
+
+/** WGSL supplies the conversion without changing either operand's node type. */
+function inferredFromPeer(
+  ctx: ResolutionCtx,
+  node: ir.ExprNode,
+  target: ir.TypeNode,
+  args: readonly ir.ExprNode[],
+  index: number,
+): boolean {
+  if (node[0] === ir.literalKind) {
+    // A runtime shift defaults its abstract left operand to i32. Its peer can
+    // stay unsuffixed too, provided it needs no wrapping conversion.
+    const peer = args.length === 2 ? args[1 - index] : undefined;
+    return (
+      target === ir.i32 &&
+      peer?.[0] === ir.binaryKind &&
+      peer[1] === ir.i32 &&
+      (peer[2] === '<<' || peer[2] === '>>') &&
+      peer[3][1] === ir.abstractInt &&
+      Number(node[2]) === (Number(node[2]) | 0)
+    );
+  }
+  // An omitted parameter has the conversion of a supplied argument.
+  if (node[0] === ir.constKind && ctx.fn?.recordedOrigin(node) === 'argument') return false;
+  return (
+    typing.isFloatScalar(target) &&
+    args.some((peer, i) => i !== index && typing.componentOf(peer[1]) === target)
+  );
 }
 
 /** The type an argument is matched with: an implicit pointer counts as its pointee. */
@@ -162,10 +201,15 @@ export function knownValue(value: Value): { value: unknown } | undefined {
     return result.comptime ? { value: result.value } : undefined;
   }
   if (value[0] === ir.literalKind) {
-    const literal = value[2];
-    return { value: typeof literal === 'bigint' ? Number(literal) : literal };
+    return { value: literalValue(value) };
   }
   return undefined;
+}
+
+// An f32 literal can retain its original double. Round it when it is read as a value.
+function literalValue(node: ir.LiteralNode): number | boolean {
+  if (node[1] === ir.f32 || node[1] === ir.f16) return castLiteral(node[2], node[1]);
+  return typeof node[2] === 'bigint' ? Number(node[2]) : node[2];
 }
 
 function foldOnCpu(
@@ -177,16 +221,14 @@ function foldOnCpu(
 ): Value | undefined {
   if (callee.noComptime || !callee.cpu) return undefined;
   const known: unknown[] = [];
+  let promoted: ir.LiteralNode | undefined;
   for (let i = 0; i < args.length; i++) {
     const node = converted[i] as ir.ExprNode;
     const arg = args[i] as Value;
     if (node[0] === ir.literalKind) {
       if (typeof node[2] === 'bigint') return undefined;
-      known.push(
-        callee.lower !== ir.constructKind && (node[1] === ir.f32 || node[1] === ir.f16)
-          ? castLiteral(node[2], node[1])
-          : node[2],
-      );
+      if (node[1] === ir.f32 && !isBox(arg) && typing.isAbstract(arg[1])) promoted = node;
+      known.push(literalValue(node));
     } else if (isBox(arg) && node[0] === ir.constructKind) {
       const k = knownValue(arg);
       if (!k) return undefined;
@@ -208,6 +250,15 @@ function foldOnCpu(
     ctx.popMode('normal');
   }
   if (typeof result === 'number' || typeof result === 'boolean') {
+    if (typeof result === 'number' && !Number.isFinite(result) && ctx.fn) {
+      ctx.fn.nonFinite = true;
+    }
+    if (returnType === ir.f32 && promoted) {
+      // Preserve an unchanged literal (1 * 0.001), or the double produced by the
+      // fold (1f / 3). The suffix and literalValue both apply the final rounding.
+      const value = Object.is(result, literalValue(promoted)) ? promoted[2] : result;
+      return [ir.literalKind, ir.f32, value];
+    }
     return [
       ir.literalKind,
       returnType,
@@ -290,9 +341,9 @@ export function convertNode(
         const value = typeof node[2] === 'bigint' ? Number(node[2]) : node[2];
         return [ir.literalKind, target, value];
       }
-      // A named abstract constant still selects abstract overloads in the lowered expression.
-      // Materialize the chosen precision before a lowering uses it, e.g. sin(f32(angle)).
-      return typing.isAbstract(src) && !typing.isAbstract(target)
+      // Float destinations accept abstract floats directly. Integer names used
+      // as floats may still need a conversion, e.g. before a rotation uses sin.
+      return src === ir.abstractInt && !typing.isAbstract(target)
         ? [ir.constructKind, target, [node]]
         : node;
     case typing.ACTION_ABSTRACT_CAST:
@@ -305,7 +356,10 @@ export function convertNode(
         warnConversions(ctx, [node], castTo, [source]);
       }
       if (node[0] === ir.literalKind) {
-        const value = castLiteral(node[2], castTo);
+        const value = castLiteral(
+          typeof node[2] === 'bigint' ? node[2] : literalValue(node),
+          castTo,
+        );
         if (
           DEV &&
           warn &&

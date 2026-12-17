@@ -163,7 +163,7 @@ describe('tgpu.accessor', () => {
 
       fn main() {
         let color = vec3f(1, 0, 0);
-        let color2 = (&redUniform);
+        let color2 = &redUniform;
         let color3 = getColor();
         const colorX = 1f;
         let color2X = redUniform.x;
@@ -257,8 +257,8 @@ describe('tgpu.accessor', () => {
 
       fn getPixel(x: i32, y: i32) -> vec4f {
         let width = image.width;
-        let pixels = (&image.pixels);
-        return (*pixels)[(x + (y * i32(width)))];
+        let pixels = &image.pixels;
+        return (*pixels)[x + y * i32(width)];
       }
 
       fn main() {
@@ -330,7 +330,7 @@ describe('tgpu.accessor', () => {
     };
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "const constantColor: vec3f = vec3f(0.10000000149011612, 0.5, 0.30000001192092896);
+      "const constantColor = vec3f(0.10000000149011612, 0.5, 0.30000001192092896);
 
       fn getColor() -> vec3f {
         return constantColor;
@@ -381,8 +381,8 @@ describe('tgpu.accessor', () => {
 
       fn getPixel(x: i32, y: i32) -> vec4f {
         let width = one.width;
-        let pixels = (&one.pixels);
-        return (*pixels)[(x + (y * i32(width)))];
+        let pixels = &one.pixels;
+        return (*pixels)[x + y * i32(width)];
       }
 
       fn main() {
@@ -557,7 +557,7 @@ describe('tgpu.accessor', () => {
       "@group(0) @binding(0) var<storage, read_write> counterMutable: u32;
 
       fn main() -> f32 {
-        return (f32(counterMutable) / 2f);
+        return f32(counterMutable) / 2f;
       }"
     `);
   });
@@ -578,7 +578,9 @@ describe('tgpu.accessor', () => {
         },
       ]),
     ).toMatchInlineSnapshot(`
-      "fn item() -> bool {
+      "enable subgroups;
+
+      fn item() -> bool {
         return subgroupElect();
       }"
     `);
@@ -665,7 +667,7 @@ describe('tgpu.accessor with runtime-sized array schema', () => {
 
       fn sum() -> f32 {
         var acc = 0f;
-        for (var i = 0u; (i < arrayLength(&data)); i++) {
+        for (var i = 0u; i < arrayLength(&data); i++) {
           acc += data[i];
         }
         return acc;
@@ -682,7 +684,7 @@ describe('tgpu.accessor with runtime-sized array schema', () => {
 
       fn sum() -> f32 {
         var acc = 0f;
-        for (var i = 0u; (i < 4u); i++) {
+        for (var i = 0u; i < 4u; i++) {
           acc += buf[i];
         }
         return acc;
@@ -699,7 +701,7 @@ describe('tgpu.accessor with runtime-sized array schema', () => {
 
       fn sum() -> f32 {
         var acc = 0f;
-        for (var i = 0u; (i < 4u); i++) {
+        for (var i = 0u; i < 4u; i++) {
           acc += buf[i];
         }
         return acc;
@@ -721,7 +723,7 @@ describe('tgpu.accessor with runtime-sized array schema', () => {
       "@group(0) @binding(0) var<uniform> buf: array<vec4f, 4>;
 
       fn main() -> vec4f {
-        return buf[1i];
+        return buf[1];
       }"
     `);
   });
@@ -731,11 +733,11 @@ describe('tgpu.accessor with runtime-sized array schema', () => {
     const main = tgpu.fn(sum).with(dataAccess, c);
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "const c: array<f32, 3> = array<f32, 3>(1f, 2f, 3f);
+      "const c = array<f32, 3>(1f, 2f, 3f);
 
       fn sum() -> f32 {
         var acc = 0f;
-        for (var i = 0u; (i < 3u); i++) {
+        for (var i = 0u; i < 3u; i++) {
           acc += c[i];
         }
         return acc;
@@ -748,11 +750,11 @@ describe('tgpu.accessor with runtime-sized array schema', () => {
     const main = tgpu.fn(sum).with(dataAccess, v);
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "var<private> v: array<f32, 3> = array<f32, 3>(1f, 2f, 3f);
+      "var<private> v = array<f32, 3>(1f, 2f, 3f);
 
       fn sum() -> f32 {
         var acc = 0f;
-        for (var i = 0u; (i < 3u); i++) {
+        for (var i = 0u; i < 3u; i++) {
           acc += v[i];
         }
         return acc;
@@ -766,7 +768,7 @@ describe('tgpu.accessor with runtime-sized array schema', () => {
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn sum() -> f32 {
         var acc = 0f;
-        for (var i = 0u; (i < 3u); i++) {
+        for (var i = 0u; i < 3u; i++) {
           acc += array<f32, 3>(1f, 2f, 3f)[i];
         }
         return acc;
@@ -780,7 +782,7 @@ describe('tgpu.accessor with runtime-sized array schema', () => {
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn sum() -> f32 {
         var acc = 0f;
-        for (var i = 0u; (i < 3u); i++) {
+        for (var i = 0u; i < 3u; i++) {
           acc += array<f32, 3>(1f, 2f, 3f)[i];
         }
         return acc;
@@ -796,7 +798,7 @@ describe('tgpu.accessor with runtime-sized array schema', () => {
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn sum() -> f32 {
         var acc = 0f;
-        for (var i = 0u; (i < 3u); i++) {
+        for (var i = 0u; i < 3u; i++) {
           acc += array<f32, 3>(1f, 2f, 3f)[i];
         }
         return acc;
@@ -818,7 +820,7 @@ describe('tgpu.accessor with runtime-sized array schema', () => {
 
       fn sum() -> f32 {
         var acc = 0f;
-        for (var i = 0u; (i < 3u); i++) {
+        for (var i = 0u; i < 3u; i++) {
           acc += getArr()[i];
         }
         return acc;
@@ -837,7 +839,7 @@ describe('tgpu.accessor with runtime-sized array schema', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:sum
-      - fn*:sum(): Value of type 'arrayOf(i32, 3)' does not match the schema of accessor 'dataAccess': 'arrayOf(f32, 0)'.]
+      - fn*:sum(): Value of type 'array<i32, 3>' does not match the schema of accessor 'dataAccess': 'arrayOf(f32, 0)'.]
     `);
   });
 
@@ -850,7 +852,7 @@ describe('tgpu.accessor with runtime-sized array schema', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:sum
-      - fn*:sum(): Value of type 'arrayOf(u32, 4)' does not match the schema of accessor 'dataAccess': 'arrayOf(f32, 0)'.]
+      - fn*:sum(): Value of type 'array<u32, 4>' does not match the schema of accessor 'dataAccess': 'arrayOf(f32, 0)'.]
     `);
   });
 
@@ -898,7 +900,7 @@ describe('tgpu.mutableAccessor validation', () => {
       "@group(0) @binding(0) var<storage, read_write> buf: array<f32, 4>;
 
       fn double() {
-        for (var i = 0u; (i < 4u); i++) {
+        for (var i = 0u; i < 4u; i++) {
           buf[i] *= 2f;
         }
       }"
@@ -913,7 +915,7 @@ describe('tgpu.mutableAccessor validation', () => {
       "var<private> v: array<f32, 3>;
 
       fn double() {
-        for (var i = 0u; (i < 3u); i++) {
+        for (var i = 0u; i < 3u; i++) {
           v[i] *= 2f;
         }
       }"
@@ -987,7 +989,7 @@ describe('tgpu.mutableAccessor validation', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:double
-      - fn*:double(): Value of type 'arrayOf(i32, 4)' does not match the schema of mutable accessor 'dataAccess': 'arrayOf(f32, 0)'.]
+      - fn*:double(): Value of type 'array<i32, 4>' does not match the schema of mutable accessor 'dataAccess': 'arrayOf(f32, 0)'.]
     `);
   });
 

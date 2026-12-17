@@ -50,7 +50,9 @@ export function reachableResources(
   effectsOf: (node: ir.RootNode) => ProbeSets | undefined,
 ): ReachableResources {
   const found: ReachableResources = { layouts: new Set(), fixed: new Set(), immediates: new Set() };
-  const stack: ir.Node[] = [...roots];
+  const stack: ir.Node[] = [];
+  const given = [...roots];
+  for (let i = given.length - 1; i >= 0; i--) stack.push(given[i] as ir.Node);
   const seen = new Set<ir.Node>();
   while (stack.length) {
     const node = stack.pop() as ir.Node;
@@ -63,10 +65,14 @@ export function reachableResources(
       for (const immediate of effects?.get(immediateUseProbe) ?? [])
         found.immediates.add(immediate);
     }
-    forEachChild(node, (child) => stack.push(child));
+    // Children go on the stack in reverse, so that they are visited in source order and the sets
+    // list what they found in the order a reader of the code meets it (error messages name them)
+    const children: ir.Node[] = [];
+    forEachChild(node, (child) => children.push(child));
     if (ir.isRoot(node)) {
-      for (const extra of effectsOf(node)?.get(explicitRootProbe) ?? []) stack.push(extra);
+      for (const extra of effectsOf(node)?.get(explicitRootProbe) ?? []) children.push(extra);
     }
+    for (let i = children.length - 1; i >= 0; i--) stack.push(children[i] as ir.Node);
   }
   return found;
 }

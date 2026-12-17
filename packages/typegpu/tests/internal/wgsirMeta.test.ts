@@ -434,6 +434,27 @@ describe('assertValidModule', () => {
     expect(() => assertValidModule({ directives: [], roots: [user] })).not.toThrow();
   });
 
+  it('only assigns through raw snippets declared as writable references', () => {
+    const write = (target: ir.RawExprNode) => {
+      const assign: ir.AssignNode = [
+        ir.assignKind,
+        '=',
+        [ir.swizzleKind, ir.f32, target, 'x'],
+        one,
+      ];
+      assertValidModule({
+        directives: [],
+        roots: [[ir.fnKind, ir.voidType, 'f', [], [ir.blockKind, [assign]], [], []]],
+      });
+    };
+    const raw = [ir.rawExprKind, vec3f, 'wgsl', ['varyings.normal']] as const;
+    expect(() => write([...raw, 'private', 'read_write'])).not.toThrow();
+    expect(() => write([...raw, 'storage', 'read_write'])).not.toThrow();
+    expect(() => write([...raw, 'storage', 'read'])).toThrow(/read-only/);
+    expect(() => write([...raw, 'uniform', 'read_write'])).toThrow(/access mode/);
+    expect(() => write(raw)).toThrow(/only a variable/);
+  });
+
   describe('swizzle assignment', () => {
     const v: ir.VarDecl = [ir.varKind, vec3f, 'v', [ir.constructKind, vec3f, []]];
     const pair = [ir.constructKind, [ir.vec2Kind, ir.f32], []] as const;

@@ -145,6 +145,24 @@ export function typing(nodes: Node[], numbers: Map<Node, Numeric>) {
       const t = infer(x);
       if (t && binding?.tag === 'var' && binding.name?.tag.startsWith('local:'))
         return generic(n, 'ptr', [synthetic(n, 'atom:function'), t]);
+      // WGSL §§7.3, 8.14: a module-scope variable in an address space with memory gives a pointer
+      // with that space and the variable's access mode (storage defaults to read, §14.3)
+      const params =
+        binding?.tag === 'var' &&
+        binding.name?.tag === 'global' &&
+        child(binding, 'template')?.children;
+      const space = params?.[0]?.tag.slice(5);
+      if (t && params && space && ['private', 'workgroup', 'uniform', 'storage'].includes(space)) {
+        const args = [synthetic(n, 'atom:' + space), t];
+        if (space === 'storage') args.push(synthetic(n, params[1]?.tag ?? 'atom:read'));
+        return generic(n, 'ptr', args);
+      }
+    }
+    if (n.tag === 'unary:*') {
+      // WGSL §8.15: *p is a reference to the store type of the pointer type (§6.4.3)
+      const t = infer(x);
+      if (t?.tag === 'generic' && t.children[0]?.tag === 'free:ptr')
+        return t.children[1]?.children[1];
     }
     if (n.tag === 'unary:-') return infer(x);
     if (/^binary:[+*/%-]$/.test(n.tag)) {

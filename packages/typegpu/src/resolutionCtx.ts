@@ -406,6 +406,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       );
     }
     if (typeof item === 'number') {
+      if (!Number.isFinite(item) && this.fn) this.fn.nonFinite = true;
       return [ir.literalKind, Number.isInteger(item) ? ir.abstractInt : ir.abstractFloat, item];
     }
     if (typeof item === 'boolean') {
@@ -460,6 +461,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   valueOf(value: unknown): Value {
     if (typeof value === 'number') {
+      if (!Number.isFinite(value) && this.fn) this.fn.nonFinite = true;
       return [ir.literalKind, Number.isInteger(value) ? ir.abstractInt : ir.abstractFloat, value];
     }
     if (typeof value === 'boolean') {

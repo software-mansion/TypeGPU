@@ -15,7 +15,7 @@ describe('tgpu.const', () => {
     const fn1 = tgpu.fn([], d.u32)`() { return x; }`.$uses({ x });
 
     expect(tgpu.resolve([fn1])).toMatchInlineSnapshot(`
-      "const x: u32 = 2u;
+      "const x = 2u;
 
       fn fn1() -> u32 { return x; }"
     `);
@@ -39,7 +39,7 @@ describe('tgpu.const', () => {
         vel: vec3u,
       }
 
-      const boid: Boid = Boid(vec3f(1, 2, 3), vec3u(4, 5, 6));
+      const boid = Boid(vec3f(1, 2, 3), vec3u(4, 5, 6));
 
       fn func() {
         const pos = boid;
@@ -63,10 +63,10 @@ describe('tgpu.const', () => {
 
     expect(tgpu.resolve([fn2])).toMatchInlineSnapshot(`
       "fn fn1(v: vec3f) -> f32 {
-        return ((v.x * v.y) * v.z);
+        return v.x * v.y * v.z;
       }
 
-      const foo: vec3f = vec3f(1, 2, 3);
+      const foo = vec3f(1, 2, 3);
 
       fn fn2() -> f32 {
         return fn1(foo);
@@ -134,7 +134,7 @@ describe('tgpu.const', () => {
     };
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "const positions: array<vec3f, 3> = array<vec3f, 3>(vec3f(), vec3f(1), vec3f(2));
+      "const positions = array<vec3f, 3>(vec3f(), vec3f(1), vec3f(2));
 
       fn foo(idx: i32) {
         let pos = positions[idx];
@@ -155,10 +155,10 @@ describe('tgpu.const', () => {
     };
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "const positions: array<vec3f, 2> = array<vec3f, 2>(vec3f(1), vec3f(2));
+      "const positions = array<vec3f, 2>(vec3f(1), vec3f(2));
 
       fn main() {
-        const pos = positions[1i];
+        const pos = positions[1];
       }"
     `);
   });
@@ -232,7 +232,7 @@ describe('tgpu.const', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:testFn
-      - fn*:testFn(): 'c.$[index] = 1' is invalid, because the left side is immutable.]
+      - fn*:testFn(): 'c.$[index] = 1' is invalid, because the left side is a constant.]
     `);
   });
 });

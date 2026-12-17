@@ -32,26 +32,26 @@ describe('buffer views', () => {
     });
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-      "struct Header {
+      "@group(0) @binding(0) var<storage, read> mesh: buffer;
+
+      @group(0) @binding(1) var<storage, read_write> sum: f32;
+
+      struct Header {
         indexCount: u32,
         vertexCount: u32,
       }
 
-      @group(0) @binding(0) var<storage, read> mesh: buffer;
-
-      @group(0) @binding(1) var<storage, read_write> sum_1: f32;
-
       @compute @workgroup_size(1) fn main() {
         let header = bufferView<Header>(&mesh, 0u);
-        let indicesSize = ((*header).indexCount * 4u);
+        let indicesSize = (*header).indexCount * 4u;
         let indices = bufferArrayView<array<u32>>(&mesh, 8u, indicesSize);
-        let vertices = bufferView<array<vec2f>>(&mesh, (8u + indicesSize));
-        var sum = 0f;
+        let vertices = bufferView<array<vec2f>>(&mesh, 8u + indicesSize);
+        var sum_1 = 0f;
         for (var i = 0u; i < arrayLength(indices); i += 1u) {
           let index = (*indices)[i];
-          sum += (*vertices)[index].x;
+          sum_1 += (*vertices)[index].x;
         }
-        sum_1 = (sum / f32(bufferLength(&mesh)));
+        sum = sum_1 / f32(bufferLength(&mesh));
       }"
     `);
   });
@@ -84,14 +84,14 @@ describe('buffer views', () => {
 
       @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) gid: vec3u) {
         var offset = 0u;
-        for (var i = 0u; (i < gid.x); i++) {
-          offset += (4u + ((*bufferView<u32>(&records, offset)) * 4u));
+        for (var i = 0u; i < gid.x; i++) {
+          offset += 4u + *bufferView<u32>(&records, offset) * 4u;
         }
-        let count = (*bufferView<u32>(&records, offset));
-        let values = bufferArrayView<array<f32>>(&records, (offset + 4u), (count * 4u));
+        let count = *bufferView<u32>(&records, offset);
+        let values = bufferArrayView<array<f32>>(&records, offset + 4u, count * 4u);
         var total = 0f;
-        for (var i = 0u; i < arrayLength(values); i += 1u) {
-          let value = (*values)[i];
+        for (var i_1 = 0u; i_1 < arrayLength(values); i_1 += 1u) {
+          let value = (*values)[i_1];
           total += value;
         }
         totals[gid.x] = total;
@@ -113,8 +113,8 @@ describe('buffer views', () => {
 
       fn negate() {
         let bits = bufferView<u32>(&packet, 0u);
-        (*bits) ^= 2147483648u;
-        (*bufferView<f32>(&packet, 4u)) = -((*bufferView<f32>(&packet, 4u)));
+        *bits ^= 2147483648u;
+        *bufferView<f32>(&packet, 4u) = -*bufferView<f32>(&packet, 4u);
       }"
     `);
   });
@@ -166,7 +166,7 @@ describe('buffer views', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn bump(buffer_1: ptr<storage, buffer, read_write>, index: u32) {
-        (*bufferView<u32>(&(*buffer_1), (index * 4u))) += 1u;
+        *bufferView<u32>(buffer_1, index * 4u) += 1u;
       }
 
       @group(0) @binding(0) var<storage, read_write> counters: buffer<64>;
@@ -179,8 +179,8 @@ describe('buffer views', () => {
       @group(0) @binding(1) var<uniform> lights: buffer<512>;
 
       fn main(index: u32) -> f32 {
-        bump((&counters), index);
-        return (*bufferView<Light>(&lights, (index * 32u))).range;
+        bump(&counters, index);
+        return (*bufferView<Light>(&lights, index * 32u)).range;
       }"
     `);
   });
@@ -197,10 +197,11 @@ describe('buffer views', () => {
     expect(() => tgpu.resolve([tgpu.fn([])(() => smaller(d.ref(packet.$)))])).not.toThrow();
     expect(() => tgpu.resolve([tgpu.fn([])(() => larger(d.ref(packet.$)))]))
       .toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - fn:<unnamed>: Cannot convert 'd.ref(packet.$)' of type 'ptr<storage, buffer(64), read-write>' to any of the target types: [ptr]]
-    `);
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn:<unnamed>
+        - fn:larger: Cannot convert 'd.ref(packet.$)' of type 'ptr<storage, buffer<64>, read_write>' to any of the target types: [ptr<storage, buffer<128>, read_write>]]
+      `);
   });
 
   it('rejects views that the shader cannot hold', ({ root }) => {
@@ -380,7 +381,7 @@ describe('buffer views', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:undefined
-      - fn*:<unnamed>(): 'std.bufferView(d.u32, packet.$, 0).$ = 1' is invalid, because readonly buffers cannot be mutated.]
+      - fn*:<unnamed>(): 'std.bufferView(d.u32, packet.$, 0).$ = 1' is invalid, because the pointer is read-only.]
     `);
     expect(() =>
       tgpu.resolve([
@@ -393,7 +394,7 @@ describe('buffer views', () => {
       [Error: Resolution of the following tree failed:
       - <root>
       - fn*:undefined
-      - fn*:<unnamed>(): 'std.bufferView(d.vec4f, page.$, 0).x = 1' is invalid, because uniform buffers cannot be mutated.]
+      - fn*:<unnamed>(): 'std.bufferView(d.vec4f, page.$, 0).x = 1' is invalid, because the pointer is read-only.]
     `);
   });
 });

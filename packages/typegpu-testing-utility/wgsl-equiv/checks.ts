@@ -175,8 +175,41 @@ function rule(name: Rule, a: string, b: string, mutant: string) {
   }
   reject(a, mutant);
 }
+const byBuiltin =
+  '@vertex fn v(@builtin(vertex_index) a:u32,@builtin(instance_index) b:u32) -> @builtin(position) vec4f {let n = a-b; return vec4f(f32(n));}';
+const reordered =
+  '@vertex fn v(@builtin(instance_index) x:u32,@builtin(vertex_index) y:u32) -> @builtin(position) vec4f {let n = y-x; return vec4f(f32(n));}';
+rule('entry-input-order', byBuiltin, reordered, reordered.replace('y-x', 'x-y'));
+const byLocation =
+  '@fragment fn f(@location(0) a:f32,@location(1) b:f32) -> @location(0) f32 {return a-b;}';
+const reversed =
+  '@fragment fn f(@location(1) b:f32,@location(0) a:f32) -> @location(0) f32 {return a-b;}';
+rule('entry-input-order', byLocation, reversed, reversed.replace('location(1)', 'location(2)'));
+reject(byLocation, reversed.replace('b:f32', '@interpolate(flat) b:f32'));
+reject('fn f(a:f32,b:f32)->f32{return a-b;}', 'fn f(b:f32,a:f32)->f32{return a-b;}');
 const kernel = '@compute @workgroup_size(4) fn main(){}';
 const call = 'fn get(x:i32)->i32{return x;}';
+rule(
+  'pointer-roundtrip',
+  'fn f(p:ptr<function,i32>,q:ptr<function,i32>){let x=&(*p);}',
+  'fn f(p:ptr<function,i32>,q:ptr<function,i32>){let x=p;}',
+  'fn f(p:ptr<function,i32>,q:ptr<function,i32>){let x=q;}',
+);
+reject('fn f(p:i32){let x=&(*p);}', 'fn f(p:i32){let x=p;}');
+const storagePointers =
+  '@group(0) @binding(0) var<storage,read> data:array<u32>;' +
+  '@group(0) @binding(1) var<storage,read> other:array<u32>;' +
+  'fn f(){let p=&data;let q=&other;let n=arrayLength(';
+rule(
+  'pointer-roundtrip',
+  storagePointers + '&(*p));}',
+  storagePointers + 'p);}',
+  storagePointers + 'q);}',
+);
+reject(storagePointers + '&(*p));}', storagePointers.replace('read', 'read_write') + 'p);}');
+rule('private-zero', 'var<private> x:u32;', 'var<private> x=0u;', 'var<private> x=1u;');
+reject('var<private> x:i32;', 'var<private> x=0u;');
+reject('var<workgroup> x:u32;', 'var<workgroup> x=0u;');
 rule('annotation', 'const x:u32=1u;', 'const y=1u;', 'const y=1i;');
 rule(
   'annotation',
@@ -307,6 +340,25 @@ rule(
   call + 'fn f(){_=get(1i);}',
   call + 'fn f(){_=get(2i);}',
 );
+const storage =
+  '@group(0) @binding(0) var<storage,read_write> v:array<vec3f>;fn g(p:ptr<storage,vec3f,read_write>){}';
+rule(
+  'pointer-roundtrip',
+  storage + 'fn f(){let p=&v[0];g(&*p);}',
+  storage + 'fn f(){let p=&v[0];g(p);}',
+  storage + 'fn f(){let p=&v[1];g(p);}',
+);
+reject(storage + 'fn f(){let p=&v[0];g(&*p);}', storage + 'fn f(){let p=&v[0];g(&v[1]);}');
+const deref = (t: string, body: string) => 'fn f(p:ptr<function,' + t + '>){' + body + '}';
+rule(
+  'materialization',
+  deref('vec4u', '(*p)+=1;'),
+  deref('vec4u', '*p+=1u;'),
+  deref('vec4u', '*p+=2u;'),
+);
+rule('materialization', deref('i32', '*p-=1;'), deref('i32', '*p-=1i;'), deref('i32', '*p-=2i;'));
+reject(deref('vec4f', '*p+=1;'), deref('vec4f', '*p+=1u;'));
+reject('fn f(){(*q)+=1;}', 'fn f(){(*q)+=1u;}');
 const small = 'fn f(){const a=3;';
 rule('materialization', small + 'let b=a;}', small + 'let b=i32(a);}', small + 'let b=u32(a);}');
 rule('materialization', small + '_=a+1i;}', small + '_=i32(a)+1i;}', small + '_=a+1;}');

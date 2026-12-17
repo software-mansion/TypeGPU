@@ -41,6 +41,11 @@ export class FnScope {
   unrolling = 0;
   /** Unroll depth at the closest switch. Its breaks belong to that switch. */
   switchDepth = 0;
+  /**
+   * A number that WGSL can't spell (infinity, NaN) became a literal while this function was
+   * generated. Its body is checked for one once it is complete (`Generator.blockInScope`).
+   */
+  nonFinite = false;
 
   /** The declared return type, `undefined` while it is being inferred */
   readonly returnType: ir.TypeNode | undefined;
@@ -138,6 +143,11 @@ function isConstantOrigin(origin: Origin): boolean {
   return origin === 'constant' || origin === 'constant-immutable-def';
 }
 
+function memoryOrigin(space: ir.AddressSpace, access: ir.AccessMode | undefined): Origin {
+  if (space === 'storage') return access === 'read' ? 'readonly' : 'mutable';
+  return addressSpaceOrigins[space] ?? 'runtime';
+}
+
 /**
  * Where a value comes from, derived from its node: globals by address space, parameters,
  * members, indexing and single-component swizzles from what they access. Locals answer what was
@@ -152,12 +162,14 @@ export function originOf(scope: FnScope | undefined, node: ir.ExprNode): Origin 
     case ir.globalConstKind:
       // `tgpu.const` values are frozen in JavaScript too
       return 'constant-immutable-def';
-    case ir.globalVarKind: {
-      const space = node[5];
-      if (space === 'storage') {
-        return node[6] === 'read' ? 'readonly' : 'mutable';
-      }
-      return addressSpaceOrigins[space] ?? 'runtime';
+    case ir.globalVarKind:
+      return memoryOrigin(node[5], node[6]);
+    case ir.builtinCallKind: {
+      // A buffer view points into the original storage, including through a local alias.
+      const type = node[1];
+      return typeof type === 'object' && type[0] === ir.ptrKind
+        ? memoryOrigin(type[1], type[3])
+        : 'runtime';
     }
     case ir.rawExprKind:
       return scope?.recordedOrigin(node) ?? 'runtime';

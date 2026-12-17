@@ -15,7 +15,7 @@ test('vec3f() +', () => {
     "fn main() -> vec3f {
       var result = vec3f();
       result += vec3f(2, 3, 4);
-      result += 1;
+      result += 1f;
       return result;
     }"
   `);
@@ -36,7 +36,7 @@ test('vec3f() -', () => {
     "fn main() -> vec3f {
       var result = vec3f();
       result -= vec3f(2, 3, 4);
-      result -= 1;
+      result -= 1f;
       return result;
     }"
   `);
@@ -57,7 +57,7 @@ test('vec3f() *', () => {
     "fn main() -> vec3f {
       var result = vec3f(1, 2, 3);
       result *= vec3f(5, 4, 3);
-      result *= 2;
+      result *= 2f;
       return result;
     }"
   `);
@@ -78,7 +78,7 @@ test('vec3f() /', () => {
     "fn main() -> vec3f {
       var result = vec3f(1, 2, 3);
       result /= vec3f(2, 2, 3);
-      result /= 2;
+      result /= 2f;
       return result;
     }"
   `);
@@ -99,7 +99,7 @@ test('vec3f() %', () => {
     "fn main() -> vec3f {
       var result = vec3f(11, 27, 31);
       result %= vec3f(2, 10, 3);
-      result %= 5;
+      result %= 5f;
       return result;
     }"
   `);
@@ -126,7 +126,7 @@ test('+= refOfVec3f', () => {
   };
 
   expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
-    "const constant: vec3f = vec3f(-10);
+    "const constant = vec3f(-10);
 
     fn foo(arg: vec3f) -> vec3f {
       let local = vec3f(100, 10, 1);

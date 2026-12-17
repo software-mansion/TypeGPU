@@ -12,10 +12,13 @@ const portable = [
   'integer-return',
   'materialization',
   'workgroup-size',
+  'entry-input-order',
   'default-case',
   'empty-statement',
   'directives',
   'discarded-call',
+  'pointer-roundtrip',
+  'private-zero',
   'unreachable',
 ] as const;
 export type Rule = (typeof portable)[number] | 'nearest-even';
@@ -56,6 +59,30 @@ function directives(nodes: Node[]) {
   return [...[...sets.keys()].toSorted().map((key) => required(sets.get(key))), ...rest];
 }
 
+// WGSL §§13.2–13.3.1. Entry inputs are identified by builtin or location.
+// Move the whole parameter, including other attributes, and renumber every
+// reference by its bound declaration. Ordinary calls are positional.
+function orderEntryInputs(fn: Node) {
+  if (!fn.name?.tag.startsWith('entry:')) return;
+  const params = fn.children.filter((n) => n.tag === 'param');
+  if (params.length < 2) return;
+  const inputs = new Map<string, Node>();
+  for (const param of params) {
+    const attrs = param.children.filter((n) => n.tag === '@builtin' || n.tag === '@location');
+    const attr = attrs[0];
+    const key = attr?.children[0]?.tag;
+    if (attrs.length !== 1 || attr?.children.length !== 1 || !key) return;
+    if (!key.startsWith(attr.tag === '@builtin' ? 'atom:' : 'literal:') || inputs.has(key)) return;
+    inputs.set(key, param);
+  }
+  const sorted = [...inputs.keys()].toSorted().map((key) => required(inputs.get(key)));
+  fn.children.splice(fn.children.indexOf(required(params[0])), params.length, ...sorted);
+  for (const [i, param] of sorted.entries()) required(param.name).tag = 'local:' + i;
+  for (const n of walk(fn)) {
+    if (n.tag.startsWith('local:') && n.target) n.tag = n.target.tag;
+  }
+}
+
 function shorthand(n: Node) {
   if (n.tag !== 'generic') return;
   const [head, args] = n.children;
@@ -85,6 +112,36 @@ function discardedCall(n: Node) {
   if (call.tag !== 'call' || fn?.tag !== 'fn' || !typeOf(fn) || child(fn, '@must_use')) return;
   n.tag = 'expression';
   n.children = [call];
+}
+
+// WGSL §§8.14–8.15. Only cancel a direct round trip on a bound pointer.
+function pointerRoundtrip(n: Node, infer: ReturnType<typeof typing>['infer']) {
+  if (n.tag !== 'unary:&') return;
+  const ref = ungroup(required(n.children[0]));
+  if (ref.tag !== 'unary:*') return;
+  const ptr = ungroup(required(ref.children[0]));
+  if (!ptr.target) return;
+  const type = infer(ptr);
+  if (type?.tag === 'generic' && type.children[0]?.tag === 'free:ptr') {
+    n.tag = ptr.tag;
+    n.target = ptr.target;
+    n.children = [];
+  }
+}
+
+// WGSL §7.3. Give uninitialized private integers their typed zero value.
+function privateZero(n: Node, numbers: Map<Node, Numeric>) {
+  if (n.tag !== 'var' || child(n, 'init')) return;
+  const space = child(n, 'template');
+  if (space?.children.length !== 1 || space.children[0]?.tag !== 'atom:private') return;
+  const annotation = child(n, 'annotation');
+  const scalar = annotation && typeOf(annotation)?.tag;
+  if (scalar !== 'free:i32' && scalar !== 'free:u32') return;
+  const text = scalar === 'free:i32' ? '0i' : '0u';
+  const zero = synthetic(n, 'literal:' + text);
+  numbers.set(zero, required(numeric(text)));
+  n.children = n.children.filter((c) => c !== annotation);
+  n.children.push(synthetic(n, 'init', [zero]));
 }
 
 function numericComponent(type?: Node) {
@@ -203,6 +260,9 @@ export function normalize(m: Module, rules: Rules, records = false) {
     if (rules.has('empty-statement'))
       m.declarations = m.declarations.filter((d) => d.tag !== 'empty');
   }
+  if (rules.has('entry-input-order')) {
+    for (const fn of m.declarations) if (fn.tag === 'fn') orderEntryInputs(fn);
+  }
   const numbers = new Map<Node, Numeric>();
   const nodes = m.declarations.flatMap((d) => [...walk(d)]);
   for (const n of nodes) {
@@ -215,6 +275,7 @@ export function normalize(m: Module, rules: Rules, records = false) {
     if (rules.has('empty-statement') && n.tag === 'block')
       n.children = n.children.filter((c) => c.tag !== 'statement:;' || c.children.length);
     if (rules.has('discarded-call')) discardedCall(n);
+    if (rules.has('private-zero')) privateZero(n, numbers);
     if (rules.has('default-case') && (n.tag === 'case:' || n.tag === 'case')) {
       const block = required(n.children.at(-1));
       const selectors = n.children.slice(0, -1);
@@ -237,8 +298,9 @@ export function normalize(m: Module, rules: Rules, records = false) {
   }
   if (rules.has('shorthand')) for (const n of nodes) shorthand(n);
   if (rules.has('materialization')) materialize(nodes, numbers, typing(nodes, numbers));
-  const { initializer, element } = typing(nodes, numbers);
+  const { initializer, element, infer } = typing(nodes, numbers);
   for (const n of nodes) {
+    if (rules.has('pointer-roundtrip')) pointerRoundtrip(n, infer);
     if (rules.has('integer-return') && n.tag === 'fn') {
       const type = typeOf(n)?.tag;
       if (type !== 'free:i32' && type !== 'free:u32') continue;

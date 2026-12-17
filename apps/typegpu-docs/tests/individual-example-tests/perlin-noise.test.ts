@@ -97,17 +97,17 @@ describe('perlin noise example', () => {
         return randOnUnitSphere();
       }
 
-      fn mainCompute(x: u32, y: u32, z: u32) {
+      fn mainCompute_1(x: u32, y: u32, z: u32) {
         let size_1 = &size;
         let idx = x + y * (*size_1).x + z * (*size_1).x * (*size_1).y;
         memory[idx] = computeJunctionGradient(vec3i(i32(x), i32(y), i32(z)));
       }
 
-      @compute @workgroup_size(8, 8, 4) fn mainCompute_1(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(8, 8, 4) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
-        mainCompute(id.x, id.y, id.z);
+        mainCompute_1(id.x, id.y, id.z);
       }
 
       struct fullScreenTriangle_Output {
@@ -179,8 +179,8 @@ describe('perlin noise example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
-        let suv = gridSize * input.uv;
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+        let suv = gridSize * _arg_0.uv;
         let n = sample(vec3f(suv, time));
         let sharp = exponentialSharpen(n, sharpness);
         let n01 = sharp * 0.5f + 0.5f;

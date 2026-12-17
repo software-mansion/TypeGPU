@@ -51,6 +51,20 @@ it('binds a cached snippet separately per signature and leaves its raw expressio
   assertValidModule(lowerRaw(module));
 });
 
+it('preserves storage access when a raw reference binds a parameter and is aliased', () => {
+  const position = rawCodeSnippet('positions[i]', d.vec3f, 'mutable');
+  const write = tgpu.fn([d.u32])((i) => {
+    'use gpu';
+    const alias = position.$;
+    alias.x = 1;
+  });
+  const { module } = generateModule([write], {});
+  assertValidModule(module);
+  const fn = module.roots[0] as ir.FnDecl;
+  const alias = fn[4][1][0] as ir.LetDecl;
+  expect(alias[1]).toEqual([ir.ptrKind, 'storage', [ir.vec3Kind, ir.f32], 'read_write']);
+});
+
 it('reserves the names spelled by a template and its prelude separately in a linker', () => {
   const alias = declare('alias F = f32;');
   const helper = declare('base alias G = F;').$uses({ base: alias });

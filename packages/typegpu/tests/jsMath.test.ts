@@ -115,7 +115,7 @@ describe('Math', () => {
 
     expect(tgpu.resolve([myFn])).toMatchInlineSnapshot(`
       "fn myFn() {
-        const a = 0.;
+        const a = 0.0;
       }"
     `);
   });

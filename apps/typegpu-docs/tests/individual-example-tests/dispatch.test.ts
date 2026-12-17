@@ -24,7 +24,7 @@ describe('tgsl parsing test example', () => {
 
       @group(0) @binding(1) var<storage, read_write> mutable_1: u32;
 
-      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
         mutable_1 = 126u;
       }
 
@@ -39,7 +39,7 @@ describe('tgsl parsing test example', () => {
 
       @group(0) @binding(1) var<storage, read_write> mutable_1: array<u32, 7>;
 
-      fn wrappedCallback(x: u32, item: u32, item_1: u32) {
+      fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
         mutable_1[x] = x;
       }
 
@@ -54,7 +54,7 @@ describe('tgsl parsing test example', () => {
 
       @group(0) @binding(1) var<storage, read_write> mutable_1: array<array<vec2u, 3>, 2>;
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         mutable_1[x][y] = vec2u(x, y);
       }
 
@@ -99,7 +99,7 @@ describe('tgsl parsing test example', () => {
 
       @group(0) @binding(1) var<storage, read_write> mutable_1: array<u32, 7>;
 
-      fn wrappedCallback(x: u32, item: u32, item_1: u32) {
+      fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
         mutable_1[x] *= 2u;
       }
 
@@ -114,7 +114,7 @@ describe('tgsl parsing test example', () => {
 
       @group(1) @binding(0) var<storage, read_write> buffer_1: array<u32>;
 
-      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
         for (var i = 0u; i < arrayLength(&buffer_1); i++) {
           buffer_1[i] *= 2u;
         }
@@ -131,7 +131,7 @@ describe('tgsl parsing test example', () => {
 
       @group(0) @binding(1) var<storage, read_write> result: f32;
 
-      fn main(item: u32, item_1: u32, item_2: u32) {
+      fn main(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
         result += 1f;
       }
 
@@ -146,7 +146,7 @@ describe('tgsl parsing test example', () => {
 
       @group(0) @binding(1) var<storage, read_write> result: f32;
 
-      fn main(item: u32, item_1: u32, item_2: u32) {
+      fn main(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
         result += 3f;
       }
 

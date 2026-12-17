@@ -104,7 +104,10 @@ function assertWritable(scope: FnScope, target: Value, source: tinyest.AnyNode):
       `'${stringifyNode(source)}' is invalid, because the pointer is read-only.`,
     );
   }
-  const origin = originOf(scope, base);
+  // An omitted parameter's literal default is a `const` that keeps the restrictions of an
+  // argument (its recorded origin), so it is rejected with the same message as a passed one
+  const origin =
+    (root[0] === ir.constKind ? scope.recordedOrigin(root) : undefined) ?? originOf(scope, base);
   if (!mutableOrigins.has(origin)) {
     const reason =
       base[0] === ir.literalKind
@@ -459,14 +462,25 @@ export function assignment(
   }
   if (op === '=') {
     const read = () => g.expression(node[3]);
+    const referenceError = () =>
+      new WgslTypeError(
+        `'${stringifyNode(node)}' is invalid, because references cannot be assigned.\n-----\nTry '${stringifyNode(node[1])} = ${typeName(type)}(${stringifyNode(node[3])})' to copy the value instead.\n-----`,
+      );
     const [rhs, copied] = g.withExpectedType(type, () => {
       const value = ir.isValueDecl(lhs) ? read() : g.withoutHoisting(read);
+      if (
+        !isBox(value) &&
+        typing.isPtr(value[1]) &&
+        !typing.isPtr(type) &&
+        !(scope.flags(value) & IMPLICIT_PTR)
+      ) {
+        // An explicit pointer (a `d.ref` parameter) is a reference too, not a value to convert
+        throw referenceError();
+      }
       return [convert(g, value, type, node[3]), isCopy(value)] as const;
     });
     if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, rhs)) && !copied) {
-      throw new WgslTypeError(
-        `'${stringifyNode(node)}' is invalid, because references cannot be assigned.\n-----\nTry '${stringifyNode(node[1])} = ${typeName(type)}(${stringifyNode(node[3])})' to copy the value instead.\n-----`,
-      );
+      throw referenceError();
     }
     store(g, out, lhs, '=', rhs);
     return;

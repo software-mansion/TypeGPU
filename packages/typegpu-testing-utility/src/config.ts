@@ -1,3 +1,17 @@
+import { fileURLToPath } from 'node:url';
+
+// Vitest resolves setup files relative to each project's root, including the docs examples.
+export const validateModuleSetup = fileURLToPath(
+  new URL(
+    isTestingBuiltTypegpu() ? './validateModule.ts' : '../../typegpu/tests/validateModule.ts',
+    import.meta.url,
+  ),
+);
+
+export const testConfig = {
+  test: { setupFiles: [validateModuleSetup] },
+};
+
 type Alias = {
   find: RegExp;
   replacement: string;

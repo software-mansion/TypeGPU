@@ -39,7 +39,7 @@ describe('TgpuGenericFn - shellless callback wrapper', () => {
       fn main() -> f32 {
         let original = getDouble();
         let wrapped = getDouble();
-        return (original + wrapped);
+        return original + wrapped;
       }"
     `);
   });
@@ -65,7 +65,7 @@ describe('TgpuGenericFn - shellless callback wrapper', () => {
       }
 
       fn main() -> f32 {
-        return (getDouble() + getDouble());
+        return getDouble() + getDouble();
       }"
     `);
   });
@@ -92,16 +92,16 @@ describe('TgpuGenericFn - shellless callback wrapper', () => {
         return 4f;
       }
 
-      fn scaleBy3() -> f32 {
+      fn scale_1() -> f32 {
         return 6f;
       }
 
-      fn scaleBy4() -> f32 {
+      fn scale_2() -> f32 {
         return 8f;
       }
 
       fn main() -> f32 {
-        return ((scale() + scaleBy3()) + scaleBy4());
+        return scale() + scale_1() + scale_2();
       }"
     `);
   });
@@ -178,7 +178,7 @@ describe('TgpuGenericFn - shellless callback wrapper', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn scale(v: f32) -> f32 {
-        return (v * 3f);
+        return v * 3f;
       }
 
       fn main(x: f32) -> f32 {
@@ -207,7 +207,7 @@ describe('TgpuGenericFn - shellless callback wrapper', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn scale(v: f32) -> f32 {
-        return (v * 3f);
+        return v * 3f;
       }
 
       fn main(x: f32) -> f32 {
@@ -238,7 +238,7 @@ describe('TgpuGenericFn - shellless callback wrapper', () => {
       }
 
       fn main() -> f32 {
-        return (getValue() + getValue());
+        return getValue() + getValue();
       }"
     `);
   });
@@ -311,7 +311,7 @@ describe('TgpuGenericFn - shellless callback wrapper', () => {
       }
 
       fn main() -> f32 {
-        return (getValue() + getValueShelled());
+        return getValue() + getValueShelled();
       }"
     `);
   });
@@ -336,19 +336,19 @@ describe('TgpuGenericFn - shellless callback wrapper', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn f(arg: i32) -> i32 {
-        return (arg * 3i);
+        return arg * 3i;
       }
 
       fn f_1(arg: vec2f) -> vec2f {
-        return (arg * 3f);
+        return arg * 3f;
       }
 
       fn f_2(arg: i32) -> vec2f {
-        return (f32(arg) * vec2f(1, 2));
+        return f32(arg) * vec2f(1, 2);
       }
 
       fn f_3(arg: vec2f) -> vec2f {
-        return (arg * vec2f(1, 2));
+        return arg * vec2f(1, 2);
       }
 
       fn main() {
@@ -393,30 +393,29 @@ describe('TgpuGenericFn - shellless callback wrapper', () => {
         return i;
       }
 
-      fn serializeU32(n: u32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = n;
+      fn serialize(arg: u32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg;
       }
 
-      fn log1serializer(_arg_0: u32) {
-        serializeU32(_arg_0);
+      fn logSerializer(arg: u32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: u32) {
+      fn log_1(arg: u32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
       fn f(x: u32, y: u32, z: u32) {
-        log1((((x + y) + z) + 1u));
+        log_1(x + y + z + 1u);
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }

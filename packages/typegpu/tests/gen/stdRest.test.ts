@@ -63,6 +63,21 @@ it('keeps the viewed struct reachable through the builtin result pointer', () =>
   expect(code).toContain('bufferView<Header>(&packet, 0u)');
 });
 
+it('writes through the elements of a named array view in a for-of loop', ({ root }) => {
+  const packet = root.createMutable(d.buffer(64));
+  const update = tgpu.fn([])(() => {
+    'use gpu';
+    const points = std.bufferArrayView(d.arrayOf(d.vec2f), packet.$, 0, 64);
+    for (const point of points) {
+      point.x += 1;
+    }
+  });
+  const code = tgpu.resolve([update]);
+  expect(code).toContain('arrayLength(points)');
+  expect(code).toContain('let point = &(*points)[i];');
+  expect(code).toContain('(*point).x += 1f;');
+});
+
 it('accepts a prefix of a buffer while preserving its address space and access', ({ root }) => {
   const packet = root.createMutable(d.buffer(64));
   const read = (size: number) =>

@@ -28,7 +28,7 @@ describe('jump flood (distance) example', () => {
 
       @group(1) @binding(0) var maskTexture: texture_storage_2d<r32uint, read>;
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         let size = textureDimensions(writeView);
         let pos = vec2f(f32(x), f32(y));
         let uv = pos / vec2f(size);
@@ -71,7 +71,7 @@ describe('jump flood (distance) example', () => {
 
       @group(1) @binding(0) var writeView: texture_storage_2d<rgba16float, write>;
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         let offset = offsetUniform;
         let size = textureDimensions(readView);
         let pos = vec2f(f32(x), f32(y));
@@ -248,7 +248,7 @@ describe('jump flood (distance) example', () => {
 
       @group(2) @binding(0) var distTexture: texture_storage_2d<rgba16float, write>;
 
-      fn wrappedCallback(x: u32, y: u32, item: u32) {
+      fn wrappedCallback(x: u32, y: u32, _arg_2: u32) {
         let pos = vec2f(f32(x), f32(y));
         let size = textureDimensions(readView);
         let texel = textureLoad(readView, vec2i(i32(x), i32(y)));
@@ -304,9 +304,9 @@ describe('jump flood (distance) example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn distanceFrag(input: distanceFrag_Input) -> @location(0) vec4f {
+      @fragment fn distanceFrag(_arg_0: distanceFrag_Input) -> @location(0) vec4f {
         let size = textureDimensions(distTexture);
-        var dist = textureSample(distTexture, sampler_1, input.uv).x;
+        var dist = textureSample(distTexture, sampler_1, _arg_0.uv).x;
         if (paramsUniform.showInside == 0u && dist < 0f) {
           dist = 0f;
         }
