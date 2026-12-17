@@ -11,6 +11,8 @@ import { type Probe, ProbeFrame, type ProbeSets } from './core/resolve/probe.ts'
 import {
   directiveProbe,
   explicitRootProbe,
+  externalHintProbe,
+  rawScopeProbe,
   extensionsSlot,
   targetLanguageSlot,
 } from './core/resolve/effects.ts';
@@ -536,7 +538,21 @@ export function generate(
   for (const root of effects.get(explicitRootProbe)) roots.add(root);
   const directives: ir.DirectiveNode[] = extensions.map((ext) => [ir.enableKind, ext]);
   for (const directive of effects.get(directiveProbe)) directives.push(directive);
-  return { directives, roots: [...roots], structNames: structNamesOf(effects) };
+  const rawNames = new Map<ir.RawParts, ReadonlySet<string>>();
+  for (const { node, fixed } of effects.get(rawScopeProbe)) {
+    if (fixed) rawNames.set(node[0] === ir.rawDeclKind ? node[4] : node[3], fixed);
+  }
+  const externalHints = new Map<ir.RootNode, string>();
+  for (const [node, hint] of effects.get(externalHintProbe)) {
+    if (!externalHints.has(node)) externalHints.set(node, hint);
+  }
+  return {
+    directives,
+    roots: [...roots],
+    structNames: structNamesOf(effects),
+    rawNames,
+    externalHints,
+  };
 }
 
 export function generateModule(
