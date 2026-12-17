@@ -1,7 +1,7 @@
 import { addRoots, generate, GenerationMemo, ResolutionCtxImpl } from '../../resolutionCtx.ts';
 import * as ir from '../../wgsir/index.ts';
 import { forEachChild } from '../../wgsir/meta.ts';
-import { createFlattenState, type Target } from '../../wgsir/flatten/shared.ts';
+import { checkEnable, createFlattenState, type Target } from '../../wgsir/flatten/shared.ts';
 import { wgslPrinter, wgslTarget } from '../../wgsir/flatten/wgsl.ts';
 import { moduleBindings } from '../../tgsl/gen/moduleResources.ts';
 import { rawTemplate } from '../../tgsl/gen/raw.ts';
@@ -9,6 +9,7 @@ import { onModule } from './moduleHook.ts';
 import type { ProbeSets } from './probe.ts';
 import {
   directiveProbe,
+  disabledExtensionProbe,
   explicitRootProbe,
   immediateUseProbe,
   layoutUseProbe,
@@ -264,6 +265,7 @@ interface Requirements {
   readonly catchall: [number, TgpuBindGroup] | undefined;
   readonly immediates: Set<TgpuImmediateVar>;
   readonly logs: Set<LogUse>;
+  readonly disabledExtensions: Set<string>;
 }
 
 class LinkerImpl implements TgpuLinker {
@@ -553,7 +555,8 @@ class LinkerImpl implements TgpuLinker {
     for (const record of described) outer?.report(explicitRootProbe, record.id as ir.RootNode);
 
     let needs: Requirements | undefined;
-    const requirements = () => (needs ??= this.#requirementsOf(this.#closureOf(described)));
+    // A later request can widen visibility before this description is first read.
+    const requirements = () => (needs ??= this.#requirementsOf(this.#closureOf(described), table));
     return {
       entry: items[0] && resolved.get(items[0])?.[0],
       roots: described,
@@ -584,12 +587,12 @@ class LinkerImpl implements TgpuLinker {
   }
 
   /** Read off the declarations: the groups of their variables, their immediates, their logs */
-  #requirementsOf(records: readonly DeclarationRecord[]): Requirements {
-    const table = this.#table;
+  #requirementsOf(records: readonly DeclarationRecord[], table = this.#table): Requirements {
     const layouts = new Set<TgpuBindGroupLayout>();
     const fixed = new Set<FixedBindingConfig>();
     const immediates = new Set<TgpuImmediateVar>();
     const logs = new Set<LogUse>();
+    const disabledExtensions = new Set<string>();
     for (const record of records) {
       const node = record.id as ir.RootNode;
       const effects = this.#effects.get(node);
@@ -598,6 +601,9 @@ class LinkerImpl implements TgpuLinker {
         for (const use of effects?.get(bindingUseProbe) ?? []) fixed.add(use.binding);
         for (const immediate of effects?.get(immediateUseProbe) ?? []) immediates.add(immediate);
       }
+      for (const extension of effects?.get(disabledExtensionProbe) ?? []) {
+        disabledExtensions.add(extension);
+      }
       const log = this.#logUses.get(node);
       if (log) logs.add(log);
     }
@@ -605,7 +611,7 @@ class LinkerImpl implements TgpuLinker {
     let catchall: [number, TgpuBindGroup] | undefined;
     if (table) {
       if (fixed.size > 0) {
-        catchall = this.#catchallOf((binding) => fixed.has(binding));
+        catchall = this.#catchallOf(table, (binding) => fixed.has(binding));
       }
       const entries: [TgpuBindGroupLayout, number][] = [...layouts].map((layout) => [
         layout,
@@ -623,14 +629,14 @@ class LinkerImpl implements TgpuLinker {
         usedBindGroupLayouts[idx] = layout;
       }
     }
-    return { usedBindGroupLayouts, catchall, immediates, logs };
+    return { usedBindGroupLayouts, catchall, immediates, logs, disabledExtensions };
   }
 
   /** The same group object for as long as its bindings and their visibility stay the same */
   #catchallOf(
+    table = this.#table,
     include?: (binding: FixedBindingConfig) => boolean,
   ): [number, TgpuBindGroup] | undefined {
-    const table = this.#table;
     if (!table) return undefined;
     let key = '';
     for (const [binding, idx] of table.fixed) {
@@ -673,6 +679,9 @@ class LinkerImpl implements TgpuLinker {
 
     const directives = [...this.#base, ...(this.#directives.get(roots) ?? [])];
     for (const record of closure) directives.push(...(this.#directives.get(record) ?? []));
+    for (const { extension } of directives) {
+      if (extension) checkEnable(needs.disabledExtensions, extension);
+    }
     return {
       code: joinCode(header(directives), declarations),
       declarations,

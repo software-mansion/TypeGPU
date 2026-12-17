@@ -2,7 +2,8 @@ import { isBuiltin } from '../../data/attributes.ts';
 import { getCustomLocation } from '../../data/dataTypes.ts';
 import { isData } from '../../data/dataTypes.ts';
 import type { AnyVertexAttribs, TgpuVertexAttrib } from '../../shared/vertexFormat.ts';
-import type { IOData } from '../function/fnTypes.ts';
+import type { BaseData } from '../../data/wgslTypes.ts';
+import { withLocations } from '../function/ioSchema.ts';
 import type { TgpuVertexFn } from '../function/tgpuVertexFn.ts';
 import type { INTERNAL_TgpuVertexAttrib, TgpuVertexLayout } from './vertexLayout.ts';
 
@@ -51,12 +52,11 @@ export function connectAttributesToShader(
 
   const bufferDefinitions: GPUVertexBufferLayout[] = [];
   const layoutToAttribListMap = new WeakMap<TgpuVertexLayout, GPUVertexAttribute[]>();
-  let nextShaderLocation = 0;
 
   const members =
     shaderInputLayout instanceof Map
       ? shaderInputLayout
-      : Object.entries(shaderInputLayout as Record<string, IOData>);
+      : Object.entries(withLocations(shaderInputLayout as Record<string, BaseData>));
   for (const [key, member] of members) {
     if (typeof member !== 'number' && isBuiltin(member)) {
       continue;
@@ -85,13 +85,14 @@ export function connectAttributesToShader(
       layoutToAttribListMap.set(layout, attribList);
     }
 
-    nextShaderLocation =
-      typeof member === 'number' ? member : (getCustomLocation(member) ?? nextShaderLocation);
+    const shaderLocation = typeof member === 'number' ? member : getCustomLocation(member);
+    if (shaderLocation === undefined)
+      throw new Error(`Missing location for vertex input '${key}'.`);
 
     attribList.push({
       format: matchingAttribute.format,
       offset: matchingAttribute.offset,
-      shaderLocation: nextShaderLocation++,
+      shaderLocation,
     });
   }
 

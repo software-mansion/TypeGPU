@@ -958,6 +958,8 @@ export type Node =
  * set (it should keep one anyway, nodes are shared).
  */
 export interface Module {
+  /** Features that generation observed as disabled in this output. */
+  readonly disabledExtensions?: ReadonlySet<string> | undefined;
   /** Requested declarations with first choice of their name, even before dependencies. */
   readonly namePriority?: readonly RootNode[] | undefined;
   /** Fixed identifiers collected when raw parts were tokenized, if available. */

@@ -1,4 +1,5 @@
 import * as ir from '../../wgsir/index.ts';
+import { simple, textures } from '../../wgsir/typeNames.ts';
 
 const scalarNames = ['abstractInt', 'abstractFloat', 'f32', 'i32', 'u32', 'f16', 'bool', 'void'];
 const vectorSuffixes: Partial<Record<number, string>> = {
@@ -17,10 +18,8 @@ export function typeName(t: ir.TypeNode): string {
     if (t >= ir.abstractInt && t <= ir.voidType) {
       return scalarNames[t - ir.abstractInt] as string;
     }
-    if (t === ir.sampler) return 'sampler';
-    if (t === ir.samplerComparison) return 'sampler_comparison';
     if (t === ir.unknownType) return 'unknown';
-    return `type #${t}`;
+    return Object.keys(simple).find((name) => simple[name] === t) ?? `type #${t}`;
   }
   const kind = t[0];
   if (kind >= ir.vec2Kind && kind <= ir.vec4Kind) {
@@ -55,6 +54,12 @@ export function typeName(t: ir.TypeNode): string {
       return t[1];
     case ir.intrinsicTypeKind:
       return typeName(t[1]);
+  }
+  const texture = Object.keys(textures).find((name) => textures[name] === kind);
+  if (texture) {
+    return kind >= ir.textureStorage1dKind
+      ? `${texture}<${t[1]}, ${t[2]}>`
+      : `${texture}<${typeName(t[1] as ir.TypeNode)}>`;
   }
   return `type #${kind}`;
 }
