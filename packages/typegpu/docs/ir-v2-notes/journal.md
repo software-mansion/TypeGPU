@@ -683,3 +683,49 @@ Not run: the browser test project, anything on a GPU, a visual comparison of the
 The report is `report.html` in this folder: the second run on top, the first run's report below it as Legacy.
 
 The artifact "Implementing WGSIR" now has this report: the second run on top, the first run's text below it under "Legacy", byte for byte except heading levels and prefixed anchors. The live page was checked against my copy of the first report by hash before it was replaced.
+
+## On `main` again
+
+`main` moved 58 commits (`70edd1efe`) while the second run was being finished. The user asked for both branches on top of it, and asked what the removal of `tgpu.simulate` on `main` changes here.
+
+- **`feat/ir-scaffold`** was rebased the ordinary way: three small conflicts (`data/atomic.ts` twice, `data/unstruct.ts`), and one new commit, because `main` now allows `atomic<vec2u>` and the scaffold's type node for atomics did not cover it. Suite 4,439 passed.
+- **`ir-v2` cannot be rebased commit by commit.** It has 772 commits and 345 of them are merges of the tasks' branches. A trial merge of the rebased scaffold gave 47 conflicted files. Five files that `main` changed do not exist here any more (`wgslGenerator.ts`, `shaderGenerator.ts`, `conversion.ts`, `entryInputRouter.ts`, the GLSL generator), so those changes had to be written again for the IR generator. One task did the merge and the ports (`reports/rebase-main.md`, 17 commits after the merge commit).
+- **What the branches are now.** `ir-v2-history` is the old history with the merge and the ports on top: the place to look for why a line is the way it is. `ir-v2` is the rebased scaffold plus one commit with the same tree. Nothing is lost and `ir-v2` reads as a branch on `main`.
+
+What `main` brought that the generator had to learn: template literals in `console.log`, argument errors that name the culprit types, `atomicStoreMin`/`atomicStoreMax` on `atomic<vec2u>`, the whole entry input used as a value is an error, no struct name inference in raw WGSL headers, `main` reserved for the GLSL entry function, vertex input locations checked against the device limit. The ported feature that costs most is the argument messages (+272 B brotli with esbuild).
+
+One port could not be literal. `main` says it removed struct name inference in raw headers, and it still binds a header type that spells the struct's own name. Removing every binding broke `main`'s own test. The IR front end binds by own name too.
+
+### `tgpu.simulate` is gone
+
+The expectation was that simulate had forced workarounds on the generator. It had not. No branch in `tgsl/gen/*`, `core/function/*` or `core/resolve/*` knew about simulation. What it cost was elsewhere:
+
+- **A mode that carries state.** Execution modes were objects (`NormalState`, `CodegenState`, `SimulationState`) only because a simulation needed somewhere to keep its buffers and variables. With simulate gone the mode is the string `'normal' | 'codegen'`, the mode stack holds strings, and a `$` access asks one question: am I generating.
+- **A second store in every resource.** Buffer usages and variables kept a CPU-side value per simulation. Now a resource has a behaviour during generation and a behaviour in plain JavaScript, and the second one mostly throws.
+- **Tests.** Four test files used simulate as the reference the generated JavaScript had to agree with. They now compare with the direct call, and with pinned values where a function uses private variables, which a direct call cannot run.
+- **It was not a reliable reference.** It wrote into a private variable's initial value, so one simulation leaked into the next in the same file. One recorded value was wrong because of that (11, the source gives 10). Together with the double evaluation of a compound target's index found in the review-D fix, that is two defects of the oracle found by the thing it was checking.
+- **Bytes:** 192 B brotli off the Rolldown resolve entry from `main`'s removal, 97 B more from the modes becoming strings. 377 and 157 with esbuild. Lines in `src`: about −207 from `main`'s step, −37 net from ours.
+
+What remains because a GPU function can still be called as plain JavaScript: the `'normal'` mode and the places that push it (comptime calls, accessors, schema calls), the plain-JavaScript getter of 15 resources, and the CPU implementations of std functions. None of the CPU implementations existed only for simulate: constant folding at generation time and direct calls reach all of them.
+
+`compileToJs` (`typegpu/cpu`) is the nearest thing to a replacement. It runs one invocation of the generated JavaScript, which covers pure functions and functions with private variables. It cannot read a variable's state back after a call, it takes buffers by emitted name and not by the buffer object, and it has no workgroups. It also runs the generated code and not the source, so it cannot check the generator.
+
+### Checks on the merged head
+
+My own runs on `971f49a20`.
+
+- **`pnpm test`, all five commands: pass.** Types, style, no import cycles. The suite with type assertions: 5,406 passed, 1 expected failure, 2 skipped, 1 todo, 415 files. The suite against the built packages: 4,483 passed, 1 expected failure, 4 skipped, 1 todo, 358 files.
+- **Corpus gate: exit 0**, on the task's seeded capture, after 25 rows got ledger entries in six classes, each naming the `main` commit that caused it: 15 rows whose tests `main` moved, renamed or removed, 6 GLSL rows where a non-entry function called `main` now prints as `main_1`, 4 rows whose input `main` changed (noise, the vaporrave cache, one more enabled feature). 1,217 identical, 896 equivalent, 416 equivalent under a named rule, 769 accepted, 494 from new tests.
+- **Naga** (the task's run): no entry that existed before has a different result.
+- **Validator** (the task's run): 3,056 modules in 415 files, 0 rejections.
+- **Size, brotli:** resolve 91,171 (esbuild) and 60,213 (Rolldown), was 90,589 and 60,246. Data 11,100 and 8,875, was 11,271 and 10,590: `main`'s removals and its work on pure annotations. `main` itself: resolve 73,957 and 43,333, data 15,647 and 13,375.
+- **Time** (the task's run): about +2% in both orders, inside the noise of a busy machine.
+
+Not run: the browser test project, anything on a GPU.
+
+Hurdles of this step:
+
+- `main`'s text merged cleanly into two files that are no longer on the code path (`std/atomic.ts`, `tgsl/generationHelpers.ts`). The merge commit alone does not build: 360 test files failed to load until the first two ports. A clean textual merge of a file whose callers were rewritten is the dangerous kind.
+- My list of `main` commits that change generation missed four (the geometry package's new tests, two example changes, one noise change). The agent found them from failing snapshots.
+- The geometry package's new test project came without the IR validator. "Every module is validated" held only for the projects that existed when it was set up. A new project has to opt in, and nothing fails when it does not.
+- The timing tool favours whichever build is listed first by about 6%. A single order read as a 6 to 13% slowdown of the merge. Both orders give about +2%, inside the noise. Measured on a busy machine, so the size of the bias is not settled. Every earlier paired number in this journal listed the string generator first. If the bias is real, those comparisons understate the IR's gain. They do not overstate it.
