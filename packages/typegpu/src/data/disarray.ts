@@ -36,7 +36,7 @@ interface DisarrayConstructor {
  * @param elementType The type of elements in the array.
  * @param elementCount The number of elements in the array.
  */
-export const disarrayOf = comptime(((elementType, elementCount) => {
+export const disarrayOf = /* @__PURE__ */ comptime(((elementType, elementCount) => {
   if (elementCount === undefined) {
     return (count: number) => cpu_disarrayOf(elementType, count);
   }

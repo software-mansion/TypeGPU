@@ -122,4 +122,6 @@ export function customAlignmentOf(data: BaseData): number {
 /**
  * Returns the alignment (in bytes) of data represented by the `schema`.
  */
-export const PUBLIC_alignmentOf = comptime((schema: AnyData): number => alignmentOf(schema));
+export const PUBLIC_alignmentOf = /* @__PURE__ */ comptime((schema: AnyData): number =>
+  alignmentOf(schema),
+);

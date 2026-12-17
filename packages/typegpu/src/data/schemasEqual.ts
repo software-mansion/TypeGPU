@@ -21,8 +21,8 @@ import { isAtomic, isDecorated, isPtr, isWgslArray, isWgslStruct } from './wgslT
  * console.log(schemasEqualStructurally(struct({ a: vec3f }), struct({ a: vec3f }))); // true
  * console.log(schemasEqualStructurally(struct({ a: vec3f }), struct({ b: vec3f }))); // false
  */
-export const schemasEqualStructurally = comptime((a: AnyData, b: AnyData): boolean =>
-  schemasEqual(a, b, true),
+export const schemasEqualStructurally = /* @__PURE__ */ comptime(
+  (a: AnyData, b: AnyData): boolean => schemasEqual(a, b, true),
 ).$name('schemasEqualStructurally');
 
 /**
@@ -44,7 +44,7 @@ export const schemasEqualStructurally = comptime((a: AnyData, b: AnyData): boole
  * console.log(schemasEqualNominally(d.arrayOf(struct1, 2), d.arrayOf(struct1, 2))); // true
  * console.log(schemasEqualNominally(struct1, struct2)); // false
  */
-export const schemasEqualNominally = comptime((a: AnyData, b: AnyData): boolean =>
+export const schemasEqualNominally = /* @__PURE__ */ comptime((a: AnyData, b: AnyData): boolean =>
   schemasEqual(a, b, false),
 ).$name('schemasEqualNominally');
 

@@ -59,7 +59,7 @@ interface WgslArrayConstructor {
  * @param elementCount The number of elements in the array.
  * @throws If `elementType` is decorated with anything other than `d.location`.
  */
-export const arrayOf: TgpuComptime<WgslArrayConstructor> = comptime(((
+export const arrayOf: TgpuComptime<WgslArrayConstructor> = /* @__PURE__ */ comptime(((
   elementType: AnyWgslData,
   elementCount?: number,
 ) => {

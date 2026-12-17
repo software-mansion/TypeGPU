@@ -29,4 +29,4 @@ export function isRuntimeSized(schema: BaseData): boolean {
 /**
  * Returns the size (in bytes) of data represented by the `schema`.
  */
-export const PUBLIC_sizeOf = comptime((schema: AnyData): number => sizeOf(schema));
+export const PUBLIC_sizeOf = /* @__PURE__ */ comptime((schema: AnyData): number => sizeOf(schema));
