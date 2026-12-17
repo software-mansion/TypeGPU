@@ -24,7 +24,7 @@ describe('generationHelpers', () => {
   let ctx: ResolutionCtxImpl;
 
   beforeEach(() => {
-    ctx = new ResolutionCtxImpl({ minify: false });
+    ctx = new ResolutionCtxImpl();
     INTERNAL_setCtx(ctx);
   });
 
