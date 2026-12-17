@@ -649,7 +649,7 @@ describe('entry functions', () => {
   });
 
   it('give varyings without a shell locations, flat interpolation for integers', () => {
-    const main = (input: { $vertexIndex: number; $instanceIndex: number }) => {
+    const main = (input: { $vertexIndex: number; $instanceIndex: number; pos: d.v4f }) => {
       'use gpu';
       return { $position: input.pos, idx: input.$instanceIndex, w: input.pos.w };
     };
