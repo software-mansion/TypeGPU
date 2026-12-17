@@ -23,3 +23,27 @@ it('rejects a matrix product with a mismatched vector width', () => {
   });
   expect(() => tgpu.resolve([bad])).toThrow(/dimension mismatch/);
 });
+
+it('converts literal arguments before folding a call', () => {
+  const max = tgpu.fn(
+    [],
+    d.u32,
+  )(() => {
+    'use gpu';
+    return std.max(d.u32(1), std.neg(1));
+  });
+  expect(tgpu.resolve([max])).toContain('return 4294967295u;');
+});
+
+it('matches struct members by name and converts values in destination order', () => {
+  const Source = d.struct({ x: d.i32, y: d.f32 });
+  const Target = d.struct({ y: d.f32, x: d.f32 });
+  const reorder = tgpu.fn(
+    [Source],
+    Target,
+  )((p) => {
+    'use gpu';
+    return p;
+  });
+  expect(tgpu.resolve([reorder])).toContain('return Target(p.y, f32(p.x));');
+});

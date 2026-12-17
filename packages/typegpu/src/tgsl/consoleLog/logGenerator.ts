@@ -1,28 +1,24 @@
 import type { TgpuMutable } from '../../core/buffer/bufferBinding.ts';
-import { stitch } from '../../core/resolve/stitch.ts';
+import { callTyped } from '../../core/function/callArguments.ts';
+import { logUseProbe, targetLanguageSlot, type LogUse } from '../../core/resolve/effects.ts';
 import type { TgpuRoot } from '../../core/root/rootTypes.ts';
 import { shaderStageSlot } from '../../core/slot/internalSlots.ts';
 import { arrayOf } from '../../data/array.ts';
 import { atomic } from '../../data/atomic.ts';
-import { UnknownData, unptr } from '../../data/dataTypes.ts';
+import { sizeOf } from '../../data/sizeOf.ts';
 import { u32 } from '../../data/numeric.ts';
-import { snip, type Snippet } from '../../data/snippet.ts';
+import { isBox, undefinedBox, type Value } from '../gen/value.ts';
 import { struct } from '../../data/struct.ts';
-import {
-  type AnyWgslData,
-  type Atomic,
-  type U32,
-  Void,
-  type WgslArray,
-} from '../../data/wgslTypes.ts';
-import { invariant } from '../../errors.ts';
-import type { ResolutionCtx } from '../../internal.ts';
+import { type AnyWgslData, type Atomic, type U32, type WgslArray } from '../../data/wgslTypes.ts';
+import type { ResolutionCtx } from '../../types.ts';
 import { $internal } from '../../shared/symbols.ts';
 import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
-import { convertToCommonType } from '../conversion.ts';
-import { concretizeSnippet } from '../generationHelpers.ts';
-import { createLoggingFunction } from './serializers.ts';
+import { publicSchema } from '../../std/reflection.ts';
+import * as ir from '../../wgsir/index.ts';
+import { concretize, isPtr } from '../../wgsir/typing.ts';
+import { typeName } from '../gen/typeName.ts';
+import { createLogWriter } from './serializers.ts';
 import {
   type LogGenerator,
   type LogGeneratorOptions,
@@ -38,23 +34,24 @@ const defaultOptions: Required<LogGeneratorOptions> = {
   messagePrefix: ' GPU ',
 };
 
-const fallbackSnippet = snip('/* console.log() */', Void, /* origin */ 'runtime');
-
 export class LogGeneratorNullImpl implements LogGenerator {
-  get logResources(): undefined {
+  resourcesFor(): undefined {
     return undefined;
   }
-  generateLog(): Snippet {
-    if (DEV) {
+
+  generateLog(ctx: ResolutionCtx): Value {
+    if (DEV && ctx.readSlot(targetLanguageSlot) === 'wgsl') {
       logger.warn('fallback', "'console.log' is only supported when resolving pipelines.");
     }
-    return fallbackSnippet;
+    return undefinedBox;
   }
 }
 
+export const nullLogGenerator: LogGenerator = new LogGeneratorNullImpl();
+
 export class LogGeneratorImpl implements LogGenerator {
   #options: Required<LogGeneratorOptions>;
-  #logIdToMeta: Map<number, LogMeta>;
+  readonly #writers = new WeakMap<ir.GlobalVarDecl, ReturnType<typeof createLogWriter>>();
   #firstUnusedId = 1;
   #root: TgpuRoot;
   #buffers:
@@ -67,7 +64,6 @@ export class LogGeneratorImpl implements LogGenerator {
   constructor(root: TgpuRoot) {
     this.#root = root;
     this.#options = { ...defaultOptions, ...root[$internal].logOptions };
-    this.#logIdToMeta = new Map();
   }
 
   /**
@@ -91,71 +87,68 @@ export class LogGeneratorImpl implements LogGenerator {
     return this.#buffers;
   }
 
-  /**
-   * Generates all necessary resources for serializing arguments for logging purposes.
-   *
-   * @param ctx Resolution context.
-   * @param args Argument snippets. Snippets of UnknownType will be treated as string literals.
-   * @returns A snippet containing the call to the logging function.
-   */
-  generateLog(ctx: ResolutionCtx, op: SupportedLogOp, args: Snippet[]): Snippet {
-    if (shaderStageSlot.$ === 'vertex') {
-      if (DEV) {
+  generateLog(ctx: ResolutionCtx, op: SupportedLogOp, args: readonly Value[]): Value {
+    if (ctx.readSlot(shaderStageSlot) === 'vertex') {
+      if (DEV)
         logger.warn('suspicious', `'console' operations are not supported in vertex shaders.`);
-      }
-      return fallbackSnippet;
+      return undefinedBox;
     }
 
-    const id = this.#firstUnusedId++;
+    const values: ir.ExprNode[] = [];
+    const schemas: AnyWgslData[] = [];
+    const argTypes: LogMeta['argTypes'] = [];
+    for (const arg of args) {
+      if (isBox(arg) && typeof arg.value === 'string') {
+        argTypes.push(arg.value);
+        continue;
+      }
+      const node = ctx.toNode(arg);
+      const value: ir.ExprNode = isPtr(node[1]) ? [ir.unaryKind, node[1][2], '*', node] : node;
+      const type = concretize(value[1]);
+      const schema = publicSchema(ctx, type);
+      if (!schema) throw new Error(`Cannot serialize data of type ${typeName(type)}`);
+      values.push(value);
+      schemas.push(schema);
+      argTypes.push(schema);
+    }
 
-    const concreteArgsWithStrings = args
-      .map((arg) => {
-        if (arg.dataType === UnknownData) {
-          return arg;
-        }
-        const converted = convertToCommonType(ctx, [arg], [unptr(arg.dataType)])?.[0];
-        invariant(
-          converted,
-          `Internal error. Expected type ${arg.dataType} to be convertible to ${unptr(arg.dataType)}`,
-        );
-        return converted;
-      })
-      .map(concretizeSnippet);
-
-    const concreteArgs = concreteArgsWithStrings.filter((arg) => arg.dataType !== UnknownData);
+    const bytes = schemas.reduce((sum, schema) => sum + sizeOf(schema), 0);
+    if (bytes > this.#options.logSizeLimit) {
+      throw new Error(
+        `Logged data needs to fit in ${this.#options.logSizeLimit} bytes (one of the logs requires ${bytes} bytes). Consider increasing the limit by passing appropriate options to tgpu.init().`,
+      );
+    }
 
     const { dataBuffer, indexBuffer } = this.#getBuffers();
-    const logFn = createLoggingFunction(
-      id,
-      concreteArgs.map((e) => e.dataType as AnyWgslData),
-      dataBuffer,
-      indexBuffer,
-      this.#options,
+    // Resolve both on every use so both binding effects follow the enclosing memo entry.
+    const counter = ctx.resolve(indexBuffer) as ir.GlobalVarDecl;
+    const data = ctx.resolve(dataBuffer) as ir.GlobalVarDecl;
+    let writer = this.#writers.get(data);
+    if (!writer) {
+      writer = createLogWriter(data);
+      this.#writers.set(data, writer);
+    }
+    const id = this.#firstUnusedId;
+    const decl = writer(ctx, counter, id, schemas, this.#options.logCountLimit);
+    const call = callTyped(
+      ctx,
+      {
+        name: 'console.log',
+        signature: { argTypes: decl[3].map((p) => p[1]), returnType: decl[1] },
+        lower: (_ctx, converted, type) => [ir.callKind, type, decl, converted],
+        sideEffects: true,
+      },
+      values,
     );
-
-    const functionSnippet = snip(
-      stitch`${ctx.resolve(logFn).value}(${concreteArgs})`,
-      Void,
-      /* origin */ 'runtime',
-    );
-
-    this.#logIdToMeta.set(id, {
-      op,
-      argTypes: concreteArgsWithStrings.map((e) =>
-        e?.dataType === UnknownData ? (e?.value as string) : (e?.dataType as AnyWgslData),
-      ),
-    });
-
-    return functionSnippet;
+    this.#firstUnusedId++;
+    ctx.report(logUseProbe, { id, meta: { op, argTypes }, decl });
+    return call;
   }
 
-  get logResources(): LogResources | undefined {
-    return this.#firstUnusedId === 1
-      ? undefined
-      : {
-          ...this.#getBuffers(),
-          options: this.#options,
-          logIdToMeta: this.#logIdToMeta,
-        };
+  resourcesFor(uses: Iterable<LogUse>): LogResources | undefined {
+    const logIdToMeta = new Map<number, LogMeta>();
+    for (const { id, meta } of uses) logIdToMeta.set(id, meta);
+    if (!logIdToMeta.size) return undefined;
+    return { ...this.#getBuffers(), options: this.#options, logIdToMeta };
   }
 }

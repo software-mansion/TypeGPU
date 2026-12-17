@@ -10,7 +10,6 @@ import {
   type TypedCallee,
 } from './callArguments.ts';
 import type { AnyFn } from './fnTypes.ts';
-import { notPorted } from '../../tgsl/gen/value.ts';
 
 export { MissingCpuImplError };
 
@@ -68,6 +67,7 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
     lower: options.codegenImpl,
     cpu: typeof normalImpl === 'function' ? normalImpl : undefined,
     noComptime: options.noComptime,
+    ignoreImplicitCastWarning: options.ignoreImplicitCastWarning,
     sideEffects: options.sideEffects,
   };
   impl[$gpuCallable] = (ctx, args) => callTyped(ctx, callee, args);
@@ -83,9 +83,4 @@ export function builtin<T extends AnyFn>(
   sideEffects = false,
 ): DualFn<T> {
   return dualImpl<T>({ name, signature, normalImpl, sideEffects, codegenImpl: name });
-}
-
-/** @deprecated A builtin call is `[builtinCallKind, type, name, args]`, built by `callTyped`. */
-export function emitBuiltin(..._args: unknown[]): never {
-  return notPorted('std', 'emitBuiltin (lowerings return nodes)');
 }
