@@ -16,6 +16,7 @@ const portable = [
   'empty-statement',
   'directives',
   'discarded-call',
+  'address-of-indirection',
   'unreachable',
 ] as const;
 export type Rule = (typeof portable)[number] | 'nearest-even';
@@ -85,6 +86,19 @@ function discardedCall(n: Node) {
   if (call.tag !== 'call' || fn?.tag !== 'fn' || !typeOf(fn) || child(fn, '@must_use')) return;
   n.tag = 'expression';
   n.children = [call];
+}
+
+// WGSL §§8.14, 8.15. `*p` is the reference with the memory view of the pointer `p`, and `&r` the
+// pointer with the memory view of the reference `r`, both with the same address space, store
+// type and access mode. So `&*p` is the pointer value `p`, evaluated once either way. The operand
+// of `*` is always a pointer in valid WGSL (a reference can't be dereferenced), so no type is
+// needed. `*&r` is not rewritten.
+function addressOfIndirection(n: Node) {
+  if (n.tag !== 'unary:&') return;
+  const inner = ungroup(required(n.children[0]));
+  if (inner.tag !== 'unary:*') return;
+  n.tag = 'group';
+  n.children = [required(inner.children[0])];
 }
 
 function numericComponent(type?: Node) {
@@ -215,6 +229,7 @@ export function normalize(m: Module, rules: Rules, records = false) {
     if (rules.has('empty-statement') && n.tag === 'block')
       n.children = n.children.filter((c) => c.tag !== 'statement:;' || c.children.length);
     if (rules.has('discarded-call')) discardedCall(n);
+    if (rules.has('address-of-indirection')) addressOfIndirection(n);
     if (rules.has('default-case') && (n.tag === 'case:' || n.tag === 'case')) {
       const block = required(n.children.at(-1));
       const selectors = n.children.slice(0, -1);
