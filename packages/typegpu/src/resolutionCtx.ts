@@ -169,7 +169,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
   readonly gen: Generator = new Generator(this);
   readonly [$internal] = { itemStateStack: this.#stack as ItemStateStack };
-  expectedType: ir.TypeNode | readonly ir.TypeNode[] | undefined;
+  expectedType: ir.TypeNode | undefined;
 
   /** Effects reported while generating the module, read when it is assembled */
   get rootEffects(): ProbeSets {

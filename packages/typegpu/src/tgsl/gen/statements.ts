@@ -7,7 +7,6 @@ import { vecOf } from '../../wgsir/typeNodes.ts';
 import { WgslForbiddenStatementError, WgslTypeError } from '../../errors.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import { getOwnSnippet } from '../../types.ts';
-import { isMatInstance, isVecInstance } from '../../data/wgslTypes.ts';
 import { isCopy } from './construct.ts';
 import { RefOperator } from '../../data/ref.ts';
 import { TgpuDeclareImpl } from '../../core/declare/tgpuDeclare.ts';
@@ -254,10 +253,11 @@ function refLocal(scope: FnScope, id: string, ref: RefOperator): ir.VarDecl {
 }
 
 /**
- * A JavaScript `const`. A value known at generation time that isn't a vector or matrix is a box
- * binding and declares nothing; so is a texture or a sampler (an alias of the handle). A
- * reference becomes an implicit pointer, a constant a `const`, anything else a `let` (which
- * becomes a `var` if it's written through later).
+ * A JavaScript `const`. Its value needs a WGSL type, as in the old generator: a function, a
+ * schema or a plain object known at generation time can't be stored. A texture or a sampler is
+ * an alias of the handle and declares nothing. A reference becomes an implicit pointer, a
+ * constant a `const`, anything else a `let` (which becomes a `var` if it's written through
+ * later).
  */
 function constLocal(
   g: Generator,
@@ -276,10 +276,7 @@ function constLocal(
       value = own;
     }
   }
-  if (isBox(value) && !isVecInstance(value.value) && !isMatInstance(value.value)) {
-    scope.define(id, value);
-    return undefined;
-  }
+  // Every `const` has a WGSL type, also one holding a value known at generation time
   const node = initializerNode(g, `const ${id}`, initNode, value);
   const type = node[1];
   if (isHandleType(type)) {
