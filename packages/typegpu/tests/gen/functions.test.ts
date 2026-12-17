@@ -272,6 +272,31 @@ describe('shell-less functions', () => {
     `);
   });
 
+  it('keep a d.ref default in a variable and reference it', () => {
+    function divide(dividend: number, divisor: number, remainder: d.ref<number> = d.ref(0)) {
+      'use gpu';
+      remainder.$ = dividend % divisor;
+      return dividend / divisor;
+    }
+
+    function main() {
+      'use gpu';
+      return divide(10, 3);
+    }
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn divide(dividend: i32, divisor: i32) -> f32 {
+        var remainder = 0i;
+        remainder = dividend % divisor;
+        return f32(dividend) / f32(divisor);
+      }
+
+      fn main() -> f32 {
+        return divide(10i, 3i);
+      }"
+    `);
+  });
+
   it('take destructured parameters', () => {
     const Particle = d.struct({ pos: d.vec2f, speed: d.f32 });
 
