@@ -435,46 +435,41 @@ let scalarConversions: number[][] | undefined;
 
 /** Only WGSL conversions are allowed below the outermost type. */
 export function autoConversion(src: TypeNode, dest: TypeNode): number {
-  return conversion(src, dest, false);
+  return rankConversion(src, dest, false);
 }
 
-function compositeConversion(
-  src: Exclude<TypeNode, number>,
-  dest: Exclude<TypeNode, number>,
-): number {
-  const kind = src[0];
-  if (kind !== dest[0]) {
-    return NO_CONVERSION;
-  }
-
-  if (kind >= vec2Kind && kind <= mat4x4Kind) {
-    // vecN<S> to vecN<T> and matCxR<S> to matCxR<T> rank like S to T
-    return autoConversion(src[1] as TypeNode, dest[1] as TypeNode);
-  }
-
-  if (kind === arrayKind) {
-    // array<S, N> converts to array<T, N> with the rank of S to T, and N must be the same
-    if (!countsEqual(src[2], (dest as ArrayTypeNode)[2])) return NO_CONVERSION;
-    const element = src[1];
-    const destElement = (dest as ArrayTypeNode)[1];
-    return element === destElement ? 0 : autoConversion(element, destElement);
-  }
-
-  if (kind === intrinsicTypeKind && !typesEqual(src, dest)) {
-    // __frexp_result_abstract to __frexp_result_f32 (rank 1) and _f16 (rank 2), likewise for
-    // the vector forms and modf
-    const from = structOf(src)?.[1];
-    const to = structOf(dest)?.[1];
-    if (from?.endsWith(ABSTRACT_SUFFIX) && to !== undefined) {
-      const prefix = from.slice(0, -ABSTRACT_SUFFIX.length);
-      if (to === `${prefix}f32`) return pack(1, ACTION_NONE);
-      if (to === `${prefix}f16`) return pack(2, ACTION_NONE);
+// Match the shape before ranking the components. Even in TypeGPU calls,
+// implicit casts apply only at the outermost level.
+function rankConversion(src: TypeNode, dest: TypeNode, allowImplicit: boolean): number {
+  while (src !== dest) {
+    if (typeof src === 'number' || typeof dest === 'number') {
+      if (typeof src !== 'number' || typeof dest !== 'number') return NO_CONVERSION;
+      const packed = (scalarConversions ??= scalarTable())[src - abstractInt]?.[dest - abstractInt];
+      return packed && (allowImplicit || actionOf(packed) !== ACTION_CAST) ? packed : NO_CONVERSION;
     }
-    return NO_CONVERSION;
+    if (src[0] !== dest[0]) return NO_CONVERSION;
+    if (isArray(src) && isArray(dest)) {
+      if (!countsEqual(src[2], dest[2])) return NO_CONVERSION;
+      if (src[1] === dest[1]) return 0;
+    } else if (!isComposite(src)) {
+      if (typesEqual(src, dest)) return 0;
+      if (src[0] === intrinsicTypeKind) {
+        // frexp and modf results convert with the rank of their float component.
+        const from = structOf(src)?.[1];
+        const to = structOf(dest)?.[1];
+        if (from?.endsWith(ABSTRACT_SUFFIX)) {
+          const prefix = from.slice(0, -ABSTRACT_SUFFIX.length);
+          if (to === `${prefix}f32`) return pack(1, ACTION_NONE);
+          if (to === `${prefix}f16`) return pack(2, ACTION_NONE);
+        }
+      }
+      return NO_CONVERSION;
+    }
+    src = src[1];
+    dest = dest[1] as TypeNode;
+    allowImplicit = false;
   }
-
-  // Structs, pointers, atomics, textures and the rest only "convert" to an equal type
-  return typesEqual(src, dest) ? 0 : NO_CONVERSION;
+  return src === unknownType ? NO_CONVERSION : 0;
 }
 
 /**
@@ -517,21 +512,12 @@ export function conversion(
   allowImplicit: boolean,
   srcImplicitPtr = false,
 ): number {
-  if (src === dest) return src === unknownType ? NO_CONVERSION : 0;
-  if (typeof src === 'number' && typeof dest === 'number') {
-    const packed = (scalarConversions ??= scalarTable())[src - abstractInt]?.[dest - abstractInt];
-    return packed && (allowImplicit || actionOf(packed) !== ACTION_CAST) ? packed : NO_CONVERSION;
-  }
-  if (typeof src === 'object' && typeof dest === 'object') {
-    const auto = compositeConversion(src, dest);
-    if (!allowImplicit || auto !== NO_CONVERSION) return auto;
-    if (isStruct(src) && isStruct(dest)) return pack(1, ACTION_CAST);
-  }
-  // Reading through or taking a reference is one action, it can't also convert the value.
-  if (allowImplicit) {
-    if (srcImplicitPtr && isPtr(src) && autoConversion(src[2], dest) === 0) return ACTION_DEREF;
-    if (isPtr(dest) && autoConversion(src, dest[2]) === 0) return pack(1, ACTION_REF);
-  }
+  const rank = rankConversion(src, dest, allowImplicit);
+  if (!allowImplicit || rank !== NO_CONVERSION) return rank;
+  if (isStruct(src) && isStruct(dest)) return pack(1, ACTION_CAST);
+  // Taking or reading a reference cannot also convert the value.
+  if (srcImplicitPtr && isPtr(src) && autoConversion(src[2], dest) === 0) return ACTION_DEREF;
+  if (isPtr(dest) && autoConversion(src, dest[2]) === 0) return pack(1, ACTION_REF);
   return NO_CONVERSION;
 }
 
