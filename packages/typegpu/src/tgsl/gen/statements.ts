@@ -464,9 +464,6 @@ export function assignment(
     store(g, out, lhs, '=', rhs);
     return;
   }
-  if (op === '**=') {
-    throw new WgslTypeError('Unsupported assignment operator **=.');
-  }
   const binaryOp = op.slice(0, -1) as tinyest.BinaryOperator;
   if (compoundOperators.has(binaryOp)) {
     // The right-hand side takes the type of the left-hand side when it can (a shift amount is
@@ -762,14 +759,21 @@ interface Clause {
 }
 
 /**
- * Whether a `break` in `node` could leave an enclosing `switch`. Breaks of nested loops count
- * too, and so does raw code, which may contain one.
+ * Whether a `break` in `node` could leave an enclosing `switch`. Raw code may contain one.
  */
 function mayBreak(node: ir.Node): boolean {
   if (node === ir.breakStmt) {
     return true;
   }
   const kind = ir.kindOf(node as ir.IRNode);
+  if (
+    kind === ir.switchKind ||
+    kind === ir.whileKind ||
+    kind === ir.forKind ||
+    kind === ir.loopKind
+  ) {
+    return false;
+  }
   if (kind === ir.rawStmtKind || kind === ir.rawExprKind) {
     return true;
   }

@@ -14,7 +14,6 @@ import { convertNode, knownValue } from '../../core/function/callArguments.ts';
 import { isGenericFn } from '../../core/function/tgpuFn.ts';
 import type { Generator } from './generator.ts';
 import { FnScope, IMPLICIT_PTR, originOf } from './facts.ts';
-import { endsControlFlow } from './statements.ts';
 import { typeName } from './typeName.ts';
 import { Copy } from './construct.ts';
 import { box, isBox, undefinedBox, type Value } from './value.ts';
@@ -65,9 +64,6 @@ export function generateFunction(ctx: ResolutionCtx, options: ResolveFunctionOpt
 
     const body = ctx.gen.blockInScope(options.body[1]);
     const returnType = declaredReturnType ?? inferReturnType(ctx, scope);
-    if (shellless && returnType !== ir.voidType && !endsControlFlow(body)) {
-      throw new WgslTypeError('A value-returning function must return a value on every path.');
-    }
     return [
       ir.fnKind,
       returnType,
@@ -389,7 +385,7 @@ function entryFunction(
 
   return ctx.withFnScope(scope, () => {
     const candidates: ir.ParamDecl[] = [];
-    let propertyOfInput: (key: string) => ir.ExprNode | undefined = () => undefined;
+    let propertyOfInput: (key: string) => ir.ExprNode | undefined = missingInput;
 
     if (options.entryInput) {
       const { dataSchema, positionalArgs } = options.entryInput;
@@ -502,6 +498,10 @@ function entryFunction(
       returnAttributes,
     ];
   });
+}
+
+function missingInput(): undefined {
+  return undefined;
 }
 
 /**

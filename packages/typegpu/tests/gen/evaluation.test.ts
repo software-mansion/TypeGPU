@@ -126,3 +126,23 @@ it('does not import a caller’s builtin effect classification into a cached fun
   expect(generateModule([caller, helper], {}).module.roots[1]).toStrictEqual(cold);
   expect(generateModule([helper, caller], {}).module.roots[0]).toStrictEqual(cold);
 });
+
+it('sequences an infix method receiver before an argument that needs a temporary', () => {
+  const values = tgpu.privateVar(d.arrayOf(d.vec2i, 4));
+  const main = () => {
+    'use gpu';
+    return values.$[tick()]!.add(d.vec2i(Pair({ b: tick(), a: 0 }).b));
+  };
+  expect(tgpu.resolve([main])).toMatch(/fn main\([^}]*values\[tick\(\)\][^}]*tick\(\)/);
+});
+
+it('evaluates a swizzle address and overlapping right side once, in order', () => {
+  const values = tgpu.privateVar(d.arrayOf(d.vec2i, 4));
+  const main = () => {
+    'use gpu';
+    values.$[tick()]!.yx = values.$[tick()]!.xy;
+  };
+  const body = tgpu.resolve([main]).split('fn main(')[1];
+  expect(body?.match(/tick\(\)/g)).toHaveLength(2);
+  expect(body).toMatch(/&values\[tick\(\)\][^}]*values\[tick\(\)\]\.xy[^}]*\.y = [^}]*\.x = /);
+});

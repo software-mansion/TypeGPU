@@ -359,7 +359,7 @@ export function logical(g: Generator, node: tinyest.LogicalExpression): Value {
   }
 
   const rhs = g.withoutHoisting(() => g.expression(node[3]));
-  if (isBox(lhs)) {
+  if (isBox(lhs) && !isCopy(lhs)) {
     unknownOperand('Left', node[1], op);
   }
   if (isUntyped(rhs)) {
@@ -397,7 +397,8 @@ const unaryCallees = {
 export function unary(g: Generator, node: tinyest.UnaryExpression): Value {
   const op = node[1];
   const ctx = g.ctx;
-  const arg = g.expression(node[2]);
+  const value = g.expression(node[2]);
+  const arg = isCopy(value) ? ctx.toNode(value) : value;
   switch (op) {
     case 'void':
       return undefinedBox;
@@ -487,7 +488,10 @@ export function index(g: Generator, node: tinyest.IndexAccess): Value {
     if (
       picked !== undefined &&
       elements.every(
-        (element) => element === picked || isBox(element) || !g.mayHaveSideEffects(element),
+        (element) =>
+          element === picked ||
+          (isBox(element) && !isCopy(element)) ||
+          !g.mayHaveSideEffects(g.ctx.toNode(element)),
       )
     ) {
       return picked;

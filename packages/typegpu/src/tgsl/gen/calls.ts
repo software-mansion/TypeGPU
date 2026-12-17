@@ -17,6 +17,7 @@ import {
 } from '../../shared/symbols.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import { isGPUCallable, type ResolutionCtx } from '../../types.ts';
+import { BoundOperator } from '../accessProp.ts';
 import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
 import { MUTATED } from './facts.ts';
 import type { Generator } from './generator.ts';
@@ -119,6 +120,11 @@ export function call(g: Generator, node: tinyest.Call, calleeValue = g.expressio
   const callee = mathToStd.get(calleeValue.value as AnyFn) ?? calleeValue.value;
   if (callee === _ref || callee === unroll) {
     markMutated(g, node[2][0]);
+  }
+  if (callee instanceof BoundOperator) {
+    const receiver = [callee.lhs];
+    const args = g.after(receiver, () => callArguments(g, callee, node));
+    return callValue(g, callee.operator, [...receiver, ...args], node);
   }
   const args = callArguments(g, callee, node);
   return callValue(g, callee, args, node);

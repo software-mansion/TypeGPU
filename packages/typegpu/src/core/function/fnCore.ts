@@ -2,7 +2,6 @@ import type * as ir from '../../wgsir/index.ts';
 import { generateFunction } from '../../tgsl/gen/functions.ts';
 import { AutoStruct } from '../../data/autoStruct.ts';
 import { rawFunction } from '../../tgsl/gen/raw.ts';
-import { notPorted } from '../../tgsl/gen/value.ts';
 import { stripSourceMap, type Block, type SourceMap } from 'tinyest';
 import { undecorate } from '../../data/dataTypes.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
