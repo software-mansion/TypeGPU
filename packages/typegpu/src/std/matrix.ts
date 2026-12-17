@@ -17,6 +17,7 @@ const transformSignature = { argTypes: [mat4, vecOf(3, f32)], returnType: mat4 }
  */
 export const translate4 = dualImpl({
   name: 'translate4',
+  arity: 2,
   normalImpl: (matrix: m4x4f, vector: v3f) => mul(translation4(vector), matrix),
   signature: transformSignature,
   codegenImpl: transformMatrix(translation4),
@@ -31,6 +32,7 @@ export const translate4 = dualImpl({
  */
 export const scale4 = dualImpl({
   name: 'scale4',
+  arity: 2,
   normalImpl: (matrix: m4x4f, vector: v3f) => mul(scaling4(vector), matrix),
   signature: transformSignature,
   codegenImpl: transformMatrix(scaling4),
@@ -47,6 +49,7 @@ const rotateSignature = { argTypes: [mat4, f32], returnType: mat4 } as const;
  */
 export const rotateX4 = dualImpl({
   name: 'rotateX4',
+  arity: 2,
   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationX4(angle), matrix),
   signature: rotateSignature,
   codegenImpl: transformMatrix(rotationX4),
@@ -61,6 +64,7 @@ export const rotateX4 = dualImpl({
  */
 export const rotateY4 = dualImpl({
   name: 'rotateY4',
+  arity: 2,
   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationY4(angle), matrix),
   signature: rotateSignature,
   codegenImpl: transformMatrix(rotationY4),
@@ -75,6 +79,7 @@ export const rotateY4 = dualImpl({
  */
 export const rotateZ4 = dualImpl({
   name: 'rotateZ4',
+  arity: 2,
   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationZ4(angle), matrix),
   signature: rotateSignature,
   codegenImpl: transformMatrix(rotationZ4),
