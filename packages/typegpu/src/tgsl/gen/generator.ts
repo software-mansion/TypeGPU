@@ -1,3 +1,4 @@
+import { bufferViewAccepts } from '../../wgsir/layout.ts';
 import type * as tinyest from 'tinyest';
 import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
@@ -40,6 +41,7 @@ export class Generator {
 
   // Access the walker through the generator so callable schemas don't import the kind table.
   readonly mayHaveSideEffects = mayHaveSideEffects;
+  readonly bufferViewAccepts = bufferViewAccepts;
 
   constructor(ctx: ResolutionCtx) {
     this.ctx = ctx;
