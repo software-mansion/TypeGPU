@@ -1,9 +1,10 @@
 /**
- * Attributes of the contexts created by the fallback. Canvas targets render into the
- * context's default framebuffer, which can't have depth or stencil buffers attached
- * later, so both are requested up front (depth is on by default, stencil isn't).
+ * Attributes of the contexts created by the fallback. Canvas targets are rendered into
+ * textures, which get their own depth-stencil buffers, and the default framebuffer only
+ * receives a copy of them, so it needs neither of those, nor multisampling.
  */
 export const GL_CONTEXT_ATTRIBUTES: WebGLContextAttributes = {
-  depth: true,
-  stencil: true,
+  depth: false,
+  stencil: false,
+  antialias: false,
 };

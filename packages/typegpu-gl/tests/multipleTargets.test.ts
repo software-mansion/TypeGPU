@@ -144,23 +144,31 @@ describe('TgpuRootWebGL - multiple render targets', () => {
     ).toThrow("'b' is at location 8, the maximum on this device is 7");
   });
 
-  it('cannot render into a canvas and a texture at once', ({ gl, createHTMLCanvas }) => {
+  it('renders into a canvas and textures at once', async ({ gl, createHTMLCanvas }) => {
     const root = initWithGL({ gl });
     const targets = createTargets(root);
-    const context = root.configureContext({ canvas: createHTMLCanvas({}) });
+    const canvas = createHTMLCanvas({ width: 16, height: 16 });
+    const context = root.configureContext({ canvas });
 
-    expect(() =>
-      root
-        .createRenderPipeline({ vertex, fragment, targets: {} })
-        .withColorAttachment({
-          albedo: { view: context },
-          normal: { view: targets.normal },
-          extra: { view: targets.extra },
-        })
-        .draw(3),
-    ).toThrow(
-      "WebGL fallback does not support 'rendering into a canvas and other color attachments at once'",
-    );
+    root
+      .createRenderPipeline({ vertex, fragment, targets: {} })
+      .withColorAttachment({
+        albedo: { view: context },
+        normal: { view: targets.normal },
+        extra: { view: targets.extra },
+      })
+      .draw(3);
+
+    expect(gl.drawBuffers).toHaveBeenLastCalledWith([
+      gl.COLOR_ATTACHMENT0,
+      gl.COLOR_ATTACHMENT1,
+      gl.COLOR_ATTACHMENT2,
+    ]);
+    await Promise.resolve();
+    const bitmapRenderer = canvas.getContext('bitmaprenderer') as unknown as {
+      transferFromImageBitmap: ReturnType<typeof vi.fn>;
+    };
+    expect(bitmapRenderer.transferFromImageBitmap).toHaveBeenCalledOnce();
   });
 
   describe('per-target blending', () => {
