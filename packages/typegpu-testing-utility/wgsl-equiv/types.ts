@@ -148,9 +148,9 @@ export function typing(nodes: Node[], numbers: Map<Node, Numeric>) {
       // WGSL §§7.3, 8.14: a module-scope variable in an address space with memory gives a pointer
       // with that space and the variable's access mode (storage defaults to read, §14.3)
       const params =
-        binding?.tag === 'var' &&
-        binding.name?.tag === 'global' &&
-        child(binding, 'template')?.children;
+        binding?.tag === 'var' && binding.name?.tag === 'global'
+          ? child(binding, 'template')?.children
+          : undefined;
       const space = params?.[0]?.tag.slice(5);
       if (t && params && space && ['private', 'workgroup', 'uniform', 'storage'].includes(space)) {
         const args = [synthetic(n, 'atom:' + space), t];
