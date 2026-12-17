@@ -256,3 +256,17 @@ Merged (`reports/equiv-canon.md`). The checker now reports a strict and a canoni
 - One difference the tool flags as a definite change of evaluation order is the intended one: the old generator printed `Struct(firstImpure(), secondImpure())` for a literal written in the other key order and warned. The new one hoists `let second = secondImpure();` and keeps JavaScript's order.
 - Changes a user can see, to be listed in the report: vertex input member order follows destructuring order (the pipeline descriptor follows the shader), and catch-all binding numbers follow the new order of first use in four cases.
 - This tool should have had these rules from the start. The plan said "an equivalence check instead of byte equality" and five tasks each wrote their own classification script before one task put the rules into the tool.
+
+## The port is in, and what it left at the seams
+
+`gen-expr` and `packages` are merged. Nine of ten packages are finished, `gl` is still running (its work so far is already on `ir-v2` through the others' merges).
+
+`ir-v2` at `43d0cf4c1`, measured here: 3 type errors, all in tests. Unit suite: 4,410 passed, 529 failed, about 420 of them inline snapshots, 54 of them review-A cases that wait for the typing integration. No test file fails to load. At the contract commit it was 2,689 passed, 1,420 failed, 27 files not loading.
+
+- **`gen-expr`** (`reports/port-gen-expr.md`): every expression case builds nodes, the snippet code of expressions is deleted. 543 of 727 tests in its files pass. Its remaining failures are nearly all in other packages' files.
+- **`packages`** (`reports/port-gen-packages-REPORT.md`, per-example table in `port-gen-packages-EXAMPLES.md`): Three is on the IR linker and reads directives from records, 63 of 63 tests. Docs examples: 72 of 76 tests, 277 of 281 captured shaders keep their meaning, no new Naga rejection.
+- **A real defect in real shaders.** Four docs examples compute different numbers. `1.0 / gamma` with a named constant is now abstract-precision arithmetic rounded once, where the old generator computed in f32. The typed-call choke point concretized the result type and not the operation. The differences are in the eighth decimal. No unit test caught it, the first-difference triage hid it behind index suffixes, and the equivalence tool would have accepted it under a naive "numeric spelling" rule. It was found by reading the docs example comparison entry by entry.
+  - This is the strongest argument so far for the corpus of real shaders as the acceptance test, and against trusting a tool's summary line.
+- **Defects at the seams between packages.** Each package handed the defects it saw in another's files to its report. The list is `reports/fixwave-open.md`: return rules against expression origins, expected types leaking into declarations, bindings numbered for resources that were pruned, a copy in a conditional rejected, entry-point interface order.
+  - File ownership made ten parallel packages possible and made nobody responsible for these. v1 had the same shape of problem and found the seams through five review rounds. Here they were listed by the packages themselves on the day they finished, because every report had a "Blocked by another package" section.
+  - Two fix tasks take the list: F1 (GPT) numbers, conversions, std; F2 (Opus) functions, expressions, statements, bindings.
