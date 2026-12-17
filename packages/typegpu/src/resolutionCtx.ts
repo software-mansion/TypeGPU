@@ -1,3 +1,4 @@
+import { resolveData, structNamesOf } from './core/resolve/resolveData.ts';
 import { forEachChild } from './wgsir/meta.ts';
 import { minify } from './minify.ts';
 import { createFlattenState, type Target } from './wgsir/flatten/shared.ts';
@@ -11,7 +12,6 @@ import {
   directiveProbe,
   explicitRootProbe,
   extensionsSlot,
-  schemaReadProbe,
   targetLanguageSlot,
 } from './core/resolve/effects.ts';
 import { bindingUseProbe } from './core/resolve/bindingUse.ts';
@@ -414,12 +414,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   resolveType(schema: BaseData): ir.TypeNode {
-    const node = ir.nodeOf(schema);
-    if (node === undefined) {
-      return notPorted('resources', `the type node of ${String(schema)} (auto-structs, u16)`);
-    }
-    this.report(schemaReadProbe, schema);
-    return node;
+    return resolveData(this, schema);
   }
 
   valueOf(value: unknown): Value {
@@ -534,7 +529,7 @@ export function generate(
   for (const root of effects.get(explicitRootProbe)) roots.add(root);
   const directives: ir.DirectiveNode[] = extensions.map((ext) => [ir.enableKind, ext]);
   for (const directive of effects.get(directiveProbe)) directives.push(directive);
-  return { directives, roots: [...roots] };
+  return { directives, roots: [...roots], structNames: structNamesOf(effects) };
 }
 
 export function generateModule(
