@@ -83,7 +83,7 @@ You can wrap iterable with \`tgpu.unroll(...)\`. If iterable is known at comptim
 -----`);
     }
     // The loop variable may alias an element, so a local iterable has to be a `var`
-    markWritten(scope, iterable);
+    if (!typing.isPtr(iterable[1])) markWritten(scope, iterable);
     elementLoop(g, scope, name, iterable, body, out);
   } finally {
     scope.popBlock();

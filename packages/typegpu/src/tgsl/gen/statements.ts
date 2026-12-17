@@ -252,7 +252,7 @@ function isCopyCall(g: Generator, initNode: tinyest.Expression, node: ir.ExprNod
   if (typeof initNode !== 'object' || initNode[0] !== NODE.call) {
     return false;
   }
-  if (originOf(g.ctx.fn, node) === 'runtime') {
+  if (isValueOrigin(originOf(g.ctx.fn, node)) && !isConstReference(node)) {
     return false;
   }
   let callee: tinyest.Expression = initNode[1];
