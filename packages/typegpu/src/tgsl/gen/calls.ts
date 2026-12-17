@@ -23,6 +23,8 @@ import type { Generator } from './generator.ts';
 import { isBox, type Value } from './value.ts';
 import { callShellless } from './functions.ts';
 import { constructKnown } from './construct.ts';
+import { arrayLiteral } from './expressions.ts';
+import { isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
 
 // Work package `gen-expr`: calls of every kind of callee. Std functions, operators, schemas
 // (constructors) and TypeGPU functions are `GPUCallable`, and the typed ones go through the
@@ -54,7 +56,7 @@ function markMutated(g: Generator, node: tinyest.Expression | undefined): void {
 
 /**
  * The arguments of a call. A callee whose signature doesn't depend on the arguments tells them
- * what type is expected (struct and array literals need it); conversion happens in the callee.
+ * what type is expected (struct and array literals need it).
  */
 function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value[] {
   const argNodes = node[2];
@@ -63,6 +65,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
     return argNodes.map((arg) => g.expression(arg));
   }
   const ctx = g.ctx;
+  const schema = isWgslArray(callee) || isWgslStruct(callee);
   return argNodes.map((arg, i) => {
     const argType = strict.argTypes[i];
     if (argType === undefined) {
@@ -74,7 +77,14 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
     const prev = ctx.expectedType;
     ctx.expectedType = argType;
     try {
-      return knownAsArgument(ctx, g.expression(arg), argType);
+      const value =
+        isWgslArray(callee) && arg[0] === NODE.arrayExpr
+          ? arrayLiteral(g, arg, true)
+          : g.expression(arg);
+      const known = knownAsArgument(ctx, value, argType);
+      // A struct or array schema converts its argument (a cast between structs), and an error in
+      // that conversion is the caller's
+      return schema && !isBox(known) ? convertNode(ctx, known, argType) : known;
     } finally {
       ctx.expectedType = prev;
     }
