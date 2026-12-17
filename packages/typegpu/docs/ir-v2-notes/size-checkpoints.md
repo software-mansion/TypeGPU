@@ -6,3 +6,5 @@ Minified / brotli bytes. Method: `bundle-size.mjs` in this folder (production br
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Base: spec merged, string generator | `5e8bcafb6` | 309,208 / 74,062 | 178,526 / 44,018 | 61,195 / 15,876 | 58,839 / 14,838 | 341,329 / 80,572 | 336,859 / 77,546 |
 | End of the string-generator phase: linker, namespaces removed, std as data, raw front end | `9953161ec` | 304,192 / 75,610 | 180,589 / 46,031 | 60,619 / 15,957 | 58,222 / 14,968 | 346,976 / 87,151 | 342,267 / 83,748 |
+| Contract commit of the generator port (step 5), incomplete: one slice on the IR, everything else throws. Built with `tsc` emitting despite type errors | `0cdc4a98f` | 277,540 / 71,533 | 131,382 / 36,090 | 66,610 / 17,779 | 64,074 / 16,732 | 330,283 / 85,093 | 324,945 / 81,560 |
+| Port, eight packages in (measured by the `std-ops` agent on its head, which had all of them except the last `gen-expr` and `gl` work) | `3761b31b9` | 328,005 / 87,282 | 200,654 / 56,241 | 56,646 / 15,358 | 54,342 / 14,404 | not measured | not measured |
