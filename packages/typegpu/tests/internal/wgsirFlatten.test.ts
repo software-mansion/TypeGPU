@@ -453,6 +453,110 @@ describe('parentheses', () => {
   });
 });
 
+describe('lexical boundaries', () => {
+  const valid = (roots: ir.RootNode[]) => {
+    const code = flatten(b.module(roots));
+    if (hasNaga) expect(naga(code), code).toBeUndefined();
+    return code;
+  };
+  const x = b.param(ir.i32, 'x');
+  const y = b.param(ir.i32, 'y');
+
+  it('parenthesizes a template argument that holds a shift or a comparison', () => {
+    const shifted: ir.ArrayTypeNode = [ir.arrayKind, ir.i32, b.bin(ir.u32, '<<', b.u(1), b.u(2))];
+    const ored: ir.ArrayTypeNode = [ir.arrayKind, ir.i32, b.bin(ir.u32, '|', b.u(1), b.u(2))];
+    const raw: ir.ArrayTypeNode = [ir.arrayKind, ir.i32, [ir.rawExprKind, ir.u32, 'wgsl', ['8u>>1u']]];
+    const code = valid([
+      [ir.aliasKind, shifted, 'A'],
+      [ir.aliasKind, ored, 'B'],
+      [ir.aliasKind, raw, 'C'],
+    ]);
+    expect(code).toContain('array<i32, (1u << 2u)>');
+    expect(code).toContain('array<i32, 1u | 2u>');
+    expect(code).toContain('array<i32, (8u>>1u)>');
+  });
+
+  it('parenthesizes an argument with raw text that may hold a `<`, unless it is the last one', () => {
+    const lt: ir.RawExprNode = [ir.rawExprKind, ir.bool, 'wgsl', [x, '<', y]];
+    const pair = (first: ir.ExprNode, second: ir.ExprNode) =>
+      b.exprStmt(b.construct([ir.vec2Kind, ir.bool], [first, second]));
+    const code = valid([
+      b.fn(ir.voidType, 'f', [x, y], [
+        pair(lt, b.bin(ir.bool, '>', x, y)),
+        pair(b.bin(ir.bool, '&&', b.yes, lt), b.bin(ir.bool, '>', x, y)),
+        pair(b.bin(ir.bool, '>', x, y), lt),
+      ]),
+    ]);
+    expect(code).toContain('vec2<bool>((x<y), x > y)');
+    expect(code).toContain('vec2<bool>((true && (x<y)), x > y)');
+    expect(code).toContain('vec2<bool>(x > y, x<y)');
+  });
+
+  it('parenthesizes a negative hole in raw text', () => {
+    const minus = (t: ir.TypeNode, value: number) =>
+      b.exprStmt([ir.rawExprKind, t, 'wgsl', ['0-', b.lit(t, value)]]);
+    const code = valid([
+      b.fn(ir.voidType, 'f', [], [
+        minus(ir.i32, -2147483648),
+        minus(ir.i32, -1),
+        minus(ir.f32, -2147483648),
+        minus(ir.u32, 0),
+      ]),
+    ]);
+    expect(code).toContain('_ = 0-i32(-2147483648);');
+    expect(code).toContain('_ = 0-(-1i);');
+    expect(code).toContain('_ = 0-(-2147483648f);');
+  });
+
+  it('ends a comment at every WGSL line break', () => {
+    const text = 'a\r\nreturn;\vreturn;\freturn;\rreturn;\u0085return;\u2028return;\u2029return;';
+    const code = valid([b.fn(ir.i32, 'f', [], [[ir.commentKind, text], b.ret(b.i(1))])]);
+    expect(code.match(/\/\/ return;/g)).toHaveLength(7);
+  });
+
+  it('ends the line after raw text that ends in a line comment', () => {
+    const one: ir.RawExprNode = [ir.rawExprKind, ir.i32, 'wgsl', ['1i // one']];
+    const commented: ir.RawExprNode = [ir.rawExprKind, ir.i32, 'wgsl', ['2i /* // */']];
+    const code = valid([
+      b.fn(ir.i32, 'f', [], [b.ret(b.builtin(ir.i32, 'max', [one, commented]))]),
+    ]);
+    expect(code).toContain('max((1i // one\n), 2i /* // */)');
+  });
+
+  it('refuses raw text that ends inside a block comment, also one spanning a hole', () => {
+    const open: ir.RawExprNode = [ir.rawExprKind, ir.i32, 'wgsl', ['1i /* one']];
+    expect(() => flatten(b.module([b.fn(ir.i32, 'f', [], [b.ret(open)])]))).toThrow(
+      /ends inside a block comment/,
+    );
+    const spanning: ir.RawExprNode = [ir.rawExprKind, ir.i32, 'wgsl', ['1i /* ', x, ' */']];
+    expect(valid([b.fn(ir.i32, 'g', [x], [b.ret(spanning)])])).toContain('1i /* x */');
+  });
+
+  it('calls a raw expression without a value bare', () => {
+    const proc = b.fn(ir.voidType, 'proc', [], []);
+    const call: ir.RawExprNode = [ir.rawExprKind, ir.voidType, 'wgsl', [proc, '()']];
+    expect(valid([b.fn(ir.voidType, 'f', [], [b.exprStmt(call)])])).toContain('  proc();');
+  });
+
+  it('reserves identifiers in raw text the way WGSL lexes them', () => {
+    const raw = (text: string): ir.RawDecl => [ir.rawDeclKind, ir.voidType, undefined, 'wgsl', [text]];
+    const code = valid([
+      raw('fn 𝒙() {}'),
+      raw('// note\u2028fn fixed() {}'),
+      raw('const hex = 1u+0xe+tax; const tax = 1u;'),
+      raw('/* /* nested */ fn hidden() {} */'),
+      b.fn(ir.voidType, '𝒙', [], []),
+      b.fn(ir.voidType, 'fixed', [], []),
+      b.fn(ir.voidType, 'tax', [], []),
+      b.fn(ir.voidType, 'hidden', [], []),
+    ]);
+    expect(code).toContain('fn 𝒙_1()');
+    expect(code).toContain('fn fixed_1()');
+    expect(code).toContain('fn tax_1()');
+    expect(code).toContain('fn hidden()');
+  });
+});
+
 describe('statements and declarations Naga can not check', () => {
   it('prints @diagnostic on a statement', () => {
     const x = b.param(ir.f32, 'x');
