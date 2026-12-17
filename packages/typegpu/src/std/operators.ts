@@ -84,9 +84,9 @@ const makeBinarySignature =
     };
   };
 
-const binaryArithmeticSignature = makeBinarySignature();
-const binaryMulSignature = makeBinarySignature({ matVecProduct: true });
-const binaryDivSignature = makeBinarySignature({
+export const binaryArithmeticSignature = makeBinarySignature();
+export const binaryMulSignature = makeBinarySignature({ matVecProduct: true });
+export const binaryDivSignature = makeBinarySignature({
   noMat: true,
   restrict: [f32, f16, abstractFloat],
 });
@@ -300,7 +300,7 @@ const intVecToUnsignedVec = {
   vec4u: vec4u,
 } as const;
 
-const bitShiftSignature = (lhs: BaseData, rhs: BaseData) => {
+export const bitShiftSignature = (lhs: BaseData, rhs: BaseData) => {
   const lhsUnified = unify([lhs], [vec2i, vec3i, vec4i, vec2u, vec3u, vec4u])?.[0];
   if (!lhsUnified || !isVec(lhsUnified)) {
     throw new SignatureNotSupportedError([lhs], [vec2i, vec3i, vec4i, vec2u, vec3u, vec4u]);
