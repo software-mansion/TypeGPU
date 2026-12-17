@@ -88,7 +88,7 @@ export interface LoweredGlsl {
   readonly pairs: SamplerPairs;
   /**
    * The declaration of `module` each lowered declaration was made from, for the ones the passes
-   * replaced. Raw WGSL parsed into declarations isn't tracked.
+   * replaced (raw WGSL parsed into a declaration included)
    */
   readonly origins: ReadonlyMap<ir.RootNode, ir.RootNode>;
 }
@@ -103,7 +103,8 @@ export function lowerForGlsl(
   previousPairs?: SamplerPairs,
   earlier?: Copies,
 ): LoweredGlsl {
-  const parsed = lowerRaw(module);
+  const origins = new Map<ir.RootNode, ir.RootNode>();
+  const parsed = lowerRaw(module, undefined, origins);
   const io = lowerEntryIo(parsed, {
     builtin: (name, stage, direction) => builtin(name, stage, direction),
     hint: (entryIo, stage, direction) => {
@@ -117,7 +118,6 @@ export function lowerForGlsl(
   const paired = pairTextureSamplers(io.module, previousPairs);
   const direct = removePointers(paired.module);
   const builtins = lowerGlslBuiltins(direct.module);
-  const origins = new Map<ir.RootNode, ir.RootNode>();
   track(origins, io.copies);
   track(origins, paired.copies);
   track(origins, direct.copies);
