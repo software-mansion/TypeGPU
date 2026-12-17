@@ -5,7 +5,7 @@ import { derefType, type Signature } from '../wgsir/typing.ts';
 import { bool, i32, u32 } from '../data/numeric.ts';
 import { type _ref as ref } from '../data/ref.ts';
 import { abstruct } from '../data/struct.ts';
-import { type atomicI32, type atomicU32 } from '../data/wgslTypes.ts';
+import { type atomicI32, type atomicU32, type atomicVec2u, type v2u } from '../data/wgslTypes.ts';
 import { safeStringify } from '../shared/stringify.ts';
 
 type AnyAtomic = atomicI32 | atomicU32;
@@ -58,22 +58,30 @@ const unwrapAtomic = (a: ir.TypeNode) => {
   return inner[1];
 };
 
+const unwrapScalarAtomic = (a: ir.TypeNode) => {
+  const inner = unwrapAtomic(a);
+  if (typeof inner === 'object') {
+    throw new Error('atomic<vec2u> only supports std.atomicStoreMin and std.atomicStoreMax');
+  }
+  return inner;
+};
+
 export const atomicLoad = /* @__PURE__ */ dualImpl<<T extends AnyAtomic>(a: T) => number>({
   name: 'atomicLoad',
   arity: 1,
   normalImpl: atomicNormalError,
-  signature: (a) => ({ argTypes: [a], returnType: unwrapAtomic(a) }),
+  signature: (a) => ({ argTypes: [a], returnType: unwrapScalarAtomic(a) }),
   codegenImpl: pointerBuiltin('atomicLoad'),
   sideEffects: true,
 });
 
 const atomicActionSignature = (a: ir.TypeNode): Signature => ({
-  argTypes: [a, unwrapAtomic(a)],
+  argTypes: [a, unwrapScalarAtomic(a)],
   returnType: ir.voidType,
 });
 
 const atomicOpSignature = (a: ir.TypeNode) => {
-  const paramType = unwrapAtomic(a);
+  const paramType = unwrapScalarAtomic(a);
   return {
     argTypes: [a, paramType],
     returnType: paramType,
@@ -129,7 +137,7 @@ export const atomicCompareExchangeWeak = /* @__PURE__ */ dualImpl<
   arity: 3,
   normalImpl: atomicNormalError,
   signature: (a) => {
-    const inner = unwrapAtomic(a);
+    const inner = unwrapScalarAtomic(a);
     return {
       argTypes: [a, inner, inner],
       returnType: ir.nodeOf(
@@ -141,7 +149,25 @@ export const atomicCompareExchangeWeak = /* @__PURE__ */ dualImpl<
   sideEffects: true,
 });
 
-const atomicStoreMinMaxSignature = (a: BaseData) => ({ argTypes: [a, vec2u], returnType: Void });
+const atomicStoreMinMaxSignature = (a: ir.TypeNode): Signature => {
+  const inner = unwrapAtomic(a);
+  if (typeof inner !== 'object') {
+    throw new Error('std.atomicStoreMin and std.atomicStoreMax require an atomic<vec2u>');
+  }
+  return { argTypes: [a, inner], returnType: ir.voidType };
+};
+
+/*#__NO_SIDE_EFFECTS__*/
+function atomicStoreMinMax(name: string) {
+  return dualImpl<(a: atomicVec2u, value: v2u) => void>({
+    name,
+    arity: 2,
+    normalImpl: atomicNormalError,
+    signature: atomicStoreMinMaxSignature,
+    codegenImpl: pointerBuiltin(name),
+    sideEffects: true,
+  });
+}
 
 /**
  * Atomically stores the minimum of the current and given value, comparing them as unsigned
@@ -149,13 +175,7 @@ const atomicStoreMinMaxSignature = (a: BaseData) => ({ argTypes: [a, vec2u], ret
  *
  * Requires the 'atomic-vec2u-min-max' feature.
  */
-export const atomicStoreMin = dualImpl<(a: atomicVec2u, value: v2u) => void>({
-  name: 'atomicStoreMin',
-  normalImpl: atomicNormalError,
-  signature: atomicStoreMinMaxSignature,
-  codegenImpl: (_ctx, [a, value]) => stitch`atomicStoreMin(&${derefSnippet(a)}, ${value})`,
-  sideEffects: true,
-});
+export const atomicStoreMin = /* @__PURE__ */ atomicStoreMinMax('atomicStoreMin');
 
 /**
  * Atomically stores the maximum of the current and given value, comparing them as unsigned
@@ -163,10 +183,4 @@ export const atomicStoreMin = dualImpl<(a: atomicVec2u, value: v2u) => void>({
  *
  * Requires the 'atomic-vec2u-min-max' feature.
  */
-export const atomicStoreMax = dualImpl<(a: atomicVec2u, value: v2u) => void>({
-  name: 'atomicStoreMax',
-  normalImpl: atomicNormalError,
-  signature: atomicStoreMinMaxSignature,
-  codegenImpl: (_ctx, [a, value]) => stitch`atomicStoreMax(&${derefSnippet(a)}, ${value})`,
-  sideEffects: true,
-});
+export const atomicStoreMax = /* @__PURE__ */ atomicStoreMinMax('atomicStoreMax');
