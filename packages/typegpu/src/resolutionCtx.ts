@@ -273,6 +273,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       if (isSlot(maybeEventual)) {
         maybeEventual = this.readSlot(maybeEventual);
       } else if (isLazy(maybeEventual)) {
+        if (isProviding(maybeEventual)) return this.unwrap(maybeEventual);
         maybeEventual = this.#getOrCompute(maybeEventual);
       } else {
         break;

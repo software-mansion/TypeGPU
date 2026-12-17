@@ -212,3 +212,15 @@ it('specializes a lazy only on slots it reads and caches falsy values', () => {
   expect(assemble(memo, read.with(unused, 2).with(enabled, false)).code).toContain('return false;');
   expect(count).toBe(2);
 });
+
+it('keeps the bindings of a lazy reached through a slot or another lazy', () => {
+  const size = tgpu.slot(5);
+  const read = tgpu.lazy(() => size.$);
+  const small = read.with(size, 0);
+  const wrapped = tgpu.slot(small);
+  const nested = tgpu.lazy(() => small);
+  const fromSlot = tgpu.fn([], d.u32)(() => wrapped.$);
+  const fromLazy = tgpu.fn([], d.u32)(() => nested.$);
+  const code = tgpu.resolve([fromSlot, fromLazy]);
+  expect(code.match(/return 0u;/g)).toHaveLength(2);
+});
