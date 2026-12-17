@@ -209,9 +209,23 @@ function compareKnown(op: tinyest.BinaryOperator, left: unknown, right: unknown)
   }
 }
 
-function unknownOperand(side: 'Left' | 'Right', value: Value, op: string): never {
+function unknownOperand(side: 'Left' | 'Right', source: tinyest.Expression, op: string): never {
   throw new WgslTypeError(
-    `${side}-hand side '${describeValue(value)}' of '${op}' is of unknown type.`,
+    `${side}-hand side '${stringifyNode(source)}' of '${op}' is of unknown type.`,
+  );
+}
+
+/** A value known at generation time that no WGSL type fits (`'abc'`, `Math.sin`, `undefined`) */
+function isUntyped(value: Value): boolean {
+  if (!isBox(value)) {
+    return false;
+  }
+  const known = knownValue(value);
+  return (
+    known === undefined ||
+    (typeof known.value !== 'number' &&
+      typeof known.value !== 'boolean' &&
+      (typeof known.value !== 'object' || known.value === null))
   );
 }
 
@@ -258,11 +272,11 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
     }
   }
 
-  if (isBox(lhs) && !knownValue(lhs)) {
-    unknownOperand('Left', lhs, op);
+  if (isUntyped(lhs)) {
+    unknownOperand('Left', node[1], op);
   }
-  if (isBox(rhs) && !knownValue(rhs)) {
-    unknownOperand('Right', rhs, op);
+  if (isUntyped(rhs)) {
+    unknownOperand('Right', node[3], op);
   }
 
   if (comparison) {
@@ -347,18 +361,18 @@ export function logical(g: Generator, node: tinyest.LogicalExpression): Value {
       return toBool ? boolLiteral(op === '||') : lhs;
     }
     const rhs = g.expression(node[3]);
-    if (isBox(rhs) && !knownValue(rhs)) {
-      unknownOperand('Right', rhs, op);
+    if (isUntyped(rhs)) {
+      unknownOperand('Right', node[3], op);
     }
     return toBool ? convertNode(ctx, ctx.toNode(rhs), ir.bool) : rhs;
   }
 
   const rhs = g.withoutHoisting(() => g.expression(node[3]));
   if (isBox(lhs)) {
-    unknownOperand('Left', lhs, op);
+    unknownOperand('Left', node[1], op);
   }
-  if (isBox(rhs) && !knownValue(rhs)) {
-    unknownOperand('Right', rhs, op);
+  if (isUntyped(rhs)) {
+    unknownOperand('Right', node[3], op);
   }
   try {
     return callTyped(ctx, logicalCallees[op], [lhs, rhs]);
@@ -415,9 +429,18 @@ export function unary(g: Generator, node: tinyest.UnaryExpression): Value {
         return boolLiteral(!known.value);
       }
       if (isBox(arg)) {
-        unknownOperand('Right', arg, op);
+        unknownOperand('Right', node[2], op);
       }
-      if (argumentType(ctx, arg) !== ir.bool) {
+      const argType = argumentType(ctx, arg);
+      const origin = originOf(ctx.fn, arg);
+      if (
+        !typing.isScalar(argType) &&
+        (origin === 'constant' || origin === 'constant-immutable-def')
+      ) {
+        // A constant vector, matrix, struct or array is an object in JavaScript, always truthy
+        return boolLiteral(false);
+      }
+      if (argType !== ir.bool) {
         const isVecBool =
           typing.isVector(argumentType(ctx, arg)) &&
           typing.componentOf(argumentType(ctx, arg)) === ir.bool;
@@ -430,15 +453,15 @@ export function unary(g: Generator, node: tinyest.UnaryExpression): Value {
       return callTyped(ctx, unaryCallees['!'], [arg]);
     }
   }
-  if (isBox(arg) && !knownValue(arg)) {
-    unknownOperand('Right', arg, op);
+  if (isUntyped(arg)) {
+    unknownOperand('Right', node[2], op);
   }
   try {
     return callTyped(ctx, unaryCallees[op], [arg]);
   } catch (err) {
     if (err instanceof typing.SignatureError) {
       throw new WgslTypeError(
-        `Unsupported signature. Unary operator ${op} cannot be applied to '${describeValue(ctx.toNode(arg))}' of type ${describeOperandType(ctx, arg)}.`,
+        `Unsupported signature. Unary operator ${op} cannot be applied to argument of kind '${describeOperandType(ctx, arg)}'.`,
       );
     }
     throw err;
@@ -592,9 +615,9 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
     let memberType = typing.memberType(struct, key);
     if (memberType === undefined && isOpenStruct(struct)) {
       const value = g.expression(property[1]);
-      if (isBox(value) && !knownValue(value)) {
+      if (isUntyped(value)) {
         throw new WgslTypeError(
-          `Value '${describeValue(value)}' of property '${key}' in object literal is of unknown type.`,
+          `Value '${stringifyNode(property[1])}' of property '${key}' in object literal is of unknown type.`,
         );
       }
       const valueNode = ctx.toNode(value);
