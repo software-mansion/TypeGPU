@@ -201,7 +201,9 @@ export function callValue(
 
   if (isGPUCallable(callee)) {
     try {
-      return callee[$gpuCallable](ctx, args);
+      return node
+        ? g.withCallSources(args, node[2], () => callee[$gpuCallable](ctx, args))
+        : callee[$gpuCallable](ctx, args);
     } catch (err) {
       if (err instanceof ResolutionError) {
         throw err;

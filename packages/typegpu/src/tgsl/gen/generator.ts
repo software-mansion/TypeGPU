@@ -66,10 +66,38 @@ export class Generator {
     }
   }
 
+  /**
+   * The arguments of the GPU callable being called and their sources. Unlike `#sources` it also
+   * spells shared nodes (a declaration passed as an argument) as written, because it only lives
+   * while the callee runs, and only for the calling function's scope.
+   */
+  #call:
+    | { scope: unknown; args: readonly Value[]; sources: readonly tinyest.Expression[] }
+    | undefined;
+
+  /** Runs `call` (a GPU callable's implementation) with its arguments' sources known */
+  withCallSources<T>(
+    args: readonly Value[],
+    sources: readonly tinyest.Expression[],
+    call: () => T,
+  ): T {
+    const outer = this.#call;
+    this.#call = { scope: this.ctx.fn, args, sources };
+    try {
+      return call();
+    } finally {
+      this.#call = outer;
+    }
+  }
+
   /** `value` spelled for an error message: as written when known, else with name hints */
   describe(value: Value | ir.TypeNode, source?: tinyest.Expression): string {
     if (source !== undefined) return stringifyNode(source);
     if (isTypeNode(value)) return describeType(value);
+    const call = this.#call;
+    const arg = call && call.scope === this.ctx.fn ? call.args.indexOf(value) : -1;
+    const argSource = arg >= 0 ? call?.sources[arg] : undefined;
+    if (argSource !== undefined) return stringifyNode(argSource);
     const written = isBox(value) ? undefined : this.#sources.get(value);
     return written !== undefined ? stringifyNode(written) : describeValue(value);
   }
