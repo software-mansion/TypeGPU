@@ -20,6 +20,7 @@ import { callTyped } from '../../core/function/callArguments.ts';
 import { signatureFamilies } from '../../core/function/signatureFamilies.ts';
 import { callComptime, callSchema } from './schemaCalls.ts';
 import { publicSchema } from '../../std/reflection.ts';
+import { originOf } from './facts.ts';
 
 /**
  * The walk from a tinyest body to IR (decision 1): one typed walk that returns nodes. It never
@@ -191,22 +192,27 @@ export class Generator {
     }
   }
 
-  /** A nested hoist must also sequence any operands already evaluated by the parent. */
-  after<T>(previous: Value[] | Map<string, ir.ExprNode>, generate: () => T): T {
+  /**
+   * A nested hoist must also sequence any operands already evaluated by the parent, captured by
+   * `#capture`. The first `places` of them are written to (an assignment's target). A later
+   * operand that is the first one again is its old value, read through the first's capture.
+   */
+  after<T>(previous: Value[] | Map<string, ir.ExprNode>, generate: () => T, places = 0): T {
     const out = this.#out;
     const start = out?.length ?? 0;
     const result = generate();
     if (out && out.length !== start) {
       const nested = out.splice(start);
       if (Array.isArray(previous)) {
+        const first = previous[0];
         for (const [i, value] of previous.entries()) {
           if (!isBox(value)) {
-            if (typing.isPtr(value[1])) {
-              throw new WgslTypeError('Cannot hoist side effects across a pointer argument.');
-            }
-            previous[i] = this.#capture(value, 'operand');
+            const read = places && i && value === first ? (previous[0] as ir.ExprNode) : value;
+            previous[i] = this.#capture(read, i < places ? 'target' : 'operand', i < places);
           } else if (value.value instanceof Copy) {
-            previous[i] = this.#capture(value.value.node, 'copy');
+            const node = value.value.node;
+            const captured = this.#capture(node, 'copy');
+            if (captured !== node) previous[i] = captured;
           }
         }
       } else {
@@ -238,8 +244,34 @@ export class Generator {
     return names.map((key) => entries.get(key) as ir.ExprNode);
   }
 
-  #capture(value: ir.ExprNode, hint: string): ir.ExprNode {
-    return value[0] === ir.literalKind ? value : this.hoist(value, hint);
+  /**
+   * An operand evaluated before a nested hoist, so that it means what it meant there (the rule
+   * is in `docs/ir-generation.md`, "Evaluation order"). A value that can't change stays as it
+   * is. A place that is written, or can't be copied (an atomic, a runtime-sized array), is kept
+   * by reference: its address is saved in a `let` unless it can't change. A pointer whose
+   * address can change is saved in a `let`. Anything else is copied into a `let`.
+   */
+  #capture(value: ir.ExprNode, hint: string, written = false): ir.ExprNode {
+    const type = value[1];
+    if (isFixed(value)) return value;
+    if (typing.isPtr(type)) {
+      return isFixedPlace(value) ? value : this.hoist(value, hint);
+    }
+    if (!written && typing.isConstructible(type)) return this.hoist(value, hint);
+    if (isFixedPlace(value)) return value;
+    // WGSL can't take the address of a vector component: keep the vector instead
+    if (
+      (value[0] === ir.swizzleKind || value[0] === ir.indexKind) &&
+      typing.isVector(value[2][1])
+    ) {
+      const vector = this.#capture(value[2], hint, true);
+      const lanes = value[0] === ir.indexKind ? this.#capture(value[3], hint) : value[3];
+      return [value[0], type, vector, lanes] as ir.ExprNode;
+    }
+    this.ctx.fn?.markWritten(value);
+    const ptr = this.hoist([ir.unaryKind, typing.addressOf(value), '&', value], hint);
+    this.ctx.fn?.setOrigin(ptr, originOf(this.ctx.fn, value));
+    return [ir.unaryKind, type, '*', ptr];
   }
 
   /**
@@ -280,8 +312,9 @@ export class Generator {
     this.withDestination(out, () => this.#statement(node, out));
   }
 
-  header(node: tinyest.Statement, out: ir.StmtNode[]): void {
-    this.withoutHoisting(() => this.#statement(node, out));
+  /** A statement of a `for` header, whose temporaries go to `hoisted` (none when undefined) */
+  header(node: tinyest.Statement, out: ir.StmtNode[], hoisted?: ir.StmtNode[]): void {
+    this.withDestination(hoisted, () => this.#statement(node, out));
   }
 
   #statement(node: tinyest.Statement, out: ir.StmtNode[]): void {
@@ -365,6 +398,35 @@ export class Generator {
     }
     return [ir.blockKind, out];
   }
+}
+
+/** A value no statement can change: a literal, a `let`, `const` or parameter, a texture or sampler */
+function isFixed(node: ir.ExprNode): boolean {
+  const kind = node[0];
+  const type = ir.kindOf(node[1]);
+  return (
+    kind === ir.literalKind ||
+    kind === ir.letKind ||
+    kind === ir.constKind ||
+    kind === ir.paramKind ||
+    kind === ir.globalConstKind ||
+    kind === ir.overrideKind ||
+    (type >= ir.texture1dKind && type <= ir.samplerComparison)
+  );
+}
+
+/** A place, or a pointer to one, whose address no statement can change */
+function isFixedPlace(node: ir.ExprNode): boolean {
+  switch (node[0]) {
+    case ir.memberKind:
+    case ir.swizzleKind:
+      return isFixedPlace(node[2]);
+    case ir.indexKind:
+      return isFixedPlace(node[2]) && isFixed(node[3]);
+    case ir.unaryKind:
+      return (node[2] === '&' || node[2] === '*') && isFixedPlace(node[3]);
+  }
+  return ir.isValueDecl(node);
 }
 
 function isTypeNode(value: Value | ir.TypeNode): value is ir.TypeNode {
