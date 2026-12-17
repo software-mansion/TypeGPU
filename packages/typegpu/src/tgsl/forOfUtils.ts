@@ -87,10 +87,25 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
 You can wrap iterable with \`tgpu.unroll(...)\`. If iterable is known at comptime, the loop will be unrolled.
 -----`);
     }
+    if (isNamedPlace(iterableNode) && !typing.isPtr(iterable[1])) {
+      // Like v1: an iterable named in the loop header becomes a `var`, even if only read
+      scope.markWritten(iterable);
+    }
     elementLoop(g, scope, name, iterable, body, out);
   } finally {
     scope.popBlock();
   }
+}
+
+/** An identifier, or members and indices of one, as written in the source. */
+function isNamedPlace(node: tinyest.Expression): boolean {
+  while (
+    typeof node === 'object' &&
+    (node[0] === NODE.memberAccess || node[0] === NODE.indexAccess)
+  ) {
+    node = node[1];
+  }
+  return typeof node === 'string' || (typeof node === 'object' && node[0] === NODE.identifier);
 }
 
 function isValueOrigin(origin: Origin): boolean {
