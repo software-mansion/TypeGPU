@@ -1,6 +1,6 @@
 import { describe, expect, vi } from 'vitest';
 import { it } from 'typegpu-testing-utility';
-import { tgpu, d } from 'typegpu';
+import { tgpu, d, unstable_linker } from 'typegpu';
 
 describe('WgslGenerator with console.log', () => {
   it('Parses console.log in a stray function to a comment and warns', () => {
@@ -326,8 +326,8 @@ describe('WgslGenerator with console.log', () => {
     expect(createMutableSpy).not.toHaveBeenCalled();
   });
 
-  // The pipeline reuses a helper generated without logging and loses its log metadata.
-  it.fails('Generates the logs of code cached by a resolution without logging again', ({
+  // The pipeline reuses the rootless helper with a comment in place of its log call.
+  it.fails('generates logs for a pipeline after describing its helper without a root', ({
     root,
   }) => {
     using _ = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -340,10 +340,12 @@ describe('WgslGenerator with console.log', () => {
       helper();
     });
     const pipeline = root.createComputePipeline({ compute });
-    const names = tgpu['~unstable'].namespace();
+    const linker = unstable_linker();
 
-    expect(tgpu.resolve([helper], { names })).toContain('/* console.log() */');
-    const result = tgpu.resolveWithContext([pipeline], { names });
+    linker.describe([helper]);
+    expect(linker.output([helper]).code).toContain('/* console.log() */');
+    linker.describe([pipeline]);
+    const result = linker.output([pipeline]);
 
     expect(result.code).not.toContain('/* console.log() */');
     expect(result.logResources?.logIdToMeta.size).toBe(1);

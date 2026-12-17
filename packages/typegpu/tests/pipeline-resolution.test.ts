@@ -1,5 +1,5 @@
 import { describe, expect } from 'vitest';
-import { tgpu, d } from 'typegpu';
+import { tgpu, d, unstable_linker, type TgpuRoot } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
 describe('resolve', () => {
@@ -110,7 +110,7 @@ describe('resolve', () => {
     `);
   });
 
-  describe('varying locations in a shared namespace', () => {
+  describe('varying locations across linker requests', () => {
     const vert = tgpu.vertexFn({
       out: { pos: d.builtin.position, a: d.vec4f, b: d.vec4f },
     })(() => ({ pos: d.vec4f(), a: d.vec4f(), b: d.vec4f() }));
@@ -140,146 +140,52 @@ describe('resolve', () => {
       return input.a * input.b;
     });
 
-    // The vertex cache ignores the fragment's varying locations.
-    it.fails('generates the vertex function again for another assignment (custom location first)', ({
-      root,
-    }) => {
-      const names = tgpu['~unstable'].namespace();
-      tgpu.resolve(
-        [
-          root.createRenderPipeline({
-            vertex: vert,
-            fragment: fragFlipped,
-            targets: { format: 'rgba8unorm' },
-          }),
-        ],
-        { names },
-      );
+    function pipeline(root: TgpuRoot, fragment: typeof fragPlain | typeof fragFlipped) {
+      return root.createRenderPipeline({
+        vertex: vert,
+        fragment,
+        targets: { format: 'rgba8unorm' },
+      });
+    }
 
-      expect(
-        tgpu.resolve(
-          [
-            root.createRenderPipeline({
-              vertex: vert,
-              fragment: fragPlain,
-              targets: { format: 'rgba8unorm' },
-            }),
-          ],
-          { names },
-        ),
-      ).toBe(`struct vert_Output_1 {
-  @builtin(position) pos: vec4f,
-  @location(0) a: vec4f,
-  @location(1) b: vec4f,
-}
-
-@vertex fn vert_1() -> vert_Output_1 {
-  return vert_Output_1(vec4f(), vec4f(), vec4f());
-}
-
-struct fragPlain_Input {
-  @location(0) a: vec4f,
-  @location(1) b: vec4f,
-}
-
-@fragment fn fragPlain(_arg_0: fragPlain_Input) -> @location(0) vec4f {
-  return (_arg_0.a - _arg_0.b);
-}`);
-    });
-
-    // The vertex cache ignores the fragment's varying locations.
-    it.fails('generates the vertex function again for another assignment (custom location second)', ({
-      root,
-    }) => {
-      const names = tgpu['~unstable'].namespace();
-      tgpu.resolve(
-        [
-          root.createRenderPipeline({
-            vertex: vert,
-            fragment: fragPlain,
-            targets: { format: 'rgba8unorm' },
-          }),
-        ],
-        { names },
-      );
-
-      expect(
-        tgpu.resolve(
-          [
-            root.createRenderPipeline({
-              vertex: vert,
-              fragment: fragFlipped,
-              targets: { format: 'rgba8unorm' },
-            }),
-          ],
-          { names },
-        ),
-      ).toBe(`struct vert_Output_1 {
-  @builtin(position) pos: vec4f,
-  @location(1) a: vec4f,
-  @location(0) b: vec4f,
-}
-
-@vertex fn vert_1() -> vert_Output_1 {
-  return vert_Output_1(vec4f(), vec4f(), vec4f());
-}
-
-struct fragFlipped_Input {
-  @location(1) a: vec4f,
-  @location(0) b: vec4f,
-}
-
-@fragment fn fragFlipped(_arg_0: fragFlipped_Input) -> @location(0) vec4f {
-  return (_arg_0.a + _arg_0.b);
-}`);
-    });
-
-    it('reuses the vertex function for the same assignment', ({ root }) => {
-      const names = tgpu['~unstable'].namespace();
-      tgpu.resolve(
-        [
-          root.createRenderPipeline({
-            vertex: vert,
-            fragment: fragPlain,
-            targets: { format: 'rgba8unorm' },
-          }),
-        ],
-        { names },
-      );
-
-      expect(
-        tgpu.resolve(
-          [
-            root.createRenderPipeline({
-              vertex: vert,
-              fragment: fragPlainToo,
-              targets: { format: 'rgba8unorm' },
-            }),
-          ],
-          { names },
-        ),
-      ).toMatchInlineSnapshot(`
-        "struct fragPlainToo_Input {
-          @location(0) a: vec4f,
-          @location(1) b: vec4f,
+    // The cached vertex output keeps the first fragment's locations.
+    it.fails.for(['first', 'second'])(
+      'generates the vertex function again for another assignment (custom location %s)',
+      (order, { root }) => {
+        const linker = unstable_linker();
+        const plain = pipeline(root, fragPlain);
+        const flipped = pipeline(root, fragFlipped);
+        const requests = order === 'first' ? [flipped, plain] : [plain, flipped];
+        for (const request of requests) {
+          linker.describe([request]);
         }
 
-        @fragment fn fragPlainToo(_arg_0: fragPlainToo_Input) -> @location(0) vec4f {
-          return (_arg_0.a * _arg_0.b);
-        }"
-      `);
-      expect(
-        tgpu.resolve(
-          [
-            root.createRenderPipeline({
-              vertex: vert,
-              fragment: fragPlain,
-              targets: { format: 'rgba8unorm' },
-            }),
-          ],
-          { names },
-        ),
-      ).toBe('');
+        for (const request of requests) {
+          const { code } = linker.output([request]);
+          const a = request === flipped ? 1 : 0;
+          // The vertex output and fragment input must both use this pipeline's locations.
+          expect(code.match(/@location\(\d+\) [ab]: vec4f/g)).toEqual([
+            `@location(${a}) a: vec4f`,
+            `@location(${1 - a}) b: vec4f`,
+            `@location(${a}) a: vec4f`,
+            `@location(${1 - a}) b: vec4f`,
+          ]);
+        }
+      },
+    );
+
+    it('reuses the vertex function for the same assignment', ({ root }) => {
+      const linker = unstable_linker();
+      const first = pipeline(root, fragPlain);
+      const second = pipeline(root, fragPlainToo);
+      linker.describe([first]);
+      linker.describe([second]);
+
+      const vertex = linker.output([first]).declarations.find((r) => r.code.includes('@vertex'));
+      expect(vertex).toBeDefined();
+      expect(linker.output([second]).declarations).toContain(vertex);
+      expect(linker.output([first, second]).code.match(/@vertex/g)).toHaveLength(1);
+      expect(linker.describe([first]).fresh).toEqual([]);
     });
   });
 });

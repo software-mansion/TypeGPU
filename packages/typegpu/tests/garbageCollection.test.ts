@@ -1,7 +1,7 @@
 import * as v8 from 'node:v8';
 import * as vm from 'node:vm';
 import { describe, expect } from 'vitest';
-import { d, tgpu, type TgpuRoot } from 'typegpu';
+import { d, tgpu, type TgpuRoot, unstable_linker } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
 v8.setFlagsFromString('--expose-gc');
@@ -127,30 +127,28 @@ describe('garbage collection', () => {
     expect(keptRefs.root?.deref()).toBe(kept);
   });
 
-  // The namespace keeps the resolved closure and its layout alive.
-  it.fails('collects shell-less functions resolved in a namespace that outlives them', async () => {
-    const names = tgpu['~unstable'].namespace();
-    const resolveOne = (): Record<string, WeakRef<object>> => {
+  // The linker’s shell-less function cache holds a strong reference to the closure.
+  it.fails('collects shell-less functions described by a linker that outlives them', async () => {
+    const linker = unstable_linker();
+    const describeOne = () => {
       const local = tgpu.bindGroupLayout({ x: { uniform: d.f32 } });
       const read = () => {
         'use gpu';
         return local.$.x;
       };
-      tgpu.resolve([read], { names });
-      return { layout: new WeakRef(local), fn: new WeakRef(read) };
+      linker.describe([read]);
+      return { fn: new WeakRef(read) };
     };
 
-    const refs = resolveOne();
-
+    const refs = describeOne();
     expect(await collect(refs)).toStrictEqual([]);
-    expect(names).toBeDefined();
+    // The committed layout must remain available to outputs even after the closure is gone.
+    expect(linker.output(linker.records).usedBindGroupLayouts).toHaveLength(1);
   });
 
-  // The cached logging function retains the first root.
-  it.fails.for(['a message', 'a message and a number'])(
+  it.for(['a message', 'a message and a number'])(
     'collects roots whose pipelines logged %s from a function that outlives them',
     async (logged, { device }) => {
-      const names = tgpu['~unstable'].namespace();
       const logging = tgpu.computeFn({ workgroupSize: [1] })(() => {
         'use gpu';
         if (logged === 'a message') {
@@ -163,17 +161,19 @@ describe('garbage collection', () => {
       const resolveOnce = (i: number): Record<string, WeakRef<object>> => {
         const root = tgpu.initFromDevice({ device });
         const pipeline = root.createComputePipeline({ compute: logging });
-        const result = tgpu.resolveWithContext([pipeline], { names });
+        const linker = unstable_linker();
+        linker.describe([pipeline]);
+        const { logResources } = linker.output([pipeline]);
+        if (!logResources) throw new Error('Missing log resources');
         return {
           [`root${i}`]: new WeakRef(root),
-          [`dataBuffer${i}`]: new WeakRef(result.logResources?.dataBuffer ?? {}),
+          [`dataBuffer${i}`]: new WeakRef(logResources.dataBuffer),
         };
       };
 
       const refs = Object.assign({}, ...Array.from({ length: 5 }, (_, i) => resolveOnce(i)));
 
       expect(await collect(refs)).toStrictEqual([]);
-      expect(names).toBeDefined();
       expect(logging).toBeDefined();
     },
   );
