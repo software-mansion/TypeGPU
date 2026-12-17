@@ -36,9 +36,17 @@ JavaScript `let` is a `var` local from the start, `const` a `let`. No node is pa
 
 ## Evaluation order
 
-WGSL constructs a struct in member order. If this differs from source order and a member may have side effects, evaluate the source prefix through the last such member into local `let`s. Include reads, since a later call can change their values. Use the same rule for automatic entry outputs. If a nested operand needs temporaries, capture preceding operands of the enclosing expression before those temporaries, working out to the enclosing statement. Literals need no capture.
+WGSL constructs a struct in member order. If this differs from source order and a member may have side effects, evaluate the source prefix through the last such member into local `let`s. Include reads, since a later call can change their values. Use the same rule for automatic entry outputs. If a nested operand needs temporaries, capture preceding operands of the enclosing expression before those temporaries, working out to the enclosing statement.
 
-The destination is immediately before the current statement in its block, or before the current default binding in its function prologue. A temporary may only move there if its inputs are in scope and evaluation happens exactly once there. Reject a required hoist in repeated loop tests or updates, runtime short-circuit operands and ternary arms, and across an address evaluation that cannot safely be saved as a value. A branch selected at generation time inherits its enclosing destination. A called function always starts with its own destination and no expected type.
+How an operand is captured depends on what it is (`Generator.#capture`, the only place that decides):
+
+- A value no statement can change stays as it is: a literal, a `let`, `const`, parameter or override.
+- A value that can be copied and isn't written is copied into a `let`, reads of variables included.
+- Anything else stays a place: an assignment's target, an atomic, a runtime-sized array, a texture, a pointer. The indices in it are captured by the same rule, and the pointers it reads through (`*p`), so `a[f()] = e` becomes `let i = f(); … a[i] = e`. No address is saved, so a vector component needs no special case.
+
+An assignment's target is an operand evaluated before the right side. A compound assignment also reads its target before the right side: when the right side needs temporaries, `t op= e` becomes `t = old op e`, where `old` is the target's value captured before them.
+
+The destination is immediately before the current statement in its block, or before the current default binding in its function prologue. A temporary may only move there if its inputs are in scope and evaluation happens exactly once there. Reject a required hoist in repeated loop tests or updates, runtime short-circuit operands and ternary arms, and in the index of an access (`a[i]`). A `for` initializer runs once before the loop, so its temporaries go before the loop. A branch selected at generation time inherits its enclosing destination. A called function always starts with its own destination and no expected type.
 
 ## Types
 

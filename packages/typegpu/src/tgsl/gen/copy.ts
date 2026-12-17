@@ -1,5 +1,6 @@
 import { $comptimeValueOf, $ownSnippet } from '../../shared/symbols.ts';
 import type { ResolutionCtx } from '../../types.ts';
+import type { Generator } from './generator.ts';
 import * as ir from '../../wgsir/index.ts';
 import { isScalar } from '../../wgsir/typing.ts';
 import { originOf } from './facts.ts';
@@ -41,4 +42,17 @@ export function copyOf(ctx: ResolutionCtx, node: ir.ExprNode): Value {
 /** Only composite members of a copied value need to inherit the copy. */
 export function copyMember(ctx: ResolutionCtx, member: Value | undefined): Value | undefined {
   return member && !isBox(member) && !isScalar(member[1]) ? copyOf(ctx, member) : member;
+}
+
+/**
+ * The node of `value`. A copy that something takes the address of (a loop iterates it, a pointer
+ * parameter takes it) is a local of its own, evaluated once before the statement, as
+ * `const c = std.copy(x)` would be. It becomes a `var` once its address is taken.
+ */
+export function ownNode(g: Generator, value: Value): ir.ExprNode {
+  const node = g.ctx.toNode(value);
+  if (!isCopy(value)) return node;
+  const local = g.hoist(node, 'copy');
+  g.ctx.fn?.setOrigin(local, 'local-def');
+  return local;
 }

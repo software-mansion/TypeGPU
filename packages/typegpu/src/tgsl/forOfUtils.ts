@@ -23,7 +23,7 @@ import {
   statementsOf,
 } from './gen/statements.ts';
 import { call } from './gen/calls.ts';
-import { isCopy } from './gen/copy.ts';
+import { isCopy, ownNode } from './gen/copy.ts';
 import { deref } from './accessProp.ts';
 import { isBox, type Value } from './gen/value.ts';
 
@@ -91,9 +91,7 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
       rangeLoop(g, scope, name, iterable.value, body, out);
       return;
     }
-    if (isBox(iterable)) {
-      iterable = g.ctx.toNode(iterable);
-    }
+    iterable = iterated(g, iterable);
     if (g.mayHaveSideEffects(iterable)) {
       throw new Error(sideEffectsError);
     }
@@ -153,6 +151,13 @@ function rangeLoop(
   const update: ir.AssignNode = [ir.assignKind, '+=', index, literal(type, step)];
   const block = inLoop(scope, () => g.block(asBlock(body)));
   out.push([ir.forKind, index, condition, update, block]);
+}
+
+/** The node of an iterable. A copy whose elements the loop variable aliases is a local of its own. */
+function iterated(g: Generator, iterable: Value): ir.ExprNode {
+  const node = g.ctx.toNode(iterable);
+  const element = typing.indexType(node[1]);
+  return element && !typing.isScalar(element) ? ownNode(g, iterable) : node;
 }
 
 /** Select an indexed iterable once, without copying the elements it aliases. */
@@ -282,7 +287,7 @@ function unrolledElements(g: Generator, iterable: Value, source: tinyest.Express
       return Array.from(value as ArrayLike<number>, (v) => g.ctx.valueOf(v));
     }
   }
-  const node = g.ctx.toNode(iterable);
+  const node = iterated(g, iterable);
   if (g.mayHaveSideEffects(node)) {
     throw new Error(sideEffectsError);
   }

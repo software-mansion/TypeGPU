@@ -470,8 +470,10 @@ export function assignment(
       new WgslTypeError(
         `'${stringifyNode(node)}' is invalid, because references cannot be assigned.\n-----\nTry '${stringifyNode(node[1])} = ${typeName(type)}(${stringifyNode(node[3])})' to copy the value instead.\n-----`,
       );
+    // JavaScript evaluates the target before the right side: its address is kept by `after`
+    const target: Value[] = [lhs];
     const [rhs, copied] = g.withExpectedType(type, () => {
-      const value = ir.isValueDecl(lhs) ? read() : g.withoutHoisting(read);
+      const value = g.after(target, read, 1);
       if (
         !isBox(value) &&
         typing.isPtr(value[1]) &&
@@ -486,14 +488,17 @@ export function assignment(
     if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, rhs)) && !copied) {
       throw referenceError();
     }
-    store(g, out, lhs, '=', rhs);
+    store(g, out, target[0] as ir.ExprNode, '=', rhs);
     return;
   }
   const binaryOp = op.slice(0, -1) as tinyest.BinaryOperator;
   if (compoundOperators.has(binaryOp)) {
+    // JavaScript reads the target before the right side. If the right side hoists, `after` keeps
+    // the target's address and its old value, and the store is `target = old op rhs`.
+    const operands: Value[] = [lhs, lhs];
     // The right-hand side takes the type of the left-hand side when it can (a shift amount is
     // unsigned), so the operator keeps the type of what it writes
-    let rhs = g.withoutHoisting(() => g.ctx.toNode(g.expression(node[3])));
+    let rhs = g.after(operands, () => g.ctx.toNode(g.expression(node[3])), 1);
     const shift = binaryOp === '<<' || binaryOp === '>>';
     const target = shift
       ? typing.isVector(type)
@@ -514,7 +519,19 @@ export function assignment(
     }
     if (typing.typesEqual(signature.returnType, type)) {
       const converted = convertNode(g.ctx, rhs, signature.argTypes[1] as ir.TypeNode);
-      store(g, out, lhs, op as ir.AssignmentOperator, converted);
+      const [place, old] = operands as [ir.ExprNode, ir.ExprNode];
+      if (old === lhs) {
+        store(g, out, lhs, op as ir.AssignmentOperator, converted);
+      } else {
+        const value: ir.ExprNode = [
+          ir.binaryKind,
+          type,
+          binaryOp as ir.BinaryOperator,
+          old,
+          converted,
+        ];
+        store(g, out, place, '=', value);
+      }
       return;
     }
   }
@@ -713,12 +730,13 @@ function headerStatement(
   g: Generator,
   node: tinyest.Statement | null,
   what: string,
+  hoisted?: ir.StmtNode[],
 ): ir.StmtNode | undefined {
   if (node === null) {
     return undefined;
   }
   const out: ir.StmtNode[] = [];
-  g.header(node, out);
+  g.header(node, out, hoisted);
   if (out.length > 1) {
     throw new WgslTypeError(`The ${what} of a for loop must be a single statement`);
   }
@@ -730,7 +748,8 @@ export function forStatement(g: Generator, node: tinyest.For, out: ir.StmtNode[]
   const [, initNode, conditionNode, updateNode, body] = node;
   scope.pushBlock();
   try {
-    const init = headerStatement(g, initNode, 'initializer');
+    // The initializer runs once, before the loop: its temporaries go before the loop too
+    const init = headerStatement(g, initNode, 'initializer', out);
     const condition =
       conditionNode === null
         ? undefined
