@@ -99,6 +99,11 @@ export function constructKnown(
   }
 
   if (typing.isArray(type) && Array.isArray(value)) {
+    if (typeof type[2] === 'number' && type[2] !== value.length) {
+      throw new WgslTypeError(
+        `Cannot create value of type '${ctx.gen.describe(type)}' from an array of length: ${value.length}`,
+      );
+    }
     const args: ir.ExprNode[] = [];
     for (const element of value) {
       const arg = constructKnown(ctx, element, type[1]);
