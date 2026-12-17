@@ -114,9 +114,18 @@ describe('Swizzle assignment', () => {
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "fn fn_1() {
           var vec = vec4f();
-          vec.xy = vec2f(1, 2);
-          vec.wzy = vec3f(1, 2, 3);
-          vec.xyzw = vec;
+          let swizzle = vec2f(1, 2);
+          vec.x = swizzle.x;
+          vec.y = swizzle.y;
+          let swizzle_1 = vec3f(1, 2, 3);
+          vec.w = swizzle_1.x;
+          vec.z = swizzle_1.y;
+          vec.y = swizzle_1.z;
+          let swizzle_2 = vec;
+          vec.x = swizzle_2.x;
+          vec.y = swizzle_2.y;
+          vec.z = swizzle_2.z;
+          vec.w = swizzle_2.w;
         }"
       `);
     });
@@ -131,7 +140,9 @@ describe('Swizzle assignment', () => {
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "fn fn_1() {
           var vec = vec4f();
-          vec.xy += 1;
+          let swizzle = vec.xy + 1f;
+          vec.x = swizzle.x;
+          vec.y = swizzle.y;
         }"
       `);
     });
@@ -161,7 +172,9 @@ describe('Swizzle assignment', () => {
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "fn fn_1() {
           var vec = vec4f();
-          vec.xy += 1;
+          let swizzle = vec.xy + 1f;
+          vec.x = swizzle.x;
+          vec.y = swizzle.y;
         }"
       `);
     });
@@ -327,7 +340,9 @@ describe('Swizzle assignment', () => {
         "@group(0) @binding(0) var<storage, read_write> vec: vec2f;
 
         fn fn_1() {
-          vec.xy = vec2f(1, 2);
+          let swizzle = vec2f(1, 2);
+          vec.x = swizzle.x;
+          vec.y = swizzle.y;
         }"
       `);
     });
@@ -343,7 +358,9 @@ describe('Swizzle assignment', () => {
         "var<private> vec: vec2f;
 
         fn fn_1() {
-          vec.xy = vec2f(1, 2);
+          let swizzle = vec2f(1, 2);
+          vec.x = swizzle.x;
+          vec.y = swizzle.y;
         }"
       `);
     });
@@ -359,7 +376,9 @@ describe('Swizzle assignment', () => {
         "var<workgroup> vec: vec2f;
 
         fn fn_1() {
-          vec.xy = vec2f(1, 2);
+          let swizzle = vec2f(1, 2);
+          vec.x = swizzle.x;
+          vec.y = swizzle.y;
         }"
       `);
     });
@@ -372,7 +391,9 @@ describe('Swizzle assignment', () => {
 
       expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
         "fn fn_1(vec: ptr<function, vec2f>) {
-          (*vec).xy = vec2f(1, 2);
+          let swizzle = vec2f(1, 2);
+          (*vec).x = swizzle.x;
+          (*vec).y = swizzle.y;
         }"
       `);
     });

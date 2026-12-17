@@ -431,11 +431,25 @@ export function assignment(
   out: ir.StmtNode[],
 ): void {
   const scope = fnScope(g);
-  const lhs = derefImplicit(g, assertWritable(scope, g.expression(node[1]), node));
+  let lhs = derefImplicit(g, assertWritable(scope, g.expression(node[1]), node));
   const type = lhs[1];
   // WGSL shifts unsigned values logically. Keep the compound assignment so the address is evaluated once.
   const op = node[2] === '>>>=' && typing.componentOf(type) === ir.u32 ? '>>=' : node[2];
   scope.markWritten(lhs);
+  if (lhs[0] === ir.swizzleKind && lhs[3].length > 1) {
+    const [, , base, lanes] = lhs;
+    if (new Set(lanes).size !== lanes.length) {
+      throw new WgslTypeError(`Cannot write a repeated swizzle component in '${lanes}'.`);
+    }
+    // Preserve the address even if the RHS changes an index used by the target.
+    if (
+      !ir.isValueDecl(base) &&
+      !(base[0] === ir.unaryKind && base[2] === '*' && ir.isValueDecl(base[3]))
+    ) {
+      const ptr = g.hoist([ir.unaryKind, typing.addressOf(base), '&', base], 'target');
+      lhs = [ir.swizzleKind, type, [ir.unaryKind, base[1], '*', ptr], lanes];
+    }
+  }
   if (op === '=') {
     const read = () => g.expression(node[3]);
     const [rhs, copied] = g.withExpectedType(type, () => {
@@ -447,7 +461,7 @@ export function assignment(
         `'${stringifyNode(node)}' is invalid, because references cannot be assigned.\n-----\nTry '${stringifyNode(node[1])} = ${typeName(type)}(${stringifyNode(node[3])})' to copy the value instead.\n-----`,
       );
     }
-    out.push([ir.assignKind, '=', lhs, rhs]);
+    store(g, out, lhs, '=', rhs);
     return;
   }
   if (op === '**=') {
@@ -478,16 +492,38 @@ export function assignment(
     }
     if (typing.typesEqual(signature.returnType, type)) {
       const converted = convertNode(g.ctx, rhs, signature.argTypes[1] as ir.TypeNode);
-      out.push([ir.assignKind, op as ir.AssignmentOperator, lhs, converted]);
+      store(g, out, lhs, op as ir.AssignmentOperator, converted);
       return;
     }
   }
-  // Anything else is `a = a op b`. The left-hand side is generated a second time for the read,
-  // so the two uses don't share nodes.
-  const result = g.ctx.toNode(
-    g.expression([NODE.binaryExpr, node[1], binaryOp, node[3]] as tinyest.BinaryExpression),
+  throw new WgslTypeError(`Unsupported assignment operator ${op}.`);
+}
+
+function store(
+  g: Generator,
+  out: ir.StmtNode[],
+  lhs: ir.ExprNode,
+  op: ir.AssignmentOperator,
+  rhs: ir.ExprNode,
+): void {
+  if (lhs[0] !== ir.swizzleKind || lhs[3].length === 1) {
+    out.push([ir.assignKind, op, lhs, rhs]);
+    return;
+  }
+  // Snapshot before the first component store, including for overlapping permutations.
+  const value = g.hoist(
+    op === '=' ? rhs : [ir.binaryKind, lhs[1], op.slice(0, -1) as ir.BinaryOperator, lhs, rhs],
+    'swizzle',
   );
-  out.push([ir.assignKind, '=', lhs, convertNode(g.ctx, result, type)]);
+  const component = typing.componentOf(lhs[1]) as ir.TypeNode;
+  for (const [i, lane] of [...lhs[3]].entries()) {
+    out.push([
+      ir.assignKind,
+      '=',
+      [ir.swizzleKind, component, copyExpr(lhs[2]), lane],
+      [ir.swizzleKind, component, value, 'xyzw'[i] as string],
+    ]);
+  }
 }
 
 /** An assignment or update where a value is expected */
@@ -515,7 +551,16 @@ export function update(
     );
   }
   scope.markWritten(target);
-  out.push([ir.incDecKind, node[1], target]);
+  if (target[1] === ir.f32 || target[1] === ir.f16) {
+    out.push([
+      ir.assignKind,
+      node[1] === '++' ? '+=' : '-=',
+      target,
+      [ir.literalKind, target[1], 1],
+    ]);
+  } else {
+    out.push([ir.incDecKind, node[1], target]);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
