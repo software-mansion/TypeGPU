@@ -383,6 +383,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   resolve(item: unknown): ResolvedNode {
+    if (typeof item === 'string') {
+      throw new WgslTypeError(
+        `Strings cannot be injected into WGSL directly (tried to inject '${item}'). Look for TypeGPU APIs that cover your use-case, or resort to using tgpu['~unstable'].rawCodeSnippet for raw code injection.`,
+      );
+    }
     if (typeof item === 'number') {
       return [ir.literalKind, Number.isInteger(item) ? ir.abstractInt : ir.abstractFloat, item];
     }
@@ -609,7 +614,7 @@ export function resolveModule(
     ...resources,
     code: format(flattened.code.replace(/\n$/, '')),
     declarations: flattened.declarations
-      .filter(({ node }) => options.includeDeclaration?.(node) ?? true)
+      .filter(({ node, code }) => code && (options.includeDeclaration?.(node) ?? true))
       .map(({ name, code }) => ({ name, code: format(code) })),
   };
 }
