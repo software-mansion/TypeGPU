@@ -2,6 +2,8 @@ import { describe, expect, vi } from 'vitest';
 import { it } from 'typegpu-testing-utility';
 import { expectDataTypeOf } from '../utils/parseResolved.ts';
 import { tgpu, d } from 'typegpu';
+import * as ir from '../../src/wgsir/index.ts';
+import { unifyRestrictedSignature } from '../../src/std/signatures.ts';
 import { dualImpl } from 'typegpu/~internal';
 
 describe('convertToCommonType', () => {
@@ -268,13 +270,13 @@ describe('convertToCommonType', () => {
 
 describe('conversion targets', () => {
   it('follows a list of target types that was changed in place', () => {
-    const targets: d.AnyWgslData[] = [d.f32, d.f16];
+    const targets: ir.TypeNode[] = [ir.f32, ir.f16];
     const cast = dualImpl<(x: number) => number>({
       name: 'cast',
       normalImpl: 'not supported',
       sideEffects: false,
-      signature: () => ({ argTypes: [targets], returnType: targets[0] as d.AnyWgslData }),
-      codegenImpl: (ctx, [arg]) => ctx.resolveSnippet(arg).value,
+      signature: unifyRestrictedSignature(targets),
+      codegenImpl: (_ctx, [arg]) => arg as ir.ExprNode,
     });
     const toFloat = tgpu.fn(
       [d.i32],
@@ -285,7 +287,7 @@ describe('conversion targets', () => {
     });
     expect(tgpu.resolve([toFloat])).toContain('return f32(x);');
 
-    targets.splice(0, 2, d.i32, d.u32);
+    targets.splice(0, 2, ir.i32, ir.u32);
     const toInt = tgpu.fn(
       [d.i32],
       d.i32,
