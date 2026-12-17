@@ -9,7 +9,7 @@ import type { SeparatedEntryArgs } from './core/function/fnTypes.ts';
 import type { TgpuVertexFn } from './core/function/tgpuVertexFn.ts';
 import type { TgpuComputePipeline } from './core/pipeline/computePipeline.ts';
 import type { TgpuRenderPipeline } from './core/pipeline/renderPipeline.ts';
-import type { Probe } from './core/resolve/probe.ts';
+import type { Probe, ProbeSets } from './core/resolve/probe.ts';
 import type { TgpuSampler } from './core/sampler/sampler.ts';
 import {
   type Eventual,
@@ -301,6 +301,9 @@ export interface ResolutionCtx {
    * matrices, structs, arrays) and resolving resources. Throws for a box that has no node.
    */
   toNode(value: Value): wgsir.ExprNode;
+
+  /** Effects of the current frame, including the original schemas for public reflection. */
+  readonly rootEffects: ProbeSets;
 
   /** Records an effect of the item being generated. Replayed on every memo hit. */
   report<T>(probe: Probe<T>, payload: T): void;
