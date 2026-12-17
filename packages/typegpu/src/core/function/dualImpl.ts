@@ -5,6 +5,7 @@ import type * as ir from '../../wgsir/index.ts';
 import type { Signature } from '../../wgsir/typing.ts';
 import {
   callTyped,
+  type Arity,
   type Lowering,
   MissingCpuImplError,
   type TypedCallee,
@@ -16,6 +17,7 @@ export { MissingCpuImplError };
 interface DualImplOptions<T extends AnyFn> {
   readonly name: string | undefined;
   readonly normalImpl: T | string;
+  readonly arity?: Arity | undefined;
   /** A WGSL builtin, or a lowering that builds the node from the converted arguments. */
   readonly codegenImpl: string | Lowering;
   /** The overload for the argument types, on type nodes (`wgsir/typing.ts` has the families). */
@@ -64,6 +66,7 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
     get signature() {
       return options.signature;
     },
+    arity: options.arity,
     lower: options.codegenImpl,
     cpu: typeof normalImpl === 'function' ? normalImpl : undefined,
     noComptime: options.noComptime,
@@ -80,7 +83,8 @@ export function builtin<T extends AnyFn>(
   name: string,
   signature: DualImplOptions<T>['signature'],
   normalImpl: T | string,
+  arity: Arity = typeof signature === 'function' ? 1 : signature.argTypes.length,
   sideEffects = false,
 ): DualFn<T> {
-  return dualImpl<T>({ name, signature, normalImpl, sideEffects, codegenImpl: name });
+  return dualImpl<T>({ name, signature, arity, normalImpl, sideEffects, codegenImpl: name });
 }

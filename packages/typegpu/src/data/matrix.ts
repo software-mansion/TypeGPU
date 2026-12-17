@@ -1,3 +1,4 @@
+import { numberLiteral } from '../tgsl/generationHelpers.ts';
 import * as wgsir from '../wgsir/index.ts';
 import { matOf, vecOf } from '../wgsir/typeNodes.ts';
 import { comptime } from '../core/function/comptime.ts';
@@ -193,9 +194,7 @@ abstract class mat2x2Impl<TColumn extends v2f>
     return [
       wgsir.constructKind,
       ctx.resolveType(mat2x2f),
-      VALID_MAT2x2_ELEMENTS.map(
-        (i): wgsir.LiteralNode => [wgsir.literalKind, wgsir.f32, this[i] as number],
-      ),
+      VALID_MAT2x2_ELEMENTS.map((i) => numberLiteral(this[i] as number)),
     ];
   }
 
@@ -335,9 +334,7 @@ abstract class mat3x3Impl<TColumn extends v3f>
     return [
       wgsir.constructKind,
       ctx.resolveType(mat3x3f),
-      VALID_MAT3x3_ELEMENTS.map(
-        (i): wgsir.LiteralNode => [wgsir.literalKind, wgsir.f32, this[i] as number],
-      ),
+      VALID_MAT3x3_ELEMENTS.map((i) => numberLiteral(this[i] as number)),
     ];
   }
 
@@ -536,9 +533,7 @@ abstract class mat4x4Impl<TColumn extends v4f>
     return [
       wgsir.constructKind,
       ctx.resolveType(mat4x4f),
-      VALID_MAT4x4_ELEMENTS.map(
-        (i): wgsir.LiteralNode => [wgsir.literalKind, wgsir.f32, this[i] as number],
-      ),
+      VALID_MAT4x4_ELEMENTS.map((i) => numberLiteral(this[i] as number)),
     ];
   }
 
@@ -592,6 +587,7 @@ const identityFunctions = {
  */
 export const translation4 = dualImpl({
   name: 'translation4',
+  arity: 1,
   normalImpl: (vector: v3f) =>
     // oxfmt-ignore
     mat4x4f(
@@ -612,6 +608,7 @@ export const translation4 = dualImpl({
  */
 export const scaling4 = dualImpl({
   name: 'scaling4',
+  arity: 1,
   normalImpl: (vector: v3f) =>
     // oxfmt-ignore
     mat4x4f(
@@ -632,6 +629,7 @@ export const scaling4 = dualImpl({
  */
 export const rotationX4 = dualImpl({
   name: 'rotationX4',
+  arity: 1,
   normalImpl: (a: number) =>
     // oxfmt-ignore
     mat4x4f(
@@ -652,6 +650,7 @@ export const rotationX4 = dualImpl({
  */
 export const rotationY4 = dualImpl({
   name: 'rotationY4',
+  arity: 1,
   normalImpl: (a: number) =>
     // oxfmt-ignore
     mat4x4f(
@@ -672,6 +671,7 @@ export const rotationY4 = dualImpl({
  */
 export const rotationZ4 = dualImpl({
   name: 'rotationZ4',
+  arity: 1,
   normalImpl: (a: number) =>
     // oxfmt-ignore
     mat4x4f(

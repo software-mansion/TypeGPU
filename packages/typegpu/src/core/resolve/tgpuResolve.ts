@@ -1,10 +1,12 @@
 import { getName } from '../../shared/meta.ts';
 import { resolveModule, type ResolutionResult } from '../../resolutionCtx.ts';
-import { $internal, $soul } from '../../shared/symbols.ts';
+import { $internal, $resolve, $soul } from '../../shared/symbols.ts';
 import { isBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
 import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
-import { notPorted } from '../../tgsl/gen/value.ts';
+import { rawTemplate } from '../../tgsl/gen/raw.ts';
+import type { RawDecl } from '../../wgsir/index.ts';
+import type { SelfResolvable } from '../../types.ts';
 import type { Target } from '../../wgsir/flatten/shared.ts';
 import { isBuffer, type ResolvableObject, type Wgsl } from '../../types.ts';
 import type { WgslEnableExtension } from '../../wgslExtensions.ts';
@@ -184,6 +186,13 @@ export function resolve(
   return resolveWithContext(arg).code;
 }
 
+/** Inspect data properties only. An unused getter may be lazy or even throw. */
+export function externalValues(externals: Record<string, unknown>): unknown[] {
+  return Object.values(Object.getOwnPropertyDescriptors(externals)).flatMap((prop) =>
+    prop.value == null ? [] : [prop.value],
+  );
+}
+
 function resolveFromTemplate(options: TgpuExtendedResolveOptions): ResolutionResult {
   if (DEV && !options.template) {
     logger.warn(
@@ -191,7 +200,26 @@ function resolveFromTemplate(options: TgpuExtendedResolveOptions): ResolutionRes
       "Calling resolve with an empty template is deprecated and will soon return an empty string. Consider using the 'tgpu.resolve(resolvableArray, options)' API instead.",
     );
   }
-  return notPorted('gen-raw', 'tgpu.resolve templates');
+  const { externals, template = '', config, enableExtensions, unstable_target: target } = options;
+  const root = tryFindRoot(externalValues(externals));
+  let tail: RawDecl | undefined;
+  const item: SelfResolvable = {
+    [$internal]: true,
+    [$resolve](ctx) {
+      tail = rawTemplate(ctx, template, externals);
+      return tail;
+    },
+    toString: () => '<root>',
+  };
+  return resolveModule([item], {
+    enableExtensions,
+    config,
+    root,
+    target,
+    names: options.names ?? root?.nameRegistrySetting,
+    minify: options.unstable_minify ?? root?.minify,
+    includeDeclaration: (node) => node !== tail,
+  });
 }
 
 /**

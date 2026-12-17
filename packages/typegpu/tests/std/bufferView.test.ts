@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf } from 'vitest';
 import { d, std, tgpu } from 'typegpu';
+import * as ir from '../../src/wgsir/index.ts';
 import { CAPTURE, captureSnippets, it } from 'typegpu-testing-utility';
 
 describe('buffer views', () => {
@@ -355,11 +356,12 @@ describe('buffer views', () => {
       CAPTURE(std.bufferArrayView(d.arrayOf(d.u32), scratch.$, 0, 16));
     };
 
-    expect(captureSnippets(main).map((snippet) => snippet.dataType)).toMatchObject([
-      { type: 'ptr', addressSpace: 'storage', access: 'read-write', inner: d.f32 },
-      { type: 'ptr', addressSpace: 'storage', access: 'read', inner: d.f32 },
-      { type: 'ptr', addressSpace: 'uniform', access: 'read', inner: d.vec4f },
-      { type: 'ptr', addressSpace: 'workgroup', access: 'read-write' },
+    const views = captureSnippets(main) as ir.BuiltinCallNode[];
+    expect(views.map((view) => view[1])).toEqual([
+      [ir.ptrKind, 'storage', ir.f32, 'read_write'],
+      [ir.ptrKind, 'storage', ir.f32, 'read'],
+      [ir.ptrKind, 'uniform', ir.nodeOf(d.vec4f), 'read'],
+      [ir.ptrKind, 'workgroup', [ir.arrayKind, ir.u32, 0], 'read_write'],
     ]);
   });
 

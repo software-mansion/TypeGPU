@@ -1,3 +1,5 @@
+import { constructKnown } from './construct.ts';
+import { WgslTypeError } from '../../errors.ts';
 import * as ir from '../../wgsir/index.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import type {
@@ -83,4 +85,13 @@ function resourceDecl(
     usage === 'readonly' || usage === 'mutable' ? 'storage' : usage,
     usage === 'readonly' ? 'read' : usage === 'mutable' ? 'read_write' : undefined,
   ];
+}
+
+/** The value of a typed resource, including the element type of an array or struct. */
+export function initializer(ctx: ResolutionCtx, type: ir.TypeNode, value: unknown): ir.ExprNode {
+  const node = constructKnown(ctx, value, type);
+  if (!node) {
+    throw new WgslTypeError(`Cannot construct a value of type ${ctx.gen.describe(type)}`);
+  }
+  return node;
 }

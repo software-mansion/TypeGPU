@@ -1,21 +1,15 @@
 import { isLooseData } from '../../data/dataTypes.ts';
-import {
-  checkAlias,
-  externalValue,
-  rawDeclaration,
-  rawSource,
-  type Parts,
-  type RawShell,
-} from './rawSource.ts';
-import { ResolvableString } from './resolvableString.ts';
-import { getName, hasTinyestMetadata, isNamable, setName } from '../../shared/meta.ts';
+import { checkAlias, type rawSource, type Parts, type RawReference } from './rawSource.ts';
+import * as ir from '../../wgsir/index.ts';
+import { directiveProbe, externalHintProbe, rawScopeProbe, type RawScope } from './effects.ts';
+import { getName, hasTinyestMetadata, isNamable } from '../../shared/meta.ts';
 import { logger } from '../../tgpuLogger.ts';
-import { isWgsl, type ResolutionCtx } from '../../types.ts';
+import { getOwnSnippet, isWgsl, type ResolutionCtx } from '../../types.ts';
 import type { FnExternals } from '../function/fnCore.ts';
 
 /**
  * A key-value mapping where keys represent identifiers within shader code,
- * and values can either be another ExternalMap, or be any type that can be resolved to a code string.
+ * and values can either be another ExternalMap, or be any type that can be resolved to a node.
  */
 export type ExternalMap = Record<string, unknown>;
 
@@ -44,135 +38,162 @@ export function mergeFunctionExternals(fnExternals: FnExternals): ExternalMap {
   return result;
 }
 
-/** Free names travel with memoized inline snippets, never with independent declarations. */
-type FreeName = { offset: number; name: string };
-export const snippetNames = new WeakMap<object, FreeName[]>();
-export const declarationNames = new WeakMap<object, Set<string>>();
+type Source = ReturnType<typeof rawSource>;
+type Output = (string | ir.Node)[];
 
-export function reserveDeclaration(ctx: ResolutionCtx, item: unknown) {
-  (item as { [rawDeclaration]?: (ctx: ResolutionCtx) => void } | undefined)?.[rawDeclaration]?.(
-    ctx,
-  );
-}
-
-export function reserveRaw(ctx: ResolutionCtx, raw: ReturnType<typeof rawSource>) {
-  for (const name of raw.declared) ctx.reserveIdentifier(name, 'global');
-  // A later declare can have the same spelling as an earlier external. Only
-  // inspect actual holes, without invoking getters or changing resolution order.
-  function reserve(parts: Parts) {
-    for (const part of parts) {
-      if (typeof part === 'string') continue;
-      let value: unknown = part.externals;
-      for (const key of part.path) {
-        value = externalValue(value as ExternalMap, key);
-        if (!value || typeof value !== 'object' || isResolvable(value)) break;
-      }
-      reserveDeclaration(ctx, value);
+/** A namespace ends at its first resolvable value. The rest is shader syntax. */
+function external(ref: RawReference) {
+  let value: unknown = ref.externals;
+  for (const [i, key] of ref.path.entries()) {
+    value = (value as ExternalMap)[key];
+    if (isResolvable(value) || typeof value === 'string') {
+      return { value, index: i, suffix: ref.text.slice(ref.ends[i]) };
+    }
+    if (typeof value !== 'object' || value === null || i === ref.path.length - 1) {
+      logger.warn(
+        'external-omitted',
+        `During resolution, the external '${ref.path.slice(0, i + 1).join('.')}' has been omitted. Only TGPU resources, 'use gpu' functions, primitives, and plain JS objects can be used as externals.`,
+      );
+      return;
     }
   }
-  if (raw.header) reserve(raw.header.prefix);
-  reserve(raw.parts);
 }
 
-export function prepareRaw(
+/** Resolve token holes once, retaining free identifiers by part index for each caller. */
+export function resolveRaw(
   ctx: ResolutionCtx,
-  code: string,
-  externals: ExternalMap,
-  shell?: RawShell,
-  inline = false,
+  raw: Source,
+  positional?: ReadonlySet<string>,
+  entryExternals?: ExternalMap,
 ) {
-  const raw = rawSource(
-    code,
-    externals,
-    shell,
-    shell || ctx.gen.languageKey !== 'glsl' ? 'wgsl' : 'glsl',
-    inline,
-  );
-  reserveRaw(ctx, raw);
-  return raw;
-}
-
-export function resolveRaw(ctx: ResolutionCtx, raw: ReturnType<typeof rawSource>) {
+  const scopes = new Map<ir.Node, RawScope>();
   const declared = new Set(raw.declared);
+  const free = new Map<number, string>();
+  const used = new Set(raw.used);
+  const fixed = new Set([...raw.locals, ...raw.declared]);
+  const dependencies: ir.UseNode[] = [];
+  for (const directive of raw.directives) ctx.report(directiveProbe, directive);
 
-  const free: FreeName[] = [];
-  const directives = raw.directives.join('');
-  function render(parts: Parts) {
-    let result = '';
+  function insert(out: Output, ref: RawReference) {
+    const [key, field] = ref.path;
+    if (key === 'in' && positional && ref.externals === entryExternals) {
+      if (field && positional.has(field)) {
+        used.add(field);
+        out.push(field, ref.text.slice(ref.ends[1]));
+      } else {
+        used.add('in');
+        out.push(ref.text);
+      }
+      return;
+    }
+    const match = external(ref);
+    if (!match) {
+      used.add(key as string);
+      out.push(ref.text);
+      return;
+    }
+    const own = getOwnSnippet(match.value);
+    const node = own === undefined ? ctx.resolve(match.value) : ctx.toNode(own);
+    const scope = scopes.get(node);
+    if (scope?.visible) for (const name of scope.visible) declared.add(name);
+    if (
+      own === undefined &&
+      ir.isRoot(node) &&
+      isNamable(match.value) &&
+      getName(match.value) === undefined
+    ) {
+      ctx.report(externalHintProbe, [node, ref.path.slice(0, match.index + 1).join('_')]);
+    }
+    if (scope && typeof node === 'object' && node[0] === ir.rawExprKind) {
+      // A raw snippet can be a fragment (a constructor head, even a single token).
+      // Pasting its parts keeps its JS externals and lets the caller bind its aliases.
+      for (const name of scope.fixed ?? []) if (!raw.automatic[name]) fixed.add(name);
+      for (const [i, part] of node[3].entries()) {
+        const name = scope.free.get(i);
+        if (name && !ref.shadowed?.has(name)) {
+          if (raw.inline) free.set(out.length, name);
+          if (raw.automatic[name]) {
+            out.push(ctx.resolve(raw.automatic[name]));
+            continue;
+          }
+          used.add(name);
+        }
+        out.push(part);
+      }
+    } else if (scope?.visible && typeof node === 'object' && node[0] === ir.rawDeclKind) {
+      out.push([ir.useKind, node]);
+    } else {
+      out.push(node);
+    }
+    if (match.suffix) out.push(match.suffix);
+  }
+
+  function partsOf(parts: Parts): Output {
+    const out: Output = [];
     let cursor = 0;
     for (const [index, part] of parts.entries()) {
-      if (typeof part === 'string') {
-        while (raw.free[cursor]?.part === index) {
-          const { offset, name } = raw.free[cursor++] as FreeName;
-          free.push({ offset: directives.length + result.length + offset, name });
-        }
-        result += part;
+      if (typeof part !== 'string') {
+        insert(out, part);
         continue;
       }
-      const { path, text, ends } = part;
-      let value: unknown = part.externals;
-      for (const [i, key] of path.entries()) {
-        value = (value as ExternalMap)[key];
-        if (isResolvable(value) || typeof value === 'string') {
-          if (isNamable(value) && getName(value) === undefined)
-            setName(value, path.slice(0, i + 1).join('_'));
-          const resolved = ctx.resolve(value);
-          if (value instanceof ResolvableString) raw.used.add(resolved.value);
-          const names = declarationNames.get(resolved);
-          if (names) for (const name of names) declared.add(name);
-          let start = 0;
-          // The same cached snippet may be pasted into two signatures with
-          // different type aliases. Never match a generated name in its text.
-          for (const { offset, name } of snippetNames.get(resolved) ?? []) {
-            if (part.shadowed?.has(name)) continue;
-            raw.used.add(name);
-            if (raw.inline) free.push({ offset: directives.length + result.length + offset, name });
-            const type = raw.automatic[name];
-            if (type) {
-              result += resolved.value.slice(start, offset) + ctx.resolve(type).value;
-              start = offset + name.length;
-            }
-          }
-          result += resolved.value.slice(start) + text.slice(ends[i]);
-          break;
-        }
-        if (typeof value !== 'object' || value === null || i === path.length - 1) {
-          raw.used.add(path[0] as string);
-          logger.warn(
-            'external-omitted',
-            `During resolution, the external '${path.slice(0, i + 1).join('.')}' has been omitted. Only TGPU resources, 'use gpu' functions, primitives, and plain JS objects can be used as externals.`,
-          );
-          result += text;
-          break;
-        }
+      let start = 0;
+      while (raw.free[cursor]?.part === index) {
+        const { offset, name } = raw.free[cursor++] as Source['free'][number];
+        if (start < offset) out.push(part.slice(start, offset));
+        free.set(out.length, name);
+        out.push(name);
+        start = offset + name.length;
       }
+      if (start < part.length) out.push(part.slice(start));
+    }
+    return out;
+  }
+
+  function headerParts(parts: Parts, discard = false) {
+    const result: Output = [];
+    for (const part of partsOf(parts)) {
+      if (typeof part === 'object' && part[0] === ir.useKind) dependencies.push(part);
+      else if (!discard) result.push(part);
+      else if (typeof part === 'object' && ir.isRoot(part)) dependencies.push([ir.useKind, part]);
     }
     return result;
   }
 
-  // Resolve discarded signature dependencies in source order before emitting the shell.
-  const header = raw.header;
-  function typeOf(field: { attributes: Parts[]; type: Parts }) {
-    for (const attr of field.attributes) render(attr);
-    return render(field.type).replaceAll(' ', '');
+  function field(arg: { attributes: Parts[]; type: Parts }) {
+    for (const attr of arg.attributes) headerParts(attr, true);
+    return headerParts(arg.type);
   }
-  if (raw.locals.size) ctx.pushBlockScope();
-  try {
-    for (const name of raw.locals) ctx.reserveIdentifier(name, 'block');
-    if (header) render(header.prefix);
-    const signature = header && {
-      args: header.args.map((arg) => ({ identifier: arg.identifier, type: typeOf(arg) })),
-      ret: header.ret && { type: typeOf(header.ret) },
-    };
-    return {
-      signature,
-      body: render(raw.parts),
-      used: raw.used,
-      directives,
-      declared,
-      free: free.filter(({ name }) => !declared.has(name)),
-    };
-  } finally {
-    if (raw.locals.size) ctx.popBlockScope();
-  }
+
+  return ctx.withProbeTransform(
+    rawScopeProbe,
+    (scope) => {
+      scopes.set(scope.node, scope);
+      return scope;
+    },
+    () => {
+      const header = raw.header;
+      if (header) headerParts(header.prefix, true);
+      const signature = header && {
+        args: header.args.map((arg) => ({ identifier: arg.identifier, type: field(arg) })),
+        ret: header.ret && field(header.ret),
+      };
+      const body = partsOf(raw.parts);
+      for (const [index, name] of free) if (declared.has(name)) free.delete(index);
+      for (const name of used) fixed.add(name);
+      return {
+        signature,
+        body,
+        used,
+        dependencies,
+        scope: {
+          directives: raw.directives,
+          directiveComments: raw.directiveComments,
+          declared: raw.declared,
+          visible: declared,
+          free,
+          fixed,
+        },
+      };
+    },
+  );
 }

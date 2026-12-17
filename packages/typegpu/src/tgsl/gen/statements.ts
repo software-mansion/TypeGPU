@@ -530,7 +530,7 @@ export function blockStatement(g: Generator, node: tinyest.Block, out: ir.StmtNo
 }
 
 export function returnStatement(g: Generator, node: tinyest.Return, out: ir.StmtNode[]): void {
-  const ret: ir.ReturnNode = [ir.returnKind, returnValue(g, node[1])];
+  const ret: ir.ReturnNode = [ir.returnKind, returnValue(g, node[1], out)];
   if (g.ctx.fn?.returnType === undefined) {
     g.ctx.fn?.returns.push(ret);
   }

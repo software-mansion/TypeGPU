@@ -1,4 +1,5 @@
-import { CAPTURE, captureSnippets, simplifyType, test } from 'typegpu-testing-utility';
+import * as ir from '../../../src/wgsir/index.ts';
+import { CAPTURE, captureSnippets, test } from 'typegpu-testing-utility';
 import { tgpu, std, d } from 'typegpu';
 import { expect, vi } from 'vitest';
 
@@ -50,16 +51,7 @@ test('intdiv with u32 mixed with i32', () => {
       return ((ten + 2i) / 5i);
     }"
   `);
-  expect(captureSnippets(foo).map(simplifyType)).toMatchInlineSnapshot(`
-    [
-      {
-        "dataType": "i32",
-        "origin": "constant",
-        "possibleSideEffects": false,
-        "value": 10,
-      },
-    ]
-  `);
+  expect(captureSnippets(foo)).toEqual([[ir.literalKind, ir.i32, 10]]);
 
   expect(warnSpy.mock.calls).toMatchInlineSnapshot(`
     [

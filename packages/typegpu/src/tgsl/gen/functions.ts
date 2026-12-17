@@ -1,17 +1,20 @@
-import { FuncParameterType } from 'tinyest';
+import { FuncParameterType, NodeTypeCatalog as NODE } from 'tinyest';
 import type * as tinyest from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { WgslTypeError } from '../../errors.ts';
-import { $internal, $providing } from '../../shared/symbols.ts';
+import { $internal, $ownSnippet, $providing } from '../../shared/symbols.ts';
+import { forEachChild } from '../../wgsir/meta.ts';
+import { AutoStruct, ioAttributesOf } from '../../data/autoStruct.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
-import type { ResolutionCtx, ResolveFunctionOptions } from '../../types.ts';
-import { convertNode } from '../../core/function/callArguments.ts';
+import type { ResolutionCtx, ResolveFunctionOptions, ShaderStage } from '../../types.ts';
+import { convertNode, knownValue } from '../../core/function/callArguments.ts';
+import { mayHaveSideEffects } from './sideEffects.ts';
 import { isGenericFn } from '../../core/function/tgpuFn.ts';
 import type { Generator } from './generator.ts';
 import { FnScope, IMPLICIT_PTR, originOf } from './facts.ts';
 import { typeName } from './typeName.ts';
-import { isBox, notPorted, undefinedBox, type Value } from './value.ts';
+import { box, isBox, undefinedBox, type Value } from './value.ts';
 
 // Work package `gen-fn`: function declarations, parameters, return types, shell-less functions,
 // entry points with their inputs and outputs.
@@ -24,7 +27,7 @@ type AnyFn = (...args: never[]) => unknown;
  */
 export function generateFunction(ctx: ResolutionCtx, options: ResolveFunctionOptions): ir.FnDecl {
   if (options.functionType !== 'normal') {
-    return notPorted('gen-fn', `${options.functionType} entry points`);
+    return entryFunction(ctx, options, options.functionType);
   }
   const shellless = options.returnType === undefined;
   if (!shellless) {
@@ -163,6 +166,7 @@ function omittedParameter(
 export function returnValue(
   g: Generator,
   valueNode: tinyest.Expression | undefined,
+  out: ir.StmtNode[],
 ): ir.ExprNode | undefined {
   const scope = g.ctx.fn;
   if (!scope) {
@@ -172,6 +176,16 @@ export function returnValue(
   if (valueNode === undefined) {
     scope.returnTypes.push(ir.voidType);
     return undefined;
+  }
+  if (
+    scope instanceof EntryScope &&
+    scope.autoOut &&
+    typeof valueNode === 'object' &&
+    valueNode[0] === NODE.objectExpr
+  ) {
+    const value = autoReturnValue(g, valueNode, scope.autoOut, out);
+    scope.returnTypes.push(value[1]);
+    return value;
   }
 
   let value: ir.ExprNode;
@@ -193,13 +207,14 @@ export function returnValue(
   const origin = originOf(scope, value);
   // An argument returned without a copy would let the caller mutate what it passed by value:
   // `const identity = (x) => x;` then `identity(arg).x = 1`.
-  if (origin === 'argument' && !typing.isScalar(type)) {
+  if (origin === 'argument' && !scope.isEntry && !typing.isScalar(type)) {
     throw new WgslTypeError(
       `'return ${stringifyNode(valueNode)};' is invalid, cannot return references to arguments. Copy the argument before returning it.`,
     );
   }
   if (
     declared === undefined &&
+    !scope.isEntry &&
     !typing.isScalar(type) &&
     isReference(value) &&
     !isLocalReference(value)
@@ -304,4 +319,289 @@ export function callShellless(
     });
     return [ir.callKind, decl[1], decl, converted];
   });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Entry points
+// ---------------------------------------------------------------------------------------------
+
+/** The scope of an entry function. Without a shell, its outputs are found from its returns. */
+class EntryScope extends FnScope {
+  readonly autoOut: AutoStruct | undefined;
+
+  constructor(
+    returnType: ir.TypeNode | undefined,
+    externals: Readonly<Record<string, unknown>>,
+    autoOut: AutoStruct | undefined,
+  ) {
+    super(returnType, externals, true);
+    this.autoOut = autoOut;
+  }
+}
+
+/**
+ * An entry function: its inputs become parameters with `@builtin`/`@location` attributes (only
+ * those the body reads), its output the return type with its attributes. With a shell, inputs
+ * are given by `entryInput` and the output by the shell. Without one (an `AutoStruct` as the
+ * only argument and as the return type), both are found while the body is generated.
+ */
+function entryFunction(
+  ctx: ResolutionCtx,
+  options: ResolveFunctionOptions,
+  stage: ShaderStage,
+): ir.FnDecl {
+  const autoIn = options.argSchemas?.[0] instanceof AutoStruct ? options.argSchemas[0] : undefined;
+  const autoOut = options.returnType instanceof AutoStruct ? options.returnType : undefined;
+  const declaredReturnType =
+    autoOut || options.returnType === undefined ? undefined : ctx.resolveType(options.returnType);
+  const scope = new EntryScope(declaredReturnType, options.externalMap, autoOut);
+
+  return ctx.withFnScope(scope, () => {
+    const candidates: ir.ParamDecl[] = [];
+    let propertyOfInput: (key: string) => ir.ExprNode | undefined = () => undefined;
+
+    if (options.entryInput) {
+      const { dataSchema, positionalArgs } = options.entryInput;
+      const positional = new Map<string, ir.ParamDecl>();
+      const struct: ir.ParamDecl | undefined = dataSchema
+        ? [ir.paramKind, ctx.resolveType(dataSchema), 'input', []]
+        : undefined;
+      if (struct) {
+        candidates.push(struct);
+      }
+      for (const { schemaKey, type } of positionalArgs) {
+        const decl: ir.ParamDecl = [
+          ir.paramKind,
+          ctx.resolveType(type),
+          schemaKey,
+          ioAttributesOf(type),
+        ];
+        candidates.push(decl);
+        positional.set(schemaKey, decl);
+      }
+      propertyOfInput = (key) => {
+        const decl = positional.get(key);
+        if (decl) {
+          return decl;
+        }
+        const structType = struct && typing.structOf(struct[1]);
+        const memberType = structType && typing.memberType(structType, key);
+        return memberType === undefined
+          ? undefined
+          : [ir.memberKind, memberType, struct as ir.ParamDecl, key];
+      };
+    } else if (autoIn) {
+      const decl: ir.ParamDecl = [ir.paramKind, autoIn.node, 'input', []];
+      candidates.push(decl);
+      propertyOfInput = (key) => {
+        const accessed = autoIn.accessProp(key);
+        return accessed && [ir.memberKind, accessed.type, decl, accessed.prop];
+      };
+    }
+
+    const first = options.params[0];
+    if (first?.type === FuncParameterType.identifier) {
+      scope.define(first.name, box(inputRouter(propertyOfInput)));
+    } else if (first?.type === FuncParameterType.destructuredObject) {
+      for (const { name, alias } of first.props) {
+        const node = propertyOfInput(name);
+        if (node === undefined) {
+          throw new WgslTypeError(`Property '${name}' is not an input of this entry function`);
+        }
+        scope.define(alias, node);
+      }
+    }
+
+    const body = ctx.gen.blockInScope(options.body[1]);
+    autoIn?.complete();
+
+    let returnType = declaredReturnType;
+    let returnAttributes: readonly ir.AttributeNode[] = [];
+    if (returnType !== undefined) {
+      if (options.returnType !== undefined && !typing.isStruct(returnType)) {
+        returnAttributes = ioAttributesOf(options.returnType);
+      }
+    } else if (autoOut && scope.returnTypes.includes(autoOut.node)) {
+      if (scope.returnTypes.some((t) => t !== autoOut.node)) {
+        throw new Error(
+          `Expected function to have a single return type, got [${scope.returnTypes.map(typeName).join(', ')}]. Cast explicitly to the desired type.`,
+        );
+      }
+      returnType = autoOut.complete();
+    } else {
+      returnType = inferReturnType(ctx, scope);
+      if (returnType !== ir.voidType && !typing.isStruct(returnType)) {
+        returnAttributes = [[ir.locationKind, 0]];
+      }
+    }
+
+    const used = referencedParams(body, candidates);
+    return [
+      ir.fnKind,
+      returnType,
+      options.name,
+      candidates.filter((decl) => used.has(decl)),
+      body,
+      stageAttributes(stage, options.workgroupSize),
+      returnAttributes,
+    ];
+  });
+}
+
+/**
+ * What the first parameter of an entry function stands for: not a value, but a set of inputs
+ * read by property (`input.position`), each its own parameter or a member of the input struct.
+ */
+function inputRouter(propertyOf: (key: string) => ir.ExprNode | undefined): object {
+  return new Proxy(
+    {},
+    {
+      get(_, key) {
+        if (typeof key !== 'string') {
+          return undefined;
+        }
+        const node = propertyOf(key);
+        return node && { [$ownSnippet]: node };
+      },
+    },
+  );
+}
+
+function stageAttributes(
+  stage: ShaderStage,
+  workgroupSize: readonly number[] | undefined,
+): ir.AttributeNode[] {
+  if (stage === 'vertex') {
+    return [ir.vertex];
+  }
+  if (stage === 'fragment') {
+    return [ir.fragment];
+  }
+  if (!workgroupSize) {
+    throw new Error('Compute shaders must have a workgroup size');
+  }
+  return [
+    ir.compute,
+    [ir.workgroupSizeKind, workgroupSize[0] ?? 1, workgroupSize[1] ?? 1, workgroupSize[2] ?? 1],
+  ];
+}
+
+/** The parameters among `params` that `body` refers to. Stops at module-scope declarations. */
+function referencedParams(body: ir.BlockNode, params: readonly ir.ParamDecl[]): Set<ir.ParamDecl> {
+  const found = new Set<ir.ParamDecl>();
+  const candidates = new Set<ir.IRNode>(params);
+  const seen = new Set<ir.IRNode>();
+  const visit = (node: ir.IRNode) => {
+    if (typeof node !== 'object' || seen.has(node)) {
+      return;
+    }
+    seen.add(node);
+    if (candidates.has(node)) {
+      found.add(node as ir.ParamDecl);
+      return;
+    }
+    if (ir.isRoot(node) || ir.isType(node)) {
+      return;
+    }
+    forEachChild(node, visit);
+  };
+  forEachChild(body, visit);
+  return found;
+}
+
+/**
+ * `return { ... }` in an entry function without a shell: each property is a member of the
+ * output struct, a builtin or a varying whose type is that of the value. The value is the
+ * struct constructed in member order.
+ */
+export function autoReturnValue(
+  g: Generator,
+  node: tinyest.ObjectExpression,
+  autoOut: AutoStruct,
+  out: ir.StmtNode[],
+): ir.ExprNode {
+  const ctx = g.ctx;
+  const props: readonly tinyest.ObjectProperty[] = Array.isArray(node[1])
+    ? node[1]
+    : Object.entries(node[1]).map(([key, value]) => [key, value, false] as const);
+
+  const values = new Map<string, ir.ExprNode>();
+  const sourceOrder: string[] = [];
+  for (const [rawKey, valueNode, computed] of props) {
+    const key = computed ? String(knownKey(g, rawKey)) : (rawKey as string);
+    let accessed = autoOut.accessProp(key);
+    let value: ir.ExprNode;
+    if (accessed) {
+      value = g.typedExpression(valueNode, accessed.type);
+    } else {
+      value = ctx.toNode(g.expression(valueNode));
+      let type = value[1];
+      if (scopeFlags(ctx, value) & IMPLICIT_PTR && typing.isPtr(type)) {
+        type = typing.derefType(type);
+      }
+      type = typing.concretize(type);
+      if (type === ir.unknownType) {
+        throw new WgslTypeError(
+          `Value '${stringifyNode(valueNode)}' of property '${key}' in object literal is of unknown type.`,
+        );
+      }
+      value = convertNode(ctx, value, type);
+      accessed = autoOut.provideProp(key, type);
+    }
+    if (values.has(accessed.prop)) {
+      throw new WgslTypeError(`Duplicate object property key found: '${key}'.`);
+    }
+    values.set(accessed.prop, value);
+    sourceOrder.push(accessed.prop);
+  }
+
+  const memberOrder = autoOut.props.map((p) => p.prop);
+  for (const prop of memberOrder) {
+    if (!values.has(prop)) {
+      throw new WgslTypeError(`Missing property ${prop} in object literal for ${String(autoOut)}`);
+    }
+  }
+  hoistOutOfOrder(values, sourceOrder, memberOrder, out);
+  return [
+    ir.constructKind,
+    autoOut.node,
+    memberOrder.map((prop) => values.get(prop) as ir.ExprNode),
+  ];
+}
+
+/**
+ * Struct construction evaluates in member order (decision 11). Values written in another order
+ * that may have side effects are evaluated first, in source order, into `let`s.
+ */
+function hoistOutOfOrder(
+  values: Map<string, ir.ExprNode>,
+  sourceOrder: readonly string[],
+  memberOrder: readonly string[],
+  out: ir.StmtNode[],
+): void {
+  if (sourceOrder.every((prop, i) => memberOrder[i] === prop)) {
+    return;
+  }
+  for (const prop of sourceOrder) {
+    const value = values.get(prop) as ir.ExprNode;
+    if (mayHaveSideEffects(value)) {
+      const decl: ir.LetDecl = [ir.letKind, value[1], prop, value];
+      out.push(decl);
+      values.set(prop, decl);
+    }
+  }
+}
+
+function knownKey(g: Generator, keyNode: tinyest.Expression): unknown {
+  const known = knownValue(g.expression(keyNode));
+  if (!known) {
+    throw new WgslTypeError(
+      `Computed property key '${stringifyNode(keyNode)}' must be known at generation time`,
+    );
+  }
+  return known.value;
+}
+
+function scopeFlags(ctx: ResolutionCtx, node: ir.ExprNode): number {
+  return ctx.fn ? ctx.fn.flags(node) : 0;
 }

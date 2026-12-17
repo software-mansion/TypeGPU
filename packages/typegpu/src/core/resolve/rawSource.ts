@@ -1,6 +1,13 @@
 import { isPtr, isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
 import { builtins, validateIdentifier } from '../../nameUtils.ts';
-import type { Language } from '../../wgsir/index.ts';
+import {
+  enableKind,
+  requiresKind,
+  diagnosticKind,
+  type DiagnosticSeverity,
+  type DirectiveNode,
+  type Language,
+} from '../../wgsir/index.ts';
 import { tokenize, type Token } from '../../wgsir/tokenize.ts';
 import { readHeader } from '../function/extractArgs.ts';
 import type { ExternalMap } from './externals.ts';
@@ -41,19 +48,31 @@ export function checkAlias(map: ExternalMap, key: string, value: unknown) {
   }
 }
 
+function unclosedComment(): never {
+  throw new SyntaxError('Raw code ends inside a block comment');
+}
+
 /** A snippet can supply a parameter list, or even the opening brace. Its own
  * externals retain their scope. Ordinary body snippets stay opaque references. */
 function functionTokens(code: string, externals: ExternalMap) {
   const tokens: RawToken[] = [];
   let source = '';
   let inHeader = true;
-  let splitComment = false;
+  // A block comment may start and end in different parameter snippets.
+  let inComment = false;
+  const expanding = new Set<Inline>();
   function append(text: string, scope?: ExternalMap) {
     let pos = 0;
     for (const token of tokenize(text, () => {
-      splitComment ||= inHeader;
+      if (!inHeader) unclosedComment();
+      inComment = true;
     })) {
-      if (token.text === '{') inHeader = false;
+      if (inComment && text.startsWith('*/', token.start)) {
+        inComment = false;
+        pos = token.end + 1;
+        continue;
+      }
+      if (!inComment && token.text === '{') inHeader = false;
       if (
         inHeader &&
         token.kind === 'ident' &&
@@ -62,13 +81,17 @@ function functionTokens(code: string, externals: ExternalMap) {
       ) {
         const value = externalValue(scope ?? externals, token.text) as Inline | undefined;
         const snippet = value?.[rawSnippet]?.();
-        if (snippet) {
-          source += text.slice(pos, token.start);
+        if (snippet && value) {
+          if (expanding.has(value)) throw new Error('Recursive raw header snippet');
+          expanding.add(value);
+          if (!inComment) source += text.slice(pos, token.start);
           append(snippet.source, snippet.externals);
+          expanding.delete(value);
           pos = token.end;
           continue;
         }
       }
+      if (inComment || token.start < pos) continue;
       const offset = source.length - pos;
       tokens.push(
         offset || scope
@@ -76,15 +99,9 @@ function functionTokens(code: string, externals: ExternalMap) {
           : token,
       );
     }
-    source += text.slice(pos);
+    if (!inComment) source += text.slice(pos);
   }
   append(code);
-  if (splitComment) {
-    // A block comment can open and close in separate header snippets. Keep
-    // the external scope of each surviving token in the expanded signature.
-    const live = new Set(Array.from(tokenize(source), (t) => t.start));
-    return { tokens: tokens.filter((t) => live.has(t.start)), source };
-  }
   return { tokens, source };
 }
 
@@ -116,31 +133,36 @@ function aliases(header: ReturnType<typeof readHeader>, shell: RawShell, explici
 }
 
 /** Only move complete, leading WGSL directives. Templates can also contain arbitrary text. */
-function directiveEnd(tokens: Token[], i: number): number {
+function directiveEnd(tokens: Token[], i: number, out: DirectiveNode[]): number {
   const kind = tokens[i++]?.text;
   const name = () => validateIdentifier(tokens[i++]?.text ?? '').success;
+  const nodes: DirectiveNode[] = [];
   function take(s: string) {
     if (tokens[i]?.text !== s) return false;
     i++;
     return true;
   }
   if (kind === 'diagnostic') {
-    if (
-      !take('(') ||
-      !['error', 'warning', 'info', 'off'].includes(tokens[i++]?.text ?? '') ||
-      !take(',') ||
-      !name() ||
-      (take('.') && !name())
-    )
-      return 0;
+    if (!take('(')) return 0;
+    const severity = tokens[i++]?.text as DiagnosticSeverity;
+    if (!['error', 'warning', 'info', 'off'].includes(severity) || !take(',') || !name()) return 0;
+    let rule = tokens[i - 1]?.text as string;
+    if (take('.')) {
+      if (!name()) return 0;
+      rule += '.' + tokens[i - 1]?.text;
+    }
+    nodes.push([diagnosticKind, severity, rule]);
     take(',');
     if (!take(')')) return 0;
   } else if (kind === 'enable' || kind === 'requires') {
     do {
       if (!name()) return 0;
+      nodes.push([kind === 'enable' ? enableKind : requiresKind, tokens[i - 1]?.text as string]);
     } while (take(',') && tokens[i]?.text !== ';');
   } else return 0;
-  return take(';') ? i : 0;
+  if (!take(';')) return 0;
+  for (const node of nodes) out.push(node);
+  return i;
 }
 
 export function rawSource(
@@ -154,22 +176,25 @@ export function rawSource(
   if (invalid) throw new Error(`External key '${invalid}' contains invalid character '.'`);
   const { tokens, source }: { tokens: RawToken[]; source: string } = shell
     ? functionTokens(code, externals)
-    : { tokens: [...tokenize(code)], source: code };
+    : { tokens: [...tokenize(code, unclosedComment)], source: code };
   const declared = new Set<string>();
   const used = new Set<string>();
   // Inline snippets may acquire automatic type bindings from a caller. Keep the
   // free token positions relative to their text part, independent of hole lengths.
   const free: { part: number; offset: number; name: string }[] = [];
-  const directives: string[] = [];
+  const directives: DirectiveNode[] = [];
+  const comments: string[] = [];
   let start = 0;
   let i = 0;
   if (language === 'wgsl') {
     let end;
-    while ((end = directiveEnd(tokens, i))) {
-      i = end;
-      const offset = (tokens[i - 1] as Token).end;
-      directives.push(source.slice(start, offset));
-      start = offset;
+    while ((end = directiveEnd(tokens, i, directives))) {
+      while (i < end) {
+        const token = tokens[i++] as Token;
+        const gap = source.slice(start, token.start);
+        if (gap.includes('/')) comments.push(gap);
+        start = token.end;
+      }
     }
   }
 
@@ -360,5 +385,17 @@ export function rawSource(
       if (typeof part !== 'string' && declared.has(part.path[0] as string)) parts[j] = part.text;
     }
   }
-  return { language, header, parts, directives, declared, locals, used, automatic, free, inline };
+  return {
+    language,
+    header,
+    parts,
+    directives,
+    directiveComments: comments.join(''),
+    declared,
+    locals,
+    used,
+    automatic,
+    free,
+    inline,
+  };
 }

@@ -16,6 +16,7 @@ function barrier(name: string) {
     name,
     { argTypes: [], returnType: ir.voidType },
     `${name} is a no-op outside of CODEGEN mode.`,
+    0,
     /* sideEffects */ true,
   );
 }
@@ -34,6 +35,7 @@ interface WorkgroupUniformLoad {
 
 export const workgroupUniformLoad = dualImpl<WorkgroupUniformLoad>({
   name: 'workgroupUniformLoad',
+  arity: 1,
   normalImpl: 'workgroupUniformLoad is not supported outside of CODEGEN mode.',
   signature: (value) => {
     const inner = derefType(value);
@@ -58,6 +60,7 @@ const unwrapAtomic = (a: ir.TypeNode) => {
 
 export const atomicLoad = dualImpl<<T extends AnyAtomic>(a: T) => number>({
   name: 'atomicLoad',
+  arity: 1,
   normalImpl: atomicNormalError,
   signature: (a) => ({ argTypes: [a], returnType: unwrapAtomic(a) }),
   codegenImpl: pointerBuiltin('atomicLoad'),
@@ -79,6 +82,7 @@ const atomicOpSignature = (a: ir.TypeNode) => {
 
 export const atomicStore = dualImpl<<T extends AnyAtomic>(a: T, value: number) => void>({
   name: 'atomicStore',
+  arity: 2,
   normalImpl: atomicNormalError,
   signature: atomicActionSignature,
   codegenImpl: pointerBuiltin('atomicStore'),
@@ -89,6 +93,7 @@ export const atomicStore = dualImpl<<T extends AnyAtomic>(a: T, value: number) =
 function atomicOp(name: string) {
   return dualImpl<<T extends AnyAtomic>(a: T, value: number) => number>({
     name,
+    arity: 2,
     normalImpl: atomicNormalError,
     signature: atomicOpSignature,
     codegenImpl: pointerBuiltin(name),
@@ -119,6 +124,7 @@ export const atomicCompareExchangeWeak = dualImpl<
   <T extends AnyAtomic>(a: T, compare: number, value: number) => AtomicCompareExchangeResult
 >({
   name: 'atomicCompareExchangeWeak',
+  arity: 3,
   normalImpl: atomicNormalError,
   signature: (a) => {
     const inner = unwrapAtomic(a);
