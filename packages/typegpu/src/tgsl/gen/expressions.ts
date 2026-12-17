@@ -35,6 +35,7 @@ import { describeValue } from './describe.ts';
 import type { Generator } from './generator.ts';
 import { box, isBox, undefinedBox, type Value } from './value.ts';
 import { isCopy } from './copy.ts';
+import { TemplateLiteral } from './templateLiteral.ts';
 
 // Work package `gen-expr`: identifiers, literals, operators, member and index access, array and
 // object literals, conditionals.
@@ -100,6 +101,16 @@ export function stringLiteral(_g: Generator, node: tinyest.Str): Value {
 
 export function nullLiteral(_g: Generator, _node: tinyest.Null): Value {
   return box(null);
+}
+
+export function templateLiteral(g: Generator, node: tinyest.TemplateLiteral): Value {
+  const [, quasis, expressions] = node;
+  const values = g.ordered(expressions, (e) => g.expression(e));
+  return box(
+    new TemplateLiteral(
+      quasis.flatMap((q, i) => (i < values.length ? [box(q), values[i] as Value] : [box(q)])),
+    ),
+  );
 }
 
 // #region Operators

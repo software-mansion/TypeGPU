@@ -845,30 +845,29 @@ describe('WgslGenerator with console.log', () => {
         return i;
       }
 
-      fn serializeI32(n: i32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: i32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn log1serializer(_arg_0: i32) {
-        serializeI32(_arg_0);
+      fn logSerializer(arg: i32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: i32) {
+      fn log_1(arg: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
       fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
-        log1(8i);
+        log_1(8i);
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -891,10 +890,6 @@ describe('WgslGenerator with console.log', () => {
     expect(tgpu.resolve([myPipeline.pipeline])).toMatchInlineSnapshot(`
       "@group(0) @binding(0) var<uniform> sizeUniform: vec3u;
 
-      fn helper() -> i32 {
-        return 4;
-      }
-
       var<private> dataBlockIndex: u32;
 
       @group(0) @binding(1) var<storage, read_write> indexBuffer: atomic<u32>;
@@ -914,30 +909,33 @@ describe('WgslGenerator with console.log', () => {
         return i;
       }
 
-      fn serializeI32(n: i32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: i32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn log1serializer(_arg_0: i32) {
-        serializeI32(_arg_0);
+      fn logSerializer(arg: i32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: i32) {
+      fn log_1(arg: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
+        logSerializer(arg);
+      }
 
-        log1serializer(_arg_0);
+      fn helper() -> i32 {
+        return 4;
       }
 
       fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
-        log1((4i + helper()));
+        log_1(4i + helper());
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -970,26 +968,23 @@ describe('WgslGenerator with console.log', () => {
 
       var<private> dataByteIndex: u32;
 
-      fn log1serializer() {
+      fn logSerializer() {}
 
-      }
-
-      fn log1() {
+      fn log_1() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer();
+        logSerializer();
       }
 
       fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
-        log1();
+        log_1();
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -1027,30 +1022,29 @@ describe('WgslGenerator with console.log', () => {
         return i;
       }
 
-      fn serializeI32(n: i32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: i32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn log1serializer(_arg_0: i32) {
-        serializeI32(_arg_0);
+      fn logSerializer(arg: i32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: i32) {
+      fn log_1(arg: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 64) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
       fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
-        log1(8i);
+        log_1(8i);
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }

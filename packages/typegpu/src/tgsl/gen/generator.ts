@@ -143,6 +143,8 @@ export class Generator {
         return expr.stringLiteral(this, node);
       case NODE.nullLiteral:
         return expr.nullLiteral(this, node);
+      case NODE.templateLiteral:
+        return expr.templateLiteral(this, node);
       case NODE.binaryExpr:
         return expr.binary(this, node);
       case NODE.logicalExpr:

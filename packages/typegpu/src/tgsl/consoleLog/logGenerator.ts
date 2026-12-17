@@ -8,6 +8,7 @@ import { atomic } from '../../data/atomic.ts';
 import { wordCount } from './wordCount.ts';
 import { u32 } from '../../data/numeric.ts';
 import { isBox, undefinedBox, type Value } from '../gen/value.ts';
+import { TemplateLiteral } from '../gen/templateLiteral.ts';
 import { struct } from '../../data/struct.ts';
 import { type AnyWgslData, type Atomic, type U32, type WgslArray } from '../../data/wgslTypes.ts';
 import type { ResolutionCtx } from '../../types.ts';
@@ -102,7 +103,7 @@ export class LogGeneratorImpl implements LogGenerator {
     const values: ir.ExprNode[] = [];
     const schemas: AnyWgslData[] = [];
     const argTypes: LogMeta['argTypes'] = [];
-    for (const arg of args) {
+    for (const arg of flattenTemplates(args)) {
       if (isBox(arg) && typeof arg.value === 'string') {
         argTypes.push(arg.value);
         continue;
@@ -156,4 +157,12 @@ export class LogGeneratorImpl implements LogGenerator {
     if (!logIdToMeta.size) return undefined;
     return { ...this.#getBuffers(), options: this.#options, logIdToMeta };
   }
+}
+
+function flattenTemplates(args: readonly Value[]): Value[] {
+  return args.flatMap((arg) =>
+    isBox(arg) && arg.value instanceof TemplateLiteral
+      ? flattenTemplates(arg.value.elements)
+      : [arg],
+  );
 }
