@@ -25,13 +25,13 @@ describe('mesh primitives example', () => {
       /struct (?:Camera|Light|SceneUniforms) \{[^}]*\}|@group[^\n]*var<uniform>[^\n]*/g,
     );
     expect([...new Set(uniforms)].join('\n\n')).toMatchInlineSnapshot(`
-      "struct Camera {
-        viewProjection: mat4x4f,
-      }
-
-      struct Light {
+      "struct Light {
         viewProj: mat4x4f,
         direction: vec3f,
+      }
+
+      struct Camera {
+        viewProjection: mat4x4f,
       }
 
       struct SceneUniforms {
