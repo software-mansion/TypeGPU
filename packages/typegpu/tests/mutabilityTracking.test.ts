@@ -130,7 +130,7 @@ describe('mutability tracking', () => {
       expect(resolved).toMatchInlineSnapshot(`
         "fn item(arg: vec4u) -> u32 {
           var a = arg.x;
-          if ((a < 1u)) {
+          if (a < 1u) {
             a = 1u;
           }
           return a;
@@ -266,9 +266,9 @@ describe('mutability tracking', () => {
       const resolved = tgpu.resolve([fn]);
       expect(resolved).toMatchInlineSnapshot(`
         "fn item(arg: vec4u) -> u32 {
-          var a = array<i32, 3>(1, 2, 3);
-          a[0i] = 1i;
-          return u32(a[0i]);
+          var a = array<i32, 3>(1i, 2i, 3i);
+          a[0] = 1i;
+          return u32(a[0]);
         }"
       `);
       expect(resolved).toContain('var a =');
@@ -289,7 +289,7 @@ describe('mutability tracking', () => {
       expect(resolved).toMatchInlineSnapshot(`
         "fn item(arg: vec4u) -> u32 {
           for (var i = 0u; i < 3u; i += 1u) {}
-          for (var j = 0; (j < 3i); j++) {}
+          for (var j = 0; j < 3i; j++) {}
           return 0u;
         }"
       `);
@@ -322,7 +322,7 @@ describe('mutability tracking', () => {
 
         fn item(arg: vec4u) -> u32 {
           var struct_1 = Struct();
-          struct_1.a[0i].b.c.x += 1f;
+          struct_1.a[0].b.c.x += 1f;
           return 0u;
         }"
       `);
@@ -473,7 +473,7 @@ describe('mutability tracking', () => {
       expect(resolved).toMatchInlineSnapshot(`
         "fn fn_1() {
           var a = vec4f();
-          let b = (&a);
+          let b = &a;
         }"
       `);
       expect(resolved).toContain('var a = vec4f()');
@@ -495,7 +495,7 @@ describe('mutability tracking', () => {
 
         fn fn_1() {
           var struct_1 = Struct();
-          let prop = (&struct_1.prop);
+          let prop = &struct_1.prop;
         }"
       `);
       expect(resolved).toContain('var struct_1 = Struct()');
@@ -513,7 +513,7 @@ describe('mutability tracking', () => {
       expect(resolved).toMatchInlineSnapshot(`
         "fn item(arg: vec4u) -> u32 {
           var t = array<vec2u, 1>(vec2u());
-          let e = (&t[0i]);
+          let e = &t[0];
           return (*e).x;
         }"
       `);
@@ -534,9 +534,7 @@ describe('mutability tracking', () => {
       expect(resolved).toMatchInlineSnapshot(`
         "fn item(arg: vec4u) -> u32 {
           var a = vec2u();
-          // unrolled iteration #0
           a.x += 1u;
-          // ---
           return 0u;
         }"
       `);
@@ -581,8 +579,8 @@ describe('mutability tracking', () => {
           var t = array<vec2f, 1>(vec2f());
           var result = vec2f();
           for (var i = 0u; i < 1u; i += 1u) {
-            let v = (&t[i]);
-            result += (*v);
+            let v = &t[i];
+            result += *v;
           }
         }"
       `);
@@ -600,7 +598,7 @@ describe('mutability tracking', () => {
       expect(resolved).toMatchInlineSnapshot(`
         "fn fn_1() {
           var v = vec2f();
-          let u = (&v);
+          let u = &v;
         }"
       `);
       expect(resolved).toContain('var v = ');
