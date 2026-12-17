@@ -106,3 +106,21 @@ it('reflects a computed pointer and a copied argument through their public schem
     false,
   ]);
 });
+
+it('evaluates matrix and angle producers once in source order', () => {
+  const produceMatrix = tgpu.fn([], d.mat4x4f)(() => d.mat4x4f());
+  const produceAngle = tgpu.fn([], d.f32)(() => 0.1);
+  const main = tgpu.fn([], d.mat4x4f)(() => std.rotateX4(produceMatrix(), produceAngle()));
+  const code = tgpu.resolve([main]);
+  expect(code).toContain('(produceMatrix(), produceAngle())');
+  expect(code.match(/produceAngle\(\)/g)).toHaveLength(2);
+});
+
+it('keeps an effectful producer when lowering the length of a fixed array', () => {
+  const Data = d.arrayOf(d.f32, 2);
+  const produce = tgpu.fn([], Data)(() => Data());
+  const main = tgpu.fn([], d.i32)(() => std.arrayLength(produce()));
+  const code = tgpu.resolve([main]);
+  expect(code).toContain('(produce())');
+  expect(code).toContain('return 2i;');
+});
