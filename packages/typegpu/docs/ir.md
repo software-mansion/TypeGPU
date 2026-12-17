@@ -7,7 +7,7 @@ WGSIR is an intermediate representation that the shader generator outputs, and t
 - introspection from the user's side (once the IR stops being internal and is user-facing),
 - optimizations implemented as passes over the IR.
 
-The IR lives in `src/wgsir/index.ts`. The kind table, generic walkers and the validator live in `src/wgsir/meta.ts`.
+The IR lives in `src/wgsir/index.ts`. The kind table, generic walkers and the validator live in `src/wgsir/meta.ts`. How TypeGPU generates it (values, facts on bindings, typed calls, the memo and its effects, module assembly, targets) is in `docs/ir-generation.md`.
 
 ## Decisions so far
 

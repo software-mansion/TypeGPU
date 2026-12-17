@@ -54,6 +54,7 @@ import type { FnScope } from './tgsl/gen/facts.ts';
 import { Generator } from './tgsl/gen/generator.ts';
 import { Box, box, isBox, notPorted, type Value } from './tgsl/gen/value.ts';
 import { groupOf } from './tgsl/gen/resources.ts';
+import { constructKnown } from './tgsl/gen/construct.ts';
 import { onModule } from './core/resolve/moduleHook.ts';
 
 export type ResolutionCtxImplOptions = {
@@ -396,10 +397,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         return node;
       }
     }
-    return notPorted(
-      'gen-expr',
-      `using ${safeStringify(v)} as a value (constructing values known at generation time)`,
-    );
+    const constructed = constructKnown(this, v);
+    if (constructed === undefined) {
+      throw new WgslTypeError(`${safeStringify(v)} has no shader representation`);
+    }
+    return constructed;
   }
 
   generateLog(_op: SupportedLogOp, _args: readonly Value[]): Value {
