@@ -1,11 +1,23 @@
 import { describe, expect } from 'vitest';
 import { tgpu, d } from 'typegpu';
-import { CAPTURE, captureSnippets, it, simplifyType } from 'typegpu-testing-utility';
+import { CAPTURE, captureSnippets, it } from 'typegpu-testing-utility';
 import * as ir from '../../src/wgsir/index.ts';
+import { describeValue } from '../../src/tgsl/gen/describe.ts';
+import { typeName } from '../../src/tgsl/gen/typeName.ts';
+import { originOf } from '../../src/tgsl/gen/facts.ts';
+import { mayHaveSideEffects } from '../../src/tgsl/gen/sideEffects.ts';
 
 /** The captured expressions are IR nodes: the type at index 1, a literal's value at index 2 */
 const captured = (fn: Parameters<typeof captureSnippets>[0]) =>
   captureSnippets(fn) as readonly ir.ExprNode[];
+
+/** What a v1 snippet carried, read from the node */
+const facts = (node: ir.ExprNode) => ({
+  dataType: typeName(node[1]),
+  origin: originOf(undefined, node),
+  possibleSideEffects: mayHaveSideEffects(node),
+  value: describeValue(node),
+});
 
 describe('CAPTURE', () => {
   it('is a no-op in regular resolves', () => {
@@ -36,19 +48,19 @@ describe('CAPTURE', () => {
       const d = CAPTURE(CAPTURE(1) + (c + x));
     });
 
-    expect(captureSnippets(fn).map(simplifyType)).toMatchInlineSnapshot(`
+    expect(captured(fn).map(facts)).toMatchInlineSnapshot(`
       [
         {
           "dataType": "abstractInt",
           "origin": "constant",
           "possibleSideEffects": false,
-          "value": 3,
+          "value": "3",
         },
         {
           "dataType": "i32",
           "origin": "runtime",
           "possibleSideEffects": false,
-          "value": "(a + 1i)",
+          "value": "a + 1",
         },
         {
           "dataType": "u32",
@@ -60,13 +72,13 @@ describe('CAPTURE', () => {
           "dataType": "abstractInt",
           "origin": "constant",
           "possibleSideEffects": false,
-          "value": 1,
+          "value": "1",
         },
         {
           "dataType": "u32",
           "origin": "runtime",
           "possibleSideEffects": false,
-          "value": "(1u + (c + x))",
+          "value": "1u + (c + x)",
         },
       ]
     `);
