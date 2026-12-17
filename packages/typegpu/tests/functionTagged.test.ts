@@ -70,7 +70,7 @@ describe('tagged syntax', () => {
       })`{ return vec4f(); }`;
 
       expect(tgpu.resolve([fragmentFn])).toMatchInlineSnapshot(
-        `"@fragment fn fragmentFn() -> @location(0)  vec4f { return vec4f(); }"`,
+        `"@fragment fn fragmentFn() -> @location(0) vec4f { return vec4f(); }"`,
       );
     });
 
@@ -84,7 +84,7 @@ describe('tagged syntax', () => {
       }`;
 
       expect(tgpu.resolve([fragmentFn])).toMatchInlineSnapshot(`
-        "@fragment fn fragmentFn() -> @location(0)  vec4f {
+        "@fragment fn fragmentFn() -> @location(0) vec4f {
                 var a = f32(10) + f32(20) + f32(30.1);
                 return vec4f();
               }"
