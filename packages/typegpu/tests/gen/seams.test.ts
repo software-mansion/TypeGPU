@@ -106,3 +106,45 @@ describe('bindings of pruned resources', () => {
     expect(code).toContain('@group(0) @binding(0) var<uniform> fixed: u32;');
   });
 });
+
+describe('swizzle assignment to values that cannot be written', () => {
+  const vecs = tgpu.const(d.arrayOf(d.vec2f, 2), [d.vec2f(), d.vec2f()]);
+
+  it('calls a constant indexed at runtime immutable', () => {
+    const fn = tgpu.fn([d.i32])((i) => {
+      vecs.$[i]!.xy = d.vec2f(1, 2);
+    });
+
+    expect(() => tgpu.resolve([fn])).toThrow(/because the left side is immutable\./);
+  });
+
+  it('calls a constant indexed with a constant a constant', () => {
+    const fn = () => {
+      'use gpu';
+      const i = 0;
+      vecs.$[i]!.xy = d.vec2f(1, 2);
+    };
+
+    expect(() => tgpu.resolve([fn])).toThrow(/because the left side is a constant\./);
+  });
+
+  it('calls a vector constructed at runtime not a reference', () => {
+    const fn = tgpu.fn([d.f32])((x) => {
+      d.vec2f(x).xy = d.vec2f(1, 2);
+    });
+
+    expect(() => tgpu.resolve([fn])).toThrow(
+      /because the left side is not a reference to an existing value\./,
+    );
+  });
+
+  it('rejects an invalid swizzle used as an index', () => {
+    const fn = () => {
+      'use gpu';
+      const vec = d.vec4f();
+      vec['xy += 1; // ' as unknown as 1] += 1;
+    };
+
+    expect(() => tgpu.resolve([fn])).toThrow(/The swizzle 'xy \+= 1; \/\/ ' is invalid\./);
+  });
+});

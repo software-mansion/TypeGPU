@@ -10,7 +10,13 @@ import {
   type TgpuUniform,
   unstable_linker,
 } from 'typegpu';
-import { CAPTURE, captureSnippets, it, simplifyType } from 'typegpu-testing-utility';
+import {
+  CAPTURE,
+  captureOrigins,
+  captureSnippets,
+  it,
+  simplifyType,
+} from 'typegpu-testing-utility';
 
 describe('shellless', () => {
   it('is callable from shelled function', () => {
@@ -1020,8 +1026,7 @@ describe('shellless', () => {
       CAPTURE(v);
     }
 
-    const snippets = captureSnippets(f);
-    expect(snippets[0]?.origin).toMatchInlineSnapshot(`"argument"`);
+    expect(captureOrigins(f)[0]).toMatchInlineSnapshot(`"argument"`);
   });
 
   it('allows default parameters capturing', () => {
@@ -1094,7 +1099,7 @@ describe('shellless', () => {
       return CAPTURE(v);
     }
 
-    const snippets = captureSnippets(f);
+    const origins = captureOrigins(f);
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn getFive() -> i32 {
         return 5i;
@@ -1105,7 +1110,7 @@ describe('shellless', () => {
         return v;
       }"
     `);
-    expect(snippets[0]?.origin).toMatchInlineSnapshot(`"argument"`);
+    expect(origins[0]).toMatchInlineSnapshot(`"argument"`);
   });
 
   it('allows d.ref as optional type', () => {

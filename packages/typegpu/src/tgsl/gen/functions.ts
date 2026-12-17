@@ -59,7 +59,7 @@ export function generateFunction(ctx: ResolutionCtx, options: ResolveFunctionOpt
         }
         continue;
       }
-      params.push(parameter(scope, param, type));
+      params.push(parameter(scope, param, type, i));
     }
 
     const body = ctx.gen.blockInScope(options.body[1]);
@@ -81,17 +81,18 @@ function parameter(
   scope: FnScope,
   param: tinyest.FuncParameter | undefined,
   type: ir.TypeNode,
+  index: number,
 ): ir.ParamDecl {
   if (param === undefined) {
     // Declared by the shell, not named by the implementation
-    return [ir.paramKind, type, undefined, []];
+    return [ir.paramKind, type, `_arg_${index}`, []];
   }
   if (param.type === FuncParameterType.identifier) {
     const decl: ir.ParamDecl = [ir.paramKind, type, param.name, []];
     scope.define(param.name, decl);
     return decl;
   }
-  const decl: ir.ParamDecl = [ir.paramKind, type, undefined, []];
+  const decl: ir.ParamDecl = [ir.paramKind, type, `_arg_${index}`, []];
   for (const { name, alias } of param.props) {
     scope.define(alias, propertyOf(decl, name));
   }
@@ -389,13 +390,16 @@ function entryFunction(
 
   return ctx.withFnScope(scope, () => {
     const candidates: ir.ParamDecl[] = [];
+    // The input struct is named like the parameter, a destructured one like the old generator did
+    const inputHint =
+      options.params[0]?.type === FuncParameterType.identifier ? options.params[0].name : '_arg_0';
     let propertyOfInput: (key: string) => ir.ExprNode | undefined = missingInput;
 
     if (options.entryInput) {
       const { dataSchema, positionalArgs } = options.entryInput;
       const positional = new Map<string, ir.ParamDecl>();
       const struct: ir.ParamDecl | undefined = dataSchema
-        ? [ir.paramKind, ctx.resolveType(dataSchema), 'input', []]
+        ? [ir.paramKind, ctx.resolveType(dataSchema), inputHint, []]
         : undefined;
       if (struct) {
         candidates.push(struct);
@@ -422,7 +426,7 @@ function entryFunction(
           : [ir.memberKind, memberType, struct as ir.ParamDecl, key];
       };
     } else if (autoIn) {
-      const decl: ir.ParamDecl = [ir.paramKind, autoIn.node, 'input', []];
+      const decl: ir.ParamDecl = [ir.paramKind, autoIn.node, inputHint, []];
       candidates.push(decl);
       propertyOfInput = (key) => {
         const accessed = autoIn.accessProp(key);

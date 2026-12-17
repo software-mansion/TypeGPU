@@ -112,7 +112,11 @@ export function accessIndex(ctx: ResolutionCtx, target: Value, index: Value): Va
       return [ir.swizzleKind, type[1], node, component];
     }
     if (typeof knownIndex === 'string') {
-      return accessProp(ctx, node, knownIndex);
+      const accessed = accessProp(ctx, node, knownIndex);
+      if (accessed === undefined) {
+        throw new Error(`The swizzle '${knownIndex}' is invalid.`);
+      }
+      return accessed;
     }
     return [ir.indexKind, type[1], node, indexNode(ctx, index)];
   }
