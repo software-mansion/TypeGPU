@@ -66,5 +66,6 @@ export const schemaReadProbe = new Probe<BaseData>();
 
 export const targetLanguageSlot = slot<string>('wgsl');
 export const extensionsSlot = slot<readonly WgslEnableExtension[]>([]);
-export const varyingLocationsSlot = slot<Readonly<Record<string, number>> | undefined>(undefined);
+/** Locations a render pipeline matched up between its vertex outputs and fragment inputs */
+export const varyingLocationsSlot = slot<Readonly<Record<string, number>>>({});
 export const logGeneratorSlot = slot<object | undefined>(undefined);

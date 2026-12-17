@@ -20,7 +20,8 @@ import { isInfixDispatch } from '../infixDispatch.ts';
 import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
 import { MUTATED } from './facts.ts';
 import type { Generator } from './generator.ts';
-import { isBox, notPorted, type Value } from './value.ts';
+import { isBox, type Value } from './value.ts';
+import { callShellless } from './functions.ts';
 
 // Work package `gen-expr`: calls of every kind of callee. Std functions, operators, schemas
 // (constructors) and TypeGPU functions are `GPUCallable`, and the typed ones go through the
@@ -133,7 +134,10 @@ export function callValue(
   }
 
   if (typeof callee === 'function' && (!isMarkedInternal(callee) || isGenericFn(callee))) {
-    return notPorted('gen-fn', 'calling a shell-less function');
+    const result = callShellless(g, callee as AnyFn, args, node?.[2]);
+    if (result !== undefined) {
+      return result;
+    }
   }
 
   const maybeMathMethod = Object.getOwnPropertyNames(Math).find(

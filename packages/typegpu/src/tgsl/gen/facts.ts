@@ -27,15 +27,28 @@ export class FnScope {
   readonly #origins = new Map<ir.ValueDecl, Origin>();
   /** Types of `return` values, used to infer the return type when the shell doesn't give one */
   readonly returnTypes: ir.TypeNode[] = [];
+  /**
+   * `return` statements of a function whose return type is inferred. Their values are converted
+   * to the return type once it is known, while the function is still being generated.
+   */
+  readonly returns: ir.ReturnNode[] = [];
 
   /** The declared return type, `undefined` while it is being inferred */
   readonly returnType: ir.TypeNode | undefined;
   /** What identifiers that aren't locals or parameters refer to */
   readonly externals: Readonly<Record<string, unknown>>;
 
-  constructor(returnType: ir.TypeNode | undefined, externals: Readonly<Record<string, unknown>>) {
+  /** Whether the function is an entry point, whose parameters are its own to return */
+  readonly isEntry: boolean;
+
+  constructor(
+    returnType: ir.TypeNode | undefined,
+    externals: Readonly<Record<string, unknown>>,
+    isEntry = false,
+  ) {
     this.returnType = returnType;
     this.externals = externals;
+    this.isEntry = isEntry;
   }
 
   lookup(id: string): Value | undefined {
