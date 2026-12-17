@@ -194,6 +194,7 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
         {
           gl_Position = vec4(position, 0.0, 1.0);
           vary_uv = position;
+          gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
           return;
         }
       }",
