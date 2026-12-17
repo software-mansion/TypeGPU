@@ -87,7 +87,6 @@ To interpret a buffer as a uniform, create a property with the value matching:
 ```ts twoslash
 import { tgpu, d } from 'typegpu';
 // ---cut---
-// main.ts
 const fooLayout = tgpu.bindGroupLayout({
   luckyNumber: { uniform: d.f32 },
   // ...
