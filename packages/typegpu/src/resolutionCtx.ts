@@ -163,7 +163,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   readonly #modeStack: ExecState[] = [];
   readonly #fnStack: FnScope[] = [];
   #frame = new ProbeFrame();
-  #shaderStage: ShaderStage | undefined;
 
   get shelllessRepo() {
     return this.#memo.shelllessRepo;
@@ -186,7 +185,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   get shaderStage(): ShaderStage | undefined {
-    return this.#shaderStage;
+    return this.readSlot(shaderStageSlot) ?? undefined;
   }
 
   pushMode(mode: ExecState) {
@@ -201,28 +200,25 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   withFnScope<T>(scope: FnScope, callback: () => T): T {
+    const expected = this.expectedType;
+    this.expectedType = undefined;
     this.#fnStack.push(scope);
     try {
-      return callback();
+      return this.gen.withoutHoisting(callback);
     } finally {
+      this.expectedType = expected;
       this.#fnStack.pop();
     }
   }
 
   withShaderStage<T>(stage: ShaderStage, callback: () => T): T {
-    const prev = this.#shaderStage;
-    this.#shaderStage = stage;
-    try {
-      return this.withSlots([[shaderStageSlot, stage]], () =>
-        this.withProbeTransform(
-          bindingUseProbe,
-          (use) => (use.entryStage === 'none' ? { ...use, entryStage: stage } : use),
-          callback,
-        ),
-      );
-    } finally {
-      this.#shaderStage = prev;
-    }
+    return this.withSlots([[shaderStageSlot, stage]], () =>
+      this.withProbeTransform(
+        bindingUseProbe,
+        (use) => (use.entryStage === 'none' ? { ...use, entryStage: stage } : use),
+        callback,
+      ),
+    );
   }
 
   report<T>(probe: Probe<T>, payload: T): void {

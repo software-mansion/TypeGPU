@@ -37,6 +37,7 @@ export { bindingUseProbe } from './bindingUse.ts';
  * | Provider or anonymous external hint     | effect | `externalHintProbe`, the first path to a declaration |
  * | Schema whose node was read               | effect | `schemaReadProbe`, `ctx.resolveType`                  |
  * | Slot values                              | key    | `ctx.unwrap`, `ctx.readSlot`                          |
+ * | Shader stage | key | `shaderStageSlot` (stage queries and log generation) |
  * | Target language                          | key    | `targetLanguageSlot` (`std.getTargetShaderLanguage`)  |
  * | Enabled extensions                       | key    | `extensionsSlot` (`std.extensionEnabled`)             |
  * | Varying locations                        | key    | `varyingLocationsSlot` (vertex and fragment functions)|

@@ -1,0 +1,82 @@
+import { expect } from 'vitest';
+import { d, tgpu } from 'typegpu';
+import { it } from 'typegpu-testing-utility';
+import { generateModule } from '../../src/resolutionCtx.ts';
+
+const Pair = d.struct({ a: d.i32, b: d.i32 });
+const state = tgpu.privateVar(d.i32);
+const tick = () => {
+  'use gpu';
+  state.$ += 1;
+  return state.$;
+};
+
+it('generates the same function nodes cold and through every caller in either order', () => {
+  const expand = (p = Pair({ b: tick(), a: tick() })) => {
+    'use gpu';
+    const pair = [p.b, p.a];
+    return [pair[0]!, pair[1]!, pair[0]!];
+  };
+  const typed = tgpu.fn(
+    [],
+    d.arrayOf(d.i32, 3),
+  )(() => {
+    'use gpu';
+    return expand();
+  });
+  const conditional = () => {
+    'use gpu';
+    return state.$ > 0 && expand()[0]! > 0;
+  };
+  const functions = [tick, expand, typed, conditional];
+  const cold = functions.map((fn) => generateModule([fn], {}).module.roots[0]);
+  for (const callers of [
+    [typed, conditional],
+    [conditional, typed],
+  ]) {
+    for (const helpers of [
+      [tick, expand],
+      [expand, tick],
+    ]) {
+      for (const order of [
+        [...helpers, ...callers],
+        [...callers, ...helpers],
+      ]) {
+        const { roots } = generateModule(order, {}).module;
+        expect(roots).toStrictEqual(order.map((fn) => cold[functions.indexOf(fn)]));
+      }
+    }
+  }
+});
+
+it('captures reads in outer arguments and enclosing fields before nested hoists', () => {
+  const sum = (a: number, b: number) => {
+    'use gpu';
+    return a + b;
+  };
+  const main = () => {
+    'use gpu';
+    return sum(state.$, Pair({ a: state.$, b: Pair({ b: tick(), a: 0 }).b }).a);
+  };
+  expect(tgpu.resolve([main])).toMatch(/fn main\([^}]*state[^}]*state[^}]*tick\(\)/);
+});
+
+it('rejects hoisting in loop updates and conditional operands', () => {
+  const update = () => {
+    'use gpu';
+    for (let i = 0; i < 10; i = Pair({ b: tick(), a: i }).b) {
+      state.$ += 1;
+    }
+  };
+  const logical = () => {
+    'use gpu';
+    return state.$ > 0 && Pair({ b: tick(), a: 0 }).b > 1;
+  };
+  const branch = () => {
+    'use gpu';
+    return state.$ > 0 ? Pair({ b: tick(), a: 0 }).b : 0;
+  };
+  for (const fn of [update, logical, branch]) {
+    expect(() => tgpu.resolve([fn])).toThrow(/loop condition|conditional branch/);
+  }
+});

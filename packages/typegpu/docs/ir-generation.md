@@ -81,6 +81,7 @@ Memoized generation is a pure function of its inputs plus recorded effects. An e
 | Provider name or first path to an anonymous external | effect | `externalHintProbe`, a hint for this module only |
 | Schema whose node was read | effect | `schemaReadProbe`, `ctx.resolveType` |
 | Slot values | key | `ctx.unwrap`, `ctx.readSlot` |
+| Shader stage | key | `shaderStageSlot` (stage queries and log generation) |
 | Target language | key | `targetLanguageSlot` (`std.getTargetShaderLanguage`) |
 | Enabled extensions | key | `extensionsSlot` (`std.extensionEnabled`) |
 | Varying locations | key | `varyingLocationsSlot` (vertex and fragment functions) |

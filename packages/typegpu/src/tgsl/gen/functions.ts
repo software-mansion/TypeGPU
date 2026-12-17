@@ -54,7 +54,7 @@ export function generateFunction(ctx: ResolutionCtx, options: ResolveFunctionOpt
       const type = options.argTypes[i];
       if (type === undefined || type === ir.voidType) {
         if (param !== undefined) {
-          omittedParameter(ctx, param, prologue);
+          ctx.gen.withDestination(prologue, () => omittedParameter(ctx, param, prologue));
         }
         continue;
       }
@@ -152,7 +152,7 @@ function omittedParameter(
       throw err;
     }
   }
-  if (init === undefined || init[1] === ir.unknownType) {
+  if (init === undefined || init[1] === ir.unknownType || init[1] === ir.voidType) {
     const str = stringifyNode(param.default);
     throw new WgslTypeError(
       `Default value '${str}' of parameter '${name}' is invalid, cannot determine WGSL type of '${str}'\n-----\n- Try using or defining a schema that matches your desired value the most, and wrap the value with it: '${name} = Schema(${str})'\n-----`,
