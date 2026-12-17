@@ -1,6 +1,7 @@
 import { FuncParameterType, NodeTypeCatalog as NODE } from 'tinyest';
 import type * as tinyest from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
+import { RefOperator } from '../../data/ref.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { WgslTypeError } from '../../errors.ts';
 import { $internal, $ownSnippet, $providing } from '../../shared/symbols.ts';
@@ -14,6 +15,7 @@ import { isGenericFn } from '../../core/function/tgpuFn.ts';
 import type { Generator } from './generator.ts';
 import { FnScope, IMPLICIT_PTR, originOf } from './facts.ts';
 import { typeName } from './typeName.ts';
+import { Copy } from './construct.ts';
 import { box, isBox, undefinedBox, type Value } from './value.ts';
 
 // Work package `gen-fn`: function declarations, parameters, return types, shell-less functions,
@@ -134,6 +136,15 @@ function omittedParameter(
     scope.define(name, undefinedBox);
     return;
   }
+  if (isBox(value) && value.value instanceof RefOperator) {
+    // `remainder = d.ref(0)`: the default lives in a variable, the parameter is a reference to it
+    const ref = value.value;
+    const type = typing.derefType(ref.ptrType);
+    const decl: ir.LocalDecl = [ir.varKind, type, name, convertNode(ctx, ref.value, type)];
+    scope.define(name, [ir.unaryKind, ref.ptrType, '&', decl]);
+    out.push(decl);
+    return;
+  }
   let init: ir.ExprNode | undefined;
   try {
     init = ctx.toNode(value);
@@ -189,6 +200,7 @@ export function returnValue(
   }
 
   let value: ir.ExprNode;
+  let copied = false;
   if (declared !== undefined) {
     value = g.typedExpression(valueNode, declared);
   } else {
@@ -197,6 +209,7 @@ export function returnValue(
       scope.returnTypes.push(ir.voidType);
       return undefined;
     }
+    copied = isBox(result) && result.value instanceof Copy;
     value = g.ctx.toNode(result);
     if (scope.flags(value) & IMPLICIT_PTR && typing.isPtr(value[1])) {
       value = convertNode(g.ctx, value, typing.derefType(value[1]));
@@ -204,7 +217,7 @@ export function returnValue(
   }
 
   const type = value[1];
-  const origin = originOf(scope, value);
+  const origin = copied ? 'runtime' : originOf(scope, value);
   // An argument returned without a copy would let the caller mutate what it passed by value:
   // `const identity = (x) => x;` then `identity(arg).x = 1`.
   if (origin === 'argument' && !scope.isEntry && !typing.isScalar(type)) {
@@ -214,6 +227,7 @@ export function returnValue(
   }
   if (
     declared === undefined &&
+    !copied &&
     !scope.isEntry &&
     !typing.isScalar(type) &&
     isReference(value) &&

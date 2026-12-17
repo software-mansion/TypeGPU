@@ -114,7 +114,8 @@ function createBufferViewFn(name: ViewFnName) {
   setName(impl, name);
   impl.toString = () => name;
 
-  impl[$gpuCallable] = (ctx, [schemaArg, bufferArg, offsetArg, sizeArg]) => {
+  impl[$gpuCallable] = (ctx, [schemaArg, bufferArg, ...indices]) => {
+    const [offsetArg, sizeArg] = indices;
     if (!schemaArg || !bufferArg || !offsetArg || (name === 'bufferArrayView' && !sizeArg)) {
       throw new Error(`Missing arguments to std.${name}.`);
     }
@@ -137,6 +138,7 @@ function createBufferViewFn(name: ViewFnName) {
       ctx,
       {
         name,
+        arity: name === 'bufferArrayView' ? 3 : 2,
         sideEffects: false,
         signature: (bufferType, ...indices) => ({
           argTypes: [bufferType, ...indices.map((t) => (t === ir.i32 ? ir.i32 : ir.u32))],
@@ -147,7 +149,7 @@ function createBufferViewFn(name: ViewFnName) {
           return [ir.builtinCallKind, type, name, args];
         },
       },
-      sizeArg ? [buffer, offsetArg, sizeArg] : [buffer, offsetArg],
+      [buffer, ...indices],
     );
   };
 
