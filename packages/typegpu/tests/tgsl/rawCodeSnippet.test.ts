@@ -176,3 +176,15 @@ describe('rawCodeSnippet', () => {
     `);
   });
 });
+
+// The retained input shadows the external constant after substitution.
+it.fails('uses the external when its generated name matches a raw entry input', () => {
+  const arg = tgpu.const(d.u32, 10).$name('foo');
+  const compute = tgpu
+    .computeFn({ in: { foo: d.builtin.localInvocationIndex }, workgroupSize: [4] })('{let n=arg;}')
+    .$uses({ arg });
+
+  const code = tgpu.resolve([compute]);
+  expect(code).toContain('const foo: u32 = 10u;');
+  expect(code).toContain('fn compute() {let n=foo;}');
+});

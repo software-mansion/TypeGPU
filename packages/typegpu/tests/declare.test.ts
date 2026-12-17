@@ -372,3 +372,72 @@ fn run() -> f16 {
     }
   });
 });
+
+describe('directives next to comments', () => {
+  const { declare } = tgpu['~unstable'];
+
+  // The preceding line comment swallows the first line of the template.
+  it.fails.each(['enable f16;', 'diagnostic(off,derivative_uniformity);'])(
+    'keeps %s active after a declaration ending in a line comment',
+    (directive) => {
+      const A = tgpu.const(d.u32, 1).$name('size');
+      const D = declare('// shader');
+      const code = tgpu.resolve({
+        externals: { A, D },
+        template: directive + '\nfn fun()->u32{return A;} D',
+      });
+
+      expect(code.startsWith(directive)).toBe(true);
+      expect(code).toContain('// shader\nfn fun()->u32{return size;}');
+    },
+  );
+
+  // Directives stay in source order after standalone comments.
+  it.fails('moves a declared directive before a comment-only declaration', () => {
+    const code = tgpu.resolve([declare('// a'), declare('enable f16;')]);
+    expect(code).toBe('enable f16;\n\n// a');
+  });
+
+  // Separate declarations emit the same enable twice.
+  it.fails('deduplicates enables from separate declarations and keeps their comments', () => {
+    const code = tgpu.resolve([declare('enable f16;'), declare('enable f16; // x')]);
+    expect(code.match(/enable f16;/g)).toHaveLength(1);
+    expect(code).toContain('// x');
+  });
+});
+
+it('retains explicit roots but folds away their only call site', () => {
+  const { declare, rawCodeSnippet } = tgpu['~unstable'];
+  const enable = declare('// half precision\nenable f16;');
+  const K = declare('const K = 9;');
+  const assertion = declare('const_assert K == 9;');
+  const k = rawCodeSnippet('K', d.i32);
+  const Arr = d.arrayOf(d.f32, 2);
+  const helper = tgpu.fn(
+    [],
+    Arr,
+  )(() => {
+    'use gpu';
+    enable.$;
+    K.$;
+    assertion.$;
+    return Arr();
+  });
+  const run = () => {
+    'use gpu';
+    return d.f16(helper().length + k.$);
+  };
+
+  const code = tgpu.resolve([run]);
+  expect(code).toMatch(/^\/\/ half precision\nenable f16;/);
+  expect(code).toContain('const K = 9;');
+  expect(code).toContain('const_assert K == 9;');
+  expect(code).toContain('return f16((2i + K));');
+});
+
+it('excludes a leading directive from declarations in a template with no dependencies', () => {
+  const template = 'enable f16;\nconst X=1h;';
+  const result = tgpu.resolveWithContext({ externals: {}, template });
+  expect(result.code).toBe(template);
+  expect(result.declarations).toEqual([]);
+});

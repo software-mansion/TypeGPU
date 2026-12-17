@@ -1246,3 +1246,11 @@ describe('tgpu.resolve name order', () => {
     expect(code).toContain('fn make(item: f32) -> Pair {return Pair(item);}');
   });
 });
+
+it('maps loose vertex attributes and their arrays to the format type', () => {
+  const layout = tgpu.vertexLayout(d.disarrayOf(d.float32x2));
+  const attr = layout.attrib as unknown as d.AnyData;
+  const code = tgpu.resolve([d.unstruct({ v: attr, arr: d.disarrayOf(attr, 2) })]);
+  expect(code).toContain('v: vec2f,');
+  expect(code).toContain('arr: array<vec2f, 2>,');
+});

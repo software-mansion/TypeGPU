@@ -127,5 +127,11 @@ describe('kinds', () => {
     for (const [name, kind] of kinds) {
       expect(tags, name).toContain(kind - (kind % 256));
     }
+    expect(wgsir.alignKind & ~255).toBe(wgsir.TAG_ATTRIBUTE);
+    expect(wgsir.groupKind & ~255).toBe(wgsir.TAG_ATTRIBUTE);
+    expect(wgsir.structKind & ~255).toBe(wgsir.TAG_TYPE);
+    expect(wgsir.binaryKind & ~255).toBe(wgsir.TAG_EXPR);
+    expect(wgsir.returnKind & ~255).toBe(wgsir.TAG_STMT);
+    expect(wgsir.fnKind & ~255).toBe(wgsir.TAG_DECL);
   });
 });
