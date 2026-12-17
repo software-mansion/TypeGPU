@@ -316,7 +316,7 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
 function describeOperandType(ctx: ResolutionCtx, value: Value): string {
   return isBox(value) && typeof value.value !== 'object'
     ? typeof value.value
-    : ctx.gen.describe(argumentType(ctx, ctx.toNode(value)));
+    : diagnosticType(argumentType(ctx, ctx.toNode(value)));
 }
 
 function isVectorValue(value: Value): boolean {

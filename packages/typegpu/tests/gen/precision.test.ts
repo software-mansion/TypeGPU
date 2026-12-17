@@ -132,3 +132,8 @@ it('converts an out-of-range abstract integer before an inferred i32 return or l
   expect(shader).toContain(`return ${wrapped}i;`);
   expect(shader).toContain(`var x = ${wrapped}i;`);
 });
+
+it('rounds each f16 sum before widening it to f32', () => {
+  const sum = tgpu.fn([], d.f32)(() => d.f16(1.1) + d.f16(2.2) + d.f16(3.3));
+  expect(tgpu.resolve([sum], { enableExtensions: ['f16'] })).toContain('return 6.6015625f;');
+});
