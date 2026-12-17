@@ -156,7 +156,8 @@ export function lowerEntryIo(module: ir.Module, options: EntryIoOptions = {}): L
       if (outs.length === 1 && (outs[0] as EntryIo).member === undefined) {
         return [[ir.assignKind, '=', access(outs[0] as EntryIo, 'out'), value]];
       }
-      if (value[0] === ir.constructKind && value[1] === fn[1]) {
+      // Out() zero-initializes every member, but has no operands to distribute.
+      if (value[0] === ir.constructKind && value[1] === fn[1] && value[2].length === outs.length) {
         const args = value[2];
         return outs.map((io, i) => [ir.assignKind, '=', access(io, 'out'), args[i] as ir.ExprNode]);
       }

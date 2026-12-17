@@ -66,7 +66,8 @@ function binary(op: ir.BinaryOperator, lhs: ir.TypeNode, rhs: ir.TypeNode, a: st
 function builtin(node: ir.BuiltinCallNode, args: string[]) {
   const [, t, name, operands] = node;
   if (name === 'dot' && (t === ir.i32 || t === ir.u32)) return `$.integerDot(${args.join(', ')})`;
-  if (name === 'bitcast') return `$.bitcast(${schema(operands[0]![1])}, ${schema(t)})(${args[0]})`;
+  if (name === 'bitcast')
+    return `$.bitcast(${schema((operands[0] as ir.ExprNode)[1])}, ${schema(t)})(${args[0]})`;
   if (
     !Object.hasOwn(jsRuntime.builtins, name) ||
     typeof jsRuntime.builtins[name as keyof typeof jsRuntime.builtins] !== 'function'
@@ -207,8 +208,9 @@ function declaration(
       case ir.literalKind: {
         if (typeof node[2] === 'bigint')
           return unsupported('abstract integers outside the safe number range');
-        const literal = Object.is(node[2], -0) ? '-0' : String(node[2]);
-        return t === ir.f32 || t === ir.f16 ? copy(t, literal) : literal;
+        const value = t === ir.f32 ? Math.fround(Number(node[2])) : node[2];
+        const literal = Object.is(value, -0) ? '-0' : String(value);
+        return t === ir.f16 ? copy(t, literal) : literal;
       }
       case ir.constructKind: {
         const args = node[2].map(expr);
@@ -242,11 +244,14 @@ function declaration(
         if (callee[0] === ir.rawDeclKind) return raw();
         if (callee[0] === ir.externalNameKind)
           return unsupported(`external function '${callee[1]}'`);
-        const args = node[3].map((a, i) => (byReference.has(callee[3][i]!) ? ref(a) : expr(a)));
+        const args = node[3].map((a, i) =>
+          byReference.has(callee[3][i] as ir.ParamDecl) ? ref(a) : expr(a),
+        );
         return `${name(callee)}(${args.join(', ')})`;
       }
       case ir.builtinCallKind:
-        if (node[2] === 'arrayLength') return `$.builtins.arrayLength(${place(node[3][0]!)})`;
+        if (node[2] === 'arrayLength')
+          return `$.builtins.arrayLength(${place(node[3][0] as ir.ExprNode)})`;
         return copy(t, builtin(node, node[3].map(expr)));
       case ir.rawExprKind:
         return raw();
@@ -269,27 +274,36 @@ function declaration(
     }
   }
 
+  // expr already returns a value, including for a load. Only an implicit conversion
+  // (e.g. an abstract expression stored in a concrete variable) needs another cast.
+  function initialize(t: ir.TypeNode, value?: ir.ExprNode) {
+    return value && value[1] === t ? expr(value) : copy(t, value && expr(value));
+  }
+
   function update(target: ir.ExprNode, op: ir.BinaryOperator, rhs?: ir.ExprNode) {
     const t = target[1];
-    const value = binary(op, t, rhs?.[1] ?? t, '$p.$', rhs ? expr(rhs) : '1');
-    return `(($p) => $p.$ = ${copy(t, value)})(${ref(target)})`;
+    const direct = ir.isValueDecl(target);
+    const lhs = direct ? place(target) : '$p.$';
+    const value = binary(op, t, rhs?.[1] ?? t, lhs, rhs ? expr(rhs) : '1');
+    const write = `${lhs} = ${copy(t, value)}`;
+    return direct ? write : `(($p) => ${write})(${ref(target)})`;
   }
 
   let serial = 0;
   function stmt(s: ir.StmtNode, next = 'continue', hoist = false): string {
     if (s === ir.continueStmt) return next + ';';
     if (s === ir.breakStmt) return 'break;';
-    if (s === ir.discardStmt) return unsupported('discard');
+    if (s === ir.discardStmt) return 'throw $.discarded;';
     switch (s[0]) {
       case ir.blockKind:
         return `{\n${s[1].map((x) => stmt(x, next)).join('\n')}\n}`;
       case ir.varKind:
       case ir.constKind:
       case ir.letKind:
-        return `${hoist ? '' : s[0] === ir.varKind ? 'let ' : 'const '}${name(s)} = ${copy(s[1], s[3] && expr(s[3]))};`;
+        return `${hoist ? '' : s[0] === ir.varKind ? 'let ' : 'const '}${name(s)} = ${initialize(s[1], s[3])};`;
       case ir.assignKind:
         return s[1] === '='
-          ? `${place(s[2])} = ${copy(s[2][1], expr(s[3]))};`
+          ? `${place(s[2])} = ${initialize(s[2][1], s[3])};`
           : update(s[2], s[1].slice(0, -1) as ir.BinaryOperator, s[3]) + ';';
       case ir.incDecKind:
         return update(s[2], s[1] === '++' ? '+' : '-') + ';';
@@ -324,7 +338,7 @@ function declaration(
         return entry
           ? 'return $output;'
           : s[1]
-            ? `return ${copy(decl[1] as ir.TypeNode, expr(s[1]))};`
+            ? `return ${initialize(decl[1] as ir.TypeNode, s[1])};`
             : 'return;';
       case ir.exprStmtKind:
         return `(${expr(s[1])});`;
@@ -353,6 +367,11 @@ function declaration(
       if (entry) init.push('const $output = {};');
       const body = decl[4][1].map((s) => stmt(s));
       if (entry) body.push('return $output;');
+      // discard also exits through calls to helper functions.
+      if (decl[5].includes(ir.fragment)) {
+        body.unshift('try {');
+        body.push('} catch ($error) { if ($error !== $.discarded) throw $error; }');
+      }
       return `function ${name(decl)}(${entry ? '$input' : params.join(', ')}) {\n${[...init, ...body].map((s) => '  ' + s.replaceAll('\n', '\n  ')).join('\n')}\n}`;
     }
     case ir.structKind:

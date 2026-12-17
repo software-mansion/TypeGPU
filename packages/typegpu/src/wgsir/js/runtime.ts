@@ -38,7 +38,7 @@ function lanes(fn: (...args: number[]) => number, ...args: Operand[]) {
   const vector = values.find(Array.isArray);
   if (!vector) return fn(...(values as number[]));
   return Array.from(vector, (_, i) =>
-    fn(...values.map((v) => (typeof v === 'number' ? v : v[i]!))),
+    fn(...values.map((v) => (typeof v === 'number' ? v : (v[i] as number)))),
   );
 }
 
@@ -46,8 +46,11 @@ function product(a: Columns | number[], b: Columns | number[], round: (x: number
   const lhs = Array.isArray(a) ? Array.from(a, (x) => [x]) : a.columns;
   const rhs = Array.isArray(b) ? [b] : b.columns;
   return rhs.flatMap((col) =>
-    Array.from(lhs[0]!, (_, row) =>
-      col.reduce((sum, value, k) => round(sum + round(lhs[k]![row]! * value)), 0),
+    Array.from(lhs[0] as number[], (_, row) =>
+      col.reduce(
+        (sum, value, k) => round(sum + round(((lhs[k] as number[])[row] as number) * value)),
+        0,
+      ),
     ),
   );
 }
@@ -82,10 +85,15 @@ function fieldMask(offset: number, count: number) {
   return 2 ** Math.max(0, Math.min(32 - offset, count)) - 1;
 }
 
+const discarded = Symbol('discarded fragment');
+
 // These descriptors have no CPU implementation, or only a scalar one. The printer maps
 // component-wise builtins over lanes before reconstructing the result vector.
 const builtins = {
   ...numeric,
+  discard(): never {
+    throw discarded;
+  },
   ...packing,
   all,
   any,
@@ -93,13 +101,15 @@ const builtins = {
   arrayLength,
   determinant: (m: Columns) => determinant(m.columns),
   transpose: (m: Columns) =>
-    Array.from(m.columns[0]!, (_, row) => m.columns.map((c) => c[row]!)).flat(),
+    Array.from(m.columns[0] as number[], (_, row) => m.columns.map((c) => c[row] as number)).flat(),
   faceForward: (n: number[], i: number[], ref: number[]) =>
-    i.reduce((s, x, k) => s + x * ref[k]!, 0) < 0 ? n : Array.from(n, (x) => -x),
+    i.reduce((s, x, k) => s + x * (ref[k] as number), 0) < 0 ? n : Array.from(n, (x) => -x),
   refract(i: number[], n: number[], eta: number) {
-    const d = i.reduce((s, x, k) => s + x * n[k]!, 0);
+    const d = i.reduce((s, x, k) => s + x * (n[k] as number), 0);
     const k = 1 - eta * eta * (1 - d * d);
-    return Array.from(i, (x, j) => (k < 0 ? 0 : eta * x - (eta * d + Math.sqrt(k)) * n[j]!));
+    return Array.from(i, (x, j) =>
+      k < 0 ? 0 : eta * x - (eta * d + Math.sqrt(k)) * (n[j] as number),
+    );
   },
   frexp: (v: number | number[]) => split(v, true),
   modf: (v: number | number[]) => split(v, false),
@@ -141,6 +151,7 @@ function binding(values: Record<string, unknown>, key: string) {
 /** The only free variables of the printed code are $, $buffers and $overrides. */
 export const jsRuntime = {
   ...vectors,
+  discarded,
   f16,
   f32,
   i32,
@@ -154,7 +165,8 @@ export const jsRuntime = {
   divide: (a: number, b: number) => (b === 0 ? a : Math.trunc(a / b)),
   toSigned: (x: number) => Math.trunc(Math.max(-2147483648, Math.min(2147483647, x))),
   toUnsigned: (x: number) => Math.trunc(Math.max(0, Math.min(4294967295, x))),
-  integerDot: (a: number[], b: number[]) => a.reduce((sum, x, i) => sum + Math.imul(x, b[i]!), 0),
+  integerDot: (a: number[], b: number[]) =>
+    a.reduce((sum, x, i) => sum + Math.imul(x, b[i] as number), 0),
   storage(values: Record<string, unknown>, key: string, value: unknown) {
     const original = values[key];
     if (

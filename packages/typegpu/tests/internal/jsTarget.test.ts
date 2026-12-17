@@ -201,6 +201,23 @@ describe('JavaScript target', () => {
     expect(first).toEqual({ pos: d.vec4f(1), uv: d.vec2f(2) });
   });
 
+  it('zero-initializes a returned output struct without constructor arguments', () => {
+    const f = shader(`
+      struct Output { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
+      @vertex fn main() -> Output { return Output(); }
+    `);
+    expect(f({})).toEqual({ pos: d.vec4f(), uv: d.vec2f() });
+  });
+
+  it('discards a fragment even from a nested function', () => {
+    const f = shader(`
+      fn clip(x: f32) { if x < 0 { discard; } }
+      @fragment fn main(@location(0) x: f32) -> @location(0) vec4f { clip(x); return vec4f(x); }
+    `);
+    expect(f({ x: -1 })).toBeUndefined();
+    expect(f({ x: 1 })).toEqual({ value: d.vec4f(1) });
+  });
+
   it('reads uniforms and updates the caller’s storage', () => {
     const buffers = { scale: 3, values: [1, 2, 3] };
     const { functions } = compileJs(
