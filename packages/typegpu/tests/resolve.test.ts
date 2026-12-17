@@ -1140,7 +1140,10 @@ describe('tgpu.resolve name order', () => {
 
     const P = anon();
     const make = tgpu
-      .fn([d.f32], P)('(item: f32) -> Pair {return Pair(item);}')
+      .fn(
+        [d.f32],
+        P,
+      )('(item: f32) -> Pair {return Pair(item);}')
       .$uses({ Pair: P })
       .$name('make');
     const main = tgpu

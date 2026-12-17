@@ -691,7 +691,10 @@ describe('raw function external boundaries', () => {
     const D = declare('alias T=vec2f;');
     const sample = rawCodeSnippet('D T(3,4).y', d.f32).$uses({ D });
     const getValue = tgpu
-      .fn([Obj], d.f32)('(p:T){return sample+T(p.x).x;}')
+      .fn(
+        [Obj],
+        d.f32,
+      )('(p:T){return sample+T(p.x).x;}')
       .$uses({ sample, T: Obj });
     expect(tgpu.resolve([getValue])).toContain('(p: Obj) -> f32 {return  T(3,4).y+Obj(p.x).x;}');
   });
@@ -699,7 +702,10 @@ describe('raw function external boundaries', () => {
   it.each(['$T', 'Typ$e', '$'])('accepts the struct external %s', (alias) => {
     const Pair = d.struct({ f: d.f32 }).$name('Pair');
     const copy = tgpu
-      .fn([Pair], Pair)(`(p:${alias}){return ${alias}(p.f);}`)
+      .fn(
+        [Pair],
+        Pair,
+      )(`(p:${alias}){return ${alias}(p.f);}`)
       .$uses({ [alias]: Pair });
     expect(tgpu.resolve([copy])).toContain('(p: Pair) -> Pair {return Pair(p.f);}');
   });
@@ -725,7 +731,10 @@ describe('raw function external boundaries', () => {
   it('leaves parameter names, local values and comments alone when binding type aliases', () => {
     const Pair = d.struct({ f: d.f32 }).$name('Pair');
     const read = tgpu
-      .fn([Pair], d.f32)('(S:S){/* S */ let n=S.f;{let S=n;_=S<1;}return n;}')
+      .fn(
+        [Pair],
+        d.f32,
+      )('(S:S){/* S */ let n=S.f;{let S=n;_=S<1;}return n;}')
       .$uses({ S: Pair });
     expect(tgpu.resolve([read])).toContain(
       '(S: Pair) -> f32 {/* S */ let n=S.f;{let S=n;_=S<1;}return n;}',

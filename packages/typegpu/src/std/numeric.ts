@@ -1,5 +1,9 @@
 import { infix, lowerPow, variadicBuiltin } from '../tgsl/stdLowering.ts';
-import { unaryIdentitySignature, unifyRestrictedSignature, unsupportedTypes } from './signatures.ts';
+import {
+  unaryIdentitySignature,
+  unifyRestrictedSignature,
+  unsupportedTypes,
+} from './signatures.ts';
 import type { AnyFn } from '../core/function/fnTypes.ts';
 import { builtin, dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
 import * as ir from '../wgsir/index.ts';
@@ -948,11 +952,10 @@ function cpuIntdiv(lhs: number, rhs: number): number {
 export const intdiv = /* @__PURE__ */ dualImpl({
   name: 'intdiv',
   arity: 2,
-  signature: /* @__PURE__ */ unifyRestrictedSignature([ir.i32, ir.u32], [
-    ir.i32,
-    ir.u32,
-    ir.abstractInt,
-  ]),
+  signature: /* @__PURE__ */ unifyRestrictedSignature(
+    [ir.i32, ir.u32],
+    [ir.i32, ir.u32, ir.abstractInt],
+  ),
   normalImpl: cpuIntdiv,
   codegenImpl: /* @__PURE__ */ infix('/'),
   sideEffects: false,

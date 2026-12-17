@@ -821,10 +821,7 @@ export interface TgpuRoot extends Unwrapper, WithBinding {
 
   '~unstable': Pick<
     ExperimentalTgpuRoot,
-    | 'createCommandEncoder'
-    | 'createRenderBundleEncoder'
-    | 'nameRegistrySetting'
-    | 'target'
+    'createCommandEncoder' | 'createRenderBundleEncoder' | 'nameRegistrySetting' | 'target'
   >;
 }
 

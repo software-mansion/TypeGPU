@@ -34,9 +34,9 @@ describe('raw source boundaries', () => {
 
   it('binds compact return aliases and counts omitted types', () => {
     const T = d.struct({ x: d.u32 }).$name('Real');
-    expect(tgpu.resolve([tgpu.fn([], T)('()->Pair{return Pair(1);}').$uses({ Pair: T })])).toContain(
-      '-> Real {return Real(1);}',
-    );
+    expect(
+      tgpu.resolve([tgpu.fn([], T)('()->Pair{return Pair(1);}').$uses({ Pair: T })]),
+    ).toContain('-> Real {return Real(1);}');
     expect(tgpu.resolve([tgpu.fn([T, d.f32])('(a,b:f32){}')])).toContain('(a: Real, b: f32)');
   });
 
