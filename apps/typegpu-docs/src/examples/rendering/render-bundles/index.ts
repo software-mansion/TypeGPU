@@ -130,9 +130,9 @@ function recordDraws(target: TgpuRenderCommands) {
 
   // Imperative API: set state directly on the target.
   target.setPipeline(pipeline);
-  target.setBindGroup(cameraBindGroup);
-  target.setBindGroup(cubeBindGroup);
-  target.setBindGroup(terrainBindGroup);
+  target.setBindGroup(cameraLayout, cameraBindGroup);
+  target.setBindGroup(cubeLayout, cubeBindGroup);
+  target.setBindGroup(terrainLayout, terrainBindGroup);
   target.setVertexBuffer(vertexLayout, vertexBuffer);
 
   for (let i = 0; i < cubeCount; i++) {

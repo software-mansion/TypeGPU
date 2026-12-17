@@ -15,6 +15,7 @@ import {
   isBindGroupLayout,
   type TgpuBindGroup,
   type TgpuBindGroupLayout,
+  type TgpuLayoutEntry,
 } from '../../tgpuBindGroupLayout.ts';
 import {
   INTERNAL_adoptCommandEncoder,
@@ -99,7 +100,10 @@ export interface TgpuComputePipeline extends TgpuNamable, SelfResolvable, Timeab
   readonly [$soul]: TgpuComputePipelineSoul;
   readonly resourceType: 'compute-pipeline';
 
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
+  with<Entries extends Record<string, TgpuLayoutEntry | null>>(
+    bindGroupLayout: TgpuBindGroupLayout<Entries>,
+    bindGroup: TgpuBindGroup<Entries> | GPUBindGroup,
+  ): this;
   with(bindGroup: TgpuBindGroup): this;
   /**
    * Provides a value for the given immediate variable, applied on dispatch
@@ -272,7 +276,7 @@ class TgpuComputePipelineImpl implements TgpuComputePipeline {
     return new TgpuComputePipelineImpl(core, { ...priors, ...patch }) as this;
   }
 
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
+  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: TgpuBindGroup | GPUBindGroup): this;
   with(bindGroup: TgpuBindGroup): this;
   with<T extends AnyWgslData>(
     immediate: TgpuImmediateVar<T>,
@@ -331,7 +335,7 @@ class TgpuComputePipelineImpl implements TgpuComputePipeline {
     if (isBindGroup(first) || isBindGroupLayout(first)) {
       const [layout, group] = isBindGroup(first)
         ? [first.layout, first]
-        : [first, resource as GPUBindGroup];
+        : [first, resource as TgpuBindGroup | GPUBindGroup];
 
       return this.#withPriors({
         bindGroupLayoutMap: new Map([

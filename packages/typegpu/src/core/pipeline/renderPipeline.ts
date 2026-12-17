@@ -31,6 +31,7 @@ import {
   isBindGroupLayout,
   type TgpuBindGroup,
   type TgpuBindGroupLayout,
+  type TgpuLayoutEntry,
 } from '../../tgpuBindGroupLayout.ts';
 import type { LogResources } from '../../tgsl/consoleLog/types.ts';
 import type { ResolutionCtx, SelfResolvable } from '../../types.ts';
@@ -184,7 +185,10 @@ export interface TgpuRenderPipeline<in Targets = never>
     vertexLayout: TgpuVertexLayout<TData>,
     buffer: (TgpuBuffer<TData> & VertexFlag) | GPUBuffer,
   ): this;
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
+  with<Entries extends Record<string, TgpuLayoutEntry | null>>(
+    bindGroupLayout: TgpuBindGroupLayout<Entries>,
+    bindGroup: TgpuBindGroup<Entries> | GPUBindGroup,
+  ): this;
   with(bindGroup: TgpuBindGroup): this;
   /**
    * Provides a value for the given immediate variable, applied on draw like
@@ -512,7 +516,7 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
     vertexLayout: TgpuVertexLayout<TData>,
     buffer: TgpuBuffer<TData> & VertexFlag,
   ): this;
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
+  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: TgpuBindGroup | GPUBindGroup): this;
   with(bindGroup: TgpuBindGroup): this;
   with<TData extends WgslArray | Disarray>(
     vertexLayout: TgpuVertexLayout<TData>,
@@ -569,7 +573,7 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
     if (isBindGroup(first) || isBindGroupLayout(first)) {
       const [layout, group] = isBindGroup(first)
         ? [first.layout, first]
-        : [first, resource as GPUBindGroup];
+        : [first, resource as TgpuBindGroup | GPUBindGroup];
 
       return this.#withPriors({
         bindGroupLayoutMap: new Map([

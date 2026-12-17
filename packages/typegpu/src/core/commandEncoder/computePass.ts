@@ -63,13 +63,11 @@ export interface TgpuComputePass extends TgpuNamable {
 
   /** Associates a bind group with the layout it was created from */
   setBindGroup(bindGroup: TgpuBindGroup): void;
-  /** @deprecated Call `pass.setBindGroup(bindGroup)` instead. */
+  /** Associates a bind group with the given layout */
   setBindGroup<Entries extends Record<string, TgpuLayoutEntry | null>>(
     bindGroupLayout: TgpuBindGroupLayout<Entries>,
-    bindGroup: TgpuBindGroup<Entries>,
+    bindGroup: TgpuBindGroup<Entries> | GPUBindGroup,
   ): void;
-  /** Associates a raw WebGPU bind group with the given layout */
-  setBindGroup(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): void;
 
   /**
    * Provides a value for the given immediate variable, used by subsequent dispatches.

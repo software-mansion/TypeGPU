@@ -288,7 +288,7 @@ function render() {
   });
   shadowPass.setPipeline(shadowPipeline);
   for (const geometry of Object.values(geometries)) {
-    shadowPass.setBindGroup(geometry.instanceInfo);
+    shadowPass.setBindGroup(bindGroupLayout, geometry.instanceInfo);
     shadowPass.setVertexBuffer(vertexLayout, geometry.vertexBuffer);
     shadowPass.setIndexBuffer(geometry.indexBuffer, 'uint16');
     shadowPass.drawIndexed(geometry.indexCount);
@@ -305,10 +305,10 @@ function render() {
     depthStencilAttachment: { view: canvasTextures.depth },
   });
   mainPass.setPipeline(pipeline);
-  mainPass.setBindGroup(shadowTextures.shadowBindGroup);
+  mainPass.setBindGroup(shadowSampleLayout, shadowTextures.shadowBindGroup);
 
   for (const geometry of Object.values(geometries)) {
-    mainPass.setBindGroup(geometry.instanceInfo);
+    mainPass.setBindGroup(bindGroupLayout, geometry.instanceInfo);
     mainPass.setVertexBuffer(vertexLayout, geometry.vertexBuffer);
     mainPass.setIndexBuffer(geometry.indexBuffer, 'uint16');
 

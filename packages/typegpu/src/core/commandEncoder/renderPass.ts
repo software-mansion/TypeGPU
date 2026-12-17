@@ -91,13 +91,11 @@ export interface TgpuRenderCommands {
 
   /** Associates a bind group with the layout it was created from */
   setBindGroup(bindGroup: TgpuBindGroup): void;
-  /** @deprecated Call `pass.setBindGroup(bindGroup)` instead. */
+  /** Associates a bind group with the given layout */
   setBindGroup<Entries extends Record<string, TgpuLayoutEntry | null>>(
     bindGroupLayout: TgpuBindGroupLayout<Entries>,
-    bindGroup: TgpuBindGroup<Entries>,
+    bindGroup: TgpuBindGroup<Entries> | GPUBindGroup,
   ): void;
-  /** Associates a raw WebGPU bind group with the given layout */
-  setBindGroup(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): void;
 
   /** Binds a vertex buffer to the given vertex layout */
   setVertexBuffer<TData extends WgslArray | Disarray>(
