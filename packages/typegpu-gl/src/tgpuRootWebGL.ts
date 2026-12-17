@@ -22,10 +22,18 @@ import {
   type TgpuVertexFn,
   type TextureProps,
 } from 'typegpu';
-import { getName, makeDereferenceable, makeResolvable, setName, snip } from 'typegpu/~internal';
+import {
+  getName,
+  makeDereferenceable,
+  makeResolvable,
+  resourceNode,
+  setName,
+  wgsir as ir,
+} from 'typegpu/~internal';
 
 import { WebGLFallbackUnsupportedError } from './errors.ts';
-import { GlslGenerator, CrossShaderStageState, getCrossShaderStageState } from './glslGenerator.ts';
+import { flipOf, glslProgramTarget, type GlslProgram } from './glsl/target.ts';
+import { declare, resourceOf } from './resources.ts';
 import {
   WebGLSamplerImpl,
   WebGLTextureImpl,
@@ -168,7 +176,7 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
   constructor(
     gl: WebGL2RenderingContext,
     program: WebGLProgram,
-    crossShaderStageState: CrossShaderStageState,
+    glsl: GlslProgram,
     offscreen: OffscreenCanvas,
     vao: WebGLVertexArrayObject,
   ) {
@@ -177,46 +185,38 @@ class TgpuWebGLRenderPipelineImpl implements TgpuWebGLRenderPipeline {
     this.#offscreen = offscreen;
     this.#vao = vao;
 
-    // Discover bindings from shader references, without retaining a root-wide uniform history.
+    // Discover bindings from the declarations of the program, without retaining a root-wide history
     const bindings: UniformBinding[] = [];
-    for (const [uniform, name] of crossShaderStageState.globalIdentifierMap) {
-      if (!(uniform instanceof WebGLUniformImpl)) continue;
-
-      const location = gl.getUniformLocation(program, name);
-      if (location === null) {
-        continue; // Not used in the shader
+    const samplers: WebGLSamplerImpl[] = [];
+    for (const node of glsl.names.keys()) {
+      const resource = resourceOf(node);
+      if (resource instanceof WebGLSamplerImpl) samplers.push(resource);
+    }
+    this.#textureBindings = [];
+    for (const [node, name] of glsl.names) {
+      const resource = resourceOf(node);
+      if (resource instanceof WebGLUniformImpl) {
+        const location = gl.getUniformLocation(program, name);
+        if (location === null) {
+          continue; // Not used in the shader
+        }
+        bindings.push({ uniform: resource, location, setter: uniformSetterFor(resource.dataType) });
+      } else if (resource instanceof WebGLTextureView) {
+        const location = gl.getUniformLocation(program, name);
+        if (location === null) continue;
+        const pairedNode = glsl.pairs.get(node as ir.GlobalVarDecl);
+        const paired = pairedNode?.[0] === ir.globalVarKind ? resourceOf(pairedNode) : undefined;
+        const sampler = paired instanceof WebGLSamplerImpl ? paired : samplers[0];
+        const flipName = glsl.names.get(flipOf(node as ir.GlobalVarDecl));
+        this.#textureBindings.push({
+          view: resource,
+          sampler,
+          location,
+          flipLocation: flipName ? gl.getUniformLocation(program, flipName) : null,
+        });
       }
-
-      bindings.push({
-        uniform,
-        location,
-        setter: uniformSetterFor(uniform.dataType),
-      });
     }
     this.#uniformBindings = bindings;
-
-    const resourcesByName = new Map(
-      [...crossShaderStageState.globalIdentifierMap].map(([resource, name]) => [name, resource]),
-    );
-    const samplers = [...crossShaderStageState.globalIdentifierMap.keys()].filter(
-      (resource): resource is WebGLSamplerImpl => resource instanceof WebGLSamplerImpl,
-    );
-    this.#textureBindings = [];
-    for (const [resource, name] of crossShaderStageState.globalIdentifierMap) {
-      if (!(resource instanceof WebGLTextureView)) continue;
-      const location = gl.getUniformLocation(program, name);
-      if (location === null) continue;
-      const samplerName = crossShaderStageState.textureSamplerPairs.get(name);
-      const pairedSampler = samplerName ? resourcesByName.get(samplerName) : undefined;
-      const sampler = pairedSampler instanceof WebGLSamplerImpl ? pairedSampler : samplers[0];
-      const flipName = crossShaderStageState.textureFlipIdentifiers.get(name);
-      this.#textureBindings.push({
-        view: resource,
-        sampler,
-        location,
-        flipLocation: flipName ? gl.getUniformLocation(program, flipName) : null,
-      });
-    }
   }
 
   withColorAttachment(attachment: WebGLColorAttachment): this {
@@ -308,20 +308,7 @@ class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TDat
     makeDereferenceable(
       makeResolvable(WebGLUniformImpl.prototype, {
         resolve(ctx) {
-          const crossShaderStageState = getCrossShaderStageState(ctx);
-
-          let id = crossShaderStageState.globalIdentifierMap.get(this);
-          if (!id) {
-            id = ctx.makeUniqueIdentifier(getName(this), 'global');
-            crossShaderStageState.globalIdentifierMap.set(this, id);
-          }
-
-          return ctx.gen.declareGlobalVar({
-            id,
-            dataType: this.dataType,
-            init: undefined,
-            scope: 'uniform',
-          });
+          return declare(ctx, this, this.dataType, 'uniform');
         },
         asString() {
           return `uniform:${getName(this) ?? '<unnamed>'}`;
@@ -336,8 +323,8 @@ class WebGLUniformImpl<TData extends d.AnyWgslData> implements WebGLUniform<TDat
           },
         },
         codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(trackingProxy, this.dataType, 'uniform', /* possibleSideEffects */ false);
+          getBaseSnippet() {
+            return resourceNode(this);
           },
         },
       },
@@ -519,20 +506,14 @@ export class TgpuRootWebGL {
     // oxlint-disable-next-line typescript/no-explicit-any
     const fakePipeline = fakeRoot.createRenderPipeline(descriptor as any);
 
-    const crossShaderStageState = new CrossShaderStageState();
-
-    const vertexCode = tgpu.resolve([fakePipeline], {
-      unstable_shaderGenerator: new GlslGenerator('vertex', crossShaderStageState),
-    });
-
-    const fragmentCode = tgpu.resolve([fakePipeline], {
-      unstable_shaderGenerator: new GlslGenerator('fragment', crossShaderStageState),
-    });
+    const target = glslProgramTarget();
+    tgpu.resolve([fakePipeline], { unstable_target: target });
+    const glsl = target.program;
 
     if (
       !this.#hasFirstProvokingVertex &&
       !this.#warnedAboutProvokingVertex &&
-      [...crossShaderStageState.varyingQualifiers.values()].includes('flat ')
+      glsl.hasFlatVaryings
     ) {
       this.#warnedAboutProvokingVertex = true;
       console.warn(
@@ -540,8 +521,8 @@ export class TgpuRootWebGL {
       );
     }
 
-    const vertexGlsl = GLSL_HEADER + vertexCode;
-    const fragmentGlsl = GLSL_HEADER + fragmentCode;
+    const vertexGlsl = GLSL_HEADER + glsl.vertex;
+    const fragmentGlsl = GLSL_HEADER + glsl.fragment;
 
     const key = vertexGlsl + '\0' + fragmentGlsl;
     let program = this.#programCache.get(key);
@@ -550,13 +531,7 @@ export class TgpuRootWebGL {
       this.#programCache.set(key, program);
     }
 
-    return new TgpuWebGLRenderPipelineImpl(
-      this.#gl,
-      program,
-      crossShaderStageState,
-      this.#offscreen,
-      this.#vao,
-    );
+    return new TgpuWebGLRenderPipelineImpl(this.#gl, program, glsl, this.#offscreen, this.#vao);
   }
 
   with(_slot: unknown, _value: unknown): this {

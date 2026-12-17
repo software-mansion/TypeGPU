@@ -23,7 +23,7 @@ import type { Generator } from './generator.ts';
 import { isBox, type Value } from './value.ts';
 import { callShellless } from './functions.ts';
 import { constructKnown } from './construct.ts';
-import { arrayLiteral } from './expressions.ts';
+import { arrayLiteral, isArrayExpression } from './expressions.ts';
 import { isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
 
 // Work package `gen-expr`: calls of every kind of callee. Std functions, operators, schemas
@@ -78,7 +78,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
     ctx.expectedType = argType;
     try {
       const value =
-        isWgslArray(callee) && typeof arg !== 'boolean' && arg[0] === NODE.arrayExpr
+        isWgslArray(callee) && isArrayExpression(arg)
           ? arrayLiteral(g, arg, true)
           : g.expression(arg);
       if (typing.isPtr(argType) && !isBox(value) && !typing.isPtr(value[1])) {

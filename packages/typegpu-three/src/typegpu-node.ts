@@ -1,4 +1,3 @@
-import type NodeFunction from 'three/src/nodes/core/NodeFunction.js';
 import type NodeVarying from 'three/src/nodes/core/NodeVarying.js';
 import type VaryingNode from 'three/src/nodes/core/VaryingNode.js';
 import * as THREE from 'three/webgpu';
@@ -13,6 +12,7 @@ import {
   type TgpuLinker,
   type TgpuVar,
 } from 'typegpu';
+import { recordDirectives, recordReturnsVoid } from 'typegpu/~internal';
 import { glLinkOptions } from '@typegpu/gl';
 
 type ShaderStage = 'vertex' | 'fragment' | 'compute' | null;
@@ -24,7 +24,7 @@ interface TgpuFnNodeData extends THREE.NodeData {
   custom?: {
     description: LinkDescription;
     entry: DeclarationRecord;
-    nodeFunction: NodeFunction;
+    nodeType: string;
     dependencies: TSLAccessor<d.AnyWgslData, THREE.Node>[];
   };
   tgpuAnalyzed?: boolean;
@@ -81,12 +81,17 @@ class StageCatalogue {
     this.analysis = unstable_linker(options());
   }
 
-  include(record: DeclarationRecord): THREE.Node {
+  include(record: DeclarationRecord, builder: THREE.NodeBuilder): THREE.Node {
     let node = this.#includes.get(record);
     if (!node) {
+      if (!isWebGL(builder)) {
+        for (const directive of recordDirectives(this.linker, record)) {
+          installDirective(builder as WGSLBuilder, directive);
+        }
+      }
       node = TSL.code(
         record.code,
-        record.deps.map((dep) => this.include(dep)),
+        record.deps.map((dep) => this.include(dep, builder)),
       );
       this.#includes.set(record, node);
     }
@@ -115,6 +120,46 @@ class StageCatalogue {
     }
     return bridges;
   }
+}
+
+// Three only exposes enableDirective. Its getDirectives is the insertion point
+// before structs and uniforms, where requires and diagnostic must also go.
+interface WGSLBuilder extends THREE.NodeBuilder {
+  enableDirective(extension: string): void;
+  getDirectives(stage: ShaderStage): string;
+}
+
+const extraDirectives = new WeakMap<WGSLBuilder, Map<ShaderStage, Map<string, string>>>();
+
+function installDirective(
+  builder: WGSLBuilder,
+  { extension, key, rule }: ReturnType<typeof recordDirectives>[number],
+) {
+  if (extension) {
+    builder.enableDirective(extension);
+    return;
+  }
+  let stages = extraDirectives.get(builder);
+  if (!stages) {
+    stages = new Map();
+    extraDirectives.set(builder, stages);
+    const byStage = stages;
+    const original = builder.getDirectives.bind(builder);
+    builder.getDirectives = (stage) => {
+      const extra = byStage.get(stage);
+      const enables = original(stage);
+      return extra ? [enables, ...extra.values()].filter(Boolean).join('\n') : enables;
+    };
+  }
+  let directives = stages.get(builder.shaderStage);
+  if (!directives) {
+    directives = new Map();
+    stages.set(builder.shaderStage, directives);
+  }
+  if (rule && directives.has(rule) && directives.get(rule) !== key) {
+    throw new Error(`Conflicting severities for diagnostic rule '${rule}' in one shader stage.`);
+  }
+  directives.set(rule ?? key, key);
 }
 
 const catalogues = new WeakMap<THREE.NodeBuilder, Map<ShaderStage, StageCatalogue>>();
@@ -216,20 +261,6 @@ function withGeneratingFnNodeCtx<T>(ctx: TgpuFnNodeContext, callback: () => T): 
   }
 }
 
-function forceExplicitVoidReturn(codeIn: string) {
-  if (codeIn.includes('->')) {
-    // Has return type, so we don't need to force it
-    return codeIn;
-  }
-
-  const closingParen = codeIn.indexOf(')');
-  if (closingParen === -1) {
-    throw new Error('Invalid code: missing closing parenthesis');
-  }
-
-  return codeIn.substring(0, closingParen + 1) + '-> void' + codeIn.substring(closingParen + 1);
-}
-
 function isWebGL(builder: THREE.NodeBuilder): boolean {
   const backend = builder.renderer?.backend;
   return (backend as { isWebGLBackend?: boolean } | undefined)?.isWebGLBackend === true;
@@ -252,7 +283,7 @@ class TgpuFnNode<T> extends THREE.Node {
   }
 
   getNodeType(builder: THREE.NodeBuilder) {
-    return this.#describe(builder).nodeFunction.type;
+    return this.#describe(builder).nodeType;
   }
 
   #describe(builder: THREE.NodeBuilder) {
@@ -270,15 +301,11 @@ class TgpuFnNode<T> extends THREE.Node {
       if (!entry) {
         throw new Error('[@typegpu/three] Internal error, the function has no declaration.');
       }
-      const code = entry.code;
 
       nodeData.custom = {
         description,
         entry,
-        nodeFunction: builder.parser.parseFunction(
-          // TODO: Upstream a fix to Three.js that accepts functions with no return type
-          isWebGL(builder) ? code : forceExplicitVoidReturn(code),
-        ),
+        nodeType: recordReturnsVoid(entry) ? 'void' : builder.parser.parseFunction(entry.code).type,
         dependencies: ctx.dependencies,
       };
     }
@@ -314,7 +341,7 @@ class TgpuFnNode<T> extends THREE.Node {
     builder: THREE.NodeBuilder,
     output: string | null | undefined,
   ): string | null | undefined {
-    const { description, entry, dependencies, nodeFunction } = this.#describe(builder);
+    const { description, entry, dependencies, nodeType } = this.#describe(builder);
     const catalogue = catalogueOf(builder);
     // Bridge variables are found in the declarations the function needs, so a helper that was
     // generated for another node (and reused) still gets its values assigned
@@ -323,17 +350,8 @@ class TgpuFnNode<T> extends THREE.Node {
     for (const dep of new Set([...dependencies, ...bridges.map(([, accessor]) => accessor)])) {
       TSLAccessor.buildAccessorNode(dep, builder);
     }
-    if (!isWebGL(builder)) {
-      // The linker's own, and the ones that raw code spells out (`enable f16;` in a declare)
-      for (const [, extensions] of catalogue.linker.header.matchAll(/^enable\s+([^;]+);/gm)) {
-        for (const extension of (extensions as string).split(',')) {
-          // @ts-expect-error -- @types/three does not declare enableDirective
-          builder.enableDirective(extension.trim());
-        }
-      }
-    }
     for (const root of description.roots) {
-      catalogue.include(root).build(builder);
+      catalogue.include(root, builder).build(builder);
     }
 
     for (const [variable, accessor] of bridges) {
@@ -346,7 +364,7 @@ class TgpuFnNode<T> extends THREE.Node {
     if (output === 'property') {
       return name;
     }
-    if (nodeFunction.type === 'void') {
+    if (nodeType === 'void') {
       // A call of a void function is a statement. Like Three's own void expressions, it goes
       // into the flow, or nothing calls it (a stack, for one, drops the snippet of its nodes).
       // @ts-expect-error: it's there

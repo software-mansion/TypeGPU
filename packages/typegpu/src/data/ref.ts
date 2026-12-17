@@ -75,8 +75,7 @@ export const _ref = (() => {
     }
 
     // A copy needs its own storage. Taking the source's address would alias it.
-    const copied = arg !== undefined && isBox(arg) && arg.value instanceof Copy;
-    // A local whose address is taken has to be a `var`
+    const copied = arg && isBox(arg) && arg.value instanceof Copy;
     if (!copied) ctx.fn?.markWritten(value);
     const origin = copied ? 'runtime' : originOf(ctx.fn, value);
     if (origin === 'argument') {
@@ -197,6 +196,7 @@ function isReference(node: ir.ExprNode): boolean {
   }
 }
 
+/** Whether `node` names a constant (`const`, a module-scope constant) or a part of one */
 /** Whether `node` is (a part of) an immutable declaration, a global or a local one */
 function constantRoot(node: ir.ExprNode): 'global' | 'local' | undefined {
   switch (node[0]) {

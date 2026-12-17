@@ -491,7 +491,7 @@ export function member(g: Generator, node: tinyest.MemberAccess): Value {
 export function index(g: Generator, node: tinyest.IndexAccess): Value {
   let target: Value;
   let property: Value;
-  if (typeof node[1] !== 'boolean' && node[1][0] === NODE.arrayExpr) {
+  if (isArrayExpression(node[1])) {
     // `[a, b][i]` with `i` known is the element itself: JavaScript never builds the array, so
     // references may be picked (`[x, y][0]` is `x`). The array is built after all when dropping
     // the other elements would drop side effects.
@@ -543,6 +543,10 @@ function isNonEphemeralReference(ctx: ResolutionCtx, node: ir.ExprNode): boolean
   }
   const origin = originOf(ctx.fn, node);
   return origin !== 'runtime' && origin !== 'constant';
+}
+
+export function isArrayExpression(node: tinyest.Expression): node is tinyest.ArrayExpression {
+  return Array.isArray(node) && node[0] === NODE.arrayExpr;
 }
 
 /**

@@ -38,7 +38,7 @@ describe('camera thresholding example', () => {
 
       @group(0) @binding(1) var sampler_1: sampler;
 
-      const rgbToYcbcrMatrix: mat3x3f = mat3x3f(0.29899999499320984, 0.5870000123977661, 0.11400000005960464, -0.16873599588871002, -0.3312639892101288, 0.5, 0.5, -0.41868799924850464, -0.08131200075149536);
+      const rgbToYcbcrMatrix = mat3x3f(0.29899999499320984, 0.5870000123977661, 0.11400000005960464, -0.16873599588871002, -0.3312639892101288, 0.5, 0.5, -0.41868799924850464, -0.08131200075149536);
 
       @group(0) @binding(2) var<uniform> colorUniform: vec3f;
 
@@ -48,15 +48,15 @@ describe('camera thresholding example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn mainFrag(_arg_0: mainFrag_Input) -> @location(0) vec4f {
-        let uv2 = ((uvTransformUniform * (_arg_0.uv - 0.5f)) + 0.5f);
+      @fragment fn mainFrag(input: mainFrag_Input) -> @location(0) vec4f {
+        let uv2 = uvTransformUniform * (input.uv - 0.5f) + 0.5f;
         var col = textureSampleBaseClampToEdge(inputTexture, sampler_1, uv2);
-        let ycbcr = (col.rgb * rgbToYcbcrMatrix);
-        let colycbcr = (colorUniform * rgbToYcbcrMatrix);
-        let crDiff = abs((ycbcr.y - colycbcr.y));
-        let cbDiff = abs((ycbcr.z - colycbcr.z));
+        let ycbcr = col.rgb * rgbToYcbcrMatrix;
+        let colycbcr = colorUniform * rgbToYcbcrMatrix;
+        let crDiff = abs(ycbcr.y - colycbcr.y);
+        let cbDiff = abs(ycbcr.z - colycbcr.z);
         let distance_1 = length(vec2f(crDiff, cbDiff));
-        if ((distance_1 < pow(thresholdBuffer, 2f))) {
+        if (distance_1 < pow(thresholdBuffer, 2f)) {
           col = vec4f();
         }
         return col;

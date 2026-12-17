@@ -24,18 +24,18 @@ describe('prefix scan', () => {
     const { workgroupMemory, tile, scanLayout, applySumsLayout } = makeScanSchemas(d.i32);
     expect(tgpu.resolve([workgroupMemory, tile, scanLayout, applySumsLayout]))
       .toMatchInlineSnapshot(`
-      "var<workgroup> workgroupMemory: array<i32, 256>;
+        "@group(0) @binding(0) var<storage, read_write> input: array<i32>;
 
-      var<workgroup> tile: array<i32, 2112>;
+        @group(1) @binding(0) var<storage, read_write> input_1: array<i32>;
 
-      @group(0) @binding(0) var<storage, read_write> input: array<i32>;
+        @group(0) @binding(1) var<storage, read_write> sums: array<i32>;
 
-      @group(0) @binding(1) var<storage, read_write> sums: array<i32>;
+        @group(1) @binding(1) var<storage, read> sums_1: array<i32>;
 
-      @group(1) @binding(0) var<storage, read_write> input_1: array<i32>;
+        var<workgroup> tile: array<i32, 2112>;
 
-      @group(1) @binding(1) var<storage, read> sums_1: array<i32>;"
-    `);
+        var<workgroup> workgroupMemory: array<i32, 256>;"
+      `);
   });
 
   it('shares pipelines between plans with the same operation', ({ root, device }) => {

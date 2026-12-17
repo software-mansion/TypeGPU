@@ -39,17 +39,17 @@ describe('function visualizer example', () => {
 
       @group(1) @binding(0) var<storage, read_write> lineVertices: array<vec2f>;
 
-      fn computePointsFn(x: u32, _arg_1: u32, _arg_2: u32) {
-        let properties = (&propertiesUniform);
+      fn computePointsFn(x: u32, item: u32, item_1: u32) {
+        let properties = &propertiesUniform;
         let start = ((*properties).transformation * vec4f(-1, 0, 0, 1)).x;
         let end = ((*properties).transformation * vec4f(1, 0, 0, 1)).x;
-        let pointX = (start + (((end - start) / (f32((*properties).interpolationPoints) - 1f)) * f32(x)));
+        let pointX = start + (end - start) / (f32((*properties).interpolationPoints) - 1f) * f32(x);
         let pointY = interpolatedFunction(pointX);
-        let result = ((*properties).inverseTransformation * vec4f(pointX, pointY, 0f, 1f));
+        let result = (*properties).inverseTransformation * vec4f(pointX, pointY, 0f, 1f);
         lineVertices[x] = result.xy;
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -73,17 +73,17 @@ describe('function visualizer example', () => {
 
       @group(1) @binding(0) var<storage, read_write> lineVertices: array<vec2f>;
 
-      fn computePointsFn(x: u32, _arg_1: u32, _arg_2: u32) {
-        let properties = (&propertiesUniform);
+      fn computePointsFn(x: u32, item: u32, item_1: u32) {
+        let properties = &propertiesUniform;
         let start = ((*properties).transformation * vec4f(-1, 0, 0, 1)).x;
         let end = ((*properties).transformation * vec4f(1, 0, 0, 1)).x;
-        let pointX = (start + (((end - start) / (f32((*properties).interpolationPoints) - 1f)) * f32(x)));
+        let pointX = start + (end - start) / (f32((*properties).interpolationPoints) - 1f) * f32(x);
         let pointY = interpolatedFunction(pointX);
-        let result = ((*properties).inverseTransformation * vec4f(pointX, pointY, 0f, 1f));
+        let result = (*properties).inverseTransformation * vec4f(pointX, pointY, 0f, 1f);
         lineVertices[x] = result.xy;
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -107,21 +107,25 @@ describe('function visualizer example', () => {
 
       @group(1) @binding(0) var<storage, read_write> lineVertices: array<vec2f>;
 
-      fn computePointsFn(x: u32, _arg_1: u32, _arg_2: u32) {
-        let properties = (&propertiesUniform);
+      fn computePointsFn(x: u32, item: u32, item_1: u32) {
+        let properties = &propertiesUniform;
         let start = ((*properties).transformation * vec4f(-1, 0, 0, 1)).x;
         let end = ((*properties).transformation * vec4f(1, 0, 0, 1)).x;
-        let pointX = (start + (((end - start) / (f32((*properties).interpolationPoints) - 1f)) * f32(x)));
+        let pointX = start + (end - start) / (f32((*properties).interpolationPoints) - 1f) * f32(x);
         let pointY = interpolatedFunction(pointX);
-        let result = ((*properties).inverseTransformation * vec4f(pointX, pointY, 0f, 1f));
+        let result = (*properties).inverseTransformation * vec4f(pointX, pointY, 0f, 1f);
         lineVertices[x] = result.xy;
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
         computePointsFn(id.x, id.y, id.z);
+      }
+
+      @fragment fn backgroundFragment() -> @location(0) vec4f {
+        return vec4f(0.8999999761581421, 0.8999999761581421, 0.8999999761581421, 1);
       }
 
       struct Properties {
@@ -138,17 +142,19 @@ describe('function visualizer example', () => {
       }
 
       @vertex fn backgroundVertex(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> backgroundVertex_Output {
-        let properties = (&propertiesUniform);
-        let leftBot = ((*properties).transformation * vec4f(-1, -1, 0, 1));
-        let rightTop = ((*properties).transformation * vec4f(1, 1, 0, 1));
-        let aspectRatio = ((rightTop.x - leftBot.x) / (rightTop.y - leftBot.y));
+        let properties = &propertiesUniform;
+        let leftBot = (*properties).transformation * vec4f(-1, -1, 0, 1);
+        let rightTop = (*properties).transformation * vec4f(1, 1, 0, 1);
+        let aspectRatio = (rightTop.x - leftBot.x) / (rightTop.y - leftBot.y);
         let transformedPoints = array<vec2f, 4>(vec2f(leftBot.x, 0f), vec2f(rightTop.x, 0f), vec2f(0f, leftBot.y), vec2f(0f, rightTop.y));
-        let currentPoint = ((*properties).inverseTransformation * vec4f(transformedPoints[((2u * iid) + u32((f32(vid) / 2f)))].xy, 0f, 1f));
-        return backgroundVertex_Output(vec4f((currentPoint.x + (((f32(iid) * select(-1f, 1f, ((vid % 2u) == 0u))) * 5e-3f) / aspectRatio)), (currentPoint.y + ((f32((1u - iid)) * select(-1f, 1f, ((vid % 2u) == 0u))) * 5e-3f)), currentPoint.zw));
+        let currentPoint = (*properties).inverseTransformation * vec4f(transformedPoints[2u * iid + u32(f32(vid) / 2f)].xy, 0f, 1f);
+        return backgroundVertex_Output(vec4f(currentPoint.x + f32(iid) * select(-1f, 1f, vid % 2u == 0u) * 5e-3f / aspectRatio, currentPoint.y + f32(1u - iid) * select(-1f, 1f, vid % 2u == 0u) * 5e-3f, currentPoint.zw));
       }
 
-      @fragment fn backgroundFragment() -> @location(0) vec4f {
-        return vec4f(0.8999999761581421, 0.8999999761581421, 0.8999999761581421, 1);
+      @group(1) @binding(1) var<uniform> color: vec4f;
+
+      @fragment fn fragment() -> @location(0) vec4f {
+        return color;
       }
 
       struct Properties {
@@ -160,25 +166,25 @@ describe('function visualizer example', () => {
 
       @group(0) @binding(0) var<uniform> propertiesUniform: Properties;
 
-      @group(1) @binding(0) var<storage, read> lineVertices_1: array<vec2f>;
+      @group(1) @binding(0) var<storage, read> lineVertices: array<vec2f>;
 
       fn orthonormalForLine(p1: vec2f, p2: vec2f) -> vec2f {
-        let line = (p2 - p1);
-        let ortho = vec2f(-(line.y), line.x);
+        let line = p2 - p1;
+        let ortho = vec2f(-line.y, line.x);
         return normalize(ortho);
       }
 
       fn orthonormalForVertex(index: f32) -> vec2f {
-        if (((index == 0f) || (index == 255f))) {
+        if (index == 0f || index == 255f) {
           return vec2f(0, 1);
         }
-        let lineVertices = (&lineVertices_1);
-        let previous = (&(*lineVertices)[u32((index - 1f))]);
-        let current = (&(*lineVertices)[u32(index)]);
-        let next = (&(*lineVertices)[u32((index + 1f))]);
-        let n1 = orthonormalForLine((*previous), (*current));
-        let n2 = orthonormalForLine((*current), (*next));
-        let avg = ((n1 + n2) / 2f);
+        let lineVertices_1 = &lineVertices;
+        let previous = &(*lineVertices_1)[u32(index - 1f)];
+        let current = &(*lineVertices_1)[u32(index)];
+        let next = &(*lineVertices_1)[u32(index + 1f)];
+        let n1 = orthonormalForLine(*previous, *current);
+        let n2 = orthonormalForLine(*current, *next);
+        let avg = (n1 + n2) / 2f;
         return normalize(avg);
       }
 
@@ -187,22 +193,16 @@ describe('function visualizer example', () => {
       }
 
       @vertex fn vertex(@builtin(vertex_index) vid: u32) -> vertex_Output {
-        let properties = (&propertiesUniform);
-        let lineVertices = (&lineVertices_1);
-        let currentVertex = (f32(vid) / 2f);
+        let properties = &propertiesUniform;
+        let lineVertices_1 = &lineVertices;
+        let currentVertex = f32(vid) / 2f;
         let orthonormal = orthonormalForVertex(currentVertex);
-        let offset = ((orthonormal * (*properties).lineWidth) * select(-1f, 1f, ((vid % 2u) == 0u)));
-        let leftBot = ((*properties).transformation * vec4f(-1, -1, 0, 1));
-        let rightTop = ((*properties).transformation * vec4f(1, 1, 0, 1));
-        let canvasRatio = ((rightTop.x - leftBot.x) / (rightTop.y - leftBot.y));
-        let adjustedOffset = vec2f((offset.x / canvasRatio), offset.y);
-        return vertex_Output(vec4f(((*lineVertices)[u32(currentVertex)] + adjustedOffset), 0f, 1f));
-      }
-
-      @group(1) @binding(1) var<uniform> color: vec4f;
-
-      @fragment fn fragment() -> @location(0) vec4f {
-        return color;
+        let offset = orthonormal * (*properties).lineWidth * select(-1f, 1f, vid % 2u == 0u);
+        let leftBot = (*properties).transformation * vec4f(-1, -1, 0, 1);
+        let rightTop = (*properties).transformation * vec4f(1, 1, 0, 1);
+        let canvasRatio = (rightTop.x - leftBot.x) / (rightTop.y - leftBot.y);
+        let adjustedOffset = vec2f(offset.x / canvasRatio, offset.y);
+        return vertex_Output(vec4f((*lineVertices_1)[u32(currentVertex)] + adjustedOffset, 0f, 1f));
       }"
     `);
   });

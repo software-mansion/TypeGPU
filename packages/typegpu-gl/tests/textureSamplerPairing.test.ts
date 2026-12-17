@@ -24,14 +24,7 @@ describe('TgpuRootWebGL - texture/sampler pairing', () => {
           return d.vec4f(a.rgb + b.rgb, 1);
         },
       }),
-    ).toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - renderPipeline:fakePipeline
-      - renderPipelineCore
-      - autoFragmentFn
-      - fn:textureSample: WebGL fallback does not support sampling the same texture with multiple samplers in one pipeline ('tex').]
-    `);
+    ).toThrowErrorMatchingInlineSnapshot(`[Error: The texture 'tex' is sampled with multiple samplers ('nearestSampler' and 'linearSampler'), which this target doesn't support]`);
   });
 
   it('allows a sampler to sample two different textures', ({ gl }) => {
@@ -133,15 +126,15 @@ describe('TgpuRootWebGL - texture/sampler pairing', () => {
       precision highp float;
       precision highp int;
 
-
+      in vec2 vary_uv;
 
       uniform sampler2D viewA;
-
-      uniform bool viewA_flipY;
 
       vec2 flipYConditionally(vec2 coords, bool flip) {
         return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
       }
+
+      uniform bool viewA_flipY;
 
       uniform sampler2D viewB;
 
@@ -153,13 +146,11 @@ describe('TgpuRootWebGL - texture/sampler pairing', () => {
         vec2 uv;
       };
 
-      in vec2 vary_uv;
-
       void main() {
-        FragmentIn _arg_0 = FragmentIn(vary_uv);
-        vec4 a = texture(viewA, flipYConditionally(_arg_0.uv, viewA_flipY));
-        vec4 b = texture(viewB, flipYConditionally(_arg_0.uv, viewB_flipY));
-        _fragColor = vec4(((a.rgb * 0.5) + (b.rgb * 0.5)), 1.0);
+        FragmentIn input_1 = FragmentIn(vary_uv);
+        vec4 a = texture(viewA, flipYConditionally(input_1.uv, viewA_flipY));
+        vec4 b = texture(viewB, flipYConditionally(input_1.uv, viewB_flipY));
+        _fragColor = vec4(a.rgb * 0.5 + b.rgb * 0.5, 1.0);
       }"
     `); // fragment shader
   });

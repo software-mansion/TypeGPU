@@ -58,30 +58,29 @@ describe('console log example', () => {
         return i;
       }
 
-      fn serializeU32(n: u32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = n;
+      fn serialize(arg: u32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg;
       }
 
-      fn log1serializer(_arg_0: u32) {
-        serializeU32(_arg_0);
+      fn logSerializer(arg: u32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: u32) {
+      fn log_1(arg: u32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
-      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
-        log1(321u);
+      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+        log_1(321u);
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -109,39 +108,38 @@ describe('console log example', () => {
         return i;
       }
 
-      fn serializeI32(n: i32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: i32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn serializeVec3u(v: vec3u) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.x;
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.y;
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.z;
+      fn serialize_1(arg: vec3u) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.x;
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.y;
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.z;
       }
 
-      fn log1serializer(_arg_0: i32, _arg_1: vec3u, _arg_2: i32, _arg_3: i32) {
-        serializeI32(_arg_0);
-        serializeVec3u(_arg_1);
-        serializeI32(_arg_2);
-        serializeI32(_arg_3);
+      fn logSerializer(arg: i32, arg_1: vec3u, arg_2: i32, arg_3: i32) {
+        serialize(arg);
+        serialize_1(arg_1);
+        serialize(arg_2);
+        serialize(arg_3);
       }
 
-      fn log1(_arg_0: i32, _arg_1: vec3u, _arg_2: i32, _arg_3: i32) {
+      fn log_1(arg: i32, arg_1: vec3u, arg_2: i32, arg_3: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0, _arg_1, _arg_2, _arg_3);
+        logSerializer(arg, arg_1, arg_2, arg_3);
       }
 
-      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
-        log1(1i, vec3u(2, 3, 4), 5i, 6i);
+      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+        log_1(1i, vec3u(2, 3, 4), 5i, 6i);
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -169,32 +167,31 @@ describe('console log example', () => {
         return i;
       }
 
-      fn serializeI32(n: i32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: i32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn log1serializer(_arg_0: i32, _arg_1: i32, _arg_2: i32) {
-        serializeI32(_arg_0);
-        serializeI32(_arg_1);
-        serializeI32(_arg_2);
+      fn logSerializer(arg: i32, arg_1: i32, arg_2: i32) {
+        serialize(arg);
+        serialize(arg_1);
+        serialize(arg_2);
       }
 
-      fn log1(_arg_0: i32, _arg_1: i32, _arg_2: i32) {
+      fn log_1(arg: i32, arg_1: i32, arg_2: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0, _arg_1, _arg_2);
+        logSerializer(arg, arg_1, arg_2);
       }
 
-      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
-        log1(2i, 3i, 5i);
+      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+        log_1(2i, 3i, 5i);
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -216,19 +213,16 @@ describe('console log example', () => {
 
       var<private> dataByteIndex: u32;
 
-      fn log1serializer() {
+      fn logSerializer() {}
 
-      }
-
-      fn log1() {
+      fn log_1() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer();
+        logSerializer();
       }
 
       fn nextByteIndex() -> u32 {
@@ -237,588 +231,542 @@ describe('console log example', () => {
         return i;
       }
 
-      fn serializeF32(n: f32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: f32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn log2serializer(_arg_0: f32) {
-        serializeF32(_arg_0);
+      fn logSerializer_1(arg: f32) {
+        serialize(arg);
       }
 
-      fn log2_1(_arg_0: f32) {
+      fn log_2(arg: f32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 2;
         dataByteIndex = 0;
-
-        log2serializer(_arg_0);
+        logSerializer_1(arg);
       }
 
-      fn serializeI32(n: i32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize_1(arg: i32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn log3serializer(_arg_0: i32) {
-        serializeI32(_arg_0);
+      fn logSerializer_2(arg: i32) {
+        serialize_1(arg);
       }
 
-      fn log3(_arg_0: i32) {
+      fn log_3(arg: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 3;
         dataByteIndex = 0;
-
-        log3serializer(_arg_0);
+        logSerializer_2(arg);
       }
 
-      fn serializeU32(n: u32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = n;
+      fn serialize_2(arg: u32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg;
       }
 
-      fn log4serializer(_arg_0: u32) {
-        serializeU32(_arg_0);
+      fn logSerializer_3(arg: u32) {
+        serialize_2(arg);
       }
 
-      fn log4(_arg_0: u32) {
+      fn log_4(arg: u32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 4;
         dataByteIndex = 0;
-
-        log4serializer(_arg_0);
+        logSerializer_3(arg);
       }
 
-      fn serializeBool(b: bool) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(b);
+      fn serialize_3(arg: bool) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(arg);
       }
 
-      fn log5serializer(_arg_0: bool) {
-        serializeBool(_arg_0);
+      fn logSerializer_4(arg: bool) {
+        serialize_3(arg);
       }
 
-      fn log5(_arg_0: bool) {
+      fn log_5(arg: bool) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 5;
         dataByteIndex = 0;
-
-        log5serializer(_arg_0);
+        logSerializer_4(arg);
       }
 
-      fn log6serializer() {
+      fn logSerializer_5() {}
 
-      }
-
-      fn log6() {
+      fn log_6() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 6;
         dataByteIndex = 0;
-
-        log6serializer();
+        logSerializer_5();
       }
 
-      fn log7serializer() {
+      fn logSerializer_6() {}
 
-      }
-
-      fn log7() {
+      fn log_7() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 7;
         dataByteIndex = 0;
-
-        log7serializer();
+        logSerializer_6();
       }
 
-      fn serializeVec2f(v: vec2f) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.x);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.y);
+      fn serialize_4(arg: vec2f) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.x);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.y);
       }
 
-      fn log8serializer(_arg_0: vec2f) {
-        serializeVec2f(_arg_0);
+      fn logSerializer_7(arg: vec2f) {
+        serialize_4(arg);
       }
 
-      fn log8(_arg_0: vec2f) {
+      fn log_8(arg: vec2f) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 8;
         dataByteIndex = 0;
-
-        log8serializer(_arg_0);
+        logSerializer_7(arg);
       }
 
-      fn serializeVec3f(v: vec3f) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.x);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.y);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.z);
+      fn serialize_5(arg: vec3f) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.x);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.y);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.z);
       }
 
-      fn log9serializer(_arg_0: vec3f) {
-        serializeVec3f(_arg_0);
+      fn logSerializer_8(arg: vec3f) {
+        serialize_5(arg);
       }
 
-      fn log9(_arg_0: vec3f) {
+      fn log_9(arg: vec3f) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 9;
         dataByteIndex = 0;
-
-        log9serializer(_arg_0);
+        logSerializer_8(arg);
       }
 
-      fn serializeVec4f(v: vec4f) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.x);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.y);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.z);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.w);
+      fn serialize_6(arg: vec4f) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.x);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.y);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.z);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.w);
       }
 
-      fn log10serializer(_arg_0: vec4f) {
-        serializeVec4f(_arg_0);
+      fn logSerializer_9(arg: vec4f) {
+        serialize_6(arg);
       }
 
-      fn log10(_arg_0: vec4f) {
+      fn log_10(arg: vec4f) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 10;
         dataByteIndex = 0;
-
-        log10serializer(_arg_0);
+        logSerializer_9(arg);
       }
 
-      fn log11serializer() {
+      fn logSerializer_10() {}
 
-      }
-
-      fn log11() {
+      fn log_11() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 11;
         dataByteIndex = 0;
-
-        log11serializer();
+        logSerializer_10();
       }
 
-      fn serializeVec2i(v: vec2i) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.x);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.y);
+      fn serialize_7(arg: vec2i) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.x);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.y);
       }
 
-      fn log12serializer(_arg_0: vec2i) {
-        serializeVec2i(_arg_0);
+      fn logSerializer_11(arg: vec2i) {
+        serialize_7(arg);
       }
 
-      fn log12(_arg_0: vec2i) {
+      fn log_12(arg: vec2i) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 12;
         dataByteIndex = 0;
-
-        log12serializer(_arg_0);
+        logSerializer_11(arg);
       }
 
-      fn serializeVec3i(v: vec3i) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.x);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.y);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.z);
+      fn serialize_8(arg: vec3i) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.x);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.y);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.z);
       }
 
-      fn log13serializer(_arg_0: vec3i) {
-        serializeVec3i(_arg_0);
+      fn logSerializer_12(arg: vec3i) {
+        serialize_8(arg);
       }
 
-      fn log13(_arg_0: vec3i) {
+      fn log_13(arg: vec3i) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 13;
         dataByteIndex = 0;
-
-        log13serializer(_arg_0);
+        logSerializer_12(arg);
       }
 
-      fn serializeVec4i(v: vec4i) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.x);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.y);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.z);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.w);
+      fn serialize_9(arg: vec4i) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.x);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.y);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.z);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.w);
       }
 
-      fn log14serializer(_arg_0: vec4i) {
-        serializeVec4i(_arg_0);
+      fn logSerializer_13(arg: vec4i) {
+        serialize_9(arg);
       }
 
-      fn log14(_arg_0: vec4i) {
+      fn log_14(arg: vec4i) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 14;
         dataByteIndex = 0;
-
-        log14serializer(_arg_0);
+        logSerializer_13(arg);
       }
 
-      fn log15serializer() {
+      fn logSerializer_14() {}
 
-      }
-
-      fn log15() {
+      fn log_15() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 15;
         dataByteIndex = 0;
-
-        log15serializer();
+        logSerializer_14();
       }
 
-      fn serializeVec2u(v: vec2u) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.x;
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.y;
+      fn serialize_10(arg: vec2u) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.x;
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.y;
       }
 
-      fn log16serializer(_arg_0: vec2u) {
-        serializeVec2u(_arg_0);
+      fn logSerializer_15(arg: vec2u) {
+        serialize_10(arg);
       }
 
-      fn log16(_arg_0: vec2u) {
+      fn log_16(arg: vec2u) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 16;
         dataByteIndex = 0;
-
-        log16serializer(_arg_0);
+        logSerializer_15(arg);
       }
 
-      fn serializeVec3u(v: vec3u) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.x;
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.y;
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.z;
+      fn serialize_11(arg: vec3u) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.x;
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.y;
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.z;
       }
 
-      fn log17serializer(_arg_0: vec3u) {
-        serializeVec3u(_arg_0);
+      fn logSerializer_16(arg: vec3u) {
+        serialize_11(arg);
       }
 
-      fn log17(_arg_0: vec3u) {
+      fn log_17(arg: vec3u) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 17;
         dataByteIndex = 0;
-
-        log17serializer(_arg_0);
+        logSerializer_16(arg);
       }
 
-      fn serializeVec4u(v: vec4u) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.x;
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.y;
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.z;
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.w;
+      fn serialize_12(arg: vec4u) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.x;
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.y;
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.z;
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.w;
       }
 
-      fn log18serializer(_arg_0: vec4u) {
-        serializeVec4u(_arg_0);
+      fn logSerializer_17(arg: vec4u) {
+        serialize_12(arg);
       }
 
-      fn log18(_arg_0: vec4u) {
+      fn log_18(arg: vec4u) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 18;
         dataByteIndex = 0;
-
-        log18serializer(_arg_0);
+        logSerializer_17(arg);
       }
 
-      fn log19serializer() {
+      fn logSerializer_18() {}
 
-      }
-
-      fn log19() {
+      fn log_19() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 19;
         dataByteIndex = 0;
-
-        log19serializer();
+        logSerializer_18();
       }
 
-      fn serializeVec2bool(v: vec2<bool>) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(v.x);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(v.y);
+      fn serialize_13(arg: vec2<bool>) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(arg.x);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(arg.y);
       }
 
-      fn log20serializer(_arg_0: vec2<bool>) {
-        serializeVec2bool(_arg_0);
+      fn logSerializer_19(arg: vec2<bool>) {
+        serialize_13(arg);
       }
 
-      fn log20(_arg_0: vec2<bool>) {
+      fn log_20(arg: vec2<bool>) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 20;
         dataByteIndex = 0;
-
-        log20serializer(_arg_0);
+        logSerializer_19(arg);
       }
 
-      fn serializeVec3bool(v: vec3<bool>) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(v.x);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(v.y);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(v.z);
+      fn serialize_14(arg: vec3<bool>) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(arg.x);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(arg.y);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(arg.z);
       }
 
-      fn log21serializer(_arg_0: vec3<bool>) {
-        serializeVec3bool(_arg_0);
+      fn logSerializer_20(arg: vec3<bool>) {
+        serialize_14(arg);
       }
 
-      fn log21(_arg_0: vec3<bool>) {
+      fn log_21(arg: vec3<bool>) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 21;
         dataByteIndex = 0;
-
-        log21serializer(_arg_0);
+        logSerializer_20(arg);
       }
 
-      fn serializeVec4bool(v: vec4<bool>) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(v.x);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(v.y);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(v.z);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(v.w);
+      fn serialize_15(arg: vec4<bool>) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(arg.x);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(arg.y);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(arg.z);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(arg.w);
       }
 
-      fn log22serializer(_arg_0: vec4<bool>) {
-        serializeVec4bool(_arg_0);
+      fn logSerializer_21(arg: vec4<bool>) {
+        serialize_15(arg);
       }
 
-      fn log22(_arg_0: vec4<bool>) {
+      fn log_22(arg: vec4<bool>) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 22;
         dataByteIndex = 0;
-
-        log22serializer(_arg_0);
+        logSerializer_21(arg);
       }
 
-      fn log23serializer() {
+      fn logSerializer_22() {}
 
-      }
-
-      fn log23() {
+      fn log_23() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 23;
         dataByteIndex = 0;
-
-        log23serializer();
+        logSerializer_22();
       }
 
-      fn log24serializer() {
+      fn logSerializer_23() {}
 
-      }
-
-      fn log24() {
+      fn log_24() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 24;
         dataByteIndex = 0;
-
-        log24serializer();
+        logSerializer_23();
       }
 
-      fn serializeMat2x2f(m: mat2x2f) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[0][0]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[0][1]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[1][0]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[1][1]);
+      fn serialize_16(arg: mat2x2f) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[0][0]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[0][1]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[1][0]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[1][1]);
       }
 
-      fn log25serializer(_arg_0: mat2x2f) {
-        serializeMat2x2f(_arg_0);
+      fn logSerializer_24(arg: mat2x2f) {
+        serialize_16(arg);
       }
 
-      fn log25(_arg_0: mat2x2f) {
+      fn log_25(arg: mat2x2f) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 25;
         dataByteIndex = 0;
-
-        log25serializer(_arg_0);
+        logSerializer_24(arg);
       }
 
-      fn serializeMat3x3f(m: mat3x3f) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[0][0]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[0][1]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[0][2]);
+      fn serialize_17(arg: mat3x3f) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[0][0]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[0][1]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[0][2]);
         dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = 0u;
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[1][0]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[1][1]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[1][2]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[1][0]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[1][1]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[1][2]);
         dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = 0u;
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[2][0]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[2][1]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[2][2]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[2][0]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[2][1]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[2][2]);
         dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = 0u;
       }
 
-      fn log26serializer(_arg_0: mat3x3f) {
-        serializeMat3x3f(_arg_0);
+      fn logSerializer_25(arg: mat3x3f) {
+        serialize_17(arg);
       }
 
-      fn log26(_arg_0: mat3x3f) {
+      fn log_26(arg: mat3x3f) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 26;
         dataByteIndex = 0;
-
-        log26serializer(_arg_0);
+        logSerializer_25(arg);
       }
 
-      fn serializeMat4x4f(m: mat4x4f) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[0][0]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[0][1]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[0][2]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[0][3]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[1][0]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[1][1]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[1][2]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[1][3]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[2][0]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[2][1]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[2][2]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[2][3]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[3][0]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[3][1]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[3][2]);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(m[3][3]);
+      fn serialize_18(arg: mat4x4f) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[0][0]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[0][1]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[0][2]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[0][3]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[1][0]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[1][1]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[1][2]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[1][3]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[2][0]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[2][1]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[2][2]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[2][3]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[3][0]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[3][1]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[3][2]);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg[3][3]);
       }
 
-      fn log27serializer(_arg_0: mat4x4f) {
-        serializeMat4x4f(_arg_0);
+      fn logSerializer_26(arg: mat4x4f) {
+        serialize_18(arg);
       }
 
-      fn log27(_arg_0: mat4x4f) {
+      fn log_27(arg: mat4x4f) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 27;
         dataByteIndex = 0;
-
-        log27serializer(_arg_0);
+        logSerializer_26(arg);
       }
 
-      fn log28serializer() {
+      fn logSerializer_27() {}
 
-      }
-
-      fn log28() {
+      fn log_28() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 28;
         dataByteIndex = 0;
-
-        log28serializer();
+        logSerializer_27();
       }
 
-      fn log29serializer() {
+      fn logSerializer_28() {}
 
-      }
-
-      fn log29() {
+      fn log_29() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 29;
         dataByteIndex = 0;
-
-        log29serializer();
+        logSerializer_28();
       }
 
-      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
-        log1();
-        log2_1(3.140000104904175f);
-        log3(-2000000000i);
-        log4(3000000000u);
-        log5(true);
-        log6();
-        log7();
-        log8(vec2f(1.100000023841858, -2.200000047683716));
-        log9(vec3f(10.100000381469727, -20.200000762939453, 30.299999237060547));
-        log10(vec4f(100.0999984741211, -200.1999969482422, 300.29998779296875, -400.3999938964844));
-        log11();
-        log12(vec2i(-1, -2));
-        log13(vec3i(-1, -2, -3));
-        log14(vec4i(-1, -2, -3, -4));
-        log15();
-        log16(vec2u(1, 2));
-        log17(vec3u(1, 2, 3));
-        log18(vec4u(1, 2, 3, 4));
-        log19();
-        log20(vec2<bool>(true, false));
-        log21(vec3<bool>(true, false, true));
-        log22(vec4<bool>(true, false, true, false));
-        log23();
-        log24();
-        log25(mat2x2f(0, 0.25, 0.5, 0.75));
-        log26(mat3x3f(0, 0.25, 0.5, 1, 1.25, 1.5, 2, 2.25, 2.5));
-        log27(mat4x4f(0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75));
-        log28();
-        log29();
+      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+        log_1();
+        log_2(3.140000104904175f);
+        log_3(-2000000000i);
+        log_4(3000000000u);
+        log_5(true);
+        log_6();
+        log_7();
+        log_8(vec2f(1.100000023841858, -2.200000047683716));
+        log_9(vec3f(10.100000381469727, -20.200000762939453, 30.299999237060547));
+        log_10(vec4f(100.0999984741211, -200.1999969482422, 300.29998779296875, -400.3999938964844));
+        log_11();
+        log_12(vec2i(-1, -2));
+        log_13(vec3i(-1, -2, -3));
+        log_14(vec4i(-1, -2, -3, -4));
+        log_15();
+        log_16(vec2u(1, 2));
+        log_17(vec3u(1, 2, 3));
+        log_18(vec4u(1, 2, 3, 4));
+        log_19();
+        log_20(vec2<bool>(true, false));
+        log_21(vec3<bool>(true, false, true));
+        log_22(vec4<bool>(true, false, true, false));
+        log_23();
+        log_24();
+        log_25(mat2x2f(0, 0.25, 0.5, 0.75));
+        log_26(mat3x3f(0, 0.25, 0.5, 1, 1.25, 1.5, 2, 2.25, 2.5));
+        log_27(mat4x4f(0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75));
+        log_28();
+        log_29();
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -851,38 +799,37 @@ describe('console log example', () => {
         return i;
       }
 
-      fn serializeVec3u(v: vec3u) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.x;
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.y;
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = v.z;
+      fn serialize(arg: vec3u) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.x;
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.y;
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg.z;
       }
 
-      fn serializeU32(n: u32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = n;
+      fn serialize_1(arg: u32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg;
       }
 
-      fn compoundSerializer(_arg_0: vec3u, _arg_1: u32) {
-        serializeVec3u(_arg_0);
-        serializeU32(_arg_1);
+      fn compoundSerializer(arg: vec3u, arg_1: u32) {
+        serialize(arg);
+        serialize_1(arg_1);
       }
 
-      fn SimpleStructSerializer(arg: SimpleStruct) {
+      fn structSerializer(arg: SimpleStruct) {
         compoundSerializer(arg.vec, arg.num);
       }
 
-      fn log1serializer(_arg_0: SimpleStruct) {
-        SimpleStructSerializer(_arg_0);
+      fn logSerializer(arg: SimpleStruct) {
+        structSerializer(arg);
       }
 
-      fn log1(_arg_0: SimpleStruct) {
+      fn log_1(arg: SimpleStruct) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
       struct ComplexStruct {
@@ -890,101 +837,98 @@ describe('console log example', () => {
         bool: bool,
       }
 
-      fn compoundSerializer_2(_arg_0: vec3u, _arg_1: u32) {
-        serializeVec3u(_arg_0);
-        serializeU32(_arg_1);
+      fn compoundSerializer_1(arg: vec3u, arg_1: u32) {
+        serialize(arg);
+        serialize_1(arg_1);
       }
 
-      fn SimpleStructSerializer_1(arg: SimpleStruct) {
-        compoundSerializer_2(arg.vec, arg.num);
+      fn structSerializer_1(arg: SimpleStruct) {
+        compoundSerializer_1(arg.vec, arg.num);
       }
 
-      fn serializeBool(b: bool) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(b);
+      fn serialize_2(arg: bool) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = u32(arg);
       }
 
-      fn compoundSerializer_1(_arg_0: SimpleStruct, _arg_1: bool) {
-        SimpleStructSerializer_1(_arg_0);
-        serializeBool(_arg_1);
+      fn compoundSerializer_2(arg: SimpleStruct, arg_1: bool) {
+        structSerializer_1(arg);
+        serialize_2(arg_1);
       }
 
-      fn ComplexStructSerializer(arg: ComplexStruct) {
-        compoundSerializer_1(arg.nested, arg.bool);
+      fn structSerializer_2(arg: ComplexStruct) {
+        compoundSerializer_2(arg.nested, arg.bool);
       }
 
-      fn log2serializer(_arg_0: ComplexStruct) {
-        ComplexStructSerializer(_arg_0);
+      fn logSerializer_1(arg: ComplexStruct) {
+        structSerializer_2(arg);
       }
 
-      fn log2_1(_arg_0: ComplexStruct) {
+      fn log_2(arg: ComplexStruct) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 2;
         dataByteIndex = 0;
-
-        log2serializer(_arg_0);
+        logSerializer_1(arg);
       }
 
-      fn arraySerializer(arg: array<u32,2>) {
-        serializeU32(arg[0]);
-        serializeU32(arg[1]);
+      fn arraySerializer(arg: array<u32, 2>) {
+        serialize_1(arg[0]);
+        serialize_1(arg[1]);
       }
 
-      fn log3serializer(_arg_0: array<u32,2>) {
-        arraySerializer(_arg_0);
+      fn logSerializer_2(arg: array<u32, 2>) {
+        arraySerializer(arg);
       }
 
-      fn log3(_arg_0: array<u32,2>) {
+      fn log_3(arg: array<u32, 2>) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 3;
         dataByteIndex = 0;
-
-        log3serializer(_arg_0);
+        logSerializer_2(arg);
       }
 
-      fn arraySerializer_2(arg: array<u32,2>) {
-        serializeU32(arg[0]);
-        serializeU32(arg[1]);
+      fn arraySerializer_1(arg: array<u32, 2>) {
+        serialize_1(arg[0]);
+        serialize_1(arg[1]);
       }
 
-      fn arraySerializer_1(arg: array<array<u32,2>,3>) {
-        arraySerializer_2(arg[0]);
-        arraySerializer_2(arg[1]);
-        arraySerializer_2(arg[2]);
+      fn arraySerializer_2(arg: array<array<u32, 2>, 3>) {
+        arraySerializer_1(arg[0]);
+        arraySerializer_1(arg[1]);
+        arraySerializer_1(arg[2]);
       }
 
-      fn log4serializer(_arg_0: array<array<u32,2>,3>) {
-        arraySerializer_1(_arg_0);
+      fn logSerializer_3(arg: array<array<u32, 2>, 3>) {
+        arraySerializer_2(arg);
       }
 
-      fn log4(_arg_0: array<array<u32,2>,3>) {
+      fn log_4(arg: array<array<u32, 2>, 3>) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 4;
         dataByteIndex = 0;
-
-        log4serializer(_arg_0);
+        logSerializer_3(arg);
       }
 
-      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
+      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
         let simpleStruct = SimpleStruct(vec3u(1, 2, 3), 4u);
-        log1(simpleStruct);
+        log_1(simpleStruct);
         let complexStruct = ComplexStruct(simpleStruct, true);
-        log2_1(complexStruct);
+        log_2(complexStruct);
         let simpleArray = array<u32, 2>(1u, 2u);
-        log3(simpleArray);
+        log_3(simpleArray);
         let complexArray = array<array<u32, 2>, 3>(array<u32, 2>(3u, 4u), array<u32, 2>(5u, 6u), array<u32, 2>(7u, 8u));
-        log4(complexArray);
+        log_4(complexArray);
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -1006,42 +950,36 @@ describe('console log example', () => {
 
       var<private> dataByteIndex: u32;
 
-      fn log1serializer() {
+      fn logSerializer() {}
 
-      }
-
-      fn log1() {
+      fn log_1() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer();
+        logSerializer();
       }
 
-      fn log2serializer() {
+      fn logSerializer_1() {}
 
-      }
-
-      fn log2_1() {
+      fn log_2() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 2;
         dataByteIndex = 0;
-
-        log2serializer();
+        logSerializer_1();
       }
 
-      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
-        log1();
-        log2_1();
+      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+        log_1();
+        log_2();
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -1069,30 +1007,29 @@ describe('console log example', () => {
         return i;
       }
 
-      fn serializeU32(n: u32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = n;
+      fn serialize(arg: u32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg;
       }
 
-      fn log1serializer(_arg_0: u32) {
-        serializeU32(_arg_0);
+      fn logSerializer(arg: u32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: u32) {
+      fn log_1(arg: u32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
-      fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
-        log1(x);
+      fn wrappedCallback(x: u32, item: u32, item_1: u32) {
+        log_1(x);
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -1103,14 +1040,14 @@ describe('console log example', () => {
 
       var<private> dataBlockIndex: u32;
 
-      @group(0) @binding(1) var<storage, read_write> indexBuffer: atomic<u32>;
+      @group(0) @binding(2) var<storage, read_write> indexBuffer: atomic<u32>;
 
       struct SerializedLogData {
         id: u32,
         serializedData: array<u32, 32>,
       }
 
-      @group(0) @binding(2) var<storage, read_write> dataBuffer: array<SerializedLogData, 40>;
+      @group(0) @binding(3) var<storage, read_write> dataBuffer: array<SerializedLogData, 40>;
 
       var<private> dataByteIndex: u32;
 
@@ -1120,32 +1057,31 @@ describe('console log example', () => {
         return i;
       }
 
-      fn serializeU32(n: u32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = n;
+      fn serialize(arg: u32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg;
       }
 
-      fn log1serializer(_arg_0: u32) {
-        serializeU32(_arg_0);
+      fn logSerializer(arg: u32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: u32) {
+      fn log_1(arg: u32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
-      @group(0) @binding(3) var<uniform> indexUniform: u32;
+      @group(0) @binding(1) var<uniform> indexUniform: u32;
 
-      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
-        log1(indexUniform);
+      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+        log_1(indexUniform);
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -1175,33 +1111,32 @@ describe('console log example', () => {
         return i;
       }
 
-      fn serializeU32(n: u32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = n;
+      fn serialize(arg: u32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg;
       }
 
-      fn log1serializer(_arg_0: u32, _arg_1: u32) {
-        serializeU32(_arg_0);
-        serializeU32(_arg_1);
+      fn logSerializer(arg: u32, arg_1: u32) {
+        serialize(arg);
+        serialize(arg_1);
       }
 
-      fn log1(_arg_0: u32, _arg_1: u32) {
+      fn log_1(arg: u32, arg_1: u32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0, _arg_1);
+        logSerializer(arg, arg_1);
       }
 
-      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
-        for (var i = 0u; (i < logCountUniform); i++) {
-          log1((i + 1u), logCountUniform);
+      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+        for (var i = 0u; i < logCountUniform; i++) {
+          log_1(i + 1u, logCountUniform);
         }
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -1229,66 +1164,64 @@ describe('console log example', () => {
         return i;
       }
 
-      fn serializeI32(n: i32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: i32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn serializeF32(n: f32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize_1(arg: f32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn serializeVec4f(v: vec4f) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.x);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.y);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.z);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.w);
+      fn serialize_2(arg: vec4f) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.x);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.y);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.z);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.w);
       }
 
-      fn log1serializer(_arg_0: i32, _arg_1: f32, _arg_2: vec4f) {
-        serializeI32(_arg_0);
-        serializeF32(_arg_1);
-        serializeVec4f(_arg_2);
+      fn logSerializer(arg: i32, arg_1: f32, arg_2: vec4f) {
+        serialize(arg);
+        serialize_1(arg_1);
+        serialize_2(arg_2);
       }
 
-      fn log1(_arg_0: i32, _arg_1: f32, _arg_2: vec4f) {
+      fn log_1(arg: i32, arg_1: f32, arg_2: vec4f) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0, _arg_1, _arg_2);
+        logSerializer(arg, arg_1, arg_2);
       }
 
-      fn serializeVec3f(v: vec3f) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.x);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.y);
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(v.z);
+      fn serialize_3(arg: vec3f) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.x);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.y);
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg.z);
       }
 
-      fn log2serializer(_arg_0: vec3f, _arg_1: vec3f) {
-        serializeVec3f(_arg_0);
-        serializeVec3f(_arg_1);
+      fn logSerializer_1(arg: vec3f, arg_1: vec3f) {
+        serialize_3(arg);
+        serialize_3(arg_1);
       }
 
-      fn log2_1(_arg_0: vec3f, _arg_1: vec3f) {
+      fn log_2(arg: vec3f, arg_1: vec3f) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 2;
         dataByteIndex = 0;
-
-        log2serializer(_arg_0, _arg_1);
+        logSerializer_1(arg, arg_1);
       }
 
-      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
-        log1(987i, 1.26f, vec4f(1, 2, 3, 4));
-        log2_1(vec3f(1, 2, 3), vec3f(1, 2, 3));
+      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+        log_1(987i, 1.26f, vec4f(1, 2, 3, 4));
+        log_2(vec3f(1, 2, 3), vec3f(1, 2, 3));
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
@@ -1310,34 +1243,28 @@ describe('console log example', () => {
 
       var<private> dataByteIndex: u32;
 
-      fn log1serializer() {
+      fn logSerializer() {}
 
-      }
-
-      fn log1() {
+      fn log_1() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer();
+        logSerializer();
       }
 
-      fn log2serializer() {
+      fn logSerializer_1() {}
 
-      }
-
-      fn log2_1() {
+      fn log_2() {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 2;
         dataByteIndex = 0;
-
-        log2serializer();
+        logSerializer_1();
       }
 
       fn nextByteIndex() -> u32 {
@@ -1346,111 +1273,97 @@ describe('console log example', () => {
         return i;
       }
 
-      fn serializeI32(n: i32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: i32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn log3serializer(_arg_0: i32) {
-        serializeI32(_arg_0);
+      fn logSerializer_2(arg: i32) {
+        serialize(arg);
       }
 
-      fn log3(_arg_0: i32) {
+      fn log_3(arg: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 3;
         dataByteIndex = 0;
-
-        log3serializer(_arg_0);
+        logSerializer_2(arg);
       }
 
-      fn log4serializer(_arg_0: i32) {
-        serializeI32(_arg_0);
+      fn logSerializer_3(arg: i32) {
+        serialize(arg);
       }
 
-      fn log4(_arg_0: i32) {
+      fn log_4(arg: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 4;
         dataByteIndex = 0;
-
-        log4serializer(_arg_0);
+        logSerializer_3(arg);
       }
 
-      fn log5serializer(_arg_0: i32) {
-        serializeI32(_arg_0);
+      fn logSerializer_4(arg: i32) {
+        serialize(arg);
       }
 
-      fn log5(_arg_0: i32) {
+      fn log_5(arg: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 5;
         dataByteIndex = 0;
-
-        log5serializer(_arg_0);
+        logSerializer_4(arg);
       }
 
-      fn log6serializer(_arg_0: i32) {
-        serializeI32(_arg_0);
+      fn logSerializer_5(arg: i32) {
+        serialize(arg);
       }
 
-      fn log6(_arg_0: i32) {
+      fn log_6(arg: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 6;
         dataByteIndex = 0;
-
-        log6serializer(_arg_0);
+        logSerializer_5(arg);
       }
 
-      fn log7serializer(_arg_0: i32) {
-        serializeI32(_arg_0);
+      fn logSerializer_6(arg: i32) {
+        serialize(arg);
       }
 
-      fn log7(_arg_0: i32) {
+      fn log_7(arg: i32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 7;
         dataByteIndex = 0;
-
-        log7serializer(_arg_0);
+        logSerializer_6(arg);
       }
 
-      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
-        log1();
-        log2_1();
-        log3(1i);
-        log4(2i);
-        log5(3i);
-        log6(4i);
-        log7(5i);
+      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+        log_1();
+        log_2();
+        log_3(1i);
+        log_4(2i);
+        log_5(3i);
+        log_6(4i);
+        log_7(5i);
       }
 
-      @compute @workgroup_size(1, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
         wrappedCallback(id.x, id.y, id.z);
       }
 
-      struct mainVertex_Output {
-        @builtin(position) pos: vec4f,
-      }
-
-      @vertex fn mainVertex(@builtin(vertex_index) vertexIndex: u32) -> mainVertex_Output {
-        let positions = array<vec2f, 3>(vec2f(0, 0.5), vec2f(-0.5), vec2f(0.5, -0.5));
-        return mainVertex_Output(vec4f(positions[vertexIndex], 0f, 1f));
-      }
-
       var<private> dataBlockIndex: u32;
 
       @group(0) @binding(0) var<storage, read_write> indexBuffer: atomic<u32>;
@@ -1470,28 +1383,27 @@ describe('console log example', () => {
         return i;
       }
 
-      fn serializeF32(n: f32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: f32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn log1serializer(_arg_0: f32, _arg_1: f32) {
-        serializeF32(_arg_0);
-        serializeF32(_arg_1);
+      fn logSerializer(arg: f32, arg_1: f32) {
+        serialize(arg);
+        serialize(arg_1);
       }
 
-      fn log1(_arg_0: f32, _arg_1: f32) {
+      fn log_1(arg: f32, arg_1: f32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0, _arg_1);
+        logSerializer(arg, arg_1);
       }
 
       @fragment fn mainFragment(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-        log1(pos.x, pos.y);
+        log_1(pos.x, pos.y);
         return vec4f(0.7689999938011169, 0.3919999897480011, 1, 1);
       }
 
@@ -1523,29 +1435,37 @@ describe('console log example', () => {
         return i;
       }
 
-      fn serializeF32(n: f32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(n);
+      fn serialize(arg: f32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = bitcast<u32>(arg);
       }
 
-      fn log1serializer(_arg_0: f32, _arg_1: f32) {
-        serializeF32(_arg_0);
-        serializeF32(_arg_1);
+      fn logSerializer(arg: f32, arg_1: f32) {
+        serialize(arg);
+        serialize(arg_1);
       }
 
-      fn log1(_arg_0: f32, _arg_1: f32) {
+      fn log_1(arg: f32, arg_1: f32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0, _arg_1);
+        logSerializer(arg, arg_1);
       }
 
       @fragment fn mainFragment(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-        log1(pos.x, pos.y);
+        log_1(pos.x, pos.y);
         return vec4f(0.7689999938011169, 0.3919999897480011, 1, 1);
+      }
+
+      struct mainVertex_Output {
+        @builtin(position) pos: vec4f,
+      }
+
+      @vertex fn mainVertex(@builtin(vertex_index) vertexIndex: u32) -> mainVertex_Output {
+        let positions = array<vec2f, 3>(vec2f(0, 0.5), vec2f(-0.5), vec2f(0.5, -0.5));
+        return mainVertex_Output(vec4f(positions[vertexIndex], 0f, 1f));
       }
 
       @group(0) @binding(0) var<uniform> sizeUniform: vec3u;
@@ -1569,62 +1489,59 @@ describe('console log example', () => {
         return i;
       }
 
-      fn serializeU32(n: u32) {
-        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = n;
+      fn serialize(arg: u32) {
+        dataBuffer[dataBlockIndex].serializedData[nextByteIndex()] = arg;
       }
 
-      fn log1serializer(_arg_0: u32) {
-        serializeU32(_arg_0);
+      fn logSerializer(arg: u32) {
+        serialize(arg);
       }
 
-      fn log1(_arg_0: u32) {
+      fn log_1(arg: u32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 1;
         dataByteIndex = 0;
-
-        log1serializer(_arg_0);
+        logSerializer(arg);
       }
 
-      fn log2serializer(_arg_0: u32) {
-        serializeU32(_arg_0);
+      fn logSerializer_1(arg: u32) {
+        serialize(arg);
       }
 
-      fn log2_1(_arg_0: u32) {
+      fn log_2(arg: u32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 2;
         dataByteIndex = 0;
-
-        log2serializer(_arg_0);
+        logSerializer_1(arg);
       }
 
-      fn log3serializer(_arg_0: u32) {
-        serializeU32(_arg_0);
+      fn logSerializer_2(arg: u32) {
+        serialize(arg);
       }
 
-      fn log3(_arg_0: u32) {
+      fn log_3(arg: u32) {
         dataBlockIndex = atomicAdd(&indexBuffer, 1);
         if (dataBlockIndex >= 40) {
           return;
         }
         dataBuffer[dataBlockIndex].id = 3;
         dataByteIndex = 0;
-
-        log3serializer(_arg_0);
+        logSerializer_2(arg);
       }
 
-      fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
-        log1(x);
-        log2_1(x);
-        log3(x);
+      fn wrappedCallback(x: u32, item: u32, item_1: u32) {
+        log_1(x);
+        log_2(x);
+        log_3(x);
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }

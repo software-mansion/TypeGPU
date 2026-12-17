@@ -36,21 +36,29 @@ describe('react/confetti example', () => {
 
       @group(1) @binding(1) var<uniform> deltaTime: f32;
 
-      fn simulate(idx: u32, _arg_1: u32, _arg_2: u32) {
-        let particleData_1 = (&particleData[idx]);
-        let phase = ((time / 300f) + (*particleData_1).seed);
-        (*particleData_1).position += ((((*particleData_1).velocity * deltaTime) / 20f) + vec2f((sin(phase) / 600f), (cos(phase) / 500f)));
+      fn simulate(idx: u32, item: u32, item_1: u32) {
+        let particleData_1 = &particleData[idx];
+        let phase = time / 300f + (*particleData_1).seed;
+        (*particleData_1).position += (*particleData_1).velocity * deltaTime / 20f + vec2f(sin(phase) / 600f, cos(phase) / 500f);
       }
 
-      @compute @workgroup_size(256, 1, 1) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(256) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
         simulate(id.x, id.y, id.z);
       }
 
+      struct FragmentIn {
+        @location(0) color: vec4f,
+      }
+
+      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
+        return input.color;
+      }
+
       fn rotate(v: vec2f, angle: f32) -> vec2f {
-        let pos = vec2f(((v.x * cos(angle)) - (v.y * sin(angle))), ((v.x * sin(angle)) + (v.y * cos(angle))));
+        let pos = vec2f(v.x * cos(angle) - v.y * sin(angle), v.x * sin(angle) + v.y * cos(angle));
         return pos;
       }
 
@@ -71,24 +79,15 @@ describe('react/confetti example', () => {
 
       @vertex fn vertexShader(input: VertexIn) -> VertexOut {
         let width = input.tilt;
-        let height = (input.tilt / 2f);
+        let height = input.tilt / 2f;
         let verts = array<vec2f, 4>(vec2f(), vec2f(width, 0f), vec2f(0f, height), vec2f(width, height));
-        var pos = (rotate((verts[input.vertexIndex] / 350f), input.angle) + input.center);
-        if ((aspectRatio < 1f)) {
+        var pos = rotate(verts[input.vertexIndex] / 350f, input.angle) + input.center;
+        if (aspectRatio < 1f) {
           pos.x /= aspectRatio;
-        }
-        else {
+        } else {
           pos.y *= aspectRatio;
         }
         return VertexOut(vec4f(pos, 0f, 1f), input.color);
-      }
-
-      struct FragmentIn {
-        @location(0) color: vec4f,
-      }
-
-      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
-        return _arg_0.color;
       }"
     `);
   });

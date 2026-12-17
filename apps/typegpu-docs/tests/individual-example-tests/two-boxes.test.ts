@@ -22,7 +22,15 @@ describe('two boxes example', () => {
     );
 
     expect(shaderCodes).toMatchInlineSnapshot(`
-      "struct Camera {
+      "struct fragment_Input {
+        @location(0) color: vec4f,
+      }
+
+      @fragment fn fragment(input: fragment_Input) -> @location(0) vec4f {
+        return input.color;
+      }
+
+      struct Camera {
         view: mat4x4f,
         projection: mat4x4f,
       }
@@ -41,16 +49,8 @@ describe('two boxes example', () => {
       }
 
       @vertex fn vertex(@location(0) position: vec4f, @location(1) color: vec4f) -> vertex_Output {
-        let pos = (camera.projection * (camera.view * (transform.model * position)));
+        let pos = camera.projection * (camera.view * (transform.model * position));
         return vertex_Output(pos, color);
-      }
-
-      struct fragment_Input {
-        @location(0) color: vec4f,
-      }
-
-      @fragment fn fragment(_arg_0: fragment_Input) -> @location(0) vec4f {
-        return _arg_0.color;
       }"
     `);
   });
