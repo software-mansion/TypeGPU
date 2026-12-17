@@ -730,7 +730,7 @@ export function link(input: ResolvableObject[], options: TgpuLinkOptions = {}): 
   const impl = new LinkerImpl(options);
   // A copy: the outputs are computed when they're first read
   const items = [...input];
-  impl.describe(items);
+  const { roots } = impl.describe(items);
   const records = impl.records;
   // Everything at once. It may not be a valid module (e.g. two outputs with an immediate each).
   let all: LinkOutput | undefined;
@@ -756,7 +756,8 @@ export function link(input: ResolvableObject[], options: TgpuLinkOptions = {}): 
     },
     records,
     header: impl.header,
-    entryPoints: entryPointsOf(records),
+    // A render pipeline exposes its vertex stage first even if the fragment sorts before it.
+    entryPoints: entryPointsOf([...new Set([...roots, ...records])]),
     rootsOf: (item) => impl.rootsOf(item),
     recordOf: (id) => impl.recordOf(id),
     output: (roots) => impl.output(roots),
