@@ -2,12 +2,16 @@ import * as ir from '../wgsir/index.ts';
 import * as typing from '../wgsir/typing.ts';
 import { addMember, closeStruct, isOpenStruct, openStruct } from '../wgsir/typeNodes.ts';
 import { validateProp } from '../nameUtils.ts';
-import { getName } from '../shared/meta.ts';
 import { $internal, $repr, $resolve } from '../shared/symbols.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
-import { notPorted } from '../tgsl/gen/value.ts';
+import { getName, setName } from '../shared/meta.ts';
+import { interpolate, isBuiltin, location } from './attributes.ts';
+import { getCustomLocation } from './dataTypes.ts';
+import { f16, f32, i32, u32 } from './numeric.ts';
+import { INTERNAL_createStruct } from './struct.ts';
+import * as vec from './vector.ts';
 import { attributesOf } from './wgsirNode.ts';
-import type { BaseData } from './wgslTypes.ts';
+import type { BaseData, FlatInterpolatableData, WgslStruct } from './wgslTypes.ts';
 
 /** A member an auto-struct can have: its type and its IO attributes (`@builtin`, `@location`, ...) */
 export interface AutoMember {
@@ -46,7 +50,10 @@ export class AutoStruct implements BaseData, SelfResolvable {
   readonly #locations: Record<string, number> | undefined;
   readonly #typeForExtraProps: BaseData | undefined;
   readonly #autoInterpolateIntegers: boolean;
+  /** js key -> the schema a member was read from (builtins, vertex attributes) */
+  readonly #schemas = new Map<string, BaseData>();
   #node: ir.StructTypeNode | undefined;
+  #struct: WgslStruct | undefined;
 
   static {
     AutoStruct.prototype[$internal] = {};
@@ -94,10 +101,12 @@ export class AutoStruct implements BaseData, SelfResolvable {
     if (!known) {
       return undefined;
     }
-    const member = isAutoMember(known)
-      ? known
-      : { type: ir.nodeOf(known) as ir.TypeNode, attributes: ioAttributesOf(known) };
-    return this.provideProp(key, member.type, member.attributes);
+    if (isAutoMember(known)) {
+      return this.provideProp(key, known.type, known.attributes);
+    }
+    const alloc = this.provideProp(key, ir.nodeOf(known) as ir.TypeNode, ioAttributesOf(known));
+    this.#schemas.set(key, known);
+    return alloc;
   }
 
   /** Used for providing new varyings, whose type is inferred from the value. */
@@ -186,9 +195,31 @@ export class AutoStruct implements BaseData, SelfResolvable {
     return closeStruct(node);
   }
 
-  /** @deprecated Auto-structs have no schema. Read `node` (or `entryPointOf` of the function). */
-  get completeStruct(): never {
-    return notPorted('resolution', 'AutoStruct.completeStruct (read the node instead)');
+  /**
+   * The completed struct as a schema, for the pipeline to match vertex attributes and color
+   * targets by location. Not used in generation: code reads `node`.
+   */
+  get completeStruct(): WgslStruct {
+    if (this.#struct) {
+      return this.#struct;
+    }
+    const node = this.complete();
+    const members = node[2] as readonly ir.StructMemberNode[];
+    const keys = [...this.#allocated.keys()];
+    const props: Record<string, BaseData> = {};
+    members.forEach(([prop, type, attributes], i) => {
+      const key = keys[i] as string;
+      props[prop] = schemaWithAttributes(
+        this.#schemas.get(key) ?? schemaOfIoType(type),
+        attributes,
+      );
+    });
+    this.#struct = INTERNAL_createStruct(props, /* isAbstruct */ false);
+    const name = getName(this);
+    if (name) {
+      setName(this.#struct, name);
+    }
+    return this.#struct;
   }
 
   [$resolve](_ctx: ResolutionCtx): ir.StructTypeNode {
@@ -198,6 +229,51 @@ export class AutoStruct implements BaseData, SelfResolvable {
   toString(): string {
     return `auto-struct:${getName(this) ?? '<unnamed>'}`;
   }
+}
+
+let ioSchemas: [ir.TypeNode, BaseData][] | undefined;
+
+/** The schema of a type an entry point's input or output can have: a scalar or a vector */
+function schemaOfIoType(type: ir.TypeNode): BaseData {
+  ioSchemas ??= [
+    f32,
+    f16,
+    i32,
+    u32,
+    vec.vec2f,
+    vec.vec3f,
+    vec.vec4f,
+    vec.vec2h,
+    vec.vec3h,
+    vec.vec4h,
+    vec.vec2i,
+    vec.vec3i,
+    vec.vec4i,
+    vec.vec2u,
+    vec.vec3u,
+    vec.vec4u,
+  ].map((schema) => [ir.nodeOf(schema) as ir.TypeNode, schema]);
+  const found = ioSchemas.find(([t]) => typing.typesEqual(t, type));
+  if (!found) {
+    throw new Error(`Type ${String(type)} cannot be an entry point's input or output`);
+  }
+  return found[1];
+}
+
+function schemaWithAttributes(schema: BaseData, attributes: readonly ir.AttributeNode[]): BaseData {
+  if (isBuiltin(schema)) {
+    return schema;
+  }
+  let result = schema;
+  const loc = locationOf(attributes);
+  if (loc !== undefined && getCustomLocation(result) !== loc) {
+    result = location(loc, result);
+  }
+  const flat = attributes.some((a) => typeof a === 'object' && a[0] === ir.interpolateKind);
+  if (flat && !attributesOf(schema).some((a) => ir.kindOf(a) === ir.interpolateKind)) {
+    result = interpolate('flat', result as FlatInterpolatableData);
+  }
+  return result;
 }
 
 function isAutoMember(value: BaseData | AutoMember): value is AutoMember {
