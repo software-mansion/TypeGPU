@@ -193,8 +193,7 @@ fn main() {
     `);
   });
 
-  // The string generator leaves a blank line after the last unstruct member.
-  it.fails('should resolve vertex attributes inside loose schemas to the types of their formats', () => {
+  it('should resolve vertex attributes inside loose schemas to the types of their formats', () => {
     const layout = tgpu.vertexLayout(d.disarrayOf(d.float32x2));
     // Not allowed by the types, but worked in JS
     const attrib = layout.attrib as unknown as d.AnyData;
