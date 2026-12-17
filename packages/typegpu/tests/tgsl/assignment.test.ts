@@ -30,11 +30,7 @@ it('implicitly casts right-hand side, with a warning', () => {
     [
       [
         "⚠️ [implicit-conversion] ",
-        "Implicit conversions from [
-      a: i32,
-      arg: f32
-    ] to i32 are supported, but not recommended.
-    Consider using explicit conversions instead.",
+        "Implicit conversion from f32 to i32. Consider using an explicit conversion.",
       ],
     ]
   `);
@@ -65,7 +61,7 @@ it('allows assignments as standalone statements', () => {
       a *= 4u;
       a <<= 1u;
       a |= 8u;
-      for (var i = 0u; (i < 10u); i = (i + 1u)) {
+      for (var i = 0u; i < 10u; i = i + 1u) {
         a -= i;
       }
       return a;
