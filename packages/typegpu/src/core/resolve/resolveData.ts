@@ -3,7 +3,6 @@ import type { BaseData } from '../../data/wgslTypes.ts';
 import { getName } from '../../shared/meta.ts';
 import type { ResolutionCtx } from '../../types.ts';
 import * as ir from '../../wgsir/index.ts';
-import { forEachChild } from '../../wgsir/meta.ts';
 import { extensionsSlot, schemaReadProbe } from './effects.ts';
 import type { ProbeSets } from './probe.ts';
 
@@ -64,13 +63,4 @@ export function structNamesOf(effects: ProbeSets): ir.Module['structNames'] {
     }
   }
   return names;
-}
-
-/** A type given as an explicit root can contain a struct without being one itself. */
-export function addTypeRoots(node: ir.IRNode, roots: ir.RootNode[]): void {
-  if (ir.isRoot(node)) {
-    if (!roots.includes(node)) roots.push(node);
-  } else if (typeof node === 'object' && ir.isType(node) && node[0] !== ir.intrinsicTypeKind) {
-    forEachChild(node, (child) => addTypeRoots(child, roots));
-  }
 }

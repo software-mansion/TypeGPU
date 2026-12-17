@@ -25,3 +25,15 @@ it('uses the root target for each pipeline', ({ device }) => {
   expect(target.flatten).toHaveBeenCalledTimes(2);
   expect(target.flatten.mock.calls[0]?.[1]).not.toBe(target.flatten.mock.calls[1]?.[1]);
 });
+
+it('randomizes global names without separating a reference from its declaration', () => {
+  const Point = d.struct({ x: d.f32 }).$name('Point');
+  const get = tgpu
+    .fn(
+      [Point],
+      d.f32,
+    )((p) => p.x)
+    .$name('get');
+  const code = tgpu.resolve([get], { names: 'random' });
+  expect(code).toMatch(/struct (Point_\d+)[\s\S]*fn get_\d+\(p: \1\)/);
+});

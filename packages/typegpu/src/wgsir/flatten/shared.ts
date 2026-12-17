@@ -87,8 +87,12 @@ export interface Target {
   flatten(module: ir.Module, state: FlattenState): FlattenResult;
 }
 
-export function createFlattenState(): FlattenState {
-  return new FlattenState();
+const randomNames = Symbol('randomNames');
+
+export function createFlattenState(names?: 'strict' | 'random'): FlattenState {
+  const state = new FlattenState();
+  if (names === 'random') state.setData(randomNames, true);
+  return state;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -509,7 +513,7 @@ export function flattenWith(
       continue;
     }
     const base = rules.base(hintOf(decl, module));
-    let i = state.counter(base);
+    let i = state.getData(randomNames) ? 1 + Math.floor(Math.random() * 1e9) : state.counter(base);
     let name = i === 0 ? base : `${base}_${i}`;
     while (rules.isReserved(name) || state.isFixed(name) || state.isTaken(name)) {
       name = `${base}_${++i}`;
