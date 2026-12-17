@@ -54,3 +54,28 @@ Started when the spec landed. The parser waits for the tokenizer, the typing mod
 
 - Decision: steps 6 and 7 start on the string generator. Their output (descriptors, the tokenizer and front end) survives the generator switch, and byte-identical output on the old generator is a free test for them.
 - Decision: v1's regression tests are ported first. v1 wrote each of them after a reviewer found the bug.
+
+## Step 1 merged, more results
+
+- **Step 1, linker on the string generator** (`reports/linker.md`), merged. Namespaces are gone from the API, types, options, internals, docs and examples. `tgpu.resolve` and pipelines do not go through the linker and print the same bytes as before. The three gaps of the earlier prototype are closed: names are tokens fixed at commit (so a nested request gets the plain name, as on the IR), a failed request drops its cache layer (no undo log), a nested describe of an item in progress is handled one level deep and throws beyond. Default path +104 to +159 B brotli. Two GLSL bugs found while porting Three.
+  - Finding against the brief: GLSL cannot stay internal. It needs a generator per request and state per linker, passed through `unstable_shaderGenerator` and `glLinkOptions()`.
+  - Mistake of mine: the brief said `vitest -u <file>`. In vitest 4 that takes the path as the flag's value and updates the whole suite. It happened once. The brief now says file first, flag last, and `git status` after.
+- **Corpus check of step 1.** I re-captured the corpus on the merged branch: 1,787 WGSL entries equivalent, 408 GLSL identical. Every difference is in a test that moved from namespaces to the linker. Two gaps: linker output is not captured (Three went from 78 entries to 9), and the hooks patch generator internals that the next step rewrites. A task is fixing both and re-baselining.
+  - Mistake of mine: I merged another branch into my checkout while the capture was running there. The result still stands because both states print the same, but it will be rerun.
+- **v1's tests as the acceptance pack** (`reports/tests.md`, `reports/tests-checklist.md`), merged. 100 cases: 48 pass on the string generator, 52 are expected failures with a reason each. All 65 review findings are in a checklist. 560 more v1 cases wait for an API (IR, parser, CPU targets, GLSL on the IR).
+  - Finding: two v1 snapshots expect two bindings on one `@group`/`@binding` after joining outputs. Not reproduced.
+  - Hurdle: the pack and step 1 ran in parallel. 19 ported cases use `namespace()`, which step 1 deleted. 15 of them are expected failures that now fail for the wrong reason. A task is moving them onto the linker.
+- **Step 6, std as data** (`reports/std.md`), merged. 138 of 194 functions are data, 46 keep a callback, 631 fewer runtime lines. No snapshot changed. 706 per-export bundles: none larger. Resolve bundle 641 B brotli smaller on esbuild, flat on Rolldown.
+- **Typing module on nodes** (`reports/typing.md`). All type rules run on nodes in about 720 lines with no schema import. Replaying the recorded calls of five workloads, node rules are 3.0 to 4.7 times faster than schema rules, and typing is 10 to 24% of a resolve. No size saving: +0.2 to +0.6 kB brotli in the end-to-end slice.
+  - The two studies disagree on speed. The inventory estimates 0 to 3% of a resolve from the representation alone. The module's author estimates about 10% from a tight-loop replay and could not confirm it end to end on a loaded machine. The honest number comes from the finished generator.
+  - Finding against the plan: "make conversion a lookup" is wrong on nodes. A table, interning and pair caches were no faster than the plain rules.
+  - Finding about the old code: arrays, pointers, atomics and textures convert into each other by type tag. A snapshot locks in a pointer address-space mismatch that Naga rejects. v2 follows WGSL and keeps a named compatibility predicate for the three sites that rely on it.
+  - Mistake of mine: I merged the module before type-checking it against the finished spec and std. It did not compile. I undid the merge and gave the reconciliation its own task.
+
+## Wave 3 (in progress)
+
+| Task | Model | Branch |
+| --- | --- | --- |
+| Move the 19 namespace-based ported tests onto the linker | GPT | `ir-v2-tests-linker` |
+| Typing module onto the final spec, canonical vector and matrix nodes, WGSL rules | Opus | `ir-v2-typing-final` |
+| Corpus capture for linker output, hooks at public boundaries, new baseline | GPT | `ir-v2-corpus-2` |
