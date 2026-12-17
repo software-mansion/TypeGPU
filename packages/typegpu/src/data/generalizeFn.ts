@@ -1,5 +1,4 @@
-import { vec2b, vec3b, vec4b, vecTypeToConstructor } from './vector.ts';
-import { mat2x2f, mat3x3f, mat4x4f } from './matrix.ts';
+import { vec2b, vec3b, vec4b } from './vector.ts';
 import {
   isVecInstance,
   type AnyBooleanVecInstance,
@@ -48,17 +47,24 @@ const booleanFor = {
   'vec4<bool>': vec4b,
 } as const;
 
-const constructorFor = {
-  ...vecTypeToConstructor,
-  mat2x2f,
-  mat3x3f,
-  mat4x4f,
-} as const;
+/** Every vector and matrix instance carries its schema, which also constructs it */
+function schemaOf(value: Vec | Mat): (...args: unknown[]) => Algebraic {
+  return (value as unknown as { schema: (...args: unknown[]) => Algebraic }).schema;
+}
 
-function getConstructorFor(mode: Mode, kind: Kind) {
-  const map = mode === 'boolean' ? booleanFor : constructorFor;
-  if (kind in map) {
-    return map[kind as keyof typeof map];
+/**
+ * The schema of the result. In 'first' mode it's the first argument's own, so that component-wise
+ * math doesn't depend on every vector and matrix schema.
+ */
+function getConstructorFor(mode: Mode, kind: Kind, first: Algebraic) {
+  const constructor =
+    mode === 'boolean'
+      ? booleanFor[kind as keyof typeof booleanFor]
+      : typeof first === 'object'
+        ? schemaOf(first)
+        : undefined;
+  if (constructor) {
+    return constructor;
   }
   throw new Error(`No corresponding vector/matrix type for '${kind}' kind in '${mode}' mode.`);
 }
@@ -83,7 +89,7 @@ function applyArgs(
 
   const kind = kinds[0];
   invariant(kind, `Expected kind of the first argument to be present.`);
-  const constructor = getConstructorFor(mode, kind);
+  const constructor = getConstructorFor(mode, kind, args[0] as Algebraic);
 
   const iterableArgs = (args as (Vec | Mat)[]).map(makeIterable);
   const length = iterableArgs[0]?.length;
@@ -205,11 +211,9 @@ export function upCast<T extends number | Vec | Mat>(
 ): [Exclude<T, number>, Exclude<T, number>] {
   const [lhs, rhs] = args;
   if (typeof lhs === 'number' && isVecInstance(rhs)) {
-    const schema = constructorFor[rhs.kind];
-    return [schema(lhs), rhs] as [Exclude<T, number>, Exclude<T, number>];
+    return [schemaOf(rhs)(lhs), rhs] as [Exclude<T, number>, Exclude<T, number>];
   } else if (isVecInstance(lhs) && typeof rhs === 'number') {
-    const schema = constructorFor[lhs.kind];
-    return [lhs, schema(rhs)] as [Exclude<T, number>, Exclude<T, number>];
+    return [lhs, schemaOf(lhs)(rhs)] as [Exclude<T, number>, Exclude<T, number>];
   }
   return [lhs, rhs] as [Exclude<T, number>, Exclude<T, number>];
 }

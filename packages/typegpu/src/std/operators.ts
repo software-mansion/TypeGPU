@@ -136,7 +136,7 @@ function cpuMul(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
         `Unsupported signature. Kind '${kindOf(lhs)}' cannot be multiplied by '${kindOf(rhs)}'.`,
       );
     }
-    return VectorOps.mulVxM[rhs.kind](lhs, rhs); // row-vector-matrix
+    return VectorOps.mulVxM(lhs, rhs); // row-vector-matrix
   }
   if (isMatInstance(lhs) && isFloat32VecInstance(rhs)) {
     if (lhs.columns.length !== rhs.length) {
@@ -144,11 +144,11 @@ function cpuMul(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
         `Unsupported signature. Kind '${kindOf(lhs)}' cannot be multiplied by '${kindOf(rhs)}'.`,
       );
     }
-    return VectorOps.mulMxV[lhs.kind](lhs, rhs); // matrix-column-vector
+    return VectorOps.mulMxV(lhs, rhs); // matrix-column-vector
   }
   if (isMatInstance(lhs) && isMatInstance(rhs)) {
     assertEqualKinds(lhs, rhs);
-    return VectorOps.mulMxM[lhs.kind](lhs, rhs); // matrix multiplication
+    return VectorOps.mulMxM(lhs, rhs); // matrix multiplication
   }
 
   throw new WgslTypeError(

@@ -1,4 +1,3 @@
-import { mat2x2f, mat3x3f, mat4x4f } from './matrix.ts';
 import { vec2f, vec2i, vec2u, vec3f, vec3h, vec3i, vec3u, vec4f, vec4i, vec4u } from './vector.ts';
 import type * as wgsl from './wgslTypes.ts';
 import type { VecKind } from './wgslTypes.ts';
@@ -7,8 +6,6 @@ type vBase = { kind: VecKind };
 type v2 = wgsl.v2f | wgsl.v2h | wgsl.v2i | wgsl.v2u;
 type v3 = wgsl.v3f | wgsl.v3h | wgsl.v3i | wgsl.v3u;
 type v4 = wgsl.v4f | wgsl.v4h | wgsl.v4i | wgsl.v4u;
-
-type MatKind = 'mat2x2f' | 'mat3x3f' | 'mat4x4f';
 
 const lengthVec2 = (v: v2) => Math.sqrt(v.x ** 2 + v.y ** 2);
 const lengthVec3 = (v: v3) => Math.sqrt(v.x ** 2 + v.y ** 2 + v.z ** 2);
@@ -59,118 +56,70 @@ export const length = {
   vec4h: lengthVec4,
 } as Record<VecKind, (v: vBase) => number>;
 
-export const mulMxM = {
-  mat2x2f: (a: wgsl.m2x2f, b: wgsl.m2x2f) => {
-    const a_ = a.columns;
-    const b_ = b.columns;
+/**
+ * The sum of `term(0) + term(1) + ... + term(count - 1)`, added in that order, so that the result
+ * is the same as the written-out formula (also its sign when every term is a zero).
+ */
+function sumOf(count: number, term: (k: number) => number): number {
+  let sum = term(0);
+  for (let k = 1; k < count; k++) {
+    sum += term(k);
+  }
+  return sum;
+}
 
-    return mat2x2f(
-      a_[0].x * b_[0].x + a_[1].x * b_[0].y,
-      a_[0].y * b_[0].x + a_[1].y * b_[0].y,
-      a_[0].x * b_[1].x + a_[1].x * b_[1].y,
-      a_[0].y * b_[1].x + a_[1].y * b_[1].y,
-    );
-  },
+type ConstructOf<T> = (...elements: number[]) => T;
+/** A float vector, which carries its schema like every vector instance */
+type Column = { readonly length: number; readonly schema: unknown } & ArrayLike<number>;
 
-  mat3x3f: (a: wgsl.m3x3f, b: wgsl.m3x3f) => {
-    const a_ = a.columns;
-    const b_ = b.columns;
+const columnsOf = (m: wgsl.AnyMatInstance) => m.columns as unknown as readonly Column[];
+const asColumn = (v: unknown) => v as Column;
 
-    return mat3x3f(
-      a_[0].x * b_[0].x + a_[1].x * b_[0].y + a_[2].x * b_[0].z,
-      a_[0].y * b_[0].x + a_[1].y * b_[0].y + a_[2].y * b_[0].z,
-      a_[0].z * b_[0].x + a_[1].z * b_[0].y + a_[2].z * b_[0].z,
-      a_[0].x * b_[1].x + a_[1].x * b_[1].y + a_[2].x * b_[1].z,
-      a_[0].y * b_[1].x + a_[1].y * b_[1].y + a_[2].y * b_[1].z,
-      a_[0].z * b_[1].x + a_[1].z * b_[1].y + a_[2].z * b_[1].z,
-      a_[0].x * b_[2].x + a_[1].x * b_[2].y + a_[2].x * b_[2].z,
-      a_[0].y * b_[2].x + a_[1].y * b_[2].y + a_[2].y * b_[2].z,
-      a_[0].z * b_[2].x + a_[1].z * b_[2].y + a_[2].z * b_[2].z,
-    );
-  },
+// Matrix products of any (square) size. The result is built by the schema of the operand of the
+// result's type, so that arithmetic on vectors doesn't depend on the matrix schemas.
 
-  mat4x4f: (a: wgsl.m4x4f, b: wgsl.m4x4f) => {
-    const a_ = a.columns;
-    const b_ = b.columns;
+/** Matrix times column vector */
+export function mulMxV<T extends wgsl.AnyMatInstance>(
+  m: T,
+  v: wgsl.vBaseForMat<T>,
+): wgsl.vBaseForMat<T> {
+  const vector = asColumn(v);
+  const columns = columnsOf(m);
+  const n = vector.length;
+  return (vector.schema as ConstructOf<wgsl.vBaseForMat<T>>)(
+    ...Array.from({ length: n }, (_, row) =>
+      sumOf(n, (k) => ((columns[k] as Column)[row] as number) * (vector[k] as number)),
+    ),
+  );
+}
 
-    return mat4x4f(
-      a_[0].x * b_[0].x + a_[1].x * b_[0].y + a_[2].x * b_[0].z + a_[3].x * b_[0].w,
-      a_[0].y * b_[0].x + a_[1].y * b_[0].y + a_[2].y * b_[0].z + a_[3].y * b_[0].w,
-      a_[0].z * b_[0].x + a_[1].z * b_[0].y + a_[2].z * b_[0].z + a_[3].z * b_[0].w,
-      a_[0].w * b_[0].x + a_[1].w * b_[0].y + a_[2].w * b_[0].z + a_[3].w * b_[0].w,
-      a_[0].x * b_[1].x + a_[1].x * b_[1].y + a_[2].x * b_[1].z + a_[3].x * b_[1].w,
-      a_[0].y * b_[1].x + a_[1].y * b_[1].y + a_[2].y * b_[1].z + a_[3].y * b_[1].w,
-      a_[0].z * b_[1].x + a_[1].z * b_[1].y + a_[2].z * b_[1].z + a_[3].z * b_[1].w,
-      a_[0].w * b_[1].x + a_[1].w * b_[1].y + a_[2].w * b_[1].z + a_[3].w * b_[1].w,
-      a_[0].x * b_[2].x + a_[1].x * b_[2].y + a_[2].x * b_[2].z + a_[3].x * b_[2].w,
-      a_[0].y * b_[2].x + a_[1].y * b_[2].y + a_[2].y * b_[2].z + a_[3].y * b_[2].w,
-      a_[0].z * b_[2].x + a_[1].z * b_[2].y + a_[2].z * b_[2].z + a_[3].z * b_[2].w,
-      a_[0].w * b_[2].x + a_[1].w * b_[2].y + a_[2].w * b_[2].z + a_[3].w * b_[2].w,
-      a_[0].x * b_[3].x + a_[1].x * b_[3].y + a_[2].x * b_[3].z + a_[3].x * b_[3].w,
-      a_[0].y * b_[3].x + a_[1].y * b_[3].y + a_[2].y * b_[3].z + a_[3].y * b_[3].w,
-      a_[0].z * b_[3].x + a_[1].z * b_[3].y + a_[2].z * b_[3].z + a_[3].z * b_[3].w,
-      a_[0].w * b_[3].x + a_[1].w * b_[3].y + a_[2].w * b_[3].z + a_[3].w * b_[3].w,
-    );
-  },
-} as Record<VecKind | MatKind, <T extends vBase | wgsl.AnyMatInstance>(lhs: T, rhs: T) => T>;
+/** Row vector times matrix */
+export function mulVxM<T extends wgsl.AnyMatInstance>(
+  v: wgsl.vBaseForMat<T>,
+  m: T,
+): wgsl.vBaseForMat<T> {
+  const vector = asColumn(v);
+  const columns = columnsOf(m);
+  const n = vector.length;
+  return (vector.schema as ConstructOf<wgsl.vBaseForMat<T>>)(
+    ...Array.from({ length: n }, (_, column) =>
+      sumOf(n, (k) => (vector[k] as number) * ((columns[column] as Column)[k] as number)),
+    ),
+  );
+}
 
-export const mulMxV = {
-  mat2x2f: (m: wgsl.m2x2f, v: wgsl.v2f) => {
-    const m_ = m.columns;
-    return vec2f(m_[0].x * v.x + m_[1].x * v.y, m_[0].y * v.x + m_[1].y * v.y);
-  },
-
-  mat3x3f: (m: wgsl.m3x3f, v: wgsl.v3f) => {
-    const m_ = m.columns;
-    return vec3f(
-      m_[0].x * v.x + m_[1].x * v.y + m_[2].x * v.z,
-      m_[0].y * v.x + m_[1].y * v.y + m_[2].y * v.z,
-      m_[0].z * v.x + m_[1].z * v.y + m_[2].z * v.z,
-    );
-  },
-
-  mat4x4f: (m: wgsl.m4x4f, v: wgsl.v4f) => {
-    const m_ = m.columns;
-    return vec4f(
-      m_[0].x * v.x + m_[1].x * v.y + m_[2].x * v.z + m_[3].x * v.w,
-      m_[0].y * v.x + m_[1].y * v.y + m_[2].y * v.z + m_[3].y * v.w,
-      m_[0].z * v.x + m_[1].z * v.y + m_[2].z * v.z + m_[3].z * v.w,
-      m_[0].w * v.x + m_[1].w * v.y + m_[2].w * v.z + m_[3].w * v.w,
-    );
-  },
-} as Record<
-  MatKind,
-  <T extends wgsl.AnyMatInstance>(m: T, v: wgsl.vBaseForMat<T>) => wgsl.vBaseForMat<T>
->;
-
-export const mulVxM = {
-  mat2x2f: (v: wgsl.v2f, m: wgsl.m2x2f) => {
-    const m_ = m.columns;
-    return vec2f(v.x * m_[0].x + v.y * m_[0].y, v.x * m_[1].x + v.y * m_[1].y);
-  },
-
-  mat3x3f: (v: wgsl.v3f, m: wgsl.m3x3f) => {
-    const m_ = m.columns;
-    return vec3f(
-      v.x * m_[0].x + v.y * m_[0].y + v.z * m_[0].z,
-      v.x * m_[1].x + v.y * m_[1].y + v.z * m_[1].z,
-      v.x * m_[2].x + v.y * m_[2].y + v.z * m_[2].z,
-    );
-  },
-
-  mat4x4f: (v: wgsl.v4f, m: wgsl.m4x4f) => {
-    const m_ = m.columns;
-    return vec4f(
-      v.x * m_[0].x + v.y * m_[0].y + v.z * m_[0].z + v.w * m_[0].w,
-      v.x * m_[1].x + v.y * m_[1].y + v.z * m_[1].z + v.w * m_[1].w,
-      v.x * m_[2].x + v.y * m_[2].y + v.z * m_[2].z + v.w * m_[2].w,
-      v.x * m_[3].x + v.y * m_[3].y + v.z * m_[3].z + v.w * m_[3].w,
-    );
-  },
-} as Record<
-  MatKind,
-  <T extends wgsl.AnyMatInstance>(v: wgsl.vBaseForMat<T>, m: T) => wgsl.vBaseForMat<T>
->;
+/** Matrix times matrix */
+export function mulMxM<T extends wgsl.AnyMatInstance>(a: T, b: T): T {
+  const lhs = columnsOf(a);
+  const n = lhs.length;
+  return (asColumn(a).schema as ConstructOf<T>)(
+    ...columnsOf(b).flatMap((column) =>
+      Array.from({ length: n }, (_, row) =>
+        sumOf(n, (k) => ((lhs[k] as Column)[row] as number) * (column[k] as number)),
+      ),
+    ),
+  );
+}
 
 export const dot = {
   vec2f: dotVec2,
