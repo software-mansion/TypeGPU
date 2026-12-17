@@ -74,7 +74,7 @@ export class Generator {
 
   /** Records that `value` was generated from `source`, so `describe` can spell it as written */
   noteSource(value: Value, source: tinyest.Expression): void {
-    if (!isBox(value) && !ir.isValueDecl(value) && !ir.isRoot(value)) {
+    if (!isBox(value) && !ir.isValueDecl(value)) {
       this.#sources.set(value, source);
     }
   }
@@ -196,10 +196,15 @@ export class Generator {
    * `#capture`. The first `places` of them are written to (an assignment's target). A later
    * operand that is the first one again is its old value, read through the first's capture.
    */
-  after<T>(previous: Value[] | Map<string, ir.ExprNode>, generate: () => T, places = 0): T {
+  after<T, Args extends unknown[]>(
+    previous: Value[] | Map<string, ir.ExprNode>,
+    generate: (...args: Args) => T,
+    places = 0,
+    ...args: Args
+  ): T {
     const out = this.#out;
     const start = out?.length ?? 0;
-    const result = generate();
+    const result = generate(...args);
     if (out && out.length !== start) {
       const nested = out.splice(start);
       if (Array.isArray(previous)) {
@@ -225,7 +230,9 @@ export class Generator {
 
   ordered<T>(items: readonly T[], generate: (item: T, i: number) => Value): Value[] {
     const values: Value[] = [];
-    items.forEach((item, i) => values.push(this.after(values, () => generate(item, i))));
+    for (let i = 0; i < items.length; i++) {
+      values.push(this.after(values, generate, 0, items[i] as T, i));
+    }
     return values;
   }
 

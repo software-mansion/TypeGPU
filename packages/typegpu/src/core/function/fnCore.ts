@@ -2,7 +2,6 @@ import type * as ir from '../../wgsir/index.ts';
 import { generateFunction } from '../../tgsl/gen/functions.ts';
 import { AutoStruct } from '../../data/autoStruct.ts';
 import { rawFunction } from '../../tgsl/gen/raw.ts';
-import { stripSourceMap, type Block, type SourceMap } from 'tinyest';
 import { undecorate } from '../../data/dataTypes.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import { getFunctionMetadata, getName } from '../../shared/meta.ts';
@@ -127,7 +126,6 @@ export function createFnCore(
           "Missing metadata for tgpu.fn function body (either missing 'use gpu' directive, or misconfigured `unplugin-typegpu`)",
         );
       }
-      const [body, _] = stripSourceMap(ast.body) as [Block, SourceMap];
 
       // If an entrypoint implementation has a second argument, it represents the output schema.
       // We look at the identifier chosen by the user and add it to externals.
@@ -151,7 +149,7 @@ export function createFnCore(
         argSchemas,
         params: ast.params,
         returnType,
-        body,
+        body: ast.body,
         externalMap: mergeFunctionExternals(externals),
         entryInput,
       });
