@@ -322,7 +322,7 @@ class LinkerImpl implements TgpuLinker {
 
   /** Follow only reachable variables. A folded expression can report unused bindings. */
   #groups(roots: Iterable<ir.RootNode>, fixed: Set<FixedBindingConfig>): ModuleGroups {
-    const reachable = reachableResources(roots, (node) => this.#effects.get(node));
+    const reachable = reachableResources(roots, this.#effects);
     for (const binding of reachable.fixed) fixed.add(binding);
     return { layouts: reachable.layouts, catchall: reachable.fixed.size > 0 };
   }

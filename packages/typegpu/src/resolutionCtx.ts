@@ -611,7 +611,7 @@ export function generateModule(
     for (const item of items) addRoots(roots, ctx.resolve(item));
   });
   const effects = ctx.rootEffects;
-  const reachable = reachableResources(generated.roots, (node) => effectsByNode.get(node));
+  const reachable = reachableResources(generated.roots, effectsByNode, effects);
   const { bindings, ...resources } = moduleResources(effects, options.root, reachable);
   const module: ir.Module = {
     ...generated,

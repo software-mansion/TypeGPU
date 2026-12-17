@@ -43,36 +43,46 @@ export interface ReachableResources {
  * The layouts, automatic bindings and immediates of the global variables reachable from
  * `roots`. A use is reported when a resource is generated, also when the expression it's in is
  * folded or pruned afterwards (`[u1.$, u2.$][0]`), so numbering follows what is reachable, not
- * what was reported. `effectsOf` gives the effects that generating a declaration reported.
+ * what was reported. `effectsByNode` gives the effects that generating a declaration reported.
  */
 export function reachableResources(
   roots: Iterable<ir.Node>,
-  effectsOf: (node: ir.RootNode) => ProbeSets | undefined,
+  effectsByNode: WeakMap<ir.RootNode, ProbeSets>,
+  reported?: ProbeSets,
 ): ReachableResources {
   const found: ReachableResources = { layouts: new Set(), fixed: new Set(), immediates: new Set() };
+  // On a standalone resolve, every use is replayed into the module frame. Stop when
+  // all have been found. Several stages can report the same binding, so the bound
+  // can be high. Linker projections may reach uses outside the current frame.
+  const limit = reported
+    ? reported.get(layoutUseProbe).size +
+      reported.get(bindingUseProbe).size +
+      reported.get(immediateUseProbe).size
+    : Infinity;
+  if (!limit) return found;
+
   const stack: ir.Node[] = [];
-  const given = [...roots];
-  for (let i = given.length - 1; i >= 0; i--) stack.push(given[i] as ir.Node);
+  const children = [...roots];
+  const push = (child: ir.Node) => {
+    if (typeof child !== 'number') children.push(child);
+  };
   const seen = new Set<ir.Node>();
-  while (stack.length) {
+  while (children.length || stack.length) {
+    // Reverse the children onto the stack to visit them in source order (diagnostics).
+    while (children.length) stack.push(children.pop() as ir.Node);
     const node = stack.pop() as ir.Node;
     if (typeof node === 'number' || seen.has(node)) continue;
     seen.add(node);
+    forEachChild(node, push);
+    const effects = ir.isRoot(node) && effectsByNode.get(node);
+    if (!effects) continue;
     if (node[0] === ir.globalVarKind) {
-      const effects = effectsOf(node);
-      for (const layout of effects?.get(layoutUseProbe) ?? []) found.layouts.add(layout);
-      for (const { binding } of effects?.get(bindingUseProbe) ?? []) found.fixed.add(binding);
-      for (const immediate of effects?.get(immediateUseProbe) ?? [])
-        found.immediates.add(immediate);
+      for (const layout of effects.get(layoutUseProbe)) found.layouts.add(layout);
+      for (const { binding } of effects.get(bindingUseProbe)) found.fixed.add(binding);
+      for (const immediate of effects.get(immediateUseProbe)) found.immediates.add(immediate);
+      if (found.layouts.size + found.fixed.size + found.immediates.size === limit) break;
     }
-    // Children go on the stack in reverse, so that they are visited in source order and the sets
-    // list what they found in the order a reader of the code meets it (error messages name them)
-    const children: ir.Node[] = [];
-    forEachChild(node, (child) => children.push(child));
-    if (ir.isRoot(node)) {
-      for (const extra of effectsOf(node)?.get(explicitRootProbe) ?? []) children.push(extra);
-    }
-    for (let i = children.length - 1; i >= 0; i--) stack.push(children[i] as ir.Node);
+    for (const extra of effects.get(explicitRootProbe)) children.push(extra);
   }
   return found;
 }
