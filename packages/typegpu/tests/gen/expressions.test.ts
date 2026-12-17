@@ -32,13 +32,13 @@ describe('expressions', () => {
       }
 
       fn step_1(p: Particle, n: i32, m: u32) -> f32 {
-        var arr = array<i32, 3>(1i, 2i, 3i);
+        let arr = array<i32, 3>(1i, 2i, 3i);
         var a = arr[n] + arr[1];
         if ((!p.alive && n > 1i) || -n < 0i) {
           a = -a;
         }
-        var v = p.pos.y + 3f + 0f;
-        var w = ~m & 3u;
+        let v = p.pos.y + 3f + 0f;
+        let w = ~m & 3u;
         return select(2f, v, p.alive) + f32(a) + f32(w) + p.pos.yx.x;
       }"
     `);

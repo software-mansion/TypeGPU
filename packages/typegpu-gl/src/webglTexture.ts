@@ -5,9 +5,15 @@ import {
   type TgpuRoot,
   type TgpuTexture,
 } from 'typegpu';
-import { getName, makeDereferenceable, makeResolvable, setName, snip } from 'typegpu/~internal';
+import {
+  getName,
+  makeDereferenceable,
+  makeResolvable,
+  resourceNode,
+  setName,
+} from 'typegpu/~internal';
 import { WebGLFallbackUnsupportedError } from './errors.ts';
-import { getCrossShaderStageState } from './glslGenerator.ts';
+import { declare } from './resources.ts';
 
 type GL = WebGL2RenderingContext;
 type SamplerProps = Parameters<TgpuRoot['createSampler']>[0];
@@ -145,28 +151,7 @@ export class WebGLTextureView {
     makeDereferenceable(
       makeResolvable(WebGLTextureView.prototype, {
         resolve(ctx) {
-          const state = getCrossShaderStageState(ctx);
-          let id = state.globalIdentifierMap.get(this);
-          if (!id) {
-            id = ctx.makeUniqueIdentifier(getName(this), 'global');
-            state.globalIdentifierMap.set(this, id);
-          }
-
-          const { group, binding } = ctx.allocateFixedEntry(
-            {
-              texture: this.schema,
-              sampleType: this.schema.bindingSampleType[0],
-            },
-            this,
-          );
-          return ctx.gen.declareGlobalVar({
-            group,
-            binding,
-            id,
-            dataType: this.schema,
-            scope: 'handle',
-            init: undefined,
-          });
+          return declare(ctx, this, this.schema, 'handle');
         },
         asString() {
           return `textureView:${getName(this) ?? '<unnamed>'}`;
@@ -174,8 +159,8 @@ export class WebGLTextureView {
       }),
       {
         codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(trackingProxy, this.schema, 'handle', false);
+          getBaseSnippet() {
+            return resourceNode(this);
           },
         },
         normalMode: {
@@ -406,21 +391,7 @@ export class WebGLSamplerImpl {
     makeDereferenceable(
       makeResolvable(WebGLSamplerImpl.prototype, {
         resolve(ctx) {
-          const state = getCrossShaderStageState(ctx);
-          let id = state.globalIdentifierMap.get(this);
-          if (!id) {
-            id = ctx.makeUniqueIdentifier(getName(this), 'global');
-            state.globalIdentifierMap.set(this, id);
-          }
-          const { group, binding } = ctx.allocateFixedEntry({ sampler: 'filtering' }, this);
-          return ctx.gen.declareGlobalVar({
-            group,
-            binding,
-            id,
-            dataType: this.schema,
-            scope: 'handle',
-            init: undefined,
-          });
+          return declare(ctx, this, this.schema, 'handle');
         },
         asString() {
           return `sampler:${getName(this) ?? '<unnamed>'}`;
@@ -428,8 +399,8 @@ export class WebGLSamplerImpl {
       }),
       {
         codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(trackingProxy, this.schema, 'handle', false);
+          getBaseSnippet() {
+            return resourceNode(this);
           },
         },
         normalMode: {

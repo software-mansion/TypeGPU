@@ -66,6 +66,11 @@ describe('liquid-glass example', () => {
 
       @group(0) @binding(0) var<uniform> mousePosUniform: vec2f;
 
+      fn sdRoundedBox2d(point: vec2f, size: vec2f, cornerRadius: f32) -> f32 {
+        let d = abs(point) - size + vec2f(cornerRadius);
+        return length(max(d, vec2f())) + min(max(d.x, d.y), 0f) - cornerRadius;
+      }
+
       struct Params {
         rectDims: vec2f,
         radius: f32,
@@ -82,11 +87,6 @@ describe('liquid-glass example', () => {
 
       @group(0) @binding(1) var<uniform> paramsUniform: Params;
 
-      fn sdRoundedBox2d(point: vec2f, size: vec2f, cornerRadius: f32) -> f32 {
-        let d = ((abs(point) - size) + vec2f(cornerRadius));
-        return ((length(max(d, vec2f())) + min(max(d.x, d.y), 0f)) - cornerRadius);
-      }
-
       @group(0) @binding(2) var sampledView: texture_2d<f32>;
 
       struct Weights {
@@ -96,33 +96,29 @@ describe('liquid-glass example', () => {
       }
 
       fn calculateWeights(sdfDist: f32, start: f32, end: f32, featherUV: f32) -> Weights {
-        let inside = (1f - smoothstep((start - featherUV), (start + featherUV), sdfDist));
-        let outside = smoothstep((end - featherUV), (end + featherUV), sdfDist);
-        let ring = max(0f, ((1f - inside) - outside));
+        let inside = 1f - smoothstep(start - featherUV, start + featherUV, sdfDist);
+        let outside = smoothstep(end - featherUV, end + featherUV, sdfDist);
+        let ring = max(0f, 1f - inside - outside);
         return Weights(inside, ring, outside);
       }
 
       @group(0) @binding(3) var sampler_1: sampler;
 
-      fn sampleWithChromaticAberration(tex: texture_2d<f32>, sampler_2: sampler, uv: vec2f, offset: f32, dir: vec2f, blur: f32) -> vec3f {
+      fn sampleWithChromaticAberration(tex: texture_2d<f32>, sampler_1: sampler, uv: vec2f, offset: f32, dir: vec2f, blur: f32) -> vec3f {
         var samples = array<vec3f, 3>();
-        // unrolled iteration #0
         {
-          let channelOffset = ((dir * -1f) * offset);
-          samples[0i] = textureSampleBias(tex, sampler_2, (uv - channelOffset), blur).rgb;
+          let channelOffset = dir * -1f * offset;
+          samples[0] = textureSampleBias(tex, sampler_1, uv - channelOffset, blur).rgb;
         }
-        // unrolled iteration #1
         {
-          let channelOffset = ((dir * 0f) * offset);
-          samples[1i] = textureSampleBias(tex, sampler_2, (uv - channelOffset), blur).rgb;
+          let channelOffset_1 = dir * 0f * offset;
+          samples[1] = textureSampleBias(tex, sampler_1, uv - channelOffset_1, blur).rgb;
         }
-        // unrolled iteration #2
         {
-          let channelOffset = ((dir * 1f) * offset);
-          samples[2i] = textureSampleBias(tex, sampler_2, (uv - channelOffset), blur).rgb;
+          let channelOffset_2 = dir * 1f * offset;
+          samples[2] = textureSampleBias(tex, sampler_1, uv - channelOffset_2, blur).rgb;
         }
-        // ---
-        return vec3f(samples[0i].x, samples[1i].y, samples[2i].z);
+        return vec3f(samples[0].x, samples[1].y, samples[2].z);
       }
 
       struct TintParams {
@@ -138,21 +134,21 @@ describe('liquid-glass example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragmentShader(_arg_0: fragmentShader_Input) -> @location(0) vec4f {
-        let posInBoxSpace = (_arg_0.uv - mousePosUniform);
+      @fragment fn fragmentShader(input: fragmentShader_Input) -> @location(0) vec4f {
+        let posInBoxSpace = input.uv - mousePosUniform;
         let sdfDist = sdRoundedBox2d(posInBoxSpace, paramsUniform.rectDims, paramsUniform.radius);
-        let dir = normalize((posInBoxSpace * paramsUniform.rectDims.yx));
-        let normalizedDist = ((sdfDist - paramsUniform.start) / (paramsUniform.end - paramsUniform.start));
+        let dir = normalize(posInBoxSpace * paramsUniform.rectDims.yx);
+        let normalizedDist = (sdfDist - paramsUniform.start) / (paramsUniform.end - paramsUniform.start);
         let texDim = textureDimensions(sampledView, 0);
-        let featherUV = (paramsUniform.edgeFeather / f32(max(texDim.x, texDim.y)));
+        let featherUV = paramsUniform.edgeFeather / f32(max(texDim.x, texDim.y));
         let weights = calculateWeights(sdfDist, paramsUniform.start, paramsUniform.end, featherUV);
-        let blurSample = textureSampleBias(sampledView, sampler_1, _arg_0.uv, paramsUniform.blur);
-        let refractedSample = sampleWithChromaticAberration(sampledView, sampler_1, (_arg_0.uv + (dir * (paramsUniform.refractionStrength * normalizedDist))), (paramsUniform.chromaticStrength * normalizedDist), dir, (paramsUniform.blur * paramsUniform.edgeBlurMultiplier));
-        let normalSample = textureSampleLevel(sampledView, sampler_1, _arg_0.uv, 0);
+        let blurSample = textureSampleBias(sampledView, sampler_1, input.uv, paramsUniform.blur);
+        let refractedSample = sampleWithChromaticAberration(sampledView, sampler_1, input.uv + dir * (paramsUniform.refractionStrength * normalizedDist), paramsUniform.chromaticStrength * normalizedDist, dir, paramsUniform.blur * paramsUniform.edgeBlurMultiplier);
+        let normalSample = textureSampleLevel(sampledView, sampler_1, input.uv, 0);
         let tint = TintParams(paramsUniform.tintColor, paramsUniform.tintStrength);
         let tintedBlur = applyTint(blurSample.rgb, tint);
         let tintedRing = applyTint(refractedSample, tint);
-        return (((tintedBlur * weights.inside) + (tintedRing * weights.ring)) + (normalSample * weights.outside));
+        return tintedBlur * weights.inside + tintedRing * weights.ring + normalSample * weights.outside;
       }"
     `);
   });

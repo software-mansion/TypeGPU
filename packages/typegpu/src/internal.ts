@@ -8,8 +8,18 @@ export { concretize } from './tgsl/generationHelpers.ts';
 export { getName, setName } from './shared/meta.ts';
 export { Box, box, isBox, NotPortedError } from './tgsl/gen/value.ts';
 export { Generator } from './tgsl/gen/generator.ts';
+export { recordDirectives, recordReturnsVoid } from './core/resolve/link.ts';
 export { INTERNAL_setModuleHook } from './core/resolve/moduleHook.ts';
 export { assertValidModule } from './wgsir/meta.ts';
+export * as wgsir from './wgsir/index.ts';
+export * as wgsirTyping from './wgsir/typing.ts';
+export { sourceOf } from './wgsir/source.ts';
+export { entryPointOf } from './wgsir/entryIo.ts';
+export { flattenWith, describe as describeIrNode } from './wgsir/flatten/shared.ts';
+export { FlattenState } from './wgsir/flatten/state.ts';
+export { lowerRaw } from './wgsir/lowerRaw.ts';
+export { resourceNode } from './tgsl/gen/resources.ts';
+export * from './wgsir/passes/index.ts';
 export { snip, withValue, withDataType, withSideEffects } from './data/snippet.ts';
 export { stringifyNode, stringifyObjectProperty } from './shared/tseynit.ts';
 export { dualImpl } from './core/function/dualImpl.ts';
@@ -35,4 +45,11 @@ export type { Snippet, ResolvedSnippet, Origin } from './data/snippet.ts';
 export type { AutoStruct } from './data/autoStruct.ts';
 
 export type { Value, WorkPackage } from './tgsl/gen/value.ts';
-export type { Target, Printer, FlattenResult } from './wgsir/flatten/shared.ts';
+export type {
+  Target,
+  Printer,
+  PrintContext,
+  NamingRules,
+  FlattenResult,
+  FlattenedDeclaration,
+} from './wgsir/flatten/shared.ts';

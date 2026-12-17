@@ -22,37 +22,37 @@ describe('perlin noise example', () => {
     expect(shaderCodes).toMatchInlineSnapshot(`
       "@group(0) @binding(0) var<uniform> sizeUniform: vec3u;
 
-      @group(1) @binding(0) var<uniform> size_1: vec4u;
+      @group(1) @binding(0) var<uniform> size: vec4u;
 
       @group(1) @binding(1) var<storage, read_write> memory: array<vec3f>;
 
       fn hash(value: u32) -> u32 {
         {
-          var x = (value ^ (value >> 17u));
+          var x = value ^ (value >> 17u);
           x *= 3982152891u;
-          x ^= (x >> 11u);
+          x ^= x >> 11u;
           x *= 2890668881u;
-          x ^= (x >> 15u);
+          x ^= x >> 15u;
           x *= 830770091u;
-          x ^= (x >> 14u);
+          x ^= x >> 14u;
           return x;
         }
       }
 
       fn scrambleSeed3(value: vec3f) -> vec3u {
         let u32Value = bitcast<vec3u>(value);
-        return vec3u(hash((u32Value.x ^ 1253408251u)), hash((u32Value.y ^ 2900286023u)), hash((u32Value.z ^ 3164612939u)));
+        return vec3u(hash(u32Value.x ^ 1253408251u), hash(u32Value.y ^ 2900286023u), hash(u32Value.z ^ 3164612939u));
       }
 
       fn rotl(x: u32, k: u32) -> u32 {
-        return ((x << k) | (x >> (32u - k)));
+        return (x << k) | (x >> (32u - k));
       }
 
       var<private> gpuSeed: vec2u;
 
       fn seed3(value: vec3f) {
         let scrambled = scrambleSeed3(value);
-        let newSeed = vec2u(hash((scrambled.x ^ rotl(scrambled.z, 16u))), hash((rotl(scrambled.y, 16u) ^ scrambled.z)));
+        let newSeed = vec2u(hash(scrambled.x ^ rotl(scrambled.z, 16u)), hash(rotl(scrambled.y, 16u) ^ scrambled.z));
         gpuSeed = newSeed;
       }
 
@@ -65,17 +65,17 @@ describe('perlin noise example', () => {
           let s0 = gpuSeed.x;
           var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.x = rotl(s0, 26u) ^ s1 ^ (s1 << 9u);
           gpuSeed.y = rotl(s1, 13u);
-          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
+          return rotl(gpuSeed.x * 2654435771u, 5u) * 5u;
         }
       }
 
       fn u32To01F32(value: u32) -> f32 {
-        let mantissa = (value & 8388607u);
-        let bits = (1065353216u | mantissa);
+        let mantissa = value & 8388607u;
+        let bits = 1065353216u | mantissa;
         let f = bitcast<f32>(bits);
-        return (f - 1f);
+        return f - 1f;
       }
 
       fn sample() -> f32 {
@@ -84,30 +84,30 @@ describe('perlin noise example', () => {
       }
 
       fn randOnUnitSphere() -> vec3f {
-        let z = ((2f * sample()) - 1f);
-        let oneMinusZSq = sqrt((1f - (z * z)));
-        let theta = (6.283185307179586f * sample());
-        let x = (cos(theta) * oneMinusZSq);
-        let y = (sin(theta) * oneMinusZSq);
+        let z = 2f * sample() - 1f;
+        let oneMinusZSq = sqrt(1f - z * z);
+        let theta = 6.283185307179586f * sample();
+        let x = cos(theta) * oneMinusZSq;
+        let y = sin(theta) * oneMinusZSq;
         return vec3f(x, y, z);
       }
 
       fn computeJunctionGradient(pos: vec3i) -> vec3f {
-        randSeed3((1e-3f * vec3f(pos)));
+        randSeed3(1e-3f * vec3f(pos));
         return randOnUnitSphere();
       }
 
-      fn mainCompute_1(x: u32, y: u32, z: u32) {
-        let size = (&size_1);
-        let idx = ((x + (y * (*size).x)) + ((z * (*size).x) * (*size).y));
+      fn mainCompute(x: u32, y: u32, z: u32) {
+        let size_1 = &size;
+        let idx = x + y * (*size_1).x + z * (*size_1).x * (*size_1).y;
         memory[idx] = computeJunctionGradient(vec3i(i32(x), i32(y), i32(z)));
       }
 
-      @compute @workgroup_size(8, 8, 4) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(8, 8, 4) fn mainCompute_1(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
-        mainCompute_1(id.x, id.y, id.z);
+        mainCompute(id.x, id.y, id.z);
       }
 
       struct fullScreenTriangle_Output {
@@ -124,41 +124,39 @@ describe('perlin noise example', () => {
 
       @group(0) @binding(0) var<uniform> gridSize: f32;
 
-      @group(0) @binding(1) var<uniform> time: f32;
-
       @group(1) @binding(0) var<uniform> perlin3dCache__size: vec4u;
 
       @group(1) @binding(1) var<storage, read> perlin3dCache__memory: array<vec3f>;
 
       fn getJunctionGradient(pos: vec3i) -> vec3f {
         let size = vec3i(perlin3dCache__size.xyz);
-        let x = (((pos.x % size.x) + size.x) % size.x);
-        let y = (((pos.y % size.y) + size.y) % size.y);
-        let z = (((pos.z % size.z) + size.z) % size.z);
-        return perlin3dCache__memory[((x + (y * size.x)) + ((z * size.x) * size.y))];
+        let x = (pos.x % size.x + size.x) % size.x;
+        let y = (pos.y % size.y + size.y) % size.y;
+        let z = (pos.z % size.z + size.z) % size.z;
+        return perlin3dCache__memory[x + y * size.x + z * size.x * size.y];
       }
 
       fn dotProdGrid(pos: vec3f, junction: vec3f) -> f32 {
-        let relative = (pos - junction);
+        let relative = pos - junction;
         let gridVector = getJunctionGradient(vec3i(junction));
         return dot(relative, gridVector);
       }
 
       fn quinticInterpolation(t: vec3f) -> vec3f {
-        return (((t * t) * t) * ((t * ((t * 6f) - 15f)) + 10f));
+        return t * t * t * (t * (t * 6f - 15f) + 10f);
       }
 
       fn sample(pos: vec3f) -> f32 {
         let minJunction = floor(pos);
         let xyz = dotProdGrid(pos, minJunction);
-        let xyZ = dotProdGrid(pos, (minJunction + vec3f(0, 0, 1)));
-        let xYz = dotProdGrid(pos, (minJunction + vec3f(0, 1, 0)));
-        let xYZ = dotProdGrid(pos, (minJunction + vec3f(0, 1, 1)));
-        let Xyz = dotProdGrid(pos, (minJunction + vec3f(1, 0, 0)));
-        let XyZ = dotProdGrid(pos, (minJunction + vec3f(1, 0, 1)));
-        let XYz = dotProdGrid(pos, (minJunction + vec3f(1, 1, 0)));
-        let XYZ = dotProdGrid(pos, (minJunction + vec3f(1)));
-        let partial = (pos - minJunction);
+        let xyZ = dotProdGrid(pos, minJunction + vec3f(0, 0, 1));
+        let xYz = dotProdGrid(pos, minJunction + vec3f(0, 1, 0));
+        let xYZ = dotProdGrid(pos, minJunction + vec3f(0, 1, 1));
+        let Xyz = dotProdGrid(pos, minJunction + vec3f(1, 0, 0));
+        let XyZ = dotProdGrid(pos, minJunction + vec3f(1, 0, 1));
+        let XYz = dotProdGrid(pos, minJunction + vec3f(1, 1, 0));
+        let XYZ = dotProdGrid(pos, minJunction + vec3f(1));
+        let partial = pos - minJunction;
         let smoothPartial = quinticInterpolation(partial);
         let xy = mix(xyz, xyZ, smoothPartial.z);
         let xY = mix(xYz, xYZ, smoothPartial.z);
@@ -169,8 +167,10 @@ describe('perlin noise example', () => {
         return mix(x, X, smoothPartial.x);
       }
 
+      @group(0) @binding(1) var<uniform> time: f32;
+
       fn exponentialSharpen(n: f32, sharpness: f32) -> f32 {
-        return (sign(n) * pow(abs(n), (1f - sharpness)));
+        return sign(n) * pow(abs(n), 1f - sharpness);
       }
 
       @group(0) @binding(2) var<uniform> sharpness: f32;
@@ -179,11 +179,11 @@ describe('perlin noise example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
-        let suv = (gridSize * _arg_0.uv);
+      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
+        let suv = gridSize * input.uv;
         let n = sample(vec3f(suv, time));
         let sharp = exponentialSharpen(n, sharpness);
-        let n01 = ((sharp * 0.5f) + 0.5f);
+        let n01 = sharp * 0.5f + 0.5f;
         let dark = vec3f(0, 0.20000000298023224, 1);
         let light = vec3f(1, 0.30000001192092896, 0.5);
         return vec4f(mix(dark, light, n01), 1f);

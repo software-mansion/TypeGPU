@@ -30,27 +30,7 @@ describe('phong reflection example', () => {
     );
 
     expect(shaderCodes).toMatchInlineSnapshot(`
-      "struct Camera {
-        position: vec4f,
-        viewProjection: mat4x4f,
-      }
-
-      @group(0) @binding(0) var<uniform> cameraUniform: Camera;
-
-      struct vertexShader_Output {
-        @location(0) worldPosition: vec3f,
-        @location(1) worldNormal: vec3f,
-        @builtin(position) canvasPosition: vec4f,
-      }
-
-      @vertex fn vertexShader(@location(0) modelPosition: vec3f, @location(1) modelNormal: vec3f) -> vertexShader_Output {
-        let worldPosition = vec4f(modelPosition, 1f);
-        let camera = (&cameraUniform);
-        let canvasPosition = ((*camera).viewProjection * worldPosition);
-        return vertexShader_Output(modelPosition, modelNormal, canvasPosition);
-      }
-
-      struct ExampleControls {
+      "struct ExampleControls {
         lightColor: vec3f,
         lightDirection: vec3f,
         ambientColor: vec3f,
@@ -60,25 +40,45 @@ describe('phong reflection example', () => {
 
       @group(0) @binding(1) var<uniform> exampleControlsUniform: ExampleControls;
 
+      struct Camera {
+        position: vec4f,
+        viewProjection: mat4x4f,
+      }
+
+      @group(0) @binding(0) var<uniform> cameraUniform: Camera;
+
       struct fragmentShader_Input {
         @location(0) worldPosition: vec3f,
         @location(1) worldNormal: vec3f,
       }
 
-      @fragment fn fragmentShader(_arg_0: fragmentShader_Input) -> @location(0) vec4f {
+      @fragment fn fragmentShader(input: fragmentShader_Input) -> @location(0) vec4f {
         let lightColor = normalize(exampleControlsUniform.lightColor);
         let lightDirection = normalize(exampleControlsUniform.lightDirection);
-        let ambientColor = (&exampleControlsUniform.ambientColor);
+        let ambientColor = &exampleControlsUniform.ambientColor;
         let ambientStrength = exampleControlsUniform.ambientStrength;
         let specularStrength = exampleControlsUniform.specularExponent;
-        let ambient = ((*ambientColor) * ambientStrength);
-        let cosTheta = dot(_arg_0.worldNormal, lightDirection);
-        let diffuse = (lightColor * max(0f, cosTheta));
-        let reflectionDirection = reflect((lightDirection * -1f), _arg_0.worldNormal);
-        let viewDirection = normalize((cameraUniform.position.xyz - _arg_0.worldPosition));
-        let specular = (lightColor * pow(max(0f, dot(reflectionDirection, viewDirection)), specularStrength));
-        let color = ((ambient + diffuse) + specular);
+        let ambient = *ambientColor * ambientStrength;
+        let cosTheta = dot(input.worldNormal, lightDirection);
+        let diffuse = lightColor * max(0f, cosTheta);
+        let reflectionDirection = reflect(lightDirection * -1f, input.worldNormal);
+        let viewDirection = normalize(cameraUniform.position.xyz - input.worldPosition);
+        let specular = lightColor * pow(max(0f, dot(reflectionDirection, viewDirection)), specularStrength);
+        let color = ambient + diffuse + specular;
         return vec4f(color, 1f);
+      }
+
+      struct vertexShader_Output {
+        @location(0) worldPosition: vec3f,
+        @location(1) worldNormal: vec3f,
+        @builtin(position) canvasPosition: vec4f,
+      }
+
+      @vertex fn vertexShader(@location(0) modelPosition: vec3f, @location(1) modelNormal: vec3f) -> vertexShader_Output {
+        let worldPosition = vec4f(modelPosition, 1f);
+        let camera = &cameraUniform;
+        let canvasPosition = (*camera).viewProjection * worldPosition;
+        return vertexShader_Output(modelPosition, modelNormal, canvasPosition);
       }"
     `);
   });

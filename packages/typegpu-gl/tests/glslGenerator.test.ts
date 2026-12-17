@@ -1,50 +1,39 @@
 import { describe, expect, vi } from 'vitest';
 import { tgpu, d, std } from 'typegpu';
 import { dualGlOptions, glOptions, initWithGL } from '@typegpu/gl';
-import { translateWgslTypeToGlsl } from '../src/glslGenerator.ts';
 import { it } from './utils/extendedTest.ts';
 
-describe('translateWgslTypeToGlsl', () => {
-  it('translates scalar types', () => {
-    expect(translateWgslTypeToGlsl('f32')).toBe('float');
-    expect(translateWgslTypeToGlsl('u32')).toBe('uint');
-    expect(translateWgslTypeToGlsl('i32')).toBe('int');
-    expect(translateWgslTypeToGlsl('bool')).toBe('bool');
+describe('GLSL type spelling', () => {
+  it('spells scalar, vector and matrix types', () => {
+    const foo = tgpu.fn([
+      d.f32,
+      d.u32,
+      d.i32,
+      d.bool,
+      d.vec2f,
+      d.vec3u,
+      d.vec4i,
+      d.vec2b,
+      d.mat2x2f,
+      d.mat3x3f,
+      d.mat4x4f,
+    ])((a, b, c, e, f, g, h, i, j, k, l) => {
+      'use gpu';
+    });
+
+    expect(tgpu.resolve([foo], glOptions())).toMatchInlineSnapshot(`
+      "void foo(float a, uint b, int c, bool e, vec2 f, uvec3 g, ivec4 h, bvec2 i, mat2 j, mat3 k, mat4 l) {}"
+    `);
   });
 
-  it('translates float vector types', () => {
-    expect(translateWgslTypeToGlsl('vec2f')).toBe('vec2');
-    expect(translateWgslTypeToGlsl('vec3f')).toBe('vec3');
-    expect(translateWgslTypeToGlsl('vec4f')).toBe('vec4');
-  });
+  it('spells a raw WGSL signature in GLSL', () => {
+    const foo = tgpu.fn([d.vec3f, d.vec2u], d.f32)('(a: vec3f, b: vec2u) -> f32 { return a.x; }');
 
-  it('translates uint vector types', () => {
-    expect(translateWgslTypeToGlsl('vec2u')).toBe('uvec2');
-    expect(translateWgslTypeToGlsl('vec3u')).toBe('uvec3');
-    expect(translateWgslTypeToGlsl('vec4u')).toBe('uvec4');
-  });
-
-  it('translates int vector types', () => {
-    expect(translateWgslTypeToGlsl('vec2i')).toBe('ivec2');
-    expect(translateWgslTypeToGlsl('vec3i')).toBe('ivec3');
-    expect(translateWgslTypeToGlsl('vec4i')).toBe('ivec4');
-  });
-
-  it('translates bool vector types', () => {
-    expect(translateWgslTypeToGlsl('vec2<bool>')).toBe('bvec2');
-    expect(translateWgslTypeToGlsl('vec3<bool>')).toBe('bvec3');
-    expect(translateWgslTypeToGlsl('vec4<bool>')).toBe('bvec4');
-  });
-
-  it('translates matrix types', () => {
-    expect(translateWgslTypeToGlsl('mat2x2f')).toBe('mat2');
-    expect(translateWgslTypeToGlsl('mat3x3f')).toBe('mat3');
-    expect(translateWgslTypeToGlsl('mat4x4f')).toBe('mat4');
-  });
-
-  it('returns unknown types unchanged', () => {
-    expect(translateWgslTypeToGlsl('MyStruct')).toBe('MyStruct');
-    expect(translateWgslTypeToGlsl('unknown_type')).toBe('unknown_type');
+    expect(tgpu.resolve([foo], glOptions())).toMatchInlineSnapshot(`
+      "float foo(vec3 a, uvec2 b) {
+        return a.x;
+      }"
+    `);
   });
 });
 
@@ -97,7 +86,7 @@ describe('GlslGenerator - variable declarations', () => {
       "vec2 shift(vec2 v) {
         int amount = 2;
         vec2 by = v;
-        return (v + (by * float(amount)));
+        return v + by * float(amount);
       }
 
       vec2 foo() {
@@ -151,8 +140,8 @@ describe('GlslGenerator - standard function calls', () => {
     });
 
     expect(tgpu.resolve([inverseSqrt], glOptions())).toMatchInlineSnapshot(`
-      "vec3 inverseSqrt_1(float scalar, vec3 vector) {
-        return (inversesqrt(vector) * inversesqrt(scalar));
+      "vec3 inverseSqrt(float scalar, vec3 vector) {
+        return inversesqrt(vector) * inversesqrt(scalar);
       }"
     `);
   });
@@ -167,8 +156,8 @@ describe('GlslGenerator - standard function calls', () => {
     });
 
     expect(tgpu.resolve([dpdx], glOptions())).toMatchInlineSnapshot(`
-      "vec3 dpdx_1(float scalar, vec3 vector) {
-        return (dFdx(vector) * dFdx(scalar));
+      "vec3 dpdx(float scalar, vec3 vector) {
+        return dFdx(vector) * dFdx(scalar);
       }"
     `);
   });
@@ -183,8 +172,8 @@ describe('GlslGenerator - standard function calls', () => {
     });
 
     expect(tgpu.resolve([dpdy], glOptions())).toMatchInlineSnapshot(`
-      "vec3 dpdy_1(float scalar, vec3 vector) {
-        return (dFdy(vector) * dFdy(scalar));
+      "vec3 dpdy(float scalar, vec3 vector) {
+        return dFdy(vector) * dFdy(scalar);
       }"
     `);
   });
@@ -199,13 +188,13 @@ describe('GlslGenerator - standard function calls', () => {
     });
 
     expect(tgpu.resolve([pack], glOptions())).toMatchInlineSnapshot(`
-      "uint pack4x8unorm_1(vec4 value) {
-        uvec4 bytes = uvec4(floor(((clamp(value, vec4(0), vec4(1)) * 255.0) + 0.5)));
-        return (((bytes.x | (bytes.y << 8u)) | (bytes.z << 16u)) | (bytes.w << 24u));
+      "uint pack4x8unorm(vec4 v) {
+        uvec4 b = uvec4(floor(clamp(v, 0.0, 1.0) * 255.0 + 0.5));
+        return b.x | (b.y << 8u) | (b.z << 16u) | (b.w << 24u);
       }
 
       uint pack(vec4 value) {
-        return pack4x8unorm_1(value);
+        return pack4x8unorm(value);
       }"
     `);
     expect(tgpu.resolve([pack])).toContain('pack4x8unorm(value)');
@@ -220,14 +209,13 @@ describe('GlslGenerator - standard function calls', () => {
       return std.pack4x8snorm(value);
     });
     expect(tgpu.resolve([operation], glOptions())).toMatchInlineSnapshot(`
-      "uint pack4x8snorm_1(vec4 value) {
-        ivec4 quantized = ivec4(floor(((clamp(value, vec4(-1), vec4(1)) * 127.0) + 0.5)));
-        uvec4 bytes = uvec4(uint((quantized.x & 255)), uint((quantized.y & 255)), uint((quantized.z & 255)), uint((quantized.w & 255)));
-        return (((bytes.x | (bytes.y << 8u)) | (bytes.z << 16u)) | (bytes.w << 24u));
+      "uint pack4x8snorm(vec4 v) {
+        uvec4 b = uvec4(ivec4(floor(clamp(v, -1.0, 1.0) * 127.0 + 0.5))) & 255u;
+        return b.x | (b.y << 8u) | (b.z << 16u) | (b.w << 24u);
       }
 
       uint operation(vec4 value) {
-        return pack4x8snorm_1(value);
+        return pack4x8snorm(value);
       }"
     `);
     expect(tgpu.resolve([operation])).toContain('pack4x8snorm(value)');
@@ -242,13 +230,13 @@ describe('GlslGenerator - standard function calls', () => {
       return std.pack4xI8(value);
     });
     expect(tgpu.resolve([operation], glOptions())).toMatchInlineSnapshot(`
-      "uint pack4xI8_1(ivec4 value) {
-        uvec4 bytes = uvec4(uint((value.x & 255)), uint((value.y & 255)), uint((value.z & 255)), uint((value.w & 255)));
-        return (((bytes.x | (bytes.y << 8u)) | (bytes.z << 16u)) | (bytes.w << 24u));
+      "uint pack4xI8(ivec4 v) {
+        uvec4 b = uvec4(v) & 255u;
+        return b.x | (b.y << 8u) | (b.z << 16u) | (b.w << 24u);
       }
 
       uint operation(ivec4 value) {
-        return pack4xI8_1(value);
+        return pack4xI8(value);
       }"
     `);
     expect(tgpu.resolve([operation])).toContain('pack4xI8(value)');
@@ -263,13 +251,13 @@ describe('GlslGenerator - standard function calls', () => {
       return std.pack4xU8(value);
     });
     expect(tgpu.resolve([operation], glOptions())).toMatchInlineSnapshot(`
-      "uint pack4xU8_1(uvec4 value) {
-        uvec4 bytes = uvec4((value.x & 255u), (value.y & 255u), (value.z & 255u), (value.w & 255u));
-        return (((bytes.x | (bytes.y << 8u)) | (bytes.z << 16u)) | (bytes.w << 24u));
+      "uint pack4xU8(uvec4 v) {
+        uvec4 b = v & 255u;
+        return b.x | (b.y << 8u) | (b.z << 16u) | (b.w << 24u);
       }
 
       uint operation(uvec4 value) {
-        return pack4xU8_1(value);
+        return pack4xU8(value);
       }"
     `);
     expect(tgpu.resolve([operation])).toContain('pack4xU8(value)');
@@ -284,14 +272,13 @@ describe('GlslGenerator - standard function calls', () => {
       return std.pack4xI8Clamp(value);
     });
     expect(tgpu.resolve([operation], glOptions())).toMatchInlineSnapshot(`
-      "uint pack4xI8Clamp_1(ivec4 value) {
-        ivec4 clamped = clamp(value, ivec4(-128), ivec4(127));
-        uvec4 bytes = uvec4(uint((clamped.x & 255)), uint((clamped.y & 255)), uint((clamped.z & 255)), uint((clamped.w & 255)));
-        return (((bytes.x | (bytes.y << 8u)) | (bytes.z << 16u)) | (bytes.w << 24u));
+      "uint pack4xI8Clamp(ivec4 v) {
+        uvec4 b = uvec4(clamp(v, -128, 127)) & 255u;
+        return b.x | (b.y << 8u) | (b.z << 16u) | (b.w << 24u);
       }
 
       uint operation(ivec4 value) {
-        return pack4xI8Clamp_1(value);
+        return pack4xI8Clamp(value);
       }"
     `);
     expect(tgpu.resolve([operation])).toContain('pack4xI8Clamp(value)');
@@ -306,13 +293,13 @@ describe('GlslGenerator - standard function calls', () => {
       return std.pack4xU8Clamp(value);
     });
     expect(tgpu.resolve([operation], glOptions())).toMatchInlineSnapshot(`
-      "uint pack4xU8Clamp_1(uvec4 value) {
-        uvec4 bytes = min(value, uvec4(255));
-        return (((bytes.x | (bytes.y << 8u)) | (bytes.z << 16u)) | (bytes.w << 24u));
+      "uint pack4xU8Clamp(uvec4 v) {
+        uvec4 b = min(v, uvec4(255u));
+        return b.x | (b.y << 8u) | (b.z << 16u) | (b.w << 24u);
       }
 
       uint operation(uvec4 value) {
-        return pack4xU8Clamp_1(value);
+        return pack4xU8Clamp(value);
       }"
     `);
     expect(tgpu.resolve([operation])).toContain('pack4xU8Clamp(value)');
@@ -327,13 +314,13 @@ describe('GlslGenerator - standard function calls', () => {
       return std.unpack4x8unorm(value);
     });
     expect(tgpu.resolve([operation], glOptions())).toMatchInlineSnapshot(`
-      "vec4 unpack4x8unorm_1(uint value) {
-        uvec4 bytes = uvec4((value & 255u), ((value >> 8u) & 255u), ((value >> 16u) & 255u), ((value >> 24u) & 255u));
-        return (vec4(bytes) / 255.0);
+      "vec4 unpack4x8unorm(uint v) {
+        uvec4 b = uvec4(v, v >> 8u, v >> 16u, v >> 24u) & 255u;
+        return vec4(b) / 255.0;
       }
 
       vec4 operation(uint value) {
-        return unpack4x8unorm_1(value);
+        return unpack4x8unorm(value);
       }"
     `);
     expect(tgpu.resolve([operation])).toContain('unpack4x8unorm(value)');
@@ -348,13 +335,13 @@ describe('GlslGenerator - standard function calls', () => {
       return std.unpack4x8snorm(value);
     });
     expect(tgpu.resolve([operation], glOptions())).toMatchInlineSnapshot(`
-      "vec4 unpack4x8snorm_1(uint value) {
-        uvec4 bytes = uvec4((value & 255u), ((value >> 8u) & 255u), ((value >> 16u) & 255u), ((value >> 24u) & 255u));
-        return max((vec4(ivec4(int(((bytes.x ^ 128u) - 128u)), int(((bytes.y ^ 128u) - 128u)), int(((bytes.z ^ 128u) - 128u)), int(((bytes.w ^ 128u) - 128u)))) / 127.0), vec4(-1));
+      "vec4 unpack4x8snorm(uint v) {
+        uvec4 b = uvec4(v, v >> 8u, v >> 16u, v >> 24u) & 255u;
+        return max(vec4(ivec4(b ^ 128u) - 128) / 127.0, -1.0);
       }
 
       vec4 operation(uint value) {
-        return unpack4x8snorm_1(value);
+        return unpack4x8snorm(value);
       }"
     `);
     expect(tgpu.resolve([operation])).toContain('unpack4x8snorm(value)');
@@ -369,13 +356,13 @@ describe('GlslGenerator - standard function calls', () => {
       return std.unpack4xI8(value);
     });
     expect(tgpu.resolve([operation], glOptions())).toMatchInlineSnapshot(`
-      "ivec4 unpack4xI8_1(uint value) {
-        uvec4 bytes = uvec4((value & 255u), ((value >> 8u) & 255u), ((value >> 16u) & 255u), ((value >> 24u) & 255u));
-        return ivec4(int(((bytes.x ^ 128u) - 128u)), int(((bytes.y ^ 128u) - 128u)), int(((bytes.z ^ 128u) - 128u)), int(((bytes.w ^ 128u) - 128u)));
+      "ivec4 unpack4xI8(uint v) {
+        uvec4 b = uvec4(v, v >> 8u, v >> 16u, v >> 24u) & 255u;
+        return ivec4(b ^ 128u) - 128;
       }
 
       ivec4 operation(uint value) {
-        return unpack4xI8_1(value);
+        return unpack4xI8(value);
       }"
     `);
     expect(tgpu.resolve([operation])).toContain('unpack4xI8(value)');
@@ -390,13 +377,13 @@ describe('GlslGenerator - standard function calls', () => {
       return std.unpack4xU8(value);
     });
     expect(tgpu.resolve([operation], glOptions())).toMatchInlineSnapshot(`
-      "uvec4 unpack4xU8_1(uint value) {
-        uvec4 bytes = uvec4((value & 255u), ((value >> 8u) & 255u), ((value >> 16u) & 255u), ((value >> 24u) & 255u));
-        return bytes;
+      "uvec4 unpack4xU8(uint v) {
+        uvec4 b = uvec4(v, v >> 8u, v >> 16u, v >> 24u) & 255u;
+        return b;
       }
 
       uvec4 operation(uint value) {
-        return unpack4xU8_1(value);
+        return unpack4xU8(value);
       }"
     `);
     expect(tgpu.resolve([operation])).toContain('unpack4xU8(value)');
@@ -413,7 +400,7 @@ describe('GlslGenerator - standard function calls', () => {
 
     expect(tgpu.resolve([fwidth], glOptions())).toMatchInlineSnapshot(`
       "vec3 fwidth_1(float scalar, vec3 vector) {
-        return (fwidth(vector) * fwidth(scalar));
+        return fwidth(vector) * fwidth(scalar);
       }"
     `);
   });
@@ -461,8 +448,8 @@ describe('GlslGenerator - standard function calls', () => {
 
     expect(tgpu.resolve([sampleTextureArray], glOptions())).toMatchInlineSnapshot(`
       "void sampleTextureArray() {
-        texture(palette, vec3(vec2(0.25, 0.75), 2));
-        textureOffset(palette, vec3(vec2(0.25, 0.75), 2), ivec2(1, -1));
+        texture(palette, vec3(vec2(0.25, 0.75), 2.0));
+        textureOffset(palette, vec3(vec2(0.25, 0.75), 2.0), ivec2(1, -1));
       }"
     `);
   });
@@ -485,7 +472,7 @@ describe('GlslGenerator - standard function calls', () => {
 
     expect(tgpu.resolve([sampleTextureArrayWithBias], glOptions())).toMatchInlineSnapshot(`
       "vec4 sampleTextureArrayWithBias() {
-        return textureOffset(palette, vec3(vec2(0.25, 0.75), 2), ivec2(1, -1), 0.5);
+        return textureOffset(palette, vec3(vec2(0.25, 0.75), 2.0), ivec2(1, -1), 0.5);
       }"
     `);
   });
@@ -508,7 +495,7 @@ describe('GlslGenerator - standard function calls', () => {
 
     expect(tgpu.resolve([sampleTextureArrayAtLevel], glOptions())).toMatchInlineSnapshot(`
       "vec4 sampleTextureArrayAtLevel() {
-        return textureLodOffset(palette, vec3(vec2(0.25, 0.75), 2), 1, ivec2(1, -1));
+        return textureLodOffset(palette, vec3(vec2(0.25, 0.75), 2.0), 1.0, ivec2(1, -1));
       }"
     `);
   });
@@ -523,7 +510,7 @@ describe('GlslGenerator - standard function calls', () => {
     expect(tgpu.resolve([foo], glOptions())).toMatchInlineSnapshot(`
       "int foo() {
         bool cond = false;
-        return (cond ? 1 : 0);
+        return cond ? 1 : 0;
       }"
     `);
   });
@@ -560,7 +547,7 @@ describe('GlslGenerator - standard function calls', () => {
       - <root>
       - fn*:foo
       - fn*:foo()
-      - fn:select: GLSL select() with scalar branches requires a scalar boolean condition]
+      - fn:select: std.select requires a boolean condition or a matching boolean vector.]
     `);
   });
 
@@ -643,14 +630,13 @@ describe('GlslGenerator - operator', () => {
 
     expect(tgpu.resolve([foo], glOptions())).toMatchInlineSnapshot(`
       "float remainder(float x, float y) {
-        float truncDiv = (sign((x / y)) * floor(abs((x / y))));
-        return (x - (y * truncDiv));
+        return x - y * trunc(x / y);
       }
 
       float foo() {
         int value = 2;
-        int rem = (value % 5);
-        return remainder(float((1 + rem)), 0.5);
+        int rem = value % 5;
+        return remainder(float(1 + rem), 0.5);
       }"
     `);
   });
@@ -750,12 +736,12 @@ describe('GlslGenerator - operator', () => {
 
     expect(tgpu.resolve([compare], glOptions())).toMatchInlineSnapshot(`
       "void compare(float lhs, float rhs) {
-        bool eq = (lhs == rhs);
-        bool ne = (lhs != rhs);
-        bool lt = (lhs < rhs);
-        bool le = (lhs <= rhs);
-        bool gt = (lhs > rhs);
-        bool ge = (lhs >= rhs);
+        bool eq = lhs == rhs;
+        bool ne = lhs != rhs;
+        bool lt = lhs < rhs;
+        bool le = lhs <= rhs;
+        bool gt = lhs > rhs;
+        bool ge = lhs >= rhs;
       }"
     `);
   });
@@ -777,7 +763,7 @@ describe('GlslGenerator - function definitions', () => {
 
     expect(result.code).toMatchInlineSnapshot(`
       "float add(float a, float b) {
-        return (a + b);
+        return a + b;
       }
 
       float main() {
@@ -863,13 +849,13 @@ describe('GlslGenerator - function definitions', () => {
     expect(warnSpy.mock.calls[0]).toMatchInlineSnapshot(`
       [
         "⚠️ [suspicious] ",
-        "Object property 'extra: impure()' in '{ value: 7, extra: impure() }' does not exist on type 'struct:Box'.
+        "Object property 'extra: impure()' in '{ value: 7, extra: impure() }' does not exist on type 'Box'.
       The generated shader will omit it, so its runtime side effects will not occur.",
       ]
     `);
   });
 
-  it('warns when struct constructor reorders properties with side effects', () => {
+  it('evaluates struct properties with side effects in source order', () => {
     using warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     const Struct = d.struct({
@@ -902,19 +888,32 @@ describe('GlslGenerator - function definitions', () => {
       };
     });
 
-    void tgpu.resolve([f], glOptions());
+    // The IR keeps the order of the source (in locals), so there's nothing to warn about
+    expect(tgpu.resolve([f], glOptions())).toMatchInlineSnapshot(`
+      "struct Struct {
+        uint first;
+        uint second;
+      };
 
-    expect(warnSpy.mock.calls[0]).toMatchInlineSnapshot(`
-      [
-        "⚠️ [suspicious] ",
-        "Properties with possible side effects in '{ second: secondImpure(), first: firstImpure() }' do not match 'struct:Struct' declaration order:
+      uint state;
 
-        Source order:           [second, first]
-        Declaration order:      [first, second]
+      uint secondImpure() {
+        state = 2u;
+        return state;
+      }
 
-      The generated shader will evaluate them in declaration order.",
-      ]
+      uint firstImpure() {
+        state = 1u;
+        return state;
+      }
+
+      Struct f() {
+        uint second = secondImpure();
+        uint first = firstImpure();
+        return Struct(first, second);
+      }"
     `);
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
   it('does not warn when reordered properties are pure', () => {
@@ -960,12 +959,8 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
     expect(result.code).not.toMatch(/\bvec4f\s*\(/);
 
     expect(result.code).toMatchInlineSnapshot(`
-      "struct vertFn_Output {
-        vec4 pos;
-      };
-
-      void main() {
-        return vertFn_Output(vec4(0, 0, 0, 1));
+      "void main() {
+        gl_Position = vec4(0, 0, 0, 1);
       }"
     `);
   });
@@ -998,11 +993,8 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       void main() {
         vec4 position = vec4(0);
         vec2 uv = vec2(0);
-        {
-          gl_Position = position;
-          vary_uv = uv;
-          return;
-        }
+        gl_Position = position;
+        vary_uv = uv;
       }"
     `);
   });
@@ -1024,12 +1016,9 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       flat out uint vary_id;
 
       void main() {
-        {
-          gl_Position = vec4(0);
-          vary_t = 0.0;
-          vary_id = 1u;
-          return;
-        }
+        gl_Position = vec4(0);
+        vary_t = 0.0;
+        vary_id = 1u;
       }"
     `);
   });
@@ -1061,21 +1050,20 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       flat out uint vary_id;
 
       void main() {
-        {
-          gl_Position = vec4(0, 0, 0, 1);
-          vary_t = 0;
-          vary_s = 0.5;
-          vary_id = 1u;
-          return;
-        }
-      }
-
-      ",
+        gl_Position = vec4(0, 0, 0, 1);
+        vary_t = 0;
+        vary_s = 0.5;
+        vary_id = 1u;
+      }",
         "#version 300 es
       precision highp float;
       precision highp int;
 
+      flat in int vary_t;
 
+      in float vary_s;
+
+      flat in uint vary_id;
 
       layout(location=0) out vec4 _fragColor;
 
@@ -1085,15 +1073,9 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
         uint id;
       };
 
-      flat in int vary_t;
-
-      in float vary_s;
-
-      flat in uint vary_id;
-
       void main() {
-        FragmentIn _arg_0 = FragmentIn(vary_t, vary_s, vary_id);
-        _fragColor = vec4(float(_arg_0.t), _arg_0.s, float(_arg_0.id), 1.0);
+        FragmentIn input_1 = FragmentIn(vary_t, vary_s, vary_id);
+        _fragColor = vec4(float(input_1.t), input_1.s, float(input_1.id), 1.0);
       }",
       ]
     `);
@@ -1129,14 +1111,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       return d.vec3f(constant.$);
     }
 
-    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - fn*:foo
-      - fn*:foo()
-      - const:gl_color.$
-      - const:gl_color: User-defined constants cannot start with 'gl_']
-    `);
+    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`[Error: Identifiers starting with 'gl_' are reserved in GLSL ('gl_color')]`);
   });
 
   it('fails when defining a global variable starting with gl_', () => {
@@ -1147,14 +1122,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       return d.vec3f(globalVar.$);
     }
 
-    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - fn*:foo
-      - fn*:foo()
-      - var:gl_color.$
-      - var:gl_color: User-defined variables cannot start with 'gl_']
-    `);
+    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`[Error: Identifiers starting with 'gl_' are reserved in GLSL ('gl_color')]`);
   });
 
   it('fails when defining a local variable starting with gl_', () => {
@@ -1164,12 +1132,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       return gl_color;
     }
 
-    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`
-      [Error: Resolution of the following tree failed:
-      - <root>
-      - fn*:foo
-      - fn*:foo(): User-defined variables cannot start with 'gl_']
-    `);
+    expect(() => tgpu.resolve([foo], glOptions())).toThrowErrorMatchingInlineSnapshot(`[Error: Identifiers starting with 'gl_' are reserved in GLSL ('gl_color')]`);
   });
 
   it('resolves computed properties in entry point return', () => {
@@ -1193,11 +1156,8 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
       "out vec2 vary_uv;
 
       void main() {
-        {
-          gl_Position = vec4(0, 0, 0, 1);
-          vary_uv = vec2(1, 2);
-          return;
-        }
+        gl_Position = vec4(0, 0, 0, 1);
+        vary_uv = vec2(1, 2);
       }"
     `);
   });
@@ -1308,7 +1268,8 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
 
     expect(warnSpy.mock.calls[0]).toMatchInlineSnapshot(`
       [
-        "Object property 'extra: impure()' in '{ position: d.vec4f(), extra: impure() }' does not exist on type 'struct:vertFn_Output'.
+        "⚠️ [suspicious] ",
+        "Object property 'extra: impure()' in '{ position: d.vec4f(), extra: impure() }' does not exist on type 'vertFn_Output'.
       The generated shader will omit it, so its runtime side effects will not occur.",
       ]
     `);
@@ -1446,17 +1407,17 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
         return state;
       }
 
-      flat out uint vary_second;
-
       flat out uint vary_first;
 
+      flat out uint vary_second;
+
       void main() {
-        {
-          gl_Position = vec4(0);
-          vary_second = secondImpure();
-          vary_first = firstImpure();
-          return;
-        }
+        vec4 position = vec4(0);
+        uint second = secondImpure();
+        uint first = firstImpure();
+        gl_Position = position;
+        vary_first = first;
+        vary_second = second;
       }"
     `);
     expect(warnSpy).not.toHaveBeenCalled();
@@ -1486,19 +1447,22 @@ describe('GlslGenerator - GL syntax', () => {
       const result = tgpu.resolve([fn], glOptions());
 
       expect(result).toMatchInlineSnapshot(`
-        "int fn_1() {
+        "int fn() {
           int a = 0;
           int value = 1;
           switch (value) {
-            default:
+            default: {
               a = 3;
               break;
-            case 1:
+            }
+            case 1: {
               a = 1;
               break;
-            case 2:
+            }
+            case 2: {
               a = 2;
               break;
+            }
           }
           return a;
         }"
@@ -1521,14 +1485,16 @@ describe('GlslGenerator - GL syntax', () => {
       const result = tgpu.resolve([fn], glOptions());
 
       expect(result).toMatchInlineSnapshot(`
-        "int fn_1() {
+        "int fn() {
           int value = 1;
           switch (value) {
-            case 1:
+            case 1: {
               return 0;
+            }
             case 2:
-            default:
+            default: {
               return 1;
+            }
           }
         }"
       `);
@@ -1555,18 +1521,25 @@ describe('GlslGenerator - GL syntax', () => {
       const result = tgpu.resolve([fn], glOptions());
 
       expect(result).toMatchInlineSnapshot(`
-        "void fn_1() {
+        "void fn() {
           int value = 1;
           switch (value) {
-            case 1:
+            case 1: {
               break;
+            }
+            default: {
+              break;
+            }
           }
           switch (value) {
-            default:
+            default: {
               break;
+            }
           }
           switch (value) {
-
+            default: {
+              break;
+            }
           }
         }"
       `);
