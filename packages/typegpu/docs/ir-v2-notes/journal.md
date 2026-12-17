@@ -426,3 +426,17 @@ What is left, by cause:
 A gate script and a ledger now define "accepted": every baseline entry is clean, or fixed, or listed under a class of decided change with one sentence a user would understand. Snapshots are updated per file after that.
 
 Then merged F2 and the current state of the typing integration (its validator fix for GLSL globals was needed; the task is still running). Three more conflicts, in a validator function two tasks had both fixed and in two tests where two tasks had removed the same type errors in different ways. Suite at `0fdb71aa8`: 4,698 passed, 376 failed of 5,077, in 62 files. `tsc` clean.
+
+## The typing integration (A2 into the ported generator)
+
+Finished (`reports/fix-a2-integrated.md`); its head was already merged above. Opus, one task.
+
+- The two-layer typing module and the iterative validator are the base. Schema calls go through `castConstructorSignature`. The report has a table "For branches merged later" with twelve old calls and their replacements.
+- **The validator was run on every generated module of the suite for the first time**: 61 rejections. 47 of them were wrong validator rules, eight kinds, all fixed (GLSL globals have no binding, repeated directives, swizzle `=`, a pointer to a larger buffer passed for a smaller one, two blowups on shared structs and on a call with 3,000 arguments).
+- 26 rejections are generator defects, 13 kinds. The largest is the one F5 is on, seen from the other side: a typed call gives a concrete type to an operation on abstract operands. The node says `f32`, WGSL says AbstractFloat. Eight docs examples are rejected for it.
+  - The task tried the obvious fix (all-abstract results stay abstract) and reverted it: GLSL then printed `clamp(scalar, …)` without `float()`. GLSL has no abstract numbers, so that target has to materialize in its own pass. Passed on to F5.
+- **The validator covers less than I assumed.** It runs in the test files that import the testing utility, 115 of 258. Two review findings "pass" because the validator throws in tests while production still builds the module.
+- Naga rejects every assignment to a swizzle. WGSL allows `=` with distinct components. For that rule Naga is the wrong judge.
+- Cost: +1.0 to +1.2 kB brotli on the resolve path and +1.4 kB on a data-only import, nearly all in `typing.ts`. The validator itself is in no production bundle.
+
+To do after acceptance: turn the validator on for every test file through a setup file, and bring the rejections to zero.

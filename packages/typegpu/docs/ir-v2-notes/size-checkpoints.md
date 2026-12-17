@@ -12,3 +12,6 @@ Minified / brotli bytes. Method: `bundle-size.mjs` in this folder (production br
 | Last string generator, measured again by the size task with the same script | `f68ea99c7` | 304,406 / 75,917 | 180,811 / 46,173 | 60,785 / 16,068 | 58,390 / 15,048 | not measured | not measured |
 | v1 (`ir-linker`), measured by the size task with the same script | `23b827333` | 329,222 / 82,513 | 198,113 / 51,803 | not measured | not measured | not measured | not measured |
 | All ten packages, two trims (pure annotations on std and schema factory calls) | `2c166bfee` | 319,408 / 85,772 | 199,438 / 55,965 | 56,791 / 15,458 | 54,487 / 14,437 | not measured | not measured |
+| After the fix wave (F1 to F4, typing integration at `0df0d38c1`), before acceptance and the second size task | `0c8a692be` | 330,682 / 88,971 | 209,767 / 58,678 | 63,683 / 17,307 | 60,969 / 16,191 | 376,273 / 100,311 | 370,830 / 96,522 |
+
+The fix wave cost 3.2 kB (esbuild) and 2.7 kB (Rolldown) brotli on the default resolve path, and 1.8 kB on the data-only entry, which is now larger than with the string generator (16,068 / 15,048). No fix task had a byte budget.
