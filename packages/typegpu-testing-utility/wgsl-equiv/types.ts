@@ -114,7 +114,12 @@ export function typing(nodes: Node[], numbers: Map<Node, Numeric>) {
       }
       if (x.tag === 'free:sin' && args.length === 1) {
         const t = infer(required(args[0]));
-        if (t && /^free:f(32|16)$/.test(t.tag)) return t;
+        if (t && /^(?:free:f(32|16)|AbstractFloat)$/.test(t.tag)) return t;
+      }
+      if (x.tag === 'free:min' && args.length === 2) {
+        const a = infer(required(args[0])),
+          b = infer(required(args[1]));
+        if (a && b && a.tag === 'AbstractInt' && sameType(a, b)) return a;
       }
     }
     if (n.tag === 'index') {

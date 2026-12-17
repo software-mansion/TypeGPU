@@ -1,3 +1,5 @@
+import { minimize, normalize, type Rule } from './canonical.ts';
+import { ungroup } from './types.ts';
 import { required } from './required.ts';
 import { parse, spelling, type Module, type Node } from './parser.ts';
 
@@ -10,11 +12,6 @@ export interface Result {
     | 'different'
     | 'parse error';
   detail?: string;
-}
-
-function ungroup(n: Node): Node {
-  while (n.tag === 'group') n = required(n.children[0]);
-  return n;
 }
 
 // Intern full signatures across both modules. This gives each distinct tree a
@@ -208,7 +205,7 @@ function report(a: Module, b: Module, id: (n: Node) => number, conflict?: [Node,
   return label(a, x) + ' / ' + label(b, y) + first(x, y);
 }
 
-function compareParsed(a: Module, b: Module): Result {
+function compareParsed(a: Module, b: Module, unreachable = false): Result {
   const id = signatures(false);
   for (let i = 0; i < Math.max(a.directives.length, b.directives.length); i++) {
     const x = a.directives[i],
@@ -231,7 +228,14 @@ function compareParsed(a: Module, b: Module): Result {
   });
   if (matches) {
     const { extras } = matches;
-    if (!extras.length) return { category: 'equivalent' };
+    // The bijection already follows every reference transitively. Surplus
+    // declarations therefore have no users in the matched graph. A library
+    // has no manifest of exports, so all of its declarations are roots.
+    if (
+      !extras.length ||
+      (unreachable && small.declarations.some(entry) && extras.every((d) => d.tag !== 'override'))
+    )
+      return { category: 'equivalent' };
     return {
       category: reversed ? 'unreachable in old' : 'unreachable in new',
       detail: extras.map((d) => label(large, d) + '\n  ' + spelling(large, d)).join('\n'),
@@ -258,4 +262,35 @@ export function compare(oldCode: string, newCode: string): Result {
   } catch (error) {
     return { category: 'parse error', detail: side + ' ' + String(error) };
   }
+}
+
+export interface Verdict {
+  category: 'identical' | 'equivalent' | 'equivalent-canonical' | 'different';
+  strict: Result;
+  rules: Rule[];
+  detail?: string;
+}
+
+export function compareCanonical(oldCode: string, newCode: string, nearestEven = false): Verdict {
+  const strict = compare(oldCode, newCode);
+  if (strict.category === 'equivalent')
+    return { category: oldCode === newCode ? 'identical' : 'equivalent', strict, rules: [] };
+  if (strict.category === 'parse error')
+    return { category: 'different', strict, rules: [], detail: required(strict.detail) };
+  let remaining = strict;
+  const proof = minimize((rules) => {
+    const a = parse(oldCode),
+      b = parse(newCode);
+    normalize(a, rules);
+    normalize(b, rules);
+    remaining = compareParsed(a, b, rules.has('unreachable'));
+    return remaining.category === 'equivalent' || undefined;
+  }, nearestEven);
+  if (proof) return { category: 'equivalent-canonical', strict, rules: proof.rules };
+  return {
+    category: 'different',
+    strict,
+    rules: [],
+    detail: remaining.category + ' ' + remaining.detail,
+  };
 }
