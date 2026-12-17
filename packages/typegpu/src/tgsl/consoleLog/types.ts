@@ -1,5 +1,6 @@
 import type { TgpuMutable } from '../../core/buffer/bufferBinding.ts';
-import type { Snippet } from '../../data/snippet.ts';
+import type { Value } from '../gen/value.ts';
+import type { LogUse } from '../../core/resolve/effects.ts';
 import type { AnyWgslData, Atomic, U32, WgslArray, WgslStruct } from '../../data/wgslTypes.ts';
 import type { ResolutionCtx } from '../../types.ts';
 import type { supportedLogOps } from '../jsPolyfills.ts';
@@ -56,6 +57,6 @@ export interface LogResources {
 }
 
 export interface LogGenerator {
-  generateLog(ctx: ResolutionCtx, op: SupportedLogOp, args: readonly Snippet[]): Snippet;
-  get logResources(): LogResources | undefined;
+  generateLog(ctx: ResolutionCtx, op: SupportedLogOp, args: readonly Value[]): Value;
+  resourcesFor(uses: Iterable<LogUse>): LogResources | undefined;
 }
