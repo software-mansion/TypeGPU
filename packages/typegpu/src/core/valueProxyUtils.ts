@@ -1,10 +1,12 @@
-import type { Snippet } from '../data/snippet.ts';
 import { getGPUValue } from '../getGPUValue.ts';
 import { $comptimeValueOf, $internal, $ownSnippet, $resolve } from '../shared/symbols.ts';
 import { accessIndex } from '../tgsl/accessIndex.ts';
 import { accessProp } from '../tgsl/accessProp.ts';
+import { getResolutionCtx } from '../execMode.ts';
+import type { Value } from '../tgsl/gen/value.ts';
 import {
   getOwnSnippet,
+  type ResolutionCtx,
   runtimeOnly,
   type SelfResolvable,
   type WithComptimeValue,
@@ -27,30 +29,14 @@ export const valueProxyHandler: ProxyHandler<ValueProxyTarget> = {
       return undefined;
     }
 
-    const targetSnippet = getOwnSnippet(target) as Snippet;
+    const ctx = getResolutionCtx() as ResolutionCtx;
+    const targetValue = getOwnSnippet(target) as Value;
 
     const index = Number(prop);
-    if (!Number.isNaN(index)) {
-      const accessed = accessIndex(targetSnippet, index);
-      if (!accessed) {
-        // Prop was not found, must be missing from this object
-        return undefined;
-      }
-
-      return new Proxy(
-        {
-          [$internal]: true,
-          [$resolve]: (ctx) => ctx.resolveSnippet(accessed),
-          [$ownSnippet]: accessed,
-          [$comptimeValueOf]: runtimeOnly,
-          toString: () => `${String(target)}[${prop}]`,
-        },
-        valueProxyHandler,
-      );
-    }
-
-    const accessed = accessProp(targetSnippet, String(prop));
-    if (!accessed) {
+    const accessed = Number.isNaN(index)
+      ? accessProp(ctx, targetValue, prop)
+      : accessIndex(ctx, targetValue, ctx.valueOf(index));
+    if (accessed === undefined) {
       // Prop was not found, must be missing from this object
       return undefined;
     }
@@ -58,10 +44,11 @@ export const valueProxyHandler: ProxyHandler<ValueProxyTarget> = {
     return new Proxy(
       {
         [$internal]: true,
-        [$resolve]: (ctx) => ctx.resolveSnippet(accessed),
+        [$resolve]: (ctx: ResolutionCtx) => ctx.toNode(accessed),
         [$ownSnippet]: accessed,
         [$comptimeValueOf]: runtimeOnly,
-        toString: () => `${String(target)}.${prop}`,
+        toString: () =>
+          Number.isNaN(index) ? `${String(target)}.${prop}` : `${String(target)}[${prop}]`,
       },
       valueProxyHandler,
     );

@@ -1,8 +1,8 @@
 import { $internal, $resolve } from '../shared/symbols.ts';
-import { numericLiteralToSnippet } from '../tgsl/generationHelpers.ts';
+import { constructKnown } from '../tgsl/gen/construct.ts';
+import type * as wgsir from '../wgsir/index.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
 import { bool, f16, f32, i32, u32 } from './numeric.ts';
-import { type ResolvedSnippet } from './snippet.ts';
 import { WORKAROUND_getSchema, type BaseData, type VecKind } from './wgslTypes.ts';
 
 type ElementSchema<S> = BaseData & ((v?: S) => S);
@@ -113,22 +113,8 @@ export abstract class VecBase<S> extends Array implements SelfResolvable {
     return this[$internal].elementSchema;
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    // oxlint-disable-next-line typescript-eslint(no-explicit-any)
-    const vecSchema = WORKAROUND_getSchema(this as any);
-
-    if (this.every((e) => !e)) {
-      return ctx.gen.typeInstantiation(vecSchema, []);
-    }
-
-    if (this.every((e) => this[0] === e)) {
-      return ctx.gen.typeInstantiation(vecSchema, [numericLiteralToSnippet(this[0])]);
-    }
-
-    return ctx.gen.typeInstantiation(
-      vecSchema,
-      this.map((e) => numericLiteralToSnippet(e)),
-    );
+  [$resolve](ctx: ResolutionCtx): wgsir.ExprNode {
+    return constructKnown(ctx, this) as wgsir.ExprNode;
   }
 
   toString() {

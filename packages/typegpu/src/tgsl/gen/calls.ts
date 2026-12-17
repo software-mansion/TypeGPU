@@ -1,29 +1,160 @@
 import type * as tinyest from 'tinyest';
-import type * as ir from '../../wgsir/index.ts';
+import { NodeTypeCatalog as NODE } from 'tinyest';
+import * as ir from '../../wgsir/index.ts';
 import { convertNode } from '../../core/function/callArguments.ts';
-import { $gpuCallable } from '../../shared/symbols.ts';
-import { isGPUCallable } from '../../types.ts';
+import type { AnyFn } from '../../core/function/fnTypes.ts';
+import { isGenericFn } from '../../core/function/tgpuFn.ts';
+import { constant } from '../../core/constant/tgpuConstant.ts';
+import { unroll } from '../../core/unroll/tgpuUnroll.ts';
+import { _ref } from '../../data/ref.ts';
+import { ResolutionError, WgslTypeError } from '../../errors.ts';
+import { getName } from '../../shared/meta.ts';
+import {
+  $gpuCallable,
+  $gpuCallableStrictSignature,
+  isMarkedInternal,
+} from '../../shared/symbols.ts';
+import { stringifyNode } from '../../shared/tseynit.ts';
+import { type GPUCallable, isGPUCallable } from '../../types.ts';
+import { isInfixDispatch } from '../infixDispatch.ts';
+import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
+import { MUTATED } from './facts.ts';
 import type { Generator } from './generator.ts';
 import { isBox, notPorted, type Value } from './value.ts';
 
 // Work package `gen-expr`: calls of every kind of callee. Std functions, operators, schemas
 // (constructors) and TypeGPU functions are `GPUCallable`, and the typed ones go through the
-// choke point in `core/function/callArguments.ts`. Ported: calls of `GPUCallable` boxes.
+// choke point in `core/function/callArguments.ts`.
+
+/** The local an expression like `a`, `a.b` or `a[i]` is rooted in */
+function rootIdentifier(node: tinyest.Expression): string | undefined {
+  let object = node;
+  while (
+    Array.isArray(object) &&
+    (object[0] === NODE.memberAccess || object[0] === NODE.indexAccess)
+  ) {
+    object = object[1] as tinyest.Expression;
+  }
+  if (typeof object === 'string') {
+    return object;
+  }
+  return Array.isArray(object) && object[0] === NODE.identifier ? (object[1] as string) : undefined;
+}
+
+/** `d.ref(x)` and `tgpu.unroll(x)` need `x` to stay in memory, so its local is written to */
+function markMutated(g: Generator, node: tinyest.Expression | undefined): void {
+  const id = node === undefined ? undefined : rootIdentifier(node);
+  const bound = id === undefined ? undefined : g.ctx.fn?.lookup(id);
+  if (bound !== undefined && !isBox(bound) && ir.isValueDecl(bound)) {
+    g.ctx.fn?.setFlags(bound, MUTATED);
+  }
+}
+
+/**
+ * The arguments of a call. A callee whose signature doesn't depend on the arguments tells them
+ * what type is expected (struct and array literals need it); conversion happens in the callee.
+ */
+function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value[] {
+  const argNodes = node[2];
+  const strict = isGPUCallable(callee) ? callee[$gpuCallableStrictSignature] : undefined;
+  if (!strict) {
+    return argNodes.map((arg) => g.expression(arg));
+  }
+  const ctx = g.ctx;
+  return argNodes.map((arg, i) => {
+    const argType = strict.argTypes[i];
+    if (argType === undefined) {
+      const length = strict.argTypes.length;
+      throw new WgslTypeError(
+        `Call '${stringifyNode(node)}' is invalid, the function expected at most ${length} argument${length === 1 ? '' : 's'}`,
+      );
+    }
+    const prev = ctx.expectedType;
+    ctx.expectedType = argType;
+    try {
+      return g.expression(arg);
+    } finally {
+      ctx.expectedType = prev;
+    }
+  });
+}
 
 export function call(g: Generator, node: tinyest.Call): Value {
-  const callee = g.expression(node[1]);
-  if (!isBox(callee)) {
-    return notPorted('gen-expr', 'calling a value computed in the shader');
+  const calleeValue = g.expression(node[1]);
+  if (!isBox(calleeValue)) {
+    throw new WgslTypeError(`'${stringifyNode(node[1])}' is not a function and cannot be called`);
   }
-  const fn = callee.value;
-  const args = node[2].map((arg) => g.expression(arg));
-  if (isGPUCallable(fn)) {
-    return fn[$gpuCallable](g.ctx, args);
+  const callee = mathToStd.get(calleeValue.value as AnyFn) ?? calleeValue.value;
+  if (callee === _ref || callee === unroll) {
+    markMutated(g, node[2][0]);
   }
-  if (typeof fn === 'function') {
-    return notPorted('gen-fn', 'calling a shell-less function or a comptime function');
+  const args = callArguments(g, callee, node);
+  return callValue(g, callee, args, node);
+}
+
+/** Calls a JavaScript value known at generation time with generated arguments */
+export function callValue(
+  g: Generator,
+  callee: unknown,
+  args: readonly Value[],
+  node?: tinyest.Call,
+): Value {
+  const ctx = g.ctx;
+
+  if ((supportedLogOps() as readonly unknown[]).includes(callee)) {
+    return ctx.generateLog(callee as never, args);
   }
-  return notPorted('gen-expr', `calling ${String(fn)}`);
+
+  if (callee === constant) {
+    throw new Error(
+      'Constants cannot be defined within TypeGPU function scope. To address this, move the constant definition outside the function scope.',
+    );
+  }
+
+  if (isInfixDispatch(callee)) {
+    const rhs = args[0];
+    if (rhs === undefined) {
+      throw new WgslTypeError(
+        `An infix operator '${getName(callee.operator)}' was called without any arguments`,
+      );
+    }
+    return (callee.operator as GPUCallable)[$gpuCallable](ctx, [ctx.valueOf(callee.lhs), rhs]);
+  }
+
+  if (isGPUCallable(callee)) {
+    try {
+      return callee[$gpuCallable](ctx, args);
+    } catch (err) {
+      if (err instanceof ResolutionError) {
+        throw err;
+      }
+      throw new ResolutionError(err, [{ toString: () => `fn:${getName(callee)}` }]);
+    }
+  }
+
+  if (typeof callee === 'function' && (!isMarkedInternal(callee) || isGenericFn(callee))) {
+    return notPorted('gen-fn', 'calling a shell-less function');
+  }
+
+  const maybeMathMethod = Object.getOwnPropertyNames(Math).find(
+    (prop) => Math[prop as keyof typeof Math] === callee,
+  );
+  if (maybeMathMethod) {
+    throw new Error(
+      `Unsupported Math functionality 'Math.${maybeMathMethod}()'. Use an std alternative, or implement the function manually.`,
+    );
+  }
+
+  const maybeConsoleMethod = Object.getOwnPropertyNames(console).find(
+    (prop) => console[prop as keyof typeof console] === callee,
+  );
+  if (maybeConsoleMethod) {
+    throw new Error(`Unsupported console functionality 'console.${maybeConsoleMethod}()'.`);
+  }
+
+  throw new Error(
+    `Function '${getName(callee) ?? (node ? stringifyNode(node[1]) : String(callee))}' is not marked with the 'use gpu' directive and cannot be used in a shader`,
+  );
 }
 
 /** A value converted to `type`. Conversion rules live in the choke point (`convertNode`). */

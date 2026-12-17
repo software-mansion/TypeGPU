@@ -12,10 +12,9 @@ import {
 } from '../tgsl/stdLowering.ts';
 import { $repr } from '../shared/symbols.ts';
 import { $internal, $resolve } from '../shared/symbols.ts';
-import { numericLiteralToSnippet } from '../tgsl/generationHelpers.ts';
+import { constructKnown } from '../tgsl/gen/construct.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
 import { f32 } from './numeric.ts';
-import type { ResolvedSnippet } from './snippet.ts';
 import { vec2f, vec3f, vec4f } from './vector.ts';
 import {
   type BaseData,
@@ -194,12 +193,8 @@ abstract class mat2x2Impl<TColumn extends v2f>
     yield this[3];
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    return ctx.gen.typeInstantiation(
-      mat2x2f,
-      // oxlint-disable-next-line typescript-eslint(no-non-null-assertion)
-      VALID_MAT2x2_ELEMENTS.map((i) => numericLiteralToSnippet(this[i]!)),
-    );
+  [$resolve](ctx: ResolutionCtx): wgsir.ExprNode {
+    return constructKnown(ctx, this) as wgsir.ExprNode;
   }
 
   toString() {
@@ -334,12 +329,8 @@ abstract class mat3x3Impl<TColumn extends v3f>
     }
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    return ctx.gen.typeInstantiation(
-      mat3x3f,
-      // oxlint-disable-next-line typescript-eslint(no-non-null-assertion)
-      VALID_MAT3x3_ELEMENTS.map((i) => numericLiteralToSnippet(this[i]!)),
-    );
+  [$resolve](ctx: ResolutionCtx): wgsir.ExprNode {
+    return constructKnown(ctx, this) as wgsir.ExprNode;
   }
 
   toString() {
@@ -533,12 +524,8 @@ abstract class mat4x4Impl<TColumn extends v4f>
     }
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
-    return ctx.gen.typeInstantiation(
-      mat4x4f,
-      // oxlint-disable-next-line typescript-eslint(no-non-null-assertion)
-      VALID_MAT4x4_ELEMENTS.map((i) => numericLiteralToSnippet(this[i]!)),
-    );
+  [$resolve](ctx: ResolutionCtx): wgsir.ExprNode {
+    return constructKnown(ctx, this) as wgsir.ExprNode;
   }
 
   toString() {
