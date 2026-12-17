@@ -197,7 +197,6 @@ function isReference(node: ir.ExprNode): boolean {
   }
 }
 
-/** Whether `node` names a constant (`const`, a module-scope constant) or a part of one */
 /** Whether `node` is (a part of) an immutable declaration, a global or a local one */
 function constantRoot(node: ir.ExprNode): 'global' | 'local' | undefined {
   switch (node[0]) {

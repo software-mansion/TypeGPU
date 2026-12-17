@@ -78,7 +78,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
     ctx.expectedType = argType;
     try {
       const value =
-        isWgslArray(callee) && arg[0] === NODE.arrayExpr
+        isWgslArray(callee) && typeof arg !== 'boolean' && arg[0] === NODE.arrayExpr
           ? arrayLiteral(g, arg, true)
           : g.expression(arg);
       if (typing.isPtr(argType) && !isBox(value) && !typing.isPtr(value[1])) {
