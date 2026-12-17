@@ -459,3 +459,14 @@ Merged (`reports/fix-f5.md`). GPT, one task.
 What the contract should have said, in the task's words: the type at every node agrees with WGSL's overload resolution on the printed children; the old precision of every intermediate is kept; only the operands needed to select it are spelled; check again when a lowering splits a call or removes an operand; a target without abstract numbers chooses its own concrete representation.
 
 This is the third version of one rule. The first was written from the design, the second from a defect, the third from the old output.
+
+## Acceptance, area by area
+
+Four tasks, one per area, each with the same brief (`reports/acceptance-brief.md`) and the same gate (`reports/acceptance-check.py`): every entry of the old generator's corpus is clean, or fixed, or in a ledger under a class of decided change. Snapshots are updated per file after that. A second size task and F5 ran beside them, so seven tasks shared one repository. Fixes that others needed went into commits marked `SHARED:`.
+
+**Tests s to z, `internal`, `std`, `data`, `gen`** (`reports/acceptance-rest.md`, GPT). Failing tests in the area 115 to 1. The gate is clean except one row that is F5's decision.
+
+- Two defects of the port, both behaviour the old generator had and the new one lost without a failing snapshot saying so: a named buffer view was taken for a temporary, so `for…of` over a view stopped resolving; and the checks on byte buffers (address space, explicit size) were gone.
+- Two canonical rules with evidence: a pointer taken from a dereferenced pointer is that pointer (§8.14, 8.15), and an uninitialized private integer is zero (§7.3). 10,753 of 10,753 mutations still caught.
+- 32 rows in nine classes of decided change. The ones a user notices: a function whose switch can fall through without returning is rejected at generation (Naga rejected all five old outputs), a write to several lanes of a vector reads its source once, an unrolled loop reads each scalar once per iteration.
+- 98 snapshots in 20 files, one file per run, each diff read.
