@@ -263,6 +263,13 @@ class Discovery {
     const stack = this.#stack;
     const base = stack.length;
     const locals = this.#locals;
+    if (decl[0] === ir.rawDeclKind) {
+      for (const part of decl[4]) {
+        if (typeof part === 'string') {
+          rawIdentifiers(part, fixed);
+        }
+      }
+    }
     this.#pushChildren(decl);
     while (stack.length > base) {
       const node = stack.pop() as ir.IRNode;

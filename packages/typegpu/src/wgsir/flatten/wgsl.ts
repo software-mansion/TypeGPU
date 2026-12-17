@@ -662,6 +662,9 @@ function simple(node: ir.StmtNode, ctx: PrintContext): string {
 }
 
 function block(node: ir.BlockNode, depth: number, ctx: PrintContext): string {
+  if (node[1].length === 0) {
+    return '{}';
+  }
   let result = '{\n';
   for (const statement of node[1]) {
     result += stmt(statement, depth + 1, ctx);

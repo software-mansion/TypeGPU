@@ -190,16 +190,14 @@ describe('WGSL printer', () => {
         n--;
         if (acc > 1f) {
           acc = -acc;
-        } else if (acc < -1f) {
-        } else {
+        } else if (acc < -1f) {} else {
           acc *= SCALE;
         }
         switch (n) {
           case 1i, 2i: {
             break;
           }
-          case 3i, default: {
-          }
+          case 3i, default: {}
         }
         loop {
           if (n > 4i) {
@@ -301,5 +299,210 @@ describe('WGSL printer', () => {
       .filter((kind) => !reached.has(kind));
     // `buffer` isn't WGSL yet, Naga doesn't implement `@diagnostic` on statements
     expect(missing).toStrictEqual([ir.bufferKind, ir.attributedStmtKind]);
+  });
+});
+
+/** Prints `e` as the initializer of a `let` in a function with the given parameters */
+function printExpr(e: ir.ExprNode, params: ir.ParamDecl[] = [], validate = true) {
+  const value = b.letDecl(e[1], 'v', e);
+  const m = b.module([b.fn(ir.voidType, 'f', params, [value])]);
+  const code = validate ? flatten(m) : wgslTarget.flatten(m, createFlattenState()).code;
+  return /let v(?:: [^=]+)? = (.*);/.exec(code)?.[1];
+}
+
+describe('literals', () => {
+  const cases: [ir.LiteralNode, string][] = [
+    [b.i(-2147483648), 'i32(-2147483648)'],
+    [b.i(2147483647), '2147483647i'],
+    [b.i(-5), '-5i'],
+    [b.u(4294967295), '4294967295u'],
+    [b.ai(-(2n ** 63n)), '(-9223372036854775807 - 1)'],
+    [b.ai(2n ** 63n - 1n), '9223372036854775807'],
+    [b.ai(9007199254740993n), '9007199254740993'],
+    [b.ai(-3), '-3'],
+    [b.af(2), '2.0'],
+    [b.af(-0.5), '-0.5'],
+    [b.af(1e21), '1e+21'],
+    [b.f(1.5), '1.5f'],
+    [b.f(-0), '-0f'],
+    [b.f(1e-7), '1e-7f'],
+    [b.f(123456789), '123456789f'],
+    [b.f(3.4028234663852886e38), '3.4028234663852886e+38f'],
+    [b.lit(ir.f16, 65504), '65504h'],
+    [b.lit(ir.f16, -0.25), '-0.25h'],
+    [b.lit(ir.bool, false), 'false'],
+  ];
+
+  it.each(cases.map(([node, expected]) => [expected, node] as const))('prints %s', (expected, node) => {
+    expect(printExpr(node)).toBe(expected);
+  });
+
+  it.skipIf(!hasNaga)('prints valid WGSL for each of them', () => {
+    const body = cases.map(([node], i) => b.exprStmt(node[1] === ir.abstractInt ? b.bin(ir.abstractInt, '/', node, b.ai(4294967296)) : node));
+    const code = flatten(b.module([b.fn(ir.voidType, 'f', [], body)]));
+    expect(naga(code)).toBeUndefined();
+  });
+
+  it('negates negative values without forming `--`', () => {
+    expect(printExpr(b.un(ir.i32, '-', b.i(-5)))).toBe('-(-5i)');
+    const x = b.param(ir.i32, 'x');
+    expect(printExpr(b.un(ir.i32, '-', b.un(ir.i32, '-', x)), [x])).toBe('-(-x)');
+    expect(printExpr(b.bin(ir.i32, '-', x, b.i(-5)), [x])).toBe('x - -5i');
+    expect(printExpr(b.bin(ir.i32, '-', x, b.i(-2147483648)), [x])).toBe('x - i32(-2147483648)');
+  });
+
+  it('refuses values WGSL can not represent', () => {
+    // The validator doesn't check these ranges
+    expect(() => printExpr(b.f(Number.NaN), [], false)).toThrow(/Finite Math Assumption/);
+    expect(() => printExpr(b.f(1e39), [], false)).toThrow(/out of range for f32/);
+    expect(() => printExpr(b.lit(ir.f16, 70000), [], false)).toThrow(/out of range for f16/);
+    expect(() => printExpr(b.ai(2n ** 63n), [], false)).toThrow(/doesn't fit an AbstractInt/);
+  });
+});
+
+describe('parentheses', () => {
+  const [x, y, z] = ['x', 'y', 'z'].map((name) => b.param(ir.i32, name)) as [ir.ParamDecl, ir.ParamDecl, ir.ParamDecl];
+  const p = b.param(ir.bool, 'p');
+  const q = b.param(ir.bool, 'q');
+  const params = [x, y, z, p, q];
+  const i32 = ir.i32;
+  const bool = ir.bool;
+  const cases: [ir.ExprNode, string][] = [
+    [b.bin(i32, '*', b.bin(i32, '+', x, y), z), '(x + y) * z'],
+    [b.bin(i32, '+', b.bin(i32, '*', x, y), z), 'x * y + z'],
+    [b.bin(i32, '-', x, b.bin(i32, '-', y, z)), 'x - (y - z)'],
+    [b.bin(i32, '-', b.bin(i32, '-', x, y), z), 'x - y - z'],
+    [b.bin(i32, '/', x, b.bin(i32, '*', y, z)), 'x / (y * z)'],
+    [b.bin(i32, '<<', b.bin(i32, '+', x, y), b.u(1)), '(x + y) << 1u'],
+    [b.bin(i32, '+', b.bin(i32, '<<', x, b.u(1)), y), '(x << 1u) + y'],
+    [b.bin(i32, '&', b.bin(i32, '&', x, y), z), 'x & y & z'],
+    [b.bin(i32, '&', x, b.bin(i32, '&', y, z)), 'x & (y & z)'],
+    [b.bin(i32, '|', b.bin(i32, '&', x, y), z), '(x & y) | z'],
+    [b.bin(i32, '&', b.bin(i32, '+', x, y), z), '(x + y) & z'],
+    [b.bin(bool, '==', b.bin(i32, '&', x, y), z), '(x & y) == z'],
+    [b.bin(bool, '<', b.bin(i32, '<<', x, b.u(1)), y), 'x << 1u < y'],
+    [b.bin(bool, '==', b.bin(bool, '<', x, y), p), '(x < y) == p'],
+    [b.bin(bool, '||', b.bin(bool, '&&', p, q), p), '(p && q) || p'],
+    [b.bin(bool, '&&', b.bin(bool, '&&', p, q), p), 'p && q && p'],
+    [b.bin(bool, '&&', p, b.bin(bool, '<', x, y)), 'p && x < y'],
+    [b.bin(bool, '&', p, q), 'p & q'],
+    [b.un(bool, '!', b.bin(bool, '&&', p, q)), '!(p && q)'],
+    [b.un(i32, '-', b.bin(i32, '+', x, y)), '-(x + y)'],
+    [b.bin(i32, '*', x, b.un(i32, '-', y)), 'x * -y'],
+    [b.un(i32, '~', b.un(i32, '-', x)), '~-x'],
+    [b.swizzle(i32, b.construct(b.vec2i, [x, y]), 'x'), 'vec2i(x, y).x'],
+    [
+      b.builtin(bool, 'select', [p, q, b.bin(bool, '<', x, y)]),
+      'select(p, q, x < y)',
+    ],
+    [
+      b.builtin(i32, 'select', [x, y, b.bin(bool, '&&', b.bin(bool, '<', x, y), b.bin(bool, '>', z, x))]),
+      'select(x, y, x < y && z > x)',
+    ],
+  ];
+
+  it.each(cases.map(([node, expected]) => [expected, node] as const))('prints %s', (expected, node) => {
+    expect(printExpr(node, params)).toBe(expected);
+  });
+
+  it('breaks up what WGSL would read as a template list', () => {
+    const h = b.fn(bool, 'h', [b.param(bool, 'a'), b.param(bool, 'b')], [b.ret(b.yes)]);
+    const e = b.call(bool, h, [b.bin(bool, '<', x, y), b.bin(bool, '>', z, x)]);
+    expect(printExpr(e, params)).toBe('h((x < y), z > x)');
+  });
+
+  it('dereferences before accessing a member', () => {
+    const s = b.struct('S', [['a', i32]]);
+    const ptr = b.param([ir.ptrKind, 'function', s, 'read_write'], 'ptr');
+    // `ptr` is a predeclared name
+    expect(printExpr(b.member(i32, b.un(s, '*', ptr), 'a'), [ptr])).toBe('(*ptr_1).a');
+  });
+
+  it.skipIf(!hasNaga)('prints valid WGSL for each of them', () => {
+    const h = b.fn(bool, 'h', [b.param(bool, 'a'), b.param(bool, 'b')], [b.ret(b.yes)]);
+    const body: ir.StmtNode[] = cases.map(([node]) => b.exprStmt(node));
+    body.push(b.exprStmt(b.call(bool, h, [b.bin(bool, '<', x, y), b.bin(bool, '>', z, x)])));
+    expect(naga(flatten(b.module([b.fn(ir.voidType, 'f', params, body)])))).toBeUndefined();
+  });
+});
+
+describe('statements and declarations Naga can not check', () => {
+  it('prints @diagnostic on a statement', () => {
+    const x = b.param(ir.f32, 'x');
+    const attributed: ir.AttributedStmtNode = [
+      ir.attributedStmtKind,
+      [[ir.diagnosticKind, 'off', 'derivative_uniformity']],
+      [ir.ifKind, b.bin(ir.bool, '>', x, b.f(0)), b.block(), undefined],
+    ];
+    expect(flatten(b.module([b.fn(ir.voidType, 'f', [x], [attributed])]))).toMatchInlineSnapshot(`
+      "fn f(x: f32) {
+        @diagnostic(off, derivative_uniformity) if (x > 0f) {}
+      }
+      "
+    `);
+  });
+
+  it('prints buffers', () => {
+    const bytes: ir.GlobalVarDecl = [
+      ir.globalVarKind,
+      [ir.bufferKind, 16],
+      'bytes',
+      undefined,
+      [
+        [ir.groupKind, 0],
+        [ir.bindingKind, 0],
+      ],
+      'storage',
+      'read',
+    ];
+    expect(flatten(b.module([bytes]))).toMatchInlineSnapshot(`
+      "@group(0) @binding(0) var<storage, read> bytes: buffer<16>;
+      "
+    `);
+  });
+});
+
+describe('errors', () => {
+  const frexpResult: ir.IntrinsicTypeNode = [
+    ir.intrinsicTypeKind,
+    b.struct('__frexp_result_f32', [
+      ['fract', ir.f32],
+      ['exp', ir.i32],
+    ]),
+  ];
+
+  it('refuses to spell an intrinsic type, naming where it came from', () => {
+    const x = b.param(ir.f32, 'x');
+    const r = withSource(b.varDecl(frexpResult, 'r'), { label: 'r in shade.ts' });
+    expect(() => flatten(b.module([b.fn(ir.voidType, 'shade', [x], [r])]))).toThrowErrorMatchingInlineSnapshot(`[Error: The type '__frexp_result_f32' can't be spelled out in WGSL, it can only be inferred (e.g. 'let r = frexp(x);'), in 'shade' (r in shade.ts)]`);
+  });
+
+  it('refuses raw code in another language', () => {
+    const raw: ir.RawDecl = [ir.rawDeclKind, ir.voidType, undefined, 'glsl', ['float x;']];
+    expect(() => flatten(b.module([raw]))).toThrow(/Raw glsl code can't be printed as WGSL/);
+  });
+
+  it('refuses a missing binding index', () => {
+    const v: ir.GlobalVarDecl = [
+      ir.globalVarKind,
+      ir.u32,
+      'v',
+      undefined,
+      [
+        [ir.groupKind, undefined],
+        [ir.bindingKind, 0],
+      ],
+      'uniform',
+      undefined,
+    ];
+    expect(() => wgslTarget.flatten(b.module([v]), createFlattenState())).toThrow(
+      /The module has no index for @group of 'v'/,
+    );
+  });
+
+  it('refuses a call to a raw declaration that does not spell its name', () => {
+    const raw: ir.RawDecl = [ir.rawDeclKind, ir.f32, 'g', 'wgsl', ['fn g() -> f32 { return 1.0; }']];
+    const main = b.fn(ir.voidType, 'main', [], [b.exprStmt(b.call(ir.f32, raw))]);
+    expect(() => flatten(b.module([main]))).toThrow(/'g' has no name to be referenced by/);
   });
 });
