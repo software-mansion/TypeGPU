@@ -1,0 +1,17 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`for ... of over a copy (D08) > evaluates a copy with side effects once, before the loop 1`] = `121`;
+
+exports[`for ... of over a copy (D08) > iterates a copy of its own for a schema copy of a private array 1`] = `61`;
+
+exports[`for ... of over a copy (D08) > iterates a copy of its own for std.copy of a local array 1`] = `20`;
+
+exports[`for ... of over a copy (D08) > iterates a copy of its own for std.copy of a private array 1`] = `61`;
+
+exports[`for ... of over a copy (D08) > iterates a copy of its own for std.copy of a private array, only read 1`] = `20`;
+
+exports[`for ... of over a copy (D08) > iterates a copy of its own for std.copy of a struct member 1`] = `47`;
+
+exports[`for ... of over a copy (D08) > reads the scalars of a copied vector without a copy of its own 1`] = `6`;
+
+exports[`for ... of over a copy (D08) > unrolls a copy of its own 1`] = `61`;

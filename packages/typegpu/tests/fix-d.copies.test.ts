@@ -10,8 +10,9 @@ import { it } from 'typegpu-testing-utility';
 // Review D08: a copy (`std.copy(x)`, `Schema(x)`) whose address something takes is a local of its
 // own, as `const c = std.copy(x)` would be. A `for ... of` aliases the elements of what it iterates,
 // a pointer parameter takes the address of its argument. Before, both lost the copy and wrote
-// into `x`. Every shader is checked by Naga, and the generated program has to agree with
-// `tgpu.simulate`, which runs the source.
+// into `x`. Every shader is checked by Naga, and the generated program has to give the value in
+// __snapshots__, which `tgpu.simulate` gave by running the source before it was removed (main
+// 4447a8c5e).
 
 function expectValidWgsl(code: string) {
   const dir = mkdtempSync(join(tmpdir(), 'fix-d-'));
@@ -34,7 +35,7 @@ function wgslOf(main: () => unknown): string {
 }
 
 function expectSameAsSource(main: () => unknown) {
-  expect(compileToJs(main)()).toStrictEqual(tgpu['~unstable'].simulate(main).value);
+  expect(compileToJs(main)()).toMatchSnapshot();
 }
 
 const Cells = d.arrayOf(d.vec2f, 4);

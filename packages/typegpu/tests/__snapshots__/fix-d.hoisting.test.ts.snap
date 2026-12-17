@@ -1,0 +1,47 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`assignment targets before a hoisted right side (D06) > assigns to a member of a local 1`] = `1`;
+
+exports[`assignment targets before a hoisted right side (D06) > assigns to a member of a private element 1`] = `1`;
+
+exports[`assignment targets before a hoisted right side (D06) > assigns to a vector component chosen by a variable 1`] = `0`;
+
+exports[`assignment targets before a hoisted right side (D06) > assigns to a vector component of an element chosen by a call 1`] = `10`;
+
+exports[`assignment targets before a hoisted right side (D06) > assigns to a whole element chosen by a call 1`] = `10`;
+
+exports[`assignment targets before a hoisted right side (D06) > assigns to an element chosen by a call 1`] = `10`;
+
+exports[`assignment targets before a hoisted right side (D06) > assigns to an element chosen by a variable the right side changes 1`] = `0`;
+
+exports[`assignment targets before a hoisted right side (D06) > assigns with += on a member of a local 1`] = `3`;
+
+exports[`assignment targets before a hoisted right side (D06) > assigns with += on a swizzle of an element chosen by a variable 1`] = `10`;
+
+exports[`assignment targets before a hoisted right side (D06) > assigns with += on a vector 1`] = `33`;
+
+exports[`assignment targets before a hoisted right side (D06) > assigns with <<= on an unsigned private 1`] = `2`;
+
+exports[`assignment targets before a hoisted right side (D06) > assigns with -= on the private the right side changes 1`] = `-1`;
+
+exports[`assignment targets before a hoisted right side (D06) > evaluates a for initializer that assigns once, before the loop 1`] = `614`;
+
+exports[`assignment targets before a hoisted right side (D06) > evaluates a for initializer that declares once, before the loop 1`] = `14`;
+
+exports[`operands before a nested hoist (D05, D07) > copies a local variable before the hoist 1`] = `52`;
+
+exports[`operands before a nested hoist (D05, D07) > copies a member whose index has side effects before the hoist 1`] = `71`;
+
+exports[`operands before a nested hoist (D05, D07) > copies a private scalar before the hoist 1`] = `2`;
+
+exports[`operands before a nested hoist (D05, D07) > copies a whole private array read before the hoist 1`] = `2`;
+
+exports[`operands before a nested hoist (D05, D07) > keeps a struct literal member that no statement can change 1`] = `5`;
+
+exports[`operands before a nested hoist (D05, D07) > keeps an implicit pointer as it is 1`] = `2`;
+
+exports[`operands before a nested hoist (D05, D07) > leaves values no statement can change as they are 1`] = `66`;
+
+exports[`operands before a nested hoist (D05, D07) > passes a d.ref local as its address 1`] = `7`;
+
+exports[`operands before a nested hoist (D05, D07) > passes a pointer parameter on as it is 1`] = `7`;

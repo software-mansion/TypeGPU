@@ -30,7 +30,6 @@ describe('JavaScript target', () => {
     expect(code).toContain('function increment(');
     for (const n of [0, 1, 41, 12345]) {
       expect(fn(n)).toEqual(increment(n));
-      expect(fn(n)).toEqual(tgpu['~unstable'].simulate(() => increment(n)).value);
     }
     expect(fn(0xffffffff)).toBe(0);
   });
@@ -47,7 +46,6 @@ describe('JavaScript target', () => {
     const main = tgpu.fn([], d.f32)(() => foo());
     const js = compileToJs(main);
     expect(js()).toEqual(main());
-    expect(js()).toEqual(tgpu['~unstable'].simulate(main).value);
     const linker = unstable_linker({ unstable_target: jsTarget });
     linker.describe([main]);
     const { code } = linker.output([main]);
@@ -64,12 +62,9 @@ describe('JavaScript target', () => {
     });
     const direct = d.ref(d.vec3f(1, 2, 3));
     const actual = d.ref(d.vec3f(1, 2, 3));
-    const simulated = d.ref(d.vec3f(1, 2, 3));
     addOnes(direct);
-    tgpu['~unstable'].simulate(() => addOnes(simulated));
     compileToJs(addOnes)(actual);
     expect(actual.$).toEqual(direct.$);
-    expect(actual.$).toEqual(simulated.$);
   });
 
   it('accepts TypeGPU stage functions and wraps a single fragment output', () => {
@@ -134,7 +129,6 @@ describe('JavaScript target', () => {
     const m = d.mat2x2f(1, 2, 3, 4);
     const v = d.vec2f(5, 6);
     expect(compileToJs(mul)(m, v)).toEqual(mul(m, v));
-    expect(compileToJs(mul)(m, v)).toEqual(tgpu['~unstable'].simulate(() => mul(m, v)).value);
     expect(
       shader('fn main(m: mat2x2f) -> vec2f { var b = m; b[1].x = 0; return m[1]; }')(m),
     ).toEqual(d.vec2f(3, 4));
@@ -270,7 +264,7 @@ describe('JavaScript target', () => {
     expect(() => compileJs(parseWgsl(source))).toThrow(error);
   });
 
-  it('compares seeded arithmetic programs against direct calls and simulation', () => {
+  it('compares seeded arithmetic programs against direct calls', () => {
     const random = mulberry32(42);
     for (let i = 0; i < 100; i++) {
       const ops = Array.from({ length: 6 }, () => Math.floor(random() * 4));
@@ -293,7 +287,6 @@ describe('JavaScript target', () => {
         const input = random() * 4 - 2;
         const actual = js(input);
         expect(actual).toBeCloseTo(f(input), 5);
-        expect(actual).toBeCloseTo(tgpu['~unstable'].simulate(() => f(input)).value, 5);
       }
     }
   });

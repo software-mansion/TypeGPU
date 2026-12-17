@@ -10,7 +10,8 @@ import { it } from 'typegpu-testing-utility';
 // The capture rule of `Generator.after` (docs/ir-generation.md, "Evaluation order"), operand kind
 // by operand kind: review D05, D06 and D07, and what the same rule frees (compound assignment,
 // `for` initializers). Every shader is checked by Naga. Where the JavaScript target can run the
-// function, the generated program has to agree with `tgpu.simulate`, which runs the source.
+// function, the generated program has to give the value in __snapshots__, which `tgpu.simulate`
+// gave by running the source before it was removed (main 4447a8c5e).
 
 function expectValidWgsl(code: string) {
   const dir = mkdtempSync(join(tmpdir(), 'fix-d-'));
@@ -38,9 +39,9 @@ function wgslOf(main: () => unknown): string {
   return lastBody(code);
 }
 
-/** The generated program agrees with the source run by `tgpu.simulate` */
+/** The generated program gives what the source gave when `tgpu.simulate` ran it */
 function expectSameAsSource(main: () => unknown) {
-  expect(compileToJs(main)()).toStrictEqual(tgpu['~unstable'].simulate(main).value);
+  expect(compileToJs(main)()).toMatchSnapshot();
 }
 
 const Pair = d.struct({ a: d.i32, b: d.i32 });
@@ -483,8 +484,7 @@ describe('assignment targets before a hoisted right side (D06)', () => {
         return pairs.$[0]!.a * 100 + pairs.$[1]!.a;
       },
       /let (target\w*) = next\(\);\s*let operand = pairs\[\1\]\.a;\s*let b = [^}]*pairs\[\1\]\.a = operand \* /,
-      // JavaScript: `pairs[0].a` (2) times `b` (1 + 5). `tgpu.simulate` evaluates the target's
-      // index twice for a compound assignment and gives 2103, so the value is written out.
+      // `pairs[0].a` (2) times `b` (1 + 5)
       1203,
     ],
     [
