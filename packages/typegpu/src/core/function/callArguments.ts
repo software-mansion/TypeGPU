@@ -79,12 +79,16 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     if (target === undefined) {
       throw new WgslTypeError(`${callee.name ?? 'Function'} called with too many arguments`);
     }
-    converted[i] = convertNode(
-      ctx,
-      converted[i] as ir.ExprNode,
-      target,
-      !callee.ignoreImplicitCastWarning,
-    );
+    const node = converted[i] as ir.ExprNode;
+    // A buffer parameter views the same memory. This is a layout check, not a pointer cast.
+    if (
+      typing.isPtr(target) &&
+      typing.isPtr(node[1]) &&
+      ctx.gen.bufferViewAccepts(node[1], target)
+    ) {
+      continue;
+    }
+    converted[i] = convertNode(ctx, node, target, !callee.ignoreImplicitCastWarning);
   }
 
   if (!callee.noComptime && callee.cpu) {
