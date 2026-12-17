@@ -25,7 +25,6 @@ export {
 } from './types.ts';
 export {
   isBufferBinding,
-  isBufferShorthand,
   isMutableBinding,
   isReadonlyBinding,
   isUniformBinding,
