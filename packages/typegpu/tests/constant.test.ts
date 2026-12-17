@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { d, tgpu } from 'typegpu';
+import { originOf } from '../src/tgsl/gen/facts.ts';
 import { globalConstKind, indexKind } from '../src/wgsir/index.ts';
 import { returnedExpression } from './utils/parseResolved.ts';
 
@@ -207,6 +208,7 @@ describe('tgpu.const', () => {
     if (result[0] !== indexKind) return;
     expect(result[2][0]).toBe(globalConstKind);
     expect(result[3][0]).toBe(globalConstKind);
+    expect(originOf(undefined, result)).toBe('constant-immutable-def');
   });
 
   it('forbids assignment to runtime-known consts', () => {

@@ -1,10 +1,12 @@
+import { returnedExpression } from '../utils/parseResolved.ts';
+import { originOf } from '../../src/tgsl/gen/facts.ts';
 import { structNamesOf } from '../../src/core/resolve/resolveData.ts';
 import { createFlattenState } from '../../src/wgsir/flatten/shared.ts';
 import { wgslTarget } from '../../src/wgsir/flatten/wgsl.ts';
 import { expect } from 'vitest';
 import { d, tgpu } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
-import { GenerationMemo, ResolutionCtxImpl } from '../../src/resolutionCtx.ts';
+import { addRoots, generate, GenerationMemo, ResolutionCtxImpl } from '../../src/resolutionCtx.ts';
 import { bindingUseProbe } from '../../src/core/resolve/effects.ts';
 import { vertexFormats } from '../../src/shared/vertexFormat.ts';
 import { formatToWGSLType } from '../../src/data/vertexFormatData.ts';
@@ -135,4 +137,128 @@ it('rejects duplicate pinned layouts even without entry functions', () => {
   const a = tgpu.bindGroupLayout({ x: { uniform: d.u32 } }).$idx(2);
   const b = tgpu.bindGroupLayout({ y: { uniform: d.u32 } }).$idx(2);
   expect(() => tgpu.resolve([a, b])).toThrow(/both have the group index 2/);
+});
+
+it('reserves an explicit template declaration even when a nested type has the same hint', () => {
+  const Child = d.struct({ value: d.f32 }).$name('Nested');
+  const Holder = d.struct({ sub: Child });
+  const shader = tgpu.resolve({
+    externals: { Holder },
+    template: 'alias Nested = f32; fn read(h: Holder) -> Nested { return h.sub.value; }',
+  });
+  expect(shader).toContain('struct Nested_1');
+  expect(shader).toContain('sub: Nested_1');
+  expect(shader).toContain('alias Nested = f32;');
+});
+
+function assemble(memo: GenerationMemo, ...items: object[]) {
+  const ctx = new ResolutionCtxImpl(memo);
+  const module = generate(ctx, {}, (roots) => {
+    for (const item of items) addRoots(roots, ctx.resolve(item));
+  });
+  const resources = moduleResources(ctx.rootEffects, undefined);
+  const code = wgslTarget.flatten(
+    { ...module, bindings: resources.bindings },
+    createFlattenState(),
+  ).code;
+  return { ...module, ...resources, code };
+}
+
+it('renumbers both kinds of bindings reached through a cached function', ({ root }) => {
+  const memo = new GenerationMemo();
+  const a = tgpu.bindGroupLayout({ x: { uniform: d.u32 } });
+  const b = tgpu.bindGroupLayout({ y: { uniform: d.u32 } });
+  const fixedA = root.createUniform(d.u32);
+  const fixedB = root.createUniform(d.u32);
+  const readA = tgpu.fn([], d.u32)(() => fixedA.$ + a.$.x);
+  const readB = tgpu.fn([], d.u32)(() => fixedB.$ + b.$.y);
+  const before = assemble(memo, readA, readB);
+  const after = assemble(memo, readB, readA);
+  expect(after.roots[1]).toBe(before.roots[0]);
+  expect(before.usedBindGroupLayouts.slice(1)).toEqual([a, b]);
+  expect(after.usedBindGroupLayouts.slice(1)).toEqual([b, a]);
+  expect(before.code).toContain('@group(1) @binding(0) var<uniform> x');
+  expect(after.code).toContain('@group(2) @binding(0) var<uniform> x');
+  expect(before.code).toContain('@group(0) @binding(0) var<uniform> fixedA');
+  expect(after.code).toContain('@group(0) @binding(1) var<uniform> fixedA');
+});
+
+it('refreshes parameter names and registers immediates reached through cached code', () => {
+  const memo = new GenerationMemo();
+  const Params = d.struct({ x: d.u32 }).$name('Before');
+  const a = tgpu['~unstable'].immediateVar(d.u32);
+  const b = tgpu['~unstable'].immediateVar(d.u32);
+  const read = tgpu.fn([Params], d.u32)((p) => p.x + a.$);
+  const before = assemble(memo, read);
+  Params.$name('After');
+  const after = assemble(memo, read);
+  expect(after.roots[0]).toBe(before.roots[0]);
+  expect(before.code).toContain('struct Before');
+  expect(after.code).toContain('struct After');
+  expect(after.usedImmediate).toBe(a);
+  expect(() => assemble(memo, read, b)).toThrow(/At most one immediate/);
+});
+
+it('specializes a lazy only on slots it reads and caches falsy values', () => {
+  const enabled = tgpu.slot(true);
+  const unused = tgpu.slot(0);
+  let count = 0;
+  const flag = tgpu.lazy(() => {
+    count++;
+    return enabled.$;
+  });
+  const read = tgpu.fn([], d.bool)(() => flag.$);
+  const memo = new GenerationMemo();
+  expect(assemble(memo, read.with(enabled, false)).code).toContain('return false;');
+  expect(assemble(memo, read.with(unused, 1)).code).toContain('return true;');
+  expect(assemble(memo, read.with(unused, 2).with(enabled, false)).code).toContain('return false;');
+  expect(count).toBe(2);
+});
+
+it('keeps the bindings of a lazy reached through a slot or another lazy', () => {
+  const size = tgpu.slot(5);
+  const read = tgpu.lazy(() => size.$);
+  const small = read.with(size, 0);
+  const wrapped = tgpu.slot(small);
+  const nested = tgpu.lazy(() => small);
+  const fromSlot = tgpu.fn([], d.u32)(() => wrapped.$);
+  const fromLazy = tgpu.fn([], d.u32)(() => nested.$);
+  const code = tgpu.resolve([fromSlot, fromLazy]);
+  expect(code.match(/return 0u;/g)).toHaveLength(2);
+});
+
+it('folds a known accessor component with the vector component type', () => {
+  const scale = tgpu.accessor(d.vec3f, d.vec3f(2, 4, 6));
+  const read = tgpu.fn([], d.f32)(() => scale.$.y * 2);
+  expect(tgpu.resolve([read])).toContain('return 8f;');
+});
+
+it('keeps the binding produced by an accessor’s comptime callback', ({ root }) => {
+  const scale = root.createUniform(d.f32);
+  const input = tgpu.accessor(
+    d.f32,
+    tgpu.comptime(() => scale),
+  );
+  const read = tgpu.fn([], d.f32)(() => input.$);
+  const result = tgpu.resolveWithContext([read]);
+  expect(result.code).toContain('@group(0) @binding(0) var<uniform> scale');
+  expect(result.code).toContain('return scale;');
+});
+
+it('keeps an indexed constant immutable when its index is a runtime parameter', () => {
+  const values = tgpu.const(d.arrayOf(d.f32), [1, 2]);
+  const read = tgpu.fn([d.u32], d.f32)((i) => values.$[i]!);
+  expect(originOf(undefined, returnedExpression(read))).toBe('runtime-immutable-def');
+});
+
+it('binds a runtime-indexed constant by value', () => {
+  const values = tgpu.const(d.arrayOf(d.vec3f), [d.vec3f(1), d.vec3f(2)]);
+  const read = tgpu.fn(
+    [d.u32],
+    d.f32,
+  )((i) => {
+    const p = values.$[i]!;
+    return p.x;
+  });
+  expect(tgpu.resolve([read])).toContain('let p = values[i];');
 });

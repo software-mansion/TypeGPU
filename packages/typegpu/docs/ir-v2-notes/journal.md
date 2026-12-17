@@ -179,3 +179,22 @@ Merged as `795811fdb` (`reports/parser.md`). `gen-raw` started on the freed slot
   - The running `resolution` and `std-ops` agents were told about their findings while working (a note read between tool calls), and the tests are on `ir-v2` for them to merge.
   - Not a defect, but missing from the plan: pins on an incremental linker depend on the order of describes. 21 of 150 fuzz seeds throw where a one-shot link succeeds. It follows from "numbers never change" and needs a sentence in the docs.
 - `gen-stmt` and `gl` started on the freed slots. `gl` also carries step 8: lowerings that are not GLSL syntax are written as shared passes under `wgsir/passes/`.
+
+## Port, first three packages back
+
+`gen-raw`, `gen-fn` and `resources` are merged (`reports/port-gen-raw.md`, `port-gen-fn.md`, `port-gen-resources.md`). `packages` started on a freed slot, so all ten are started.
+
+State of `ir-v2` at `ccbe27cea`, measured here: 40 type errors, all in tests (501 at the contract). Unit suite at `177cb0243` (before `gen-fn` and `resources` were merged on top): 3,938 passed, 744 failed, of which 536 are snapshot mismatches.
+
+- **Agents merging each other's branches works.** Every branch had the gates of all others within the first hours, and each finished package had 130 to 270 commits of other packages in its history. No package waited for the orchestrator. `gen-raw` started fourth to last and finished first.
+- **`gen-raw`**: 235 of 235 assigned tests, text substitution deleted (stitcher and resolvable strings gone, 180 lines). The raw path costs 4.0 to 4.5 kB brotli on the default resolve path, of which the front end is 2.1 to 2.2 kB.
+- **`gen-fn`**: both gates in one commit. Entry points, auto-IO structs, defaults, destructuring, recursion per specialization. The shell-less cache is a `WeakMap`, which fixes one of the five pinned linker defects.
+- **`resources`**: the schema-to-WGSL resolver (286 lines) is deleted. Naga accepts 29 corpus entries it rejected before, 0 new rejections.
+- **Hurdle: `git rerere` is shared between worktrees.** It is enabled in the machine's git config. A conflict resolution recorded by one agent was applied to another agent's merge of the same file, without a conflict marker, and dropped a recursion guard. The owner's version covered the case, so nothing broke. All agents now merge with the cache off.
+- **Hurdle: the equivalence tool is too strict to be a gate.** All three packages report the tool's count and a hand classification side by side. Elided annotations, `@workgroup_size` defaults and merged `enable`s are differences to the tool. The per-file rule "update snapshots only when the file compares clean" blocks a file on one harmless difference. The rule needs a class of accepted differences that the tool knows.
+- **Contract problems found by the packages:**
+  - `ctx.expectedType` could be a list of type nodes, which cannot be told apart from a compound type node by shape. That breaks decision 2. Nobody assigns a list.
+  - The raw function stub did not receive the shell or the stage it was supposed to check.
+  - A raw expression is not always a complete expression. A snippet can be half a header. Raw references cannot all be named declarations.
+  - A schema probe alone cannot refresh a nested struct's name when a cached parent is the only read.
+  - Struct equality at the accessor boundary is structural, not WGSL's nominal identity.

@@ -34,6 +34,8 @@ export interface FlattenedDeclaration {
    * into the `deps` of its records.
    */
   readonly deps: readonly ir.RootNode[];
+  /** Struct types in deps present only as inferred types, neither printed nor explicitly used. */
+  readonly inferredTypes?: ReadonlySet<ir.StructTypeNode> | undefined;
   /** Extensions its code needs, e.g. 'f16' */
   readonly enables: readonly string[];
 }
@@ -125,6 +127,7 @@ interface Scanned {
   /** Identifiers it spells itself */
   readonly fixed: string[];
   readonly enables: string[];
+  inferredTypes?: Set<ir.StructTypeNode>;
   /** Whether a raw declaration spells its own name */
   selfNamed: boolean;
 }
@@ -225,6 +228,7 @@ class Discovery {
   scan(decl: ir.RootNode): Scanned {
     const result: Scanned = { edges: [], fixed: [], enables: [], selfNamed: false };
     const { edges, fixed, enables } = result;
+    let explicitTypes: Set<ir.StructTypeNode> | undefined;
     const stack = this.#stack;
     const base = stack.length;
     const locals = this.#locals;
@@ -240,6 +244,9 @@ class Discovery {
       const kind = node[0];
       if (isGlobalDecl(node)) {
         addOnce(edges, node);
+        if (node[0] === ir.structKind && !explicitTypes?.has(node)) {
+          (result.inferredTypes ??= new Set()).add(node);
+        }
         continue;
       }
       switch (kind) {
@@ -256,9 +263,15 @@ class Discovery {
         case ir.intrinsicTypeKind:
           // Part of the language, never declared
           continue;
-        case ir.useKind:
-          addOnce(edges, node[1] as ir.RootNode);
+        case ir.useKind: {
+          const used = node[1] as ir.RootNode;
+          if (used[0] === ir.structKind) {
+            (explicitTypes ??= new Set()).add(used);
+            result.inferredTypes?.delete(used);
+          }
+          addOnce(edges, used);
           continue;
+        }
         case ir.externalNameKind:
           addOnce(fixed, node[1] as string);
           continue;
@@ -330,7 +343,14 @@ class Discovery {
       scanned.set(top, result);
       active.add(top);
       stack.push(top, EXIT);
-      const edges = result.edges;
+      // Visit shared helpers and resources before stage-specific IO. Removing one entry
+      // from a link then leaves its siblings in standalone order. Keep deps in tuple order.
+      const edges =
+        top[0] === ir.fnKind && top[5].some(ir.isStageAttribute)
+          ? result.edges.toSorted(
+              (a, b) => Number(a[0] === ir.structKind) - Number(b[0] === ir.structKind),
+            )
+          : result.edges;
       for (let i = edges.length - 1; i >= 0; i--) {
         const edge = edges[i] as ir.RootNode;
         if (active.has(edge)) {
@@ -366,7 +386,8 @@ function isBarrier(root: ir.RootNode, module: ir.Module): boolean {
 
 function hintOf(decl: ir.RootNode, module: ir.Module): string | undefined {
   const hint = decl[0] === ir.structKind ? (module.structNames?.get(decl) ?? decl[1]) : decl[2];
-  return hint ?? module.externalHints?.get(decl);
+  // A named provider supplies the hint of this specialization only.
+  return module.externalHints?.get(decl) ?? hint;
 }
 
 /**
@@ -464,7 +485,10 @@ export function flattenWith(
     }
   }
 
-  for (const decl of order) {
+  const namingOrder = module.namePriority
+    ? new Set([...module.namePriority.filter((node) => scanned.has(node)), ...order])
+    : order;
+  for (const decl of namingOrder) {
     if (!needsName(decl, scanned.get(decl) as Scanned)) {
       state.setName(decl, '');
       continue;
@@ -483,6 +507,7 @@ export function flattenWith(
   // Printing
   let current: ir.RootNode = order[0] as ir.RootNode;
   let locals: Locals | undefined;
+  let inferredTypes: Set<ir.StructTypeNode> | undefined;
   const ctx: PrintContext = {
     module,
     get decl() {
@@ -495,6 +520,7 @@ export function flattenWith(
         }
         return locals.names.get(decl) ?? locals.name(decl as ir.ValueDecl);
       }
+      if (decl[0] === ir.structKind) inferredTypes?.delete(decl);
       const name = state.nameOf(decl);
       if (name === undefined) {
         throw new Error(`Internal error: ${describe(decl)} was printed but not discovered`);
@@ -520,6 +546,7 @@ export function flattenWith(
   for (const decl of order) {
     const info = scanned.get(decl) as Scanned;
     current = decl;
+    inferredTypes = info.inferredTypes;
     if (decl[0] === ir.fnKind || decl[0] === ir.rawDeclKind) {
       const avoid = new Set(info.fixed);
       for (const edge of info.edges) {
@@ -538,6 +565,7 @@ export function flattenWith(
       const owner = state.ownerOf(fixed) as ir.RootNode | undefined;
       if (owner && owner !== decl) {
         addOnce(deps, owner);
+        if (owner[0] === ir.structKind) inferredTypes?.delete(owner);
       }
     }
     declarations.push({
@@ -545,6 +573,7 @@ export function flattenWith(
       name: name === '' ? undefined : name,
       code,
       deps,
+      inferredTypes,
       enables: info.enables,
     });
     for (const extension of info.enables) addOnce(enables, extension);
@@ -552,6 +581,13 @@ export function flattenWith(
 
   // Directives: the module's own, then the extensions its declarations need
   const directives: string[] = [];
+  // A configured or inferred enable can precede a commented raw enable.
+  // Deduplicate their spelling without losing comments from either source.
+  const comments = new Map<string, string>();
+  for (const [directive, comment] of module.directiveComments ?? []) {
+    const text = printer.directive(directive);
+    comments.set(text, (comments.get(text) ?? '') + comment);
+  }
   const emit = (directive: ir.DirectiveNode) => {
     const text = printer.directive(directive);
     if (state.hasDirective(text)) {
@@ -571,7 +607,7 @@ export function flattenWith(
       }
     }
     state.addDirective(text);
-    directives.push((module.directiveComments?.get(directive) ?? '') + text);
+    directives.push((comments.get(text) ?? '') + text);
   };
   const explicit = module.directives;
   for (const directive of explicit) {

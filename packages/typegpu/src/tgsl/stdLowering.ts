@@ -1,10 +1,10 @@
 import type { Lowering } from '../core/function/callArguments.ts';
 import { $gpuCallable } from '../shared/symbols.ts';
-import type { GPUCallable, ResolutionCtx } from '../types.ts';
+import type { GPUCallable } from '../types.ts';
 import * as ir from '../wgsir/index.ts';
 import { vecOf } from '../wgsir/typeNodes.ts';
 import * as typing from '../wgsir/typing.ts';
-import { effectfulBuiltins, originOf } from './gen/facts.ts';
+import { effectfulBuiltins } from './gen/facts.ts';
 
 type Expr = ir.ExprNode;
 
@@ -30,16 +30,42 @@ export function bitShift(op: '<<' | '>>'): Lowering {
   };
 }
 
+// A lowering that repeats, drops or reorders arguments must still run their effects once,
+// in source order. A helper keeps that evaluation inside the original conditional or loop.
+function expand(
+  args: readonly Expr[],
+  hint: string,
+  build: (values: readonly Expr[]) => Expr,
+): Expr {
+  const params = args.map(
+    (value): ir.ParamDecl => [ir.paramKind, typing.concretize(value[1]), 'value', []],
+  );
+  const result = build(params);
+  const fn: ir.FnDecl = [
+    ir.fnKind,
+    result[1],
+    hint,
+    params,
+    [ir.blockKind, [[ir.returnKind, result]]],
+    [],
+    [],
+  ];
+  return [ir.callKind, result[1], fn, args];
+}
+
 /*#__NO_SIDE_EFFECTS__*/
 export function transformMatrix(transform: GPUCallable): Lowering {
   return (ctx, args, type) => {
-    const [matrix, arg] = args as readonly [Expr, Expr];
-    const transformNode = ctx.toNode(transform[$gpuCallable](ctx, [arg]));
-    return [ir.binaryKind, type, '*', transformNode, matrix];
+    const build = (values: readonly Expr[]): Expr => {
+      const [matrix, arg] = values as readonly [Expr, Expr];
+      const transformNode = ctx.toNode(transform[$gpuCallable](ctx, [arg]));
+      return [ir.binaryKind, type, '*', transformNode, matrix];
+    };
+    return args.some((arg) => ctx.gen.mayHaveSideEffects(arg))
+      ? expand(args, 'transform', build)
+      : build(args);
   };
 }
-
-export const lowerCopy: Lowering = (_ctx, [arg]) => arg as Expr;
 
 export const lowerAllEq: Lowering = (_ctx, args, type) => {
   const [lhs, rhs] = args as readonly [Expr, Expr];
@@ -58,25 +84,17 @@ export function variadicBuiltin(name: string): Lowering {
     args.reduce((acc, arg): Expr => [ir.builtinCallKind, type, name, [acc, arg]]);
 }
 
-export function pointerArgument(ctx: ResolutionCtx, arg: Expr): Expr {
+export function pointerArgument(arg: Expr): Expr {
   if (typing.isPtr(arg[1])) return arg;
   if (arg[0] === ir.unaryKind && arg[2] === '*') return arg[3];
-  const origin = originOf(ctx.fn, arg);
-  const space =
-    origin === 'readonly' || origin === 'mutable'
-      ? 'storage'
-      : origin === 'uniform' || origin === 'workgroup' || origin === 'private'
-        ? origin
-        : 'function';
-  const access = origin === 'readonly' || origin === 'uniform' ? 'read' : 'read_write';
-  return [ir.unaryKind, typing.pointerTo(arg[1], space, access), '&', arg];
+  return [ir.unaryKind, typing.addressOf(arg), '&', arg];
 }
 
 /*#__NO_SIDE_EFFECTS__*/
 export function pointerBuiltin(name: string, sideEffects = true): Lowering {
-  return (ctx, [arg, ...rest], type) => {
+  return (_ctx, [arg, ...rest], type) => {
     if (sideEffects) effectfulBuiltins.add(name);
-    return [ir.builtinCallKind, type, name, [pointerArgument(ctx, arg as Expr), ...rest]];
+    return [ir.builtinCallKind, type, name, [pointerArgument(arg as Expr), ...rest]];
   };
 }
 
@@ -91,9 +109,14 @@ export const lowerArrayLength: Lowering = (ctx, args, type) => {
   const arg = args[0] as Expr;
   const array = typing.derefType(arg[1]) as ir.ArrayTypeNode;
   const count = array[2];
+  if (count !== 0 && ctx.gen.mayHaveSideEffects(arg)) {
+    return expand(args, 'lengthOf', () =>
+      typeof count === 'number' ? [ir.literalKind, ir.i32, count] : count,
+    );
+  }
   if (typeof count !== 'number') return count;
   if (count > 0) return [ir.literalKind, ir.abstractInt, count];
-  return [ir.builtinCallKind, type, 'arrayLength', [pointerArgument(ctx, arg)]];
+  return [ir.builtinCallKind, type, 'arrayLength', [pointerArgument(arg)]];
 };
 
 function constantExponent(node: Expr): number | undefined {
@@ -149,26 +172,16 @@ export const lowerIsCloseTo: Lowering = (_ctx, args) => {
 };
 
 function transform4(build: (value: Expr) => (Expr | number)[]): Lowering {
-  return (ctx, [arg], type) => {
-    const value = arg as Expr;
-    const param: ir.ParamDecl = [ir.paramKind, value[1], 'value', []];
-    const once = ctx.gen.mayHaveSideEffects(value);
-    const elements = build(once ? param : value).map(
-      (e): Expr => (typeof e === 'number' ? [ir.literalKind, ir.abstractInt, e] : e),
-    );
-    const result: Expr = [ir.constructKind, type, elements];
-    if (!once) return result;
-    // The expanded transform refers to its input several times. A parameter evaluates it once.
-    const fn: ir.FnDecl = [
-      ir.fnKind,
-      type,
-      'transform',
-      [param],
-      [ir.blockKind, [[ir.returnKind, result]]],
-      [],
-      [],
-    ];
-    return [ir.callKind, type, fn, [value]];
+  return (ctx, args, type) => {
+    const construct = (values: readonly Expr[]): Expr => {
+      const elements = build(values[0] as Expr).map(
+        (e): Expr => (typeof e === 'number' ? [ir.literalKind, ir.abstractInt, e] : e),
+      );
+      return [ir.constructKind, type, elements];
+    };
+    return ctx.gen.mayHaveSideEffects(args[0] as Expr)
+      ? expand(args, 'transform', construct)
+      : construct(args);
   };
 }
 

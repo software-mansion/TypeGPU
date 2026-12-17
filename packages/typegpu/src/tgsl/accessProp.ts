@@ -6,32 +6,22 @@ import { RefOperator } from '../data/ref.ts';
 import { isMatInstance, isVecInstance } from '../data/wgslTypes.ts';
 import { argumentType } from '../core/function/callArguments.ts';
 import { getName, isNamable, setName } from '../shared/meta.ts';
-import { $gpuCallable } from '../shared/symbols.ts';
-import { add, bitShiftLeft, bitShiftRight, div, mod, mul, sub } from '../std/operators.ts';
-import { getOwnSnippet, type GPUCallable, type ResolutionCtx } from '../types.ts';
+import { $gpuCallable, $comptimeValueOf } from '../shared/symbols.ts';
+import { infixOperators } from '../data/assignInfixOperators.ts';
+import { getOwnSnippet, runtimeOnly, type GPUCallable, type ResolutionCtx } from '../types.ts';
 import { originOf } from './gen/facts.ts';
 import { box, isBox, type Value } from './gen/value.ts';
 import { typedLiteral } from './generationHelpers.ts';
 
-const infixOperators: Record<string, GPUCallable> = {
-  add,
-  sub,
-  mul,
-  div,
-  mod,
-  bitShiftLeft,
-  bitShiftRight,
-};
-
 /** `v.add` and the like: the operator with `v` bound as its left-hand side */
-function boundOperator(operator: GPUCallable, lhs: Value): Value {
+function boundOperator(name: string, lhs: Value): Value | undefined {
+  if (!Object.hasOwn(infixOperators, name)) return undefined;
+  const operator = infixOperators[name as keyof typeof infixOperators];
   return box({
     [$gpuCallable](ctx: ResolutionCtx, args: readonly Value[]): Value {
-      if (args[0] === undefined) {
-        throw new Error(`An infix operator '${String(operator)}' was called without any arguments`);
-      }
-      return operator[$gpuCallable](ctx, [lhs, args[0]]);
+      return operator[$gpuCallable](ctx, [lhs, ...args]);
     },
+    [$comptimeValueOf]: runtimeOnly,
     toString: () => String(operator),
   } as GPUCallable);
 }
@@ -87,6 +77,9 @@ function jsProp(ctx: ResolutionCtx, target: unknown, propName: string): Value | 
   if (own !== undefined) {
     return accessProp(ctx, own, propName);
   }
+  if (isMatInstance(target) && propName === 'columns') {
+    return box(new MatrixColumnsAccess(target));
+  }
   const prop = (target as Record<string, unknown>)[propName];
   if (isNamable(prop) && getName(prop) === undefined) {
     setName(prop, propName);
@@ -117,10 +110,8 @@ export function accessProp(ctx: ResolutionCtx, target: Value, propName: string):
   const node = type === target[1] ? target : deref(target);
 
   if (typing.isVector(type) || typing.isMatrix(type)) {
-    const operator = infixOperators[propName];
-    if (operator) {
-      return boundOperator(operator, node);
-    }
+    const operator = boundOperator(propName, node);
+    if (operator) return operator;
   }
 
   if (typing.isArray(type) && propName === 'length') {

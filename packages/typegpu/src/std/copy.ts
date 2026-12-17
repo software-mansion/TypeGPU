@@ -1,5 +1,6 @@
+import type { ExprNode } from '../wgsir/index.ts';
 import { unaryIdentitySignature } from './signatures.ts';
-import { lowerCopy } from '../tgsl/stdLowering.ts';
+import { copyOf } from '../tgsl/gen/construct.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
 import { isMatInstance, isVecInstance, WORKAROUND_getSchema } from '../data/wgslTypes.ts';
 
@@ -25,6 +26,6 @@ export const copy = dualImpl({
   arity: 1,
   signature: unaryIdentitySignature,
   normalImpl: cpuCopy,
-  codegenImpl: lowerCopy,
+  codegenImpl: (ctx, args) => copyOf(ctx, args[0] as ExprNode),
   sideEffects: false,
 });

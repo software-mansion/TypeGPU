@@ -958,9 +958,11 @@ export type Node =
  * set (it should keep one anyway, nodes are shared).
  */
 export interface Module {
+  /** Requested declarations with first choice of their name, even before dependencies. */
+  readonly namePriority?: readonly RootNode[] | undefined;
   /** Fixed identifiers collected when raw parts were tokenized, if available. */
   readonly rawNames?: ReadonlyMap<RawParts, ReadonlySet<string>> | undefined;
-  /** Fallback hints from this module's references to anonymous declarations. */
+  /** Names of provided specializations and anonymous externals in this module. */
   readonly externalHints?: ReadonlyMap<RootNode, string> | undefined;
   /** Late name hints for structs named after their type nodes were cached. */
   readonly structNames?: ReadonlyMap<StructTypeNode, string> | undefined;

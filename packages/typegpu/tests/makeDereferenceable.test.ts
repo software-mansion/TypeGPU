@@ -1,10 +1,12 @@
 import { describe, expect, vi } from 'vitest';
 import { tgpu, d } from 'typegpu';
-import { snip, makeResolvable, makeDereferenceable } from 'typegpu/~internal';
+import { makeResolvable, makeDereferenceable } from 'typegpu/~internal';
 import { it } from 'typegpu-testing-utility';
+import { resourceNode } from '../src/tgsl/gen/resources.ts';
 
 describe('makeDereferenceable', () => {
-  it('should be resolved once and cached', () => {
+  it('should be resolved once and cached', ({ root }) => {
+    const source = root.createUniform(d.f32).$name('intensity');
     const spy = vi.fn();
 
     const intensity = makeDereferenceable(
@@ -16,17 +18,14 @@ describe('makeDereferenceable', () => {
           },
           resolve(ctx) {
             spy();
-
-            const name = ctx.makeUniqueIdentifier('intensity', 'global');
-            ctx.addDeclaration(`@group(0) @binding(0) var<uniform> ${name}: f32;`);
-            return snip(name, d.f32, /* origin */ 'uniform');
+            return ctx.resolve(source);
           },
         },
       ),
       {
         codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(trackingProxy, d.f32, 'uniform');
+          getBaseSnippet() {
+            return resourceNode(this);
           },
         },
         normalMode: {
@@ -55,11 +54,11 @@ describe('makeDereferenceable', () => {
       "@group(0) @binding(0) var<uniform> intensity: f32;
 
       fn fn1() -> vec4f {
-        return vec4f(0f, (intensity + 1f), 0f, 1f);
+        return vec4f(0f, intensity + 1f, 0f, 1f);
       }
 
       fn fn2() -> vec4f {
-        return vec4f((intensity + 2f), 0f, 0f, 1f);
+        return vec4f(intensity + 2f, 0f, 0f, 1f);
       }"
     `);
   });

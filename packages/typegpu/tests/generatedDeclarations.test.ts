@@ -7,7 +7,7 @@ it('omits storage used only by a folded runtime array length check', () => {
     'use gpu';
     return std.isKnownAtComptime(layout.$.items.length) ? 7 : -7;
   };
-  expect(tgpu.resolve([f])).toBe('fn f() -> i32 {\n  return -7i;\n}');
+  expect(tgpu.resolve([f])).toBe('fn f() -> i32 {\n  return -7;\n}');
 });
 
 it('omits a struct used only by a folded type check', () => {
@@ -28,8 +28,7 @@ it('declares select dependencies in WGSL argument order', () => {
   expect(code).toMatch(/\bconst no\b[^]*\bconst yes\b/);
 });
 
-// Both the discard builtin and its enclosing statement add a semicolon.
-it.fails('terminates discard with a single semicolon', () => {
+it('terminates discard with a single semicolon', () => {
   const fragment = tgpu.fragmentFn({ out: d.vec4f })(() => {
     'use gpu';
     std.discard();

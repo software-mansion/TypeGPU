@@ -35,9 +35,10 @@ const impureBool = () => {
 
 describe('code without side-effects', () => {
   test('numeric literals', () => {
+    // Returned values are concrete, so the literal has to fit in an f32
     expectSideEffects(() => {
       'use gpu';
-      return 1.7e308;
+      return 1.7e38;
     }).toEqual(false);
 
     expectSideEffects(() => {
@@ -62,7 +63,15 @@ describe('code without side-effects', () => {
     expectSideEffects(fn.with(returnSlot, false)).toEqual(false);
     expectSideEffects(fn.with(returnSlot, d.vec3f())).toEqual(false);
     expectSideEffects(fn.with(returnSlot, d.mat2x2f())).toEqual(false);
-    expectSideEffects(fn.with(returnSlot, Boid())).toEqual(false);
+    // A struct instance in an untyped slot has no type to be generated with
+    expectSideEffects(
+      tgpu
+        .fn(() => {
+          'use gpu';
+          return Boid(returnSlot.$);
+        })
+        .with(returnSlot, Boid()),
+    ).toEqual(false);
   });
 
   test('buffer usage reads', ({ root }) => {
@@ -228,7 +237,8 @@ describe('code without side-effects', () => {
   test('creating ref of pure value', () => {
     expectSideEffects(() => {
       'use gpu';
-      return d.ref(d.vec3f());
+      // A reference made from a value has to be stored before it is returned
+      return d.ref(d.vec3f()).$;
     }).toEqual(false);
   });
 
@@ -326,7 +336,8 @@ describe('code without side-effects', () => {
   test('vector kind property', () => {
     expectSideEffects(() => {
       'use gpu';
-      return d.vec3f().kind;
+      // The kind is a string, known at generation time
+      return d.vec3f().kind === 'vec3f';
     }).toEqual(false);
   });
 

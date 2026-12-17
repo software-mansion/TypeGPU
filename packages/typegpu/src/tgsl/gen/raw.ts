@@ -206,8 +206,9 @@ export function rawTemplate(
   template: string,
   externals: ExternalMap,
 ): ir.RawDecl {
-  const raw = rawSource(template, externals, undefined, language(ctx));
+  const raw = rawSource(template, externals, undefined, language(ctx), true);
   const { body, scope } = resolveRaw(ctx, raw);
+  for (const [part, name] of scope.free) if (raw.locals.has(name)) scope.free.delete(part);
   const node: ir.RawDecl = [ir.rawDeclKind, ir.voidType, undefined, raw.language, body];
   ctx.report(rawScopeProbe, { node, ...scope });
   return node;
@@ -221,6 +222,9 @@ export function rawExpression(
 ): ir.RawExprNode {
   const raw = rawSource(code, externals, undefined, language(ctx), true);
   const { body, scope } = resolveRaw(ctx, raw);
+  // The fragment may be pasted into another raw node. Terminate its comment
+  // before the caller adds punctuation, without scanning the printed text.
+  if (raw.trailingLineComment) body.push('\n');
   const node: ir.RawExprNode = [ir.rawExprKind, ctx.resolveType(schema), raw.language, body];
   ctx.report(rawScopeProbe, { node, ...scope });
   return node;

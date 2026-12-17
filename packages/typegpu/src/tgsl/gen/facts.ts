@@ -32,6 +32,11 @@ export class FnScope {
    * to the return type once it is known, while the function is still being generated.
    */
   readonly returns: ir.ReturnNode[] = [];
+  /**
+   * Unrolled loops around the statement being generated, where `break` and `continue` can't be
+   * written. A loop that isn't unrolled resets it for its body.
+   */
+  unrolling = 0;
 
   /** The declared return type, `undefined` while it is being inferred */
   readonly returnType: ir.TypeNode | undefined;
@@ -78,7 +83,33 @@ export class FnScope {
   }
 
   setFlags(decl: ir.ValueDecl, flags: number): void {
-    this.#flags.set(decl, (this.#flags.get(decl) ?? 0) | flags);
+    const all = (this.#flags.get(decl) ?? 0) | flags;
+    this.#flags.set(decl, all);
+    if (
+      flags & MUTATED &&
+      decl[0] === ir.letKind &&
+      !(all & ALIAS) &&
+      this.#origins.get(decl) === 'local-def'
+    ) {
+      // A `let` holding a value of its own (a JavaScript `let`, or a `const` of a struct, array
+      // or vector) becomes a `var`. The local belongs to the function still being generated and
+      // nothing else holds it yet, the one exception to "nodes are never patched" (decision 7).
+      (decl as unknown as unknown[])[0] = ir.varKind;
+    }
+  }
+
+  /**
+   * Records that the memory `target` reads is written or has its address taken: the local it
+   * belongs to gets `MUTATED`. Writing through a pointer leaves the pointer alone.
+   */
+  markWritten(target: ir.ExprNode): void {
+    let root = target;
+    while (root[0] === ir.memberKind || root[0] === ir.indexKind || root[0] === ir.swizzleKind) {
+      root = root[2];
+    }
+    if (ir.isLocalDecl(root)) {
+      this.setFlags(root, MUTATED);
+    }
   }
 
   /** Records where a local's value comes from. Raw expressions can also supply an explicit origin. */
@@ -99,6 +130,10 @@ const addressSpaceOrigins: Record<string, Origin> = {
   immediate: 'immediate',
 };
 
+function isConstantOrigin(origin: Origin): boolean {
+  return origin === 'constant' || origin === 'constant-immutable-def';
+}
+
 /**
  * Where a value comes from, derived from its node: globals by address space, parameters,
  * members, indexing and single-component swizzles from what they access. Locals answer what was
@@ -107,10 +142,12 @@ const addressSpaceOrigins: Record<string, Origin> = {
 export function originOf(scope: FnScope | undefined, node: ir.ExprNode): Origin {
   switch (node[0]) {
     case ir.literalKind:
-    case ir.globalConstKind:
     case ir.constKind:
     case ir.overrideKind:
       return 'constant';
+    case ir.globalConstKind:
+      // `tgpu.const` values are frozen in JavaScript too
+      return 'constant-immutable-def';
     case ir.globalVarKind: {
       const space = node[5];
       if (space === 'storage') {
@@ -129,10 +166,34 @@ export function originOf(scope: FnScope | undefined, node: ir.ExprNode): Origin 
     case ir.varKind:
       return scope?.recordedOrigin(node) ?? (node[0] === ir.varKind ? 'function' : 'runtime');
     case ir.memberKind:
-    case ir.indexKind:
       return originOf(scope, node[2]);
-    case ir.swizzleKind:
-      return node[3].length === 1 ? originOf(scope, node[2]) : 'runtime';
+    case ir.indexKind: {
+      const origin = originOf(scope, node[2]);
+      if (isConstantOrigin(originOf(scope, node[3]))) {
+        return origin;
+      }
+      // WGSL doesn't treat a constant indexed with a runtime index as a constant anymore
+      return origin === 'constant-immutable-def'
+        ? 'runtime-immutable-def'
+        : origin === 'constant'
+          ? 'runtime'
+          : origin;
+    }
+    case ir.swizzleKind: {
+      const origin = originOf(scope, node[2]);
+      // Several components are a new vector, constant only when the vector is
+      if (node[3].length === 1) {
+        return origin;
+      }
+      return isConstantOrigin(origin) ? 'constant' : 'runtime';
+    }
+    case ir.unaryKind:
+      // A pointer and what it points to come from the same place
+      return node[2] === '*' || node[2] === '&' ? originOf(scope, node[3]) : 'runtime';
+    case ir.constructKind:
+      return node[2].every((arg) => isConstantOrigin(originOf(scope, arg)))
+        ? 'constant'
+        : 'runtime';
     default:
       return 'runtime';
   }

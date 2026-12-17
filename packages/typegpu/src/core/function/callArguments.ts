@@ -1,3 +1,4 @@
+import { typeName } from '../../tgsl/gen/typeName.ts';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { roundToF16 } from '../../data/halfBits.ts';
@@ -15,7 +16,7 @@ export type Lowering = (
   ctx: ResolutionCtx,
   args: readonly ir.ExprNode[],
   returnType: ir.TypeNode,
-) => ir.ExprNode;
+) => Value;
 
 export type Arity = number | readonly [min: number, max: number];
 
@@ -78,12 +79,17 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     if (target === undefined) {
       throw new WgslTypeError(`${callee.name ?? 'Function'} called with too many arguments`);
     }
-    converted[i] = convertNode(
-      ctx,
-      converted[i] as ir.ExprNode,
-      target,
-      !callee.ignoreImplicitCastWarning,
-    );
+    const node = converted[i] as ir.ExprNode;
+    // A buffer parameter views the same memory. This is a layout check, not a pointer cast.
+    if (
+      typing.isPtr(target) &&
+      typing.isPtr(node[1]) &&
+      target[3] === node[1][3] &&
+      ctx.gen.bufferViewAccepts(node[1], target)
+    ) {
+      continue;
+    }
+    converted[i] = convertNode(ctx, node, target, !callee.ignoreImplicitCastWarning);
   }
 
   if (!callee.noComptime && callee.cpu) {
@@ -91,7 +97,12 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     if (folded !== undefined) return folded;
   }
 
-  const returnType = typing.concretize(chosen.returnType);
+  // An abstract frexp/modf result remains observable by typeOf until it is stored.
+  const result = chosen.returnType;
+  const returnType =
+    typeof result === 'object' && result[0] === ir.intrinsicTypeKind
+      ? result
+      : typing.concretize(result);
   return typeof callee.lower === 'string'
     ? [ir.builtinCallKind, returnType, callee.lower, converted]
     : callee.lower(ctx, converted, returnType);
@@ -184,7 +195,7 @@ export function convertNode(
   const conv = typing.conversion(src, target, true);
   if (conv === typing.NO_CONVERSION) {
     throw new WgslTypeError(
-      `Cannot convert a value of type ${describeType(src)} to ${describeType(target)}`,
+      `Cannot convert a value of type ${typeName(src)} to ${typeName(target)}`,
     );
   }
   switch (typing.actionOf(conv)) {
@@ -200,7 +211,7 @@ export function convertNode(
       if (DEV && warn && typing.actionOf(conv) === typing.ACTION_CAST) {
         logger.warn(
           'implicit-conversion',
-          `Implicit conversion from ${describeType(src)} to ${describeType(castTo)}. Consider using an explicit conversion.`,
+          `Implicit conversion from ${typeName(src)} to ${typeName(castTo)}. Consider using an explicit conversion.`,
         );
       }
       if (node[0] === ir.literalKind) {
@@ -213,7 +224,7 @@ export function convertNode(
         ) {
           logger.warn(
             'implicit-conversion',
-            `Implicit abstract conversion from ${node[2]}: abstractInt to ${describeType(castTo)} changes the value to ${value}. Use an explicit conversion if this behavior is intended.`,
+            `Implicit abstract conversion from ${node[2]}: abstractInt to ${typeName(castTo)} changes the value to ${value}. Use an explicit conversion if this behavior is intended.`,
           );
         }
         return [ir.literalKind, castTo, value];
@@ -223,6 +234,8 @@ export function convertNode(
     case typing.ACTION_DEREF:
       return [ir.unaryKind, typing.derefType(src), '*', node];
     case typing.ACTION_REF:
+      // A local whose address is taken has to be a `var`
+      ctx.fn?.markWritten(node);
       return [ir.unaryKind, target, '&', node];
     default:
       throw new Error(`Unknown conversion action ${typing.actionOf(conv)}`);
@@ -264,17 +277,4 @@ function castLiteral(value: number | boolean | bigint, to: ir.TypeNode): number 
     return Number.isInteger(n) ? n >>> 0 : Math.max(0, Math.min(0xffffffff, Math.trunc(n)));
   if (to === ir.f16) return roundToF16(n);
   return Math.fround(n);
-}
-
-function describeType(t: ir.TypeNode): string {
-  if (typing.isScalar(t))
-    return ['abstractInt', 'abstractFloat', 'f32', 'i32', 'u32', 'f16', 'bool'][
-      t - ir.abstractInt
-    ] as string;
-  if (typing.isStruct(t)) return t[1] ?? 'struct';
-  if (typing.isVector(t))
-    return `vec${typing.componentCount(t)}${['f', 'i', 'u', 'h', 'b'][t[1] - ir.f32] ?? ''}`;
-  if (typing.isArray(t)) return 'array';
-  if (typing.isPtr(t)) return 'pointer';
-  return typeof t === 'number' ? `#${t}` : `[${t[0]}, ...]`;
 }

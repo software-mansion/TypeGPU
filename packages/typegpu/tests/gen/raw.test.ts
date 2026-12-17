@@ -80,3 +80,31 @@ it('rejects recursive header expansion before visiting the body', () => {
   const f = tgpu.fn([d.f32])('(x:alias){}').$uses({ alias });
   expect(() => tgpu.resolve([f])).toThrow('Recursive raw header snippet');
 });
+
+it('lowers generated entry attributes and their input type holes', () => {
+  const entry = tgpu.computeFn({
+    in: { idx: d.builtin.localInvocationIndex },
+    workgroupSize: [4],
+  })('{_=idx;}');
+  const { module } = generateModule([entry], {});
+  assertValidModule(module);
+  const lowered = lowerRaw(module);
+  assertValidModule(lowered);
+  expect(lowered.roots[0]?.[0]).toBe(ir.fnKind);
+});
+
+it('keeps comments when configured extensions duplicate a raw directive', () => {
+  const dep = declare('// half\nenable f16, /* feature */ clip_distances;');
+  const code = tgpu.resolve([dep], { enableExtensions: ['f16'] });
+  expect(code.match(/enable f16;/g)).toHaveLength(1);
+  expect(code).toContain('// half\n');
+  expect(code).toContain('/* feature */');
+});
+
+it('terminates line comments before pasting a snippet into its caller', () => {
+  const x = rawCodeSnippet('1u // one', d.u32);
+  const y = rawCodeSnippet('2u /* // */', d.u32);
+  const f = tgpu.fn([], d.u32)('(){return x+y;}').$uses({ x, y });
+  expect(tgpu.resolve([f])).toContain('return 1u // one\n+2u /* // */;');
+  assertValidModule(lowerRaw(generateModule([f], {}).module));
+});

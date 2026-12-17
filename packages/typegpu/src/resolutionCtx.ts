@@ -1,4 +1,4 @@
-import { resolveData, structNamesOf } from './core/resolve/resolveData.ts';
+import { resolveData, structNamesOf, templateNames } from './core/resolve/resolveData.ts';
 import { forEachChild } from './wgsir/meta.ts';
 import { minify } from './minify.ts';
 import { createFlattenState, type Target } from './wgsir/flatten/shared.ts';
@@ -38,7 +38,7 @@ import { invariant, MissingSlotValueError, ResolutionError, WgslTypeError } from
 import { provideCtx, topLevelState } from './execMode.ts';
 import { safeStringify } from './shared/stringify.ts';
 import { $internal, $providing, $resolve } from './shared/symbols.ts';
-import { hasTinyestMetadata } from './shared/meta.ts';
+import { getName, hasTinyestMetadata } from './shared/meta.ts';
 import { LogGeneratorImpl, nullLogGenerator } from './tgsl/consoleLog/logGenerator.ts';
 import type { LogGenerator, LogResources, SupportedLogOp } from './tgsl/consoleLog/types.ts';
 import {
@@ -58,7 +58,7 @@ import {
 import type { WgslEnableExtension } from './wgslExtensions.ts';
 import type { FnScope } from './tgsl/gen/facts.ts';
 import { Generator } from './tgsl/gen/generator.ts';
-import { Box, box, isBox, notPorted, type Value } from './tgsl/gen/value.ts';
+import { Box, box, isBox, type Value } from './tgsl/gen/value.ts';
 import { moduleResources } from './tgsl/gen/moduleResources.ts';
 import { constructKnown } from './tgsl/gen/construct.ts';
 import { onModule } from './core/resolve/moduleHook.ts';
@@ -123,12 +123,12 @@ class ItemStateStackImpl implements ItemStateStack {
     return popped;
   }
 
-  readSlot<T>(slot: TgpuSlot<T>, at?: ItemLayer): T | undefined {
+  readSlot<T>(slot: TgpuSlot<T>, track = true, at?: ItemLayer): T | undefined {
     for (let i = at ? this.#stack.indexOf(at) : this.#stack.length - 1; i >= 0; --i) {
       const layer = this.#stack[i];
       if (layer?.type === 'item') {
         // Every item being generated depends on the slot
-        layer.usedSlots.add(slot);
+        if (track) layer.usedSlots.add(slot);
       } else if (layer?.type === 'slotBinding') {
         const boundValue = layer.bindingMap.get(slot);
         if (boundValue !== undefined) {
@@ -273,6 +273,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       if (isSlot(maybeEventual)) {
         maybeEventual = this.readSlot(maybeEventual);
       } else if (isLazy(maybeEventual)) {
+        if (isProviding(maybeEventual)) return this.unwrap(maybeEventual);
         maybeEventual = this.#getOrCompute(maybeEventual);
       } else {
         break;
@@ -283,10 +284,12 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   #slotsHaveValues(slotToValueMap: SlotToValueMap): boolean {
     for (const [slot, expected] of slotToValueMap) {
-      if (!slot.areEqual(this.#stack.readSlot(slot), expected)) {
+      if (!slot.areEqual(this.#stack.readSlot(slot, false), expected)) {
         return false;
       }
     }
+    // A miss must not make an unrelated specialization depend on the slots of a candidate.
+    for (const slot of slotToValueMap.keys()) this.#stack.readSlot(slot);
     return true;
   }
 
@@ -316,7 +319,10 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       for (const layer of active) {
         if (
           [...layer.usedSlots].every((slot) =>
-            slot.areEqual(this.#stack.readSlot(slot, layer), this.#stack.readSlot(slot)),
+            slot.areEqual(
+              this.#stack.readSlot(slot, false, layer),
+              this.#stack.readSlot(slot, false),
+            ),
           )
         ) {
           throw new Error(
@@ -328,7 +334,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       this.#inProgress.set(key, active);
       const previousSize = entries?.length ?? 0;
       try {
-        const [result, effects] = this.collect(compute);
+        const [result, effects] = this.#capture(compute);
         // A nested describe can finish this very specialization while compute is running.
         const current = memo.get(key) ?? [];
         for (let i = previousSize; i < current.length; i++) {
@@ -338,6 +344,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
             return nested.result;
           }
         }
+        this.#replay(effects);
         current.push({
           slotToValueMap: this.#usedSlots(),
           result,
@@ -360,6 +367,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   collect<T>(compute: () => T): [T, ProbeSets] {
+    const pair = this.#capture(compute);
+    this.#replay(pair[1]);
+    return pair;
+  }
+
+  // Delay replay until a nested request can no longer replace the result.
+  #capture<T>(compute: () => T): [T, ProbeSets] {
     const outer = this.#frame;
     const frame = new ProbeFrame();
     this.#frame = frame;
@@ -367,7 +381,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       return [compute(), frame];
     } finally {
       this.#frame = outer;
-      this.#replay(frame);
     }
   }
 
@@ -399,7 +412,16 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     }
     if (isProviding(item)) {
       const { pairs, inner } = item[$providing];
-      return this.withSlots(pairs, () => this.resolve(inner));
+      const node = this.withSlots(pairs, () => this.resolve(inner));
+      const hint = getName(item);
+      if (
+        hint &&
+        typeof node === 'object' &&
+        (node[0] === ir.fnKind || node[0] === ir.rawDeclKind)
+      ) {
+        this.report(externalHintProbe, [node, hint]);
+      }
+      return node;
     }
     if (isSlot(item) || isLazy(item)) {
       return this.resolve(this.unwrap(item));
@@ -548,11 +570,12 @@ export function generate(
   for (const root of effects.get(explicitRootProbe)) roots.add(root);
   const directives: ir.DirectiveNode[] = extensions.map((ext) => [ir.enableKind, ext]);
   for (const directive of effects.get(directiveProbe)) directives.push(directive);
+  const structNames = structNamesOf(effects);
   const rawNames = new Map<ir.RawParts, ReadonlySet<string>>();
   let directiveComments: Map<ir.DirectiveNode, string> | undefined;
-  for (const { node, fixed, directives: own, directiveComments: comments } of effects.get(
-    rawScopeProbe,
-  )) {
+  for (const scope of effects.get(rawScopeProbe)) {
+    const { node, directives: own, directiveComments: comments } = scope;
+    const fixed = templateNames(scope, structNames);
     if (comments && own?.[0]) (directiveComments ??= new Map()).set(own[0], comments);
     if (fixed) rawNames.set(node[0] === ir.rawDeclKind ? node[4] : node[3], fixed);
   }
@@ -564,7 +587,7 @@ export function generate(
     directives,
     directiveComments,
     roots: [...roots],
-    structNames: structNamesOf(effects),
+    structNames,
     rawNames,
     externalHints,
   };
@@ -600,6 +623,7 @@ export function resolveModule(
     target?: Target | undefined;
     minify?: boolean | undefined;
     names?: 'strict' | 'random' | undefined;
+    onGenerated?: (module: ir.Module) => void;
     includeDeclaration?: (node: ir.RootNode) => boolean;
   },
 ): ResolutionResult {
@@ -608,6 +632,7 @@ export function resolveModule(
     ...options,
     languageKey: target.languageKey,
   });
+  options.onGenerated?.(module);
   const flattened = target.flatten(module, createFlattenState(options.names));
   const format = (code: string) => (options.minify ? minify(code) : code);
   return {

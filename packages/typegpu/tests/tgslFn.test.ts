@@ -1021,8 +1021,7 @@ describe('tgsl fn when using plugin', () => {
     `);
   });
 
-  // The cached specialization masks recursion until the stack overflows.
-  it.fails('detects recursion in a specialization after another one was cached', () => {
+  it('detects recursion in a specialization after another one was cached', () => {
     const linker = unstable_linker();
     const flag = tgpu.slot(false);
     const rec: TgpuFn<() => d.I32> = tgpu.fn(
@@ -1068,8 +1067,7 @@ describe('tgsl fn when using plugin', () => {
     resolveSpecializations('baseFn', 'step');
   });
 
-  // Starting with the caller makes the recursion guard reject a distinct specialization.
-  it.fails('allows a specialization to call another specialization of the same function (step first)', () => {
+  it('allows a specialization to call another specialization of the same function (step first)', () => {
     resolveSpecializations('step', 'baseFn');
   });
 

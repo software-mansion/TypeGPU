@@ -1,4 +1,5 @@
 import * as typing from '../wgsir/typing.ts';
+import { u32, type TypeNode } from '../wgsir/index.ts';
 import { bitShift, infix, prefix } from '../tgsl/stdLowering.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
 import { vec2u, vec3u, vec4u } from '../data/vector.ts';
@@ -228,6 +229,14 @@ export const neg = dualImpl({
   sideEffects: false,
 });
 
+// The lowering splats a scalar count after it is converted to u32.
+function shiftSignature(lhs: TypeNode, rhs: TypeNode): typing.Signature {
+  const match = typing.bitShiftSignature(lhs, rhs);
+  return typing.isVector(rhs)
+    ? match
+    : { argTypes: [match.returnType, u32], returnType: match.returnType };
+}
+
 const intVecToUnsignedVec = {
   vec2i: vec2u,
   vec2u: vec2u,
@@ -255,7 +264,7 @@ function cpuBitShiftLeft<T extends AnyIntegerVecInstance>(lhs: T, rhs: number | 
 export const bitShiftLeft = dualImpl({
   name: 'bitShiftLeft',
   arity: 2,
-  signature: typing.bitShiftSignature,
+  signature: shiftSignature,
   normalImpl: cpuBitShiftLeft,
   codegenImpl: bitShift('<<'),
   sideEffects: false,
@@ -279,7 +288,7 @@ function cpuBitShiftRight<T extends AnyIntegerVecInstance>(lhs: T, rhs: number |
 export const bitShiftRight = dualImpl({
   name: 'bitShiftRight',
   arity: 2,
-  signature: typing.bitShiftSignature,
+  signature: shiftSignature,
   normalImpl: cpuBitShiftRight,
   codegenImpl: bitShift('>>'),
   sideEffects: false,

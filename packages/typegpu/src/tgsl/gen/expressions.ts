@@ -1,3 +1,4 @@
+import { operatorSignature } from '../../std/signatures.ts';
 import type * as tinyest from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
@@ -20,6 +21,7 @@ import {
   MissingCpuImplError,
   type TypedCallee,
 } from '../../core/function/callArguments.ts';
+import { isVecInstance } from '../../data/wgslTypes.ts';
 import { accessIndex } from '../accessIndex.ts';
 import { accessProp } from '../accessProp.ts';
 import { boolLiteral, numberLiteral } from '../generationHelpers.ts';
@@ -130,7 +132,7 @@ function wgslOperator(
 ): TypedCallee {
   return {
     name: op,
-    signature: (lhs, rhs) => typing.binarySignature(op, lhs as ir.TypeNode, rhs as ir.TypeNode),
+    signature: (lhs, rhs) => operatorSignature(op, lhs, rhs),
     lower: lowerInfix(op),
     cpu: cpu && numbersOnly(cpu),
     sideEffects: false,
@@ -264,6 +266,17 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
     unknownOperand('Right', rhs, op);
   }
 
+  if (comparison) {
+    // The std functions compare component-wise, the operators only compare scalars
+    const equality = op === '===' || op === '!==';
+    const operandTypes = [lhs, rhs].map((side) => argumentType(ctx, ctx.toNode(side)));
+    if (!operandTypes.every((t) => (equality ? typing.isScalar(t) : typing.isNumericScalar(t)))) {
+      throw new WgslTypeError(
+        `Comparison '${stringifyNode(node)}' requires numeric${equality ? ' or boolean' : ''} operands. Got '${describeOperandType(ctx, lhs)}' and '${describeOperandType(ctx, rhs)}'.${componentWiseHint(lhs, rhs, comparison)}`,
+      );
+    }
+  }
+
   try {
     const std = stdOperators[op] ?? comparison;
     if (std) {
@@ -286,11 +299,6 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
     }
     return callTyped(ctx, wgsl, [lhs, rhs]);
   } catch (err) {
-    if (comparison && err instanceof typing.SignatureError) {
-      throw new WgslTypeError(
-        `Comparison '${stringifyNode(node)}' requires numeric${op === '===' || op === '!==' ? ' or boolean' : ''} operands. Got '${describeOperandType(ctx, lhs)}' and '${describeOperandType(ctx, rhs)}'.${componentWiseHint(lhs, rhs, comparison)}`,
-      );
-    }
     if (err instanceof typing.SignatureError) {
       throw new WgslTypeError(`Expression '${stringifyNode(node)}' is invalid: ${err.message}.`);
     }
@@ -299,14 +307,17 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
 }
 
 function describeOperandType(ctx: ResolutionCtx, value: Value): string {
-  return isBox(value)
+  return isBox(value) && typeof value.value !== 'object'
     ? typeof value.value
-    : describeValue([ir.constructKind, argumentType(ctx, value), []]).replace(/\(\)$/, '');
+    : ctx.gen.describe(argumentType(ctx, ctx.toNode(value)));
+}
+
+function isVectorValue(value: Value): boolean {
+  return isBox(value) ? isVecInstance(value.value) : typing.isVector(value[1]);
 }
 
 function componentWiseHint(lhs: Value, rhs: Value, comparison: GPUCallable): string {
-  const bothVectors =
-    !isBox(lhs) && !isBox(rhs) && typing.isVector(lhs[1]) && typing.isVector(rhs[1]);
+  const bothVectors = isVectorValue(lhs) && isVectorValue(rhs);
   return bothVectors ? ` For component-wise comparison, use 'std.${String(comparison)}'.` : '';
 }
 
@@ -466,6 +477,14 @@ export function index(g: Generator, node: tinyest.IndexAccess): Value {
 // #region Literals of arrays and objects
 
 /**
+ * The expected type of the expression being generated. A list of types (`ctx.expectedType` allows
+ * one) can't be told apart from a tuple node by shape, and nothing sets one, so it's ignored.
+ */
+function expectedType(ctx: ResolutionCtx): ir.TypeNode | undefined {
+  return ctx.expectedType as ir.TypeNode | undefined;
+}
+
+/**
  * Whether `node` is a reference to memory that holds a struct or an array. Such a value can't be
  * used where a value is copied implicitly in JavaScript but not in WGSL.
  */
@@ -480,22 +499,18 @@ function isNonEphemeralReference(ctx: ResolutionCtx, node: ir.ExprNode): boolean
 
 export function arrayLiteral(g: Generator, node: tinyest.ArrayExpression): Value {
   const ctx = g.ctx;
-  const expected = ctx.expectedType;
+  const expected = expectedType(ctx);
   const valueNodes = node[1];
   let elements: ir.ExprNode[];
   let elementType: ir.TypeNode;
 
-  if (
-    expected !== undefined &&
-    !Array.isArray(expected) &&
-    typing.isArray(expected as ir.TypeNode)
-  ) {
-    const arrayType = expected as ir.ArrayTypeNode;
+  if (expected !== undefined && typing.isArray(expected)) {
+    const arrayType = expected;
     elementType = arrayType[1];
     elements = valueNodes.map((value) => g.typedExpression(value, elementType));
     if (elements.length !== arrayType[2]) {
       throw new WgslTypeError(
-        `Cannot create value of type '${describeOperandType(ctx, [ir.constructKind, arrayType, []])}' from an array of length: ${elements.length}`,
+        `Cannot create value of type '${ctx.gen.describe(arrayType)}' from an array of length: ${elements.length}`,
       );
     }
   } else {
@@ -555,11 +570,8 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
     ? node[1]
     : Object.entries(node[1]).map(([key, value]) => [key, value, false] as const);
 
-  const expected = ctx.expectedType;
-  const struct =
-    expected !== undefined && !Array.isArray(expected)
-      ? typing.structOf(expected as ir.TypeNode)
-      : undefined;
+  const expected = expectedType(ctx);
+  const struct = expected !== undefined ? typing.structOf(expected) : undefined;
   if (!struct) {
     throw new WgslTypeError(
       `No target type could be inferred for object '${stringifyNode(node)}', please wrap the object in the corresponding schema.`,
@@ -610,7 +622,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
   for (const name of memberNames) {
     if (!entries.has(name)) {
       throw new WgslTypeError(
-        `Missing property ${name} in object literal for struct ${describeOperandType(ctx, [ir.constructKind, struct, []])}`,
+        `Missing property ${name} in object literal for struct ${ctx.gen.describe(struct)}`,
       );
     }
   }

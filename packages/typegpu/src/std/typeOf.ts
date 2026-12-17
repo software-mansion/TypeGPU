@@ -7,7 +7,7 @@ import { AtomicCompareExchangeResults } from './atomic.ts';
 import { FrexpResults, ModfResult } from './numeric.ts';
 import { setName } from '../shared/meta.ts';
 import { $gpuCallable, $internal } from '../shared/symbols.ts';
-import type { GPUCallable } from '../types.ts';
+import { getOwnSnippet, type GPUCallable } from '../types.ts';
 
 interface TypeOf extends GPUCallable {
   (arg: unknown): AnyData | undefined;
@@ -50,15 +50,15 @@ export const typeOf = ((): TypeOf => {
   setName(impl, 'typeOf');
   impl.toString = () => 'typeOf';
   impl[$gpuCallable] = (ctx, args) => {
-    const [arg] = args;
+    let [arg] = args;
     if (!arg || args.length > 1) {
       throw new Error(`std.typeOf() expects exactly one argument, got ${args.length}`);
     }
     if (isBox(arg)) {
       const value = arg.value;
-      return isVecInstance(value) || isMatInstance(value)
-        ? box(WORKAROUND_getSchema(value))
-        : undefinedBox;
+      if (isVecInstance(value) || isMatInstance(value)) return box(WORKAROUND_getSchema(value));
+      arg = getOwnSnippet(value);
+      if (!arg || isBox(arg)) return undefinedBox;
     }
     const type = arg[1];
     if (typeof type === 'object' && type[0] === ir.intrinsicTypeKind) {
