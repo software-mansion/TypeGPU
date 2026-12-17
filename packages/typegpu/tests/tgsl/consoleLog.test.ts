@@ -326,10 +326,7 @@ describe('WgslGenerator with console.log', () => {
     expect(createMutableSpy).not.toHaveBeenCalled();
   });
 
-  // The pipeline reuses the rootless helper with a comment in place of its log call.
-  it.fails('generates logs for a pipeline after describing its helper without a root', ({
-    root,
-  }) => {
+  it('generates logs for a pipeline after describing its helper without a root', ({ root }) => {
     using _ = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const helper = () => {
       'use gpu';
@@ -343,12 +340,16 @@ describe('WgslGenerator with console.log', () => {
     const linker = unstable_linker();
 
     linker.describe([helper]);
-    expect(linker.output([helper]).code).toContain('/* console.log() */');
+    const rootless = linker.output([helper]);
+    expect(rootless.logResources).toBeUndefined();
+    expect(rootless.declarations).toHaveLength(1);
+    expect(rootless.code).not.toContain('atomicAdd(');
     linker.describe([pipeline]);
     const result = linker.output([pipeline]);
 
     expect(result.logResources?.logIdToMeta.size).toBe(1);
-    expect(result.code).not.toContain('/* console.log() */');
+    expect(result.code).toContain('atomicAdd(');
+    expect(result.declarations).not.toContain(rootless.declarations[0]);
   });
 
   it('Parses a single console.log in a compute pipeline', ({ root }) => {

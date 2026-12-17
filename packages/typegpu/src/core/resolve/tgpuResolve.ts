@@ -186,6 +186,13 @@ export function resolve(
   return resolveWithContext(arg).code;
 }
 
+/** Inspect data properties only. An unused getter may be lazy or even throw. */
+export function externalValues(externals: Record<string, unknown>): unknown[] {
+  return Object.values(Object.getOwnPropertyDescriptors(externals)).flatMap((prop) =>
+    prop.value == null ? [] : [prop.value],
+  );
+}
+
 function resolveFromTemplate(options: TgpuExtendedResolveOptions): ResolutionResult {
   if (DEV && !options.template) {
     logger.warn(
@@ -194,12 +201,7 @@ function resolveFromTemplate(options: TgpuExtendedResolveOptions): ResolutionRes
     );
   }
   const { externals, template = '', config, enableExtensions, unstable_target: target } = options;
-  // Inspect data properties only. An unused getter may be lazy or even throw.
-  const root = tryFindRoot(
-    Object.values(Object.getOwnPropertyDescriptors(externals)).flatMap((prop) =>
-      prop.value == null ? [] : [prop.value],
-    ),
-  );
+  const root = tryFindRoot(externalValues(externals));
   let tail: RawDecl | undefined;
   const item: SelfResolvable = {
     [$internal]: true,
