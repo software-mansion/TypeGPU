@@ -612,7 +612,7 @@ function product(
     result = vecOf(matrixRows(lhs), c);
   } else {
     const m = rhs as MatrixTypeNode;
-    if (matrixRows(m) !== componentCount(lhs as VectorTypeNode)) {
+    if (matrixRows(m) !== componentCount(lhs)) {
       throw new SignatureError('dimension mismatch');
     }
     result = vecOf(matrixColumns(m), c);

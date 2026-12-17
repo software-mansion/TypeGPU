@@ -318,10 +318,7 @@ function makeVecSchema<TValue, S extends number | boolean>(
   const schema: BaseData & VecSchemaBase<TValue> & ((...args: (S | AnyVecInstance)[]) => TValue) =
     Object.assign(construct, {
       [$internal]: {},
-      '~wgsir': vecOf(
-        componentCount as 2 | 3 | 4,
-        wgsir.nodeOf(primitive) as wgsir.VectorTypeNode[1],
-      ),
+      '~wgsir': vecOf(componentCount, wgsir.nodeOf(primitive) as wgsir.VectorTypeNode[1]),
       type,
       primitive,
       componentCount,
