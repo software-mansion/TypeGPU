@@ -89,11 +89,12 @@ const packing: Record<string, ir.RawDecl> = {
 };
 
 /** `flip ? vec2(c.x, 1.0 - c.y) : c` */
+// v1's name and text, as v1 generated it from `std.select`
 const flipCoords = helper(
   vec2f,
-  'flipY',
-  'vec2 (vec2 c, bool flip)',
-  'return flip ? vec2(c.x, 1.0 - c.y) : c;',
+  'flipYConditionally',
+  'vec2 (vec2 coords, bool flip)',
+  'return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));',
 );
 const flipTexel = helper(
   vec2i,
