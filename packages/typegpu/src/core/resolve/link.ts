@@ -448,7 +448,7 @@ class LinkerImpl implements TgpuLinker {
         literals.add(name);
       }
     }
-    const module = { ...generated, bindings: moduleBindings(table) };
+    const module = { ...generated, namePriority: generated.roots, bindings: moduleBindings(table) };
     onModule?.(module);
     const flat = target.flatten(module, state);
     const pending = new Map<ir.RootNode, DeclarationRecord>();
@@ -491,10 +491,19 @@ class LinkerImpl implements TgpuLinker {
       }
       return records;
     };
-    for (const { node, deps } of flat.declarations) {
+    for (const { node, deps, inferredTypes } of flat.declarations) {
       const record = pending.get(node);
       if (!record) continue;
       const direct = new Set(deps);
+      // The IR includes a call's result type. Only the callee spells that type in WGSL.
+      if (inferredTypes?.size) {
+        for (const dep of recordsOf(deps)) {
+          for (const child of dep.deps) {
+            const type = child.id as ir.RootNode;
+            if (type[0] === ir.structKind && inferredTypes.has(type)) direct.delete(type);
+          }
+        }
+      }
       for (const extra of this.#effects.get(node)?.get(explicitRootProbe) ?? []) {
         if (
           extra !== node &&
