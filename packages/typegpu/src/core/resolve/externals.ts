@@ -70,6 +70,7 @@ export function resolveRaw(
   const declared = new Set(raw.declared);
   const free = new Map<number, string>();
   const used = new Set(raw.used);
+  const fixed = new Set([...raw.locals, ...raw.declared]);
   const dependencies: ir.UseNode[] = [];
   for (const directive of raw.directives) ctx.report(directiveProbe, directive);
 
@@ -106,6 +107,7 @@ export function resolveRaw(
     if (scope && typeof node === 'object' && node[0] === ir.rawExprKind) {
       // A raw snippet can be a fragment (a constructor head, even a single token).
       // Pasting its parts keeps its JS externals and lets the caller bind its aliases.
+      for (const name of scope.fixed ?? []) if (!raw.automatic[name]) fixed.add(name);
       for (const [i, part] of node[3].entries()) {
         const name = scope.free.get(i);
         if (name && !ref.shadowed?.has(name)) {
@@ -177,7 +179,7 @@ export function resolveRaw(
       };
       const body = partsOf(raw.parts);
       for (const [index, name] of free) if (declared.has(name)) free.delete(index);
-      const fixed = new Set([...raw.locals, ...raw.declared, ...used]);
+      for (const name of used) fixed.add(name);
       return {
         signature,
         body,

@@ -584,6 +584,7 @@ export function flattenWith(
 
   let code = directives.join('\n');
   for (const declaration of declarations) {
+    if (!declaration.code) continue;
     code += code === '' ? declaration.code : `\n\n${declaration.code}`;
   }
   if (code !== '') {
