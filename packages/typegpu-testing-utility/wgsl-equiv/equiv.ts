@@ -46,11 +46,12 @@ function entry(n: Node) {
 }
 
 function match(
-  left: Module,
-  right: Module,
+  left: Pick<Module, 'declarations'>,
+  right: Pick<Module, 'declarations'>,
   id: (n: Node) => number,
   relax: boolean,
   conflict?: (a: Node, b: Node) => void,
+  consistent?: (pairs: ReadonlyMap<Node, Node>) => boolean,
 ) {
   const candidates = Map.groupBy(right.declarations, id);
   const forward = new Map<Node, Node>();
@@ -112,7 +113,7 @@ function match(
     for (const b of required(candidates.get(id(a)))) {
       if (used.has(b)) continue;
       const checkpoint = trail.length;
-      if (pair(a, b) && search(i + 1)) return true;
+      if (pair(a, b) && (!consistent || consistent(forward)) && search(i + 1)) return true;
       while (trail.length > checkpoint) {
         const undo = required(trail.pop());
         used.delete(required(forward.get(undo)));
@@ -121,7 +122,23 @@ function match(
     }
     return false;
   }
-  if (search(0)) return right.declarations.filter((d) => !used.has(d));
+  if (search(0)) return { pairs: forward, extras: right.declarations.filter((d) => !used.has(d)) };
+}
+
+export function pairDeclarations(
+  left: Node[],
+  right: Node[],
+  consistent?: (pairs: ReadonlyMap<Node, Node>) => boolean,
+) {
+  if (left.length !== right.length) return;
+  return match(
+    { declarations: left },
+    { declarations: right },
+    signatures(false),
+    false,
+    undefined,
+    consistent,
+  )?.pairs;
 }
 
 function label(m: Module, n: Node) {
@@ -209,10 +226,11 @@ function compareParsed(a: Module, b: Module): Result {
   const reversed = a.declarations.length > b.declarations.length;
   const [small, large] = reversed ? [b, a] : [a, b];
   let conflict: [Node, Node] | undefined;
-  const extras = match(small, large, id, false, (x, y) => {
+  const matches = match(small, large, id, false, (x, y) => {
     conflict ??= reversed ? [y, x] : [x, y];
   });
-  if (extras) {
+  if (matches) {
+    const { extras } = matches;
     if (!extras.length) return { category: 'equivalent' };
     return {
       category: reversed ? 'unreachable in old' : 'unreachable in new',

@@ -227,7 +227,9 @@ export function parse(source: string): Module {
     const op = peek();
     if (assignments.includes(op)) {
       index++;
-      return node('assign:' + op, start, [lhs, expression()]);
+      // Three's analysis pass can emit a store before its RHS exists.
+      const rhs = peek() === ';' ? node('missing operand', position()) : expression();
+      return node('assign:' + op, start, [lhs, rhs]);
     }
     if (take('++') || take('--')) return node(op, start, [lhs]);
     return node('expression', start, [lhs]);
@@ -374,13 +376,26 @@ export function parse(source: string): Module {
     locals.clear();
     const start = position();
     const kind = peek();
-    if (take('enable') || take('requires')) {
-      directives.push(node(kind, start, list(';', atom)));
-    } else if (take('diagnostic')) {
-      const d = diagnostic();
-      requireToken(';');
-      directives.push(node(kind, start, [d]));
-    } else declarations.push(declaration());
+    if (!['enable', 'requires', 'diagnostic'].includes(kind)) {
+      declarations.push(declaration());
+      continue;
+    }
+    const first = index++;
+    try {
+      if (kind === 'diagnostic') {
+        const d = diagnostic();
+        requireToken(';');
+        directives.push(node(kind, start, [d]));
+      } else directives.push(node(kind, start, list(';', atom)));
+    } catch (error) {
+      // Raw template fixtures intentionally resemble directives. Preserve
+      // every token through the semicolon, including invalid punctuation.
+      index = first;
+      while (peek() && ![';', '{', '}'].includes(peek())) index++;
+      if (!take(';')) throw error;
+      const raw = tokens.slice(first, index).map((token) => token.value);
+      directives.push(node('invalid directive:' + JSON.stringify(raw), start));
+    }
   }
   for (const ref of references) {
     const decl = globals.get(source.slice(ref.start, ref.end));

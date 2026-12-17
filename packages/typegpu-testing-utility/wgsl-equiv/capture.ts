@@ -1,6 +1,12 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import type { DeclarationRecord, unstable_link, unstable_linker, TgpuLinkOptions } from 'typegpu';
+import type {
+  DeclarationRecord,
+  unstable_link,
+  unstable_linker,
+  TgpuLinkOptions,
+  TgpuLink,
+} from 'typegpu';
 import { expect } from 'vitest';
 import type { RecordInfo } from './corpus.ts';
 
@@ -74,9 +80,16 @@ export function wrapResolve(resolve: (...args: unknown[]) => string | { code: st
   };
 }
 
-function catalogue(opts: TgpuLinkOptions & { target?: Target; unstable_target?: Target } = {}) {
+type LinkOptions = TgpuLinkOptions & {
+  target?: Target | undefined;
+  unstable_target?: Target | undefined;
+  unstable_shaderGenerator?: (() => Target) | undefined;
+};
+
+function catalogue(opts: LinkOptions = {}) {
   const link = current().state.links++;
-  const ids = new Map<object, number>();
+  const ids = new WeakMap<object, number>();
+  let nextId = 0;
   let request = 0;
   let language = opts.target?.languageKey ?? opts.unstable_target?.languageKey ?? 'wgsl';
   const options = {
@@ -88,7 +101,7 @@ function catalogue(opts: TgpuLinkOptions & { target?: Target; unstable_target?: 
   };
   const factory = opts.unstable_shaderGenerator;
   function id(r: DeclarationRecord) {
-    const value = ids.get(r.id) ?? ids.size;
+    const value = ids.get(r.id) ?? nextId++;
     ids.set(r.id, value);
     return value;
   }
@@ -100,15 +113,38 @@ function catalogue(opts: TgpuLinkOptions & { target?: Target; unstable_target?: 
           ...opts,
           unstable_shaderGenerator() {
             const generator = factory();
-            language = generator.languageKey;
+            language = generator.languageKey ?? 'wgsl';
             return generator;
           },
         }
       : opts,
-    output(code: string) {
+    watchOutput(linked: Pick<TgpuLink, 'output'>) {
+      const output = linked.output.bind(linked);
+      linked.output = (roots) => {
+        const result = output(roots);
+        record('output', language, result.code, options);
+        return result;
+      };
+    },
+    whole(code: string) {
       record('output', language, code, options);
     },
-    fresh(records: readonly DeclarationRecord[]) {
+    fresh(records: readonly DeclarationRecord[], describe = true) {
+      // An empty fresh list is observable too, but isn't a shader.
+      if (describe) {
+        const { path, file, test } = current();
+        mkdirSync(dirname(path), { recursive: true });
+        appendFileSync(
+          path + '.describes.ndjson',
+          JSON.stringify({
+            file,
+            test,
+            link,
+            request,
+            fresh: records.map(id),
+          }) + '\n',
+        );
+      }
       for (const r of records) {
         record('record', language, r.code, options, {
           link,
@@ -128,15 +164,10 @@ export function wrapLinker(create: typeof unstable_linker) {
     const capture = catalogue(options);
     const linker = create(capture.opts);
     const describe = linker.describe.bind(linker);
-    const output = linker.output.bind(linker);
+    capture.watchOutput(linker);
     linker.describe = (...args) => {
       const result = describe(...args);
       capture.fresh(result.fresh);
-      return result;
-    };
-    linker.output = (roots) => {
-      const result = output(roots);
-      capture.output(result.code);
       return result;
     };
     return linker;
@@ -147,20 +178,15 @@ export function wrapLink(create: typeof unstable_link) {
   return (items: Parameters<typeof create>[0], options?: TgpuLinkOptions) => {
     const capture = catalogue(options);
     const link = create(items, capture.opts);
-    capture.fresh(link.records);
-    const output = link.output.bind(link);
-    link.output = (roots) => {
-      const result = output(roots);
-      capture.output(result.code);
-      return result;
-    };
+    capture.fresh(link.records, false);
+    capture.watchOutput(link);
     // A union of individually valid projections may throw. Don't force it.
     let read = false;
     return new Proxy(link, {
       get(target, key) {
         const value = Reflect.get(target, key);
         if (key === 'code' && !read) {
-          capture.output(value);
+          capture.whole(value);
           read = true;
         }
         return value;
