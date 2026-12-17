@@ -23,3 +23,57 @@ it('rejects a matrix product with a mismatched vector width', () => {
   });
   expect(() => tgpu.resolve([bad])).toThrow(/dimension mismatch/);
 });
+
+it('converts literal arguments before folding a call', () => {
+  const max = tgpu.fn(
+    [],
+    d.u32,
+  )(() => {
+    'use gpu';
+    return std.max(d.u32(1), std.neg(1));
+  });
+  expect(tgpu.resolve([max])).toContain('return 4294967295u;');
+});
+
+it('matches struct members by name and converts values in destination order', () => {
+  const Source = d.struct({ x: d.i32, y: d.f32 });
+  const Target = d.struct({ y: d.f32, x: d.f32 });
+  const reorder = tgpu.fn(
+    [Source],
+    Target,
+  )((p) => {
+    'use gpu';
+    return p;
+  });
+  expect(tgpu.resolve([reorder])).toContain('return Target(p.y, f32(p.x));');
+});
+
+it('rejects invalid arities before folding or choosing an overload', () => {
+  const extra = tgpu.fn(
+    [],
+    d.f32,
+  )(() => {
+    'use gpu';
+    // @ts-expect-error Untyped callers can pass extra literal arguments.
+    return std.length(3, 3);
+  });
+  const missing = tgpu.fn(
+    [d.f32],
+    d.f32,
+  )((a) => {
+    'use gpu';
+    // @ts-expect-error An incomplete call used to reach WGSL.
+    return std.clamp(a);
+  });
+  const empty = tgpu.fn(
+    [],
+    d.f32,
+  )(() => {
+    'use gpu';
+    // @ts-expect-error A variadic reduction needs at least one argument.
+    return std.max();
+  });
+  expect(() => tgpu.resolve([extra])).toThrow('length expects 1 argument, got 2');
+  expect(() => tgpu.resolve([missing])).toThrow('clamp expects 3 arguments, got 1');
+  expect(() => tgpu.resolve([empty])).toThrow('max expects at least 1 argument');
+});

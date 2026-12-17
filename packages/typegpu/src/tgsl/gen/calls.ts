@@ -16,8 +16,7 @@ import {
   isMarkedInternal,
 } from '../../shared/symbols.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
-import { type GPUCallable, isGPUCallable, type ResolutionCtx } from '../../types.ts';
-import { isInfixDispatch } from '../infixDispatch.ts';
+import { isGPUCallable, type ResolutionCtx } from '../../types.ts';
 import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
 import { MUTATED } from './facts.ts';
 import type { Generator } from './generator.ts';
@@ -129,16 +128,6 @@ export function callValue(
     throw new Error(
       'Constants cannot be defined within TypeGPU function scope. To address this, move the constant definition outside the function scope.',
     );
-  }
-
-  if (isInfixDispatch(callee)) {
-    const rhs = args[0];
-    if (rhs === undefined) {
-      throw new WgslTypeError(
-        `An infix operator '${getName(callee.operator)}' was called without any arguments`,
-      );
-    }
-    return (callee.operator as GPUCallable)[$gpuCallable](ctx, [ctx.valueOf(callee.lhs), rhs]);
   }
 
   if (isGPUCallable(callee)) {

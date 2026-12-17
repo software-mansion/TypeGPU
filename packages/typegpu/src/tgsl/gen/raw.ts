@@ -46,7 +46,7 @@ function headerType(parts: ir.RawParts): ir.TypeNode | undefined {
       return composite(name, ir.voidType) ?? [ir.externalNameKind, name];
     }
     let result: ir.TypeNode | undefined;
-    const texture = textures[name];
+    const texture = Object.hasOwn(textures, name) ? textures[name] : undefined;
     if (name === 'ptr') {
       const space = parts[i++] as ir.AddressSpace;
       if (!take(',')) return;
@@ -132,7 +132,12 @@ export function rawFunction(
     );
   }
   const raw = rawSource(source, externals, entryInput ? undefined : { argTypes, returnType });
-  const { signature, body, used, dependencies } = resolveRaw(ctx, raw, positional, externals);
+  const { signature, body, used, dependencies, scope } = resolveRaw(
+    ctx,
+    raw,
+    positional,
+    externals,
+  );
   const parts: Part[] = [...dependencies];
   if (functionType === 'compute') {
     const [x = 1, y = 1, z = 1] = workgroupSize ?? [];
@@ -179,7 +184,16 @@ export function rawFunction(
   }
   parts.push(' ');
   for (const part of body) parts.push(part);
-  return [ir.rawDeclKind, result, name, 'wgsl', parts];
+  const node: ir.RawDecl = [ir.rawDeclKind, result, name, 'wgsl', parts];
+  ctx.report(rawScopeProbe, {
+    node,
+    directives: scope.directives,
+    directiveComments: scope.directiveComments,
+    declared: scope.declared,
+    fixed: scope.fixed,
+    free: scope.free,
+  });
+  return node;
 }
 
 function language(ctx: ResolutionCtx): ir.Language {
@@ -193,9 +207,9 @@ export function rawTemplate(
   externals: ExternalMap,
 ): ir.RawDecl {
   const raw = rawSource(template, externals, undefined, language(ctx));
-  const { body, declared, free } = resolveRaw(ctx, raw);
+  const { body, scope } = resolveRaw(ctx, raw);
   const node: ir.RawDecl = [ir.rawDeclKind, ir.voidType, undefined, raw.language, body];
-  ctx.report(rawScopeProbe, { node, declared, free });
+  ctx.report(rawScopeProbe, { node, ...scope });
   return node;
 }
 
@@ -206,8 +220,8 @@ export function rawExpression(
   schema: BaseData,
 ): ir.RawExprNode {
   const raw = rawSource(code, externals, undefined, language(ctx), true);
-  const { body, declared, free } = resolveRaw(ctx, raw);
+  const { body, scope } = resolveRaw(ctx, raw);
   const node: ir.RawExprNode = [ir.rawExprKind, ctx.resolveType(schema), raw.language, body];
-  ctx.report(rawScopeProbe, { node, declared, free });
+  ctx.report(rawScopeProbe, { node, ...scope });
   return node;
 }

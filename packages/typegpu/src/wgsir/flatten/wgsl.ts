@@ -524,6 +524,22 @@ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
     }
     case ir.builtinCallKind: {
       const [, t, name, args] = node;
+      // Variadic min/max lower to a left fold, potentially thousands of calls deep.
+      if ((name === 'min' || name === 'max') && args[0]?.[0] === ir.builtinCallKind) {
+        const tail: ir.ExprNode[] = [];
+        let first: ir.ExprNode = node;
+        while (first[0] === ir.builtinCallKind && first[2] === name && first[3].length === 2) {
+          tail.push(first[3][1] as ir.ExprNode);
+          first = first[3][0] as ir.ExprNode;
+        }
+        if (tail.length) {
+          let text = exposesLessThan(first) ? `(${expr(first, ctx)})` : expr(first, ctx);
+          for (let i = tail.length - 1; i >= 0; i--) {
+            text = `${name}(${text}, ${expr(tail[i] as ir.ExprNode, ctx)})`;
+          }
+          return text;
+        }
+      }
       if (
         (name === 'bufferView' || name === 'bufferArrayView') &&
         typeof t === 'object' &&

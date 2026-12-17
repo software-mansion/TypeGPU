@@ -1,5 +1,9 @@
+import { typeName } from '../../tgsl/gen/typeName.ts';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
+import { roundToF16 } from '../../data/halfBits.ts';
+import { DEV } from '../../shared/env.ts';
+import { logger } from '../../tgpuLogger.ts';
 import { WgslTypeError } from '../../errors.ts';
 import { $comptimeValueOf } from '../../shared/symbols.ts';
 import { NormalState, type ResolutionCtx, type WithComptimeValue } from '../../types.ts';
@@ -12,17 +16,22 @@ export type Lowering = (
   ctx: ResolutionCtx,
   args: readonly ir.ExprNode[],
   returnType: ir.TypeNode,
-) => ir.ExprNode;
+) => Value;
+
+export type Arity = number | readonly [min: number, max: number];
 
 /** What the choke point needs to know about something callable with types. */
 export interface TypedCallee {
   readonly name: string | undefined;
+  /** Fixed or bounded number of arguments. Constructors validate their own overload shapes. */
+  readonly arity?: Arity | undefined;
   readonly signature: typing.Signature | ((...argTypes: ir.TypeNode[]) => typing.Signature);
   /** A WGSL builtin name, or a lowering for calls that need more than a name */
   readonly lower: string | Lowering;
   /** The CPU implementation, used to fold calls whose arguments are all known */
   readonly cpu?: AnyFn | undefined;
   readonly noComptime?: boolean | undefined;
+  readonly ignoreImplicitCastWarning?: boolean | undefined;
   /** Whether calling it is an effect in itself (`atomicAdd`, `workgroupBarrier`) */
   readonly sideEffects: boolean;
 }
@@ -42,29 +51,46 @@ export class MissingCpuImplError extends Error {
  * converts arguments on its own.
  */
 export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonly Value[]): Value {
+  const { arity } = callee;
+  if (arity !== undefined) {
+    const min = typeof arity === 'number' ? arity : arity[0];
+    const max = typeof arity === 'number' ? arity : arity[1];
+    if (args.length < min || args.length > max) {
+      const expected =
+        min === max ? min : max === Infinity ? `at least ${min}` : `${min} to ${max}`;
+      throw new WgslTypeError(
+        `${callee.name ?? 'Function'} expects ${expected} argument${min === 1 && (max === 1 || max === Infinity) ? '' : 's'}, got ${args.length}.`,
+      );
+    }
+  }
   if (callee.sideEffects && typeof callee.lower === 'string') {
     effectfulBuiltins.add(callee.lower);
   }
 
-  const nodes = args.map((arg) => ctx.toNode(arg));
-  const argTypes = nodes.map((node) => argumentType(ctx, node));
+  const converted = args.map((arg) => ctx.toNode(arg));
   const { signature } = callee;
-  const chosen = typeof signature === 'function' ? signature(...argTypes) : signature;
+  const chosen =
+    typeof signature === 'function'
+      ? signature(...converted.map((node) => argumentType(ctx, node)))
+      : signature;
 
-  if (!callee.noComptime && callee.cpu) {
-    const folded = foldOnCpu(ctx, callee.cpu, args, chosen.returnType);
-    if (folded !== undefined) {
-      return folded;
-    }
-  }
-
-  const converted = nodes.map((node, i) => {
+  for (let i = 0; i < converted.length; ++i) {
     const target = chosen.argTypes[i];
     if (target === undefined) {
       throw new WgslTypeError(`${callee.name ?? 'Function'} called with too many arguments`);
     }
-    return convertNode(ctx, node, target);
-  });
+    converted[i] = convertNode(
+      ctx,
+      converted[i] as ir.ExprNode,
+      target,
+      !callee.ignoreImplicitCastWarning,
+    );
+  }
+
+  if (!callee.noComptime && callee.cpu) {
+    const folded = foldOnCpu(ctx, callee.cpu, args, converted, chosen.returnType);
+    if (folded !== undefined) return folded;
+  }
 
   const returnType = typing.concretize(chosen.returnType);
   return typeof callee.lower === 'string'
@@ -75,7 +101,7 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
 /** The type an argument is matched with: an implicit pointer counts as its pointee. */
 export function argumentType(ctx: ResolutionCtx, node: ir.ExprNode): ir.TypeNode {
   const type = node[1];
-  if (ctx.fn && ctx.fn.flags(node) & IMPLICIT_PTR && typing.isPtr(type)) {
+  if (typing.isPtr(type) && ctx.fn && ctx.fn.flags(node) & IMPLICIT_PTR) {
     return typing.derefType(type);
   }
   return type;
@@ -102,15 +128,23 @@ function foldOnCpu(
   ctx: ResolutionCtx,
   cpu: AnyFn,
   args: readonly Value[],
+  converted: readonly ir.ExprNode[],
   returnType: ir.TypeNode,
 ): Value | undefined {
   const known: unknown[] = [];
-  for (const arg of args) {
-    const k = knownValue(arg);
-    if (!k) {
+  for (let i = 0; i < args.length; i++) {
+    const node = converted[i] as ir.ExprNode;
+    const arg = args[i] as Value;
+    if (node[0] === ir.literalKind) {
+      if (typeof node[2] === 'bigint') return undefined;
+      known.push(node[2]);
+    } else if (isBox(arg) && node[0] === ir.constructKind) {
+      const k = knownValue(arg);
+      if (!k) return undefined;
+      known.push(k.value);
+    } else {
       return undefined;
     }
-    known.push(k.value);
   }
   ctx.pushMode(new NormalState());
   let result: unknown;
@@ -139,19 +173,19 @@ export function convertNode(
   ctx: ResolutionCtx,
   node: ir.ExprNode,
   target: ir.TypeNode,
+  warn = true,
 ): ir.ExprNode {
   const src = node[1];
   if (src === target) {
     return node;
   }
-  const implicitPtr = !!ctx.fn && (ctx.fn.flags(node) & IMPLICIT_PTR) !== 0;
-  const conv = typing.conversion(src, target, true, implicitPtr);
+  if (typing.isPtr(src) && !typing.isPtr(target) && ctx.fn && ctx.fn.flags(node) & IMPLICIT_PTR) {
+    return convertNode(ctx, [ir.unaryKind, src[2], '*', node], target, warn);
+  }
+  const conv = typing.conversion(src, target, true);
   if (conv === typing.NO_CONVERSION) {
-    if (typing.legacyTagCompatible(src, target)) {
-      return node;
-    }
     throw new WgslTypeError(
-      `Cannot convert a value of type ${describeType(src)} to ${describeType(target)}`,
+      `Cannot convert a value of type ${typeName(src)} to ${typeName(target)}`,
     );
   }
   switch (typing.actionOf(conv)) {
@@ -161,8 +195,29 @@ export function convertNode(
     case typing.ACTION_ABSTRACT_CAST:
     case typing.ACTION_CAST: {
       const castTo = typing.castTarget(target);
-      if (node[0] === ir.literalKind && typeof node[2] !== 'boolean') {
-        return [ir.literalKind, castTo, castLiteral(node[2], castTo)];
+      if (typing.isStruct(src) && typing.isStruct(castTo)) {
+        return castStruct(ctx, node, src, castTo);
+      }
+      if (DEV && warn && typing.actionOf(conv) === typing.ACTION_CAST) {
+        logger.warn(
+          'implicit-conversion',
+          `Implicit conversion from ${typeName(src)} to ${typeName(castTo)}. Consider using an explicit conversion.`,
+        );
+      }
+      if (node[0] === ir.literalKind) {
+        const value = castLiteral(node[2], castTo);
+        if (
+          DEV &&
+          warn &&
+          typing.actionOf(conv) === typing.ACTION_ABSTRACT_CAST &&
+          value !== node[2]
+        ) {
+          logger.warn(
+            'implicit-conversion',
+            `Implicit abstract conversion from ${node[2]}: abstractInt to ${typeName(castTo)} changes the value to ${value}. Use an explicit conversion if this behavior is intended.`,
+          );
+        }
+        return [ir.literalKind, castTo, value];
       }
       return [ir.constructKind, castTo, [node]];
     }
@@ -175,13 +230,39 @@ export function convertNode(
   }
 }
 
-function castLiteral(value: number | bigint, to: ir.TypeNode): number {
-  const n = Number(value);
-  if (to === ir.i32) return n | 0;
-  if (to === ir.u32) return n >>> 0;
-  return n;
+function castStruct(
+  ctx: ResolutionCtx,
+  node: ir.ExprNode,
+  src: ir.StructTypeNode,
+  to: ir.StructTypeNode,
+): ir.ConstructNode {
+  if (ctx.gen.mayHaveSideEffects(node)) {
+    throw new WgslTypeError(
+      `Cannot resolve struct cast from '${src[1]}' to '${to[1]}'. Store the value to a variable first, then cast it.`,
+    );
+  }
+  const members = to[2].map(([key, target]) => {
+    const type = typing.memberType(src, key);
+    if (type === undefined) {
+      throw new WgslTypeError(
+        `Cannot auto-convert struct '${src[1]}' to '${to[1]}' because the property '${key}' is missing.`,
+      );
+    }
+    return convertNode(ctx, [ir.memberKind, type, node, key], target);
+  });
+  return [ir.constructKind, to, members];
 }
 
-function describeType(t: ir.TypeNode): string {
-  return typeof t === 'number' ? `#${t}` : `[${t[0]}, ...]`;
+function castLiteral(value: number | boolean | bigint, to: ir.TypeNode): number | boolean {
+  if (to === ir.bool) return Boolean(value);
+  if (typeof value === 'bigint') {
+    if (to === ir.i32) return Number(BigInt.asIntN(32, value));
+    if (to === ir.u32) return Number(BigInt.asUintN(32, value));
+  }
+  const n = Number(value);
+  if (to === ir.i32) return n | 0;
+  if (to === ir.u32)
+    return Number.isInteger(n) ? n >>> 0 : Math.max(0, Math.min(0xffffffff, Math.trunc(n)));
+  if (to === ir.f16) return roundToF16(n);
+  return Math.fround(n);
 }

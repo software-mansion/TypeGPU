@@ -154,7 +154,17 @@ function addOnce<T>(list: T[], item: T) {
  * (`a.b`) aren't collected. Conservative otherwise: a keyword or a local of the raw code is
  * reserved too, which only costs a suffix on a generated name.
  */
-function rawIdentifiers(parts: ir.RawParts, decl: ir.RootNode, out: string[]): void {
+function rawIdentifiers(
+  parts: ir.RawParts,
+  decl: ir.RootNode,
+  out: string[],
+  module: ir.Module,
+): void {
+  const known = module.rawNames?.get(parts);
+  if (known) {
+    for (const name of known) out.push(name);
+    return;
+  }
   // A hole separates tokens. Comments can span holes, so the text is lexed as one piece.
   let text = '';
   for (const part of parts) {
@@ -180,7 +190,9 @@ class Discovery {
   readonly #stack: ir.IRNode[] = [];
   readonly #state: FlattenState;
 
-  constructor(state: FlattenState) {
+  readonly #module: ir.Module;
+  constructor(state: FlattenState, module: ir.Module) {
+    this.#module = module;
     this.#state = state;
   }
 
@@ -220,7 +232,7 @@ class Discovery {
     this.#f16 = false;
     this.#selfNamed = false;
     if (decl[0] === ir.rawDeclKind) {
-      rawIdentifiers(decl[4], decl, fixed);
+      rawIdentifiers(decl[4], decl, fixed, this.#module);
     }
     this.#pushChildren(decl);
     while (stack.length > base) {
@@ -260,6 +272,7 @@ class Discovery {
             node[kind === ir.rawStmtKind ? 2 : kind === ir.rawExprKind ? 3 : 4] as ir.RawParts,
             decl,
             fixed,
+            this.#module,
           );
           break;
         }
@@ -352,7 +365,8 @@ function isBarrier(root: ir.RootNode, module: ir.Module): boolean {
 }
 
 function hintOf(decl: ir.RootNode, module: ir.Module): string | undefined {
-  return decl[0] === ir.structKind ? (module.structNames?.get(decl) ?? decl[1]) : decl[2];
+  const hint = decl[0] === ir.structKind ? (module.structNames?.get(decl) ?? decl[1]) : decl[2];
+  return hint ?? module.externalHints?.get(decl);
 }
 
 /**
@@ -437,7 +451,7 @@ export function flattenWith(
   const state = outer.begin();
   const rules = printer.rules;
 
-  const discovery = new Discovery(state);
+  const discovery = new Discovery(state, module);
   discovery.run(orderRoots(module));
   const { order, scanned } = discovery;
 
@@ -557,7 +571,7 @@ export function flattenWith(
       }
     }
     state.addDirective(text);
-    directives.push(text);
+    directives.push((module.directiveComments?.get(directive) ?? '') + text);
   };
   const explicit = module.directives;
   for (const directive of explicit) {
@@ -570,6 +584,7 @@ export function flattenWith(
 
   let code = directives.join('\n');
   for (const declaration of declarations) {
+    if (!declaration.code) continue;
     code += code === '' ? declaration.code : `\n\n${declaration.code}`;
   }
   if (code !== '') {

@@ -958,8 +958,14 @@ export type Node =
  * set (it should keep one anyway, nodes are shared).
  */
 export interface Module {
+  /** Fixed identifiers collected when raw parts were tokenized, if available. */
+  readonly rawNames?: ReadonlyMap<RawParts, ReadonlySet<string>> | undefined;
+  /** Fallback hints from this module's references to anonymous declarations. */
+  readonly externalHints?: ReadonlyMap<RootNode, string> | undefined;
   /** Late name hints for structs named after their type nodes were cached. */
   readonly structNames?: ReadonlyMap<StructTypeNode, string> | undefined;
+  /** Leading comments from raw WGSL that travel with a hoisted directive. */
+  readonly directiveComments?: ReadonlyMap<DirectiveNode, string> | undefined;
   /** Each directive at most once, in no particular order. */
   readonly directives: readonly DirectiveNode[];
   readonly roots: readonly RootNode[];

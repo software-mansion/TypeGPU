@@ -1,4 +1,5 @@
-import { convertNode } from '../../core/function/callArguments.ts';
+import { constructKnown } from './construct.ts';
+import { WgslTypeError } from '../../errors.ts';
 import * as ir from '../../wgsir/index.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import type {
@@ -88,11 +89,9 @@ function resourceDecl(
 
 /** The value of a typed resource, including the element type of an array or struct. */
 export function initializer(ctx: ResolutionCtx, type: ir.TypeNode, value: unknown): ir.ExprNode {
-  const previous = ctx.expectedType;
-  ctx.expectedType = type;
-  try {
-    return convertNode(ctx, ctx.toNode(ctx.valueOf(value)), type);
-  } finally {
-    ctx.expectedType = previous;
+  const node = constructKnown(ctx, value, type);
+  if (!node) {
+    throw new WgslTypeError(`Cannot construct a value of type ${ctx.gen.describe(type)}`);
   }
+  return node;
 }

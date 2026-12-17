@@ -1,5 +1,6 @@
 import { describe, expect } from 'vitest';
-import { d, tgpu } from 'typegpu';
+import { d, tgpu, type TgpuFn } from 'typegpu';
+import { AutoFragmentFn, AutoVertexFn } from '../../src/core/function/autoIO.ts';
 import { it } from 'typegpu-testing-utility';
 
 // Functions on the IR (`gen-fn`), written to avoid paths other packages still port: no values
@@ -444,6 +445,230 @@ describe('tgpu.fn calls', () => {
 
       fn main(x: f32) -> f32 {
         return scaled(x) + scaled_1(x);
+      }"
+    `);
+  });
+});
+
+describe('recursion', () => {
+  const leaf = tgpu.fn(
+    [],
+    d.i32,
+  )(() => {
+    'use gpu';
+    return 1;
+  });
+
+  function makeOuter() {
+    const next = tgpu.slot<TgpuFn<() => d.I32>>(leaf);
+    const outer: TgpuFn<() => d.I32> = tgpu.fn(
+      [],
+      d.i32,
+    )(() => {
+      'use gpu';
+      return next.$() + 1;
+    });
+    return { next, outer };
+  }
+
+  it('lets a specialization call another specialization of the same function', () => {
+    const { next, outer } = makeOuter();
+    const step = outer.with(next, outer.with(next, leaf));
+
+    expect(tgpu.resolve([step])).toMatchInlineSnapshot(`
+      "fn leaf() -> i32 {
+        return 1i;
+      }
+
+      fn outer() -> i32 {
+        return leaf() + 1i;
+      }
+
+      fn outer_1() -> i32 {
+        return outer() + 1i;
+      }"
+    `);
+  });
+
+  it('lets a specialization call another one resolved before it', () => {
+    const { next, outer } = makeOuter();
+    const base = outer.with(next, leaf);
+    const step = outer.with(next, base);
+
+    const code = tgpu.resolve([base, step]);
+    expect(code.match(/fn outer/g)).toHaveLength(2);
+  });
+
+  it('detects a specialization calling itself', () => {
+    const { next, outer } = makeOuter();
+    const rec: TgpuFn<() => d.I32> = outer.with(next, outer);
+
+    expect(() => tgpu.resolve([rec])).toThrow(/Recursive function fn:outer detected/);
+  });
+
+  it('detects recursion of a specialization after another one was generated', () => {
+    const { next, outer } = makeOuter();
+
+    expect(tgpu.resolve([outer])).toContain('leaf()');
+    expect(() => tgpu.resolve([outer, outer.with(next, outer)])).toThrow(
+      /Recursive function fn:outer detected/,
+    );
+  });
+
+  it('detects shell-less recursion', () => {
+    const next = tgpu.slot<(x: number) => number>();
+    const rec = (x: number) => {
+      'use gpu';
+      return next.$(x) + 1;
+    };
+    const main = tgpu.fn(
+      [d.f32],
+      d.f32,
+    )((x) => {
+      'use gpu';
+      return rec(x);
+    });
+
+    expect(() => tgpu.resolve([main.with(next, rec)])).toThrow(
+      /Recursive function fn\*:rec\(f32\) detected/,
+    );
+  });
+});
+
+describe('entry functions', () => {
+  it('take builtins as parameters, and only the ones they use', () => {
+    const main = tgpu.computeFn({
+      in: { gid: d.builtin.globalInvocationId, lid: d.builtin.localInvocationId },
+      workgroupSize: [64],
+    })((input) => {
+      'use gpu';
+      let x = input.gid.x;
+      x = x + 1;
+    });
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid: vec3u) {
+        var x = gid.x;
+        x = x + 1u;
+      }"
+    `);
+  });
+
+  it('take destructured builtins', () => {
+    const main = tgpu.computeFn({
+      in: { gid: d.builtin.globalInvocationId, lid: d.builtin.localInvocationId },
+      workgroupSize: [8, 8],
+    })(({ lid: local }) => {
+      'use gpu';
+      let x = local.y;
+      x = x + 1;
+    });
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "@compute @workgroup_size(8, 8) fn main(@builtin(local_invocation_id) lid: vec3u) {
+        var x = lid.y;
+        x = x + 1u;
+      }"
+    `);
+  });
+
+  it('take varyings in a struct, and give a single output a location', () => {
+    const main = tgpu.fragmentFn({
+      in: { pos: d.builtin.position, color: d.vec4f, unused: d.f32 },
+      out: d.vec4f,
+    })((input) => {
+      'use gpu';
+      return input.color * input.pos.x;
+    });
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "struct main_Input {
+        @location(0) color: vec4f,
+        @location(1) unused: f32,
+      }
+
+      @fragment fn main(input: main_Input, @builtin(position) pos: vec4f) -> @location(0) vec4f {
+        return input.color * pos.x;
+      }"
+    `);
+  });
+
+  it('return their inputs without a copy', () => {
+    const main = tgpu.fragmentFn({
+      in: { pos: d.builtin.position },
+      out: d.vec4f,
+    })((input) => {
+      'use gpu';
+      return input.pos;
+    });
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "@fragment fn main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+        return pos;
+      }"
+    `);
+  });
+
+  it('find their inputs and outputs without a shell', () => {
+    const main = (input: { $position: d.v4f; $frontFacing: boolean }) => {
+      'use gpu';
+      return { color: input.$position, $fragDepth: input.$position.z };
+    };
+
+    expect(tgpu.resolve([new AutoFragmentFn(main, {})])).toMatchInlineSnapshot(`
+      "struct FragmentOut {
+        @location(0) color: vec4f,
+        @builtin(frag_depth) fragDepth: f32,
+      }
+
+      struct FragmentIn {
+        @builtin(position) position: vec4f,
+      }
+
+      @fragment fn main(input: FragmentIn) -> FragmentOut {
+        return FragmentOut(input.position, input.position.z);
+      }"
+    `);
+  });
+
+  it('give a single output of a function without a shell a location', () => {
+    const main = (input: { $position: d.v4f }) => {
+      'use gpu';
+      return input.$position;
+    };
+
+    expect(tgpu.resolve([new AutoFragmentFn(main, {})])).toMatchInlineSnapshot(`
+      "struct FragmentIn {
+        @builtin(position) position: vec4f,
+      }
+
+      @fragment fn main(input: FragmentIn) -> @location(0) vec4f {
+        return input.position;
+      }"
+    `);
+  });
+
+  it('give varyings without a shell locations, flat interpolation for integers', () => {
+    const main = (input: { $vertexIndex: number; $instanceIndex: number }) => {
+      'use gpu';
+      return { $position: input.pos, idx: input.$instanceIndex, w: input.pos.w };
+    };
+
+    expect(tgpu.resolve([new AutoVertexFn(main as never, { pos: d.vec4f }, { w: 0 })]))
+      .toMatchInlineSnapshot(`
+      "struct VertexOut {
+        @builtin(position) position: vec4f,
+        @location(1) @interpolate(flat) idx: u32,
+        @location(0) w: f32,
+      }
+
+      struct VertexIn {
+        @location(0) pos: vec4f,
+        @builtin(instance_index) instanceIndex: u32,
+      }
+
+      @vertex fn main(input: VertexIn) -> VertexOut {
+        return VertexOut(input.pos, input.instanceIndex, input.pos.w);
       }"
     `);
   });

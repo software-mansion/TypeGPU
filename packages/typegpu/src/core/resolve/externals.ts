@@ -1,8 +1,8 @@
 import { isLooseData } from '../../data/dataTypes.ts';
 import { checkAlias, type rawSource, type Parts, type RawReference } from './rawSource.ts';
 import * as ir from '../../wgsir/index.ts';
-import { directiveProbe, rawScopeProbe, type RawScope } from './effects.ts';
-import { hasTinyestMetadata } from '../../shared/meta.ts';
+import { directiveProbe, externalHintProbe, rawScopeProbe, type RawScope } from './effects.ts';
+import { getName, hasTinyestMetadata, isNamable } from '../../shared/meta.ts';
 import { logger } from '../../tgpuLogger.ts';
 import { getOwnSnippet, isWgsl, type ResolutionCtx } from '../../types.ts';
 import type { FnExternals } from '../function/fnCore.ts';
@@ -47,7 +47,7 @@ function external(ref: RawReference) {
   for (const [i, key] of ref.path.entries()) {
     value = (value as ExternalMap)[key];
     if (isResolvable(value) || typeof value === 'string') {
-      return { value, suffix: ref.text.slice(ref.ends[i]) };
+      return { value, index: i, suffix: ref.text.slice(ref.ends[i]) };
     }
     if (typeof value !== 'object' || value === null || i === ref.path.length - 1) {
       logger.warn(
@@ -70,6 +70,7 @@ export function resolveRaw(
   const declared = new Set(raw.declared);
   const free = new Map<number, string>();
   const used = new Set(raw.used);
+  const fixed = new Set([...raw.locals, ...raw.declared]);
   const dependencies: ir.UseNode[] = [];
   for (const directive of raw.directives) ctx.report(directiveProbe, directive);
 
@@ -94,23 +95,32 @@ export function resolveRaw(
     const own = getOwnSnippet(match.value);
     const node = own === undefined ? ctx.resolve(match.value) : ctx.toNode(own);
     const scope = scopes.get(node);
-    if (scope) for (const name of scope.declared) declared.add(name);
+    if (scope?.visible) for (const name of scope.visible) declared.add(name);
+    if (
+      own === undefined &&
+      ir.isRoot(node) &&
+      isNamable(match.value) &&
+      getName(match.value) === undefined
+    ) {
+      ctx.report(externalHintProbe, [node, ref.path.slice(0, match.index + 1).join('_')]);
+    }
     if (scope && typeof node === 'object' && node[0] === ir.rawExprKind) {
       // A raw snippet can be a fragment (a constructor head, even a single token).
       // Pasting its parts keeps its JS externals and lets the caller bind its aliases.
+      for (const name of scope.fixed ?? []) if (!raw.automatic[name]) fixed.add(name);
       for (const [i, part] of node[3].entries()) {
         const name = scope.free.get(i);
         if (name && !ref.shadowed?.has(name)) {
-          used.add(name);
           if (raw.inline) free.set(out.length, name);
           if (raw.automatic[name]) {
             out.push(ctx.resolve(raw.automatic[name]));
             continue;
           }
+          used.add(name);
         }
         out.push(part);
       }
-    } else if (scope && typeof node === 'object' && node[0] === ir.rawDeclKind) {
+    } else if (scope?.visible && typeof node === 'object' && node[0] === ir.rawDeclKind) {
       out.push([ir.useKind, node]);
     } else {
       out.push(node);
@@ -169,7 +179,21 @@ export function resolveRaw(
       };
       const body = partsOf(raw.parts);
       for (const [index, name] of free) if (declared.has(name)) free.delete(index);
-      return { signature, body, used, declared, free, dependencies };
+      for (const name of used) fixed.add(name);
+      return {
+        signature,
+        body,
+        used,
+        dependencies,
+        scope: {
+          directives: raw.directives,
+          directiveComments: raw.directiveComments,
+          declared: raw.declared,
+          visible: declared,
+          free,
+          fixed,
+        },
+      };
     },
   );
 }
