@@ -70,15 +70,15 @@ describe('app.js venue example', () => {
       struct FragmentIn {
         @location(1) worldPosition: vec3f,
         @location(2) worldNormal: vec3f,
+        @builtin(front_facing) frontFacing: bool,
         @location(0) uv: vec2f,
         @location(3) depth: f32,
-        @builtin(front_facing) frontFacing: bool,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> FragmentOut {
-        let opacity = saturate(1f + saturate(0.3f - input.worldPosition.y * 1.5f));
-        let normal = select(-input.worldNormal, input.worldNormal, input.frontFacing);
-        return FragmentOut(vec4f(paletteColor(input.uv), 1f) * opacity, vec4f(normal, 1f) * opacity, vec4f(input.depth, 0f, 0f, 1f) * opacity);
+      @fragment fn fragment(_arg_0: FragmentIn) -> FragmentOut {
+        let opacity = saturate(1f + saturate(0.3f - _arg_0.worldPosition.y * 1.5f));
+        let normal = select(-_arg_0.worldNormal, _arg_0.worldNormal, _arg_0.frontFacing);
+        return FragmentOut(vec4f(paletteColor(_arg_0.uv), 1f) * opacity, vec4f(normal, 1f) * opacity, vec4f(_arg_0.depth, 0f, 0f, 1f) * opacity);
       }
 
       struct Camera {
@@ -106,12 +106,12 @@ describe('app.js venue example', () => {
 
       struct VertexIn {
         @location(0) position: vec3f,
-        @location(1) normal: vec3f,
-        @location(2) uv: vec2f,
+        @location(1) uv: vec2f,
+        @location(2) normal: vec3f,
       }
 
-      @vertex fn vertex(input: VertexIn) -> VertexOut {
-        return VertexOut(projectToClip(input.position), input.uv, input.position, input.normal, viewDepth(input.position));
+      @vertex fn vertex(_arg_0: VertexIn) -> VertexOut {
+        return VertexOut(projectToClip(_arg_0.position), _arg_0.uv, _arg_0.position, _arg_0.normal, viewDepth(_arg_0.position));
       }
 
       fn sdRoundedBox2d(point: vec2f, size: vec2f, cornerRadius: f32) -> f32 {
@@ -136,10 +136,10 @@ describe('app.js venue example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> FragmentOut {
-        let dist = sdRoundedBox2d(fract(input.uv) - 1f, vec2f(0.75), 0.5f);
-        let opacity = smoothstep(fwidth(input.uv.x), 0f, dist);
-        return FragmentOut(vec4f(paletteColor(input.uv), 1f) * opacity, vec4f(), vec4f());
+      @fragment fn fragment(_arg_0: FragmentIn) -> FragmentOut {
+        let dist = sdRoundedBox2d(fract(_arg_0.uv) - 1f, vec2f(0.75), 0.5f);
+        let opacity = smoothstep(fwidth(_arg_0.uv.x), 0f, dist);
+        return FragmentOut(vec4f(paletteColor(_arg_0.uv), 1f) * opacity, vec4f(), vec4f());
       }
 
       struct Camera {
@@ -163,8 +163,8 @@ describe('app.js venue example', () => {
         @location(1) uv: vec2f,
       }
 
-      @vertex fn vertex(input: VertexIn) -> VertexOut {
-        return VertexOut(projectToClip(input.position), input.uv);
+      @vertex fn vertex(_arg_0: VertexIn) -> VertexOut {
+        return VertexOut(projectToClip(_arg_0.position), _arg_0.uv);
       }
 
       @group(0) @binding(1) var<uniform> timeUniform: f32;
@@ -176,13 +176,13 @@ describe('app.js venue example', () => {
       }
 
       struct FragmentIn {
-        @location(1) uv: vec2f,
         @location(0) worldPosition: vec3f,
+        @location(1) uv: vec2f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> FragmentOut {
-        let pulse = sin(timeUniform * 6f + (input.worldPosition.x + input.worldPosition.z) * 20f);
-        let opacity = saturate(sign(input.uv.y) * pow(abs(input.uv.y), 5f) * smoothstep(2.2f, 2f, input.worldPosition.z) * (0.8f + pulse * 0.2f));
+      @fragment fn fragment(_arg_0: FragmentIn) -> FragmentOut {
+        let pulse = sin(timeUniform * 6f + (_arg_0.worldPosition.x + _arg_0.worldPosition.z) * 20f);
+        let opacity = saturate(sign(_arg_0.uv.y) * pow(abs(_arg_0.uv.y), 5f) * smoothstep(2.2f, 2f, _arg_0.worldPosition.z) * (0.8f + pulse * 0.2f));
         let normal = mix(vec3f(0, 1, 0), vec3f(1, 0, 0), opacity);
         return FragmentOut(vec4f(), vec4f(normal, 1f) * opacity, vec4f());
       }
@@ -209,8 +209,8 @@ describe('app.js venue example', () => {
         @location(1) uv: vec2f,
       }
 
-      @vertex fn vertex(input: VertexIn) -> VertexOut {
-        return VertexOut(projectToClip(input.position), input.position, input.uv);
+      @vertex fn vertex(_arg_0: VertexIn) -> VertexOut {
+        return VertexOut(projectToClip(_arg_0.position), _arg_0.position, _arg_0.uv);
       }
 
       @group(0) @binding(1) var tileAtlasView: texture_2d_array<f32>;
@@ -228,8 +228,8 @@ describe('app.js venue example', () => {
         @location(1) @interpolate(flat) layer: u32,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> FragmentOut {
-        let color = textureSample(tileAtlasView, tileSampler, input.uv, input.layer);
+      @fragment fn fragment(_arg_0: FragmentIn) -> FragmentOut {
+        let color = textureSample(tileAtlasView, tileSampler, _arg_0.uv, _arg_0.layer);
         if (color.a <= 0f) {
           discard;
         }
@@ -277,16 +277,16 @@ describe('app.js venue example', () => {
       }
 
       struct VertexIn {
-        @builtin(vertex_index) vertexIndex: u32,
         @builtin(instance_index) instanceIndex: u32,
+        @builtin(vertex_index) vertexIndex: u32,
       }
 
-      @vertex fn vertex(input: VertexIn) -> VertexOut {
-        let tile = tileInstances[input.instanceIndex];
-        let corner = quadCorners[input.vertexIndex];
+      @vertex fn vertex(_arg_0: VertexIn) -> VertexOut {
+        let tile = tileInstances[_arg_0.instanceIndex];
+        let corner = quadCorners[_arg_0.vertexIndex];
         let scaled = corner * tile.size;
         let worldPosition = rotateY(rotateX(vec3f(scaled.x, 0f, scaled.y), tile.tilt), tile.angle) + tile.offset;
-        return VertexOut(projectToClip(worldPosition), corner + 0.5f, input.instanceIndex);
+        return VertexOut(projectToClip(worldPosition), corner + 0.5f, _arg_0.instanceIndex);
       }
 
       @group(0) @binding(1) var accessoriesView: texture_2d<f32>;
@@ -306,15 +306,15 @@ describe('app.js venue example', () => {
       struct FragmentIn {
         @location(1) worldPosition: vec3f,
         @location(2) worldNormal: vec3f,
+        @builtin(front_facing) frontFacing: bool,
         @location(0) uv: vec2f,
         @location(3) depth: f32,
-        @builtin(front_facing) frontFacing: bool,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> FragmentOut {
-        let opacity = saturate(1f + saturate(0.3f - input.worldPosition.y * 1.5f));
-        let normal = select(-input.worldNormal, input.worldNormal, input.frontFacing);
-        return FragmentOut(vec4f(item(input.uv), 1f) * opacity, vec4f(normal, 1f) * opacity, vec4f(input.depth, 0f, 0f, 1f) * opacity);
+      @fragment fn fragment(_arg_0: FragmentIn) -> FragmentOut {
+        let opacity = saturate(1f + saturate(0.3f - _arg_0.worldPosition.y * 1.5f));
+        let normal = select(-_arg_0.worldNormal, _arg_0.worldNormal, _arg_0.frontFacing);
+        return FragmentOut(vec4f(item(_arg_0.uv), 1f) * opacity, vec4f(normal, 1f) * opacity, vec4f(_arg_0.depth, 0f, 0f, 1f) * opacity);
       }
 
       struct Camera {
@@ -342,12 +342,12 @@ describe('app.js venue example', () => {
 
       struct VertexIn {
         @location(0) position: vec3f,
-        @location(1) normal: vec3f,
-        @location(2) uv: vec2f,
+        @location(1) uv: vec2f,
+        @location(2) normal: vec3f,
       }
 
-      @vertex fn vertex(input: VertexIn) -> VertexOut {
-        return VertexOut(projectToClip(input.position), input.uv, input.position, input.normal, viewDepth(input.position));
+      @vertex fn vertex(_arg_0: VertexIn) -> VertexOut {
+        return VertexOut(projectToClip(_arg_0.position), _arg_0.uv, _arg_0.position, _arg_0.normal, viewDepth(_arg_0.position));
       }
 
       @group(0) @binding(1) var<uniform> outsideOpacityUniform: f32;
@@ -368,15 +368,15 @@ describe('app.js venue example', () => {
       struct FragmentIn {
         @location(1) worldPosition: vec3f,
         @location(2) worldNormal: vec3f,
+        @builtin(front_facing) frontFacing: bool,
         @location(0) uv: vec2f,
         @location(3) depth: f32,
-        @builtin(front_facing) frontFacing: bool,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> FragmentOut {
-        let opacity = saturate(outsideOpacityUniform + saturate(0.3f - input.worldPosition.y * 1.5f));
-        let normal = select(-input.worldNormal, input.worldNormal, input.frontFacing);
-        return FragmentOut(vec4f(paletteColor(input.uv), 1f) * opacity, vec4f(normal, 1f) * opacity, vec4f(input.depth, 0f, 0f, 1f) * opacity);
+      @fragment fn fragment(_arg_0: FragmentIn) -> FragmentOut {
+        let opacity = saturate(outsideOpacityUniform + saturate(0.3f - _arg_0.worldPosition.y * 1.5f));
+        let normal = select(-_arg_0.worldNormal, _arg_0.worldNormal, _arg_0.frontFacing);
+        return FragmentOut(vec4f(paletteColor(_arg_0.uv), 1f) * opacity, vec4f(normal, 1f) * opacity, vec4f(_arg_0.depth, 0f, 0f, 1f) * opacity);
       }
 
       struct Camera {
@@ -404,12 +404,12 @@ describe('app.js venue example', () => {
 
       struct VertexIn {
         @location(0) position: vec3f,
-        @location(1) normal: vec3f,
-        @location(2) uv: vec2f,
+        @location(1) uv: vec2f,
+        @location(2) normal: vec3f,
       }
 
-      @vertex fn vertex(input: VertexIn) -> VertexOut {
-        return VertexOut(projectToClip(input.position), input.uv, input.position, input.normal, viewDepth(input.position));
+      @vertex fn vertex(_arg_0: VertexIn) -> VertexOut {
+        return VertexOut(projectToClip(_arg_0.position), _arg_0.uv, _arg_0.position, _arg_0.normal, viewDepth(_arg_0.position));
       }
 
       struct fullScreenTriangle_Output {
@@ -435,14 +435,14 @@ describe('app.js venue example', () => {
       @group(0) @binding(1) var<uniform> fadeInUniform: f32;
 
       struct FragmentIn {
-        @location(0) uv: vec2f,
         @builtin(position) position: vec4f,
+        @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
-        let albedo = textureLoad(albedoMap, vec2i(input.position.xy), 0).rgb;
-        let normal = textureSampleLevel(normalMap, linearSampler, input.uv, 1).xyz;
-        let depth = textureSampleLevel(depthMap, linearSampler, input.uv, 1).r;
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+        let albedo = textureLoad(albedoMap, vec2i(_arg_0.position.xy), 0).rgb;
+        let normal = textureSampleLevel(normalMap, linearSampler, _arg_0.uv, 1).xyz;
+        let depth = textureSampleLevel(depthMap, linearSampler, _arg_0.uv, 1).r;
         let normalDiff = fwidth(normal.x) + fwidth(normal.y) + fwidth(normal.z);
         let edge = saturate(fwidth(depth) * 0.02f + normalDiff * 0.5f);
         let color = mix(albedo, vec3f(0.13333334028720856), edge);

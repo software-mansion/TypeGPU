@@ -175,6 +175,18 @@ function rule(name: Rule, a: string, b: string, mutant: string) {
   }
   reject(a, mutant);
 }
+const byBuiltin =
+  '@vertex fn v(@builtin(vertex_index) a:u32,@builtin(instance_index) b:u32) -> @builtin(position) vec4f {let n = a-b; return vec4f(f32(n));}';
+const reordered =
+  '@vertex fn v(@builtin(instance_index) x:u32,@builtin(vertex_index) y:u32) -> @builtin(position) vec4f {let n = y-x; return vec4f(f32(n));}';
+rule('entry-input-order', byBuiltin, reordered, reordered.replace('y-x', 'x-y'));
+const byLocation =
+  '@fragment fn f(@location(0) a:f32,@location(1) b:f32) -> @location(0) f32 {return a-b;}';
+const reversed =
+  '@fragment fn f(@location(1) b:f32,@location(0) a:f32) -> @location(0) f32 {return a-b;}';
+rule('entry-input-order', byLocation, reversed, reversed.replace('location(1)', 'location(2)'));
+reject(byLocation, reversed.replace('b:f32', '@interpolate(flat) b:f32'));
+reject('fn f(a:f32,b:f32)->f32{return a-b;}', 'fn f(b:f32,a:f32)->f32{return a-b;}');
 const kernel = '@compute @workgroup_size(4) fn main(){}';
 const call = 'fn get(x:i32)->i32{return x;}';
 rule(
@@ -184,6 +196,17 @@ rule(
   'fn f(p:ptr<function,i32>,q:ptr<function,i32>){let x=q;}',
 );
 reject('fn f(p:i32){let x=&(*p);}', 'fn f(p:i32){let x=p;}');
+const storagePointers =
+  '@group(0) @binding(0) var<storage,read> data:array<u32>;' +
+  '@group(0) @binding(1) var<storage,read> other:array<u32>;' +
+  'fn f(){let p=&data;let q=&other;let n=arrayLength(';
+rule(
+  'pointer-roundtrip',
+  storagePointers + '&(*p));}',
+  storagePointers + 'p);}',
+  storagePointers + 'q);}',
+);
+reject(storagePointers + '&(*p));}', storagePointers.replace('read', 'read_write') + 'p);}');
 rule('private-zero', 'var<private> x:u32;', 'var<private> x=0u;', 'var<private> x=1u;');
 reject('var<private> x:i32;', 'var<private> x=0u;');
 reject('var<workgroup> x:u32;', 'var<workgroup> x=0u;');

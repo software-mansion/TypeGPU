@@ -38,28 +38,28 @@ describe('lines combinations example', () => {
         @location(1) uv: vec2f,
       }
 
-      @fragment fn mainFragment(input: mainFragment_Input, @builtin(front_facing) frontFacing: bool, @builtin(position) screenPosition: vec4f) -> @location(0) vec4f {
+      @fragment fn mainFragment(_arg_0: mainFragment_Input, @builtin(front_facing) frontFacing: bool, @builtin(position) screenPosition: vec4f) -> @location(0) vec4f {
         let fillType = uniforms.fillType;
         var color = vec3f();
         let colors = array<vec3f, 9>(vec3f(1, 0, 0), vec3f(0, 1, 0), vec3f(0, 0, 1), vec3f(1, 0, 1), vec3f(1, 1, 0), vec3f(0, 1, 1), vec3f(0.75, 0.25, 0.25), vec3f(0.25, 0.75, 0.25), vec3f(0.25, 0.25, 0.75));
         if (fillType == 1u) {
-          color = mix(vec3f(0.7699999809265137, 0.38999998569488525, 1), vec3f(0.10999999940395355, 0.4399999976158142, 0.9399999976158142), input.position.x * 0.5f + 0.5f);
+          color = mix(vec3f(0.7699999809265137, 0.38999998569488525, 1), vec3f(0.10999999940395355, 0.4399999976158142, 0.9399999976158142), _arg_0.position.x * 0.5f + 0.5f);
         }
         if (fillType == 2u) {
-          var t = cos(input.uv.y * 10f);
+          var t = cos(_arg_0.uv.y * 10f);
           t = clamp(t / fwidth(t), 0f, 1f);
           color = mix(vec3f(0.7699999809265137, 0.38999998569488525, 1), vec3f(0.10999999940395355, 0.4399999976158142, 0.9399999976158142), t);
         }
         if (fillType == 3u) {
-          color = colors[input.vertexIndex % 9u];
+          color = colors[_arg_0.vertexIndex % 9u];
         }
         if (fillType == 4u) {
-          color = colors[input.instanceIndex % 9u];
+          color = colors[_arg_0.instanceIndex % 9u];
         }
         if (fillType == 5u) {
-          color = colors[input.situationIndex % 9u];
+          color = colors[_arg_0.situationIndex % 9u];
         }
-        color = color * (0.8f + 0.2f * smoothstep(1f, 0.5f, input.uv.y));
+        color = color * (0.8f + 0.2f * smoothstep(1f, 0.5f, _arg_0.uv.y));
         if (frontFacing) {
           return vec4f(color, 0.5f);
         }
@@ -75,7 +75,7 @@ describe('lines combinations example', () => {
         let s = sin(time);
         let c = cos(time);
         const r = 0.25;
-        let points = array<vec2f, 4>(vec2f(f32(r) * s - 0.25f, f32(r) * c), vec2f(-0.25, 0), vec2f(0.25, 0), vec2f(-r * s + 0.25f, f32(r) * c));
+        let points = array<vec2f, 4>(vec2f(r * s - 0.25f, r * c), vec2f(-0.25, 0), vec2f(0.25, 0), vec2f(-r * s + 0.25f, r * c));
         let i = clamp(i32(vertexIndex) - 1i, 0i, 3i);
         return LineControlPoint(points[i], 0.2f);
       }

@@ -68,8 +68,8 @@ describe('image tuning example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: fragment_Input) -> @location(0) vec4f {
-        let color = textureSample(imageView, imageSampler, input.uv).rgb;
+      @fragment fn fragment(_arg_0: fragment_Input) -> @location(0) vec4f {
+        let color = textureSample(imageView, imageSampler, _arg_0.uv).rgb;
         let inputLuminance = dot(color, vec3f(0.29899999499320984, 0.5870000123977661, 0.11400000005960464));
         let normColor = saturate((color - lut.min) / (lut.max - lut.min));
         let lutColor = select(color, textureSampleLevel(currentLUTTexture, lutSampler, normColor, 0).rgb, bool(lut.enabled));

@@ -76,7 +76,7 @@ describe('console log example', () => {
         logSerializer(arg);
       }
 
-      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
         log_1(321u);
       }
 
@@ -135,7 +135,7 @@ describe('console log example', () => {
         logSerializer(arg, arg_1, arg_2, arg_3);
       }
 
-      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
         log_1(1i, vec3u(2, 3, 4), 5i, 6i);
       }
 
@@ -187,7 +187,7 @@ describe('console log example', () => {
         logSerializer(arg, arg_1, arg_2);
       }
 
-      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
         log_1(2i, 3i, 5i);
       }
 
@@ -734,7 +734,7 @@ describe('console log example', () => {
         logSerializer_28();
       }
 
-      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
         log_1();
         log_2(3.140000104904175f);
         log_3(-2000000000i);
@@ -917,7 +917,7 @@ describe('console log example', () => {
         logSerializer_3(arg);
       }
 
-      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
         let simpleStruct = SimpleStruct(vec3u(1, 2, 3), 4u);
         log_1(simpleStruct);
         let complexStruct = ComplexStruct(simpleStruct, true);
@@ -974,7 +974,7 @@ describe('console log example', () => {
         logSerializer_1();
       }
 
-      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
         log_1();
         log_2();
       }
@@ -1025,7 +1025,7 @@ describe('console log example', () => {
         logSerializer(arg);
       }
 
-      fn wrappedCallback(x: u32, item: u32, item_1: u32) {
+      fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
         log_1(x);
       }
 
@@ -1077,7 +1077,7 @@ describe('console log example', () => {
 
       @group(0) @binding(1) var<uniform> indexUniform: u32;
 
-      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
         log_1(indexUniform);
       }
 
@@ -1130,7 +1130,7 @@ describe('console log example', () => {
         logSerializer(arg, arg_1);
       }
 
-      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
         for (var i = 0u; i < logCountUniform; i++) {
           log_1(i + 1u, logCountUniform);
         }
@@ -1216,7 +1216,7 @@ describe('console log example', () => {
         logSerializer_1(arg, arg_1);
       }
 
-      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
         log_1(987i, 1.26f, vec4f(1, 2, 3, 4));
         log_2(vec3f(1, 2, 3), vec3f(1, 2, 3));
       }
@@ -1347,7 +1347,7 @@ describe('console log example', () => {
         logSerializer_6(arg);
       }
 
-      fn wrappedCallback(item: u32, item_1: u32, item_2: u32) {
+      fn wrappedCallback(_arg_0: u32, _arg_1: u32, _arg_2: u32) {
         log_1();
         log_2();
         log_3(1i);
@@ -1535,7 +1535,7 @@ describe('console log example', () => {
         logSerializer_2(arg);
       }
 
-      fn wrappedCallback(x: u32, item: u32, item_1: u32) {
+      fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
         log_1(x);
         log_2(x);
         log_3(x);

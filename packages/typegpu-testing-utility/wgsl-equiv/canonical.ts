@@ -12,6 +12,7 @@ const portable = [
   'integer-return',
   'materialization',
   'workgroup-size',
+  'entry-input-order',
   'default-case',
   'empty-statement',
   'directives',
@@ -56,6 +57,30 @@ function directives(nodes: Node[]) {
     for (const arg of n.children) sets.set(n.tag + arg.tag, synthetic(n, n.tag, [arg]));
   }
   return [...[...sets.keys()].toSorted().map((key) => required(sets.get(key))), ...rest];
+}
+
+// WGSL §§13.2–13.3.1. Entry inputs are identified by builtin or location.
+// Move the whole parameter, including other attributes, and renumber every
+// reference by its bound declaration. Ordinary calls are positional.
+function orderEntryInputs(fn: Node) {
+  if (!fn.name?.tag.startsWith('entry:')) return;
+  const params = fn.children.filter((n) => n.tag === 'param');
+  if (params.length < 2) return;
+  const inputs = new Map<string, Node>();
+  for (const param of params) {
+    const attrs = param.children.filter((n) => n.tag === '@builtin' || n.tag === '@location');
+    const attr = attrs[0];
+    const key = attr?.children[0]?.tag;
+    if (attrs.length !== 1 || attr?.children.length !== 1 || !key) return;
+    if (!key.startsWith(attr.tag === '@builtin' ? 'atom:' : 'literal:') || inputs.has(key)) return;
+    inputs.set(key, param);
+  }
+  const sorted = [...inputs.keys()].toSorted().map((key) => required(inputs.get(key)));
+  fn.children.splice(fn.children.indexOf(required(params[0])), params.length, ...sorted);
+  for (const [i, param] of sorted.entries()) required(param.name).tag = 'local:' + i;
+  for (const n of walk(fn)) {
+    if (n.tag.startsWith('local:') && n.target) n.tag = n.target.tag;
+  }
 }
 
 function shorthand(n: Node) {
@@ -234,6 +259,9 @@ export function normalize(m: Module, rules: Rules, records = false) {
     if (rules.has('directives')) m.directives = directives(m.directives);
     if (rules.has('empty-statement'))
       m.declarations = m.declarations.filter((d) => d.tag !== 'empty');
+  }
+  if (rules.has('entry-input-order')) {
+    for (const fn of m.declarations) if (fn.tag === 'fn') orderEntryInputs(fn);
   }
   const numbers = new Map<Node, Numeric>();
   const nodes = m.declarations.flatMap((d) => [...walk(d)]);

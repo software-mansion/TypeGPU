@@ -148,20 +148,20 @@ describe('caustics example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn mainFragment(input: mainFragment_Input) -> @location(0) vec4f {
-        let skewMat = mat2x2f(vec2f(0.9800665974617004, 0.19866932928562164), vec2f(-1.9866933079506122f + input.uv.x * 3f, 4.900332889206208f));
-        let skewedUv = skewMat * input.uv;
+      @fragment fn mainFragment(_arg_0: mainFragment_Input) -> @location(0) vec4f {
+        let skewMat = mat2x2f(vec2f(0.9800665974617004, 0.19866932928562164), vec2f(-1.9866933079506122f + _arg_0.uv.x * 3f, 4.900332889206208f));
+        let skewedUv = skewMat * _arg_0.uv;
         let tile = tilePattern(skewedUv * tileDensity);
         let albedo = mix(vec3f(0.10000000149011612), vec3f(1), tile);
-        let cuv = vec2f(input.uv.x * (pow(input.uv.y * 1.5f, 3f) + 0.1f) * 5f, pow((input.uv.y * 1.5f + 0.1f) * 1.5f, 3f) * 1f);
+        let cuv = vec2f(_arg_0.uv.x * (pow(_arg_0.uv.y * 1.5f, 3f) + 0.1f) * 5f, pow((_arg_0.uv.y * 1.5f + 0.1f) * 1.5f, 3f) * 1f);
         let c1 = caustics(cuv, time * 0.2f, vec3f(4, 4, 1)) * vec3f(0.4000000059604645, 0.6499999761581421, 1);
         let c2 = caustics(cuv * 2f, time * 0.4f, vec3f(16, 1, 4)) * vec3f(0.18000000715255737, 0.30000001192092896, 0.5);
-        let blendCoord = vec3f(input.uv * vec2f(5, 10), time * 0.2f + 5f);
+        let blendCoord = vec3f(_arg_0.uv * vec2f(5, 10), time * 0.2f + 5f);
         let blend = saturate(sample_1(blendCoord) + 0.3f);
         let noFogColor = albedo * mix(vec3f(0.20000000298023224, 0.5, 1), c1 + c2, blend);
-        let fog = min(pow(input.uv.y, 0.5f) * 1.2f, 1f);
-        let godRayUv = rotateXY(-0.3f) * input.uv * vec2f(15, 3);
-        let godRayFactor = input.uv.y;
+        let fog = min(pow(_arg_0.uv.y, 0.5f) * 1.2f, 1f);
+        let godRayUv = rotateXY(-0.3f) * _arg_0.uv * vec2f(15, 3);
+        let godRayFactor = _arg_0.uv.y;
         let godRay1 = (sample_1(vec3f(godRayUv, time * 0.5f)) + 1f) * vec3f(0.18000000715255737, 0.30000001192092896, 0.5) * godRayFactor;
         let godRay2 = (sample_1(vec3f(godRayUv * 2f, time * 0.3f)) + 1f) * vec3f(0.18000000715255737, 0.30000001192092896, 0.5) * godRayFactor * 0.4f;
         let godRays = godRay1 + godRay2;

@@ -53,8 +53,8 @@ describe('disco example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn mainFragment1(input: mainFragment1_Input) -> @location(0) vec4f {
-        let originalUv = aspectCorrected(input.uv);
+      @fragment fn mainFragment1(_arg_0: mainFragment1_Input) -> @location(0) vec4f {
+        let originalUv = aspectCorrected(_arg_0.uv);
         var aspectUv = originalUv;
         var accumulatedColor = vec3f();
         for (var iteration = 0; iteration < 5i; iteration++) {
@@ -113,8 +113,8 @@ describe('disco example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn mainFragment2(input: mainFragment2_Input) -> @location(0) vec4f {
-        let originalUv = aspectCorrected(input.uv);
+      @fragment fn mainFragment2(_arg_0: mainFragment2_Input) -> @location(0) vec4f {
+        let originalUv = aspectCorrected(_arg_0.uv);
         var aspectUv = originalUv;
         var accumulatedColor = vec3f();
         for (var iteration = 0; iteration < 3i; iteration++) {
@@ -173,8 +173,8 @@ describe('disco example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn mainFragment3(input: mainFragment3_Input) -> @location(0) vec4f {
-        let originalUv = aspectCorrected(input.uv);
+      @fragment fn mainFragment3(_arg_0: mainFragment3_Input) -> @location(0) vec4f {
+        let originalUv = aspectCorrected(_arg_0.uv);
         var aspectUv = originalUv;
         var accumulatedColor = vec3f();
         let baseAngle = time * 0.3f;
@@ -241,8 +241,8 @@ describe('disco example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn mainFragment4(input: mainFragment4_Input) -> @location(0) vec4f {
-        var aspectUv = aspectCorrected(input.uv);
+      @fragment fn mainFragment4(_arg_0: mainFragment4_Input) -> @location(0) vec4f {
+        var aspectUv = aspectCorrected(_arg_0.uv);
         let mirroredUv = vec2f(abs(fract(aspectUv.x * 1.2f) - 0.5f), abs(fract(aspectUv.y * 1.2f) - 0.5f)) * 2f - 1f;
         aspectUv = mirroredUv;
         let originalUv = aspectUv;
@@ -311,8 +311,8 @@ describe('disco example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn mainFragment5(input: mainFragment5_Input) -> @location(0) vec4f {
-        let originalUv = aspectCorrected(input.uv);
+      @fragment fn mainFragment5(_arg_0: mainFragment5_Input) -> @location(0) vec4f {
+        let originalUv = aspectCorrected(_arg_0.uv);
         var aspectUv = originalUv;
         var accumulatedColor = vec3f();
         for (var iteration = 0; iteration < 3i; iteration++) {
@@ -379,8 +379,8 @@ describe('disco example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn mainFragment6(input: mainFragment6_Input) -> @location(0) vec4f {
-        var aspectUv = aspectCorrected(input.uv);
+      @fragment fn mainFragment6(_arg_0: mainFragment6_Input) -> @location(0) vec4f {
+        var aspectUv = aspectCorrected(_arg_0.uv);
         let originalUv = aspectUv;
         var accumulatedColor = vec3f();
         let time_1 = time;
@@ -447,8 +447,8 @@ describe('disco example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn mainFragment7(input: mainFragment7_Input) -> @location(0) vec4f {
-        var aspectUv = aspectCorrected(input.uv);
+      @fragment fn mainFragment7(_arg_0: mainFragment7_Input) -> @location(0) vec4f {
+        var aspectUv = aspectCorrected(_arg_0.uv);
         aspectUv = vec2f(abs(fract(aspectUv.x * 1.5f) - 0.5f), abs(fract(aspectUv.y * 1.5f) - 0.5f)) * 2f;
         let originalUv = aspectUv;
         var accumulatedColor = vec3f();

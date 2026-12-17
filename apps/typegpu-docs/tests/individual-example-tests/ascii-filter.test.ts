@@ -59,8 +59,8 @@ describe('ascii filter example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
-        let uv2 = uvTransformBuffer * (input.uv - 0.5f) + 0.5f;
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+        let uv2 = uvTransformBuffer * (_arg_0.uv - 0.5f) + 0.5f;
         let textureSize = vec2f(textureDimensions(externalTexture));
         let pix = uv2 * textureSize;
         let cellSize = f32(glyphSize);

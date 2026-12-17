@@ -28,8 +28,8 @@ describe('point light shadow example', () => {
         @location(0) worldPos: vec3f,
       }
 
-      @fragment fn fragmentDepth(input: fragmentDepth_Input) -> @builtin(frag_depth) f32 {
-        let dist = length(input.worldPos - lightPosition);
+      @fragment fn fragmentDepth(_arg_0: fragmentDepth_Input) -> @builtin(frag_depth) f32 {
+        let dist = length(_arg_0.worldPos - lightPosition);
         return dist / 100f;
       }
 
@@ -70,14 +70,14 @@ describe('point light shadow example', () => {
         @location(2) normal: vec3f,
       }
 
-      @fragment fn fragmentMain(input: fragmentMain_Input) -> @location(0) vec4f {
+      @fragment fn fragmentMain(_arg_0: fragmentMain_Input) -> @location(0) vec4f {
         let lightPos = &lightPosition;
-        let toLight = *lightPos - input.worldPos;
+        let toLight = *lightPos - _arg_0.worldPos;
         let dist = length(toLight);
         let lightDir = toLight / dist;
-        let ndotl = max(dot(input.normal, lightDir), 0f);
+        let ndotl = max(dot(_arg_0.normal, lightDir), 0f);
         let normalBiasWorld = shadowParams.normalBiasBase + shadowParams.normalBiasSlope * (1f - ndotl);
-        let biasedPos = input.worldPos + input.normal * normalBiasWorld;
+        let biasedPos = _arg_0.worldPos + _arg_0.normal * normalBiasWorld;
         let toLightBiased = biasedPos - *lightPos;
         let distBiased = length(toLightBiased);
         let dir = toLightBiased / distBiased * vec3f(-1, 1, 1);
@@ -93,7 +93,7 @@ describe('point light shadow example', () => {
           let sampleDir = dir + right * o.x + realUp * o.y;
           visibilityAcc += textureSampleCompare(shadowDepthCube, shadowSampler, sampleDir, depthRef);
         }
-        let rawNdotl = dot(input.normal, lightDir);
+        let rawNdotl = dot(_arg_0.normal, lightDir);
         let visibility = select(visibilityAcc / f32(PCF_SAMPLES), 0f, rawNdotl < 0f);
         let baseColor = vec3f(1, 0.5, 0.3100000023841858);
         let color = baseColor * (ndotl * visibility + 0.1f);

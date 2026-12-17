@@ -108,7 +108,7 @@ describe('ray-marching example', () => {
       fn getNormal(p: vec3f) -> vec3f {
         let dist = getSceneDist(p).dist;
         const e = 0.01;
-        let n = vec3f(getSceneDist(p + vec3f(f32(e), 0f, 0f)).dist - dist, getSceneDist(p + vec3f(0f, f32(e), 0f)).dist - dist, getSceneDist(p + vec3f(0f, 0f, f32(e))).dist - dist);
+        let n = vec3f(getSceneDist(p + vec3f(e, 0f, 0f)).dist - dist, getSceneDist(p + vec3f(0f, e, 0f)).dist - dist, getSceneDist(p + vec3f(0f, 0f, e)).dist - dist);
         return normalize(n);
       }
 

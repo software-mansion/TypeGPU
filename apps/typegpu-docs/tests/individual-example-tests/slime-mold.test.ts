@@ -91,7 +91,7 @@ describe('slime mold example', () => {
 
       @group(0) @binding(1) var<storage, read_write> agentsData: array<Agent, 200000>;
 
-      fn wrappedCallback(x: u32, item: u32, item_1: u32) {
+      fn wrappedCallback(x: u32, _arg_1: u32, _arg_2: u32) {
         randSeed(f32(x) / 2e+5f + 0.1f);
         let pos = randInUnitCircle() * 502f + vec2f(512);
         let angle = atan2(512f - pos.y, 512f - pos.x);
@@ -113,8 +113,8 @@ describe('slime mold example', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragmentShader(input: fragmentShader_Input) -> @location(0) vec4f {
-        return textureSample(state, filteringSampler, input.uv);
+      @fragment fn fragmentShader(_arg_0: fragmentShader_Input) -> @location(0) vec4f {
+        return textureSample(state, filteringSampler, _arg_0.uv);
       }
 
       struct fullScreenTriangle_Output {

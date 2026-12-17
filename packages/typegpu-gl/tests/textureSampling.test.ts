@@ -62,8 +62,8 @@ describe('bind group layouts', () => {
       };
 
       void main() {
-        FragmentIn input_1 = FragmentIn(vary_uv);
-        vec4 color = texture(uTexture, flipYConditionally(input_1.uv, uTexture_flipY));
+        FragmentIn _arg_0 = FragmentIn(vary_uv);
+        vec4 color = texture(uTexture, flipYConditionally(_arg_0.uv, uTexture_flipY));
         _fragColor = color * params.tint;
       }"
     `);
@@ -87,8 +87,8 @@ describe('bind group layouts', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
-        let color = textureSample(uTexture, uSampler, input.uv);
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+        let color = textureSample(uTexture, uSampler, _arg_0.uv);
         return color * params.tint;
       }
 
@@ -157,8 +157,8 @@ describe('fixed resources', () => {
       };
 
       void main() {
-        FragmentIn input_1 = FragmentIn(vary_uv);
-        _fragColor = texture(view, flipYConditionally(input_1.uv, view_flipY));
+        FragmentIn _arg_0 = FragmentIn(vary_uv);
+        _fragColor = texture(view, flipYConditionally(_arg_0.uv, view_flipY));
       }"
     `);
   });
@@ -175,8 +175,8 @@ describe('fixed resources', () => {
         @location(0) uv: vec2f,
       }
 
-      @fragment fn fragment(input: FragmentIn) -> @location(0) vec4f {
-        return textureSample(view, fixedSampler, input.uv);
+      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
+        return textureSample(view, fixedSampler, _arg_0.uv);
       }
 
       struct VertexOut {

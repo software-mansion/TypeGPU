@@ -103,13 +103,13 @@ describe('simple shadow example', () => {
         @location(1) worldPos: vec3f,
       }
 
-      @fragment fn mainFrag(input: mainFrag_Input) -> @location(0) vec4f {
+      @fragment fn mainFrag(_arg_0: mainFrag_Input) -> @location(0) vec4f {
         let instanceInfo_1 = &instanceInfo;
-        let N = normalize(input.normal.xyz);
+        let N = normalize(_arg_0.normal.xyz);
         let L = normalize(-light.direction);
-        let V = normalize(cameraUniform.position - input.worldPos);
+        let V = normalize(cameraUniform.position - _arg_0.worldPos);
         let R = reflect(-L, N);
-        let lp4 = lightSpaceUniform.viewProj * vec4f(input.worldPos, 1f);
+        let lp4 = lightSpaceUniform.viewProj * vec4f(_arg_0.worldPos, 1f);
         let ndc = lp4.xyz / lp4.w;
         var uv = ndc.xy * 0.5f + 0.5f;
         uv = vec2f(uv.x, 1f - uv.y);
