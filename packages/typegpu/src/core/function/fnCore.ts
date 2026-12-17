@@ -40,26 +40,33 @@ export type FnExternals = {
   out?: ExternalMap;
 };
 
+/** What a function is generated for: the parameter types, the return type, entry inputs */
+export interface FnCoreSignature {
+  /**
+   * Parameter types as nodes. Given for shell-less functions (the types at the call site, with
+   * `voidType` for an omitted argument). Otherwise derived from `argSchemas`.
+   */
+  readonly argTypes?: readonly ir.TypeNode[] | undefined;
+  /**
+   * The shell's parameter schemas. They can be AutoStructs if they're determined based on usage
+   * (like in auto-entry functions).
+   */
+  readonly argSchemas?: readonly BaseData[] | undefined;
+  /**
+   * The return type of the function. If undefined, the type is inferred from the
+   * implementation (shell-less functions).
+   */
+  readonly returnType: BaseData | undefined;
+  /**
+   * For entry functions: positional args and optional data struct.
+   * When provided, takes precedence over the parameter types.
+   */
+  readonly entryInput?: SeparatedEntryArgs | undefined;
+}
+
 export interface FnCore {
   setExternals: (key: keyof FnExternals, newExternal: ExternalMap) => void;
-  resolve(
-    ctx: ResolutionCtx,
-    /**
-     * The argument types can be AutoStruct if they're determined based on usage
-     * (like in auto-entry functions).
-     */
-    argTypes: BaseData[],
-    /**
-     * The return type of the function. If undefined, the type should be inferred
-     * from the implementation (relevant for shellless functions).
-     */
-    returnType: BaseData | undefined,
-    /**
-     * For entry functions: positional args and optional data struct.
-     * When provided, takes precedence over `argTypes` for WGSL header generation.
-     */
-    entryInput?: SeparatedEntryArgs,
-  ): ir.FnDecl | ir.RawDecl;
+  resolve(ctx: ResolutionCtx, signature: FnCoreSignature): ir.FnDecl | ir.RawDecl;
 }
 
 export function createFnCore(
@@ -94,12 +101,8 @@ export function createFnCore(
       }
     },
 
-    resolve(
-      ctx: ResolutionCtx,
-      argTypes: BaseData[],
-      returnType: BaseData | undefined,
-      entryInput?: SeparatedEntryArgs,
-    ): ir.FnDecl | ir.RawDecl {
+    resolve(ctx: ResolutionCtx, signature: FnCoreSignature): ir.FnDecl | ir.RawDecl {
+      const { argSchemas, returnType, entryInput } = signature;
       if (typeof implementation === 'string') {
         return rawFunction(ctx, implementation);
       }
@@ -135,8 +138,8 @@ export function createFnCore(
         functionType,
         name: getName(this),
         workgroupSize,
-        argTypes: argTypes.map((schema) => ctx.resolveType(schema)),
-        argSchemas: argTypes,
+        argTypes: signature.argTypes ?? (argSchemas ?? []).map((schema) => ctx.resolveType(schema)),
+        argSchemas,
         params: ast.params,
         returnType,
         body,
