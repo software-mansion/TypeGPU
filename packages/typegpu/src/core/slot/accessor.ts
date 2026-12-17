@@ -3,12 +3,18 @@ import { schemaCallWrapper } from '../../data/schemaCallWrapper.ts';
 import { originOf } from '../../tgsl/gen/facts.ts';
 import { callShellless } from '../../tgsl/gen/functions.ts';
 import { initializer } from '../../tgsl/gen/resources.ts';
-import { isBox } from '../../tgsl/gen/value.ts';
+import { box, isBox, type Value } from '../../tgsl/gen/value.ts';
 import { typeName } from '../../tgsl/gen/typeName.ts';
 import { isAbstract, matchesAccessor } from '../../wgsir/typing.ts';
-import { literalKind, type ExprNode } from '../../wgsir/index.ts';
+import { literalKind } from '../../wgsir/index.ts';
 import { arrayOf } from '../../data/array.ts';
-import { type AnyWgslData, type BaseData, isWgslArray } from '../../data/wgslTypes.ts';
+import {
+  type AnyWgslData,
+  type BaseData,
+  isWgslArray,
+  isVecInstance,
+  isMatInstance,
+} from '../../data/wgslTypes.ts';
 import { getResolutionCtx } from '../../execMode.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
@@ -101,17 +107,17 @@ function concretizeSchema(accessorSchema: BaseData, value: unknown): BaseData {
  */
 const mutableOrigins = new Set(['mutable', 'workgroup', 'private', 'handle']);
 
-function accessorNode(ctx: ResolutionCtx, accessor: AccessorBase<BaseData, unknown>): ExprNode {
-  const value = providedNode(ctx, accessor);
+function accessorValue(ctx: ResolutionCtx, accessor: AccessorBase<BaseData, unknown>): Value {
+  const value = providedValue(ctx, accessor);
   const mutable = accessor.resourceType === 'mutable-accessor';
   const description = `${mutable ? 'mutable accessor' : 'accessor'} '${getName(accessor) ?? '<unnamed>'}'`;
-  const origin = originOf(ctx.fn, value);
+  const origin = isBox(value) ? 'constant' : originOf(ctx.fn, value);
   if (mutable && !mutableOrigins.has(origin)) {
     throw new Error(
       `Values provided to ${description} must be mutable (e.g. mutable buffers, private or workgroup variables), got a value with origin '${origin}'. Use tgpu.accessor for read-only access.`,
     );
   }
-  if (!matchesAccessor(ctx.resolveType(accessor.schema), value[1])) {
+  if (!isBox(value) && !matchesAccessor(ctx.resolveType(accessor.schema), value[1])) {
     throw new Error(
       `Value of type '${typeName(value[1])}' does not match the schema of ${description}: '${String(accessor.schema)}'.`,
     );
@@ -119,7 +125,7 @@ function accessorNode(ctx: ResolutionCtx, accessor: AccessorBase<BaseData, unkno
   return value;
 }
 
-function providedNode(ctx: ResolutionCtx, accessor: AccessorBase<BaseData, unknown>): ExprNode {
+function providedValue(ctx: ResolutionCtx, accessor: AccessorBase<BaseData, unknown>): Value {
   let value: unknown = getGpuValueRecursively(ctx.unwrap(accessor.slot));
   while (typeof value === 'function' && !isGPUCallable(value)) {
     const call = callShellless(ctx.gen, value as () => unknown, []);
@@ -144,7 +150,10 @@ function providedNode(ctx: ResolutionCtx, accessor: AccessorBase<BaseData, unkno
   ctx.pushMode(new NormalState());
   try {
     const schema = concretizeSchema(accessor.schema, value);
-    return initializer(ctx, ctx.resolveType(schema), schemaCallWrapper(schema, value));
+    const known = schemaCallWrapper(schema, value);
+    // Keep typed components available to subsequent property access and folding.
+    if (isVecInstance(known) || isMatInstance(known)) return box(known);
+    return initializer(ctx, ctx.resolveType(schema), known);
   } finally {
     ctx.popMode('normal');
   }
@@ -174,7 +183,8 @@ abstract class AccessorBase<
         return `${this.resourceType}:${getName(this) ?? '<unnamed>'}`;
       },
       resolve(ctx) {
-        return accessorNode(ctx, this);
+        const value = accessorValue(ctx, this);
+        return isBox(value) ? initializer(ctx, ctx.resolveType(this.schema), value.value) : value;
       },
     });
   }
@@ -236,7 +246,7 @@ export class TgpuAccessorImpl<T extends BaseData>
     makeDereferenceable(TgpuAccessorImpl.prototype, {
       codegenMode: {
         getBaseSnippet() {
-          return accessorNode(getResolutionCtx() as ResolutionCtx, this);
+          return accessorValue(getResolutionCtx() as ResolutionCtx, this);
         },
       },
       normalMode: {
@@ -271,7 +281,7 @@ export class TgpuMutableAccessorImpl<T extends BaseData>
     makeDereferenceable(TgpuMutableAccessorImpl.prototype, {
       codegenMode: {
         getBaseSnippet() {
-          return accessorNode(getResolutionCtx() as ResolutionCtx, this);
+          return accessorValue(getResolutionCtx() as ResolutionCtx, this);
         },
       },
       normalMode: {
