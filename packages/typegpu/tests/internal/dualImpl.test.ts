@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { dualImpl, MissingCpuImplError } from '../../src/core/function/dualImpl.ts';
 import { getName } from '../../src/shared/meta.ts';
-import { tgpu, d } from '../../src/index.js';
+import { voidType } from '../../src/wgsir/index.ts';
+import { unaryIdentitySignature } from '../../src/std/signatures.ts';
+import { tgpu } from '../../src/index.js';
 
 describe('dualImpl', () => {
   it('names functions created by dualImpl', () => {
     const dual = dualImpl({
       normalImpl: () => {},
-      signature: () => ({ argTypes: [], returnType: d.Void }),
-      codegenImpl: () => 'code',
+      signature: () => ({ argTypes: [], returnType: voidType }),
+      codegenImpl: 'workgroupBarrier',
       name: 'myDualImpl',
       sideEffects: false,
     });
@@ -18,8 +20,8 @@ describe('dualImpl', () => {
   it('inlines results when possible', () => {
     const dual = dualImpl({
       normalImpl: (a: number) => a + 3,
-      signature: (snippet) => ({ argTypes: [snippet], returnType: snippet }),
-      codegenImpl: (_ctx, [snippet]) => `(${snippet.value} + 3)`,
+      signature: unaryIdentitySignature,
+      codegenImpl: 'fallback',
       name: 'myDualImpl',
       sideEffects: false,
     });
@@ -38,8 +40,8 @@ describe('dualImpl', () => {
   it('throws on missing cpuImpl in cpu mode', () => {
     const dual = dualImpl<(a: number) => number>({
       normalImpl: 'Not implemented yet.',
-      signature: (snippet) => ({ argTypes: [snippet], returnType: snippet }),
-      codegenImpl: (_ctx, [snippet]) => `fallback(${snippet.value})`,
+      signature: unaryIdentitySignature,
+      codegenImpl: 'fallback',
       name: 'myDualImpl',
       sideEffects: false,
     });
@@ -56,8 +58,8 @@ describe('dualImpl', () => {
 
     const dual = dualImpl<typeof f>({
       normalImpl: 'Not implemented yet.',
-      signature: (snippet) => ({ argTypes: [snippet], returnType: snippet }),
-      codegenImpl: (_ctx, [snippet]) => `fallback(${snippet.value})`,
+      signature: unaryIdentitySignature,
+      codegenImpl: 'fallback',
       name: 'myDualImpl',
       sideEffects: false,
     });
@@ -78,8 +80,8 @@ describe('dualImpl', () => {
       normalImpl: (a: number) => {
         throw new MissingCpuImplError('Not implemented yet.');
       },
-      signature: (snippet) => ({ argTypes: [snippet], returnType: snippet }),
-      codegenImpl: (_ctx, [snippet]) => `fallback(${snippet.value})`,
+      signature: unaryIdentitySignature,
+      codegenImpl: 'fallback',
       name: 'myDualImpl',
       sideEffects: false,
     });
@@ -101,8 +103,8 @@ describe('dualImpl', () => {
         if (a === 0) throw new Error('Division by zero');
         return 1 / a;
       },
-      signature: (snippet) => ({ argTypes: [snippet], returnType: snippet }),
-      codegenImpl: (_ctx, [snippet]) => `(1 / ${snippet.value})`,
+      signature: unaryIdentitySignature,
+      codegenImpl: 'fallback',
       name: 'myDualImpl',
       sideEffects: false,
     });

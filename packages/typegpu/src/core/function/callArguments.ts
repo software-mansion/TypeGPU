@@ -4,7 +4,7 @@ import { WgslTypeError } from '../../errors.ts';
 import { $comptimeValueOf } from '../../shared/symbols.ts';
 import { NormalState, type ResolutionCtx, type WithComptimeValue } from '../../types.ts';
 import { effectfulBuiltins, IMPLICIT_PTR } from '../../tgsl/gen/facts.ts';
-import { isBox, notPorted, type Value } from '../../tgsl/gen/value.ts';
+import { isBox, type Value } from '../../tgsl/gen/value.ts';
 import type { AnyFn } from './fnTypes.ts';
 
 /** Builds the node of a call from arguments already converted to the overload's types. */
@@ -184,22 +184,4 @@ function castLiteral(value: number | bigint, to: ir.TypeNode): number {
 
 function describeType(t: ir.TypeNode): string {
   return typeof t === 'number' ? `#${t}` : `[${t[0]}, ...]`;
-}
-
-// Entry points of the string generator that `createCallableSchema.ts` and std still import.
-// They stay so that the package links; the `std` package replaces their callers with `callTyped`.
-
-/** @deprecated Replaced by `callTyped`. */
-export function argumentTypes(_args: unknown): never {
-  return notPorted('std', 'argumentTypes (use callTyped)');
-}
-
-/** @deprecated Replaced by `callTyped`. */
-export function convertArguments(..._args: unknown[]): never {
-  return notPorted('std', 'convertArguments (use callTyped)');
-}
-
-/** @deprecated Replaced by `callTyped`. */
-export function tryFold(..._args: unknown[]): never {
-  return notPorted('std', 'tryFold (use callTyped)');
 }

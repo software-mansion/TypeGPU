@@ -142,5 +142,9 @@ export function expressionStatement(
     // A JavaScript value evaluated for nothing, e.g. a comptime call returning `undefined`
     return;
   }
+  if (value[0] === ir.builtinCallKind && value[2] === 'discard') {
+    out.push(ir.discardStmt);
+    return;
+  }
   out.push([ir.exprStmtKind, value]);
 }

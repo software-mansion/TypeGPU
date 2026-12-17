@@ -1,14 +1,11 @@
-import type { ResolutionCtx } from '../../types.ts';
-import { snip } from '../../data/snippet.ts';
-import { Void } from '../../data/wgslTypes.ts';
+import { getResolutionCtx } from '../../execMode.ts';
+import { undefinedBox } from '../../tgsl/gen/value.ts';
+import { rawTemplate } from '../../tgsl/gen/raw.ts';
+import { explicitRootProbe } from '../resolve/effects.ts';
+import type { Void } from '../../data/wgslTypes.ts';
 import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
-import { rawDeclaration, rawSource } from '../resolve/rawSource.ts';
-import {
-  type ExternalMap,
-  resolveRaw,
-  declarationNames,
-  reserveRaw,
-} from '../resolve/externals.ts';
+import { rawDeclaration } from '../resolve/rawSource.ts';
+import type { ExternalMap } from '../resolve/externals.ts';
 import type { InferGPU } from '../../data/index.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
 import { makeResolvable } from '../../tgsl/makeResolvable.ts';
@@ -51,22 +48,7 @@ export class TgpuDeclareImpl implements TgpuDeclare {
     this.#declaration = declaration;
   }
 
-  readonly #sources = new WeakMap<ResolutionCtx, ReturnType<typeof rawSource>>();
-
-  [rawDeclaration](ctx: ResolutionCtx) {
-    let source = this.#sources.get(ctx);
-    if (!source) {
-      source = rawSource(
-        this.#declaration,
-        this.#externals ?? {},
-        undefined,
-        ctx.gen.languageKey === 'glsl' ? 'glsl' : 'wgsl',
-      );
-      this.#sources.set(ctx, source);
-      reserveRaw(ctx, source);
-    }
-    return source;
-  }
+  readonly [rawDeclaration] = true;
 
   // prototype properties
   declare [$internal]: true;
@@ -82,23 +64,16 @@ export class TgpuDeclareImpl implements TgpuDeclare {
           return `declare: ${this.#declaration}`;
         },
         resolve(ctx) {
-          const raw = this[rawDeclaration](ctx);
-          const { directives, body, declared } = resolveRaw(ctx, raw);
-          ctx.addDeclaration(body, undefined, directives, raw.declared);
-          const result = snip('', Void, /* origin */ 'constant');
-          declarationNames.set(result, declared);
-          return result;
+          const node = rawTemplate(ctx, this.#declaration, this.#externals ?? {});
+          ctx.report(explicitRootProbe, node);
+          return node;
         },
       }),
       {
         codegenMode: {
-          getBaseSnippet(trackingProxy) {
-            return snip(
-              trackingProxy,
-              Void,
-              /* origin */ 'constant',
-              /* possibleSideEffects */ false,
-            );
+          getBaseSnippet() {
+            getResolutionCtx()?.resolve(this);
+            return undefinedBox;
           },
         },
         normalMode: { get() {} },

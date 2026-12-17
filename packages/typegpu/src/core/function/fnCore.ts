@@ -4,21 +4,12 @@ import { AutoStruct } from '../../data/autoStruct.ts';
 import { rawFunction } from '../../tgsl/gen/raw.ts';
 import { notPorted } from '../../tgsl/gen/value.ts';
 import { stripSourceMap, type Block, type SourceMap } from 'tinyest';
-import { getAttributesString } from '../../data/attributes.ts';
 import { undecorate } from '../../data/dataTypes.ts';
-import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
-import { type BaseData, isWgslData, isWgslStruct, Void } from '../../data/wgslTypes.ts';
-import { validateIdentifier } from '../../nameUtils.ts';
+import type { BaseData } from '../../data/wgslTypes.ts';
 import { getFunctionMetadata, getName } from '../../shared/meta.ts';
 import { $getNameForward } from '../../shared/symbols.ts';
 import type { ResolutionCtx, ShaderStage } from '../../types.ts';
-import {
-  type ExternalMap,
-  prepareRaw,
-  resolveRaw,
-  mergeFunctionExternals,
-} from '../resolve/externals.ts';
-import { ResolvableString } from '../resolve/resolvableString.ts';
+import { type ExternalMap, mergeFunctionExternals } from '../resolve/externals.ts';
 import type { Implementation, SeparatedEntryArgs } from './fnTypes.ts';
 
 export type FnExternals = {
@@ -105,7 +96,15 @@ export function createFnCore(
     resolve(ctx: ResolutionCtx, signature: FnCoreSignature): ir.FnDecl | ir.RawDecl {
       const { argSchemas, returnType, entryInput } = signature;
       if (typeof implementation === 'string') {
-        return rawFunction(ctx, implementation);
+        return rawFunction(ctx, implementation, {
+          name: getName(this),
+          functionType,
+          workgroupSize,
+          argTypes: argSchemas ?? [],
+          returnType,
+          entryInput,
+          externalMap: mergeFunctionExternals(externals),
+        });
       }
 
       const pluginData = getFunctionMetadata(implementation);

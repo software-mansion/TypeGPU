@@ -1,7 +1,7 @@
 import * as ir from '../index.ts';
 import { fail, tokensOf, type Token } from './tokens.ts';
 import { builtinResult } from '../builtinTypes.ts';
-import { matOf, vecOf } from '../typeNodes.ts';
+import { simple, composite, textures } from '../typeNames.ts';
 import * as types from '../typing.ts';
 import { bannedTokens } from '../../nameUtils.ts';
 
@@ -14,36 +14,6 @@ interface Global {
   decl?: ir.RootNode;
   parsing?: boolean;
 }
-
-const simple: Record<string, ir.TypeNode> = {
-  bool: ir.bool,
-  f32: ir.f32,
-  f16: ir.f16,
-  u32: ir.u32,
-  i32: ir.i32,
-  sampler: ir.sampler,
-  sampler_comparison: ir.samplerComparison,
-  texture_depth_2d: ir.textureDepth2d,
-  texture_depth_2d_array: ir.textureDepth2dArray,
-  texture_depth_cube: ir.textureDepthCube,
-  texture_depth_cube_array: ir.textureDepthCubeArray,
-  texture_depth_multisampled_2d: ir.textureDepthMultisampled2d,
-  texture_external: ir.textureExternal,
-};
-
-const textures: Record<string, number> = {
-  texture_1d: ir.texture1dKind,
-  texture_2d: ir.texture2dKind,
-  texture_2d_array: ir.texture2dArrayKind,
-  texture_3d: ir.texture3dKind,
-  texture_cube: ir.textureCubeKind,
-  texture_cube_array: ir.textureCubeArrayKind,
-  texture_multisampled_2d: ir.textureMultisampled2dKind,
-  texture_storage_1d: ir.textureStorage1dKind,
-  texture_storage_2d: ir.textureStorage2dKind,
-  texture_storage_2d_array: ir.textureStorage2dArrayKind,
-  texture_storage_3d: ir.textureStorage3dKind,
-};
 
 const attributes: Record<string, number> = {
   id: ir.idKind,
@@ -60,17 +30,6 @@ const attributes: Record<string, number> = {
   fragment: ir.fragment,
   compute: ir.compute,
 };
-
-function composite(name: string, basis: ir.TypeNode): ir.TypeNode | undefined {
-  const match = /^(?:vec([234])([fiuh]?)|mat([234])x([234])([fh]?))$/.exec(name);
-  if (!match) return;
-  const suffix = match[2] ?? match[5];
-  const component = suffix === 'h' ? ir.f16 : suffix ? simple[suffix + '32'] : basis;
-  if (component === undefined || !types.isScalar(component)) return;
-  if (match[1]) return vecOf(Number(match[1]) as 2 | 3 | 4, component);
-  if (component === ir.f32 || component === ir.f16 || component === ir.abstractFloat)
-    return matOf(Number(match[3]) as 2 | 3 | 4, Number(match[4]) as 2 | 3 | 4, component);
-}
 
 function value(expr: ir.ExprNode): ir.AttributeValue {
   return expr[0] === ir.literalKind &&
@@ -201,7 +160,9 @@ export class Parser {
     while (this.text) {
       if (this.take(';')) continue;
       const start = this.pos;
-      while (this.take('@')) {
+      while (true) {
+        if (this.takeAttributeHole() !== undefined) continue;
+        if (!this.take('@')) break;
         this.word();
         if (this.text === '(') this.skip('(', ')');
       }
@@ -392,9 +353,20 @@ export class Parser {
     return [ir.diagnosticKind, severity as ir.DiagnosticSeverity, rule];
   }
 
+  takeAttributeHole(): ir.AttributeNode | undefined {
+    const node = this.token.node;
+    if (node !== undefined && ir.isAttribute(node) && this.take('<hole>')) return node;
+  }
+
   attrs(): ir.AttributeNode[] {
     const result: ir.AttributeNode[] = [];
-    while (this.take('@')) {
+    while (true) {
+      const hole = this.takeAttributeHole();
+      if (hole !== undefined) {
+        result.push(hole);
+        continue;
+      }
+      if (!this.take('@')) break;
       const name = this.word();
       const kind = Object.hasOwn(attributes, name) ? attributes[name] : undefined;
       if (name === 'diagnostic') {

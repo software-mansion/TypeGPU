@@ -1,6 +1,5 @@
 import * as wgsir from '../wgsir/index.ts';
 import { $internal } from '../shared/symbols.ts';
-import { type Origin, type OriginToPtrParams, originToPtrParams } from './snippet.ts';
 import type { WgslBuffer } from './buffer.ts';
 import type { Access, AddressSpace, BaseData, Ptr, StorableData } from './wgslTypes.ts';
 import { defineLazyWgsirNode } from './wgsirNode.ts';
@@ -72,14 +71,44 @@ export function INTERNAL_createPtr<
   return ptr;
 }
 
-export function createPtrFromOrigin(origin: Origin, innerDataType: StorableData): Ptr | undefined {
-  const ptrParams = originToPtrParams[origin as keyof OriginToPtrParams];
+/** Where a value of each origin lives, for the origins whose values can have their address taken */
+const originToPtrParams: Record<string, { space: AddressSpace; access: Access } | undefined> = {
+  uniform: { space: 'uniform', access: 'read' },
+  immediate: { space: 'immediate', access: 'read' },
+  readonly: { space: 'storage', access: 'read' },
+  mutable: { space: 'storage', access: 'read-write' },
+  workgroup: { space: 'workgroup', access: 'read-write' },
+  private: { space: 'private', access: 'read-write' },
+  function: { space: 'function', access: 'read-write' },
+  'local-def': { space: 'function', access: 'read-write' },
+};
 
+export function createPtrFromOrigin(origin: string, innerDataType: StorableData): Ptr | undefined {
+  const ptrParams = originToPtrParams[origin];
   if (ptrParams) {
     return INTERNAL_createPtr(ptrParams.space, innerDataType, ptrParams.access);
   }
-
   return undefined;
+}
+
+/**
+ * The type of `&value` for a value of type `inner` whose origin is `origin` (see `originOf` in
+ * `tgsl/gen/facts.ts`), or `undefined` when values of that origin have no address.
+ */
+export function pointerTypeFromOrigin(
+  origin: string,
+  inner: wgsir.TypeNode,
+): wgsir.PtrTypeNode | undefined {
+  const ptrParams = originToPtrParams[origin];
+  if (!ptrParams) {
+    return undefined;
+  }
+  return [
+    wgsir.ptrKind,
+    ptrParams.space as wgsir.AddressSpace,
+    inner,
+    (ptrParams.access === 'read-write' ? 'read_write' : ptrParams.access) as wgsir.AccessMode,
+  ];
 }
 
 export function implicitFrom(ptr: Ptr): Ptr {
