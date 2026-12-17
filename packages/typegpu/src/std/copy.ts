@@ -22,6 +22,7 @@ export function cpuCopy<T>(e: T): T {
 
 export const copy = dualImpl({
   name: 'copy',
+  arity: 1,
   signature: unaryIdentitySignature,
   normalImpl: cpuCopy,
   codegenImpl: lowerCopy,
