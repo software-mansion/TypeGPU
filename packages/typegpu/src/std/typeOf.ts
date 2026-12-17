@@ -2,6 +2,7 @@ import type { AnyData } from '../data/dataTypes.ts';
 import { isMatInstance, isVecInstance, WORKAROUND_getSchema } from '../data/wgslTypes.ts';
 import { box, isBox, undefinedBox, type Value } from '../tgsl/gen/value.ts';
 import * as ir from '../wgsir/index.ts';
+import { publicSchema } from './reflection.ts';
 import { AtomicCompareExchangeResults } from './atomic.ts';
 import { FrexpResults, ModfResult } from './numeric.ts';
 import { setName } from '../shared/meta.ts';
@@ -66,8 +67,9 @@ export const typeOf = ((): TypeOf => {
         if (result) return box(result);
       }
     }
-    // Through the generator: reflection reaches every vector and matrix schema
-    return box(ctx.gen.publicSchema(ctx, type));
+    // Directly, not through the generator: reflection reaches every vector and matrix schema, and
+    // std.typeOf works only in shaders, so a bundle with it always resolves (and has the generator)
+    return box(publicSchema(ctx, type));
   };
   // Mark as internal
   Object.defineProperty(impl, $internal, { value: true });

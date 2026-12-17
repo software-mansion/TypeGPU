@@ -20,7 +20,6 @@ import { constructFrom } from './construct.ts';
 import { callTyped } from '../../core/function/callArguments.ts';
 import { signatureFamilies } from '../../core/function/signatureFamilies.ts';
 import { callComptime, callSchema } from './schemaCalls.ts';
-import { publicSchema } from '../../std/reflection.ts';
 
 /**
  * The walk from a tinyest body to IR (decision 1): one typed walk that returns nodes. It never
@@ -61,7 +60,6 @@ export class Generator {
   readonly callSchema = callSchema;
   readonly callComptime = callComptime;
   readonly constructFrom = constructFrom;
-  readonly publicSchema = publicSchema;
 
   constructor(ctx: ResolutionCtx) {
     this.ctx = ctx;
