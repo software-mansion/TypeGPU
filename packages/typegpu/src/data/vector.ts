@@ -312,7 +312,6 @@ function makeVecSchema<TValue, S extends number | boolean>(
     schema: () => schema,
     argTypes: (...args) => args.map((arg) => (isVec(arg) ? arg : primitive)),
     normalImpl: cpuConstruct,
-    codegenImpl: (ctx, args) => ctx.gen.typeInstantiation(schema, args),
   });
 
   const schema: BaseData & VecSchemaBase<TValue> & ((...args: (S | AnyVecInstance)[]) => TValue) =

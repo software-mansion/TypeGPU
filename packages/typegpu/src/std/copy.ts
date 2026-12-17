@@ -1,5 +1,6 @@
+import { unaryIdentitySignature } from './signatures.ts';
+import { lowerCopy } from '../tgsl/stdLowering.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
-import { stitch } from '../core/resolve/stitch.ts';
 import { isMatInstance, isVecInstance, WORKAROUND_getSchema } from '../data/wgslTypes.ts';
 
 export function cpuCopy<T>(e: T): T {
@@ -21,15 +22,8 @@ export function cpuCopy<T>(e: T): T {
 
 export const copy = dualImpl({
   name: 'copy',
-  signature: (arg) => {
-    return {
-      argTypes: [arg],
-      returnType: arg,
-    };
-  },
+  signature: unaryIdentitySignature,
   normalImpl: cpuCopy,
-  codegenImpl(_ctx, [a]) {
-    return stitch`${a}`;
-  },
+  codegenImpl: lowerCopy,
   sideEffects: false,
 });

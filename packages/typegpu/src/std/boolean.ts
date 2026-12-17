@@ -1,7 +1,7 @@
-import { dualImpl } from '../core/function/dualImpl.ts';
-import { stitch } from '../core/resolve/stitch.ts';
+import { infix, lowerAllEq, lowerIsCloseTo, lowerSelect, prefix } from '../tgsl/stdLowering.ts';
+import { returns } from './signatures.ts';
+import { builtin, dualImpl } from '../core/function/dualImpl.ts';
 import { bool, f16, f32, i32, u32 } from '../data/numeric.ts';
-import { isSnippetNumeric, snip } from '../data/snippet.ts';
 import {
   vec2b,
   vec2f,
@@ -50,7 +50,6 @@ import {
 import { SignatureNotSupportedError, WgslTypeError } from '../errors.ts';
 import { unify } from '../tgsl/conversion.ts';
 import { cpuCopy } from './copy.ts';
-import { coerceToSnippet } from '../tgsl/generationHelpers.ts';
 
 function correspondingBooleanVectorSchema(dataType: BaseData) {
   if (dataType.type.includes('2')) {
@@ -61,6 +60,16 @@ function correspondingBooleanVectorSchema(dataType: BaseData) {
   }
   return vec4b;
 }
+
+function comparisonSignature(...argTypes: [BaseData, BaseData]) {
+  return { argTypes, returnType: correspondingBooleanVectorSchema(argTypes[0]) };
+}
+
+function logicalSignature(...argTypes: [BaseData, BaseData]) {
+  return { argTypes, returnType: argTypes[0] };
+}
+
+const booleanReduction = returns(bool);
 
 // comparison
 
@@ -73,9 +82,9 @@ function correspondingBooleanVectorSchema(dataType: BaseData) {
  */
 export const allEq = dualImpl({
   name: 'allEq',
-  signature: (...argTypes) => ({ argTypes, returnType: bool }),
+  signature: booleanReduction,
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuAll(cpuEq(lhs, rhs)),
-  codegenImpl: (ctx, [lhs, rhs]) => stitch`all(${ctx.gen.emitBinaryOp(lhs, '==', rhs)})`,
+  codegenImpl: lowerAllEq,
   sideEffects: false,
 });
 
@@ -96,12 +105,9 @@ const cpuEq = <T extends AnyVecInstance>(lhs: T, rhs: T) => {
  */
 export const eq = dualImpl({
   name: 'eq',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  signature: comparisonSignature,
   normalImpl: cpuEq,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '==', rhs),
+  codegenImpl: infix('=='),
   sideEffects: false,
 });
 
@@ -115,12 +121,9 @@ export const eq = dualImpl({
  */
 export const ne = dualImpl({
   name: 'ne',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  signature: comparisonSignature,
   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuNot(cpuEq(lhs, rhs)),
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '!=', rhs),
+  codegenImpl: infix('!='),
   sideEffects: false,
 });
 
@@ -140,12 +143,9 @@ const cpuLt = <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => {
  */
 export const lt = dualImpl({
   name: 'lt',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  signature: comparisonSignature,
   normalImpl: cpuLt,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '<', rhs),
+  codegenImpl: infix('<'),
   sideEffects: false,
 });
 
@@ -159,13 +159,10 @@ export const lt = dualImpl({
  */
 export const le = dualImpl({
   name: 'le',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuOr(cpuLt(lhs, rhs), cpuEq(lhs, rhs)),
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '<=', rhs),
+  codegenImpl: infix('<='),
   sideEffects: false,
 });
 
@@ -179,13 +176,10 @@ export const le = dualImpl({
  */
 export const gt = dualImpl({
   name: 'gt',
-  signature: (...argTypes) => ({
-    argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuAnd(cpuNot(cpuLt(lhs, rhs)), cpuNot(cpuEq(lhs, rhs))),
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '>', rhs),
+  codegenImpl: infix('>'),
   sideEffects: false,
 });
 
@@ -199,12 +193,9 @@ export const gt = dualImpl({
  */
 export const ge = dualImpl({
   name: 'ge',
-  signature: (...argTypes) => ({
-    argTypes: argTypes,
-    returnType: correspondingBooleanVectorSchema(argTypes[0]),
-  }),
+  signature: comparisonSignature,
   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => cpuNot(cpuLt(lhs, rhs)),
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '>=', rhs),
+  codegenImpl: infix('>='),
   sideEffects: false,
 });
 
@@ -238,7 +229,7 @@ export const not = dualImpl({
     };
   },
   normalImpl: cpuNot,
-  codegenImpl: (_ctx, [arg]) => stitch`!(${arg})`,
+  codegenImpl: prefix('!'),
   sideEffects: false,
 });
 
@@ -256,9 +247,9 @@ const cpuOr = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) => {
  */
 export const or = dualImpl({
   name: 'or',
-  signature: (...argTypes) => ({ argTypes, returnType: argTypes[0] }),
+  signature: logicalSignature,
   normalImpl: cpuOr,
-  codegenImpl: (_ctx, [lhs, rhs]) => stitch`(${lhs} | ${rhs})`,
+  codegenImpl: infix('|'),
   sideEffects: false,
 });
 
@@ -273,9 +264,9 @@ const cpuAnd = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) =>
  */
 export const and = dualImpl({
   name: 'and',
-  signature: (...argTypes) => ({ argTypes, returnType: argTypes[0] }),
+  signature: logicalSignature,
   normalImpl: cpuAnd,
-  codegenImpl: (_ctx, [lhs, rhs]) => stitch`(${lhs} & ${rhs})`,
+  codegenImpl: infix('&'),
   sideEffects: false,
 });
 
@@ -295,13 +286,7 @@ const cpuAll = (value: boolean | AnyBooleanVecInstance) => {
  * all(vec2b(false, true)) // returns false
  * all(vec3b(true, true, true)) // returns true
  */
-export const all = dualImpl({
-  name: 'all',
-  signature: (...argTypes) => ({ argTypes, returnType: bool }),
-  normalImpl: cpuAll,
-  codegenImpl: (_ctx, [value]) => stitch`all(${value})`,
-  sideEffects: false,
-});
+export const all = builtin('all', booleanReduction, cpuAll);
 
 /**
  * Returns `true` if any component of `value` is true.
@@ -309,13 +294,11 @@ export const all = dualImpl({
  * any(vec2b(false, true)) // returns true
  * any(vec3b(false, false, false)) // returns false
  */
-export const any = dualImpl({
-  name: 'any',
-  signature: (...argTypes) => ({ argTypes, returnType: bool }),
-  normalImpl: (value: AnyBooleanVecInstance) => !cpuAll(cpuNot(value)),
-  codegenImpl: (_ctx, [arg]) => stitch`any(${arg})`,
-  sideEffects: false,
-});
+export const any = builtin(
+  'any',
+  booleanReduction,
+  (value: AnyBooleanVecInstance) => !cpuAll(cpuNot(value)),
+);
 
 // other
 
@@ -330,11 +313,7 @@ export const any = dualImpl({
  */
 export const isCloseTo = dualImpl({
   name: 'isCloseTo',
-  signature: (...args) => ({
-    argTypes: args as AnyWgslData[],
-    returnType: bool,
-  }),
-  // CPU implementation
+  signature: booleanReduction,
   normalImpl: <T extends AnyFloatVecInstance | number>(
     lhs: T,
     rhs: T,
@@ -348,16 +327,7 @@ export const isCloseTo = dualImpl({
     );
     return typeof componentResult === 'boolean' ? componentResult : all(componentResult);
   },
-  // GPU implementation
-  codegenImpl: (_ctx, [lhs, rhs, precision = snip(0.01, f32, /* origin */ 'constant', false)]) => {
-    if (isSnippetNumeric(lhs) && isSnippetNumeric(rhs)) {
-      return stitch`(abs(f32(${lhs}) - f32(${rhs})) <= ${precision})`;
-    }
-    if (!isSnippetNumeric(lhs) && !isSnippetNumeric(rhs)) {
-      return stitch`all(abs(${lhs} - ${rhs}) <= ${_ctx.gen.typeInstantiation(lhs.dataType as BaseData, [coerceToSnippet(precision)])})`;
-    }
-    return 'false';
-  },
+  codegenImpl: lowerIsCloseTo,
   sideEffects: false,
 });
 
@@ -427,24 +397,6 @@ export const select = dualImpl({
     return { argTypes: [uf, ut, cond], returnType: uf };
   },
   normalImpl: cpuSelect,
-  codegenImpl: (ctx, [f, t, cond]) => {
-    const result = ctx.gen.emitCall('select', [], [f, t, cond]);
-    if (
-      !validSelectBranchTypes.includes(f.dataType as AnyWgslData) ||
-      !validSelectBranchTypes.includes(t.dataType as AnyWgslData)
-    ) {
-      throw new Error(
-        `'${result}' is invalid, std.select requires both branches to be either scalars or vectors.`,
-      );
-    }
-    if (f.dataType !== t.dataType) {
-      const fStr = ctx.resolve(f.dataType);
-      const tStr = ctx.resolve(t.dataType);
-      throw new Error(
-        `'${result}' is invalid, std.select requires both branches to be the same type, got [${fStr.value}, ${tStr.value}].`,
-      );
-    }
-    return result;
-  },
+  codegenImpl: lowerSelect(validSelectBranchTypes),
   sideEffects: false,
 });

@@ -661,3 +661,41 @@ describe('code with side-effects', () => {
     }).toEqual(true);
   });
 });
+
+describe('std builtin effects', () => {
+  test('derivatives inherit effects only from their arguments', () => {
+    const input = tgpu.privateVar(d.f32);
+    expectSideEffects(() => {
+      'use gpu';
+      return std.dpdx(input.$);
+    }).toEqual(false);
+
+    expectSideEffects(() => {
+      'use gpu';
+      return std.dpdx(impureVec());
+    }).toEqual(true);
+  });
+
+  test('an atomic read remains effectful inside a pure call', () => {
+    const counter = tgpu.workgroupVar(d.atomic(d.u32));
+    expectSideEffects(() => {
+      'use gpu';
+      return std.max(std.atomicLoad(counter.$), 1);
+    }).toEqual(true);
+  });
+
+  test('texture writes and barriers are effectful by themselves', () => {
+    const layout = tgpu.bindGroupLayout({
+      output: { storageTexture: d.textureStorage2d('rgba8unorm', 'write-only') },
+    });
+    expectSideEffects(() => {
+      'use gpu';
+      return std.textureStore(layout.$.output, d.vec2u(), d.vec4f());
+    }).toEqual(true);
+
+    expectSideEffects(() => {
+      'use gpu';
+      return std.workgroupBarrier();
+    }).toEqual(true);
+  });
+});

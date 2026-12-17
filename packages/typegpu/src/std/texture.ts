@@ -1,4 +1,3 @@
-import { stitch } from '../core/resolve/stitch.ts';
 import {
   isWgslExternalTexture,
   isWgslTexture,
@@ -6,7 +5,7 @@ import {
   type WgslStorageTexture,
   type WgslTexture,
 } from '../data/texture.ts';
-import { dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
+import { builtin, MissingCpuImplError } from '../core/function/dualImpl.ts';
 import { f32, i32, u32 } from '../data/numeric.ts';
 import { vec2u, vec3u, vec4f, vec4i, vec4u } from '../data/vector.ts';
 import {
@@ -48,10 +47,15 @@ import type {
   textureStorage3d,
 } from '../data/texture.ts';
 import type { comparisonSampler, sampler } from '../data/sampler.ts';
-import type { Snippet } from '../data/snippet.ts';
+import { returns } from './signatures.ts';
 
-function compactSnippetArgs(args: readonly (Snippet | undefined)[]): Snippet[] {
-  return args.filter((arg): arg is Snippet => arg !== undefined);
+const sampleCompareSignature = returns(f32);
+const sampleColorSignature = returns(vec4f);
+const textureCountSignature = (texture: BaseData) => ({ argTypes: [texture], returnType: u32 });
+
+function sampleSignature(...argTypes: (BaseData | undefined)[]) {
+  const isDepth = argTypes[0]?.type.startsWith('texture_depth');
+  return { argTypes: argTypes as BaseData[], returnType: isDepth ? f32 : vec4f };
 }
 
 function sampleCpu<T extends texture1d>(texture: T, sampler: sampler, coords: number): v4f;
@@ -116,19 +120,7 @@ function sampleCpu(
   );
 }
 
-export const textureSample = dualImpl({
-  name: 'textureSample',
-  normalImpl: sampleCpu,
-  codegenImpl: (ctx, args) => ctx.gen.emitCall('textureSample', [], compactSnippetArgs(args)),
-  signature: (...args) => {
-    const isDepth = (args[0] as WgslTexture).type.startsWith('texture_depth');
-    return {
-      argTypes: args as BaseData[],
-      returnType: isDepth ? f32 : vec4f,
-    };
-  },
-  sideEffects: false,
-});
+export const textureSample = builtin('textureSample', sampleSignature, sampleCpu);
 
 function sampleBiasCpu<T extends texture1d>(
   texture: T,
@@ -178,16 +170,7 @@ function sampleBiasCpu(
   );
 }
 
-export const textureSampleBias = dualImpl({
-  name: 'textureSampleBias',
-  normalImpl: sampleBiasCpu,
-  codegenImpl: (ctx, args) => ctx.gen.emitCall('textureSampleBias', [], compactSnippetArgs(args)),
-  signature: (...args) => ({
-    argTypes: args as BaseData[],
-    returnType: vec4f,
-  }),
-  sideEffects: false,
-});
+export const textureSampleBias = builtin('textureSampleBias', sampleColorSignature, sampleBiasCpu);
 
 function sampleLevelCpu<T extends texture1d>(
   texture: T,
@@ -297,19 +280,7 @@ function sampleLevelCpu(
   );
 }
 
-export const textureSampleLevel = dualImpl({
-  name: 'textureSampleLevel',
-  normalImpl: sampleLevelCpu,
-  codegenImpl: (ctx, args) => ctx.gen.emitCall('textureSampleLevel', [], compactSnippetArgs(args)),
-  signature: (...args) => {
-    const isDepth = (args[0] as WgslTexture).type.startsWith('texture_depth');
-    return {
-      argTypes: args,
-      returnType: isDepth ? f32 : vec4f,
-    };
-  },
-  sideEffects: false,
-});
+export const textureSampleLevel = builtin('textureSampleLevel', sampleSignature, sampleLevelCpu);
 
 type PrimitiveToLoadedType = {
   f32: v4f;
@@ -390,11 +361,9 @@ function textureLoadCpu(
   );
 }
 
-export const textureLoad = dualImpl({
-  name: 'textureLoad',
-  normalImpl: textureLoadCpu,
-  codegenImpl: (ctx, args) => ctx.gen.emitCall('textureLoad', [], compactSnippetArgs(args)),
-  signature: (...args) => {
+export const textureLoad = builtin(
+  'textureLoad',
+  (...args) => {
     const texture = args[0] as WgslTexture | WgslStorageTexture | WgslExternalTexture;
     if (isWgslTexture(texture)) {
       const isDepth = texture.type.startsWith('texture_depth');
@@ -423,8 +392,8 @@ export const textureLoad = dualImpl({
       returnType: dataType,
     };
   },
-  sideEffects: false,
-});
+  textureLoadCpu,
+);
 
 function textureStoreCpu<T extends textureStorage1d>(
   texture: T,
@@ -458,13 +427,12 @@ function textureStoreCpu(
   );
 }
 
-export const textureStore = dualImpl({
-  name: 'textureStore',
-  normalImpl: textureStoreCpu,
-  codegenImpl: (_ctx, args) => stitch`textureStore(${args})`,
-  signature: (...args) => ({ argTypes: args, returnType: Void }),
-  sideEffects: true,
-});
+export const textureStore = builtin(
+  'textureStore',
+  returns(Void),
+  textureStoreCpu,
+  /* sideEffects */ true,
+);
 
 function textureDimensionsCpu<T extends texture1d | textureStorage1d>(texture: T): number;
 function textureDimensionsCpu<T extends texture1d>(texture: T, level: number): number;
@@ -506,11 +474,9 @@ function textureDimensionsCpu(
   );
 }
 
-export const textureDimensions = dualImpl({
-  name: 'textureDimensions',
-  normalImpl: textureDimensionsCpu,
-  codegenImpl: (ctx, args) => ctx.gen.emitCall('textureDimensions', [], compactSnippetArgs(args)),
-  signature: (...args) => {
+export const textureDimensions = builtin(
+  'textureDimensions',
+  (...args) => {
     const dim = (args[0] as WgslTexture | WgslStorageTexture | WgslExternalTexture).dimension;
     if (dim === '1d') {
       return {
@@ -529,8 +495,8 @@ export const textureDimensions = dualImpl({
       returnType: vec2u,
     };
   },
-  sideEffects: false,
-});
+  textureDimensionsCpu,
+);
 
 type ArrayTexture =
   | texture2dArray
@@ -545,13 +511,11 @@ function textureNumLayersCpu<T extends ArrayTexture>(_texture: T): number {
   );
 }
 
-export const textureNumLayers = dualImpl({
-  name: 'textureNumLayers',
-  normalImpl: textureNumLayersCpu,
-  codegenImpl: (_ctx, [texture]) => stitch`textureNumLayers(${texture})`,
-  signature: (texture) => ({ argTypes: [texture], returnType: u32 }),
-  sideEffects: false,
-});
+export const textureNumLayers = builtin(
+  'textureNumLayers',
+  textureCountSignature,
+  textureNumLayersCpu,
+);
 
 type MipmappedTexture =
   | texture1d
@@ -571,13 +535,11 @@ function textureNumLevelsCpu<T extends MipmappedTexture>(_texture: T): number {
   );
 }
 
-export const textureNumLevels = dualImpl({
-  name: 'textureNumLevels',
-  normalImpl: textureNumLevelsCpu,
-  codegenImpl: (_ctx, [texture]) => stitch`textureNumLevels(${texture})`,
-  signature: (texture) => ({ argTypes: [texture], returnType: u32 }),
-  sideEffects: false,
-});
+export const textureNumLevels = builtin(
+  'textureNumLevels',
+  textureCountSignature,
+  textureNumLevelsCpu,
+);
 
 function textureNumSamplesCpu<T extends textureMultisampled2d | textureDepthMultisampled2d>(
   _texture: T,
@@ -587,13 +549,11 @@ function textureNumSamplesCpu<T extends textureMultisampled2d | textureDepthMult
   );
 }
 
-export const textureNumSamples = dualImpl({
-  name: 'textureNumSamples',
-  normalImpl: textureNumSamplesCpu,
-  codegenImpl: (_ctx, [texture]) => stitch`textureNumSamples(${texture})`,
-  signature: (texture) => ({ argTypes: [texture], returnType: u32 }),
-  sideEffects: false,
-});
+export const textureNumSamples = builtin(
+  'textureNumSamples',
+  textureCountSignature,
+  textureNumSamplesCpu,
+);
 
 type Gather2dArgs<T extends texture2d = texture2d> = [
   component: number,
@@ -680,11 +640,9 @@ const sampleTypeToVecType = {
   u32: vec4u,
 };
 
-export const textureGather = dualImpl({
-  name: 'textureGather',
-  normalImpl: textureGatherCpu,
-  codegenImpl: (_ctx, args) => stitch`textureGather(${args})`,
-  signature: (...args) => {
+export const textureGather = builtin(
+  'textureGather',
+  (...args) => {
     if (args[0].type.startsWith('texture')) {
       const [texture, sampler, coords, _, ...rest] = args;
 
@@ -712,8 +670,8 @@ export const textureGather = dualImpl({
       returnType: sampleTypeToVecType[(texture as WgslTexture).sampleType.type],
     };
   },
-  sideEffects: false,
-});
+  textureGatherCpu,
+);
 
 function textureGatherCompareCpu<T extends textureDepth2d>(
   texture: T,
@@ -756,11 +714,9 @@ function textureGatherCompareCpu(
   );
 }
 
-export const textureGatherCompare = dualImpl({
-  name: 'textureGatherCompare',
-  normalImpl: textureGatherCompareCpu,
-  codegenImpl: (_ctx, args) => stitch`textureGatherCompare(${args})`,
-  signature: (...args) => {
+export const textureGatherCompare = builtin(
+  'textureGatherCompare',
+  (...args) => {
     const texture = args[0];
     const isArrayTexture =
       texture.type === 'texture_depth_2d_array' || texture.type === 'texture_depth_cube_array';
@@ -770,8 +726,8 @@ export const textureGatherCompare = dualImpl({
       returnType: vec4f,
     };
   },
-  sideEffects: false,
-});
+  textureGatherCompareCpu,
+);
 
 function textureSampleCompareCpu<T extends textureDepth2d>(
   texture: T,
@@ -827,16 +783,11 @@ function textureSampleCompareCpu(
   );
 }
 
-export const textureSampleCompare = dualImpl({
-  name: 'textureSampleCompare',
-  normalImpl: textureSampleCompareCpu,
-  codegenImpl: (_ctx, args) => stitch`textureSampleCompare(${args})`,
-  signature: (...args) => ({
-    argTypes: args,
-    returnType: f32,
-  }),
-  sideEffects: false,
-});
+export const textureSampleCompare = builtin(
+  'textureSampleCompare',
+  sampleCompareSignature,
+  textureSampleCompareCpu,
+);
 
 function textureSampleCompareLevelCpu<T extends textureDepth2d>(
   texture: T,
@@ -892,16 +843,11 @@ function textureSampleCompareLevelCpu(
   );
 }
 
-export const textureSampleCompareLevel = dualImpl({
-  name: 'textureSampleCompareLevel',
-  normalImpl: textureSampleCompareLevelCpu,
-  codegenImpl: (ctx, args) => stitch`textureSampleCompareLevel(${args})`,
-  signature: (...args) => ({
-    argTypes: args,
-    returnType: f32,
-  }),
-  sideEffects: false,
-});
+export const textureSampleCompareLevel = builtin(
+  'textureSampleCompareLevel',
+  sampleCompareSignature,
+  textureSampleCompareLevelCpu,
+);
 
 function textureSampleBaseClampToEdgeCpu<T extends texture2d | textureExternal>(
   _texture: T,
@@ -989,24 +935,10 @@ function sampleGradCpu(
   );
 }
 
-export const textureSampleGrad = dualImpl({
-  name: 'textureSampleGrad',
-  normalImpl: sampleGradCpu,
-  codegenImpl: (_ctx, args) => stitch`textureSampleGrad(${args})`,
-  signature: (...args) => ({
-    argTypes: args,
-    returnType: vec4f,
-  }),
-  sideEffects: false,
-});
+export const textureSampleGrad = builtin('textureSampleGrad', sampleColorSignature, sampleGradCpu);
 
-export const textureSampleBaseClampToEdge = dualImpl({
-  name: 'textureSampleBaseClampToEdge',
-  normalImpl: textureSampleBaseClampToEdgeCpu,
-  codegenImpl: (_ctx, args) => stitch`textureSampleBaseClampToEdge(${args})`,
-  signature: (...args) => ({
-    argTypes: args,
-    returnType: vec4f,
-  }),
-  sideEffects: false,
-});
+export const textureSampleBaseClampToEdge = builtin(
+  'textureSampleBaseClampToEdge',
+  sampleColorSignature,
+  textureSampleBaseClampToEdgeCpu,
+);

@@ -190,7 +190,7 @@ function operatorToType<
 }
 
 const unaryOpCodeToCodegen = {
-  '-': neg[$gpuCallable].bind(neg),
+  '-': neg[$gpuCallable],
   void: () => snip(undefined, wgsl.Void, 'constant', false),
   '!': (ctx: ResolutionCtx, [argExpr]: Snippet[]) => {
     if (argExpr === undefined) {
@@ -219,11 +219,11 @@ const unaryOpCodeToCodegen = {
 } satisfies Partial<Record<tinyest.UnaryOperator, (...args: never[]) => unknown>>;
 
 const binaryOpCodeToCodegen = {
-  '+': add[$gpuCallable].bind(add),
-  '-': sub[$gpuCallable].bind(sub),
-  '*': mul[$gpuCallable].bind(mul),
-  '/': div[$gpuCallable].bind(div),
-  '**': powOperator[$gpuCallable].bind(powOperator),
+  '+': add[$gpuCallable],
+  '-': sub[$gpuCallable],
+  '*': mul[$gpuCallable],
+  '/': div[$gpuCallable],
+  '**': powOperator[$gpuCallable],
 } satisfies Partial<Record<tinyest.BinaryOperator, (...args: never[]) => unknown>>;
 
 const usageToVarTemplateMap: Record<VariableScope | BindableBufferUsage | 'immediate', string> = {

@@ -1,5 +1,5 @@
+import { bitShift, infix, prefix } from '../tgsl/stdLowering.ts';
 import { dualImpl } from '../core/function/dualImpl.ts';
-import { stitch } from '../core/resolve/stitch.ts';
 import { abstractFloat, f16, f32, u32 } from '../data/numeric.ts';
 import { vec2i, vec2u, vec3i, vec3u, vec4i, vec4u } from '../data/vector.ts';
 import { VectorOps } from '../data/vectorOps.ts';
@@ -122,7 +122,7 @@ export const add = dualImpl({
   name: 'add',
   signature: binaryArithmeticSignature,
   normalImpl: cpuAdd,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '+', rhs),
+  codegenImpl: infix('+'),
   sideEffects: false,
 });
 
@@ -150,7 +150,7 @@ export const sub = dualImpl({
   name: 'sub',
   signature: binaryArithmeticSignature,
   normalImpl: cpuSub,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '-', rhs),
+  codegenImpl: infix('-'),
   sideEffects: false,
 });
 
@@ -218,7 +218,7 @@ export const mul = dualImpl({
   name: 'mul',
   signature: binaryMulSignature,
   normalImpl: cpuMul,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '*', rhs),
+  codegenImpl: infix('*'),
   sideEffects: false,
 });
 
@@ -237,7 +237,7 @@ export const div = dualImpl({
   name: 'div',
   signature: binaryDivSignature,
   normalImpl: cpuDiv,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '/', rhs),
+  codegenImpl: infix('/'),
   ignoreImplicitCastWarning: true,
   sideEffects: false,
 });
@@ -262,7 +262,7 @@ export const mod = dualImpl({
     assertEqualKinds(...cast);
     return generalizeFn((a, b) => a % b, cast);
   }) as ModOverload,
-  codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '%', rhs),
+  codegenImpl: infix('%'),
   sideEffects: false,
 });
 
@@ -287,7 +287,7 @@ export const neg = dualImpl({
     };
   },
   normalImpl: cpuNeg,
-  codegenImpl: (_ctx, [arg]) => stitch`-(${arg})`,
+  codegenImpl: prefix('-'),
   sideEffects: false,
 });
 
@@ -338,14 +338,7 @@ export const bitShiftLeft = dualImpl({
   name: 'bitShiftLeft',
   signature: bitShiftSignature,
   normalImpl: cpuBitShiftLeft,
-  codegenImpl: (ctx, [lhs, rhs]) => {
-    if (isVec(lhs.dataType) && !isVec(rhs.dataType)) {
-      const cc = lhs.dataType.componentCount;
-      const schema = cc === 2 ? vec2u : cc === 3 ? vec3u : vec4u;
-      return ctx.gen.emitBinaryOp(lhs, '<<', ctx.gen.typeInstantiation(schema, [rhs]));
-    }
-    return ctx.gen.emitBinaryOp(lhs, '<<', rhs);
-  },
+  codegenImpl: bitShift('<<'),
   sideEffects: false,
 });
 
@@ -368,13 +361,6 @@ export const bitShiftRight = dualImpl({
   name: 'bitShiftRight',
   signature: bitShiftSignature,
   normalImpl: cpuBitShiftRight,
-  codegenImpl: (ctx, [lhs, rhs]) => {
-    if (isVec(lhs.dataType) && !isVec(rhs.dataType)) {
-      const cc = lhs.dataType.componentCount;
-      const schema = cc === 2 ? vec2u : cc === 3 ? vec3u : vec4u;
-      return ctx.gen.emitBinaryOp(lhs, '>>', ctx.gen.typeInstantiation(schema, [rhs]));
-    }
-    return ctx.gen.emitBinaryOp(lhs, '>>', rhs);
-  },
+  codegenImpl: bitShift('>>'),
   sideEffects: false,
 });

@@ -1,8 +1,8 @@
-import { dualImpl } from '../core/function/dualImpl.ts';
-import { stitch } from '../core/resolve/stitch.ts';
+import { pointerBuiltin } from '../tgsl/stdLowering.ts';
+import { builtin, dualImpl } from '../core/function/dualImpl.ts';
 import { unptr } from '../data/dataTypes.ts';
 import { bool, i32, u32 } from '../data/numeric.ts';
-import { type _ref as ref, derefSnippet } from '../data/ref.ts';
+import { type _ref as ref } from '../data/ref.ts';
 import { abstruct } from '../data/struct.ts';
 import {
   type atomicI32,
@@ -15,29 +15,21 @@ import { safeStringify } from '../shared/stringify.ts';
 
 type AnyAtomic = atomicI32 | atomicU32;
 
-export const workgroupBarrier = dualImpl({
-  name: 'workgroupBarrier',
-  normalImpl: 'workgroupBarrier is a no-op outside of CODEGEN mode.',
-  signature: { argTypes: [], returnType: Void },
-  codegenImpl: () => 'workgroupBarrier()',
-  sideEffects: true,
-});
+/*#__NO_SIDE_EFFECTS__*/
+function barrier(name: string) {
+  return builtin(
+    name,
+    { argTypes: [], returnType: Void },
+    `${name} is a no-op outside of CODEGEN mode.`,
+    /* sideEffects */ true,
+  );
+}
 
-export const storageBarrier = dualImpl({
-  name: 'storageBarrier',
-  normalImpl: 'storageBarrier is a no-op outside of CODEGEN mode.',
-  signature: { argTypes: [], returnType: Void },
-  codegenImpl: () => 'storageBarrier()',
-  sideEffects: true,
-});
+export const workgroupBarrier = barrier('workgroupBarrier');
 
-export const textureBarrier = dualImpl({
-  name: 'textureBarrier',
-  normalImpl: 'textureBarrier is a no-op outside of CODEGEN mode.',
-  signature: { argTypes: [], returnType: Void },
-  codegenImpl: () => 'textureBarrier()',
-  sideEffects: true,
-});
+export const storageBarrier = barrier('storageBarrier');
+
+export const textureBarrier = barrier('textureBarrier');
 
 interface WorkgroupUniformLoad {
   <T extends AnyAtomic>(value: T | ref<T>): number;
@@ -55,7 +47,7 @@ export const workgroupUniformLoad = dualImpl<WorkgroupUniformLoad>({
       returnType: isAtomic(inner) ? inner.inner : inner,
     };
   },
-  codegenImpl: (_ctx, [value]) => stitch`workgroupUniformLoad(&${derefSnippet(value)})`,
+  codegenImpl: pointerBuiltin('workgroupUniformLoad'),
   sideEffects: true,
 });
 
@@ -73,7 +65,7 @@ export const atomicLoad = dualImpl<<T extends AnyAtomic>(a: T) => number>({
   name: 'atomicLoad',
   normalImpl: atomicNormalError,
   signature: (a) => ({ argTypes: [a], returnType: unwrapAtomic(a).inner }),
-  codegenImpl: (_ctx, [a]) => stitch`atomicLoad(&${derefSnippet(a)})`,
+  codegenImpl: pointerBuiltin('atomicLoad'),
   sideEffects: true,
 });
 
@@ -94,73 +86,29 @@ export const atomicStore = dualImpl<<T extends AnyAtomic>(a: T, value: number) =
   name: 'atomicStore',
   normalImpl: atomicNormalError,
   signature: atomicActionSignature,
-  codegenImpl: (_ctx, [a, value]) => stitch`atomicStore(&${derefSnippet(a)}, ${value})`,
+  codegenImpl: pointerBuiltin('atomicStore'),
   sideEffects: true,
 });
 
-export const atomicAdd = dualImpl<<T extends AnyAtomic>(a: T, value: number) => number>({
-  name: 'atomicAdd',
-  normalImpl: atomicNormalError,
-  signature: atomicOpSignature,
-  codegenImpl: (_ctx, [a, value]) => stitch`atomicAdd(&${derefSnippet(a)}, ${value})`,
-  sideEffects: true,
-});
+/*#__NO_SIDE_EFFECTS__*/
+function atomicOp(name: string) {
+  return dualImpl<<T extends AnyAtomic>(a: T, value: number) => number>({
+    name,
+    normalImpl: atomicNormalError,
+    signature: atomicOpSignature,
+    codegenImpl: pointerBuiltin(name),
+    sideEffects: true,
+  });
+}
 
-export const atomicSub = dualImpl<<T extends AnyAtomic>(a: T, value: number) => number>({
-  name: 'atomicSub',
-  normalImpl: atomicNormalError,
-  signature: atomicOpSignature,
-  codegenImpl: (_ctx, [a, value]) => stitch`atomicSub(&${derefSnippet(a)}, ${value})`,
-  sideEffects: true,
-});
-
-export const atomicMax = dualImpl<<T extends AnyAtomic>(a: T, value: number) => number>({
-  name: 'atomicMax',
-  normalImpl: atomicNormalError,
-  signature: atomicOpSignature,
-  codegenImpl: (_ctx, [a, value]) => stitch`atomicMax(&${derefSnippet(a)}, ${value})`,
-  sideEffects: true,
-});
-
-export const atomicMin = dualImpl<<T extends AnyAtomic>(a: T, value: number) => number>({
-  name: 'atomicMin',
-  normalImpl: atomicNormalError,
-  signature: atomicOpSignature,
-  codegenImpl: (_ctx, [a, value]) => stitch`atomicMin(&${derefSnippet(a)}, ${value})`,
-  sideEffects: true,
-});
-
-export const atomicAnd = dualImpl<<T extends AnyAtomic>(a: T, value: number) => number>({
-  name: 'atomicAnd',
-  normalImpl: atomicNormalError,
-  signature: atomicOpSignature,
-  codegenImpl: (_ctx, [a, value]) => stitch`atomicAnd(&${derefSnippet(a)}, ${value})`,
-  sideEffects: true,
-});
-
-export const atomicOr = dualImpl<<T extends AnyAtomic>(a: T, value: number) => number>({
-  name: 'atomicOr',
-  normalImpl: atomicNormalError,
-  signature: atomicOpSignature,
-  codegenImpl: (_ctx, [a, value]) => stitch`atomicOr(&${derefSnippet(a)}, ${value})`,
-  sideEffects: true,
-});
-
-export const atomicXor = dualImpl<<T extends AnyAtomic>(a: T, value: number) => number>({
-  name: 'atomicXor',
-  normalImpl: atomicNormalError,
-  signature: atomicOpSignature,
-  codegenImpl: (_ctx, [a, value]) => stitch`atomicXor(&${derefSnippet(a)}, ${value})`,
-  sideEffects: true,
-});
-
-export const atomicExchange = dualImpl<<T extends AnyAtomic>(a: T, value: number) => number>({
-  name: 'atomicExchange',
-  normalImpl: atomicNormalError,
-  signature: atomicOpSignature,
-  codegenImpl: (_ctx, [a, value]) => stitch`atomicExchange(&${derefSnippet(a)}, ${value})`,
-  sideEffects: true,
-});
+export const atomicAdd = atomicOp('atomicAdd');
+export const atomicSub = atomicOp('atomicSub');
+export const atomicMax = atomicOp('atomicMax');
+export const atomicMin = atomicOp('atomicMin');
+export const atomicAnd = atomicOp('atomicAnd');
+export const atomicOr = atomicOp('atomicOr');
+export const atomicXor = atomicOp('atomicXor');
+export const atomicExchange = atomicOp('atomicExchange');
 
 export const AtomicCompareExchangeResults = {
   i32: abstruct('__atomic_compare_exchange_result<i32>', { old_value: i32, exchanged: bool }),
@@ -184,7 +132,6 @@ export const atomicCompareExchangeWeak = dualImpl<
       returnType: AtomicCompareExchangeResults[inner.type],
     };
   },
-  codegenImpl: (_ctx, [a, compare, value]) =>
-    stitch`atomicCompareExchangeWeak(&${derefSnippet(a)}, ${compare}, ${value})`,
+  codegenImpl: pointerBuiltin('atomicCompareExchangeWeak'),
   sideEffects: true,
 });
