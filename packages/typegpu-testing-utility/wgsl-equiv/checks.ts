@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import type { Entry } from './corpus.ts';
+import { compareRecords } from './records.ts';
 import { compare, type Result } from './equiv.ts';
 
 let checks = 0;
@@ -79,4 +81,69 @@ check('unreachable in old', 'fn f(){} fn unused(){}', 'fn main(){}');
 check('unreachable in new', 'fn f(){}', 'fn main(){} fn unused(){}');
 diff('fn f(){}', 'fn f(){} @compute @workgroup_size(1) fn m(){}');
 check('parse error', 'fn f(){}', 'fn f(){');
+same('fn f(){sink = ;}', 'fn g(){sink=;}');
+diff('fn f(){sink = ;}', 'fn g(){sink=1;}');
+diff('enable foo,,bar;', 'enable foo,bar;');
+diff('diagnostic(off);', 'diagnostic(on);');
+check('parse error', 'enable f16;', 'enable f16');
+
+function record(
+  id: number,
+  name: string | null,
+  code: string,
+  deps: number[] = [],
+  request = 0,
+  language: Entry['language'] = 'wgsl',
+): Entry {
+  return {
+    file: 'case',
+    test: 'example',
+    index: id,
+    kind: 'record',
+    language,
+    code,
+    options: {},
+    record: { link: 0, request, id, name, deps },
+  };
+}
+function records(category: ReturnType<typeof compareRecords>['category'], a: Entry[], b: Entry[]) {
+  const result = compareRecords(a, b);
+  assert.equal(result.category, category, JSON.stringify({ a, b, result }));
+  if (result.category === 'equivalent') assert.equal(result.pairs.size, a.length);
+  else assert.ok(result.detail);
+  checks++;
+}
+const x = record(0, 'x', 'const x = 1;');
+const y = record(1, 'y', 'const y = 2;');
+const read = record(2, 'read', 'fn read() -> i32 {return x;}', [0, 1], 1);
+const old = [x, y, read];
+const swapped = [record(7, 'b', 'const b=2;'), record(3, 'a', 'const a=1;')];
+const renamed = (deps: number[]) => record(9, 'get', 'fn get()->i32{return (a);}', deps, 1);
+records('equivalent', old, [...swapped, renamed([7, 3, 7])]);
+records('record dependencies', old, [...swapped, renamed([3])]);
+records('different records', old, [
+  ...swapped,
+  record(9, 'get', 'fn get()->i32{return b;}', [7, 3], 1),
+]);
+records('different records', old, [x, y, record(2, 'read', read.code, [0, 1], 0)]);
+records('record error', old, [...swapped, renamed([3, 5])]);
+records('record error', old, [x, y, record(2, 'wrong', read.code, [0, 1], 1)]);
+records('record error', old, [x, x, read]);
+records('record error', [x], [record(0, 'x', 'const x=1;const y=2;')]);
+records('different records', [x], [record(0, null, x.code)]);
+records('equivalent', [record(0, null, 'enable f16;')], [record(3, null, 'enable f16;')]);
+const twin = record(1, 'y', 'const y = 1;');
+const host = (dep: number) => record(2, 'f', 'fn f(){}', [dep]);
+records('equivalent', [x, twin, host(0)], [x, twin, host(1)]);
+records('record dependencies', [x, y, host(0)], [x, y, host(1)]);
+const gl = (id: number, deps: number[], code = 'float f(){return a;}') =>
+  record(id, 'f', code, deps, 1, 'glsl');
+const uniform = record(0, 'a', 'uniform float a;', [], 0, 'glsl');
+records('equivalent', [uniform, gl(1, [0])], [uniform, gl(8, [0])]);
+records(
+  'different records',
+  [uniform, gl(1, [0])],
+  [uniform, gl(1, [0], 'float f(){ return a; }')],
+);
+records('record dependencies', [uniform, gl(1, [0])], [uniform, gl(1, [])]);
 console.log(checks + ' checks passed');

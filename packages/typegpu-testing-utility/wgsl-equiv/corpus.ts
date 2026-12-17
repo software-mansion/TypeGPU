@@ -2,7 +2,16 @@ import { spawnSync } from 'node:child_process';
 import { globSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+export interface RecordInfo {
+  link: number;
+  request: number;
+  id: number;
+  name: string | null;
+  deps: number[];
+}
+
 export interface Entry {
+  record?: RecordInfo;
   file: string;
   test: string;
   index: number;
@@ -39,7 +48,10 @@ export function stats(entries: Map<string, Entry>) {
         wgsl: rows.filter((entry) => entry.language === 'wgsl').length,
         glsl: rows.filter((entry) => entry.language === 'glsl').length,
         resolve: rows.filter((entry) => entry.kind === 'resolve').length,
-        pipeline: rows.filter((entry) => entry.kind !== 'resolve').length,
+        pipeline: rows.filter((entry) => !['resolve', 'output', 'record'].includes(entry.kind))
+          .length,
+        output: rows.filter((entry) => entry.kind === 'output').length,
+        record: rows.filter((entry) => entry.kind === 'record').length,
       },
     ]),
   );
