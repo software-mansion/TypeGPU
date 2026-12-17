@@ -7,7 +7,7 @@ WGSIR is an intermediate representation that the shader generator outputs, and t
 - introspection from the user's side (once the IR stops being internal and is user-facing),
 - optimizations implemented as passes over the IR.
 
-The IR lives in `src/wgsir/index.ts`.
+The IR lives in `src/wgsir/index.ts`. The kind table, generic walkers and the validator live in `src/wgsir/meta.ts`.
 
 ## Decisions so far
 
@@ -22,7 +22,7 @@ Kinds are plain numbers rather than string literals. This was benchmarked on a s
 - Minified + brotli'd output was 20-25% smaller with rolldown and rollup+terser, which inline the constants. esbuild only inlines them when the module defining them is imported directly, not through an `export * as` re-export, so internal code should import `src/wgsir/index.ts` directly. A `#wgsir` subpath import was considered and dropped: it would require bundlers and test runners to support `imports`, and inside the monorepo the built `dist` would resolve it to the source.
 - Allocating nodes cost the same either way.
 
-Kinds are grouped into blocks of 32 under a tag: types live in `TAG_TYPE` (256-511), attributes in `TAG_ATTRIBUTE` (512-767).
+Kinds are grouped into blocks of 32 under a tag: types live in `TAG_TYPE` (256-511), attributes in `TAG_ATTRIBUTE` (512-767), expressions in `TAG_EXPR` (768-1023), statements in `TAG_STMT` (1024-1279), and module-scope declarations and directives in `TAG_DECL` (1280-1535).
 
 Operands that are WGSL tokens (address spaces, access modes, texel formats, builtin names, interpolation types) are kept as strings in their WGSL spelling. They appear once per node, so the benefits above don't really apply to them.
 
@@ -86,3 +86,85 @@ WGSL doesn't allow these particular types to be spelled out either, so the flatt
 ### Schemas without a node
 
 `d.u16` only exists for index buffers and has no WGSL type, so it has no node. `AutoStruct` has no node either, since its members keep being added while a shader is generated. Reading a node early would freeze its member list (`completeStruct` caches itself).
+
+## The whole language
+
+Everything below was specified from the WGSL grammar (the grammar summary of the spec), not from what the generator happens to emit. Every kind's doc comment in `index.ts` names the production it covers and gives an example. Parts of the grammar that don't have a kind are covered on purpose:
+
+- Parentheses don't exist. The printer adds them from operator precedence.
+- Empty statements (`;`) don't exist.
+- A grammar production with two spellings of one thing gets one node. `enable f16, clip_distances;` is two `enableKind` nodes, `case 1, default:` is a case clause with `isDefault`, `var<storage>` always carries its access mode, `@workgroup_size(64)` is `[workgroupSizeKind, 64, 1, 1]`, and `default:` and `case default:` are the same clause.
+- Attributes on loop and switch bodies (`loop @diagnostic(...) {`) aren't representable. `@diagnostic` is the only attribute allowed there, and putting it on the statement instead covers the body too.
+- `@const` is only for declaring builtin functions, so user code never has it.
+
+### No formatting flags
+
+The IR describes what the code means, never how it was spelled. If a node had two historical spellings (`-sin(a)` and `-(sin(a))`, `&x` and `(&x)`), the IR has one and the printer picks the spelling. There's no blank line statement and no compact signature flag either. Output is allowed to change once, so nothing has to reproduce an old spelling byte for byte.
+
+### Expressions
+
+Every expression is `[kind, type, ...operands]`, so `typeOf(expr) === expr[1]` holds for all of them, references included. The type is never left to inference: `vec2(1, 2)` is `[constructKind, [vec2Kind, abstractInt], [...]]`. To make that possible, vector and matrix types always carry a component type, which can be abstract.
+
+Operands are evaluated in tuple order, which is left to right. A generator that needs a different order (e.g. a struct built from a JS object whose keys aren't in member order, where the arguments have side effects) hoists the operands into `let`s first. Every target then gets the right order without doing anything.
+
+`unaryKind` covers `-`, `!`, `~`, and also `&` and `*`, since the grammar has them as unary operators too. `exprStmtKind` covers both a call statement (`f(x);`) and a phony assignment (`_ = e;`), since both evaluate an expression and drop its value.
+
+### Literals
+
+```ts
+// e.g. [literalKind, f32, 1.5], [literalKind, abstractInt, 9007199254740993n]
+export type LiteralNode = readonly [typeof literalKind, type: TypeNode, value: number | bigint | boolean];
+```
+
+A JS number holds every f64 exactly, so every float literal fits in one, and so does every i32 and u32. An `abstractInt` is a 64-bit integer, so values outside the safe integer range are bigints. Each value has exactly one form: an abstract int is a bigint only when it doesn't fit a safe number. Code doing arithmetic on literals has to check for bigints, and a target that can't handle them throws instead of rounding. Negative values are literals too (the parser folds a minus applied directly to a literal), so `-1` has one form.
+
+### Expression arguments
+
+WGSL takes an expression wherever an attribute takes a number (`@location(LOC)`, `@workgroup_size(BLOCK, 1)`), and an array count can be an override (`array<f32, capacity>`). These slots hold a plain number when the value was spelled as one, and an expression node otherwise. Expressions are always tuples, so a number in one of these slots is never confused with a bare-number node.
+
+### Declarations are referenced by identity
+
+A reference to a value is the node of its declaration, used in expression position. Value declarations (`paramKind`, `overrideKind`, `globalVarKind`, `globalConstKind`, `letKind`, `varKind`, `constKind`) are therefore expressions, and they sit at the end of the expression block. Local declarations are also statements, and the statement kinds start right after them. That makes both `isExpr` and `isStmt` a single range check.
+
+Calls hold the function's declaration node (or an external name). Struct types are declarations discovered through type positions. An alias is only ever a module root, because type positions hold the aliased type.
+
+Raw declarations spell their own name as the bare node `rawSelf` instead of containing themselves, so the IR has no cycles.
+
+### Raw code carries its language
+
+`rawExprKind`, `rawStmtKind` and `rawDeclKind` carry a language tag (`'wgsl'` or `'glsl'`). Only a target for that language can print them, every other consumer has to parse them first. Without the tag, a GLSL target has to guess whether text from `@typegpu/three` is GLSL or WGSL from `tgpu.fn`.
+
+### The module
+
+```ts
+export interface Module {
+  readonly directives: readonly DirectiveNode[]; // enable, requires, diagnostic
+  readonly roots: readonly RootNode[];
+  readonly bindings?: ReadonlyMap<GroupAttributeNode | BindingAttributeNode, number>;
+}
+```
+
+Roots are what was asked for, in order. Everything else is discovered by following references. The `diagnostic` directive reuses the `@diagnostic` attribute node, because both are a `diagnostic_control`.
+
+Facts that belong to one resolve are never written into nodes. Declarations are memoized and reused by later resolves, so a bind group number patched into a shared `@group` node by one resolve would be read by the next. `@group` and `@binding` without an index get theirs from `Module.bindings`, keyed by the attribute node.
+
+### The kind table
+
+`meta.ts` describes every kind with one character per tuple position: `_` for data, lowercase for one child (`t` type, `e` expression, `s` statement, `b` block, ...), uppercase for a list of children. On top of it, `forEachChild` visits children in tuple order, `mapChildren` replaces them copy-on-write (returning the same node when nothing changed), and `assertValidNode` / `assertValidModule` check shapes, child categories and data for tests and DEV.
+
+The table is typed as `Record<Kind, string>`, where `Kind` is derived from the numeric exports of `index.ts`. A new kind without an entry is a type error, and a test checks the same at runtime. Walkers only look at the case of a character and at four special ones (`_`, `v`, `R` raw parts, `M` struct members), so most of the table is there for the validator.
+
+Nothing on the resolve path imports `meta.ts`. A walker costs about 2 kB minified (0.9 kB brotli), the validator about 7.6 kB (2.7 kB brotli).
+
+### Source references live in a side table
+
+```ts
+withSource(node, { label: 'main' });
+sourceOf(node); // { label: 'main' }
+```
+
+A source reference doesn't need a slot. A trailing slot would cost memory on every node of a producer that never sets it, couldn't exist on bare-number nodes, and every walker would have to know about it. A `WeakMap` costs nothing until something is recorded, and is only read when an error is raised. They live in `src/wgsir/source.ts`, and `mapChildren` carries the reference over to the copy.
+
+### Entry-point inputs and outputs
+
+`entryPointOf(fn)` (in `src/wgsir/entryIo.ts`) returns the stage, inputs and outputs of an entry function as a flat list: the type, the IO attributes, the parameter it arrives through, and the struct member if it's one. Targets that lower stages (GLSL `in`/`out` variables, CPU harnesses) read that instead of digging through struct member attributes themselves. It's derived from the function node and cached, so the IR keeps one source of truth.
