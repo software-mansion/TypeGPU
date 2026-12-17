@@ -1,24 +1,39 @@
 # WGSL acceptance checks
 
-Run from the repository root with Node 24+ and Naga on PATH. Use the same Naga version for both corpora. Each capture needs an empty output directory outside the repository.
+Run from the repository root with Node 24+ and the same Naga version on both sides. Use an empty directory outside the repository for each capture. Run the same tests on both checkouts. Preserve test names and call order.
 
 ```sh
 tool=packages/typegpu-testing-utility/wgsl-equiv
-SHADER_CORPUS=/tmp/old timeout 900 pnpm exec vitest run --config "$tool/corpus.config.mts" --project='!browser' --maxWorkers=4
-timeout 300 node "$tool/validate.ts" /tmp/old > /tmp/old-naga.json
-timeout 600 node "$tool/prove.ts" /tmp/old
-timeout 30 node "$tool/checks.ts"
+SHADER_CORPUS=/tmp/old SHADER_CORPUS_CONTINUE=1 timeout 900 pnpm exec vitest run \
+  --config "$tool/corpus.config.mts" --project='!browser' --maxWorkers=4 --update=none
 ```
 
-Repeat the capture on the candidate checkout with `SHADER_CORPUS=/tmp/new`. Keep test names and call order stable. The capture config instruments source modules in Vite. Ordinary runs do not load the instrumentation. A changed instrumentation site can require a corresponding edit in `corpus.config.mts`. A failed assertion still stops that test, so check the Vitest results and investigate missing calls.
+Repeat on the candidate checkout with `SHADER_CORPUS=/tmp/new`. Check the Vitest failures and run the comparison even if snapshots fail. The larger Node stack handles the regression with 2,999 nested calls to `max`.
 
 ```sh
-timeout 600 node "$tool/compare.ts" /tmp/old /tmp/new
+timeout 600 node --stack-size=6144 "$tool/compare.ts" /tmp/old /tmp/new
+timeout 300 node "$tool/validate.ts" /tmp/new > /tmp/new-naga.json
+timeout 600 node --stack-size=6144 "$tool/prove.ts" /tmp/old
+timeout 30 node "$tool/checks.ts"
 timeout 30 node "$tool/compare.ts" old.wgsl new.wgsl
 ```
 
-The folder command groups results by repo-relative test path, full name and zero-based call index. It lists missing or added calls, kind or language changes, shader differences and new Naga failures. Naga results are cached by exact source within the process. Validation changes are counted separately from syntax differences. Options are recorded for diagnosis. GLSL is compared byte for byte.
+## Capture
 
-Both commands exit nonzero on any difference, including annotation changes and extra unreferenced declarations. The two-file command performs only the syntax comparison. The checker preserves entry point names, field names, attributes, directives, literal spelling, explicit types, local scopes, declaration sharing and statement order. It ignores module declaration order, bound names, redundant grouping, comments, whitespace and trailing commas. It also recognizes fragments emitted by the tests, including incomplete function stubs and missing Three.js operands. Use Naga to establish validity.
+Only the corpus config installs these Vite transforms. It wraps the public exports in `typegpu/src/tgpu.ts` (resolve and resolveWithContext) and `typegpu/src/indexNamedExports.ts` (unstable_link and unstable_linker). It observes `createShaderModule` in the mock device in `typegpu-testing-utility/src/extendedIt.ts` and `gl.shaderSource` in `typegpu-gl/src/tgpuRootWebGL.ts`. If an export or upload site moves, check the transform and the entry counts.
 
-The proof reverses declaration order and renames all bound names except entry points and members. It reruns Naga on copies of previously valid modules. It then changes up to three sites per mutation kind per distinct valid WGSL module. Parse errors count as proof failures.
+Each JSONL key is the repo-relative test path, full test name and zero-based shader index. The entries include successful public resolves, mock descriptors, WebGL uploads, linker outputs and individual records. A one-shot link contributes its initial records and its combined code on the first successful read. Each explicit output contributes a module, even when the caller uses only the layout. Each successful describe contributes its fresh records. Record IDs are local to a linker within a test. The request number follows completion order so a nested request comes first.
+
+`SHADER_CORPUS_CONTINUE=1` makes shader snapshot assertions and string `toBe` and `toEqual` checks soft. Vitest still records failures, including inside expected-failure tests. The matcher recognizes captured strings from the same test, joined declarations and snapshots containing shader strings. Transformed substrings and other matchers can still stop the test. Omit the variable for normal assertion behavior. Use `--update=none` during capture.
+
+Two diagnostic files can accompany a test's JSONL. The `.describes.ndjson` file lists each request and its fresh IDs, including empty requests. The `.mismatches.ndjson` file contains assertion failures and the number of shader entries captured so far. Neither file adds shader keys. The comparison reads only the JSONL files.
+
+## Interpreting a comparison
+
+The folder command fails on missing or added keys, changed kind or language, syntax differences, changed record dependencies or new Naga rejections. Options are diagnostic. GLSL text is compared byte for byte. The two-file command checks WGSL syntax only.
+
+WGSL comparison preserves entry point names, field names, attributes, directives, literal spelling, explicit types, local scopes, declaration sharing and statement order. It ignores module declaration order, bound names, redundant grouping, comments, whitespace and trailing commas. An annotation change or extra unreferenced declaration fails. A linker output follows the same rules as any module.
+
+For records, the checker parses one declaration or directive per WGSL record and binds references across the same linker. It can reorder records within a request and rename bound identifiers consistently. The same one-to-one mapping must preserve each direct dependency set, including edges with no reference in the text. An ID in another run need not have the same number. A record error or mismatch is reported for the affected linker.
+
+Naga checks each WGSL entry independently and caches results by source. A record can be invalid alone because it uses another declaration. Some tests also return incomplete functions, analysis fragments or deliberately malformed template text. Inspect the diagnostics before treating a rejection as a regression. The proof checks self-comparison, reverses declaration order, renames bound identifiers other than members and entry points, and reruns Naga on copies of previously valid shaders. It changes up to three sites per mutation kind per distinct valid WGSL string. Parse errors count as proof failures.
