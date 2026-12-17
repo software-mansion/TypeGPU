@@ -1,7 +1,17 @@
 import { describe, expect } from 'vitest';
 import { it } from 'typegpu-testing-utility';
-import { expectSnippetOf, extractSnippetFromFn } from '../utils/parseResolved.ts';
+import { extractSnippetFromFn } from '../utils/parseResolved.ts';
 import { tgpu, d } from 'typegpu';
+import * as ir from '../../src/wgsir/index.ts';
+import { describeValue } from '../../src/tgsl/gen/describe.ts';
+
+/** The returned expression as WGSL (with name hints), its type node and its origin */
+function expectSnippetOf(cb: () => unknown) {
+  const { value, dataType, origin } = extractSnippetFromFn(cb);
+  return expect([describeValue(value), dataType, origin]);
+}
+
+const vec3f = ir.nodeOf(d.vec3f);
 
 describe('Member Access', () => {
   const Boid = d.struct({
@@ -12,13 +22,13 @@ describe('Member Access', () => {
     expectSnippetOf(() => {
       'use gpu';
       return Boid().pos;
-    }).toStrictEqual(['Boid().pos', d.vec3f, 'constant']);
+    }).toStrictEqual(['Boid().pos', vec3f, 'constant']);
 
     const swizzleSnippet = extractSnippetFromFn(() => {
       'use gpu';
       return Boid().pos.xyz;
     });
-    expect(swizzleSnippet.dataType).toBe(d.vec3f);
+    expect(swizzleSnippet.dataType).toBe(vec3f);
     expect(swizzleSnippet.origin).toBe('constant');
   });
 
@@ -28,12 +38,12 @@ describe('Member Access', () => {
     expectSnippetOf(() => {
       'use gpu';
       return boid.pos;
-    }).toStrictEqual([d.vec3f(1, 2, 3), d.vec3f, 'constant']);
+    }).toStrictEqual(['vec3f(1, 2, 3)', vec3f, 'constant']);
 
     expectSnippetOf(() => {
       'use gpu';
       return boid.pos.zyx;
-    }).toStrictEqual([d.vec3f(3, 2, 1), d.vec3f, 'constant']);
+    }).toStrictEqual(['vec3f(3, 2, 1)', vec3f, 'constant']);
   });
 
   it('should access member properties of variables', () => {
@@ -42,13 +52,13 @@ describe('Member Access', () => {
     expectSnippetOf(() => {
       'use gpu';
       return boidVar.$.pos;
-    }).toStrictEqual(['boidVar.pos', d.vec3f, 'private']);
+    }).toStrictEqual(['boidVar.pos', vec3f, 'private']);
 
     const swizzleSnippet = extractSnippetFromFn(() => {
       'use gpu';
       return boidVar.$.pos.xyz;
     });
-    expect(swizzleSnippet.dataType).toBe(d.vec3f);
+    expect(swizzleSnippet.dataType).toBe(vec3f);
     expect(swizzleSnippet.origin).toBe('runtime');
   });
 
@@ -60,7 +70,7 @@ describe('Member Access', () => {
       // Taking a reference that is local to this function
       const boidRef = boid;
       return boidRef.pos;
-    }).toStrictEqual(['(*boidRef).pos', d.vec3f, 'local-def']);
+    }).toStrictEqual(['(*boidRef).pos', vec3f, 'local-def']);
   });
 
   it('derefs access to storage with proper address space', ({ root }) => {
@@ -72,13 +82,13 @@ describe('Member Access', () => {
       // Taking a reference to a storage variable
       const boidRef = boidReadonly.$;
       return boidRef.pos;
-    }).toStrictEqual(['(*boidRef).pos', d.vec3f, 'readonly']);
+    }).toStrictEqual(['(*boidRef).pos', vec3f, 'readonly']);
 
     expectSnippetOf(() => {
       'use gpu';
       // Taking a reference to a storage variable
       const boidRef = boidMutable.$;
       return boidRef.pos;
-    }).toStrictEqual(['(*boidRef).pos', d.vec3f, 'mutable']);
+    }).toStrictEqual(['(*boidRef).pos', vec3f, 'mutable']);
   });
 });
