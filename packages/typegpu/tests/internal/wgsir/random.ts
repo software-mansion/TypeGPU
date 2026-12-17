@@ -1,6 +1,7 @@
 // Random well-typed IR modules that print to valid WGSL. Every Naga rejection of one is a printer
 // bug, a bug in this generator, or a gap in the IR spec.
 import * as ir from '../../../src/wgsir/index.ts';
+import { forEachChild } from '../../../src/wgsir/meta.ts';
 
 type Rand = () => number;
 
@@ -165,6 +166,10 @@ class Generator {
   #nextId = 0;
   readonly #group: ir.GroupAttributeNode = [ir.groupKind, undefined];
   readonly #privateRuntime = new Map<string, Value>();
+  /** `let`s that only reference globals, put into several functions as the same node */
+  readonly #sharedLets: Value[] = [];
+  /** Parameters put into several functions as the same node */
+  readonly #sharedParams: ir.ParamDecl[] = [];
 
   // Per function
   #scopes: Value[][] = [];
@@ -1251,10 +1256,58 @@ class Generator {
     this.#pending = [];
   }
 
+  /**
+   * `let`s shared with other functions, for the start of a function's body: maybe a new one,
+   * then up to two from the pool. Some get a local before them named like a global they
+   * reference, with another type, so that a local that captures the global's name is a type error.
+   */
+  #sharedStatements(): ir.StmtNode[] {
+    if (this.chance(0.5)) {
+      const scopes = this.#scopes;
+      const stage = this.#stage;
+      const pending = this.#pending;
+      this.#scopes = [[]];
+      this.#stage = 'helper';
+      this.#pending = [];
+      this.#budget = 30;
+      const type = this.type();
+      const init = this.expr(type, 2, true);
+      // A `var` that a pointer argument needed belongs to this function only
+      if (this.#pending.length === 0) {
+        const node: ir.LetDecl = [ir.letKind, type, this.hint(), init.node];
+        this.#sharedLets.push({ node, type, runtime: init.runtime, writable: false });
+      }
+      this.#scopes = scopes;
+      this.#stage = stage;
+      this.#pending = pending;
+    }
+    const out: ir.StmtNode[] = [];
+    const count = Math.min(this.int(0, 2), this.#sharedLets.length);
+    for (const shared of this.shuffle(this.#sharedLets).slice(0, count)) {
+      const globals = globalsIn(shared.node);
+      if (globals.length > 0 && this.chance(0.5)) {
+        const global = this.pick(globals);
+        const other = global[1] === ir.bool ? ir.i32 : ir.bool;
+        out.push([ir.letKind, other, global[2], this.literal(other, false)]);
+      }
+      out.push(shared.node as ir.LetDecl);
+      this.#declare(shared);
+    }
+    return out;
+  }
+
   helper(): Fn {
     const params: ir.ParamDecl[] = [];
     const values: Value[] = [];
     for (let i = this.int(0, 3); i > 0; i--) {
+      if (this.#sharedParams.length > 0 && this.chance(0.25)) {
+        const param = this.pick(this.#sharedParams);
+        if (!params.includes(param)) {
+          params.push(param);
+          values.push({ node: param, type: param[1], runtime: true, writable: false });
+          continue;
+        }
+      }
       let type: ir.TypeNode = this.type();
       if (this.chance(0.15)) {
         type = [ir.ptrKind, this.chance(0.7) ? 'function' : 'private', type, 'read_write'];
@@ -1272,11 +1325,14 @@ class Generator {
         });
       } else {
         values.push({ node: param, type, runtime: true, writable: false });
+        this.#sharedParams.push(param);
       }
     }
     const returnType = this.chance(0.3) ? ir.voidType : this.type();
     this.#enterFunction('helper', returnType, values);
+    const shared = this.#sharedStatements();
     const body = this.block(this.int(1, 6), 2);
+    (body[1] as ir.StmtNode[]).unshift(...shared);
     if (returnType !== ir.voidType) {
       const last = body[1][body[1].length - 1];
       if (!(typeof last === 'object' && last[0] === ir.returnKind)) {
@@ -1479,7 +1535,9 @@ class Generator {
       attributes = [ir.fragment];
     }
     this.#enterFunction(stage, returnType, values);
+    const shared = this.#sharedStatements();
     const body = this.block(this.int(1, 8), 3);
+    (body[1] as ir.StmtNode[]).unshift(...shared);
     if (returnType !== ir.voidType) {
       const last = body[1][body[1].length - 1];
       if (!(typeof last === 'object' && last[0] === ir.returnKind)) {
@@ -1573,6 +1631,24 @@ class Generator {
     if (this.chance(0.3)) this.roots.reverse();
     return { directives: this.directives, roots: this.roots, bindings: this.bindings };
   }
+}
+
+/** The global value declarations an expression references */
+function globalsIn(node: ir.Node): (ir.GlobalVarDecl | ir.GlobalConstDecl | ir.OverrideDecl)[] {
+  const found: (ir.GlobalVarDecl | ir.GlobalConstDecl | ir.OverrideDecl)[] = [];
+  const visit = (child: ir.Node) => {
+    if (typeof child !== 'object') return;
+    const kind = child[0];
+    if (kind === ir.globalVarKind || kind === ir.globalConstKind || kind === ir.overrideKind) {
+      if (typeof child[2] === 'string' && !found.includes(child as never))
+        found.push(child as never);
+      return;
+    }
+    if (kind === ir.fnKind) return;
+    forEachChild(child, visit);
+  };
+  forEachChild(node, visit);
+  return found;
 }
 
 function isMatrixVectorPossible(type: ir.VectorTypeNode) {

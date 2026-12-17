@@ -105,7 +105,7 @@ Everything below was specified from the WGSL grammar (the grammar summary of the
 - Parentheses don't exist. The printer adds them from operator precedence.
 - Empty statements (`;`) don't exist.
 - A grammar production with two spellings of one thing gets one node. `enable f16, clip_distances;` is two `enableKind` nodes, `case 1, default:` is a case clause with `isDefault`, `var<storage>` always carries its access mode, `@workgroup_size(64)` is `[workgroupSizeKind, 64, 1, 1]`, and `default:` and `case default:` are the same clause.
-- Attributes on loop and switch bodies (`loop @diagnostic(...) {`) aren't representable. `@diagnostic` is the only attribute allowed there, and putting it on the statement instead covers the body too.
+- A block can have a trailing list of attributes, as can the body of a switch. This keeps `loop @diagnostic(...) {` distinct from an attribute on the entire loop. The scope matters for the selector of a switch and for a `continuing` block ending in `break if`.
 - `@const` is only for declaring builtin functions, so user code never has it.
 
 ### No formatting flags
@@ -114,7 +114,7 @@ The IR describes what the code means, never how it was spelled. If a node had tw
 
 ### Expressions
 
-Every expression is `[kind, type, ...operands]`, so `typeOf(expr) === expr[1]` holds for all of them, references included. The type is never left to inference: `vec2(1, 2)` is `[constructKind, [vec2Kind, abstractInt], [...]]`. To make that possible, vector and matrix types always carry a component type, which can be abstract. There's no vector or matrix node without one.
+Every expression is `[kind, type, ...operands]`, so `typeOf(expr) === expr[1]` holds for all of them, references included. In a closed module the type is never left to inference. `vec2(1, 2)` is `[constructKind, [vec2Kind, abstractInt], [...]]`. To make that possible, vector and matrix types always carry a component type, which can be abstract. There's no vector or matrix node without one.
 
 Type equality (`typesEqual` in `typing.ts`) is structural, except that structs are nominal (node identity), external names compare by identifier, and an array count that is an expression is the same only as the same node: two `array<f32, n>` with one override `n` are one type, `array<f32, n * 2>` written twice is two.
 
@@ -133,7 +133,7 @@ A JS number holds every f64 exactly, so every float literal fits in one, and so 
 
 ### Expression arguments
 
-WGSL takes an expression wherever an attribute takes a number (`@location(LOC)`, `@workgroup_size(BLOCK, 1)`), and an array count can be an override (`array<f32, capacity>`). These slots hold a plain number when the value was spelled as one, and an expression node otherwise. Expressions are always tuples, so a number in one of these slots is never confused with a bare-number node.
+WGSL takes an expression wherever an attribute takes a number (`@location(LOC)`, `@workgroup_size(BLOCK, 1)`), an array count can be an override (`array<f32, capacity>`), and a buffer can have a symbolic byte size (`buffer<N * 2>`). These slots hold a plain number for an unsuffixed non-negative integer in the safe range, and an expression node otherwise. Expressions are always tuples, so a number in one of these slots is never confused with a bare-number node.
 
 ### Declarations are referenced by identity
 
@@ -186,8 +186,56 @@ A source reference doesn't need a slot. A trailing slot would cost memory on eve
 
 `src/wgsir/flatten/shared.ts` is the part every target shares: it finds the declarations, orders them (dependencies first, a stable sort by hint among ordinary roots), names them and stages everything in a `FlattenState` layer that's committed only when the whole call succeeded. A linker keeps one state across calls, so a later call only prints what's new. `wgsl.ts` is the WGSL printer on top of it. A target is `{ languageKey, flatten(module, state) }`.
 
-- **Enables come from content.** The flattener derives `f16`, `clip_distances`, `primitive_index`, `dual_source_blending` and `subgroups` from the types, builtins and builtin calls it prints, and reports them per declaration. Producers only put what can't be derived (e.g. enables a raw snippet needs) in `Module.directives`. Each directive is printed once per state.
+- **Enables come from content.** The flattener derives `f16`, `clip_distances`, `primitive_index`, `dual_source_blending` `subgroups` and `subgroup_size_control` from the types, builtins and builtin calls it prints, and reports them per declaration. Producers only put what can't be derived (e.g. enables a raw snippet needs) in `Module.directives`. Each directive is printed once per state.
 - **Expression statements.** A call to a function that returns nothing, a user function without `@must_use`, or an atomic read-modify-write builtin prints bare (`atomicAdd(&x, 1u);`). Everything else prints as `_ = e;`.
 - **Negative literals.** The smallest i32 prints as `i32(-2147483648)` and the smallest AbstractInt as `(-9223372036854775807 - 1)`, since the positive half of either is out of range. A minus in front of a negative operand gets parentheses (`-(-5i)`, `x - -5i` keeps its space).
 - **Bindings.** `Module.bindings` needs an entry for every distinct `@group` and `@binding` node without an index. Sharing one node per group is allowed but not required, and an index written into the node wins over the table.
-- **Types that can't be spelled** (`__frexp_result_f32`, abstract types) are never printed. The flattener throws, naming the source reference, when one would have to be.
+- **Types that can't be spelled** (`__frexp_result_f32`, abstract types) are never printed. A `let` or `var` whose type can't be spelled is left to inference (`let r = frexp(1.0);` gives the concrete `__frexp_result_f32`); that the inferred type is the declared one is up to typing. Anywhere else the flattener throws, naming the source reference. Whether a declaration needs a type annotation uses `typesEqual` from `typing.ts`, so the printer and typing can't disagree on what's the same type.
+- **Expression statements without a value** print bare whatever the expression is (a raw `proc()` too), since `_ = e;` needs a value.
+
+#### Discovery is per declaration
+
+Each declaration is walked on its own. Local declarations (parameters, `let`, `var`, `const`) are walked once per declaration that reaches them, not once per flattening, so a node two functions share (a parameter, a `let` and its initializer, any expression) counts for both: its global references, enables and fixed identifiers belong to each function. The local names of a function avoid the names of exactly those globals, so a shared `let value = rate;` can't be captured by a local `rate` in the second function. The random modules share `let`s and parameters between functions, and put a local named like a referenced global (with another type) in front of shared ones, so a capture is a Naga error. They also check every record against a separate walk.
+
+#### Records and what a linker can rely on
+
+Every declaration a flattening emits comes back as `{ node, name, code, deps, enables }`.
+
+- `deps` is every declaration the node reaches without passing through another declaration: references, calls, struct types in any type position, attributes (`@size(N)`, `@workgroup_size(n)`), array counts, override initializers, raw holes and `use`. It lists them in the order the node holds them (tuple order, the order of `forEachChild`: source order, except that a function's attributes come after its body), each once, never the declaration itself. Then come declarations that earlier flattenings into the same state generated a name for and that raw text spells. Nothing else. Declarations emitted by earlier flattenings are included, so a linker record links to the earlier record.
+- `use` is the only way to make a dependency that nothing spells (a raw prelude that declares `n`, read through an external `n`). The generator emits `use` for those. An identifier that raw text spells is only matched to a declaration when an earlier flattening generated that name; a generator never relies on that for declarations of the same flattening.
+- Raw text is scanned conservatively, so a raw local that happens to be spelled like an earlier generated name adds that declaration to `deps`. That only costs emitting it.
+- The linker takes the closure of a record over `deps` to know what a root needs, and orders the closure dependencies first, `deps` order breaking ties. `enables` per record is what that record's code needs, so a closure's enables are the union over it.
+
+#### Transactions
+
+A flattening opens a layer on the state, stages everything there and commits at the end. A flattening that throws commits nothing, so the state is as it was. A layer commits only if its parent didn't change since the layer was opened: a flattening started from inside a printer callback into the state that is being printed into commits first, and the outer one then throws instead of committing a second copy of a name. A layer whose parent was committed can't commit. A later flattening into a committed state prints nothing that was printed before and renames nothing.
+
+A `diagnostic` directive sets one rule to one severity per state. A second severity for the same rule throws before anything is committed, also across flattenings.
+
+#### Lexical boundaries
+
+Raw text is lexed with the one WGSL tokenizer (`tokenize.ts`), for identifiers to reserve and for comment boundaries. Where the printer joins pieces of code, these rules keep the joint from changing what WGSL reads:
+
+- **Template lists.** WGSL reads an identifier followed by `<` as a template list when a `>` follows at the same nesting level before `;`, `{`, `:`, `&&`, `||`, `=` or a closing bracket. A comma doesn't stop it. So an expression that leaves a `<` open (a `<` comparison, `&&` or `||` with one on the right, raw text that isn't obviously one primary expression) is parenthesized in a comma separated list unless it's the last item, and the right side of `<` is parenthesized when it's a `>>`. Inside a template list (an array count), only primary, unary, multiplicative, additive and bitwise forms stay bare: a shift or comparison could close or open a list, and `&&` or `||` would end it.
+- **Holes.** A raw hole that isn't a primary expression is parenthesized, so nothing in it joins the text around it (`0.0-(-2f)`, not `0.0--2f`). Holes replace identifier tokens, so the text around them already separates them.
+- **Comments.** A comment node is split at every WGSL line break (`\n`, `\r\n`, `\r`, `\v`, `\f`, U+0085, U+2028, U+2029), each line its own `//` comment. Raw expression text that ends in a line comment gets a line break after it. Raw text that ends inside a block comment throws: it would swallow the code after it. Raw text is lexed as one piece with holes as separators, so a block comment around a hole is fine.
+
+### Parsing WGSL
+
+The optional entry points are `src/wgsir/parse.ts` and `src/wgsir/lowerRaw.ts`. Import them directly in a target that needs structured WGSL. The normal WGSL path can keep raw parts as text.
+
+```ts
+const module = parseWgsl(source, scope);
+const fn = parseFunction('fn twice(x: f32) -> f32 { return x * 2; }');
+const expr = parseExpression('twice(1)', new Map([['twice', fn]]));
+const body = parseFunctionBody('{ return x * 3; }', { params: fn[3], returnType: fn[1] });
+const structured = lowerRaw(module, scope);
+```
+
+- The optional last argument implements `get(name): Node | undefined`. A `Map<string, Node>` works. Local declarations shadow module declarations, then supplied bindings, then builtins. The body parser uses parameter hints as source names and returns a block referring to the supplied parameter nodes.
+- A translation unit has all declarations as roots in source order. The parser indexes their token ranges before typing their contents. An alias declares a spelling for its underlying type. References to functions, structs and values share the declaration node.
+- Free WGSL names become `externalNameKind` or `externalValueKind`. The unspellable `unresolvedType` marks a result whose type depends on missing information. Bind free names before running a target that needs concrete types. A void call has `voidType`. Parsing infers types and checks grammar. It does not replace shader validation.
+- WGSL literals with an explicit float suffix round to that precision. Abstract floats use f64 and wide abstract integers use bigint. A constructor retains the types of its operands. For example, in `vec2i(vec2(1.5))` the inner vector has abstract floating-point components.
+- Keep the raw front end responsible for TypeGPU substitutions, including header aliases. Supply a complete WGSL declaration as parts, with `rawSelf` for its generated name. Use node holes for dependencies with generated names. Their hints do not enter lexical scope. A `useKind` hole adds a dependency without emitting any characters.
+- `lowerRaw` indexes literal declarations across WGSL fragments, expands multiple declarations and collects directives. Nested snippets in a raw function see the function's parameters and locals. An expression statement holding a void snippet uses the statement grammar. A raw statement supplies its own terminators. GLSL stays raw.
+- Lowering shares unchanged subgraphs, including binding keys, and keeps the original module usable. Memoization is local to one invocation. A fully structured input returns unchanged. A linker that needs stable identities for changed declarations across calls should reuse the lowered module within the same binding context.
