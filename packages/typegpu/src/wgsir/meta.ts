@@ -158,7 +158,7 @@ export function forEachChild(node: IRNode, visit: (child: Node) => void): void {
   const layout = layoutOf(node[0]);
   for (let i = 0; i < layout.length; i++) {
     const code = layout.charCodeAt(i);
-    const value = node[i + 1] as unknown;
+    const value = node[i + 1];
     if (code === DATA || value === undefined || (code === VALUE && typeof value !== 'object')) {
       continue;
     }
