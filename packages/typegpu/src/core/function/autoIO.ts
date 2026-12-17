@@ -1,6 +1,7 @@
 import { builtin, type OmitBuiltins } from '../../builtin.ts';
 import { AutoStruct } from '../../data/autoStruct.ts';
-import type { ResolvedSnippet } from '../../data/snippet.ts';
+import type * as ir from '../../wgsir/index.ts';
+import type { AutoMember } from '../../data/autoStruct.ts';
 import { vec4f } from '../../data/vector.ts';
 import type { FormatToWGSLType } from '../../data/vertexFormatData.ts';
 import type { BaseData, v4f } from '../../data/wgslTypes.ts';
@@ -77,7 +78,8 @@ export class AutoFragmentFn implements SelfResolvable {
 
   constructor(
     impl: AutoFragmentFnImpl,
-    varyings: Record<string, BaseData>,
+    /** The vertex outputs that aren't builtins: schemas, or members read off the vertex function */
+    varyings: Record<string, BaseData | AutoMember>,
     locations?: Record<string, number>,
   ) {
     // If the implementation is not named, we can fallback to "fragmentFn"
@@ -100,9 +102,9 @@ export class AutoFragmentFn implements SelfResolvable {
     return 'autoFragmentFn';
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
+  [$resolve](ctx: ResolutionCtx): ir.FnDecl | ir.RawDecl {
     return ctx.withShaderStage('fragment', () =>
-      this.#core.resolve(ctx, [this.autoIn], this.autoOut),
+      this.#core.resolve(ctx, { argSchemas: [this.autoIn], returnType: this.autoOut }),
     );
   }
 }
@@ -151,9 +153,9 @@ export class AutoVertexFn implements SelfResolvable {
     return 'autoVertexFn';
   }
 
-  [$resolve](ctx: ResolutionCtx): ResolvedSnippet {
+  [$resolve](ctx: ResolutionCtx): ir.FnDecl | ir.RawDecl {
     return ctx.withShaderStage('vertex', () =>
-      this.#core.resolve(ctx, [this.autoIn], this.autoOut),
+      this.#core.resolve(ctx, { argSchemas: [this.autoIn], returnType: this.autoOut }),
     );
   }
 }
