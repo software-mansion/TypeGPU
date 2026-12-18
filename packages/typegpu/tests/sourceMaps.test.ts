@@ -30,7 +30,7 @@ function expectError(cb: () => void) {
 }
 
 const stripRoot = (path: string | undefined) =>
-  path !== undefined ? path.replace(/\/.*packages/, '<root-path>') : path;
+   path?.replaceAll('\\', '/').replace(/(?:[a-zA-Z]:)?\/.*\/packages\//, '<root-path>/');
 
 describe('[filepath-and-location] source mapped errors', () => {
   // typegpu-testing-utility disables error source for all test files by default
