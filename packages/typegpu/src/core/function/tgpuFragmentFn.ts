@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { entryShell } from './entryFn.ts';
 import { isNamable, type TgpuNamable } from '../../shared/meta.ts';
 import type { $internal } from '../../shared/symbols.ts';
@@ -158,7 +159,10 @@ export function fragmentFn<
   return entryShell(
     shell,
     (ctx, name) => {
-      assertIntegerVaryingsInterpolated(options.in, `fragmentFn (${name ?? '<unnamed>'}) input`);
+      // WGSL rejects integer varyings without flat interpolation
+      if (DEV) {
+        assertIntegerVaryingsInterpolated(options.in, `fragmentFn (${name ?? '<unnamed>'}) input`);
+      }
       const entryInput = separateBuiltins(options.in ?? {}, {
         ...ctx.readSlot(varyingLocationsSlot),
       });

@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import {
   type Decorate,
   type HasCustomLocation,
@@ -94,19 +95,21 @@ export function withLocations<T extends BaseData>(
       return [key, location(nextLocation++, member)];
     });
 
-  // Check for duplicate locations
-  const used = new Map<number, string>();
-  entries.forEach(([key, member]) => {
-    const location = getCustomLocation(member);
-    if (location !== undefined) {
-      if (used.has(location)) {
-        throw new Error(
-          `Location '${location}' is used by multiple keys: '${used.get(location)}', '${key}'.`,
-        );
+  // Check for duplicate locations. WGSL rejects them, and so does WebGPU in vertex buffer layouts.
+  if (DEV) {
+    const used = new Map<number, string>();
+    entries.forEach(([key, member]) => {
+      const location = getCustomLocation(member);
+      if (location !== undefined) {
+        if (used.has(location)) {
+          throw new Error(
+            `Location '${location}' is used by multiple keys: '${used.get(location)}', '${key}'.`,
+          );
+        }
+        used.set(location, key);
       }
-      used.set(location, key);
-    }
-  });
+    });
+  }
 
   return Object.fromEntries(entries);
 }

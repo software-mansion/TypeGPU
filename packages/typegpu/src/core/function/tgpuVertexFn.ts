@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { entryShell } from './entryFn.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
 import type { $internal } from '../../shared/symbols.ts';
@@ -120,7 +121,8 @@ export function vertexFn<
   // to properly label what the vertex shader is outputting.
   VertexOut extends VertexOutConstrained,
 >(options: { in?: VertexIn; out: VertexOut }): TgpuVertexFnShell<VertexIn, VertexOut> {
-  if (Object.keys(options.out).length === 0) {
+  // WGSL rejects an empty output struct, and one without the position builtin
+  if (DEV && Object.keys(options.out).length === 0) {
     throw new Error(
       `A vertexFn output cannot be empty since it must include the 'position' builtin.`,
     );
@@ -135,7 +137,10 @@ export function vertexFn<
   const entryInput = separateAllAsPositional(options.in ?? {});
 
   return entryShell(shell, (ctx, name) => {
-    assertIntegerVaryingsInterpolated(options.out, `vertexFn (${name ?? '<unnamed>'}) output`);
+    // WGSL rejects integer varyings without flat interpolation
+    if (DEV) {
+      assertIntegerVaryingsInterpolated(options.out, `vertexFn (${name ?? '<unnamed>'}) output`);
+    }
     return [
       createIoSchema(options.out, { ...ctx.readSlot(varyingLocationsSlot) }).$name(
         `${name ?? ''}_Output`,

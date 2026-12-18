@@ -3,6 +3,7 @@ import type * as tinyest from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { WgslTypeError } from '../../errors.ts';
+import { DEV } from '../../shared/env.ts';
 import { $ownSnippet, $resolve } from '../../shared/symbols.ts';
 import { forEachChild } from '../../wgsir/meta.ts';
 import { AutoStruct, ioAttributesOf } from '../../data/autoStruct.ts';
@@ -130,11 +131,8 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
         returnAttributes = ioAttributesOf(options.returnType);
       }
     } else if (autoOut && scope.returnTypes.includes(autoOut.node)) {
-      if (scope.returnTypes.some((t) => t !== autoOut.node)) {
-        throw new Error(
-          `Expected function to have a single return type, got [${scope.returnTypes.map(typeName).join(', ')}]. Cast explicitly to the desired type.`,
-        );
-      }
+      // WGSL rejects a return of another type than the output struct
+      if (DEV) checkSingleReturnType(scope.returnTypes);
       returnType = autoOut.complete();
     } else {
       returnType = inferReturnType(ctx, scope);
@@ -144,28 +142,8 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
     }
 
     const params = referencedParams(body, candidates);
-    const builtins = new Set<string>();
-    for (const param of params) {
-      for (const attr of param[3]) {
-        if (typeof attr === 'object' && attr[0] === ir.builtinKind) {
-          if (builtins.has(attr[1]))
-            throw new WgslTypeError(`Duplicate input builtin '${attr[1]}'`);
-          builtins.add(attr[1]);
-        }
-      }
-    }
-    if (
-      stage === 'vertex' &&
-      !typing
-        .structOf(returnType)?.[2]
-        .some(([, , attrs]) =>
-          attrs.some(
-            (a) => typeof a === 'object' && a[0] === ir.builtinKind && a[1] === 'position',
-          ),
-        )
-    ) {
-      throw new WgslTypeError('A vertex shader must output the position builtin.');
-    }
+    // WGSL rejects both, these say what is wrong in the user's terms
+    if (DEV) checkEntryIo(stage, params, returnType);
     return [
       ir.fnKind,
       returnType,
@@ -176,6 +154,36 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
       returnAttributes,
     ];
   });
+}
+
+function checkSingleReturnType(returnTypes: readonly ir.TypeNode[]) {
+  if (returnTypes.some((t) => t !== returnTypes[0])) {
+    throw new Error(
+      `Expected function to have a single return type, got [${returnTypes.map(typeName).join(', ')}]. Cast explicitly to the desired type.`,
+    );
+  }
+}
+
+function checkEntryIo(stage: ShaderStage, params: readonly ir.ParamDecl[], returnType: ir.TypeNode) {
+  const builtins = new Set<string>();
+  for (const param of params) {
+    for (const attr of param[3]) {
+      if (typeof attr === 'object' && attr[0] === ir.builtinKind) {
+        if (builtins.has(attr[1])) throw new WgslTypeError(`Duplicate input builtin '${attr[1]}'`);
+        builtins.add(attr[1]);
+      }
+    }
+  }
+  if (
+    stage === 'vertex' &&
+    !typing
+      .structOf(returnType)?.[2]
+      .some(([, , attrs]) =>
+        attrs.some((a) => typeof a === 'object' && a[0] === ir.builtinKind && a[1] === 'position'),
+      )
+  ) {
+    throw new WgslTypeError('A vertex shader must output the position builtin.');
+  }
 }
 
 function missingInput(): undefined {

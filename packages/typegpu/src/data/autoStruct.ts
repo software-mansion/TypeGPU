@@ -3,6 +3,7 @@ import * as typing from '../wgsir/typing.ts';
 import { addMember, closeStruct, isOpenStruct, openStruct } from '../wgsir/typeNodes.ts';
 import { validateProp } from '../nameUtils.ts';
 import { getName } from '../shared/meta.ts';
+import { DEV } from '../shared/env.ts';
 import { $internal, $repr, $resolve } from '../shared/symbols.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
 import { attributesOf } from './wgsirNode.ts';
@@ -172,7 +173,8 @@ export class AutoStruct implements BaseData, SelfResolvable {
         }
         attrs = [[ir.locationKind, location], ...attrs];
       }
-      const location = locationOf(attrs);
+      // WGSL rejects two members at one location
+      const location = DEV ? locationOf(attrs) : undefined;
       if (location !== undefined) {
         const other = taken.get(location);
         if (other !== undefined) {
