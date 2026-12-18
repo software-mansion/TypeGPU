@@ -154,25 +154,7 @@ function isHandleType(t: ir.TypeNode): boolean {
 
 /** A value WGSL can evaluate at shader creation: literals, `const`s and what's built from them */
 function isConstExpr(node: ir.ExprNode): boolean {
-  switch (node[0]) {
-    case ir.literalKind:
-    case ir.constKind:
-    case ir.globalConstKind:
-      return true;
-    case ir.memberKind:
-    case ir.swizzleKind:
-      return isConstExpr(node[2]);
-    case ir.indexKind:
-      return isConstExpr(node[2]) && isConstExpr(node[3]);
-    case ir.unaryKind:
-      return node[2] !== '&' && node[2] !== '*' && isConstExpr(node[3]);
-    case ir.binaryKind:
-      return isConstExpr(node[3]) && isConstExpr(node[4]);
-    case ir.constructKind:
-      return node[2].every(isConstExpr);
-    default:
-      return false;
-  }
+  return typing.evaluationStage(node, true) === typing.STAGE_CONST;
 }
 
 /** A `const` declaration or a part of one, read through constant indices */
