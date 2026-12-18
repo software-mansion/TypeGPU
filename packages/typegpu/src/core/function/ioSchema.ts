@@ -57,63 +57,80 @@ export function withLocations<T extends BaseData>(
   locations: Record<string, number> = {},
   autoInterpolateIntegers = false,
 ): Record<string, BaseData> {
-  let nextLocation = 0;
-  const usedCustomLocations = new Set<number>([
-    ...Object.values(locations),
-    ...Object.values(members ?? {})
-      .map(getCustomLocation)
-      .filter((v) => v !== undefined),
-  ]);
-
-  const entries: [string, BaseData][] = Object.entries(members ?? {})
-    .map(([key, member]) => {
-      // Interpolate
-      const interpolated = autoInterpolateIntegers
-        ? withFlatInterpolationForInteger(member)
+  const entries = Object.entries(members ?? {});
+  const assigned = assignLocations(
+    entries.map(([key, member]) => [key, ioAttributesOf(member), isIntegerData(member)]),
+    locations,
+    autoInterpolateIntegers,
+  );
+  return Object.fromEntries(
+    entries.map(([key, member], i) => {
+      const [at, flat] = assigned[i] as [number | undefined, boolean];
+      const interpolated: BaseData = flat
+        ? interpolate('flat', member as BaseData as FlatInterpolatableData)
         : member;
+      return [key, at === undefined ? interpolated : location(at, interpolated)];
+    }),
+  );
+}
 
-      return [key, interpolated] as const;
-    })
-    .map(([key, member]) => {
-      // Assign locations
-      if (isBuiltin(member)) {
-        return [key, member];
-      }
-
-      if (getCustomLocation(member) !== undefined) {
-        // this member is already marked
-        return [key, member];
-      }
-
-      if (locations[key] !== undefined) {
-        // location has been determined by a previous procedure
-        return [key, location(locations[key], member)];
-      }
-
-      while (usedCustomLocations.has(nextLocation)) {
-        nextLocation++;
-      }
-
-      return [key, location(nextLocation++, member)];
-    });
-
-  // Check for duplicate locations. WGSL rejects them, and so does WebGPU in vertex buffer layouts.
-  if (DEV) {
-    const used = new Map<number, string>();
-    entries.forEach(([key, member]) => {
-      const location = getCustomLocation(member);
-      if (location !== undefined) {
-        if (used.has(location)) {
-          throw new Error(
-            `Location '${location}' is used by multiple keys: '${used.get(location)}', '${key}'.`,
-          );
-        }
-        used.set(location, key);
-      }
-    });
+/**
+ * The rules of `withLocations` on IO attributes, shared with automatic IO structs. A member is
+ * its key, its IO attributes, whether its type is an integer scalar or vector, and the name
+ * duplicates are reported by. Gives each member the location it gets (`undefined` when it has
+ * one or is a builtin) and whether it gets flat interpolation: with `autoInterpolateIntegers`,
+ * an integer that isn't a builtin and has no interpolation of its own.
+ */
+export function assignLocations(
+  members: readonly (readonly [string, readonly ir.AttributeNode[], boolean, string?])[],
+  locations: Record<string, number>,
+  autoInterpolateIntegers: boolean,
+): [number | undefined, boolean][] {
+  let next = 0;
+  const used = new Set<number>(Object.values(locations));
+  for (const [, attributes] of members) {
+    const own = locationOf(attributes);
+    if (own !== undefined) used.add(own);
   }
+  const taken = new Map<number, string>();
+  return members.map(([key, attributes, integer, name = key]) => {
+    const builtin = attributes.some((a) => ir.kindOf(a) === ir.builtinKind);
+    const own = locationOf(attributes);
+    let at: number | undefined;
+    if (!builtin && own === undefined) {
+      at = Object.hasOwn(locations, key) ? locations[key] : undefined;
+      if (at === undefined) {
+        while (used.has(next)) next++;
+        at = next++;
+      }
+    }
+    // WGSL rejects two members at one location, and so does WebGPU in vertex buffer layouts
+    const location = DEV ? (own ?? at) : undefined;
+    if (location !== undefined) {
+      const other = taken.get(location);
+      if (other !== undefined) {
+        throw new Error(`Location '${location}' is used by multiple keys: '${other}', '${name}'.`);
+      }
+      taken.set(location, name);
+    }
+    return [
+      at,
+      autoInterpolateIntegers &&
+        integer &&
+        !builtin &&
+        !attributes.some((a) => ir.kindOf(a) === ir.interpolateKind),
+    ];
+  });
+}
 
-  return Object.fromEntries(entries);
+/** The `@location` among `attributes`, if there is one */
+export function locationOf(attributes: readonly ir.AttributeNode[]): number | undefined {
+  for (const a of attributes) {
+    if (typeof a === 'object' && a[0] === ir.locationKind && typeof a[1] === 'number') {
+      return a[1];
+    }
+  }
+  return undefined;
 }
 
 export function separateBuiltins(
@@ -166,17 +183,17 @@ export function createIoSchema<T extends BaseData | Record<string, BaseData>>(
   ) as IOLayoutToSchema<T>;
 }
 
-function needsFlatInterpolation(data: BaseData): boolean {
-  if (isBuiltin(data) || (isDecorated(data) && data.attribs.some(isInterpolateAttrib))) {
-    return false;
-  }
-
+function isIntegerData(data: BaseData): boolean {
   const inner = isDecorated(data) ? data.inner : data;
   return isInteger(inner) || isIntegerVec(inner);
 }
 
-function withFlatInterpolationForInteger(data: BaseData): BaseData {
-  return needsFlatInterpolation(data) ? interpolate('flat', data as FlatInterpolatableData) : data;
+function needsFlatInterpolation(data: BaseData): boolean {
+  return (
+    !isBuiltin(data) &&
+    !(isDecorated(data) && data.attribs.some(isInterpolateAttrib)) &&
+    isIntegerData(data)
+  );
 }
 
 /**

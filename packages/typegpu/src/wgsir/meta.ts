@@ -86,33 +86,10 @@ function layoutOf(kind: number): string {
 
 /** Calls `visit` on every child node, in tuple order (which is evaluation order). */
 export function forEachChild(node: IRNode, visit: (child: Node) => void): void {
-  if (typeof node === 'number') {
-    return;
-  }
-  const layout = layoutOf(node[0]);
-  for (let i = 0; i < layout.length; i++) {
-    const code = layout.charCodeAt(i);
-    const value = node[i + 1];
-    if (code === DATA || value === undefined || (code === VALUE && typeof value !== 'object')) {
-      continue;
-    }
-    if (code > DATA) {
-      visit(value as Node);
-    } else if (code === MEMBERS) {
-      for (const [, type, attributes] of value as ir.StructMemberNode[]) {
-        visit(type);
-        for (const attribute of attributes) {
-          visit(attribute);
-        }
-      }
-    } else {
-      for (const child of value as (Node | string)[]) {
-        if (code !== RAW || typeof child !== 'string') {
-          visit(child as Node);
-        }
-      }
-    }
-  }
+  mapChildren(node as Node, (child) => {
+    visit(child);
+    return child;
+  });
 }
 
 function mapList(code: number, list: readonly unknown[], map: (child: Node) => Node) {

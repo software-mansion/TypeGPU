@@ -1,6 +1,6 @@
 import { explicitRootProbe, varyingLocationsSlot } from '../resolve/effects.ts';
-import { type AutoMember, locationOf } from '../../data/autoStruct.ts';
-import { withLocations } from '../function/ioSchema.ts';
+import type { AutoMember } from '../../data/autoStruct.ts';
+import { locationOf, withLocations } from '../function/ioSchema.ts';
 import type { AnyBuiltin, OmitBuiltins } from '../../builtin.ts';
 import type { IndexFlag, IndirectFlag, TgpuBuffer, VertexFlag } from '../buffer/buffer.ts';
 import type { TgpuQuerySet } from '../querySet/querySet.ts';

@@ -6,7 +6,7 @@ import { getName } from '../shared/meta.ts';
 import { DEV } from '../shared/env.ts';
 import { $internal, $repr, $resolve } from '../shared/symbols.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
-import { ioAttributesOf } from '../core/function/ioSchema.ts';
+import { assignLocations, ioAttributesOf } from '../core/function/ioSchema.ts';
 import type { BaseData } from './wgslTypes.ts';
 
 /** A member an auto-struct can have: its type and its IO attributes (`@builtin`, `@location`, ...) */
@@ -146,47 +146,23 @@ export class AutoStruct implements BaseData, SelfResolvable {
     if (!isOpenStruct(node)) {
       return node;
     }
-    const locations = this.#locations ?? {};
-    const used = new Set<number>(Object.values(locations));
-    for (const { attributes } of this.#allocated.values()) {
-      const location = locationOf(attributes);
-      if (location !== undefined) used.add(location);
-    }
-
-    let next = 0;
-    const taken = new Map<number, string>();
-    for (const { key, prop, type, attributes } of this.#allocated.values()) {
-      let attrs = attributes;
-      const builtin = attrs.some((a) => ir.kindOf(a) === ir.builtinKind);
-      if (
-        this.#autoInterpolateIntegers &&
-        !builtin &&
-        !attrs.some((a) => ir.kindOf(a) === ir.interpolateKind) &&
-        isIntegerLike(type)
-      ) {
-        attrs = [...attrs, [ir.interpolateKind, 'flat']];
-      }
-      if (!builtin && locationOf(attrs) === undefined) {
-        let location = Object.hasOwn(locations, key) ? locations[key] : undefined;
-        if (location === undefined) {
-          while (used.has(next)) next++;
-          location = next++;
-        }
-        attrs = [[ir.locationKind, location], ...attrs];
-      }
-      // WGSL rejects two members at one location
-      const location = DEV ? locationOf(attrs) : undefined;
-      if (location !== undefined) {
-        const other = taken.get(location);
-        if (other !== undefined) {
-          throw new Error(
-            `Location '${location}' is used by multiple keys: '${other}', '${prop}'.`,
-          );
-        }
-        taken.set(location, prop);
-      }
+    const members = [...this.#allocated.values()];
+    const assigned = assignLocations(
+      members.map(({ key, prop, type, attributes }) => [
+        key,
+        attributes,
+        isIntegerLike(type),
+        prop,
+      ]),
+      this.#locations ?? {},
+      this.#autoInterpolateIntegers,
+    );
+    members.forEach(({ prop, type, attributes }, i) => {
+      const [at, flat] = assigned[i] as [number | undefined, boolean];
+      let attrs = flat ? [...attributes, [ir.interpolateKind, 'flat'] as const] : attributes;
+      if (at !== undefined) attrs = [[ir.locationKind, at], ...attrs];
       addMember(node, [prop, type, attrs]);
-    }
+    });
     return closeStruct(node);
   }
 
@@ -201,15 +177,6 @@ export class AutoStruct implements BaseData, SelfResolvable {
 
 function isAutoMember(value: BaseData | AutoMember): value is AutoMember {
   return 'attributes' in value && Array.isArray(value.attributes);
-}
-
-export function locationOf(attributes: readonly ir.AttributeNode[]): number | undefined {
-  for (const a of attributes) {
-    if (typeof a === 'object' && a[0] === ir.locationKind && typeof a[1] === 'number') {
-      return a[1];
-    }
-  }
-  return undefined;
 }
 
 function isIntegerLike(type: ir.TypeNode): boolean {

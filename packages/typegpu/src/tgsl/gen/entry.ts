@@ -8,11 +8,10 @@ import { $ownSnippet, $resolve } from '../../shared/symbols.ts';
 import { forEachChild } from '../../wgsir/meta.ts';
 import type { AutoStruct } from '../../data/autoStruct.ts';
 import { ioAttributesOf } from '../../core/function/ioSchema.ts';
-import { stringifyNode } from '../../shared/diagnosticSource.ts';
 import type { ResolutionCtx, ResolveFunctionOptions, ShaderStage } from '../../types.ts';
-import { convertNode, isUntyped, knownValue } from '../../core/function/callArguments.ts';
 import type { Generator } from './generator.ts';
-import { FnScope, IMPLICIT_PTR } from './facts.ts';
+import { FnScope } from './facts.ts';
+import { objectLiteral } from './expressions.ts';
 import { typeName } from './typeName.ts';
 import { inferReturnType } from './functions.ts';
 import { box, type Value } from './value.ts';
@@ -33,7 +32,7 @@ class EntryScope extends FnScope {
 
   override autoReturn(g: Generator, node: tinyest.Expression): ir.ExprNode | undefined {
     return this.autoOut && typeof node === 'object' && node[0] === NODE.objectExpr
-      ? autoReturnValue(g, node, this.autoOut)
+      ? objectLiteral(g, node, this.autoOut)
       : undefined;
   }
 
@@ -260,79 +259,4 @@ function referencedParams(body: ir.BlockNode, params: readonly ir.ParamDecl[]): 
   };
   visit(body);
   return params.filter((param) => !unused.has(param));
-}
-
-/**
- * `return { ... }` in an entry function without a shell: each property is a member of the
- * output struct, a builtin or a varying whose type is that of the value. The value is the
- * struct constructed in member order.
- */
-function autoReturnValue(
-  g: Generator,
-  node: tinyest.ObjectExpression,
-  autoOut: AutoStruct,
-): ir.ExprNode {
-  const ctx = g.ctx;
-  const props: readonly tinyest.ObjectProperty[] = Array.isArray(node[1])
-    ? node[1]
-    : Object.entries(node[1]).map(([key, value]) => [key, value, false] as const);
-
-  const values = new Map<string, ir.ExprNode>();
-  for (const [rawKey, valueNode, computed] of props) {
-    const key = computed ? String(knownKey(g, rawKey)) : rawKey;
-    let accessed = autoOut.accessProp(key);
-    let value: ir.ExprNode;
-    if (accessed) {
-      const type = accessed.type;
-      value = g.after(values, () => g.typedExpression(valueNode, type));
-    } else {
-      value = g.after(values, () => {
-        const generated = g.expression(valueNode);
-        if (isUntyped(generated)) {
-          throw new WgslTypeError(
-            `Value '${stringifyNode(valueNode)}' of property '${key}' in object literal is of unknown type.`,
-          );
-        }
-        return ctx.toNode(generated);
-      });
-      let type = value[1];
-      if (scopeFlags(ctx, value) & IMPLICIT_PTR && typing.isPtr(type)) {
-        type = typing.derefType(type);
-      }
-      type = typing.concretize(type);
-      if (type === ir.unknownType) {
-        throw new WgslTypeError(
-          `Value '${stringifyNode(valueNode)}' of property '${key}' in object literal is of unknown type.`,
-        );
-      }
-      value = convertNode(ctx, value, type);
-      accessed = autoOut.provideProp(key, type);
-    }
-    if (values.has(accessed.prop)) {
-      throw new WgslTypeError(`Duplicate object property key found: '${key}'.`);
-    }
-    values.set(accessed.prop, value);
-  }
-
-  const memberOrder = autoOut.complete()[2].map(([name]) => name);
-  for (const prop of memberOrder) {
-    if (!values.has(prop)) {
-      throw new WgslTypeError(`Missing property ${prop} in object literal for ${String(autoOut)}`);
-    }
-  }
-  return [ir.constructKind, autoOut.node, g.inMemberOrder(values, memberOrder)];
-}
-
-function knownKey(g: Generator, keyNode: tinyest.Expression): unknown {
-  const known = knownValue(g.expression(keyNode));
-  if (!known) {
-    throw new WgslTypeError(
-      `Computed property key '${stringifyNode(keyNode)}' must be known at generation time`,
-    );
-  }
-  return known.value;
-}
-
-function scopeFlags(ctx: ResolutionCtx, node: ir.ExprNode): number {
-  return ctx.fn ? ctx.fn.flags(node) : 0;
 }

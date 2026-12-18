@@ -8,7 +8,7 @@ import { getFunctionMetadata, getName } from '../shared/meta.ts';
 import { stringifyNode } from '../shared/diagnosticSource.ts';
 import { safeStringify } from '../shared/stringify.ts';
 import type { ResolutionCtx } from '../types.ts';
-import { IMPLICIT_PTR } from './gen/facts.ts';
+import { argumentType } from '../core/function/callArguments.ts';
 import { isBox, type Value } from './gen/value.ts';
 import { constructKnown } from './gen/construct.ts';
 
@@ -124,8 +124,7 @@ function argumentTypeOf(
     node = arg;
   }
 
-  const type = node[1];
-  if (type === ir.voidType) {
+  if (node[1] === ir.voidType) {
     if (ctx.gen.mayHaveSideEffects(node)) {
       throw new Error(
         `Cannot pass '${describe() ?? 'a call'}' as a parameter, it would be omitted, and it might contain side effects.`,
@@ -133,12 +132,9 @@ function argumentTypeOf(
     }
     return omitted(fn, params, index);
   }
-  if (ctx.fn && ctx.fn.flags(node) & IMPLICIT_PTR && typing.isPtr(type)) {
-    // A pointer made implicitly (e.g. by assigning a reference to a const) is passed as its
-    // pointee: in TypeScript the parameter takes a value, not a `d.ref`.
-    return typing.concretize(typing.derefType(type));
-  }
-  return typing.concretize(type);
+  // A pointer made implicitly (e.g. by assigning a reference to a const) is passed as its
+  // pointee: in TypeScript the parameter takes a value, not a `d.ref`.
+  return typing.concretize(argumentType(ctx, node));
 }
 
 function omitted(fn: AnyFn, params: readonly tinyest.FuncParameter[], index: number): ir.TypeNode {
