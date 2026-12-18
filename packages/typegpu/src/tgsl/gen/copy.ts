@@ -9,7 +9,7 @@ import { box, isBox, type Value } from './value.ts';
 /**
  * A copy of a struct or an array, `Schema(value)`. WGSL has no constructor that copies them, so
  * the copy is the value itself. When the value is a reference, a declaration has to know it was
- * copied (it owns the copy, `OWNS_COPY`), so the result is a box holding the reference: it reads
+ * copied (it owns the copy), so the result is a box holding the reference: it reads
  * as the reference anywhere else.
  */
 export class Copy {
