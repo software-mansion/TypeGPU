@@ -845,3 +845,52 @@ What I did not hand out: dropping behaviours. Rows marked "imitation" exist to r
 - The size rules I gave the first five tasks said "error messages are behaviour, a message may not get less specific". That closed off the one lever `main` itself uses. The rule now is that development-mode messages stay as they are.
 - Brotli alone hid what was going on. Two bundles with the same brotli can differ by thousands of tokens of logic if one has longer strings, and the other way round.
 - `main` moved again (13 commits, `15738c733`, nearly all `@typegpu/gl`). Not merged yet: the GLSL generator changes will conflict with this branch's GL target, and I did not want five tasks to start from a moving base.
+
+## The lean tasks: what one round of "no decision needed" is worth
+
+Six tasks ran, each in its own checkout, and all six are merged (`reports/lean-*.md`, `reports/sweep.md`).
+
+| Task | What it did | App minified | App brotli | Source lines |
+| --- | --- | ---: | ---: | ---: |
+| Type rules | The diagnostic type formatter asks the printer. Binary operators and seventeen unary float functions share one definition. Overload wording in development only. | −4,153 | −643 | −334 |
+| Printer | One definition of a module declaration instead of three, discovery as one function, one name allocator for both scopes, shared name tables. Printer error detail in development only. | −2,972 | −809 | −124 |
+| Raw reader | The root's guarded compute pipeline called `tgpu.fn` internally and kept the WGSL signature reader in every app. It wraps its callback directly now. | −6,047 | −1,732 | +26 |
+| Walk | Locals carry one fact instead of five. One constant-expression walk, one "shares memory" test. Suggestions, call-argument sources and checks WGSL repeats in development only. | −3,321 | −936 | −49 |
+| Entry | One implementation for the three entry shells. The render pipeline reads automatic IO off the entry nodes it already resolved. Entry checks WGSL repeats in development only. | −3,033 | −672 | −72 |
+| Sweep | Unreferenced leftovers of the old generator. | 0 | 0 | −221 |
+
+Each task's numbers are against the same start, so they do not add exactly. Merged:
+
+| | App minified | App brotli | App tokens | Resolve brotli | Source lines |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Start `023dc4115` | 306,010 | 81,938 | 133,426 | 48,540 | 44,761 |
+| Merged | 286,273 | 77,072 | 125,817 | 46,261 | 44,031 |
+| `main` `70edd1efe` | 277,201 | 66,688 | 110,200 | 43,333 | 36,456 |
+
+Source lines here are counted with the TypeScript scanner (the sweep's `loc.mjs`), which gives higher totals than the count used earlier in this journal.
+
+Checks on the merged head: the suite passes (5,406, one expected failure), types, style and circular dependencies are clean. The seeded corpus capture is byte-identical to the capture at the start, all 283 files. In production mode 244 tests fail: the 129 of the baseline and 115 new ones, which is the four tasks' lists together minus two that overlap. I went through the 115 by name and ran the one whose name does not say "error" (`tgslFn` "resolves a function with a pointer parameter"): all assert an error or its wording. Two of them (`renderPipeline` "throws when a vertex shell output has an integer without interpolation" and the fragment twin) no longer throw in production, and one switch test emits a duplicate selector. The tasks checked that Naga rejects what production then generates.
+
+Three merge conflicts, all small: the printer and the raw reader had both shared the texture name tables, in different files (kept the printer's, derived the reader's lookup from it), the sweep and the printer in the naming object, the sweep and the walk in the facts flags.
+
+### What the tasks found that I had wrong
+
+- **Most checks cannot move behind `DEV`.** I expected about 3 kB brotli from that rule. The type-rules task kept every check that runs before a CPU fold, because a fold can consume the bad call before any browser sees it. The raw task kept every signature check, because the emitted function carries the shell's types and the written ones disappear, so Naga accepts the mismatch. What moved is mostly wording.
+- **The raw reader was in every app because of TypeGPU's own code**, not because of the user's. That was the largest single saving and nobody had looked.
+- **Byte layout cannot be shared** between nodes and schemas: a packed struct has another size than its shader struct.
+- **Operand order as one pass was not tried.** The walk task argues that temporaries are named after their site (`operand`, `copy`, `target_1`) and a pass over finished nodes does not know the site, so a hint node would be needed and the naming rules would be written twice. I have not verified this. It remains the most expensive behaviour of both lists.
+
+### Where that leaves the user's expectation
+
+After one full round of merging duplicates, development-only wording and cheaper implementations, a typical app ships 9.1 kB minified and 10.4 kB brotli more than on `main`, and 14% more tokens of logic. The resolve entry is 23 kB minified smaller and 2.9 kB brotli larger.
+
+Message text is 7.2 kB brotli of the app here and 7.9 kB on `main`. Without any of it on either side the difference is 11.0 kB. So short production messages alone would not close it either.
+
+What is left is the behaviours. The two price lists put them at 9.5 kB brotli before this round, and this round took the wording and the WGSL-repeated checks out of that. The pipeline at equal behaviour was 5.8 kB brotli over `main` and is lower now by whatever the duplicate merges saved, which I have not re-measured (the stacks no longer apply to the merged head).
+
+### Hurdles
+
+- Six tasks at once put the machine at a load of 40 and more. Every task reported timing tests failing under load (`wgsirFlattenState` 5,000 names, the `probability` example, the lazy JIT probe) and passing alone. I saw the same once after the first merge.
+- One task (`entry`) edited a file that belonged to another (`raw`) and reverted it in its last commit. The file boundaries held otherwise.
+- One behaviour change came in with the walk: `({ length })` on an array parameter and `({ $ })` on a pointer parameter used to throw "Cannot destructure" and are accepted now. No test or corpus record uses them.
+- The sweep removed `TEST` from `shared/env.ts`. `main` defines it and does not use it. It will come back as a conflict when `main` is merged.
