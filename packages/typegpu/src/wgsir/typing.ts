@@ -185,9 +185,12 @@ export const STAGE_RUNTIME = 3;
  * number). References to `const` declarations are const-expressions, references to overrides
  * override-expressions, and other references runtime ones. Builtin calls are assumed to be
  * evaluable as early as their arguments, which holds for the builtins that take values (the
- * others take a pointer, a texture or nothing, which are runtime).
+ * others take a pointer, a texture or nothing, which are runtime). With `operatorsOnly`, builtin
+ * calls, raw code and external values count as runtime: only literals, constants and operators,
+ * accesses and constructors of them are known.
  */
-export function evaluationStage(expr: ExprNode): number {
+export function evaluationStage(expr: ExprNode, operatorsOnly = false): number {
+  const stage = (e: ExprNode) => evaluationStage(e, operatorsOnly);
   switch (expr[0]) {
     case literalKind:
     case constKind:
@@ -198,28 +201,29 @@ export function evaluationStage(expr: ExprNode): number {
     case rawExprKind:
     case externalValueKind:
       // Only const-expressions have an abstract type
-      return isAbstract(expr[1]) ? STAGE_CONST : STAGE_UNKNOWN;
+      return operatorsOnly ? STAGE_RUNTIME : isAbstract(expr[1]) ? STAGE_CONST : STAGE_UNKNOWN;
     case constructKind:
-      return latestStage(expr[2], STAGE_CONST);
+      return latestStage(expr[2], stage);
     case builtinCallKind:
-      return expr[3].length === 0 ? STAGE_RUNTIME : latestStage(expr[3], STAGE_CONST);
+      return operatorsOnly || expr[3].length === 0 ? STAGE_RUNTIME : latestStage(expr[3], stage);
     case unaryKind:
-      return expr[2] === '&' || expr[2] === '*' ? STAGE_RUNTIME : evaluationStage(expr[3]);
+      return expr[2] === '&' || expr[2] === '*' ? STAGE_RUNTIME : stage(expr[3]);
     case binaryKind:
-      return Math.max(evaluationStage(expr[3]), evaluationStage(expr[4]));
+      return Math.max(stage(expr[3]), stage(expr[4]));
     case memberKind:
     case swizzleKind:
-      return evaluationStage(expr[2]);
+      return stage(expr[2]);
     case indexKind:
-      return Math.max(evaluationStage(expr[2]), evaluationStage(expr[3]));
+      return Math.max(stage(expr[2]), stage(expr[3]));
   }
   return STAGE_RUNTIME;
 }
 
-function latestStage(args: readonly ExprNode[], stage: number): number {
+function latestStage(args: readonly ExprNode[], stageOf: (e: ExprNode) => number): number {
+  let stage = STAGE_CONST;
   for (const arg of args) {
     if (stage === STAGE_RUNTIME) break;
-    stage = Math.max(stage, evaluationStage(arg));
+    stage = Math.max(stage, stageOf(arg));
   }
   return stage;
 }
