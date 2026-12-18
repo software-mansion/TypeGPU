@@ -600,9 +600,6 @@ export function generateModule(
   const { bindings, ...resources } = moduleResources(effects, options.root, reachable);
   const module: ir.Module = {
     ...generated,
-    // Roots take their names before their dependencies (an entry point keeps the plain name of a
-    // helper it calls), as in the old generator and in a linker
-    namePriority: generated.roots,
     bindings,
     disabledExtensions:
       (options.languageKey ?? 'wgsl') === 'wgsl' ? effects.get(disabledExtensionProbe) : undefined,

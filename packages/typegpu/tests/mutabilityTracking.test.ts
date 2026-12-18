@@ -312,15 +312,15 @@ describe('mutability tracking', () => {
           c: vec4f,
         }
 
-        struct item_1 {
+        struct item {
           b: b,
         }
 
         struct Struct {
-          a: array<item_1, 4>,
+          a: array<item, 4>,
         }
 
-        fn item(arg: vec4u) -> u32 {
+        fn item_1(arg: vec4u) -> u32 {
           var struct_1 = Struct();
           struct_1.a[0].b.c.x += 1f;
           return 0u;

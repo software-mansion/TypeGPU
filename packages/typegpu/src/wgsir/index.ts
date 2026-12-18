@@ -963,8 +963,6 @@ export type Node =
 export interface Module {
   /** Features that generation observed as disabled in this output. */
   readonly disabledExtensions?: ReadonlySet<string> | undefined;
-  /** Requested declarations with first choice of their name, even before dependencies. */
-  readonly namePriority?: readonly RootNode[] | undefined;
   /** Fixed identifiers collected when raw parts were tokenized, if available. */
   readonly rawNames?: ReadonlyMap<RawParts, ReadonlySet<string>> | undefined;
   /** Names of provided specializations and anonymous externals in this module. */

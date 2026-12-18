@@ -434,10 +434,7 @@ export function flattenWith(
     return name;
   }
 
-  const namingOrder = module.namePriority
-    ? new Set([...module.namePriority.filter((node) => scanned.has(node)), ...order])
-    : order;
-  for (const decl of namingOrder) {
+  for (const decl of order) {
     if (!needsName(decl, scanned.get(decl) as Scanned)) {
       state.names.set(decl, '');
       continue;

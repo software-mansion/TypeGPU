@@ -664,9 +664,9 @@ describe('tgpu.linker: catalogue', () => {
 
     expect(() => linker.describe([C])).toThrow();
     fail = false;
-    // 'A' (the hint of C) was not taken by the failed attempt
-    expect(linker.describe([C]).entry?.name).toBe('A');
-    expect(linker.describe([A]).entry?.name).toBe('A_1');
+    // Neither 'A' (the helper) nor 'A_1' (C, named after it) was taken by the failed attempt
+    expect(linker.describe([C]).entry?.name).toBe('A_1');
+    expect(linker.describe([A]).entry?.name).toBe('A');
   });
 
   it('commits a nested describe first, and the outer one finds its names', () => {
