@@ -894,3 +894,100 @@ What is left is the behaviours. The two price lists put them at 9.5 kB brotli be
 - One task (`entry`) edited a file that belonged to another (`raw`) and reverted it in its last commit. The file boundaries held otherwise.
 - One behaviour change came in with the walk: `({ length })` on an array parameter and `({ $ })` on a pointer parameter used to throw "Cannot destructure" and are accepted now. No test or corpus record uses them.
 - The sweep removed `TEST` from `shared/env.ts`. `main` defines it and does not use it. It will come back as a conflict when `main` is merged.
+
+## Below `main`, and what the number is made of
+
+The instruction was to give up the four behaviours that only reproduce `main`'s exact text, and to keep going until the bundle is below `main`'s. Six tasks ran after that, one or two at a time, each in its own checkout (`reports/below-*.md`). All six are merged. The head is `0d3ad34b4`.
+
+| Task | What it did | App minified | App brotli |
+| --- | --- | ---: | ---: |
+| Start (the lean round, merged) | | 286,273 | 77,072 |
+| Imitation | Dropped late struct names, the root's name priority, `main`'s spelling of local constants and casts, and conservative `var` promotion. | 284,814 | 76,561 |
+| Residue | Pipeline layout offsets, log decoding with one cursor, the guarded compute callback, vertex format tables, source excerpts in development only, the immediate variable class. | 267,248 | 72,482 |
+| Heavier | Automatic struct returns built as an object literal, one child walk for the node table. | 265,897 | 72,274 |
+| Residue, second round | Trace formatting inside the error constructor, overload tables as pure initializers, switch clauses built directly. | 264,174 | 71,871 |
+| Runtime | Buffer reads and writes on one shared `DataView` at absolute offsets, one layout walk for loose and aligned schemas, matrices derived from their dimensions, shared texture schema construction. 62 runtime throw sites keep a short production message. | 240,262 | 67,701 |
+| Residue, third round | 67 generator message sites keep a short identifying text in production. Suggestions, links and type dumps are in development. | 235,698 | 66,283 |
+| `main` `70edd1efe` | | 277,201 | 66,688 |
+
+Rolldown, production flag set, typical app. The app is 41,503 minified bytes and 405 brotli bytes under `main`. The resolve entry is 141,155 / 42,847 against 176,221 / 43,333, so 35,066 and 486 under.
+
+### The whole matrix
+
+Minified / brotli.
+
+| | `main` | Branch | Branch with the message pass | `main` with the same pass |
+| --- | ---: | ---: | ---: | ---: |
+| App, Rolldown | 277,201 / 66,688 | 235,698 / 66,283 | 220,213 / 61,691 | 247,872 / 58,958 |
+| App, esbuild | 316,184 / 75,459 | 276,552 / 79,016 | 256,772 / 73,078 | 283,285 / 67,122 |
+| Resolve, Rolldown | 176,221 / 43,333 | 141,155 / 42,847 | 130,330 / 39,460 | 154,541 / 37,490 |
+| Resolve, esbuild | 308,117 / 73,957 | 274,214 / 78,457 | 254,486 / 72,535 | 276,689 / 65,786 |
+| Data, Rolldown | 52,607 / 13,375 | 23,180 / 6,598 | 22,047 / 6,253 | 48,742 / 12,321 |
+| Data, esbuild | 60,350 / 15,647 | 29,198 / 8,383 | 28,016 / 8,039 | 56,470 / 14,457 |
+| All exports, Rolldown | 335,887 / 77,502 | 320,206 / 88,168 | 293,597 / 80,500 | 297,800 / 68,144 |
+| All exports, esbuild | 340,487 / 80,472 | 329,643 / 93,183 | 303,368 / 85,576 | 304,311 / 71,269 |
+
+Every minified cell is under `main`. In brotli the app, the resolve entry and the data entry are under `main` on Rolldown. Esbuild and the whole library are over.
+
+Esbuild is over for one reason. It cannot drop unused properties of the `tgpu` object, so anything that touches `tgpu` carries nearly the whole library (the resolve entry is 274 kB of the library's 330 kB). Its number is the whole library's number. And the whole library has more distinct logic here than on `main`: in the unminified bundle the type rules, the walk, the printer and the WGSL reader are about 120 kB larger than `main`'s generator, and `std`, `data`, logging and the shared code are about 70 kB smaller. Rolldown only keeps what a program uses, and a program uses a fraction of the rules.
+
+### The repository's own measure
+
+I had not run `apps/treeshake-test` on a merged head in this round until the end. It shows two things my harness does not (`reports/below-treeshake.md`).
+
+With the production flag set, 315 of 358 cases are smaller than on `main`, 18 are equal and 25 are larger. The sum of all cases is 54% lower. `tgpu.resolve` alone is 123,418 against 171,592.
+
+The 25 larger ones are a shell or a type imported with nothing else. `tgpu.fn` alone is 62,761 against 48,526, an entry shell 72 kB against 48 kB, `tgpu.unroll` 42,931 against 2,482. On `main` the generator is one module that `tgpu.resolve` brings. Here a feature imports the part of the generator that handles it. A shell that nothing resolves cannot produce a shader, and with `tgpu.resolve` beside it every one of these is 28 to 48 kB under `main`. I left the imports where they are, because moving them behind the resolution context puts the entry and unroll generators into every resolve.
+
+The suite does not set the production flag for tsdown. In that column development-only code counts, and this round moved a lot of text there. It also counts the build step I added: `inlineDev` writes the `DEV` expression at every use, so that esbuild can fold it. Without the flag it stays, 225 times. `STATIC_allImports` is 356,883 against `main`'s 340,039 with the step and 342,065 without it. The step saves esbuild users 8,342 / 2,496 bytes of the app and costs nothing where the flag is set. A bundle without the flag throws in a browser (`process` is not defined), so I kept the step. Whoever reads the suite's tsdown column will see the opposite of what users get.
+
+### What the 10.8 kB are made of
+
+The app lost 10,789 brotli bytes in this round. By where they came from:
+
+- **About 8.2 kB from the runtime and the data layer** (residue and runtime): buffer IO, pipeline layout, log decoding, vertex formats. None of it is the generator. `main` could take the same changes.
+- **About 1.4 kB from shorter production messages in the generator** (third residue round), on top of the 62 runtime sites inside the runtime task.
+- **About 1.1 kB from the generator itself** (imitation, heavier, second residue round).
+
+So the claim that holds is narrow. The branch ships less than `main` for a typical app. The IR architecture is the reason for the minified number, for the data entry and for the tree-shake suite, where a program stops paying for rules it does not use. It is not the reason the app got under `main` in brotli. At equal treatment of messages and runtime the generator pipeline is still several kB of brotli heavier than `main`'s, and the whole library shows it: 88,168 against 77,502.
+
+The heavier task looked for the next large item in the walk and found none. Its report says the walk is even with `main`'s in size, and that the operand-order pass would save under 100 B.
+
+### Checks on the merged head
+
+- Suite: 5,408 passed, one expected failure, two skipped, one todo, in 416 files.
+- Type checks, style and circular dependencies: clean.
+- Seeded corpus: byte-identical to the capture taken after the imitation merge, all 283 files. The imitation task changed generated text on purpose (about 17 snapshot files), so the baseline had to move once.
+- Production mode: 4,938 passed, 471 failed. I compared names with the two lists: the 379 known and the 92 of the third residue round, none new and none gone. All assert an error, a warning or its wording.
+- Sizes with the harness, which runs each bundle and compares the WGSL it produces.
+- The tree-shake suite, 358 cases, tsdown and webpack, on both sides.
+- Not rerun on the merged head: resolve timing. The third residue task measured +0.6% and +1.5% against the previous head on its own branch, which has the same source.
+
+### What changes for users
+
+- An entry function that shares its name with a helper or a binding gets the suffix (`main_1`). Code that passes `entryPoint` by hand is affected.
+- A struct renamed with `$name` after its first resolve keeps the earlier name.
+- Generated code has more `const` and `let` and more explicit `3i` and `f32(...)`.
+- Production messages are short at 129 hand-picked sites. The full text is in development and tests.
+- `DEV` is false when `NODE_ENV` is not set, as on `main`. A plain Node script gets the short messages.
+- Buffer IO is a rewrite. Its task ran about 32,000 differential cases against the old code. Interpreted `uint8x4` writes are about 8% slower, the rest faster. It deserves a human read.
+
+### What I had wrong, and hurdles
+
+- I measured with my own harness for the whole round and ran the repository's suite last. The isolated-shell cases and the cost of `inlineDev` without the flag were news to me at the end.
+- I chained a test run after a merge that had a conflict. 325 files failed on conflict markers. I resolve first now and test after.
+- Briefs carried baseline numbers from an earlier head. Tasks had to rebuild the reference before they could compare.
+- Two tasks at once made the `probability` example time out at 5 s again. It passes alone.
+- Attribution on the unminified bundle overstates constants that the minifier inlines. Some items on my list were worth far less than it said.
+- Task checkouts left entries in the `wip` list for branches that were never pushed. I removed them.
+- `git checkout --ours` during a rebase of the message-pass branch dropped its build wiring. I added it back.
+
+### For the maintainer to decide
+
+1. **The message pass** (`ir-v2-small-prodmsg`, two commits). It empties every error message in production builds of the package. It is worth 4.6 kB brotli of the app here and 7.7 kB on `main`. It is independent of the IR.
+2. **The hand-shortened production messages**, 62 in the runtime and 67 in the generator. Each can go back. The generator ones are 1.4 kB brotli together, and without them the app is about 1 kB over `main`.
+3. **`inlineDev`**. Keep it for esbuild users, or drop it for the suite's tsdown column. Setting the production flag in the suite would make the column show what users get.
+4. **Entry names.** Giving entries their name first again costs little if it covers entries only.
+5. **The WGSL reader in apps that never pass WGSL text.** About 6.2 kB minified and 2.2 kB brotli, and it needs an API that separates the two kinds of function.
+6. **Features an app cannot opt out of**: console logging, texture upload and mipmaps, timing queries, automatic IO. Each needs an opt-in to leave the bundle.
+7. **Still open from before**: `({ length })` and `({ $ })` destructuring is accepted, `TEST` is gone from `shared/env.ts`, `main` has 13 newer commits that are not merged, and one pushed commit message contains a local scratch path.
