@@ -156,28 +156,6 @@ function isConstExpr(node: ir.ExprNode): boolean {
 }
 
 /** A `const` declaration or a part of one, read through constant indices */
-/**
- * Whether `node` reads a local `const`. v1 forgot that a local was a constant, so a `const`
- * initialized from one became a `let`, and so does it here.
- */
-function refersToLocalConst(node: ir.Node): boolean {
-  if (typeof node !== 'object' || node === null) {
-    return false;
-  }
-  const kind = ir.kindOf(node as ir.IRNode);
-  if (kind === ir.constKind) {
-    return true;
-  }
-  if (ir.isLocalDecl(node as ir.IRNode) || ir.isType(node as ir.IRNode)) {
-    return false;
-  }
-  let found = false;
-  forEachChild(node as ir.IRNode, (child) => {
-    found ||= refersToLocalConst(child);
-  });
-  return found;
-}
-
 function isConstReference(node: ir.ExprNode): boolean {
   const root = rootOf(node);
   return (root[0] === ir.constKind || root[0] === ir.globalConstKind) && isConstExpr(node);
@@ -301,8 +279,7 @@ function constLocal(
     !owned &&
     ((node[0] === ir.rawExprKind && origin === 'constant') ||
       isConstReference(node) ||
-      (typing.isScalar(type) && isConstExpr(node))) &&
-    !refersToLocalConst(node)
+      (typing.isScalar(type) && isConstExpr(node)))
   ) {
     decl = [ir.constKind, type, id, node];
     declOrigin = 'constant';

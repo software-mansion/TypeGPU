@@ -103,7 +103,7 @@ describe('tgpu.unroll', () => {
         {
           const boo = 1;
           {
-            let foo = boo;
+            const foo = boo;
             fooResult += f32(foo);
           }
           const bar = 1;
@@ -111,7 +111,7 @@ describe('tgpu.unroll', () => {
         {
           const boo_1 = 2;
           {
-            let foo_1 = boo_1;
+            const foo_1 = boo_1;
             fooResult += f32(foo_1);
           }
           const bar_1 = 2;

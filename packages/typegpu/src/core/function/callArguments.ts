@@ -103,14 +103,6 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     ) {
       continue;
     }
-    if (
-      node[1] === ir.abstractInt &&
-      !construct &&
-      typeof signature === 'function' &&
-      inferredFromPeer(ctx, node, target, converted, i)
-    ) {
-      continue;
-    }
     converted[i] = convertNode(ctx, node, target, !callee.ignoreImplicitCastWarning, construct);
   }
 
@@ -157,37 +149,6 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
   return typeof lower === 'string'
     ? [ir.builtinCallKind, returnType, lower, converted]
     : lower(ctx, converted, returnType);
-}
-
-/** WGSL supplies the conversion without changing either operand's node type. */
-function inferredFromPeer(
-  ctx: ResolutionCtx,
-  node: ir.ExprNode,
-  target: ir.TypeNode,
-  args: readonly ir.ExprNode[],
-  index: number,
-): boolean {
-  if (node[0] === ir.literalKind) {
-    // A runtime shift defaults its abstract left operand to i32. Its peer can
-    // stay unsuffixed too, provided it needs no wrapping conversion.
-    const peer = args.length === 2 ? args[1 - index] : undefined;
-    return (
-      target === ir.i32 &&
-      peer?.[0] === ir.binaryKind &&
-      peer[1] === ir.i32 &&
-      (peer[2] === '<<' || peer[2] === '>>') &&
-      peer[3][1] === ir.abstractInt &&
-      !checkMaterialization(node, target)
-    );
-  }
-  // An omitted parameter has the conversion of a supplied argument.
-  if (node[0] === ir.constKind && ctx.fn?.recordedOrigin(node) === 'argument') return false;
-  return (
-    typing.isFloatScalar(target) &&
-    // The operand itself is abstractInt and cannot match a floating target.
-    args.some((peer) => typing.componentOf(peer[1]) === target) &&
-    !checkMaterialization(node, target)
-  );
 }
 
 /** The type an argument is matched with: an implicit pointer counts as its pointee. */

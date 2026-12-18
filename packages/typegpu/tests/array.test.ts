@@ -477,7 +477,7 @@ describe('array', () => {
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn foo() {
         const i = 2;
-        let a = i;
+        const a = i;
         const b = 2i;
       }"
     `);
@@ -493,7 +493,7 @@ describe('array', () => {
     expect(tgpu.resolve([foo])).toMatchInlineSnapshot(`
       "fn foo() {
         const i = 0;
-        let a = array<i32, 2>(1i, 2i)[i];
+        const a = array<i32, 2>(1i, 2i)[i];
       }"
     `);
   });

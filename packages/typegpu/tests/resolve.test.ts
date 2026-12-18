@@ -477,7 +477,7 @@ describe('tgpu resolve - nesting', () => {
 
       fn foo() {
         const flag_1 = true;
-        let a = flag && flag_1;
+        const a = flag && flag_1;
         // flag
       ;
       }"

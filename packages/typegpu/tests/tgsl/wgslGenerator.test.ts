@@ -1674,7 +1674,7 @@ describe('WgslGenerator', () => {
         let x = list[0u];
         {
           const y = 100;
-          let x_1 = y;
+          const x_1 = y;
           return x_1;
         }
       }"

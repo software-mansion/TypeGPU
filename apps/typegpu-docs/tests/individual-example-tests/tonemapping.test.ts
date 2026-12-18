@@ -92,7 +92,7 @@ describe('tonemapping example', () => {
         if (peak < startCompression) {
           return saturate(color);
         }
-        let dd = 1f - startCompression;
+        const dd = 1f - startCompression;
         let newPeak = 1f - dd * dd / (peak - startCompression + dd);
         color *= newPeak / peak;
         let g = 1f - 1f / (desaturation * (peak - newPeak) + 1f);

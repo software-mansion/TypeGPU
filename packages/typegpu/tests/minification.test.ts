@@ -301,7 +301,7 @@ describe('minification', () => {
       const code = tgpu.resolve([fn], { unstable_minify: true });
 
       expect(code).toMatchInlineSnapshot(
-        `"fn fn_1(){const a=1;let b=a|2i;const c=true;let d=c||false;}"`,
+        `"fn fn_1(){const a=1;const b=a|2i;const c=true;const d=c||false;}"`,
       );
       expect(code).not.toContain('  ');
       expect(code).toContain('a|2');

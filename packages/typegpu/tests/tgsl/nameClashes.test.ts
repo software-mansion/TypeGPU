@@ -323,7 +323,7 @@ test('should give different names to global declaration accessed inside nested f
     fn test() {
       const COLLISION_1 = 1;
       helper();
-      let x = COLLISION_1;
+      const x = COLLISION_1;
       const y = COLLISION;
     }"
   `);

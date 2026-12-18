@@ -51,7 +51,7 @@ describe('circles example', () => {
         var totalVertexCount = 0u;
         for (var level = 0u; level < 8u; level += 1u) {
           let pointCount = 3u * (1u << level);
-          let triangleCount = select(1u, u32(3 * (1 << (level - 1u))), level > 0u);
+          let triangleCount = select(1u, u32(3i * (1 << (level - 1u))), level > 0u);
           let vertexCountInLevel = 3u * triangleCount;
           let newVertexCount = totalVertexCount + vertexCountInLevel;
           if (vertexIndex < newVertexCount) {
