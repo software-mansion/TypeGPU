@@ -26,13 +26,6 @@ export function isInsideTgpuFn(): boolean {
 
 let resolutionCtx: ResolutionCtx | undefined;
 
-/**
- * Used to mock the context before all tests. For normal use-cases, use `provideCtx`
- */
-export function INTERNAL_setCtx(ctx: ResolutionCtx | undefined) {
-  resolutionCtx = ctx;
-}
-
 export function provideCtx<T>(ctx: ResolutionCtx, callback: () => T): T {
   if (resolutionCtx === ctx) {
     return callback();

@@ -361,21 +361,6 @@ export function isBuiltin(
   );
 }
 
-export function getAttributesString<T extends BaseData>(field: T): string {
-  if (!isDecorated(field) && !isLooseDecorated(field)) {
-    return '';
-  }
-
-  return (field.attribs as AnyAttribute[])
-    .map((attrib) => {
-      if (attrib.params.length === 0) {
-        return `${attrib.type} `;
-      }
-      return `${attrib.type}(${attrib.params.join(', ')}) `;
-    })
-    .join('');
-}
-
 // --------------
 // Implementation
 // --------------

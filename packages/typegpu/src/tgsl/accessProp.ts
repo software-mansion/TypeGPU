@@ -42,14 +42,6 @@ export function deref(node: ir.ExprNode): ir.ExprNode {
   return [ir.unaryKind, typing.derefType(node[1]), '*', node];
 }
 
-/**
- * The value an expression is accessed through: an implicit pointer (a pointer parameter used as
- * its pointee) reads its pointee.
- */
-export function accessed(ctx: ResolutionCtx, node: ir.ExprNode): ir.ExprNode {
-  return argumentType(ctx, node) !== node[1] ? deref(node) : node;
-}
-
 const componentSuffixes: Partial<Record<number, string>> = {
   [ir.f32]: 'f',
   [ir.f16]: 'h',

@@ -16,8 +16,6 @@ export const IMPLICIT_PTR = 1;
 export const ALIAS = 2;
 /** A local that holds a copy it owns, even though its initializer was a reference (`std.copy`, a constructor). */
 export const OWNS_COPY = 4;
-/** A parameter whose argument is passed by reference (a pointer the callee may write through). */
-export const BORROWED = 8;
 /** A local written after its declaration. A `let` that gets this fact is patched into a `var`. */
 export const MUTATED = 16;
 

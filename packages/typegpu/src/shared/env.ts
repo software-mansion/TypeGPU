@@ -11,8 +11,3 @@
  * bundler replaces `process.env.NODE_ENV` with either `development` or `production`
  */
 export const DEV = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
-
-/**
- * `true` only when running in tests. Prefer `DEV` unless the behavior is specific to tests.
- */
-export const TEST = process.env.NODE_ENV === 'test';
