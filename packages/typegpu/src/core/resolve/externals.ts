@@ -48,7 +48,6 @@ export function resolveRaw(
   const free = new Map<number, string>();
   const { used, automatic, directives, directiveComments } = raw;
   const fixed = new Set([...raw.locals, ...raw.declared]);
-  const dependencies: ir.UseNode[] = [];
   for (const directive of directives) ctx.report(directiveProbe, directive);
 
   function insert(out: Output, ref: RawReference) {
@@ -122,24 +121,6 @@ export function resolveRaw(
     return out;
   }
 
-  function headerParts(parts: Parts, discard = false) {
-    const result: Output = [];
-    for (const part of partsOf(parts)) {
-      if (typeof part === 'object' && part[0] === ir.useKind) dependencies.push(part);
-      // Split nested type closers after inserting snippets. Shift expressions
-      // are not part of the shell's type grammar.
-      else if (part === '>>' && !discard) result.push('>', '>');
-      else if (!discard) result.push(part);
-      else if (typeof part === 'object' && ir.isRoot(part)) dependencies.push([ir.useKind, part]);
-    }
-    return result;
-  }
-
-  function field(arg: { attributes: Parts[]; type: Parts }) {
-    for (const attr of arg.attributes) headerParts(attr, true);
-    return headerParts(arg.type);
-  }
-
   return ctx.withProbeTransform(
     rawScopeProbe,
     (scope) => {
@@ -147,12 +128,7 @@ export function resolveRaw(
       return scope;
     },
     () => {
-      const header = raw.header;
-      if (header) headerParts(header.prefix, true);
-      const signature = header && {
-        args: header.args.map((arg) => ({ identifier: arg.identifier, type: field(arg) })),
-        ret: header.ret && field(header.ret),
-      };
+      const signature = raw.header?.bind(partsOf);
       const body = partsOf(raw.parts);
       for (const [index, name] of free) if (declared.has(name)) free.delete(index);
       for (const name of used) fixed.add(name);
@@ -160,7 +136,6 @@ export function resolveRaw(
         signature,
         body,
         used,
-        dependencies,
         scope: {
           directives,
           directiveComments,
