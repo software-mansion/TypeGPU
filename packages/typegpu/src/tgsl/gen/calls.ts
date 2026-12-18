@@ -18,10 +18,10 @@ import { stringifyNode } from '../../shared/tseynit.ts';
 import { isGPUCallable, type ResolutionCtx, runtimeOnly } from '../../types.ts';
 import { BoundOperator } from '../accessProp.ts';
 import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
-import { MUTATED } from './facts.ts';
 import { $notInShader, $writesArgument } from './hooks.ts';
 import type { Generator } from './generator.ts';
-import { box, isBox, type Value } from './value.ts';
+import { DEV } from '../../shared/env.ts';
+import { box, isBox, noteSource, type Value, withCallSources } from './value.ts';
 import { callShellless } from './functions.ts';
 import { constructKnown } from './construct.ts';
 import { isCopy, ownNode } from './copy.ts';
@@ -32,8 +32,8 @@ import { isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
 // (constructors) and TypeGPU functions are `GPUCallable`, and the typed ones go through the
 // choke point in `core/function/callArguments.ts`.
 
-/** The local an expression like `a`, `a.b` or `a[i]` is rooted in */
-function rootIdentifier(node: tinyest.Expression): string | undefined {
+/** The name an expression like `a`, `a.b` or `a[i]` is rooted in, as written */
+export function rootIdentifier(node: tinyest.Expression): string | undefined {
   let object = node;
   while (
     Array.isArray(object) &&
@@ -52,7 +52,7 @@ function markMutated(g: Generator, node: tinyest.Expression | undefined): void {
   const id = node === undefined ? undefined : rootIdentifier(node);
   const bound = id === undefined ? undefined : g.ctx.fn?.lookup(id);
   if (bound !== undefined && !isBox(bound) && ir.isValueDecl(bound)) {
-    g.ctx.fn?.setFlags(bound, MUTATED);
+    g.ctx.fn?.markMutated(bound);
   }
 }
 
@@ -69,7 +69,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
   if (!strict) {
     return g.ordered(argNodes, (arg) => {
       const value = g.expression(arg);
-      g.noteSource(value, arg);
+      if (DEV) noteSource(value, arg);
       return value;
     });
   }
@@ -83,9 +83,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
         `Call '${stringifyNode(node)}' is invalid, the function expected at most ${length} argument${length === 1 ? '' : 's'}`,
       );
     }
-    const prev = ctx.expectedType;
-    ctx.expectedType = argType;
-    try {
+    return g.withExpectedType(argType, () => {
       const value =
         isWgslArray(callee) && isArrayExpression(arg)
           ? arrayLiteral(g, arg, true)
@@ -95,13 +93,11 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
         return refCall(ctx, [ownNode(g, value)]);
       }
       const known = knownAsArgument(ctx, value, argType);
-      g.noteSource(known, arg);
+      if (DEV) noteSource(known, arg);
       // A struct or array schema converts its argument (a cast between structs), and an error in
       // that conversion is the caller's
       return schema && !isBox(known) ? convertNode(ctx, known, argType, true, false, arg) : known;
-    } finally {
-      ctx.expectedType = prev;
-    }
+    });
   });
 }
 
@@ -200,8 +196,8 @@ export function callValue(
 
   if (isGPUCallable(callee)) {
     try {
-      return node
-        ? g.withCallSources(args, node[2], () => callee[$gpuCallable](ctx, args))
+      return DEV && node
+        ? withCallSources(ctx.fn, args, node[2], () => callee[$gpuCallable](ctx, args))
         : callee[$gpuCallable](ctx, args);
     } catch (err) {
       if (err instanceof ResolutionError) {
@@ -218,20 +214,23 @@ export function callValue(
     }
   }
 
-  const maybeMathMethod = Object.getOwnPropertyNames(Math).find(
-    (prop) => Math[prop as keyof typeof Math] === callee,
-  );
-  if (maybeMathMethod) {
-    throw new Error(
-      `Unsupported Math functionality 'Math.${maybeMathMethod}()'. Use an std alternative, or implement the function manually.`,
+  // Words the error for Math and console methods, production reports any function the same way
+  if (DEV) {
+    const maybeMathMethod = Object.getOwnPropertyNames(Math).find(
+      (prop) => Math[prop as keyof typeof Math] === callee,
     );
-  }
+    if (maybeMathMethod) {
+      throw new Error(
+        `Unsupported Math functionality 'Math.${maybeMathMethod}()'. Use an std alternative, or implement the function manually.`,
+      );
+    }
 
-  const maybeConsoleMethod = Object.getOwnPropertyNames(console).find(
-    (prop) => console[prop as keyof typeof console] === callee,
-  );
-  if (maybeConsoleMethod) {
-    throw new Error(`Unsupported console functionality 'console.${maybeConsoleMethod}()'.`);
+    const maybeConsoleMethod = Object.getOwnPropertyNames(console).find(
+      (prop) => console[prop as keyof typeof console] === callee,
+    );
+    if (maybeConsoleMethod) {
+      throw new Error(`Unsupported console functionality 'console.${maybeConsoleMethod}()'.`);
+    }
   }
 
   throw new Error(

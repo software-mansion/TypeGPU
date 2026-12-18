@@ -34,7 +34,7 @@ import { boolLiteral, numberLiteral } from '../generationHelpers.ts';
 import { isConstantOrigin, isValueOrigin, originOf } from './facts.ts';
 import { describeValue } from './describe.ts';
 import type { Generator } from './generator.ts';
-import { box, isBox, undefinedBox, type Value } from './value.ts';
+import { box, isBox, noteSource, undefinedBox, type Value } from './value.ts';
 import { isCopy } from './copy.ts';
 import { TemplateLiteral } from './templateLiteral.ts';
 
@@ -229,7 +229,8 @@ function unknownOperand(side: 'Left' | 'Right', source: tinyest.Expression, op: 
  */
 export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
   const op = node[2];
-  const unsupported = unsupportedBinary[op];
+  // Production rejects these operators like any other it has no function for
+  const unsupported = DEV ? unsupportedBinary[op] : undefined;
   if (unsupported) {
     throw new Error(unsupported);
   }
@@ -237,7 +238,7 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
   const [lhs, rhs] = g.ordered([node[1], node[3]], (arg) => {
     const value = g.expression(arg);
     // An implicit conversion of an operand is reported as written
-    g.noteSource(value, arg);
+    if (DEV) noteSource(value, arg);
     return value;
   }) as [Value, Value];
 
@@ -330,7 +331,7 @@ function isVectorValue(value: Value): boolean {
 }
 
 function componentWiseHint(lhs: Value, rhs: Value, comparison: { toString(): string }): string {
-  const bothVectors = isVectorValue(lhs) && isVectorValue(rhs);
+  const bothVectors = DEV && isVectorValue(lhs) && isVectorValue(rhs);
   return bothVectors ? ` For component-wise comparison, use 'std.${String(comparison)}'.` : '';
 }
 
@@ -440,6 +441,7 @@ export function unary(g: Generator, node: tinyest.UnaryExpression): Value {
       }
       if (argType !== ir.bool) {
         const isVecBool =
+          DEV &&
           typing.isVector(argumentType(ctx, arg)) &&
           typing.componentOf(argumentType(ctx, arg)) === ir.bool;
         throw new WgslTypeError(
@@ -531,13 +533,13 @@ export function index(g: Generator, node: tinyest.IndexAccess): Value {
 
 /**
  * Whether `node` is a reference to memory that holds an object in JavaScript (anything but a
- * scalar). Such a value can't be used where JavaScript would share the object but WGSL copies it.
+ * scalar), unless it was `copied` explicitly. Such a value can't be used where JavaScript would
+ * share the object but WGSL copies it.
  */
-function isNonEphemeralReference(ctx: ResolutionCtx, node: ir.ExprNode): boolean {
-  if (typing.isScalar(argumentType(ctx, node))) {
-    return false;
-  }
-  return !isValueOrigin(originOf(ctx.fn, node));
+export function sharesMemory(ctx: ResolutionCtx, node: ir.ExprNode, copied: boolean): boolean {
+  return (
+    !copied && !typing.isScalar(argumentType(ctx, node)) && !isValueOrigin(originOf(ctx.fn, node))
+  );
 }
 
 export function isArrayExpression(node: tinyest.Expression): node is tinyest.ArrayExpression {
@@ -613,7 +615,7 @@ function checkedArray(
   values: readonly Value[],
 ): ir.ExprNode {
   for (const [i, element] of elements.entries()) {
-    if (!isCopy(values[i] as Value) && isNonEphemeralReference(ctx, element)) {
+    if (sharesMemory(ctx, element, isCopy(values[i] as Value))) {
       const str = describeValue(element);
       const type = describeOperandType(ctx, element);
       throw new WgslTypeError(
@@ -753,8 +755,8 @@ export function conditional(g: Generator, node: tinyest.ConditionalExpression): 
     !unified ||
     g.mayHaveSideEffects(con) ||
     g.mayHaveSideEffects(alt) ||
-    (!conCopied && isNonEphemeralReference(ctx, con)) ||
-    (!altCopied && isNonEphemeralReference(ctx, alt))
+    sharesMemory(ctx, con, conCopied) ||
+    sharesMemory(ctx, alt, altCopied)
   ) {
     throw invalid();
   }

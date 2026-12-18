@@ -32,16 +32,6 @@ function constructVector(type: ir.VectorTypeNode, components: readonly unknown[]
   return [ir.constructKind, type, components.map((c) => componentLiteral(component, c))];
 }
 
-function constructMatrix(type: ir.MatrixTypeNode, columns: readonly unknown[][]): ir.ExprNode {
-  const args: ir.ExprNode[] = [];
-  for (const column of columns) {
-    for (const c of column) {
-      args.push(componentLiteral(type[1], c));
-    }
-  }
-  return [ir.constructKind, type, args];
-}
-
 /**
  * The node of a JavaScript value known at generation time: a vector or matrix instance becomes
  * a `constructKind` node of its type, a struct or array instance given its type (or of the
@@ -64,10 +54,11 @@ export function constructKnown(
     }
     if (typing.isMatrix(own)) {
       const columns = (value as unknown as { columns: Iterable<unknown>[] }).columns;
-      return constructMatrix(
+      return [
+        ir.constructKind,
         own,
-        [...columns].map((column) => [...column]),
-      );
+        [...columns].flatMap((column) => [...column].map((c) => componentLiteral(own[1], c))),
+      ];
     }
     return undefined;
   }
@@ -84,37 +75,33 @@ export function constructKnown(
     return undefined;
   }
 
+  // The members of a struct, or the elements of an array, with their types
+  let parts: [unknown, ir.TypeNode][];
   const struct = typing.structOf(type);
   if (struct) {
-    const args: ir.ExprNode[] = [];
-    for (const [name, memberType] of struct[2]) {
-      const arg = constructKnown(ctx, (value as Record<string, unknown>)[name], memberType);
-      if (arg === undefined) {
-        return undefined;
-      }
-      args.push(arg);
-    }
-    return [ir.constructKind, type, args];
-  }
-
-  if (typing.isArray(type) && Array.isArray(value)) {
+    parts = struct[2].map(([name, memberType]) => [
+      (value as Record<string, unknown>)[name],
+      memberType,
+    ]);
+  } else if (typing.isArray(type) && Array.isArray(value)) {
     if (typeof type[2] === 'number' && type[2] !== value.length) {
       throw new WgslTypeError(
         `Cannot create value of type '${diagnosticType(type)}' from an array of length: ${value.length}`,
       );
     }
-    const args: ir.ExprNode[] = [];
-    for (const element of value) {
-      const arg = constructKnown(ctx, element, type[1]);
-      if (arg === undefined) {
-        return undefined;
-      }
-      args.push(arg);
-    }
-    return [ir.constructKind, type, args];
+    parts = value.map((element) => [element, type[1]]);
+  } else {
+    return undefined;
   }
-
-  return undefined;
+  const args: ir.ExprNode[] = [];
+  for (const [part, partType] of parts) {
+    const arg = constructKnown(ctx, part, partType);
+    if (arg === undefined) {
+      return undefined;
+    }
+    args.push(arg);
+  }
+  return [ir.constructKind, type, args];
 }
 
 /**

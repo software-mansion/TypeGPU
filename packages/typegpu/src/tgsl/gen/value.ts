@@ -1,3 +1,4 @@
+import type * as tinyest from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import { WgslTypeError } from '../../errors.ts';
 import { typeName } from './typeName.ts';
@@ -49,3 +50,52 @@ export function box<T>(value: T): Box<T> {
 }
 
 export const undefinedBox: Box<undefined> = new Box(undefined);
+
+// Sources of generated expressions, only for error messages, so only in development. Callers
+// guard each use with `DEV`, so that a production bundle drops all of it.
+
+/**
+ * The source of call arguments, for error messages: a conversion inside a callee only sees the
+ * generated node. Only expressions are recorded, never declarations, which are shared.
+ */
+const sources = /* @__PURE__ */ new WeakMap<ir.ExprNode, tinyest.Expression>();
+
+/**
+ * The arguments of the GPU callable being called and their sources. Unlike `sources` it also
+ * spells shared nodes (a declaration passed as an argument) as written, because it only lives
+ * while the callee runs, and only for the calling function's scope.
+ */
+let call:
+  | { scope: unknown; args: readonly Value[]; sources: readonly tinyest.Expression[] }
+  | undefined;
+
+/** Records that `value` was generated from `source`, so `describe` can spell it as written */
+export function noteSource(value: Value, source: tinyest.Expression): void {
+  if (!isBox(value) && !ir.isValueDecl(value)) {
+    sources.set(value, source);
+  }
+}
+
+/** Runs `run` (a GPU callable's implementation) with its arguments' sources known */
+export function withCallSources<T>(
+  scope: unknown,
+  args: readonly Value[],
+  argSources: readonly tinyest.Expression[],
+  run: () => T,
+): T {
+  const outer = call;
+  call = { scope, args, sources: argSources };
+  try {
+    return run();
+  } finally {
+    call = outer;
+  }
+}
+
+/** How `value` was written in `scope`, when known */
+export function sourceOf(scope: unknown, value: Value): tinyest.Expression | undefined {
+  const arg = call && call.scope === scope ? call.args.indexOf(value) : -1;
+  return (
+    (arg >= 0 ? call?.sources[arg] : undefined) ?? (isBox(value) ? undefined : sources.get(value))
+  );
+}

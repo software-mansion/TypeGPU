@@ -1,10 +1,11 @@
 import { FuncParameterType } from 'tinyest';
 import type * as tinyest from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
-import { deref } from '../accessProp.ts';
+import { accessProp } from '../accessProp.ts';
 import { RefOperator } from './ref.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { WgslTypeError } from '../../errors.ts';
+import { DEV } from '../../shared/env.ts';
 import { $internal, $providing } from '../../shared/symbols.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import type { ResolutionCtx, ResolveFunctionOptions } from '../../types.ts';
@@ -52,7 +53,7 @@ export function generateFunction(ctx: ResolutionCtx, options: ResolveFunctionOpt
         }
         continue;
       }
-      params.push(parameter(scope, param, type, i));
+      params.push(parameter(ctx, scope, param, type, i));
     }
 
     const body = ctx.gen.blockInScope(options.body[1]);
@@ -71,6 +72,7 @@ export function generateFunction(ctx: ResolutionCtx, options: ResolveFunctionOpt
 
 /** A parameter of a normal function, and the names it binds in the body */
 function parameter(
+  ctx: ResolutionCtx,
   scope: FnScope,
   param: tinyest.FuncParameter | undefined,
   type: ir.TypeNode,
@@ -87,30 +89,32 @@ function parameter(
   }
   const decl: ir.ParamDecl = [ir.paramKind, type, `_arg_${index}`, []];
   for (const { name, alias } of param.props) {
-    scope.define(alias, propertyOf(decl, name));
+    scope.define(alias, propertyOf(ctx, decl, name));
   }
   return decl;
 }
 
 /** A property of a destructured parameter: a struct member, or a vector component */
-function propertyOf(object: ir.ExprNode, name: string): ir.ExprNode {
-  if (typing.isPtr(object[1])) object = deref(object);
-  const type = object[1];
-  const struct = typing.structOf(type);
-  const memberType = struct && typing.memberType(struct, name);
-  if (memberType !== undefined) {
-    return [ir.memberKind, memberType, object, name];
-  }
+function propertyOf(ctx: ResolutionCtx, object: ir.ExprNode, name: string): ir.ExprNode {
+  const value = accessProp(ctx, object, name);
   if (
-    typing.isVector(type) &&
-    typing.isValidSwizzle(name) &&
-    name
-      .split('')
-      .every((c) => Math.max('xyzw'.indexOf(c), 'rgba'.indexOf(c)) < typing.componentCount(type))
+    value === undefined ||
+    isBox(value) ||
+    // WGSL rejects a component the vector doesn't have too
+    (DEV &&
+      value[0] === ir.swizzleKind &&
+      name
+        .split('')
+        .some(
+          (c) =>
+            Math.max('xyzw'.indexOf(c), 'rgba'.indexOf(c)) >=
+            typing.componentCount(value[2][1] as ir.VectorTypeNode),
+        ))
   ) {
-    return [ir.swizzleKind, typing.swizzleType(type, name.length), object, name];
+    const type = typing.isPtr(object[1]) ? typing.derefType(object[1]) : object[1];
+    throw new WgslTypeError(`Cannot destructure '${name}' from a value of type ${typeName(type)}`);
   }
-  throw new WgslTypeError(`Cannot destructure '${name}' from a value of type ${typeName(type)}`);
+  return value;
 }
 
 /**
@@ -201,22 +205,15 @@ export function returnValue(
   }
 
   const ctx = g.ctx;
-  const prevExpected = ctx.expectedType;
   // A struct or array known at generation time is constructed with the declared type too
-  ctx.expectedType = declared;
-  let result: Value;
-  let value: ir.ExprNode | undefined;
-  try {
-    result = g.expression(valueNode);
-    if (isBox(result) && result.value instanceof RefOperator) {
-      throw new WgslTypeError(`Cannot return '${stringifyNode(valueNode)}' because it is a d.ref`);
-    }
-    if (!isBox(result) || result.value !== undefined) {
-      value = ctx.toNode(result);
-    }
-  } finally {
-    ctx.expectedType = prevExpected;
+  const result = g.withExpectedType(declared, () => g.expression(valueNode));
+  if (isBox(result) && result.value instanceof RefOperator) {
+    throw new WgslTypeError(`Cannot return '${stringifyNode(valueNode)}' because it is a d.ref`);
   }
+  let value =
+    isBox(result) && result.value === undefined
+      ? undefined
+      : g.withExpectedType(declared, () => ctx.toNode(result));
   if (value === undefined) {
     scope.returnTypes.push(ir.voidType);
     return undefined;

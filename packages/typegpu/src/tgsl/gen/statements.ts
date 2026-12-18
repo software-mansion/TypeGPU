@@ -6,8 +6,10 @@ import { forEachChild, mapChildren } from '../../wgsir/meta.ts';
 import { vecOf } from '../../wgsir/typeNodes.ts';
 import { WgslForbiddenStatementError, WgslTypeError } from '../../errors.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
+import { DEV } from '../../shared/env.ts';
 import { getOwnSnippet } from '../../types.ts';
 import { convert } from './calls.ts';
+import { sharesMemory } from './expressions.ts';
 import { isCopy } from './copy.ts';
 import { RefOperator } from './ref.ts';
 import { RawDeclaration } from '../../core/resolve/rawSource.ts';
@@ -17,15 +19,7 @@ import {
   defaultInitializer,
   knownValue,
 } from '../../core/function/callArguments.ts';
-import {
-  ALIAS,
-  type FnScope,
-  IMPLICIT_PTR,
-  MUTATED,
-  OWNS_COPY,
-  isValueOrigin,
-  originOf,
-} from './facts.ts';
+import { type FnScope, IMPLICIT_PTR, isValueOrigin, originOf } from './facts.ts';
 import { returnValue } from './functions.ts';
 import { typeName } from './typeName.ts';
 import type { Generator } from './generator.ts';
@@ -89,7 +83,8 @@ function assertWritable(scope: FnScope, target: Value, source: tinyest.AnyNode):
   }
   let base = target;
   if (base[0] === ir.swizzleKind) {
-    if (base[2][0] === ir.swizzleKind) {
+    // A swizzle of several components is a value in WGSL too, which rejects writing to it
+    if (DEV && base[2][0] === ir.swizzleKind) {
       throw new Error(
         `'${stringifyNode(source)}' is invalid. Nested swizzle mutation is disallowed for JS consistency.`,
       );
@@ -98,23 +93,27 @@ function assertWritable(scope: FnScope, target: Value, source: tinyest.AnyNode):
   }
   const root = rootOf(base);
   if (root[0] === ir.unaryKind && root[2] === '*') {
+    // WGSL rejects a store through a read-only pointer too
     const ptr = root[3][1];
-    if (typing.isPtr(ptr) && typing.isWritablePtr(ptr)) {
-      return target;
+    if (DEV && !(typing.isPtr(ptr) && typing.isWritablePtr(ptr))) {
+      throw new WgslTypeError(
+        `'${stringifyNode(source)}' is invalid, because the pointer is read-only.`,
+      );
     }
-    throw new WgslTypeError(
-      `'${stringifyNode(source)}' is invalid, because the pointer is read-only.`,
-    );
+    return target;
   }
   // An omitted parameter's literal default is a `const` that keeps the restrictions of an
-  // argument (its recorded origin), so it is rejected with the same message as a passed one
+  // argument (its recorded origin), so in development it is rejected with the same message as a
+  // passed one. A `const` is rejected either way.
   const origin =
-    (root[0] === ir.constKind ? scope.recordedOrigin(root) : undefined) ?? originOf(scope, base);
+    (DEV && root[0] === ir.constKind ? scope.recordedOrigin(root) : undefined) ??
+    originOf(scope, base);
   if (!mutableOrigins.has(origin)) {
     const reason =
       base[0] === ir.literalKind
         ? 'the left side is immutable during shader execution. Try using tgpu.privateVar or buffers'
-        : (immutabilityReasons[origin] ?? 'the left side is not a reference to an existing value');
+        : ((DEV ? immutabilityReasons[origin] : undefined) ??
+          'the left side is not a reference to an existing value');
     throw new WgslTypeError(`'${stringifyNode(source)}' is invalid, because ${reason}.`);
   }
   return target;
@@ -153,25 +152,7 @@ function isHandleType(t: ir.TypeNode): boolean {
 
 /** A value WGSL can evaluate at shader creation: literals, `const`s and what's built from them */
 function isConstExpr(node: ir.ExprNode): boolean {
-  switch (node[0]) {
-    case ir.literalKind:
-    case ir.constKind:
-    case ir.globalConstKind:
-      return true;
-    case ir.memberKind:
-    case ir.swizzleKind:
-      return isConstExpr(node[2]);
-    case ir.indexKind:
-      return isConstExpr(node[2]) && isConstExpr(node[3]);
-    case ir.unaryKind:
-      return node[2] !== '&' && node[2] !== '*' && isConstExpr(node[3]);
-    case ir.binaryKind:
-      return isConstExpr(node[3]) && isConstExpr(node[4]);
-    case ir.constructKind:
-      return node[2].every(isConstExpr);
-    default:
-      return false;
-  }
+  return typing.evaluationStage(node, true) === typing.STAGE_CONST;
 }
 
 /** A `const` declaration or a part of one, read through constant indices */
@@ -203,7 +184,7 @@ function isConstReference(node: ir.ExprNode): boolean {
 }
 
 function suggestion(declaration: string, rhs: string, value: Value): string {
-  if (!isBox(value)) {
+  if (!DEV || !isBox(value)) {
     return '';
   }
   const v = value.value;
@@ -257,7 +238,6 @@ function initializerNode(
 function refLocal(scope: FnScope, id: string, ref: RefOperator): ir.VarDecl {
   const decl: ir.VarDecl = [ir.varKind, ref.ptrType[2], id, ref.value];
   scope.setOrigin(decl, 'local-def');
-  scope.setFlags(decl, MUTATED);
   scope.define(id, [ir.unaryKind, ref.ptrType, '&', decl]);
   return decl;
 }
@@ -300,31 +280,25 @@ function constLocal(
       `'const ${id} = ${rhs}' is invalid, cannot store ${rhs} in a variable if it references another value. Copy the value passed into d.ref() instead, or inline ${rhs}.`,
     );
   }
-  let origin = originOf(scope, node);
+  // A copy is owned by the local, even though its node reads the original
+  const owned = isCopy(init);
+  const origin = owned ? 'runtime' : originOf(scope, node);
   let flags = 0;
-  if (isCopy(init)) {
-    origin = 'runtime';
-    flags = OWNS_COPY;
-  }
 
   let decl: ir.LocalDecl;
   let declOrigin: Origin = 'local-def';
   if (typing.isPtr(type)) {
     // An alias keeps the parameter or local pointer’s access convention.
     decl = [ir.letKind, type, id, node];
-    flags |= (scope.flags(node) & IMPLICIT_PTR) | ALIAS;
+    flags = scope.flags(node) & IMPLICIT_PTR;
     declOrigin = origin;
   } else if (origin === 'argument') {
     // Arguments are immutable. A scalar copied out of one is a plain local, anything else keeps
     // the restrictions of the argument.
     decl = [ir.letKind, type, id, node];
     declOrigin = typing.isScalar(type) ? 'local-def' : 'argument';
-    scope.setFlags(decl, flags);
-    scope.setOrigin(decl, declOrigin);
-    scope.define(id, decl);
-    return decl;
   } else if (
-    !(flags & OWNS_COPY) &&
+    !owned &&
     ((node[0] === ir.rawExprKind && origin === 'constant') ||
       isConstReference(node) ||
       (typing.isScalar(type) && isConstExpr(node))) &&
@@ -343,7 +317,7 @@ function constLocal(
     const ptr = typing.addressOf(node);
     scope.markWritten(node);
     decl = [ir.letKind, ptr, id, [ir.unaryKind, ptr, '&', node]];
-    flags |= IMPLICIT_PTR | ALIAS;
+    flags = IMPLICIT_PTR;
     declOrigin = origin;
   }
   scope.setFlags(decl, flags);
@@ -386,10 +360,7 @@ function letLocal(
 -----`,
     );
   }
-  let flags = 0;
-  if (isCopy(init)) {
-    flags = OWNS_COPY;
-  } else if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, node))) {
+  if (sharesMemory(g.ctx, node, isCopy(init))) {
     const rhs = stringifyNode(initNode);
     throw new WgslTypeError(
       `'let ${id} = ${rhs}' is invalid, because references cannot be assigned to 'let' variable declarations.
@@ -405,7 +376,6 @@ function letLocal(
     id,
     defaultInitializer(g.ctx, node),
   ];
-  scope.setFlags(decl, flags);
   scope.setOrigin(decl, 'local-def');
   scope.define(id, decl);
   return decl;
@@ -485,7 +455,7 @@ export function assignment(
       }
       return [convert(g, value, type, node[3]), isCopy(value)] as const;
     });
-    if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, rhs)) && !copied) {
+    if (sharesMemory(g.ctx, rhs, copied)) {
       throw referenceError();
     }
     store(g, out, target[0] as ir.ExprNode, '=', rhs);
@@ -876,30 +846,31 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
     if (test === undefined) {
       return undefined;
     }
+    if (test === null) {
+      throw new Error(`Failed to convert one of the switch tests to '${typeName(switchType)}'`);
+    }
     let converted: ir.ExprNode;
     try {
-      if (test === null) {
-        throw new Error('no shader representation');
-      }
       converted = convertNode(g.ctx, test, switchType);
     } catch {
-      if (test === null) {
-        throw new Error(`Failed to convert one of the switch tests to '${typeName(switchType)}'`);
-      }
       throw new WgslTypeError(
         `Cannot convert '${stringifyNode(cases[i]?.[0] as tinyest.Expression)}' of type '${typeName(argumentType(g.ctx, test))}' to any of the target types: [${typeName(switchType)}]`,
       );
     }
-    if (!isConstExpr(converted)) {
-      throw new Error(`All of switch tests must be constant.
+    // WGSL rejects a selector that isn't a const-expression and duplicate selectors too, these
+    // only say it in the terms of the source
+    if (DEV) {
+      if (!isConstExpr(converted)) {
+        throw new Error(`All of switch tests must be constant.
 Test '${stringifyNode(cases[i]?.[0] as tinyest.Expression)}' is not constant, making the following switch statement invalid.
 This error may be caused by an implicit conversion.
 ${stringifyNode(node)}`);
-    }
-    const value = typing.constantInt(converted);
-    if (value !== undefined) {
-      if (seen.has(value)) throw new WgslTypeError(`Duplicate switch selector ${value}.`);
-      seen.add(value);
+      }
+      const value = typing.constantInt(converted);
+      if (value !== undefined) {
+        if (seen.has(value)) throw new WgslTypeError(`Duplicate switch selector ${value}.`);
+        seen.add(value);
+      }
     }
     return converted;
   });
