@@ -25,9 +25,7 @@ import type { TgpuExternalTexture } from './core/texture/externalTexture.ts';
 import type { TgpuTexture, TgpuTextureView } from './core/texture/texture.ts';
 import type { TgpuImmediateVar } from './core/immediate/immediateVar.ts';
 import type { TgpuVar } from './core/variable/tgpuVariable.ts';
-import { type AnyData, UnknownData } from './data/dataTypes.ts';
-import { withValue } from './data/snippet.ts';
-import type { Snippet } from './data/snippet.ts';
+import type { AnyData } from './data/dataTypes.ts';
 import type * as wgsir from './wgsir/index.ts';
 import type * as wgsir_typing from './wgsir/typing.ts';
 import type { Value } from './tgsl/gen/value.ts';
@@ -360,31 +358,6 @@ export function hasCast(value: unknown): value is WithCast {
 
 type AnyFn = (...args: never[]) => unknown;
 export type DualFn<T extends AnyFn> = T & GPUCallable<Parameters<T>>;
-
-/**
- * @returns A snippet holding the JS value that `snippet` represents at comptime,
- * or `undefined` if it is only known at runtime.
- */
-export function asComptime(snippet: Snippet): Snippet | undefined {
-  const { value } = snippet;
-  if (typeof value === 'string' && snippet.dataType !== UnknownData) {
-    // Resolved WGSL code
-    return undefined;
-  }
-
-  const getter = (value as WithComptimeValue | undefined)?.[$comptimeValueOf];
-  if (!getter) {
-    // Objects that meet the criteria and didn't explicitly opt out of
-    // being known at comptime, are treated as known at comptime.
-    // That's mainly because there are far more objects that are eligible
-    // and we want to be treated as known at comptime than those that are
-    // special cases and need to opt out.
-    return snippet;
-  }
-
-  const result = getter.call(value);
-  return result.comptime ? withValue(result.value, snippet) : undefined;
-}
 
 export function isWgsl(value: unknown): value is Wgsl {
   return (

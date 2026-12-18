@@ -1752,14 +1752,6 @@ export function isDecorated(value: unknown): value is Decorated {
   return (value as Decorated)?.type === 'decorated' && isMarkedInternal(value);
 }
 
-export function isAbstractFloat(value: unknown): value is AbstractFloat {
-  return (value as AbstractFloat)?.type === 'abstractFloat' && isMarkedInternal(value);
-}
-
-export function isAbstractInt(value: unknown): value is AbstractInt {
-  return (value as AbstractInt)?.type === 'abstractInt' && isMarkedInternal(value);
-}
-
 export function isVoid(value: unknown): value is Void {
   return (value as Void)?.type === 'void' && isMarkedInternal(value);
 }
