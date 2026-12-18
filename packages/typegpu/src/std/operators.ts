@@ -1,5 +1,5 @@
-import { bitShift, infix, prefix } from '../tgsl/stdLowering.ts';
-import { dualImpl } from '../core/function/dualImpl.ts';
+import { bitShift, prefix } from '../tgsl/stdLowering.ts';
+import { binaryOperator, dualImpl } from '../core/function/dualImpl.ts';
 import { vec2u, vec3u, vec4u } from '../data/vector.ts';
 import * as VectorOps from '../data/vectorOps.ts';
 import {
@@ -58,14 +58,7 @@ function cpuAdd(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat): number 
   return generalizeFn((a, b) => a + b, upCast([lhs, rhs]));
 }
 
-export const add = /* @__PURE__ */ dualImpl({
-  name: 'add',
-  arity: 2,
-  signature: 'add',
-  normalImpl: cpuAdd,
-  codegenImpl: /* @__PURE__ */ infix('+'),
-  sideEffects: false,
-});
+export const add = /* @__PURE__ */ binaryOperator('add', '+', 'add', cpuAdd);
 
 function cpuSub(lhs: number, rhs: number): number; // default subtraction
 function cpuSub<T extends NumVec>(lhs: number, rhs: T): T; // mixed subtraction
@@ -87,14 +80,7 @@ function cpuSub(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
   return cpuAdd(lhs, cpuMul(-1, rhs));
 }
 
-export const sub = /* @__PURE__ */ dualImpl({
-  name: 'sub',
-  arity: 2,
-  signature: 'add',
-  normalImpl: cpuSub,
-  codegenImpl: /* @__PURE__ */ infix('-'),
-  sideEffects: false,
-});
+export const sub = /* @__PURE__ */ binaryOperator('sub', '-', 'add', cpuSub);
 
 function cpuMul(lhs: number, rhs: number): number; // default multiplication
 function cpuMul<MV extends NumVec | Mat>(lhs: number, rhs: MV): MV; // scale
@@ -156,60 +142,29 @@ function cpuMul(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
   );
 }
 
-export const mul = /* @__PURE__ */ dualImpl({
-  name: 'mul',
-  arity: 2,
-  signature: 'mul',
-  normalImpl: cpuMul,
-  codegenImpl: /* @__PURE__ */ infix('*'),
-  sideEffects: false,
-});
+export const mul = /* @__PURE__ */ binaryOperator('mul', '*', 'mul', cpuMul);
 
-function cpuDiv(lhs: number, rhs: number): number; // default js division
-function cpuDiv<T extends NumVec>(lhs: T, rhs: T): T; // component-wise division
-function cpuDiv<T extends NumVec>(lhs: number, rhs: T): T; // mixed division
-function cpuDiv<T extends NumVec>(lhs: T, rhs: number): T; // mixed division
-function cpuDiv(lhs: NumVec | number, rhs: NumVec | number): NumVec | number {
-  assertKind([lhs, rhs], numericKind);
-  const cast = upCast([lhs, rhs]);
-  assertEqualKinds(...cast);
-  return generalizeFn((a, b) => a / b, cast);
-}
-
-export const div = /* @__PURE__ */ dualImpl({
-  name: 'div',
-  arity: 2,
-  signature: 'div',
-  normalImpl: cpuDiv,
-  codegenImpl: /* @__PURE__ */ infix('/'),
-  ignoreImplicitCastWarning: true,
-  sideEffects: false,
-});
-
-type ModOverload = {
+type DivisionOverload = {
   (a: number, b: number): number;
   <T extends NumVec>(a: T, b: T): T;
   <T extends NumVec>(a: number, b: T): T;
   <T extends NumVec>(a: T, b: number): T;
 };
 
-/**
- * @privateRemarks
- * Both JS and WGSL implementations use truncated definition of modulo
- */
-export const mod = /* @__PURE__ */ dualImpl({
-  name: 'mod',
-  arity: 2,
-  signature: 'div',
-  normalImpl: (<T extends NumVec | number>(a: T, b: T): T => {
-    assertKind([a, b], numericKind);
-    const cast = upCast([a, b]);
+function division(name: 'div' | 'mod', op: '/' | '%', scalar: (a: number, b: number) => number) {
+  function cpu(lhs: NumVec | number, rhs: NumVec | number) {
+    assertKind([lhs, rhs], numericKind);
+    const cast = upCast([lhs, rhs]);
     assertEqualKinds(...cast);
-    return generalizeFn((a, b) => a % b, cast);
-  }) as ModOverload,
-  codegenImpl: /* @__PURE__ */ infix('%'),
-  sideEffects: false,
-});
+    return generalizeFn(scalar, cast);
+  }
+  return binaryOperator(name, op, 'div', cpu as DivisionOverload, name === 'div');
+}
+
+export const div = /* @__PURE__ */ division('div', '/', (a, b) => a / b);
+
+/** Both JS and WGSL use truncated division for the remainder. */
+export const mod = /* @__PURE__ */ division('mod', '%', (a, b) => a % b);
 
 function cpuNeg(value: number): number;
 function cpuNeg<T extends AnySignedVecInstance>(value: T): T;
@@ -236,50 +191,26 @@ const intVecToUnsignedVec = {
   vec4u: vec4u,
 } as const;
 
-function cpuBitShiftLeft<T extends AnyIntegerVecInstance>(lhs: T, rhs: number | vecIToVecU<T>): T {
-  if (isInteger32VecInstance(lhs) && isUint32VecInstance(rhs) && lhs.length == rhs.length) {
-    return VectorOps.bitShiftLeft[lhs.kind](lhs, rhs);
-  }
-
-  if (isInteger32VecInstance(lhs) && typeof rhs === 'number') {
-    const rhsVec = intVecToUnsignedVec[lhs.kind](rhs);
-    return VectorOps.bitShiftLeft[lhs.kind](lhs, rhsVec);
-  }
-
-  throw new Error(
-    "'bitShiftLeft' called with invalid arguments, expected: left-hand side to be an integer vector, right-hand side to be a number or unsigned integer vector of the same arity as the left-hand side.",
-  );
+function shift(name: string, op: '<<' | '>>', operations: typeof VectorOps.bitShiftLeft) {
+  return dualImpl({
+    name,
+    arity: 2,
+    signature: 'shift',
+    normalImpl<T extends AnyIntegerVecInstance>(lhs: T, rhs: number | vecIToVecU<T>): T {
+      if (isInteger32VecInstance(lhs)) {
+        if (typeof rhs === 'number')
+          return operations[lhs.kind](lhs, intVecToUnsignedVec[lhs.kind](rhs));
+        if (isUint32VecInstance(rhs) && lhs.length === rhs.length)
+          return operations[lhs.kind](lhs, rhs);
+      }
+      throw new Error(
+        `'${name}' called with invalid arguments, expected: left-hand side to be an integer vector, right-hand side to be a number or unsigned integer vector of the same arity as the left-hand side.`,
+      );
+    },
+    codegenImpl: bitShift(op),
+    sideEffects: false,
+  });
 }
 
-export const bitShiftLeft = /* @__PURE__ */ dualImpl({
-  name: 'bitShiftLeft',
-  arity: 2,
-  signature: 'shift',
-  normalImpl: cpuBitShiftLeft,
-  codegenImpl: bitShift('<<'),
-  sideEffects: false,
-});
-
-function cpuBitShiftRight<T extends AnyIntegerVecInstance>(lhs: T, rhs: number | vecIToVecU<T>): T {
-  if (isInteger32VecInstance(lhs) && isUint32VecInstance(rhs) && lhs.length == rhs.length) {
-    return VectorOps.bitShiftRight[lhs.kind](lhs, rhs);
-  }
-
-  if (isInteger32VecInstance(lhs) && typeof rhs === 'number') {
-    const rhsVec = intVecToUnsignedVec[lhs.kind](rhs);
-    return VectorOps.bitShiftRight[lhs.kind](lhs, rhsVec);
-  }
-
-  throw new Error(
-    "'bitShiftRight' called with invalid arguments, expected: left-hand side to be an integer vector, right-hand side to be a number or unsigned integer vector of the same arity as the left-hand side.",
-  );
-}
-
-export const bitShiftRight = /* @__PURE__ */ dualImpl({
-  name: 'bitShiftRight',
-  arity: 2,
-  signature: 'shift',
-  normalImpl: cpuBitShiftRight,
-  codegenImpl: bitShift('>>'),
-  sideEffects: false,
-});
+export const bitShiftLeft = /* @__PURE__ */ shift('bitShiftLeft', '<<', VectorOps.bitShiftLeft);
+export const bitShiftRight = /* @__PURE__ */ shift('bitShiftRight', '>>', VectorOps.bitShiftRight);

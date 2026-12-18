@@ -1,6 +1,5 @@
 import { unsupportedTypes } from './signatures.ts';
-import { lowerBitcast } from '../tgsl/stdLowering.ts';
-import { dualImpl } from '../core/function/dualImpl.ts';
+import { builtin } from '../core/function/dualImpl.ts';
 import { f16, f32, fromHalfBits, i32, toHalfBits, u32 } from '../data/numeric.ts';
 import * as ir from '../wgsir/index.ts';
 import {
@@ -137,18 +136,15 @@ function bitcastFor<In extends BitcastAllowedTypes, Out extends BitcastAllowedTy
 ): (value: Infer<In>) => Infer<Out> {
   const source = ir.nodeOf(inType) as ir.TypeNode;
   const returnType = ir.nodeOf(outType) as ir.TypeNode;
-  return dualImpl({
-    name: 'bitcast',
-    arity: 1,
-    normalImpl: getCpuBitcast<In, Out>(inType, outType),
-    codegenImpl: lowerBitcast,
-    signature: (arg) => {
+  return builtin(
+    'bitcast',
+    (arg) => {
       const argTypes = unifyStrict([arg], [source]);
       if (!argTypes) throw unsupportedTypes([arg], [source]);
       return { argTypes, returnType };
     },
-    sideEffects: false,
-  });
+    getCpuBitcast<In, Out>(inType, outType),
+  );
 }
 
 const casts = {

@@ -1,7 +1,7 @@
 import { setName } from '../../shared/meta.ts';
 import { $gpuCallable, $gpuCallableStrictSignature } from '../../shared/symbols.ts';
 import type { DualFn } from '../../types.ts';
-import type * as ir from '../../wgsir/index.ts';
+import * as ir from '../../wgsir/index.ts';
 import type { Signature } from '../../wgsir/typing.ts';
 import type { Arity, Lowering, TypedCallee } from './callArguments.ts';
 import type { AnyFn } from './fnTypes.ts';
@@ -81,6 +81,31 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
   impl[$gpuCallable] = (ctx, args) => ctx.gen.callTyped(ctx, callee, args);
 
   return impl;
+}
+
+/*#__NO_SIDE_EFFECTS__*/
+export function binaryOperator<T extends AnyFn>(
+  name: string,
+  op: ir.BinaryOperator,
+  signature: TypedCallee['signature'],
+  normalImpl: T,
+  ignoreImplicitCastWarning = false,
+) {
+  return dualImpl({
+    name,
+    arity: 2,
+    signature,
+    normalImpl,
+    codegenImpl: (_ctx, [lhs, rhs], type) => [
+      ir.binaryKind,
+      type,
+      op,
+      lhs as ir.ExprNode,
+      rhs as ir.ExprNode,
+    ],
+    ignoreImplicitCastWarning,
+    sideEffects: false,
+  });
 }
 
 /*#__NO_SIDE_EFFECTS__*/

@@ -1,12 +1,17 @@
 import { DEV } from '../shared/env.ts';
-import { infix, lowerPow, variadicBuiltin } from '../tgsl/stdLowering.ts';
+import { lowerPow, variadicBuiltin } from '../tgsl/stdLowering.ts';
 import {
   unaryIdentitySignature,
   unifyRestrictedSignature,
   unsupportedTypes,
 } from './signatures.ts';
 import type { AnyFn } from '../core/function/fnTypes.ts';
-import { builtin, dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
+import {
+  binaryOperator,
+  builtin,
+  dualImpl,
+  MissingCpuImplError,
+} from '../core/function/dualImpl.ts';
 import * as ir from '../wgsir/index.ts';
 import * as typing from '../wgsir/typing.ts';
 import { typeName } from '../tgsl/gen/typeName.ts';
@@ -72,8 +77,38 @@ const floatVectorSignature = /* @__PURE__ */ unifyRestrictedSignature(typing.any
 const anyNumericVec = [...typing.anyFloatVec, ...typing.anyConcreteInteger.slice(2)];
 
 /*#__NO_SIDE_EFFECTS__*/
-function floatBuiltin<T extends AnyFn>(name: string, cpu: T | string, arity = 1) {
+function floatBuiltin<T extends AnyFn>(name: string, cpu: T, arity = 1) {
   return builtin<T>(name, floatSignature, cpu, arity);
+}
+
+function missingCpuMessage(name: string) {
+  return `CPU implementation for ${name} not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues`;
+}
+
+/*#__NO_SIDE_EFFECTS__*/
+function gpuOnly<T extends AnyFn>(
+  name: string,
+  signature: Parameters<typeof builtin>[1],
+  arity?: number,
+) {
+  return builtin<T>(name, signature, missingCpuMessage(name), arity);
+}
+
+type UnaryNumeric<V extends NumVec> = {
+  (value: number): number;
+  <T extends V>(value: T): T;
+};
+
+function unaryFloat(name: string, operation: (value: number) => number) {
+  function cpu<T extends AnyFloatVecInstance | number>(value: T): T {
+    assertKind(value, floatKind);
+    return generalizeFn(operation, [value]);
+  }
+  return floatBuiltin<UnaryNumeric<AnyFloatVecInstance>>(name, cpu);
+}
+
+function unaryInteger(name: string) {
+  return gpuOnly<UnaryNumeric<AnyIntegerVecInstance>>(name, integerSignature);
 }
 
 function floatReduction(...args: ir.TypeNode[]) {
@@ -102,59 +137,12 @@ function cpuAbs<T extends NumVec | number>(value: T): T {
 
 export const abs = /* @__PURE__ */ builtin('abs', unaryIdentitySignature, cpuAbs);
 
-function cpuAcos(value: number): number;
-function cpuAcos<T extends AnyFloatVecInstance>(value: T): T;
-function cpuAcos<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.acos, [value]);
-}
-
-export const acos = /* @__PURE__ */ floatBuiltin('acos', cpuAcos);
-
-function cpuAcosh(value: number): number;
-function cpuAcosh<T extends AnyFloatVecInstance>(value: T): T;
-function cpuAcosh<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.acosh, [value]);
-}
-
-export const acosh = /* @__PURE__ */ floatBuiltin('acosh', cpuAcosh);
-
-function cpuAsin(value: number): number;
-function cpuAsin<T extends AnyFloatVecInstance>(value: T): T;
-function cpuAsin<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.asin, [value]);
-}
-
-export const asin = /* @__PURE__ */ floatBuiltin('asin', cpuAsin);
-
-function cpuAsinh(value: number): number;
-function cpuAsinh<T extends AnyFloatVecInstance>(value: T): T;
-function cpuAsinh<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.asinh, [value]);
-}
-
-export const asinh = /* @__PURE__ */ floatBuiltin('asinh', cpuAsinh);
-
-function cpuAtan(value: number): number;
-function cpuAtan<T extends AnyFloatVecInstance>(value: T): T;
-function cpuAtan<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.atan, [value]);
-}
-
-export const atan = /* @__PURE__ */ floatBuiltin('atan', cpuAtan);
-
-function cpuAtanh(value: number): number;
-function cpuAtanh<T extends AnyFloatVecInstance>(value: T): T;
-function cpuAtanh<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.atanh, [value]);
-}
-
-export const atanh = /* @__PURE__ */ floatBuiltin('atanh', cpuAtanh);
+export const acos = /* @__PURE__ */ unaryFloat('acos', Math.acos);
+export const acosh = /* @__PURE__ */ unaryFloat('acosh', Math.acosh);
+export const asin = /* @__PURE__ */ unaryFloat('asin', Math.asin);
+export const asinh = /* @__PURE__ */ unaryFloat('asinh', Math.asinh);
+export const atan = /* @__PURE__ */ unaryFloat('atan', Math.atan);
+export const atanh = /* @__PURE__ */ unaryFloat('atanh', Math.atanh);
 
 function cpuAtan2(y: number, x: number): number;
 function cpuAtan2<T extends AnyFloatVecInstance>(y: T, x: T): T;
@@ -166,14 +154,7 @@ function cpuAtan2<T extends AnyFloatVecInstance | number>(y: T, x: T): T {
 
 export const atan2 = /* @__PURE__ */ floatBuiltin('atan2', cpuAtan2, 2);
 
-function cpuCeil(value: number): number;
-function cpuCeil<T extends AnyFloatVecInstance>(value: T): T;
-function cpuCeil<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.ceil, [value]);
-}
-
-export const ceil = /* @__PURE__ */ floatBuiltin('ceil', cpuCeil);
+export const ceil = /* @__PURE__ */ unaryFloat('ceil', Math.ceil);
 
 function cpuClamp(value: number, low: number, high: number): number;
 function cpuClamp<T extends NumVec | number>(value: T, low: T, high: T): T;
@@ -185,59 +166,12 @@ function cpuClamp<T extends NumVec | number>(value: T, low: T, high: T): T {
 
 export const clamp = /* @__PURE__ */ builtin('clamp', variadicUnifySignature, cpuClamp, 3);
 
-function cpuCos(value: number): number;
-function cpuCos<T extends AnyFloatVecInstance>(value: T): T;
-function cpuCos<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.cos, [value]);
-}
+export const cos = /* @__PURE__ */ unaryFloat('cos', Math.cos);
+export const cosh = /* @__PURE__ */ unaryFloat('cosh', Math.cosh);
 
-export const cos = /* @__PURE__ */ floatBuiltin('cos', cpuCos);
-
-function cpuCosh(value: number): number;
-function cpuCosh<T extends AnyFloatVecInstance>(value: T): T;
-function cpuCosh<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.cosh, [value]);
-}
-
-export const cosh = /* @__PURE__ */ floatBuiltin('cosh', cpuCosh);
-
-function cpuCountLeadingZeros(value: number): number;
-function cpuCountLeadingZeros<T extends AnyIntegerVecInstance>(value: T): T;
-function cpuCountLeadingZeros<T extends AnyIntegerVecInstance | number>(_value: T): T {
-  throw new Error('Unreachable code. The function is only used for the type.');
-}
-
-export const countLeadingZeros = /* @__PURE__ */ builtin<typeof cpuCountLeadingZeros>(
-  'countLeadingZeros',
-  integerSignature,
-  'CPU implementation for countLeadingZeros not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-);
-
-function cpuCountOneBits(value: number): number;
-function cpuCountOneBits<T extends AnyIntegerVecInstance>(value: T): T;
-function cpuCountOneBits<T extends AnyIntegerVecInstance | number>(_value: T): T {
-  throw new Error('Unreachable code. The function is only used for the type.');
-}
-
-export const countOneBits = /* @__PURE__ */ builtin<typeof cpuCountOneBits>(
-  'countOneBits',
-  integerSignature,
-  'CPU implementation for countOneBits not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-);
-
-function cpuCountTrailingZeros(value: number): number;
-function cpuCountTrailingZeros<T extends AnyIntegerVecInstance>(value: T): T;
-function cpuCountTrailingZeros<T extends AnyIntegerVecInstance | number>(_value: T): T {
-  throw new Error('Unreachable code. The function is only used for the type.');
-}
-
-export const countTrailingZeros = /* @__PURE__ */ builtin<typeof cpuCountTrailingZeros>(
-  'countTrailingZeros',
-  integerSignature,
-  'CPU implementation for countTrailingZeros not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-);
+export const countLeadingZeros = /* @__PURE__ */ unaryInteger('countLeadingZeros');
+export const countOneBits = /* @__PURE__ */ unaryInteger('countOneBits');
+export const countTrailingZeros = /* @__PURE__ */ unaryInteger('countTrailingZeros');
 
 export const cross = /* @__PURE__ */ builtin(
   'cross',
@@ -260,14 +194,12 @@ function cpuDegrees<T extends AnyFloatVecInstance | number>(value: T): T {
   if (typeof value === 'number') {
     return ((value * 180) / Math.PI) as T;
   }
-  throw new MissingCpuImplError(
-    'CPU implementation for degrees on vectors not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  );
+  throw new MissingCpuImplError(missingCpuMessage('degrees on vectors'));
 }
 
 export const degrees = /* @__PURE__ */ floatBuiltin<typeof cpuDegrees>('degrees', cpuDegrees);
 
-export const determinant = /* @__PURE__ */ builtin<(value: AnyMatInstance) => number>(
+export const determinant = /* @__PURE__ */ gpuOnly<(value: AnyMatInstance) => number>(
   'determinant',
   (arg) => {
     if (!typing.isMatrix(arg) || typing.matrixColumns(arg) !== typing.matrixRows(arg)) {
@@ -275,7 +207,6 @@ export const determinant = /* @__PURE__ */ builtin<(value: AnyMatInstance) => nu
     }
     return { argTypes: [arg], returnType: arg[1] };
   },
-  'CPU implementation for determinant not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
 function cpuDistance(a: number, b: number): number;
@@ -313,26 +244,17 @@ export const dot = /* @__PURE__ */ builtin(
   2,
 );
 
-export const dot4U8Packed = /* @__PURE__ */ builtin<(e1: number, e2: number) => number>(
+export const dot4U8Packed = /* @__PURE__ */ gpuOnly<(e1: number, e2: number) => number>(
   'dot4U8Packed',
   { argTypes: [ir.u32, ir.u32], returnType: ir.u32 },
-  'CPU implementation for dot4U8Packed not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
-export const dot4I8Packed = /* @__PURE__ */ builtin<(e1: number, e2: number) => number>(
+export const dot4I8Packed = /* @__PURE__ */ gpuOnly<(e1: number, e2: number) => number>(
   'dot4I8Packed',
   { argTypes: [ir.u32, ir.u32], returnType: ir.i32 },
-  'CPU implementation for dot4I8Packed not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
-function cpuExp(value: number): number;
-function cpuExp<T extends AnyFloatVecInstance>(value: T): T;
-function cpuExp<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.exp, [value]);
-}
-
-export const exp = /* @__PURE__ */ floatBuiltin('exp', cpuExp);
+export const exp = /* @__PURE__ */ unaryFloat('exp', Math.exp);
 
 function cpuExp2(value: number): number;
 function cpuExp2<T extends AnyFloatVecInstance>(value: T): T;
@@ -343,64 +265,25 @@ function cpuExp2<T extends AnyFloatVecInstance | number>(value: T): T {
 
 export const exp2 = /* @__PURE__ */ floatBuiltin('exp2', cpuExp2);
 
-function cpuExtractBits(e: number, offset: number, count: number): number;
-function cpuExtractBits<T extends AnyIntegerVecInstance>(e: T, offset: number, count: number): T;
-function cpuExtractBits<T extends AnyIntegerVecInstance | number>(
-  _e: T,
-  _offset: number,
-  _count: number,
-): T {
-  throw new Error('Unreachable code. The function is only used for the type.');
-}
+type ExtractBitsOverload = {
+  (e: number, offset: number, count: number): number;
+  <T extends AnyIntegerVecInstance>(e: T, offset: number, count: number): T;
+};
 
-export const extractBits = /* @__PURE__ */ builtin<typeof cpuExtractBits>(
+export const extractBits = /* @__PURE__ */ gpuOnly<ExtractBitsOverload>(
   'extractBits',
   bitFieldSignature,
-  'CPU implementation for extractBits not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
   3,
 );
 
-export const faceForward = /* @__PURE__ */ builtin<
+export const faceForward = /* @__PURE__ */ gpuOnly<
   <T extends AnyFloatVecInstance>(e1: T, e2: T, e3: T) => T
->(
-  'faceForward',
-  floatVectorSignature,
-  'CPU implementation for faceForward not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  3,
-);
+>('faceForward', floatVectorSignature, 3);
 
-function cpuFirstLeadingBit(value: number): number;
-function cpuFirstLeadingBit<T extends AnyIntegerVecInstance>(value: T): T;
-function cpuFirstLeadingBit<T extends AnyIntegerVecInstance | number>(_value: T): T {
-  throw new Error('Unreachable code. The function is only used for the type.');
-}
+export const firstLeadingBit = /* @__PURE__ */ unaryInteger('firstLeadingBit');
+export const firstTrailingBit = /* @__PURE__ */ unaryInteger('firstTrailingBit');
 
-export const firstLeadingBit = /* @__PURE__ */ builtin<typeof cpuFirstLeadingBit>(
-  'firstLeadingBit',
-  integerSignature,
-  'CPU implementation for firstLeadingBit not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-);
-
-function cpuFirstTrailingBit(value: number): number;
-function cpuFirstTrailingBit<T extends AnyIntegerVecInstance>(value: T): T;
-function cpuFirstTrailingBit<T extends AnyIntegerVecInstance | number>(_value: T): T {
-  throw new Error('Unreachable code. The function is only used for the type.');
-}
-
-export const firstTrailingBit = /* @__PURE__ */ builtin<typeof cpuFirstTrailingBit>(
-  'firstTrailingBit',
-  integerSignature,
-  'CPU implementation for firstTrailingBit not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-);
-
-function cpuFloor(value: number): number;
-function cpuFloor<T extends AnyFloatVecInstance>(value: T): T;
-function cpuFloor<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.floor, [value]);
-}
-
-export const floor = /* @__PURE__ */ floatBuiltin('floor', cpuFloor);
+export const floor = /* @__PURE__ */ unaryFloat('floor', Math.floor);
 
 function cpuFma(e1: number, e2: number, e3: number): number;
 function cpuFma<T extends AnyFloatVecInstance>(e1: T, e2: T, e3: T): T;
@@ -410,9 +293,7 @@ function cpuFma<T extends AnyFloatVecInstance | number>(e1: T, e2: T, e3: T): T 
   if (typeof e1 === 'number') {
     return (e1 * (e2 as number) + (e3 as number)) as T;
   }
-  throw new MissingCpuImplError(
-    'CPU implementation for fma on vectors not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  );
+  throw new MissingCpuImplError(missingCpuMessage('fma on vectors'));
 }
 
 export const fma = /* @__PURE__ */ floatBuiltin('fma', cpuFma, 3);
@@ -457,32 +338,19 @@ function intrinsicResult(results: Record<keyof typeof FrexpResults, BaseData>) {
   };
 }
 
-export const frexp = /* @__PURE__ */ builtin<FrexpOverload>(
+export const frexp = /* @__PURE__ */ gpuOnly<FrexpOverload>(
   'frexp',
   /* @__PURE__ */ intrinsicResult(FrexpResults),
-  'CPU implementation for frexp not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
-function cpuInsertBits(e: number, newbits: number, offset: number, count: number): number;
-function cpuInsertBits<T extends AnyIntegerVecInstance>(
-  e: T,
-  newbits: T,
-  offset: number,
-  count: number,
-): T;
-function cpuInsertBits<T extends AnyIntegerVecInstance | number>(
-  _e: T,
-  _newbits: T,
-  _offset: number,
-  _count: number,
-): T {
-  throw new Error('Unreachable code. The function is only used for the type.');
-}
+type InsertBitsOverload = {
+  (e: number, newbits: number, offset: number, count: number): number;
+  <T extends AnyIntegerVecInstance>(e: T, newbits: T, offset: number, count: number): T;
+};
 
-export const insertBits = /* @__PURE__ */ builtin<typeof cpuInsertBits>(
+export const insertBits = /* @__PURE__ */ gpuOnly<InsertBitsOverload>(
   'insertBits',
   bitFieldSignature,
-  'CPU implementation for insertBits not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
   4,
 );
 
@@ -493,25 +361,19 @@ function cpuInverseSqrt<T extends AnyFloatVecInstance | number>(value: T): T {
   if (typeof value === 'number') {
     return (1 / Math.sqrt(value)) as T;
   }
-  throw new MissingCpuImplError(
-    'CPU implementation for inverseSqrt on vectors not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  );
+  throw new MissingCpuImplError(missingCpuMessage('inverseSqrt on vectors'));
 }
 
 export const inverseSqrt = /* @__PURE__ */ floatBuiltin('inverseSqrt', cpuInverseSqrt);
 
-function cpuLdexp(e1: number, e2: number): number;
-function cpuLdexp<T extends v2f | v2h>(e1: T, e2: v2i): T;
-function cpuLdexp<T extends v3f | v3h>(e1: T, e2: v3i): T;
-function cpuLdexp<T extends v4f | v4h>(e1: T, e2: v4i): T;
-function cpuLdexp<T extends AnyFloatVecInstance | number>(
-  _e1: T,
-  _e2: AnyIntegerVecInstance | number,
-): T {
-  throw new Error('Unreachable code. The function is only used for the type.');
-}
+type LdexpOverload = {
+  (e1: number, e2: number): number;
+  <T extends v2f | v2h>(e1: T, e2: v2i): T;
+  <T extends v3f | v3h>(e1: T, e2: v3i): T;
+  <T extends v4f | v4h>(e1: T, e2: v4i): T;
+};
 
-export const ldexp = /* @__PURE__ */ builtin<typeof cpuLdexp>(
+export const ldexp = /* @__PURE__ */ gpuOnly<LdexpOverload>(
   'ldexp',
   (value) => {
     const { returnType } = floatSignature(value);
@@ -522,7 +384,6 @@ export const ldexp = /* @__PURE__ */ builtin<typeof cpuLdexp>(
         : ir.i32;
     return { argTypes: [returnType, exponent], returnType };
   },
-  'CPU implementation for ldexp not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
   2,
 );
 
@@ -538,62 +399,32 @@ function cpuLength<T extends AnyFloatVecInstance | number>(value: T): number {
 
 export const length = /* @__PURE__ */ builtin('length', floatReduction, cpuLength);
 
-function cpuLog(value: number): number;
-function cpuLog<T extends AnyFloatVecInstance>(value: T): T;
-function cpuLog<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.log, [value]);
-}
-
-export const log = /* @__PURE__ */ floatBuiltin('log', cpuLog);
-
-function cpuLog2(value: number): number;
-function cpuLog2<T extends AnyFloatVecInstance>(value: T): T;
-function cpuLog2<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.log2, [value]);
-}
-
-export const log2 = /* @__PURE__ */ floatBuiltin('log2', cpuLog2);
-
-function cpuMax(a: number, b: number): number;
-function cpuMax<T extends NumVec>(a: T, b: T): T;
-function cpuMax<T extends NumVec | number>(a: T, b: T): T {
-  assertKind([a, b], numericKind);
-  assertEqualKinds(a, b);
-  return generalizeFn(Math.max, [a, b]);
-}
+export const log = /* @__PURE__ */ unaryFloat('log', Math.log);
+export const log2 = /* @__PURE__ */ unaryFloat('log2', Math.log2);
 
 type VariadicOverload = {
   (fst: number, ...rest: number[]): number;
   <T extends NumVec>(fst: T, ...rest: T[]): T;
 };
 
-export const max = /* @__PURE__ */ dualImpl({
-  name: 'max',
-  arity: [1, Infinity],
-  signature: variadicUnifySignature,
-  normalImpl: /* @__PURE__ */ variadicReduce(cpuMax) as VariadicOverload,
-  codegenImpl: /* @__PURE__ */ variadicBuiltin('max'),
-  sideEffects: false,
-});
-
-function cpuMin(a: number, b: number): number;
-function cpuMin<T extends NumVec>(a: T, b: T): T;
-function cpuMin<T extends NumVec | number>(a: T, b: T): T {
-  assertKind([a, b], numericKind);
-  assertEqualKinds(a, b);
-  return generalizeFn(Math.min, [a, b]);
+function extremum(name: 'min' | 'max') {
+  const operation = Math[name];
+  return dualImpl({
+    name,
+    arity: [1, Infinity],
+    signature: variadicUnifySignature,
+    normalImpl: variadicReduce((a: NumVec | number, b: NumVec | number) => {
+      assertKind([a, b], numericKind);
+      assertEqualKinds(a, b);
+      return generalizeFn(operation, [a, b]);
+    }) as VariadicOverload,
+    codegenImpl: variadicBuiltin(name),
+    sideEffects: false,
+  });
 }
 
-export const min = /* @__PURE__ */ dualImpl({
-  name: 'min',
-  arity: [1, Infinity],
-  signature: variadicUnifySignature,
-  normalImpl: /* @__PURE__ */ variadicReduce(cpuMin) as VariadicOverload,
-  codegenImpl: /* @__PURE__ */ variadicBuiltin('min'),
-  sideEffects: false,
-});
+export const max = /* @__PURE__ */ extremum('max');
+export const min = /* @__PURE__ */ extremum('min');
 
 function cpuMix(e1: number, e2: number, e3: number): number;
 function cpuMix<T extends AnyFloatVecInstance | number>(e1: T, e2: T, e3: number): T;
@@ -637,18 +468,10 @@ type ModfOverload = {
   (value: number): Infer<(typeof ModfResult)['f32']>;
   <T extends AnyFloatVecInstance>(value: T): Infer<(typeof ModfResult)[T['kind']]>;
 };
-function cpuModf(e: number): Infer<(typeof ModfResult)['f32']>;
-function cpuModf<T extends AnyFloatVecInstance>(e: T): Infer<(typeof ModfResult)[T['kind']]>;
-function cpuModf<T extends AnyFloatVecInstance | number>(
-  _value: T,
-): Infer<(typeof ModfResult)[keyof typeof ModfResult]> {
-  throw new Error('Unreachable code. The function is only used for the type.');
-}
 
-export const modf: ModfOverload = /* @__PURE__ */ builtin<typeof cpuModf>(
+export const modf: ModfOverload = /* @__PURE__ */ gpuOnly<ModfOverload>(
   'modf',
   /* @__PURE__ */ intrinsicResult(ModfResult),
-  'CPU implementation for modf not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
 export const normalize = /* @__PURE__ */ builtin(
@@ -680,13 +503,7 @@ export const powOperator = /* @__PURE__ */ dualImpl({
   sideEffects: false,
 });
 
-function cpuQuantizeToF16(value: number): number;
-function cpuQuantizeToF16<T extends AnyFloat32VecInstance>(value: T): T;
-function cpuQuantizeToF16<T extends AnyFloat32VecInstance | number>(_value: T): T {
-  throw new Error('Unreachable code. The function is only used for the type.');
-}
-
-export const quantizeToF16 = /* @__PURE__ */ builtin<typeof cpuQuantizeToF16>(
+export const quantizeToF16 = /* @__PURE__ */ gpuOnly<UnaryNumeric<AnyFloat32VecInstance>>(
   'quantizeToF16',
   /* @__PURE__ */ unifyRestrictedSignature([
     /* @__PURE__ */ vecOf(2, ir.f32),
@@ -694,7 +511,6 @@ export const quantizeToF16 = /* @__PURE__ */ builtin<typeof cpuQuantizeToF16>(
     /* @__PURE__ */ vecOf(4, ir.f32),
     ir.f32,
   ]),
-  'CPU implementation for quantizeToF16 not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
 );
 
 function cpuRadians(value: number): number;
@@ -704,9 +520,7 @@ function cpuRadians<T extends AnyFloatVecInstance | number>(value: T): T {
   if (typeof value === 'number') {
     return ((value * Math.PI) / 180) as T;
   }
-  throw new MissingCpuImplError(
-    'CPU implementation for radians on vectors not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  );
+  throw new MissingCpuImplError(missingCpuMessage('radians on vectors'));
 }
 
 export const radians = /* @__PURE__ */ floatBuiltin('radians', cpuRadians);
@@ -722,7 +536,7 @@ export const reflect = /* @__PURE__ */ builtin(
   2,
 );
 
-export const refract = /* @__PURE__ */ builtin<
+export const refract = /* @__PURE__ */ gpuOnly<
   <T extends AnyFloatVecInstance>(e1: T, e2: T, e3: number) => T
 >(
   'refract',
@@ -730,20 +544,10 @@ export const refract = /* @__PURE__ */ builtin<
     const { returnType } = floatVectorSignature(e1, e2);
     return { argTypes: [returnType, returnType, (returnType as ir.VectorTypeNode)[1]], returnType };
   },
-  'CPU implementation for refract not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
   3,
 );
-function cpuReverseBits(value: number): number;
-function cpuReverseBits<T extends AnyIntegerVecInstance>(value: T): T;
-function cpuReverseBits<T extends AnyIntegerVecInstance | number>(_value: T): T {
-  throw new Error('Unreachable code. The function is only used for the type.');
-}
 
-export const reverseBits = /* @__PURE__ */ builtin<typeof cpuReverseBits>(
-  'reverseBits',
-  integerSignature,
-  'CPU implementation for reverseBits not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-);
+export const reverseBits = /* @__PURE__ */ unaryInteger('reverseBits');
 
 function cpuRound(value: number): number;
 function cpuRound<T extends AnyFloatVecInstance>(value: T): T;
@@ -759,9 +563,7 @@ function cpuRound<T extends AnyFloatVecInstance | number>(value: T): T {
     }
     return Math.round(value) as T;
   }
-  throw new MissingCpuImplError(
-    'CPU implementation for round on vectors not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  );
+  throw new MissingCpuImplError(missingCpuMessage('round on vectors'));
 }
 
 export const round = /* @__PURE__ */ floatBuiltin('round', cpuRound);
@@ -794,23 +596,8 @@ export const sign = /* @__PURE__ */ builtin(
   cpuSign,
 );
 
-function cpuSin(value: number): number;
-function cpuSin<T extends AnyFloatVecInstance>(value: T): T;
-function cpuSin<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.sin, [value]);
-}
-
-export const sin = /* @__PURE__ */ floatBuiltin('sin', cpuSin);
-
-function cpuSinh(value: number): number;
-function cpuSinh<T extends AnyFloatVecInstance>(value: T): T;
-function cpuSinh<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.sinh, [value]);
-}
-
-export const sinh = /* @__PURE__ */ floatBuiltin('sinh', cpuSinh);
+export const sin = /* @__PURE__ */ unaryFloat('sin', Math.sin);
+export const sinh = /* @__PURE__ */ unaryFloat('sinh', Math.sinh);
 
 function cpuSmoothstep(edge0: number, edge1: number, x: number): number;
 function cpuSmoothstep<T extends AnyFloatVecInstance>(edge0: T, edge1: T, x: T): T;
@@ -822,14 +609,7 @@ function cpuSmoothstep<T extends AnyFloatVecInstance | number>(edge0: T, edge1: 
 
 export const smoothstep = /* @__PURE__ */ floatBuiltin('smoothstep', cpuSmoothstep, 3);
 
-function cpuSqrt(value: number): number;
-function cpuSqrt<T extends AnyFloatVecInstance>(value: T): T;
-function cpuSqrt<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.sqrt, [value]);
-}
-
-export const sqrt = /* @__PURE__ */ floatBuiltin('sqrt', cpuSqrt);
+export const sqrt = /* @__PURE__ */ unaryFloat('sqrt', Math.sqrt);
 
 function cpuStep(edge: number, x: number): number;
 function cpuStep<T extends AnyFloatVecInstance | number>(edge: T, x: T): T;
@@ -839,9 +619,7 @@ function cpuStep<T extends AnyFloatVecInstance | number>(edge: T, x: T): T {
   if (typeof edge === 'number') {
     return (edge <= (x as number) ? 1.0 : 0.0) as T;
   }
-  throw new MissingCpuImplError(
-    'CPU implementation for step on vectors not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  );
+  throw new MissingCpuImplError(missingCpuMessage('step on vectors'));
 }
 
 export const step = /* @__PURE__ */ floatBuiltin('step', cpuStep, 2);
@@ -853,21 +631,12 @@ function cpuTan<T extends AnyFloatVecInstance | number>(value: T): T {
   if (typeof value === 'number') {
     return Math.tan(value) as T;
   }
-  throw new MissingCpuImplError(
-    'CPU implementation for tan on vectors not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
-  );
+  throw new MissingCpuImplError(missingCpuMessage('tan on vectors'));
 }
 
 export const tan = /* @__PURE__ */ floatBuiltin('tan', cpuTan);
 
-function cpuTanh(value: number): number;
-function cpuTanh<T extends AnyFloatVecInstance>(value: T): T;
-function cpuTanh<T extends AnyFloatVecInstance | number>(value: T): T {
-  assertKind(value, floatKind);
-  return generalizeFn(Math.tanh, [value]);
-}
-
-export const tanh = /* @__PURE__ */ floatBuiltin('tanh', cpuTanh);
+export const tanh = /* @__PURE__ */ unaryFloat('tanh', Math.tanh);
 
 function cpuTranspose<T extends AnyMatInstance>(value: T): T {
   assertKind(value, matrixKind);
@@ -930,15 +699,9 @@ function cpuTranspose<T extends AnyMatInstance>(value: T): T {
 
 export const transpose = /* @__PURE__ */ builtin('transpose', unaryIdentitySignature, cpuTranspose);
 
-function cpuTrunc(value: number): number;
-function cpuTrunc<T extends AnyFloatVecInstance>(value: T): T;
-function cpuTrunc<T extends AnyFloatVecInstance | number>(_value: T): T {
-  throw new Error('Unreachable code. The function is only used for the type.');
-}
-
-export const trunc = /* @__PURE__ */ floatBuiltin<typeof cpuTrunc>(
+export const trunc = /* @__PURE__ */ gpuOnly<UnaryNumeric<AnyFloatVecInstance>>(
   'trunc',
-  'CPU implementation for trunc not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
+  floatSignature,
 );
 
 function cpuIntdiv(lhs: number, rhs: number): number {
@@ -953,14 +716,9 @@ function cpuIntdiv(lhs: number, rhs: number): number {
  * Equivalent to `trunc(trunc(lhs) / trunc(rhs))`. Coerces both
  * arguments to integers if they're floating point.
  */
-export const intdiv = /* @__PURE__ */ dualImpl({
-  name: 'intdiv',
-  arity: 2,
-  signature: /* @__PURE__ */ unifyRestrictedSignature(
-    [ir.i32, ir.u32],
-    [ir.i32, ir.u32, ir.abstractInt],
-  ),
-  normalImpl: cpuIntdiv,
-  codegenImpl: /* @__PURE__ */ infix('/'),
-  sideEffects: false,
-});
+export const intdiv = /* @__PURE__ */ binaryOperator(
+  'intdiv',
+  '/',
+  /* @__PURE__ */ unifyRestrictedSignature([ir.i32, ir.u32], [ir.i32, ir.u32, ir.abstractInt]),
+  cpuIntdiv,
+);

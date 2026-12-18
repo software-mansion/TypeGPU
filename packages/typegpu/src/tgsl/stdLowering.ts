@@ -8,11 +8,6 @@ import * as typing from '../wgsir/typing.ts';
 type Expr = ir.ExprNode;
 
 /*#__NO_SIDE_EFFECTS__*/
-export function infix(op: ir.BinaryOperator): Lowering {
-  return (_ctx, [lhs, rhs], type) => [ir.binaryKind, type, op, lhs as Expr, rhs as Expr];
-}
-
-/*#__NO_SIDE_EFFECTS__*/
 export function prefix(op: '-' | '!' | '~'): Lowering {
   return (_ctx, [arg], type) => [ir.unaryKind, type, op, arg as Expr];
 }
@@ -104,13 +99,6 @@ export function pointerBuiltin(name: string, sideEffects = true): Lowering {
     return [ir.builtinCallKind, type, name, [pointerArgument(arg as Expr), ...rest]];
   };
 }
-
-export const lowerBitcast: Lowering = (_ctx, args, type) => [
-  ir.builtinCallKind,
-  type,
-  'bitcast',
-  args,
-];
 
 export const lowerArrayLength: Lowering = (ctx, args, type) => {
   const arg = args[0] as Expr;
