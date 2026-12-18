@@ -157,4 +157,24 @@ describe('other modes', () => {
       `);
     });
   });
+
+  describe('[filepath]', () => {
+    beforeEach(() => {
+      setGlobalErrorSourcePreference('filepath');
+    });
+
+    it('includes the source in the message', () => {
+      const err = expectError(() => tgpu.resolve([fn1])) as ResolutionError;
+
+      expect(stripRoot(err.message)).toMatchInlineSnapshot(`
+        "Resolution of the following tree failed:
+        - <root>
+        - fn:fn1 (at <root-path>/typegpu/tests/sourceMaps.test.ts):
+        'b = a' is invalid, because references cannot be assigned.
+        -----
+        Try 'b = vec3f(a)' to copy the value instead.
+        -----"
+      `);
+    });
+  });
 });

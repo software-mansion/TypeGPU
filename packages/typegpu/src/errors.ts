@@ -54,6 +54,8 @@ function sourceToMessage(source: ErrorSource | undefined): string {
       return '';
     case 'filename':
       return `at ${filename}`;
+    case 'filepath':
+      return `at ${source.file}`;
     case 'filename-and-location':
       return `at ${filename}:${location}`;
     case 'filepath-and-location':

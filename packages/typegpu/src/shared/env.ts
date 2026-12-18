@@ -27,6 +27,7 @@ export let ERROR_SOURCE_PREFERENCE: ErrorSourcePreference = 'filepath-and-locati
 export type ErrorSourcePreference =
   | 'none'
   | 'filename'
+  | 'filepath'
   | 'filename-and-location'
   | 'filepath-and-location';
 
