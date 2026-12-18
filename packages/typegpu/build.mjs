@@ -1,6 +1,7 @@
 import { $ } from 'bun';
 import { consola } from 'consola';
 import { cp, rm } from 'node:fs/promises';
+import { inlineDevIn } from './inlineDev.ts';
 
 const magenta = '\u001b[35m';
 const reset = '\u001b[0m';
@@ -43,6 +44,9 @@ for await (const path of new Bun.Glob('dist/**/*.js').scan('.')) {
     await Bun.write(path, replaced);
   }
 }
+
+consola.start('Spelling out DEV for bundlers that do not fold constants across modules...');
+consola.log(` - ${inlineDevIn('dist')} modules`);
 
 consola.start('Copying bin.mjs...');
 await Bun.write('dist/bin.mjs', Bun.file('bin.mjs'));
