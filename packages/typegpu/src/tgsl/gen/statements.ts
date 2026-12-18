@@ -121,10 +121,8 @@ function assertWritable(scope: FnScope, target: Value, source: tinyest.AnyNode):
 
 /** `target` read through: an implicit pointer becomes its pointee */
 export function derefImplicit(g: Generator, node: ir.ExprNode): ir.ExprNode {
-  if (typing.isPtr(node[1]) && fnScope(g).flags(node) & IMPLICIT_PTR) {
-    return [ir.unaryKind, typing.derefType(node[1]), '*', node];
-  }
-  return node;
+  const type = argumentType(g.ctx, node);
+  return type === node[1] ? node : [ir.unaryKind, type, '*', node];
 }
 
 /**
@@ -347,9 +345,8 @@ function letLocal(
     );
   }
   let node = initializerNode(g, `let ${id}`, initNode, init);
-  if (typing.isPtr(node[1]) && scope.flags(node) & IMPLICIT_PTR) {
-    node = convertNode(g.ctx, node, typing.derefType(node[1]));
-  }
+  // An implicit pointer is read through
+  node = convertNode(g.ctx, node, argumentType(g.ctx, node));
   const type = node[1];
   if (isHandleType(type)) {
     const rhs = stringifyNode(initNode);
