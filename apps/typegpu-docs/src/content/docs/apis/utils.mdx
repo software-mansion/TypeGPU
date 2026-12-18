@@ -250,7 +250,9 @@ const anotherHelper = () => {
 
 Declarations can reference TypeGPU resources through one dependency map:
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 const Settings = d.struct({ scale: d.f32 });
 
 const declaration = tgpu['~unstable']
@@ -283,7 +285,11 @@ function asUniform<T extends d.BaseData>(buffer: TgpuBuffer<T>): TgpuUniform<T> 
 Each call to `tgpu.resolve` normally creates a fresh naming and memoization scope.
 `tgpu['~unstable'].namespace()` creates a scope that can be reused across resolutions:
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+const firstEntryPoint = tgpu.fn([])``;
+const secondEntryPoint = tgpu.fn([])``;
+// ---cut---
 const names = tgpu['~unstable'].namespace({ names: 'strict' });
 
 const firstChunk = tgpu.resolve([firstEntryPoint], { names });
@@ -558,7 +564,14 @@ fn processNeighbors(cell: vec2i) {
 
 If you'd like to unroll over a range of numbers, use `tgpu.unroll(std.range(n))`.
 
-```ts
+```ts twoslash
+import { tgpu, d, std } from 'typegpu';
+const noise3d = tgpu.fn([d.vec3f], d.u32)``;
+const CLOUD_FREQUENCY = 1.4;
+const CLOUD_AMPLITUDE = 1;
+const FBM_LACUNARITY = 2;
+const FBM_PERSISTENCE = 0.5;
+// ---cut---
 // (...)
 const FBM_OCTAVES = 3; // user-provided value
 
@@ -602,7 +615,9 @@ fn fbm(pos: vec3f) -> f32 {
 
 :::tip
 You can unroll loops conditionally, for example:
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 // A value determined based on the user's environment
 const shouldUnroll = true;
 
@@ -624,7 +639,10 @@ To decide whether to unroll based on whether the iteration count is statically k
 ### Types of iterables (more technical section)
 
 **Array expression of primitive elements:**
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+let result = 0;
+// ---cut---
 for (const foo of tgpu.unroll([1, 2, 3])) {
   result += foo;
 }
@@ -645,11 +663,14 @@ result += 3u;
 :::
 
 **Array expression of complex elements:**
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const Boid = d.struct({ pos: d.vec2i, vel: d.vec2f });
+// ---cut---
 const b1 = Boid({ pos: d.vec2i(1), vel: d.vec2f(1) });
 const b2 = Boid({ pos: d.vec2i(2), vel: d.vec2f(2) });
 
-let res = d.vec3f();
+let res = d.vec2f();
 for (const foo of tgpu.unroll([b1, b2])) {
   const boo = foo;
   res = res.add(foo.vel);
@@ -683,7 +704,9 @@ In the example above, if `Boid` creation were inlined, we would throw an error. 
 :::
 
 **Vector**
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 const v = d.vec3f(1, 2, 3);
 let res = d.f32(0);
 for (const foo of tgpu.unroll(d.vec3f(v))) {
@@ -703,7 +726,9 @@ res = res + v[2u];
 ```
 
 **Array expression of struct field names**
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 const values = { a: 1, b: 2, c: 3 };
 const keys = Object.keys(values) as (keyof typeof values)[];
 
@@ -739,7 +764,9 @@ As you can see, `tgpu.unroll` will handle external arrays as long as they are kn
 **Iterable stored in a variable**
 
 In this case, we fall back to array access:
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 const arr = [1, 2, 3];
 let res = d.f32(0);
 for (const foo of tgpu.unroll(arr)) {
@@ -763,7 +790,10 @@ res += f32(arr[2u]);
 **Buffer, `const`, `accessor`, `comptime`, `lazy`, etc.**
 
 As long as we know the length at compile time, we will unroll the loop.
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
 const buffer = root.createUniform(d.arrayOf(d.u32, 3));
 const acc = tgpu.accessor(d.arrayOf(d.u32, 3), buffer);
 
