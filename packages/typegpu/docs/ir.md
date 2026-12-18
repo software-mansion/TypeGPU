@@ -53,8 +53,6 @@ wgsir.nodeOf(Particles); // also computes, and caches, the node of the struct
 Particles.elementType.$name('Particle'); // too late, the hint stays `undefined`
 ```
 
-At module assembly, generation reads the current names of structs reachable through `schemaReadProbe`. It records changes in `Module.structNames`, keyed by the original struct node. The shared flattener uses these hints for root order and naming. Renaming a schema leaves already assembled modules and memoized nodes untouched.
-
 The members are read once from the props object passed to `d.struct`, so mutating that object afterwards doesn't update the node. Auto-naming happens right where a struct is defined, so in practice only structs named manually after their node was read are affected.
 
 ### External names
@@ -171,7 +169,6 @@ export interface Module {
   readonly disabledExtensions?: ReadonlySet<string>;
   readonly directives: readonly DirectiveNode[]; // enable, requires, diagnostic
   readonly roots: readonly RootNode[];
-  readonly structNames?: ReadonlyMap<StructTypeNode, string>;
   readonly bindings?: ReadonlyMap<GroupAttributeNode | BindingAttributeNode, number>;
 }
 ```

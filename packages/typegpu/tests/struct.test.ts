@@ -730,19 +730,19 @@ describe('struct', () => {
     `);
   });
 
-  it('uses the name given after an earlier resolve', () => {
+  it('keeps the name a struct had when its node was first read', () => {
     const S = d.struct({ x: d.f32 }).$name('Foo');
     expect(tgpu.resolve([S])).toContain('struct Foo');
 
     S.$name('Bar');
     expect(tgpu.resolve([S])).toMatchInlineSnapshot(`
-      "struct Bar {
+      "struct Foo {
         x: f32,
       }"
     `);
   });
 
-  it('uses the name given to a nested struct after its parent was resolved', () => {
+  it('keeps the name a nested struct had when its parent was resolved', () => {
     const Child = d.struct({ v: d.f32 }).$name('Old');
     const Holder = d.struct({ sub: Child }).$name('Holder');
     expect(tgpu.resolve([Holder])).toContain('sub: Old');
@@ -751,19 +751,19 @@ describe('struct', () => {
     expect(
       tgpu.resolve({
         externals: { Holder },
-        template: '\nfn f(p: Holder) -> New {return p.sub;}',
+        template: '\nfn f(p: Holder) -> Old {return p.sub;}',
       }),
     ).toMatchInlineSnapshot(`
-      "struct New {
+      "struct Old {
         v: f32,
       }
 
       struct Holder {
-        sub: New,
+        sub: Old,
       }
 
 
-      fn f(p: Holder) -> New {return p.sub;}"
+      fn f(p: Holder) -> Old {return p.sub;}"
     `);
   });
 

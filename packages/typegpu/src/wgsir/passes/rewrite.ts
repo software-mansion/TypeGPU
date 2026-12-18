@@ -102,7 +102,6 @@ export class Rewriter {
     return {
       ...module,
       roots: mapped,
-      structNames: this.#carry(module.structNames),
       externalHints: this.#carry(module.externalHints),
       bindings: this.#carry(module.bindings),
     };
