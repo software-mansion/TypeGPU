@@ -63,9 +63,9 @@ type CleanIO<T> =
 export interface TgpuVertexFnShell<
   // We force the variance to be covariant, since shells are just containers of
   // schemas that coincidentally can be called to create a vertex function.
-  // @ts-expect-error: We override the variance
+  /** @ts-expect-error: We override the variance */
   out TIn extends TgpuVertexFn.In,
-  // @ts-expect-error: We override the variance
+  /** @ts-expect-error: We override the variance */
   out TOut extends TgpuVertexFn.Out,
 > extends TgpuVertexFnShellHeader<TIn, TOut> {
   (
@@ -76,7 +76,7 @@ export interface TgpuVertexFnShell<
 }
 
 export interface TgpuVertexFn<
-  // @ts-expect-error: We override the variance
+  /** @ts-expect-error: We override the variance */
   in VertexIn extends TgpuVertexFn.In = never,
   out VertexOut extends TgpuVertexFn.Out = TgpuVertexFn.Out,
 > extends TgpuNamable {
