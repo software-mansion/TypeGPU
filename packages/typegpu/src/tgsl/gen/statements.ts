@@ -846,29 +846,26 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
     if (test === undefined) {
       return undefined;
     }
+    if (test === null) {
+      throw new Error(`Failed to convert one of the switch tests to '${typeName(switchType)}'`);
+    }
     let converted: ir.ExprNode;
     try {
-      if (test === null) {
-        throw new Error('no shader representation');
-      }
       converted = convertNode(g.ctx, test, switchType);
     } catch {
-      if (test === null) {
-        throw new Error(`Failed to convert one of the switch tests to '${typeName(switchType)}'`);
-      }
       throw new WgslTypeError(
         `Cannot convert '${stringifyNode(cases[i]?.[0] as tinyest.Expression)}' of type '${typeName(argumentType(g.ctx, test))}' to any of the target types: [${typeName(switchType)}]`,
       );
     }
     // WGSL rejects a selector that isn't a const-expression and duplicate selectors too, these
     // only say it in the terms of the source
-    if (DEV && !isConstExpr(converted)) {
-      throw new Error(`All of switch tests must be constant.
+    if (DEV) {
+      if (!isConstExpr(converted)) {
+        throw new Error(`All of switch tests must be constant.
 Test '${stringifyNode(cases[i]?.[0] as tinyest.Expression)}' is not constant, making the following switch statement invalid.
 This error may be caused by an implicit conversion.
 ${stringifyNode(node)}`);
-    }
-    if (DEV) {
+      }
       const value = typing.constantInt(converted);
       if (value !== undefined) {
         if (seen.has(value)) throw new WgslTypeError(`Duplicate switch selector ${value}.`);

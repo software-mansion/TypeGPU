@@ -10,6 +10,7 @@ import type { Generator } from './generator.ts';
 import { asBlock, copyExpr, endsControlFlow, pushInlined, statementsOf } from './statements.ts';
 import { isCopy } from './copy.ts';
 import { deref } from '../accessProp.ts';
+import { accessIndex } from '../accessIndex.ts';
 import { isBox, type Value } from './value.ts';
 import {
   type ForOfCallHook,
@@ -53,19 +54,6 @@ function snapshotScalar(g: Generator, value: Value, name: string): Value {
   return g.hoist(node, name);
 }
 
-/** Element `i` of an array (`a[i]`) or a vector (`v[i]`, or `v.x` for a known `i`) */
-function elementOf(target: ir.ExprNode, index: ir.ExprNode): ir.ExprNode {
-  const type = target[1];
-  const elementType = typing.indexType(type);
-  if (elementType === undefined) {
-    throw new WgslTypeError(iterableKindError);
-  }
-  if (typing.isVector(type) && index[0] === ir.literalKind) {
-    return [ir.swizzleKind, elementType, target, 'xyzw'[index[2] as number] as string];
-  }
-  return [ir.indexKind, elementType, target, index];
-}
-
 /**
  * The elements of an iterable that is unrolled: values known at generation time, the arguments
  * of an array constructed in place, or `iterable[i]` for each index. Each is used by one
@@ -101,8 +89,11 @@ function unrolledElements(g: Generator, iterable: Value, source: tinyest.Express
     } else {
       throw new WgslTypeError(iterableKindError);
     }
-    elements = Array.from({ length: count }, (_, i) =>
-      elementOf(i === 0 ? target : copyExpr(target), literal(ir.u32, i)),
+    elements = Array.from(
+      { length: count },
+      (_, i) =>
+        // `a[i]`, or `v.x` for a vector
+        accessIndex(g.ctx, i === 0 ? target : copyExpr(target), literal(ir.u32, i)) as ir.ExprNode,
     );
   }
   return checkElements(g, elements, source);
