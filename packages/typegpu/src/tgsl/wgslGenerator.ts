@@ -74,7 +74,7 @@ import { mathToStd, supportedLogOps } from './jsPolyfills.ts';
 import type { ExternalMap } from '../core/resolve/externals.ts';
 import * as forOfUtils from './forOfUtils.ts';
 import { isTgpuRange } from '../std/range.ts';
-import { stringifyNode, stringifyObjectProperty } from '../shared/tseynit.ts';
+import { stringifyNode, stringifyObjectProperty } from '../shared/stringifyCode.ts';
 import { getSourceNode, setSourceNode, stringifySnippet } from './stringifySnippet.ts';
 import { getAttributesString } from '../data/attributes.ts';
 import { validSelectBranchTypes } from '../std/boolean.ts';

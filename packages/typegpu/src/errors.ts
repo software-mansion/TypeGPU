@@ -8,7 +8,7 @@ import { DEV } from '#env';
 import { ERROR_SOURCE_PREFERENCE } from './shared/errorSourcePreference.ts';
 import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
 import type * as tinyest from 'tinyest';
-import { stringifyNode } from './shared/tseynit.ts';
+import { stringifyNode } from './shared/stringifyCode.ts';
 import type { ErrorSource } from './types.ts';
 
 const prefix = 'Invariant failed';

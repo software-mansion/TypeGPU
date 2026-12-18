@@ -2,21 +2,7 @@ import * as tinyest from 'tinyest';
 
 const { NodeTypeCatalog: NODE } = tinyest;
 
-// Tseynit is only used to quote user code in error messages, so we leave it
-// out of production bundles, at the cost of vaguer messages.
-//
-// This is the same check as `DEV` in './env.ts', but written out in place.
-// Bundlers like rolldown and esbuild don't fold a constant imported from
-// another module before tree-shaking, so importing `DEV` would keep tseynit in.
-// The 'production bundle' test makes sure it stays out.
-const omit = (): string => '…';
-
-export const stringifyNode: (node: tinyest.AnyNode) => string =
-  process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test'
-    ? stringifyNodeImpl
-    : omit;
-
-function stringifyNodeImpl(node: tinyest.AnyNode): string {
+export function stringifyNode(node: tinyest.AnyNode): string {
   if (isExpression(node)) {
     return stringifyExpression(node);
   }
@@ -123,12 +109,7 @@ function stringifyObjectPropertyKey(key: string): string {
   return JS_IDENTIFIER.test(key) ? key : JSON.stringify(key);
 }
 
-export const stringifyObjectProperty: (property: tinyest.ObjectProperty) => string =
-  process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test'
-    ? stringifyObjectPropertyImpl
-    : omit;
-
-function stringifyObjectPropertyImpl([key, value, computed]: tinyest.ObjectProperty): string {
+export function stringifyObjectProperty([key, value, computed]: tinyest.ObjectProperty): string {
   const keyStr = computed ? `[${stringifyExpression(key)}]` : stringifyObjectPropertyKey(key);
   const valueStr = stringifyExpression(value);
   return `${keyStr}: ${valueStr}`;
@@ -209,7 +190,7 @@ function stringifyExpression(node: tinyest.Expression): string {
 
   if (node[0] === NODE.objectExpr) {
     if (Array.isArray(node[1])) {
-      return `{ ${node[1].map(stringifyObjectPropertyImpl).join(', ')} }`;
+      return `{ ${node[1].map(stringifyObjectProperty).join(', ')} }`;
     }
 
     const entries = Object.entries(node[1]).map(

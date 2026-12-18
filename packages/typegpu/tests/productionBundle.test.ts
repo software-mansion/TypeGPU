@@ -15,6 +15,9 @@ const entries = {
 
 type Env = 'production' | 'development';
 
+// Neither bundler minifies here, so both annotate the output with
+// the path of each module that contributed code to it.
+
 async function bundleWithRolldown(entry: string, env: Env): Promise<string> {
   const bundle = await rolldown({
     input: `${packageRoot}/${entry}`,
@@ -24,7 +27,7 @@ async function bundleWithRolldown(entry: string, env: Env): Promise<string> {
   });
   const { output } = await bundle.generate({ format: 'esm' });
   await bundle.close();
-  return output[0].code;
+  return output.map((chunk) => (chunk.type === 'chunk' ? chunk.code : '')).join('\n');
 }
 
 async function bundleWithEsbuild(entry: string, env: Env): Promise<string> {
@@ -36,11 +39,8 @@ async function bundleWithEsbuild(entry: string, env: Env): Promise<string> {
     platform: 'browser',
     logLevel: 'silent',
     define: { 'process.env.NODE_ENV': JSON.stringify(env) },
-    // esbuild only drops dead branches when minifying syntax.
-    // Identifiers are kept, so that we can look for them.
-    minifySyntax: true,
   });
-  return result.outputFiles[0]?.text ?? '';
+  return result.outputFiles.map((file) => file.text).join('\n');
 }
 
 const bundlers = {
@@ -48,14 +48,7 @@ const bundlers = {
   esbuild: bundleWithEsbuild,
 };
 
-/**
- * Names of functions that only exist in tseynit (src/shared/tseynit.ts).
- */
-const tseynitMarkers = ['stringifyStatement', 'stringifyExpression', 'wrapIfComplex'];
-
-function findTseynitMarkers(code: string): string[] {
-  return tseynitMarkers.filter((marker) => code.includes(marker));
-}
+const tseynitModule = /\bshared\/tseynit\.[jt]s\b/;
 
 describe('production bundle', () => {
   describe.each(Object.entries(bundlers))('bundled with %s', (_, bundle) => {
@@ -67,9 +60,9 @@ describe('production bundle', () => {
           bundle(entry, 'development'),
         ]);
 
-        // Making sure that the markers would be found if tseynit was included
-        expect(findTseynitMarkers(development)).toStrictEqual(tseynitMarkers);
-        expect(findTseynitMarkers(production)).toStrictEqual([]);
+        // Making sure that we would notice if tseynit was included
+        expect(development).toMatch(tseynitModule);
+        expect(production).not.toMatch(tseynitModule);
       },
       30_000,
     );

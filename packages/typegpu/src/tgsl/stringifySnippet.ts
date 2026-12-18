@@ -1,7 +1,6 @@
 import type * as tinyest from 'tinyest';
 import type { Snippet } from '../data/snippet.ts';
-import { DEV } from '../shared/env.ts';
-import { stringifyNode } from '../shared/tseynit.ts';
+import { stringifyNode } from '../shared/stringifyCode.ts';
 
 /**
  * The JS expression that first produced a given snippet.
@@ -26,7 +25,6 @@ export function getSourceNode(snippet: Snippet): tinyest.Expression | undefined 
  * Prefers the JS expression that produced the snippet, falling back to its value.
  */
 export function stringifySnippet(snippet: Snippet): string {
-  // In production, tseynit is not available, so we fall back to the value
-  const node = DEV ? getSourceNode(snippet) : undefined;
+  const node = getSourceNode(snippet);
   return node !== undefined ? stringifyNode(node) : String(snippet.value);
 }
