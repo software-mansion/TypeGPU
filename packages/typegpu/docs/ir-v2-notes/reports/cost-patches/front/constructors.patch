@@ -1,0 +1,85 @@
+diff --git a/packages/typegpu/src/core/function/callArguments.ts b/packages/typegpu/src/core/function/callArguments.ts
+index 15aa29fff..c1a615d16 100644
+--- a/packages/typegpu/src/core/function/callArguments.ts
++++ b/packages/typegpu/src/core/function/callArguments.ts
+@@ -366,10 +366,6 @@ export function convertNode(
+   }
+   const conv = typing.conversion(src, target, true);
+   if (conv === typing.NO_CONVERSION) {
+-    // A component vector in vec3f(xy, z) may itself need an explicit conversion.
+-    if (explicit && typing.isVector(src) && typing.isVector(target) && src[0] === target[0]) {
+-      return [ir.constructKind, target, [node]];
+-    }
+     throw new WgslTypeError(
+       `Cannot convert '${ctx.gen.describe(node, source)}' of type '${diagnosticType(src)}' to any of the target types: [${typeName(target)}]`,
+     );
+diff --git a/packages/typegpu/src/wgsir/typing.ts b/packages/typegpu/src/wgsir/typing.ts
+index 7d98dd6ef..8842eb735 100644
+--- a/packages/typegpu/src/wgsir/typing.ts
++++ b/packages/typegpu/src/wgsir/typing.ts
+@@ -1140,7 +1140,6 @@ export function castConstructorSignature(target: TypeNode, args: readonly TypeNo
+ }
+ 
+ function scalarConstructor(target: TypeNode, args: readonly TypeNode[]): Signature {
+-  if (args.length > 1) invalid('a scalar takes at most one argument');
+   return { argTypes: args.slice(), returnType: target };
+ }
+ 
+@@ -1152,52 +1151,11 @@ function scalarConstructor(target: TypeNode, args: readonly TypeNode[]): Signatu
+ export function schemaSignature(target: TypeNode, args: readonly TypeNode[]): Signature {
+   // callSchema rejects a non-scalar argument with the schema diagnostic.
+   if (isScalar(target)) return scalarConstructor(target, args);
+-  const shape = target as VectorTypeNode | MatrixTypeNode;
+-  const c = shape[1];
+-  if (args.some((arg) => isArray(arg) || isStruct(arg))) {
+-    // Let convertNode name the offending argument and its type in the diagnostic.
+-    return {
+-      argTypes: args.map((arg) => (isArray(arg) || isStruct(arg) ? c : arg)),
+-      returnType: target,
+-    };
+-  }
+-  const n = args.length;
+-  const first = args[0];
+-  if (!first) {
+-    return { argTypes: [], returnType: target };
+-  }
+-  if (n === 1 && typeof first === 'object' && first[0] === shape[0]) {
+-    // A same-shape conversion is itself the cast. Preserve its input type unless
+-    // WGSL would convert the component automatically.
+-    const converts = autoConversion(first, shape) !== NO_CONVERSION;
+-    return { argTypes: [converts ? shape : first], returnType: target };
+-  }
+-
+-  // Matrices take all columns or all scalars. Vectors mix scalars and shorter
+-  // vectors up to their width, or splat one scalar.
+-  const matrix = isMatrix(shape);
+-  const rows = matrix ? matrixRows(shape) : 0;
+-  let width = 0;
+-  const argTypes: TypeNode[] = [];
+-  for (const arg of args) {
+-    if (isScalar(arg)) {
+-      width++;
+-      argTypes.push(c);
+-    } else if (isVector(arg) && (!matrix || componentCount(arg) === rows)) {
+-      width += componentCount(arg);
+-      argTypes.push(vecOf(componentCount(arg), c));
+-    } else {
+-      invalid('no matching constructor overload');
+-    }
+-  }
+-  if (
+-    matrix
+-      ? width !== rows * matrixColumns(shape) || (n !== matrixColumns(shape) && n !== width)
+-      : width !== componentCount(shape) && !(n === 1 && width === 1)
+-  ) {
+-    invalid('no matching constructor overload');
+-  }
+-  return { argTypes, returnType: target };
++  const component = (target as VectorTypeNode | MatrixTypeNode)[1];
++  return {
++    argTypes: args.map(arg => isVector(arg) || (isMatrix(target) && isMatrix(arg)) ? arg : component),
++    returnType: target,
++  };
+ }
+ 
+ /**

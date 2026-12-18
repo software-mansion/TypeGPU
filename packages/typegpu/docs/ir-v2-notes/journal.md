@@ -785,3 +785,63 @@ Two tools misled me on the way. Per-module bytes come from the unminified bundle
 The user's expectation is that an IR lets TypeGPU ship less code than a generator that writes strings. On this branch it ships more, in every bundle that generates a shader. The walk did not get smaller by handing text to a printer, because the walk's work was never text: it is types, conversions, origins and JavaScript semantics, and `main` writes its text with template strings that cost almost nothing. So the printer, the flattening pass and the node tables are an addition of about 20 kB minified, of which `main`'s context gives back 8.
 
 The rest of the difference is behaviour this branch has and `main` does not: evaluation order, abstract numbers and literal range checks, places and references, scope tracking in raw WGSL, minimal parentheses with the template-list rule, reserved identifiers from raw text. Each was asked for by a review and each has tests. How many bytes each one costs was never measured. Two tasks are measuring that now, one behaviour at a time, by removing it and bundling the app (`reports/cost-brief-*.md`). The table is what the user needs to decide which of them stay in every bundle, which become optional, and which go.
+
+## What each behaviour costs, and where the rest is
+
+The user, after the numbers above: "I am sure that the WGSIR architecture can lead to a simplification and reduction of actual code that TypeGPU has and ships to the users, make it happen."
+
+### The two price lists
+
+Both studies came back (`reports/cost-front.md`, `reports/cost-back.md`, one patch per row in `reports/cost-patches/`). Each row removes one behaviour that this branch has and `main` lacks, bundles the app, and counts the tests that fail. 25 rows in the walk and the type rules, 28 in the raw reader, flattening, the printer, the context, resources and entry IO. Neither study committed anything.
+
+The two stacks had never been measured together, so I applied both to one checkout. They apply cleanly on top of each other.
+
+| Typical app, Rolldown production | minified | brotli | code tokens |
+| --- | ---: | ---: | ---: |
+| `main` `70edd1efe` | 277,201 | 66,688 | 110,200 |
+| `ir-v2-small` `749a13e1a` | 306,010 | 81,938 | 133,426 |
+| Front stack alone | 290,292 | 77,527 | |
+| Back stack alone | 290,769 | 77,095 | |
+| Both stacks | 274,579 | 72,455 | 117,735 |
+
+So the behaviours cost 31.4 kB minified and 9.5 kB brotli, and the two halves add up almost exactly. Without them the IR pipeline is 2.6 kB minified smaller than `main`'s generator and 5.8 kB brotli larger.
+
+The most expensive rows, app brotli: operand order 431, structural raw signatures 392, minimal parentheses 308, switch selectors and exits 301, operator and update checks 291, raw identifier reservation 288, header snippet expansion 287, reachable resources 286, integer expressions 266, constructor shapes 266, leading raw directives 259, type inference in text 251, printer diagnostics 245, overload error wording 228, signature struct binding 225, diagnostic type spelling 219.
+
+### Smaller in bytes, larger compressed
+
+That last line of the table needed an explanation: fewer bytes, more brotli. I split each minified bundle into tokens with the TypeScript scanner and measured what each class of token contributes to brotli (`density.mjs`).
+
+| Both stacks against `main` | `main` | both stacks |
+| --- | ---: | ---: |
+| Property names, bytes | 48,852 | 39,196 |
+| String literals, bytes | 63,771 | 57,633 |
+| Mangled identifiers, count | 23,305 | 26,127 |
+| Punctuation, count | 62,381 | 66,892 |
+| Numbers, count | 2,740 | 3,865 |
+| All tokens | 110,200 | 117,735 |
+
+`main`'s bundle is longer because its strings and property names are longer, and those repeat, so they compress to little. This branch has 7% more tokens of logic at equal behaviour, and 21% more with its behaviours. Brotli follows logic. That makes the token count the honest measure of "actual code", and it says the pipeline at equal behaviour is still about 7,500 tokens over `main`.
+
+Where those are, from the per-module table with both stacks applied (unminified bytes): `tgsl/gen` is 65.6 kB against 64.2 kB for `main`'s generator, conversion, swizzle and helper modules together, so the walk is even. Arrived: flattening and the printer 16.1 kB, type rules 11.1 kB, the kind table, node constructors, layout, tokenizer, entry IO and type nodes 10.4 kB, std lowering 2.9 kB. Left: the context 13.1 kB, data 3.3 kB, console.log 2.8 kB, std 2.0 kB, constants, variables, declarations and unroll 4.1 kB. The back half of the pipeline costs more than what it replaced. The front half is paid for.
+
+### What I decided, and why
+
+Three moves need no decision from the user, because none changes what a valid program generates.
+
+1. **One thing where there are two.** Both studies list overlaps: three type spellers, three constant-expression walks, two ways to find the local a write lands on, resource reachability re-walking what discovery walked, byte layout computed on nodes and again on schemas, entry IO built as schemas and again as structured parameters. Operand order is the largest: today every place that builds a node with several operands asks the generator to keep the earlier ones stable. With an IR that is one pass.
+2. **Checks behind `DEV`.** `main` has had this rule since before the IR: `invariant` drops its message in production, `drawState.ts` and `dataIO.ts` skip validation, and `shared/env.ts` says why. Most "stricter" rows only reject programs. A check that only rejects, and whose invalid program still fails loudly without it (a later error, or WGSL the browser refuses), can be a development check. Where the program would silently become a different valid shader, the check stays. Code that only words an error can go the same way.
+3. **Cheaper implementations of the same behaviour.**
+
+To verify the second move the suite has to run both ways. `NODE_ENV=production vitest run` makes `DEV` false. At `023dc4115` that gives 5,278 passed and 129 failed, all tests of warnings and development checks. The list is the baseline: after the work, a new production-mode failure has to be a test that expects an error that was moved, never a test that compares generated code.
+
+Five tasks run on these rules, one per part, each with the price list of its part (`reports/lean-brief-*.md`): the walk, the type rules and typed calls, flattening with the printer and the IR's tables, the raw WGSL reader, and entry IO with resources, the context and the function shells. A sixth, started earlier, deletes what the old generator left unreferenced (`reports/sweep-brief.md`).
+
+What I did not hand out: dropping behaviours. Rows marked "imitation" exist to reproduce `main`'s text (struct names assigned late, root name priority, local `const` and cast spelling, conservative `var` promotion: about 560 B brotli). Removing them changes generated text without making it wrong, and that is the user's call, like every "new" row.
+
+### Hurdles
+
+- I had treated the two studies' totals as possibly overlapping. They do not. I should have applied both stacks the day they arrived.
+- The size rules I gave the first five tasks said "error messages are behaviour, a message may not get less specific". That closed off the one lever `main` itself uses. The rule now is that development-mode messages stay as they are.
+- Brotli alone hid what was going on. Two bundles with the same brotli can differ by thousands of tokens of logic if one has longer strings, and the other way round.
+- `main` moved again (13 commits, `15738c733`, nearly all `@typegpu/gl`). Not merged yet: the GLSL generator changes will conflict with this branch's GL target, and I did not want five tasks to start from a moving base.

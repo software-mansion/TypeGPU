@@ -1,0 +1,100 @@
+diff --git a/packages/typegpu/src/wgsir/typing.ts b/packages/typegpu/src/wgsir/typing.ts
+index 7d98dd6ef..5bac7f91f 100644
+--- a/packages/typegpu/src/wgsir/typing.ts
++++ b/packages/typegpu/src/wgsir/typing.ts
+@@ -92,10 +92,9 @@ export function isIntegerScalar(t: TypeNode): boolean {
+   return t === i32 || t === u32 || t === abstractInt;
+ }
+ 
+-/** An abstract scalar, or a vector or matrix of one. */
++/** The two abstract scalar types. */
+ export function isAbstract(t: TypeNode): boolean {
+-  const c = componentOf(t);
+-  return c === abstractInt || c === abstractFloat;
++  return t === abstractInt || t === abstractFloat;
+ }
+ 
+ /** `vecN<T>`, concrete or abstract. */
+@@ -407,7 +406,6 @@ export function castTarget(dest: TypeNode): TypeNode {
+   return dest === abstractFloat ? f32 : dest;
+ }
+ 
+-const ABSTRACT_SUFFIX = 'abstract';
+ 
+ // Packed scalar conversions in node order, source row and destination column.
+ // Zero marks an absent edge (identity is handled before lookup). The two
+@@ -453,16 +451,6 @@ function rankConversion(src: TypeNode, dest: TypeNode, allowImplicit: boolean):
+       if (src[1] === dest[1]) return 0;
+     } else if (!isComposite(src)) {
+       if (typesEqual(src, dest)) return 0;
+-      if (src[0] === intrinsicTypeKind) {
+-        // frexp and modf results convert with the rank of their float component.
+-        const from = structOf(src)?.[1];
+-        const to = structOf(dest)?.[1];
+-        if (from?.endsWith(ABSTRACT_SUFFIX)) {
+-          const prefix = from.slice(0, -ABSTRACT_SUFFIX.length);
+-          if (to === `${prefix}f32`) return pack(1, ACTION_NONE);
+-          if (to === `${prefix}f16`) return pack(2, ACTION_NONE);
+-        }
+-      }
+       return NO_CONVERSION;
+     }
+     src = src[1];
+@@ -625,43 +613,10 @@ function invalid(message: string): never {
+   throw new SignatureError(message);
+ }
+ 
+-const concreteResults = /* @__PURE__ */ new Map<string, IntrinsicTypeNode>();
+-
+-/**
+- * The concrete type an abstract value takes when nothing else decides (WGSL's concretization):
+- * abstractInt becomes i32, abstractFloat f32, also inside vectors, matrices, arrays and the
+- * abstract result structs of `frexp` and `modf` (`__frexp_result_abstract` becomes
+- * `__frexp_result_f32`, the same node every time).
+- */
+ export function concretize(t: TypeNode): TypeNode {
+   if (typeof t === 'number') {
+     return t === abstractFloat ? f32 : t === abstractInt ? i32 : t;
+   }
+-  if (isComposite(t)) {
+-    const c = t[1];
+-    return c === abstractInt || c === abstractFloat
+-      ? withComponent(t, c === abstractInt ? i32 : f32)
+-      : t;
+-  }
+-  if (t[0] === arrayKind) {
+-    const element = concretize(t[1]);
+-    return element === t[1] ? t : [arrayKind, element, t[2]];
+-  }
+-  if (t[0] === intrinsicTypeKind) {
+-    const inner = t[1];
+-    const name = isStruct(inner) ? inner[1] : undefined;
+-    if (name === undefined || !name.endsWith(ABSTRACT_SUFFIX)) return t;
+-    const concreteName = `${name.slice(0, -ABSTRACT_SUFFIX.length)}f32`;
+-    let result = concreteResults.get(concreteName);
+-    if (result === undefined) {
+-      const members = (inner as StructTypeNode)[2].map(
+-        ([member, type, attributes]): StructMemberNode => [member, concretize(type), attributes],
+-      );
+-      result = [intrinsicTypeKind, [structKind, concreteName, members]];
+-      concreteResults.set(concreteName, result);
+-    }
+-    return result;
+-  }
+   return t;
+ }
+ 
+@@ -1025,11 +980,11 @@ function arithmetic(op: '+' | '*' | '/', lhs: TypeNode, rhs: TypeNode): Signatur
+ 
+   const scalar = left ? rhs : lhs;
+   const shape = (left ? lhs : rhs) as VectorTypeNode | MatrixTypeNode;
+-  const c = isAbstract(shape) ? bestConversion([scalar, shape[1]])?.targetType : shape[1];
++  const c = shape[1];
+   if (!c || !isScalar(c) || conversion(scalar, c, true) === NO_CONVERSION) {
+     invalid('scalar not convertible to the component type');
+   }
+-  const t = withComponent(shape, c);
++  const t = shape;
+   return binarySignature(op, left ? t : c, left ? c : t);
+ }
+ 

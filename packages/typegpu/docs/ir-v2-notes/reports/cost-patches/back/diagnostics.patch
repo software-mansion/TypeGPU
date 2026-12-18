@@ -1,0 +1,203 @@
+diff --git a/packages/typegpu/src/wgsir/flatten/shared.ts b/packages/typegpu/src/wgsir/flatten/shared.ts
+index 634afdbcf..95875e832 100644
+--- a/packages/typegpu/src/wgsir/flatten/shared.ts
++++ b/packages/typegpu/src/wgsir/flatten/shared.ts
+@@ -533,28 +533,17 @@ export function flattenWith(
+     },
+     name(decl) {
+       if (isLocal(decl)) {
+-        if (!locals) {
+-          throw new Error(`${describe(decl)} is used outside of a function`);
+-        }
++        if (!locals) throw new Error("Invalid local");
+         return locals.names.get(decl) ?? locals.name(decl as ir.ValueDecl);
+       }
+       if (decl[0] === ir.structKind) inferredTypes?.delete(decl);
+       const name = state.names.get(decl);
+-      if (name === undefined) {
+-        throw new Error(`Internal error: ${describe(decl)} was printed but not discovered`);
+-      }
+-      if (name === '') {
+-        throw new Error(`${describe(decl)} has no name to be referenced by`);
+-      }
++      if (!name) throw new Error("Missing name");
+       return name;
+     },
+     bindingIndex(attribute) {
+       const index = attribute[1] ?? module.bindings?.get(attribute);
+-      if (index === undefined) {
+-        throw new Error(
+-          `The module has no index for @${attribute[0] === ir.groupKind ? 'group' : 'binding'} of ${describe(current)}`,
+-        );
+-      }
++      if (index === undefined) throw new Error("Missing binding");
+       return index;
+     },
+   };
+diff --git a/packages/typegpu/src/wgsir/flatten/wgsl.ts b/packages/typegpu/src/wgsir/flatten/wgsl.ts
+index 4fcca072c..38ad0aea1 100644
+--- a/packages/typegpu/src/wgsir/flatten/wgsl.ts
++++ b/packages/typegpu/src/wgsir/flatten/wgsl.ts
+@@ -90,10 +90,8 @@ const matrixSizes = ['2x2', '2x3', '2x4', '3x2', '3x3', '3x4', '4x2', '4x3', '4x
+ /** Indexed by `kind - TAG_TYPE`, from `abstractInt` to `bool` */
+ const scalarNames = ['AbstractInt', 'AbstractFloat', 'f32', 'i32', 'u32', 'f16', 'bool'];
+ 
+-function fail(message: string, at: ir.IRNode | undefined, ctx: PrintContext): never {
+-  const source = (at && sourceOf(at)) ?? sourceOf(ctx.decl);
+-  const where = source ? ` (${source.label})` : '';
+-  throw new Error(`${message}, in ${describe(ctx.decl)}${where}`);
++function invalidIR(): never {
++  throw new Error('Invalid WGSL node');
+ }
+ 
+ /** Whether WGSL can spell the type (abstract types and intrinsic structs it can't) */
+@@ -138,7 +136,7 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
+   if (typeof t === 'number') {
+     if (t <= ir.bool) {
+       if (t === ir.abstractInt || t === ir.abstractFloat) {
+-        fail(`${scalarNames[t - ir.TAG_TYPE]} can't be spelled out in WGSL`, at, ctx);
++        invalidIR();
+       }
+       return scalarNames[t - ir.TAG_TYPE] as string;
+     }
+@@ -147,13 +145,13 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
+     }
+     if (t === ir.sampler) return 'sampler';
+     if (t === ir.samplerComparison) return 'sampler_comparison';
+-    return fail(`The type ${t} can't be spelled out in WGSL`, at, ctx);
++    return invalidIR();
+   }
+   const kind = t[0];
+   if (kind >= ir.vec2Kind && kind <= ir.mat4x4Kind) {
+     const component = t[1] as ir.TypeNode;
+     if (component === ir.abstractInt || component === ir.abstractFloat) {
+-      fail('An abstract vector or matrix type can only be inferred', at, ctx);
++      invalidIR();
+     }
+     return kind <= ir.vec4Kind
+       ? `vec${kind - ir.vec2Kind + 2}${shorthand(component)}`
+@@ -180,15 +178,8 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
+     }
+     case ir.externalNameKind:
+       return t[1];
+-    case ir.intrinsicTypeKind: {
+-      const inner = t[1];
+-      const name = typeof inner === 'object' && inner[0] === ir.structKind ? inner[1] : undefined;
+-      return fail(
+-        `The type '${name ?? 'intrinsic'}' can't be spelled out in WGSL, it can only be inferred (e.g. 'let r = frexp(x);')`,
+-        at,
+-        ctx,
+-      );
+-    }
++    case ir.intrinsicTypeKind:
++      return invalidIR();
+     case ir.bufferKind:
+       return t[1] === 0 ? 'buffer' : `buffer<${value(t[1], ctx)}>`;
+   }
+@@ -198,7 +189,7 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
+   if (kind >= ir.textureStorage1dKind && kind <= ir.textureStorage3dKind) {
+     return `${storageTextureNames[kind - ir.textureStorage1dKind]}<${t[1]}, ${t[2]}>`;
+   }
+-  return fail(`Unknown type node ${kind}`, at, ctx);
++  return invalidIR();
+ }
+ 
+ // ---------------------------------------------------------------------------------------------
+@@ -230,7 +221,7 @@ function literal(node: ir.LiteralNode, ctx: PrintContext): string {
+   }
+   if (typeof value === 'bigint') {
+     if (value < I64_MIN || value > I64_MAX) {
+-      fail(`${value} doesn't fit an AbstractInt`, node, ctx);
++      throw new Error(`${value} doesn't fit an AbstractInt`);
+     }
+     // The minimum can't be written as a literal, its negation is out of range
+     return value === I64_MIN ? '(-9223372036854775807 - 1)' : `${value}`;
+@@ -245,15 +236,11 @@ function literal(node: ir.LiteralNode, ctx: PrintContext): string {
+       return `${value}u`;
+   }
+   if (!Number.isFinite(value)) {
+-    fail(
+-      `Value '${value}' can't be represented in WGSL due to its Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). It might be the result of a comptime-evaluated operation`,
+-      node,
+-      ctx,
+-    );
++    throw new Error(`Value '${value}' can't be represented in WGSL due to its Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). It might be the result of a comptime-evaluated operation`);
+   }
+   const max = t === ir.f16 ? F16_MAX : t === ir.f32 ? F32_MAX : Number.MAX_VALUE;
+   if (Math.abs(value) > max) {
+-    fail(`${value} is out of range for ${t === ir.f16 ? 'f16' : 'f32'}`, node, ctx);
++    throw new Error(`${value} is out of range for ${t === ir.f16 ? 'f16' : 'f32'}`);
+   }
+   const text = Object.is(value, -0)
+     ? `-${float(0, t === ir.abstractFloat)}`
+@@ -427,7 +414,7 @@ function construct(node: ir.ConstructNode, ctx: PrintContext): string {
+     return `${type(t, ctx, node)}(${list(args, ctx)})`;
+   }
+   if (args.length === 0) {
+-    fail('The zero value of an abstract or intrinsic type has no spelling in WGSL', node, ctx);
++    invalidIR();
+   }
+   // `vec2(1, 2)`, `array(a, b)`: the parameters are inferred from the arguments
+   const kind = ir.kindOf(t);
+@@ -439,11 +426,7 @@ function construct(node: ir.ConstructNode, ctx: PrintContext): string {
+   } else if (kind === ir.arrayKind) {
+     callee = 'array';
+   } else {
+-    return fail(
+-      'Only vectors, matrices and arrays can be constructed with inferred parameters',
+-      node,
+-      ctx,
+-    );
++    return invalidIR();
+   }
+   return `${callee}(${list(args, ctx)})`;
+ }
+@@ -459,7 +442,7 @@ function raw(
+   ctx: PrintContext,
+ ): string {
+   if (language !== 'wgsl') {
+-    fail(`Raw ${language} code can't be printed as WGSL`, node, ctx);
++    invalidIR();
+   }
+   let result = '';
+   for (const part of parts) {
+@@ -478,7 +461,7 @@ function raw(
+     } else if (ir.isDecl(part)) {
+       result += ctx.name(part);
+     } else {
+-      fail(`A raw hole of kind ${ir.kindOf(part)} can't be printed`, node, ctx);
++      invalidIR();
+     }
+   }
+   return result;
+@@ -721,11 +704,7 @@ function simple(node: ir.StmtNode, ctx: PrintContext): string {
+       return isCallStatement(e) ? expr(e, ctx) : `_ = ${expr(e, ctx)}`;
+     }
+   }
+-  return fail(
+-    `A statement of kind ${ir.kindOf(node)} can't be part of a for loop header`,
+-    node,
+-    ctx,
+-  );
++  return invalidIR();
+ }
+ 
+ function block(node: ir.BlockNode, depth: number, ctx: PrintContext): string {
+@@ -764,7 +743,7 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
+       case ir.discardStmt:
+         return `${pre}discard;\n`;
+     }
+-    return fail(`Unknown statement ${node}`, undefined, ctx);
++    return invalidIR();
+   }
+   switch (node[0]) {
+     case ir.blockKind:
+@@ -871,7 +850,7 @@ function declaration(node: ir.RootNode, ctx: PrintContext): string {
+     case ir.rawDeclKind:
+       return raw(node[4], node[3], node, ctx);
+   }
+-  return fail(`A node of kind ${ir.kindOf(node)} isn't a declaration`, node, ctx);
++  return invalidIR();
+ }
+ 
+ function directive(node: ir.DirectiveNode): string {

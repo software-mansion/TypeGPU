@@ -1,0 +1,100 @@
+diff --git a/packages/typegpu/src/wgsir/typing.ts b/packages/typegpu/src/wgsir/typing.ts
+index 7d98dd6ef..af4961fed 100644
+--- a/packages/typegpu/src/wgsir/typing.ts
++++ b/packages/typegpu/src/wgsir/typing.ts
+@@ -225,91 +225,11 @@ function latestStage(args: readonly ExprNode[], stage: number): number {
+ }
+ 
+ /**
+- * The value of an integer count or attribute slot when it's known at shader creation: a number,
+- * or an integer const-expression made of literals, `const` declarations, integer conversions and
+- * unary and binary integer operators, abs, min, max and clamp. `undefined` otherwise
+- * (overrides, runtime values and unsupported const-expressions).
+- */
++/** Only literal array counts and selectors are known here. */
+ export function constantInt(value: number | ExprNode): number | undefined {
+-  return typeof value === 'number' ? value : evaluateInt(value, 0);
+-}
+-
+-function inRange(value: number | undefined, type: TypeNode): number | undefined {
+-  if (value === undefined || !Number.isSafeInteger(value)) return undefined;
+-  if (type === i32 && (value | 0) !== value) return undefined;
+-  if (type === u32 && value >>> 0 !== value) return undefined;
+-  return value;
+-}
+-
+-function evaluateInt(e: ExprNode, depth: number): number | undefined {
+-  const type = e[1];
+-  // A const can't refer to itself in valid IR, the depth only guards against invalid input
+-  if (depth > 256 || !isIntegerScalar(type)) {
+-    return undefined;
+-  }
+-  switch (e[0]) {
+-    case literalKind:
+-      return typeof e[2] === 'number' ? e[2] : undefined;
+-    case constKind:
+-    case globalConstKind:
+-      return evaluateInt(e[3], depth + 1);
+-    case constructKind: {
+-      const arg = e[2][0];
+-      if (e[2].length !== 1 || arg === undefined) return undefined;
+-      return inRange(evaluateInt(arg, depth + 1), type);
+-    }
+-    case builtinCallKind: {
+-      const [a, b, c] = e[3].map((arg) => evaluateInt(arg, depth + 1));
+-      if (a === undefined) return undefined;
+-      if (e[2] === 'abs') return inRange(Math.abs(a), type);
+-      if (b === undefined) return undefined;
+-      if (e[2] === 'min') return Math.min(a, b);
+-      if (e[2] === 'max') return Math.max(a, b);
+-      if (e[2] === 'clamp' && c !== undefined && b <= c) return Math.min(Math.max(a, b), c);
+-      return undefined;
+-    }
+-    case unaryKind: {
+-      const value = evaluateInt(e[3], depth + 1);
+-      if (value === undefined) return undefined;
+-      if (e[2] === '-') return inRange(-value, type);
+-      if (e[2] === '~') return type === u32 ? ~value >>> 0 : inRange(-value - 1, type);
+-      return undefined;
+-    }
+-    case binaryKind: {
+-      const a = evaluateInt(e[3], depth + 1);
+-      const b = evaluateInt(e[4], depth + 1);
+-      if (a === undefined || b === undefined) return undefined;
+-      return inRange(binaryInt(e[2], a, b), type);
+-    }
+-  }
+-  return undefined;
+-}
+-
+-// A zero divisor gives NaN or Infinity. Both fail the common range check.
+-function binaryInt(op: string, a: number, b: number): number | undefined {
+-  switch (op) {
+-    case '+':
+-      return a + b;
+-    case '-':
+-      return a - b;
+-    case '*':
+-      return a * b;
+-    case '/':
+-      return Math.trunc(a / b);
+-    case '%':
+-      return a % b;
+-    case '<<':
+-      return a * 2 ** b;
+-    case '>>':
+-      return Math.floor(a / 2 ** b);
+-    case '&':
+-      return Number(BigInt(a) & BigInt(b));
+-    case '|':
+-      return Number(BigInt(a) | BigInt(b));
+-    case '^':
+-      return Number(BigInt(a) ^ BigInt(b));
+-  }
+-  return undefined;
++  if (typeof value === 'number') return value;
++  return value[0] === literalKind && typeof value[2] === 'number' && isIntegerScalar(value[1])
++    ? value[2] : undefined;
+ }
+ 
+ // #endregion

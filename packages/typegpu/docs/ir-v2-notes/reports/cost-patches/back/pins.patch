@@ -1,0 +1,20 @@
+diff --git a/packages/typegpu/src/core/resolve/bindingTable.ts b/packages/typegpu/src/core/resolve/bindingTable.ts
+index d2a393497..969c8e24b 100644
+--- a/packages/typegpu/src/core/resolve/bindingTable.ts
++++ b/packages/typegpu/src/core/resolve/bindingTable.ts
+@@ -62,14 +62,7 @@ export function numberModule(
+   for (const { binding } of uses) {
+     if (!fixed.has(binding)) fixed.set(binding, fixed.size);
+   }
+-  const taken = new Map<number, GroupKey>();
+-  for (const layout of layouts) {
+-    const idx = layout.index;
+-    if (idx === undefined) continue;
+-    const previous = taken.get(idx);
+-    if (previous) pinnedConflict(previous, layout, idx);
+-    taken.set(idx, layout);
+-  }
++  const taken = new Set(layouts.map(layout => layout.index));
+   let next = 0;
+   const allocate = () => {
+     while (taken.has(next)) next++;

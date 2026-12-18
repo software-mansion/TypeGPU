@@ -1,0 +1,38 @@
+diff --git a/packages/typegpu/src/core/function/callArguments.ts b/packages/typegpu/src/core/function/callArguments.ts
+index 15aa29fff..e07ba662d 100644
+--- a/packages/typegpu/src/core/function/callArguments.ts
++++ b/packages/typegpu/src/core/function/callArguments.ts
+@@ -124,33 +124,6 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
+     }
+     return [ir.constructKind, returnType, converted];
+   }
+-  // A local const used to give a peer literal its default concrete type. The literal
+-  // fixes the overload in WGSL. Two names alone still compute at abstract precision.
+-  if (typing.isAbstract(returnType) || returnType === ir.bool) {
+-    let literal = false;
+-    let expression = false;
+-    let integers = converted.length > 0;
+-    for (const arg of converted) {
+-      if (arg[1] !== ir.abstractInt) integers = false;
+-      if (!typing.isAbstract(arg[1])) continue;
+-      if (arg[0] === ir.literalKind) literal = true;
+-      else expression = true;
+-    }
+-    if (literal && expression) {
+-      for (let i = 0; i < converted.length; ++i) {
+-        const arg = converted[i] as ir.ExprNode;
+-        const target = typing.concretize(argTypes[i] as ir.TypeNode);
+-        if (arg[0] === ir.literalKind || checkMaterialization(arg, target)) {
+-          converted[i] = convertNode(ctx, arg, target);
+-        }
+-      }
+-      returnType = typing.concretize(returnType);
+-    } else if (returnType === ir.abstractFloat && integers) {
+-      // A floating-point overload on integer names needs a float operand (notably for /).
+-      converted[0] = convertNode(ctx, converted[0] as ir.ExprNode, ir.f32, false, true);
+-      returnType = ir.f32;
+-    }
+-  }
+   return typeof lower === 'string'
+     ? [ir.builtinCallKind, returnType, lower, converted]
+     : lower(ctx, converted, returnType);

@@ -1,0 +1,85 @@
+diff --git a/packages/typegpu/src/tgsl/gen/facts.ts b/packages/typegpu/src/tgsl/gen/facts.ts
+index 38efd070f..0ffe4cd78 100644
+--- a/packages/typegpu/src/tgsl/gen/facts.ts
++++ b/packages/typegpu/src/tgsl/gen/facts.ts
+@@ -31,11 +31,6 @@ export class FnScope {
+   readonly returnTypes: ir.TypeNode[] = [];
+   /** Builtin names with effectful descriptors used in this function. */
+   readonly effectfulBuiltins = new Set<string>();
+-  /**
+-   * `return` statements of a function whose return type is inferred. Their values are converted
+-   * to the return type once it is known, while the function is still being generated.
+-   */
+-  readonly returns: ir.ReturnNode[] = [];
+   /**
+    * Unrolled loops around the statement being generated, where `break` and `continue` can't be
+    * written. A loop that isn't unrolled resets it for its body.
+diff --git a/packages/typegpu/src/tgsl/gen/functions.ts b/packages/typegpu/src/tgsl/gen/functions.ts
+index 84e3ccd4d..69fc8de2f 100644
+--- a/packages/typegpu/src/tgsl/gen/functions.ts
++++ b/packages/typegpu/src/tgsl/gen/functions.ts
+@@ -222,12 +222,6 @@ export function returnValue(
+     return undefined;
+   }
+   const copied = isCopy(result);
+-  if (value[1] === ir.voidType && (declared === undefined || declared === ir.voidType)) {
+-    // `return voidCall();` is the call followed by `return;`
+-    out.push([ir.exprStmtKind, value]);
+-    scope.returnTypes.push(ir.voidType);
+-    return undefined;
+-  }
+   if (typing.isPtr(value[1])) {
+     if (value[0] === ir.unaryKind && value[2] === '&') {
+       // The address of a local: a `d.ref` stored in a `const`, or taken right here
+@@ -290,17 +284,6 @@ export function inferReturnType(ctx: ResolutionCtx, scope: FnScope): ir.TypeNode
+     );
+   }
+   const returnType = typing.concretize(best ? best.targetType : (types[0] as ir.TypeNode));
+-  for (const ret of scope.returns) {
+-    const value = ret[1];
+-    if (value !== undefined) {
+-      (ret as unknown as ir.ExprNode[])[1] = typing.typesEqual(
+-        typing.concretize(value[1]),
+-        returnType,
+-      )
+-        ? defaultInitializer(ctx, value)
+-        : convertNode(ctx, value, returnType);
+-    }
+-  }
+   return returnType;
+ }
+ 
+diff --git a/packages/typegpu/src/tgsl/gen/generator.ts b/packages/typegpu/src/tgsl/gen/generator.ts
+index 9d031a954..722814fcb 100644
+--- a/packages/typegpu/src/tgsl/gen/generator.ts
++++ b/packages/typegpu/src/tgsl/gen/generator.ts
+@@ -411,15 +411,6 @@ export class Generator {
+   blockInScope(statements: readonly tinyest.Statement[]): ir.BlockNode {
+     const out = stmt.statementsOf(this, statements);
+     const last = out[out.length - 1];
+-    const scope = this.ctx.fn;
+-    if (
+-      scope &&
+-      scope.returnType === undefined &&
+-      scope.returnTypes.some((t) => t !== ir.voidType) &&
+-      (last === undefined || !stmt.endsControlFlow(last))
+-    ) {
+-      scope.returnTypes.push(ir.voidType);
+-    }
+     if (typeof last === 'object' && last[0] === ir.returnKind && last[1] === undefined) {
+       out.pop();
+     }
+diff --git a/packages/typegpu/src/tgsl/gen/statements.ts b/packages/typegpu/src/tgsl/gen/statements.ts
+index 5605f7d83..e43ffc776 100644
+--- a/packages/typegpu/src/tgsl/gen/statements.ts
++++ b/packages/typegpu/src/tgsl/gen/statements.ts
+@@ -674,9 +674,6 @@ export function blockStatement(g: Generator, node: tinyest.Block, out: ir.StmtNo
+ 
+ export function returnStatement(g: Generator, node: tinyest.Return, out: ir.StmtNode[]): void {
+   const ret: ir.ReturnNode = [ir.returnKind, returnValue(g, node[1], out)];
+-  if (g.ctx.fn?.returnType === undefined) {
+-    g.ctx.fn?.returns.push(ret);
+-  }
+   out.push(ret);
+ }
+ 

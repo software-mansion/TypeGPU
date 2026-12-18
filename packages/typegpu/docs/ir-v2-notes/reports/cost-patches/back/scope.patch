@@ -1,0 +1,113 @@
+diff --git a/packages/typegpu/src/core/resolve/externals.ts b/packages/typegpu/src/core/resolve/externals.ts
+index 15056ce29..89aa3cfc4 100644
+--- a/packages/typegpu/src/core/resolve/externals.ts
++++ b/packages/typegpu/src/core/resolve/externals.ts
+@@ -91,7 +91,7 @@ export function resolveRaw(
+       for (const name of scope.fixed ?? []) if (!automatic[name]) fixed.add(name);
+       for (const [i, part] of node[3].entries()) {
+         const name = scope.free.get(i);
+-        if (name && !ref.shadowed?.has(name)) {
++        if (name) {
+           if (raw.inline) free.set(out.length, name);
+           if (automatic[name]) {
+             out.push(ctx.resolve(automatic[name]));
+diff --git a/packages/typegpu/src/core/resolve/rawSource.ts b/packages/typegpu/src/core/resolve/rawSource.ts
+index 21ce61837..2f696918c 100644
+--- a/packages/typegpu/src/core/resolve/rawSource.ts
++++ b/packages/typegpu/src/core/resolve/rawSource.ts
+@@ -25,7 +25,6 @@ export interface RawReference {
+   /** Original source, including trivia between namespace components. */
+   text: string;
+   ends: number[];
+-  shadowed?: ReadonlySet<string>;
+ }
+ // A bare token marks a free name in an inline fragment. Its final part
+ // index is known only after the preceding external references are bound.
+@@ -322,12 +321,7 @@ export function rawFragment(
+ 
+   const parts: Parts = [];
+   const scopes: Set<string>[] = [];
+-  let shadowed: Set<string> | undefined;
+-  let params = new Set(header?.args.map((a) => a.identifier));
+-  const locals = new Set(params);
+-  let local: string | undefined;
+-  let declaration = '';
+-  let forLoop = false;
++  const locals = new Set<string>();
+   let parens = 0;
+   for (; i < tokens.length; i++) {
+     const token = tokens[i] as RawToken;
+@@ -348,53 +342,18 @@ export function rawFragment(
+         continue;
+       }
+     }
+-    if (word === '{') {
+-      shadowed = undefined;
+-      // A for initializer and its body leave scope together. The initializer
+-      // already pushed the scope, so a loop needs only one pop.
+-      if (!forLoop) scopes.push(params);
+-      params = new Set();
+-      if (declaration === 'fn') declaration = '';
+-      forLoop = false;
+-    } else if (word === '}') {
+-      shadowed = undefined;
+-      scopes.pop();
+-      declaration = '';
+-    } else if (word === ';' && local) {
+-      shadowed = undefined;
+-      scopes.at(-1)?.add(local);
+-      local = undefined;
+-    } else if (prev === '@' && enumAttributes.includes(word) && next === '(') {
+-      // The arguments of these attributes are enumerants, not expressions.
++    if (word === '{') scopes.push(locals);
++    else if (word === '}') scopes.pop();
++    else if (prev === '@' && enumAttributes.includes(word) && next === '(') {
+       while (i < tokens.length && tokens[i]?.text !== ')') i++;
+     } else if (token.kind === 'ident' && prev !== '.' && prev !== '@') {
+-      if (word === 'for') {
+-        scopes.push(new Set());
+-        forLoop = true;
+-      } else if (
+-        language === 'wgsl' &&
+-        ['var', 'let', 'const', 'override', 'struct', 'alias', 'fn'].includes(word)
+-      ) {
++      if (!scopes.length && language === 'wgsl' &&
++        ['var', 'const', 'override', 'struct', 'alias', 'fn'].includes(word)) {
+         if (word === 'var' && next === '<') {
+           while (i < tokens.length && tokens[i]?.text !== '>') i++;
+         }
+         const name = tokens[++i]?.text;
+-        if (!name) break;
+-        if (!scopes.length) declared.add(name);
+-        else {
+-          locals.add(name);
+-          local = name; // the initializer can still read the outer binding
+-        }
+-        declaration = word;
+-      } else if ((declaration === 'struct' || declaration === 'fn') && next === ':') {
+-        if (declaration === 'fn') {
+-          params.add(word);
+-          locals.add(word);
+-        }
+-      } else if (scopes.some((scope) => scope.has(word))) {
+-        if (next === '(' && word in automatic) {
+-          throw new Error(`A parameter or local '${word}' shadows the struct constructor.`);
+-        }
++        if (name) declared.add(name);
+       } else {
+         const ref = reference(tokens, i, false);
+         if (!ref) {
+@@ -405,13 +364,6 @@ export function rawFragment(
+         // A pasted snippet sees the bindings at this occurrence, including
+         // the outer binding in the initializer of a shadowing declaration.
+         if (ref) {
+-          if (locals.size) {
+-            if (!shadowed) {
+-              shadowed = new Set();
+-              for (const scope of scopes) for (const name of scope) shadowed.add(name);
+-            }
+-            ref.shadowed = shadowed;
+-          }
+           i += 2 * (ref.path.length - 1);
+         }
+         const part = ref ?? token;

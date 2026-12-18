@@ -1,0 +1,77 @@
+diff --git a/packages/typegpu/src/wgsir/flatten/wgsl.ts b/packages/typegpu/src/wgsir/flatten/wgsl.ts
+index 4fcca072c..2ed993053 100644
+--- a/packages/typegpu/src/wgsir/flatten/wgsl.ts
++++ b/packages/typegpu/src/wgsir/flatten/wgsl.ts
+@@ -96,26 +96,6 @@ function fail(message: string, at: ir.IRNode | undefined, ctx: PrintContext): ne
+   throw new Error(`${message}, in ${describe(ctx.decl)}${where}`);
+ }
+ 
+-/** Whether WGSL can spell the type (abstract types and intrinsic structs it can't) */
+-function isSpellable(type: ir.TypeNode): boolean {
+-  if (typeof type === 'number') {
+-    return (
+-      type !== ir.abstractInt &&
+-      type !== ir.abstractFloat &&
+-      type !== ir.voidType &&
+-      type !== ir.unresolvedType
+-    );
+-  }
+-  const kind = type[0];
+-  if (kind === ir.intrinsicTypeKind) {
+-    return false;
+-  }
+-  if ((kind >= ir.vec2Kind && kind <= ir.mat4x4Kind) || kind === ir.arrayKind) {
+-    return isSpellable(type[1] as ir.TypeNode);
+-  }
+-  return true;
+-}
+-
+ /** The suffix of vector and matrix shorthands (`vec3f`, `mat2x2h`), or the template list */
+ function shorthand(component: ir.TypeNode): string {
+   switch (component) {
+@@ -423,29 +403,7 @@ function list(args: readonly (ir.ExprNode | number)[], ctx: PrintContext): strin
+ 
+ function construct(node: ir.ConstructNode, ctx: PrintContext): string {
+   const [, t, args] = node;
+-  if (isSpellable(t)) {
+-    return `${type(t, ctx, node)}(${list(args, ctx)})`;
+-  }
+-  if (args.length === 0) {
+-    fail('The zero value of an abstract or intrinsic type has no spelling in WGSL', node, ctx);
+-  }
+-  // `vec2(1, 2)`, `array(a, b)`: the parameters are inferred from the arguments
+-  const kind = ir.kindOf(t);
+-  let callee: string;
+-  if (kind >= ir.vec2Kind && kind <= ir.vec4Kind) {
+-    callee = `vec${kind - ir.vec2Kind + 2}`;
+-  } else if (kind >= ir.mat2x2Kind && kind <= ir.mat4x4Kind) {
+-    callee = `mat${matrixSizes[kind - ir.mat2x2Kind]}`;
+-  } else if (kind === ir.arrayKind) {
+-    callee = 'array';
+-  } else {
+-    return fail(
+-      'Only vectors, matrices and arrays can be constructed with inferred parameters',
+-      node,
+-      ctx,
+-    );
+-  }
+-  return `${callee}(${list(args, ctx)})`;
++  return `${type(t, ctx, node)}(${list(args, ctx)})`;
+ }
+ 
+ /**
+@@ -661,13 +619,7 @@ function typedName(decl: ir.ValueDecl, init: ir.ExprNode | undefined, ctx: Print
+     return `${name}: ${type(declared, ctx, decl)}`;
+   }
+   const value = expr(init, ctx);
+-  const kind = decl[0];
+-  const inferred =
+-    kind === ir.constKind || kind === ir.globalConstKind ? init[1] : concretize(init[1]);
+-  return typesEqual(declared, inferred) ||
+-    (!isSpellable(declared) && kind !== ir.constKind && kind !== ir.globalConstKind)
+-    ? `${name} = ${value}`
+-    : `${name}: ${type(declared, ctx, decl)} = ${value}`;
++  return ir.isLocalDecl(decl) ? `${name} = ${value}` : `${name}: ${type(declared, ctx, decl)} = ${value}`;
+ }
+ 
+ /** Builtins that return a value but aren't `@must_use`, so they can be called as a statement */

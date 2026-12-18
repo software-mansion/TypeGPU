@@ -1,0 +1,92 @@
+diff --git a/packages/typegpu/src/tgsl/gen/statements.ts b/packages/typegpu/src/tgsl/gen/statements.ts
+index 5605f7d83..8f0684440 100644
+--- a/packages/typegpu/src/tgsl/gen/statements.ts
++++ b/packages/typegpu/src/tgsl/gen/statements.ts
+@@ -445,25 +445,11 @@ export function assignment(
+   out: ir.StmtNode[],
+ ): void {
+   const scope = fnScope(g);
+-  let lhs = derefImplicit(g, assertWritable(scope, g.expression(node[1]), node));
++  const lhs = derefImplicit(g, assertWritable(scope, g.expression(node[1]), node));
+   const type = lhs[1];
+   // WGSL shifts unsigned values logically. Keep the compound assignment so the address is evaluated once.
+   const op = node[2] === '>>>=' && typing.componentOf(type) === ir.u32 ? '>>=' : node[2];
+   scope.markWritten(lhs);
+-  if (lhs[0] === ir.swizzleKind && lhs[3].length > 1) {
+-    const [, , base, lanes] = lhs;
+-    if (new Set(lanes).size !== lanes.length) {
+-      throw new WgslTypeError(`Cannot write a repeated swizzle component in '${lanes}'.`);
+-    }
+-    // Preserve the address even if the RHS changes an index used by the target.
+-    if (
+-      !ir.isValueDecl(base) &&
+-      !(base[0] === ir.unaryKind && base[2] === '*' && ir.isValueDecl(base[3]))
+-    ) {
+-      const ptr = g.hoist([ir.unaryKind, typing.addressOf(base), '&', base], 'target');
+-      lhs = [ir.swizzleKind, type, [ir.unaryKind, base[1], '*', ptr], lanes];
+-    }
+-  }
+   if (op === '=') {
+     const read = () => g.expression(node[3]);
+     const referenceError = () =>
+@@ -488,7 +474,7 @@ export function assignment(
+     if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, rhs)) && !copied) {
+       throw referenceError();
+     }
+-    store(g, out, target[0] as ir.ExprNode, '=', rhs);
++    out.push([ir.assignKind, '=', target[0] as ir.ExprNode, rhs]);
+     return;
+   }
+   const binaryOp = op.slice(0, -1) as tinyest.BinaryOperator;
+@@ -521,7 +507,7 @@ export function assignment(
+       const converted = convertNode(g.ctx, rhs, signature.argTypes[1] as ir.TypeNode);
+       const [place, old] = operands as [ir.ExprNode, ir.ExprNode];
+       if (old === lhs) {
+-        store(g, out, lhs, op as ir.AssignmentOperator, converted);
++        out.push([ir.assignKind, op as ir.AssignmentOperator, lhs, converted]);
+       } else {
+         const value: ir.ExprNode = [
+           ir.binaryKind,
+@@ -530,7 +516,7 @@ export function assignment(
+           old,
+           converted,
+         ];
+-        store(g, out, place, '=', value);
++        out.push([ir.assignKind, '=', place, value]);
+       }
+       return;
+     }
+@@ -538,33 +524,6 @@ export function assignment(
+   throw new WgslTypeError(`Unsupported assignment operator ${op}.`);
+ }
+ 
+-function store(
+-  g: Generator,
+-  out: ir.StmtNode[],
+-  lhs: ir.ExprNode,
+-  op: ir.AssignmentOperator,
+-  rhs: ir.ExprNode,
+-): void {
+-  if (lhs[0] !== ir.swizzleKind || lhs[3].length === 1) {
+-    out.push([ir.assignKind, op, lhs, rhs]);
+-    return;
+-  }
+-  // Snapshot before the first component store, including for overlapping permutations.
+-  const value = g.hoist(
+-    op === '=' ? rhs : [ir.binaryKind, lhs[1], op.slice(0, -1) as ir.BinaryOperator, lhs, rhs],
+-    'swizzle',
+-  );
+-  const component = typing.componentOf(lhs[1]) as ir.TypeNode;
+-  for (let i = 0; i < lhs[3].length; i++) {
+-    out.push([
+-      ir.assignKind,
+-      '=',
+-      [ir.swizzleKind, component, copyExpr(lhs[2]), lhs[3][i] as string],
+-      [ir.swizzleKind, component, value, 'xyzw'[i] as string],
+-    ]);
+-  }
+-}
+-
+ /** An assignment or update where a value is expected */
+ export function assignmentValue(
+   _g: Generator,

@@ -1,0 +1,79 @@
+diff --git a/packages/typegpu/src/core/function/fnCore.ts b/packages/typegpu/src/core/function/fnCore.ts
+index d8dc49e66..8f338e9d3 100644
+--- a/packages/typegpu/src/core/function/fnCore.ts
++++ b/packages/typegpu/src/core/function/fnCore.ts
+@@ -117,15 +117,6 @@ export function createFnCore(
+ 
+     resolve(ctx: ResolutionCtx, signature: FnCoreSignature): ir.FnDecl | ir.RawDecl {
+       const { argSchemas, returnType, entryInput } = signature;
+-      if (
+-        functionType === 'compute' &&
+-        (!workgroupSize ||
+-          workgroupSize.length < 1 ||
+-          workgroupSize.length > 3 ||
+-          Array.from(workgroupSize).some((n) => !Number.isInteger(n) || n < 1 || n > 0xffff_ffff))
+-      ) {
+-        throw new Error('workgroupSize must contain one to three positive 32-bit integers.');
+-      }
+       if (typeof implementation === 'string') {
+         if (!returnType || !read)
+           throw new Error('Explicit return type is required for string implementation');
+diff --git a/packages/typegpu/src/data/autoStruct.ts b/packages/typegpu/src/data/autoStruct.ts
+index f05c0d28f..98e321f8e 100644
+--- a/packages/typegpu/src/data/autoStruct.ts
++++ b/packages/typegpu/src/data/autoStruct.ts
+@@ -109,9 +109,6 @@ export class AutoStruct implements BaseData, SelfResolvable {
+   ): AutoProp {
+     let alloc = this.#allocated.get(key);
+     if (!alloc) {
+-      if (this.isComplete) {
+-        throw new Error(`Cannot add '${key}' to ${String(this)}, its members are already known`);
+-      }
+       const wgslKey = key.replaceAll('$', '');
+       if (this.#usedWgslKeys.has(wgslKey)) {
+         throw new Error(
+diff --git a/packages/typegpu/src/tgsl/gen/entry.ts b/packages/typegpu/src/tgsl/gen/entry.ts
+index 3b3c881da..8c67fda50 100644
+--- a/packages/typegpu/src/tgsl/gen/entry.ts
++++ b/packages/typegpu/src/tgsl/gen/entry.ts
+@@ -130,11 +130,6 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
+         returnAttributes = ioAttributesOf(options.returnType);
+       }
+     } else if (autoOut && scope.returnTypes.includes(autoOut.node)) {
+-      if (scope.returnTypes.some((t) => t !== autoOut.node)) {
+-        throw new Error(
+-          `Expected function to have a single return type, got [${scope.returnTypes.map(typeName).join(', ')}]. Cast explicitly to the desired type.`,
+-        );
+-      }
+       returnType = autoOut.complete();
+     } else {
+       returnType = inferReturnType(ctx, scope);
+@@ -144,28 +139,6 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
+     }
+ 
+     const params = referencedParams(body, candidates);
+-    const builtins = new Set<string>();
+-    for (const param of params) {
+-      for (const attr of param[3]) {
+-        if (typeof attr === 'object' && attr[0] === ir.builtinKind) {
+-          if (builtins.has(attr[1]))
+-            throw new WgslTypeError(`Duplicate input builtin '${attr[1]}'`);
+-          builtins.add(attr[1]);
+-        }
+-      }
+-    }
+-    if (
+-      stage === 'vertex' &&
+-      !typing
+-        .structOf(returnType)?.[2]
+-        .some(([, , attrs]) =>
+-          attrs.some(
+-            (a) => typeof a === 'object' && a[0] === ir.builtinKind && a[1] === 'position',
+-          ),
+-        )
+-    ) {
+-      throw new WgslTypeError('A vertex shader must output the position builtin.');
+-    }
+     return [
+       ir.fnKind,
+       returnType,

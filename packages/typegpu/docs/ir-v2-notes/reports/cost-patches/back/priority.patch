@@ -1,0 +1,30 @@
+diff --git a/packages/typegpu/src/resolutionCtx.ts b/packages/typegpu/src/resolutionCtx.ts
+index acb6f1e98..926e262a8 100644
+--- a/packages/typegpu/src/resolutionCtx.ts
++++ b/packages/typegpu/src/resolutionCtx.ts
+@@ -601,9 +601,6 @@ export function generateModule(
+   const { bindings, ...resources } = moduleResources(effects, options.root, reachable);
+   const module: ir.Module = {
+     ...generated,
+-    // Roots take their names before their dependencies (an entry point keeps the plain name of a
+-    // helper it calls), as in the old generator and in a linker
+-    namePriority: generated.roots,
+     bindings,
+     disabledExtensions:
+       (options.languageKey ?? 'wgsl') === 'wgsl' ? effects.get(disabledExtensionProbe) : undefined,
+diff --git a/packages/typegpu/src/wgsir/flatten/shared.ts b/packages/typegpu/src/wgsir/flatten/shared.ts
+index 634afdbcf..5a1ba4328 100644
+--- a/packages/typegpu/src/wgsir/flatten/shared.ts
++++ b/packages/typegpu/src/wgsir/flatten/shared.ts
+@@ -501,10 +501,7 @@ export function flattenWith(
+     }
+   }
+ 
+-  const namingOrder = module.namePriority
+-    ? new Set([...module.namePriority.filter((node) => scanned.has(node)), ...order])
+-    : order;
+-  for (const decl of namingOrder) {
++  for (const decl of order) {
+     if (!needsName(decl, scanned.get(decl) as Scanned)) {
+       state.names.set(decl, '');
+       continue;

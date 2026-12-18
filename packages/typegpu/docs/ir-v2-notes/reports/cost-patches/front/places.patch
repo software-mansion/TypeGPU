@@ -1,0 +1,134 @@
+diff --git a/packages/typegpu/src/tgsl/gen/functions.ts b/packages/typegpu/src/tgsl/gen/functions.ts
+index 84e3ccd4d..cab84f629 100644
+--- a/packages/typegpu/src/tgsl/gen/functions.ts
++++ b/packages/typegpu/src/tgsl/gen/functions.ts
+@@ -101,13 +101,7 @@ function propertyOf(object: ir.ExprNode, name: string): ir.ExprNode {
+   if (memberType !== undefined) {
+     return [ir.memberKind, memberType, object, name];
+   }
+-  if (
+-    typing.isVector(type) &&
+-    typing.isValidSwizzle(name) &&
+-    name
+-      .split('')
+-      .every((c) => Math.max('xyzw'.indexOf(c), 'rgba'.indexOf(c)) < typing.componentCount(type))
+-  ) {
++  if (typing.isVector(type) && typing.isValidSwizzle(name)) {
+     return [ir.swizzleKind, typing.swizzleType(type, name.length), object, name];
+   }
+   throw new WgslTypeError(`Cannot destructure '${name}' from a value of type ${typeName(type)}`);
+diff --git a/packages/typegpu/src/tgsl/gen/ref.ts b/packages/typegpu/src/tgsl/gen/ref.ts
+index 2a608f634..a02161d61 100644
+--- a/packages/typegpu/src/tgsl/gen/ref.ts
++++ b/packages/typegpu/src/tgsl/gen/ref.ts
+@@ -60,8 +60,7 @@ export const refCall: GPUCallable[typeof $gpuCallable] = (ctx, [arg]) => {
+     return value;
+   }
+ 
+-  const constant = copied ? undefined : constantRoot(value);
+-  if (constant === 'global' || (constant === 'local' && !typing.isScalar(type))) {
++  if (origin === 'constant-immutable-def' || origin === 'runtime-immutable-def') {
+     throw new WgslTypeError(
+       `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a constant.
+ -----
+@@ -71,7 +70,7 @@ export const refCall: GPUCallable[typeof $gpuCallable] = (ctx, [arg]) => {
+   }
+ 
+   const ptrType = pointerTypeFromOrigin(origin, type);
+-  if (typing.isScalar(type) && (constant === 'local' || (ptrType && isReference(value)))) {
++  if (typing.isScalar(type) && ptrType) {
+     throw new WgslTypeError(
+       `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a scalar value.
+ -----
+@@ -80,7 +79,7 @@ export const refCall: GPUCallable[typeof $gpuCallable] = (ctx, [arg]) => {
+     );
+   }
+ 
+-  if (ptrType && isReference(value)) {
++  if (ptrType) {
+     return [ir.unaryKind, ptrType, '&', value];
+   }
+ 
+@@ -92,40 +91,6 @@ export const refCall: GPUCallable[typeof $gpuCallable] = (ctx, [arg]) => {
+   ).boxed;
+ };
+ 
+-/** Whether `node` names memory: a variable, a parameter, or a part of one */
+-function isReference(node: ir.ExprNode): boolean {
+-  switch (node[0]) {
+-    case ir.memberKind:
+-    case ir.indexKind:
+-      return isReference(node[2]);
+-    case ir.swizzleKind:
+-      return node[3].length === 1 && isReference(node[2]);
+-    case ir.unaryKind:
+-      return node[2] === '*';
+-    default:
+-      return ir.isValueDecl(node);
+-  }
+-}
+-
+-/** Whether `node` names a constant (`const`, a module-scope constant) or a part of one */
+-/** Whether `node` is (a part of) an immutable declaration, a global or a local one */
+-function constantRoot(node: ir.ExprNode): 'global' | 'local' | undefined {
+-  switch (node[0]) {
+-    case ir.memberKind:
+-    case ir.indexKind:
+-    case ir.swizzleKind:
+-      return constantRoot(node[2]);
+-    case ir.letKind:
+-    case ir.constKind:
+-      return 'local';
+-    case ir.globalConstKind:
+-    case ir.overrideKind:
+-      return 'global';
+-    default:
+-      return undefined;
+-  }
+-}
+-
+ /**
+  * `d.ref(value)` of a value that isn't an existing value in memory (e.g. `d.ref(42)`). It has to
+  * be stored in a variable before it can be used (`const life = d.ref(42)`), which is what a local
+diff --git a/packages/typegpu/src/tgsl/gen/statements.ts b/packages/typegpu/src/tgsl/gen/statements.ts
+index 5605f7d83..66e967375 100644
+--- a/packages/typegpu/src/tgsl/gen/statements.ts
++++ b/packages/typegpu/src/tgsl/gen/statements.ts
+@@ -96,20 +96,7 @@ function assertWritable(scope: FnScope, target: Value, source: tinyest.AnyNode):
+     }
+     base = base[2];
+   }
+-  const root = rootOf(base);
+-  if (root[0] === ir.unaryKind && root[2] === '*') {
+-    const ptr = root[3][1];
+-    if (typing.isPtr(ptr) && typing.isWritablePtr(ptr)) {
+-      return target;
+-    }
+-    throw new WgslTypeError(
+-      `'${stringifyNode(source)}' is invalid, because the pointer is read-only.`,
+-    );
+-  }
+-  // An omitted parameter's literal default is a `const` that keeps the restrictions of an
+-  // argument (its recorded origin), so it is rejected with the same message as a passed one
+-  const origin =
+-    (root[0] === ir.constKind ? scope.recordedOrigin(root) : undefined) ?? originOf(scope, base);
++  const origin = originOf(scope, base);
+   if (!mutableOrigins.has(origin)) {
+     const reason =
+       base[0] === ir.literalKind
+@@ -474,15 +461,6 @@ export function assignment(
+     const target: Value[] = [lhs];
+     const [rhs, copied] = g.withExpectedType(type, () => {
+       const value = g.after(target, read, 1);
+-      if (
+-        !isBox(value) &&
+-        typing.isPtr(value[1]) &&
+-        !typing.isPtr(type) &&
+-        !(scope.flags(value) & IMPLICIT_PTR)
+-      ) {
+-        // An explicit pointer (a `d.ref` parameter) is a reference too, not a value to convert
+-        throw referenceError();
+-      }
+       return [convert(g, value, type, node[3]), isCopy(value)] as const;
+     });
+     if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, rhs)) && !copied) {

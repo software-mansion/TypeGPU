@@ -1,0 +1,16 @@
+diff --git a/packages/typegpu/src/tgsl/gen/expressions.ts b/packages/typegpu/src/tgsl/gen/expressions.ts
+index cfe92b446..d032545cc 100644
+--- a/packages/typegpu/src/tgsl/gen/expressions.ts
++++ b/packages/typegpu/src/tgsl/gen/expressions.ts
+@@ -120,10 +120,7 @@ const lowerInfix =
+   (op: ir.BinaryOperator) =>
+   (_ctx: ResolutionCtx, [lhs, rhs]: readonly ir.ExprNode[], type: ir.TypeNode): ir.ExprNode => [
+     ir.binaryKind,
+-    (op === '<<' || op === '>>') &&
+-    typing.evaluationStage(rhs as ir.ExprNode) !== typing.STAGE_CONST
+-      ? typing.concretize(type)
+-      : type,
++    type,
+     op,
+     lhs as ir.ExprNode,
+     rhs as ir.ExprNode,

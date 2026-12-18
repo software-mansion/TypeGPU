@@ -1,0 +1,97 @@
+diff --git a/packages/typegpu/src/core/resolve/rawSource.ts b/packages/typegpu/src/core/resolve/rawSource.ts
+index 21ce61837..786a849fc 100644
+--- a/packages/typegpu/src/core/resolve/rawSource.ts
++++ b/packages/typegpu/src/core/resolve/rawSource.ts
+@@ -250,14 +250,11 @@ export function rawFragment(
+ ) {
+   const invalid = Object.keys(externals).find((key) => key.includes('.'));
+   if (invalid) throw new Error(`External key '${invalid}' contains invalid character '.'`);
+-  let trailingLineComment = false;
+   const { tokens, source }: { tokens: RawToken[]; source: string } = reader
+     ? reader.expand(code, externals)
+     : {
+         tokens: [
+-          ...tokenize(code, unclosedComment, () => {
+-            trailingLineComment = true;
+-          }),
++          ...tokenize(code, unclosedComment),
+         ],
+         source: code,
+       };
+@@ -429,7 +426,6 @@ export function rawFragment(
+   }
+   return {
+     language,
+-    trailingLineComment,
+     header,
+     parts,
+     directives,
+diff --git a/packages/typegpu/src/tgsl/gen/raw.ts b/packages/typegpu/src/tgsl/gen/raw.ts
+index 766cf54eb..d0cab76c9 100644
+--- a/packages/typegpu/src/tgsl/gen/raw.ts
++++ b/packages/typegpu/src/tgsl/gen/raw.ts
+@@ -243,9 +243,6 @@ export function rawExpression(
+ ): ir.RawExprNode {
+   const raw = rawFragment(code, externals, language(ctx), true);
+   const { body, scope } = resolveRaw(ctx, raw);
+-  // The fragment may be pasted into another raw node. Terminate its comment
+-  // before the caller adds punctuation, without scanning the printed text.
+-  if (raw.trailingLineComment) body.push('\n');
+   const type = ctx.resolveType(schema);
+   const ptr = pointerTypeFromOrigin(origin, type);
+   const node: ir.RawExprNode = [ir.rawExprKind, type, raw.language, body, ptr?.[1], ptr?.[3]];
+diff --git a/packages/typegpu/src/wgsir/flatten/wgsl.ts b/packages/typegpu/src/wgsir/flatten/wgsl.ts
+index 4fcca072c..dce8cfa65 100644
+--- a/packages/typegpu/src/wgsir/flatten/wgsl.ts
++++ b/packages/typegpu/src/wgsir/flatten/wgsl.ts
+@@ -484,15 +484,6 @@ function raw(
+   return result;
+ }
+ 
+-function endsInLineComment(text: string): boolean {
+-  // `;` can't join the token before it, so it's missing only when a comment swallowed it
+-  let end = -1;
+-  for (const token of tokenize(`${text};`)) {
+-    end = token.start;
+-  }
+-  return end !== text.length;
+-}
+-
+ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
+   switch (node[0]) {
+     case ir.literalKind:
+@@ -558,10 +549,7 @@ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
+       return `${operand(node[2], PRIMARY, ctx)}[${expr(node[3], ctx)}]`;
+     case ir.rawExprKind: {
+       const text = raw(node[3], node[2], node, ctx);
+-      // Generated expressions already terminate trailing comments at their source boundary.
+-      if (ctx.module.rawNames?.has(node[3])) return text;
+-      // Hand-authored parts may include a comment spanning holes.
+-      return text.includes('//') && endsInLineComment(text) ? `${text}\n` : text;
++      return text;
+     }
+     case ir.externalValueKind:
+       return node[2];
+@@ -635,9 +623,6 @@ function attributes(nodes: readonly ir.AttributeNode[], ctx: PrintContext): stri
+ // Statements
+ // ---------------------------------------------------------------------------------------------
+ 
+-/** Every line break WGSL knows, each of which ends a line comment */
+-const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/;
+-
+ const INDENTS = ['', '  '];
+ 
+ function indent(depth: number): string {
+@@ -810,12 +795,8 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
+       return `${pre}const_assert ${expr(node[1], ctx)};\n`;
+     case ir.attributedStmtKind:
+       return `${pre}${attributes(node[1], ctx)}${stmt(node[2], depth, ctx).slice(pre.length)}`;
+-    case ir.commentKind:
+-      return `${pre}// ${node[1].split(LINE_BREAK).join(`\n${pre}// `)}\n`;
+     case ir.useKind:
+       return '';
+-    case ir.rawStmtKind:
+-      return `${pre}${raw(node[2], node[1], node, ctx)}\n`;
+   }
+   return `${pre}${simple(node, ctx)};\n`;
+ }

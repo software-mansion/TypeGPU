@@ -1,0 +1,114 @@
+diff --git a/packages/typegpu/src/core/resolve/externals.ts b/packages/typegpu/src/core/resolve/externals.ts
+index 15056ce29..95ab433cc 100644
+--- a/packages/typegpu/src/core/resolve/externals.ts
++++ b/packages/typegpu/src/core/resolve/externals.ts
+@@ -88,15 +88,11 @@ export function resolveRaw(
+     if (scope && typeof node === 'object' && node[0] === ir.rawExprKind) {
+       // A raw snippet can be a fragment (a constructor head, even a single token).
+       // Pasting its parts keeps its JS externals and lets the caller bind its aliases.
+-      for (const name of scope.fixed ?? []) if (!automatic[name]) fixed.add(name);
++      for (const name of scope.fixed ?? []) fixed.add(name);
+       for (const [i, part] of node[3].entries()) {
+         const name = scope.free.get(i);
+         if (name && !ref.shadowed?.has(name)) {
+           if (raw.inline) free.set(out.length, name);
+-          if (automatic[name]) {
+-            out.push(ctx.resolve(automatic[name]));
+-            continue;
+-          }
+           used.add(name);
+         }
+         out.push(part);
+diff --git a/packages/typegpu/src/core/resolve/rawSource.ts b/packages/typegpu/src/core/resolve/rawSource.ts
+index 21ce61837..f3266de70 100644
+--- a/packages/typegpu/src/core/resolve/rawSource.ts
++++ b/packages/typegpu/src/core/resolve/rawSource.ts
+@@ -112,38 +112,6 @@ function functionTokens(code: string, externals: ExternalMap) {
+   return { tokens, source };
+ }
+ 
+-function aliases(
+-  header: ReturnType<typeof readHeader>,
+-  shell: RawShell,
+-  explicit: ExternalMap,
+-  auto: ExternalMap,
+-) {
+-  function bind(type: RawToken[], schema: unknown) {
+-    let i = 0;
+-    while (type[i + 1]?.text === '<') {
+-      if (isWgslArray(schema) && type[i]?.text === 'array') {
+-        schema = schema.elementType;
+-        i += 2;
+-      } else if (isPtr(schema) && type[i]?.text === 'ptr') {
+-        schema = schema.inner;
+-        i += 4;
+-      } else return;
+-    }
+-    const token = type[i];
+-    if (token?.kind !== 'ident' || type[i + 1]?.text === '.' || !isWgslStruct(schema)) return;
+-    const name = token.text;
+-    // Only the struct's own name refers to it, no other spelling is inferred (main c11cef31e)
+-    if (name !== getName(schema)) return;
+-    if (name in auto && auto[name] !== schema) {
+-      throw new Error(`Key '${name}' refers to different structs in the same signature.`);
+-    }
+-    checkAlias(token.scope ?? explicit, name, schema);
+-    auto[name] = schema;
+-  }
+-  header.args.forEach((arg, i) => bind(arg.type, shell.argTypes[i]));
+-  if (header.ret) bind(header.ret.type, shell.returnType);
+-}
+-
+ /** Only move complete, leading WGSL directives. Templates can also contain arbitrary text. */
+ function directiveEnd(tokens: Token[], i: number, out: DirectiveNode[]): number {
+   const kind = tokens[i++]?.text;
+@@ -214,7 +182,6 @@ function readSignature(
+     return false;
+   });
+ 
+-  aliases(signature, shell, externals, automatic);
+   function compact(list: RawToken[]): Parts {
+     if (list[0]?.text === '@' && enumAttributes.includes(list[1]?.text ?? '')) {
+       return list.map((t) => t.text);
+@@ -283,17 +250,8 @@ export function rawFragment(
+   function reference(list: RawToken[], index: number, compact: boolean): RawReference | undefined {
+     const first = list[index] as RawToken;
+     const name = first.text;
+-    const map =
+-      first.scope && Object.hasOwn(first.scope, name)
+-        ? first.scope
+-        : name in automatic
+-          ? automatic
+-          : (first.scope ?? externals);
+-    if (
+-      !Object.hasOwn(map, name) ||
+-      (list[index + 1]?.text === '<' && builtins.has(name) && map === automatic)
+-    )
+-      return;
++    const map = (first.scope ?? externals);
++    if (!Object.hasOwn(map, name)) return;
+     const path: string[] = [];
+     const ends: number[] = [];
+     let length = 0;
+@@ -392,9 +350,6 @@ export function rawFragment(
+           locals.add(word);
+         }
+       } else if (scopes.some((scope) => scope.has(word))) {
+-        if (next === '(' && word in automatic) {
+-          throw new Error(`A parameter or local '${word}' shadows the struct constructor.`);
+-        }
+       } else {
+         const ref = reference(tokens, i, false);
+         if (!ref) {
+diff --git a/packages/typegpu/src/tgsl/gen/raw.ts b/packages/typegpu/src/tgsl/gen/raw.ts
+index 766cf54eb..d51f497c3 100644
+--- a/packages/typegpu/src/tgsl/gen/raw.ts
++++ b/packages/typegpu/src/tgsl/gen/raw.ts
+@@ -73,6 +73,7 @@ function headerType(parts: ir.RawParts): ir.TypeNode | undefined {
+ 
+ function checkType(label: string, parts: ir.RawParts, expected: ir.TypeNode) {
+   if (!parts.length) return;
++  if (typeof expected === 'object' && expected[0] === ir.structKind && parts.length === 1 && parts[0] === expected[1]) return;
+   const actual = headerType(parts);
+   if (actual !== undefined && typesEqual(expected, actual)) return;
+   const spelling = parts

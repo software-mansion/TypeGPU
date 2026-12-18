@@ -1,0 +1,118 @@
+diff --git a/packages/typegpu/src/core/function/callArguments.ts b/packages/typegpu/src/core/function/callArguments.ts
+index 15aa29fff..e3161599a 100644
+--- a/packages/typegpu/src/core/function/callArguments.ts
++++ b/packages/typegpu/src/core/function/callArguments.ts
+@@ -226,9 +226,7 @@ export function isUntyped(value: Value): boolean {
+   );
+ }
+ 
+-// An f32 literal can retain its original double. Round it when it is read as a value.
+ function literalValue(node: ir.LiteralNode): number | boolean {
+-  if (node[1] === ir.f32 || node[1] === ir.f16) return castLiteral(node[2], node[1]);
+   return typeof node[2] === 'bigint' ? Number(node[2]) : node[2];
+ }
+ 
+@@ -241,13 +239,11 @@ function foldOnCpu(
+ ): Value | undefined {
+   if (callee.noComptime || !callee.cpu) return undefined;
+   const known: unknown[] = [];
+-  let promoted: ir.LiteralNode | undefined;
+   for (let i = 0; i < args.length; i++) {
+     const node = converted[i] as ir.ExprNode;
+     const arg = args[i] as Value;
+     if (node[0] === ir.literalKind) {
+       if (typeof node[2] === 'bigint') return undefined;
+-      if (node[1] === ir.f32 && !isBox(arg) && typing.isAbstract(arg[1])) promoted = node;
+       known.push(literalValue(node));
+     } else if (isBox(arg) && node[0] === ir.constructKind) {
+       const k = knownValue(arg);
+@@ -270,19 +266,7 @@ function foldOnCpu(
+     ctx.popMode('normal');
+   }
+   if (typeof result === 'number' || typeof result === 'boolean') {
+-    if (returnType === ir.f32 && promoted) {
+-      // Preserve an unchanged literal (1 * 0.001), or the double produced by the
+-      // fold (1f / 3). The suffix and literalValue both apply the final rounding.
+-      const value = Object.is(result, literalValue(promoted)) ? promoted[2] : result;
+-      return [ir.literalKind, ir.f32, value];
+-    }
+-    return [
+-      ir.literalKind,
+-      returnType,
+-      typing.isNumericScalar(returnType) && !typing.isAbstract(returnType)
+-        ? castLiteral(result, returnType)
+-        : result,
+-    ];
++    return [ir.literalKind, returnType, result];
+   }
+   return ctx.valueOf(result);
+ }
+diff --git a/packages/typegpu/src/tgsl/gen/expressions.ts b/packages/typegpu/src/tgsl/gen/expressions.ts
+index cfe92b446..9975974e0 100644
+--- a/packages/typegpu/src/tgsl/gen/expressions.ts
++++ b/packages/typegpu/src/tgsl/gen/expressions.ts
+@@ -23,7 +23,6 @@ import {
+   warnConversions,
+   isUntyped,
+   knownValue,
+-  MissingCpuImplError,
+   type TypedCallee,
+ } from '../../core/function/callArguments.ts';
+ import { isRef } from '../../data/ref.ts';
+@@ -138,54 +137,21 @@ const lowerPrefix =
+     arg as ir.ExprNode,
+   ];
+ 
+-/** Folds a JavaScript operator on numbers only, vectors and matrices are left to the shader */
+-function numbersOnly(op: (a: number, b: number) => number | boolean) {
+-  return (a: unknown, b: unknown) => {
+-    if (typeof a !== 'number' || typeof b !== 'number') {
+-      throw new MissingCpuImplError(undefined);
+-    }
+-    return op(a, b);
+-  };
+-}
+-
+ /** A WGSL operator with no std function of its own, through the typed-call choke point */
+ function wgslOperator(
+   op: typing.BinaryOperator,
+-  cpu: ((a: number, b: number) => number) | undefined,
+ ): TypedCallee {
+   return {
+     name: op,
+     signature: (lhs, rhs) => operatorSignature(op, lhs, rhs),
+     lower: lowerInfix(op),
+-    cpu: cpu && numbersOnly(cpu),
+     sideEffects: false,
+   };
+ }
+ 
+-const integerOnly = (op: (a: number, b: number) => number) => (a: number, b: number) => {
+-  if (!Number.isInteger(a) || !Number.isInteger(b)) {
+-    throw new MissingCpuImplError(undefined);
+-  }
+-  return op(a, b);
+-};
+-
+ const wgslOperators: Partial<Record<tinyest.BinaryOperator, TypedCallee>> = {
+-  '%': wgslOperator('%', (a, b) => a % b),
+-  '&': wgslOperator(
+-    '&',
+-    integerOnly((a, b) => a & b),
+-  ),
+-  '|': wgslOperator(
+-    '|',
+-    integerOnly((a, b) => a | b),
+-  ),
+-  '^': wgslOperator(
+-    '^',
+-    integerOnly((a, b) => a ^ b),
+-  ),
+-  '<<': wgslOperator('<<', undefined),
+-  '>>': wgslOperator('>>', undefined),
+-  '>>>': wgslOperator('>>', undefined),
++  '%': wgslOperator('%'), '&': wgslOperator('&'), '|': wgslOperator('|'), '^': wgslOperator('^'),
++  '<<': wgslOperator('<<'), '>>': wgslOperator('>>'), '>>>': wgslOperator('>>'),
+ };
+ 
+ const stdOperators: Partial<Record<tinyest.BinaryOperator, GPUCallable>> = {

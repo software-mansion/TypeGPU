@@ -1,0 +1,175 @@
+diff --git a/packages/typegpu/src/tgsl/forOfUtils.ts b/packages/typegpu/src/tgsl/forOfUtils.ts
+index 56fd818ee..928d3ab83 100644
+--- a/packages/typegpu/src/tgsl/forOfUtils.ts
++++ b/packages/typegpu/src/tgsl/forOfUtils.ts
+@@ -10,7 +10,7 @@ import { ALIAS, type FnScope, IMPLICIT_PTR, isValueOrigin, originOf } from './ge
+ import type { Generator } from './gen/generator.ts';
+ import { copyExpr, fnScope, identifierOf, pushInlined } from './gen/statements.ts';
+ import { call } from './gen/calls.ts';
+-import { ownNode } from './gen/copy.ts';
++import { isCopy } from './gen/copy.ts';
+ import { deref } from './accessProp.ts';
+ import { isBox, type Value } from './gen/value.ts';
+ import { $forOf, $forOfCall } from './gen/hooks.ts';
+@@ -91,7 +91,8 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
+       known[$forOf](g, scope, name, body, out, iterableNode);
+       return;
+     }
+-    iterable = iterated(g, iterable);
++    if (isCopy(iterable)) throw new WgslTypeError('Store the copy before iterating it.');
++    iterable = g.ctx.toNode(iterable);
+     if (g.mayHaveSideEffects(iterable)) {
+       throw new Error(sideEffectsError);
+     }
+@@ -105,7 +106,7 @@ You can wrap iterable with \`tgpu.unroll(...)\`. If iterable is known at comptim
+       // Like v1: an iterable named in the loop header becomes a `var`, even if only read
+       scope.markWritten(iterable);
+     }
+-    elementLoop(g, scope, name, stableIterable(g, iterable), body, out);
++    elementLoop(g, scope, name, iterable, body, out);
+   } finally {
+     scope.popBlock();
+   }
+@@ -122,26 +123,6 @@ function isNamedPlace(node: tinyest.Expression): boolean {
+   return typeof node === 'string' || (typeof node === 'object' && node[0] === NODE.identifier);
+ }
+ 
+-/** The node of an iterable. A copy whose elements the loop variable aliases is a local of its own. */
+-export function iterated(g: Generator, iterable: Value): ir.ExprNode {
+-  const node = g.ctx.toNode(iterable);
+-  const element = typing.indexType(node[1]);
+-  return element && !typing.isScalar(element) ? ownNode(g, iterable) : node;
+-}
+-
+-/** Select an indexed iterable once, without copying the elements it aliases. */
+-export function stableIterable(g: Generator, node: ir.ExprNode): ir.ExprNode {
+-  let base = node;
+-  while (base[0] === ir.memberKind) base = base[2];
+-  if (base[0] !== ir.indexKind) return node;
+-  const scope = fnScope(g);
+-  if (!addressableOrigins.has(originOf(scope, node))) return g.hoist(node, 'iterable');
+-  scope.markWritten(node);
+-  const ptr = g.hoist([ir.unaryKind, typing.addressOf(node), '&', node], 'iterable');
+-  scope.setOrigin(ptr, originOf(scope, node));
+-  return deref(ptr);
+-}
+-
+ /** The number of elements of an array or vector, as a node */
+ function lengthOf(g: Generator, iterable: ir.ExprNode, type: ir.TypeNode): ir.ExprNode {
+   if (typing.isArray(type)) {
+diff --git a/packages/typegpu/src/tgsl/gen/calls.ts b/packages/typegpu/src/tgsl/gen/calls.ts
+index 1401b48d0..bc740265d 100644
+--- a/packages/typegpu/src/tgsl/gen/calls.ts
++++ b/packages/typegpu/src/tgsl/gen/calls.ts
+@@ -24,7 +24,7 @@ import type { Generator } from './generator.ts';
+ import { box, isBox, type Value } from './value.ts';
+ import { callShellless } from './functions.ts';
+ import { constructKnown } from './construct.ts';
+-import { isCopy, ownNode } from './copy.ts';
++import { isCopy } from './copy.ts';
+ import { arrayLiteral, isArrayExpression } from './expressions.ts';
+ import { isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
+ 
+@@ -92,7 +92,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
+           : g.expression(arg);
+       if (typing.isPtr(argType) && (isCopy(value) || (!isBox(value) && !typing.isPtr(value[1])))) {
+         // A value passed for a pointer is referenced implicitly, by `d.ref`'s rules
+-        return refCall(ctx, [ownNode(g, value)]);
++        return refCall(ctx, [value]);
+       }
+       const known = knownAsArgument(ctx, value, argType);
+       g.noteSource(known, arg);
+diff --git a/packages/typegpu/src/tgsl/gen/copy.ts b/packages/typegpu/src/tgsl/gen/copy.ts
+index a07365165..3753cd6b8 100644
+--- a/packages/typegpu/src/tgsl/gen/copy.ts
++++ b/packages/typegpu/src/tgsl/gen/copy.ts
+@@ -43,16 +43,3 @@ export function copyOf(ctx: ResolutionCtx, node: ir.ExprNode): Value {
+ export function copyMember(ctx: ResolutionCtx, member: Value | undefined): Value | undefined {
+   return member && !isBox(member) && !isScalar(member[1]) ? copyOf(ctx, member) : member;
+ }
+-
+-/**
+- * The node of `value`. A copy that something takes the address of (a loop iterates it, a pointer
+- * parameter takes it) is a local of its own, evaluated once before the statement, as
+- * `const c = std.copy(x)` would be. It becomes a `var` once its address is taken.
+- */
+-export function ownNode(g: Generator, value: Value): ir.ExprNode {
+-  const node = g.ctx.toNode(value);
+-  if (!isCopy(value)) return node;
+-  const local = g.hoist(node, 'copy');
+-  g.ctx.fn?.setOrigin(local, 'local-def');
+-  return local;
+-}
+diff --git a/packages/typegpu/src/tgsl/gen/unroll.ts b/packages/typegpu/src/tgsl/gen/unroll.ts
+index 2f25f6dff..0c800b0ea 100644
+--- a/packages/typegpu/src/tgsl/gen/unroll.ts
++++ b/packages/typegpu/src/tgsl/gen/unroll.ts
+@@ -14,10 +14,8 @@ import { isBox, type Value } from './value.ts';
+ import {
+   type ForOfCallHook,
+   iterableKindError,
+-  iterated,
+   literal,
+   sideEffectsError,
+-  stableIterable,
+ } from '../forOfUtils.ts';
+ 
+ // Work package `gen-stmt`: `for (const x of tgpu.unroll(iterable))`, the body once per element.
+@@ -32,27 +30,10 @@ export const unrollCall: ForOfCallHook = (g, scope, node, name, body, out) => {
+   }
+   const items = g.withoutHoisting(() => arg[1].map((item) => g.expression(item)));
+   checkElements(g, items, node);
+-  const values = items.map((item) => snapshotScalar(g, item, name));
+-  unrolledOver(g, scope, name, values, body, out);
++  unrolledOver(g, scope, name, items, body, out);
+   return true;
+ };
+ 
+-/** Literal elements are evaluated at construction, named elements at iteration entry. */
+-function snapshotScalar(g: Generator, value: Value, name: string): Value {
+-  if (isBox(value) && !isCopy(value)) return value;
+-  const node = g.ctx.toNode(value);
+-  if (
+-    !typing.isScalar(node[1]) ||
+-    node[0] === ir.literalKind ||
+-    node[0] === ir.constKind ||
+-    node[0] === ir.globalConstKind ||
+-    node[0] === ir.paramKind ||
+-    (node[0] === ir.letKind && originOf(g.ctx.fn, node) === 'runtime')
+-  )
+-    return value;
+-  return g.hoist(node, name);
+-}
+-
+ /** Element `i` of an array (`a[i]`) or a vector (`v[i]`, or `v.x` for a known `i`) */
+ function elementOf(target: ir.ExprNode, index: ir.ExprNode): ir.ExprNode {
+   const type = target[1];
+@@ -81,15 +62,16 @@ function unrolledElements(g: Generator, iterable: Value, source: tinyest.Express
+       return Array.from(value as ArrayLike<number>, (v) => g.ctx.valueOf(v));
+     }
+   }
+-  const node = iterated(g, iterable);
++  if (isCopy(iterable)) throw new WgslTypeError('Store the copy before iterating it.');
++  const node = g.ctx.toNode(iterable);
+   if (g.mayHaveSideEffects(node)) {
+     throw new Error(sideEffectsError);
+   }
+-  const target = stableIterable(g, typing.isPtr(node[1]) ? deref(node) : node);
++  const target = typing.isPtr(node[1]) ? deref(node) : node;
+   const type = target[1];
+   let elements: ir.ExprNode[];
+   if (node[0] === ir.constructKind && node[2].length > 0 && typing.isArray(type)) {
+-    elements = node[2].map((element) => snapshotScalar(g, element, 'element') as ir.ExprNode);
++    elements = [...node[2]];
+   } else {
+     let count: number;
+     if (typing.isArray(type) && typeof type[2] === 'number' && type[2] > 0) {
+@@ -165,7 +147,7 @@ function unrolledOver(
+     scope.unrolling++;
+     let iteration: ir.StmtNode[];
+     try {
+-      scope.define(name, snapshotScalar(g, element, name));
++      scope.define(name, element);
+       iteration = statementsOf(g, statements);
+     } finally {
+       scope.unrolling--;

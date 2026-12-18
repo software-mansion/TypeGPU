@@ -1,0 +1,86 @@
+diff --git a/packages/typegpu/src/resolutionCtx.ts b/packages/typegpu/src/resolutionCtx.ts
+index acb6f1e98..d8888b37d 100644
+--- a/packages/typegpu/src/resolutionCtx.ts
++++ b/packages/typegpu/src/resolutionCtx.ts
+@@ -111,7 +111,7 @@ class ItemStateStackImpl implements ItemStateStack {
+   }
+ 
+   readSlot<T>(slot: TgpuSlot<T>, track = true, at?: ItemLayer): T | undefined {
+-    for (let i = at ? this.#stack.indexOf(at) : this.#stack.length - 1; i >= 0; --i) {
++    for (let i = this.#stack.length - 1; i >= 0; --i) {
+       const layer = this.#stack[i];
+       if (layer?.type === 'item') {
+         // Every item being generated depends on the slot
+@@ -146,7 +146,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
+   }
+ 
+   /** Functions whose generation is in progress, for recursion detection */
+-  readonly #inProgress = new Map<object, ItemLayer[]>();
++  readonly #inProgress = new Set<object>();
+   readonly #stack = new ItemStateStackImpl();
+   readonly #modeStack: ExecMode[] = [];
+   readonly #fnStack: FnScope[] = [];
+@@ -274,12 +274,10 @@ export class ResolutionCtxImpl implements ResolutionCtx {
+ 
+   #slotsHaveValues(slotToValueMap: SlotToValueMap): boolean {
+     for (const [slot, expected] of slotToValueMap) {
+-      if (!slot.areEqual(this.#stack.readSlot(slot, false), expected)) {
++      if (!slot.areEqual(this.#stack.readSlot(slot), expected)) {
+         return false;
+       }
+     }
+-    // A miss must not make an unrelated specialization depend on the slots of a candidate.
+-    for (const slot of slotToValueMap.keys()) this.#stack.readSlot(slot);
+     return true;
+   }
+ 
+@@ -305,35 +303,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
+         return hit.result;
+       }
+ 
+-      const active = this.#inProgress.get(key) ?? [];
+-      for (const layer of active) {
+-        if (
+-          [...layer.usedSlots].every((slot) =>
+-            slot.areEqual(
+-              this.#stack.readSlot(slot, false, layer),
+-              this.#stack.readSlot(slot, false),
+-            ),
+-          )
+-        ) {
+-          throw new Error(
+-            `Recursive function ${safeStringify(key)} detected. Recursion is not allowed on the GPU.`,
+-          );
+-        }
++      if (this.#inProgress.has(key)) {
++        throw new Error(`Recursive function ${safeStringify(key)} detected. Recursion is not allowed on the GPU.`);
+       }
+-      active.push(this.#stack.topItem);
+-      this.#inProgress.set(key, active);
+-      const previousSize = entries?.length ?? 0;
++      this.#inProgress.add(key);
+       try {
+         const [result, effects] = this.#capture(compute);
+-        // A nested describe can finish this very specialization while compute is running.
+-        const current = memo.get(key) ?? [];
+-        for (let i = previousSize; i < current.length; i++) {
+-          const nested = current[i] as MemoEntry<T>;
+-          if (this.#slotsHaveValues(nested.slotToValueMap)) {
+-            if (nested.effects) this.#replay(nested.effects);
+-            return nested.result;
+-          }
+-        }
++        const current = entries ?? [];
+         this.#replay(effects);
+         current.push({
+           slotToValueMap: this.#usedSlots(),
+@@ -343,8 +319,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
+         memo.set(key, current);
+         return result;
+       } finally {
+-        active.pop();
+-        if (!active.length) this.#inProgress.delete(key);
++        this.#inProgress.delete(key);
+       }
+     } catch (err) {
+       if (err instanceof ResolutionError) {

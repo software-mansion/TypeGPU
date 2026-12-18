@@ -1,0 +1,101 @@
+diff --git a/packages/typegpu/src/core/function/callArguments.ts b/packages/typegpu/src/core/function/callArguments.ts
+index 15aa29fff..30c88b7d9 100644
+--- a/packages/typegpu/src/core/function/callArguments.ts
++++ b/packages/typegpu/src/core/function/callArguments.ts
+@@ -100,14 +100,6 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
+     ) {
+       continue;
+     }
+-    if (
+-      node[1] === ir.abstractInt &&
+-      !construct &&
+-      typeof signature === 'function' &&
+-      inferredFromPeer(ctx, node, target, converted, i)
+-    ) {
+-      continue;
+-    }
+     converted[i] = convertNode(ctx, node, target, !callee.ignoreImplicitCastWarning, construct);
+   }
+ 
+@@ -156,37 +148,6 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
+     : lower(ctx, converted, returnType);
+ }
+ 
+-/** WGSL supplies the conversion without changing either operand's node type. */
+-function inferredFromPeer(
+-  ctx: ResolutionCtx,
+-  node: ir.ExprNode,
+-  target: ir.TypeNode,
+-  args: readonly ir.ExprNode[],
+-  index: number,
+-): boolean {
+-  if (node[0] === ir.literalKind) {
+-    // A runtime shift defaults its abstract left operand to i32. Its peer can
+-    // stay unsuffixed too, provided it needs no wrapping conversion.
+-    const peer = args.length === 2 ? args[1 - index] : undefined;
+-    return (
+-      target === ir.i32 &&
+-      peer?.[0] === ir.binaryKind &&
+-      peer[1] === ir.i32 &&
+-      (peer[2] === '<<' || peer[2] === '>>') &&
+-      peer[3][1] === ir.abstractInt &&
+-      !checkMaterialization(node, target)
+-    );
+-  }
+-  // An omitted parameter has the conversion of a supplied argument.
+-  if (node[0] === ir.constKind && ctx.fn?.recordedOrigin(node) === 'argument') return false;
+-  return (
+-    typing.isFloatScalar(target) &&
+-    // The operand itself is abstractInt and cannot match a floating target.
+-    args.some((peer) => typing.componentOf(peer[1]) === target) &&
+-    !checkMaterialization(node, target)
+-  );
+-}
+-
+ /** The type an argument is matched with: an implicit pointer counts as its pointee. */
+ export function argumentType(ctx: ResolutionCtx, node: ir.ExprNode): ir.TypeNode {
+   const type = node[1];
+diff --git a/packages/typegpu/src/tgsl/gen/statements.ts b/packages/typegpu/src/tgsl/gen/statements.ts
+index 5605f7d83..52522d0fc 100644
+--- a/packages/typegpu/src/tgsl/gen/statements.ts
++++ b/packages/typegpu/src/tgsl/gen/statements.ts
+@@ -174,29 +174,6 @@ function isConstExpr(node: ir.ExprNode): boolean {
+   }
+ }
+ 
+-/** A `const` declaration or a part of one, read through constant indices */
+-/**
+- * Whether `node` reads a local `const`. v1 forgot that a local was a constant, so a `const`
+- * initialized from one became a `let`, and so does it here.
+- */
+-function refersToLocalConst(node: ir.Node): boolean {
+-  if (typeof node !== 'object' || node === null) {
+-    return false;
+-  }
+-  const kind = ir.kindOf(node as ir.IRNode);
+-  if (kind === ir.constKind) {
+-    return true;
+-  }
+-  if (ir.isLocalDecl(node as ir.IRNode) || ir.isType(node as ir.IRNode)) {
+-    return false;
+-  }
+-  let found = false;
+-  forEachChild(node as ir.IRNode, (child) => {
+-    found ||= refersToLocalConst(child);
+-  });
+-  return found;
+-}
+-
+ function isConstReference(node: ir.ExprNode): boolean {
+   const root = rootOf(node);
+   return (root[0] === ir.constKind || root[0] === ir.globalConstKind) && isConstExpr(node);
+@@ -327,8 +304,7 @@ function constLocal(
+     !(flags & OWNS_COPY) &&
+     ((node[0] === ir.rawExprKind && origin === 'constant') ||
+       isConstReference(node) ||
+-      (typing.isScalar(type) && isConstExpr(node))) &&
+-    !refersToLocalConst(node)
++      (typing.isScalar(type) && isConstExpr(node)))
+   ) {
+     decl = [ir.constKind, type, id, node];
+     declOrigin = 'constant';

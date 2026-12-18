@@ -1,0 +1,2954 @@
+diff --git a/packages/typegpu/src/core/function/callArguments.ts b/packages/typegpu/src/core/function/callArguments.ts
+index 15aa29fff..9bab2a2b7 100644
+--- a/packages/typegpu/src/core/function/callArguments.ts
++++ b/packages/typegpu/src/core/function/callArguments.ts
+@@ -10,7 +10,7 @@ import { WgslTypeError } from '../../errors.ts';
+ import { $comptimeValueOf } from '../../shared/symbols.ts';
+ import type { ResolutionCtx, WithComptimeValue } from '../../types.ts';
+ import { IMPLICIT_PTR } from '../../tgsl/gen/facts.ts';
+-import { checkNumber, isBox, type Value } from '../../tgsl/gen/value.ts';
++import { isBox, type Value } from '../../tgsl/gen/value.ts';
+ import type { AnyFn } from './fnTypes.ts';
+ import { MissingCpuImplError } from './dualImpl.ts';
+ import type { SignatureFamily } from './signatureFamilies.ts';
+@@ -52,30 +52,15 @@ export interface TypedCallee {
+  * known, and builds the call node with its result type. No call site supplies a result type or
+  * converts arguments on its own.
+  */
+-const unknownOperand: ir.ExprNode = [ir.literalKind, ir.unknownType as never, 0];
+ 
+ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonly Value[]): Value {
+-  const { arity, lower, name = 'Function' } = callee;
++  const { lower, name = 'Function' } = callee;
+   const construct = lower === ir.constructKind;
+-  if (arity !== undefined) {
+-    const min = typeof arity === 'number' ? arity : arity[0];
+-    const max = typeof arity === 'number' ? arity : arity[1];
+-    if (args.length < min || args.length > max) {
+-      const expected =
+-        min === max ? min : max === Infinity ? `at least ${min}` : `${min} to ${max}`;
+-      throw new WgslTypeError(
+-        `${name} expects ${expected} argument${min === 1 && (max === 1 || max === Infinity) ? '' : 's'}, got ${args.length}.`,
+-      );
+-    }
+-  }
+   if (callee.sideEffects && typeof lower === 'string') {
+     ctx.fn?.effectfulBuiltins.add(lower);
+   }
+ 
+-  // A string has no shader representation. The signature names it as an unknown argument.
+-  const converted = args.map((arg) =>
+-    isBox(arg) && typeof arg.value === 'string' ? unknownOperand : ctx.toNode(arg),
+-  );
++  const converted = args.map((arg) => ctx.toNode(arg));
+   // Families are reached through the generator, so a call with its own signature doesn't carry them
+   const signature =
+     typeof callee.signature === 'string'
+@@ -83,8 +68,6 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
+       : callee.signature;
+   let { argTypes, returnType } =
+     typeof signature === 'function' ? signature(...operandTypes(ctx, converted)) : signature;
+-  const unknown = converted.indexOf(unknownOperand);
+-  if (unknown !== -1) ctx.toNode(args[unknown] as Value);
+ 
+   for (let i = 0; i < converted.length; ++i) {
+     const target = argTypes[i];
+@@ -100,14 +83,6 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
+     ) {
+       continue;
+     }
+-    if (
+-      node[1] === ir.abstractInt &&
+-      !construct &&
+-      typeof signature === 'function' &&
+-      inferredFromPeer(ctx, node, target, converted, i)
+-    ) {
+-      continue;
+-    }
+     converted[i] = convertNode(ctx, node, target, !callee.ignoreImplicitCastWarning, construct);
+   }
+ 
+@@ -116,77 +91,17 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
+ 
+   if (construct) {
+     const first = converted[0];
+-    const literal = first && checkMaterialization(first, returnType);
+-    if (literal) return convertNode(ctx, literal, returnType, false);
+     // A copy of the same type needs no WGSL conversion. The binding owns the copy.
+     if (converted.length === 1 && first?.[1] === returnType) {
+       return copyOf(ctx, first);
+     }
+     return [ir.constructKind, returnType, converted];
+   }
+-  // A local const used to give a peer literal its default concrete type. The literal
+-  // fixes the overload in WGSL. Two names alone still compute at abstract precision.
+-  if (typing.isAbstract(returnType) || returnType === ir.bool) {
+-    let literal = false;
+-    let expression = false;
+-    let integers = converted.length > 0;
+-    for (const arg of converted) {
+-      if (arg[1] !== ir.abstractInt) integers = false;
+-      if (!typing.isAbstract(arg[1])) continue;
+-      if (arg[0] === ir.literalKind) literal = true;
+-      else expression = true;
+-    }
+-    if (literal && expression) {
+-      for (let i = 0; i < converted.length; ++i) {
+-        const arg = converted[i] as ir.ExprNode;
+-        const target = typing.concretize(argTypes[i] as ir.TypeNode);
+-        if (arg[0] === ir.literalKind || checkMaterialization(arg, target)) {
+-          converted[i] = convertNode(ctx, arg, target);
+-        }
+-      }
+-      returnType = typing.concretize(returnType);
+-    } else if (returnType === ir.abstractFloat && integers) {
+-      // A floating-point overload on integer names needs a float operand (notably for /).
+-      converted[0] = convertNode(ctx, converted[0] as ir.ExprNode, ir.f32, false, true);
+-      returnType = ir.f32;
+-    }
+-  }
+   return typeof lower === 'string'
+     ? [ir.builtinCallKind, returnType, lower, converted]
+     : lower(ctx, converted, returnType);
+ }
+ 
+-/** WGSL supplies the conversion without changing either operand's node type. */
+-function inferredFromPeer(
+-  ctx: ResolutionCtx,
+-  node: ir.ExprNode,
+-  target: ir.TypeNode,
+-  args: readonly ir.ExprNode[],
+-  index: number,
+-): boolean {
+-  if (node[0] === ir.literalKind) {
+-    // A runtime shift defaults its abstract left operand to i32. Its peer can
+-    // stay unsuffixed too, provided it needs no wrapping conversion.
+-    const peer = args.length === 2 ? args[1 - index] : undefined;
+-    return (
+-      target === ir.i32 &&
+-      peer?.[0] === ir.binaryKind &&
+-      peer[1] === ir.i32 &&
+-      (peer[2] === '<<' || peer[2] === '>>') &&
+-      peer[3][1] === ir.abstractInt &&
+-      !checkMaterialization(node, target)
+-    );
+-  }
+-  // An omitted parameter has the conversion of a supplied argument.
+-  if (node[0] === ir.constKind && ctx.fn?.recordedOrigin(node) === 'argument') return false;
+-  return (
+-    typing.isFloatScalar(target) &&
+-    // The operand itself is abstractInt and cannot match a floating target.
+-    args.some((peer) => typing.componentOf(peer[1]) === target) &&
+-    !checkMaterialization(node, target)
+-  );
+-}
+-
+ /** The type an argument is matched with: an implicit pointer counts as its pointee. */
+ export function argumentType(ctx: ResolutionCtx, node: ir.ExprNode): ir.TypeNode {
+   const type = node[1];
+@@ -226,9 +141,7 @@ export function isUntyped(value: Value): boolean {
+   );
+ }
+ 
+-// An f32 literal can retain its original double. Round it when it is read as a value.
+ function literalValue(node: ir.LiteralNode): number | boolean {
+-  if (node[1] === ir.f32 || node[1] === ir.f16) return castLiteral(node[2], node[1]);
+   return typeof node[2] === 'bigint' ? Number(node[2]) : node[2];
+ }
+ 
+@@ -241,13 +154,10 @@ function foldOnCpu(
+ ): Value | undefined {
+   if (callee.noComptime || !callee.cpu) return undefined;
+   const known: unknown[] = [];
+-  let promoted: ir.LiteralNode | undefined;
+   for (let i = 0; i < args.length; i++) {
+     const node = converted[i] as ir.ExprNode;
+     const arg = args[i] as Value;
+     if (node[0] === ir.literalKind) {
+-      if (typeof node[2] === 'bigint') return undefined;
+-      if (node[1] === ir.f32 && !isBox(arg) && typing.isAbstract(arg[1])) promoted = node;
+       known.push(literalValue(node));
+     } else if (isBox(arg) && node[0] === ir.constructKind) {
+       const k = knownValue(arg);
+@@ -270,64 +180,17 @@ function foldOnCpu(
+     ctx.popMode('normal');
+   }
+   if (typeof result === 'number' || typeof result === 'boolean') {
+-    if (returnType === ir.f32 && promoted) {
+-      // Preserve an unchanged literal (1 * 0.001), or the double produced by the
+-      // fold (1f / 3). The suffix and literalValue both apply the final rounding.
+-      const value = Object.is(result, literalValue(promoted)) ? promoted[2] : result;
+-      return [ir.literalKind, ir.f32, value];
+-    }
+-    return [
+-      ir.literalKind,
+-      returnType,
+-      typing.isNumericScalar(returnType) && !typing.isAbstract(returnType)
+-        ? castLiteral(result, returnType)
+-        : result,
+-    ];
++    return [ir.literalKind, returnType, result];
+   }
+   return ctx.valueOf(result);
+ }
+ 
+-// Reject float overflow before emitting the literal or relying on a peer conversion.
+-// WGSL cannot materialize an out-of-range AbstractInt, even inside u32(...).
+-// Keep the expression when it fits. Otherwise send its exact value through the
+-// same conversion (and warning) as a literal at this destination.
+-function checkMaterialization(node: ir.ExprNode, target: ir.TypeNode): ir.LiteralNode | undefined {
+-  if (node[1] !== ir.abstractInt && node[1] !== ir.abstractFloat) return;
+-  const init = node[0] === ir.constKind || node[0] === ir.globalConstKind ? node[3] : node;
+-  const value = init[0] === ir.literalKind ? init[2] : typing.constantInt(init);
+-  if (value === undefined) return;
+-  if (node[1] === ir.abstractInt && (target === ir.i32 || target === ir.u32)) {
+-    if (castLiteral(value, target) !== value) return [ir.literalKind, ir.abstractInt, value];
+-  } else {
+-    checkNumber(Number(value), target);
+-  }
+-}
+-
+-// A named negative integer used to select signed arithmetic with a u32 peer.
+-// Wrapping the operand instead changes comparisons, min/max and remainder.
+-// Literals still take the peer type, and names alone stay abstract.
+ export function operandTypes(ctx: ResolutionCtx, nodes: readonly ir.ExprNode[]): ir.TypeNode[] {
+   const types = nodes.map((node) => argumentType(ctx, node));
+-  if (types.includes(ir.u32)) {
+-    nodes.forEach((node, i) => {
+-      if (node[0] !== ir.literalKind && checkMaterialization(node, ir.u32)) types[i] = ir.i32;
+-    });
+-  }
+   return types;
+ }
+ 
+-export function defaultInitializer(ctx: ResolutionCtx, node: ir.ExprNode): ir.ExprNode {
+-  const literal = checkMaterialization(node, typing.concretize(node[1]));
+-  return literal ? convertNode(ctx, literal, ir.i32) : node;
+-}
+-
+-export function diagnosticType(type: ir.TypeNode): string {
+-  if (typing.isStruct(type)) return `struct:${type[1] ?? '<unnamed>'}`;
+-  if (typing.isArray(type) && typeof type[2] === 'number') {
+-    return `arrayOf(${diagnosticType(type[1])}, ${type[2]})`;
+-  }
+-  return typeName(type);
+-}
++export { typeName as diagnosticType };
+ 
+ export function warnConversions(
+   ctx: ResolutionCtx,
+@@ -336,7 +199,7 @@ export function warnConversions(
+   sources: readonly (tinyest.Expression | undefined)[],
+ ): void {
+   const values = nodes.map(
+-    (node, i) => `  ${ctx.gen.describe(node, sources[i])}: ${diagnosticType(node[1])}`,
++    (node, i) => `  ${ctx.gen.describe(node, sources[i])}: ${typeName(node[1])}`,
+   );
+   logger.warn(
+     'implicit-conversion',
+@@ -366,17 +229,10 @@ export function convertNode(
+   }
+   const conv = typing.conversion(src, target, true);
+   if (conv === typing.NO_CONVERSION) {
+-    // A component vector in vec3f(xy, z) may itself need an explicit conversion.
+-    if (explicit && typing.isVector(src) && typing.isVector(target) && src[0] === target[0]) {
+-      return [ir.constructKind, target, [node]];
+-    }
+     throw new WgslTypeError(
+-      `Cannot convert '${ctx.gen.describe(node, source)}' of type '${diagnosticType(src)}' to any of the target types: [${typeName(target)}]`,
++      `Cannot convert '${ctx.gen.describe(node, source)}' of type '${typeName(src)}' to any of the target types: [${typeName(target)}]`,
+     );
+   }
+-  if (node[0] !== ir.literalKind || typing.isFloatScalar(target)) {
+-    node = checkMaterialization(node, target) ?? node;
+-  }
+   const action = typing.actionOf(conv);
+   if (action === typing.ACTION_REF) {
+     // A local whose address is taken has to be a `var`.
+@@ -385,7 +241,7 @@ export function convertNode(
+   }
+   if (action === typing.ACTION_NONE) {
+     if (node[0] === ir.literalKind) {
+-      return [ir.literalKind, target, typeof node[2] === 'bigint' ? Number(node[2]) : node[2]];
++      return [ir.literalKind, target, node[2]];
+     }
+     // WGSL accepts abstract floats directly. Integer names used as floats
+     // may still need a conversion, e.g. before a rotation uses sin.
+@@ -397,7 +253,7 @@ export function convertNode(
+       warnConversions(ctx, [node], target, [source]);
+     }
+     if (node[0] === ir.literalKind) {
+-      const value = castLiteral(typeof node[2] === 'bigint' ? node[2] : literalValue(node), target);
++      const value = castLiteral(literalValue(node), target);
+       if (DEV && warn && action === typing.ACTION_ABSTRACT_CAST && value !== node[2]) {
+         logger.warn(
+           'implicit-conversion',
+@@ -441,12 +297,7 @@ function castStruct(
+ 
+ function castLiteral(value: number | boolean | bigint, to: ir.TypeNode): number | boolean {
+   if (to === ir.bool) return Boolean(value);
+-  if (typeof value === 'bigint') {
+-    if (to === ir.i32) return Number(BigInt.asIntN(32, value));
+-    if (to === ir.u32) return Number(BigInt.asUintN(32, value));
+-  }
+   const n = Number(value);
+-  checkNumber(n, to);
+   if (to === ir.i32) return n | 0;
+   if (to === ir.u32)
+     return Number.isInteger(n) ? n >>> 0 : Math.max(0, Math.min(0xffffffff, Math.trunc(n)));
+diff --git a/packages/typegpu/src/core/function/dualImpl.ts b/packages/typegpu/src/core/function/dualImpl.ts
+index 7a0b73f19..8debf564c 100644
+--- a/packages/typegpu/src/core/function/dualImpl.ts
++++ b/packages/typegpu/src/core/function/dualImpl.ts
+@@ -70,7 +70,6 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
+     get signature() {
+       return options.signature;
+     },
+-    arity: options.arity,
+     lower: options.codegenImpl,
+     cpu: typeof normalImpl === 'function' ? normalImpl : undefined,
+     noComptime: options.noComptime,
+@@ -88,8 +87,8 @@ export function builtin<T extends AnyFn>(
+   name: string,
+   signature: Signature | ((...argTypes: ir.TypeNode[]) => Signature),
+   normalImpl: T | string,
+-  arity: Arity = typeof signature === 'function' ? 1 : signature.argTypes.length,
++  _arity?: Arity,
+   sideEffects = false,
+ ): DualFn<T> {
+-  return dualImpl<T>({ name, signature, arity, normalImpl, sideEffects, codegenImpl: name });
++  return dualImpl<T>({ name, signature, normalImpl, sideEffects, codegenImpl: name });
+ }
+diff --git a/packages/typegpu/src/core/function/signatureFamilies.ts b/packages/typegpu/src/core/function/signatureFamilies.ts
+index caa678e51..b69197d02 100644
+--- a/packages/typegpu/src/core/function/signatureFamilies.ts
++++ b/packages/typegpu/src/core/function/signatureFamilies.ts
+@@ -1,20 +1,6 @@
+-import { WgslTypeError } from '../../errors.ts';
+-import { typeName } from '../../tgsl/gen/typeName.ts';
+-import { abstractFloat, f16, f32, u32, type TypeNode } from '../../wgsir/index.ts';
+-import { unsupportedTypes } from '../../std/signatures.ts';
++import { u32, type TypeNode } from '../../wgsir/index.ts';
+ import * as typing from '../../wgsir/typing.ts';
+ 
+-function negSignature(arg: TypeNode): typing.Signature {
+-  try {
+-    return typing.unarySignature('-', arg);
+-  } catch (error) {
+-    if (!(error instanceof typing.SignatureError)) throw error;
+-    throw new WgslTypeError(
+-      `Unsupported signature. Unary operator - cannot be applied to argument of kind '${typeName(arg)}'.`,
+-    );
+-  }
+-}
+-
+ // The lowering splats a scalar count after it is converted to u32.
+ function shiftSignature(lhs: TypeNode, rhs: TypeNode): typing.Signature {
+   const match = typing.bitShiftSignature(lhs, rhs);
+@@ -23,40 +9,15 @@ function shiftSignature(lhs: TypeNode, rhs: TypeNode): typing.Signature {
+     : { argTypes: [match.returnType, u32], returnType: match.returnType };
+ }
+ 
+-/** Names the operands of an arithmetic operator that has no overload for them */
+-function arithmetic(
+-  signature: (lhs: TypeNode, rhs: TypeNode) => typing.Signature,
+-  restrict?: readonly TypeNode[],
+-) {
+-  return (lhs: TypeNode, rhs: TypeNode): typing.Signature => {
+-    try {
+-      return signature(lhs, rhs);
+-    } catch (error) {
+-      if (!(error instanceof typing.SignatureError)) throw error;
+-      const lhsC = typing.isVector(lhs) || typing.isMatrix(lhs);
+-      const rhsC = typing.isVector(rhs) || typing.isMatrix(rhs);
+-      // `restrict` only applies to scalars, so it's only worth listing for them
+-      if (restrict && !lhsC && !rhsC) throw unsupportedTypes([lhs, rhs], restrict);
+-      const reason =
+-        lhsC !== rhsC && error.message.startsWith('scalar not convertible')
+-          ? `scalar not convertible to ${typeName(typing.componentOf(lhsC ? lhs : rhs) as TypeNode)}`
+-          : error.message;
+-      throw new typing.SignatureError(
+-        `Cannot apply operator to ${typeName(lhs)} and ${typeName(rhs)}: ${reason}`,
+-      );
+-    }
+-  };
+-}
+-
+ /**
+  * Overload families that descriptors outside the generator name by key, so that importing an
+  * operator (every vector does) does not import the typing rules.
+  */
+ export const signatureFamilies = {
+-  add: arithmetic(typing.addSignature),
+-  mul: arithmetic(typing.mulSignature),
+-  div: arithmetic(typing.divSignature, [f32, f16, abstractFloat]),
+-  neg: negSignature,
++  add: typing.addSignature,
++  mul: typing.mulSignature,
++  div: typing.divSignature,
++  neg: (arg: TypeNode) => typing.unarySignature('-', arg),
+   shift: shiftSignature,
+ };
+ 
+diff --git a/packages/typegpu/src/core/unroll/tgpuUnroll.ts b/packages/typegpu/src/core/unroll/tgpuUnroll.ts
+index 21b3e9fbd..b07c02f0e 100644
+--- a/packages/typegpu/src/core/unroll/tgpuUnroll.ts
++++ b/packages/typegpu/src/core/unroll/tgpuUnroll.ts
+@@ -3,7 +3,7 @@ import { setName } from '../../shared/meta.ts';
+ import type { ComptimeValue, DualFn, WithComptimeValue, WithOwnSnippet } from '../../types.ts';
+ import { knownValue } from '../function/callArguments.ts';
+ import { box, type Value } from '../../tgsl/gen/value.ts';
+-import { $forOf, $forOfCall, $writesArgument } from '../../tgsl/gen/hooks.ts';
++import { $forOf, $forOfCall } from '../../tgsl/gen/hooks.ts';
+ import { unrollCall, unrolled } from '../../tgsl/gen/unroll.ts';
+ import type { ForOfHook } from '../../tgsl/forOfUtils.ts';
+ 
+@@ -98,10 +98,8 @@ export const unroll = (() => {
+   setName(impl, 'unroll');
+   impl.toString = () => 'unroll';
+   impl[$internal] = true;
+-  const hooks = impl as typeof impl & { [$forOfCall]: unknown; [$writesArgument]: true };
++  const hooks = impl as typeof impl & { [$forOfCall]: unknown };
+   hooks[$forOfCall] = unrollCall;
+-  // The unrolled iterations index the iterable, so its local stays in memory
+-  hooks[$writesArgument] = true;
+   impl[$gpuCallable] = (_ctx, args) => {
+     const [value] = args;
+     if (!value || args.length !== 1) {
+diff --git a/packages/typegpu/src/data/ref.ts b/packages/typegpu/src/data/ref.ts
+index 1345b1254..b35166e3b 100644
+--- a/packages/typegpu/src/data/ref.ts
++++ b/packages/typegpu/src/data/ref.ts
+@@ -1,7 +1,6 @@
+ import { setName } from '../shared/meta.ts';
+ import { $gpuCallable, $internal } from '../shared/symbols.ts';
+ import type { DualFn } from '../types.ts';
+-import { $writesArgument } from '../tgsl/gen/hooks.ts';
+ import { refCall } from '../tgsl/gen/ref.ts';
+ 
+ // ----------
+@@ -43,8 +42,6 @@ export const _ref = (() => {
+   impl.toString = () => 'ref';
+   impl[$internal] = true;
+   impl[$gpuCallable] = refCall;
+-  // `d.ref(x)` keeps `x` in memory: its local is written to
+-  (impl as RefFn & { [$writesArgument]: true })[$writesArgument] = true;
+ 
+   return impl;
+ })();
+diff --git a/packages/typegpu/src/resolutionCtx.ts b/packages/typegpu/src/resolutionCtx.ts
+index acb6f1e98..8f9dd172e 100644
+--- a/packages/typegpu/src/resolutionCtx.ts
++++ b/packages/typegpu/src/resolutionCtx.ts
+@@ -192,7 +192,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
+     this.expectedType = undefined;
+     this.#fnStack.push(scope);
+     try {
+-      return this.gen.withoutHoisting(callback);
++      return callback();
+     } finally {
+       this.expectedType = expected;
+       this.#fnStack.pop();
+diff --git a/packages/typegpu/src/std/array.ts b/packages/typegpu/src/std/array.ts
+index 259b96823..7839cf0fa 100644
+--- a/packages/typegpu/src/std/array.ts
++++ b/packages/typegpu/src/std/array.ts
+@@ -5,7 +5,6 @@ import { type _ref as ref, isRef } from '../data/ref.ts';
+ 
+ export const arrayLength = /* @__PURE__ */ dualImpl({
+   name: 'arrayLength',
+-  arity: 1,
+   signature: (arg) => {
+     const array = derefType(arg);
+     if (!isArray(array)) throw new Error('arrayLength expects an array or a pointer to an array.');
+diff --git a/packages/typegpu/src/std/atomic.ts b/packages/typegpu/src/std/atomic.ts
+index 2d9511d5c..93dee1f71 100644
+--- a/packages/typegpu/src/std/atomic.ts
++++ b/packages/typegpu/src/std/atomic.ts
+@@ -35,7 +35,6 @@ interface WorkgroupUniformLoad {
+ 
+ export const workgroupUniformLoad = /* @__PURE__ */ dualImpl<WorkgroupUniformLoad>({
+   name: 'workgroupUniformLoad',
+-  arity: 1,
+   normalImpl: 'workgroupUniformLoad is not supported outside of CODEGEN mode.',
+   signature: (value) => {
+     const inner = derefType(value);
+@@ -68,7 +67,6 @@ const unwrapScalarAtomic = (a: ir.TypeNode) => {
+ 
+ export const atomicLoad = /* @__PURE__ */ dualImpl<<T extends AnyAtomic>(a: T) => number>({
+   name: 'atomicLoad',
+-  arity: 1,
+   normalImpl: atomicNormalError,
+   signature: (a) => ({ argTypes: [a], returnType: unwrapScalarAtomic(a) }),
+   codegenImpl: pointerBuiltin('atomicLoad'),
+@@ -92,7 +90,6 @@ export const atomicStore = /* @__PURE__ */ dualImpl<
+   <T extends AnyAtomic>(a: T, value: number) => void
+ >({
+   name: 'atomicStore',
+-  arity: 2,
+   normalImpl: atomicNormalError,
+   signature: atomicActionSignature,
+   codegenImpl: pointerBuiltin('atomicStore'),
+@@ -103,7 +100,6 @@ export const atomicStore = /* @__PURE__ */ dualImpl<
+ function atomicOp(name: string) {
+   return dualImpl<<T extends AnyAtomic>(a: T, value: number) => number>({
+     name,
+-    arity: 2,
+     normalImpl: atomicNormalError,
+     signature: atomicOpSignature,
+     codegenImpl: pointerBuiltin(name),
+@@ -134,7 +130,6 @@ export const atomicCompareExchangeWeak = /* @__PURE__ */ dualImpl<
+   <T extends AnyAtomic>(a: T, compare: number, value: number) => AtomicCompareExchangeResult
+ >({
+   name: 'atomicCompareExchangeWeak',
+-  arity: 3,
+   normalImpl: atomicNormalError,
+   signature: (a) => {
+     const inner = unwrapScalarAtomic(a);
+@@ -161,7 +156,6 @@ const atomicStoreMinMaxSignature = (a: ir.TypeNode): Signature => {
+ function atomicStoreMinMax(name: string) {
+   return dualImpl<(a: atomicVec2u, value: v2u) => void>({
+     name,
+-    arity: 2,
+     normalImpl: atomicNormalError,
+     signature: atomicStoreMinMaxSignature,
+     codegenImpl: pointerBuiltin(name),
+diff --git a/packages/typegpu/src/std/bitcast.ts b/packages/typegpu/src/std/bitcast.ts
+index 4adb40775..7a60a136c 100644
+--- a/packages/typegpu/src/std/bitcast.ts
++++ b/packages/typegpu/src/std/bitcast.ts
+@@ -139,7 +139,6 @@ function bitcastFor<In extends BitcastAllowedTypes, Out extends BitcastAllowedTy
+   const returnType = ir.nodeOf(outType) as ir.TypeNode;
+   return dualImpl({
+     name: 'bitcast',
+-    arity: 1,
+     normalImpl: getCpuBitcast<In, Out>(inType, outType),
+     codegenImpl: lowerBitcast,
+     signature: (arg) => {
+diff --git a/packages/typegpu/src/std/boolean.ts b/packages/typegpu/src/std/boolean.ts
+index 23b3dcacf..f0fb8abdb 100644
+--- a/packages/typegpu/src/std/boolean.ts
++++ b/packages/typegpu/src/std/boolean.ts
+@@ -59,7 +59,6 @@ const booleanReduction = /* @__PURE__ */ returns(ir.bool);
+  */
+ export const allEq = /* @__PURE__ */ dualImpl({
+   name: 'allEq',
+-  arity: 2,
+   signature: booleanReduction,
+   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuAll(cpuEq(lhs, rhs)),
+   codegenImpl: lowerAllEq,
+@@ -83,7 +82,6 @@ const cpuEq = <T extends AnyVecInstance>(lhs: T, rhs: T) => {
+  */
+ export const eq = /* @__PURE__ */ dualImpl({
+   name: 'eq',
+-  arity: 2,
+   signature: equalitySignature,
+   normalImpl: cpuEq,
+   codegenImpl: /* @__PURE__ */ infix('=='),
+@@ -100,7 +98,6 @@ export const eq = /* @__PURE__ */ dualImpl({
+  */
+ export const ne = /* @__PURE__ */ dualImpl({
+   name: 'ne',
+-  arity: 2,
+   signature: equalitySignature,
+   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuNot(cpuEq(lhs, rhs)),
+   codegenImpl: /* @__PURE__ */ infix('!='),
+@@ -123,7 +120,6 @@ const cpuLt = <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => {
+  */
+ export const lt = /* @__PURE__ */ dualImpl({
+   name: 'lt',
+-  arity: 2,
+   signature: comparisonSignature,
+   normalImpl: cpuLt,
+   codegenImpl: /* @__PURE__ */ infix('<'),
+@@ -140,7 +136,6 @@ export const lt = /* @__PURE__ */ dualImpl({
+  */
+ export const le = /* @__PURE__ */ dualImpl({
+   name: 'le',
+-  arity: 2,
+   signature: comparisonSignature,
+   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
+     cpuOr(cpuLt(lhs, rhs), cpuEq(lhs, rhs)),
+@@ -158,7 +153,6 @@ export const le = /* @__PURE__ */ dualImpl({
+  */
+ export const gt = /* @__PURE__ */ dualImpl({
+   name: 'gt',
+-  arity: 2,
+   signature: comparisonSignature,
+   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
+     cpuAnd(cpuNot(cpuLt(lhs, rhs)), cpuNot(cpuEq(lhs, rhs))),
+@@ -176,7 +170,6 @@ export const gt = /* @__PURE__ */ dualImpl({
+  */
+ export const ge = /* @__PURE__ */ dualImpl({
+   name: 'ge',
+-  arity: 2,
+   signature: comparisonSignature,
+   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => cpuNot(cpuLt(lhs, rhs)),
+   codegenImpl: /* @__PURE__ */ infix('>='),
+@@ -202,7 +195,6 @@ function cpuNot<T extends AnyBooleanVecInstance | boolean>(value: T): T {
+  */
+ export const not = /* @__PURE__ */ dualImpl({
+   name: 'not',
+-  arity: 1,
+   signature: (arg) => unarySignature('!', arg),
+   normalImpl: cpuNot,
+   codegenImpl: prefix('!'),
+@@ -223,7 +215,6 @@ const cpuOr = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) => {
+  */
+ export const or = /* @__PURE__ */ dualImpl({
+   name: 'or',
+-  arity: 2,
+   signature: (lhs, rhs) => binarySignature('|', lhs, rhs),
+   normalImpl: cpuOr,
+   codegenImpl: /* @__PURE__ */ infix('|'),
+@@ -241,7 +232,6 @@ const cpuAnd = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) =>
+  */
+ export const and = /* @__PURE__ */ dualImpl({
+   name: 'and',
+-  arity: 2,
+   signature: (lhs, rhs) => binarySignature('&', lhs, rhs),
+   normalImpl: cpuAnd,
+   codegenImpl: /* @__PURE__ */ infix('&'),
+@@ -291,7 +281,6 @@ export const any = /* @__PURE__ */ builtin(
+  */
+ export const isCloseTo = /* @__PURE__ */ dualImpl({
+   name: 'isCloseTo',
+-  arity: [2, 3],
+   signature: booleanReduction,
+   normalImpl: <T extends AnyFloatVecInstance | number>(
+     lhs: T,
+@@ -354,7 +343,6 @@ const selectTypes = [
+  */
+ export const select = /* @__PURE__ */ dualImpl({
+   name: 'select',
+-  arity: 3,
+   signature: (f, t, cond) => {
+     const type = unify([f, t], selectTypes)?.[0];
+     if (type === undefined) {
+diff --git a/packages/typegpu/src/std/bufferView.ts b/packages/typegpu/src/std/bufferView.ts
+index bc266c2bb..99b6c0f8e 100644
+--- a/packages/typegpu/src/std/bufferView.ts
++++ b/packages/typegpu/src/std/bufferView.ts
+@@ -91,7 +91,6 @@ export const bufferArrayView = /* @__PURE__ */ createBufferViewFn(
+  */
+ export const bufferLength = /* @__PURE__ */ dualImpl<(buffer: buffer) => number>({
+   name: 'bufferLength',
+-  arity: 1,
+   normalImpl: 'bufferLength is not supported outside of CODEGEN mode.',
+   signature: (buffer) => {
+     assertBuffer('bufferLength', buffer);
+@@ -140,7 +139,6 @@ function createBufferViewFn(name: ViewFnName) {
+       ctx,
+       {
+         name,
+-        arity: name === 'bufferArrayView' ? 3 : 2,
+         sideEffects: false,
+         signature: (bufferType, ...indices) => ({
+           argTypes: [bufferType, ...indices.map((t) => (t === ir.i32 ? ir.i32 : ir.u32))],
+diff --git a/packages/typegpu/src/std/copy.ts b/packages/typegpu/src/std/copy.ts
+index 310639b6f..d1d893440 100644
+--- a/packages/typegpu/src/std/copy.ts
++++ b/packages/typegpu/src/std/copy.ts
+@@ -23,7 +23,6 @@ export function cpuCopy<T>(e: T): T {
+ 
+ export const copy = /* @__PURE__ */ dualImpl({
+   name: 'copy',
+-  arity: 1,
+   signature: unaryIdentitySignature,
+   normalImpl: cpuCopy,
+   codegenImpl: (ctx, args) => copyOf(ctx, args[0] as ExprNode),
+diff --git a/packages/typegpu/src/std/matrix.ts b/packages/typegpu/src/std/matrix.ts
+index 819c86c8a..b34201511 100644
+--- a/packages/typegpu/src/std/matrix.ts
++++ b/packages/typegpu/src/std/matrix.ts
+@@ -17,7 +17,6 @@ const transformSignature = { argTypes: [mat4, /* @__PURE__ */ vecOf(3, f32)], re
+  */
+ export const translate4 = /* @__PURE__ */ dualImpl({
+   name: 'translate4',
+-  arity: 2,
+   normalImpl: (matrix: m4x4f, vector: v3f) => mul(translation4(vector), matrix),
+   signature: transformSignature,
+   codegenImpl: transformMatrix(translation4),
+@@ -32,7 +31,6 @@ export const translate4 = /* @__PURE__ */ dualImpl({
+  */
+ export const scale4 = /* @__PURE__ */ dualImpl({
+   name: 'scale4',
+-  arity: 2,
+   normalImpl: (matrix: m4x4f, vector: v3f) => mul(scaling4(vector), matrix),
+   signature: transformSignature,
+   codegenImpl: transformMatrix(scaling4),
+@@ -49,7 +47,6 @@ const rotateSignature = { argTypes: [mat4, f32], returnType: mat4 } as const;
+  */
+ export const rotateX4 = /* @__PURE__ */ dualImpl({
+   name: 'rotateX4',
+-  arity: 2,
+   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationX4(angle), matrix),
+   signature: rotateSignature,
+   codegenImpl: transformMatrix(rotationX4),
+@@ -64,7 +61,6 @@ export const rotateX4 = /* @__PURE__ */ dualImpl({
+  */
+ export const rotateY4 = /* @__PURE__ */ dualImpl({
+   name: 'rotateY4',
+-  arity: 2,
+   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationY4(angle), matrix),
+   signature: rotateSignature,
+   codegenImpl: transformMatrix(rotationY4),
+@@ -79,7 +75,6 @@ export const rotateY4 = /* @__PURE__ */ dualImpl({
+  */
+ export const rotateZ4 = /* @__PURE__ */ dualImpl({
+   name: 'rotateZ4',
+-  arity: 2,
+   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationZ4(angle), matrix),
+   signature: rotateSignature,
+   codegenImpl: transformMatrix(rotationZ4),
+diff --git a/packages/typegpu/src/std/numeric.ts b/packages/typegpu/src/std/numeric.ts
+index a828f19f1..207695694 100644
+--- a/packages/typegpu/src/std/numeric.ts
++++ b/packages/typegpu/src/std/numeric.ts
+@@ -2,13 +2,11 @@ import { infix, lowerPow, variadicBuiltin } from '../tgsl/stdLowering.ts';
+ import {
+   unaryIdentitySignature,
+   unifyRestrictedSignature,
+-  unsupportedTypes,
+ } from './signatures.ts';
+ import type { AnyFn } from '../core/function/fnTypes.ts';
+ import { builtin, dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
+ import * as ir from '../wgsir/index.ts';
+ import * as typing from '../wgsir/typing.ts';
+-import { typeName } from '../tgsl/gen/typeName.ts';
+ import { vecOf } from '../wgsir/typeNodes.ts';
+ import { clampScalar, smoothstepScalar } from '../data/numberOps.ts';
+ import { abstractFloat, abstractInt, f16, f32, i32 } from '../data/numeric.ts';
+@@ -76,12 +74,7 @@ function floatBuiltin<T extends AnyFn>(name: string, cpu: T | string, arity = 1)
+ }
+ 
+ function floatReduction(...args: ir.TypeNode[]) {
+-  try {
+-    return typing.floatReductionSignature(args);
+-  } catch (error) {
+-    if (!(error instanceof typing.SignatureError)) throw error;
+-    throw unsupportedTypes(args, typing.anyFloat);
+-  }
++  return typing.floatReductionSignature(args);
+ }
+ 
+ function bitFieldSignature(...args: ir.TypeNode[]): typing.Signature {
+@@ -294,10 +287,7 @@ export const dot = /* @__PURE__ */ builtin(
+   (...args) => {
+     const argTypes = typing.unify(args, anyNumericVec);
+     if (!argTypes) {
+-      // main lists every argument here, not only the unsupported ones
+-      throw new typing.SignatureError(
+-        `Unsupported data types: ${args.map(typeName).join(', ')}. Supported types are: ${anyNumericVec.map(typeName).join(', ')}.`,
+-      );
++      throw new typing.SignatureError('Expected vectors of the same type.');
+     }
+     return { argTypes, returnType: (argTypes[0] as ir.VectorTypeNode)[1] };
+   },
+@@ -567,7 +557,6 @@ type VariadicOverload = {
+ 
+ export const max = /* @__PURE__ */ dualImpl({
+   name: 'max',
+-  arity: [1, Infinity],
+   signature: variadicUnifySignature,
+   normalImpl: /* @__PURE__ */ variadicReduce(cpuMax) as VariadicOverload,
+   codegenImpl: /* @__PURE__ */ variadicBuiltin('max'),
+@@ -584,7 +573,6 @@ function cpuMin<T extends NumVec | number>(a: T, b: T): T {
+ 
+ export const min = /* @__PURE__ */ dualImpl({
+   name: 'min',
+-  arity: [1, Infinity],
+   signature: variadicUnifySignature,
+   normalImpl: /* @__PURE__ */ variadicReduce(cpuMin) as VariadicOverload,
+   codegenImpl: /* @__PURE__ */ variadicBuiltin('min'),
+@@ -669,7 +657,6 @@ export const pow = /* @__PURE__ */ floatBuiltin('pow', powCpu, 2);
+ 
+ export const powOperator = /* @__PURE__ */ dualImpl({
+   name: 'pow',
+-  arity: 2,
+   signature: floatSignature,
+   normalImpl: powCpu,
+   codegenImpl: lowerPow,
+@@ -951,10 +938,8 @@ function cpuIntdiv(lhs: number, rhs: number): number {
+  */
+ export const intdiv = /* @__PURE__ */ dualImpl({
+   name: 'intdiv',
+-  arity: 2,
+   signature: /* @__PURE__ */ unifyRestrictedSignature(
+     [ir.i32, ir.u32],
+-    [ir.i32, ir.u32, ir.abstractInt],
+   ),
+   normalImpl: cpuIntdiv,
+   codegenImpl: /* @__PURE__ */ infix('/'),
+diff --git a/packages/typegpu/src/std/operators.ts b/packages/typegpu/src/std/operators.ts
+index a2021f699..3e87fc0db 100644
+--- a/packages/typegpu/src/std/operators.ts
++++ b/packages/typegpu/src/std/operators.ts
+@@ -60,7 +60,6 @@ function cpuAdd(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat): number
+ 
+ export const add = /* @__PURE__ */ dualImpl({
+   name: 'add',
+-  arity: 2,
+   signature: 'add',
+   normalImpl: cpuAdd,
+   codegenImpl: /* @__PURE__ */ infix('+'),
+@@ -89,7 +88,6 @@ function cpuSub(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
+ 
+ export const sub = /* @__PURE__ */ dualImpl({
+   name: 'sub',
+-  arity: 2,
+   signature: 'add',
+   normalImpl: cpuSub,
+   codegenImpl: /* @__PURE__ */ infix('-'),
+@@ -158,7 +156,6 @@ function cpuMul(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
+ 
+ export const mul = /* @__PURE__ */ dualImpl({
+   name: 'mul',
+-  arity: 2,
+   signature: 'mul',
+   normalImpl: cpuMul,
+   codegenImpl: /* @__PURE__ */ infix('*'),
+@@ -178,7 +175,6 @@ function cpuDiv(lhs: NumVec | number, rhs: NumVec | number): NumVec | number {
+ 
+ export const div = /* @__PURE__ */ dualImpl({
+   name: 'div',
+-  arity: 2,
+   signature: 'div',
+   normalImpl: cpuDiv,
+   codegenImpl: /* @__PURE__ */ infix('/'),
+@@ -199,7 +195,6 @@ type ModOverload = {
+  */
+ export const mod = /* @__PURE__ */ dualImpl({
+   name: 'mod',
+-  arity: 2,
+   signature: 'div',
+   normalImpl: (<T extends NumVec | number>(a: T, b: T): T => {
+     assertKind([a, b], numericKind);
+@@ -220,7 +215,6 @@ function cpuNeg(value: NumVec | number): NumVec | number {
+ 
+ export const neg = /* @__PURE__ */ dualImpl({
+   name: 'neg',
+-  arity: 1,
+   signature: 'neg',
+   normalImpl: cpuNeg,
+   codegenImpl: prefix('-'),
+@@ -253,7 +247,6 @@ function cpuBitShiftLeft<T extends AnyIntegerVecInstance>(lhs: T, rhs: number |
+ 
+ export const bitShiftLeft = /* @__PURE__ */ dualImpl({
+   name: 'bitShiftLeft',
+-  arity: 2,
+   signature: 'shift',
+   normalImpl: cpuBitShiftLeft,
+   codegenImpl: bitShift('<<'),
+@@ -277,7 +270,6 @@ function cpuBitShiftRight<T extends AnyIntegerVecInstance>(lhs: T, rhs: number |
+ 
+ export const bitShiftRight = /* @__PURE__ */ dualImpl({
+   name: 'bitShiftRight',
+-  arity: 2,
+   signature: 'shift',
+   normalImpl: cpuBitShiftRight,
+   codegenImpl: bitShift('>>'),
+diff --git a/packages/typegpu/src/std/signatures.ts b/packages/typegpu/src/std/signatures.ts
+index 910dc5017..7c80a1dd9 100644
+--- a/packages/typegpu/src/std/signatures.ts
++++ b/packages/typegpu/src/std/signatures.ts
+@@ -22,30 +22,12 @@ export function returns(returnType: TypeNode) {
+ /*#__NO_SIDE_EFFECTS__*/
+ export function unifyRestrictedSignature(
+   restrict: readonly TypeNode[],
+-  /** The types the error message lists, when they differ from `restrict`. */
+-  listed: readonly TypeNode[] = restrict,
+ ) {
+-  return (...args: TypeNode[]): Signature => {
+-    try {
+-      return restricted(args, restrict);
+-    } catch (error) {
+-      if (!(error instanceof SignatureError)) throw error;
+-      throw unsupportedTypes(args, listed);
+-    }
+-  };
++  return (...args: TypeNode[]): Signature => restricted(args, restrict);
+ }
+ 
+-/**
+- * Names the arguments that no type of `allowed` takes, or, when each one is taken on its own,
+- * explains that they have no common type.
+- */
+-export function unsupportedTypes(args: readonly TypeNode[], allowed: readonly TypeNode[]) {
+-  const culprits = args.filter((arg) => !unify([arg], allowed));
+-  const message =
+-    culprits.length === 0 && args.length > 1
+-      ? `Data types ${args.map(typeName).join(', ')} cannot be used together, because they have no common type. Use arguments of the same type.`
+-      : `Unsupported data types: ${(culprits.length ? culprits : args).map(typeName).join(', ')}.`;
+-  return new SignatureError(`${message} Supported types are: ${allowed.map(typeName).join(', ')}.`);
++export function unsupportedTypes(args: readonly TypeNode[], _allowed: readonly TypeNode[]) {
++  return new SignatureError(`Unsupported data types: ${args.map(typeName).join(', ')}.`);
+ }
+ 
+ /** TypeGPU can cast numeric scalars before matching WGSL operators. */
+diff --git a/packages/typegpu/src/tgsl/forOfUtils.ts b/packages/typegpu/src/tgsl/forOfUtils.ts
+index 56fd818ee..8dae40775 100644
+--- a/packages/typegpu/src/tgsl/forOfUtils.ts
++++ b/packages/typegpu/src/tgsl/forOfUtils.ts
+@@ -10,7 +10,7 @@ import { ALIAS, type FnScope, IMPLICIT_PTR, isValueOrigin, originOf } from './ge
+ import type { Generator } from './gen/generator.ts';
+ import { copyExpr, fnScope, identifierOf, pushInlined } from './gen/statements.ts';
+ import { call } from './gen/calls.ts';
+-import { ownNode } from './gen/copy.ts';
++import { isCopy } from './gen/copy.ts';
+ import { deref } from './accessProp.ts';
+ import { isBox, type Value } from './gen/value.ts';
+ import { $forOf, $forOfCall } from './gen/hooks.ts';
+@@ -91,7 +91,8 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
+       known[$forOf](g, scope, name, body, out, iterableNode);
+       return;
+     }
+-    iterable = iterated(g, iterable);
++    if (isCopy(iterable)) throw new WgslTypeError('Store the copy before iterating it.');
++    iterable = g.ctx.toNode(iterable);
+     if (g.mayHaveSideEffects(iterable)) {
+       throw new Error(sideEffectsError);
+     }
+@@ -101,47 +102,12 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
+ You can wrap iterable with \`tgpu.unroll(...)\`. If iterable is known at comptime, the loop will be unrolled.
+ -----`);
+     }
+-    if (isNamedPlace(iterableNode) && !typing.isPtr(iterable[1])) {
+-      // Like v1: an iterable named in the loop header becomes a `var`, even if only read
+-      scope.markWritten(iterable);
+-    }
+-    elementLoop(g, scope, name, stableIterable(g, iterable), body, out);
++    elementLoop(g, scope, name, iterable, body, out);
+   } finally {
+     scope.popBlock();
+   }
+ }
+ 
+-/** An identifier, or members and indices of one, as written in the source. */
+-function isNamedPlace(node: tinyest.Expression): boolean {
+-  while (
+-    typeof node === 'object' &&
+-    (node[0] === NODE.memberAccess || node[0] === NODE.indexAccess)
+-  ) {
+-    node = node[1];
+-  }
+-  return typeof node === 'string' || (typeof node === 'object' && node[0] === NODE.identifier);
+-}
+-
+-/** The node of an iterable. A copy whose elements the loop variable aliases is a local of its own. */
+-export function iterated(g: Generator, iterable: Value): ir.ExprNode {
+-  const node = g.ctx.toNode(iterable);
+-  const element = typing.indexType(node[1]);
+-  return element && !typing.isScalar(element) ? ownNode(g, iterable) : node;
+-}
+-
+-/** Select an indexed iterable once, without copying the elements it aliases. */
+-export function stableIterable(g: Generator, node: ir.ExprNode): ir.ExprNode {
+-  let base = node;
+-  while (base[0] === ir.memberKind) base = base[2];
+-  if (base[0] !== ir.indexKind) return node;
+-  const scope = fnScope(g);
+-  if (!addressableOrigins.has(originOf(scope, node))) return g.hoist(node, 'iterable');
+-  scope.markWritten(node);
+-  const ptr = g.hoist([ir.unaryKind, typing.addressOf(node), '&', node], 'iterable');
+-  scope.setOrigin(ptr, originOf(scope, node));
+-  return deref(ptr);
+-}
+-
+ /** The number of elements of an array or vector, as a node */
+ function lengthOf(g: Generator, iterable: ir.ExprNode, type: ir.TypeNode): ir.ExprNode {
+   if (typing.isArray(type)) {
+diff --git a/packages/typegpu/src/tgsl/gen/calls.ts b/packages/typegpu/src/tgsl/gen/calls.ts
+index 1401b48d0..e8af7ecf5 100644
+--- a/packages/typegpu/src/tgsl/gen/calls.ts
++++ b/packages/typegpu/src/tgsl/gen/calls.ts
+@@ -1,5 +1,4 @@
+ import type * as tinyest from 'tinyest';
+-import { NodeTypeCatalog as NODE } from 'tinyest';
+ import * as ir from '../../wgsir/index.ts';
+ import * as typing from '../../wgsir/typing.ts';
+ import { convertNode, knownValue } from '../../core/function/callArguments.ts';
+@@ -16,15 +15,13 @@ import {
+ } from '../../shared/symbols.ts';
+ import { stringifyNode } from '../../shared/tseynit.ts';
+ import { isGPUCallable, type ResolutionCtx, runtimeOnly } from '../../types.ts';
+-import { BoundOperator } from '../accessProp.ts';
+ import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
+-import { MUTATED } from './facts.ts';
+-import { $notInShader, $writesArgument } from './hooks.ts';
++import { $notInShader } from './hooks.ts';
+ import type { Generator } from './generator.ts';
+ import { box, isBox, type Value } from './value.ts';
+ import { callShellless } from './functions.ts';
+ import { constructKnown } from './construct.ts';
+-import { isCopy, ownNode } from './copy.ts';
++import { isCopy } from './copy.ts';
+ import { arrayLiteral, isArrayExpression } from './expressions.ts';
+ import { isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
+ 
+@@ -32,30 +29,6 @@ import { isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
+ // (constructors) and TypeGPU functions are `GPUCallable`, and the typed ones go through the
+ // choke point in `core/function/callArguments.ts`.
+ 
+-/** The local an expression like `a`, `a.b` or `a[i]` is rooted in */
+-function rootIdentifier(node: tinyest.Expression): string | undefined {
+-  let object = node;
+-  while (
+-    Array.isArray(object) &&
+-    (object[0] === NODE.memberAccess || object[0] === NODE.indexAccess)
+-  ) {
+-    object = object[1] as tinyest.Expression;
+-  }
+-  if (typeof object === 'string') {
+-    return object;
+-  }
+-  return Array.isArray(object) && object[0] === NODE.identifier ? (object[1] as string) : undefined;
+-}
+-
+-/** `d.ref(x)` and `tgpu.unroll(x)` need `x` to stay in memory, so its local is written to */
+-function markMutated(g: Generator, node: tinyest.Expression | undefined): void {
+-  const id = node === undefined ? undefined : rootIdentifier(node);
+-  const bound = id === undefined ? undefined : g.ctx.fn?.lookup(id);
+-  if (bound !== undefined && !isBox(bound) && ir.isValueDecl(bound)) {
+-    g.ctx.fn?.setFlags(bound, MUTATED);
+-  }
+-}
+-
+ /**
+  * The arguments of a call. A callee whose signature doesn't depend on the arguments tells them
+  * what type is expected (struct and array literals need it).
+@@ -63,19 +36,18 @@ function markMutated(g: Generator, node: tinyest.Expression | undefined): void {
+ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value[] {
+   const argNodes = node[2];
+   if (isComptimeFn(callee)) {
+-    return g.ordered(argNodes, (arg) => comptimeArgument(g, arg));
++    return argNodes.map((arg) => comptimeArgument(g, arg));
+   }
+   const strict = isGPUCallable(callee) ? callee[$gpuCallableStrictSignature] : undefined;
+   if (!strict) {
+-    return g.ordered(argNodes, (arg) => {
++    return argNodes.map((arg) => {
+       const value = g.expression(arg);
+-      g.noteSource(value, arg);
+       return value;
+     });
+   }
+   const ctx = g.ctx;
+   const schema = isWgslArray(callee) || isWgslStruct(callee);
+-  return g.ordered(argNodes, (arg, i) => {
++  return argNodes.map((arg, i) => {
+     const argType = strict.argTypes[i];
+     if (argType === undefined) {
+       const length = strict.argTypes.length;
+@@ -92,10 +64,9 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
+           : g.expression(arg);
+       if (typing.isPtr(argType) && (isCopy(value) || (!isBox(value) && !typing.isPtr(value[1])))) {
+         // A value passed for a pointer is referenced implicitly, by `d.ref`'s rules
+-        return refCall(ctx, [ownNode(g, value)]);
++        return refCall(ctx, [value]);
+       }
+       const known = knownAsArgument(ctx, value, argType);
+-      g.noteSource(known, arg);
+       // A struct or array schema converts its argument (a cast between structs), and an error in
+       // that conversion is the caller's
+       return schema && !isBox(known) ? convertNode(ctx, known, argType, true, false, arg) : known;
+@@ -166,15 +137,6 @@ export function call(g: Generator, node: tinyest.Call, calleeValue = g.expressio
+     throw new WgslTypeError(`'${stringifyNode(node[1])}' is not a function and cannot be called`);
+   }
+   const callee = mathToStd.get(calleeValue.value as AnyFn) ?? calleeValue.value;
+-  if ((callee as { [$writesArgument]?: true } | null | undefined)?.[$writesArgument]) {
+-    markMutated(g, node[2][0]);
+-  }
+-  if (callee instanceof BoundOperator) {
+-    const receiver: [Value] = [callee.lhs];
+-    const args = g.after(receiver, () => callArguments(g, callee, node));
+-    const bound = receiver[0] === callee.lhs ? callee : new BoundOperator(callee.key, receiver[0]);
+-    return callValue(g, bound, args, node);
+-  }
+   const args = callArguments(g, callee, node);
+   return callValue(g, callee, args, node);
+ }
+@@ -200,9 +162,7 @@ export function callValue(
+ 
+   if (isGPUCallable(callee)) {
+     try {
+-      return node
+-        ? g.withCallSources(args, node[2], () => callee[$gpuCallable](ctx, args))
+-        : callee[$gpuCallable](ctx, args);
++      return callee[$gpuCallable](ctx, args);
+     } catch (err) {
+       if (err instanceof ResolutionError) {
+         throw err;
+diff --git a/packages/typegpu/src/tgsl/gen/copy.ts b/packages/typegpu/src/tgsl/gen/copy.ts
+index a07365165..3753cd6b8 100644
+--- a/packages/typegpu/src/tgsl/gen/copy.ts
++++ b/packages/typegpu/src/tgsl/gen/copy.ts
+@@ -43,16 +43,3 @@ export function copyOf(ctx: ResolutionCtx, node: ir.ExprNode): Value {
+ export function copyMember(ctx: ResolutionCtx, member: Value | undefined): Value | undefined {
+   return member && !isBox(member) && !isScalar(member[1]) ? copyOf(ctx, member) : member;
+ }
+-
+-/**
+- * The node of `value`. A copy that something takes the address of (a loop iterates it, a pointer
+- * parameter takes it) is a local of its own, evaluated once before the statement, as
+- * `const c = std.copy(x)` would be. It becomes a `var` once its address is taken.
+- */
+-export function ownNode(g: Generator, value: Value): ir.ExprNode {
+-  const node = g.ctx.toNode(value);
+-  if (!isCopy(value)) return node;
+-  const local = g.hoist(node, 'copy');
+-  g.ctx.fn?.setOrigin(local, 'local-def');
+-  return local;
+-}
+diff --git a/packages/typegpu/src/tgsl/gen/entry.ts b/packages/typegpu/src/tgsl/gen/entry.ts
+index 3b3c881da..545880710 100644
+--- a/packages/typegpu/src/tgsl/gen/entry.ts
++++ b/packages/typegpu/src/tgsl/gen/entry.ts
+@@ -268,17 +268,15 @@ function autoReturnValue(
+     let value: ir.ExprNode;
+     if (accessed) {
+       const type = accessed.type;
+-      value = g.after(values, () => g.typedExpression(valueNode, type));
++      value = g.typedExpression(valueNode, type);
+     } else {
+-      value = g.after(values, () => {
+         const generated = g.expression(valueNode);
+         if (isUntyped(generated)) {
+           throw new WgslTypeError(
+             `Value '${stringifyNode(valueNode)}' of property '${key}' in object literal is of unknown type.`,
+           );
+         }
+-        return ctx.toNode(generated);
+-      });
++        value = ctx.toNode(generated);
+       let type = value[1];
+       if (scopeFlags(ctx, value) & IMPLICIT_PTR && typing.isPtr(type)) {
+         type = typing.derefType(type);
+@@ -304,7 +302,7 @@ function autoReturnValue(
+       throw new WgslTypeError(`Missing property ${prop} in object literal for ${String(autoOut)}`);
+     }
+   }
+-  return [ir.constructKind, autoOut.node, g.inMemberOrder(values, memberOrder)];
++  return [ir.constructKind, autoOut.node, memberOrder.map(key => values.get(key) as ir.ExprNode)];
+ }
+ 
+ function knownKey(g: Generator, keyNode: tinyest.Expression): unknown {
+diff --git a/packages/typegpu/src/tgsl/gen/expressions.ts b/packages/typegpu/src/tgsl/gen/expressions.ts
+index cfe92b446..7edbd72e7 100644
+--- a/packages/typegpu/src/tgsl/gen/expressions.ts
++++ b/packages/typegpu/src/tgsl/gen/expressions.ts
+@@ -23,7 +23,6 @@ import {
+   warnConversions,
+   isUntyped,
+   knownValue,
+-  MissingCpuImplError,
+   type TypedCallee,
+ } from '../../core/function/callArguments.ts';
+ import { isRef } from '../../data/ref.ts';
+@@ -83,12 +82,6 @@ function parseNumericString(text: string): number {
+ /** A numeric literal is typed by its value: `1.0` is an AbstractInt, like `1` */
+ export function numericLiteral(_g: Generator, node: tinyest.Num): ir.LiteralNode {
+   const text = node[1];
+-  if (/^\d+$/.test(text) && !Number.isSafeInteger(Number(text))) {
+-    const big = BigInt(text);
+-    if (big < 2n ** 63n) {
+-      return [ir.literalKind, ir.abstractInt, big];
+-    }
+-  }
+   return numberLiteral(parseNumericString(text));
+ }
+ 
+@@ -106,7 +99,7 @@ export function nullLiteral(_g: Generator, _node: tinyest.Null): Value {
+ 
+ export function templateLiteral(g: Generator, node: tinyest.TemplateLiteral): Value {
+   const [, quasis, expressions] = node;
+-  const values = g.ordered(expressions, (e) => g.expression(e));
++  const values = expressions.map((e) => g.expression(e));
+   return box(
+     new TemplateLiteral(
+       quasis.flatMap((q, i) => (i < values.length ? [box(q), values[i] as Value] : [box(q)])),
+@@ -120,10 +113,7 @@ const lowerInfix =
+   (op: ir.BinaryOperator) =>
+   (_ctx: ResolutionCtx, [lhs, rhs]: readonly ir.ExprNode[], type: ir.TypeNode): ir.ExprNode => [
+     ir.binaryKind,
+-    (op === '<<' || op === '>>') &&
+-    typing.evaluationStage(rhs as ir.ExprNode) !== typing.STAGE_CONST
+-      ? typing.concretize(type)
+-      : type,
++    type,
+     op,
+     lhs as ir.ExprNode,
+     rhs as ir.ExprNode,
+@@ -138,54 +128,21 @@ const lowerPrefix =
+     arg as ir.ExprNode,
+   ];
+ 
+-/** Folds a JavaScript operator on numbers only, vectors and matrices are left to the shader */
+-function numbersOnly(op: (a: number, b: number) => number | boolean) {
+-  return (a: unknown, b: unknown) => {
+-    if (typeof a !== 'number' || typeof b !== 'number') {
+-      throw new MissingCpuImplError(undefined);
+-    }
+-    return op(a, b);
+-  };
+-}
+-
+ /** A WGSL operator with no std function of its own, through the typed-call choke point */
+ function wgslOperator(
+   op: typing.BinaryOperator,
+-  cpu: ((a: number, b: number) => number) | undefined,
+ ): TypedCallee {
+   return {
+     name: op,
+     signature: (lhs, rhs) => operatorSignature(op, lhs, rhs),
+     lower: lowerInfix(op),
+-    cpu: cpu && numbersOnly(cpu),
+     sideEffects: false,
+   };
+ }
+ 
+-const integerOnly = (op: (a: number, b: number) => number) => (a: number, b: number) => {
+-  if (!Number.isInteger(a) || !Number.isInteger(b)) {
+-    throw new MissingCpuImplError(undefined);
+-  }
+-  return op(a, b);
+-};
+-
+ const wgslOperators: Partial<Record<tinyest.BinaryOperator, TypedCallee>> = {
+-  '%': wgslOperator('%', (a, b) => a % b),
+-  '&': wgslOperator(
+-    '&',
+-    integerOnly((a, b) => a & b),
+-  ),
+-  '|': wgslOperator(
+-    '|',
+-    integerOnly((a, b) => a | b),
+-  ),
+-  '^': wgslOperator(
+-    '^',
+-    integerOnly((a, b) => a ^ b),
+-  ),
+-  '<<': wgslOperator('<<', undefined),
+-  '>>': wgslOperator('>>', undefined),
+-  '>>>': wgslOperator('>>', undefined),
++  '%': wgslOperator('%'), '&': wgslOperator('&'), '|': wgslOperator('|'), '^': wgslOperator('^'),
++  '<<': wgslOperator('<<'), '>>': wgslOperator('>>'), '>>>': wgslOperator('>>'),
+ };
+ 
+ const stdOperators: Partial<Record<tinyest.BinaryOperator, GPUCallable>> = {
+@@ -234,10 +191,9 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
+     throw new Error(unsupported);
+   }
+   const ctx = g.ctx;
+-  const [lhs, rhs] = g.ordered([node[1], node[3]], (arg) => {
++  const [lhs, rhs] = [node[1], node[3]].map((arg) => {
+     const value = g.expression(arg);
+     // An implicit conversion of an operand is reported as written
+-    g.noteSource(value, arg);
+     return value;
+   }) as [Value, Value];
+ 
+@@ -367,7 +323,7 @@ export function logical(g: Generator, node: tinyest.LogicalExpression): Value {
+     return toBool ? convertNode(ctx, ctx.toNode(rhs), ir.bool, true, false, node[3]) : rhs;
+   }
+ 
+-  const rhs = g.withoutHoisting(() => g.expression(node[3]));
++  const rhs = g.expression(node[3]);
+   if (isBox(lhs) && !isCopy(lhs)) {
+     unknownOperand('Left', node[1], op);
+   }
+@@ -454,16 +410,7 @@ export function unary(g: Generator, node: tinyest.UnaryExpression): Value {
+   if (isUntyped(arg)) {
+     unknownOperand('Right', node[2], op);
+   }
+-  try {
+-    return callTyped(ctx, unaryCallees[op], [arg]);
+-  } catch (err) {
+-    if (err instanceof typing.SignatureError) {
+-      throw new WgslTypeError(
+-        `Unsupported signature. Unary operator ${op} cannot be applied to argument of kind '${describeOperandType(ctx, arg)}'.`,
+-      );
+-    }
+-    throw err;
+-  }
++  return callTyped(ctx, unaryCallees[op], [arg]);
+ }
+ 
+ // #endregion
+@@ -481,40 +428,12 @@ export function member(g: Generator, node: tinyest.MemberAccess): Value {
+ }
+ 
+ export function index(g: Generator, node: tinyest.IndexAccess): Value {
+-  let target: Value;
+-  let property: Value;
+-  if (isArrayExpression(node[1])) {
+-    // `[a, b][i]` with `i` known is the element itself: JavaScript never builds the array, so
+-    // references may be picked (`[x, y][0]` is `x`). The array is built after all when dropping
+-    // the other elements would drop side effects.
+-    const elements = g.ordered(node[1][1], (element) => g.expression(element));
+-    property = g.withoutHoisting(() => g.expression(node[2]));
+-    const known = knownValue(property);
+-    const picked = typeof known?.value === 'number' ? elements[known.value] : undefined;
+-    if (
+-      picked !== undefined &&
+-      elements.every(
+-        (element) =>
+-          element === picked ||
+-          (isBox(element) && !isCopy(element)) ||
+-          !g.mayHaveSideEffects(g.ctx.toNode(element)),
+-      )
+-    ) {
+-      // Dropping the array must not drop a conversion selected by its other elements.
+-      if (
+-        elements.every((v): v is ir.ExprNode => !isBox(v) && typing.isNumericScalar(v[1])) &&
+-        elements.some((v) => v[0] !== ir.literalKind || !typing.isAbstract(v[1]))
+-      ) {
+-        const common = typing.bestConversion(operandTypes(g.ctx, elements));
+-        if (common)
+-          return convertNode(g.ctx, picked as ir.ExprNode, typing.concretize(common.targetType));
+-      }
+-      return picked;
+-    }
+-    target = arrayOfValues(g.ctx, node[1], elements);
+-  } else {
+-    target = g.expression(node[1]);
+-    property = g.withoutHoisting(() => g.expression(node[2]));
++  const target = isArrayExpression(node[1]) ? arrayLiteral(g, node[1], true) : g.expression(node[1]);
++  const property = g.expression(node[2]);
++  const known = knownValue(property);
++  if (isArrayExpression(node[1]) && !isBox(target) && target[0] === ir.constructKind &&
++      typeof known?.value === 'number' && target[2][known.value] !== undefined) {
++    return target[2][known.value] as ir.ExprNode;
+   }
+   const accessed = accessIndex(g.ctx, target, property);
+   if (accessed === undefined) {
+@@ -557,10 +476,10 @@ export function arrayLiteral(g: Generator, node: tinyest.ArrayExpression, copied
+     return arrayOfValues(
+       ctx,
+       node,
+-      g.ordered(valueNodes, (value) => g.expression(value)),
++      valueNodes.map((value) => g.expression(value)), copied,
+     );
+   }
+-  const values = g.ordered(valueNodes, (value) =>
++  const values = valueNodes.map((value) =>
+     g.withExpectedType(expected[1], () => g.expression(value)),
+   );
+   const elements = values.map((value) =>
+@@ -580,7 +499,7 @@ export function arrayLiteral(g: Generator, node: tinyest.ArrayExpression, copied
+ function arrayOfValues(
+   ctx: ResolutionCtx,
+   node: tinyest.ArrayExpression,
+-  values: readonly Value[],
++  values: readonly Value[], copied = false,
+ ): ir.ExprNode {
+   if (values.length === 0) {
+     throw new WgslTypeError('Cannot infer the type of an empty array literal.');
+@@ -598,12 +517,9 @@ function arrayOfValues(
+   if (DEV && common.hasImplicitConversions) {
+     warnConversions(ctx, nodes, elementType, node[1]);
+   }
+-  return checkedArray(
+-    ctx,
+-    elementType,
+-    nodes.map((n) => convertNode(ctx, n, elementType, !common.hasImplicitConversions)),
+-    values,
+-  );
++  const converted = nodes.map(n => convertNode(ctx, n, elementType, !common.hasImplicitConversions));
++  return copied ? [ir.constructKind, [ir.arrayKind, elementType, converted.length], converted]
++    : checkedArray(ctx, elementType, converted, values);
+ }
+ 
+ function checkedArray(
+@@ -675,7 +591,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
+ 
+     let memberType = typing.memberType(struct, key);
+     if (memberType === undefined && isOpenStruct(struct)) {
+-      const value = g.after(entries, () => g.expression(property[1]));
++      const value = g.expression(property[1]);
+       if (isUntyped(value)) {
+         throw new WgslTypeError(
+           `Value '${stringifyNode(property[1])}' of property '${key}' in object literal is of unknown type.`,
+@@ -689,7 +605,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
+     }
+     if (memberType === undefined) {
+       // Every property is evaluated, even one the struct doesn't have
+-      const value = g.after(entries, () => g.expression(property[1]));
++      const value = g.expression(property[1]);
+       if (DEV && !isBox(value) && g.mayHaveSideEffects(value)) {
+         logger.warn(
+           'suspicious',
+@@ -698,10 +614,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
+       }
+       continue;
+     }
+-    entries.set(
+-      key,
+-      g.after(entries, () => g.typedExpression(property[1], memberType)),
+-    );
++    entries.set(key, g.typedExpression(property[1], memberType));
+   }
+ 
+   const memberNames = struct[2].map((m) => m[0]);
+@@ -713,7 +626,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
+     }
+   }
+ 
+-  return [ir.constructKind, expected as ir.TypeNode, g.inMemberOrder(entries, memberNames)];
++  return [ir.constructKind, expected as ir.TypeNode, memberNames.map(key => entries.get(key) as ir.ExprNode)];
+ }
+ 
+ // #endregion
+@@ -731,8 +644,8 @@ export function conditional(g: Generator, node: tinyest.ConditionalExpression):
+     return knownTest.value ? g.expression(node[2]) : g.expression(node[3]);
+   }
+   const condition = convertNode(ctx, ctx.toNode(test), ir.bool, true, false, node[1]);
+-  const consequent = g.withoutHoisting(() => g.expression(node[2]));
+-  const alternative = g.withoutHoisting(() => g.expression(node[3]));
++  const consequent = g.expression(node[2]);
++  const alternative = g.expression(node[3]);
+   const invalid = () =>
+     new Error(
+       `Ternary operator '${stringifyNode(node)}' is invalid. For more complex branching, please use 'std.select' or if/else statements.`,
+diff --git a/packages/typegpu/src/tgsl/gen/facts.ts b/packages/typegpu/src/tgsl/gen/facts.ts
+index 38efd070f..9a4044f25 100644
+--- a/packages/typegpu/src/tgsl/gen/facts.ts
++++ b/packages/typegpu/src/tgsl/gen/facts.ts
+@@ -31,18 +31,11 @@ export class FnScope {
+   readonly returnTypes: ir.TypeNode[] = [];
+   /** Builtin names with effectful descriptors used in this function. */
+   readonly effectfulBuiltins = new Set<string>();
+-  /**
+-   * `return` statements of a function whose return type is inferred. Their values are converted
+-   * to the return type once it is known, while the function is still being generated.
+-   */
+-  readonly returns: ir.ReturnNode[] = [];
+   /**
+    * Unrolled loops around the statement being generated, where `break` and `continue` can't be
+    * written. A loop that isn't unrolled resets it for its body.
+    */
+   unrolling = 0;
+-  /** Unroll depth at the closest switch. Its breaks belong to that switch. */
+-  switchDepth = 0;
+ 
+   /** The declared return type, `undefined` while it is being inferred */
+   readonly returnType: ir.TypeNode | undefined;
+diff --git a/packages/typegpu/src/tgsl/gen/functions.ts b/packages/typegpu/src/tgsl/gen/functions.ts
+index 84e3ccd4d..71333455d 100644
+--- a/packages/typegpu/src/tgsl/gen/functions.ts
++++ b/packages/typegpu/src/tgsl/gen/functions.ts
+@@ -8,7 +8,7 @@ import { WgslTypeError } from '../../errors.ts';
+ import { $internal, $providing } from '../../shared/symbols.ts';
+ import { stringifyNode } from '../../shared/tseynit.ts';
+ import type { ResolutionCtx, ResolveFunctionOptions } from '../../types.ts';
+-import { convertNode, defaultInitializer } from '../../core/function/callArguments.ts';
++import { convertNode } from '../../core/function/callArguments.ts';
+ import { type AnyFn, isGenericFn } from '../../core/function/fnTypes.ts';
+ import type { Generator } from './generator.ts';
+ import { FnScope, isValueOrigin, originOf } from './facts.ts';
+@@ -48,7 +48,7 @@ export function generateFunction(ctx: ResolutionCtx, options: ResolveFunctionOpt
+       const type = options.argTypes[i];
+       if (type === undefined || type === ir.voidType) {
+         if (param !== undefined) {
+-          ctx.gen.withDestination(prologue, () => omittedParameter(ctx, param, prologue));
++          omittedParameter(ctx, param, prologue);
+         }
+         continue;
+       }
+@@ -101,13 +101,7 @@ function propertyOf(object: ir.ExprNode, name: string): ir.ExprNode {
+   if (memberType !== undefined) {
+     return [ir.memberKind, memberType, object, name];
+   }
+-  if (
+-    typing.isVector(type) &&
+-    typing.isValidSwizzle(name) &&
+-    name
+-      .split('')
+-      .every((c) => Math.max('xyzw'.indexOf(c), 'rgba'.indexOf(c)) < typing.componentCount(type))
+-  ) {
++  if (typing.isVector(type) && typing.isValidSwizzle(name)) {
+     return [ir.swizzleKind, typing.swizzleType(type, name.length), object, name];
+   }
+   throw new WgslTypeError(`Cannot destructure '${name}' from a value of type ${typeName(type)}`);
+@@ -169,7 +163,7 @@ function omittedParameter(
+   const decl: ir.LocalDecl =
+     init[0] === ir.literalKind
+       ? [ir.constKind, init[1], name, init]
+-      : [ir.letKind, typing.concretize(init[1]), name, defaultInitializer(ctx, init)];
++      : [ir.letKind, typing.concretize(init[1]), name, init];
+   scope.setOrigin(decl, 'argument');
+   scope.define(name, decl);
+   out.push(decl);
+@@ -222,12 +216,6 @@ export function returnValue(
+     return undefined;
+   }
+   const copied = isCopy(result);
+-  if (value[1] === ir.voidType && (declared === undefined || declared === ir.voidType)) {
+-    // `return voidCall();` is the call followed by `return;`
+-    out.push([ir.exprStmtKind, value]);
+-    scope.returnTypes.push(ir.voidType);
+-    return undefined;
+-  }
+   if (typing.isPtr(value[1])) {
+     if (value[0] === ir.unaryKind && value[2] === '&') {
+       // The address of a local: a `d.ref` stored in a `const`, or taken right here
+@@ -290,17 +278,6 @@ export function inferReturnType(ctx: ResolutionCtx, scope: FnScope): ir.TypeNode
+     );
+   }
+   const returnType = typing.concretize(best ? best.targetType : (types[0] as ir.TypeNode));
+-  for (const ret of scope.returns) {
+-    const value = ret[1];
+-    if (value !== undefined) {
+-      (ret as unknown as ir.ExprNode[])[1] = typing.typesEqual(
+-        typing.concretize(value[1]),
+-        returnType,
+-      )
+-        ? defaultInitializer(ctx, value)
+-        : convertNode(ctx, value, returnType);
+-    }
+-  }
+   return returnType;
+ }
+ 
+diff --git a/packages/typegpu/src/tgsl/gen/generator.ts b/packages/typegpu/src/tgsl/gen/generator.ts
+index 9d031a954..bb611f6be 100644
+--- a/packages/typegpu/src/tgsl/gen/generator.ts
++++ b/packages/typegpu/src/tgsl/gen/generator.ts
+@@ -14,8 +14,7 @@ import * as calls from './calls.ts';
+ import * as stmt from './statements.ts';
+ import { forOfStatement } from '../forOfUtils.ts';
+ import { describeType, describeValue } from './describe.ts';
+-import { checkNumber, isBox } from './value.ts';
+-import { Copy } from './copy.ts';
++import { isBox } from './value.ts';
+ import { constructFrom } from './construct.ts';
+ import { callTyped } from '../../core/function/callArguments.ts';
+ import { signatureFamilies } from '../../core/function/signatureFamilies.ts';
+@@ -44,9 +43,6 @@ import { callComptime, callSchema } from './schemaCalls.ts';
+  */
+ export class Generator {
+   readonly ctx: ResolutionCtx;
+-  /** The statements of the statement being generated, where `hoist` puts declarations */
+-  #out: ir.StmtNode[] | undefined;
+-
+   // Access the walker through the generator so callable schemas don't import the kind table.
+   mayHaveSideEffects(node: ir.ExprNode): boolean {
+     return mayHaveSideEffects(node, this.ctx.fn);
+@@ -65,66 +61,14 @@ export class Generator {
+     this.ctx = ctx;
+   }
+ 
+-  /**
+-   * The source of call arguments, for error messages: a conversion inside a callee only sees
+-   * the generated node. Only expressions are recorded, never declarations, which are shared.
+-   */
+-  readonly #sources = new WeakMap<ir.ExprNode, tinyest.Expression>();
+-
+-  /** Records that `value` was generated from `source`, so `describe` can spell it as written */
+-  noteSource(value: Value, source: tinyest.Expression): void {
+-    if (!isBox(value) && !ir.isValueDecl(value)) {
+-      this.#sources.set(value, source);
+-    }
+-  }
+-
+-  /**
+-   * The arguments of the GPU callable being called and their sources. Unlike `#sources` it also
+-   * spells shared nodes (a declaration passed as an argument) as written, because it only lives
+-   * while the callee runs, and only for the calling function's scope.
+-   */
+-  #call:
+-    | { scope: unknown; args: readonly Value[]; sources: readonly tinyest.Expression[] }
+-    | undefined;
+-
+-  /** Runs `call` (a GPU callable's implementation) with its arguments' sources known */
+-  withCallSources<T>(
+-    args: readonly Value[],
+-    sources: readonly tinyest.Expression[],
+-    call: () => T,
+-  ): T {
+-    const outer = this.#call;
+-    this.#call = { scope: this.ctx.fn, args, sources };
+-    try {
+-      return call();
+-    } finally {
+-      this.#call = outer;
+-    }
+-  }
+-
+   /** `value` spelled for an error message: as written when known, else with name hints */
+   describe(value: Value | ir.TypeNode, source?: tinyest.Expression): string {
+     if (source !== undefined) return stringifyNode(source);
+     if (isTypeNode(value)) return describeType(value);
+-    const call = this.#call;
+-    const arg = call && call.scope === this.ctx.fn ? call.args.indexOf(value) : -1;
+-    const argSource = arg >= 0 ? call?.sources[arg] : undefined;
+-    if (argSource !== undefined) return stringifyNode(argSource);
+-    const written = isBox(value) ? undefined : this.#sources.get(value);
+-    return written !== undefined ? stringifyNode(written) : describeValue(value);
++    return describeValue(value);
+   }
+ 
+   expression(node: tinyest.Expression): Value {
+-    // Check a fold or capture in its enclosing function, before a parent
+-    // expression can consume the literal and erase a non-finite value.
+-    const value = this.#expression(node);
+-    if (!isBox(value) && value[0] === ir.literalKind && typeof value[2] === 'number') {
+-      checkNumber(value[2], value[1]);
+-    }
+-    return value;
+-  }
+-
+-  #expression(node: tinyest.Expression): Value {
+     if (typeof node === 'string') {
+       return expr.identifier(this, node);
+     }
+@@ -192,142 +136,7 @@ export class Generator {
+     }
+   }
+ 
+-  /**
+-   * A nested hoist must also sequence any operands already evaluated by the parent, captured by
+-   * `#capture`. The first `places` of them are written to (an assignment's target). A later
+-   * operand that is the first one again is its old value, read through the first's capture.
+-   */
+-  after<T, Args extends unknown[]>(
+-    previous: Value[] | Map<string, ir.ExprNode>,
+-    generate: (...args: Args) => T,
+-    places = 0,
+-    ...args: Args
+-  ): T {
+-    const out = this.#out;
+-    const start = out?.length ?? 0;
+-    const result = generate(...args);
+-    if (out && out.length !== start) {
+-      const nested = out.splice(start);
+-      if (Array.isArray(previous)) {
+-        const first = previous[0];
+-        for (const [i, value] of previous.entries()) {
+-          if (!isBox(value)) {
+-            const read = places && i && value === first ? (previous[0] as ir.ExprNode) : value;
+-            previous[i] = this.#capture(read, i < places ? 'target' : 'operand', i < places);
+-          } else if (value.value instanceof Copy && !isFixed(value.value.node)) {
+-            // A copy is constructible and not written: it is copied unless it can't change
+-            previous[i] = this.hoist(value.value.node, 'copy');
+-          }
+-        }
+-      } else {
+-        for (const [key, value] of previous) {
+-          previous.set(key, this.#capture(value, key));
+-        }
+-      }
+-      out.push(...nested);
+-    }
+-    return result;
+-  }
+-
+-  ordered<T>(items: readonly T[], generate: (item: T, i: number) => Value): Value[] {
+-    const values: Value[] = [];
+-    for (let i = 0; i < items.length; i++) {
+-      values.push(this.after(values, generate, 0, items[i] as T, i));
+-    }
+-    return values;
+-  }
+-
+-  inMemberOrder(entries: Map<string, ir.ExprNode>, names: readonly string[]): ir.ExprNode[] {
+-    const keys = [...entries.keys()];
+-    if (keys.some((key, i) => names[i] !== key)) {
+-      const last = keys.findLastIndex((key) =>
+-        this.mayHaveSideEffects(entries.get(key) as ir.ExprNode),
+-      );
+-      for (const key of keys.slice(0, last + 1)) {
+-        entries.set(key, this.#capture(entries.get(key) as ir.ExprNode, key));
+-      }
+-    }
+-    return names.map((key) => entries.get(key) as ir.ExprNode);
+-  }
+-
+-  /**
+-   * An operand evaluated before a nested hoist, so that it means what it meant there (the rule
+-   * is in `docs/ir-generation.md`, "Evaluation order"). A value that can't change stays as it
+-   * is. A value that can be copied and isn't written is copied into a `let`. Anything else (a
+-   * place that is written, an atomic, a runtime-sized array, a pointer) is kept as a place, with
+-   * the indices in it captured.
+-   */
+-  #capture(value: ir.ExprNode, hint: string, written = false): ir.ExprNode {
+-    if (isFixed(value)) return value;
+-    if (!written && typing.isConstructible(value[1])) return this.hoist(value, hint);
+-    const [kind, type, of, at] = value as unknown as [
+-      number,
+-      ir.TypeNode,
+-      ir.ExprNode,
+-      ir.ExprNode,
+-    ];
+-    switch (kind) {
+-      case ir.indexKind:
+-        return [
+-          kind,
+-          type,
+-          this.#capture(of, hint, true),
+-          this.#capture(at, hint),
+-        ] as unknown as ir.ExprNode;
+-      case ir.memberKind:
+-      case ir.swizzleKind:
+-        return [kind, type, this.#capture(of, hint, true), at] as unknown as ir.ExprNode;
+-      case ir.unaryKind:
+-        // `&` or `*`, the only operators that give a place or a pointer
+-        return [kind, type, of, this.#capture(at, hint, true)] as unknown as ir.ExprNode;
+-    }
+-    return value;
+-  }
+-
+-  /**
+-   * Declares `let <nameHint> = init;` right before the statement being generated, and returns
+-   * the declaration (which is also its reference). Used where WGSL would evaluate operands in a
+-   * different order than JavaScript (decision 11). Throws where the expression is not evaluated
+-   * exactly once right before the statement: a loop condition, a branch of `&&`, `||` or `?:`.
+-   */
+-  hoist(init: ir.ExprNode, nameHint: string): ir.LetDecl {
+-    const out = this.#out;
+-    if (!out) {
+-      throw new WgslTypeError(
+-        'Arguments with side effects in an order WGSL evaluates differently can only be used in a statement, not in a loop condition, update, address expression or a conditional branch of an expression. Assign them to variables first.',
+-      );
+-    }
+-    const decl: ir.LetDecl = [ir.letKind, typing.concretize(init[1]), nameHint, init];
+-    out.push(decl);
+-    return decl;
+-  }
+-
+-  /** Runs `callback` where an expression may be skipped or repeated, so nothing can be hoisted */
+-  withoutHoisting<T>(callback: () => T): T {
+-    return this.withDestination(undefined, callback);
+-  }
+-
+-  withDestination<T>(out: ir.StmtNode[] | undefined, callback: () => T): T {
+-    const prev = this.#out;
+-    this.#out = out;
+-    try {
+-      return callback();
+-    } finally {
+-      this.#out = prev;
+-    }
+-  }
+-
+-  /** Appends the nodes of one statement to `out`. A JavaScript statement can become several. */
+   statement(node: tinyest.Statement, out: ir.StmtNode[]): void {
+-    this.withDestination(out, () => this.#statement(node, out));
+-  }
+-
+-  /** A statement of a `for` header, whose temporaries go to `hoisted` (none when undefined) */
+-  header(node: tinyest.Statement, out: ir.StmtNode[], hoisted?: ir.StmtNode[]): void {
+-    this.withDestination(hoisted, () => this.#statement(node, out));
+-  }
+-
+-  #statement(node: tinyest.Statement, out: ir.StmtNode[]): void {
+     if (typeof node === 'string' || typeof node === 'boolean') {
+       stmt.expressionStatement(this, node, out);
+       return;
+@@ -382,14 +191,12 @@ export class Generator {
+    */
+   loopBody(body: tinyest.Statement): ir.BlockNode {
+     const scope = stmt.fnScope(this);
+-    const { unrolling, switchDepth } = scope;
+-    scope.switchDepth = 0;
++    const { unrolling } = scope;
+     scope.unrolling = 0;
+     try {
+       return this.block(stmt.asBlock(body));
+     } finally {
+       scope.unrolling = unrolling;
+-      scope.switchDepth = switchDepth;
+     }
+   }
+ 
+@@ -411,15 +218,6 @@ export class Generator {
+   blockInScope(statements: readonly tinyest.Statement[]): ir.BlockNode {
+     const out = stmt.statementsOf(this, statements);
+     const last = out[out.length - 1];
+-    const scope = this.ctx.fn;
+-    if (
+-      scope &&
+-      scope.returnType === undefined &&
+-      scope.returnTypes.some((t) => t !== ir.voidType) &&
+-      (last === undefined || !stmt.endsControlFlow(last))
+-    ) {
+-      scope.returnTypes.push(ir.voidType);
+-    }
+     if (typeof last === 'object' && last[0] === ir.returnKind && last[1] === undefined) {
+       out.pop();
+     }
+@@ -427,15 +225,6 @@ export class Generator {
+   }
+ }
+ 
+-/** A value no statement can change: a literal, a `let`, `const`, parameter or override */
+-function isFixed(node: ir.ExprNode): boolean {
+-  const kind = node[0];
+-  return (
+-    kind === ir.literalKind ||
+-    (ir.isValueDecl(node) && kind !== ir.varKind && kind !== ir.globalVarKind)
+-  );
+-}
+-
+ function isTypeNode(value: Value | ir.TypeNode): value is ir.TypeNode {
+   return !isBox(value as Value) && ir.isType(value as ir.IRNode);
+ }
+diff --git a/packages/typegpu/src/tgsl/gen/hooks.ts b/packages/typegpu/src/tgsl/gen/hooks.ts
+index 55a292422..f01a0771c 100644
+--- a/packages/typegpu/src/tgsl/gen/hooks.ts
++++ b/packages/typegpu/src/tgsl/gen/hooks.ts
+@@ -21,9 +21,3 @@ export const $forOfCall = Symbol(`typegpu:${version}:$forOfCall`);
+  * call is rejected with it.
+  */
+ export const $notInShader = Symbol(`typegpu:${version}:$notInShader`);
+-
+-/**
+- * A function whose call needs the local its first argument reads to stay in memory (`d.ref(x)`,
+- * `tgpu.unroll(x)`): the local is marked as written.
+- */
+-export const $writesArgument = Symbol(`typegpu:${version}:$writesArgument`);
+diff --git a/packages/typegpu/src/tgsl/gen/ref.ts b/packages/typegpu/src/tgsl/gen/ref.ts
+index 2a608f634..a02161d61 100644
+--- a/packages/typegpu/src/tgsl/gen/ref.ts
++++ b/packages/typegpu/src/tgsl/gen/ref.ts
+@@ -60,8 +60,7 @@ export const refCall: GPUCallable[typeof $gpuCallable] = (ctx, [arg]) => {
+     return value;
+   }
+ 
+-  const constant = copied ? undefined : constantRoot(value);
+-  if (constant === 'global' || (constant === 'local' && !typing.isScalar(type))) {
++  if (origin === 'constant-immutable-def' || origin === 'runtime-immutable-def') {
+     throw new WgslTypeError(
+       `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a constant.
+ -----
+@@ -71,7 +70,7 @@ export const refCall: GPUCallable[typeof $gpuCallable] = (ctx, [arg]) => {
+   }
+ 
+   const ptrType = pointerTypeFromOrigin(origin, type);
+-  if (typing.isScalar(type) && (constant === 'local' || (ptrType && isReference(value)))) {
++  if (typing.isScalar(type) && ptrType) {
+     throw new WgslTypeError(
+       `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a scalar value.
+ -----
+@@ -80,7 +79,7 @@ export const refCall: GPUCallable[typeof $gpuCallable] = (ctx, [arg]) => {
+     );
+   }
+ 
+-  if (ptrType && isReference(value)) {
++  if (ptrType) {
+     return [ir.unaryKind, ptrType, '&', value];
+   }
+ 
+@@ -92,40 +91,6 @@ export const refCall: GPUCallable[typeof $gpuCallable] = (ctx, [arg]) => {
+   ).boxed;
+ };
+ 
+-/** Whether `node` names memory: a variable, a parameter, or a part of one */
+-function isReference(node: ir.ExprNode): boolean {
+-  switch (node[0]) {
+-    case ir.memberKind:
+-    case ir.indexKind:
+-      return isReference(node[2]);
+-    case ir.swizzleKind:
+-      return node[3].length === 1 && isReference(node[2]);
+-    case ir.unaryKind:
+-      return node[2] === '*';
+-    default:
+-      return ir.isValueDecl(node);
+-  }
+-}
+-
+-/** Whether `node` names a constant (`const`, a module-scope constant) or a part of one */
+-/** Whether `node` is (a part of) an immutable declaration, a global or a local one */
+-function constantRoot(node: ir.ExprNode): 'global' | 'local' | undefined {
+-  switch (node[0]) {
+-    case ir.memberKind:
+-    case ir.indexKind:
+-    case ir.swizzleKind:
+-      return constantRoot(node[2]);
+-    case ir.letKind:
+-    case ir.constKind:
+-      return 'local';
+-    case ir.globalConstKind:
+-    case ir.overrideKind:
+-      return 'global';
+-    default:
+-      return undefined;
+-  }
+-}
+-
+ /**
+  * `d.ref(value)` of a value that isn't an existing value in memory (e.g. `d.ref(42)`). It has to
+  * be stored in a variable before it can be used (`const life = d.ref(42)`), which is what a local
+diff --git a/packages/typegpu/src/tgsl/gen/statements.ts b/packages/typegpu/src/tgsl/gen/statements.ts
+index 5605f7d83..15394ad97 100644
+--- a/packages/typegpu/src/tgsl/gen/statements.ts
++++ b/packages/typegpu/src/tgsl/gen/statements.ts
+@@ -14,7 +14,6 @@ import { RawDeclaration } from '../../core/resolve/rawSource.ts';
+ import {
+   argumentType,
+   convertNode,
+-  defaultInitializer,
+   knownValue,
+ } from '../../core/function/callArguments.ts';
+ import {
+@@ -96,20 +95,7 @@ function assertWritable(scope: FnScope, target: Value, source: tinyest.AnyNode):
+     }
+     base = base[2];
+   }
+-  const root = rootOf(base);
+-  if (root[0] === ir.unaryKind && root[2] === '*') {
+-    const ptr = root[3][1];
+-    if (typing.isPtr(ptr) && typing.isWritablePtr(ptr)) {
+-      return target;
+-    }
+-    throw new WgslTypeError(
+-      `'${stringifyNode(source)}' is invalid, because the pointer is read-only.`,
+-    );
+-  }
+-  // An omitted parameter's literal default is a `const` that keeps the restrictions of an
+-  // argument (its recorded origin), so it is rejected with the same message as a passed one
+-  const origin =
+-    (root[0] === ir.constKind ? scope.recordedOrigin(root) : undefined) ?? originOf(scope, base);
++  const origin = originOf(scope, base);
+   if (!mutableOrigins.has(origin)) {
+     const reason =
+       base[0] === ir.literalKind
+@@ -174,29 +160,6 @@ function isConstExpr(node: ir.ExprNode): boolean {
+   }
+ }
+ 
+-/** A `const` declaration or a part of one, read through constant indices */
+-/**
+- * Whether `node` reads a local `const`. v1 forgot that a local was a constant, so a `const`
+- * initialized from one became a `let`, and so does it here.
+- */
+-function refersToLocalConst(node: ir.Node): boolean {
+-  if (typeof node !== 'object' || node === null) {
+-    return false;
+-  }
+-  const kind = ir.kindOf(node as ir.IRNode);
+-  if (kind === ir.constKind) {
+-    return true;
+-  }
+-  if (ir.isLocalDecl(node as ir.IRNode) || ir.isType(node as ir.IRNode)) {
+-    return false;
+-  }
+-  let found = false;
+-  forEachChild(node as ir.IRNode, (child) => {
+-    found ||= refersToLocalConst(child);
+-  });
+-  return found;
+-}
+-
+ function isConstReference(node: ir.ExprNode): boolean {
+   const root = rootOf(node);
+   return (root[0] === ir.constKind || root[0] === ir.globalConstKind) && isConstExpr(node);
+@@ -327,8 +290,7 @@ function constLocal(
+     !(flags & OWNS_COPY) &&
+     ((node[0] === ir.rawExprKind && origin === 'constant') ||
+       isConstReference(node) ||
+-      (typing.isScalar(type) && isConstExpr(node))) &&
+-    !refersToLocalConst(node)
++      (typing.isScalar(type) && isConstExpr(node)))
+   ) {
+     decl = [ir.constKind, type, id, node];
+     declOrigin = 'constant';
+@@ -337,7 +299,7 @@ function constLocal(
+     decl = [ir.letKind, type, id, node];
+     declOrigin = origin;
+   } else if (typing.isScalar(type) || isValueOrigin(origin)) {
+-    decl = [ir.letKind, typing.concretize(type), id, defaultInitializer(g.ctx, node)];
++    decl = [ir.letKind, typing.concretize(type), id, node];
+   } else {
+     // A reference: the local is an implicit pointer to it, so writes go through to the original
+     const ptr = typing.addressOf(node);
+@@ -403,7 +365,7 @@ function letLocal(
+     ir.letKind,
+     typing.concretize(type),
+     id,
+-    defaultInitializer(g.ctx, node),
++    node,
+   ];
+   scope.setFlags(decl, flags);
+   scope.setOrigin(decl, 'local-def');
+@@ -445,60 +407,31 @@ export function assignment(
+   out: ir.StmtNode[],
+ ): void {
+   const scope = fnScope(g);
+-  let lhs = derefImplicit(g, assertWritable(scope, g.expression(node[1]), node));
++  const lhs = derefImplicit(g, assertWritable(scope, g.expression(node[1]), node));
+   const type = lhs[1];
+   // WGSL shifts unsigned values logically. Keep the compound assignment so the address is evaluated once.
+   const op = node[2] === '>>>=' && typing.componentOf(type) === ir.u32 ? '>>=' : node[2];
+   scope.markWritten(lhs);
+-  if (lhs[0] === ir.swizzleKind && lhs[3].length > 1) {
+-    const [, , base, lanes] = lhs;
+-    if (new Set(lanes).size !== lanes.length) {
+-      throw new WgslTypeError(`Cannot write a repeated swizzle component in '${lanes}'.`);
+-    }
+-    // Preserve the address even if the RHS changes an index used by the target.
+-    if (
+-      !ir.isValueDecl(base) &&
+-      !(base[0] === ir.unaryKind && base[2] === '*' && ir.isValueDecl(base[3]))
+-    ) {
+-      const ptr = g.hoist([ir.unaryKind, typing.addressOf(base), '&', base], 'target');
+-      lhs = [ir.swizzleKind, type, [ir.unaryKind, base[1], '*', ptr], lanes];
+-    }
+-  }
+   if (op === '=') {
+-    const read = () => g.expression(node[3]);
+     const referenceError = () =>
+       new WgslTypeError(
+         `'${stringifyNode(node)}' is invalid, because references cannot be assigned.\n-----\nTry '${stringifyNode(node[1])} = ${typeName(type)}(${stringifyNode(node[3])})' to copy the value instead.\n-----`,
+       );
+-    // JavaScript evaluates the target before the right side: its address is kept by `after`
+-    const target: Value[] = [lhs];
+     const [rhs, copied] = g.withExpectedType(type, () => {
+-      const value = g.after(target, read, 1);
+-      if (
+-        !isBox(value) &&
+-        typing.isPtr(value[1]) &&
+-        !typing.isPtr(type) &&
+-        !(scope.flags(value) & IMPLICIT_PTR)
+-      ) {
+-        // An explicit pointer (a `d.ref` parameter) is a reference too, not a value to convert
+-        throw referenceError();
+-      }
++      const value = g.expression(node[3]);
+       return [convert(g, value, type, node[3]), isCopy(value)] as const;
+     });
+     if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, rhs)) && !copied) {
+       throw referenceError();
+     }
+-    store(g, out, target[0] as ir.ExprNode, '=', rhs);
++    out.push([ir.assignKind, '=', lhs, rhs]);
+     return;
+   }
+   const binaryOp = op.slice(0, -1) as tinyest.BinaryOperator;
+   if (compoundOperators.has(binaryOp)) {
+-    // JavaScript reads the target before the right side. If the right side hoists, `after` keeps
+-    // the target's address and its old value, and the store is `target = old op rhs`.
+-    const operands: Value[] = [lhs, lhs];
+     // The right-hand side takes the type of the left-hand side when it can (a shift amount is
+     // unsigned), so the operator keeps the type of what it writes
+-    let rhs = g.after(operands, () => g.ctx.toNode(g.expression(node[3])), 1);
++    let rhs = g.ctx.toNode(g.expression(node[3]));
+     const shift = binaryOp === '<<' || binaryOp === '>>';
+     const target = shift
+       ? typing.isVector(type)
+@@ -508,63 +441,15 @@ export function assignment(
+     if (typing.conversion(argumentType(g.ctx, rhs), target, true) !== typing.NO_CONVERSION) {
+       rhs = convertNode(g.ctx, rhs, target);
+     }
+-    let signature: typing.Signature;
+-    try {
+-      signature = typing.binarySignature(binaryOp as typing.BinaryOperator, type, rhs[1]);
+-    } catch (err) {
+-      if (err instanceof typing.SignatureError) {
+-        throw new WgslTypeError(`Expression '${stringifyNode(node)}' is invalid: ${err.message}.`);
+-      }
+-      throw err;
+-    }
+-    if (typing.typesEqual(signature.returnType, type)) {
+-      const converted = convertNode(g.ctx, rhs, signature.argTypes[1] as ir.TypeNode);
+-      const [place, old] = operands as [ir.ExprNode, ir.ExprNode];
+-      if (old === lhs) {
+-        store(g, out, lhs, op as ir.AssignmentOperator, converted);
+-      } else {
+-        const value: ir.ExprNode = [
+-          ir.binaryKind,
+-          type,
+-          binaryOp as ir.BinaryOperator,
+-          old,
+-          converted,
+-        ];
+-        store(g, out, place, '=', value);
+-      }
++    if (typing.isNumericScalar(type) || typing.isVector(type) || typing.isMatrix(type)) {
++      const converted = rhs;
++      out.push([ir.assignKind, op as ir.AssignmentOperator, lhs, converted]);
+       return;
+     }
+   }
+   throw new WgslTypeError(`Unsupported assignment operator ${op}.`);
+ }
+ 
+-function store(
+-  g: Generator,
+-  out: ir.StmtNode[],
+-  lhs: ir.ExprNode,
+-  op: ir.AssignmentOperator,
+-  rhs: ir.ExprNode,
+-): void {
+-  if (lhs[0] !== ir.swizzleKind || lhs[3].length === 1) {
+-    out.push([ir.assignKind, op, lhs, rhs]);
+-    return;
+-  }
+-  // Snapshot before the first component store, including for overlapping permutations.
+-  const value = g.hoist(
+-    op === '=' ? rhs : [ir.binaryKind, lhs[1], op.slice(0, -1) as ir.BinaryOperator, lhs, rhs],
+-    'swizzle',
+-  );
+-  const component = typing.componentOf(lhs[1]) as ir.TypeNode;
+-  for (let i = 0; i < lhs[3].length; i++) {
+-    out.push([
+-      ir.assignKind,
+-      '=',
+-      [ir.swizzleKind, component, copyExpr(lhs[2]), lhs[3][i] as string],
+-      [ir.swizzleKind, component, value, 'xyzw'[i] as string],
+-    ]);
+-  }
+-}
+-
+ /** An assignment or update where a value is expected */
+ export function assignmentValue(
+   _g: Generator,
+@@ -584,22 +469,8 @@ export function update(
+ ): void {
+   const scope = fnScope(g);
+   const target = derefImplicit(g, assertWritable(scope, g.expression(node[2]), node));
+-  if (!typing.isNumericScalar(target[1])) {
+-    throw new WgslTypeError(
+-      `'${stringifyNode(node)}' is invalid, '${node[1]}' only applies to numeric scalars.`,
+-    );
+-  }
+   scope.markWritten(target);
+-  if (target[1] === ir.f32 || target[1] === ir.f16) {
+-    out.push([
+-      ir.assignKind,
+-      node[1] === '++' ? '+=' : '-=',
+-      target,
+-      [ir.literalKind, target[1], 1],
+-    ]);
+-  } else {
+-    out.push([ir.incDecKind, node[1], target]);
+-  }
++  out.push([ir.incDecKind, node[1], target]);
+ }
+ 
+ // ---------------------------------------------------------------------------------------------
+@@ -617,16 +488,6 @@ export function endsControlFlow(node: ir.StmtNode): boolean {
+   if (node[0] === ir.returnKind) {
+     return true;
+   }
+-  if (node[0] === ir.ifKind) {
+-    return node[3] !== undefined && endsControlFlow(node[2]) && endsControlFlow(node[3]);
+-  }
+-  if (node[0] === ir.switchKind) {
+-    return node[2].every((clause) => endsControlFlow(clause[3]) && !mayBreak(clause[3]));
+-  }
+-  if (node[0] === ir.blockKind) {
+-    const last = node[1][node[1].length - 1];
+-    return last !== undefined && endsControlFlow(last);
+-  }
+   return false;
+ }
+ 
+@@ -674,9 +535,6 @@ export function blockStatement(g: Generator, node: tinyest.Block, out: ir.StmtNo
+ 
+ export function returnStatement(g: Generator, node: tinyest.Return, out: ir.StmtNode[]): void {
+   const ret: ir.ReturnNode = [ir.returnKind, returnValue(g, node[1], out)];
+-  if (g.ctx.fn?.returnType === undefined) {
+-    g.ctx.fn?.returns.push(ret);
+-  }
+   out.push(ret);
+ }
+ 
+@@ -713,13 +571,12 @@ function headerStatement(
+   g: Generator,
+   node: tinyest.Statement | null,
+   what: string,
+-  hoisted?: ir.StmtNode[],
+ ): ir.StmtNode | undefined {
+   if (node === null) {
+     return undefined;
+   }
+   const out: ir.StmtNode[] = [];
+-  g.header(node, out, hoisted);
++  g.statement(node, out);
+   if (out.length > 1) {
+     throw new WgslTypeError(`The ${what} of a for loop must be a single statement`);
+   }
+@@ -731,12 +588,11 @@ export function forStatement(g: Generator, node: tinyest.For, out: ir.StmtNode[]
+   const [, initNode, conditionNode, updateNode, body] = node;
+   scope.pushBlock();
+   try {
+-    // The initializer runs once, before the loop: its temporaries go before the loop too
+-    const init = headerStatement(g, initNode, 'initializer', out);
++    const init = headerStatement(g, initNode, 'initializer');
+     const condition =
+       conditionNode === null
+         ? undefined
+-        : g.withoutHoisting(() => g.typedExpression(conditionNode, ir.bool));
++        : g.typedExpression(conditionNode, ir.bool);
+     const step = headerStatement(g, updateNode, 'update');
+     out.push([ir.forKind, init, condition, step, g.loopBody(body)]);
+   } finally {
+@@ -745,7 +601,7 @@ export function forStatement(g: Generator, node: tinyest.For, out: ir.StmtNode[]
+ }
+ 
+ export function whileStatement(g: Generator, node: tinyest.While, out: ir.StmtNode[]): void {
+-  const condition = g.withoutHoisting(() => g.typedExpression(node[1], ir.bool));
++  const condition = g.typedExpression(node[1], ir.bool);
+   out.push([ir.whileKind, condition, g.loopBody(node[2])]);
+ }
+ 
+@@ -758,7 +614,7 @@ export function continueStatement(g: Generator, _node: tinyest.Continue, out: ir
+ 
+ export function breakStatement(g: Generator, _node: tinyest.Break, out: ir.StmtNode[]): void {
+   const scope = fnScope(g);
+-  if (scope.unrolling > scope.switchDepth) {
++  if (scope.unrolling > 0) {
+     throw new WgslTypeError('Cannot unroll loop containing `break`');
+   }
+   out.push(ir.breakStmt);
+@@ -774,40 +630,6 @@ interface Clause {
+   readonly body: ir.StmtNode[];
+ }
+ 
+-/**
+- * Whether a `break` in `node` could leave an enclosing `switch`. Raw code may contain one.
+- */
+-function mayBreak(node: ir.Node): boolean {
+-  if (node === ir.breakStmt) {
+-    return true;
+-  }
+-  const kind = ir.kindOf(node as ir.IRNode);
+-  if (
+-    kind === ir.switchKind ||
+-    kind === ir.whileKind ||
+-    kind === ir.forKind ||
+-    kind === ir.loopKind
+-  ) {
+-    return false;
+-  }
+-  if (kind === ir.rawStmtKind || kind === ir.rawExprKind) {
+-    return true;
+-  }
+-  if (kind === ir.exprStmtKind) {
+-    return (node as ir.ExprStmtNode)[1][0] === ir.rawExprKind;
+-  }
+-  if (!ir.isStmt(node as ir.IRNode) || ir.isLocalDecl(node as ir.IRNode)) {
+-    return false;
+-  }
+-  let found = false;
+-  forEachChild(node as ir.IRNode, (child) => {
+-    if (!found && mayBreak(child)) {
+-      found = true;
+-    }
+-  });
+-  return found;
+-}
+-
+ /** `null` when the value has no shader representation, so a test can say which one failed. */
+ function toNodeOrNull(g: Generator, value: Value): ir.ExprNode | null {
+   try {
+@@ -827,19 +649,17 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
+   let constant = known !== undefined;
+   let matched = -1;
+   for (const [test] of cases) {
+-    const value = test === null ? undefined : g.withoutHoisting(() => g.expression(test));
++    const value = test === null ? undefined : g.expression(test);
+     testValues.push(value);
+     if (value === undefined) continue;
+     const selector = knownValue(value);
+     if (!selector) constant = false;
+-    if (constant && selector?.value === known?.value) {
++    if (matched < 0 && constant && selector?.value === known?.value) {
+       matched = testValues.length - 1;
+-      break;
+     }
+   }
+ 
+   let matchedCaseWasNotLast = false;
+-  let pruned = false;
+   let discriminant: ir.ExprNode;
+   let tests: (ir.ExprNode | null | undefined)[];
+   if (constant) {
+@@ -853,7 +673,6 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
+     }
+     // JavaScript falls through into the next case if this one doesn't end control flow
+     matchedCaseWasNotLast = consequent !== consequents[consequents.length - 1];
+-    pruned = true;
+     discriminant = [ir.literalKind, ir.u32, 0];
+     tests = [undefined];
+     consequents = [consequent];
+@@ -871,7 +690,6 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
+       `Cannot convert '${stringifyNode(discriminantNode)}' of type '${typeName(discriminantType)}' to any of the target types: [i32, u32]`,
+     );
+   }
+-  const seen = new Set<number>();
+   const selectors = tests.map((test, i) => {
+     if (test === undefined) {
+       return undefined;
+@@ -896,23 +714,15 @@ Test '${stringifyNode(cases[i]?.[0] as tinyest.Expression)}' is not constant, ma
+ This error may be caused by an implicit conversion.
+ ${stringifyNode(node)}`);
+     }
+-    const value = typing.constantInt(converted);
+-    if (value !== undefined) {
+-      if (seen.has(value)) throw new WgslTypeError(`Duplicate switch selector ${value}.`);
+-      seen.add(value);
+-    }
+     return converted;
+   });
+ 
+   const bodies = consequents.map((consequent) => {
+-    const previous = scope.switchDepth;
+-    scope.switchDepth = scope.unrolling;
+     scope.pushBlock();
+     try {
+       return statementsOf(g, consequent);
+     } finally {
+       scope.popBlock();
+-      scope.switchDepth = previous;
+     }
+   });
+ 
+@@ -947,13 +757,6 @@ ${stringifyNode(node)}`);
+     clauses.push({ isDefault: true, selectors: [], body: [] });
+   }
+ 
+-  // A pruned switch whose case can't break out of it is just a block
+-  const only = clauses.length === 1 ? clauses[0] : undefined;
+-  if (pruned && only !== undefined && only.selectors.length === 0 && !only.body.some(mayBreak)) {
+-    out.push([ir.blockKind, only.body]);
+-    return;
+-  }
+-
+   out.push([
+     ir.switchKind,
+     discriminant,
+diff --git a/packages/typegpu/src/tgsl/gen/typeName.ts b/packages/typegpu/src/tgsl/gen/typeName.ts
+index 3b30ee563..8f0e4d0ae 100644
+--- a/packages/typegpu/src/tgsl/gen/typeName.ts
++++ b/packages/typegpu/src/tgsl/gen/typeName.ts
+@@ -1,65 +1,9 @@
+ import * as ir from '../../wgsir/index.ts';
+-import { simple, textures } from '../../wgsir/typeNames.ts';
++import { describeType } from './describe.ts';
+ 
+-const scalarNames = ['abstractInt', 'abstractFloat', 'f32', 'i32', 'u32', 'f16', 'bool', 'void'];
+-const vectorSuffixes: Partial<Record<number, string>> = {
+-  [ir.f32]: 'f',
+-  [ir.f16]: 'h',
+-  [ir.i32]: 'i',
+-  [ir.u32]: 'u',
+-};
+-
+-/**
+- * A type spelled for error messages. Unlike a printer it needs no flattening state: structs
+- * spell their name hint, and types WGSL can't spell (abstract ones) still get a readable name.
+- */
+ export function typeName(t: ir.TypeNode): string {
+-  if (typeof t === 'number') {
+-    if (t >= ir.abstractInt && t <= ir.voidType) {
+-      return scalarNames[t - ir.abstractInt] as string;
+-    }
+-    if (t === ir.unknownType) return 'unknown';
+-    return Object.keys(simple).find((name) => simple[name] === t) ?? `type #${t}`;
+-  }
+-  const kind = t[0];
+-  if (kind >= ir.vec2Kind && kind <= ir.vec4Kind) {
+-    const component = t[1] as ir.TypeNode;
+-    const suffix = vectorSuffixes[component as number];
+-    const n = kind - ir.vec2Kind + 2;
+-    return suffix ? `vec${n}${suffix}` : `vec${n}<${typeName(component)}>`;
+-  }
+-  if (kind >= ir.mat2x2Kind && kind <= ir.mat4x4Kind) {
+-    const component = t[1] as ir.TypeNode;
+-    const index = kind - ir.mat2x2Kind;
+-    const size = `${Math.floor(index / 3) + 2}x${(index % 3) + 2}`;
+-    const suffix = vectorSuffixes[component as number];
+-    return suffix ? `mat${size}${suffix}` : `mat${size}<${typeName(component)}>`;
+-  }
+-  switch (kind) {
+-    case ir.structKind:
+-      return t[1] ?? '<unnamed struct>';
+-    case ir.arrayKind:
+-      return t[2] === 0
+-        ? `array<${typeName(t[1])}>`
+-        : `array<${typeName(t[1])}, ${typeof t[2] === 'number' ? t[2] : '...'}>`;
+-    case ir.bufferKind:
+-      return t[1] === 0 ? 'buffer' : `buffer<${typeof t[1] === 'number' ? t[1] : '...'}>`;
+-    case ir.atomicKind:
+-      return `atomic<${typeName(t[1] as ir.TypeNode)}>`;
+-    case ir.ptrKind:
+-      return t[1] === 'storage'
+-        ? `ptr<storage, ${typeName(t[2])}, ${t[3]}>`
+-        : `ptr<${t[1]}, ${typeName(t[2])}>`;
+-    case ir.externalNameKind:
+-      return t[1];
+-    case ir.intrinsicTypeKind:
+-      return typeName(t[1]);
+-  }
+-  const texture = Object.keys(textures).find((name) => textures[name] === kind);
+-  if (texture) {
+-    return kind >= ir.textureStorage1dKind
+-      ? `${texture}<${t[1]}, ${t[2]}>`
+-      : `${texture}<${typeName(t[1] as ir.TypeNode)}>`;
+-  }
+-  return `type #${kind}`;
++  if (t === ir.abstractInt) return 'abstractInt';
++  if (t === ir.abstractFloat) return 'abstractFloat';
++  if (t === ir.unknownType) return 'unknown';
++  return describeType(t);
+ }
+diff --git a/packages/typegpu/src/tgsl/gen/unroll.ts b/packages/typegpu/src/tgsl/gen/unroll.ts
+index 2f25f6dff..59d6b3914 100644
+--- a/packages/typegpu/src/tgsl/gen/unroll.ts
++++ b/packages/typegpu/src/tgsl/gen/unroll.ts
+@@ -14,10 +14,8 @@ import { isBox, type Value } from './value.ts';
+ import {
+   type ForOfCallHook,
+   iterableKindError,
+-  iterated,
+   literal,
+   sideEffectsError,
+-  stableIterable,
+ } from '../forOfUtils.ts';
+ 
+ // Work package `gen-stmt`: `for (const x of tgpu.unroll(iterable))`, the body once per element.
+@@ -30,29 +28,12 @@ export const unrollCall: ForOfCallHook = (g, scope, node, name, body, out) => {
+   if (node[2].length !== 1 || typeof arg !== 'object' || arg[0] !== NODE.arrayExpr) {
+     return false;
+   }
+-  const items = g.withoutHoisting(() => arg[1].map((item) => g.expression(item)));
++  const items = arg[1].map((item) => g.expression(item));
+   checkElements(g, items, node);
+-  const values = items.map((item) => snapshotScalar(g, item, name));
+-  unrolledOver(g, scope, name, values, body, out);
++  unrolledOver(g, scope, name, items, body, out);
+   return true;
+ };
+ 
+-/** Literal elements are evaluated at construction, named elements at iteration entry. */
+-function snapshotScalar(g: Generator, value: Value, name: string): Value {
+-  if (isBox(value) && !isCopy(value)) return value;
+-  const node = g.ctx.toNode(value);
+-  if (
+-    !typing.isScalar(node[1]) ||
+-    node[0] === ir.literalKind ||
+-    node[0] === ir.constKind ||
+-    node[0] === ir.globalConstKind ||
+-    node[0] === ir.paramKind ||
+-    (node[0] === ir.letKind && originOf(g.ctx.fn, node) === 'runtime')
+-  )
+-    return value;
+-  return g.hoist(node, name);
+-}
+-
+ /** Element `i` of an array (`a[i]`) or a vector (`v[i]`, or `v.x` for a known `i`) */
+ function elementOf(target: ir.ExprNode, index: ir.ExprNode): ir.ExprNode {
+   const type = target[1];
+@@ -81,15 +62,16 @@ function unrolledElements(g: Generator, iterable: Value, source: tinyest.Express
+       return Array.from(value as ArrayLike<number>, (v) => g.ctx.valueOf(v));
+     }
+   }
+-  const node = iterated(g, iterable);
++  if (isCopy(iterable)) throw new WgslTypeError('Store the copy before iterating it.');
++  const node = g.ctx.toNode(iterable);
+   if (g.mayHaveSideEffects(node)) {
+     throw new Error(sideEffectsError);
+   }
+-  const target = stableIterable(g, typing.isPtr(node[1]) ? deref(node) : node);
++  const target = typing.isPtr(node[1]) ? deref(node) : node;
+   const type = target[1];
+   let elements: ir.ExprNode[];
+   if (node[0] === ir.constructKind && node[2].length > 0 && typing.isArray(type)) {
+-    elements = node[2].map((element) => snapshotScalar(g, element, 'element') as ir.ExprNode);
++    elements = [...node[2]];
+   } else {
+     let count: number;
+     if (typing.isArray(type) && typeof type[2] === 'number' && type[2] > 0) {
+@@ -165,7 +147,7 @@ function unrolledOver(
+     scope.unrolling++;
+     let iteration: ir.StmtNode[];
+     try {
+-      scope.define(name, snapshotScalar(g, element, name));
++      scope.define(name, element);
+       iteration = statementsOf(g, statements);
+     } finally {
+       scope.unrolling--;
+diff --git a/packages/typegpu/src/tgsl/gen/value.ts b/packages/typegpu/src/tgsl/gen/value.ts
+index add8f1f63..ad79279b5 100644
+--- a/packages/typegpu/src/tgsl/gen/value.ts
++++ b/packages/typegpu/src/tgsl/gen/value.ts
+@@ -1,22 +1,4 @@
+ import * as ir from '../../wgsir/index.ts';
+-import { WgslTypeError } from '../../errors.ts';
+-import { typeName } from './typeName.ts';
+-
+-// Check before rounding or integer conversion can hide a non-finite result.
+-// The printed double must itself fit the destination, even if it rounds down.
+-export function checkNumber(value: number, type: ir.TypeNode): void {
+-  if (!Number.isFinite(value)) {
+-    throw new WgslTypeError(
+-      `Value '${value}' (${typeName(type)}) cannot be resolved due to WGSL's Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). This value might be a result of a comptime-evaluated operation.`,
+-    );
+-  }
+-  if (
+-    Math.abs(value) > (type === ir.f16 ? 65504 : type === ir.f32 ? 3.4028234663852886e38 : Infinity)
+-  ) {
+-    throw new WgslTypeError(`${value} is out of range for ${typeName(type)}`);
+-  }
+-}
+-
+ /**
+  * A JavaScript value that is not shader code, held while a shader is generated: a captured
+  * object, a schema, a function, a slot, a resource, a vector or struct instance known at
+diff --git a/packages/typegpu/src/tgsl/generationHelpers.ts b/packages/typegpu/src/tgsl/generationHelpers.ts
+index 2419e8ec7..fd27d418f 100644
+--- a/packages/typegpu/src/tgsl/generationHelpers.ts
++++ b/packages/typegpu/src/tgsl/generationHelpers.ts
+@@ -6,7 +6,7 @@ import * as ir from '../wgsir/index.ts';
+  */
+ export function numberLiteral(value: number): ir.LiteralNode {
+   if (Number.isInteger(value) && value < 2 ** 63 && value >= -(2 ** 63)) {
+-    return [ir.literalKind, ir.abstractInt, Number.isSafeInteger(value) ? value : BigInt(value)];
++    return [ir.literalKind, ir.abstractInt, value];
+   }
+   return [ir.literalKind, ir.abstractFloat, value];
+ }
+diff --git a/packages/typegpu/src/tgsl/stdLowering.ts b/packages/typegpu/src/tgsl/stdLowering.ts
+index 62a1e6409..24c9a0b43 100644
+--- a/packages/typegpu/src/tgsl/stdLowering.ts
++++ b/packages/typegpu/src/tgsl/stdLowering.ts
+@@ -29,40 +29,12 @@ export function bitShift(op: '<<' | '>>'): Lowering {
+   };
+ }
+ 
+-// A lowering that repeats, drops or reorders arguments must still run their effects once,
+-// in source order. A helper keeps that evaluation inside the original conditional or loop.
+-function expand(
+-  args: readonly Expr[],
+-  hint: string,
+-  build: (values: readonly Expr[]) => Expr,
+-): Expr {
+-  const params = args.map(
+-    (value): ir.ParamDecl => [ir.paramKind, typing.concretize(value[1]), 'value', []],
+-  );
+-  const result = build(params);
+-  const fn: ir.FnDecl = [
+-    ir.fnKind,
+-    result[1],
+-    hint,
+-    params,
+-    [ir.blockKind, [[ir.returnKind, result]]],
+-    [],
+-    [],
+-  ];
+-  return [ir.callKind, result[1], fn, args];
+-}
+-
+ /*#__NO_SIDE_EFFECTS__*/
+ export function transformMatrix(transform: GPUCallable): Lowering {
+   return (ctx, args, type) => {
+-    const build = (values: readonly Expr[]): Expr => {
+-      const [matrix, arg] = values as readonly [Expr, Expr];
+-      const transformNode = ctx.toNode(transform[$gpuCallable](ctx, [arg]));
+-      return [ir.binaryKind, type, '*', transformNode, matrix];
+-    };
+-    return args.some((arg) => ctx.gen.mayHaveSideEffects(arg))
+-      ? expand(args, 'transform', build)
+-      : build(args);
++    const [matrix, arg] = args as readonly [Expr, Expr];
++    const transformNode = ctx.toNode(transform[$gpuCallable](ctx, [arg]));
++    return [ir.binaryKind, type, '*', transformNode, matrix];
+   };
+ }
+ 
+@@ -116,11 +88,6 @@ export const lowerArrayLength: Lowering = (ctx, args, type) => {
+   const arg = args[0] as Expr;
+   const array = typing.derefType(arg[1]) as ir.ArrayTypeNode;
+   const count = array[2];
+-  if (count !== 0 && ctx.gen.mayHaveSideEffects(arg)) {
+-    return expand(args, 'lengthOf', () =>
+-      typeof count === 'number' ? [ir.literalKind, ir.i32, count] : count,
+-    );
+-  }
+   if (typeof count !== 'number') return count;
+   if (count > 0) return [ir.literalKind, ir.abstractInt, count];
+   return [ir.builtinCallKind, type, 'arrayLength', [pointerArgument(arg)]];
+@@ -182,16 +149,11 @@ export const lowerIsCloseTo: Lowering = (_ctx, args) => {
+ };
+ 
+ function transform4(build: (value: Expr) => (Expr | number)[]): Lowering {
+-  return (ctx, args, type) => {
+-    const construct = (values: readonly Expr[]): Expr => {
+-      const elements = build(values[0] as Expr).map(
+-        (e): Expr => (typeof e === 'number' ? [ir.literalKind, ir.abstractInt, e] : e),
+-      );
+-      return [ir.constructKind, type, elements];
+-    };
+-    return ctx.gen.mayHaveSideEffects(args[0] as Expr)
+-      ? expand(args, 'transform', construct)
+-      : construct(args);
++  return (_ctx, args, type) => {
++    const elements = build(args[0] as Expr).map(
++      (e): Expr => (typeof e === 'number' ? [ir.literalKind, ir.abstractInt, e] : e),
++    );
++    return [ir.constructKind, type, elements];
+   };
+ }
+ 
+diff --git a/packages/typegpu/src/wgsir/typing.ts b/packages/typegpu/src/wgsir/typing.ts
+index 7d98dd6ef..df74c6012 100644
+--- a/packages/typegpu/src/wgsir/typing.ts
++++ b/packages/typegpu/src/wgsir/typing.ts
+@@ -92,10 +92,9 @@ export function isIntegerScalar(t: TypeNode): boolean {
+   return t === i32 || t === u32 || t === abstractInt;
+ }
+ 
+-/** An abstract scalar, or a vector or matrix of one. */
++/** The two abstract scalar types. */
+ export function isAbstract(t: TypeNode): boolean {
+-  const c = componentOf(t);
+-  return c === abstractInt || c === abstractFloat;
++  return t === abstractInt || t === abstractFloat;
+ }
+ 
+ /** `vecN<T>`, concrete or abstract. */
+@@ -224,92 +223,11 @@ function latestStage(args: readonly ExprNode[], stage: number): number {
+   return stage;
+ }
+ 
+-/**
+- * The value of an integer count or attribute slot when it's known at shader creation: a number,
+- * or an integer const-expression made of literals, `const` declarations, integer conversions and
+- * unary and binary integer operators, abs, min, max and clamp. `undefined` otherwise
+- * (overrides, runtime values and unsupported const-expressions).
+- */
++/** Only literal array counts and selectors are known here. */
+ export function constantInt(value: number | ExprNode): number | undefined {
+-  return typeof value === 'number' ? value : evaluateInt(value, 0);
+-}
+-
+-function inRange(value: number | undefined, type: TypeNode): number | undefined {
+-  if (value === undefined || !Number.isSafeInteger(value)) return undefined;
+-  if (type === i32 && (value | 0) !== value) return undefined;
+-  if (type === u32 && value >>> 0 !== value) return undefined;
+-  return value;
+-}
+-
+-function evaluateInt(e: ExprNode, depth: number): number | undefined {
+-  const type = e[1];
+-  // A const can't refer to itself in valid IR, the depth only guards against invalid input
+-  if (depth > 256 || !isIntegerScalar(type)) {
+-    return undefined;
+-  }
+-  switch (e[0]) {
+-    case literalKind:
+-      return typeof e[2] === 'number' ? e[2] : undefined;
+-    case constKind:
+-    case globalConstKind:
+-      return evaluateInt(e[3], depth + 1);
+-    case constructKind: {
+-      const arg = e[2][0];
+-      if (e[2].length !== 1 || arg === undefined) return undefined;
+-      return inRange(evaluateInt(arg, depth + 1), type);
+-    }
+-    case builtinCallKind: {
+-      const [a, b, c] = e[3].map((arg) => evaluateInt(arg, depth + 1));
+-      if (a === undefined) return undefined;
+-      if (e[2] === 'abs') return inRange(Math.abs(a), type);
+-      if (b === undefined) return undefined;
+-      if (e[2] === 'min') return Math.min(a, b);
+-      if (e[2] === 'max') return Math.max(a, b);
+-      if (e[2] === 'clamp' && c !== undefined && b <= c) return Math.min(Math.max(a, b), c);
+-      return undefined;
+-    }
+-    case unaryKind: {
+-      const value = evaluateInt(e[3], depth + 1);
+-      if (value === undefined) return undefined;
+-      if (e[2] === '-') return inRange(-value, type);
+-      if (e[2] === '~') return type === u32 ? ~value >>> 0 : inRange(-value - 1, type);
+-      return undefined;
+-    }
+-    case binaryKind: {
+-      const a = evaluateInt(e[3], depth + 1);
+-      const b = evaluateInt(e[4], depth + 1);
+-      if (a === undefined || b === undefined) return undefined;
+-      return inRange(binaryInt(e[2], a, b), type);
+-    }
+-  }
+-  return undefined;
+-}
+-
+-// A zero divisor gives NaN or Infinity. Both fail the common range check.
+-function binaryInt(op: string, a: number, b: number): number | undefined {
+-  switch (op) {
+-    case '+':
+-      return a + b;
+-    case '-':
+-      return a - b;
+-    case '*':
+-      return a * b;
+-    case '/':
+-      return Math.trunc(a / b);
+-    case '%':
+-      return a % b;
+-    case '<<':
+-      return a * 2 ** b;
+-    case '>>':
+-      return Math.floor(a / 2 ** b);
+-    case '&':
+-      return Number(BigInt(a) & BigInt(b));
+-    case '|':
+-      return Number(BigInt(a) | BigInt(b));
+-    case '^':
+-      return Number(BigInt(a) ^ BigInt(b));
+-  }
+-  return undefined;
++  if (typeof value === 'number') return value;
++  return value[0] === literalKind && typeof value[2] === 'number' && isIntegerScalar(value[1])
++    ? value[2] : undefined;
+ }
+ 
+ // #endregion
+@@ -407,7 +325,6 @@ export function castTarget(dest: TypeNode): TypeNode {
+   return dest === abstractFloat ? f32 : dest;
+ }
+ 
+-const ABSTRACT_SUFFIX = 'abstract';
+ 
+ // Packed scalar conversions in node order, source row and destination column.
+ // Zero marks an absent edge (identity is handled before lookup). The two
+@@ -448,21 +365,12 @@ function rankConversion(src: TypeNode, dest: TypeNode, allowImplicit: boolean):
+       return packed && (allowImplicit || actionOf(packed) !== ACTION_CAST) ? packed : NO_CONVERSION;
+     }
+     if (src[0] !== dest[0]) return NO_CONVERSION;
+-    if (isArray(src) && isArray(dest)) {
+-      if (!countsEqual(src[2], dest[2])) return NO_CONVERSION;
+-      if (src[1] === dest[1]) return 0;
+-    } else if (!isComposite(src)) {
+-      if (typesEqual(src, dest)) return 0;
+-      if (src[0] === intrinsicTypeKind) {
+-        // frexp and modf results convert with the rank of their float component.
+-        const from = structOf(src)?.[1];
+-        const to = structOf(dest)?.[1];
+-        if (from?.endsWith(ABSTRACT_SUFFIX)) {
+-          const prefix = from.slice(0, -ABSTRACT_SUFFIX.length);
+-          if (to === `${prefix}f32`) return pack(1, ACTION_NONE);
+-          if (to === `${prefix}f16`) return pack(2, ACTION_NONE);
+-        }
++    if (!isComposite(src)) {
++      if (isPtr(src) && typeof src[2] === 'object' && src[2][0] === bufferKind) {
++        return typesEqual(src, dest) ? 0 : NO_CONVERSION;
+       }
++      if (src[0] !== structKind && src[0] !== intrinsicTypeKind) return 0;
++      if (typesEqual(src, dest)) return 0;
+       return NO_CONVERSION;
+     }
+     src = src[1];
+@@ -625,43 +533,10 @@ function invalid(message: string): never {
+   throw new SignatureError(message);
+ }
+ 
+-const concreteResults = /* @__PURE__ */ new Map<string, IntrinsicTypeNode>();
+-
+-/**
+- * The concrete type an abstract value takes when nothing else decides (WGSL's concretization):
+- * abstractInt becomes i32, abstractFloat f32, also inside vectors, matrices, arrays and the
+- * abstract result structs of `frexp` and `modf` (`__frexp_result_abstract` becomes
+- * `__frexp_result_f32`, the same node every time).
+- */
+ export function concretize(t: TypeNode): TypeNode {
+   if (typeof t === 'number') {
+     return t === abstractFloat ? f32 : t === abstractInt ? i32 : t;
+   }
+-  if (isComposite(t)) {
+-    const c = t[1];
+-    return c === abstractInt || c === abstractFloat
+-      ? withComponent(t, c === abstractInt ? i32 : f32)
+-      : t;
+-  }
+-  if (t[0] === arrayKind) {
+-    const element = concretize(t[1]);
+-    return element === t[1] ? t : [arrayKind, element, t[2]];
+-  }
+-  if (t[0] === intrinsicTypeKind) {
+-    const inner = t[1];
+-    const name = isStruct(inner) ? inner[1] : undefined;
+-    if (name === undefined || !name.endsWith(ABSTRACT_SUFFIX)) return t;
+-    const concreteName = `${name.slice(0, -ABSTRACT_SUFFIX.length)}f32`;
+-    let result = concreteResults.get(concreteName);
+-    if (result === undefined) {
+-      const members = (inner as StructTypeNode)[2].map(
+-        ([member, type, attributes]): StructMemberNode => [member, concretize(type), attributes],
+-      );
+-      result = [intrinsicTypeKind, [structKind, concreteName, members]];
+-      concreteResults.set(concreteName, result);
+-    }
+-    return result;
+-  }
+   return t;
+ }
+ 
+@@ -773,9 +648,6 @@ export function binarySignature(
+     const c = isVector(l) ? l[1] : l;
+     if (!isIntegerScalar(c)) invalid('expected an integer');
+     const amount = isVector(l) ? vecOf(componentCount(l), u32) : u32;
+-    if (autoConversion(rhs, amount) === NO_CONVERSION) {
+-      invalid('expected an unsigned shift amount of the same shape');
+-    }
+     return binary(l, amount);
+   }
+ 
+@@ -783,66 +655,22 @@ export function binarySignature(
+   const right = isComposite(rhs);
+   const shape = left ? lhs : right ? rhs : undefined;
+   const c = commonScalar(componentOf(lhs), componentOf(rhs));
+-  const matrix = isMatrix(lhs) || isMatrix(rhs);
+-  const arithmetic = op === '+' || op === '-' || op === '*' || op === '/' || op === '%';
+-
+-  if (matrix) {
+-    if (op === '*') {
+-      if (left && right) return product(lhs, rhs, c);
+-      if (c === undefined || !isFloatScalar(c)) {
+-        invalid('a matrix only scales by a float of its component type');
+-      }
+-    } else if (op !== '+' && op !== '-') {
+-      invalid(`${op} cannot be applied to a matrix`);
+-    } else if (!left || !right || lhs[0] !== rhs[0]) {
+-      invalid('a matrix only adds to a matrix of the same dimensions');
+-    }
+-  }
+-  if (c === undefined || (left && right && lhs[0] !== rhs[0]) || (left !== right && !arithmetic)) {
+-    invalid('operands must have the same type');
+-  }
+-  const t = shape ? withComponent(shape, c) : c;
+-  if (arithmetic) {
+-    if (c === bool) invalid('expected numbers');
+-    return binary(left ? t : c, right ? t : c, t);
+-  }
+-  if (op === '&' || op === '|' || op === '^') {
+-    if (!isIntegerScalar(c) && (c !== bool || op === '^')) {
+-      invalid(op === '^' ? 'expected integers' : 'expected integers or booleans');
+-    }
+-    return binary(t, t);
++  if (op === '*' && left && right && isMatrix(lhs) !== isMatrix(rhs)) {
++    return binary(lhs, rhs, isVector(lhs) ? lhs : rhs);
+   }
+-  if (c === bool && op !== '==' && op !== '!=') {
+-    invalid('booleans can only be compared for equality');
+-  }
+-  return binary(t, t, shape ? withComponent(shape, bool) : bool);
++  if (left && right && lhs[0] !== rhs[0]) invalid('operands must have the same type');
++  const component = c ?? componentOf(lhs);
++  const t = shape && component !== undefined ? withComponent(shape, component) : lhs;
++  const result = op === '==' || op === '!=' || op === '<' || op === '>' || op === '<=' || op === '>='
++    ? shape ? withComponent(shape, bool) : bool
++    : t;
++  return binary(left ? t : component ?? lhs, right ? t : component ?? rhs, result);
+ }
+ 
+ function binary(lhs: TypeNode, rhs: TypeNode, returnType = lhs): Signature {
+   return { argTypes: [lhs, rhs], returnType };
+ }
+ 
+-/** Vectors are a single row on the left and a single column on the right. */
+-function product(
+-  lhs: VectorTypeNode | MatrixTypeNode,
+-  rhs: VectorTypeNode | MatrixTypeNode,
+-  component: Component | undefined,
+-): Signature {
+-  if (component === undefined || !isFloatScalar(component)) {
+-    invalid('operands must have the same float component type');
+-  }
+-  const c = component as MatrixTypeNode[1];
+-  const columns = isMatrix(lhs) ? matrixColumns(lhs) : componentCount(lhs);
+-  const rows = isMatrix(rhs) ? matrixRows(rhs) : componentCount(rhs);
+-  if (columns !== rows) invalid('dimension mismatch');
+-  const result = isVector(lhs)
+-    ? vecOf(matrixColumns(rhs as MatrixTypeNode), c)
+-    : isVector(rhs)
+-      ? vecOf(matrixRows(lhs), c)
+-      : matOf(matrixColumns(rhs), matrixRows(lhs), c);
+-  return binary(withComponent(lhs, c), withComponent(rhs, c), result);
+-}
+-
+ /** The type WGSL infers for the arguments of a constructor without a template list. */
+ export function commonType(args: readonly TypeNode[]): TypeNode {
+   const match = findBest(args, args, false, 0);
+@@ -1025,11 +853,11 @@ function arithmetic(op: '+' | '*' | '/', lhs: TypeNode, rhs: TypeNode): Signatur
+ 
+   const scalar = left ? rhs : lhs;
+   const shape = (left ? lhs : rhs) as VectorTypeNode | MatrixTypeNode;
+-  const c = isAbstract(shape) ? bestConversion([scalar, shape[1]])?.targetType : shape[1];
++  const c = shape[1];
+   if (!c || !isScalar(c) || conversion(scalar, c, true) === NO_CONVERSION) {
+     invalid('scalar not convertible to the component type');
+   }
+-  const t = withComponent(shape, c);
++  const t = shape;
+   return binarySignature(op, left ? t : c, left ? c : t);
+ }
+ 
+@@ -1140,7 +968,6 @@ export function castConstructorSignature(target: TypeNode, args: readonly TypeNo
+ }
+ 
+ function scalarConstructor(target: TypeNode, args: readonly TypeNode[]): Signature {
+-  if (args.length > 1) invalid('a scalar takes at most one argument');
+   return { argTypes: args.slice(), returnType: target };
+ }
+ 
+@@ -1152,52 +979,11 @@ function scalarConstructor(target: TypeNode, args: readonly TypeNode[]): Signatu
+ export function schemaSignature(target: TypeNode, args: readonly TypeNode[]): Signature {
+   // callSchema rejects a non-scalar argument with the schema diagnostic.
+   if (isScalar(target)) return scalarConstructor(target, args);
+-  const shape = target as VectorTypeNode | MatrixTypeNode;
+-  const c = shape[1];
+-  if (args.some((arg) => isArray(arg) || isStruct(arg))) {
+-    // Let convertNode name the offending argument and its type in the diagnostic.
+-    return {
+-      argTypes: args.map((arg) => (isArray(arg) || isStruct(arg) ? c : arg)),
+-      returnType: target,
+-    };
+-  }
+-  const n = args.length;
+-  const first = args[0];
+-  if (!first) {
+-    return { argTypes: [], returnType: target };
+-  }
+-  if (n === 1 && typeof first === 'object' && first[0] === shape[0]) {
+-    // A same-shape conversion is itself the cast. Preserve its input type unless
+-    // WGSL would convert the component automatically.
+-    const converts = autoConversion(first, shape) !== NO_CONVERSION;
+-    return { argTypes: [converts ? shape : first], returnType: target };
+-  }
+-
+-  // Matrices take all columns or all scalars. Vectors mix scalars and shorter
+-  // vectors up to their width, or splat one scalar.
+-  const matrix = isMatrix(shape);
+-  const rows = matrix ? matrixRows(shape) : 0;
+-  let width = 0;
+-  const argTypes: TypeNode[] = [];
+-  for (const arg of args) {
+-    if (isScalar(arg)) {
+-      width++;
+-      argTypes.push(c);
+-    } else if (isVector(arg) && (!matrix || componentCount(arg) === rows)) {
+-      width += componentCount(arg);
+-      argTypes.push(vecOf(componentCount(arg), c));
+-    } else {
+-      invalid('no matching constructor overload');
+-    }
+-  }
+-  if (
+-    matrix
+-      ? width !== rows * matrixColumns(shape) || (n !== matrixColumns(shape) && n !== width)
+-      : width !== componentCount(shape) && !(n === 1 && width === 1)
+-  ) {
+-    invalid('no matching constructor overload');
+-  }
+-  return { argTypes, returnType: target };
++  const component = (target as VectorTypeNode | MatrixTypeNode)[1];
++  return {
++    argTypes: args.map(arg => isVector(arg) || (isMatrix(target) && isMatrix(arg)) ? arg : component),
++    returnType: target,
++  };
+ }
+ 
+ /**

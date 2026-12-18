@@ -1,0 +1,216 @@
+diff --git a/packages/typegpu/src/core/function/callArguments.ts b/packages/typegpu/src/core/function/callArguments.ts
+index 15aa29fff..8c71bd61b 100644
+--- a/packages/typegpu/src/core/function/callArguments.ts
++++ b/packages/typegpu/src/core/function/callArguments.ts
+@@ -52,7 +52,6 @@ export interface TypedCallee {
+  * known, and builds the call node with its result type. No call site supplies a result type or
+  * converts arguments on its own.
+  */
+-const unknownOperand: ir.ExprNode = [ir.literalKind, ir.unknownType as never, 0];
+ 
+ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonly Value[]): Value {
+   const { arity, lower, name = 'Function' } = callee;
+@@ -72,10 +71,7 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
+     ctx.fn?.effectfulBuiltins.add(lower);
+   }
+ 
+-  // A string has no shader representation. The signature names it as an unknown argument.
+-  const converted = args.map((arg) =>
+-    isBox(arg) && typeof arg.value === 'string' ? unknownOperand : ctx.toNode(arg),
+-  );
++  const converted = args.map((arg) => ctx.toNode(arg));
+   // Families are reached through the generator, so a call with its own signature doesn't carry them
+   const signature =
+     typeof callee.signature === 'string'
+@@ -83,8 +79,6 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
+       : callee.signature;
+   let { argTypes, returnType } =
+     typeof signature === 'function' ? signature(...operandTypes(ctx, converted)) : signature;
+-  const unknown = converted.indexOf(unknownOperand);
+-  if (unknown !== -1) ctx.toNode(args[unknown] as Value);
+ 
+   for (let i = 0; i < converted.length; ++i) {
+     const target = argTypes[i];
+diff --git a/packages/typegpu/src/core/function/signatureFamilies.ts b/packages/typegpu/src/core/function/signatureFamilies.ts
+index caa678e51..b69197d02 100644
+--- a/packages/typegpu/src/core/function/signatureFamilies.ts
++++ b/packages/typegpu/src/core/function/signatureFamilies.ts
+@@ -1,20 +1,6 @@
+-import { WgslTypeError } from '../../errors.ts';
+-import { typeName } from '../../tgsl/gen/typeName.ts';
+-import { abstractFloat, f16, f32, u32, type TypeNode } from '../../wgsir/index.ts';
+-import { unsupportedTypes } from '../../std/signatures.ts';
++import { u32, type TypeNode } from '../../wgsir/index.ts';
+ import * as typing from '../../wgsir/typing.ts';
+ 
+-function negSignature(arg: TypeNode): typing.Signature {
+-  try {
+-    return typing.unarySignature('-', arg);
+-  } catch (error) {
+-    if (!(error instanceof typing.SignatureError)) throw error;
+-    throw new WgslTypeError(
+-      `Unsupported signature. Unary operator - cannot be applied to argument of kind '${typeName(arg)}'.`,
+-    );
+-  }
+-}
+-
+ // The lowering splats a scalar count after it is converted to u32.
+ function shiftSignature(lhs: TypeNode, rhs: TypeNode): typing.Signature {
+   const match = typing.bitShiftSignature(lhs, rhs);
+@@ -23,40 +9,15 @@ function shiftSignature(lhs: TypeNode, rhs: TypeNode): typing.Signature {
+     : { argTypes: [match.returnType, u32], returnType: match.returnType };
+ }
+ 
+-/** Names the operands of an arithmetic operator that has no overload for them */
+-function arithmetic(
+-  signature: (lhs: TypeNode, rhs: TypeNode) => typing.Signature,
+-  restrict?: readonly TypeNode[],
+-) {
+-  return (lhs: TypeNode, rhs: TypeNode): typing.Signature => {
+-    try {
+-      return signature(lhs, rhs);
+-    } catch (error) {
+-      if (!(error instanceof typing.SignatureError)) throw error;
+-      const lhsC = typing.isVector(lhs) || typing.isMatrix(lhs);
+-      const rhsC = typing.isVector(rhs) || typing.isMatrix(rhs);
+-      // `restrict` only applies to scalars, so it's only worth listing for them
+-      if (restrict && !lhsC && !rhsC) throw unsupportedTypes([lhs, rhs], restrict);
+-      const reason =
+-        lhsC !== rhsC && error.message.startsWith('scalar not convertible')
+-          ? `scalar not convertible to ${typeName(typing.componentOf(lhsC ? lhs : rhs) as TypeNode)}`
+-          : error.message;
+-      throw new typing.SignatureError(
+-        `Cannot apply operator to ${typeName(lhs)} and ${typeName(rhs)}: ${reason}`,
+-      );
+-    }
+-  };
+-}
+-
+ /**
+  * Overload families that descriptors outside the generator name by key, so that importing an
+  * operator (every vector does) does not import the typing rules.
+  */
+ export const signatureFamilies = {
+-  add: arithmetic(typing.addSignature),
+-  mul: arithmetic(typing.mulSignature),
+-  div: arithmetic(typing.divSignature, [f32, f16, abstractFloat]),
+-  neg: negSignature,
++  add: typing.addSignature,
++  mul: typing.mulSignature,
++  div: typing.divSignature,
++  neg: (arg: TypeNode) => typing.unarySignature('-', arg),
+   shift: shiftSignature,
+ };
+ 
+diff --git a/packages/typegpu/src/std/numeric.ts b/packages/typegpu/src/std/numeric.ts
+index a828f19f1..9050fc974 100644
+--- a/packages/typegpu/src/std/numeric.ts
++++ b/packages/typegpu/src/std/numeric.ts
+@@ -2,13 +2,11 @@ import { infix, lowerPow, variadicBuiltin } from '../tgsl/stdLowering.ts';
+ import {
+   unaryIdentitySignature,
+   unifyRestrictedSignature,
+-  unsupportedTypes,
+ } from './signatures.ts';
+ import type { AnyFn } from '../core/function/fnTypes.ts';
+ import { builtin, dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
+ import * as ir from '../wgsir/index.ts';
+ import * as typing from '../wgsir/typing.ts';
+-import { typeName } from '../tgsl/gen/typeName.ts';
+ import { vecOf } from '../wgsir/typeNodes.ts';
+ import { clampScalar, smoothstepScalar } from '../data/numberOps.ts';
+ import { abstractFloat, abstractInt, f16, f32, i32 } from '../data/numeric.ts';
+@@ -76,12 +74,7 @@ function floatBuiltin<T extends AnyFn>(name: string, cpu: T | string, arity = 1)
+ }
+ 
+ function floatReduction(...args: ir.TypeNode[]) {
+-  try {
+-    return typing.floatReductionSignature(args);
+-  } catch (error) {
+-    if (!(error instanceof typing.SignatureError)) throw error;
+-    throw unsupportedTypes(args, typing.anyFloat);
+-  }
++  return typing.floatReductionSignature(args);
+ }
+ 
+ function bitFieldSignature(...args: ir.TypeNode[]): typing.Signature {
+@@ -294,10 +287,7 @@ export const dot = /* @__PURE__ */ builtin(
+   (...args) => {
+     const argTypes = typing.unify(args, anyNumericVec);
+     if (!argTypes) {
+-      // main lists every argument here, not only the unsupported ones
+-      throw new typing.SignatureError(
+-        `Unsupported data types: ${args.map(typeName).join(', ')}. Supported types are: ${anyNumericVec.map(typeName).join(', ')}.`,
+-      );
++      throw new typing.SignatureError('Expected vectors of the same type.');
+     }
+     return { argTypes, returnType: (argTypes[0] as ir.VectorTypeNode)[1] };
+   },
+@@ -954,7 +944,6 @@ export const intdiv = /* @__PURE__ */ dualImpl({
+   arity: 2,
+   signature: /* @__PURE__ */ unifyRestrictedSignature(
+     [ir.i32, ir.u32],
+-    [ir.i32, ir.u32, ir.abstractInt],
+   ),
+   normalImpl: cpuIntdiv,
+   codegenImpl: /* @__PURE__ */ infix('/'),
+diff --git a/packages/typegpu/src/std/signatures.ts b/packages/typegpu/src/std/signatures.ts
+index 910dc5017..7c80a1dd9 100644
+--- a/packages/typegpu/src/std/signatures.ts
++++ b/packages/typegpu/src/std/signatures.ts
+@@ -22,30 +22,12 @@ export function returns(returnType: TypeNode) {
+ /*#__NO_SIDE_EFFECTS__*/
+ export function unifyRestrictedSignature(
+   restrict: readonly TypeNode[],
+-  /** The types the error message lists, when they differ from `restrict`. */
+-  listed: readonly TypeNode[] = restrict,
+ ) {
+-  return (...args: TypeNode[]): Signature => {
+-    try {
+-      return restricted(args, restrict);
+-    } catch (error) {
+-      if (!(error instanceof SignatureError)) throw error;
+-      throw unsupportedTypes(args, listed);
+-    }
+-  };
++  return (...args: TypeNode[]): Signature => restricted(args, restrict);
+ }
+ 
+-/**
+- * Names the arguments that no type of `allowed` takes, or, when each one is taken on its own,
+- * explains that they have no common type.
+- */
+-export function unsupportedTypes(args: readonly TypeNode[], allowed: readonly TypeNode[]) {
+-  const culprits = args.filter((arg) => !unify([arg], allowed));
+-  const message =
+-    culprits.length === 0 && args.length > 1
+-      ? `Data types ${args.map(typeName).join(', ')} cannot be used together, because they have no common type. Use arguments of the same type.`
+-      : `Unsupported data types: ${(culprits.length ? culprits : args).map(typeName).join(', ')}.`;
+-  return new SignatureError(`${message} Supported types are: ${allowed.map(typeName).join(', ')}.`);
++export function unsupportedTypes(args: readonly TypeNode[], _allowed: readonly TypeNode[]) {
++  return new SignatureError(`Unsupported data types: ${args.map(typeName).join(', ')}.`);
+ }
+ 
+ /** TypeGPU can cast numeric scalars before matching WGSL operators. */
+diff --git a/packages/typegpu/src/tgsl/gen/expressions.ts b/packages/typegpu/src/tgsl/gen/expressions.ts
+index cfe92b446..d01fd0ebb 100644
+--- a/packages/typegpu/src/tgsl/gen/expressions.ts
++++ b/packages/typegpu/src/tgsl/gen/expressions.ts
+@@ -454,16 +454,7 @@ export function unary(g: Generator, node: tinyest.UnaryExpression): Value {
+   if (isUntyped(arg)) {
+     unknownOperand('Right', node[2], op);
+   }
+-  try {
+-    return callTyped(ctx, unaryCallees[op], [arg]);
+-  } catch (err) {
+-    if (err instanceof typing.SignatureError) {
+-      throw new WgslTypeError(
+-        `Unsupported signature. Unary operator ${op} cannot be applied to argument of kind '${describeOperandType(ctx, arg)}'.`,
+-      );
+-    }
+-    throw err;
+-  }
++  return callTyped(ctx, unaryCallees[op], [arg]);
+ }
+ 
+ // #endregion

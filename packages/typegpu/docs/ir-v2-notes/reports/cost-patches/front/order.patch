@@ -1,0 +1,353 @@
+diff --git a/packages/typegpu/src/tgsl/gen/calls.ts b/packages/typegpu/src/tgsl/gen/calls.ts
+index 1401b48d0..062118318 100644
+--- a/packages/typegpu/src/tgsl/gen/calls.ts
++++ b/packages/typegpu/src/tgsl/gen/calls.ts
+@@ -16,7 +16,6 @@ import {
+ } from '../../shared/symbols.ts';
+ import { stringifyNode } from '../../shared/tseynit.ts';
+ import { isGPUCallable, type ResolutionCtx, runtimeOnly } from '../../types.ts';
+-import { BoundOperator } from '../accessProp.ts';
+ import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
+ import { MUTATED } from './facts.ts';
+ import { $notInShader, $writesArgument } from './hooks.ts';
+@@ -63,11 +62,11 @@ function markMutated(g: Generator, node: tinyest.Expression | undefined): void {
+ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value[] {
+   const argNodes = node[2];
+   if (isComptimeFn(callee)) {
+-    return g.ordered(argNodes, (arg) => comptimeArgument(g, arg));
++    return argNodes.map((arg) => comptimeArgument(g, arg));
+   }
+   const strict = isGPUCallable(callee) ? callee[$gpuCallableStrictSignature] : undefined;
+   if (!strict) {
+-    return g.ordered(argNodes, (arg) => {
++    return argNodes.map((arg) => {
+       const value = g.expression(arg);
+       g.noteSource(value, arg);
+       return value;
+@@ -75,7 +74,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
+   }
+   const ctx = g.ctx;
+   const schema = isWgslArray(callee) || isWgslStruct(callee);
+-  return g.ordered(argNodes, (arg, i) => {
++  return argNodes.map((arg, i) => {
+     const argType = strict.argTypes[i];
+     if (argType === undefined) {
+       const length = strict.argTypes.length;
+@@ -169,12 +168,6 @@ export function call(g: Generator, node: tinyest.Call, calleeValue = g.expressio
+   if ((callee as { [$writesArgument]?: true } | null | undefined)?.[$writesArgument]) {
+     markMutated(g, node[2][0]);
+   }
+-  if (callee instanceof BoundOperator) {
+-    const receiver: [Value] = [callee.lhs];
+-    const args = g.after(receiver, () => callArguments(g, callee, node));
+-    const bound = receiver[0] === callee.lhs ? callee : new BoundOperator(callee.key, receiver[0]);
+-    return callValue(g, bound, args, node);
+-  }
+   const args = callArguments(g, callee, node);
+   return callValue(g, callee, args, node);
+ }
+diff --git a/packages/typegpu/src/tgsl/gen/entry.ts b/packages/typegpu/src/tgsl/gen/entry.ts
+index 3b3c881da..545880710 100644
+--- a/packages/typegpu/src/tgsl/gen/entry.ts
++++ b/packages/typegpu/src/tgsl/gen/entry.ts
+@@ -268,17 +268,15 @@ function autoReturnValue(
+     let value: ir.ExprNode;
+     if (accessed) {
+       const type = accessed.type;
+-      value = g.after(values, () => g.typedExpression(valueNode, type));
++      value = g.typedExpression(valueNode, type);
+     } else {
+-      value = g.after(values, () => {
+         const generated = g.expression(valueNode);
+         if (isUntyped(generated)) {
+           throw new WgslTypeError(
+             `Value '${stringifyNode(valueNode)}' of property '${key}' in object literal is of unknown type.`,
+           );
+         }
+-        return ctx.toNode(generated);
+-      });
++        value = ctx.toNode(generated);
+       let type = value[1];
+       if (scopeFlags(ctx, value) & IMPLICIT_PTR && typing.isPtr(type)) {
+         type = typing.derefType(type);
+@@ -304,7 +302,7 @@ function autoReturnValue(
+       throw new WgslTypeError(`Missing property ${prop} in object literal for ${String(autoOut)}`);
+     }
+   }
+-  return [ir.constructKind, autoOut.node, g.inMemberOrder(values, memberOrder)];
++  return [ir.constructKind, autoOut.node, memberOrder.map(key => values.get(key) as ir.ExprNode)];
+ }
+ 
+ function knownKey(g: Generator, keyNode: tinyest.Expression): unknown {
+diff --git a/packages/typegpu/src/tgsl/gen/expressions.ts b/packages/typegpu/src/tgsl/gen/expressions.ts
+index cfe92b446..e890596ce 100644
+--- a/packages/typegpu/src/tgsl/gen/expressions.ts
++++ b/packages/typegpu/src/tgsl/gen/expressions.ts
+@@ -106,7 +106,7 @@ export function nullLiteral(_g: Generator, _node: tinyest.Null): Value {
+ 
+ export function templateLiteral(g: Generator, node: tinyest.TemplateLiteral): Value {
+   const [, quasis, expressions] = node;
+-  const values = g.ordered(expressions, (e) => g.expression(e));
++  const values = expressions.map((e) => g.expression(e));
+   return box(
+     new TemplateLiteral(
+       quasis.flatMap((q, i) => (i < values.length ? [box(q), values[i] as Value] : [box(q)])),
+@@ -234,7 +234,7 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
+     throw new Error(unsupported);
+   }
+   const ctx = g.ctx;
+-  const [lhs, rhs] = g.ordered([node[1], node[3]], (arg) => {
++  const [lhs, rhs] = [node[1], node[3]].map((arg) => {
+     const value = g.expression(arg);
+     // An implicit conversion of an operand is reported as written
+     g.noteSource(value, arg);
+@@ -487,7 +487,7 @@ export function index(g: Generator, node: tinyest.IndexAccess): Value {
+     // `[a, b][i]` with `i` known is the element itself: JavaScript never builds the array, so
+     // references may be picked (`[x, y][0]` is `x`). The array is built after all when dropping
+     // the other elements would drop side effects.
+-    const elements = g.ordered(node[1][1], (element) => g.expression(element));
++    const elements = node[1][1].map((element) => g.expression(element));
+     property = g.withoutHoisting(() => g.expression(node[2]));
+     const known = knownValue(property);
+     const picked = typeof known?.value === 'number' ? elements[known.value] : undefined;
+@@ -557,10 +557,10 @@ export function arrayLiteral(g: Generator, node: tinyest.ArrayExpression, copied
+     return arrayOfValues(
+       ctx,
+       node,
+-      g.ordered(valueNodes, (value) => g.expression(value)),
++      valueNodes.map((value) => g.expression(value)),
+     );
+   }
+-  const values = g.ordered(valueNodes, (value) =>
++  const values = valueNodes.map((value) =>
+     g.withExpectedType(expected[1], () => g.expression(value)),
+   );
+   const elements = values.map((value) =>
+@@ -675,7 +675,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
+ 
+     let memberType = typing.memberType(struct, key);
+     if (memberType === undefined && isOpenStruct(struct)) {
+-      const value = g.after(entries, () => g.expression(property[1]));
++      const value = g.expression(property[1]);
+       if (isUntyped(value)) {
+         throw new WgslTypeError(
+           `Value '${stringifyNode(property[1])}' of property '${key}' in object literal is of unknown type.`,
+@@ -689,7 +689,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
+     }
+     if (memberType === undefined) {
+       // Every property is evaluated, even one the struct doesn't have
+-      const value = g.after(entries, () => g.expression(property[1]));
++      const value = g.expression(property[1]);
+       if (DEV && !isBox(value) && g.mayHaveSideEffects(value)) {
+         logger.warn(
+           'suspicious',
+@@ -698,10 +698,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
+       }
+       continue;
+     }
+-    entries.set(
+-      key,
+-      g.after(entries, () => g.typedExpression(property[1], memberType)),
+-    );
++    entries.set(key, g.typedExpression(property[1], memberType));
+   }
+ 
+   const memberNames = struct[2].map((m) => m[0]);
+@@ -713,7 +710,7 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
+     }
+   }
+ 
+-  return [ir.constructKind, expected as ir.TypeNode, g.inMemberOrder(entries, memberNames)];
++  return [ir.constructKind, expected as ir.TypeNode, memberNames.map(key => entries.get(key) as ir.ExprNode)];
+ }
+ 
+ // #endregion
+diff --git a/packages/typegpu/src/tgsl/gen/generator.ts b/packages/typegpu/src/tgsl/gen/generator.ts
+index 9d031a954..5da86b848 100644
+--- a/packages/typegpu/src/tgsl/gen/generator.ts
++++ b/packages/typegpu/src/tgsl/gen/generator.ts
+@@ -15,7 +15,6 @@ import * as stmt from './statements.ts';
+ import { forOfStatement } from '../forOfUtils.ts';
+ import { describeType, describeValue } from './describe.ts';
+ import { checkNumber, isBox } from './value.ts';
+-import { Copy } from './copy.ts';
+ import { constructFrom } from './construct.ts';
+ import { callTyped } from '../../core/function/callArguments.ts';
+ import { signatureFamilies } from '../../core/function/signatureFamilies.ts';
+@@ -192,98 +191,6 @@ export class Generator {
+     }
+   }
+ 
+-  /**
+-   * A nested hoist must also sequence any operands already evaluated by the parent, captured by
+-   * `#capture`. The first `places` of them are written to (an assignment's target). A later
+-   * operand that is the first one again is its old value, read through the first's capture.
+-   */
+-  after<T, Args extends unknown[]>(
+-    previous: Value[] | Map<string, ir.ExprNode>,
+-    generate: (...args: Args) => T,
+-    places = 0,
+-    ...args: Args
+-  ): T {
+-    const out = this.#out;
+-    const start = out?.length ?? 0;
+-    const result = generate(...args);
+-    if (out && out.length !== start) {
+-      const nested = out.splice(start);
+-      if (Array.isArray(previous)) {
+-        const first = previous[0];
+-        for (const [i, value] of previous.entries()) {
+-          if (!isBox(value)) {
+-            const read = places && i && value === first ? (previous[0] as ir.ExprNode) : value;
+-            previous[i] = this.#capture(read, i < places ? 'target' : 'operand', i < places);
+-          } else if (value.value instanceof Copy && !isFixed(value.value.node)) {
+-            // A copy is constructible and not written: it is copied unless it can't change
+-            previous[i] = this.hoist(value.value.node, 'copy');
+-          }
+-        }
+-      } else {
+-        for (const [key, value] of previous) {
+-          previous.set(key, this.#capture(value, key));
+-        }
+-      }
+-      out.push(...nested);
+-    }
+-    return result;
+-  }
+-
+-  ordered<T>(items: readonly T[], generate: (item: T, i: number) => Value): Value[] {
+-    const values: Value[] = [];
+-    for (let i = 0; i < items.length; i++) {
+-      values.push(this.after(values, generate, 0, items[i] as T, i));
+-    }
+-    return values;
+-  }
+-
+-  inMemberOrder(entries: Map<string, ir.ExprNode>, names: readonly string[]): ir.ExprNode[] {
+-    const keys = [...entries.keys()];
+-    if (keys.some((key, i) => names[i] !== key)) {
+-      const last = keys.findLastIndex((key) =>
+-        this.mayHaveSideEffects(entries.get(key) as ir.ExprNode),
+-      );
+-      for (const key of keys.slice(0, last + 1)) {
+-        entries.set(key, this.#capture(entries.get(key) as ir.ExprNode, key));
+-      }
+-    }
+-    return names.map((key) => entries.get(key) as ir.ExprNode);
+-  }
+-
+-  /**
+-   * An operand evaluated before a nested hoist, so that it means what it meant there (the rule
+-   * is in `docs/ir-generation.md`, "Evaluation order"). A value that can't change stays as it
+-   * is. A value that can be copied and isn't written is copied into a `let`. Anything else (a
+-   * place that is written, an atomic, a runtime-sized array, a pointer) is kept as a place, with
+-   * the indices in it captured.
+-   */
+-  #capture(value: ir.ExprNode, hint: string, written = false): ir.ExprNode {
+-    if (isFixed(value)) return value;
+-    if (!written && typing.isConstructible(value[1])) return this.hoist(value, hint);
+-    const [kind, type, of, at] = value as unknown as [
+-      number,
+-      ir.TypeNode,
+-      ir.ExprNode,
+-      ir.ExprNode,
+-    ];
+-    switch (kind) {
+-      case ir.indexKind:
+-        return [
+-          kind,
+-          type,
+-          this.#capture(of, hint, true),
+-          this.#capture(at, hint),
+-        ] as unknown as ir.ExprNode;
+-      case ir.memberKind:
+-      case ir.swizzleKind:
+-        return [kind, type, this.#capture(of, hint, true), at] as unknown as ir.ExprNode;
+-      case ir.unaryKind:
+-        // `&` or `*`, the only operators that give a place or a pointer
+-        return [kind, type, of, this.#capture(at, hint, true)] as unknown as ir.ExprNode;
+-    }
+-    return value;
+-  }
+-
+   /**
+    * Declares `let <nameHint> = init;` right before the statement being generated, and returns
+    * the declaration (which is also its reference). Used where WGSL would evaluate operands in a
+@@ -427,15 +334,6 @@ export class Generator {
+   }
+ }
+ 
+-/** A value no statement can change: a literal, a `let`, `const`, parameter or override */
+-function isFixed(node: ir.ExprNode): boolean {
+-  const kind = node[0];
+-  return (
+-    kind === ir.literalKind ||
+-    (ir.isValueDecl(node) && kind !== ir.varKind && kind !== ir.globalVarKind)
+-  );
+-}
+-
+ function isTypeNode(value: Value | ir.TypeNode): value is ir.TypeNode {
+   return !isBox(value as Value) && ir.isType(value as ir.IRNode);
+ }
+diff --git a/packages/typegpu/src/tgsl/gen/statements.ts b/packages/typegpu/src/tgsl/gen/statements.ts
+index 5605f7d83..e86776b55 100644
+--- a/packages/typegpu/src/tgsl/gen/statements.ts
++++ b/packages/typegpu/src/tgsl/gen/statements.ts
+@@ -465,15 +465,12 @@ export function assignment(
+     }
+   }
+   if (op === '=') {
+-    const read = () => g.expression(node[3]);
+     const referenceError = () =>
+       new WgslTypeError(
+         `'${stringifyNode(node)}' is invalid, because references cannot be assigned.\n-----\nTry '${stringifyNode(node[1])} = ${typeName(type)}(${stringifyNode(node[3])})' to copy the value instead.\n-----`,
+       );
+-    // JavaScript evaluates the target before the right side: its address is kept by `after`
+-    const target: Value[] = [lhs];
+     const [rhs, copied] = g.withExpectedType(type, () => {
+-      const value = g.after(target, read, 1);
++      const value = g.expression(node[3]);
+       if (
+         !isBox(value) &&
+         typing.isPtr(value[1]) &&
+@@ -488,17 +485,14 @@ export function assignment(
+     if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, rhs)) && !copied) {
+       throw referenceError();
+     }
+-    store(g, out, target[0] as ir.ExprNode, '=', rhs);
++    store(g, out, lhs, '=', rhs);
+     return;
+   }
+   const binaryOp = op.slice(0, -1) as tinyest.BinaryOperator;
+   if (compoundOperators.has(binaryOp)) {
+-    // JavaScript reads the target before the right side. If the right side hoists, `after` keeps
+-    // the target's address and its old value, and the store is `target = old op rhs`.
+-    const operands: Value[] = [lhs, lhs];
+     // The right-hand side takes the type of the left-hand side when it can (a shift amount is
+     // unsigned), so the operator keeps the type of what it writes
+-    let rhs = g.after(operands, () => g.ctx.toNode(g.expression(node[3])), 1);
++    let rhs = g.ctx.toNode(g.expression(node[3]));
+     const shift = binaryOp === '<<' || binaryOp === '>>';
+     const target = shift
+       ? typing.isVector(type)
+@@ -519,19 +513,7 @@ export function assignment(
+     }
+     if (typing.typesEqual(signature.returnType, type)) {
+       const converted = convertNode(g.ctx, rhs, signature.argTypes[1] as ir.TypeNode);
+-      const [place, old] = operands as [ir.ExprNode, ir.ExprNode];
+-      if (old === lhs) {
+-        store(g, out, lhs, op as ir.AssignmentOperator, converted);
+-      } else {
+-        const value: ir.ExprNode = [
+-          ir.binaryKind,
+-          type,
+-          binaryOp as ir.BinaryOperator,
+-          old,
+-          converted,
+-        ];
+-        store(g, out, place, '=', value);
+-      }
++      store(g, out, lhs, op as ir.AssignmentOperator, converted);
+       return;
+     }
+   }

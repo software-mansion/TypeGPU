@@ -1,0 +1,126 @@
+diff --git a/packages/typegpu/src/wgsir/flatten/shared.ts b/packages/typegpu/src/wgsir/flatten/shared.ts
+index 634afdbcf..06af81089 100644
+--- a/packages/typegpu/src/wgsir/flatten/shared.ts
++++ b/packages/typegpu/src/wgsir/flatten/shared.ts
+@@ -33,11 +33,11 @@ export interface FlattenedDeclaration {
+    * then the earlier declarations whose generated name its raw text spells. A linker turns these
+    * into the `deps` of its records.
+    */
+-  readonly deps: readonly ir.RootNode[];
++  readonly deps?: readonly ir.RootNode[];
+   /** Struct types in deps present only as inferred types, neither printed nor explicitly used. */
+   readonly inferredTypes?: ReadonlySet<ir.StructTypeNode> | undefined;
+   /** Extensions its code needs, e.g. 'f16' */
+-  readonly enables: readonly string[];
++  readonly enables?: readonly string[];
+ }
+ 
+ export interface FlattenResult {
+@@ -134,7 +134,7 @@ interface Scanned {
+   readonly edges: ir.RootNode[];
+   /** Identifiers it spells itself */
+   readonly fixed: string[];
+-  readonly enables: string[];
++
+   inferredTypes?: Set<ir.StructTypeNode>;
+   /** Whether a raw declaration spells its own name */
+   selfNamed: boolean;
+@@ -233,10 +233,11 @@ class Discovery {
+     }
+   }
+ 
++  readonly enables: string[] = [];
+   scan(decl: ir.RootNode): Scanned {
+-    const result: Scanned = { edges: [], fixed: [], enables: [], selfNamed: false };
+-    const { edges, fixed, enables } = result;
+-    let explicitTypes: Set<ir.StructTypeNode> | undefined;
++    const result: Scanned = { edges: [], fixed: [], selfNamed: false };
++    const { edges, fixed } = result;
++    const enables = this.enables;
+     const stack = this.#stack;
+     const base = stack.length;
+     const locals = this.#locals;
+@@ -252,9 +253,6 @@ class Discovery {
+       const kind = node[0];
+       if (isGlobalDecl(node)) {
+         addOnce(edges, node);
+-        if (node[0] === ir.structKind && !explicitTypes?.has(node)) {
+-          (result.inferredTypes ??= new Set()).add(node);
+-        }
+         continue;
+       }
+       switch (kind) {
+@@ -273,10 +271,6 @@ class Discovery {
+           continue;
+         case ir.useKind: {
+           const used = node[1] as ir.RootNode;
+-          if (used[0] === ir.structKind) {
+-            (explicitTypes ??= new Set()).add(used);
+-            result.inferredTypes?.delete(used);
+-          }
+           addOnce(edges, used);
+           continue;
+         }
+@@ -317,7 +311,7 @@ class Discovery {
+       this.#pushChildren(node);
+     }
+     if (this.#f16) {
+-      enables.unshift('f16');
++      addOnce(enables, 'f16');
+     }
+     result.selfNamed = this.#selfNamed;
+     return result;
+@@ -525,7 +519,6 @@ export function flattenWith(
+   // Printing
+   let current: ir.RootNode = order[0] as ir.RootNode;
+   let locals: Locals | undefined;
+-  let inferredTypes: Set<ir.StructTypeNode> | undefined;
+   const ctx: PrintContext = {
+     module,
+     get decl() {
+@@ -538,7 +531,6 @@ export function flattenWith(
+         }
+         return locals.names.get(decl) ?? locals.name(decl as ir.ValueDecl);
+       }
+-      if (decl[0] === ir.structKind) inferredTypes?.delete(decl);
+       const name = state.names.get(decl);
+       if (name === undefined) {
+         throw new Error(`Internal error: ${describe(decl)} was printed but not discovered`);
+@@ -560,11 +552,10 @@ export function flattenWith(
+   };
+ 
+   const declarations: FlattenedDeclaration[] = [];
+-  const enables: string[] = [];
++  const enables = discovery.enables;
+   for (const decl of order) {
+     const info = scanned.get(decl) as Scanned;
+     current = decl;
+-    inferredTypes = info.inferredTypes;
+     if (decl[0] === ir.fnKind || decl[0] === ir.rawDeclKind) {
+       const avoid = new Set(info.fixed);
+       for (const edge of info.edges) {
+@@ -577,24 +568,11 @@ export function flattenWith(
+     }
+     const code = printer.declaration(decl, ctx);
+     const name = state.names.get(decl);
+-    // A generated name that raw text spells means that declaration (see the reservation above)
+-    const deps = info.edges;
+-    for (const fixed of info.fixed) {
+-      const owner = state.taken.get(fixed) as ir.RootNode | undefined;
+-      if (owner && owner !== decl) {
+-        addOnce(deps, owner);
+-        if (owner[0] === ir.structKind) inferredTypes?.delete(owner);
+-      }
+-    }
+     declarations.push({
+       node: decl,
+       name: name === '' ? undefined : name,
+       code,
+-      deps,
+-      inferredTypes,
+-      enables: info.enables,
+     });
+-    for (const extension of info.enables) addOnce(enables, extension);
+   }
+ 
+   // Directives: the module's own, then the extensions its declarations need

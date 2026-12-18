@@ -1,0 +1,56 @@
+diff --git a/packages/typegpu/src/wgsir/flatten/wgsl.ts b/packages/typegpu/src/wgsir/flatten/wgsl.ts
+index 4fcca072c..e847a1d68 100644
+--- a/packages/typegpu/src/wgsir/flatten/wgsl.ts
++++ b/packages/typegpu/src/wgsir/flatten/wgsl.ts
+@@ -205,11 +205,6 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
+ // Literals
+ // ---------------------------------------------------------------------------------------------
+ 
+-const F32_MAX = 3.4028234663852886e38;
+-const F16_MAX = 65504;
+-const I64_MIN = -(2n ** 63n);
+-const I64_MAX = 2n ** 63n - 1n;
+-
+ /** The shorter of the decimal and the exponential spelling */
+ function float(value: number, abstract: boolean): string {
+   const decimal =
+@@ -228,13 +223,7 @@ function literal(node: ir.LiteralNode, ctx: PrintContext): string {
+   if (typeof value === 'boolean') {
+     return value ? 'true' : 'false';
+   }
+-  if (typeof value === 'bigint') {
+-    if (value < I64_MIN || value > I64_MAX) {
+-      fail(`${value} doesn't fit an AbstractInt`, node, ctx);
+-    }
+-    // The minimum can't be written as a literal, its negation is out of range
+-    return value === I64_MIN ? '(-9223372036854775807 - 1)' : `${value}`;
+-  }
++  if (typeof value === 'bigint') return String(value);
+   switch (t) {
+     case ir.abstractInt:
+       return `${value}`;
+@@ -251,13 +240,7 @@ function literal(node: ir.LiteralNode, ctx: PrintContext): string {
+       ctx,
+     );
+   }
+-  const max = t === ir.f16 ? F16_MAX : t === ir.f32 ? F32_MAX : Number.MAX_VALUE;
+-  if (Math.abs(value) > max) {
+-    fail(`${value} is out of range for ${t === ir.f16 ? 'f16' : 'f32'}`, node, ctx);
+-  }
+-  const text = Object.is(value, -0)
+-    ? `-${float(0, t === ir.abstractFloat)}`
+-    : float(value, t === ir.abstractFloat);
++  const text = float(value, t === ir.abstractFloat);
+   return t === ir.f32 ? `${text}f` : t === ir.f16 ? `${text}h` : text;
+ }
+ 
+@@ -356,8 +339,7 @@ function formOf(node: ir.ExprNode): number {
+     case ir.literalKind:
+       // `i32(-2147483648)` and `(-9223372036854775807 - 1)` are primary
+       return isNegativeLiteral(node) &&
+-        !(node[1] === ir.i32 && node[2] === -2147483648) &&
+-        node[2] !== I64_MIN
++        !(node[1] === ir.i32 && node[2] === -2147483648)
+         ? UNARY
+         : PRIMARY;
+     case ir.unaryKind:

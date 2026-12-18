@@ -1,0 +1,85 @@
+diff --git a/packages/typegpu/src/tgsl/gen/expressions.ts b/packages/typegpu/src/tgsl/gen/expressions.ts
+index cfe92b446..1dcd4b36c 100644
+--- a/packages/typegpu/src/tgsl/gen/expressions.ts
++++ b/packages/typegpu/src/tgsl/gen/expressions.ts
+@@ -481,40 +481,12 @@ export function member(g: Generator, node: tinyest.MemberAccess): Value {
+ }
+ 
+ export function index(g: Generator, node: tinyest.IndexAccess): Value {
+-  let target: Value;
+-  let property: Value;
+-  if (isArrayExpression(node[1])) {
+-    // `[a, b][i]` with `i` known is the element itself: JavaScript never builds the array, so
+-    // references may be picked (`[x, y][0]` is `x`). The array is built after all when dropping
+-    // the other elements would drop side effects.
+-    const elements = g.ordered(node[1][1], (element) => g.expression(element));
+-    property = g.withoutHoisting(() => g.expression(node[2]));
+-    const known = knownValue(property);
+-    const picked = typeof known?.value === 'number' ? elements[known.value] : undefined;
+-    if (
+-      picked !== undefined &&
+-      elements.every(
+-        (element) =>
+-          element === picked ||
+-          (isBox(element) && !isCopy(element)) ||
+-          !g.mayHaveSideEffects(g.ctx.toNode(element)),
+-      )
+-    ) {
+-      // Dropping the array must not drop a conversion selected by its other elements.
+-      if (
+-        elements.every((v): v is ir.ExprNode => !isBox(v) && typing.isNumericScalar(v[1])) &&
+-        elements.some((v) => v[0] !== ir.literalKind || !typing.isAbstract(v[1]))
+-      ) {
+-        const common = typing.bestConversion(operandTypes(g.ctx, elements));
+-        if (common)
+-          return convertNode(g.ctx, picked as ir.ExprNode, typing.concretize(common.targetType));
+-      }
+-      return picked;
+-    }
+-    target = arrayOfValues(g.ctx, node[1], elements);
+-  } else {
+-    target = g.expression(node[1]);
+-    property = g.withoutHoisting(() => g.expression(node[2]));
++  const target = isArrayExpression(node[1]) ? arrayLiteral(g, node[1], true) : g.expression(node[1]);
++  const property = g.withoutHoisting(() => g.expression(node[2]));
++  const known = knownValue(property);
++  if (isArrayExpression(node[1]) && !isBox(target) && target[0] === ir.constructKind &&
++      typeof known?.value === 'number' && target[2][known.value] !== undefined) {
++    return target[2][known.value] as ir.ExprNode;
+   }
+   const accessed = accessIndex(g.ctx, target, property);
+   if (accessed === undefined) {
+@@ -557,7 +529,7 @@ export function arrayLiteral(g: Generator, node: tinyest.ArrayExpression, copied
+     return arrayOfValues(
+       ctx,
+       node,
+-      g.ordered(valueNodes, (value) => g.expression(value)),
++      g.ordered(valueNodes, (value) => g.expression(value)), copied,
+     );
+   }
+   const values = g.ordered(valueNodes, (value) =>
+@@ -580,7 +552,7 @@ export function arrayLiteral(g: Generator, node: tinyest.ArrayExpression, copied
+ function arrayOfValues(
+   ctx: ResolutionCtx,
+   node: tinyest.ArrayExpression,
+-  values: readonly Value[],
++  values: readonly Value[], copied = false,
+ ): ir.ExprNode {
+   if (values.length === 0) {
+     throw new WgslTypeError('Cannot infer the type of an empty array literal.');
+@@ -598,12 +570,9 @@ function arrayOfValues(
+   if (DEV && common.hasImplicitConversions) {
+     warnConversions(ctx, nodes, elementType, node[1]);
+   }
+-  return checkedArray(
+-    ctx,
+-    elementType,
+-    nodes.map((n) => convertNode(ctx, n, elementType, !common.hasImplicitConversions)),
+-    values,
+-  );
++  const converted = nodes.map(n => convertNode(ctx, n, elementType, !common.hasImplicitConversions));
++  return copied ? [ir.constructKind, [ir.arrayKind, elementType, converted.length], converted]
++    : checkedArray(ctx, elementType, converted, values);
+ }
+ 
+ function checkedArray(

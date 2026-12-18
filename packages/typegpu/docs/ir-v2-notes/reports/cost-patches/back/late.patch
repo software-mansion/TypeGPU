@@ -1,0 +1,96 @@
+diff --git a/packages/typegpu/src/core/resolve/resolveData.ts b/packages/typegpu/src/core/resolve/resolveData.ts
+index b69c97b91..231a36720 100644
+--- a/packages/typegpu/src/core/resolve/resolveData.ts
++++ b/packages/typegpu/src/core/resolve/resolveData.ts
+@@ -26,46 +26,9 @@ export function resolveData(ctx: ResolutionCtx, schema: BaseData): ir.TypeNode {
+       `d.buffer(${type[1]}) needs the 'f16' extension, without it buffer sizes have to be a multiple of 4.`,
+     );
+   }
+-  ctx.report(schemaReadProbe, schema);
+   return node;
+ }
+ 
+-/**
+- * Snapshot late names without changing the identity or contents of any cached node.
+- * A schema read can cover a whole DAG, including schemas whose own getters were
+- * skipped because a parent was cached. Visit each schema only once.
+- */
+-export function structNamesOf(effects: ProbeSets): ir.Module['structNames'] {
+-  const schemas = new Set(effects.get(schemaReadProbe));
+-  let names: Map<ir.StructTypeNode, string> | undefined;
+-  for (const schema of schemas) {
+-    const data = schema as AnyData;
+-    switch (data.type) {
+-      case 'struct':
+-      case 'unstruct': {
+-        const node = ir.nodeOf(data);
+-        if (typeof node !== 'object' || node[0] !== ir.structKind) break;
+-        const name = getName(data);
+-        if (name !== undefined && name !== node[1]) {
+-          (names ??= new Map()).set(node, name);
+-        }
+-        for (const member of Object.values(data.propTypes)) schemas.add(member);
+-        break;
+-      }
+-      case 'array':
+-      case 'disarray':
+-        schemas.add(data.elementType);
+-        break;
+-      case 'ptr':
+-      case 'decorated':
+-      case 'loose-decorated':
+-        schemas.add(data.inner);
+-        break;
+-    }
+-  }
+-  return names;
+-}
+-
+ /**
+  * A template can spell a member's type by name when it imports the enclosing struct.
+  * Reserving that spelling would rename the member type and leave a dangling reference.
+diff --git a/packages/typegpu/src/resolutionCtx.ts b/packages/typegpu/src/resolutionCtx.ts
+index acb6f1e98..63d13615e 100644
+--- a/packages/typegpu/src/resolutionCtx.ts
++++ b/packages/typegpu/src/resolutionCtx.ts
+@@ -1,4 +1,4 @@
+-import { resolveData, structNamesOf, templateNames } from './core/resolve/resolveData.ts';
++import { resolveData, templateNames } from './core/resolve/resolveData.ts';
+ import { forEachChild } from './wgsir/meta.ts';
+ import { minify } from './minify.ts';
+ import { createResolveState, type Target } from './wgsir/flatten/shared.ts';
+@@ -560,12 +560,11 @@ export function generate(
+   for (const root of effects.get(explicitRootProbe)) roots.add(root);
+   const directives: ir.DirectiveNode[] = extensions.map((ext) => [ir.enableKind, ext]);
+   for (const directive of effects.get(directiveProbe)) directives.push(directive);
+-  const structNames = structNamesOf(effects);
+   const rawNames = new Map<ir.RawParts, ReadonlySet<string>>();
+   let directiveComments: Map<ir.DirectiveNode, string> | undefined;
+   for (const scope of effects.get(rawScopeProbe)) {
+     const { node, directives: own, directiveComments: comments } = scope;
+-    const fixed = templateNames(scope, structNames);
++    const fixed = templateNames(scope, undefined);
+     if (comments && own?.[0]) (directiveComments ??= new Map()).set(own[0], comments);
+     if (fixed) rawNames.set(node[0] === ir.rawDeclKind ? node[4] : node[3], fixed);
+   }
+@@ -577,7 +576,6 @@ export function generate(
+     directives,
+     directiveComments,
+     roots: [...roots],
+-    structNames,
+     rawNames,
+     externalHints,
+   };
+diff --git a/packages/typegpu/src/wgsir/flatten/shared.ts b/packages/typegpu/src/wgsir/flatten/shared.ts
+index 634afdbcf..b59e8e048 100644
+--- a/packages/typegpu/src/wgsir/flatten/shared.ts
++++ b/packages/typegpu/src/wgsir/flatten/shared.ts
+@@ -393,7 +393,7 @@ function isBarrier(root: ir.RootNode, module: ir.Module): boolean {
+ }
+ 
+ function hintOf(decl: ir.RootNode, module: ir.Module): string | undefined {
+-  const hint = decl[0] === ir.structKind ? (module.structNames?.get(decl) ?? decl[1]) : decl[2];
++  const hint = decl[0] === ir.structKind ? decl[1] : decl[2];
+   // A named provider supplies the hint of this specialization only.
+   return module.externalHints?.get(decl) ?? hint;
+ }

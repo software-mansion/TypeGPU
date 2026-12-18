@@ -1,0 +1,157 @@
+diff --git a/packages/typegpu/src/core/resolve/externals.ts b/packages/typegpu/src/core/resolve/externals.ts
+index 15056ce29..8e073cd93 100644
+--- a/packages/typegpu/src/core/resolve/externals.ts
++++ b/packages/typegpu/src/core/resolve/externals.ts
+@@ -43,7 +43,6 @@ export function resolveRaw(
+   raw: Source,
+   input?: (ref: RawReference, out: Output) => void,
+ ) {
+-  const scopes = new Map<ir.Node, RawScope>();
+   const declared = new Set(raw.declared);
+   const free = new Map<number, string>();
+   const { used, automatic, directives, directiveComments } = raw;
+@@ -80,28 +79,12 @@ export function resolveRaw(
+     }
+     const own = getOwnSnippet(value);
+     const node = own === undefined ? ctx.resolve(value) : ctx.toNode(own);
+-    const scope = scopes.get(node);
+-    if (scope?.visible) for (const name of scope.visible) declared.add(name);
+     if (own === undefined && ir.isRoot(node) && isNamable(value) && getName(value) === undefined) {
+       ctx.report(externalHintProbe, [node, path.slice(0, i + 1).join('_')]);
+     }
+-    if (scope && typeof node === 'object' && node[0] === ir.rawExprKind) {
+-      // A raw snippet can be a fragment (a constructor head, even a single token).
+-      // Pasting its parts keeps its JS externals and lets the caller bind its aliases.
+-      for (const name of scope.fixed ?? []) if (!automatic[name]) fixed.add(name);
+-      for (const [i, part] of node[3].entries()) {
+-        const name = scope.free.get(i);
+-        if (name && !ref.shadowed?.has(name)) {
+-          if (raw.inline) free.set(out.length, name);
+-          if (automatic[name]) {
+-            out.push(ctx.resolve(automatic[name]));
+-            continue;
+-          }
+-          used.add(name);
+-        }
+-        out.push(part);
+-      }
+-    } else if (scope?.visible && typeof node === 'object' && node[0] === ir.rawDeclKind) {
++    if (typeof node === 'object' && node[0] === ir.rawExprKind) {
++      for (const part of node[3]) out.push(part);
++    } else if (typeof node === 'object' && node[0] === ir.rawDeclKind && !node[4].includes(ir.rawSelf)) {
+       out.push([ir.useKind, node]);
+     } else {
+       out.push(node);
+@@ -140,36 +123,27 @@ export function resolveRaw(
+     return headerParts(arg.type);
+   }
+ 
+-  return ctx.withProbeTransform(
+-    rawScopeProbe,
+-    (scope) => {
+-      scopes.set(scope.node, scope);
+-      return scope;
+-    },
+-    () => {
+-      const header = raw.header;
+-      if (header) headerParts(header.prefix, true);
+-      const signature = header && {
+-        args: header.args.map((arg) => ({ identifier: arg.identifier, type: field(arg) })),
+-        ret: header.ret && field(header.ret),
+-      };
+-      const body = partsOf(raw.parts);
+-      for (const [index, name] of free) if (declared.has(name)) free.delete(index);
+-      for (const name of used) fixed.add(name);
+-      return {
+-        signature,
+-        body,
+-        used,
+-        dependencies,
+-        scope: {
+-          directives,
+-          directiveComments,
+-          declared: raw.declared,
+-          visible: declared,
+-          free,
+-          fixed,
+-        },
+-      };
++  const header = raw.header;
++  if (header) headerParts(header.prefix, true);
++  const signature = header && {
++    args: header.args.map((arg) => ({ identifier: arg.identifier, type: field(arg) })),
++    ret: header.ret && field(header.ret),
++  };
++  const body = partsOf(raw.parts);
++  for (const [index, name] of free) if (declared.has(name)) free.delete(index);
++  for (const name of used) fixed.add(name);
++  return {
++    signature,
++    body,
++    used,
++    dependencies,
++    scope: {
++      directives,
++      directiveComments,
++      declared: raw.declared,
++      visible: declared,
++      free,
++      fixed,
+     },
+-  );
++  };
+ }
+diff --git a/packages/typegpu/src/core/resolve/rawSource.ts b/packages/typegpu/src/core/resolve/rawSource.ts
+index 21ce61837..9ca16e5a0 100644
+--- a/packages/typegpu/src/core/resolve/rawSource.ts
++++ b/packages/typegpu/src/core/resolve/rawSource.ts
+@@ -25,7 +25,6 @@ export interface RawReference {
+   /** Original source, including trivia between namespace components. */
+   text: string;
+   ends: number[];
+-  shadowed?: ReadonlySet<string>;
+ }
+ // A bare token marks a free name in an inline fragment. Its final part
+ // index is known only after the preceding external references are bound.
+@@ -322,7 +321,6 @@ export function rawFragment(
+ 
+   const parts: Parts = [];
+   const scopes: Set<string>[] = [];
+-  let shadowed: Set<string> | undefined;
+   let params = new Set(header?.args.map((a) => a.identifier));
+   const locals = new Set(params);
+   let local: string | undefined;
+@@ -349,7 +347,6 @@ export function rawFragment(
+       }
+     }
+     if (word === '{') {
+-      shadowed = undefined;
+       // A for initializer and its body leave scope together. The initializer
+       // already pushed the scope, so a loop needs only one pop.
+       if (!forLoop) scopes.push(params);
+@@ -357,11 +354,9 @@ export function rawFragment(
+       if (declaration === 'fn') declaration = '';
+       forLoop = false;
+     } else if (word === '}') {
+-      shadowed = undefined;
+       scopes.pop();
+       declaration = '';
+     } else if (word === ';' && local) {
+-      shadowed = undefined;
+       scopes.at(-1)?.add(local);
+       local = undefined;
+     } else if (prev === '@' && enumAttributes.includes(word) && next === '(') {
+@@ -405,13 +400,6 @@ export function rawFragment(
+         // A pasted snippet sees the bindings at this occurrence, including
+         // the outer binding in the initializer of a shadowing declaration.
+         if (ref) {
+-          if (locals.size) {
+-            if (!shadowed) {
+-              shadowed = new Set();
+-              for (const scope of scopes) for (const name of scope) shadowed.add(name);
+-            }
+-            ref.shadowed = shadowed;
+-          }
+           i += 2 * (ref.path.length - 1);
+         }
+         const part = ref ?? token;

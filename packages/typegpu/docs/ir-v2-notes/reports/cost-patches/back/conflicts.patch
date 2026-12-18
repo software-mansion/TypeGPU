@@ -1,0 +1,42 @@
+diff --git a/packages/typegpu/src/resolutionCtx.ts b/packages/typegpu/src/resolutionCtx.ts
+index acb6f1e98..4b635ffaa 100644
+--- a/packages/typegpu/src/resolutionCtx.ts
++++ b/packages/typegpu/src/resolutionCtx.ts
+@@ -605,8 +605,6 @@ export function generateModule(
+     // helper it calls), as in the old generator and in a linker
+     namePriority: generated.roots,
+     bindings,
+-    disabledExtensions:
+-      (options.languageKey ?? 'wgsl') === 'wgsl' ? effects.get(disabledExtensionProbe) : undefined,
+   };
+   onModule?.(module, options.languageKey ?? 'wgsl');
+   return {
+diff --git a/packages/typegpu/src/wgsir/flatten/shared.ts b/packages/typegpu/src/wgsir/flatten/shared.ts
+index 634afdbcf..d4e343f43 100644
+--- a/packages/typegpu/src/wgsir/flatten/shared.ts
++++ b/packages/typegpu/src/wgsir/flatten/shared.ts
+@@ -607,24 +607,10 @@ export function flattenWith(
+     comments.set(text, (comments.get(text) ?? '') + comment);
+   }
+   const emit = (directive: ir.DirectiveNode) => {
+-    if (directive[0] === ir.enableKind) checkEnable(module.disabledExtensions, directive[1]);
+     const text = printer.directive(directive);
+     if (state.directives.has(text)) {
+       return;
+     }
+-    if (directive[0] === ir.diagnosticKind) {
+-      // One severity per rule in a module
+-      for (const severity of severities) {
+-        if (
+-          severity !== directive[1] &&
+-          state.directives.has(printer.directive([ir.diagnosticKind, severity, directive[2]]))
+-        ) {
+-          throw new Error(
+-            `The diagnostic rule '${directive[2]}' was already set to '${severity}', can't set it to '${directive[1]}'`,
+-          );
+-        }
+-      }
+-    }
+     state.directives.set(text, true);
+     directives.push((comments.get(text) ?? '') + text);
+   };

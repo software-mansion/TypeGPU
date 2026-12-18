@@ -1,0 +1,2054 @@
+diff --git a/packages/typegpu/src/core/function/fnCore.ts b/packages/typegpu/src/core/function/fnCore.ts
+index d8dc49e66..8f338e9d3 100644
+--- a/packages/typegpu/src/core/function/fnCore.ts
++++ b/packages/typegpu/src/core/function/fnCore.ts
+@@ -117,15 +117,6 @@ export function createFnCore(
+ 
+     resolve(ctx: ResolutionCtx, signature: FnCoreSignature): ir.FnDecl | ir.RawDecl {
+       const { argSchemas, returnType, entryInput } = signature;
+-      if (
+-        functionType === 'compute' &&
+-        (!workgroupSize ||
+-          workgroupSize.length < 1 ||
+-          workgroupSize.length > 3 ||
+-          Array.from(workgroupSize).some((n) => !Number.isInteger(n) || n < 1 || n > 0xffff_ffff))
+-      ) {
+-        throw new Error('workgroupSize must contain one to three positive 32-bit integers.');
+-      }
+       if (typeof implementation === 'string') {
+         if (!returnType || !read)
+           throw new Error('Explicit return type is required for string implementation');
+diff --git a/packages/typegpu/src/core/rawCodeSnippet/tgpuRawCodeSnippet.ts b/packages/typegpu/src/core/rawCodeSnippet/tgpuRawCodeSnippet.ts
+index e9f4631a6..1897859d1 100644
+--- a/packages/typegpu/src/core/rawCodeSnippet/tgpuRawCodeSnippet.ts
++++ b/packages/typegpu/src/core/rawCodeSnippet/tgpuRawCodeSnippet.ts
+@@ -7,7 +7,6 @@ import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
+ import { makeResolvable } from '../../tgsl/makeResolvable.ts';
+ import type { InferGPU } from '../../shared/repr.ts';
+ import { $gpuValueOf, $internal } from '../../shared/symbols.ts';
+-import { rawSnippet } from '../resolve/rawSource.ts';
+ import { type ExternalMap } from '../resolve/externals.ts';
+ 
+ // ----------
+@@ -101,10 +100,6 @@ class TgpuRawCodeSnippetImpl<TDataType extends BaseData> implements TgpuRawCodeS
+   #expression: string;
+   #externals: ExternalMap | undefined;
+ 
+-  [rawSnippet]() {
+-    return { source: this.#expression, externals: this.#externals ?? {} };
+-  }
+-
+   // prototype properties
+   declare [$internal]: true;
+   declare readonly [$gpuValueOf]: InferGPU<TDataType>;
+diff --git a/packages/typegpu/src/core/resolve/bindingTable.ts b/packages/typegpu/src/core/resolve/bindingTable.ts
+index d2a393497..969c8e24b 100644
+--- a/packages/typegpu/src/core/resolve/bindingTable.ts
++++ b/packages/typegpu/src/core/resolve/bindingTable.ts
+@@ -62,14 +62,7 @@ export function numberModule(
+   for (const { binding } of uses) {
+     if (!fixed.has(binding)) fixed.set(binding, fixed.size);
+   }
+-  const taken = new Map<number, GroupKey>();
+-  for (const layout of layouts) {
+-    const idx = layout.index;
+-    if (idx === undefined) continue;
+-    const previous = taken.get(idx);
+-    if (previous) pinnedConflict(previous, layout, idx);
+-    taken.set(idx, layout);
+-  }
++  const taken = new Set(layouts.map(layout => layout.index));
+   let next = 0;
+   const allocate = () => {
+     while (taken.has(next)) next++;
+diff --git a/packages/typegpu/src/core/resolve/externals.ts b/packages/typegpu/src/core/resolve/externals.ts
+index 15056ce29..4e753e719 100644
+--- a/packages/typegpu/src/core/resolve/externals.ts
++++ b/packages/typegpu/src/core/resolve/externals.ts
+@@ -2,7 +2,7 @@ import { isLooseData } from '../../data/dataTypes.ts';
+ import { checkAlias, type rawSource, type Parts, type RawReference } from './rawSource.ts';
+ import * as ir from '../../wgsir/index.ts';
+ import { directiveProbe, externalHintProbe, rawScopeProbe, type RawScope } from './effects.ts';
+-import { getName, hasTinyestMetadata, isNamable } from '../../shared/meta.ts';
++import { setName, getName, hasTinyestMetadata, isNamable } from '../../shared/meta.ts';
+ import { logger } from '../../tgpuLogger.ts';
+ import { getOwnSnippet, isWgsl, type ResolutionCtx } from '../../types.ts';
+ import type { FnExternals } from '../function/fnCore.ts';
+@@ -43,13 +43,10 @@ export function resolveRaw(
+   raw: Source,
+   input?: (ref: RawReference, out: Output) => void,
+ ) {
+-  const scopes = new Map<ir.Node, RawScope>();
+   const declared = new Set(raw.declared);
+   const free = new Map<number, string>();
+-  const { used, automatic, directives, directiveComments } = raw;
+-  const fixed = new Set([...raw.locals, ...raw.declared]);
++  const { used, directives } = raw;
+   const dependencies: ir.UseNode[] = [];
+-  for (const directive of directives) ctx.report(directiveProbe, directive);
+ 
+   function insert(out: Output, ref: RawReference) {
+     const { path, text, ends, externals } = ref;
+@@ -79,29 +76,13 @@ export function resolveRaw(
+       i++;
+     }
+     const own = getOwnSnippet(value);
+-    const node = own === undefined ? ctx.resolve(value) : ctx.toNode(own);
+-    const scope = scopes.get(node);
+-    if (scope?.visible) for (const name of scope.visible) declared.add(name);
+-    if (own === undefined && ir.isRoot(node) && isNamable(value) && getName(value) === undefined) {
+-      ctx.report(externalHintProbe, [node, path.slice(0, i + 1).join('_')]);
++    if (own === undefined && isNamable(value) && getName(value) === undefined) {
++      setName(value, path.slice(0, i + 1).join('_'));
+     }
+-    if (scope && typeof node === 'object' && node[0] === ir.rawExprKind) {
+-      // A raw snippet can be a fragment (a constructor head, even a single token).
+-      // Pasting its parts keeps its JS externals and lets the caller bind its aliases.
+-      for (const name of scope.fixed ?? []) if (!automatic[name]) fixed.add(name);
+-      for (const [i, part] of node[3].entries()) {
+-        const name = scope.free.get(i);
+-        if (name && !ref.shadowed?.has(name)) {
+-          if (raw.inline) free.set(out.length, name);
+-          if (automatic[name]) {
+-            out.push(ctx.resolve(automatic[name]));
+-            continue;
+-          }
+-          used.add(name);
+-        }
+-        out.push(part);
+-      }
+-    } else if (scope?.visible && typeof node === 'object' && node[0] === ir.rawDeclKind) {
++    const node = own === undefined ? ctx.resolve(value) : ctx.toNode(own);
++    if (typeof node === 'object' && node[0] === ir.rawExprKind) {
++      for (const part of node[3]) out.push(part);
++    } else if (typeof node === 'object' && node[0] === ir.rawDeclKind && !node[4].includes(ir.rawSelf)) {
+       out.push([ir.useKind, node]);
+     } else {
+       out.push(node);
+@@ -140,36 +121,24 @@ export function resolveRaw(
+     return headerParts(arg.type);
+   }
+ 
+-  return ctx.withProbeTransform(
+-    rawScopeProbe,
+-    (scope) => {
+-      scopes.set(scope.node, scope);
+-      return scope;
+-    },
+-    () => {
+-      const header = raw.header;
+-      if (header) headerParts(header.prefix, true);
+-      const signature = header && {
+-        args: header.args.map((arg) => ({ identifier: arg.identifier, type: field(arg) })),
+-        ret: header.ret && field(header.ret),
+-      };
+-      const body = partsOf(raw.parts);
+-      for (const [index, name] of free) if (declared.has(name)) free.delete(index);
+-      for (const name of used) fixed.add(name);
+-      return {
+-        signature,
+-        body,
+-        used,
+-        dependencies,
+-        scope: {
+-          directives,
+-          directiveComments,
+-          declared: raw.declared,
+-          visible: declared,
+-          free,
+-          fixed,
+-        },
+-      };
++  const header = raw.header;
++  if (header) headerParts(header.prefix, true);
++  const signature = header && {
++    args: header.args.map((arg) => ({ identifier: arg.identifier, type: field(arg) })),
++    ret: header.ret && field(header.ret),
++  };
++  const body = partsOf(raw.parts);
++  for (const [index, name] of free) if (declared.has(name)) free.delete(index);
++  return {
++    signature,
++    body,
++    used,
++    dependencies,
++    scope: {
++      directives,
++      declared: raw.declared,
++      visible: declared,
++      free,
+     },
+-  );
++  };
+ }
+diff --git a/packages/typegpu/src/core/resolve/rawSource.ts b/packages/typegpu/src/core/resolve/rawSource.ts
+index 21ce61837..c5ce2ca6a 100644
+--- a/packages/typegpu/src/core/resolve/rawSource.ts
++++ b/packages/typegpu/src/core/resolve/rawSource.ts
+@@ -25,26 +25,22 @@ export interface RawReference {
+   /** Original source, including trivia between namespace components. */
+   text: string;
+   ends: number[];
+-  shadowed?: ReadonlySet<string>;
+ }
+ // A bare token marks a free name in an inline fragment. Its final part
+ // index is known only after the preceding external references are bound.
+ export type Parts = (string | RawReference | Token)[];
+ 
+-export const rawSnippet = Symbol('rawSnippet');
+ // The generator and the header reader recognize declarations without
+ // importing their implementation (which itself needs the template reader).
+ export abstract class RawDeclaration {
+   abstract $uses(dependencyMap: ExternalMap): this;
+ }
+-type RawToken = Token & { scope?: ExternalMap | undefined };
+-type Inline = { [rawSnippet]?: () => { source: string; externals: ExternalMap } };
+-
++type RawToken = Token;
+ const enumAttributes = ['builtin', 'interpolate', 'diagnostic'];
+ 
+ /** Reading a raw fragment must not invoke an external getter. */
+ export function externalValue(map: ExternalMap, key: string): unknown {
+-  return Object.getOwnPropertyDescriptor(map, key)?.value;
++  return map[key];
+ }
+ 
+ export function checkAlias(map: ExternalMap, key: string, value: unknown) {
+@@ -59,124 +55,6 @@ function unclosedComment(): never {
+   throw new SyntaxError('Raw code ends inside a block comment');
+ }
+ 
+-/** A snippet can supply a parameter list, or even the opening brace. Its own
+- * externals retain their scope. Ordinary body snippets stay opaque references. */
+-function functionTokens(code: string, externals: ExternalMap) {
+-  const tokens: RawToken[] = [];
+-  let source = '';
+-  let inHeader = true;
+-  // A block comment may start and end in different parameter snippets.
+-  let inComment = false;
+-  const expanding = new Set<Inline>();
+-  function append(text: string, scope?: ExternalMap) {
+-    let pos = 0;
+-    for (const token of tokenize(text, () => {
+-      if (!inHeader) unclosedComment();
+-      inComment = true;
+-    })) {
+-      if (inComment && text.startsWith('*/', token.start)) {
+-        inComment = false;
+-        pos = token.end + 1;
+-        continue;
+-      }
+-      if (!inComment && token.text === '{') inHeader = false;
+-      if (
+-        inHeader &&
+-        token.kind === 'ident' &&
+-        tokens.at(-1)?.text !== '.' &&
+-        tokens.at(-1)?.text !== '@'
+-      ) {
+-        const value = externalValue(scope ?? externals, token.text) as Inline | undefined;
+-        const snippet = value?.[rawSnippet]?.();
+-        if (snippet && value) {
+-          if (expanding.has(value)) throw new Error('Recursive raw header snippet');
+-          expanding.add(value);
+-          if (!inComment) source += text.slice(pos, token.start);
+-          append(snippet.source, snippet.externals);
+-          expanding.delete(value);
+-          pos = token.end;
+-          continue;
+-        }
+-      }
+-      if (inComment || token.start < pos) continue;
+-      const offset = source.length - pos;
+-      tokens.push(
+-        offset || scope
+-          ? { ...token, start: token.start + offset, end: token.end + offset, scope }
+-          : token,
+-      );
+-    }
+-    if (!inComment) source += text.slice(pos);
+-  }
+-  append(code);
+-  return { tokens, source };
+-}
+-
+-function aliases(
+-  header: ReturnType<typeof readHeader>,
+-  shell: RawShell,
+-  explicit: ExternalMap,
+-  auto: ExternalMap,
+-) {
+-  function bind(type: RawToken[], schema: unknown) {
+-    let i = 0;
+-    while (type[i + 1]?.text === '<') {
+-      if (isWgslArray(schema) && type[i]?.text === 'array') {
+-        schema = schema.elementType;
+-        i += 2;
+-      } else if (isPtr(schema) && type[i]?.text === 'ptr') {
+-        schema = schema.inner;
+-        i += 4;
+-      } else return;
+-    }
+-    const token = type[i];
+-    if (token?.kind !== 'ident' || type[i + 1]?.text === '.' || !isWgslStruct(schema)) return;
+-    const name = token.text;
+-    // Only the struct's own name refers to it, no other spelling is inferred (main c11cef31e)
+-    if (name !== getName(schema)) return;
+-    if (name in auto && auto[name] !== schema) {
+-      throw new Error(`Key '${name}' refers to different structs in the same signature.`);
+-    }
+-    checkAlias(token.scope ?? explicit, name, schema);
+-    auto[name] = schema;
+-  }
+-  header.args.forEach((arg, i) => bind(arg.type, shell.argTypes[i]));
+-  if (header.ret) bind(header.ret.type, shell.returnType);
+-}
+-
+-/** Only move complete, leading WGSL directives. Templates can also contain arbitrary text. */
+-function directiveEnd(tokens: Token[], i: number, out: DirectiveNode[]): number {
+-  const kind = tokens[i++]?.text;
+-  const name = () => validateIdentifier(tokens[i++]?.text ?? '').success;
+-  const nodes: DirectiveNode[] = [];
+-  function take(s: string) {
+-    if (tokens[i]?.text !== s) return false;
+-    i++;
+-    return true;
+-  }
+-  if (kind === 'diagnostic') {
+-    if (!take('(')) return 0;
+-    const severity = tokens[i++]?.text as DiagnosticSeverity;
+-    if (!['error', 'warning', 'info', 'off'].includes(severity) || !take(',') || !name()) return 0;
+-    let rule = tokens[i - 1]?.text as string;
+-    if (take('.')) {
+-      if (!name()) return 0;
+-      rule += '.' + tokens[i - 1]?.text;
+-    }
+-    nodes.push([diagnosticKind, severity, rule]);
+-    take(',');
+-    if (!take(')')) return 0;
+-  } else if (kind === 'enable' || kind === 'requires') {
+-    do {
+-      if (!name()) return 0;
+-      nodes.push([kind === 'enable' ? enableKind : requiresKind, tokens[i - 1]?.text as string]);
+-    } while (take(',') && tokens[i]?.text !== ';');
+-  } else return 0;
+-  if (!take(';')) return 0;
+-  for (const node of nodes) out.push(node);
+-  return i;
+-}
+-
+ /** Only a function with a written parameter list needs header expansion and aliases. */
+ export function rawSource(
+   code: string,
+@@ -191,7 +69,6 @@ export function rawSource(
+     false,
+     shell && {
+       shell,
+-      expand: functionTokens,
+       read: readSignature,
+     },
+   );
+@@ -202,19 +79,17 @@ function readSignature(
+   externals: ExternalMap,
+   tokens: RawToken[],
+   i: number,
+-  automatic: ExternalMap,
+   reference: (list: RawToken[], index: number, compact: boolean) => RawReference | undefined,
+ ) {
+   const signature = readHeader(tokens, i);
+   const dependencies: Token[] = [];
+   signature.args = signature.args.filter(({ identifier, type }) => {
+-    const value = externalValue((identifier as RawToken).scope ?? externals, identifier.text);
++    const value = externalValue(externals, identifier.text);
+     if (type.length || !(value instanceof RawDeclaration)) return true;
+     dependencies.push(identifier);
+     return false;
+   });
+ 
+-  aliases(signature, shell, externals, automatic);
+   function compact(list: RawToken[]): Parts {
+     if (list[0]?.text === '@' && enumAttributes.includes(list[1]?.text ?? '')) {
+       return list.map((t) => t.text);
+@@ -246,54 +121,24 @@ export function rawFragment(
+   externals: ExternalMap,
+   language: Language = 'wgsl',
+   inline = false,
+-  reader?: { shell: RawShell; expand: typeof functionTokens; read: typeof readSignature },
++  reader?: { shell: RawShell; read: typeof readSignature },
+ ) {
+   const invalid = Object.keys(externals).find((key) => key.includes('.'));
+   if (invalid) throw new Error(`External key '${invalid}' contains invalid character '.'`);
+-  let trailingLineComment = false;
+-  const { tokens, source }: { tokens: RawToken[]; source: string } = reader
+-    ? reader.expand(code, externals)
+-    : {
+-        tokens: [
+-          ...tokenize(code, unclosedComment, () => {
+-            trailingLineComment = true;
+-          }),
+-        ],
+-        source: code,
+-      };
++  const { tokens, source }: { tokens: RawToken[]; source: string } = {
++    tokens: [...tokenize(code, unclosedComment)],
++    source: code,
++  };
+   const declared = new Set<string>();
+   const used = new Set<string>();
+   const directives: DirectiveNode[] = [];
+-  let directiveComments = '';
+   let start = 0;
+   let i = 0;
+-  if (language === 'wgsl') {
+-    let end;
+-    while ((end = directiveEnd(tokens, i, directives))) {
+-      while (i < end) {
+-        const token = tokens[i++] as Token;
+-        const gap = source.slice(start, token.start);
+-        if (gap.includes('/')) directiveComments += gap;
+-        start = token.end;
+-      }
+-    }
+-  }
+-
+-  const automatic: ExternalMap = Object.create(null);
+   function reference(list: RawToken[], index: number, compact: boolean): RawReference | undefined {
+     const first = list[index] as RawToken;
+     const name = first.text;
+-    const map =
+-      first.scope && Object.hasOwn(first.scope, name)
+-        ? first.scope
+-        : name in automatic
+-          ? automatic
+-          : (first.scope ?? externals);
+-    if (
+-      !Object.hasOwn(map, name) ||
+-      (list[index + 1]?.text === '<' && builtins.has(name) && map === automatic)
+-    )
+-      return;
++    const map = externals;
++    if (!Object.hasOwn(map, name)) return;
+     const path: string[] = [];
+     const ends: number[] = [];
+     let length = 0;
+@@ -314,88 +159,23 @@ export function rawFragment(
+     };
+   }
+ 
+-  const header = reader?.read(reader.shell, externals, tokens, i, automatic, reference);
++  const header = reader?.read(reader.shell, externals, tokens, i, reference);
+   if (header) {
+     i = header.end;
+     start = (tokens[i] as Token).start;
+   }
+ 
+   const parts: Parts = [];
+-  const scopes: Set<string>[] = [];
+-  let shadowed: Set<string> | undefined;
+-  let params = new Set(header?.args.map((a) => a.identifier));
+-  const locals = new Set(params);
+-  let local: string | undefined;
+-  let declaration = '';
+-  let forLoop = false;
+-  let parens = 0;
++  const locals = new Set<string>();
+   for (; i < tokens.length; i++) {
+     const token = tokens[i] as RawToken;
+     const word = token.text;
+     const prev = tokens[i - 1]?.text;
+     const next = tokens[i + 1]?.text;
+-    if (language === 'glsl' && !scopes.length) {
+-      // GLSL puts the type before a declarator. Exclude parameters and array sizes.
+-      if (word === '(' || word === '[') parens++;
+-      if (word === ')' || word === ']') parens--;
+-      if (
+-        !parens &&
+-        token.kind === 'ident' &&
+-        tokens[i - 1]?.kind === 'ident' &&
+-        /^[(;=,[{]$/.test(next ?? '')
+-      ) {
+-        declared.add(word);
+-        continue;
+-      }
+-    }
+-    if (word === '{') {
+-      shadowed = undefined;
+-      // A for initializer and its body leave scope together. The initializer
+-      // already pushed the scope, so a loop needs only one pop.
+-      if (!forLoop) scopes.push(params);
+-      params = new Set();
+-      if (declaration === 'fn') declaration = '';
+-      forLoop = false;
+-    } else if (word === '}') {
+-      shadowed = undefined;
+-      scopes.pop();
+-      declaration = '';
+-    } else if (word === ';' && local) {
+-      shadowed = undefined;
+-      scopes.at(-1)?.add(local);
+-      local = undefined;
+-    } else if (prev === '@' && enumAttributes.includes(word) && next === '(') {
+-      // The arguments of these attributes are enumerants, not expressions.
++    if (prev === '@' && enumAttributes.includes(word) && next === '(') {
+       while (i < tokens.length && tokens[i]?.text !== ')') i++;
+     } else if (token.kind === 'ident' && prev !== '.' && prev !== '@') {
+-      if (word === 'for') {
+-        scopes.push(new Set());
+-        forLoop = true;
+-      } else if (
+-        language === 'wgsl' &&
+-        ['var', 'let', 'const', 'override', 'struct', 'alias', 'fn'].includes(word)
+-      ) {
+-        if (word === 'var' && next === '<') {
+-          while (i < tokens.length && tokens[i]?.text !== '>') i++;
+-        }
+-        const name = tokens[++i]?.text;
+-        if (!name) break;
+-        if (!scopes.length) declared.add(name);
+-        else {
+-          locals.add(name);
+-          local = name; // the initializer can still read the outer binding
+-        }
+-        declaration = word;
+-      } else if ((declaration === 'struct' || declaration === 'fn') && next === ':') {
+-        if (declaration === 'fn') {
+-          params.add(word);
+-          locals.add(word);
+-        }
+-      } else if (scopes.some((scope) => scope.has(word))) {
+-        if (next === '(' && word in automatic) {
+-          throw new Error(`A parameter or local '${word}' shadows the struct constructor.`);
+-        }
+-      } else {
++      {
+         const ref = reference(tokens, i, false);
+         if (!ref) {
+           used.add(word);
+@@ -405,13 +185,6 @@ export function rawFragment(
+         // A pasted snippet sees the bindings at this occurrence, including
+         // the outer binding in the initializer of a shadowing declaration.
+         if (ref) {
+-          if (locals.size) {
+-            if (!shadowed) {
+-              shadowed = new Set();
+-              for (const scope of scopes) for (const name of scope) shadowed.add(name);
+-            }
+-            ref.shadowed = shadowed;
+-          }
+           i += 2 * (ref.path.length - 1);
+         }
+         const part = ref ?? token;
+@@ -421,23 +194,14 @@ export function rawFragment(
+     }
+   }
+   if (start < source.length) parts.push(source.slice(start));
+-  if (declared.size) {
+-    for (const [j, part] of parts.entries()) {
+-      if (typeof part !== 'string' && 'path' in part && declared.has(part.path[0] as string))
+-        parts[j] = part.text;
+-    }
+-  }
+   return {
+     language,
+-    trailingLineComment,
+     header,
+     parts,
+     directives,
+-    directiveComments,
+     declared,
+     locals,
+     used,
+-    automatic,
+     inline,
+   };
+ }
+diff --git a/packages/typegpu/src/core/resolve/resolveData.ts b/packages/typegpu/src/core/resolve/resolveData.ts
+index b69c97b91..8ebc422d3 100644
+--- a/packages/typegpu/src/core/resolve/resolveData.ts
++++ b/packages/typegpu/src/core/resolve/resolveData.ts
+@@ -26,71 +26,6 @@ export function resolveData(ctx: ResolutionCtx, schema: BaseData): ir.TypeNode {
+       `d.buffer(${type[1]}) needs the 'f16' extension, without it buffer sizes have to be a multiple of 4.`,
+     );
+   }
+-  ctx.report(schemaReadProbe, schema);
+   return node;
+ }
+ 
+-/**
+- * Snapshot late names without changing the identity or contents of any cached node.
+- * A schema read can cover a whole DAG, including schemas whose own getters were
+- * skipped because a parent was cached. Visit each schema only once.
+- */
+-export function structNamesOf(effects: ProbeSets): ir.Module['structNames'] {
+-  const schemas = new Set(effects.get(schemaReadProbe));
+-  let names: Map<ir.StructTypeNode, string> | undefined;
+-  for (const schema of schemas) {
+-    const data = schema as AnyData;
+-    switch (data.type) {
+-      case 'struct':
+-      case 'unstruct': {
+-        const node = ir.nodeOf(data);
+-        if (typeof node !== 'object' || node[0] !== ir.structKind) break;
+-        const name = getName(data);
+-        if (name !== undefined && name !== node[1]) {
+-          (names ??= new Map()).set(node, name);
+-        }
+-        for (const member of Object.values(data.propTypes)) schemas.add(member);
+-        break;
+-      }
+-      case 'array':
+-      case 'disarray':
+-        schemas.add(data.elementType);
+-        break;
+-      case 'ptr':
+-      case 'decorated':
+-      case 'loose-decorated':
+-        schemas.add(data.inner);
+-        break;
+-    }
+-  }
+-  return names;
+-}
+-
+-/**
+- * A template can spell a member's type by name when it imports the enclosing struct.
+- * Reserving that spelling would rename the member type and leave a dangling reference.
+- * Only consider unbound tokens. A local or declaration of the same name still wins.
+- */
+-export function templateNames(
+-  { node, free, fixed }: RawScope,
+-  names: ir.Module['structNames'],
+-): ReadonlySet<string> | undefined {
+-  if (!fixed || !free.size || node[0] !== ir.rawDeclKind || node[2] !== undefined) return fixed;
+-  const types = new Set<ir.TypeNode>();
+-  const addType = (child: ir.Node) => {
+-    if (typeof child === 'object' && ir.isType(child)) types.add(child);
+-  };
+-  forEachChild(node, addType);
+-  if (!types.size) return fixed;
+-  const unbound = new Set(free.values());
+-  let result: Set<string> | undefined;
+-  for (const type of types) {
+-    if (typeof type !== 'object') continue;
+-    if (type[0] === ir.structKind) {
+-      const hint = names?.get(type) ?? type[1];
+-      if (hint && unbound.has(hint)) (result ??= new Set(fixed)).delete(hint);
+-    }
+-    forEachChild(type, addType);
+-  }
+-  return result ?? fixed;
+-}
+diff --git a/packages/typegpu/src/core/resolve/tgpuResolve.ts b/packages/typegpu/src/core/resolve/tgpuResolve.ts
+index 97493be72..297ab7622 100644
+--- a/packages/typegpu/src/core/resolve/tgpuResolve.ts
++++ b/packages/typegpu/src/core/resolve/tgpuResolve.ts
+@@ -202,7 +202,7 @@ function resolveFromTemplate(options: TgpuExtendedResolveOptions): ResolutionRes
+     );
+   }
+   const { externals, template = '', config, enableExtensions, unstable_target: target } = options;
+-  const root = tryFindRoot(externalValues(externals));
++  const root = tryFindRoot(Object.values(externals));
+   let tail: RawDecl | undefined;
+   const item: SelfResolvable = {
+     [$internal]: true,
+diff --git a/packages/typegpu/src/data/autoStruct.ts b/packages/typegpu/src/data/autoStruct.ts
+index f05c0d28f..98e321f8e 100644
+--- a/packages/typegpu/src/data/autoStruct.ts
++++ b/packages/typegpu/src/data/autoStruct.ts
+@@ -109,9 +109,6 @@ export class AutoStruct implements BaseData, SelfResolvable {
+   ): AutoProp {
+     let alloc = this.#allocated.get(key);
+     if (!alloc) {
+-      if (this.isComplete) {
+-        throw new Error(`Cannot add '${key}' to ${String(this)}, its members are already known`);
+-      }
+       const wgslKey = key.replaceAll('$', '');
+       if (this.#usedWgslKeys.has(wgslKey)) {
+         throw new Error(
+diff --git a/packages/typegpu/src/resolutionCtx.ts b/packages/typegpu/src/resolutionCtx.ts
+index acb6f1e98..9d4c68e21 100644
+--- a/packages/typegpu/src/resolutionCtx.ts
++++ b/packages/typegpu/src/resolutionCtx.ts
+@@ -1,4 +1,4 @@
+-import { resolveData, structNamesOf, templateNames } from './core/resolve/resolveData.ts';
++import { resolveData } from './core/resolve/resolveData.ts';
+ import { forEachChild } from './wgsir/meta.ts';
+ import { minify } from './minify.ts';
+ import { createResolveState, type Target } from './wgsir/flatten/shared.ts';
+@@ -111,7 +111,7 @@ class ItemStateStackImpl implements ItemStateStack {
+   }
+ 
+   readSlot<T>(slot: TgpuSlot<T>, track = true, at?: ItemLayer): T | undefined {
+-    for (let i = at ? this.#stack.indexOf(at) : this.#stack.length - 1; i >= 0; --i) {
++    for (let i = this.#stack.length - 1; i >= 0; --i) {
+       const layer = this.#stack[i];
+       if (layer?.type === 'item') {
+         // Every item being generated depends on the slot
+@@ -146,7 +146,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
+   }
+ 
+   /** Functions whose generation is in progress, for recursion detection */
+-  readonly #inProgress = new Map<object, ItemLayer[]>();
++  readonly #inProgress = new Set<object>();
+   readonly #stack = new ItemStateStackImpl();
+   readonly #modeStack: ExecMode[] = [];
+   readonly #fnStack: FnScope[] = [];
+@@ -274,12 +274,10 @@ export class ResolutionCtxImpl implements ResolutionCtx {
+ 
+   #slotsHaveValues(slotToValueMap: SlotToValueMap): boolean {
+     for (const [slot, expected] of slotToValueMap) {
+-      if (!slot.areEqual(this.#stack.readSlot(slot, false), expected)) {
++      if (!slot.areEqual(this.#stack.readSlot(slot), expected)) {
+         return false;
+       }
+     }
+-    // A miss must not make an unrelated specialization depend on the slots of a candidate.
+-    for (const slot of slotToValueMap.keys()) this.#stack.readSlot(slot);
+     return true;
+   }
+ 
+@@ -305,35 +303,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
+         return hit.result;
+       }
+ 
+-      const active = this.#inProgress.get(key) ?? [];
+-      for (const layer of active) {
+-        if (
+-          [...layer.usedSlots].every((slot) =>
+-            slot.areEqual(
+-              this.#stack.readSlot(slot, false, layer),
+-              this.#stack.readSlot(slot, false),
+-            ),
+-          )
+-        ) {
+-          throw new Error(
+-            `Recursive function ${safeStringify(key)} detected. Recursion is not allowed on the GPU.`,
+-          );
+-        }
++      if (this.#inProgress.has(key)) {
++        throw new Error(`Recursive function ${safeStringify(key)} detected. Recursion is not allowed on the GPU.`);
+       }
+-      active.push(this.#stack.topItem);
+-      this.#inProgress.set(key, active);
+-      const previousSize = entries?.length ?? 0;
++      this.#inProgress.add(key);
+       try {
+         const [result, effects] = this.#capture(compute);
+-        // A nested describe can finish this very specialization while compute is running.
+-        const current = memo.get(key) ?? [];
+-        for (let i = previousSize; i < current.length; i++) {
+-          const nested = current[i] as MemoEntry<T>;
+-          if (this.#slotsHaveValues(nested.slotToValueMap)) {
+-            if (nested.effects) this.#replay(nested.effects);
+-            return nested.result;
+-          }
+-        }
++        const current = entries ?? [];
+         this.#replay(effects);
+         current.push({
+           slotToValueMap: this.#usedSlots(),
+@@ -343,8 +319,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
+         memo.set(key, current);
+         return result;
+       } finally {
+-        active.pop();
+-        if (!active.length) this.#inProgress.delete(key);
++        this.#inProgress.delete(key);
+       }
+     } catch (err) {
+       if (err instanceof ResolutionError) {
+@@ -403,14 +378,6 @@ export class ResolutionCtxImpl implements ResolutionCtx {
+     if (isProviding(item)) {
+       const { pairs, inner } = item[$providing];
+       const node = this.withSlots(pairs, () => this.resolve(inner));
+-      const hint = getName(item);
+-      if (
+-        hint &&
+-        typeof node === 'object' &&
+-        (node[0] === ir.fnKind || node[0] === ir.rawDeclKind)
+-      ) {
+-        this.report(externalHintProbe, [node, hint]);
+-      }
+       return node;
+     }
+     if (isSlot(item) || isLazy(item)) {
+@@ -560,26 +527,9 @@ export function generate(
+   for (const root of effects.get(explicitRootProbe)) roots.add(root);
+   const directives: ir.DirectiveNode[] = extensions.map((ext) => [ir.enableKind, ext]);
+   for (const directive of effects.get(directiveProbe)) directives.push(directive);
+-  const structNames = structNamesOf(effects);
+-  const rawNames = new Map<ir.RawParts, ReadonlySet<string>>();
+-  let directiveComments: Map<ir.DirectiveNode, string> | undefined;
+-  for (const scope of effects.get(rawScopeProbe)) {
+-    const { node, directives: own, directiveComments: comments } = scope;
+-    const fixed = templateNames(scope, structNames);
+-    if (comments && own?.[0]) (directiveComments ??= new Map()).set(own[0], comments);
+-    if (fixed) rawNames.set(node[0] === ir.rawDeclKind ? node[4] : node[3], fixed);
+-  }
+-  const externalHints = new Map<ir.RootNode, string>();
+-  for (const [node, hint] of effects.get(externalHintProbe)) {
+-    if (!externalHints.has(node)) externalHints.set(node, hint);
+-  }
+   return {
+     directives,
+-    directiveComments,
+     roots: [...roots],
+-    structNames,
+-    rawNames,
+-    externalHints,
+   };
+ }
+ 
+@@ -587,8 +537,7 @@ export function generateModule(
+   items: readonly unknown[],
+   options: ResolutionCtxImplOptions,
+ ): GeneratedModule {
+-  const effectsByNode = new WeakMap<ir.RootNode, ProbeSets>();
+-  const ctx = new ResolutionCtxImpl(undefined, effectsByNode);
++  const ctx = new ResolutionCtxImpl();
+   const logGenerator =
+     options.root && (options.languageKey ?? 'wgsl') === 'wgsl'
+       ? options.root[$internal].createLogGenerator()
+@@ -597,16 +546,10 @@ export function generateModule(
+     for (const item of items) addRoots(roots, ctx.resolve(item));
+   });
+   const effects = ctx.rootEffects;
+-  const reachable = reachableResources(generated.roots, effectsByNode, effects);
+-  const { bindings, ...resources } = moduleResources(effects, options.root, reachable);
++  const { bindings, ...resources } = moduleResources(effects, options.root);
+   const module: ir.Module = {
+     ...generated,
+-    // Roots take their names before their dependencies (an entry point keeps the plain name of a
+-    // helper it calls), as in the old generator and in a linker
+-    namePriority: generated.roots,
+     bindings,
+-    disabledExtensions:
+-      (options.languageKey ?? 'wgsl') === 'wgsl' ? effects.get(disabledExtensionProbe) : undefined,
+   };
+   onModule?.(module, options.languageKey ?? 'wgsl');
+   return {
+diff --git a/packages/typegpu/src/tgsl/gen/entry.ts b/packages/typegpu/src/tgsl/gen/entry.ts
+index 3b3c881da..8a3079360 100644
+--- a/packages/typegpu/src/tgsl/gen/entry.ts
++++ b/packages/typegpu/src/tgsl/gen/entry.ts
+@@ -61,6 +61,11 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
+ 
+   return ctx.withFnScope(scope, () => {
+     const candidates: ir.ParamDecl[] = [];
++    const read = new Set<ir.ParamDecl>();
++    function use(param: ir.ParamDecl) {
++      read.add(param);
++      return param;
++    }
+     // The input struct is named like the parameter, a destructured one like the old generator did
+     const inputHint =
+       options.params[0]?.type === FuncParameterType.identifier ? options.params[0].name : '_arg_0';
+@@ -88,20 +93,20 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
+       propertyOfInput = (key) => {
+         const decl = positional.get(key);
+         if (decl) {
+-          return decl;
++          return use(decl);
+         }
+         const structType = struct && typing.structOf(struct[1]);
+         const memberType = structType && typing.memberType(structType, key);
+         return memberType === undefined
+           ? undefined
+-          : [ir.memberKind, memberType, struct as ir.ParamDecl, key];
++          : [ir.memberKind, memberType, use(struct as ir.ParamDecl), key];
+       };
+     } else if (autoIn) {
+       const decl: ir.ParamDecl = [ir.paramKind, autoIn.node, inputHint, []];
+       candidates.push(decl);
+       propertyOfInput = (key) => {
+         const accessed = autoIn.accessProp(key);
+-        return accessed && [ir.memberKind, accessed.type, decl, accessed.prop];
++        return accessed && [ir.memberKind, accessed.type, use(decl), accessed.prop];
+       };
+     }
+ 
+@@ -130,11 +135,6 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
+         returnAttributes = ioAttributesOf(options.returnType);
+       }
+     } else if (autoOut && scope.returnTypes.includes(autoOut.node)) {
+-      if (scope.returnTypes.some((t) => t !== autoOut.node)) {
+-        throw new Error(
+-          `Expected function to have a single return type, got [${scope.returnTypes.map(typeName).join(', ')}]. Cast explicitly to the desired type.`,
+-        );
+-      }
+       returnType = autoOut.complete();
+     } else {
+       returnType = inferReturnType(ctx, scope);
+@@ -143,29 +143,7 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
+       }
+     }
+ 
+-    const params = referencedParams(body, candidates);
+-    const builtins = new Set<string>();
+-    for (const param of params) {
+-      for (const attr of param[3]) {
+-        if (typeof attr === 'object' && attr[0] === ir.builtinKind) {
+-          if (builtins.has(attr[1]))
+-            throw new WgslTypeError(`Duplicate input builtin '${attr[1]}'`);
+-          builtins.add(attr[1]);
+-        }
+-      }
+-    }
+-    if (
+-      stage === 'vertex' &&
+-      !typing
+-        .structOf(returnType)?.[2]
+-        .some(([, , attrs]) =>
+-          attrs.some(
+-            (a) => typeof a === 'object' && a[0] === ir.builtinKind && a[1] === 'position',
+-          ),
+-        )
+-    ) {
+-      throw new WgslTypeError('A vertex shader must output the position builtin.');
+-    }
++    const params = candidates.filter(param => read.has(param));
+     return [
+       ir.fnKind,
+       returnType,
+@@ -224,28 +202,6 @@ function stageAttributes(
+   ];
+ }
+ 
+-/** The parameters among `params` that `body` refers to. Stops at module-scope declarations. */
+-function referencedParams(body: ir.BlockNode, params: readonly ir.ParamDecl[]): ir.ParamDecl[] {
+-  const unused = new Set<ir.IRNode>(params);
+-  const seen = new Set<ir.IRNode>();
+-  const visit = (node: ir.IRNode) => {
+-    if (!unused.size || typeof node !== 'object' || seen.has(node)) {
+-      return;
+-    }
+-    seen.add(node);
+-    if (node[0] === ir.paramKind) {
+-      unused.delete(node);
+-      return;
+-    }
+-    if (ir.isRoot(node) || ir.isType(node)) {
+-      return;
+-    }
+-    forEachChild(node, visit);
+-  };
+-  visit(body);
+-  return params.filter((param) => !unused.has(param));
+-}
+-
+ /**
+  * `return { ... }` in an entry function without a shell: each property is a member of the
+  * output struct, a builtin or a varying whose type is that of the value. The value is the
+diff --git a/packages/typegpu/src/tgsl/gen/moduleResources.ts b/packages/typegpu/src/tgsl/gen/moduleResources.ts
+index 1e1f9ca0f..bcaa8cd9c 100644
+--- a/packages/typegpu/src/tgsl/gen/moduleResources.ts
++++ b/packages/typegpu/src/tgsl/gen/moduleResources.ts
+@@ -88,9 +88,7 @@ export function reachableResources(
+ }
+ 
+ export function moduleImmediate(effects: ProbeSets, reachable?: ReachableResources) {
+-  const [first, second] = [...effects.get(immediateUseProbe)].filter(
+-    (immediate) => !reachable || reachable.immediates.has(immediate),
+-  );
++  const [first, second] = effects.get(immediateUseProbe);
+   if (first && second) {
+     throw new Error(
+       `Cannot use both immediate variables '${getName(first) ?? '<unnamed>'}' and '${getName(second) ?? '<unnamed>'}' in a single shader. At most one immediate variable is allowed per resolution.`,
+@@ -109,12 +107,8 @@ export function moduleResources(
+   root: ExperimentalTgpuRoot | undefined,
+   reachable?: ReachableResources,
+ ) {
+-  const uses = [...effects.get(bindingUseProbe)].filter(
+-    (use) => !reachable || reachable.fixed.has(use.binding),
+-  );
+-  const layouts = [...effects.get(layoutUseProbe)].filter(
+-    (layout) => !reachable || reachable.layouts.has(layout),
+-  );
++  const uses = [...effects.get(bindingUseProbe)];
++  const layouts = [...effects.get(layoutUseProbe)];
+   const table = numberModule(layouts, uses);
+   const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
+   for (const [group, index] of table.groups) {
+@@ -126,6 +120,6 @@ export function moduleResources(
+     bindings: moduleBindings(table),
+     usedBindGroupLayouts,
+     catchall,
+-    usedImmediate: moduleImmediate(effects, reachable),
++    usedImmediate: moduleImmediate(effects),
+   };
+ }
+diff --git a/packages/typegpu/src/tgsl/gen/raw.ts b/packages/typegpu/src/tgsl/gen/raw.ts
+index 766cf54eb..1ba198424 100644
+--- a/packages/typegpu/src/tgsl/gen/raw.ts
++++ b/packages/typegpu/src/tgsl/gen/raw.ts
+@@ -1,6 +1,4 @@
+ import * as ir from '../../wgsir/index.ts';
+-import { defaultAccess, typesEqual } from '../../wgsir/typing.ts';
+-import { composite, simple, textures } from '../../wgsir/typeNames.ts';
+ import { attributesOf } from '../../data/wgsirNode.ts';
+ import { pointerTypeFromOrigin } from '../../data/ptr.ts';
+ import type { RawCodeSnippetOrigin } from '../../core/rawCodeSnippet/tgpuRawCodeSnippet.ts';
+@@ -16,65 +14,8 @@ import { isBox } from './value.ts';
+ 
+ type Part = string | ir.Node;
+ 
+-/** The signature reader already tokenized these parts. Only the type grammar
+- * is needed here, with JS type holes and literal counts supplied by the shell. */
+-function headerType(parts: ir.RawParts): ir.TypeNode | undefined {
+-  let i = 0;
+-  function take(text: string) {
+-    if (parts[i] !== text) return false;
+-    i++;
+-    return true;
+-  }
+-  function count() {
+-    const n = parts[i++];
+-    if (typeof n === 'object' && n[0] === ir.literalKind && typeof n[2] === 'number') return n[2];
+-    return typeof n === 'string' && /^(?:0x[\da-f]+|\d+)[iu]?$/i.test(n)
+-      ? Number(n.replace(/[iu]$/, ''))
+-      : NaN;
+-  }
+-  function type(): ir.TypeNode | undefined {
+-    const name = parts[i++];
+-    if (name === undefined) return;
+-    if (typeof name !== 'string') return ir.isType(name) ? name : undefined;
+-    if (!take('<')) {
+-      if (Object.hasOwn(simple, name)) return simple[name];
+-      if (name === 'buffer') return [ir.bufferKind, 0];
+-      return composite(name, ir.voidType) ?? [ir.externalNameKind, name];
+-    }
+-    let result: ir.TypeNode | undefined;
+-    const texture = Object.hasOwn(textures, name) ? textures[name] : undefined;
+-    if (name === 'ptr') {
+-      const space = parts[i++] as ir.AddressSpace;
+-      if (!take(',')) return;
+-      const inner = type();
+-      if (!inner) return;
+-      const access = take(',') ? (parts[i++] as ir.AccessMode) : defaultAccess(space);
+-      result = [ir.ptrKind, space, inner, access];
+-    } else if (name === 'buffer') {
+-      result = [ir.bufferKind, count()];
+-    } else if (texture && texture >= ir.textureStorage1dKind) {
+-      const format = parts[i++];
+-      if (!take(',')) return;
+-      result = [texture, format, parts[i++]] as ir.StorageTextureTypeNode;
+-    } else {
+-      const inner = type();
+-      if (!inner) return;
+-      if (name === 'array') result = [ir.arrayKind, inner, take(',') ? count() : 0];
+-      else if (name === 'atomic') result = [ir.atomicKind, inner as ir.AtomicTypeNode[1]];
+-      else if (texture) result = [texture, inner] as ir.SampledTextureTypeNode;
+-      else if (/^(vec[234]|mat[234]x[234])$/.test(name)) result = composite(name, inner);
+-    }
+-    take(',');
+-    return take('>') ? result : undefined;
+-  }
+-  const result = type();
+-  return i === parts.length ? result : undefined;
+-}
+-
+ function checkType(label: string, parts: ir.RawParts, expected: ir.TypeNode) {
+   if (!parts.length) return;
+-  const actual = headerType(parts);
+-  if (actual !== undefined && typesEqual(expected, actual)) return;
+   const spelling = parts
+     .map((p) =>
+       typeof p === 'string'
+@@ -87,10 +28,9 @@ function checkType(label: string, parts: ir.RawParts, expected: ir.TypeNode) {
+     )
+     .join('');
+   const jsType = typeName(expected).replaceAll(' ', '');
+-  // Only the struct's own name refers to it, so two structs can be spelled the same
+-  const same = jsType === spelling ? ' They are different types with the same name.' : '';
++  if (jsType === spelling) return;
+   throw new Error(
+-    `Type mismatch between TGPU shell and WGSL code string: ${label}, JS type "${jsType}", WGSL type "${spelling}".${same}`,
++    `Type mismatch between TGPU shell and WGSL code string: ${label}, JS type "${jsType}", WGSL type "${spelling}".`,
+   );
+ }
+ 
+@@ -243,9 +183,6 @@ export function rawExpression(
+ ): ir.RawExprNode {
+   const raw = rawFragment(code, externals, language(ctx), true);
+   const { body, scope } = resolveRaw(ctx, raw);
+-  // The fragment may be pasted into another raw node. Terminate its comment
+-  // before the caller adds punctuation, without scanning the printed text.
+-  if (raw.trailingLineComment) body.push('\n');
+   const type = ctx.resolveType(schema);
+   const ptr = pointerTypeFromOrigin(origin, type);
+   const node: ir.RawExprNode = [ir.rawExprKind, type, raw.language, body, ptr?.[1], ptr?.[3]];
+diff --git a/packages/typegpu/src/wgsir/flatten/shared.ts b/packages/typegpu/src/wgsir/flatten/shared.ts
+index 634afdbcf..b708ba5cd 100644
+--- a/packages/typegpu/src/wgsir/flatten/shared.ts
++++ b/packages/typegpu/src/wgsir/flatten/shared.ts
+@@ -33,11 +33,11 @@ export interface FlattenedDeclaration {
+    * then the earlier declarations whose generated name its raw text spells. A linker turns these
+    * into the `deps` of its records.
+    */
+-  readonly deps: readonly ir.RootNode[];
++  readonly deps?: readonly ir.RootNode[];
+   /** Struct types in deps present only as inferred types, neither printed nor explicitly used. */
+   readonly inferredTypes?: ReadonlySet<ir.StructTypeNode> | undefined;
+   /** Extensions its code needs, e.g. 'f16' */
+-  readonly enables: readonly string[];
++  readonly enables?: readonly string[];
+ }
+ 
+ export interface FlattenResult {
+@@ -133,65 +133,18 @@ interface Scanned {
+   /** Global declarations it references directly, in first-reference order */
+   readonly edges: ir.RootNode[];
+   /** Identifiers it spells itself */
+-  readonly fixed: string[];
+-  readonly enables: string[];
++
+   inferredTypes?: Set<ir.StructTypeNode>;
+   /** Whether a raw declaration spells its own name */
+   selfNamed: boolean;
+ }
+ 
+-/** Extensions implied by a builtin value */
+-const builtinEnables: Record<string, string> = {
+-  clip_distances: 'clip_distances',
+-  primitive_index: 'primitive_index',
+-  subgroup_invocation_id: 'subgroups',
+-  subgroup_size: 'subgroups',
+-  subgroup_id: 'subgroups',
+-  num_subgroups: 'subgroups',
+-};
+-
+-function builtinFnEnable(name: string): string | undefined {
+-  return name.startsWith('subgroup') || name.startsWith('quad') ? 'subgroups' : undefined;
+-}
+-
+ function addOnce<T>(list: T[], item: T) {
+   if (!list.includes(item)) {
+     list.push(item);
+   }
+ }
+ 
+-/**
+- * Collects the identifiers spelled in the text of raw parts, with the one WGSL lexer. Member names
+- * (`a.b`) aren't collected. Conservative otherwise: a keyword or a local of the raw code is
+- * reserved too, which only costs a suffix on a generated name.
+- */
+-function rawIdentifiers(
+-  parts: ir.RawParts,
+-  decl: ir.RootNode,
+-  out: string[],
+-  module: ir.Module,
+-): void {
+-  const known = module.rawNames?.get(parts);
+-  if (known) {
+-    for (const name of known) out.push(name);
+-    return;
+-  }
+-  // A hole separates tokens. Comments can span holes, so the text is lexed as one piece.
+-  let text = '';
+-  for (const part of parts) {
+-    text += typeof part === 'string' ? part : ' ';
+-  }
+-  let afterDot = false;
+-  for (const token of tokenize(text, () => {
+-    throw new Error(`Raw code in ${describe(decl)} ends inside a block comment`);
+-  })) {
+-    if (token.kind === 'ident' && !afterDot) {
+-      out.push(token.text);
+-    }
+-    afterDot = token.text === '.';
+-  }
+-}
+-
+ class Discovery {
+   /** New declarations, dependencies first */
+   readonly order: ir.RootNode[] = [];
+@@ -207,15 +160,12 @@ class Discovery {
+     this.#state = state;
+   }
+ 
+-  #f16 = false;
+   #selfNamed = false;
+ 
+   // Leaf numbers are checked here, so that the walk doesn't push and pop them
+   #push = (child: ir.Node) => {
+     if (typeof child !== 'number') {
+       this.#stack.push(child);
+-    } else if (child === ir.f16) {
+-      this.#f16 = true;
+     } else if (child === ir.rawSelf) {
+       this.#selfNamed = true;
+     }
+@@ -234,27 +184,19 @@ class Discovery {
+   }
+ 
+   scan(decl: ir.RootNode): Scanned {
+-    const result: Scanned = { edges: [], fixed: [], enables: [], selfNamed: false };
+-    const { edges, fixed, enables } = result;
+-    let explicitTypes: Set<ir.StructTypeNode> | undefined;
++    const result: Scanned = { edges: [], selfNamed: false };
++    const { edges } = result;
+     const stack = this.#stack;
+     const base = stack.length;
+     const locals = this.#locals;
+     locals.clear();
+-    this.#f16 = false;
+     this.#selfNamed = false;
+-    if (decl[0] === ir.rawDeclKind) {
+-      rawIdentifiers(decl[4], decl, fixed, this.#module);
+-    }
+     this.#pushChildren(decl);
+     while (stack.length > base) {
+       const node = stack.pop() as Exclude<ir.IRNode, number>;
+       const kind = node[0];
+       if (isGlobalDecl(node)) {
+         addOnce(edges, node);
+-        if (node[0] === ir.structKind && !explicitTypes?.has(node)) {
+-          (result.inferredTypes ??= new Set()).add(node);
+-        }
+         continue;
+       }
+       switch (kind) {
+@@ -273,52 +215,12 @@ class Discovery {
+           continue;
+         case ir.useKind: {
+           const used = node[1] as ir.RootNode;
+-          if (used[0] === ir.structKind) {
+-            (explicitTypes ??= new Set()).add(used);
+-            result.inferredTypes?.delete(used);
+-          }
+           addOnce(edges, used);
+           continue;
+         }
+-        case ir.externalNameKind:
+-          addOnce(fixed, node[1] as string);
+-          continue;
+-        case ir.externalValueKind:
+-          addOnce(fixed, node[2] as string);
+-          break;
+-        case ir.rawExprKind:
+-        case ir.rawStmtKind:
+-        case ir.rawDeclKind: {
+-          rawIdentifiers(
+-            node[kind === ir.rawStmtKind ? 2 : kind === ir.rawExprKind ? 3 : 4] as ir.RawParts,
+-            decl,
+-            fixed,
+-            this.#module,
+-          );
+-          break;
+-        }
+-        case ir.builtinKind: {
+-          const extension = builtinEnables[node[1] as string];
+-          if (extension) addOnce(enables, extension);
+-          continue;
+-        }
+-        case ir.builtinCallKind: {
+-          const extension = builtinFnEnable(node[2] as string);
+-          if (extension) addOnce(enables, extension);
+-          break;
+-        }
+-        case ir.subgroupSizeKind:
+-          addOnce(enables, 'subgroup_size_control');
+-          break;
+-        case ir.blendSrcKind:
+-          addOnce(enables, 'dual_source_blending');
+-          break;
+       }
+       this.#pushChildren(node);
+     }
+-    if (this.#f16) {
+-      enables.unshift('f16');
+-    }
+     result.selfNamed = this.#selfNamed;
+     return result;
+   }
+@@ -351,14 +253,7 @@ class Discovery {
+       scanned.set(top, result);
+       active.add(top);
+       stack.push(top, EXIT);
+-      // Visit shared helpers and resources before stage-specific IO. Removing one entry
+-      // from a link then leaves its siblings in standalone order. Keep deps in tuple order.
+-      const edges =
+-        top[0] === ir.fnKind && top[5].some(ir.isStageAttribute)
+-          ? result.edges.toSorted(
+-              (a, b) => Number(a[0] === ir.structKind) - Number(b[0] === ir.structKind),
+-            )
+-          : result.edges;
++      const edges = result.edges;
+       for (let i = edges.length - 1; i >= 0; i--) {
+         const edge = edges[i] as ir.RootNode;
+         if (active.has(edge)) {
+@@ -384,48 +279,10 @@ export function describe(node: ir.IRNode): string {
+   return `'${name ?? `kind ${ir.kindOf(node)}`}'${label}`;
+ }
+ 
+-/** Whether a root keeps its place among the roots (see `orderRoots`) */
+-function isBarrier(root: ir.RootNode, module: ir.Module): boolean {
+-  const kind = root[0];
+-  return (
+-    kind === ir.rawDeclKind || kind === ir.constAssertKind || hintOf(root, module) === undefined
+-  );
+-}
+-
+ function hintOf(decl: ir.RootNode, module: ir.Module): string | undefined {
+-  const hint = decl[0] === ir.structKind ? (module.structNames?.get(decl) ?? decl[1]) : decl[2];
++  const hint = decl[0] === ir.structKind ? decl[1] : decl[2];
+   // A named provider supplies the hint of this specialization only.
+-  return module.externalHints?.get(decl) ?? hint;
+-}
+-
+-/**
+- * Sorts every run of named, structured roots by hint (stable), so that the order in which roots
+- * were given doesn't change names. Raw declarations, `const_assert` and nameless roots keep their
+- * place, since their position can matter.
+- */
+-function orderRoots(module: ir.Module): readonly ir.RootNode[] {
+-  const { roots } = module;
+-  let sorted: ir.RootNode[] | undefined;
+-  let runStart = 0;
+-  for (let i = 0; i <= roots.length; i++) {
+-    if (i < roots.length && !isBarrier(roots[i] as ir.RootNode, module)) {
+-      continue;
+-    }
+-    if (i - runStart > 1) {
+-      sorted ??= roots.slice();
+-      const run = sorted.slice(runStart, i);
+-      run.sort((a, b) => {
+-        const ha = hintOf(a, module) as string;
+-        const hb = hintOf(b, module) as string;
+-        return ha < hb ? -1 : ha > hb ? 1 : 0;
+-      });
+-      for (let k = 0; k < run.length; k++) {
+-        sorted[runStart + k] = run[k] as ir.RootNode;
+-      }
+-    }
+-    runStart = i + 1;
+-  }
+-  return sorted ?? roots;
++  return hint;
+ }
+ 
+ // ---------------------------------------------------------------------------------------------
+@@ -489,22 +346,10 @@ export function flattenWith(
+   const rules = printer.rules;
+ 
+   const discovery = new Discovery(state, module);
+-  discovery.run(orderRoots(module));
++  discovery.run(module.roots);
+   const { order, scanned } = discovery;
+ 
+-  // Fixed identifiers are reserved before any name is generated. One that an earlier flattening
+-  // into the same state generated is taken to mean that declaration (e.g. a template spelling a
+-  // name the linker returned).
+   for (const decl of order) {
+-    for (const name of (scanned.get(decl) as Scanned).fixed) {
+-      state.fixed.set(name, true);
+-    }
+-  }
+-
+-  const namingOrder = module.namePriority
+-    ? new Set([...module.namePriority.filter((node) => scanned.has(node)), ...order])
+-    : order;
+-  for (const decl of namingOrder) {
+     if (!needsName(decl, scanned.get(decl) as Scanned)) {
+       state.names.set(decl, '');
+       continue;
+@@ -525,7 +370,6 @@ export function flattenWith(
+   // Printing
+   let current: ir.RootNode = order[0] as ir.RootNode;
+   let locals: Locals | undefined;
+-  let inferredTypes: Set<ir.StructTypeNode> | undefined;
+   const ctx: PrintContext = {
+     module,
+     get decl() {
+@@ -533,40 +377,26 @@ export function flattenWith(
+     },
+     name(decl) {
+       if (isLocal(decl)) {
+-        if (!locals) {
+-          throw new Error(`${describe(decl)} is used outside of a function`);
+-        }
++        if (!locals) throw new Error("Invalid local");
+         return locals.names.get(decl) ?? locals.name(decl as ir.ValueDecl);
+       }
+-      if (decl[0] === ir.structKind) inferredTypes?.delete(decl);
+       const name = state.names.get(decl);
+-      if (name === undefined) {
+-        throw new Error(`Internal error: ${describe(decl)} was printed but not discovered`);
+-      }
+-      if (name === '') {
+-        throw new Error(`${describe(decl)} has no name to be referenced by`);
+-      }
++      if (!name) throw new Error("Missing name");
+       return name;
+     },
+     bindingIndex(attribute) {
+       const index = attribute[1] ?? module.bindings?.get(attribute);
+-      if (index === undefined) {
+-        throw new Error(
+-          `The module has no index for @${attribute[0] === ir.groupKind ? 'group' : 'binding'} of ${describe(current)}`,
+-        );
+-      }
++      if (index === undefined) throw new Error("Missing binding");
+       return index;
+     },
+   };
+ 
+   const declarations: FlattenedDeclaration[] = [];
+-  const enables: string[] = [];
+   for (const decl of order) {
+     const info = scanned.get(decl) as Scanned;
+     current = decl;
+-    inferredTypes = info.inferredTypes;
+     if (decl[0] === ir.fnKind || decl[0] === ir.rawDeclKind) {
+-      const avoid = new Set(info.fixed);
++      const avoid = new Set<string>();
+       for (const edge of info.edges) {
+         const name = state.names.get(edge);
+         if (name) avoid.add(name);
+@@ -577,62 +407,27 @@ export function flattenWith(
+     }
+     const code = printer.declaration(decl, ctx);
+     const name = state.names.get(decl);
+-    // A generated name that raw text spells means that declaration (see the reservation above)
+-    const deps = info.edges;
+-    for (const fixed of info.fixed) {
+-      const owner = state.taken.get(fixed) as ir.RootNode | undefined;
+-      if (owner && owner !== decl) {
+-        addOnce(deps, owner);
+-        if (owner[0] === ir.structKind) inferredTypes?.delete(owner);
+-      }
+-    }
+     declarations.push({
+       node: decl,
+       name: name === '' ? undefined : name,
+       code,
+-      deps,
+-      inferredTypes,
+-      enables: info.enables,
+     });
+-    for (const extension of info.enables) addOnce(enables, extension);
+   }
+ 
+   // Directives: the module's own, then the extensions its declarations need
+   const directives: string[] = [];
+-  // A configured or inferred enable can precede a commented raw enable.
+-  // Deduplicate their spelling without losing comments from either source.
+-  const comments = new Map<string, string>();
+-  for (const [directive, comment] of module.directiveComments ?? []) {
+-    const text = printer.directive(directive);
+-    comments.set(text, (comments.get(text) ?? '') + comment);
+-  }
+   const emit = (directive: ir.DirectiveNode) => {
+-    if (directive[0] === ir.enableKind) checkEnable(module.disabledExtensions, directive[1]);
+     const text = printer.directive(directive);
+     if (state.directives.has(text)) {
+       return;
+     }
+-    if (directive[0] === ir.diagnosticKind) {
+-      // One severity per rule in a module
+-      for (const severity of severities) {
+-        if (
+-          severity !== directive[1] &&
+-          state.directives.has(printer.directive([ir.diagnosticKind, severity, directive[2]]))
+-        ) {
+-          throw new Error(
+-            `The diagnostic rule '${directive[2]}' was already set to '${severity}', can't set it to '${directive[1]}'`,
+-          );
+-        }
+-      }
+-    }
+     state.directives.set(text, true);
+-    directives.push((comments.get(text) ?? '') + text);
++    directives.push(text);
+   };
+   const explicit = module.directives;
+   for (const directive of explicit) {
+     if (ir.kindOf(directive) === ir.enableKind) emit(directive);
+   }
+-  for (const extension of enables) emit([ir.enableKind, extension]);
+   for (const directive of explicit) {
+     if (ir.kindOf(directive) !== ir.enableKind) emit(directive);
+   }
+diff --git a/packages/typegpu/src/wgsir/flatten/wgsl.ts b/packages/typegpu/src/wgsir/flatten/wgsl.ts
+index 4fcca072c..9fbd30be9 100644
+--- a/packages/typegpu/src/wgsir/flatten/wgsl.ts
++++ b/packages/typegpu/src/wgsir/flatten/wgsl.ts
+@@ -90,30 +90,8 @@ const matrixSizes = ['2x2', '2x3', '2x4', '3x2', '3x3', '3x4', '4x2', '4x3', '4x
+ /** Indexed by `kind - TAG_TYPE`, from `abstractInt` to `bool` */
+ const scalarNames = ['AbstractInt', 'AbstractFloat', 'f32', 'i32', 'u32', 'f16', 'bool'];
+ 
+-function fail(message: string, at: ir.IRNode | undefined, ctx: PrintContext): never {
+-  const source = (at && sourceOf(at)) ?? sourceOf(ctx.decl);
+-  const where = source ? ` (${source.label})` : '';
+-  throw new Error(`${message}, in ${describe(ctx.decl)}${where}`);
+-}
+-
+-/** Whether WGSL can spell the type (abstract types and intrinsic structs it can't) */
+-function isSpellable(type: ir.TypeNode): boolean {
+-  if (typeof type === 'number') {
+-    return (
+-      type !== ir.abstractInt &&
+-      type !== ir.abstractFloat &&
+-      type !== ir.voidType &&
+-      type !== ir.unresolvedType
+-    );
+-  }
+-  const kind = type[0];
+-  if (kind === ir.intrinsicTypeKind) {
+-    return false;
+-  }
+-  if ((kind >= ir.vec2Kind && kind <= ir.mat4x4Kind) || kind === ir.arrayKind) {
+-    return isSpellable(type[1] as ir.TypeNode);
+-  }
+-  return true;
++function invalidIR(): never {
++  throw new Error('Invalid WGSL node');
+ }
+ 
+ /** The suffix of vector and matrix shorthands (`vec3f`, `mat2x2h`), or the template list */
+@@ -138,7 +116,7 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
+   if (typeof t === 'number') {
+     if (t <= ir.bool) {
+       if (t === ir.abstractInt || t === ir.abstractFloat) {
+-        fail(`${scalarNames[t - ir.TAG_TYPE]} can't be spelled out in WGSL`, at, ctx);
++        invalidIR();
+       }
+       return scalarNames[t - ir.TAG_TYPE] as string;
+     }
+@@ -147,13 +125,13 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
+     }
+     if (t === ir.sampler) return 'sampler';
+     if (t === ir.samplerComparison) return 'sampler_comparison';
+-    return fail(`The type ${t} can't be spelled out in WGSL`, at, ctx);
++    return invalidIR();
+   }
+   const kind = t[0];
+   if (kind >= ir.vec2Kind && kind <= ir.mat4x4Kind) {
+     const component = t[1] as ir.TypeNode;
+     if (component === ir.abstractInt || component === ir.abstractFloat) {
+-      fail('An abstract vector or matrix type can only be inferred', at, ctx);
++      invalidIR();
+     }
+     return kind <= ir.vec4Kind
+       ? `vec${kind - ir.vec2Kind + 2}${shorthand(component)}`
+@@ -167,7 +145,7 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
+       const count = t[2];
+       return count === 0
+         ? `array<${element}>`
+-        : `array<${element}, ${typeof count === 'number' ? count : operand(count, TEMPLATE_ARGUMENT, ctx)}>`;
++        : `array<${element}, ${typeof count === 'number' ? count : operand(count, ctx)}>`;
+     }
+     case ir.atomicKind:
+       return `atomic<${type(t[1] as ir.TypeNode, ctx, at)}>`;
+@@ -178,17 +156,8 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
+         ? `ptr<storage, ${type(inner, ctx, at)}, ${access}>`
+         : `ptr<${space}, ${type(inner, ctx, at)}>`;
+     }
+-    case ir.externalNameKind:
+-      return t[1];
+-    case ir.intrinsicTypeKind: {
+-      const inner = t[1];
+-      const name = typeof inner === 'object' && inner[0] === ir.structKind ? inner[1] : undefined;
+-      return fail(
+-        `The type '${name ?? 'intrinsic'}' can't be spelled out in WGSL, it can only be inferred (e.g. 'let r = frexp(x);')`,
+-        at,
+-        ctx,
+-      );
+-    }
++    case ir.intrinsicTypeKind:
++      return invalidIR();
+     case ir.bufferKind:
+       return t[1] === 0 ? 'buffer' : `buffer<${value(t[1], ctx)}>`;
+   }
+@@ -198,18 +167,13 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
+   if (kind >= ir.textureStorage1dKind && kind <= ir.textureStorage3dKind) {
+     return `${storageTextureNames[kind - ir.textureStorage1dKind]}<${t[1]}, ${t[2]}>`;
+   }
+-  return fail(`Unknown type node ${kind}`, at, ctx);
++  return invalidIR();
+ }
+ 
+ // ---------------------------------------------------------------------------------------------
+ // Literals
+ // ---------------------------------------------------------------------------------------------
+ 
+-const F32_MAX = 3.4028234663852886e38;
+-const F16_MAX = 65504;
+-const I64_MIN = -(2n ** 63n);
+-const I64_MAX = 2n ** 63n - 1n;
+-
+ /** The shorter of the decimal and the exponential spelling */
+ function float(value: number, abstract: boolean): string {
+   const decimal =
+@@ -228,13 +192,7 @@ function literal(node: ir.LiteralNode, ctx: PrintContext): string {
+   if (typeof value === 'boolean') {
+     return value ? 'true' : 'false';
+   }
+-  if (typeof value === 'bigint') {
+-    if (value < I64_MIN || value > I64_MAX) {
+-      fail(`${value} doesn't fit an AbstractInt`, node, ctx);
+-    }
+-    // The minimum can't be written as a literal, its negation is out of range
+-    return value === I64_MIN ? '(-9223372036854775807 - 1)' : `${value}`;
+-  }
++  if (typeof value === 'bigint') return String(value);
+   switch (t) {
+     case ir.abstractInt:
+       return `${value}`;
+@@ -245,19 +203,9 @@ function literal(node: ir.LiteralNode, ctx: PrintContext): string {
+       return `${value}u`;
+   }
+   if (!Number.isFinite(value)) {
+-    fail(
+-      `Value '${value}' can't be represented in WGSL due to its Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). It might be the result of a comptime-evaluated operation`,
+-      node,
+-      ctx,
+-    );
++    throw new Error(`Value '${value}' can't be represented in WGSL due to its Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). It might be the result of a comptime-evaluated operation`);
+   }
+-  const max = t === ir.f16 ? F16_MAX : t === ir.f32 ? F32_MAX : Number.MAX_VALUE;
+-  if (Math.abs(value) > max) {
+-    fail(`${value} is out of range for ${t === ir.f16 ? 'f16' : 'f32'}`, node, ctx);
+-  }
+-  const text = Object.is(value, -0)
+-    ? `-${float(0, t === ir.abstractFloat)}`
+-    : float(value, t === ir.abstractFloat);
++  const text = float(value, t === ir.abstractFloat);
+   return t === ir.f32 ? `${text}f` : t === ir.f16 ? `${text}h` : text;
+ }
+ 
+@@ -268,184 +216,20 @@ function literal(node: ir.LiteralNode, ctx: PrintContext): string {
+ // allows a set of forms. An operand whose form isn't allowed is parenthesized.
+ // ---------------------------------------------------------------------------------------------
+ 
+-/** A primary expression, possibly followed by `.x`, `[i]` */
+-const PRIMARY = 1;
+-const UNARY = 2;
+-const MULTIPLICATIVE = 4;
+-const ADDITIVE = 8;
+-const SHIFT = 16;
+-const RELATIONAL = 32;
+-const AND = 64;
+-const OR = 128;
+-const BIT_AND = 256;
+-const BIT_OR = 512;
+-const BIT_XOR = 1024;
+-
+-const opForms: Record<string, number> = {
+-  '*': MULTIPLICATIVE,
+-  '/': MULTIPLICATIVE,
+-  '%': MULTIPLICATIVE,
+-  '+': ADDITIVE,
+-  '-': ADDITIVE,
+-  '<<': SHIFT,
+-  '>>': SHIFT,
+-  '<': RELATIONAL,
+-  '<=': RELATIONAL,
+-  '>': RELATIONAL,
+-  '>=': RELATIONAL,
+-  '==': RELATIONAL,
+-  '!=': RELATIONAL,
+-  '&&': AND,
+-  '||': OR,
+-  '&': BIT_AND,
+-  '|': BIT_OR,
+-  '^': BIT_XOR,
+-};
+-
+-const ATOM = PRIMARY | UNARY;
+-/** Operands of relational operators, and of `&&` and `||` */
+-const SHIFT_OR_TIGHTER = ATOM | MULTIPLICATIVE | ADDITIVE | SHIFT;
+-const RELATIONAL_OR_TIGHTER = SHIFT_OR_TIGHTER | RELATIONAL;
+-/**
+- * Forms allowed in a template list (`array<f32, n + 1>`). A `>` or `>>` there would close the list,
+- * a `<` could open another one, and `&&` or `||` would end the search for its `>`.
+- */
+-const TEMPLATE_ARGUMENT = ATOM | MULTIPLICATIVE | ADDITIVE | BIT_AND | BIT_OR | BIT_XOR;
+-
+-/** The forms allowed on the left of each operator form, by `Math.log2(form)` */
+-function leftOperands(form: number): number {
+-  switch (form) {
+-    case MULTIPLICATIVE:
+-      return ATOM | MULTIPLICATIVE;
+-    case ADDITIVE:
+-      return ATOM | MULTIPLICATIVE | ADDITIVE;
+-    case SHIFT:
+-      return ATOM;
+-    case RELATIONAL:
+-      return SHIFT_OR_TIGHTER;
+-    case AND:
+-    case OR:
+-      return RELATIONAL_OR_TIGHTER | form;
+-  }
+-  // Bitwise operators only chain with themselves
+-  return ATOM | form;
+-}
+-
+-function rightOperands(form: number): number {
+-  switch (form) {
+-    case ADDITIVE:
+-      return ATOM | MULTIPLICATIVE;
+-    case RELATIONAL:
+-      return SHIFT_OR_TIGHTER;
+-    case AND:
+-    case OR:
+-      return RELATIONAL_OR_TIGHTER;
+-  }
+-  return ATOM;
+-}
+-
+-function isNegativeLiteral(node: ir.LiteralNode): boolean {
+-  const value = node[2];
+-  return typeof value === 'bigint'
+-    ? value < 0n
+-    : typeof value === 'number' && (value < 0 || Object.is(value, -0));
+-}
+-
+-function formOf(node: ir.ExprNode): number {
+-  switch (node[0]) {
+-    case ir.literalKind:
+-      // `i32(-2147483648)` and `(-9223372036854775807 - 1)` are primary
+-      return isNegativeLiteral(node) &&
+-        !(node[1] === ir.i32 && node[2] === -2147483648) &&
+-        node[2] !== I64_MIN
+-        ? UNARY
+-        : PRIMARY;
+-    case ir.unaryKind:
+-      return UNARY;
+-    case ir.binaryKind:
+-      return opForms[node[2]] as number;
+-    case ir.rawExprKind: {
+-      // Raw text is primary only when it's obviously one token or a call
+-      const parts = node[3];
+-      return parts.length === 1 &&
+-        typeof parts[0] === 'string' &&
+-        /^[\w.]+(\([^()]*\))?$/u.test(parts[0])
+-        ? PRIMARY
+-        : 0;
+-    }
+-  }
+-  return PRIMARY;
+-}
+-
+-function operand(node: ir.ExprNode, allowed: number, ctx: PrintContext): string {
++function operand(node: ir.ExprNode, ctx: PrintContext): string {
+   const text = expr(node, ctx);
+-  return formOf(node) & allowed ? text : `(${text})`;
+-}
+-
+-/**
+- * Whether a `<` in the expression stays open after it, outside any parentheses. WGSL reads an
+- * identifier followed by `<` as the start of a template list when a `>`, `>=` or `>>` follows at
+- * the same nesting level before a `;`, `{`, `:`, `&&`, `||`, `=` or a closing bracket. A comma
+- * doesn't end the search, so `f(a < b, c > d)` is `f(a<b, c> d)`. Raw text that isn't obviously
+- * one primary expression may hold a `<`. `<=` and `<<` never start a template list.
+- */
+-function exposesLessThan(node: ir.ExprNode): boolean {
+-  const kind = node[0];
+-  if (kind === ir.rawExprKind) {
+-    return formOf(node) === 0;
+-  }
+-  if (kind !== ir.binaryKind) {
+-    return false;
+-  }
+-  const op = node[2];
+-  if (op === '<') {
+-    return true;
+-  }
+-  return (op === '&&' || op === '||') && exposesLessThan(node[4]);
++  return node[0] === ir.unaryKind || node[0] === ir.rawExprKind ||
++    (node[0] === ir.literalKind && text.startsWith('-')) ? `(${text})` : text;
+ }
+ 
+-/** A comma separated list, where an argument that exposes a `<` is parenthesized unless last */
+ function list(args: readonly (ir.ExprNode | number)[], ctx: PrintContext): string {
+-  let result = '';
+-  const last = args.length - 1;
+-  for (let i = 0; i <= last; i++) {
+-    const arg = args[i] as ir.ExprNode | number;
+-    if (typeof arg === 'number') {
+-      result += i === 0 ? `${arg}` : `, ${arg}`;
+-      continue;
+-    }
+-    const text = expr(arg, ctx);
+-    result += i === 0 ? '' : ', ';
+-    result += i < last && exposesLessThan(arg) ? `(${text})` : text;
+-  }
+-  return result;
++  return args.map(arg => typeof arg === 'number' ? String(arg) :
++    arg[0] === ir.rawExprKind ? operand(arg, ctx) : expr(arg, ctx)).join(', ');
+ }
+ 
+ function construct(node: ir.ConstructNode, ctx: PrintContext): string {
+   const [, t, args] = node;
+-  if (isSpellable(t)) {
+-    return `${type(t, ctx, node)}(${list(args, ctx)})`;
+-  }
+-  if (args.length === 0) {
+-    fail('The zero value of an abstract or intrinsic type has no spelling in WGSL', node, ctx);
+-  }
+-  // `vec2(1, 2)`, `array(a, b)`: the parameters are inferred from the arguments
+-  const kind = ir.kindOf(t);
+-  let callee: string;
+-  if (kind >= ir.vec2Kind && kind <= ir.vec4Kind) {
+-    callee = `vec${kind - ir.vec2Kind + 2}`;
+-  } else if (kind >= ir.mat2x2Kind && kind <= ir.mat4x4Kind) {
+-    callee = `mat${matrixSizes[kind - ir.mat2x2Kind]}`;
+-  } else if (kind === ir.arrayKind) {
+-    callee = 'array';
+-  } else {
+-    return fail(
+-      'Only vectors, matrices and arrays can be constructed with inferred parameters',
+-      node,
+-      ctx,
+-    );
+-  }
+-  return `${callee}(${list(args, ctx)})`;
++  return `${type(t, ctx, node)}(${list(args, ctx)})`;
+ }
+ 
+ /**
+@@ -459,7 +243,7 @@ function raw(
+   ctx: PrintContext,
+ ): string {
+   if (language !== 'wgsl') {
+-    fail(`Raw ${language} code can't be printed as WGSL`, node, ctx);
++    invalidIR();
+   }
+   let result = '';
+   for (const part of parts) {
+@@ -474,25 +258,16 @@ function raw(
+     } else if (ir.isType(part)) {
+       result += type(part, ctx, node);
+     } else if (ir.isExpr(part)) {
+-      result += operand(part, PRIMARY, ctx);
++      result += operand(part, ctx);
+     } else if (ir.isDecl(part)) {
+       result += ctx.name(part);
+     } else {
+-      fail(`A raw hole of kind ${ir.kindOf(part)} can't be printed`, node, ctx);
++      invalidIR();
+     }
+   }
+   return result;
+ }
+ 
+-function endsInLineComment(text: string): boolean {
+-  // `;` can't join the token before it, so it's missing only when a comment swallowed it
+-  let end = -1;
+-  for (const token of tokenize(`${text};`)) {
+-    end = token.start;
+-  }
+-  return end !== text.length;
+-}
+-
+ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
+   switch (node[0]) {
+     case ir.literalKind:
+@@ -501,45 +276,19 @@ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
+       return construct(node, ctx);
+     case ir.unaryKind: {
+       const [, , op, inner] = node;
+-      const text = operand(inner, ATOM, ctx);
+-      // `--x` and `&&x` would be read as other tokens
+-      return (op === '-' || op === '&') && text.charCodeAt(0) === op.charCodeAt(0)
+-        ? `${op}(${text})`
+-        : `${op}${text}`;
++      return op + operand(inner, ctx);
+     }
+     case ir.binaryKind: {
+       const [, , op, lhs, rhs] = node;
+-      const form = opForms[op] as number;
+-      // `a < b >> c` would read as the template list `a<b>` followed by `> c`
+-      const right =
+-        op === '<' && rhs[0] === ir.binaryKind && rhs[2] === '>>'
+-          ? `(${expr(rhs, ctx)})`
+-          : operand(rhs, rightOperands(form), ctx);
+-      return `${operand(lhs, leftOperands(form), ctx)} ${op} ${right}`;
++      return `(${expr(lhs, ctx)} ${op} ${expr(rhs, ctx)})`;
+     }
+     case ir.callKind: {
+       const callee = node[2];
+-      const name = callee[0] === ir.externalNameKind ? callee[1] : ctx.name(callee);
++      const name = ctx.name(callee as ir.FnDecl);
+       return `${name}(${list(node[3], ctx)})`;
+     }
+     case ir.builtinCallKind: {
+       const [, t, name, args] = node;
+-      // Variadic min/max lower to a left fold, potentially thousands of calls deep.
+-      if ((name === 'min' || name === 'max') && args[0]?.[0] === ir.builtinCallKind) {
+-        const tail: ir.ExprNode[] = [];
+-        let first: ir.ExprNode = node;
+-        while (first[0] === ir.builtinCallKind && first[2] === name && first[3].length === 2) {
+-          tail.push(first[3][1] as ir.ExprNode);
+-          first = first[3][0] as ir.ExprNode;
+-        }
+-        if (tail.length) {
+-          let text = exposesLessThan(first) ? `(${expr(first, ctx)})` : expr(first, ctx);
+-          for (let i = tail.length - 1; i >= 0; i--) {
+-            text = `${name}(${text}, ${expr(tail[i] as ir.ExprNode, ctx)})`;
+-          }
+-          return text;
+-        }
+-      }
+       if (
+         (name === 'bufferView' || name === 'bufferArrayView') &&
+         typeof t === 'object' &&
+@@ -553,18 +302,13 @@ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
+     }
+     case ir.memberKind:
+     case ir.swizzleKind:
+-      return `${operand(node[2], PRIMARY, ctx)}.${node[3]}`;
++      return `${operand(node[2], ctx)}.${node[3]}`;
+     case ir.indexKind:
+-      return `${operand(node[2], PRIMARY, ctx)}[${expr(node[3], ctx)}]`;
++      return `${operand(node[2], ctx)}[${expr(node[3], ctx)}]`;
+     case ir.rawExprKind: {
+       const text = raw(node[3], node[2], node, ctx);
+-      // Generated expressions already terminate trailing comments at their source boundary.
+-      if (ctx.module.rawNames?.has(node[3])) return text;
+-      // Hand-authored parts may include a comment spanning holes.
+-      return text.includes('//') && endsInLineComment(text) ? `${text}\n` : text;
++      return text;
+     }
+-    case ir.externalValueKind:
+-      return node[2];
+   }
+   // References to value declarations
+   return ctx.name(node);
+@@ -635,9 +379,6 @@ function attributes(nodes: readonly ir.AttributeNode[], ctx: PrintContext): stri
+ // Statements
+ // ---------------------------------------------------------------------------------------------
+ 
+-/** Every line break WGSL knows, each of which ends a line comment */
+-const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/;
+-
+ const INDENTS = ['', '  '];
+ 
+ function indent(depth: number): string {
+@@ -661,42 +402,7 @@ function typedName(decl: ir.ValueDecl, init: ir.ExprNode | undefined, ctx: Print
+     return `${name}: ${type(declared, ctx, decl)}`;
+   }
+   const value = expr(init, ctx);
+-  const kind = decl[0];
+-  const inferred =
+-    kind === ir.constKind || kind === ir.globalConstKind ? init[1] : concretize(init[1]);
+-  return typesEqual(declared, inferred) ||
+-    (!isSpellable(declared) && kind !== ir.constKind && kind !== ir.globalConstKind)
+-    ? `${name} = ${value}`
+-    : `${name}: ${type(declared, ctx, decl)} = ${value}`;
+-}
+-
+-/** Builtins that return a value but aren't `@must_use`, so they can be called as a statement */
+-const callableBuiltins = new Set([
+-  'atomicAdd',
+-  'atomicSub',
+-  'atomicMax',
+-  'atomicMin',
+-  'atomicAnd',
+-  'atomicOr',
+-  'atomicXor',
+-  'atomicExchange',
+-  'atomicCompareExchangeWeak',
+-]);
+-
+-/** Whether an expression statement is printed bare. One that has no value can't be assigned. */
+-function isCallStatement(e: ir.ExprNode): boolean {
+-  if (e[1] === ir.voidType) {
+-    return true;
+-  }
+-  const kind = e[0];
+-  if (kind === ir.builtinCallKind) {
+-    return callableBuiltins.has(e[2]);
+-  }
+-  if (kind !== ir.callKind) {
+-    return false;
+-  }
+-  const callee = e[2];
+-  return callee[0] === ir.fnKind && !callee[5].includes(ir.mustUse);
++  return ir.isLocalDecl(decl) ? `${name} = ${value}` : `${name}: ${type(declared, ctx, decl)} = ${value}`;
+ }
+ 
+ /** A statement without its trailing `;`, as it appears in a `for` header */
+@@ -718,14 +424,10 @@ function simple(node: ir.StmtNode, ctx: PrintContext): string {
+     }
+     case ir.exprStmtKind: {
+       const e = (node as ir.ExprStmtNode)[1];
+-      return isCallStatement(e) ? expr(e, ctx) : `_ = ${expr(e, ctx)}`;
++      return expr(e, ctx);
+     }
+   }
+-  return fail(
+-    `A statement of kind ${ir.kindOf(node)} can't be part of a for loop header`,
+-    node,
+-    ctx,
+-  );
++  return invalidIR();
+ }
+ 
+ function block(node: ir.BlockNode, depth: number, ctx: PrintContext): string {
+@@ -764,7 +466,7 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
+       case ir.discardStmt:
+         return `${pre}discard;\n`;
+     }
+-    return fail(`Unknown statement ${node}`, undefined, ctx);
++    return invalidIR();
+   }
+   switch (node[0]) {
+     case ir.blockKind:
+@@ -784,17 +486,6 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
+       }
+       return `${result}${pre}}\n`;
+     }
+-    case ir.loopKind: {
+-      const [, body, continuing] = node;
+-      let result = `${pre}loop ${body[2] ? attributes(body[2], ctx) : ''}{\n`;
+-      for (const statement of body[1]) {
+-        result += stmt(statement, depth + 1, ctx);
+-      }
+-      if (continuing !== undefined) {
+-        result += `${indent(depth + 1)}continuing ${block(continuing, depth + 1, ctx)}\n`;
+-      }
+-      return `${result}${pre}}\n`;
+-    }
+     case ir.forKind: {
+       const [, init, condition, update, body] = node;
+       const header = `${init ? simple(init, ctx) : ''}; ${condition ? expr(condition, ctx) : ''}; ${update ? simple(update, ctx) : ''}`;
+@@ -802,20 +493,10 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
+     }
+     case ir.whileKind:
+       return `${pre}while (${expr(node[1], ctx)}) ${block(node[2], depth, ctx)}\n`;
+-    case ir.breakIfKind:
+-      return `${pre}break if ${expr(node[1], ctx)};\n`;
+     case ir.returnKind:
+       return node[1] === undefined ? `${pre}return;\n` : `${pre}return ${expr(node[1], ctx)};\n`;
+-    case ir.constAssertKind:
+-      return `${pre}const_assert ${expr(node[1], ctx)};\n`;
+-    case ir.attributedStmtKind:
+-      return `${pre}${attributes(node[1], ctx)}${stmt(node[2], depth, ctx).slice(pre.length)}`;
+-    case ir.commentKind:
+-      return `${pre}// ${node[1].split(LINE_BREAK).join(`\n${pre}// `)}\n`;
+     case ir.useKind:
+       return '';
+-    case ir.rawStmtKind:
+-      return `${pre}${raw(node[2], node[1], node, ctx)}\n`;
+   }
+   return `${pre}${simple(node, ctx)};\n`;
+ }
+@@ -862,16 +543,10 @@ function declaration(node: ir.RootNode, ctx: PrintContext): string {
+       return globalVar(node, ctx);
+     case ir.globalConstKind:
+       return `const ${typedName(node, node[3], ctx)};`;
+-    case ir.overrideKind:
+-      return `${attributes(node[4], ctx)}override ${typedName(node, node[3], ctx)};`;
+-    case ir.aliasKind:
+-      return `alias ${ctx.name(node)} = ${type(node[1], ctx, node)};`;
+-    case ir.constAssertKind:
+-      return `const_assert ${expr(node[1], ctx)};`;
+     case ir.rawDeclKind:
+       return raw(node[4], node[3], node, ctx);
+   }
+-  return fail(`A node of kind ${ir.kindOf(node)} isn't a declaration`, node, ctx);
++  return invalidIR();
+ }
+ 
+ function directive(node: ir.DirectiveNode): string {

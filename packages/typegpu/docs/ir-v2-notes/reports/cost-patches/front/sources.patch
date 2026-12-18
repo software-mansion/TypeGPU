@@ -1,0 +1,102 @@
+diff --git a/packages/typegpu/src/tgsl/gen/calls.ts b/packages/typegpu/src/tgsl/gen/calls.ts
+index 1401b48d0..ec7609ed2 100644
+--- a/packages/typegpu/src/tgsl/gen/calls.ts
++++ b/packages/typegpu/src/tgsl/gen/calls.ts
+@@ -69,7 +69,6 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
+   if (!strict) {
+     return g.ordered(argNodes, (arg) => {
+       const value = g.expression(arg);
+-      g.noteSource(value, arg);
+       return value;
+     });
+   }
+@@ -95,7 +94,6 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
+         return refCall(ctx, [ownNode(g, value)]);
+       }
+       const known = knownAsArgument(ctx, value, argType);
+-      g.noteSource(known, arg);
+       // A struct or array schema converts its argument (a cast between structs), and an error in
+       // that conversion is the caller's
+       return schema && !isBox(known) ? convertNode(ctx, known, argType, true, false, arg) : known;
+@@ -200,9 +198,7 @@ export function callValue(
+ 
+   if (isGPUCallable(callee)) {
+     try {
+-      return node
+-        ? g.withCallSources(args, node[2], () => callee[$gpuCallable](ctx, args))
+-        : callee[$gpuCallable](ctx, args);
++      return callee[$gpuCallable](ctx, args);
+     } catch (err) {
+       if (err instanceof ResolutionError) {
+         throw err;
+diff --git a/packages/typegpu/src/tgsl/gen/expressions.ts b/packages/typegpu/src/tgsl/gen/expressions.ts
+index cfe92b446..4be2c8839 100644
+--- a/packages/typegpu/src/tgsl/gen/expressions.ts
++++ b/packages/typegpu/src/tgsl/gen/expressions.ts
+@@ -237,7 +237,6 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
+   const [lhs, rhs] = g.ordered([node[1], node[3]], (arg) => {
+     const value = g.expression(arg);
+     // An implicit conversion of an operand is reported as written
+-    g.noteSource(value, arg);
+     return value;
+   }) as [Value, Value];
+ 
+diff --git a/packages/typegpu/src/tgsl/gen/generator.ts b/packages/typegpu/src/tgsl/gen/generator.ts
+index 9d031a954..5adc5c2c4 100644
+--- a/packages/typegpu/src/tgsl/gen/generator.ts
++++ b/packages/typegpu/src/tgsl/gen/generator.ts
+@@ -65,53 +65,11 @@ export class Generator {
+     this.ctx = ctx;
+   }
+ 
+-  /**
+-   * The source of call arguments, for error messages: a conversion inside a callee only sees
+-   * the generated node. Only expressions are recorded, never declarations, which are shared.
+-   */
+-  readonly #sources = new WeakMap<ir.ExprNode, tinyest.Expression>();
+-
+-  /** Records that `value` was generated from `source`, so `describe` can spell it as written */
+-  noteSource(value: Value, source: tinyest.Expression): void {
+-    if (!isBox(value) && !ir.isValueDecl(value)) {
+-      this.#sources.set(value, source);
+-    }
+-  }
+-
+-  /**
+-   * The arguments of the GPU callable being called and their sources. Unlike `#sources` it also
+-   * spells shared nodes (a declaration passed as an argument) as written, because it only lives
+-   * while the callee runs, and only for the calling function's scope.
+-   */
+-  #call:
+-    | { scope: unknown; args: readonly Value[]; sources: readonly tinyest.Expression[] }
+-    | undefined;
+-
+-  /** Runs `call` (a GPU callable's implementation) with its arguments' sources known */
+-  withCallSources<T>(
+-    args: readonly Value[],
+-    sources: readonly tinyest.Expression[],
+-    call: () => T,
+-  ): T {
+-    const outer = this.#call;
+-    this.#call = { scope: this.ctx.fn, args, sources };
+-    try {
+-      return call();
+-    } finally {
+-      this.#call = outer;
+-    }
+-  }
+-
+   /** `value` spelled for an error message: as written when known, else with name hints */
+   describe(value: Value | ir.TypeNode, source?: tinyest.Expression): string {
+     if (source !== undefined) return stringifyNode(source);
+     if (isTypeNode(value)) return describeType(value);
+-    const call = this.#call;
+-    const arg = call && call.scope === this.ctx.fn ? call.args.indexOf(value) : -1;
+-    const argSource = arg >= 0 ? call?.sources[arg] : undefined;
+-    if (argSource !== undefined) return stringifyNode(argSource);
+-    const written = isBox(value) ? undefined : this.#sources.get(value);
+-    return written !== undefined ? stringifyNode(written) : describeValue(value);
++    return describeValue(value);
+   }
+ 
+   expression(node: tinyest.Expression): Value {

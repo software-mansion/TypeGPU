@@ -1,0 +1,71 @@
+diff --git a/packages/typegpu/src/core/function/callArguments.ts b/packages/typegpu/src/core/function/callArguments.ts
+index 15aa29fff..73931b68f 100644
+--- a/packages/typegpu/src/core/function/callArguments.ts
++++ b/packages/typegpu/src/core/function/callArguments.ts
+@@ -246,7 +246,6 @@ function foldOnCpu(
+     const node = converted[i] as ir.ExprNode;
+     const arg = args[i] as Value;
+     if (node[0] === ir.literalKind) {
+-      if (typeof node[2] === 'bigint') return undefined;
+       if (node[1] === ir.f32 && !isBox(arg) && typing.isAbstract(arg[1])) promoted = node;
+       known.push(literalValue(node));
+     } else if (isBox(arg) && node[0] === ir.constructKind) {
+@@ -385,7 +384,7 @@ export function convertNode(
+   }
+   if (action === typing.ACTION_NONE) {
+     if (node[0] === ir.literalKind) {
+-      return [ir.literalKind, target, typeof node[2] === 'bigint' ? Number(node[2]) : node[2]];
++      return [ir.literalKind, target, node[2]];
+     }
+     // WGSL accepts abstract floats directly. Integer names used as floats
+     // may still need a conversion, e.g. before a rotation uses sin.
+@@ -397,7 +396,7 @@ export function convertNode(
+       warnConversions(ctx, [node], target, [source]);
+     }
+     if (node[0] === ir.literalKind) {
+-      const value = castLiteral(typeof node[2] === 'bigint' ? node[2] : literalValue(node), target);
++      const value = castLiteral(literalValue(node), target);
+       if (DEV && warn && action === typing.ACTION_ABSTRACT_CAST && value !== node[2]) {
+         logger.warn(
+           'implicit-conversion',
+@@ -441,10 +440,6 @@ function castStruct(
+ 
+ function castLiteral(value: number | boolean | bigint, to: ir.TypeNode): number | boolean {
+   if (to === ir.bool) return Boolean(value);
+-  if (typeof value === 'bigint') {
+-    if (to === ir.i32) return Number(BigInt.asIntN(32, value));
+-    if (to === ir.u32) return Number(BigInt.asUintN(32, value));
+-  }
+   const n = Number(value);
+   checkNumber(n, to);
+   if (to === ir.i32) return n | 0;
+diff --git a/packages/typegpu/src/tgsl/gen/expressions.ts b/packages/typegpu/src/tgsl/gen/expressions.ts
+index cfe92b446..a002ce396 100644
+--- a/packages/typegpu/src/tgsl/gen/expressions.ts
++++ b/packages/typegpu/src/tgsl/gen/expressions.ts
+@@ -83,12 +83,6 @@ function parseNumericString(text: string): number {
+ /** A numeric literal is typed by its value: `1.0` is an AbstractInt, like `1` */
+ export function numericLiteral(_g: Generator, node: tinyest.Num): ir.LiteralNode {
+   const text = node[1];
+-  if (/^\d+$/.test(text) && !Number.isSafeInteger(Number(text))) {
+-    const big = BigInt(text);
+-    if (big < 2n ** 63n) {
+-      return [ir.literalKind, ir.abstractInt, big];
+-    }
+-  }
+   return numberLiteral(parseNumericString(text));
+ }
+ 
+diff --git a/packages/typegpu/src/tgsl/generationHelpers.ts b/packages/typegpu/src/tgsl/generationHelpers.ts
+index 2419e8ec7..fd27d418f 100644
+--- a/packages/typegpu/src/tgsl/generationHelpers.ts
++++ b/packages/typegpu/src/tgsl/generationHelpers.ts
+@@ -6,7 +6,7 @@ import * as ir from '../wgsir/index.ts';
+  */
+ export function numberLiteral(value: number): ir.LiteralNode {
+   if (Number.isInteger(value) && value < 2 ** 63 && value >= -(2 ** 63)) {
+-    return [ir.literalKind, ir.abstractInt, Number.isSafeInteger(value) ? value : BigInt(value)];
++    return [ir.literalKind, ir.abstractInt, value];
+   }
+   return [ir.literalKind, ir.abstractFloat, value];
+ }

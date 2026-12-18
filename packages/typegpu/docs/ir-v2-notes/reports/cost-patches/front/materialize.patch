@@ -1,0 +1,154 @@
+diff --git a/packages/typegpu/src/core/function/callArguments.ts b/packages/typegpu/src/core/function/callArguments.ts
+index 15aa29fff..a80884e19 100644
+--- a/packages/typegpu/src/core/function/callArguments.ts
++++ b/packages/typegpu/src/core/function/callArguments.ts
+@@ -116,8 +116,6 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
+ 
+   if (construct) {
+     const first = converted[0];
+-    const literal = first && checkMaterialization(first, returnType);
+-    if (literal) return convertNode(ctx, literal, returnType, false);
+     // A copy of the same type needs no WGSL conversion. The binding owns the copy.
+     if (converted.length === 1 && first?.[1] === returnType) {
+       return copyOf(ctx, first);
+@@ -140,7 +138,7 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
+       for (let i = 0; i < converted.length; ++i) {
+         const arg = converted[i] as ir.ExprNode;
+         const target = typing.concretize(argTypes[i] as ir.TypeNode);
+-        if (arg[0] === ir.literalKind || checkMaterialization(arg, target)) {
++        if (arg[0] === ir.literalKind) {
+           converted[i] = convertNode(ctx, arg, target);
+         }
+       }
+@@ -173,8 +171,7 @@ function inferredFromPeer(
+       peer?.[0] === ir.binaryKind &&
+       peer[1] === ir.i32 &&
+       (peer[2] === '<<' || peer[2] === '>>') &&
+-      peer[3][1] === ir.abstractInt &&
+-      !checkMaterialization(node, target)
++      peer[3][1] === ir.abstractInt
+     );
+   }
+   // An omitted parameter has the conversion of a supplied argument.
+@@ -182,8 +179,7 @@ function inferredFromPeer(
+   return (
+     typing.isFloatScalar(target) &&
+     // The operand itself is abstractInt and cannot match a floating target.
+-    args.some((peer) => typing.componentOf(peer[1]) === target) &&
+-    !checkMaterialization(node, target)
++    args.some((peer) => typing.componentOf(peer[1]) === target)
+   );
+ }
+ 
+@@ -287,40 +283,11 @@ function foldOnCpu(
+   return ctx.valueOf(result);
+ }
+ 
+-// Reject float overflow before emitting the literal or relying on a peer conversion.
+-// WGSL cannot materialize an out-of-range AbstractInt, even inside u32(...).
+-// Keep the expression when it fits. Otherwise send its exact value through the
+-// same conversion (and warning) as a literal at this destination.
+-function checkMaterialization(node: ir.ExprNode, target: ir.TypeNode): ir.LiteralNode | undefined {
+-  if (node[1] !== ir.abstractInt && node[1] !== ir.abstractFloat) return;
+-  const init = node[0] === ir.constKind || node[0] === ir.globalConstKind ? node[3] : node;
+-  const value = init[0] === ir.literalKind ? init[2] : typing.constantInt(init);
+-  if (value === undefined) return;
+-  if (node[1] === ir.abstractInt && (target === ir.i32 || target === ir.u32)) {
+-    if (castLiteral(value, target) !== value) return [ir.literalKind, ir.abstractInt, value];
+-  } else {
+-    checkNumber(Number(value), target);
+-  }
+-}
+-
+-// A named negative integer used to select signed arithmetic with a u32 peer.
+-// Wrapping the operand instead changes comparisons, min/max and remainder.
+-// Literals still take the peer type, and names alone stay abstract.
+ export function operandTypes(ctx: ResolutionCtx, nodes: readonly ir.ExprNode[]): ir.TypeNode[] {
+   const types = nodes.map((node) => argumentType(ctx, node));
+-  if (types.includes(ir.u32)) {
+-    nodes.forEach((node, i) => {
+-      if (node[0] !== ir.literalKind && checkMaterialization(node, ir.u32)) types[i] = ir.i32;
+-    });
+-  }
+   return types;
+ }
+ 
+-export function defaultInitializer(ctx: ResolutionCtx, node: ir.ExprNode): ir.ExprNode {
+-  const literal = checkMaterialization(node, typing.concretize(node[1]));
+-  return literal ? convertNode(ctx, literal, ir.i32) : node;
+-}
+-
+ export function diagnosticType(type: ir.TypeNode): string {
+   if (typing.isStruct(type)) return `struct:${type[1] ?? '<unnamed>'}`;
+   if (typing.isArray(type) && typeof type[2] === 'number') {
+@@ -374,9 +341,6 @@ export function convertNode(
+       `Cannot convert '${ctx.gen.describe(node, source)}' of type '${diagnosticType(src)}' to any of the target types: [${typeName(target)}]`,
+     );
+   }
+-  if (node[0] !== ir.literalKind || typing.isFloatScalar(target)) {
+-    node = checkMaterialization(node, target) ?? node;
+-  }
+   const action = typing.actionOf(conv);
+   if (action === typing.ACTION_REF) {
+     // A local whose address is taken has to be a `var`.
+diff --git a/packages/typegpu/src/tgsl/gen/functions.ts b/packages/typegpu/src/tgsl/gen/functions.ts
+index 84e3ccd4d..10ecd3dea 100644
+--- a/packages/typegpu/src/tgsl/gen/functions.ts
++++ b/packages/typegpu/src/tgsl/gen/functions.ts
+@@ -8,7 +8,7 @@ import { WgslTypeError } from '../../errors.ts';
+ import { $internal, $providing } from '../../shared/symbols.ts';
+ import { stringifyNode } from '../../shared/tseynit.ts';
+ import type { ResolutionCtx, ResolveFunctionOptions } from '../../types.ts';
+-import { convertNode, defaultInitializer } from '../../core/function/callArguments.ts';
++import { convertNode } from '../../core/function/callArguments.ts';
+ import { type AnyFn, isGenericFn } from '../../core/function/fnTypes.ts';
+ import type { Generator } from './generator.ts';
+ import { FnScope, isValueOrigin, originOf } from './facts.ts';
+@@ -169,7 +169,7 @@ function omittedParameter(
+   const decl: ir.LocalDecl =
+     init[0] === ir.literalKind
+       ? [ir.constKind, init[1], name, init]
+-      : [ir.letKind, typing.concretize(init[1]), name, defaultInitializer(ctx, init)];
++      : [ir.letKind, typing.concretize(init[1]), name, init];
+   scope.setOrigin(decl, 'argument');
+   scope.define(name, decl);
+   out.push(decl);
+@@ -297,7 +297,7 @@ export function inferReturnType(ctx: ResolutionCtx, scope: FnScope): ir.TypeNode
+         typing.concretize(value[1]),
+         returnType,
+       )
+-        ? defaultInitializer(ctx, value)
++        ? value
+         : convertNode(ctx, value, returnType);
+     }
+   }
+diff --git a/packages/typegpu/src/tgsl/gen/statements.ts b/packages/typegpu/src/tgsl/gen/statements.ts
+index 5605f7d83..dc86ab0cb 100644
+--- a/packages/typegpu/src/tgsl/gen/statements.ts
++++ b/packages/typegpu/src/tgsl/gen/statements.ts
+@@ -14,7 +14,6 @@ import { RawDeclaration } from '../../core/resolve/rawSource.ts';
+ import {
+   argumentType,
+   convertNode,
+-  defaultInitializer,
+   knownValue,
+ } from '../../core/function/callArguments.ts';
+ import {
+@@ -337,7 +336,7 @@ function constLocal(
+     decl = [ir.letKind, type, id, node];
+     declOrigin = origin;
+   } else if (typing.isScalar(type) || isValueOrigin(origin)) {
+-    decl = [ir.letKind, typing.concretize(type), id, defaultInitializer(g.ctx, node)];
++    decl = [ir.letKind, typing.concretize(type), id, node];
+   } else {
+     // A reference: the local is an implicit pointer to it, so writes go through to the original
+     const ptr = typing.addressOf(node);
+@@ -403,7 +402,7 @@ function letLocal(
+     ir.letKind,
+     typing.concretize(type),
+     id,
+-    defaultInitializer(g.ctx, node),
++    node,
+   ];
+   scope.setFlags(decl, flags);
+   scope.setOrigin(decl, 'local-def');

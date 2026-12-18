@@ -1,0 +1,153 @@
+diff --git a/packages/typegpu/src/core/unroll/tgpuUnroll.ts b/packages/typegpu/src/core/unroll/tgpuUnroll.ts
+index 21b3e9fbd..b07c02f0e 100644
+--- a/packages/typegpu/src/core/unroll/tgpuUnroll.ts
++++ b/packages/typegpu/src/core/unroll/tgpuUnroll.ts
+@@ -3,7 +3,7 @@ import { setName } from '../../shared/meta.ts';
+ import type { ComptimeValue, DualFn, WithComptimeValue, WithOwnSnippet } from '../../types.ts';
+ import { knownValue } from '../function/callArguments.ts';
+ import { box, type Value } from '../../tgsl/gen/value.ts';
+-import { $forOf, $forOfCall, $writesArgument } from '../../tgsl/gen/hooks.ts';
++import { $forOf, $forOfCall } from '../../tgsl/gen/hooks.ts';
+ import { unrollCall, unrolled } from '../../tgsl/gen/unroll.ts';
+ import type { ForOfHook } from '../../tgsl/forOfUtils.ts';
+ 
+@@ -98,10 +98,8 @@ export const unroll = (() => {
+   setName(impl, 'unroll');
+   impl.toString = () => 'unroll';
+   impl[$internal] = true;
+-  const hooks = impl as typeof impl & { [$forOfCall]: unknown; [$writesArgument]: true };
++  const hooks = impl as typeof impl & { [$forOfCall]: unknown };
+   hooks[$forOfCall] = unrollCall;
+-  // The unrolled iterations index the iterable, so its local stays in memory
+-  hooks[$writesArgument] = true;
+   impl[$gpuCallable] = (_ctx, args) => {
+     const [value] = args;
+     if (!value || args.length !== 1) {
+diff --git a/packages/typegpu/src/data/ref.ts b/packages/typegpu/src/data/ref.ts
+index 1345b1254..b35166e3b 100644
+--- a/packages/typegpu/src/data/ref.ts
++++ b/packages/typegpu/src/data/ref.ts
+@@ -1,7 +1,6 @@
+ import { setName } from '../shared/meta.ts';
+ import { $gpuCallable, $internal } from '../shared/symbols.ts';
+ import type { DualFn } from '../types.ts';
+-import { $writesArgument } from '../tgsl/gen/hooks.ts';
+ import { refCall } from '../tgsl/gen/ref.ts';
+ 
+ // ----------
+@@ -43,8 +42,6 @@ export const _ref = (() => {
+   impl.toString = () => 'ref';
+   impl[$internal] = true;
+   impl[$gpuCallable] = refCall;
+-  // `d.ref(x)` keeps `x` in memory: its local is written to
+-  (impl as RefFn & { [$writesArgument]: true })[$writesArgument] = true;
+ 
+   return impl;
+ })();
+diff --git a/packages/typegpu/src/tgsl/forOfUtils.ts b/packages/typegpu/src/tgsl/forOfUtils.ts
+index 56fd818ee..8846c769e 100644
+--- a/packages/typegpu/src/tgsl/forOfUtils.ts
++++ b/packages/typegpu/src/tgsl/forOfUtils.ts
+@@ -101,27 +101,12 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
+ You can wrap iterable with \`tgpu.unroll(...)\`. If iterable is known at comptime, the loop will be unrolled.
+ -----`);
+     }
+-    if (isNamedPlace(iterableNode) && !typing.isPtr(iterable[1])) {
+-      // Like v1: an iterable named in the loop header becomes a `var`, even if only read
+-      scope.markWritten(iterable);
+-    }
+     elementLoop(g, scope, name, stableIterable(g, iterable), body, out);
+   } finally {
+     scope.popBlock();
+   }
+ }
+ 
+-/** An identifier, or members and indices of one, as written in the source. */
+-function isNamedPlace(node: tinyest.Expression): boolean {
+-  while (
+-    typeof node === 'object' &&
+-    (node[0] === NODE.memberAccess || node[0] === NODE.indexAccess)
+-  ) {
+-    node = node[1];
+-  }
+-  return typeof node === 'string' || (typeof node === 'object' && node[0] === NODE.identifier);
+-}
+-
+ /** The node of an iterable. A copy whose elements the loop variable aliases is a local of its own. */
+ export function iterated(g: Generator, iterable: Value): ir.ExprNode {
+   const node = g.ctx.toNode(iterable);
+diff --git a/packages/typegpu/src/tgsl/gen/calls.ts b/packages/typegpu/src/tgsl/gen/calls.ts
+index 1401b48d0..ac929bd10 100644
+--- a/packages/typegpu/src/tgsl/gen/calls.ts
++++ b/packages/typegpu/src/tgsl/gen/calls.ts
+@@ -1,5 +1,4 @@
+ import type * as tinyest from 'tinyest';
+-import { NodeTypeCatalog as NODE } from 'tinyest';
+ import * as ir from '../../wgsir/index.ts';
+ import * as typing from '../../wgsir/typing.ts';
+ import { convertNode, knownValue } from '../../core/function/callArguments.ts';
+@@ -18,8 +17,7 @@ import { stringifyNode } from '../../shared/tseynit.ts';
+ import { isGPUCallable, type ResolutionCtx, runtimeOnly } from '../../types.ts';
+ import { BoundOperator } from '../accessProp.ts';
+ import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
+-import { MUTATED } from './facts.ts';
+-import { $notInShader, $writesArgument } from './hooks.ts';
++import { $notInShader } from './hooks.ts';
+ import type { Generator } from './generator.ts';
+ import { box, isBox, type Value } from './value.ts';
+ import { callShellless } from './functions.ts';
+@@ -32,30 +30,6 @@ import { isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
+ // (constructors) and TypeGPU functions are `GPUCallable`, and the typed ones go through the
+ // choke point in `core/function/callArguments.ts`.
+ 
+-/** The local an expression like `a`, `a.b` or `a[i]` is rooted in */
+-function rootIdentifier(node: tinyest.Expression): string | undefined {
+-  let object = node;
+-  while (
+-    Array.isArray(object) &&
+-    (object[0] === NODE.memberAccess || object[0] === NODE.indexAccess)
+-  ) {
+-    object = object[1] as tinyest.Expression;
+-  }
+-  if (typeof object === 'string') {
+-    return object;
+-  }
+-  return Array.isArray(object) && object[0] === NODE.identifier ? (object[1] as string) : undefined;
+-}
+-
+-/** `d.ref(x)` and `tgpu.unroll(x)` need `x` to stay in memory, so its local is written to */
+-function markMutated(g: Generator, node: tinyest.Expression | undefined): void {
+-  const id = node === undefined ? undefined : rootIdentifier(node);
+-  const bound = id === undefined ? undefined : g.ctx.fn?.lookup(id);
+-  if (bound !== undefined && !isBox(bound) && ir.isValueDecl(bound)) {
+-    g.ctx.fn?.setFlags(bound, MUTATED);
+-  }
+-}
+-
+ /**
+  * The arguments of a call. A callee whose signature doesn't depend on the arguments tells them
+  * what type is expected (struct and array literals need it).
+@@ -166,9 +140,6 @@ export function call(g: Generator, node: tinyest.Call, calleeValue = g.expressio
+     throw new WgslTypeError(`'${stringifyNode(node[1])}' is not a function and cannot be called`);
+   }
+   const callee = mathToStd.get(calleeValue.value as AnyFn) ?? calleeValue.value;
+-  if ((callee as { [$writesArgument]?: true } | null | undefined)?.[$writesArgument]) {
+-    markMutated(g, node[2][0]);
+-  }
+   if (callee instanceof BoundOperator) {
+     const receiver: [Value] = [callee.lhs];
+     const args = g.after(receiver, () => callArguments(g, callee, node));
+diff --git a/packages/typegpu/src/tgsl/gen/hooks.ts b/packages/typegpu/src/tgsl/gen/hooks.ts
+index 55a292422..f01a0771c 100644
+--- a/packages/typegpu/src/tgsl/gen/hooks.ts
++++ b/packages/typegpu/src/tgsl/gen/hooks.ts
+@@ -21,9 +21,3 @@ export const $forOfCall = Symbol(`typegpu:${version}:$forOfCall`);
+  * call is rejected with it.
+  */
+ export const $notInShader = Symbol(`typegpu:${version}:$notInShader`);
+-
+-/**
+- * A function whose call needs the local its first argument reads to stay in memory (`d.ref(x)`,
+- * `tgpu.unroll(x)`): the local is marked as written.
+- */
+-export const $writesArgument = Symbol(`typegpu:${version}:$writesArgument`);

@@ -1,0 +1,90 @@
+diff --git a/packages/typegpu/src/tgsl/gen/raw.ts b/packages/typegpu/src/tgsl/gen/raw.ts
+index 766cf54eb..03e9b3e7b 100644
+--- a/packages/typegpu/src/tgsl/gen/raw.ts
++++ b/packages/typegpu/src/tgsl/gen/raw.ts
+@@ -1,6 +1,4 @@
+ import * as ir from '../../wgsir/index.ts';
+-import { defaultAccess, typesEqual } from '../../wgsir/typing.ts';
+-import { composite, simple, textures } from '../../wgsir/typeNames.ts';
+ import { attributesOf } from '../../data/wgsirNode.ts';
+ import { pointerTypeFromOrigin } from '../../data/ptr.ts';
+ import type { RawCodeSnippetOrigin } from '../../core/rawCodeSnippet/tgpuRawCodeSnippet.ts';
+@@ -16,65 +14,8 @@ import { isBox } from './value.ts';
+ 
+ type Part = string | ir.Node;
+ 
+-/** The signature reader already tokenized these parts. Only the type grammar
+- * is needed here, with JS type holes and literal counts supplied by the shell. */
+-function headerType(parts: ir.RawParts): ir.TypeNode | undefined {
+-  let i = 0;
+-  function take(text: string) {
+-    if (parts[i] !== text) return false;
+-    i++;
+-    return true;
+-  }
+-  function count() {
+-    const n = parts[i++];
+-    if (typeof n === 'object' && n[0] === ir.literalKind && typeof n[2] === 'number') return n[2];
+-    return typeof n === 'string' && /^(?:0x[\da-f]+|\d+)[iu]?$/i.test(n)
+-      ? Number(n.replace(/[iu]$/, ''))
+-      : NaN;
+-  }
+-  function type(): ir.TypeNode | undefined {
+-    const name = parts[i++];
+-    if (name === undefined) return;
+-    if (typeof name !== 'string') return ir.isType(name) ? name : undefined;
+-    if (!take('<')) {
+-      if (Object.hasOwn(simple, name)) return simple[name];
+-      if (name === 'buffer') return [ir.bufferKind, 0];
+-      return composite(name, ir.voidType) ?? [ir.externalNameKind, name];
+-    }
+-    let result: ir.TypeNode | undefined;
+-    const texture = Object.hasOwn(textures, name) ? textures[name] : undefined;
+-    if (name === 'ptr') {
+-      const space = parts[i++] as ir.AddressSpace;
+-      if (!take(',')) return;
+-      const inner = type();
+-      if (!inner) return;
+-      const access = take(',') ? (parts[i++] as ir.AccessMode) : defaultAccess(space);
+-      result = [ir.ptrKind, space, inner, access];
+-    } else if (name === 'buffer') {
+-      result = [ir.bufferKind, count()];
+-    } else if (texture && texture >= ir.textureStorage1dKind) {
+-      const format = parts[i++];
+-      if (!take(',')) return;
+-      result = [texture, format, parts[i++]] as ir.StorageTextureTypeNode;
+-    } else {
+-      const inner = type();
+-      if (!inner) return;
+-      if (name === 'array') result = [ir.arrayKind, inner, take(',') ? count() : 0];
+-      else if (name === 'atomic') result = [ir.atomicKind, inner as ir.AtomicTypeNode[1]];
+-      else if (texture) result = [texture, inner] as ir.SampledTextureTypeNode;
+-      else if (/^(vec[234]|mat[234]x[234])$/.test(name)) result = composite(name, inner);
+-    }
+-    take(',');
+-    return take('>') ? result : undefined;
+-  }
+-  const result = type();
+-  return i === parts.length ? result : undefined;
+-}
+-
+ function checkType(label: string, parts: ir.RawParts, expected: ir.TypeNode) {
+   if (!parts.length) return;
+-  const actual = headerType(parts);
+-  if (actual !== undefined && typesEqual(expected, actual)) return;
+   const spelling = parts
+     .map((p) =>
+       typeof p === 'string'
+@@ -87,10 +28,9 @@ function checkType(label: string, parts: ir.RawParts, expected: ir.TypeNode) {
+     )
+     .join('');
+   const jsType = typeName(expected).replaceAll(' ', '');
+-  // Only the struct's own name refers to it, so two structs can be spelled the same
+-  const same = jsType === spelling ? ' They are different types with the same name.' : '';
++  if (jsType === spelling) return;
+   throw new Error(
+-    `Type mismatch between TGPU shell and WGSL code string: ${label}, JS type "${jsType}", WGSL type "${spelling}".${same}`,
++    `Type mismatch between TGPU shell and WGSL code string: ${label}, JS type "${jsType}", WGSL type "${spelling}".`,
+   );
+ }
+ 

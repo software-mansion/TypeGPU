@@ -1,0 +1,78 @@
+diff --git a/packages/typegpu/src/tgsl/gen/entry.ts b/packages/typegpu/src/tgsl/gen/entry.ts
+index 3b3c881da..3fc67f9bf 100644
+--- a/packages/typegpu/src/tgsl/gen/entry.ts
++++ b/packages/typegpu/src/tgsl/gen/entry.ts
+@@ -61,6 +61,11 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
+ 
+   return ctx.withFnScope(scope, () => {
+     const candidates: ir.ParamDecl[] = [];
++    const read = new Set<ir.ParamDecl>();
++    function use(param: ir.ParamDecl) {
++      read.add(param);
++      return param;
++    }
+     // The input struct is named like the parameter, a destructured one like the old generator did
+     const inputHint =
+       options.params[0]?.type === FuncParameterType.identifier ? options.params[0].name : '_arg_0';
+@@ -88,20 +93,20 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
+       propertyOfInput = (key) => {
+         const decl = positional.get(key);
+         if (decl) {
+-          return decl;
++          return use(decl);
+         }
+         const structType = struct && typing.structOf(struct[1]);
+         const memberType = structType && typing.memberType(structType, key);
+         return memberType === undefined
+           ? undefined
+-          : [ir.memberKind, memberType, struct as ir.ParamDecl, key];
++          : [ir.memberKind, memberType, use(struct as ir.ParamDecl), key];
+       };
+     } else if (autoIn) {
+       const decl: ir.ParamDecl = [ir.paramKind, autoIn.node, inputHint, []];
+       candidates.push(decl);
+       propertyOfInput = (key) => {
+         const accessed = autoIn.accessProp(key);
+-        return accessed && [ir.memberKind, accessed.type, decl, accessed.prop];
++        return accessed && [ir.memberKind, accessed.type, use(decl), accessed.prop];
+       };
+     }
+ 
+@@ -143,7 +148,7 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
+       }
+     }
+ 
+-    const params = referencedParams(body, candidates);
++    const params = candidates.filter(param => read.has(param));
+     const builtins = new Set<string>();
+     for (const param of params) {
+       for (const attr of param[3]) {
+@@ -224,28 +229,6 @@ function stageAttributes(
+   ];
+ }
+ 
+-/** The parameters among `params` that `body` refers to. Stops at module-scope declarations. */
+-function referencedParams(body: ir.BlockNode, params: readonly ir.ParamDecl[]): ir.ParamDecl[] {
+-  const unused = new Set<ir.IRNode>(params);
+-  const seen = new Set<ir.IRNode>();
+-  const visit = (node: ir.IRNode) => {
+-    if (!unused.size || typeof node !== 'object' || seen.has(node)) {
+-      return;
+-    }
+-    seen.add(node);
+-    if (node[0] === ir.paramKind) {
+-      unused.delete(node);
+-      return;
+-    }
+-    if (ir.isRoot(node) || ir.isType(node)) {
+-      return;
+-    }
+-    forEachChild(node, visit);
+-  };
+-  visit(body);
+-  return params.filter((param) => !unused.has(param));
+-}
+-
+ /**
+  * `return { ... }` in an entry function without a shell: each property is a member of the
+  * output struct, a builtin or a varying whose type is that of the value. The value is the

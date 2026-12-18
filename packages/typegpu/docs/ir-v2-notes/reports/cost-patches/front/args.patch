@@ -1,0 +1,71 @@
+diff --git a/packages/typegpu/src/tgsl/gen/calls.ts b/packages/typegpu/src/tgsl/gen/calls.ts
+index 1401b48d0..0590bbb2d 100644
+--- a/packages/typegpu/src/tgsl/gen/calls.ts
++++ b/packages/typegpu/src/tgsl/gen/calls.ts
+@@ -23,7 +23,6 @@ import { $notInShader, $writesArgument } from './hooks.ts';
+ import type { Generator } from './generator.ts';
+ import { box, isBox, type Value } from './value.ts';
+ import { callShellless } from './functions.ts';
+-import { constructKnown } from './construct.ts';
+ import { isCopy, ownNode } from './copy.ts';
+ import { arrayLiteral, isArrayExpression } from './expressions.ts';
+ import { isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
+@@ -94,7 +93,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
+         // A value passed for a pointer is referenced implicitly, by `d.ref`'s rules
+         return refCall(ctx, [ownNode(g, value)]);
+       }
+-      const known = knownAsArgument(ctx, value, argType);
++      const known = value;
+       g.noteSource(known, arg);
+       // A struct or array schema converts its argument (a cast between structs), and an error in
+       // that conversion is the caller's
+@@ -112,24 +111,12 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
+  * source text, which the comptime function rejects.
+  */
+ function comptimeArgument(g: Generator, node: tinyest.Expression): Value {
+-  const value = isArrayExpression(node) ? knownArray(g, node) : g.expression(node);
++  const value = g.expression(node);
+   return value !== undefined && knownValue(value) !== undefined
+     ? value
+     : box(new RuntimeArgument(node));
+ }
+ 
+-function knownArray(g: Generator, node: tinyest.ArrayExpression): Value | undefined {
+-  const known: unknown[] = [];
+-  for (const element of node[1]) {
+-    const k = knownValue(comptimeArgument(g, element));
+-    if (k === undefined) {
+-      return undefined;
+-    }
+-    known.push(k.value);
+-  }
+-  return box(known);
+-}
+-
+ /** A runtime-known argument of a comptime function, described by its source text */
+ class RuntimeArgument {
+   readonly [$comptimeValueOf] = runtimeOnly;
+@@ -144,23 +131,6 @@ class RuntimeArgument {
+   }
+ }
+ 
+-/**
+- * A plain JavaScript object or array passed where a struct or an array is expected is given that
+- * type here: the callee converts arguments later, without knowing what was expected.
+- */
+-function knownAsArgument(ctx: ResolutionCtx, value: Value, type: ir.TypeNode): Value {
+-  if (!isBox(value) || !(typing.structOf(type) || typing.isArray(type))) {
+-    return value;
+-  }
+-  const known = value.value;
+-  const plain =
+-    Array.isArray(known) ||
+-    (typeof known === 'object' &&
+-      known !== null &&
+-      Object.getPrototypeOf(known) === Object.prototype);
+-  return (plain && constructKnown(ctx, known, type)) || value;
+-}
+-
+ export function call(g: Generator, node: tinyest.Call, calleeValue = g.expression(node[1])): Value {
+   if (!isBox(calleeValue)) {
+     throw new WgslTypeError(`'${stringifyNode(node[1])}' is not a function and cannot be called`);

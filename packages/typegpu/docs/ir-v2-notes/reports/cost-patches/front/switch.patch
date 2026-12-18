@@ -1,0 +1,174 @@
+diff --git a/packages/typegpu/src/tgsl/gen/facts.ts b/packages/typegpu/src/tgsl/gen/facts.ts
+index 38efd070f..868266712 100644
+--- a/packages/typegpu/src/tgsl/gen/facts.ts
++++ b/packages/typegpu/src/tgsl/gen/facts.ts
+@@ -41,8 +41,6 @@ export class FnScope {
+    * written. A loop that isn't unrolled resets it for its body.
+    */
+   unrolling = 0;
+-  /** Unroll depth at the closest switch. Its breaks belong to that switch. */
+-  switchDepth = 0;
+ 
+   /** The declared return type, `undefined` while it is being inferred */
+   readonly returnType: ir.TypeNode | undefined;
+diff --git a/packages/typegpu/src/tgsl/gen/generator.ts b/packages/typegpu/src/tgsl/gen/generator.ts
+index 9d031a954..9006160cf 100644
+--- a/packages/typegpu/src/tgsl/gen/generator.ts
++++ b/packages/typegpu/src/tgsl/gen/generator.ts
+@@ -382,14 +382,12 @@ export class Generator {
+    */
+   loopBody(body: tinyest.Statement): ir.BlockNode {
+     const scope = stmt.fnScope(this);
+-    const { unrolling, switchDepth } = scope;
+-    scope.switchDepth = 0;
++    const { unrolling } = scope;
+     scope.unrolling = 0;
+     try {
+       return this.block(stmt.asBlock(body));
+     } finally {
+       scope.unrolling = unrolling;
+-      scope.switchDepth = switchDepth;
+     }
+   }
+ 
+diff --git a/packages/typegpu/src/tgsl/gen/statements.ts b/packages/typegpu/src/tgsl/gen/statements.ts
+index 5605f7d83..a216a4e64 100644
+--- a/packages/typegpu/src/tgsl/gen/statements.ts
++++ b/packages/typegpu/src/tgsl/gen/statements.ts
+@@ -617,16 +617,6 @@ export function endsControlFlow(node: ir.StmtNode): boolean {
+   if (node[0] === ir.returnKind) {
+     return true;
+   }
+-  if (node[0] === ir.ifKind) {
+-    return node[3] !== undefined && endsControlFlow(node[2]) && endsControlFlow(node[3]);
+-  }
+-  if (node[0] === ir.switchKind) {
+-    return node[2].every((clause) => endsControlFlow(clause[3]) && !mayBreak(clause[3]));
+-  }
+-  if (node[0] === ir.blockKind) {
+-    const last = node[1][node[1].length - 1];
+-    return last !== undefined && endsControlFlow(last);
+-  }
+   return false;
+ }
+ 
+@@ -758,7 +748,7 @@ export function continueStatement(g: Generator, _node: tinyest.Continue, out: ir
+ 
+ export function breakStatement(g: Generator, _node: tinyest.Break, out: ir.StmtNode[]): void {
+   const scope = fnScope(g);
+-  if (scope.unrolling > scope.switchDepth) {
++  if (scope.unrolling > 0) {
+     throw new WgslTypeError('Cannot unroll loop containing `break`');
+   }
+   out.push(ir.breakStmt);
+@@ -774,40 +764,6 @@ interface Clause {
+   readonly body: ir.StmtNode[];
+ }
+ 
+-/**
+- * Whether a `break` in `node` could leave an enclosing `switch`. Raw code may contain one.
+- */
+-function mayBreak(node: ir.Node): boolean {
+-  if (node === ir.breakStmt) {
+-    return true;
+-  }
+-  const kind = ir.kindOf(node as ir.IRNode);
+-  if (
+-    kind === ir.switchKind ||
+-    kind === ir.whileKind ||
+-    kind === ir.forKind ||
+-    kind === ir.loopKind
+-  ) {
+-    return false;
+-  }
+-  if (kind === ir.rawStmtKind || kind === ir.rawExprKind) {
+-    return true;
+-  }
+-  if (kind === ir.exprStmtKind) {
+-    return (node as ir.ExprStmtNode)[1][0] === ir.rawExprKind;
+-  }
+-  if (!ir.isStmt(node as ir.IRNode) || ir.isLocalDecl(node as ir.IRNode)) {
+-    return false;
+-  }
+-  let found = false;
+-  forEachChild(node as ir.IRNode, (child) => {
+-    if (!found && mayBreak(child)) {
+-      found = true;
+-    }
+-  });
+-  return found;
+-}
+-
+ /** `null` when the value has no shader representation, so a test can say which one failed. */
+ function toNodeOrNull(g: Generator, value: Value): ir.ExprNode | null {
+   try {
+@@ -832,14 +788,12 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
+     if (value === undefined) continue;
+     const selector = knownValue(value);
+     if (!selector) constant = false;
+-    if (constant && selector?.value === known?.value) {
++    if (matched < 0 && constant && selector?.value === known?.value) {
+       matched = testValues.length - 1;
+-      break;
+     }
+   }
+ 
+   let matchedCaseWasNotLast = false;
+-  let pruned = false;
+   let discriminant: ir.ExprNode;
+   let tests: (ir.ExprNode | null | undefined)[];
+   if (constant) {
+@@ -853,7 +807,6 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
+     }
+     // JavaScript falls through into the next case if this one doesn't end control flow
+     matchedCaseWasNotLast = consequent !== consequents[consequents.length - 1];
+-    pruned = true;
+     discriminant = [ir.literalKind, ir.u32, 0];
+     tests = [undefined];
+     consequents = [consequent];
+@@ -871,7 +824,6 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
+       `Cannot convert '${stringifyNode(discriminantNode)}' of type '${typeName(discriminantType)}' to any of the target types: [i32, u32]`,
+     );
+   }
+-  const seen = new Set<number>();
+   const selectors = tests.map((test, i) => {
+     if (test === undefined) {
+       return undefined;
+@@ -896,23 +848,15 @@ Test '${stringifyNode(cases[i]?.[0] as tinyest.Expression)}' is not constant, ma
+ This error may be caused by an implicit conversion.
+ ${stringifyNode(node)}`);
+     }
+-    const value = typing.constantInt(converted);
+-    if (value !== undefined) {
+-      if (seen.has(value)) throw new WgslTypeError(`Duplicate switch selector ${value}.`);
+-      seen.add(value);
+-    }
+     return converted;
+   });
+ 
+   const bodies = consequents.map((consequent) => {
+-    const previous = scope.switchDepth;
+-    scope.switchDepth = scope.unrolling;
+     scope.pushBlock();
+     try {
+       return statementsOf(g, consequent);
+     } finally {
+       scope.popBlock();
+-      scope.switchDepth = previous;
+     }
+   });
+ 
+@@ -947,13 +891,6 @@ ${stringifyNode(node)}`);
+     clauses.push({ isDefault: true, selectors: [], body: [] });
+   }
+ 
+-  // A pruned switch whose case can't break out of it is just a block
+-  const only = clauses.length === 1 ? clauses[0] : undefined;
+-  if (pruned && only !== undefined && only.selectors.length === 0 && !only.body.some(mayBreak)) {
+-    out.push([ir.blockKind, only.body]);
+-    return;
+-  }
+-
+   out.push([
+     ir.switchKind,
+     discriminant,

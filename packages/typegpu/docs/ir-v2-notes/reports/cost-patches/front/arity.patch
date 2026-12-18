@@ -1,0 +1,404 @@
+diff --git a/packages/typegpu/src/core/function/callArguments.ts b/packages/typegpu/src/core/function/callArguments.ts
+index 15aa29fff..27655b3ab 100644
+--- a/packages/typegpu/src/core/function/callArguments.ts
++++ b/packages/typegpu/src/core/function/callArguments.ts
+@@ -55,19 +55,8 @@ export interface TypedCallee {
+ const unknownOperand: ir.ExprNode = [ir.literalKind, ir.unknownType as never, 0];
+ 
+ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonly Value[]): Value {
+-  const { arity, lower, name = 'Function' } = callee;
++  const { lower, name = 'Function' } = callee;
+   const construct = lower === ir.constructKind;
+-  if (arity !== undefined) {
+-    const min = typeof arity === 'number' ? arity : arity[0];
+-    const max = typeof arity === 'number' ? arity : arity[1];
+-    if (args.length < min || args.length > max) {
+-      const expected =
+-        min === max ? min : max === Infinity ? `at least ${min}` : `${min} to ${max}`;
+-      throw new WgslTypeError(
+-        `${name} expects ${expected} argument${min === 1 && (max === 1 || max === Infinity) ? '' : 's'}, got ${args.length}.`,
+-      );
+-    }
+-  }
+   if (callee.sideEffects && typeof lower === 'string') {
+     ctx.fn?.effectfulBuiltins.add(lower);
+   }
+diff --git a/packages/typegpu/src/core/function/dualImpl.ts b/packages/typegpu/src/core/function/dualImpl.ts
+index 7a0b73f19..8debf564c 100644
+--- a/packages/typegpu/src/core/function/dualImpl.ts
++++ b/packages/typegpu/src/core/function/dualImpl.ts
+@@ -70,7 +70,6 @@ export function dualImpl<T extends AnyFn>(options: DualImplOptions<T>): DualFn<T
+     get signature() {
+       return options.signature;
+     },
+-    arity: options.arity,
+     lower: options.codegenImpl,
+     cpu: typeof normalImpl === 'function' ? normalImpl : undefined,
+     noComptime: options.noComptime,
+@@ -88,8 +87,8 @@ export function builtin<T extends AnyFn>(
+   name: string,
+   signature: Signature | ((...argTypes: ir.TypeNode[]) => Signature),
+   normalImpl: T | string,
+-  arity: Arity = typeof signature === 'function' ? 1 : signature.argTypes.length,
++  _arity?: Arity,
+   sideEffects = false,
+ ): DualFn<T> {
+-  return dualImpl<T>({ name, signature, arity, normalImpl, sideEffects, codegenImpl: name });
++  return dualImpl<T>({ name, signature, normalImpl, sideEffects, codegenImpl: name });
+ }
+diff --git a/packages/typegpu/src/std/array.ts b/packages/typegpu/src/std/array.ts
+index 259b96823..7839cf0fa 100644
+--- a/packages/typegpu/src/std/array.ts
++++ b/packages/typegpu/src/std/array.ts
+@@ -5,7 +5,6 @@ import { type _ref as ref, isRef } from '../data/ref.ts';
+ 
+ export const arrayLength = /* @__PURE__ */ dualImpl({
+   name: 'arrayLength',
+-  arity: 1,
+   signature: (arg) => {
+     const array = derefType(arg);
+     if (!isArray(array)) throw new Error('arrayLength expects an array or a pointer to an array.');
+diff --git a/packages/typegpu/src/std/atomic.ts b/packages/typegpu/src/std/atomic.ts
+index 2d9511d5c..93dee1f71 100644
+--- a/packages/typegpu/src/std/atomic.ts
++++ b/packages/typegpu/src/std/atomic.ts
+@@ -35,7 +35,6 @@ interface WorkgroupUniformLoad {
+ 
+ export const workgroupUniformLoad = /* @__PURE__ */ dualImpl<WorkgroupUniformLoad>({
+   name: 'workgroupUniformLoad',
+-  arity: 1,
+   normalImpl: 'workgroupUniformLoad is not supported outside of CODEGEN mode.',
+   signature: (value) => {
+     const inner = derefType(value);
+@@ -68,7 +67,6 @@ const unwrapScalarAtomic = (a: ir.TypeNode) => {
+ 
+ export const atomicLoad = /* @__PURE__ */ dualImpl<<T extends AnyAtomic>(a: T) => number>({
+   name: 'atomicLoad',
+-  arity: 1,
+   normalImpl: atomicNormalError,
+   signature: (a) => ({ argTypes: [a], returnType: unwrapScalarAtomic(a) }),
+   codegenImpl: pointerBuiltin('atomicLoad'),
+@@ -92,7 +90,6 @@ export const atomicStore = /* @__PURE__ */ dualImpl<
+   <T extends AnyAtomic>(a: T, value: number) => void
+ >({
+   name: 'atomicStore',
+-  arity: 2,
+   normalImpl: atomicNormalError,
+   signature: atomicActionSignature,
+   codegenImpl: pointerBuiltin('atomicStore'),
+@@ -103,7 +100,6 @@ export const atomicStore = /* @__PURE__ */ dualImpl<
+ function atomicOp(name: string) {
+   return dualImpl<<T extends AnyAtomic>(a: T, value: number) => number>({
+     name,
+-    arity: 2,
+     normalImpl: atomicNormalError,
+     signature: atomicOpSignature,
+     codegenImpl: pointerBuiltin(name),
+@@ -134,7 +130,6 @@ export const atomicCompareExchangeWeak = /* @__PURE__ */ dualImpl<
+   <T extends AnyAtomic>(a: T, compare: number, value: number) => AtomicCompareExchangeResult
+ >({
+   name: 'atomicCompareExchangeWeak',
+-  arity: 3,
+   normalImpl: atomicNormalError,
+   signature: (a) => {
+     const inner = unwrapScalarAtomic(a);
+@@ -161,7 +156,6 @@ const atomicStoreMinMaxSignature = (a: ir.TypeNode): Signature => {
+ function atomicStoreMinMax(name: string) {
+   return dualImpl<(a: atomicVec2u, value: v2u) => void>({
+     name,
+-    arity: 2,
+     normalImpl: atomicNormalError,
+     signature: atomicStoreMinMaxSignature,
+     codegenImpl: pointerBuiltin(name),
+diff --git a/packages/typegpu/src/std/bitcast.ts b/packages/typegpu/src/std/bitcast.ts
+index 4adb40775..7a60a136c 100644
+--- a/packages/typegpu/src/std/bitcast.ts
++++ b/packages/typegpu/src/std/bitcast.ts
+@@ -139,7 +139,6 @@ function bitcastFor<In extends BitcastAllowedTypes, Out extends BitcastAllowedTy
+   const returnType = ir.nodeOf(outType) as ir.TypeNode;
+   return dualImpl({
+     name: 'bitcast',
+-    arity: 1,
+     normalImpl: getCpuBitcast<In, Out>(inType, outType),
+     codegenImpl: lowerBitcast,
+     signature: (arg) => {
+diff --git a/packages/typegpu/src/std/boolean.ts b/packages/typegpu/src/std/boolean.ts
+index 23b3dcacf..f0fb8abdb 100644
+--- a/packages/typegpu/src/std/boolean.ts
++++ b/packages/typegpu/src/std/boolean.ts
+@@ -59,7 +59,6 @@ const booleanReduction = /* @__PURE__ */ returns(ir.bool);
+  */
+ export const allEq = /* @__PURE__ */ dualImpl({
+   name: 'allEq',
+-  arity: 2,
+   signature: booleanReduction,
+   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuAll(cpuEq(lhs, rhs)),
+   codegenImpl: lowerAllEq,
+@@ -83,7 +82,6 @@ const cpuEq = <T extends AnyVecInstance>(lhs: T, rhs: T) => {
+  */
+ export const eq = /* @__PURE__ */ dualImpl({
+   name: 'eq',
+-  arity: 2,
+   signature: equalitySignature,
+   normalImpl: cpuEq,
+   codegenImpl: /* @__PURE__ */ infix('=='),
+@@ -100,7 +98,6 @@ export const eq = /* @__PURE__ */ dualImpl({
+  */
+ export const ne = /* @__PURE__ */ dualImpl({
+   name: 'ne',
+-  arity: 2,
+   signature: equalitySignature,
+   normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuNot(cpuEq(lhs, rhs)),
+   codegenImpl: /* @__PURE__ */ infix('!='),
+@@ -123,7 +120,6 @@ const cpuLt = <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => {
+  */
+ export const lt = /* @__PURE__ */ dualImpl({
+   name: 'lt',
+-  arity: 2,
+   signature: comparisonSignature,
+   normalImpl: cpuLt,
+   codegenImpl: /* @__PURE__ */ infix('<'),
+@@ -140,7 +136,6 @@ export const lt = /* @__PURE__ */ dualImpl({
+  */
+ export const le = /* @__PURE__ */ dualImpl({
+   name: 'le',
+-  arity: 2,
+   signature: comparisonSignature,
+   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
+     cpuOr(cpuLt(lhs, rhs), cpuEq(lhs, rhs)),
+@@ -158,7 +153,6 @@ export const le = /* @__PURE__ */ dualImpl({
+  */
+ export const gt = /* @__PURE__ */ dualImpl({
+   name: 'gt',
+-  arity: 2,
+   signature: comparisonSignature,
+   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
+     cpuAnd(cpuNot(cpuLt(lhs, rhs)), cpuNot(cpuEq(lhs, rhs))),
+@@ -176,7 +170,6 @@ export const gt = /* @__PURE__ */ dualImpl({
+  */
+ export const ge = /* @__PURE__ */ dualImpl({
+   name: 'ge',
+-  arity: 2,
+   signature: comparisonSignature,
+   normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => cpuNot(cpuLt(lhs, rhs)),
+   codegenImpl: /* @__PURE__ */ infix('>='),
+@@ -202,7 +195,6 @@ function cpuNot<T extends AnyBooleanVecInstance | boolean>(value: T): T {
+  */
+ export const not = /* @__PURE__ */ dualImpl({
+   name: 'not',
+-  arity: 1,
+   signature: (arg) => unarySignature('!', arg),
+   normalImpl: cpuNot,
+   codegenImpl: prefix('!'),
+@@ -223,7 +215,6 @@ const cpuOr = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) => {
+  */
+ export const or = /* @__PURE__ */ dualImpl({
+   name: 'or',
+-  arity: 2,
+   signature: (lhs, rhs) => binarySignature('|', lhs, rhs),
+   normalImpl: cpuOr,
+   codegenImpl: /* @__PURE__ */ infix('|'),
+@@ -241,7 +232,6 @@ const cpuAnd = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) =>
+  */
+ export const and = /* @__PURE__ */ dualImpl({
+   name: 'and',
+-  arity: 2,
+   signature: (lhs, rhs) => binarySignature('&', lhs, rhs),
+   normalImpl: cpuAnd,
+   codegenImpl: /* @__PURE__ */ infix('&'),
+@@ -291,7 +281,6 @@ export const any = /* @__PURE__ */ builtin(
+  */
+ export const isCloseTo = /* @__PURE__ */ dualImpl({
+   name: 'isCloseTo',
+-  arity: [2, 3],
+   signature: booleanReduction,
+   normalImpl: <T extends AnyFloatVecInstance | number>(
+     lhs: T,
+@@ -354,7 +343,6 @@ const selectTypes = [
+  */
+ export const select = /* @__PURE__ */ dualImpl({
+   name: 'select',
+-  arity: 3,
+   signature: (f, t, cond) => {
+     const type = unify([f, t], selectTypes)?.[0];
+     if (type === undefined) {
+diff --git a/packages/typegpu/src/std/bufferView.ts b/packages/typegpu/src/std/bufferView.ts
+index bc266c2bb..99b6c0f8e 100644
+--- a/packages/typegpu/src/std/bufferView.ts
++++ b/packages/typegpu/src/std/bufferView.ts
+@@ -91,7 +91,6 @@ export const bufferArrayView = /* @__PURE__ */ createBufferViewFn(
+  */
+ export const bufferLength = /* @__PURE__ */ dualImpl<(buffer: buffer) => number>({
+   name: 'bufferLength',
+-  arity: 1,
+   normalImpl: 'bufferLength is not supported outside of CODEGEN mode.',
+   signature: (buffer) => {
+     assertBuffer('bufferLength', buffer);
+@@ -140,7 +139,6 @@ function createBufferViewFn(name: ViewFnName) {
+       ctx,
+       {
+         name,
+-        arity: name === 'bufferArrayView' ? 3 : 2,
+         sideEffects: false,
+         signature: (bufferType, ...indices) => ({
+           argTypes: [bufferType, ...indices.map((t) => (t === ir.i32 ? ir.i32 : ir.u32))],
+diff --git a/packages/typegpu/src/std/copy.ts b/packages/typegpu/src/std/copy.ts
+index 310639b6f..d1d893440 100644
+--- a/packages/typegpu/src/std/copy.ts
++++ b/packages/typegpu/src/std/copy.ts
+@@ -23,7 +23,6 @@ export function cpuCopy<T>(e: T): T {
+ 
+ export const copy = /* @__PURE__ */ dualImpl({
+   name: 'copy',
+-  arity: 1,
+   signature: unaryIdentitySignature,
+   normalImpl: cpuCopy,
+   codegenImpl: (ctx, args) => copyOf(ctx, args[0] as ExprNode),
+diff --git a/packages/typegpu/src/std/matrix.ts b/packages/typegpu/src/std/matrix.ts
+index 819c86c8a..b34201511 100644
+--- a/packages/typegpu/src/std/matrix.ts
++++ b/packages/typegpu/src/std/matrix.ts
+@@ -17,7 +17,6 @@ const transformSignature = { argTypes: [mat4, /* @__PURE__ */ vecOf(3, f32)], re
+  */
+ export const translate4 = /* @__PURE__ */ dualImpl({
+   name: 'translate4',
+-  arity: 2,
+   normalImpl: (matrix: m4x4f, vector: v3f) => mul(translation4(vector), matrix),
+   signature: transformSignature,
+   codegenImpl: transformMatrix(translation4),
+@@ -32,7 +31,6 @@ export const translate4 = /* @__PURE__ */ dualImpl({
+  */
+ export const scale4 = /* @__PURE__ */ dualImpl({
+   name: 'scale4',
+-  arity: 2,
+   normalImpl: (matrix: m4x4f, vector: v3f) => mul(scaling4(vector), matrix),
+   signature: transformSignature,
+   codegenImpl: transformMatrix(scaling4),
+@@ -49,7 +47,6 @@ const rotateSignature = { argTypes: [mat4, f32], returnType: mat4 } as const;
+  */
+ export const rotateX4 = /* @__PURE__ */ dualImpl({
+   name: 'rotateX4',
+-  arity: 2,
+   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationX4(angle), matrix),
+   signature: rotateSignature,
+   codegenImpl: transformMatrix(rotationX4),
+@@ -64,7 +61,6 @@ export const rotateX4 = /* @__PURE__ */ dualImpl({
+  */
+ export const rotateY4 = /* @__PURE__ */ dualImpl({
+   name: 'rotateY4',
+-  arity: 2,
+   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationY4(angle), matrix),
+   signature: rotateSignature,
+   codegenImpl: transformMatrix(rotationY4),
+@@ -79,7 +75,6 @@ export const rotateY4 = /* @__PURE__ */ dualImpl({
+  */
+ export const rotateZ4 = /* @__PURE__ */ dualImpl({
+   name: 'rotateZ4',
+-  arity: 2,
+   normalImpl: (matrix: m4x4f, angle: number) => mul(rotationZ4(angle), matrix),
+   signature: rotateSignature,
+   codegenImpl: transformMatrix(rotationZ4),
+diff --git a/packages/typegpu/src/std/numeric.ts b/packages/typegpu/src/std/numeric.ts
+index a828f19f1..575a24ca6 100644
+--- a/packages/typegpu/src/std/numeric.ts
++++ b/packages/typegpu/src/std/numeric.ts
+@@ -567,7 +567,6 @@ type VariadicOverload = {
+ 
+ export const max = /* @__PURE__ */ dualImpl({
+   name: 'max',
+-  arity: [1, Infinity],
+   signature: variadicUnifySignature,
+   normalImpl: /* @__PURE__ */ variadicReduce(cpuMax) as VariadicOverload,
+   codegenImpl: /* @__PURE__ */ variadicBuiltin('max'),
+@@ -584,7 +583,6 @@ function cpuMin<T extends NumVec | number>(a: T, b: T): T {
+ 
+ export const min = /* @__PURE__ */ dualImpl({
+   name: 'min',
+-  arity: [1, Infinity],
+   signature: variadicUnifySignature,
+   normalImpl: /* @__PURE__ */ variadicReduce(cpuMin) as VariadicOverload,
+   codegenImpl: /* @__PURE__ */ variadicBuiltin('min'),
+@@ -669,7 +667,6 @@ export const pow = /* @__PURE__ */ floatBuiltin('pow', powCpu, 2);
+ 
+ export const powOperator = /* @__PURE__ */ dualImpl({
+   name: 'pow',
+-  arity: 2,
+   signature: floatSignature,
+   normalImpl: powCpu,
+   codegenImpl: lowerPow,
+@@ -951,7 +948,6 @@ function cpuIntdiv(lhs: number, rhs: number): number {
+  */
+ export const intdiv = /* @__PURE__ */ dualImpl({
+   name: 'intdiv',
+-  arity: 2,
+   signature: /* @__PURE__ */ unifyRestrictedSignature(
+     [ir.i32, ir.u32],
+     [ir.i32, ir.u32, ir.abstractInt],
+diff --git a/packages/typegpu/src/std/operators.ts b/packages/typegpu/src/std/operators.ts
+index a2021f699..3e87fc0db 100644
+--- a/packages/typegpu/src/std/operators.ts
++++ b/packages/typegpu/src/std/operators.ts
+@@ -60,7 +60,6 @@ function cpuAdd(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat): number
+ 
+ export const add = /* @__PURE__ */ dualImpl({
+   name: 'add',
+-  arity: 2,
+   signature: 'add',
+   normalImpl: cpuAdd,
+   codegenImpl: /* @__PURE__ */ infix('+'),
+@@ -89,7 +88,6 @@ function cpuSub(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
+ 
+ export const sub = /* @__PURE__ */ dualImpl({
+   name: 'sub',
+-  arity: 2,
+   signature: 'add',
+   normalImpl: cpuSub,
+   codegenImpl: /* @__PURE__ */ infix('-'),
+@@ -158,7 +156,6 @@ function cpuMul(lhs: number | NumVec | Mat, rhs: number | NumVec | Mat) {
+ 
+ export const mul = /* @__PURE__ */ dualImpl({
+   name: 'mul',
+-  arity: 2,
+   signature: 'mul',
+   normalImpl: cpuMul,
+   codegenImpl: /* @__PURE__ */ infix('*'),
+@@ -178,7 +175,6 @@ function cpuDiv(lhs: NumVec | number, rhs: NumVec | number): NumVec | number {
+ 
+ export const div = /* @__PURE__ */ dualImpl({
+   name: 'div',
+-  arity: 2,
+   signature: 'div',
+   normalImpl: cpuDiv,
+   codegenImpl: /* @__PURE__ */ infix('/'),
+@@ -199,7 +195,6 @@ type ModOverload = {
+  */
+ export const mod = /* @__PURE__ */ dualImpl({
+   name: 'mod',
+-  arity: 2,
+   signature: 'div',
+   normalImpl: (<T extends NumVec | number>(a: T, b: T): T => {
+     assertKind([a, b], numericKind);
+@@ -220,7 +215,6 @@ function cpuNeg(value: NumVec | number): NumVec | number {
+ 
+ export const neg = /* @__PURE__ */ dualImpl({
+   name: 'neg',
+-  arity: 1,
+   signature: 'neg',
+   normalImpl: cpuNeg,
+   codegenImpl: prefix('-'),
+@@ -253,7 +247,6 @@ function cpuBitShiftLeft<T extends AnyIntegerVecInstance>(lhs: T, rhs: number |
+ 
+ export const bitShiftLeft = /* @__PURE__ */ dualImpl({
+   name: 'bitShiftLeft',
+-  arity: 2,
+   signature: 'shift',
+   normalImpl: cpuBitShiftLeft,
+   codegenImpl: bitShift('<<'),
+@@ -277,7 +270,6 @@ function cpuBitShiftRight<T extends AnyIntegerVecInstance>(lhs: T, rhs: number |
+ 
+ export const bitShiftRight = /* @__PURE__ */ dualImpl({
+   name: 'bitShiftRight',
+-  arity: 2,
+   signature: 'shift',
+   normalImpl: cpuBitShiftRight,
+   codegenImpl: bitShift('>>'),

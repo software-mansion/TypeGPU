@@ -1,0 +1,20 @@
+diff --git a/packages/typegpu/src/wgsir/typing.ts b/packages/typegpu/src/wgsir/typing.ts
+index 7d98dd6ef..ea9d1451f 100644
+--- a/packages/typegpu/src/wgsir/typing.ts
++++ b/packages/typegpu/src/wgsir/typing.ts
+@@ -448,10 +448,11 @@ function rankConversion(src: TypeNode, dest: TypeNode, allowImplicit: boolean):
+       return packed && (allowImplicit || actionOf(packed) !== ACTION_CAST) ? packed : NO_CONVERSION;
+     }
+     if (src[0] !== dest[0]) return NO_CONVERSION;
+-    if (isArray(src) && isArray(dest)) {
+-      if (!countsEqual(src[2], dest[2])) return NO_CONVERSION;
+-      if (src[1] === dest[1]) return 0;
+-    } else if (!isComposite(src)) {
++    if (!isComposite(src)) {
++      if (isPtr(src) && typeof src[2] === 'object' && src[2][0] === bufferKind) {
++        return typesEqual(src, dest) ? 0 : NO_CONVERSION;
++      }
++      if (src[0] !== structKind && src[0] !== intrinsicTypeKind) return 0;
+       if (typesEqual(src, dest)) return 0;
+       if (src[0] === intrinsicTypeKind) {
+         // frexp and modf results convert with the rank of their float component.

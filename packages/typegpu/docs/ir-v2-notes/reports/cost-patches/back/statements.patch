@@ -1,0 +1,49 @@
+diff --git a/packages/typegpu/src/wgsir/flatten/wgsl.ts b/packages/typegpu/src/wgsir/flatten/wgsl.ts
+index 4fcca072c..d33f7942d 100644
+--- a/packages/typegpu/src/wgsir/flatten/wgsl.ts
++++ b/packages/typegpu/src/wgsir/flatten/wgsl.ts
+@@ -670,35 +670,6 @@ function typedName(decl: ir.ValueDecl, init: ir.ExprNode | undefined, ctx: Print
+     : `${name}: ${type(declared, ctx, decl)} = ${value}`;
+ }
+ 
+-/** Builtins that return a value but aren't `@must_use`, so they can be called as a statement */
+-const callableBuiltins = new Set([
+-  'atomicAdd',
+-  'atomicSub',
+-  'atomicMax',
+-  'atomicMin',
+-  'atomicAnd',
+-  'atomicOr',
+-  'atomicXor',
+-  'atomicExchange',
+-  'atomicCompareExchangeWeak',
+-]);
+-
+-/** Whether an expression statement is printed bare. One that has no value can't be assigned. */
+-function isCallStatement(e: ir.ExprNode): boolean {
+-  if (e[1] === ir.voidType) {
+-    return true;
+-  }
+-  const kind = e[0];
+-  if (kind === ir.builtinCallKind) {
+-    return callableBuiltins.has(e[2]);
+-  }
+-  if (kind !== ir.callKind) {
+-    return false;
+-  }
+-  const callee = e[2];
+-  return callee[0] === ir.fnKind && !callee[5].includes(ir.mustUse);
+-}
+-
+ /** A statement without its trailing `;`, as it appears in a `for` header */
+ function simple(node: ir.StmtNode, ctx: PrintContext): string {
+   switch (ir.kindOf(node)) {
+@@ -718,7 +689,7 @@ function simple(node: ir.StmtNode, ctx: PrintContext): string {
+     }
+     case ir.exprStmtKind: {
+       const e = (node as ir.ExprStmtNode)[1];
+-      return isCallStatement(e) ? expr(e, ctx) : `_ = ${expr(e, ctx)}`;
++      return expr(e, ctx);
+     }
+   }
+   return fail(

@@ -1,0 +1,62 @@
+diff --git a/packages/typegpu/src/resolutionCtx.ts b/packages/typegpu/src/resolutionCtx.ts
+index acb6f1e98..6eefc98c6 100644
+--- a/packages/typegpu/src/resolutionCtx.ts
++++ b/packages/typegpu/src/resolutionCtx.ts
+@@ -587,8 +587,7 @@ export function generateModule(
+   items: readonly unknown[],
+   options: ResolutionCtxImplOptions,
+ ): GeneratedModule {
+-  const effectsByNode = new WeakMap<ir.RootNode, ProbeSets>();
+-  const ctx = new ResolutionCtxImpl(undefined, effectsByNode);
++  const ctx = new ResolutionCtxImpl();
+   const logGenerator =
+     options.root && (options.languageKey ?? 'wgsl') === 'wgsl'
+       ? options.root[$internal].createLogGenerator()
+@@ -597,8 +596,7 @@ export function generateModule(
+     for (const item of items) addRoots(roots, ctx.resolve(item));
+   });
+   const effects = ctx.rootEffects;
+-  const reachable = reachableResources(generated.roots, effectsByNode, effects);
+-  const { bindings, ...resources } = moduleResources(effects, options.root, reachable);
++  const { bindings, ...resources } = moduleResources(effects, options.root);
+   const module: ir.Module = {
+     ...generated,
+     // Roots take their names before their dependencies (an entry point keeps the plain name of a
+diff --git a/packages/typegpu/src/tgsl/gen/moduleResources.ts b/packages/typegpu/src/tgsl/gen/moduleResources.ts
+index 1e1f9ca0f..bcaa8cd9c 100644
+--- a/packages/typegpu/src/tgsl/gen/moduleResources.ts
++++ b/packages/typegpu/src/tgsl/gen/moduleResources.ts
+@@ -88,9 +88,7 @@ export function reachableResources(
+ }
+ 
+ export function moduleImmediate(effects: ProbeSets, reachable?: ReachableResources) {
+-  const [first, second] = [...effects.get(immediateUseProbe)].filter(
+-    (immediate) => !reachable || reachable.immediates.has(immediate),
+-  );
++  const [first, second] = effects.get(immediateUseProbe);
+   if (first && second) {
+     throw new Error(
+       `Cannot use both immediate variables '${getName(first) ?? '<unnamed>'}' and '${getName(second) ?? '<unnamed>'}' in a single shader. At most one immediate variable is allowed per resolution.`,
+@@ -109,12 +107,8 @@ export function moduleResources(
+   root: ExperimentalTgpuRoot | undefined,
+   reachable?: ReachableResources,
+ ) {
+-  const uses = [...effects.get(bindingUseProbe)].filter(
+-    (use) => !reachable || reachable.fixed.has(use.binding),
+-  );
+-  const layouts = [...effects.get(layoutUseProbe)].filter(
+-    (layout) => !reachable || reachable.layouts.has(layout),
+-  );
++  const uses = [...effects.get(bindingUseProbe)];
++  const layouts = [...effects.get(layoutUseProbe)];
+   const table = numberModule(layouts, uses);
+   const usedBindGroupLayouts: TgpuBindGroupLayout[] = [];
+   for (const [group, index] of table.groups) {
+@@ -126,6 +120,6 @@ export function moduleResources(
+     bindings: moduleBindings(table),
+     usedBindGroupLayouts,
+     catchall,
+-    usedImmediate: moduleImmediate(effects, reachable),
++    usedImmediate: moduleImmediate(effects),
+   };
+ }

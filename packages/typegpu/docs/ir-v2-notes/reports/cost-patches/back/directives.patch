@@ -1,0 +1,151 @@
+diff --git a/packages/typegpu/src/core/resolve/externals.ts b/packages/typegpu/src/core/resolve/externals.ts
+index 15056ce29..fbaf6e8c9 100644
+--- a/packages/typegpu/src/core/resolve/externals.ts
++++ b/packages/typegpu/src/core/resolve/externals.ts
+@@ -46,10 +46,9 @@ export function resolveRaw(
+   const scopes = new Map<ir.Node, RawScope>();
+   const declared = new Set(raw.declared);
+   const free = new Map<number, string>();
+-  const { used, automatic, directives, directiveComments } = raw;
++  const { used, automatic, directives } = raw;
+   const fixed = new Set([...raw.locals, ...raw.declared]);
+   const dependencies: ir.UseNode[] = [];
+-  for (const directive of directives) ctx.report(directiveProbe, directive);
+ 
+   function insert(out: Output, ref: RawReference) {
+     const { path, text, ends, externals } = ref;
+@@ -163,7 +162,6 @@ export function resolveRaw(
+         dependencies,
+         scope: {
+           directives,
+-          directiveComments,
+           declared: raw.declared,
+           visible: declared,
+           free,
+diff --git a/packages/typegpu/src/core/resolve/rawSource.ts b/packages/typegpu/src/core/resolve/rawSource.ts
+index 21ce61837..c09bc8f13 100644
+--- a/packages/typegpu/src/core/resolve/rawSource.ts
++++ b/packages/typegpu/src/core/resolve/rawSource.ts
+@@ -144,39 +144,6 @@ function aliases(
+   if (header.ret) bind(header.ret.type, shell.returnType);
+ }
+ 
+-/** Only move complete, leading WGSL directives. Templates can also contain arbitrary text. */
+-function directiveEnd(tokens: Token[], i: number, out: DirectiveNode[]): number {
+-  const kind = tokens[i++]?.text;
+-  const name = () => validateIdentifier(tokens[i++]?.text ?? '').success;
+-  const nodes: DirectiveNode[] = [];
+-  function take(s: string) {
+-    if (tokens[i]?.text !== s) return false;
+-    i++;
+-    return true;
+-  }
+-  if (kind === 'diagnostic') {
+-    if (!take('(')) return 0;
+-    const severity = tokens[i++]?.text as DiagnosticSeverity;
+-    if (!['error', 'warning', 'info', 'off'].includes(severity) || !take(',') || !name()) return 0;
+-    let rule = tokens[i - 1]?.text as string;
+-    if (take('.')) {
+-      if (!name()) return 0;
+-      rule += '.' + tokens[i - 1]?.text;
+-    }
+-    nodes.push([diagnosticKind, severity, rule]);
+-    take(',');
+-    if (!take(')')) return 0;
+-  } else if (kind === 'enable' || kind === 'requires') {
+-    do {
+-      if (!name()) return 0;
+-      nodes.push([kind === 'enable' ? enableKind : requiresKind, tokens[i - 1]?.text as string]);
+-    } while (take(',') && tokens[i]?.text !== ';');
+-  } else return 0;
+-  if (!take(';')) return 0;
+-  for (const node of nodes) out.push(node);
+-  return i;
+-}
+-
+ /** Only a function with a written parameter list needs header expansion and aliases. */
+ export function rawSource(
+   code: string,
+@@ -264,21 +231,8 @@ export function rawFragment(
+   const declared = new Set<string>();
+   const used = new Set<string>();
+   const directives: DirectiveNode[] = [];
+-  let directiveComments = '';
+   let start = 0;
+   let i = 0;
+-  if (language === 'wgsl') {
+-    let end;
+-    while ((end = directiveEnd(tokens, i, directives))) {
+-      while (i < end) {
+-        const token = tokens[i++] as Token;
+-        const gap = source.slice(start, token.start);
+-        if (gap.includes('/')) directiveComments += gap;
+-        start = token.end;
+-      }
+-    }
+-  }
+-
+   const automatic: ExternalMap = Object.create(null);
+   function reference(list: RawToken[], index: number, compact: boolean): RawReference | undefined {
+     const first = list[index] as RawToken;
+@@ -433,7 +387,6 @@ export function rawFragment(
+     header,
+     parts,
+     directives,
+-    directiveComments,
+     declared,
+     locals,
+     used,
+diff --git a/packages/typegpu/src/resolutionCtx.ts b/packages/typegpu/src/resolutionCtx.ts
+index acb6f1e98..a471ecc15 100644
+--- a/packages/typegpu/src/resolutionCtx.ts
++++ b/packages/typegpu/src/resolutionCtx.ts
+@@ -562,11 +562,10 @@ export function generate(
+   for (const directive of effects.get(directiveProbe)) directives.push(directive);
+   const structNames = structNamesOf(effects);
+   const rawNames = new Map<ir.RawParts, ReadonlySet<string>>();
+-  let directiveComments: Map<ir.DirectiveNode, string> | undefined;
+   for (const scope of effects.get(rawScopeProbe)) {
+-    const { node, directives: own, directiveComments: comments } = scope;
++    const { node } = scope;
+     const fixed = templateNames(scope, structNames);
+-    if (comments && own?.[0]) (directiveComments ??= new Map()).set(own[0], comments);
++
+     if (fixed) rawNames.set(node[0] === ir.rawDeclKind ? node[4] : node[3], fixed);
+   }
+   const externalHints = new Map<ir.RootNode, string>();
+@@ -575,7 +574,6 @@ export function generate(
+   }
+   return {
+     directives,
+-    directiveComments,
+     roots: [...roots],
+     structNames,
+     rawNames,
+diff --git a/packages/typegpu/src/wgsir/flatten/shared.ts b/packages/typegpu/src/wgsir/flatten/shared.ts
+index 634afdbcf..9ab4a0591 100644
+--- a/packages/typegpu/src/wgsir/flatten/shared.ts
++++ b/packages/typegpu/src/wgsir/flatten/shared.ts
+@@ -599,13 +599,6 @@ export function flattenWith(
+ 
+   // Directives: the module's own, then the extensions its declarations need
+   const directives: string[] = [];
+-  // A configured or inferred enable can precede a commented raw enable.
+-  // Deduplicate their spelling without losing comments from either source.
+-  const comments = new Map<string, string>();
+-  for (const [directive, comment] of module.directiveComments ?? []) {
+-    const text = printer.directive(directive);
+-    comments.set(text, (comments.get(text) ?? '') + comment);
+-  }
+   const emit = (directive: ir.DirectiveNode) => {
+     if (directive[0] === ir.enableKind) checkEnable(module.disabledExtensions, directive[1]);
+     const text = printer.directive(directive);
+@@ -626,7 +619,7 @@ export function flattenWith(
+       }
+     }
+     state.directives.set(text, true);
+-    directives.push((comments.get(text) ?? '') + text);
++    directives.push(text);
+   };
+   const explicit = module.directives;
+   for (const directive of explicit) {

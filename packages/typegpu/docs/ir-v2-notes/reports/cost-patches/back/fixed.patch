@@ -1,0 +1,187 @@
+diff --git a/packages/typegpu/src/core/resolve/externals.ts b/packages/typegpu/src/core/resolve/externals.ts
+index 15056ce29..63f4551c1 100644
+--- a/packages/typegpu/src/core/resolve/externals.ts
++++ b/packages/typegpu/src/core/resolve/externals.ts
+@@ -47,7 +47,6 @@ export function resolveRaw(
+   const declared = new Set(raw.declared);
+   const free = new Map<number, string>();
+   const { used, automatic, directives, directiveComments } = raw;
+-  const fixed = new Set([...raw.locals, ...raw.declared]);
+   const dependencies: ir.UseNode[] = [];
+   for (const directive of directives) ctx.report(directiveProbe, directive);
+ 
+@@ -88,7 +87,6 @@ export function resolveRaw(
+     if (scope && typeof node === 'object' && node[0] === ir.rawExprKind) {
+       // A raw snippet can be a fragment (a constructor head, even a single token).
+       // Pasting its parts keeps its JS externals and lets the caller bind its aliases.
+-      for (const name of scope.fixed ?? []) if (!automatic[name]) fixed.add(name);
+       for (const [i, part] of node[3].entries()) {
+         const name = scope.free.get(i);
+         if (name && !ref.shadowed?.has(name)) {
+@@ -155,7 +153,6 @@ export function resolveRaw(
+       };
+       const body = partsOf(raw.parts);
+       for (const [index, name] of free) if (declared.has(name)) free.delete(index);
+-      for (const name of used) fixed.add(name);
+       return {
+         signature,
+         body,
+@@ -167,7 +164,6 @@ export function resolveRaw(
+           declared: raw.declared,
+           visible: declared,
+           free,
+-          fixed,
+         },
+       };
+     },
+diff --git a/packages/typegpu/src/core/resolve/resolveData.ts b/packages/typegpu/src/core/resolve/resolveData.ts
+index b69c97b91..f6143f924 100644
+--- a/packages/typegpu/src/core/resolve/resolveData.ts
++++ b/packages/typegpu/src/core/resolve/resolveData.ts
+@@ -66,31 +66,3 @@ export function structNamesOf(effects: ProbeSets): ir.Module['structNames'] {
+   return names;
+ }
+ 
+-/**
+- * A template can spell a member's type by name when it imports the enclosing struct.
+- * Reserving that spelling would rename the member type and leave a dangling reference.
+- * Only consider unbound tokens. A local or declaration of the same name still wins.
+- */
+-export function templateNames(
+-  { node, free, fixed }: RawScope,
+-  names: ir.Module['structNames'],
+-): ReadonlySet<string> | undefined {
+-  if (!fixed || !free.size || node[0] !== ir.rawDeclKind || node[2] !== undefined) return fixed;
+-  const types = new Set<ir.TypeNode>();
+-  const addType = (child: ir.Node) => {
+-    if (typeof child === 'object' && ir.isType(child)) types.add(child);
+-  };
+-  forEachChild(node, addType);
+-  if (!types.size) return fixed;
+-  const unbound = new Set(free.values());
+-  let result: Set<string> | undefined;
+-  for (const type of types) {
+-    if (typeof type !== 'object') continue;
+-    if (type[0] === ir.structKind) {
+-      const hint = names?.get(type) ?? type[1];
+-      if (hint && unbound.has(hint)) (result ??= new Set(fixed)).delete(hint);
+-    }
+-    forEachChild(type, addType);
+-  }
+-  return result ?? fixed;
+-}
+diff --git a/packages/typegpu/src/resolutionCtx.ts b/packages/typegpu/src/resolutionCtx.ts
+index acb6f1e98..91217cbff 100644
+--- a/packages/typegpu/src/resolutionCtx.ts
++++ b/packages/typegpu/src/resolutionCtx.ts
+@@ -1,4 +1,4 @@
+-import { resolveData, structNamesOf, templateNames } from './core/resolve/resolveData.ts';
++import { resolveData, structNamesOf } from './core/resolve/resolveData.ts';
+ import { forEachChild } from './wgsir/meta.ts';
+ import { minify } from './minify.ts';
+ import { createResolveState, type Target } from './wgsir/flatten/shared.ts';
+@@ -561,13 +561,10 @@ export function generate(
+   const directives: ir.DirectiveNode[] = extensions.map((ext) => [ir.enableKind, ext]);
+   for (const directive of effects.get(directiveProbe)) directives.push(directive);
+   const structNames = structNamesOf(effects);
+-  const rawNames = new Map<ir.RawParts, ReadonlySet<string>>();
+   let directiveComments: Map<ir.DirectiveNode, string> | undefined;
+   for (const scope of effects.get(rawScopeProbe)) {
+     const { node, directives: own, directiveComments: comments } = scope;
+-    const fixed = templateNames(scope, structNames);
+     if (comments && own?.[0]) (directiveComments ??= new Map()).set(own[0], comments);
+-    if (fixed) rawNames.set(node[0] === ir.rawDeclKind ? node[4] : node[3], fixed);
+   }
+   const externalHints = new Map<ir.RootNode, string>();
+   for (const [node, hint] of effects.get(externalHintProbe)) {
+@@ -578,7 +575,6 @@ export function generate(
+     directiveComments,
+     roots: [...roots],
+     structNames,
+-    rawNames,
+     externalHints,
+   };
+ }
+diff --git a/packages/typegpu/src/wgsir/flatten/shared.ts b/packages/typegpu/src/wgsir/flatten/shared.ts
+index 634afdbcf..8761fee5e 100644
+--- a/packages/typegpu/src/wgsir/flatten/shared.ts
++++ b/packages/typegpu/src/wgsir/flatten/shared.ts
+@@ -160,38 +160,6 @@ function addOnce<T>(list: T[], item: T) {
+   }
+ }
+ 
+-/**
+- * Collects the identifiers spelled in the text of raw parts, with the one WGSL lexer. Member names
+- * (`a.b`) aren't collected. Conservative otherwise: a keyword or a local of the raw code is
+- * reserved too, which only costs a suffix on a generated name.
+- */
+-function rawIdentifiers(
+-  parts: ir.RawParts,
+-  decl: ir.RootNode,
+-  out: string[],
+-  module: ir.Module,
+-): void {
+-  const known = module.rawNames?.get(parts);
+-  if (known) {
+-    for (const name of known) out.push(name);
+-    return;
+-  }
+-  // A hole separates tokens. Comments can span holes, so the text is lexed as one piece.
+-  let text = '';
+-  for (const part of parts) {
+-    text += typeof part === 'string' ? part : ' ';
+-  }
+-  let afterDot = false;
+-  for (const token of tokenize(text, () => {
+-    throw new Error(`Raw code in ${describe(decl)} ends inside a block comment`);
+-  })) {
+-    if (token.kind === 'ident' && !afterDot) {
+-      out.push(token.text);
+-    }
+-    afterDot = token.text === '.';
+-  }
+-}
+-
+ class Discovery {
+   /** New declarations, dependencies first */
+   readonly order: ir.RootNode[] = [];
+@@ -243,9 +211,6 @@ class Discovery {
+     locals.clear();
+     this.#f16 = false;
+     this.#selfNamed = false;
+-    if (decl[0] === ir.rawDeclKind) {
+-      rawIdentifiers(decl[4], decl, fixed, this.#module);
+-    }
+     this.#pushChildren(decl);
+     while (stack.length > base) {
+       const node = stack.pop() as Exclude<ir.IRNode, number>;
+@@ -286,17 +251,6 @@ class Discovery {
+         case ir.externalValueKind:
+           addOnce(fixed, node[2] as string);
+           break;
+-        case ir.rawExprKind:
+-        case ir.rawStmtKind:
+-        case ir.rawDeclKind: {
+-          rawIdentifiers(
+-            node[kind === ir.rawStmtKind ? 2 : kind === ir.rawExprKind ? 3 : 4] as ir.RawParts,
+-            decl,
+-            fixed,
+-            this.#module,
+-          );
+-          break;
+-        }
+         case ir.builtinKind: {
+           const extension = builtinEnables[node[1] as string];
+           if (extension) addOnce(enables, extension);
+diff --git a/packages/typegpu/src/wgsir/flatten/wgsl.ts b/packages/typegpu/src/wgsir/flatten/wgsl.ts
+index 4fcca072c..625328cad 100644
+--- a/packages/typegpu/src/wgsir/flatten/wgsl.ts
++++ b/packages/typegpu/src/wgsir/flatten/wgsl.ts
+@@ -559,7 +559,6 @@ export function expr(node: ir.ExprNode, ctx: PrintContext): string {
+     case ir.rawExprKind: {
+       const text = raw(node[3], node[2], node, ctx);
+       // Generated expressions already terminate trailing comments at their source boundary.
+-      if (ctx.module.rawNames?.has(node[3])) return text;
+       // Hand-authored parts may include a comment spanning holes.
+       return text.includes('//') && endsInLineComment(text) ? `${text}\n` : text;
+     }

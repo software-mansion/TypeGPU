@@ -1,0 +1,138 @@
+diff --git a/packages/typegpu/src/tgsl/gen/statements.ts b/packages/typegpu/src/tgsl/gen/statements.ts
+index 5605f7d83..e8644cd50 100644
+--- a/packages/typegpu/src/tgsl/gen/statements.ts
++++ b/packages/typegpu/src/tgsl/gen/statements.ts
+@@ -508,17 +508,8 @@ export function assignment(
+     if (typing.conversion(argumentType(g.ctx, rhs), target, true) !== typing.NO_CONVERSION) {
+       rhs = convertNode(g.ctx, rhs, target);
+     }
+-    let signature: typing.Signature;
+-    try {
+-      signature = typing.binarySignature(binaryOp as typing.BinaryOperator, type, rhs[1]);
+-    } catch (err) {
+-      if (err instanceof typing.SignatureError) {
+-        throw new WgslTypeError(`Expression '${stringifyNode(node)}' is invalid: ${err.message}.`);
+-      }
+-      throw err;
+-    }
+-    if (typing.typesEqual(signature.returnType, type)) {
+-      const converted = convertNode(g.ctx, rhs, signature.argTypes[1] as ir.TypeNode);
++    if (typing.isNumericScalar(type) || typing.isVector(type) || typing.isMatrix(type)) {
++      const converted = rhs;
+       const [place, old] = operands as [ir.ExprNode, ir.ExprNode];
+       if (old === lhs) {
+         store(g, out, lhs, op as ir.AssignmentOperator, converted);
+@@ -584,22 +575,8 @@ export function update(
+ ): void {
+   const scope = fnScope(g);
+   const target = derefImplicit(g, assertWritable(scope, g.expression(node[2]), node));
+-  if (!typing.isNumericScalar(target[1])) {
+-    throw new WgslTypeError(
+-      `'${stringifyNode(node)}' is invalid, '${node[1]}' only applies to numeric scalars.`,
+-    );
+-  }
+   scope.markWritten(target);
+-  if (target[1] === ir.f32 || target[1] === ir.f16) {
+-    out.push([
+-      ir.assignKind,
+-      node[1] === '++' ? '+=' : '-=',
+-      target,
+-      [ir.literalKind, target[1], 1],
+-    ]);
+-  } else {
+-    out.push([ir.incDecKind, node[1], target]);
+-  }
++  out.push([ir.incDecKind, node[1], target]);
+ }
+ 
+ // ---------------------------------------------------------------------------------------------
+diff --git a/packages/typegpu/src/wgsir/typing.ts b/packages/typegpu/src/wgsir/typing.ts
+index 7d98dd6ef..04bb539ad 100644
+--- a/packages/typegpu/src/wgsir/typing.ts
++++ b/packages/typegpu/src/wgsir/typing.ts
+@@ -773,9 +773,6 @@ export function binarySignature(
+     const c = isVector(l) ? l[1] : l;
+     if (!isIntegerScalar(c)) invalid('expected an integer');
+     const amount = isVector(l) ? vecOf(componentCount(l), u32) : u32;
+-    if (autoConversion(rhs, amount) === NO_CONVERSION) {
+-      invalid('expected an unsigned shift amount of the same shape');
+-    }
+     return binary(l, amount);
+   }
+ 
+@@ -783,66 +780,22 @@ export function binarySignature(
+   const right = isComposite(rhs);
+   const shape = left ? lhs : right ? rhs : undefined;
+   const c = commonScalar(componentOf(lhs), componentOf(rhs));
+-  const matrix = isMatrix(lhs) || isMatrix(rhs);
+-  const arithmetic = op === '+' || op === '-' || op === '*' || op === '/' || op === '%';
+-
+-  if (matrix) {
+-    if (op === '*') {
+-      if (left && right) return product(lhs, rhs, c);
+-      if (c === undefined || !isFloatScalar(c)) {
+-        invalid('a matrix only scales by a float of its component type');
+-      }
+-    } else if (op !== '+' && op !== '-') {
+-      invalid(`${op} cannot be applied to a matrix`);
+-    } else if (!left || !right || lhs[0] !== rhs[0]) {
+-      invalid('a matrix only adds to a matrix of the same dimensions');
+-    }
+-  }
+-  if (c === undefined || (left && right && lhs[0] !== rhs[0]) || (left !== right && !arithmetic)) {
+-    invalid('operands must have the same type');
+-  }
+-  const t = shape ? withComponent(shape, c) : c;
+-  if (arithmetic) {
+-    if (c === bool) invalid('expected numbers');
+-    return binary(left ? t : c, right ? t : c, t);
+-  }
+-  if (op === '&' || op === '|' || op === '^') {
+-    if (!isIntegerScalar(c) && (c !== bool || op === '^')) {
+-      invalid(op === '^' ? 'expected integers' : 'expected integers or booleans');
+-    }
+-    return binary(t, t);
+-  }
+-  if (c === bool && op !== '==' && op !== '!=') {
+-    invalid('booleans can only be compared for equality');
++  if (op === '*' && left && right && isMatrix(lhs) !== isMatrix(rhs)) {
++    return binary(lhs, rhs, isVector(lhs) ? lhs : rhs);
+   }
+-  return binary(t, t, shape ? withComponent(shape, bool) : bool);
++  if (left && right && lhs[0] !== rhs[0]) invalid('operands must have the same type');
++  const component = c ?? componentOf(lhs);
++  const t = shape && component !== undefined ? withComponent(shape, component) : lhs;
++  const result = op === '==' || op === '!=' || op === '<' || op === '>' || op === '<=' || op === '>='
++    ? shape ? withComponent(shape, bool) : bool
++    : t;
++  return binary(left ? t : component ?? lhs, right ? t : component ?? rhs, result);
+ }
+ 
+ function binary(lhs: TypeNode, rhs: TypeNode, returnType = lhs): Signature {
+   return { argTypes: [lhs, rhs], returnType };
+ }
+ 
+-/** Vectors are a single row on the left and a single column on the right. */
+-function product(
+-  lhs: VectorTypeNode | MatrixTypeNode,
+-  rhs: VectorTypeNode | MatrixTypeNode,
+-  component: Component | undefined,
+-): Signature {
+-  if (component === undefined || !isFloatScalar(component)) {
+-    invalid('operands must have the same float component type');
+-  }
+-  const c = component as MatrixTypeNode[1];
+-  const columns = isMatrix(lhs) ? matrixColumns(lhs) : componentCount(lhs);
+-  const rows = isMatrix(rhs) ? matrixRows(rhs) : componentCount(rhs);
+-  if (columns !== rows) invalid('dimension mismatch');
+-  const result = isVector(lhs)
+-    ? vecOf(matrixColumns(rhs as MatrixTypeNode), c)
+-    : isVector(rhs)
+-      ? vecOf(matrixRows(lhs), c)
+-      : matOf(matrixColumns(rhs), matrixRows(lhs), c);
+-  return binary(withComponent(lhs, c), withComponent(rhs, c), result);
+-}
+-
+ /** The type WGSL infers for the arguments of a constructor without a template list. */
+ export function commonType(args: readonly TypeNode[]): TypeNode {
+   const match = findBest(args, args, false, 0);

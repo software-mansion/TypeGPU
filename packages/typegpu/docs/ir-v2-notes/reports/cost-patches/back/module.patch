@@ -1,0 +1,76 @@
+diff --git a/packages/typegpu/src/core/resolve/rawSource.ts b/packages/typegpu/src/core/resolve/rawSource.ts
+index 21ce61837..82b1721d6 100644
+--- a/packages/typegpu/src/core/resolve/rawSource.ts
++++ b/packages/typegpu/src/core/resolve/rawSource.ts
+@@ -44,7 +44,7 @@ const enumAttributes = ['builtin', 'interpolate', 'diagnostic'];
+ 
+ /** Reading a raw fragment must not invoke an external getter. */
+ export function externalValue(map: ExternalMap, key: string): unknown {
+-  return Object.getOwnPropertyDescriptor(map, key)?.value;
++  return map[key];
+ }
+ 
+ export function checkAlias(map: ExternalMap, key: string, value: unknown) {
+@@ -328,26 +328,11 @@ export function rawFragment(
+   let local: string | undefined;
+   let declaration = '';
+   let forLoop = false;
+-  let parens = 0;
+   for (; i < tokens.length; i++) {
+     const token = tokens[i] as RawToken;
+     const word = token.text;
+     const prev = tokens[i - 1]?.text;
+     const next = tokens[i + 1]?.text;
+-    if (language === 'glsl' && !scopes.length) {
+-      // GLSL puts the type before a declarator. Exclude parameters and array sizes.
+-      if (word === '(' || word === '[') parens++;
+-      if (word === ')' || word === ']') parens--;
+-      if (
+-        !parens &&
+-        token.kind === 'ident' &&
+-        tokens[i - 1]?.kind === 'ident' &&
+-        /^[(;=,[{]$/.test(next ?? '')
+-      ) {
+-        declared.add(word);
+-        continue;
+-      }
+-    }
+     if (word === '{') {
+       shadowed = undefined;
+       // A for initializer and its body leave scope together. The initializer
+@@ -380,8 +365,7 @@ export function rawFragment(
+         }
+         const name = tokens[++i]?.text;
+         if (!name) break;
+-        if (!scopes.length) declared.add(name);
+-        else {
++        if (scopes.length) {
+           locals.add(name);
+           local = name; // the initializer can still read the outer binding
+         }
+@@ -421,12 +405,6 @@ export function rawFragment(
+     }
+   }
+   if (start < source.length) parts.push(source.slice(start));
+-  if (declared.size) {
+-    for (const [j, part] of parts.entries()) {
+-      if (typeof part !== 'string' && 'path' in part && declared.has(part.path[0] as string))
+-        parts[j] = part.text;
+-    }
+-  }
+   return {
+     language,
+     trailingLineComment,
+diff --git a/packages/typegpu/src/core/resolve/tgpuResolve.ts b/packages/typegpu/src/core/resolve/tgpuResolve.ts
+index 97493be72..297ab7622 100644
+--- a/packages/typegpu/src/core/resolve/tgpuResolve.ts
++++ b/packages/typegpu/src/core/resolve/tgpuResolve.ts
+@@ -202,7 +202,7 @@ function resolveFromTemplate(options: TgpuExtendedResolveOptions): ResolutionRes
+     );
+   }
+   const { externals, template = '', config, enableExtensions, unstable_target: target } = options;
+-  const root = tryFindRoot(externalValues(externals));
++  const root = tryFindRoot(Object.values(externals));
+   let tail: RawDecl | undefined;
+   const item: SelfResolvable = {
+     [$internal]: true,

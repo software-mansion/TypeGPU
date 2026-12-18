@@ -1,0 +1,94 @@
+diff --git a/packages/typegpu/src/wgsir/flatten/shared.ts b/packages/typegpu/src/wgsir/flatten/shared.ts
+index 634afdbcf..d6715ea52 100644
+--- a/packages/typegpu/src/wgsir/flatten/shared.ts
++++ b/packages/typegpu/src/wgsir/flatten/shared.ts
+@@ -140,20 +140,6 @@ interface Scanned {
+   selfNamed: boolean;
+ }
+ 
+-/** Extensions implied by a builtin value */
+-const builtinEnables: Record<string, string> = {
+-  clip_distances: 'clip_distances',
+-  primitive_index: 'primitive_index',
+-  subgroup_invocation_id: 'subgroups',
+-  subgroup_size: 'subgroups',
+-  subgroup_id: 'subgroups',
+-  num_subgroups: 'subgroups',
+-};
+-
+-function builtinFnEnable(name: string): string | undefined {
+-  return name.startsWith('subgroup') || name.startsWith('quad') ? 'subgroups' : undefined;
+-}
+-
+ function addOnce<T>(list: T[], item: T) {
+   if (!list.includes(item)) {
+     list.push(item);
+@@ -207,15 +193,12 @@ class Discovery {
+     this.#state = state;
+   }
+ 
+-  #f16 = false;
+   #selfNamed = false;
+ 
+   // Leaf numbers are checked here, so that the walk doesn't push and pop them
+   #push = (child: ir.Node) => {
+     if (typeof child !== 'number') {
+       this.#stack.push(child);
+-    } else if (child === ir.f16) {
+-      this.#f16 = true;
+     } else if (child === ir.rawSelf) {
+       this.#selfNamed = true;
+     }
+@@ -241,7 +224,6 @@ class Discovery {
+     const base = stack.length;
+     const locals = this.#locals;
+     locals.clear();
+-    this.#f16 = false;
+     this.#selfNamed = false;
+     if (decl[0] === ir.rawDeclKind) {
+       rawIdentifiers(decl[4], decl, fixed, this.#module);
+@@ -297,28 +279,9 @@ class Discovery {
+           );
+           break;
+         }
+-        case ir.builtinKind: {
+-          const extension = builtinEnables[node[1] as string];
+-          if (extension) addOnce(enables, extension);
+-          continue;
+-        }
+-        case ir.builtinCallKind: {
+-          const extension = builtinFnEnable(node[2] as string);
+-          if (extension) addOnce(enables, extension);
+-          break;
+-        }
+-        case ir.subgroupSizeKind:
+-          addOnce(enables, 'subgroup_size_control');
+-          break;
+-        case ir.blendSrcKind:
+-          addOnce(enables, 'dual_source_blending');
+-          break;
+       }
+       this.#pushChildren(node);
+     }
+-    if (this.#f16) {
+-      enables.unshift('f16');
+-    }
+     result.selfNamed = this.#selfNamed;
+     return result;
+   }
+@@ -594,7 +557,6 @@ export function flattenWith(
+       inferredTypes,
+       enables: info.enables,
+     });
+-    for (const extension of info.enables) addOnce(enables, extension);
+   }
+ 
+   // Directives: the module's own, then the extensions its declarations need
+@@ -632,7 +594,6 @@ export function flattenWith(
+   for (const directive of explicit) {
+     if (ir.kindOf(directive) === ir.enableKind) emit(directive);
+   }
+-  for (const extension of enables) emit([ir.enableKind, extension]);
+   for (const directive of explicit) {
+     if (ir.kindOf(directive) !== ir.enableKind) emit(directive);
+   }
