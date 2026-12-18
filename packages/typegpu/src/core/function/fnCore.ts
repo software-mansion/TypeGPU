@@ -1,3 +1,4 @@
+import { invariant } from '../../errors.ts';
 import type * as ir from '../../wgsir/index.ts';
 import { generateFunction } from '../../tgsl/gen/functions.ts';
 import type { rawFunction } from '../../tgsl/gen/raw.ts';
@@ -127,8 +128,11 @@ export function createFnCore(
         throw new Error('workgroupSize must contain one to three positive 32-bit integers.');
       }
       if (typeof implementation === 'string') {
-        if (!returnType || !read)
-          throw new Error('Explicit return type is required for string implementation');
+        // Shells give both: a string implementation has one, and so does its return type
+        invariant(
+          returnType && read,
+          'Explicit return type is required for string implementation',
+        );
         return read(ctx, implementation, {
           name: getName(this),
           functionType,

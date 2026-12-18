@@ -114,7 +114,8 @@ export class AutoStruct implements BaseData, SelfResolvable {
         throw new Error(`Cannot add '${key}' to ${String(this)}, its members are already known`);
       }
       const wgslKey = key.replaceAll('$', '');
-      if (this.#usedWgslKeys.has(wgslKey)) {
+      // Two members of one name: WGSL rejects the struct, or the returned object has a duplicate key
+      if (DEV && this.#usedWgslKeys.has(wgslKey)) {
         throw new Error(
           `Property name '${wgslKey}' causes naming clashes. Choose a different name.`,
         );

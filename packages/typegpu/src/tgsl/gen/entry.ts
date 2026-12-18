@@ -213,6 +213,7 @@ function inputRouter(propertyOf: (key: string) => ir.ExprNode | undefined): obje
   });
 }
 
+/** `workgroupSize` is given for compute shaders, `createFnCore` checks it */
 function stageAttributes(
   stage: ShaderStage,
   workgroupSize: readonly number[] | undefined,
@@ -223,13 +224,8 @@ function stageAttributes(
   if (stage === 'fragment') {
     return [ir.fragment];
   }
-  if (!workgroupSize) {
-    throw new Error('Compute shaders must have a workgroup size');
-  }
-  return [
-    ir.compute,
-    [ir.workgroupSizeKind, workgroupSize[0] ?? 1, workgroupSize[1] ?? 1, workgroupSize[2] ?? 1],
-  ];
+  const [x, y, z] = workgroupSize as readonly number[];
+  return [ir.compute, [ir.workgroupSizeKind, x ?? 1, y ?? 1, z ?? 1]];
 }
 
 /** The parameters among `params` that `body` refers to. Stops at module-scope declarations. */

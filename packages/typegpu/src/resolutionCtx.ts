@@ -36,6 +36,7 @@ import { shaderStageSlot } from './core/slot/internalSlots.ts';
 import { isData } from './data/dataTypes.ts';
 import type { BaseData } from './data/wgslTypes.ts';
 import { invariant, MissingSlotValueError, ResolutionError, WgslTypeError } from './errors.ts';
+import { DEV } from './shared/env.ts';
 import { provideCtx } from './execMode.ts';
 import { safeStringify } from './shared/stringify.ts';
 import { $internal, $providing, $resolve } from './shared/symbols.ts';
@@ -86,9 +87,7 @@ class ItemStateStackImpl implements ItemStateStack {
   readonly #stack: StackLayer[] = [];
   get topItem(): ItemLayer {
     const state = this.#stack[this.#stack.length - 1];
-    if (!state || state.type !== 'item') {
-      throw new Error('Internal error, expected item layer to be on top.');
-    }
+    invariant(state?.type === 'item', 'Internal error, expected item layer to be on top.');
     return state;
   }
 
@@ -104,9 +103,10 @@ class ItemStateStackImpl implements ItemStateStack {
   pop(): StackLayer | undefined;
   pop(type?: StackLayer['type']) {
     const layer = this.#stack[this.#stack.length - 1];
-    if (!layer || (type && layer.type !== type)) {
-      throw new Error(`Internal error, expected a ${type} layer to be on top.`);
-    }
+    invariant(
+      layer && (!type || layer.type === type),
+      () => `Internal error, expected a ${type} layer to be on top.`,
+    );
     return this.#stack.pop();
   }
 
@@ -386,7 +386,8 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   resolve(item: unknown): ResolvedNode {
-    if (typeof item === 'string') {
+    // In production a string is reported as not resolvable, below
+    if (DEV && typeof item === 'string') {
       throw new WgslTypeError(
         `Strings cannot be injected into WGSL directly (tried to inject '${item}'). Look for TypeGPU APIs that cover your use-case, or resort to using tgpu['~unstable'].rawCodeSnippet for raw code injection.`,
       );
