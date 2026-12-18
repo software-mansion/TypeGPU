@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { resourceNode, laidOutDecl } from '../../tgsl/gen/resources.ts';
 import { type BaseData } from '../../data/wgslTypes.ts';
 import { makeDereferenceable } from '../../tgsl/makeDereferenceable.ts';
@@ -53,7 +54,9 @@ export class TgpuLaidOutBufferImpl<
         normalMode: {
           get() {
             throw new Error(
-              'Direct access to buffer values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead',
+              DEV
+                ? 'Direct access to buffer values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead'
+                : 'GPU-only value',
             );
           },
         },

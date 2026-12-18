@@ -139,9 +139,11 @@ export class MissingSlotValueError extends Error {
 export class NotUniformError extends Error {
   constructor(value: TgpuBuffer<BaseData>) {
     super(
-      `Buffer '${
-        getName(value) ?? '<unnamed>'
-      }' is not bindable as a uniform. Use .$usage('uniform') to allow it.`,
+      DEV
+        ? `Buffer '${
+            getName(value) ?? '<unnamed>'
+          }' is not bindable as a uniform. Use .$usage('uniform') to allow it.`
+        : 'Missing uniform usage',
     );
 
     // Set the prototype explicitly.
@@ -152,9 +154,11 @@ export class NotUniformError extends Error {
 export class MissingBindGroupsError extends Error {
   constructor(layouts: Iterable<TgpuBindGroupLayout>) {
     super(
-      `Missing bind groups for layouts: '${[...layouts]
-        .map((layout) => getName(layout) ?? '<unnamed>')
-        .join(', ')}'. Please provide it using pipeline.with(bindGroup).(...)`,
+      DEV
+        ? `Missing bind groups for layouts: '${[...layouts]
+            .map((layout) => getName(layout) ?? '<unnamed>')
+            .join(', ')}'. Please provide it using pipeline.with(bindGroup).(...)`
+        : 'Missing bind groups',
     );
 
     // Set the prototype explicitly.
@@ -165,9 +169,11 @@ export class MissingBindGroupsError extends Error {
 export class MissingVertexBuffersError extends Error {
   constructor(layouts: Iterable<TgpuVertexLayout>) {
     super(
-      `Missing vertex buffers for layouts: '${[...layouts]
-        .map((layout) => getName(layout) ?? '<unnamed>')
-        .join(', ')}'. Please provide it using pipeline.with(layout, buffer).(...)`,
+      DEV
+        ? `Missing vertex buffers for layouts: '${[...layouts]
+            .map((layout) => getName(layout) ?? '<unnamed>')
+            .join(', ')}'. Please provide it using pipeline.with(layout, buffer).(...)`
+        : 'Missing vertex buffers',
     );
 
     // Set the prototype explicitly.
@@ -178,9 +184,11 @@ export class MissingVertexBuffersError extends Error {
 export class MissingImmediatesError extends Error {
   constructor(name: string | undefined) {
     super(
-      `Missing value for immediate variable '${
-        name ?? '<unnamed>'
-      }'. Please provide it using pipeline.with(immediate, value), pass.setImmediates(immediate, value), or give the variable a default value`,
+      DEV
+        ? `Missing value for immediate variable '${
+            name ?? '<unnamed>'
+          }'. Please provide it using pipeline.with(immediate, value), pass.setImmediates(immediate, value), or give the variable a default value`
+        : 'Missing immediates',
     );
 
     // Set the prototype explicitly.

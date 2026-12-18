@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { explicitRootProbe, varyingLocationsSlot } from '../resolve/effects.ts';
 import type { AutoMember } from '../../data/autoStruct.ts';
 import { locationOf, withLocations } from '../function/ioSchema.ts';
@@ -1123,9 +1124,11 @@ export function matchUpVaryingLocations(
       saveLocation(key, customLocation);
     } else if (locations[key] !== customLocation) {
       throw new Error(
-        `Mismatched location between vertexFn (${vertexFnName}) output (${
-          locations[key]
-        }) and fragmentFn (${fragmentFnName}) input (${customLocation}) for the key "${key}".`,
+        DEV
+          ? `Mismatched location between vertexFn (${vertexFnName}) output (${
+              locations[key]
+            }) and fragmentFn (${fragmentFnName}) input (${customLocation}) for the key "${key}".`
+          : 'Mismatched location',
       );
     }
   }

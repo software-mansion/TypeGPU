@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { resourceNode, laidOutDecl } from '../../tgsl/gen/resources.ts';
 import type { GlobalVarDecl } from '../../wgsir/index.ts';
 import {
@@ -66,7 +67,9 @@ export class TgpuExternalTextureImpl implements TgpuExternalTexture, SelfResolva
     }
 
     throw new Error(
-      'Direct access to texture views values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead',
+      DEV
+        ? 'Direct access to texture views values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead'
+        : 'GPU-only value',
     );
   }
 

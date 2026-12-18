@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { getCompiledWriter } from '../../data/compiledIO.ts';
 import type { AnyData } from '../../data/dataTypes.ts';
 import { getPatchInstructions } from '../../data/partialIO.ts';
@@ -367,7 +368,11 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
   ): this & UnionToIntersection<LiteralToUsageType<T[number]>> {
     for (const usage of usages) {
       if (this.#disallowedUsages?.includes(usage)) {
-        throw new Error(`Buffer of type ${this.dataType.type} cannot be used as ${usage}`);
+        throw new Error(
+          DEV
+            ? `Buffer of type ${this.dataType.type} cannot be used as ${usage}`
+            : 'Invalid buffer usage',
+        );
       }
 
       if (usage === 'uniform') {
@@ -393,7 +398,11 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
 
   $addFlags(flags: GPUBufferUsageFlags) {
     if (!this.#ownBuffer) {
-      throw new Error('Cannot add flags to a buffer that is not managed by TypeGPU.');
+      throw new Error(
+        DEV
+          ? 'Cannot add flags to a buffer that is not managed by TypeGPU.'
+          : 'Cannot add buffer flags',
+      );
     }
 
     if (flags & GPUBufferUsage.MAP_READ) {
@@ -464,9 +473,11 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
 
     if (startOffset % 4 !== 0 || size % 4 !== 0) {
       throw new Error(
-        `Cannot write to bytes ${startOffset}-${endOffset} of buffer '${getName(this) ?? '<unnamed>'}'. ` +
-          'WebGPU requires writes to start and end at a multiple of 4 bytes. ' +
-          'Align the range to 4 bytes, write the whole buffer, or use 4-byte elements (e.g. d.u32 instead of d.u16).',
+        DEV
+          ? `Cannot write to bytes ${startOffset}-${endOffset} of buffer '${getName(this) ?? '<unnamed>'}'. ` +
+              'WebGPU requires writes to start and end at a multiple of 4 bytes. ' +
+              'Align the range to 4 bytes, write the whole buffer, or use 4-byte elements (e.g. d.u32 instead of d.u16).'
+          : 'Unaligned buffer write',
       );
     }
 
@@ -549,7 +560,9 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
     }
     if (sourceBuffer === gpuBuffer) {
       throw new Error(
-        `Cannot copy within buffer '${getName(this) ?? '<unnamed>'}'. WebGPU does not allow a buffer to be both the source and the destination of a copy; copy through a second buffer or a compute shader instead.`,
+        DEV
+          ? `Cannot copy within buffer '${getName(this) ?? '<unnamed>'}'. WebGPU does not allow a buffer to be both the source and the destination of a copy; copy through a second buffer or a compute shader instead.`
+          : 'Cannot copy within buffer',
       );
     }
 

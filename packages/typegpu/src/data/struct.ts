@@ -1,3 +1,4 @@
+import { DEV } from '../shared/env.ts';
 import * as wgsir from '../wgsir/index.ts';
 import { WgslTypeError } from '../errors.ts';
 import { validateProp } from '../nameUtils.ts';
@@ -37,7 +38,9 @@ export function struct<TProps extends Record<string, AnyWgslData>>(
     const inner = undecorate(prop);
     if (isWgslBuffer(inner)) {
       throw new Error(
-        `Cannot use d.${inner} as struct property '${key}', buffers can only be whole variables.`,
+        DEV
+          ? `Cannot use d.${inner} as struct property '${key}', buffers can only be whole variables.`
+          : 'Invalid struct member',
       );
     }
   }
@@ -76,16 +79,24 @@ export function INTERNAL_createStruct<TProps extends Record<string, BaseData>>(
   Object.entries(props).forEach(([key, schema], index) => {
     const result = validateProp(key);
     if (!result.success) {
-      throw new Error(`Invalid property key '${key}'${result.error ? `: ${result.error}` : ''}`);
+      throw new Error(
+        DEV
+          ? `Invalid property key '${key}'${result.error ? `: ${result.error}` : ''}`
+          : 'Invalid property key',
+      );
     }
 
     if (isRuntimeSized(schema)) {
       if (isWgslStruct(undecorate(schema))) {
-        throw new Error(`Cannot nest runtime sized structs (property '${key}').`);
+        throw new Error(
+          DEV ? `Cannot nest runtime sized structs (property '${key}').` : 'Invalid struct member',
+        );
       }
       if (index !== length - 1) {
         throw new Error(
-          `Runtime sized property can only be the last property (property '${key}').`,
+          DEV
+            ? `Runtime sized property can only be the last property (property '${key}').`
+            : 'Invalid struct member',
         );
       }
     }

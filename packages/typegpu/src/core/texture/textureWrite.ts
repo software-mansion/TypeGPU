@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import type { TextureFormatInfo } from './textureFormats.ts';
 import type { TextureProps } from './textureProps.ts';
 
@@ -154,7 +155,9 @@ export function resolveImageWrite(
     sourceSize = size = [Math.min(sourceSize[0], size[0]), Math.min(sourceSize[1], size[1])];
   } else if (options.fit !== 'stretch' && !sameSize(sourceSize, size)) {
     throw new Error(
-      `Texture write source size ${sourceSize.join('x')} does not match target size ${size.join('x')}. Pass fit: 'stretch' to scale the source or fit: 'clip' to copy the overlapping region.`,
+      DEV
+        ? `Texture write source size ${sourceSize.join('x')} does not match target size ${size.join('x')}. Pass fit: 'stretch' to scale the source or fit: 'clip' to copy the overlapping region.`
+        : 'Texture size mismatch',
     );
   }
 

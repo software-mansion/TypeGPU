@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { type AnyComputeBuiltin, builtin } from '../../builtin.ts';
 import { INTERNAL_createQuerySet, type TgpuQuerySet } from '../querySet/querySet.ts';
 import type { AnyData } from '../../data/dataTypes.ts';
@@ -147,7 +148,9 @@ class TgpuGuardedComputePipelineImpl<
   with(bindGroup: TgpuBindGroup): TgpuGuardedComputePipeline<TArgs> {
     if (!isBindGroup(bindGroup)) {
       throw new Error(
-        'Guarded pipelines only accept bind groups in .with(). To record into passes or encoders, use a regular compute pipeline.',
+        DEV
+          ? 'Guarded pipelines only accept bind groups in .with(). To record into passes or encoders, use a regular compute pipeline.'
+          : 'Expected bind group',
       );
     }
 
@@ -588,7 +591,11 @@ class TgpuRootImpl extends WithBindingImpl implements TgpuRoot, ExperimentalTgpu
 
     if (isTextureView(resource)) {
       if (!resource[$internal].unwrap) {
-        throw new Error('Cannot unwrap laid-out texture view as it has no underlying resource.');
+        throw new Error(
+          DEV
+            ? 'Cannot unwrap laid-out texture view as it has no underlying resource.'
+            : 'Cannot unwrap texture view',
+        );
       }
       return resource[$internal].unwrap();
     }
@@ -606,7 +613,9 @@ class TgpuRootImpl extends WithBindingImpl implements TgpuRoot, ExperimentalTgpu
       throw new Error('Cannot unwrap laid-out sampler.');
     }
 
-    throw new Error(`Unknown resource type: ${safeStringify(resource)}`);
+    throw new Error(
+      DEV ? `Unknown resource type: ${safeStringify(resource)}` : 'Unknown resource type',
+    );
   }
 
   createCommandEncoder(

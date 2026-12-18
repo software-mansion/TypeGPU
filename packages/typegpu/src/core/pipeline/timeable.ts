@@ -63,7 +63,9 @@ export function createWithTimestampWrites<T extends TimestampWritesPriors>(
 ): T {
   if (!root.enabledFeatures.has('timestamp-query')) {
     throw new Error(
-      'Timestamp writes require the "timestamp-query" feature to be enabled on GPU device.',
+      DEV
+        ? 'Timestamp writes require the "timestamp-query" feature to be enabled on GPU device.'
+        : 'Missing timestamp-query',
     );
   }
 
@@ -142,12 +144,18 @@ export function queueTimestampResolve(
   ) => void | Promise<void>;
 
   if (!querySet) {
-    throw new Error('Cannot dispatch workgroups with performance callback without a query set.');
+    throw new Error(
+      DEV
+        ? 'Cannot dispatch workgroups with performance callback without a query set.'
+        : 'Missing query set',
+    );
   }
 
   if (!isQuerySet(querySet)) {
     throw new Error(
-      'Performance callback with raw GPUQuerySet is not supported. Use TgpuQuerySet instead.',
+      DEV
+        ? 'Performance callback with raw GPUQuerySet is not supported. Use TgpuQuerySet instead.'
+        : 'Expected TgpuQuerySet',
     );
   }
 

@@ -1,3 +1,4 @@
+import { DEV } from '../shared/env.ts';
 import { comptime, type TgpuComptime } from '../core/function/comptime.ts';
 import { WgslTypeError } from '../errors.ts';
 import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../shared/symbols.ts';
@@ -65,11 +66,17 @@ export const arrayOf: TgpuComptime<WgslArrayConstructor> = /* @__PURE__ */ compt
 ) => {
   const inner = undecorate(elementType);
   if (isWgslBuffer(inner)) {
-    throw new Error(`Cannot create an array of d.${inner}, buffers can only be whole variables.`);
+    throw new Error(
+      DEV
+        ? `Cannot create an array of d.${inner}, buffers can only be whole variables.`
+        : 'Invalid array element',
+    );
   }
   if (isDecorated(elementType) && !elementType.attribs.every(isLocationAttrib)) {
     throw new Error(
-      'Arrays cannot hold decorated types other than @location. Wrap it in a struct instead, e.g. d.arrayOf(d.struct({ value: d.align(16, d.u32) }), n).',
+      DEV
+        ? 'Arrays cannot hold decorated types other than @location. Wrap it in a struct instead, e.g. d.arrayOf(d.struct({ value: d.align(16, d.u32) }), n).'
+        : 'Invalid array element',
     );
   }
 
@@ -92,7 +99,9 @@ function cpu_arrayOf<TElement extends AnyWgslData>(
   const arraySchema = (elements?: TElement[]) => {
     if (elements && elements.length !== elementCount) {
       throw new Error(
-        `Array schema of ${elementCount} elements of type ${elementType.type} called with ${elements.length} argument(s).`,
+        DEV
+          ? `Array schema of ${elementCount} elements of type ${elementType.type} called with ${elements.length} argument(s).`
+          : 'Invalid array length',
       );
     }
 
@@ -108,7 +117,11 @@ function cpu_arrayOf<TElement extends AnyWgslData>(
   arraySchema.elementType = elementType;
 
   if (!Number.isInteger(elementCount) || elementCount < 0) {
-    throw new Error(`Cannot create array schema with invalid element count: ${elementCount}.`);
+    throw new Error(
+      DEV
+        ? `Cannot create array schema with invalid element count: ${elementCount}.`
+        : 'Invalid array length',
+    );
   }
   arraySchema.elementCount = elementCount;
 

@@ -42,7 +42,7 @@ export class AutoStruct implements BaseData, SelfResolvable {
   readonly #validProps: Record<string, BaseData | AutoMember>;
   /** js key -> allocated member, in order of allocation */
   readonly #allocated = new Map<string, AutoProp & AutoMember>();
-  readonly #usedWgslKeys = new Set<string>();
+  readonly #usedWgslKeys = DEV ? new Set<string>() : undefined;
   readonly #locations: Record<string, number> | undefined;
   readonly #typeForExtraProps: BaseData | undefined;
   readonly #autoInterpolateIntegers: boolean;
@@ -111,21 +111,29 @@ export class AutoStruct implements BaseData, SelfResolvable {
     let alloc = this.#allocated.get(key);
     if (!alloc) {
       if (this.isComplete) {
-        throw new Error(`Cannot add '${key}' to ${String(this)}, its members are already known`);
+        throw new Error(
+          DEV
+            ? `Cannot add '${key}' to ${String(this)}, its members are already known`
+            : 'Struct already complete',
+        );
       }
       const wgslKey = key.replaceAll('$', '');
       // Two members of one name: WGSL rejects the struct, or the returned object has a duplicate key
-      if (DEV && this.#usedWgslKeys.has(wgslKey)) {
+      if (DEV && this.#usedWgslKeys?.has(wgslKey)) {
         throw new Error(
           `Property name '${wgslKey}' causes naming clashes. Choose a different name.`,
         );
       }
       const result = validateProp(wgslKey);
       if (!result.success) {
-        throw new Error(`Invalid property key '${key}'${result.error ? `: ${result.error}` : ''}`);
+        throw new Error(
+          DEV
+            ? `Invalid property key '${key}'${result.error ? `: ${result.error}` : ''}`
+            : 'Invalid property key',
+        );
       }
 
-      this.#usedWgslKeys.add(wgslKey);
+      if (DEV) this.#usedWgslKeys?.add(wgslKey);
       alloc = { key, prop: wgslKey, type, attributes };
       this.#allocated.set(key, alloc);
     }

@@ -1,3 +1,4 @@
+import { DEV } from '../shared/env.ts';
 import type {
   Infer,
   InferGPU,
@@ -385,19 +386,27 @@ class BaseDecoratedImpl<TInner extends BaseData, TAttribs extends unknown[]> {
 
     if (alignAttrib !== undefined) {
       if (alignAttrib <= 0) {
-        throw new Error(`Custom data alignment must be a positive number, got: ${alignAttrib}.`);
+        throw new Error(
+          DEV
+            ? `Custom data alignment must be a positive number, got: ${alignAttrib}.`
+            : 'Invalid alignment',
+        );
       }
 
       if (Math.log2(alignAttrib) % 1 !== 0) {
-        throw new Error(`Alignment has to be a power of 2, got: ${alignAttrib}.`);
+        throw new Error(
+          DEV ? `Alignment has to be a power of 2, got: ${alignAttrib}.` : 'Invalid alignment',
+        );
       }
 
       if (isWgslData(this.inner)) {
         if (alignAttrib % alignmentOf(this.inner) !== 0) {
           throw new Error(
-            `Custom alignment has to be a multiple of the standard data alignment. Got: ${alignAttrib}, expected multiple of: ${alignmentOf(
-              this.inner,
-            )}.`,
+            DEV
+              ? `Custom alignment has to be a multiple of the standard data alignment. Got: ${alignAttrib}, expected multiple of: ${alignmentOf(
+                  this.inner,
+                )}.`
+              : 'Invalid alignment',
           );
         }
       }
@@ -406,14 +415,18 @@ class BaseDecoratedImpl<TInner extends BaseData, TAttribs extends unknown[]> {
     if (sizeAttrib !== undefined) {
       if (sizeAttrib < sizeOf(this.inner)) {
         throw new Error(
-          `Custom data size cannot be smaller then the standard data size. Got: ${sizeAttrib}, expected at least: ${sizeOf(
-            this.inner,
-          )}.`,
+          DEV
+            ? `Custom data size cannot be smaller then the standard data size. Got: ${sizeAttrib}, expected at least: ${sizeOf(
+                this.inner,
+              )}.`
+            : 'Invalid size',
         );
       }
 
       if (sizeAttrib <= 0) {
-        throw new Error(`Custom data size must be a positive number. Got: ${sizeAttrib}.`);
+        throw new Error(
+          DEV ? `Custom data size must be a positive number. Got: ${sizeAttrib}.` : 'Invalid size',
+        );
       }
     }
   }

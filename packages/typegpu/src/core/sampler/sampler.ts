@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { resourceNode } from '../../tgsl/gen/resources.ts';
 import { fixedDecl } from '../../tgsl/gen/fixedDecl.ts';
 import type { WgslComparisonSamplerProps, WgslSamplerProps } from '../../data/sampler.ts';
@@ -127,7 +128,9 @@ class TgpuFixedSamplerImpl<T extends WgslSampler | WgslComparisonSampler> implem
         normalMode: {
           get() {
             throw new Error(
-              'Direct access to sampler values is possible only as part of a compute dispatch or draw call.',
+              DEV
+                ? 'Direct access to sampler values is possible only as part of a compute dispatch or draw call.'
+                : 'GPU-only value',
             );
           },
         },

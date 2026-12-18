@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { laidOutDecl, resourceNode } from '../../tgsl/gen/resources.ts';
 import { getName, setName } from '../../shared/meta.ts';
 import type { Infer, InferGPU } from '../../shared/repr.ts';
@@ -42,7 +43,9 @@ export class TgpuLaidOutSamplerImpl<
         normalMode: {
           get() {
             throw new Error(
-              'Direct access to sampler values is possible only as part of a compute dispatch or draw call.',
+              DEV
+                ? 'Direct access to sampler values is possible only as part of a compute dispatch or draw call.'
+                : 'GPU-only value',
             );
           },
         },

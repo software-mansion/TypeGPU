@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { laidOutDecl, resourceNode } from '../../tgsl/gen/resources.ts';
 import type { GlobalVarDecl } from '../../wgsir/index.ts';
 import type { WgslStorageTexture, WgslTexture } from '../../data/texture.ts';
@@ -70,9 +71,11 @@ export class TgpuLaidOutTextureViewImpl<T extends WgslTexture | WgslStorageTextu
     }
 
     throw new Error(
-      `Accessed view '${
-        getName(this) ?? '<unnamed>'
-      }' outside of codegen mode. Direct access to texture views values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead`,
+      DEV
+        ? `Accessed view '${
+            getName(this) ?? '<unnamed>'
+          }' outside of codegen mode. Direct access to texture views values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead`
+        : 'GPU-only value',
     );
   }
 
