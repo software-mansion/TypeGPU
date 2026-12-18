@@ -82,7 +82,8 @@ function assertWritable(scope: FnScope, target: Value, source: tinyest.AnyNode):
   }
   let base = target;
   if (base[0] === ir.swizzleKind) {
-    if (base[2][0] === ir.swizzleKind) {
+    // A swizzle of several components is a value in WGSL too, which rejects writing to it
+    if (DEV && base[2][0] === ir.swizzleKind) {
       throw new Error(
         `'${stringifyNode(source)}' is invalid. Nested swizzle mutation is disallowed for JS consistency.`,
       );
@@ -91,13 +92,14 @@ function assertWritable(scope: FnScope, target: Value, source: tinyest.AnyNode):
   }
   const root = rootOf(base);
   if (root[0] === ir.unaryKind && root[2] === '*') {
+    // WGSL rejects a store through a read-only pointer too
     const ptr = root[3][1];
-    if (typing.isPtr(ptr) && typing.isWritablePtr(ptr)) {
-      return target;
+    if (DEV && !(typing.isPtr(ptr) && typing.isWritablePtr(ptr))) {
+      throw new WgslTypeError(
+        `'${stringifyNode(source)}' is invalid, because the pointer is read-only.`,
+      );
     }
-    throw new WgslTypeError(
-      `'${stringifyNode(source)}' is invalid, because the pointer is read-only.`,
-    );
+    return target;
   }
   // An omitted parameter's literal default is a `const` that keeps the restrictions of an
   // argument (its recorded origin), so it is rejected with the same message as a passed one
