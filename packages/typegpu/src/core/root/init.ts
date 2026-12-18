@@ -293,7 +293,7 @@ class WithBindingImpl implements WithBinding {
       callback as (...args: number[]) => void,
     );
     if (getName(wrappedCallback) === undefined) {
-      wrappedCallback.$name('wrappedCallback');
+      setName(wrappedCallback, 'wrappedCallback');
     }
 
     const sizeUniform = root.createUniform(vec3u);
