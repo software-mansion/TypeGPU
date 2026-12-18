@@ -214,20 +214,23 @@ export function callValue(
     }
   }
 
-  const maybeMathMethod = Object.getOwnPropertyNames(Math).find(
-    (prop) => Math[prop as keyof typeof Math] === callee,
-  );
-  if (maybeMathMethod) {
-    throw new Error(
-      `Unsupported Math functionality 'Math.${maybeMathMethod}()'. Use an std alternative, or implement the function manually.`,
+  // Words the error for Math and console methods, production reports any function the same way
+  if (DEV) {
+    const maybeMathMethod = Object.getOwnPropertyNames(Math).find(
+      (prop) => Math[prop as keyof typeof Math] === callee,
     );
-  }
+    if (maybeMathMethod) {
+      throw new Error(
+        `Unsupported Math functionality 'Math.${maybeMathMethod}()'. Use an std alternative, or implement the function manually.`,
+      );
+    }
 
-  const maybeConsoleMethod = Object.getOwnPropertyNames(console).find(
-    (prop) => console[prop as keyof typeof console] === callee,
-  );
-  if (maybeConsoleMethod) {
-    throw new Error(`Unsupported console functionality 'console.${maybeConsoleMethod}()'.`);
+    const maybeConsoleMethod = Object.getOwnPropertyNames(console).find(
+      (prop) => console[prop as keyof typeof console] === callee,
+    );
+    if (maybeConsoleMethod) {
+      throw new Error(`Unsupported console functionality 'console.${maybeConsoleMethod}()'.`);
+    }
   }
 
   throw new Error(

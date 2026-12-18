@@ -229,7 +229,8 @@ function unknownOperand(side: 'Left' | 'Right', source: tinyest.Expression, op: 
  */
 export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
   const op = node[2];
-  const unsupported = unsupportedBinary[op];
+  // Production rejects these operators like any other it has no function for
+  const unsupported = DEV ? unsupportedBinary[op] : undefined;
   if (unsupported) {
     throw new Error(unsupported);
   }
@@ -330,7 +331,7 @@ function isVectorValue(value: Value): boolean {
 }
 
 function componentWiseHint(lhs: Value, rhs: Value, comparison: { toString(): string }): string {
-  const bothVectors = isVectorValue(lhs) && isVectorValue(rhs);
+  const bothVectors = DEV && isVectorValue(lhs) && isVectorValue(rhs);
   return bothVectors ? ` For component-wise comparison, use 'std.${String(comparison)}'.` : '';
 }
 
@@ -440,6 +441,7 @@ export function unary(g: Generator, node: tinyest.UnaryExpression): Value {
       }
       if (argType !== ir.bool) {
         const isVecBool =
+          DEV &&
           typing.isVector(argumentType(ctx, arg)) &&
           typing.componentOf(argumentType(ctx, arg)) === ir.bool;
         throw new WgslTypeError(

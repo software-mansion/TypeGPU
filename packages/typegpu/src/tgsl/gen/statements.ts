@@ -103,14 +103,17 @@ function assertWritable(scope: FnScope, target: Value, source: tinyest.AnyNode):
     return target;
   }
   // An omitted parameter's literal default is a `const` that keeps the restrictions of an
-  // argument (its recorded origin), so it is rejected with the same message as a passed one
+  // argument (its recorded origin), so in development it is rejected with the same message as a
+  // passed one. A `const` is rejected either way.
   const origin =
-    (root[0] === ir.constKind ? scope.recordedOrigin(root) : undefined) ?? originOf(scope, base);
+    (DEV && root[0] === ir.constKind ? scope.recordedOrigin(root) : undefined) ??
+    originOf(scope, base);
   if (!mutableOrigins.has(origin)) {
     const reason =
       base[0] === ir.literalKind
         ? 'the left side is immutable during shader execution. Try using tgpu.privateVar or buffers'
-        : (immutabilityReasons[origin] ?? 'the left side is not a reference to an existing value');
+        : ((DEV ? immutabilityReasons[origin] : undefined) ??
+          'the left side is not a reference to an existing value');
     throw new WgslTypeError(`'${stringifyNode(source)}' is invalid, because ${reason}.`);
   }
   return target;
@@ -181,7 +184,7 @@ function isConstReference(node: ir.ExprNode): boolean {
 }
 
 function suggestion(declaration: string, rhs: string, value: Value): string {
-  if (!isBox(value)) {
+  if (!DEV || !isBox(value)) {
     return '';
   }
   const v = value.value;
