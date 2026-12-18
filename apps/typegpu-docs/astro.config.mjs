@@ -321,11 +321,10 @@ export default defineConfig({
       dedupe: ['react', 'react-dom'],
     },
     define: {
-      // Required for '@rolldown/browser' to work.
-      'process.env.NODE_DEBUG_NATIVE': '""',
-    },
-    optimizeDeps: {
-      exclude: ['@rolldown/browser'],
+      // `@babel/types` (used by 'unplugin-typegpu/rolldown-browser') reads this at import time.
+      // Production builds replace it statically. In dev, Vite assigns `define` entries to globals,
+      // which creates the missing `globalThis.process.env`.
+      'process.env.BABEL_TYPES_8_BREAKING': 'false',
     },
     // Allowing query params, for invalidation
     plugins: [
