@@ -1,15 +1,10 @@
-import { rawEntry } from '../../tgsl/gen/raw.ts';
-import { entryFunction } from '../../tgsl/gen/entry.ts';
+import { entryShell } from './entryFn.ts';
+import type { TgpuNamable } from '../../shared/meta.ts';
+import type { $internal } from '../../shared/symbols.ts';
 import type { AnyComputeBuiltin } from '../../builtin.ts';
-import type * as ir from '../../wgsir/index.ts';
 import { Void } from '../../data/wgslTypes.ts';
-import { getName, setName, type TgpuNamable } from '../../shared/meta.ts';
-import { $getNameForward, $internal, $resolve } from '../../shared/symbols.ts';
-import type { ResolutionCtx, SelfResolvable } from '../../types.ts';
-import { createFnCore, type FnCore } from './fnCore.ts';
 import type { Implementation, InferIO, IORecord, SeparatedEntryArgs } from './fnTypes.ts';
 import { separateBuiltins } from './ioSchema.ts';
-import { stripTemplate } from './templateUtils.ts';
 
 // ----------
 // Public API
@@ -80,63 +75,13 @@ export function computeFn<ComputeIn extends IORecord<AnyComputeBuiltin>>(options
     workgroupSize: options.workgroupSize,
     entryPoint: 'compute',
   };
-
   const entryInput = separateBuiltins(options.in ?? {});
 
-  const call = (arg: Implementation | TemplateStringsArray, ...values: unknown[]) =>
-    createComputeFn(shell, options.workgroupSize, stripTemplate(arg, ...values), entryInput);
-
-  return Object.assign(call, shell);
+  return entryShell(shell, () => [Void, entryInput]) as unknown as TgpuComputeFnShell<ComputeIn>;
 }
 
 export function isTgpuComputeFn<ComputeIn extends IORecord<AnyComputeBuiltin>>(
   value: unknown,
 ): value is TgpuComputeFn<ComputeIn> {
   return (value as TgpuComputeFn<ComputeIn>)?.shell?.entryPoint === 'compute';
-}
-
-// --------------
-// Implementation
-// --------------
-
-function createComputeFn<ComputeIn extends IORecord<AnyComputeBuiltin>>(
-  shell: TgpuComputeFnShellHeader<ComputeIn>,
-  workgroupSize: number[],
-  implementation: Implementation,
-  entryInput: SeparatedEntryArgs,
-): TgpuComputeFn<ComputeIn> {
-  type This = TgpuComputeFn<ComputeIn> &
-    SelfResolvable & {
-      [$internal]: true;
-      [$getNameForward]: FnCore;
-    };
-
-  const core = createFnCore(implementation, 'compute', rawEntry, workgroupSize, entryFunction);
-
-  const result: This = {
-    shell,
-
-    $uses(newExternals) {
-      core.setExternals('userProvided', newExternals);
-      return this;
-    },
-
-    [$internal]: true,
-    [$getNameForward]: core,
-    $name(newLabel: string): This {
-      setName(this, newLabel);
-      return this;
-    },
-
-    [$resolve](ctx: ResolutionCtx): ir.FnDecl | ir.RawDecl {
-      return ctx.withShaderStage('compute', () =>
-        core.resolve(ctx, { returnType: shell.returnType, entryInput }),
-      );
-    },
-
-    toString() {
-      return `computeFn:${getName(core) ?? '<unnamed>'}`;
-    },
-  };
-  return result;
 }

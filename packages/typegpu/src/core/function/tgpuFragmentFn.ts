@@ -1,5 +1,6 @@
-import { rawEntry } from '../../tgsl/gen/raw.ts';
-import { entryFunction } from '../../tgsl/gen/entry.ts';
+import { entryShell } from './entryFn.ts';
+import { isNamable, type TgpuNamable } from '../../shared/meta.ts';
+import type { $internal } from '../../shared/symbols.ts';
 import type {
   AnyFragmentInputBuiltin,
   AnyFragmentOutputBuiltin,
@@ -7,7 +8,6 @@ import type {
 } from '../../builtin.ts';
 import type { UndecorateRecord } from '../../data/dataTypes.ts';
 import type { InstanceToSchema } from '../../data/instanceToSchema.ts';
-import type * as ir from '../../wgsir/index.ts';
 import { varyingLocationsSlot } from '../resolve/effects.ts';
 import type {
   BaseData,
@@ -19,12 +19,8 @@ import type {
   Vec4u,
   WgslStruct,
 } from '../../data/wgslTypes.ts';
-import { getName, isNamable, setName, type TgpuNamable } from '../../shared/meta.ts';
-import { $getNameForward, $internal, $resolve } from '../../shared/symbols.ts';
 import type { Prettify } from '../../shared/utilityTypes.ts';
-import type { ResolutionCtx, SelfResolvable } from '../../types.ts';
 import type { AnyAutoCustoms, AutoFragmentIn, AutoFragmentOut } from './autoIO.ts';
-import { createFnCore, type FnCore } from './fnCore.ts';
 import type { BaseIOData, Implementation, InferIO, IOLayout, IORecord } from './fnTypes.ts';
 import {
   assertIntegerVaryingsInterpolated,
@@ -32,7 +28,6 @@ import {
   type IOLayoutToSchema,
   separateBuiltins,
 } from './ioSchema.ts';
-import { stripTemplate } from './templateUtils.ts';
 
 // ----------
 // Public API
@@ -160,10 +155,20 @@ export function fragmentFn<
     entryPoint: 'fragment',
   };
 
-  const call = (arg: Implementation | TemplateStringsArray, ...values: unknown[]) =>
-    createFragmentFn(shell, stripTemplate(arg, ...values));
-
-  return Object.assign(call, shell) as unknown as TgpuFragmentFnShell<FragmentIn, FragmentOut>;
+  return entryShell(
+    shell,
+    (ctx, name) => {
+      assertIntegerVaryingsInterpolated(options.in, `fragmentFn (${name ?? '<unnamed>'}) input`);
+      const entryInput = separateBuiltins(options.in ?? {}, {
+        ...ctx.readSlot(varyingLocationsSlot),
+      });
+      if (entryInput.dataSchema && isNamable(entryInput.dataSchema)) {
+        entryInput.dataSchema.$name(`${name ?? ''}_Input`);
+      }
+      return [shell.returnType, entryInput];
+    },
+    shell.returnType,
+  ) as unknown as TgpuFragmentFnShell<FragmentIn, FragmentOut>;
 }
 
 export function isTgpuFragmentFn<
@@ -171,69 +176,4 @@ export function isTgpuFragmentFn<
   FragmentOut extends FragmentOutConstrained,
 >(value: unknown): value is TgpuFragmentFn<FragmentIn, FragmentOut> {
   return (value as TgpuFragmentFn<FragmentIn, FragmentOut>)?.shell?.entryPoint === 'fragment';
-}
-
-// --------------
-// Implementation
-// --------------
-
-function createFragmentFn(
-  shell: TgpuFragmentFnShellHeader,
-  implementation: Implementation,
-): TgpuFragmentFn {
-  type This = TgpuFragmentFn<TgpuFragmentFn.In> &
-    SelfResolvable & {
-      [$internal]: true;
-      [$getNameForward]: FnCore;
-    };
-
-  const core = createFnCore(implementation, 'fragment', rawEntry, undefined, entryFunction);
-  const outputType = shell.returnType;
-
-  const result: This = {
-    shell,
-    outputType,
-
-    $uses(newExternals) {
-      core.setExternals('userProvided', newExternals);
-      return this;
-    },
-
-    [$internal]: true,
-    [$getNameForward]: core,
-    $name(newLabel: string): This {
-      setName(this, newLabel);
-      if (isNamable(outputType)) {
-        outputType.$name(`${newLabel}_Output`);
-      }
-      return this;
-    },
-
-    [$resolve](ctx: ResolutionCtx): ir.FnDecl | ir.RawDecl {
-      assertIntegerVaryingsInterpolated(
-        shell.in,
-        `fragmentFn (${getName(this) ?? '<unnamed>'}) input`,
-      );
-      const entryInput = separateBuiltins(shell.in ?? {}, {
-        ...ctx.readSlot(varyingLocationsSlot),
-      });
-
-      if (entryInput.dataSchema && isNamable(entryInput.dataSchema)) {
-        entryInput.dataSchema.$name(`${getName(this) ?? ''}_Input`);
-      }
-      if (typeof implementation === 'string') {
-        core.setExternals('out', { Out: outputType });
-      }
-
-      return ctx.withShaderStage('fragment', () =>
-        core.resolve(ctx, { returnType: shell.returnType, entryInput }),
-      );
-    },
-
-    toString() {
-      return `fragmentFn:${getName(core) ?? '<unnamed>'}`;
-    },
-  };
-
-  return result;
 }
