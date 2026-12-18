@@ -6,6 +6,7 @@ import { vec4f } from './vector.ts';
 type EmitWrite = (method: string, address: string, value: string) => string;
 
 export type VertexIO = {
+  byteSize: number;
   read(view: DataView, offset: number, little: boolean): unknown;
   write(view: DataView, offset: number, value: unknown, little: boolean): void;
   build(offset: string, value: string, emit: EmitWrite, partial: boolean): string;
@@ -39,6 +40,7 @@ export function componentIO(
   const channels = ['x', 'y', 'z', 'w'] as const;
 
   return {
+    byteSize: width * count,
     read(view, offset, little) {
       function readLane(i: number) {
         const addr = offset + i * width;
@@ -89,6 +91,7 @@ function block(offset: string, code: string, partial: boolean) {
 const pack = (x: number, mask: number) => Math.round(Math.max(0, Math.min(1, x)) * mask) & mask;
 
 export const rgb10a2: VertexIO = {
+  byteSize: 4,
   read(view, offset, little) {
     const n = view.getUint32(offset, little);
     return vec4f(
@@ -115,6 +118,7 @@ export const rgb10a2: VertexIO = {
 const bgra = ['z', 'y', 'x', 'w'] as const;
 
 export const bgra8: VertexIO = {
+  byteSize: 4,
   read(view, offset) {
     const b = view.getUint8(offset);
     const g = view.getUint8(offset + 1);

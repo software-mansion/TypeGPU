@@ -1,13 +1,8 @@
+import { isPackedData, vertexIO } from './vertexFormatData.ts';
 import { roundUp } from '../mathUtils.ts';
 import { alignmentOf, customAlignmentOf } from './alignmentOf.ts';
-import type { Disarray, LooseTypeLiteral, Unstruct } from './dataTypes.ts';
-import {
-  getCustomSize,
-  isDisarray,
-  isLooseDecorated,
-  isUnstruct,
-  undecorate,
-} from './dataTypes.ts';
+import type { Disarray, Unstruct } from './dataTypes.ts';
+import { getCustomSize, isDisarray, isLooseDecorated, isUnstruct } from './dataTypes.ts';
 import type { BaseData, WgslArray, WgslStruct, WgslTypeLiteral } from './wgslTypes.ts';
 import { isAtomic, isDecorated, isWgslArray, isWgslStruct } from './wgslTypes.ts';
 import { isWgslBuffer } from './buffer.ts';
@@ -37,48 +32,7 @@ const knownSizesMap: Record<string, number> = {
   mat2x2f: 16,
   mat3x3f: 48,
   mat4x4f: 64,
-  uint8: 1,
-  uint8x2: 2,
-  uint8x4: 4,
-  sint8: 1,
-  sint8x2: 2,
-  sint8x4: 4,
-  unorm8: 1,
-  unorm8x2: 2,
-  unorm8x4: 4,
-  snorm8: 1,
-  snorm8x2: 2,
-  snorm8x4: 4,
-  uint16: 2,
-  uint16x2: 4,
-  uint16x4: 8,
-  sint16: 2,
-  sint16x2: 4,
-  sint16x4: 8,
-  unorm16: 2,
-  unorm16x2: 4,
-  unorm16x4: 8,
-  snorm16: 2,
-  snorm16x2: 4,
-  snorm16x4: 8,
-  float16: 2,
-  float16x2: 4,
-  float16x4: 8,
-  float32: 4,
-  float32x2: 8,
-  float32x3: 12,
-  float32x4: 16,
-  uint32: 4,
-  uint32x2: 8,
-  uint32x3: 12,
-  uint32x4: 16,
-  sint32: 4,
-  sint32x2: 8,
-  sint32x3: 12,
-  sint32x4: 16,
-  'unorm10-10-10-2': 4,
-  'unorm8x4-bgra': 4,
-} satisfies Partial<Record<WgslTypeLiteral | LooseTypeLiteral, number>>;
+} satisfies Partial<Record<WgslTypeLiteral, number>>;
 
 interface SchemaMemoryLayout {
   isContiguous: boolean;
@@ -86,126 +40,46 @@ interface SchemaMemoryLayout {
   longestContiguousPrefix: number;
 }
 
-function computeMLOfStruct(struct: WgslStruct): SchemaMemoryLayout {
+function structLayout(data: WgslStruct | Unstruct): SchemaMemoryLayout {
+  const loose = isUnstruct(data);
+  const align = loose ? customAlignmentOf : alignmentOf;
   let size = 0;
   let longestContiguousPrefix = 0;
   let isContiguous = true;
-  let prefixEnd = false;
-
-  for (const property of Object.values(struct.propTypes)) {
-    const prevSize = size;
-    size = roundUp(size, alignmentOf(property));
-
-    const hasPadding = prevSize !== size;
-
-    const propLayout = getMemoryLayout(property);
-    size += propLayout.size;
-
-    if (prefixEnd) {
-      continue;
-    }
-
-    if (!hasPadding && propLayout.isContiguous) {
-      longestContiguousPrefix += propLayout.size;
-    } else {
-      prefixEnd = true;
-      isContiguous = false;
-      if (!hasPadding) {
-        longestContiguousPrefix += propLayout.longestContiguousPrefix;
-      }
-    }
-  }
-
-  const trueSize = roundUp(size, alignmentOf(struct));
-
-  return {
-    isContiguous: size === trueSize && isContiguous,
-    size: trueSize,
-    longestContiguousPrefix,
-  };
-}
-
-function computeMLOfUnstruct(data: Unstruct): SchemaMemoryLayout {
-  let size = 0;
-  let longestContiguousPrefix = 0;
-  let isContiguous = true;
-  let prefixEnd = false;
 
   for (const property of Object.values(data.propTypes)) {
-    const alignment = customAlignmentOf(property);
-    const prevSize = size;
-    size = roundUp(size, alignment);
-
-    const hasPadding = prevSize !== size;
-    if (hasPadding) {
-      isContiguous = false;
-    }
-
-    const propLayout = getMemoryLayout(property);
-    size += propLayout.size;
-
-    if (prefixEnd) {
-      continue;
-    }
-
-    if (!hasPadding && propLayout.isContiguous) {
-      longestContiguousPrefix += propLayout.size;
+    const offset = roundUp(size, align(property));
+    const layout = getMemoryLayout(property);
+    // The first gap ends the prefix, including a gap inside a nested member.
+    if (isContiguous && offset === size) {
+      longestContiguousPrefix += layout.longestContiguousPrefix;
+      isContiguous = layout.isContiguous;
     } else {
-      prefixEnd = true;
       isContiguous = false;
-      if (!hasPadding) {
-        longestContiguousPrefix += propLayout.longestContiguousPrefix;
-      }
     }
+    size = offset + layout.size;
   }
 
+  if (!loose) {
+    const padded = roundUp(size, alignmentOf(data));
+    isContiguous &&= padded === size;
+    size = padded;
+  }
+  return { size, isContiguous, longestContiguousPrefix };
+}
+
+function arrayLayout(data: WgslArray | Disarray): SchemaMemoryLayout {
+  const element = getMemoryLayout(data.elementType);
+  const stride = strideOf(data);
+  const hasPadding = stride > element.size;
+  const isContiguous = element.isContiguous && !hasPadding;
+  const size =
+    data.type === 'array' && data.elementCount === 0 ? Number.NaN : data.elementCount * stride;
   return {
-    isContiguous: isContiguous,
     size,
-    longestContiguousPrefix,
+    isContiguous,
+    longestContiguousPrefix: isContiguous ? size : element.longestContiguousPrefix,
   };
-}
-
-function computeMLOfWgslArray(data: WgslArray): SchemaMemoryLayout {
-  const elementType = data.elementType;
-  const elementMemoryLayout = getMemoryLayout(elementType);
-  const elementSize = elementMemoryLayout.size;
-  const stride = strideOf(data);
-
-  const hasPadding = stride > elementSize;
-  const isContiguous = !hasPadding && elementMemoryLayout.isContiguous;
-
-  const size = data.elementCount === 0 ? Number.NaN : data.elementCount * stride;
-
-  let longestContiguousPrefix: number;
-  if (isContiguous) {
-    longestContiguousPrefix = size;
-  } else {
-    longestContiguousPrefix = elementMemoryLayout.longestContiguousPrefix;
-  }
-
-  return { size, isContiguous, longestContiguousPrefix };
-}
-
-function computeMLOfDisarray(data: Disarray): SchemaMemoryLayout {
-  const elementType = data.elementType;
-  const elementMemoryLayout = getMemoryLayout(elementType);
-  const elementSize = elementMemoryLayout.size;
-  const stride = strideOf(data);
-
-  const hasPadding = stride > elementSize;
-  const isContiguous = !hasPadding && elementMemoryLayout.isContiguous;
-
-  const size = data.elementCount * stride;
-
-  let longestContiguousPrefix: number;
-  if (isContiguous) {
-    longestContiguousPrefix = size;
-  } else {
-    longestContiguousPrefix = elementMemoryLayout.longestContiguousPrefix;
-  }
-
-  return { size, isContiguous, longestContiguousPrefix };
 }
 
 function getMemoryLayout(data: BaseData): SchemaMemoryLayout {
@@ -220,7 +94,8 @@ function getMemoryLayout(data: BaseData): SchemaMemoryLayout {
 }
 
 function computeMemoryLayout(data: BaseData): SchemaMemoryLayout {
-  const knownSize = knownSizesMap[data.type];
+  const knownSize =
+    knownSizesMap[data.type] ?? (isPackedData(data) ? vertexIO(data).byteSize : undefined);
 
   if (knownSize !== undefined) {
     return {
@@ -230,20 +105,12 @@ function computeMemoryLayout(data: BaseData): SchemaMemoryLayout {
     };
   }
 
-  if (isWgslStruct(data)) {
-    return computeMLOfStruct(data);
+  if (isWgslStruct(data) || isUnstruct(data)) {
+    return structLayout(data);
   }
 
-  if (isUnstruct(data)) {
-    return computeMLOfUnstruct(data);
-  }
-
-  if (isWgslArray(data)) {
-    return computeMLOfWgslArray(data);
-  }
-
-  if (isDisarray(data)) {
-    return computeMLOfDisarray(data);
+  if (isWgslArray(data) || isDisarray(data)) {
+    return arrayLayout(data);
   }
 
   if (isAtomic(data)) {
@@ -257,7 +124,7 @@ function computeMemoryLayout(data: BaseData): SchemaMemoryLayout {
 
   if (isDecorated(data) || isLooseDecorated(data)) {
     const size = getCustomSize(data);
-    const undecoratedLayout = getMemoryLayout(undecorate(data));
+    const undecoratedLayout = getMemoryLayout(data.inner);
 
     if (size) {
       const isContiguous = size === undecoratedLayout.size && undecoratedLayout.isContiguous;
@@ -268,7 +135,7 @@ function computeMemoryLayout(data: BaseData): SchemaMemoryLayout {
         longestContiguousPrefix: undecoratedLayout.longestContiguousPrefix,
       };
     }
-    return getMemoryLayout(data.inner);
+    return undecoratedLayout;
   }
 
   throw new Error(`Cannot determine memory layout of data: ${data}`);
