@@ -5,6 +5,7 @@ import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import { WgslTypeError } from '../../errors.ts';
+import { DEV } from '../../shared/env.ts';
 import type { ResolutionCtx } from '../../types.ts';
 import type { Value } from './value.ts';
 import { assertExhaustive } from '../../shared/utilityTypes.ts';
@@ -14,7 +15,7 @@ import * as calls from './calls.ts';
 import * as stmt from './statements.ts';
 import { forOfStatement } from '../forOfUtils.ts';
 import { describeType, describeValue } from './describe.ts';
-import { checkNumber, isBox } from './value.ts';
+import { checkNumber, isBox, sourceOf } from './value.ts';
 import { Copy } from './copy.ts';
 import { constructFrom } from './construct.ts';
 import { callTyped } from '../../core/function/callArguments.ts';
@@ -66,52 +67,15 @@ export class Generator {
   }
 
   /**
-   * The source of call arguments, for error messages: a conversion inside a callee only sees
-   * the generated node. Only expressions are recorded, never declarations, which are shared.
+   * `value` spelled for an error message: as written when known, else with name hints. Sources
+   * are only tracked in development (`noteSource`, `withCallSources`).
    */
-  readonly #sources = new WeakMap<ir.ExprNode, tinyest.Expression>();
-
-  /** Records that `value` was generated from `source`, so `describe` can spell it as written */
-  noteSource(value: Value, source: tinyest.Expression): void {
-    if (!isBox(value) && !ir.isValueDecl(value)) {
-      this.#sources.set(value, source);
-    }
-  }
-
-  /**
-   * The arguments of the GPU callable being called and their sources. Unlike `#sources` it also
-   * spells shared nodes (a declaration passed as an argument) as written, because it only lives
-   * while the callee runs, and only for the calling function's scope.
-   */
-  #call:
-    | { scope: unknown; args: readonly Value[]; sources: readonly tinyest.Expression[] }
-    | undefined;
-
-  /** Runs `call` (a GPU callable's implementation) with its arguments' sources known */
-  withCallSources<T>(
-    args: readonly Value[],
-    sources: readonly tinyest.Expression[],
-    call: () => T,
-  ): T {
-    const outer = this.#call;
-    this.#call = { scope: this.ctx.fn, args, sources };
-    try {
-      return call();
-    } finally {
-      this.#call = outer;
-    }
-  }
-
-  /** `value` spelled for an error message: as written when known, else with name hints */
   describe(value: Value | ir.TypeNode, source?: tinyest.Expression): string {
     if (source !== undefined) return stringifyNode(source);
     if (isTypeNode(value)) return describeType(value);
-    const call = this.#call;
-    const arg = call && call.scope === this.ctx.fn ? call.args.indexOf(value) : -1;
-    const argSource = arg >= 0 ? call?.sources[arg] : undefined;
-    if (argSource !== undefined) return stringifyNode(argSource);
-    const written = isBox(value) ? undefined : this.#sources.get(value);
-    return written !== undefined ? stringifyNode(written) : describeValue(value);
+    const written = DEV ? sourceOf(this.ctx.fn, value) : undefined;
+    if (written !== undefined) return stringifyNode(written);
+    return describeValue(value);
   }
 
   expression(node: tinyest.Expression): Value {

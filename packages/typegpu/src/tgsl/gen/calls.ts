@@ -21,7 +21,8 @@ import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
 import { MUTATED } from './facts.ts';
 import { $notInShader, $writesArgument } from './hooks.ts';
 import type { Generator } from './generator.ts';
-import { box, isBox, type Value } from './value.ts';
+import { DEV } from '../../shared/env.ts';
+import { box, isBox, noteSource, type Value, withCallSources } from './value.ts';
 import { callShellless } from './functions.ts';
 import { constructKnown } from './construct.ts';
 import { isCopy, ownNode } from './copy.ts';
@@ -69,7 +70,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
   if (!strict) {
     return g.ordered(argNodes, (arg) => {
       const value = g.expression(arg);
-      g.noteSource(value, arg);
+      if (DEV) noteSource(value, arg);
       return value;
     });
   }
@@ -95,7 +96,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
         return refCall(ctx, [ownNode(g, value)]);
       }
       const known = knownAsArgument(ctx, value, argType);
-      g.noteSource(known, arg);
+      if (DEV) noteSource(known, arg);
       // A struct or array schema converts its argument (a cast between structs), and an error in
       // that conversion is the caller's
       return schema && !isBox(known) ? convertNode(ctx, known, argType, true, false, arg) : known;
@@ -200,8 +201,8 @@ export function callValue(
 
   if (isGPUCallable(callee)) {
     try {
-      return node
-        ? g.withCallSources(args, node[2], () => callee[$gpuCallable](ctx, args))
+      return DEV && node
+        ? withCallSources(ctx.fn, args, node[2], () => callee[$gpuCallable](ctx, args))
         : callee[$gpuCallable](ctx, args);
     } catch (err) {
       if (err instanceof ResolutionError) {

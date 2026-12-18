@@ -34,7 +34,7 @@ import { boolLiteral, numberLiteral } from '../generationHelpers.ts';
 import { isConstantOrigin, isValueOrigin, originOf } from './facts.ts';
 import { describeValue } from './describe.ts';
 import type { Generator } from './generator.ts';
-import { box, isBox, undefinedBox, type Value } from './value.ts';
+import { box, isBox, noteSource, undefinedBox, type Value } from './value.ts';
 import { isCopy } from './copy.ts';
 import { TemplateLiteral } from './templateLiteral.ts';
 
@@ -237,7 +237,7 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
   const [lhs, rhs] = g.ordered([node[1], node[3]], (arg) => {
     const value = g.expression(arg);
     // An implicit conversion of an operand is reported as written
-    g.noteSource(value, arg);
+    if (DEV) noteSource(value, arg);
     return value;
   }) as [Value, Value];
 
