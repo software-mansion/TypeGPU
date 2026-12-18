@@ -21,6 +21,8 @@ import {
   type WgslStruct,
 } from '../../data/wgslTypes.ts';
 import type { SeparatedEntryArgs } from './fnTypes.ts';
+import * as ir from '../../wgsir/index.ts';
+import { attributesOf } from '../../data/wgsirNode.ts';
 
 export type WithLocations<T extends Record<string, BaseData>> = {
   [Key in keyof T]: IsBuiltin<T[Key]> extends true
@@ -197,4 +199,11 @@ export function assertIntegerVaryingsInterpolated(
       );
     }
   }
+}
+
+const ioAttributeKinds = [ir.locationKind, ir.builtinKind, ir.interpolateKind, ir.invariant];
+
+/** The attributes of a schema that belong to an entry point's input or output */
+export function ioAttributesOf(schema: unknown): ir.AttributeNode[] {
+  return attributesOf(schema).filter((a) => ioAttributeKinds.includes(ir.kindOf(a)));
 }

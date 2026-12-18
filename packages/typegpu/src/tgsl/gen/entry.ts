@@ -6,7 +6,8 @@ import { WgslTypeError } from '../../errors.ts';
 import { DEV } from '../../shared/env.ts';
 import { $ownSnippet, $resolve } from '../../shared/symbols.ts';
 import { forEachChild } from '../../wgsir/meta.ts';
-import { AutoStruct, ioAttributesOf } from '../../data/autoStruct.ts';
+import type { AutoStruct } from '../../data/autoStruct.ts';
+import { ioAttributesOf } from '../../core/function/ioSchema.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import type { ResolutionCtx, ResolveFunctionOptions, ShaderStage } from '../../types.ts';
 import { convertNode, isUntyped, knownValue } from '../../core/function/callArguments.ts';
@@ -54,8 +55,8 @@ class EntryScope extends FnScope {
  */
 export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOptions): ir.FnDecl {
   const stage = options.functionType as ShaderStage;
-  const autoIn = options.argSchemas?.[0] instanceof AutoStruct ? options.argSchemas[0] : undefined;
-  const autoOut = options.returnType instanceof AutoStruct ? options.returnType : undefined;
+  const autoIn = autoStructOrUndefined(options.argSchemas?.[0]);
+  const autoOut = autoStructOrUndefined(options.returnType);
   const declaredReturnType =
     autoOut || options.returnType === undefined ? undefined : ctx.resolveType(options.returnType);
   const scope = new EntryScope(declaredReturnType, options.externalMap, autoOut);
@@ -184,6 +185,13 @@ function checkEntryIo(stage: ShaderStage, params: readonly ir.ParamDecl[], retur
   ) {
     throw new WgslTypeError('A vertex shader must output the position builtin.');
   }
+}
+
+/** Without importing the class, which only automatic entry functions need */
+function autoStructOrUndefined(schema: unknown): AutoStruct | undefined {
+  return (schema as AutoStruct | undefined)?.type === 'auto-struct'
+    ? (schema as AutoStruct)
+    : undefined;
 }
 
 function missingInput(): undefined {

@@ -6,7 +6,7 @@ import { getName } from '../shared/meta.ts';
 import { DEV } from '../shared/env.ts';
 import { $internal, $repr, $resolve } from '../shared/symbols.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
-import { attributesOf } from './wgsirNode.ts';
+import { ioAttributesOf } from '../core/function/ioSchema.ts';
 import type { BaseData } from './wgslTypes.ts';
 
 /** A member an auto-struct can have: its type and its IO attributes (`@builtin`, `@location`, ...) */
@@ -201,13 +201,6 @@ export class AutoStruct implements BaseData, SelfResolvable {
 
 function isAutoMember(value: BaseData | AutoMember): value is AutoMember {
   return 'attributes' in value && Array.isArray(value.attributes);
-}
-
-const ioAttributeKinds = [ir.locationKind, ir.builtinKind, ir.interpolateKind, ir.invariant];
-
-/** The attributes of a schema that belong to an entry point's input or output */
-export function ioAttributesOf(schema: unknown): ir.AttributeNode[] {
-  return attributesOf(schema).filter((a) => ioAttributeKinds.includes(ir.kindOf(a)));
 }
 
 export function locationOf(attributes: readonly ir.AttributeNode[]): number | undefined {
