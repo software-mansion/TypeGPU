@@ -792,10 +792,3 @@ export function isWgslStorageTexture(value: unknown): value is WgslStorageTextur
     typeof (value as WgslStorageTexture).access === 'string'
   );
 }
-
-export function isWgslExternalTexture(value: unknown): value is WgslExternalTexture {
-  return (
-    !!(value as WgslExternalTexture)[$internal] &&
-    (value as WgslExternalTexture).type === 'texture_external'
-  );
-}

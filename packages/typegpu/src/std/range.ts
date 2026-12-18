@@ -65,7 +65,3 @@ export const range = /* @__PURE__ */ comptime<
   }
   return result;
 });
-
-export function isTgpuRange(value: unknown): value is TgpuRange {
-  return Array.isArray(value) && 'start' in value && 'end' in value && 'step' in value;
-}
