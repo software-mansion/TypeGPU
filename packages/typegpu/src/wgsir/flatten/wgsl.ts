@@ -35,7 +35,7 @@ function isPlainIdentifier(id: string): boolean {
 
 const bases = new Map<string, string>();
 
-export const wgslNaming = {
+const wgslNaming = {
   isReserved(name: string): boolean {
     return bannedTokens.has(name) || builtins.has(name) || templateEnumerants.has(name);
   },

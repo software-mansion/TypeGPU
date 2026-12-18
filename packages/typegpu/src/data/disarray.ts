@@ -43,7 +43,7 @@ export const disarrayOf = /* @__PURE__ */ comptime(((elementType, elementCount) 
   return cpu_disarrayOf(elementType, elementCount);
 }) as DisarrayConstructor).$name('disarrayOf');
 
-export function cpu_disarrayOf<TElement extends AnyData>(
+function cpu_disarrayOf<TElement extends AnyData>(
   elementType: TElement,
   elementCount: number,
 ): Disarray<TElement> {

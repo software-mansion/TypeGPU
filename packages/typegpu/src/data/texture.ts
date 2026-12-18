@@ -408,7 +408,7 @@ const storageTextureKinds = {
 
 const textureCache = new Map<string, WgslTexture | WgslStorageTexture | WgslExternalTexture>();
 
-export const accessModeMap: Record<GPUStorageTextureAccess, string> = {
+const accessModeMap: Record<GPUStorageTextureAccess, string> = {
   'write-only': 'write',
   'read-only': 'read',
   'read-write': 'read_write',

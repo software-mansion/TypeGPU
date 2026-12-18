@@ -57,7 +57,7 @@ export function isRef<T>(value: unknown): value is ref<T> {
 // Implementation
 // --------------
 
-export function INTERNAL_createRef<T>(value: T): ref<T> {
+function INTERNAL_createRef<T>(value: T): ref<T> {
   const target = {
     [$internal]: { type: 'ref' },
 

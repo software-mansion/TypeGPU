@@ -19,8 +19,8 @@ export function typedLiteral(type: ir.TypeNode, value: number | boolean): ir.Lit
   return [ir.literalKind, type, value];
 }
 
-export const trueLiteral: ir.LiteralNode = [ir.literalKind, ir.bool, true];
-export const falseLiteral: ir.LiteralNode = [ir.literalKind, ir.bool, false];
+const trueLiteral: ir.LiteralNode = [ir.literalKind, ir.bool, true];
+const falseLiteral: ir.LiteralNode = [ir.literalKind, ir.bool, false];
 
 export function boolLiteral(value: boolean): ir.LiteralNode {
   return value ? trueLiteral : falseLiteral;

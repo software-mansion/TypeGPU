@@ -61,7 +61,7 @@ import {
 // Public API
 // ----------
 
-export const builtinNames = [
+const builtinNames = [
   'vertex_index',
   'instance_index',
   'clip_distances',

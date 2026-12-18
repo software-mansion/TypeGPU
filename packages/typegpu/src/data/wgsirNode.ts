@@ -91,7 +91,7 @@ export function arrayNodeOf(
 /**
  * Converts a TypeGPU attribute (e.g. the result of `d.align(16, ...)`) into an IR attribute node.
  */
-export function attributeNodeOf(attrib: AnyAttribute): wgsir.AttributeNode {
+function attributeNodeOf(attrib: AnyAttribute): wgsir.AttributeNode {
   switch (attrib.type) {
     case '@align':
       return [wgsir.alignKind, attrib.params[0]];

@@ -790,10 +790,7 @@ const dataReaders = {
   // TODO: Move texture IO logic here after we expand repr to have in/out variants
 } satisfies CompleteDataReaders;
 
-export function readData<TData extends wgsl.BaseData>(
-  input: ISerialInput,
-  schema: TData,
-): Infer<TData> {
+function readData<TData extends wgsl.BaseData>(input: ISerialInput, schema: TData): Infer<TData> {
   const reader = (dataReaders as Record<string, unknown>)[schema.type] as DataReader<TData>;
   if (!reader) {
     throw new Error(`Cannot read data of type '${schema.type}'.`);

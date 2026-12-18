@@ -11,7 +11,7 @@ import type { ForOfHook } from '../../tgsl/forOfUtils.ts';
  * The result of calling `tgpu.unroll(...)` in a shader: a box of this tells a `for...of` loop to
  * unroll. Anywhere else it stands for the iterable it wraps, just like in JavaScript.
  */
-export class UnrollableIterable implements WithOwnSnippet, WithComptimeValue {
+class UnrollableIterable implements WithOwnSnippet, WithComptimeValue {
   readonly [$internal] = true;
   readonly iterable: Value;
 

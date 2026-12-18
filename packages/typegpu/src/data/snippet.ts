@@ -79,7 +79,7 @@ class SnippetImpl implements Snippet {
   }
 }
 
-export function isSnippet(value: unknown): value is Snippet {
+function isSnippet(value: unknown): value is Snippet {
   return value instanceof SnippetImpl;
 }
 

@@ -35,7 +35,7 @@ const defaultOptions: Required<LogGeneratorOptions> = {
   messagePrefix: ' GPU ',
 };
 
-export class LogGeneratorNullImpl implements LogGenerator {
+class LogGeneratorNullImpl implements LogGenerator {
   resourcesFor(): undefined {
     return undefined;
   }

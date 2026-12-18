@@ -43,7 +43,7 @@ type Inline = { [rawSnippet]?: () => { source: string; externals: ExternalMap } 
 const enumAttributes = ['builtin', 'interpolate', 'diagnostic'];
 
 /** Reading a raw fragment must not invoke an external getter. */
-export function externalValue(map: ExternalMap, key: string): unknown {
+function externalValue(map: ExternalMap, key: string): unknown {
   return Object.getOwnPropertyDescriptor(map, key)?.value;
 }
 

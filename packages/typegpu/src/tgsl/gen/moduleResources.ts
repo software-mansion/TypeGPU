@@ -87,7 +87,7 @@ export function reachableResources(
   return found;
 }
 
-export function moduleImmediate(effects: ProbeSets, reachable?: ReachableResources) {
+function moduleImmediate(effects: ProbeSets, reachable?: ReachableResources) {
   const [first, second] = [...effects.get(immediateUseProbe)].filter(
     (immediate) => !reachable || reachable.immediates.has(immediate),
   );
