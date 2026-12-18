@@ -1,3 +1,4 @@
+import { isWgslBuffer, type WgslBuffer } from '../data/buffer.ts';
 import { UnknownData } from '../data/dataTypes.ts';
 import { undecorate } from '../data/dataTypes.ts';
 import { derefSnippet, RefOperator } from '../data/ref.ts';
@@ -18,7 +19,7 @@ import {
   type U32,
   type WgslStruct,
 } from '../data/wgslTypes.ts';
-import { invariant, WgslTypeError } from '../errors.ts';
+import { invariant, SignatureNotSupportedError, WgslTypeError } from '../errors.ts';
 import { getName } from '../shared/meta.ts';
 import { safeStringify } from '../shared/stringify.ts';
 import { assertExhaustive } from '../shared/utilityTypes.ts';
@@ -43,6 +44,17 @@ const INFINITE_RANK: ConversionRankInfo = {
 function getAutoConversionRank(src: BaseData, dest: BaseData): ConversionRankInfo {
   const trueSrc = undecorate(src);
   const trueDst = undecorate(dest);
+
+  if (
+    isPtr(trueSrc) &&
+    isPtr(trueDst) &&
+    isWgslBuffer(trueSrc.inner) &&
+    isWgslBuffer(trueDst.inner)
+  ) {
+    return fitsBufferParameter(trueSrc.inner, trueDst.inner)
+      ? { rank: 0, action: 'none' }
+      : INFINITE_RANK;
+  }
 
   if (trueSrc.type === trueDst.type) {
     if (trueSrc.type === 'struct' && trueSrc !== trueDst) {
@@ -84,6 +96,10 @@ function getAutoConversionRank(src: BaseData, dest: BaseData): ConversionRankInf
   }
 
   return INFINITE_RANK;
+}
+
+function fitsBufferParameter(src: WgslBuffer, dest: WgslBuffer): boolean {
+  return dest.byteSize === 0 || (src.byteSize !== 0 && dest.byteSize <= src.byteSize);
 }
 
 function getImplicitConversionRank(src: BaseData, dest: BaseData): ConversionRankInfo {
@@ -370,6 +386,19 @@ export function unify<T extends (BaseData | UnknownData)[] | []>(
   return inTypes.map((type) => (isVec(type) || isMat(type) ? type : conversion.targetType)) as {
     [K in keyof T]: BaseData;
   };
+}
+
+/**
+ * Creates an error for when `unify(args, restrictTo)` fails, telling apart
+ * arguments that aren't supported at all from arguments that are each supported,
+ * but have no common type.
+ */
+export function signatureError(
+  args: BaseData[],
+  restrictTo: BaseData[],
+): SignatureNotSupportedError {
+  const unsupported = args.filter((arg) => !unify([arg], restrictTo));
+  return new SignatureNotSupportedError(args, restrictTo, unsupported);
 }
 
 /**

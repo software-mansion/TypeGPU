@@ -1,6 +1,6 @@
 {
   "title": "Selfie Segmentation",
-  "description": "Segments a person from live camera footage with custom GPU kernel inference and visualizes the resulting foreground mask.",
+  "description": "Segments a person from live camera footage with custom GPU kernel inference and removes the background.",
   "category": "image-processing",
   "tags": ["ai", "webcam"],
   "coolFactor": 10

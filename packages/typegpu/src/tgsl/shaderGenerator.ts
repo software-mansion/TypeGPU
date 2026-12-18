@@ -1,4 +1,4 @@
-import type { Block } from 'tinyest';
+import type { Block, Expression } from 'tinyest';
 import type { BaseData } from '../data/wgslTypes.ts';
 import type { ResolvedSnippet, Snippet } from '../data/snippet.ts';
 import type { VariableScope } from '../core/variable/tgpuVariable.ts';
@@ -16,8 +16,30 @@ export interface FunctionDefinitionOptions {
   readonly workgroupSize?: readonly number[] | undefined;
   readonly args: readonly FunctionArgument[];
   readonly body: Block;
+  /**
+   * Parameters that were omitted at the call site (`fn(a)` or `fn(a, undefined)`), in parameter order.
+   */
+  readonly omittedParams?: readonly OmittedParam[] | undefined;
 
   determineReturnType(): BaseData;
+}
+
+export interface OmittedParam {
+  readonly name: string;
+  /**
+   * The parameter's default value (`(a, b = 2) => ...`), declared at the top of the function body.
+   * Optional parameters without a default (`(a, b?: number) => ...`) are comptime-known `undefined`.
+   */
+  readonly default?: Expression | undefined;
+}
+
+export interface FunctionDeclarationOptions {
+  readonly id: string;
+  readonly functionType: 'normal' | ShaderStage;
+  /**
+   * The function's code, as returned by `functionDefinition`.
+   */
+  readonly code: string;
 }
 
 export interface ConstantDefinitionOptions {
@@ -120,6 +142,7 @@ export interface ShaderGenerator {
   declareGlobalConst(options: ConstantDefinitionOptions): ResolvedSnippet;
   declareGlobalVar(options: VariableDefinitionOptions): ResolvedSnippet;
   functionDefinition(options: FunctionDefinitionOptions): string;
+  declareFunction(options: FunctionDeclarationOptions): void;
 
   typeInstantiation(schema: BaseData, args: readonly Snippet[]): ResolvedSnippet;
   numericLiteral(value: number, schema: BaseData): ResolvedSnippet;

@@ -8,22 +8,26 @@ import {
   $validUniformSchema,
   $validVertexSchema,
 } from '../shared/symbols.ts';
-import type { Atomic, atomicI32, atomicU32, I32, U32 } from './wgslTypes.ts';
+import type { Atomic, I32, U32, Vec2u } from './wgslTypes.ts';
 
 // ----------
 // Public API
 // ----------
 
 /**
- * Marks a concrete integer scalar type schema (u32 or i32) as a WGSL atomic.
+ * Marks a concrete integer type schema (u32, i32 or vec2u) as a WGSL atomic.
+ *
+ * `d.atomic(d.vec2u)` requires the 'atomic-vec2u-min-max' feature. It can only be used in
+ * storage buffers, and only with `std.atomicStoreMin` and `std.atomicStoreMax`.
  *
  * @example
  * const atomicU32 = d.atomic(d.u32);
  * const atomicI32 = d.atomic(d.i32);
+ * const atomicVec2u = d.atomic(d.vec2u);
  *
  * @param data Underlying type schema.
  */
-export function atomic<TSchema extends U32 | I32>(data: TSchema): Atomic<TSchema> {
+export function atomic<TSchema extends U32 | I32 | Vec2u>(data: TSchema): Atomic<TSchema> {
   return new AtomicImpl(data);
 }
 
@@ -31,7 +35,7 @@ export function atomic<TSchema extends U32 | I32>(data: TSchema): Atomic<TSchema
 // Implementation
 // --------------
 
-class AtomicImpl<TSchema extends U32 | I32> implements Atomic<TSchema> {
+class AtomicImpl<TSchema extends U32 | I32 | Vec2u> implements Atomic<TSchema> {
   readonly [$internal] = {};
   readonly type = 'atomic';
   readonly inner: TSchema;
@@ -39,10 +43,10 @@ class AtomicImpl<TSchema extends U32 | I32> implements Atomic<TSchema> {
   // Type-tokens, not available at runtime
   declare readonly [$repr]: Infer<TSchema>;
   declare readonly [$memIdent]: MemIdentity<TSchema>;
-  declare readonly [$gpuRepr]: TSchema extends U32 ? atomicU32 : atomicI32;
+  declare readonly [$gpuRepr]: Atomic<TSchema>[typeof $gpuRepr];
   declare readonly [$validStorageSchema]: true;
-  declare readonly [$validUniformSchema]: true;
-  declare readonly [$validVertexSchema]: true;
+  declare readonly [$validUniformSchema]: Atomic<TSchema>[typeof $validUniformSchema];
+  declare readonly [$validVertexSchema]: Atomic<TSchema>[typeof $validVertexSchema];
   // ---
 
   constructor(inner: TSchema) {

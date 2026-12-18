@@ -153,7 +153,7 @@ For performing math operations on vectors and matrices, you can either use the s
 or `.add`, `.sub`, `.mul`, `.div` and `.mod` functions on the values themselves.
 
 :::note
-Use of `tsover` is required for operator overloading support, [refer to their documentation on how to set it up in your project](https://software-mansion-labs.github.io/tsover/docs).
+Use of `tsover` is required for operator overloading support, [refer to their documentation on how to set it up in your project](https://tsover.swmansion.com/docs).
 
 When operating on scalars, you can still use `+`, `<=`, `!` etc., whether you adopt `tsover` or not.
 :::
@@ -525,6 +525,8 @@ const storageTex3 = d.textureStorage3d('r32float', 'read-write');
 ## Atomics
 
 To create a schema corresponding to an atomic data type, wrap `d.i32` or `d.u32` with `d.atomic`.
+
+With the `'atomic-vec2u-min-max'` feature enabled, `d.vec2u` can be wrapped too. An `atomic<vec2u>` holds an unsigned 64-bit integer (`y * 2 ** 32 + x`), can only live in storage buffers, and only supports `std.atomicStoreMin` and `std.atomicStoreMax`.
 
 ```ts twoslash
 import { d } from 'typegpu';

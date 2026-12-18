@@ -122,6 +122,10 @@ export const sandboxModulesAtom = atom(
         import: { reroute: 'typegpu/src/std/index.ts' },
         typeDef: { reroute: 'typegpu/src/std/index.ts' },
       },
+      'typegpu/common': {
+        import: { reroute: 'typegpu/src/common/index.ts' },
+        typeDef: { reroute: 'typegpu/src/common/index.ts' },
+      },
 
       // Three.js, for examples of @typegpu/three
       three: {
@@ -132,6 +136,15 @@ export const sandboxModulesAtom = atom(
       },
       'three/tsl': {
         typeDef: { reroute: '@types/three/build/three.tsl.d.ts' },
+      },
+      'three/addons': {
+        typeDef: { reroute: '@types/three/examples/jsm/Addons.d.ts' },
+      },
+      'three/addons/*': {
+        typeDef: { reroute: '@types/three/examples/jsm/*' },
+      },
+      'three/examples/jsm/*': {
+        typeDef: { reroute: '@types/three/examples/jsm/*' },
       },
 
       // Utility modules
@@ -157,6 +170,10 @@ export const sandboxModulesAtom = atom(
       '@typegpu/radiance-cascades/holographic': {
         import: { reroute: 'typegpu-radiance-cascades/src/holographic/index.ts' },
         typeDef: { reroute: 'typegpu-radiance-cascades/src/holographic/index.ts' },
+      },
+      '@typegpu/geometry': {
+        import: { reroute: 'typegpu-geometry/src/index.ts' },
+        typeDef: { reroute: 'typegpu-geometry/src/index.ts' },
       },
       '@typegpu/sdf': {
         typeDef: { reroute: 'typegpu-sdf/src/index.ts' },

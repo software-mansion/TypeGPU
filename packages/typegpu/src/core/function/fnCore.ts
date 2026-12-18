@@ -26,12 +26,13 @@ export type FnExternals = {
    */
   pluginProvided?: ExternalMap;
   /**
-   * Function arguments, for example `{ S: Schema }` in `tgpu.fn([Schema])('(arg: S) => {}')`,
-   * or { in: { position: 'position' } } in `fragmentFn({ in: { position: d.builtin.position }, out: d.vec4f, })('...')`
+   * Entry function input, for example `{ in: { position: 'position' } }` in
+   * `fragmentFn({ in: { position: d.builtin.position }, out: d.vec4f })('...')`.
    */
-  args?: ExternalMap;
+  in?: ExternalMap;
   /**
-   * Function return type, for example `{ Out: ... }` in both rawWgsl entrypoint functions and `vertexFnShell(in, Out)`.
+   * Entry function output, for example `{ Out: ... }` in WGSL-implemented entry functions,
+   * or `{ Out: ... }` in `vertexFn({ ... })((input, Out) => { ... })`.
    */
   out?: ExternalMap;
 };
@@ -127,7 +128,7 @@ export function createFnCore(
             }
           }
 
-          this.setExternals('args', {
+          this.setExternals('in', {
             in: Object.fromEntries(
               entryInput.positionalArgs.map((a) => [
                 a.schemaKey,
@@ -203,7 +204,11 @@ export function createFnCore(
           body = replacedImpl.slice(providedArgs.range.end);
         }
 
-        ctx.addDeclaration(`${attributes}fn ${id}${header}${body}`, id);
+        ctx.gen.declareFunction({
+          id,
+          functionType,
+          code: `${attributes}fn ${id}${header}${body}`,
+        });
 
         return snip(id, returnType, /* origin */ 'runtime');
       }
@@ -251,7 +256,7 @@ export function createFnCore(
         externalMap: mergeFunctionExternals(externals),
       });
 
-      ctx.addDeclaration(code, id);
+      ctx.gen.declareFunction({ id, functionType, code });
 
       return snip(id, actualReturnType, /* origin */ 'runtime');
     },

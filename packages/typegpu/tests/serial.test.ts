@@ -72,7 +72,7 @@ function deepRoundTrip<T>(value: T, root: TgpuRoot): T {
 }
 
 describe('resource snapshot protocol', () => {
-  it('round-trips buffers and buffer bindings', ({ root }) => {
+  it('round-trips buffers, buffer regions and buffer bindings', ({ root }) => {
     const buffer = root.createBuffer(d.arrayOf(d.u32, 3)).$usage('storage', 'indirect');
     const rawBuffer = root.unwrap(buffer);
 
@@ -83,6 +83,16 @@ describe('resource snapshot protocol', () => {
     expect(restored.usableAsIndex).toBe(false);
     expect(restored.usableAsIndirect).toBe(true);
     expect(root.unwrap(restored)).toBe(rawBuffer);
+
+    const region = roundTrip(
+      tgpu.bufferRegion(buffer, d.u32, (values) => values[1]),
+      root,
+    );
+    expect([root.unwrap(region.buffer), region.offset, region.size]).toStrictEqual([
+      rawBuffer,
+      4,
+      4,
+    ]);
 
     const uniform = root.createUniform(d.vec2f, d.vec2f(1, 2));
     const restoredUniform = roundTrip(uniform, root);
@@ -246,7 +256,7 @@ describe('resource snapshot protocol', () => {
     expect(restoredAccessor.schema).toBe(d.vec3f);
     expect(restoredAccessor.defaultValue).toEqual(d.vec3f(1, 2, 3));
 
-    const constant = tgpu['~unstable'].const(d.arrayOf(d.f32, 3), [1, 2, 3]);
+    const constant = tgpu.const(d.arrayOf(d.f32, 3), [1, 2, 3]);
     const restoredConst = roundTrip(constant, root);
     expect(restoredConst.resourceType).toBe('const');
     expect(restoredConst.$).toEqual([1, 2, 3]);

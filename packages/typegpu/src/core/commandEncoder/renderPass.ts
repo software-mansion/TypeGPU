@@ -352,14 +352,23 @@ export function INTERNAL_createRenderBundleEncoder(
   );
 }
 
+export function INTERNAL_adoptRenderPass(
+  root: ExperimentalTgpuRoot,
+  rawPass: GPURenderPassEncoder,
+): TgpuRenderPass {
+  const adopted = new TgpuRenderPassImpl(root, rawPass, undefined);
+  adopted[$internal].state.rawAccessed = true;
+  return adopted;
+}
+
 export function INTERNAL_adoptRenderCommands(
   root: ExperimentalTgpuRoot,
   rawPass: GPURenderPassEncoder | GPURenderBundleEncoder,
 ): TgpuRenderCommands {
-  const adopted =
-    typeof (rawPass as GPURenderPassEncoder).executeBundles === 'function'
-      ? new TgpuRenderPassImpl(root, rawPass as GPURenderPassEncoder, undefined)
-      : new TgpuRenderCommandsImpl(root, rawPass as GPURenderBundleEncoder, undefined);
+  if (typeof (rawPass as GPURenderPassEncoder).executeBundles === 'function') {
+    return INTERNAL_adoptRenderPass(root, rawPass as GPURenderPassEncoder);
+  }
+  const adopted = new TgpuRenderCommandsImpl(root, rawPass as GPURenderBundleEncoder, undefined);
   adopted[$internal].state.rawAccessed = true;
   return adopted;
 }

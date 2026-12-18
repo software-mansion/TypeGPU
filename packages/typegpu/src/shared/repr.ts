@@ -9,7 +9,6 @@ import type {
   $invalidSchemaReason,
   $memIdent,
   $repr,
-  $reprPartial,
   $reprPatch,
   $validStorageSchema,
   $validUniformSchema,
@@ -44,23 +43,6 @@ export type InferInput<T> =
   | (T extends { readonly [$inRepr]: infer TRepr } ? TRepr : never);
 
 /**
- * Extracts a sparse/partial inferred representation of a resource.
- * Used by the `buffer.writePartial` API.
- *
- * @deprecated
- *
- * @example
- * type A = InferPartial<F32> // => number | undefined
- * type B = InferPartial<WgslStruct<{ a: F32 }>> // => { a?: number | undefined }
- * type C = InferPartial<WgslArray<F32>> // => { idx: number; value: number | undefined }[] | undefined
- */
-export type InferPartial<T> = T extends { readonly [$reprPartial]: infer TRepr }
-  ? TRepr
-  : T extends { readonly [$repr]: infer TRepr }
-    ? TRepr | undefined
-    : T;
-
-/**
  * Extracts the inferred representation of a resource (as seen by the GPU).
  *
  * @example
@@ -76,11 +58,6 @@ export type InferRecord<T extends Record<string | number | symbol, unknown>> = {
 
 export type InferInputRecord<T extends Record<string | number | symbol, unknown>> = {
   [Key in keyof T]: InferInput<T[Key]>;
-};
-
-/** @deprecated */
-export type InferPartialRecord<T extends Record<string | number | symbol, unknown>> = {
-  [Key in keyof T]?: InferPartial<T[Key]>;
 };
 
 /**

@@ -11,6 +11,7 @@ import {
   isMatInstance,
   isNaturallyEphemeral,
   isVecInstance,
+  Void,
   type WgslArray,
   WORKAROUND_getSchema,
 } from '../data/wgslTypes.ts';
@@ -95,6 +96,10 @@ export function coerceToSnippet(value: unknown): Snippet {
     return snip(value, bool, /* origin */ 'constant', /* possibleSideEffects */ false);
   }
 
+  if (value === undefined) {
+    return snip(undefined, Void, /* origin */ 'constant', /* possibleSideEffects */ false);
+  }
+
   return snip(value, UnknownData, /* origin */ 'constant', /* possibleSideEffects */ false);
 }
 
@@ -143,5 +148,30 @@ export class ArrayExpression implements SelfResolvable, WithComptimeValue {
     }
 
     return ctx.gen.typeInstantiation(this.type, this.elements);
+  }
+}
+
+export class TemplateLiteralExpression implements WithComptimeValue {
+  readonly [$internal] = true;
+  readonly elements: Snippet[];
+
+  constructor(elements: Snippet[]) {
+    this.elements = elements;
+  }
+
+  toString(): string {
+    return 'TemplateLiteralExpression';
+  }
+
+  [$comptimeValueOf](): ComptimeValue {
+    let value: string = '';
+    for (const elem of this.elements) {
+      const known = asComptime(elem);
+      if (!known) {
+        return { comptime: false };
+      }
+      value += String(known.value);
+    }
+    return { comptime: true, value };
   }
 }

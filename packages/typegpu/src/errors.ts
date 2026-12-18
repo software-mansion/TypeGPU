@@ -1,9 +1,10 @@
 import type { TgpuBuffer } from './core/buffer/buffer.ts';
 import type { TgpuSlot } from './core/slot/slotTypes.ts';
 import type { TgpuVertexLayout } from './core/vertexLayout/vertexLayout.ts';
+import { UnknownData } from './data/dataTypes.ts';
 import type { BaseData } from './data/wgslTypes.ts';
 import { getName, hasTinyestMetadata } from './shared/meta.ts';
-import { DEV, INCLUDE_SOURCE } from './shared/env.ts';
+import { DEV, ERROR_SOURCE_PREFERENCE } from './shared/env.ts';
 import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
 import type * as tinyest from 'tinyest';
 import { stringifyNode } from './shared/tseynit.ts';
@@ -47,10 +48,24 @@ function getFnSource(item: unknown, sourceMap?: CombinedSourceMap): Source | und
   return core !== undefined ? sourceMap?.get(core) : undefined;
 }
 
-function stringifySource(source: Source): string {
+function stringifySource(source: Source): string | undefined {
+  const filename = source.file.split(/[/\\]/).at(-1) as string;
   // Plugin uses zero-indexed columns,
   // while editors usually interpret columns as one-indexed.
-  return `${source.file}:${source.location[0]}:${source.location[1] + 1}`;
+  const location = `${source.location[0]}:${source.location[1] + 1}`;
+
+  switch (ERROR_SOURCE_PREFERENCE) {
+    case 'none':
+      return undefined;
+    case 'filename':
+      return filename;
+    case 'filepath':
+      return source.file;
+    case 'filename-and-location':
+      return `${filename}:${location}`;
+    case 'filepath-and-location':
+      return `${source.file}:${location}`;
+  }
 }
 
 function constructMessage(
@@ -62,24 +77,22 @@ function constructMessage(
   const causeString =
     cause && typeof cause === 'object' && 'message' in cause ? cause.message : cause;
 
+  // Showing only the root and leaf nodes.
   const entries = trace.length > 20 ? [...trace.slice(0, 11), '...', ...trace.slice(-10)] : trace;
   const traceString = entries
     .map((ancestor, idx) => {
       const base = `- ${hasTinyestMetadata(ancestor) ? `fn*:${getName(ancestor)}` : ancestor}`;
       const last = idx === entries.length - 1;
-      const suffix = last ? ': ' : '';
-      if (INCLUDE_SOURCE) {
-        const suffix = last ? ':\n' : '';
-        const exactSource = last && node !== undefined ? sourceMap?.get(node) : undefined;
-        if (exactSource) {
-          return `${base} (at ${stringifySource(exactSource)})${suffix}`;
-        }
-        const approxSource = getFnSource(ancestor, sourceMap);
-        if (approxSource) {
-          return `${base} (defined at ${stringifySource(approxSource)})${suffix}`;
-        }
+
+      const exactSource = last && node !== undefined ? sourceMap?.get(node) : undefined;
+      const source = exactSource ?? getFnSource(ancestor, sourceMap);
+      const sourceString = source && stringifySource(source);
+      if (sourceString) {
+        const label = exactSource ? 'at' : 'defined at';
+        return `${base} (${label} ${sourceString})${last ? ':\n' : ''}`;
       }
-      return `${base}${suffix}`;
+
+      return `${base}${last ? ': ' : ''}`;
     })
     .join('\n');
 
@@ -276,13 +289,36 @@ export class WgslForbiddenStatementError extends Error {
   }
 }
 
+export function typeName(type: BaseData | UnknownData): string {
+  return type === UnknownData ? 'unknown' : type.type;
+}
+
+function typeList(types: (BaseData | UnknownData)[]): string {
+  return types.map(typeName).join(', ');
+}
+
 export class SignatureNotSupportedError extends Error {
-  constructor(actual: BaseData[], candidates: BaseData[]) {
-    super(
-      `Unsupported data types: ${actual
-        .map((a) => a.type)
-        .join(', ')}. Supported types are: ${candidates.map((r) => r.type).join(', ')}.`,
-    );
+  /**
+   * @param actual The argument types that were passed in.
+   * @param candidates The types that the function accepts.
+   * @param unsupported Which of the `actual` types aren't supported on their own.
+   *   When given, the message points out the culprits, or explains that the
+   *   arguments can't be used together if all of them are supported on their own.
+   */
+  constructor(
+    actual: (BaseData | UnknownData)[],
+    candidates: BaseData[],
+    unsupported?: (BaseData | UnknownData)[],
+  ) {
+    let message: string;
+    if (unsupported && unsupported.length === 0 && actual.length > 1) {
+      message = `Data types ${typeList(actual)} cannot be used together, because they have no common type. Use arguments of the same type.`;
+    } else {
+      const culprits = unsupported && unsupported.length > 0 ? unsupported : actual;
+      message = `Unsupported data types: ${typeList(culprits)}.`;
+    }
+
+    super(`${message} Supported types are: ${typeList(candidates)}.`);
 
     // Set the prototype explicitly.
     Object.setPrototypeOf(this, SignatureNotSupportedError.prototype);

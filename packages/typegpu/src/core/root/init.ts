@@ -45,8 +45,9 @@ import {
   INTERNAL_createCommandEncoder,
   type TgpuCommandEncoder,
 } from '../commandEncoder/commandEncoder.ts';
-import type { TgpuComputePass } from '../commandEncoder/computePass.ts';
+import { INTERNAL_adoptComputePass, type TgpuComputePass } from '../commandEncoder/computePass.ts';
 import {
+  INTERNAL_adoptRenderPass,
   INTERNAL_createRenderBundleEncoder,
   type TgpuRenderBundleEncoder,
   type TgpuRenderPass,
@@ -94,6 +95,7 @@ import { vec3f, vec3u } from '../../data/vector.ts';
 import { u32 } from '../../data/numeric.ts';
 import { ceil } from '../../std/numeric.ts';
 import { allEq } from '../../std/boolean.ts';
+import { div } from '../../std/operators.ts';
 import { getName, setName } from '../../shared/meta.ts';
 import { logger } from '../../tgpuLogger.ts';
 import { safeStringify } from '../../shared/stringify.ts';
@@ -182,7 +184,7 @@ export class TgpuGuardedComputePipelineImpl<
 
   dispatchThreads(...threads: TArgs): void {
     const sanitizedSize = toVec3(threads);
-    const workgroupCount = ceil(vec3f(sanitizedSize).div(vec3f(this[$soul].workgroupSize)));
+    const workgroupCount = ceil(div(vec3f(sanitizedSize), vec3f(this[$soul].workgroupSize)));
     const { size } = this[$soul];
     if (!allEq(sanitizedSize, size.lastValue)) {
       // Only updating the size if it has changed from the last
@@ -608,6 +610,14 @@ class TgpuRootImpl extends WithBindingImpl implements TgpuRoot, ExperimentalTgpu
       return INTERNAL_adoptCommandEncoder(this, descriptorOrEncoder);
     }
     return INTERNAL_createCommandEncoder(this, descriptorOrEncoder);
+  }
+
+  createRenderPass(gpuPass: GPURenderPassEncoder): TgpuRenderPass {
+    return INTERNAL_adoptRenderPass(this, gpuPass);
+  }
+
+  createComputePass(gpuPass: GPUComputePassEncoder): TgpuComputePass {
+    return INTERNAL_adoptComputePass(this, gpuPass);
   }
 
   createRenderBundleEncoder(descriptor: GPURenderBundleEncoderDescriptor): TgpuRenderBundleEncoder {

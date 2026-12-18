@@ -217,3 +217,31 @@ describe('Edge cases', () => {
     );
   });
 });
+
+describe('smallest i32', () => {
+  it('resolves to a valid literal', () => {
+    const direct = () => {
+      'use gpu';
+      return d.i32(-2147483648);
+    };
+    const folded = () => {
+      'use gpu';
+      return d.i32(-2147483647) - 1;
+    };
+    const vector = tgpu.fn([d.i32], d.vec2i)((x) => d.vec2i(x, d.i32(-2147483648)));
+
+    expect(tgpu.resolve([direct, folded, vector])).toMatchInlineSnapshot(`
+      "fn direct() -> i32 {
+        return i32(-2147483648);
+      }
+
+      fn folded() -> i32 {
+        return i32(-2147483648);
+      }
+
+      fn vector(x: i32) -> vec2i {
+        return vec2i(x, i32(-2147483648));
+      }"
+    `);
+  });
+});

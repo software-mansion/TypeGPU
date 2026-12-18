@@ -1,17 +1,12 @@
-import { describe, expect, vi } from 'vitest';
-import { d, ResolutionError, tgpu } from 'typegpu';
+import { beforeEach, describe, expect } from 'vitest';
+import { d, ResolutionError, setGlobalErrorSourcePreference, tgpu } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
-vi.mock('../src/shared/env.ts', () => ({
-  INCLUDE_SOURCE: true,
-  DEV: false,
-  TEST: true,
-}));
-vi.mock('../dist/shared/env.js', () => ({
-  INCLUDE_SOURCE: true,
-  DEV: false,
-  TEST: true,
-}));
+const fail0 = () => {
+  'use gpu';
+  let a = 0;
+  let b = a++;
+};
 
 function expectError(cb: () => void) {
   try {
@@ -23,14 +18,13 @@ function expectError(cb: () => void) {
 }
 
 const stripRoot = (path: string | undefined) =>
-  path !== undefined ? path.replaceAll(/\/\S*packages/g, '<root-path>') : path;
+  path?.replaceAll('\\', '/').replaceAll(/(?:[a-zA-Z]:)?\/.*\/packages\//g, '<root-path>/');
 
-describe('source mapped errors', () => {
-  const fail0 = () => {
-    'use gpu';
-    let a = 0;
-    let b = a++;
-  };
+describe('[filepath-and-location] source mapped errors', () => {
+  // typegpu-testing-utility disables error source for all test files by default
+  beforeEach(() => {
+    setGlobalErrorSourcePreference('filepath-and-location');
+  });
 
   it('includes the source in the message', () => {
     const err = expectError(() => tgpu.resolve([fail0])) as ResolutionError;
@@ -39,7 +33,7 @@ describe('source mapped errors', () => {
       "Resolution of the following tree failed:
       - <root>
       - fn*:fail0
-      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:32:13):
+      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:8:11):
       'a++' is invalid because update is only allowed as a statement."
     `);
   });
@@ -52,8 +46,8 @@ describe('source mapped errors', () => {
     );
     expect(err.source?.location).toMatchInlineSnapshot(`
       [
-        32,
-        12,
+        8,
+        10,
       ]
     `);
   });
@@ -105,26 +99,18 @@ describe('source mapped errors', () => {
   });
 
   it('works when item is not provided', () => {
-    const fn = (a: string) => {
+    const fn = (a: number) => {
       'use gpu';
       return a;
     };
 
-    const main = () => {
-      'use gpu';
-      fn('strings are not supported as arguments');
-    };
+    const err = expectError(() => tgpu.resolve([fn])) as ResolutionError;
 
-    const err = expectError(() => tgpu.resolve([main])) as ResolutionError;
-
+    expect(err.source).toBeUndefined();
     expect(stripRoot(err.message)).toMatchInlineSnapshot(`
       "Resolution of the following tree failed:
       - <root>
-      - fn*:main
-      - fn*:main() (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:113:24):
-      Passed illegal value '"strings are not supported as arguments"' (strings are not supported as arguments) as the #0 argument to fn(...)
-      Shellless functions can only accept arguments representing WGSL resources: constructible WGSL types, d.refs, samplers or texture views.
-      Remember, that arguments such as samplers, texture views, accessors, slots etc. should be dereferenced via '.$' first."
+      - fn*:fn: Cannot resolve 'fn' directly, because parameter 'a' has no default value. Give it one ('a = undefined' if it's optional). Call it from another function, or wrap it in a shell"
     `);
   });
 
@@ -155,10 +141,10 @@ describe('source mapped errors', () => {
       "Resolution of the following tree failed:
       - <root>
       - fn*:main
-      - fn*:main() (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:147:24)
-      - fn:shelled (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:143:39)
-      - fn*:generic() (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:138:35)
-      - fn*:shellless() (at <root-path>/typegpu/tests/sourceMaps.test.ts:135:15):
+      - fn*:main() (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:133:24)
+      - fn:shelled (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:129:39)
+      - fn*:generic() (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:124:35)
+      - fn*:shellless() (at <root-path>/typegpu/tests/sourceMaps.test.ts:121:15):
       'a++' is invalid because update is only allowed as a statement."
     `);
   });
@@ -175,8 +161,8 @@ describe('source mapped errors', () => {
     expect(stripRoot(err.message)).toMatchInlineSnapshot(`
       "Resolution of the following tree failed:
       - computePipelineCore
-      - computeFn:shelledCompute (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:167:79)
-      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:32:13):
+      - computeFn:shelledCompute (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:153:79)
+      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:8:11):
       'a++' is invalid because update is only allowed as a statement."
     `);
   });
@@ -195,8 +181,8 @@ describe('source mapped errors', () => {
       "Resolution of the following tree failed:
       - computePipelineCore
       - computeFn:mainCompute
-      - fn:shelllessCompute (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:185:45)
-      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:32:13):
+      - fn:shelllessCompute (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:171:45)
+      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:8:11):
       'a++' is invalid because update is only allowed as a statement."
     `);
   });
@@ -212,8 +198,8 @@ describe('source mapped errors', () => {
     expect(stripRoot(err.message)).toMatchInlineSnapshot(`
       "Resolution of the following tree failed:
       - <root>
-      - vertexFn:shelledVertex (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:205:85)
-      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:32:13):
+      - vertexFn:shelledVertex (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:191:85)
+      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:8:11):
       'a++' is invalid because update is only allowed as a statement."
     `);
   });
@@ -237,8 +223,8 @@ describe('source mapped errors', () => {
       - <root>
       - renderPipeline:pipeline
       - renderPipelineCore
-      - autoVertexFn (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:222:35)
-      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:32:13):
+      - autoVertexFn (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:208:35)
+      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:8:11):
       'a++' is invalid because update is only allowed as a statement."
     `);
   });
@@ -254,8 +240,8 @@ describe('source mapped errors', () => {
     expect(stripRoot(err.message)).toMatchInlineSnapshot(`
       "Resolution of the following tree failed:
       - <root>
-      - fragmentFn:shelledFragment (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:247:69)
-      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:32:13):
+      - fragmentFn:shelledFragment (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:233:69)
+      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:8:11):
       'a++' is invalid because update is only allowed as a statement."
     `);
   });
@@ -282,8 +268,8 @@ describe('source mapped errors', () => {
       - <root>
       - renderPipeline:pipeline
       - renderPipelineCore
-      - autoFragmentFn (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:264:37)
-      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:32:13):
+      - autoFragmentFn (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:250:37)
+      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:8:11):
       'a++' is invalid because update is only allowed as a statement."
     `);
   });
@@ -301,8 +287,8 @@ describe('source mapped errors', () => {
     expect(stripRoot(err.message)).toMatchInlineSnapshot(`
       "Resolution of the following tree failed:
       - <root>
-      - fn:fn (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:293:34)
-      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:32:13):
+      - fn:fn (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:279:34)
+      - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts:8:11):
       'a++' is invalid because update is only allowed as a statement."
     `);
   });
@@ -324,10 +310,66 @@ describe('source mapped errors', () => {
       "Resolution of the following tree failed:
       - <root>
       - fn*:main
-      - fn*:main() (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:316:24):
+      - fn*:main() (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:302:24):
       Passed illegal value '"strings are not supported as arguments"' (strings are not supported as arguments) as the #0 argument to fn(...)
       Shellless functions can only accept arguments representing WGSL resources: constructible WGSL types, d.refs, samplers or texture views.
       Remember, that arguments such as samplers, texture views, accessors, slots etc. should be dereferenced via '.$' first."
     `);
+  });
+});
+
+describe('other modes', () => {
+  describe('[filename-and-location]', () => {
+    beforeEach(() => {
+      setGlobalErrorSourcePreference('filename-and-location');
+    });
+
+    it('includes the source in the message', () => {
+      const err = expectError(() => tgpu.resolve([fail0])) as ResolutionError;
+
+      expect(stripRoot(err.message)).toMatchInlineSnapshot(`
+        "Resolution of the following tree failed:
+        - <root>
+        - fn*:fail0
+        - fn*:fail0() (at sourceMaps.test.ts:8:11):
+        'a++' is invalid because update is only allowed as a statement."
+      `);
+    });
+  });
+
+  describe('[filename]', () => {
+    beforeEach(() => {
+      setGlobalErrorSourcePreference('filename');
+    });
+
+    it('includes the source in the message', () => {
+      const err = expectError(() => tgpu.resolve([fail0])) as ResolutionError;
+
+      expect(stripRoot(err.message)).toMatchInlineSnapshot(`
+        "Resolution of the following tree failed:
+        - <root>
+        - fn*:fail0
+        - fn*:fail0() (at sourceMaps.test.ts):
+        'a++' is invalid because update is only allowed as a statement."
+      `);
+    });
+  });
+
+  describe('[filepath]', () => {
+    beforeEach(() => {
+      setGlobalErrorSourcePreference('filepath');
+    });
+
+    it('includes the source in the message', () => {
+      const err = expectError(() => tgpu.resolve([fail0])) as ResolutionError;
+
+      expect(stripRoot(err.message)).toMatchInlineSnapshot(`
+        "Resolution of the following tree failed:
+        - <root>
+        - fn*:fail0
+        - fn*:fail0() (at <root-path>/typegpu/tests/sourceMaps.test.ts):
+        'a++' is invalid because update is only allowed as a statement."
+      `);
+    });
   });
 });

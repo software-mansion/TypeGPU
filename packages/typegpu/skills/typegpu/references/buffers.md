@@ -45,6 +45,34 @@ const layout2 = tgpu.bindGroupLayout({
 const buf2 = root.createBuffer(RuntimeStruct(1024)).$usage('storage');
 ```
 
+### Raw bytes (`d.buffer`) and buffer views
+
+Docs: https://docs.swmansion.com/TypeGPU/apis/buffer-views.md
+
+`d.buffer(n)` is `n` untyped bytes (WGSL `buffer<n>`) that shaders view as any host-shareable type at runtime offsets: a header followed by arrays, records of varying length, one workgroup scratch reused as different types.
+
+- **Portability:** needs the `buffer_view` WGSL language extension, which not every browser ships yet. It is not a device feature, so there is nothing to request in `tgpu.init`: check `root.enabledWgslLanguageFeatures.has('buffer_view')`. Use `d.buffer` only when typed schemas cannot express the layout, and keep a typed-schema fallback (`d.struct`, `d.arrayOf`).
+- **Size and placement:** `n` is a multiple of 4 (of 2 when the shader enables `f16`). The runtime-sized `d.buffer()` is storage-only (`{ storage: d.buffer() }` layout entries, pointer parameters); uniform buffers and workgroup variables need a size. Buffers are whole variables, never struct members or array elements.
+- **Binding and CPU IO:** a `d.buffer` layout entry accepts buffers of any schema. `.write` takes an `ArrayBuffer` or typed array; `.read()` returns an `ArrayBuffer`.
+- **Pointer parameters:** `d.ptrStorage(d.buffer(), 'read-write')` (also `ptrUniform`, `ptrWorkgroup`), called with `d.ref(buf.$)`. A sized parameter accepts buffers of that size or larger.
+
+```ts
+const Header = d.struct({ indexCount: d.u32, vertexCount: d.u32 });
+const layout = tgpu.bindGroupLayout({ mesh: { storage: d.buffer() } });
+
+const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
+  const header = std.bufferView(Header, layout.$.mesh, 0);
+  const verticesSize = header.vertexCount * d.sizeOf(d.vec2f);
+  const vertices = std.bufferArrayView(d.arrayOf(d.vec2f), layout.$.mesh, d.sizeOf(Header), verticesSize);
+  const indices = std.bufferView(d.arrayOf(d.u32), layout.$.mesh, d.sizeOf(Header) + verticesSize);
+});
+```
+
+- **`std.bufferView(schema, buffer, byteOffset)`** returns a reference: `.$` for the whole value, members and elements directly. Writable iff the buffer is (`createMutable`, `access: 'mutable'`, workgroup). A runtime-sized schema runs to the end of the buffer.
+- **`std.bufferArrayView(schema, buffer, byteOffset, byteSize)`** ends a runtime-sized array after `byteSize` bytes, a multiple of the array stride (16 for `d.vec3f`). A non-multiple known at resolution time throws; WGSL rounds a runtime one down.
+- **`std.bufferLength(buffer)`** is the size in bytes.
+- **Constraints:** `byteOffset` is a multiple of the schema's alignment (checked when known). Views hold host-shareable types, without atomics or bools.
+
 ---
 
 ## Buffers
@@ -94,7 +122,7 @@ Arrays in a uniform buffer need a 16-byte element stride: `d.arrayOf(d.f32, n)` 
 
 Cache plain arrays or `Float32Array` at setup and reuse them. For the padding rules (`vec3f` takes 12 bytes but aligns to 16, so arrays of it have a 16-byte stride; `mat3x3f` pads each column) and fast-path guidance, see `references/matrices.md`.
 
-**Slice write.** `d.memoryLayoutOf(schema, accessor?)` returns `{ offset, contiguous }` in bytes for the element the accessor navigates to, including in loose schemas (`d.unstruct`, `d.disarrayOf`):
+**Slice write.** `d.memoryLayoutOf(schema, selector?)` returns `{ offset, contiguous }` in bytes for the element the function navigates to, including in loose schemas (`d.unstruct`, `d.disarrayOf`):
 
 ```ts
 const layout = d.memoryLayoutOf(schema, (a) => a[3]);
@@ -117,6 +145,23 @@ An array field takes a sparse `{ index: value }` object, a plain array (writes e
 **`common.writeSoA(buffer, { field: Float32Array, ... })`** scatters separate packed per-field arrays into the GPU's AoS layout with correct padding. Use it when CPU data is already field-separated (particles, simulations, loaded models); examples in `references/matrices.md`, the model-loading pattern in `references/pipelines.md`.
 
 `destBuffer.copyFrom(srcBuffer)` copies on the GPU (schemas must match), `buffer.clear()` zeroes, `buffer.destroy()` frees (a buffer wrapping an existing `GPUBuffer` leaves it alive). `copyFrom` and `clear` take an optional command encoder as the last argument, recording into it instead of submitting on their own.
+
+### Regions
+
+`tgpu.bufferRegion(buffer, schema, selector)` creates a typed range of a buffer, at the value the function navigates to. It has the buffer's `write`, `patch`, `read`, `clear` and `copyFrom`, and they touch only its bytes:
+
+```ts
+const Scene = d.struct({ time: d.f32, boids: d.arrayOf(Boid, 100) });
+const sceneBuffer = root.createBuffer(Scene).$usage('storage');
+
+const thirdBoid = tgpu.bufferRegion(sceneBuffer, Boid, (scene) => scene.boids[2]);
+const lastTen = tgpu.bufferRegion(sceneBuffer, d.arrayOf(Boid, 10), (scene) => scene.boids[90]);
+
+thirdBoid.patch({ velocity: d.vec2f(1, 0) });
+const boid = await thirdBoid.read();
+```
+
+The schema has to match the value the function returns. When that value is an array or an item of one, an array schema can also cover a subarray starting there. To reinterpret bytes, or to reach into a loose schema (`d.unstruct`, `d.disarrayOf`), pass `{ offsetBytes }` instead of a function, and the bytes there have to hold data laid out as the schema. A region needs a fixed-size schema. Copies within one buffer throw, including between a buffer and one of its regions (WebGPU forbids one buffer as both copy source and destination).
 
 ### Shorthand "fixed" resources
 
