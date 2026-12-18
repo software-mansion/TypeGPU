@@ -1,0 +1,7 @@
+{
+  "title": "Pufferfish",
+  "description": "Hold down the pointer to inflate a ray-marched pufferfish, or turn on the camera and pucker your lips to puff up.",
+  "category": "rendering",
+  "tags": ["3d", "ai", "interactive", "lighting", "mediapipe", "ray marching", "webcam"],
+  "coolFactor": 6
+}
