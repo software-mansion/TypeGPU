@@ -9,6 +9,7 @@ import { stringifyNode } from '../../shared/tseynit.ts';
 import { DEV } from '../../shared/env.ts';
 import { getOwnSnippet } from '../../types.ts';
 import { convert } from './calls.ts';
+import { sharesMemory } from './expressions.ts';
 import { isCopy } from './copy.ts';
 import { RefOperator } from './ref.ts';
 import { RawDeclaration } from '../../core/resolve/rawSource.ts';
@@ -356,7 +357,7 @@ function letLocal(
 -----`,
     );
   }
-  if (!isCopy(init) && !typing.isScalar(type) && !isValueOrigin(originOf(scope, node))) {
+  if (sharesMemory(g.ctx, node, isCopy(init))) {
     const rhs = stringifyNode(initNode);
     throw new WgslTypeError(
       `'let ${id} = ${rhs}' is invalid, because references cannot be assigned to 'let' variable declarations.
@@ -451,7 +452,7 @@ export function assignment(
       }
       return [convert(g, value, type, node[3]), isCopy(value)] as const;
     });
-    if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, rhs)) && !copied) {
+    if (sharesMemory(g.ctx, rhs, copied)) {
       throw referenceError();
     }
     store(g, out, target[0] as ir.ExprNode, '=', rhs);

@@ -83,9 +83,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
         `Call '${stringifyNode(node)}' is invalid, the function expected at most ${length} argument${length === 1 ? '' : 's'}`,
       );
     }
-    const prev = ctx.expectedType;
-    ctx.expectedType = argType;
-    try {
+    return g.withExpectedType(argType, () => {
       const value =
         isWgslArray(callee) && isArrayExpression(arg)
           ? arrayLiteral(g, arg, true)
@@ -99,9 +97,7 @@ function callArguments(g: Generator, callee: unknown, node: tinyest.Call): Value
       // A struct or array schema converts its argument (a cast between structs), and an error in
       // that conversion is the caller's
       return schema && !isBox(known) ? convertNode(ctx, known, argType, true, false, arg) : known;
-    } finally {
-      ctx.expectedType = prev;
-    }
+    });
   });
 }
 

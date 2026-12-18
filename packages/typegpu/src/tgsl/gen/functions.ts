@@ -205,22 +205,15 @@ export function returnValue(
   }
 
   const ctx = g.ctx;
-  const prevExpected = ctx.expectedType;
   // A struct or array known at generation time is constructed with the declared type too
-  ctx.expectedType = declared;
-  let result: Value;
-  let value: ir.ExprNode | undefined;
-  try {
-    result = g.expression(valueNode);
-    if (isBox(result) && result.value instanceof RefOperator) {
-      throw new WgslTypeError(`Cannot return '${stringifyNode(valueNode)}' because it is a d.ref`);
-    }
-    if (!isBox(result) || result.value !== undefined) {
-      value = ctx.toNode(result);
-    }
-  } finally {
-    ctx.expectedType = prevExpected;
+  const result = g.withExpectedType(declared, () => g.expression(valueNode));
+  if (isBox(result) && result.value instanceof RefOperator) {
+    throw new WgslTypeError(`Cannot return '${stringifyNode(valueNode)}' because it is a d.ref`);
   }
+  let value =
+    isBox(result) && result.value === undefined
+      ? undefined
+      : g.withExpectedType(declared, () => ctx.toNode(result));
   if (value === undefined) {
     scope.returnTypes.push(ir.voidType);
     return undefined;

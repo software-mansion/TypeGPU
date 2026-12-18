@@ -145,7 +145,7 @@ export class Generator {
     );
   }
 
-  withExpectedType<T>(type: ir.TypeNode, generate: () => T): T {
+  withExpectedType<T>(type: ir.TypeNode | undefined, generate: () => T): T {
     const ctx = this.ctx;
     const prev = ctx.expectedType;
     ctx.expectedType = type;

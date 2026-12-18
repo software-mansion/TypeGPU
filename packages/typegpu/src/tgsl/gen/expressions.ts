@@ -531,13 +531,13 @@ export function index(g: Generator, node: tinyest.IndexAccess): Value {
 
 /**
  * Whether `node` is a reference to memory that holds an object in JavaScript (anything but a
- * scalar). Such a value can't be used where JavaScript would share the object but WGSL copies it.
+ * scalar), unless it was `copied` explicitly. Such a value can't be used where JavaScript would
+ * share the object but WGSL copies it.
  */
-function isNonEphemeralReference(ctx: ResolutionCtx, node: ir.ExprNode): boolean {
-  if (typing.isScalar(argumentType(ctx, node))) {
-    return false;
-  }
-  return !isValueOrigin(originOf(ctx.fn, node));
+export function sharesMemory(ctx: ResolutionCtx, node: ir.ExprNode, copied: boolean): boolean {
+  return (
+    !copied && !typing.isScalar(argumentType(ctx, node)) && !isValueOrigin(originOf(ctx.fn, node))
+  );
 }
 
 export function isArrayExpression(node: tinyest.Expression): node is tinyest.ArrayExpression {
@@ -613,7 +613,7 @@ function checkedArray(
   values: readonly Value[],
 ): ir.ExprNode {
   for (const [i, element] of elements.entries()) {
-    if (!isCopy(values[i] as Value) && isNonEphemeralReference(ctx, element)) {
+    if (sharesMemory(ctx, element, isCopy(values[i] as Value))) {
       const str = describeValue(element);
       const type = describeOperandType(ctx, element);
       throw new WgslTypeError(
@@ -753,8 +753,8 @@ export function conditional(g: Generator, node: tinyest.ConditionalExpression): 
     !unified ||
     g.mayHaveSideEffects(con) ||
     g.mayHaveSideEffects(alt) ||
-    (!conCopied && isNonEphemeralReference(ctx, con)) ||
-    (!altCopied && isNonEphemeralReference(ctx, alt))
+    sharesMemory(ctx, con, conCopied) ||
+    sharesMemory(ctx, alt, altCopied)
   ) {
     throw invalid();
   }
