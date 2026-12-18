@@ -5,7 +5,7 @@ import { isDisarray, isLooseDecorated, isUnstruct } from './dataTypes.ts';
 import { offsetsForProps } from './offsets.ts';
 import { sizeOf } from './sizeOf.ts';
 import { strideOf } from './schemaMemoryLayout.ts';
-import { formatToWGSLType, isPackedData } from './vertexFormatData.ts';
+import { isPackedData, vertexIO } from './vertexFormatData.ts';
 import * as wgsl from './wgslTypes.ts';
 
 export type JITPreference = 'auto' | 'disabled';
@@ -58,37 +58,6 @@ const scalarWriters = {
   f16: 'setFloat16',
 } as const;
 
-// Vertex formats with the same component encoding differ only in their lane count.
-// DataView method, bytes per component and optional normalization scale.
-const vertexComponents = {
-  uint8: ['setUint8', 1],
-  sint8: ['setInt8', 1],
-  unorm8: ['setUint8', 1, 255],
-  snorm8: ['setInt8', 1, 127],
-  uint16: ['setUint16', 2],
-  sint16: ['setInt16', 2],
-  unorm16: ['setUint16', 2, 65535],
-  snorm16: ['setInt16', 2, 32767],
-  float16: ['setFloat16', 2],
-  float32: ['setFloat32', 4],
-  uint32: ['setUint32', 4],
-  sint32: ['setInt32', 4],
-} as const;
-
-const specialPackedFormats = {
-  'unorm10-10-10-2': (offsetExpr: string, valueExpr: string) =>
-    `output.setUint32(${offsetExpr}, (Math.round(Math.max(0, Math.min(1, ${valueExpr}.x))*1023)&0x3FF)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.y))*1023)&0x3FF)<<10)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.z))*1023)&0x3FF)<<20)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.w))*3)&3)<<30), littleEndian);\n`,
-  'unorm8x4-bgra': (offsetExpr: string, valueExpr: string) => {
-    const bgraComponents = ['z', 'y', 'x', 'w'];
-    return bgraComponents
-      .map(
-        (c, idx) =>
-          `output.setUint8((${offsetExpr} + ${idx}), Math.round(${valueExpr}.${c} * 255), littleEndian);\n`,
-      )
-      .join('');
-  },
-} as const;
-
 export function buildWriter(
   node: wgsl.BaseData,
   offsetExpr: string,
@@ -100,9 +69,6 @@ export function buildWriter(
     partial
       ? `if (${addr} < endOffset) { output.${writeFunc}(${addr}, ${value}, littleEndian); }\n`
       : `output.${writeFunc}(${addr}, ${value}, littleEndian);\n`;
-
-  const emitBlock = (addr: string, block: string): string =>
-    partial ? `if (${addr} < endOffset) {\n${block}}\n` : block;
 
   function go(node: wgsl.BaseData, offsetExpr: string, valueExpr: string, depth: number): string {
     const loopVar = ['i', 'j', 'k'][depth] || `i${depth}`;
@@ -193,24 +159,7 @@ export function buildWriter(
     }
 
     if (isPackedData(node)) {
-      const formatName = node.type;
-
-      if (formatName in specialPackedFormats) {
-        const handler = specialPackedFormats[formatName as keyof typeof specialPackedFormats];
-        return emitBlock(`(${offsetExpr})`, handler(offsetExpr, valueExpr));
-      }
-
-      const component = formatName.split('x')[0] as keyof typeof vertexComponents;
-      const [writeFunc, componentSize, scale] = vertexComponents[component];
-      const wgslType = formatToWGSLType[formatName];
-      const componentCount = wgsl.isVec(wgslType) ? wgslType.componentCount : 1;
-      const components = ['x', 'y', 'z', 'w'];
-
-      return Array.from({ length: componentCount }, (_, idx) => {
-        const accessor = componentCount === 1 ? valueExpr : `${valueExpr}.${components[idx]}`;
-        const value = scale ? `Math.round(${accessor} * ${scale})` : accessor;
-        return emitWrite(writeFunc, `(${offsetExpr} + ${idx * componentSize})`, value);
-      }).join('');
+      return vertexIO(node).build(offsetExpr, valueExpr, emitWrite, partial);
     }
 
     if (!Object.hasOwn(scalarWriters, node.type)) {

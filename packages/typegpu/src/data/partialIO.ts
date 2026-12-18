@@ -1,7 +1,6 @@
-import { BufferWriter, getSystemEndianness } from 'typed-binary';
 import { isWgslBuffer } from './buffer.ts';
 import { getCompiledWriter } from './compiledIO.ts';
-import { bytesOf, writeData } from './dataIO.ts';
+import { bytesOf, isLittleEndian, writeData } from './dataIO.ts';
 import { isDisarray, isUnstruct, undecorate } from './dataTypes.ts';
 import { offsetsForProps } from './offsets.ts';
 import { sizeOf } from './sizeOf.ts';
@@ -16,8 +15,6 @@ export interface WriteInstruction {
   /** How many bytes to upload. Can be larger than `data`, e.g. to cover trailing padding. */
   uploadSize: number;
 }
-
-const isLittleEndian = getSystemEndianness() === 'little';
 
 interface Segment {
   start: number;
@@ -44,8 +41,7 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
   }
 
   const buf = targetBuffer ?? new ArrayBuffer(totalSize);
-  const writer = new BufferWriter(buf);
-  const compiledView = new DataView(buf);
+  const view = new DataView(buf);
 
   const segments: Segment[] = [];
   // Deferred until every range is validated
@@ -139,10 +135,9 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
     const compiledWriter = getCompiledWriter(node);
     pendingWrites.push(() => {
       if (compiledWriter) {
-        compiledWriter(compiledView, offset, value, isLittleEndian, offset + leafSize);
+        compiledWriter(view, offset, value, isLittleEndian, offset + leafSize);
       } else {
-        writer.seekTo(offset);
-        writeData(writer, node, value);
+        writeData(view, offset, node, value);
       }
     });
     segments.push({ start: offset, end: offset + leafSize, padding });
