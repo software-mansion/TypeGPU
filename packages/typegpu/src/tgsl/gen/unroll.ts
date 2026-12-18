@@ -3,7 +3,7 @@ import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { WgslTypeError } from '../../errors.ts';
-import { stringifyNode } from '../../shared/tseynit.ts';
+import { stringifyNode } from '../../shared/diagnosticSource.ts';
 import { isVecInstance } from '../../data/wgslTypes.ts';
 import { type FnScope, isValueOrigin, originOf } from './facts.ts';
 import type { Generator } from './generator.ts';

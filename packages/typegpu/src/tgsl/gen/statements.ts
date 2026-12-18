@@ -5,7 +5,7 @@ import * as typing from '../../wgsir/typing.ts';
 import { forEachChild, mapChildren } from '../../wgsir/meta.ts';
 import { vecOf } from '../../wgsir/typeNodes.ts';
 import { WgslForbiddenStatementError, WgslTypeError } from '../../errors.ts';
-import { stringifyNode } from '../../shared/tseynit.ts';
+import { stringifyNode } from '../../shared/diagnosticSource.ts';
 import { DEV } from '../../shared/env.ts';
 import { getOwnSnippet } from '../../types.ts';
 import { convert } from './calls.ts';

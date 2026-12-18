@@ -1,5 +1,5 @@
 import { alignmentOf } from '../../data/alignmentOf.ts';
-import { memoryLayoutOf } from '../../data/offsetUtils.ts';
+import { offsetsForProps, type OffsetInfo } from '../../data/offsets.ts';
 import { sizeOf } from '../../data/sizeOf.ts';
 import { strideOf } from '../../data/schemaMemoryLayout.ts';
 import { isWgslArray, isWgslStruct, type BaseData } from '../../data/wgslTypes.ts';
@@ -62,9 +62,10 @@ export function warnIfNotUniformAligned(schema: BaseData) {
   }
 }
 
-function checkUniformAlignment(schema: BaseData) {
+// Keep recursive references local so a production bundle can drop the whole check.
+const checkUniformAlignment = function check(schema: BaseData) {
   if (isWgslArray(schema)) {
-    checkUniformAlignment(schema.elementType);
+    check(schema.elementType);
 
     const stride = strideOf(schema);
     if (stride % 16 !== 0) {
@@ -78,10 +79,11 @@ To address this, put the element schema in a struct and wrap the prop in 'd.alig
     }
   }
   if (isWgslStruct(schema)) {
-    Object.values(schema.propTypes).forEach(checkUniformAlignment);
+    Object.values(schema.propTypes).forEach(check);
 
+    const offsets = offsetsForProps(schema);
     Object.entries(schema.propTypes).forEach(([key, value]) => {
-      const offset = memoryLayoutOf(schema, (schema) => schema[key]).offset;
+      const offset = (offsets[key] as OffsetInfo).offset;
       const requiredAlignment = requiredAlignOf(value);
 
       if (offset % requiredAlignment) {
@@ -109,8 +111,8 @@ To address this, wrap the property '${key}' in 'd.align(${requiredAlignment}, ..
       }
 
       const minimumDifference = roundUp(sizeOf(thisValue), 16);
-      const thisKeyOffset = memoryLayoutOf(schema, (schema) => schema[thisKey]).offset;
-      const nextKeyOffset = memoryLayoutOf(schema, (schema) => schema[nextKey]).offset;
+      const thisKeyOffset = (offsets[thisKey] as OffsetInfo).offset;
+      const nextKeyOffset = (offsets[nextKey] as OffsetInfo).offset;
       const difference = nextKeyOffset - thisKeyOffset;
 
       if (minimumDifference > difference) {
@@ -124,4 +126,4 @@ To address this, wrap the '${thisKey}' prop in 'd.size(${minimumDifference}, ...
       }
     }
   }
-}
+};

@@ -8,7 +8,7 @@ import { $ownSnippet, $resolve } from '../../shared/symbols.ts';
 import { forEachChild } from '../../wgsir/meta.ts';
 import type { AutoStruct } from '../../data/autoStruct.ts';
 import { ioAttributesOf } from '../../core/function/ioSchema.ts';
-import { stringifyNode } from '../../shared/tseynit.ts';
+import { stringifyNode } from '../../shared/diagnosticSource.ts';
 import type { ResolutionCtx, ResolveFunctionOptions, ShaderStage } from '../../types.ts';
 import { convertNode, isUntyped, knownValue } from '../../core/function/callArguments.ts';
 import type { Generator } from './generator.ts';

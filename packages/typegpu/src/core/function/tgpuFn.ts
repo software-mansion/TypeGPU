@@ -4,7 +4,7 @@ import * as ir from '../../wgsir/index.ts';
 import type { Signature } from '../../wgsir/typing.ts';
 import { schemaCallWrapper } from '../../data/schemaCallWrapper.ts';
 import { schemasEqualNominally } from '../../data/schemasEqual.ts';
-import { type BaseData, Void } from '../../data/wgslTypes.ts';
+import { type BaseData, type U32, Void } from '../../data/wgslTypes.ts';
 import { ExecutionError } from '../../errors.ts';
 import { provideInsideTgpuFn } from '../../execMode.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
@@ -141,11 +141,7 @@ export function fn<Args extends BaseData[] | [], Return extends BaseData = Void>
   };
 
   const call = (arg: Implementation | TemplateStringsArray, ...values: unknown[]) =>
-    createFn(
-      shell as unknown as TgpuFnShellHeader<never[], never>,
-      stripTemplate(arg, ...values),
-      (impl) => createFnCore(impl, 'normal', rawFunction),
-    );
+    createFn(shell as unknown as TgpuFnShellHeader<never[], never>, stripTemplate(arg, ...values));
 
   return Object.assign(call, shell) as unknown as TgpuFnShell<Args, Return>;
 }
@@ -179,53 +175,76 @@ function bindingsOf(transform: (cfg: Configurable) => Configurable): SlotValuePa
   return transform(new ConfigurableImpl([])).bindings;
 }
 
-/** Guarded pipelines wrap a JS callback. They never need the WGSL signature reader. */
-export function INTERNAL_createCallback<Args extends BaseData[]>(
-  argTypes: Args,
-  callback: (...args: InferArgs<Args>) => void,
+/** Shared by the public function shell and the fixed signature of guarded callbacks. */
+function prepareImplementation<T extends AnyFn | string>(
+  shell: TgpuFnShellHeader<BaseData[], BaseData>,
+  input: T,
+  equal: (a: AnyData, b: AnyData) => boolean,
+): { existing: TgpuFn } | { implementation: T; pairs?: SlotValuePair[] | undefined } {
+  if (isTgpuFn(input)) {
+    const inner = input.shell;
+    if (
+      !equal(inner.returnType as AnyData, shell.returnType as AnyData) ||
+      inner.argTypes.length !== shell.argTypes.length ||
+      !shell.argTypes.every((type, i) => equal(type as AnyData, inner.argTypes[i] as AnyData))
+    ) {
+      throw new Error('Cannot wrap a shelled function with a different signature');
+    }
+    return { existing: input };
+  }
+  if (isGenericFn(input)) {
+    return { implementation: input[$internal].inner as T, pairs: input[$providing]?.pairs };
+  }
+  return { implementation: input };
+}
+
+function resolvableFn(shell: TgpuFnShellHeader<BaseData[], BaseData>, core: FnCore) {
+  return {
+    [$getNameForward]: core,
+    [$resolve](ctx: ResolutionCtx): ir.FnDecl | ir.RawDecl {
+      return core.resolve(ctx, { argSchemas: shell.argTypes, returnType: shell.returnType });
+    },
+  };
+}
+
+/**
+ * The guard references this declaration by name in its raw WGSL body.
+ * Leave CPU execution, typed calls and the public binding methods to tgpu.fn.
+ */
+export function INTERNAL_createCallback(
+  argTypes: [U32, U32, U32],
+  callback: (...args: number[]) => void,
 ) {
-  return createFn<(...args: Args) => Void, typeof callback>(
-    { [$internal]: true, argTypes, returnType: Void },
-    callback,
-    (impl) => createFnCore(impl, 'normal'),
-  );
+  const shell = { [$internal]: true, argTypes, returnType: Void } as const;
+  // For u32 and void, nominal equality is just equality of the type tags.
+  const prepared = prepareImplementation(shell, callback, (a, b) => a.type === b.type);
+  if ('existing' in prepared) return prepared.existing;
+  const { implementation, pairs } = prepared;
+
+  const core = createFnCore(implementation, 'normal');
+  const inner = {
+    [$internal]: true,
+    ...resolvableFn(shell, core),
+    toString: () => `fn:${getName(core) ?? '<unnamed>'}`,
+  };
+  if (!pairs?.length) return inner;
+
+  const bound = { [$providing]: { inner, pairs } };
+  const name = getName(inner);
+  if (name) setName(bound, name);
+  return bound;
 }
 
 function createFn<ImplSchema extends AnyFn, Impl extends Implementation<ImplSchema>>(
   shell: TgpuFnShellHeader<Parameters<ImplSchema>, Extract<ReturnType<ImplSchema>, BaseData>>,
-  _implementation: Impl,
-  makeCore: (impl: Impl) => FnCore,
+  input: Impl,
 ): TgpuFn<ImplSchema> {
-  if (isTgpuFn(_implementation)) {
-    const innerShell = _implementation.shell;
-    if (
-      !schemasEqualNominally(innerShell.returnType as AnyData, shell.returnType as AnyData) ||
-      innerShell.argTypes.length !== shell.argTypes.length ||
-      !shell.argTypes.every((type, index) =>
-        schemasEqualNominally(type as AnyData, innerShell.argTypes[index] as AnyData),
-      )
-    ) {
-      throw new Error('Cannot wrap a shelled function with a different signature');
-    }
-    return _implementation as TgpuFn<ImplSchema>;
-  }
+  const prepared = prepareImplementation(shell, input, schemasEqualNominally);
+  if ('existing' in prepared) return prepared.existing as TgpuFn<ImplSchema>;
+  const { implementation, pairs } = prepared;
 
-  type This = TgpuFnBase<ImplSchema> &
-    SelfResolvable & {
-      [$getNameForward]: FnCore;
-    };
-
-  let pairs: SlotValuePair[] = [];
-  // Unwrapping generic functions
-  let implementation: Impl;
-  if (isGenericFn(_implementation)) {
-    pairs = _implementation[$providing]?.pairs ?? [];
-    implementation = _implementation[$internal].inner as typeof implementation;
-  } else {
-    implementation = _implementation;
-  }
-
-  const core = makeCore(implementation);
+  type This = TgpuFnBase<ImplSchema> & SelfResolvable & { [$getNameForward]: FnCore };
+  const core = createFnCore(implementation, 'normal', rawFunction);
 
   const fnBase = {
     shell,
@@ -237,7 +256,7 @@ function createFn<ImplSchema extends AnyFn, Impl extends Implementation<ImplSche
       return this;
     },
 
-    [$getNameForward]: core,
+    ...resolvableFn(shell, core),
     $name(label: string): This {
       setName(this, label);
       return this;
@@ -257,10 +276,6 @@ function createFn<ImplSchema extends AnyFn, Impl extends Implementation<ImplSche
       (transform: (cfg: Configurable) => Configurable): TgpuFn<ImplSchema> =>
         createBoundFunction(fn, bindingsOf(transform)),
     ) as TgpuFn['pipe'],
-
-    [$resolve](ctx: ResolutionCtx): ir.FnDecl | ir.RawDecl {
-      return core.resolve(ctx, { argSchemas: shell.argTypes, returnType: shell.returnType });
-    },
   } as This;
 
   const call = dualImpl<InferImplSchema<ImplSchema>>({
@@ -307,7 +322,7 @@ function createFn<ImplSchema extends AnyFn, Impl extends Implementation<ImplSche
     },
   });
 
-  if (pairs.length > 0) {
+  if (pairs?.length) {
     return createBoundFunction(fn, pairs);
   }
   return fn;

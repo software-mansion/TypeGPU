@@ -7,7 +7,7 @@ import * as typing from '../../wgsir/typing.ts';
 import { WgslTypeError } from '../../errors.ts';
 import { DEV } from '../../shared/env.ts';
 import { $internal, $providing } from '../../shared/symbols.ts';
-import { stringifyNode } from '../../shared/tseynit.ts';
+import { stringifyNode } from '../../shared/diagnosticSource.ts';
 import type { ResolutionCtx, ResolveFunctionOptions } from '../../types.ts';
 import { convertNode, defaultInitializer } from '../../core/function/callArguments.ts';
 import { type AnyFn, isGenericFn } from '../../core/function/fnTypes.ts';

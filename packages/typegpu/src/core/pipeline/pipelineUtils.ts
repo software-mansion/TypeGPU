@@ -1,5 +1,6 @@
 import type { IndirectFlag, TgpuBuffer } from '../buffer/buffer.ts';
-import { memoryLayoutOf, type PrimitiveOffsetInfo } from '../../data/offsetUtils.ts';
+import { getLongestContiguousPrefix } from '../../data/getLongestContiguousPrefix.ts';
+import type { PrimitiveOffsetInfo } from '../../data/offsetUtils.ts';
 import { sizeOf } from '../../data/sizeOf.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import type { TgpuBindGroup, TgpuBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
@@ -95,7 +96,7 @@ export function resolveIndirectOffset(
     ? typeof start === 'number'
       ? { offset: start, contiguous: requiredSize }
       : start
-    : memoryLayoutOf(indirectBuffer.dataType);
+    : { offset: 0, contiguous: getLongestContiguousPrefix(indirectBuffer.dataType) };
 
   const { offset, contiguous } = offsetInfo;
 

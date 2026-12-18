@@ -172,79 +172,85 @@ export class ImmediatePassState {
   }
 }
 
-class TgpuImmediateVarImpl<TDataType extends BaseData> implements TgpuImmediateVar<TDataType> {
-  readonly [$soul]: TgpuImmediateVarSoul<TDataType>;
+// Pipelines use the pass state without creating an immediate variable. The static
+// block only installs methods on this class, so the whole class can be dropped.
+const TgpuImmediateVarImpl = /* @__PURE__ */ (() => {
+  return class TgpuImmediateVarImpl<
+    TDataType extends BaseData,
+  > implements TgpuImmediateVar<TDataType> {
+    readonly [$soul]: TgpuImmediateVarSoul<TDataType>;
 
-  // prototype properties
-  declare readonly [$internal]: true;
-  declare resourceType: 'immediate-var';
-  declare readonly $: InferGPU<TDataType>;
-  declare readonly [$gpuValueOf]: InferGPU<TDataType>;
+    // prototype properties
+    declare readonly [$internal]: true;
+    declare resourceType: 'immediate-var';
+    declare readonly $: InferGPU<TDataType>;
+    declare readonly [$gpuValueOf]: InferGPU<TDataType>;
 
-  static {
-    const prototype = TgpuImmediateVarImpl.prototype as TgpuImmediateVarImpl<BaseData>;
+    static {
+      const prototype = TgpuImmediateVarImpl.prototype as TgpuImmediateVarImpl<BaseData>;
 
-    prototype.resourceType = 'immediate-var';
+      prototype.resourceType = 'immediate-var';
 
-    makeDereferenceable(
-      makeResolvable(prototype, {
-        asString() {
-          return `immediateVar:${getName(this) ?? '<unnamed>'}`;
-        },
-        resolve(ctx) {
-          ctx.report(immediateUseProbe, this);
-          return [
-            globalVarKind,
-            ctx.resolveType(this.dataType),
-            getName(this),
-            undefined,
-            [],
-            'immediate',
-            undefined,
-          ];
-        },
-      }),
-      {
-        codegenMode: {
-          getBaseSnippet() {
-            return resourceNode(this);
+      makeDereferenceable(
+        makeResolvable(prototype, {
+          asString() {
+            return `immediateVar:${getName(this) ?? '<unnamed>'}`;
+          },
+          resolve(ctx) {
+            ctx.report(immediateUseProbe, this);
+            return [
+              globalVarKind,
+              ctx.resolveType(this.dataType),
+              getName(this),
+              undefined,
+              [],
+              'immediate',
+              undefined,
+            ];
+          },
+        }),
+        {
+          codegenMode: {
+            getBaseSnippet() {
+              return resourceNode(this);
+            },
+          },
+          normalMode: {
+            get() {
+              throw new IllegalVarAccessError(
+                isInsideTgpuFn()
+                  ? `Cannot access immediate variable '${getName(this) ?? '<unnamed>'}'. TypeGPU functions that depend on GPU resources need to be part of a compute dispatch or draw call`
+                  : 'Immediate variables are inaccessible during normal JS execution',
+              );
+            },
           },
         },
-        normalMode: {
-          get() {
-            throw new IllegalVarAccessError(
-              isInsideTgpuFn()
-                ? `Cannot access immediate variable '${getName(this) ?? '<unnamed>'}'. TypeGPU functions that depend on GPU resources need to be part of a compute dispatch or draw call`
-                : 'Immediate variables are inaccessible during normal JS execution',
-            );
-          },
-        },
-      },
-    );
-  }
-
-  constructor(dataType: TDataType, defaultValue?: InferInput<TDataType>) {
-    this[$soul] = {
-      type: 'immediate-var',
-      dataType,
-      defaultValue,
-      label: undefined,
-    };
-    if (defaultValue !== undefined) {
-      defaultSnapshots.set(this, createImmediateSnapshot(this, defaultValue));
+      );
     }
-  }
 
-  get dataType(): TDataType {
-    return this[$soul].dataType;
-  }
+    constructor(dataType: TDataType, defaultValue?: InferInput<TDataType>) {
+      this[$soul] = {
+        type: 'immediate-var',
+        dataType,
+        defaultValue,
+        label: undefined,
+      };
+      if (defaultValue !== undefined) {
+        defaultSnapshots.set(this, createImmediateSnapshot(this, defaultValue));
+      }
+    }
 
-  get defaultValue(): InferInput<TDataType> | undefined {
-    return this[$soul].defaultValue;
-  }
+    get dataType(): TDataType {
+      return this[$soul].dataType;
+    }
 
-  $name(label: string) {
-    setName(this, label);
-    return this;
-  }
-}
+    get defaultValue(): InferInput<TDataType> | undefined {
+      return this[$soul].defaultValue;
+    }
+
+    $name(label: string) {
+      setName(this, label);
+      return this;
+    }
+  };
+})();
