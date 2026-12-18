@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import {
   type Decorate,
   type HasCustomLocation,
@@ -20,6 +21,8 @@ import {
   type WgslStruct,
 } from '../../data/wgslTypes.ts';
 import type { SeparatedEntryArgs } from './fnTypes.ts';
+import * as ir from '../../wgsir/index.ts';
+import { attributesOf } from '../../data/wgsirNode.ts';
 
 export type WithLocations<T extends Record<string, BaseData>> = {
   [Key in keyof T]: IsBuiltin<T[Key]> extends true
@@ -94,19 +97,21 @@ export function withLocations<T extends BaseData>(
       return [key, location(nextLocation++, member)];
     });
 
-  // Check for duplicate locations
-  const used = new Map<number, string>();
-  entries.forEach(([key, member]) => {
-    const location = getCustomLocation(member);
-    if (location !== undefined) {
-      if (used.has(location)) {
-        throw new Error(
-          `Location '${location}' is used by multiple keys: '${used.get(location)}', '${key}'.`,
-        );
+  // Check for duplicate locations. WGSL rejects them, and so does WebGPU in vertex buffer layouts.
+  if (DEV) {
+    const used = new Map<number, string>();
+    entries.forEach(([key, member]) => {
+      const location = getCustomLocation(member);
+      if (location !== undefined) {
+        if (used.has(location)) {
+          throw new Error(
+            `Location '${location}' is used by multiple keys: '${used.get(location)}', '${key}'.`,
+          );
+        }
+        used.set(location, key);
       }
-      used.set(location, key);
-    }
-  });
+    });
+  }
 
   return Object.fromEntries(entries);
 }
@@ -194,4 +199,11 @@ export function assertIntegerVaryingsInterpolated(
       );
     }
   }
+}
+
+const ioAttributeKinds = [ir.locationKind, ir.builtinKind, ir.interpolateKind, ir.invariant];
+
+/** The attributes of a schema that belong to an entry point's input or output */
+export function ioAttributesOf(schema: unknown): ir.AttributeNode[] {
+  return attributesOf(schema).filter((a) => ioAttributeKinds.includes(ir.kindOf(a)));
 }

@@ -1,3 +1,4 @@
+import { invariant } from '../../errors.ts';
 import { isBuiltin } from '../../data/attributes.ts';
 import { getCustomLocation } from '../../data/dataTypes.ts';
 import { isData } from '../../data/dataTypes.ts';
@@ -86,8 +87,8 @@ export function connectAttributesToShader(
     }
 
     const shaderLocation = typeof member === 'number' ? member : getCustomLocation(member);
-    if (shaderLocation === undefined)
-      throw new Error(`Missing location for vertex input '${key}'.`);
+    // withLocations gives every input that isn't a builtin one
+    invariant(shaderLocation !== undefined, () => `Missing location for vertex input '${key}'.`);
 
     attribList.push({
       format: matchingAttribute.format,

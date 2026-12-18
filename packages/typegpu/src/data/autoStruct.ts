@@ -3,9 +3,10 @@ import * as typing from '../wgsir/typing.ts';
 import { addMember, closeStruct, isOpenStruct, openStruct } from '../wgsir/typeNodes.ts';
 import { validateProp } from '../nameUtils.ts';
 import { getName } from '../shared/meta.ts';
+import { DEV } from '../shared/env.ts';
 import { $internal, $repr, $resolve } from '../shared/symbols.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
-import { attributesOf } from './wgsirNode.ts';
+import { ioAttributesOf } from '../core/function/ioSchema.ts';
 import type { BaseData } from './wgslTypes.ts';
 
 /** A member an auto-struct can have: its type and its IO attributes (`@builtin`, `@location`, ...) */
@@ -113,7 +114,8 @@ export class AutoStruct implements BaseData, SelfResolvable {
         throw new Error(`Cannot add '${key}' to ${String(this)}, its members are already known`);
       }
       const wgslKey = key.replaceAll('$', '');
-      if (this.#usedWgslKeys.has(wgslKey)) {
+      // Two members of one name: WGSL rejects the struct, or the returned object has a duplicate key
+      if (DEV && this.#usedWgslKeys.has(wgslKey)) {
         throw new Error(
           `Property name '${wgslKey}' causes naming clashes. Choose a different name.`,
         );
@@ -172,7 +174,8 @@ export class AutoStruct implements BaseData, SelfResolvable {
         }
         attrs = [[ir.locationKind, location], ...attrs];
       }
-      const location = locationOf(attrs);
+      // WGSL rejects two members at one location
+      const location = DEV ? locationOf(attrs) : undefined;
       if (location !== undefined) {
         const other = taken.get(location);
         if (other !== undefined) {
@@ -200,14 +203,7 @@ function isAutoMember(value: BaseData | AutoMember): value is AutoMember {
   return 'attributes' in value && Array.isArray(value.attributes);
 }
 
-const ioAttributeKinds = [ir.locationKind, ir.builtinKind, ir.interpolateKind, ir.invariant];
-
-/** The attributes of a schema that belong to an entry point's input or output */
-export function ioAttributesOf(schema: unknown): ir.AttributeNode[] {
-  return attributesOf(schema).filter((a) => ioAttributeKinds.includes(ir.kindOf(a)));
-}
-
-function locationOf(attributes: readonly ir.AttributeNode[]): number | undefined {
+export function locationOf(attributes: readonly ir.AttributeNode[]): number | undefined {
   for (const a of attributes) {
     if (typeof a === 'object' && a[0] === ir.locationKind && typeof a[1] === 'number') {
       return a[1];

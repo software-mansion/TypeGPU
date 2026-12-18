@@ -3,9 +3,11 @@ import type * as tinyest from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { WgslTypeError } from '../../errors.ts';
+import { DEV } from '../../shared/env.ts';
 import { $ownSnippet, $resolve } from '../../shared/symbols.ts';
 import { forEachChild } from '../../wgsir/meta.ts';
-import { AutoStruct, ioAttributesOf } from '../../data/autoStruct.ts';
+import type { AutoStruct } from '../../data/autoStruct.ts';
+import { ioAttributesOf } from '../../core/function/ioSchema.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
 import type { ResolutionCtx, ResolveFunctionOptions, ShaderStage } from '../../types.ts';
 import { convertNode, isUntyped, knownValue } from '../../core/function/callArguments.ts';
@@ -53,8 +55,8 @@ class EntryScope extends FnScope {
  */
 export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOptions): ir.FnDecl {
   const stage = options.functionType as ShaderStage;
-  const autoIn = options.argSchemas?.[0] instanceof AutoStruct ? options.argSchemas[0] : undefined;
-  const autoOut = options.returnType instanceof AutoStruct ? options.returnType : undefined;
+  const autoIn = autoStructOrUndefined(options.argSchemas?.[0]);
+  const autoOut = autoStructOrUndefined(options.returnType);
   const declaredReturnType =
     autoOut || options.returnType === undefined ? undefined : ctx.resolveType(options.returnType);
   const scope = new EntryScope(declaredReturnType, options.externalMap, autoOut);
@@ -130,11 +132,8 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
         returnAttributes = ioAttributesOf(options.returnType);
       }
     } else if (autoOut && scope.returnTypes.includes(autoOut.node)) {
-      if (scope.returnTypes.some((t) => t !== autoOut.node)) {
-        throw new Error(
-          `Expected function to have a single return type, got [${scope.returnTypes.map(typeName).join(', ')}]. Cast explicitly to the desired type.`,
-        );
-      }
+      // WGSL rejects a return of another type than the output struct
+      if (DEV) checkSingleReturnType(scope.returnTypes);
       returnType = autoOut.complete();
     } else {
       returnType = inferReturnType(ctx, scope);
@@ -144,28 +143,8 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
     }
 
     const params = referencedParams(body, candidates);
-    const builtins = new Set<string>();
-    for (const param of params) {
-      for (const attr of param[3]) {
-        if (typeof attr === 'object' && attr[0] === ir.builtinKind) {
-          if (builtins.has(attr[1]))
-            throw new WgslTypeError(`Duplicate input builtin '${attr[1]}'`);
-          builtins.add(attr[1]);
-        }
-      }
-    }
-    if (
-      stage === 'vertex' &&
-      !typing
-        .structOf(returnType)?.[2]
-        .some(([, , attrs]) =>
-          attrs.some(
-            (a) => typeof a === 'object' && a[0] === ir.builtinKind && a[1] === 'position',
-          ),
-        )
-    ) {
-      throw new WgslTypeError('A vertex shader must output the position builtin.');
-    }
+    // WGSL rejects both, these say what is wrong in the user's terms
+    if (DEV) checkEntryIo(stage, params, returnType);
     return [
       ir.fnKind,
       returnType,
@@ -176,6 +155,47 @@ export function entryFunction(ctx: ResolutionCtx, options: ResolveFunctionOption
       returnAttributes,
     ];
   });
+}
+
+function checkSingleReturnType(returnTypes: readonly ir.TypeNode[]) {
+  if (returnTypes.some((t) => t !== returnTypes[0])) {
+    throw new Error(
+      `Expected function to have a single return type, got [${returnTypes.map(typeName).join(', ')}]. Cast explicitly to the desired type.`,
+    );
+  }
+}
+
+function checkEntryIo(
+  stage: ShaderStage,
+  params: readonly ir.ParamDecl[],
+  returnType: ir.TypeNode,
+) {
+  const builtins = new Set<string>();
+  for (const param of params) {
+    for (const attr of param[3]) {
+      if (typeof attr === 'object' && attr[0] === ir.builtinKind) {
+        if (builtins.has(attr[1])) throw new WgslTypeError(`Duplicate input builtin '${attr[1]}'`);
+        builtins.add(attr[1]);
+      }
+    }
+  }
+  if (
+    stage === 'vertex' &&
+    !typing
+      .structOf(returnType)?.[2]
+      .some(([, , attrs]) =>
+        attrs.some((a) => typeof a === 'object' && a[0] === ir.builtinKind && a[1] === 'position'),
+      )
+  ) {
+    throw new WgslTypeError('A vertex shader must output the position builtin.');
+  }
+}
+
+/** Without importing the class, which only automatic entry functions need */
+function autoStructOrUndefined(schema: unknown): AutoStruct | undefined {
+  return (schema as AutoStruct | undefined)?.type === 'auto-struct'
+    ? (schema as AutoStruct)
+    : undefined;
 }
 
 function missingInput(): undefined {
@@ -205,6 +225,7 @@ function inputRouter(propertyOf: (key: string) => ir.ExprNode | undefined): obje
   });
 }
 
+/** `workgroupSize` is given for compute shaders, `createFnCore` checks it */
 function stageAttributes(
   stage: ShaderStage,
   workgroupSize: readonly number[] | undefined,
@@ -215,13 +236,8 @@ function stageAttributes(
   if (stage === 'fragment') {
     return [ir.fragment];
   }
-  if (!workgroupSize) {
-    throw new Error('Compute shaders must have a workgroup size');
-  }
-  return [
-    ir.compute,
-    [ir.workgroupSizeKind, workgroupSize[0] ?? 1, workgroupSize[1] ?? 1, workgroupSize[2] ?? 1],
-  ];
+  const [x, y, z] = workgroupSize as readonly number[];
+  return [ir.compute, [ir.workgroupSizeKind, x ?? 1, y ?? 1, z ?? 1]];
 }
 
 /** The parameters among `params` that `body` refers to. Stops at module-scope declarations. */

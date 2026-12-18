@@ -1,30 +1,20 @@
-import { rawEntry } from '../../tgsl/gen/raw.ts';
-import { entryFunction } from '../../tgsl/gen/entry.ts';
+import { DEV } from '../../shared/env.ts';
+import { entryShell } from './entryFn.ts';
+import type { TgpuNamable } from '../../shared/meta.ts';
+import type { $internal } from '../../shared/symbols.ts';
 import type { AnyVertexInputBuiltin, AnyVertexOutputBuiltin, OmitBuiltins } from '../../builtin.ts';
 import type { UndecorateRecord } from '../../data/dataTypes.ts';
-import type * as ir from '../../wgsir/index.ts';
 import { varyingLocationsSlot } from '../resolve/effects.ts';
 import type { BaseData, Decorated, Interpolate, Location } from '../../data/wgslTypes.ts';
-import { getName, setName, type TgpuNamable } from '../../shared/meta.ts';
-import { $getNameForward, $internal, $resolve } from '../../shared/symbols.ts';
 import type { Prettify } from '../../shared/utilityTypes.ts';
-import type { ResolutionCtx, SelfResolvable } from '../../types.ts';
 import type { _AutoVertexIn, AnyAutoCustoms, AutoVertexOut } from './autoIO.ts';
-import { createFnCore, type FnCore } from './fnCore.ts';
-import type {
-  BaseIOData,
-  Implementation,
-  InferIO,
-  IORecord,
-  SeparatedEntryArgs,
-} from './fnTypes.ts';
+import type { BaseIOData, InferIO, IORecord } from './fnTypes.ts';
 import {
   assertIntegerVaryingsInterpolated,
   createIoSchema,
   type IOLayoutToSchema,
   separateAllAsPositional,
 } from './ioSchema.ts';
-import { stripTemplate } from './templateUtils.ts';
 
 // ----------
 // Public API
@@ -125,7 +115,8 @@ export function vertexFn<
   // to properly label what the vertex shader is outputting.
   VertexOut extends VertexOutConstrained,
 >(options: { in?: VertexIn; out: VertexOut }): TgpuVertexFnShell<VertexIn, VertexOut> {
-  if (Object.keys(options.out).length === 0) {
+  // WGSL rejects an empty output struct, and one without the position builtin
+  if (DEV && Object.keys(options.out).length === 0) {
     throw new Error(
       `A vertexFn output cannot be empty since it must include the 'position' builtin.`,
     );
@@ -137,11 +128,20 @@ export function vertexFn<
       options.in && Object.keys(options.in).length !== 0 ? [createIoSchema(options.in)] : [],
     entryPoint: 'vertex',
   };
+  const entryInput = separateAllAsPositional(options.in ?? {});
 
-  const call = (arg: Implementation | TemplateStringsArray, ...values: unknown[]) =>
-    createVertexFn(shell, stripTemplate(arg, ...values));
-
-  return Object.assign(call, shell) as unknown as TgpuVertexFnShell<VertexIn, VertexOut>;
+  return entryShell(shell, (ctx, name) => {
+    // WGSL rejects integer varyings without flat interpolation
+    if (DEV) {
+      assertIntegerVaryingsInterpolated(options.out, `vertexFn (${name ?? '<unnamed>'}) output`);
+    }
+    return [
+      createIoSchema(options.out, { ...ctx.readSlot(varyingLocationsSlot) }).$name(
+        `${name ?? ''}_Output`,
+      ),
+      entryInput,
+    ];
+  }) as unknown as TgpuVertexFnShell<VertexIn, VertexOut>;
 }
 
 export function isTgpuVertexFn<
@@ -149,61 +149,4 @@ export function isTgpuVertexFn<
   VertexOut extends VertexOutConstrained,
 >(value: unknown): value is TgpuVertexFn<VertexIn, VertexOut> {
   return (value as TgpuVertexFn<VertexIn, VertexOut>)?.shell?.entryPoint === 'vertex';
-}
-
-// --------------
-// Implementation
-// --------------
-
-function createVertexFn(
-  shell: TgpuVertexFnShellHeader<VertexInConstrained, VertexOutConstrained>,
-  implementation: Implementation,
-): TgpuVertexFn<VertexInConstrained, VertexOutConstrained> {
-  type This = TgpuVertexFn<VertexInConstrained, VertexOutConstrained> &
-    SelfResolvable & {
-      [$internal]: true;
-      [$getNameForward]: FnCore;
-    };
-
-  const core = createFnCore(implementation, 'vertex', rawEntry, undefined, entryFunction);
-  const entryInput: SeparatedEntryArgs = separateAllAsPositional(shell.in ?? {});
-
-  const result: This = {
-    shell,
-
-    $uses(newExternals) {
-      core.setExternals('userProvided', newExternals);
-      return this;
-    },
-
-    [$internal]: true,
-    [$getNameForward]: core,
-    $name(newLabel: string): This {
-      setName(this, newLabel);
-      return this;
-    },
-
-    [$resolve](ctx: ResolutionCtx): ir.FnDecl | ir.RawDecl {
-      assertIntegerVaryingsInterpolated(
-        shell.out,
-        `vertexFn (${getName(this) ?? '<unnamed>'}) output`,
-      );
-      const outputWithLocation = createIoSchema(shell.out, {
-        ...ctx.readSlot(varyingLocationsSlot),
-      }).$name(`${getName(this) ?? ''}_Output`);
-
-      if (typeof implementation === 'string') {
-        core.setExternals('out', { Out: outputWithLocation });
-      }
-
-      return ctx.withShaderStage('vertex', () =>
-        core.resolve(ctx, { returnType: outputWithLocation, entryInput }),
-      );
-    },
-
-    toString() {
-      return `vertexFn:${getName(core) ?? '<unnamed>'}`;
-    },
-  };
-  return result;
 }
