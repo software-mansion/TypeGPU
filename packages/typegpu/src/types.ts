@@ -386,14 +386,6 @@ export function asComptime(snippet: Snippet): Snippet | undefined {
   return result.comptime ? withValue(result.value, snippet) : undefined;
 }
 
-export function isConstant(snippet: Snippet): boolean {
-  return (
-    asComptime(snippet) !== undefined ||
-    snippet.origin === 'constant' ||
-    snippet.origin === 'constant-immutable-def'
-  );
-}
-
 export function isWgsl(value: unknown): value is Wgsl {
   return (
     typeof value === 'number' ||

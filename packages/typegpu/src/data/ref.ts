@@ -106,8 +106,3 @@ export function INTERNAL_createRef<T>(value: T): ref<T> {
 }
 
 export { RefOperator } from '../tgsl/gen/ref.ts';
-
-/** @deprecated Dereference nodes with `deref` from `tgsl/accessProp.ts`. */
-export function derefSnippet(..._args: unknown[]): never {
-  throw new Error('derefSnippet was replaced by `deref` on nodes (tgsl/accessProp.ts)');
-}
