@@ -396,7 +396,11 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
     );
 
     if (hasTransientUsage && hasSampledOrStorageUsage) {
-      throw new Error("Transient texture usage cannot be combined with 'sampled' or 'storage'.");
+      throw new Error(
+        DEV
+          ? "Transient texture usage cannot be combined with 'sampled' or 'storage'."
+          : 'Invalid transient texture usage',
+      );
     }
 
     soul.flags = hasTransient ? transientFlags : nextFlags;
@@ -414,7 +418,11 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
 
   $overrideFlags(flags: GPUTextureUsageFlags): this & StorageFlag & SampledFlag & RenderFlag {
     if (!this.#ownTexture) {
-      throw new Error('Cannot override flags of a texture that is not managed by TypeGPU.');
+      throw new Error(
+        DEV
+          ? 'Cannot override flags of a texture that is not managed by TypeGPU.'
+          : 'Cannot override texture flags',
+      );
     }
     INTERNAL_overrideTextureFlags(this, flags);
     return this as this & StorageFlag & SampledFlag & RenderFlag;
@@ -460,7 +468,9 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
 
     if (!dataLayout) {
       throw new Error(
-        `Cannot clear texture with format '${this.props.format}': this format has no defined byte layout.`,
+        DEV
+          ? `Cannot clear texture with format '${this.props.format}': this format has no defined byte layout.`
+          : 'Unknown texture byte layout',
       );
     }
 
@@ -492,7 +502,9 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
 
     if (!this.usableAsRender) {
       throw new Error(
-        "texture.clear(color) requires 'render' usage. Add it via the $usage('render') method.",
+        DEV
+          ? "texture.clear(color) requires 'render' usage. Add it via the $usage('render') method."
+          : 'Missing render usage',
       );
     }
     clearTextureWithColor(
@@ -506,7 +518,9 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
   generateMipmaps(baseMipLevel = 0, mipLevels?: number) {
     if (!this.usableAsRender) {
       throw new Error(
-        "generateMipmaps called without specifying 'render' usage. Add it via the $usage('render') method.",
+        DEV
+          ? "generateMipmaps called without specifying 'render' usage. Add it via the $usage('render') method."
+          : 'Missing render usage',
       );
     }
 
@@ -526,9 +540,11 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
 
     if (baseMipLevel >= (this.props.mipLevelCount ?? 1)) {
       throw new Error(
-        `Base mip level ${baseMipLevel} is out of range. Texture has ${
-          this.props.mipLevelCount ?? 1
-        } mip levels.`,
+        DEV
+          ? `Base mip level ${baseMipLevel} is out of range. Texture has ${
+              this.props.mipLevelCount ?? 1
+            } mip levels.`
+          : 'Invalid mip level',
       );
     }
 
@@ -564,7 +580,9 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
 
     if (!this.usableAsRender) {
       throw new Error(
-        "texture.write(...) with image sources requires 'render' usage. Add it via the $usage('render') method.",
+        DEV
+          ? "texture.write(...) with image sources requires 'render' usage. Add it via the $usage('render') method."
+          : 'Missing render usage',
       );
     }
 
@@ -620,7 +638,9 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
 
     if (!dataLayout) {
       throw new Error(
-        `Cannot write raw data to texture with format '${this.props.format}': this format has no defined byte layout.`,
+        DEV
+          ? `Cannot write raw data to texture with format '${this.props.format}': this format has no defined byte layout.`
+          : 'Unknown texture byte layout',
       );
     }
 
@@ -630,7 +650,9 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
       (options.size?.[1] !== undefined && height % blockHeight !== 0)
     ) {
       throw new Error(
-        `Write size ${width}x${height} is not a multiple of the ${blockWidth}x${blockHeight} block size of format '${this.props.format}'.`,
+        DEV
+          ? `Write size ${width}x${height} is not a multiple of the ${blockWidth}x${blockHeight} block size of format '${this.props.format}'.`
+          : 'Invalid texture block size',
       );
     }
 
@@ -638,7 +660,9 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
 
     if (source.byteLength !== expectedSize) {
       throw new Error(
-        `Buffer size mismatch. Expected ${expectedSize} bytes for mip level ${mipLevel}, got ${source.byteLength} bytes.`,
+        DEV
+          ? `Buffer size mismatch. Expected ${expectedSize} bytes for mip level ${mipLevel}, got ${source.byteLength} bytes.`
+          : 'Buffer size mismatch',
       );
     }
 
@@ -660,7 +684,9 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
   copyFrom(source: FormatCompatibleTexture<TProps>, options?: TextureCopyOptions) {
     if (source.props.format !== this.props.format) {
       throw new Error(
-        `Texture format mismatch. Source texture has format ${source.props.format}, target texture has format ${this.props.format}`,
+        DEV
+          ? `Texture format mismatch. Source texture has format ${source.props.format}, target texture has format ${this.props.format}`
+          : 'Texture format mismatch',
       );
     }
     if (
@@ -670,9 +696,11 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
         (source.props.size[2] ?? 1) !== (this.props.size[2] ?? 1))
     ) {
       throw new Error(
-        `Texture size mismatch. Source texture has size ${source.props.size.join(
-          'x',
-        )}, target texture has size ${this.props.size.join('x')}. Pass copy options to copy a region.`,
+        DEV
+          ? `Texture size mismatch. Source texture has size ${source.props.size.join(
+              'x',
+            )}, target texture has size ${this.props.size.join('x')}. Pass copy options to copy a region.`
+          : 'Texture size mismatch',
       );
     }
 
@@ -795,7 +823,9 @@ class TgpuFixedTextureViewImpl<T extends WgslTexture | WgslStorageTexture>
     }
 
     throw new Error(
-      'Direct access to texture view values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead',
+      DEV
+        ? 'Direct access to texture view values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead'
+        : 'GPU-only value',
     );
   }
 

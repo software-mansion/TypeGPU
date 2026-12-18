@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { resourceNode } from '../../tgsl/gen/resources.ts';
 import { fixedDecl } from '../../tgsl/gen/fixedDecl.ts';
 import type { AnyWgslData, BaseData } from '../../data/wgslTypes.ts';
@@ -141,20 +142,24 @@ export class TgpuBufferBindingImpl<
         normalMode: {
           get() {
             throw new IllegalBufferAccessError(
-              isInsideTgpuFn()
-                ? `Cannot access ${String(
-                    this.buffer,
-                  )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call`
-                : '.$ is inaccessible during normal JS execution. Try `.read()`',
+              DEV
+                ? isInsideTgpuFn()
+                  ? `Cannot access ${String(
+                      this.buffer,
+                    )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call`
+                  : '.$ is inaccessible during normal JS execution. Try `.read()`'
+                : 'GPU-only value',
             );
           },
           set() {
             throw new IllegalBufferAccessError(
-              isInsideTgpuFn()
-                ? `Cannot access ${String(
-                    this.buffer,
-                  )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call`
-                : '.$ is inaccessible during normal JS execution. Try `.write()`',
+              DEV
+                ? isInsideTgpuFn()
+                  ? `Cannot access ${String(
+                      this.buffer,
+                    )}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call`
+                  : '.$ is inaccessible during normal JS execution. Try `.write()`'
+                : 'GPU-only value',
             );
           },
         },
@@ -213,7 +218,9 @@ export function mutable<TData extends AnyWgslData>(
 ): TgpuMutable<TData> {
   if (!isUsableAsStorage(buffer)) {
     throw new Error(
-      `Cannot call as('mutable') on ${buffer}, as it is not allowed to be used as storage. To allow it, call .$usage('storage') when creating the buffer.`,
+      DEV
+        ? `Cannot call as('mutable') on ${buffer}, as it is not allowed to be used as storage. To allow it, call .$usage('storage') when creating the buffer.`
+        : 'Missing storage usage',
     );
   }
 
@@ -235,7 +242,9 @@ export function readonly<TData extends AnyWgslData>(
 ): TgpuReadonly<TData> {
   if (!isUsableAsStorage(buffer)) {
     throw new Error(
-      `Cannot call as('readonly') on ${buffer}, as it is not allowed to be used as storage. To allow it, call .$usage('storage') when creating the buffer.`,
+      DEV
+        ? `Cannot call as('readonly') on ${buffer}, as it is not allowed to be used as storage. To allow it, call .$usage('storage') when creating the buffer.`
+        : 'Missing storage usage',
     );
   }
 
@@ -257,7 +266,9 @@ export function uniform<TData extends AnyWgslData>(
 ): TgpuUniform<TData> {
   if (!isUsableAsUniform(buffer)) {
     throw new Error(
-      `Cannot call as('uniform') on ${buffer}, as it is not allowed to be used as a uniform. To allow it, call .$usage('uniform') when creating the buffer.`,
+      DEV
+        ? `Cannot call as('uniform') on ${buffer}, as it is not allowed to be used as a uniform. To allow it, call .$usage('uniform') when creating the buffer.`
+        : 'Missing uniform usage',
     );
   }
 

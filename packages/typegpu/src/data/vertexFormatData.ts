@@ -1,3 +1,4 @@
+import { bgra8, componentIO, rgb10a2, type VertexIO } from './vertexIO.ts';
 import { $cast, $gpuCallable, $internal, isMarkedInternal } from '../shared/symbols.ts';
 import type { Infer } from '../shared/repr.ts';
 import type { $invalidSchemaReason, $repr, $validVertexSchema } from '../shared/symbols.ts';
@@ -51,15 +52,11 @@ class TgpuVertexFormatDataImpl<T extends VertexFormat> implements TgpuVertexForm
   declare readonly [$invalidSchemaReason]: 'Vertex formats are not host-shareable, use concrete types instead';
   // ---
 
-  // Prototype properties
-  declare [$internal]: {};
+  readonly [$internal]: VertexIO;
 
-  static {
-    TgpuVertexFormatDataImpl.prototype[$internal] = {};
-  }
-
-  constructor(type: T) {
+  constructor(type: T, io: VertexIO) {
     this.type = type;
+    this[$internal] = io;
   }
 
   [$gpuCallable](ctx: ResolutionCtx, args: readonly Value[]): Value {
@@ -124,8 +121,8 @@ defineLazyWgsirNode(
 );
 
 /* @__NO_SIDE_EFFECTS__ */
-function format<T extends VertexFormat>(type: T): TgpuVertexFormatData<T> {
-  return new TgpuVertexFormatDataImpl(type);
+function format<T extends VertexFormat>(type: T, io?: VertexIO): TgpuVertexFormatData<T> {
+  return new TgpuVertexFormatDataImpl(type, io ?? componentIO(type, formatToWGSLType[type]));
 }
 
 export type uint8 = TgpuVertexFormatData<'uint8'>;
@@ -246,10 +243,10 @@ export type sint32x4 = TgpuVertexFormatData<'sint32x4'>;
 export const sint32x4: sint32x4 = format('sint32x4');
 
 export type unorm10_10_10_2 = TgpuVertexFormatData<'unorm10-10-10-2'>;
-export const unorm10_10_10_2: unorm10_10_10_2 = format('unorm10-10-10-2');
+export const unorm10_10_10_2: unorm10_10_10_2 = format('unorm10-10-10-2', rgb10a2);
 
 export type unorm8x4_bgra = TgpuVertexFormatData<'unorm8x4-bgra'>;
-export const unorm8x4_bgra: unorm8x4_bgra = format('unorm8x4-bgra');
+export const unorm8x4_bgra: unorm8x4_bgra = format('unorm8x4-bgra', bgra8);
 
 export type PackedData =
   | uint8
@@ -293,6 +290,11 @@ export type PackedData =
   | sint32x4
   | unorm10_10_10_2
   | unorm8x4_bgra;
+
+// Only importing the format schema pulls in its codecs.
+export function vertexIO(schema: PackedData): VertexIO {
+  return schema[$internal] as VertexIO;
+}
 
 export function isPackedData(value: unknown): value is PackedData {
   return packedFormats.has((value as PackedData)?.type) && isMarkedInternal(value);

@@ -1,7 +1,7 @@
 import * as wgsir from '../wgsir/index.ts';
 import type { StorageTextureFormats } from '../core/texture/textureFormats.ts';
 import { $internal, $repr } from '../shared/symbols.ts';
-import type { Default, WithDefaults } from '../shared/utilityTypes.ts';
+import type { WithDefaults } from '../shared/utilityTypes.ts';
 import { f32 } from './numeric.ts';
 import type { F32 } from './wgslTypes.ts';
 import type { BaseData, TextureSampleTypes } from './wgslTypes.ts';
@@ -286,52 +286,65 @@ export function textureDescriptorToSchema<T extends WgslTextureProps | WgslStora
   desc: T,
 ): TextureSchemaForDescriptor<T> {
   if ('multisampled' in desc) {
-    if (desc.multisampled) {
-      if (desc.dimension === '2d') {
-        return textureMultisampled2d(desc.sampleType) as TextureSchemaForDescriptor<T>;
-      }
-      throw new Error(`Multisampled textures only support '2d' dimension, got '${desc.dimension}'`);
-    }
-
-    switch (desc.dimension) {
-      case '1d':
-        return texture1d(desc.sampleType) as TextureSchemaForDescriptor<T>;
-      case '2d':
-        return texture2d(desc.sampleType) as TextureSchemaForDescriptor<T>;
-      case '2d-array':
-        return texture2dArray(desc.sampleType) as TextureSchemaForDescriptor<T>;
-      case '3d':
-        return texture3d(desc.sampleType) as TextureSchemaForDescriptor<T>;
-      case 'cube':
-        return textureCube(desc.sampleType) as TextureSchemaForDescriptor<T>;
-      case 'cube-array':
-        return textureCubeArray(desc.sampleType) as TextureSchemaForDescriptor<T>;
-      default:
-        throw new Error(
-          // @ts-expect-error
-          `Unsupported texture dimension: '${desc.dimension}'`,
-        );
-    }
+    return sampled(
+      desc.dimension,
+      desc.sampleType,
+      !!desc.multisampled,
+    ) as TextureSchemaForDescriptor<T>;
   }
   if (!('access' in desc)) {
     throw new Error('Descriptor is neither a sampled nor a storage texture');
   }
+  return storage(desc.dimension, desc.format, desc.access) as TextureSchemaForDescriptor<T>;
+}
 
-  switch (desc.dimension) {
-    case '1d':
-      return textureStorage1d(desc.format, desc.access) as TextureSchemaForDescriptor<T>;
-    case '2d':
-      return textureStorage2d(desc.format, desc.access) as TextureSchemaForDescriptor<T>;
-    case '2d-array':
-      return textureStorage2dArray(desc.format, desc.access) as TextureSchemaForDescriptor<T>;
-    case '3d':
-      return textureStorage3d(desc.format, desc.access) as TextureSchemaForDescriptor<T>;
-    default:
-      throw new Error(
-        // @ts-expect-error
-        `Unsupported storage texture dimension: '${desc.dimension}'`,
-      );
+const sampledTypes = {
+  '1d': 'texture_1d',
+  '2d': 'texture_2d',
+  '2d-array': 'texture_2d_array',
+  '3d': 'texture_3d',
+  cube: 'texture_cube',
+  'cube-array': 'texture_cube_array',
+} satisfies Record<GPUTextureViewDimension, SampledTextureLiteral>;
+
+const storageTypes = {
+  '1d': 'texture_storage_1d',
+  '2d': 'texture_storage_2d',
+  '2d-array': 'texture_storage_2d_array',
+  '3d': 'texture_storage_3d',
+} satisfies Record<StorageTextureDimension, StorageTextureLiteral>;
+
+function sampled(
+  dimension: GPUTextureViewDimension,
+  sample?: TextureSampleTypes,
+  multisampled = false,
+) {
+  if (multisampled && dimension !== '2d') {
+    throw new Error(`Multisampled textures only support '2d' dimension, got '${dimension}'`);
   }
+  if (typeof dimension !== 'string' || !Object.hasOwn(sampledTypes, dimension)) {
+    throw new Error(`Unsupported texture dimension: '${dimension}'`);
+  }
+  const type = multisampled ? 'texture_multisampled_2d' : sampledTypes[dimension];
+  const sampleType = sample || f32;
+  return getOrCreate(`${type}<${sampleType.type}>`, () =>
+    createTexture(type, { dimension, sampleType, multisampled }),
+  );
+}
+
+function storage(
+  dimension: StorageTextureDimension,
+  format: StorageTextureFormats,
+  mode?: GPUStorageTextureAccess,
+) {
+  if (typeof dimension !== 'string' || !Object.hasOwn(storageTypes, dimension)) {
+    throw new Error(`Unsupported storage texture dimension: '${dimension}'`);
+  }
+  const type = storageTypes[dimension];
+  const access = mode || 'write-only';
+  return getOrCreate(`${type}<${format}, ${accessModeMap[access]}>`, () =>
+    createStorageTexture(type, { dimension, format, access }),
+  );
 }
 
 function createTexture<TProps extends WgslTextureProps>(
@@ -434,15 +447,7 @@ export interface texture1d<T extends TextureSampleTypes = TextureSampleTypes> {
 export function texture1d<T extends TextureSampleTypes>(sampleType: T): WgslTexture1d<T>;
 export function texture1d(): WgslTexture1d<F32>;
 export function texture1d<T extends TextureSampleTypes>(sampleType?: T) {
-  const actualSampleType = (sampleType || f32) as Default<T, F32>;
-  const key = `texture_1d<${actualSampleType.type}>`;
-  return getOrCreate(key, () =>
-    createTexture('texture_1d', {
-      dimension: '1d',
-      sampleType: actualSampleType,
-      multisampled: false,
-    }),
-  );
+  return sampled('1d', sampleType);
 }
 
 export interface texture2d<T extends TextureSampleTypes = TextureSampleTypes> {
@@ -453,15 +458,7 @@ export interface texture2d<T extends TextureSampleTypes = TextureSampleTypes> {
 export function texture2d<T extends TextureSampleTypes>(sampleType: T): WgslTexture2d<T>;
 export function texture2d(): WgslTexture2d<F32>;
 export function texture2d<T extends TextureSampleTypes>(sampleType?: T) {
-  const actualSampleType = (sampleType || f32) as Default<T, F32>;
-  const key = `texture_2d<${actualSampleType.type}>`;
-  return getOrCreate(key, () =>
-    createTexture('texture_2d', {
-      dimension: '2d',
-      sampleType: actualSampleType,
-      multisampled: false,
-    }),
-  );
+  return sampled('2d', sampleType);
 }
 
 export interface textureMultisampled2d<T extends TextureSampleTypes = TextureSampleTypes> {
@@ -474,15 +471,7 @@ export function textureMultisampled2d<T extends TextureSampleTypes>(
 ): WgslTextureMultisampled2d<T>;
 export function textureMultisampled2d(): WgslTextureMultisampled2d<F32>;
 export function textureMultisampled2d<T extends TextureSampleTypes>(sampleType?: T) {
-  const actualSampleType = (sampleType || f32) as Default<T, F32>;
-  const key = `texture_multisampled_2d<${actualSampleType.type}>`;
-  return getOrCreate(key, () =>
-    createTexture('texture_multisampled_2d', {
-      dimension: '2d',
-      sampleType: actualSampleType,
-      multisampled: true,
-    }),
-  );
+  return sampled('2d', sampleType, true);
 }
 
 export interface texture2dArray<T extends TextureSampleTypes = TextureSampleTypes> {
@@ -493,15 +482,7 @@ export interface texture2dArray<T extends TextureSampleTypes = TextureSampleType
 export function texture2dArray<T extends TextureSampleTypes>(sampleType: T): WgslTexture2dArray<T>;
 export function texture2dArray(): WgslTexture2dArray<F32>;
 export function texture2dArray<T extends TextureSampleTypes>(sampleType?: T) {
-  const actualSampleType = (sampleType || f32) as Default<T, F32>;
-  const key = `texture_2d_array<${actualSampleType.type}>`;
-  return getOrCreate(key, () =>
-    createTexture('texture_2d_array', {
-      dimension: '2d-array',
-      sampleType: actualSampleType,
-      multisampled: false,
-    }),
-  );
+  return sampled('2d-array', sampleType);
 }
 
 export interface textureCube<T extends TextureSampleTypes = TextureSampleTypes> {
@@ -512,15 +493,7 @@ export interface textureCube<T extends TextureSampleTypes = TextureSampleTypes> 
 export function textureCube<T extends TextureSampleTypes>(sampleType: T): WgslTextureCube<T>;
 export function textureCube(): WgslTextureCube<F32>;
 export function textureCube<T extends TextureSampleTypes>(sampleType?: T) {
-  const actualSampleType = (sampleType || f32) as Default<T, F32>;
-  const key = `texture_cube<${actualSampleType.type}>`;
-  return getOrCreate(key, () =>
-    createTexture('texture_cube', {
-      dimension: 'cube',
-      sampleType: actualSampleType,
-      multisampled: false,
-    }),
-  );
+  return sampled('cube', sampleType);
 }
 
 export interface textureCubeArray<T extends TextureSampleTypes = TextureSampleTypes> {
@@ -533,15 +506,7 @@ export function textureCubeArray<T extends TextureSampleTypes>(
 ): WgslTextureCubeArray<T>;
 export function textureCubeArray(): WgslTextureCubeArray<F32>;
 export function textureCubeArray<T extends TextureSampleTypes>(sampleType?: T) {
-  const actualSampleType = (sampleType || f32) as Default<T, F32>;
-  const key = `texture_cube_array<${actualSampleType.type}>`;
-  return getOrCreate(key, () =>
-    createTexture('texture_cube_array', {
-      dimension: 'cube-array',
-      sampleType: actualSampleType,
-      multisampled: false,
-    }),
-  );
+  return sampled('cube-array', sampleType);
 }
 
 export interface texture3d<T extends TextureSampleTypes = TextureSampleTypes> {
@@ -552,15 +517,7 @@ export interface texture3d<T extends TextureSampleTypes = TextureSampleTypes> {
 export function texture3d<T extends TextureSampleTypes>(sampleType: T): WgslTexture3d<T>;
 export function texture3d(): WgslTexture3d<F32>;
 export function texture3d<T extends TextureSampleTypes>(sampleType?: T) {
-  const actualSampleType = (sampleType || f32) as Default<T, F32>;
-  const key = `texture_3d<${actualSampleType.type}>`;
-  return getOrCreate(key, () =>
-    createTexture('texture_3d', {
-      dimension: '3d',
-      sampleType: actualSampleType,
-      multisampled: false,
-    }),
-  );
+  return sampled('3d', sampleType);
 }
 
 export interface textureStorage1d<
@@ -582,15 +539,7 @@ export function textureStorage1d<
   TFormat extends StorageTextureFormats,
   TAccess extends GPUStorageTextureAccess,
 >(format: TFormat, access?: TAccess) {
-  const actualAccess = (access || 'write-only') as Default<TAccess, 'write-only'>;
-  const key = `texture_storage_1d<${format}, ${accessModeMap[actualAccess]}>`;
-  return getOrCreate(key, () =>
-    createStorageTexture('texture_storage_1d', {
-      dimension: '1d',
-      format,
-      access: actualAccess,
-    }),
-  );
+  return storage('1d', format, access);
 }
 
 export interface textureStorage2d<
@@ -612,15 +561,7 @@ export function textureStorage2d<
   TFormat extends StorageTextureFormats,
   TAccess extends GPUStorageTextureAccess,
 >(format: TFormat, access?: TAccess) {
-  const actualAccess = (access || 'write-only') as Default<TAccess, 'write-only'>;
-  const key = `texture_storage_2d<${format}, ${accessModeMap[actualAccess]}>`;
-  return getOrCreate(key, () =>
-    createStorageTexture('texture_storage_2d', {
-      dimension: '2d',
-      format,
-      access: actualAccess,
-    }),
-  );
+  return storage('2d', format, access);
 }
 
 export interface textureStorage2dArray<
@@ -642,15 +583,7 @@ export function textureStorage2dArray<
   TFormat extends StorageTextureFormats,
   TAccess extends GPUStorageTextureAccess,
 >(format: TFormat, access?: TAccess) {
-  const actualAccess = (access || 'write-only') as Default<TAccess, 'write-only'>;
-  const key = `texture_storage_2d_array<${format}, ${accessModeMap[actualAccess]}>`;
-  return getOrCreate(key, () =>
-    createStorageTexture('texture_storage_2d_array', {
-      dimension: '2d-array',
-      format,
-      access: actualAccess,
-    }),
-  );
+  return storage('2d-array', format, access);
 }
 
 export interface textureStorage3d<
@@ -672,15 +605,7 @@ export function textureStorage3d<
   TFormat extends StorageTextureFormats,
   TAccess extends GPUStorageTextureAccess,
 >(format: TFormat, access?: TAccess) {
-  const actualAccess = (access || 'write-only') as Default<TAccess, 'write-only'>;
-  const key = `texture_storage_3d<${format}, ${accessModeMap[actualAccess]}>`;
-  return getOrCreate(key, () =>
-    createStorageTexture('texture_storage_3d', {
-      dimension: '3d',
-      format,
-      access: actualAccess,
-    }),
-  );
+  return storage('3d', format, access);
 }
 
 export interface textureDepth2d {

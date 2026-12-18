@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { getEffectiveSampleTypes, getTextureFormatInfo } from './textureFormats.ts';
 import { type ImageWrite, sameSize, type TextureChannel } from './textureWrite.ts';
 
@@ -171,12 +172,16 @@ export function generateTextureMipmaps(
 
   if (!filterable && !sampleTypes.includes('unfilterable-float')) {
     throw new Error(
-      `Cannot generate mipmaps for format '${format}': only float formats are supported.`,
+      DEV
+        ? `Cannot generate mipmaps for format '${format}': only float formats are supported.`
+        : 'Unsupported mipmap format',
     );
   }
   if (!getTextureFormatInfo(format).canRenderAttachment) {
     throw new Error(
-      `Cannot generate mipmaps for format '${format}': format does not support render attachments.`,
+      DEV
+        ? `Cannot generate mipmaps for format '${format}': format does not support render attachments.`
+        : 'Unsupported mipmap format',
     );
   }
 

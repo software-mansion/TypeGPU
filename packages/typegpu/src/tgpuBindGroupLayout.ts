@@ -1,3 +1,4 @@
+import { DEV } from './shared/env.ts';
 import { visibilityOf } from './core/resolve/bindingVisibility.ts';
 import { type TgpuBuffer, type UniformFlag } from './core/buffer/buffer.ts';
 import { isBuffer, isUsableAsStorage, isUsableAsUniform } from './types.ts';
@@ -540,9 +541,11 @@ export class TgpuBindGroupImpl<
 
           if (value === undefined) {
             throw new Error(
-              `'${key}' is a resource required to populate bind group layout '${
-                getName(this.layout) ?? '<unnamed>'
-              }'.`,
+              DEV
+                ? `'${key}' is a resource required to populate bind group layout '${
+                    getName(this.layout) ?? '<unnamed>'
+                  }'.`
+                : 'Missing binding',
             );
           }
 
@@ -671,7 +674,11 @@ export class TgpuBindGroupImpl<
             };
           }
 
-          throw new Error(`Malformed bind group entry: ${safeStringify(value)}`);
+          throw new Error(
+            DEV
+              ? `Malformed bind group entry: ${safeStringify(value)}`
+              : 'Malformed bind group entry',
+          );
         })
         .filter((v): v is Exclude<typeof v, null> => v !== null),
     });

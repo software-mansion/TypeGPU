@@ -213,7 +213,9 @@ function applyComputePipelineState(
 export function requireIndexBuffer(indexBuffer: IndexBufferEntry | undefined): void {
   if (!indexBuffer) {
     throw new Error(
-      'No index buffer is set. Call pipeline.withIndexBuffer or pass.setIndexBuffer before drawing indexed geometry.',
+      DEV
+        ? 'No index buffer is set. Call pipeline.withIndexBuffer or pass.setIndexBuffer before drawing indexed geometry.'
+        : 'No index buffer is set',
     );
   }
 }

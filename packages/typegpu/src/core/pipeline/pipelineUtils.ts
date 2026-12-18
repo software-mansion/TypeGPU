@@ -71,12 +71,18 @@ function validateIndirectBufferSize(
 ): void {
   if (offset + requiredBytes > bufferSize) {
     throw new Error(
-      `Buffer too small for ${operation}. Required: ${requiredBytes} bytes at offset ${offset}, but buffer is only ${bufferSize} bytes.`,
+      DEV
+        ? `Buffer too small for ${operation}. Required: ${requiredBytes} bytes at offset ${offset}, but buffer is only ${bufferSize} bytes.`
+        : 'Indirect buffer too small',
     );
   }
 
   if (offset % 4 !== 0) {
-    throw new Error(`Indirect buffer offset must be a multiple of 4. Got: ${offset}`);
+    throw new Error(
+      DEV
+        ? `Indirect buffer offset must be a multiple of 4. Got: ${offset}`
+        : 'Unaligned indirect offset',
+    );
   }
 }
 
@@ -92,21 +98,21 @@ export function resolveIndirectOffset(
     return offset;
   }
 
-  const offsetInfo = start
-    ? typeof start === 'number'
-      ? { offset: start, contiguous: requiredSize }
-      : start
-    : { offset: 0, contiguous: getLongestContiguousPrefix(indirectBuffer.dataType) };
-
-  const { offset, contiguous } = offsetInfo;
-
+  const offset = start ? (typeof start === 'number' ? start : start.offset) : 0;
   validateIndirectBufferSize(sizeOf(indirectBuffer.dataType), offset, requiredSize, operation);
 
-  if (DEV && contiguous < requiredSize) {
-    logger.warn(
-      'suspicious',
-      `${operation}: Starting at offset ${offset}, only ${contiguous} contiguous bytes are available before padding. '${operation}' requires ${requiredSize} bytes (${IndirectOperationToRequiredData[operation]}). Reading across padding may result in undefined behavior.`,
-    );
+  if (DEV) {
+    const contiguous = start
+      ? typeof start === 'number'
+        ? requiredSize
+        : start.contiguous
+      : getLongestContiguousPrefix(indirectBuffer.dataType);
+    if (contiguous < requiredSize) {
+      logger.warn(
+        'suspicious',
+        `${operation}: Starting at offset ${offset}, only ${contiguous} contiguous bytes are available before padding. '${operation}' requires ${requiredSize} bytes (${IndirectOperationToRequiredData[operation]}). Reading across padding may result in undefined behavior.`,
+      );
+    }
   }
 
   return offset;

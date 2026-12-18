@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { resourceNode } from '../../tgsl/gen/resources.ts';
 import { globalVarKind } from '../../wgsir/index.ts';
 import { immediateUseProbe } from '../resolve/effects.ts';
@@ -112,9 +113,11 @@ export function validateImmediateUsage(
 ): number {
   if (!root.enabledWgslLanguageFeatures.has('immediate_address_space')) {
     throw new Error(
-      `Immediate variable '${
-        getName(immediate) ?? '<unnamed>'
-      }' cannot be used, because the 'immediate_address_space' WGSL language extension is not supported in this environment. Check support with root.enabledWgslLanguageFeatures and fall back to a uniform buffer (e.g. via tgpu.accessor) when unavailable.`,
+      DEV
+        ? `Immediate variable '${
+            getName(immediate) ?? '<unnamed>'
+          }' cannot be used, because the 'immediate_address_space' WGSL language extension is not supported in this environment. Check support with root.enabledWgslLanguageFeatures and fall back to a uniform buffer (e.g. via tgpu.accessor) when unavailable.`
+        : 'Missing immediate_address_space',
     );
   }
 
