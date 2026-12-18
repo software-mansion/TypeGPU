@@ -290,7 +290,7 @@ const LCG32: StatefulGenerator = (() => {
 
   return {
     seed: tgpu.fn([d.f32])((value) => {
-      seed.$ = hash(std.bitcastF32toU32(value));
+      seed.$ = hash(std.bitcast(d.f32, d.u32)(value));
     }),
 
     sample: randomGeneratorShell(() => {

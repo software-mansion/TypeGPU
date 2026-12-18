@@ -7,11 +7,6 @@ export interface StorageFlag {
 }
 
 /**
- * @deprecated Use StorageFlag instead.
- */
-export type Storage = StorageFlag;
-
-/**
  * @category Errors
  */
 export class NotStorageError extends Error {

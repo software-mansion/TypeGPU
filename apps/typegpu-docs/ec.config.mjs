@@ -10,8 +10,11 @@ export default {
     ecTwoSlash({
       twoslashOptions: {
         cache: twoslashEnvCache,
-        strict: true,
-        compilerOptions: { moduleResolution: ts.ModuleResolutionKind.Bundler },
+        compilerOptions: {
+          moduleResolution: ts.ModuleResolutionKind.Bundler,
+          strict: true,
+          exactOptionalPropertyTypes: true,
+        },
         extraFiles: {
           'global.d.ts': `
             /// <reference lib="dom" />

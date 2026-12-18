@@ -37,17 +37,12 @@ describe('bind group layouts', () => {
         {
           gl_Position = vec4(0, 0, 0, 1);
           vary_uv = vec2(0.5);
+          gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
           return;
         }
       }
 
       uniform sampler2D uTexture;
-
-      uniform bool uTexture_flipY;
-
-      vec2 flipYConditionally(vec2 coords, bool flip) {
-        return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
-      }
 
       struct Params {
         vec4 tint;
@@ -57,12 +52,6 @@ describe('bind group layouts', () => {
     `);
     expect(tgpu.resolve([pipeline], options.fragment)).toMatchInlineSnapshot(`
       "uniform sampler2D uTexture;
-
-      uniform bool uTexture_flipY;
-
-      vec2 flipYConditionally(vec2 coords, bool flip) {
-        return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
-      }
 
       struct Params {
         vec4 tint;
@@ -80,7 +69,7 @@ describe('bind group layouts', () => {
 
       void main() {
         FragmentIn _arg_0 = FragmentIn(vary_uv);
-        vec4 color = texture(uTexture, flipYConditionally(_arg_0.uv, uTexture_flipY));
+        vec4 color = texture(uTexture, _arg_0.uv);
         _fragColor = (color * params.tint);
       }"
     `);
@@ -155,26 +144,15 @@ describe('fixed resources', () => {
         {
           gl_Position = vec4(0, 0, 0, 1);
           vary_uv = vec2(0.5);
+          gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
           return;
         }
       }
 
-      uniform sampler2D view;
-
-      uniform bool view_flipY;
-
-      vec2 flipYConditionally(vec2 coords, bool flip) {
-        return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
-      }"
+      uniform sampler2D view;"
     `);
     expect(tgpu.resolve([pipeline], options.fragment)).toMatchInlineSnapshot(`
       "uniform sampler2D view;
-
-      uniform bool view_flipY;
-
-      vec2 flipYConditionally(vec2 coords, bool flip) {
-        return mix(coords, vec2(coords.x, (1.0 - coords.y)), bvec2(flip));
-      }
 
       layout(location=0) out vec4 _fragColor;
 
@@ -186,7 +164,7 @@ describe('fixed resources', () => {
 
       void main() {
         FragmentIn _arg_0 = FragmentIn(vary_uv);
-        _fragColor = texture(view, flipYConditionally(_arg_0.uv, view_flipY));
+        _fragColor = texture(view, _arg_0.uv);
       }"
     `);
   });

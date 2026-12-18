@@ -116,7 +116,7 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
     `);
   });
 
-  it('names uniforms, texture uniforms and their flip uniforms', () => {
+  it('names uniforms and texture uniforms', () => {
     const layout = tgpu.bindGroupLayout({
       tint: { uniform: d.vec4f },
       albedo: { texture: d.texture2d() },
@@ -133,26 +133,9 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
 
     const { declarations } = tgpu.resolveWithContext([shade], glOptions());
 
-    expect(declarations.map((decl) => decl.name)).toEqual([
-      'albedo',
-      'albedo_flipY',
-      'flipYConditionally',
-      'tint',
-      'shade',
-    ]);
-    expect(declarations.slice(0, 2)).toMatchInlineSnapshot(`
-      [
-        {
-          "code": "uniform sampler2D albedo;",
-          "name": "albedo",
-        },
-        {
-          "code": "uniform bool albedo_flipY;",
-          "name": "albedo_flipY",
-        },
-      ]
-    `);
-    expect(declarations[3]).toStrictEqual({ name: 'tint', code: 'uniform vec4 tint;' });
+    expect(declarations.map((decl) => decl.name)).toEqual(['albedo', 'tint', 'shade']);
+    expect(declarations[0]).toStrictEqual({ name: 'albedo', code: 'uniform sampler2D albedo;' });
+    expect(declarations[1]).toStrictEqual({ name: 'tint', code: 'uniform vec4 tint;' });
   });
 
   it('names entry point inputs and outputs', () => {
@@ -194,6 +177,7 @@ describe('GlslGenerator - resolveWithContext declarations', () => {
         {
           gl_Position = vec4(position, 0.0, 1.0);
           vary_uv = position;
+          gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
           return;
         }
       }",

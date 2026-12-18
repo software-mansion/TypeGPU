@@ -534,7 +534,7 @@ export class WgslGenerator implements ShaderGenerator {
         return this.ctx.withResetIndentLevel(() => {
           const snippet = this.ctx.resolve(shellless);
           return snip(
-            stitch`${snippet.value}(${converted})`,
+            this.emitCall(snippet.value, [], converted),
             snippet.dataType,
             /* origin */ 'runtime',
           );
@@ -1276,6 +1276,9 @@ The generated shader will evaluate them in declaration order.`,
       return snip(`${value}u`, schema, /* origin */ 'constant', false);
     }
     if (schema.type === 'i32') {
+      if (value === -(2 ** 31)) {
+        return snip(`i32(${value})`, schema, /* origin */ 'constant', false);
+      }
       return snip(`${value}i`, schema, /* origin */ 'constant', false);
     }
 
