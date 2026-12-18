@@ -729,3 +729,59 @@ Hurdles of this step:
 - My list of `main` commits that change generation missed four (the geometry package's new tests, two example changes, one noise change). The agent found them from failing snapshots.
 - The geometry package's new test project came without the IR validator. "Every module is validated" held only for the projects that existed when it was set up. A new project has to opt in, and nothing fails when it does not.
 - The timing tool favours whichever build is listed first by about 6%. A single order read as a 6 to 13% slowdown of the merge. Both orders give about +2%, inside the noise. Measured on a busy machine, so the size of the bias is not settled. Every earlier paired number in this journal listed the string generator first. If the bias is real, those comparisons understate the IR's gain. They do not overstate it.
+
+## Smaller, and the bundle that says how far that is from enough
+
+The user asked for a branch, `ir-v2-small`, where the resolve bundle shrinks below `main` by improving how generation works. Five tasks took one part of the system each, with byte-identical output as the rule (`reports/small-brief-*.md`, `reports/small-*.md`).
+
+| Task | What changed | Resolve, Rolldown, brotli |
+| --- | --- | ---: |
+| Raw | Function shells supply their WGSL reader. Free tokens are bound directly. Templates and entry points no longer parse signatures. | −488 |
+| Typing | Callable schemas check shapes without the constructor rules. The scalar conversion ranks are one matrix. | −841 |
+| Print | A standalone resolve flattens into a state without layers. The kind table is twelve strings. | −408 |
+| Walk | A feature carries its own generation (`tgpu.unroll`, `std.range`, `d.ref` calls, `tgpu.const`), reached through four hook symbols. Entry IO moved to `entry.ts`, passed in by the entry shells. | −2,473 |
+| Graph | What a bundle imports at all: type guards without classes, one export per vector operation, matrix math by operand schema, the log generator made by the root, pure annotations. | −6,814 |
+
+| Resolve entry | `main` `70edd1efe` | `ir-v2` | `ir-v2-small` `749a13e1a` |
+| --- | ---: | ---: | ---: |
+| Rolldown, minified | 176,221 | 214,692 | 163,620 |
+| Rolldown, brotli | 43,333 | 60,213 | 48,540 |
+| esbuild, brotli | 73,957 | 91,171 | 89,560 |
+
+Checks on `749a13e1a`: all five `pnpm test` commands pass (5,406 tests, and 4,483 against the built packages). The seeded corpus capture is byte-identical to `ir-v2`'s. Resolve time is within noise of `ir-v2`, 36 to 50% under `main` on the two workloads, measured in both orders on a busy machine.
+
+**The tree-shake suite** (`apps/treeshake-test`, 358 single-import bundles, Rolldown through tsdown) against `main`: 310 smaller, 19 equal, 29 larger. The sum of all cases fell from 12.55 MB to 6.20 MB and the median case from 33.8 kB to 11.8 kB. The 29 that grew are the ones that generate code:
+
+| Case | `main` | `ir-v2-small` | Δ |
+| --- | ---: | ---: | ---: |
+| `tgpu.init` | 273,483 | 301,868 | +28,385 |
+| `tgpu.unroll` | 2,482 | 26,242 | +23,760 |
+| `tgpu.computeFn`, `vertexFn`, `fragmentFn` | about 48,600 | about 66,000 | +17,350 |
+| `std.typeOf` | 23,993 | 34,644 | +10,651 |
+| `tgpu.fn` | 49,433 | 55,231 | +5,798 |
+
+### The resolve entry was the wrong yardstick
+
+It resolves one function with no resource. Most of what the graph task saved there is resource code that the bundle stopped importing. An app imports it again. I added a typical app to the bench (`appsize.mjs`: a root, a render and a compute pipeline, a uniform, a mutable array, a texture with a sampler, three `'use gpu'` entry functions, bundled and not run):
+
+| Typical app, Rolldown | `main` | `ir-v2-small` | Δ |
+| --- | ---: | ---: | ---: |
+| Minified | 277,201 | 306,010 | +28,809 |
+| Brotli | 66,688 | 81,938 | +15,250 |
+| Brotli with every message string cut out | 58,797 | 73,841 | +15,044 |
+
+Per module, 114 kB arrived and 85 kB left. By job, minified: the walk +4 kB, the type rules and typed calls +8 kB, the printer, flattening, the IR's own tables and resource numbering +11 kB, the raw WGSL front end +8.5 kB.
+
+Three things I checked before believing it:
+
+- **It is not dead code.** The suite under V8 coverage executes 92% of the statements of `wgsir`, `tgsl`, `core/resolve`, `core/function`, `std` and `data`. What it never runs is CPU implementations of rarely used std functions and vertex format readers. In the generation code the leftovers are a handful of functions in `data/snippet.ts`, `data/ptr.ts` and `data/ref.ts`.
+- **It is not two type systems.** I expected schema and type node round trips. Shell-less specializations, std signatures and conversions all work on type nodes already. `schemasEqual` is in the bundle for buffers and bound functions, which is its job.
+- **It is not messages.** Both branches carry about 8 kB brotli of message text in the app bundle. The difference with all of it removed is the same 15 kB.
+
+Two tools misled me on the way. Per-module bytes come from the unminified bundle, where Rolldown keeps unused pure constants that the minifier later drops, so `std/packing.js` looked 2.2 kB larger here than on `main` and the matrix classes looked present. Both are gone in the minified bundle on both branches. Per-module numbers of modules full of pure constants (`std/*`, `data/vector*`) are too high, and after scaling to the total everything else is slightly too low.
+
+### What this means
+
+The user's expectation is that an IR lets TypeGPU ship less code than a generator that writes strings. On this branch it ships more, in every bundle that generates a shader. The walk did not get smaller by handing text to a printer, because the walk's work was never text: it is types, conversions, origins and JavaScript semantics, and `main` writes its text with template strings that cost almost nothing. So the printer, the flattening pass and the node tables are an addition of about 20 kB minified, of which `main`'s context gives back 8.
+
+The rest of the difference is behaviour this branch has and `main` does not: evaluation order, abstract numbers and literal range checks, places and references, scope tracking in raw WGSL, minimal parentheses with the template-list rule, reserved identifiers from raw text. Each was asked for by a review and each has tests. How many bytes each one costs was never measured. Two tasks are measuring that now, one behaviour at a time, by removing it and bundling the app (`reports/cost-brief-*.md`). The table is what the user needs to decide which of them stay in every bundle, which become optional, and which go.
