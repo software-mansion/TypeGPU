@@ -3,7 +3,7 @@ import type * as tinyest from 'tinyest';
 import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
-import { addMember, isOpenStruct } from '../../wgsir/typeNodes.ts';
+import type { AutoStruct } from '../../data/autoStruct.ts';
 import { WgslTypeError } from '../../errors.ts';
 import { add, div, mul, neg, sub } from '../../std/operators.ts';
 import { powOperator } from '../../std/numeric.ts';
@@ -644,18 +644,22 @@ function objectPropertyKey(g: Generator, property: tinyest.ObjectProperty): stri
 }
 
 /**
- * An object literal is a struct of the expected type (an open struct gets a member for every key
- * it doesn't have yet). Members are evaluated in member order (decision 11): when the source
- * order differs and an argument may have side effects, the arguments are hoisted into `let`s in
- * source order first.
+ * An object literal is a struct of the expected type, or the output struct of an entry function
+ * without a shell (`auto`), which gets a member for every key it doesn't have yet. Members are
+ * evaluated in member order (decision 11): when the source order differs and an argument may have
+ * side effects, the arguments are hoisted into `let`s in source order first.
  */
-export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Value {
+export function objectLiteral(
+  g: Generator,
+  node: tinyest.ObjectExpression,
+  auto?: AutoStruct,
+): ir.ExprNode {
   const ctx = g.ctx;
   const properties: readonly tinyest.ObjectProperty[] = Array.isArray(node[1])
     ? node[1]
     : Object.entries(node[1]).map(([key, value]) => [key, value, false] as const);
 
-  const expected = ctx.expectedType;
+  const expected = auto ? auto.node : ctx.expectedType;
   const struct = expected !== undefined ? typing.structOf(expected) : undefined;
   if (!struct) {
     throw new WgslTypeError(
@@ -675,42 +679,47 @@ export function objectLiteral(g: Generator, node: tinyest.ObjectExpression): Val
     }
     seen.set(key, property);
 
-    let memberType = typing.memberType(struct, key);
-    if (memberType === undefined && isOpenStruct(struct)) {
-      const value = g.after(entries, () => g.expression(property[1]));
-      if (isUntyped(value)) {
+    const accessed = auto?.accessProp(key);
+    const memberType = auto ? accessed?.type : typing.memberType(struct, key);
+    if (memberType !== undefined) {
+      entries.set(
+        accessed?.prop ?? key,
+        g.after(entries, () => g.typedExpression(property[1], memberType)),
+      );
+      continue;
+    }
+    // Every property is evaluated, even one the struct doesn't have
+    const value = g.after(entries, () => {
+      const generated = g.expression(property[1]);
+      if (auto && isUntyped(generated)) {
         throw new WgslTypeError(
           `Value '${stringifyNode(property[1])}' of property '${key}' in object literal is of unknown type.`,
         );
       }
-      const valueNode = ctx.toNode(value);
-      memberType = typing.concretize(typing.derefType(argumentType(ctx, valueNode)));
-      addMember(struct, [key, memberType, []]);
-      entries.set(key, convertNode(ctx, valueNode, memberType));
-      continue;
-    }
-    if (memberType === undefined) {
-      // Every property is evaluated, even one the struct doesn't have
-      const value = g.after(entries, () => g.expression(property[1]));
-      if (DEV && !isBox(value) && g.mayHaveSideEffects(value)) {
-        logger.warn(
-          'suspicious',
-          `Object property '${stringifyObjectProperty(property)}' in '${stringifyNode(node)}' does not exist on type '${diagnosticType(struct)}'.\nThe generated shader will omit it, so its runtime side effects will not occur.`,
+      return auto ? ctx.toNode(generated) : generated;
+    });
+    if (auto) {
+      // A varying, whose type is that of the value
+      const type = typing.concretize(argumentType(ctx, value as ir.ExprNode));
+      if (type === ir.unknownType) {
+        throw new WgslTypeError(
+          `Value '${stringifyNode(property[1])}' of property '${key}' in object literal is of unknown type.`,
         );
       }
-      continue;
+      entries.set(auto.provideProp(key, type).prop, convertNode(ctx, value as ir.ExprNode, type));
+    } else if (DEV && !isBox(value) && g.mayHaveSideEffects(value)) {
+      logger.warn(
+        'suspicious',
+        `Object property '${stringifyObjectProperty(property)}' in '${stringifyNode(node)}' does not exist on type '${diagnosticType(struct)}'.\nThe generated shader will omit it, so its runtime side effects will not occur.`,
+      );
     }
-    entries.set(
-      key,
-      g.after(entries, () => g.typedExpression(property[1], memberType)),
-    );
   }
 
-  const memberNames = struct[2].map((m) => m[0]);
+  const memberNames = (auto ? auto.complete() : struct)[2].map((m) => m[0]);
   for (const name of memberNames) {
     if (!entries.has(name)) {
       throw new WgslTypeError(
-        `Missing property ${name} in object literal for struct ${diagnosticType(struct)}`,
+        `Missing property ${name} in object literal for ${auto ? String(auto) : `struct ${diagnosticType(struct)}`}`,
       );
     }
   }
