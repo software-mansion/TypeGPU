@@ -34,7 +34,13 @@ export type ErrorSourcePreference =
  * Controls how source locations are included in resolution error messages.
  * Defaults to `'filepath-and-location'`.
  * Not relevant when `unstable_sourceMaps` is not enabled in `unplugin-typegpu`.
+ *
+ * @returns The previous preference, useful for restoring it later.
  */
-export function setGlobalErrorSourcePreference(preference: ErrorSourcePreference): void {
+export function setGlobalErrorSourcePreference(
+  preference: ErrorSourcePreference,
+): ErrorSourcePreference {
+  const previous = ERROR_SOURCE_PREFERENCE;
   ERROR_SOURCE_PREFERENCE = preference;
+  return previous;
 }
