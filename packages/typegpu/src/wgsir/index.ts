@@ -993,12 +993,12 @@ export function kindOf(node: IRNode): number {
 }
 
 export function isType(node: IRNode): node is TypeNode {
-  const kind = typeof node === 'number' ? node : node[0];
+  const kind = kindOf(node);
   return kind >= TAG_TYPE && kind < TAG_ATTRIBUTE;
 }
 
 export function isAttribute(node: IRNode): node is AttributeNode {
-  const kind = typeof node === 'number' ? node : node[0];
+  const kind = kindOf(node);
   return kind >= TAG_ATTRIBUTE && kind < TAG_EXPR;
 }
 
@@ -1009,7 +1009,7 @@ export function isExpr(node: IRNode): node is ExprNode {
 
 /** Whether the node is valid in statement position, local declarations included. */
 export function isStmt(node: IRNode): node is StmtNode {
-  const kind = typeof node === 'number' ? node : node[0];
+  const kind = kindOf(node);
   return kind >= letKind && kind <= rawStmtKind;
 }
 
@@ -1027,12 +1027,12 @@ export function isLocalDecl(node: IRNode): node is LocalDecl {
 
 export function isDecl(node: IRNode): node is DeclNode {
   return (
-    typeof node === 'object' &&
-    ((node[0] >= paramKind && node[0] <= constKind) || (node[0] >= fnKind && node[0] <= aliasKind))
+    isValueDecl(node) || (typeof node === 'object' && node[0] >= fnKind && node[0] <= aliasKind)
   );
 }
 
-export function isRoot(node: IRNode): node is RootNode {
+// A const_assert can also be a statement. Only these declarations are always module-scoped.
+export function isModuleDecl(node: IRNode): node is Exclude<RootNode, ConstAssertNode> {
   if (typeof node !== 'object') {
     return false;
   }
@@ -1040,9 +1040,12 @@ export function isRoot(node: IRNode): node is RootNode {
   return (
     (kind >= overrideKind && kind <= globalConstKind) ||
     (kind >= fnKind && kind <= aliasKind) ||
-    kind === structKind ||
-    kind === constAssertKind
+    kind === structKind
   );
+}
+
+export function isRoot(node: IRNode): node is RootNode {
+  return isModuleDecl(node) || (typeof node === 'object' && node[0] === constAssertKind);
 }
 
 export function isStageAttribute(node: IRNode): node is StageAttributeNode {

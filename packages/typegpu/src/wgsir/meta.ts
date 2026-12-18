@@ -1533,16 +1533,6 @@ function checkDeclaration(decl: readonly unknown[], path: string): void {
   }
 }
 
-const moduleScopeKinds = new Set<number>([
-  ir.fnKind,
-  ir.rawDeclKind,
-  ir.aliasKind,
-  ir.structKind,
-  ir.overrideKind,
-  ir.globalVarKind,
-  ir.globalConstKind,
-]);
-
 /**
  * Checks a finished module, for tests and DEV:
  * - structure: everything `assertValidNode` checks, for every root and directive and everything
@@ -1604,7 +1594,7 @@ export function assertValidModule(module: Module, languageKey = 'wgsl'): void {
       unbound.add(node);
     } else if (kind === ir.intrinsicTypeKind) {
       intrinsics.add(node[1]);
-    } else if (moduleScopeKinds.has(kind)) {
+    } else if (ir.isModuleDecl(node as IRNode)) {
       declarations.push(node);
     }
   });
