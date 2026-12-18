@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { WgslTypeError } from '../../errors.ts';
 import { typeName } from '../../tgsl/gen/typeName.ts';
 import { abstractFloat, f16, f32, u32, type TypeNode } from '../../wgsir/index.ts';
@@ -28,6 +29,7 @@ function arithmetic(
   signature: (lhs: TypeNode, rhs: TypeNode) => typing.Signature,
   restrict?: readonly TypeNode[],
 ) {
+  if (!DEV) return signature;
   return (lhs: TypeNode, rhs: TypeNode): typing.Signature => {
     try {
       return signature(lhs, rhs);
@@ -56,7 +58,7 @@ export const signatureFamilies = {
   add: arithmetic(typing.addSignature),
   mul: arithmetic(typing.mulSignature),
   div: arithmetic(typing.divSignature, [f32, f16, abstractFloat]),
-  neg: negSignature,
+  neg: DEV ? negSignature : (arg: TypeNode) => typing.unarySignature('-', arg),
   shift: shiftSignature,
 };
 

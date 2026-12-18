@@ -1,3 +1,4 @@
+import { DEV } from '../shared/env.ts';
 import { infix, lowerPow, variadicBuiltin } from '../tgsl/stdLowering.ts';
 import {
   unaryIdentitySignature,
@@ -76,6 +77,7 @@ function floatBuiltin<T extends AnyFn>(name: string, cpu: T | string, arity = 1)
 }
 
 function floatReduction(...args: ir.TypeNode[]) {
+  if (!DEV) return typing.floatReductionSignature(args);
   try {
     return typing.floatReductionSignature(args);
   } catch (error) {
@@ -296,7 +298,9 @@ export const dot = /* @__PURE__ */ builtin(
     if (!argTypes) {
       // main lists every argument here, not only the unsupported ones
       throw new typing.SignatureError(
-        `Unsupported data types: ${args.map(typeName).join(', ')}. Supported types are: ${anyNumericVec.map(typeName).join(', ')}.`,
+        DEV
+          ? `Unsupported data types: ${args.map(typeName).join(', ')}. Supported types are: ${anyNumericVec.map(typeName).join(', ')}.`
+          : 'Expected vectors of the same type.',
       );
     }
     return { argTypes, returnType: (argTypes[0] as ir.VectorTypeNode)[1] };
