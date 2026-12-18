@@ -1,5 +1,6 @@
 import * as ir from '../index.ts';
 import { sourceOf } from '../source.ts';
+import { depthNames, sampledNames, storageNames } from '../typeNames.ts';
 import { tokenize } from '../tokenize.ts';
 import { concretize, typesEqual } from '../typing.ts';
 import {
@@ -61,30 +62,6 @@ export const wgslNaming = {
 // Types
 // ---------------------------------------------------------------------------------------------
 
-/** Indexed by `kind - texture1dKind`: sampled, then depth textures, then `textureExternal` */
-const textureNames = [
-  'texture_1d',
-  'texture_2d',
-  'texture_2d_array',
-  'texture_3d',
-  'texture_cube',
-  'texture_cube_array',
-  'texture_multisampled_2d',
-  'texture_depth_2d',
-  'texture_depth_2d_array',
-  'texture_depth_cube',
-  'texture_depth_cube_array',
-  'texture_depth_multisampled_2d',
-  'texture_external',
-];
-
-const storageTextureNames = [
-  'texture_storage_1d',
-  'texture_storage_2d',
-  'texture_storage_2d_array',
-  'texture_storage_3d',
-];
-
 const matrixSizes = ['2x2', '2x3', '2x4', '3x2', '3x3', '3x4', '4x2', '4x3', '4x4'];
 
 /** Indexed by `kind - TAG_TYPE`, from `abstractInt` to `bool` */
@@ -143,7 +120,7 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
       return scalarNames[t - ir.TAG_TYPE] as string;
     }
     if (t >= ir.textureDepth2d && t <= ir.textureExternal) {
-      return textureNames[t - ir.texture1dKind] as string;
+      return depthNames[t - ir.textureDepth2d] as string;
     }
     if (t === ir.sampler) return 'sampler';
     if (t === ir.samplerComparison) return 'sampler_comparison';
@@ -193,10 +170,10 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
       return t[1] === 0 ? 'buffer' : `buffer<${value(t[1], ctx)}>`;
   }
   if (kind >= ir.texture1dKind && kind <= ir.textureMultisampled2dKind) {
-    return `${textureNames[kind - ir.texture1dKind]}<${type(t[1] as ir.TypeNode, ctx, at)}>`;
+    return `${sampledNames[kind - ir.texture1dKind]}<${type(t[1] as ir.TypeNode, ctx, at)}>`;
   }
   if (kind >= ir.textureStorage1dKind && kind <= ir.textureStorage3dKind) {
-    return `${storageTextureNames[kind - ir.textureStorage1dKind]}<${t[1]}, ${t[2]}>`;
+    return `${storageNames[kind - ir.textureStorage1dKind]}<${t[1]}, ${t[2]}>`;
   }
   return fail(`Unknown type node ${kind}`, at, ctx);
 }
