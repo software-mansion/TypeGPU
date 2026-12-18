@@ -1,6 +1,5 @@
 import { explicitRootProbe, varyingLocationsSlot } from '../resolve/effects.ts';
-import { entryPointOf, type EntryIo } from '../../wgsir/entryIo.ts';
-import type { AutoMember } from '../../data/autoStruct.ts';
+import { type AutoMember, locationOf } from '../../data/autoStruct.ts';
 import { withLocations } from '../function/ioSchema.ts';
 import type { AnyBuiltin, OmitBuiltins } from '../../builtin.ts';
 import type { IndexFlag, IndirectFlag, TgpuBuffer, VertexFlag } from '../buffer/buffer.ts';
@@ -807,12 +806,14 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
   }
 }
 
-function locationOf(io: EntryIo): number | undefined {
-  for (const attr of io.attributes) {
-    if (typeof attr === 'object' && attr[0] === ir.locationKind && typeof attr[1] === 'number')
-      return attr[1];
+/** The `@location` of each member of an IO struct that has one */
+function memberLocations(type: ir.TypeNode, locations: Map<string | undefined, number>) {
+  if (typeof type === 'object' && type[0] === ir.structKind) {
+    for (const [member, , attributes] of type[2]) {
+      const location = locationOf(attributes);
+      if (location !== undefined) locations.set(member, location);
+    }
   }
-  return undefined;
 }
 
 class RenderPipelineCore implements SelfResolvable {
@@ -824,6 +825,9 @@ class RenderPipelineCore implements SelfResolvable {
   #memo: Memo | undefined;
 
   #performanceCallbackQuerySet: TgpuQuerySet<'timestamp'> | undefined;
+  /** The locations of the vertex inputs and fragment outputs of automatic entry functions */
+  #autoInputs = new Map<string, number>();
+  #autoOutputs = new Map<string | undefined, number>();
 
   constructor(options: RenderPipelineCoreOptions) {
     this.options = options;
@@ -848,6 +852,8 @@ class RenderPipelineCore implements SelfResolvable {
     if (!vertex) {
       return ir.voidType;
     }
+    const inputs = (this.#autoInputs = new Map());
+    const outputs = (this.#autoOutputs = new Map());
 
     const locations = matchUpVaryingLocations(
       (vertex as TgpuVertexFn | undefined)?.shell?.out,
@@ -867,7 +873,9 @@ class RenderPipelineCore implements SelfResolvable {
           ]),
         );
         const autoFn = new AutoVertexFn(vertex, defaultAttribData, locations);
-        entry = ctx.resolve(autoFn) as ir.FnDecl | ir.RawDecl;
+        entry = ctx.resolve(autoFn) as ir.FnDecl;
+        // The input struct is the only parameter, there when the body reads an input
+        if (entry[3].length) memberLocations(autoFn.autoIn.node, inputs);
         varyings = Object.fromEntries(
           autoFn.autoOut.props.flatMap(({ key, type }, index) => {
             const attributes = autoFn.autoOut.node[2][index]?.[2];
@@ -888,7 +896,11 @@ class RenderPipelineCore implements SelfResolvable {
       if (fragment) {
         if (typeof fragment === 'function') {
           const autoFn = new AutoFragmentFn(fragment, varyings, locations);
-          ctx.report(explicitRootProbe, ctx.resolve(autoFn) as ir.FnDecl);
+          const fn = ctx.resolve(autoFn) as ir.FnDecl;
+          const location = locationOf(fn[6]);
+          if (location !== undefined) outputs.set(undefined, location);
+          else memberLocations(fn[1], outputs);
+          ctx.report(explicitRootProbe, fn);
         } else {
           ctx.report(explicitRootProbe, ctx.resolve(fragment) as ir.RootNode);
         }
@@ -984,34 +996,14 @@ class RenderPipelineCore implements SelfResolvable {
       root.enabledFeatures.has(wgslEnableExtensionToFeatureName[extension]),
     );
 
-    // Auto IO is part of this generated module. Reading it here keeps it local even when
-    // resolution re-enters the pipeline or a linker reuses an entry function.
-    const inputs = new Map<string, number>();
-    const outputs = new Map<string | undefined, number>();
-    // Resolving code
+    // Resolving code. A standalone resolve generates everything anew, so `$resolve` reads the
+    // automatic IO of this module.
     const resolutionResult = this.#performanceTracker.measureResolve(() =>
       resolveModule([this], {
         names: root.nameRegistrySetting,
         minify: root.minify,
         enableExtensions,
         root,
-        onGenerated(module) {
-          for (const node of module.roots) {
-            if (node[0] !== ir.fnKind) continue;
-            const entry = entryPointOf(node);
-            if (entry?.stage === ir.vertex) {
-              for (const input of entry.inputs) {
-                const location = locationOf(input);
-                if (input.member && location !== undefined) inputs.set(input.member, location);
-              }
-            } else if (entry?.stage === ir.fragment) {
-              for (const output of entry.outputs) {
-                const location = locationOf(output);
-                if (location !== undefined) outputs.set(output.member, location);
-              }
-            }
-          }
-        },
       }),
     );
 
@@ -1034,12 +1026,12 @@ class RenderPipelineCore implements SelfResolvable {
 
     const { vertex, fragment, attribs = {}, targets } = tgpuDescriptor;
     const connectedAttribs = connectAttributesToShader(
-      (vertex as TgpuVertexFn)?.shell?.in ?? inputs,
+      (vertex as TgpuVertexFn)?.shell?.in ?? this.#autoInputs,
       attribs,
     );
 
     const connectedTargets = connectTargetsToShader(
-      (fragment as TgpuFragmentFn)?.shell?.returnType ?? outputs,
+      (fragment as TgpuFragmentFn)?.shell?.returnType ?? this.#autoOutputs,
       targets,
     );
 

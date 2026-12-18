@@ -207,7 +207,7 @@ export function ioAttributesOf(schema: unknown): ir.AttributeNode[] {
   return attributesOf(schema).filter((a) => ioAttributeKinds.includes(ir.kindOf(a)));
 }
 
-function locationOf(attributes: readonly ir.AttributeNode[]): number | undefined {
+export function locationOf(attributes: readonly ir.AttributeNode[]): number | undefined {
   for (const a of attributes) {
     if (typeof a === 'object' && a[0] === ir.locationKind && typeof a[1] === 'number') {
       return a[1];
