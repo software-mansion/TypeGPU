@@ -310,11 +310,10 @@ function cpuSelect<T extends number | boolean | AnyVecInstance>(
   return generalizeFn((f, t, c) => (c ? t : f), [f, t, cond as T]);
 }
 
-const selectScalars = [ir.f32, ir.f16, ir.i32, ir.u32, ir.bool] as const;
-const selectTypes = [
-  ...selectScalars,
-  ...selectScalars.flatMap((c) => [vecOf(2, c), vecOf(3, c), vecOf(4, c)]),
-];
+const selectTypes = /* @__PURE__ */ (() => {
+  const scalars = [ir.f32, ir.f16, ir.i32, ir.u32, ir.bool] as const;
+  return [...scalars, ...scalars.flatMap((c) => [vecOf(2, c), vecOf(3, c), vecOf(4, c)])];
+})();
 
 /**
  * Returns `t` if `cond` is `true`, and `f` otherwise.

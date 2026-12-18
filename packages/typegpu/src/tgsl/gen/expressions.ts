@@ -248,9 +248,8 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
       // Values with a WGSL type are never `undefined`, so this is known at generation time
       for (const side of [lhs, rhs]) {
         if (!isBox(side) && g.mayHaveSideEffects(side)) {
-          const str = describeValue(side);
           throw new Error(
-            `Cannot compare '${describeValue(lhs)}' and '${describeValue(rhs)}', because it would omit '${str}' side-effects`,
+            `Cannot compare '${describeValue(lhs)}' and '${describeValue(rhs)}', because it would omit '${describeValue(side)}' side-effects`,
           );
         }
       }
@@ -608,6 +607,12 @@ function arrayOfValues(
   );
 }
 
+function arrayReferenceMessage(ctx: ResolutionCtx, element: ir.ExprNode): string {
+  const str = describeValue(element);
+  const type = describeOperandType(ctx, element);
+  return `'${str}' reference cannot be used in an array constructor.\n-----\nTry '${type}(${str})' or 'arrayOf(${type}, count)([...])' to copy the value instead.\n-----`;
+}
+
 function checkedArray(
   ctx: ResolutionCtx,
   elementType: ir.TypeNode,
@@ -616,10 +621,10 @@ function checkedArray(
 ): ir.ExprNode {
   for (const [i, element] of elements.entries()) {
     if (sharesMemory(ctx, element, isCopy(values[i] as Value))) {
-      const str = describeValue(element);
-      const type = describeOperandType(ctx, element);
       throw new WgslTypeError(
-        `'${str}' reference cannot be used in an array constructor.\n-----\nTry '${type}(${str})' or 'arrayOf(${type}, count)([...])' to copy the value instead.\n-----`,
+        DEV
+          ? arrayReferenceMessage(ctx, element)
+          : 'Cannot use a reference in an array constructor.',
       );
     }
   }

@@ -71,7 +71,7 @@ function unrolledElements(g: Generator, iterable: Value, source: tinyest.Express
   }
   const node = iterated(g, iterable);
   if (g.mayHaveSideEffects(node)) {
-    throw new Error(sideEffectsError);
+    throw sideEffectsError();
   }
   const target = stableIterable(g, typing.isPtr(node[1]) ? deref(node) : node);
   const type = target[1];
@@ -87,7 +87,7 @@ function unrolledElements(g: Generator, iterable: Value, source: tinyest.Express
     } else if (typing.isArray(type)) {
       throw new Error('Cannot unroll loop. Length of iterable is unknown at comptime.');
     } else {
-      throw new WgslTypeError(iterableKindError);
+      throw iterableKindError();
     }
     elements = Array.from(
       { length: count },
@@ -107,7 +107,7 @@ function checkElements<T extends Value>(
   const scope = g.ctx.fn;
   for (const element of elements) {
     if ((!isBox(element) || isCopy(element)) && g.mayHaveSideEffects(g.ctx.toNode(element))) {
-      throw new Error(sideEffectsError);
+      throw sideEffectsError();
     }
   }
   const constructedInPlace = (e: Value) =>

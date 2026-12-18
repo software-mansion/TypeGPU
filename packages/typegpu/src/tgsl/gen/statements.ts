@@ -54,6 +54,9 @@ const mutableOrigins: ReadonlySet<Origin> = new Set<Origin>([
   'local-def',
 ]);
 
+const immutableValueReason =
+  'the left side is immutable during shader execution. Try using tgpu.privateVar or buffers';
+const nonReferenceReason = 'the left side is not a reference to an existing value';
 const immutabilityReasons: Partial<Record<Origin, string>> = {
   constant: 'the left side is a constant',
   'constant-immutable-def': 'the left side is a constant',
@@ -78,7 +81,7 @@ function rootOf(node: ir.ExprNode): ir.ExprNode {
 function assertWritable(scope: FnScope, target: Value, source: tinyest.AnyNode): ir.ExprNode {
   if (isBox(target)) {
     throw new WgslTypeError(
-      `'${stringifyNode(source)}' is invalid, because the left side is immutable during shader execution. Try using tgpu.privateVar or buffers.`,
+      `'${stringifyNode(source)}' is invalid, because ${immutableValueReason}.`,
     );
   }
   let base = target;
@@ -94,11 +97,13 @@ function assertWritable(scope: FnScope, target: Value, source: tinyest.AnyNode):
   const root = rootOf(base);
   if (root[0] === ir.unaryKind && root[2] === '*') {
     // WGSL rejects a store through a read-only pointer too
-    const ptr = root[3][1];
-    if (DEV && !(typing.isPtr(ptr) && typing.isWritablePtr(ptr))) {
-      throw new WgslTypeError(
-        `'${stringifyNode(source)}' is invalid, because the pointer is read-only.`,
-      );
+    if (DEV) {
+      const ptr = root[3][1];
+      if (!(typing.isPtr(ptr) && typing.isWritablePtr(ptr))) {
+        throw new WgslTypeError(
+          `'${stringifyNode(source)}' is invalid, because the pointer is read-only.`,
+        );
+      }
     }
     return target;
   }
@@ -109,12 +114,11 @@ function assertWritable(scope: FnScope, target: Value, source: tinyest.AnyNode):
     (DEV && root[0] === ir.constKind ? scope.recordedOrigin(root) : undefined) ??
     originOf(scope, base);
   if (!mutableOrigins.has(origin)) {
-    const reason =
+    const reason = () =>
       base[0] === ir.literalKind
-        ? 'the left side is immutable during shader execution. Try using tgpu.privateVar or buffers'
-        : ((DEV ? immutabilityReasons[origin] : undefined) ??
-          'the left side is not a reference to an existing value');
-    throw new WgslTypeError(`'${stringifyNode(source)}' is invalid, because ${reason}.`);
+        ? immutableValueReason
+        : ((DEV ? immutabilityReasons[origin] : undefined) ?? nonReferenceReason);
+    throw new WgslTypeError(`'${stringifyNode(source)}' is invalid, because ${reason()}.`);
   }
   return target;
 }
@@ -712,12 +716,6 @@ export function breakStatement(g: Generator, _node: tinyest.Break, out: ir.StmtN
 // Switch
 // ---------------------------------------------------------------------------------------------
 
-interface Clause {
-  readonly isDefault: boolean;
-  readonly selectors: ir.ExprNode[];
-  readonly body: ir.StmtNode[];
-}
-
 /**
  * Whether a `break` in `node` could leave an enclosing `switch`. Raw code may contain one.
  */
@@ -783,7 +781,6 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
   }
 
   let matchedCaseWasNotLast = false;
-  let pruned = false;
   let discriminant: ir.ExprNode;
   let tests: (ir.ExprNode | null | undefined)[];
   if (constant) {
@@ -797,7 +794,6 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
     }
     // JavaScript falls through into the next case if this one doesn't end control flow
     matchedCaseWasNotLast = consequent !== consequents[consequents.length - 1];
-    pruned = true;
     discriminant = [ir.literalKind, ir.u32, 0];
     tests = [undefined];
     consequents = [consequent];
@@ -815,7 +811,7 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
       `Cannot convert '${stringifyNode(discriminantNode)}' of type '${typeName(discriminantType)}' to any of the target types: [i32, u32]`,
     );
   }
-  const seen = new Set<number>();
+  const seen = DEV ? new Set<number>() : undefined;
   const selectors = tests.map((test, i) => {
     if (test === undefined) {
       return undefined;
@@ -833,7 +829,7 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
     }
     // WGSL rejects a selector that isn't a const-expression and duplicate selectors too, these
     // only say it in the terms of the source
-    if (DEV) {
+    if (seen) {
       if (!isConstExpr(converted)) {
         throw new Error(`All of switch tests must be constant.
 Test '${stringifyNode(cases[i]?.[0] as tinyest.Expression)}' is not constant, making the following switch statement invalid.
@@ -861,54 +857,41 @@ ${stringifyNode(node)}`);
     }
   });
 
-  const lastChecked = matchedCaseWasNotLast ? bodies.length : bodies.length - 1;
-  for (let i = 0; i < lastChecked; i++) {
-    const last = bodies[i]?.at(-1);
-    if (consequents[i]?.length && (last === undefined || !endsControlFlow(last))) {
+  // Empty cases share their selectors with the next body.
+  const clauses: ir.CaseClauseNode[] = [];
+  let group: ir.ExprNode[] = [];
+  let isDefault = false;
+  for (const [i, body] of bodies.entries()) {
+    const last = body.at(-1);
+    const needsExit = matchedCaseWasNotLast || i < bodies.length - 1;
+    if (needsExit && consequents[i]?.length && (last === undefined || !endsControlFlow(last))) {
       throw new Error(`Switch statement cannot have non-trivial fallthrough.
 The following switch statement is invalid:
 ${stringifyNode(node)}`);
     }
-  }
 
-  const clauses: Clause[] = [];
-  let group: { isDefault: boolean; selectors: ir.ExprNode[] } = { isDefault: false, selectors: [] };
-  bodies.forEach((body, i) => {
     const selector = selectors[i];
-    if (selector === undefined) {
-      group.isDefault = true;
-    } else {
-      group.selectors.push(selector);
-    }
-    if (body.length > 0 || i === bodies.length - 1) {
-      if (body.at(-1) === ir.breakStmt) {
-        body = body.slice(0, -1);
+    if (selector === undefined) isDefault = true;
+    else group.push(selector);
+
+    if (body.length || i === bodies.length - 1) {
+      if (last === ir.breakStmt) body.pop();
+      const block: ir.BlockNode = [ir.blockKind, body];
+      // A pruned switch has just one default clause. Keep it only if it can break.
+      if (constant && !body.some(mayBreak)) {
+        out.push(block);
+        return;
       }
-      clauses.push({ ...group, body });
-      group = { isDefault: false, selectors: [] };
+      clauses.push([ir.caseClauseKind, isDefault, group, block]);
+      isDefault = false;
+      group = [];
     }
-  });
-  if (!clauses.some((clause) => clause.isDefault)) {
-    clauses.push({ isDefault: true, selectors: [], body: [] });
+  }
+  if (!clauses.some((clause) => clause[1])) {
+    clauses.push([ir.caseClauseKind, true, [], [ir.blockKind, []]]);
   }
 
-  // A pruned switch whose case can't break out of it is just a block
-  const only = clauses.length === 1 ? clauses[0] : undefined;
-  if (pruned && only !== undefined && only.selectors.length === 0 && !only.body.some(mayBreak)) {
-    out.push([ir.blockKind, only.body]);
-    return;
-  }
-
-  out.push([
-    ir.switchKind,
-    discriminant,
-    clauses.map(({ isDefault, selectors, body }) => [
-      ir.caseClauseKind,
-      isDefault,
-      selectors,
-      [ir.blockKind, body],
-    ]),
-  ]);
+  out.push([ir.switchKind, discriminant, clauses]);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -8,7 +8,7 @@ const showSource = process.env.NODE_ENV !== 'production' && DEV;
 
 export const stringifyNode: typeof source.stringifyNode = showSource
   ? source.stringifyNode
-  : (node) => {
+  : /* @__NO_SIDE_EFFECTS__ */ (node) => {
       if (typeof node === 'string' || typeof node === 'boolean') return String(node);
       if (node[0] === NODE.identifier || node[0] === NODE.numericLiteral) return node[1];
       return '...';

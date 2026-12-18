@@ -29,7 +29,6 @@ function arithmetic(
   signature: (lhs: TypeNode, rhs: TypeNode) => typing.Signature,
   restrict?: readonly TypeNode[],
 ) {
-  if (!DEV) return signature;
   return (lhs: TypeNode, rhs: TypeNode): typing.Signature => {
     try {
       return signature(lhs, rhs);
@@ -55,9 +54,9 @@ function arithmetic(
  * operator (every vector does) does not import the typing rules.
  */
 export const signatureFamilies = {
-  add: arithmetic(typing.addSignature),
-  mul: arithmetic(typing.mulSignature),
-  div: arithmetic(typing.divSignature, [f32, f16, abstractFloat]),
+  add: DEV ? arithmetic(typing.addSignature) : typing.addSignature,
+  mul: DEV ? arithmetic(typing.mulSignature) : typing.mulSignature,
+  div: DEV ? arithmetic(typing.divSignature, [f32, f16, abstractFloat]) : typing.divSignature,
   neg: DEV ? negSignature : (arg: TypeNode) => typing.unarySignature('-', arg),
   shift: shiftSignature,
 };

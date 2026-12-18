@@ -74,7 +74,9 @@ function variadicReduce<T>(fn: (a: T, b: T) => T) {
 const floatSignature = /* @__PURE__ */ unifyRestrictedSignature(typing.anyFloat);
 const integerSignature = /* @__PURE__ */ unifyRestrictedSignature(typing.anyConcreteInteger);
 const floatVectorSignature = /* @__PURE__ */ unifyRestrictedSignature(typing.anyFloatVec);
-const anyNumericVec = [...typing.anyFloatVec, ...typing.anyConcreteInteger.slice(2)];
+const anyNumericVec = /* @__PURE__ */ typing.anyFloatVec.concat(
+  /* @__PURE__ */ typing.anyConcreteInteger.slice(2),
+);
 
 /*#__NO_SIDE_EFFECTS__*/
 function floatBuiltin<T extends AnyFn>(name: string, cpu: T, arity = 1) {
@@ -82,6 +84,7 @@ function floatBuiltin<T extends AnyFn>(name: string, cpu: T, arity = 1) {
 }
 
 function missingCpuMessage(name: string) {
+  if (!DEV) return `No CPU implementation for ${name}.`;
   return `CPU implementation for ${name} not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues`;
 }
 

@@ -6,6 +6,7 @@ import { RefOperator } from './gen/ref.ts';
 import { createShelllessImpl, type ShelllessImpl } from '../core/function/shelllessImpl.ts';
 import { getFunctionMetadata, getName } from '../shared/meta.ts';
 import { stringifyNode } from '../shared/diagnosticSource.ts';
+import { DEV } from '../shared/env.ts';
 import { safeStringify } from '../shared/stringify.ts';
 import type { ResolutionCtx } from '../types.ts';
 import { argumentType } from '../core/function/callArguments.ts';
@@ -47,12 +48,10 @@ export class ShelllessRepository {
         (param) => param.type !== FuncParameterType.identifier || param.default === undefined,
       );
       if (required) {
-        const reason =
-          required.type === FuncParameterType.identifier
-            ? `parameter '${required.name}' has no default value. Give it one ('${required.name} = undefined' if it's optional)`
-            : `it has a destructured parameter, which cannot be omitted`;
         throw new Error(
-          `Cannot resolve '${getName(fn)}' directly, because ${reason}. Call it from another function, or wrap it in a shell`,
+          DEV
+            ? `Cannot resolve '${getName(fn)}' directly, because ${omissionReason(required)}. Call it from another function, or wrap it in a shell`
+            : `Cannot resolve '${getName(fn)}' without arguments.`,
         );
       }
     }
@@ -87,6 +86,17 @@ export class ShelllessRepository {
   }
 }
 
+function omissionReason(required: tinyest.FuncParameter): string {
+  return required.type === FuncParameterType.identifier
+    ? `parameter '${required.name}' has no default value. Give it one ('${required.name} = undefined' if it's optional)`
+    : `it has a destructured parameter, which cannot be omitted`;
+}
+
+function describeArgument(str: string | undefined, value: unknown): string {
+  const valueStr = safeStringify(value);
+  return str === undefined || str === valueStr ? `'${valueStr}'` : `'${str}' (${valueStr})`;
+}
+
 /**
  * The parameter type an argument gives a shell-less function: its concrete type, the pointee for
  * an implicit pointer, `voidType` for an omitted argument (`undefined`).
@@ -110,14 +120,12 @@ function argumentTypeOf(
     // illegal, they have to be dereferenced first.
     node = value instanceof RefOperator ? ctx.toNode(arg) : constructKnown(ctx, value);
     if (node === undefined) {
-      const str = describe();
-      const valueStr = safeStringify(value);
-      const description =
-        str === undefined || str === valueStr ? `'${valueStr}'` : `'${str}' (${valueStr})`;
       throw new Error(
-        `Passed illegal value ${description} as the #${index} argument to ${getName(fn) ?? '<unnamed>'}(...)\n` +
-          `Shellless functions can only accept arguments representing WGSL resources: constructible WGSL types, d.refs, samplers or texture views.\n` +
-          `Remember, that arguments such as samplers, texture views, accessors, slots etc. should be dereferenced via '.$' first.`,
+        DEV
+          ? `Passed illegal value ${describeArgument(describe(), value)} as the #${index} argument to ${getName(fn) ?? '<unnamed>'}(...)\n` +
+              `Shellless functions can only accept arguments representing WGSL resources: constructible WGSL types, d.refs, samplers or texture views.\n` +
+              `Remember, that arguments such as samplers, texture views, accessors, slots etc. should be dereferenced via '.$' first.`
+          : `Illegal argument #${index} to ${getName(fn) ?? '<unnamed>'}(...).`,
       );
     }
   } else {

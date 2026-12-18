@@ -39,6 +39,18 @@ export function invariant(
   throw new Error(value);
 }
 
+function formatTrace(stage: 'Resolution' | 'Execution', trace: unknown[], cause: unknown): string {
+  let entries = trace.map(
+    (ancestor) =>
+      `- ${stage === 'Resolution' && hasTinyestMetadata(ancestor) ? `fn*:${getName(ancestor)}` : ancestor}`,
+  );
+  // Show only the root and leaf nodes of long traces.
+  if (entries.length > 20) {
+    entries = [...entries.slice(0, 11), '...', ...entries.slice(-10)];
+  }
+  return `${stage} of the following tree failed:\n${entries.join('\n')}: ${cause && typeof cause === 'object' && 'message' in cause ? cause.message : cause}`;
+}
+
 /**
  * An error that happens during resolution of WGSL code.
  * Contains a trace of all ancestor resolvables in
@@ -51,26 +63,9 @@ export class ResolutionError extends Error {
   readonly trace: unknown[];
 
   constructor(cause: unknown, trace: unknown[]) {
-    let entries = trace.map(
-      (ancestor) => `- ${hasTinyestMetadata(ancestor) ? `fn*:${getName(ancestor)}` : ancestor}`,
-    );
-
-    // Showing only the root and leaf nodes.
-    if (entries.length > 20) {
-      entries = [...entries.slice(0, 11), '...', ...entries.slice(-10)];
-    }
-
-    super(
-      `Resolution of the following tree failed:\n${entries.join('\n')}: ${
-        cause && typeof cause === 'object' && 'message' in cause ? cause.message : cause
-      }`,
-    );
-
+    super(formatTrace('Resolution', trace, cause));
     this.cause = cause;
     this.trace = trace;
-
-    // Set the prototype explicitly.
-    Object.setPrototypeOf(this, ResolutionError.prototype);
   }
 
   appendToTrace(ancestor: unknown): ResolutionError {
@@ -91,24 +86,9 @@ export class ExecutionError extends Error {
   readonly trace: unknown[];
 
   constructor(cause: unknown, trace: unknown[]) {
-    let entries = trace.map((ancestor) => `- ${ancestor}`);
-
-    // Showing only the root and leaf nodes.
-    if (entries.length > 20) {
-      entries = [...entries.slice(0, 11), '...', ...entries.slice(-10)];
-    }
-
-    super(
-      `Execution of the following tree failed:\n${entries.join('\n')}: ${
-        cause && typeof cause === 'object' && 'message' in cause ? cause.message : cause
-      }`,
-    );
-
+    super(formatTrace('Execution', trace, cause));
     this.cause = cause;
     this.trace = trace;
-
-    // Set the prototype explicitly.
-    Object.setPrototypeOf(this, ExecutionError.prototype);
   }
 
   appendToTrace(ancestor: unknown): ExecutionError {
@@ -127,9 +107,6 @@ export class MissingSlotValueError extends Error {
   constructor(slot: TgpuSlot<unknown>) {
     super(`Missing value for '${slot}'`);
     this.slot = slot;
-
-    // Set the prototype explicitly.
-    Object.setPrototypeOf(this, MissingSlotValueError.prototype);
   }
 }
 
@@ -143,9 +120,6 @@ export class NotUniformError extends Error {
         getName(value) ?? '<unnamed>'
       }' is not bindable as a uniform. Use .$usage('uniform') to allow it.`,
     );
-
-    // Set the prototype explicitly.
-    Object.setPrototypeOf(this, NotUniformError.prototype);
   }
 }
 
@@ -156,9 +130,6 @@ export class MissingBindGroupsError extends Error {
         .map((layout) => getName(layout) ?? '<unnamed>')
         .join(', ')}'. Please provide it using pipeline.with(bindGroup).(...)`,
     );
-
-    // Set the prototype explicitly.
-    Object.setPrototypeOf(this, MissingBindGroupsError.prototype);
   }
 }
 
@@ -169,9 +140,6 @@ export class MissingVertexBuffersError extends Error {
         .map((layout) => getName(layout) ?? '<unnamed>')
         .join(', ')}'. Please provide it using pipeline.with(layout, buffer).(...)`,
     );
-
-    // Set the prototype explicitly.
-    Object.setPrototypeOf(this, MissingVertexBuffersError.prototype);
   }
 }
 
@@ -182,47 +150,20 @@ export class MissingImmediatesError extends Error {
         name ?? '<unnamed>'
       }'. Please provide it using pipeline.with(immediate, value), pass.setImmediates(immediate, value), or give the variable a default value`,
     );
-
-    // Set the prototype explicitly.
-    Object.setPrototypeOf(this, MissingImmediatesError.prototype);
   }
 }
 
-export class IllegalVarAccessError extends Error {
-  constructor(msg: string) {
-    super(msg);
+export class IllegalVarAccessError extends Error {}
 
-    // Set the prototype explicitly.
-    Object.setPrototypeOf(this, IllegalVarAccessError.prototype);
-  }
-}
+export class IllegalBufferAccessError extends Error {}
 
-export class IllegalBufferAccessError extends Error {
-  constructor(msg: string) {
-    super(msg);
-
-    // Set the prototype explicitly.
-    Object.setPrototypeOf(this, IllegalBufferAccessError.prototype);
-  }
-}
-
-export class WgslTypeError extends Error {
-  constructor(msg: string) {
-    super(msg);
-
-    // Set the prototype explicitly.
-    Object.setPrototypeOf(this, WgslTypeError.prototype);
-  }
-}
+export class WgslTypeError extends Error {}
 
 export class WgslForbiddenStatementError extends Error {
   constructor(node: tinyest.AnyNode) {
     super(
       `Expression statements like '${stringifyNode(node)};' are forbidden in WGSL. Remove the statement, or use the result in code (for example, assign it to a variable).`,
     );
-
-    // Set the prototype explicitly.
-    Object.setPrototypeOf(this, WgslForbiddenStatementError.prototype);
   }
 }
 
@@ -231,7 +172,5 @@ export class FiniteMathAssumptionError extends Error {
     super(
       `Cannot convert value '${value}' to type ${type.type} because of the Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption)`,
     );
-
-    Object.setPrototypeOf(this, FiniteMathAssumptionError.prototype);
   }
 }
