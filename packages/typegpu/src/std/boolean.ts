@@ -8,9 +8,9 @@ import {
   SignatureError,
 } from '../wgsir/typing.ts';
 import { vecOf } from '../wgsir/typeNodes.ts';
-import { infix, lowerAllEq, lowerIsCloseTo, prefix } from '../tgsl/stdLowering.ts';
+import { lowerAllEq, lowerIsCloseTo, prefix } from '../tgsl/stdLowering.ts';
 import { operatorSignature, returns } from './signatures.ts';
-import { builtin, dualImpl } from '../core/function/dualImpl.ts';
+import { builtin, binaryOperator, dualImpl } from '../core/function/dualImpl.ts';
 import * as VectorOps from '../data/vectorOps.ts';
 import {
   booleanKind,
@@ -81,14 +81,7 @@ const cpuEq = <T extends AnyVecInstance>(lhs: T, rhs: T) => {
  * all(eq(vec4i(4, 3, 2, 1), vec4i(4, 3, 2, 1))) // returns true
  * allEq(vec4i(4, 3, 2, 1), vec4i(4, 3, 2, 1)) // returns true
  */
-export const eq = /* @__PURE__ */ dualImpl({
-  name: 'eq',
-  arity: 2,
-  signature: equalitySignature,
-  normalImpl: cpuEq,
-  codegenImpl: /* @__PURE__ */ infix('=='),
-  sideEffects: false,
-});
+export const eq = /* @__PURE__ */ binaryOperator('eq', '==', equalitySignature, cpuEq);
 
 /**
  * Checks **component-wise** whether `lhs != rhs`.
@@ -98,14 +91,12 @@ export const eq = /* @__PURE__ */ dualImpl({
  * ne(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(true, false, true)
  * any(ne(vec4i(4, 3, 2, 1), vec4i(4, 2, 2, 1))) // returns true
  */
-export const ne = /* @__PURE__ */ dualImpl({
-  name: 'ne',
-  arity: 2,
-  signature: equalitySignature,
-  normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuNot(cpuEq(lhs, rhs)),
-  codegenImpl: /* @__PURE__ */ infix('!='),
-  sideEffects: false,
-});
+export const ne = /* @__PURE__ */ binaryOperator(
+  'ne',
+  '!=',
+  equalitySignature,
+  <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuNot(cpuEq(lhs, rhs)),
+);
 
 const cpuLt = <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => {
   assertKind([lhs, rhs], numericKind);
@@ -121,14 +112,7 @@ const cpuLt = <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => {
  * lt(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(true, false, false)
  * all(lt(vec4i(1, 2, 3, 4), vec4i(2, 3, 4, 5))) // returns true
  */
-export const lt = /* @__PURE__ */ dualImpl({
-  name: 'lt',
-  arity: 2,
-  signature: comparisonSignature,
-  normalImpl: cpuLt,
-  codegenImpl: /* @__PURE__ */ infix('<'),
-  sideEffects: false,
-});
+export const lt = /* @__PURE__ */ binaryOperator('lt', '<', comparisonSignature, cpuLt);
 
 /**
  * Checks **component-wise** whether `lhs <= rhs`.
@@ -138,15 +122,12 @@ export const lt = /* @__PURE__ */ dualImpl({
  * le(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(true, true, false)
  * all(le(vec4i(1, 2, 3, 4), vec4i(2, 3, 3, 5))) // returns true
  */
-export const le = /* @__PURE__ */ dualImpl({
-  name: 'le',
-  arity: 2,
-  signature: comparisonSignature,
-  normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
-    cpuOr(cpuLt(lhs, rhs), cpuEq(lhs, rhs)),
-  codegenImpl: /* @__PURE__ */ infix('<='),
-  sideEffects: false,
-});
+export const le = /* @__PURE__ */ binaryOperator(
+  'le',
+  '<=',
+  comparisonSignature,
+  <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => cpuOr(cpuLt(lhs, rhs), cpuEq(lhs, rhs)),
+);
 
 /**
  * Checks **component-wise** whether `lhs > rhs`.
@@ -156,15 +137,13 @@ export const le = /* @__PURE__ */ dualImpl({
  * gt(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(false, false, true)
  * all(gt(vec4i(2, 3, 4, 5), vec4i(1, 2, 3, 4))) // returns true
  */
-export const gt = /* @__PURE__ */ dualImpl({
-  name: 'gt',
-  arity: 2,
-  signature: comparisonSignature,
-  normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
+export const gt = /* @__PURE__ */ binaryOperator(
+  'gt',
+  '>',
+  comparisonSignature,
+  <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
     cpuAnd(cpuNot(cpuLt(lhs, rhs)), cpuNot(cpuEq(lhs, rhs))),
-  codegenImpl: /* @__PURE__ */ infix('>'),
-  sideEffects: false,
-});
+);
 
 /**
  * Checks **component-wise** whether `lhs >= rhs`.
@@ -174,14 +153,12 @@ export const gt = /* @__PURE__ */ dualImpl({
  * ge(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(false, true, true)
  * all(ge(vec4i(2, 2, 4, 5), vec4i(1, 2, 3, 4))) // returns true
  */
-export const ge = /* @__PURE__ */ dualImpl({
-  name: 'ge',
-  arity: 2,
-  signature: comparisonSignature,
-  normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => cpuNot(cpuLt(lhs, rhs)),
-  codegenImpl: /* @__PURE__ */ infix('>='),
-  sideEffects: false,
-});
+export const ge = /* @__PURE__ */ binaryOperator(
+  'ge',
+  '>=',
+  comparisonSignature,
+  <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => cpuNot(cpuLt(lhs, rhs)),
+);
 
 // logical ops
 
@@ -221,14 +198,12 @@ const cpuOr = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) => {
  * or(vec2b(false, true), vec2b(false, false)) // returns vec2b(false, true)
  * or(vec3b(true, true, false), vec3b(false, true, false)) // returns vec3b(true, true, false)
  */
-export const or = /* @__PURE__ */ dualImpl({
-  name: 'or',
-  arity: 2,
-  signature: (lhs, rhs) => binarySignature('|', lhs, rhs),
-  normalImpl: cpuOr,
-  codegenImpl: /* @__PURE__ */ infix('|'),
-  sideEffects: false,
-});
+export const or = /* @__PURE__ */ binaryOperator(
+  'or',
+  '|',
+  (lhs, rhs) => binarySignature('|', lhs, rhs),
+  cpuOr,
+);
 
 const cpuAnd = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) =>
   cpuNot(cpuOr(cpuNot(lhs), cpuNot(rhs)));
@@ -239,14 +214,12 @@ const cpuAnd = <T extends AnyBooleanVecInstance>(lhs: T, rhs: T) =>
  * and(vec2b(false, true), vec2b(true, true)) // returns vec2b(false, true)
  * and(vec3b(true, true, false), vec3b(false, true, false)) // returns vec3b(false, true, false)
  */
-export const and = /* @__PURE__ */ dualImpl({
-  name: 'and',
-  arity: 2,
-  signature: (lhs, rhs) => binarySignature('&', lhs, rhs),
-  normalImpl: cpuAnd,
-  codegenImpl: /* @__PURE__ */ infix('&'),
-  sideEffects: false,
-});
+export const and = /* @__PURE__ */ binaryOperator(
+  'and',
+  '&',
+  (lhs, rhs) => binarySignature('&', lhs, rhs),
+  cpuAnd,
+);
 
 // logical aggregation
 

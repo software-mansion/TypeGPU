@@ -1,3 +1,4 @@
+import { DEV } from '../shared/env.ts';
 import { typeName } from '../tgsl/gen/typeName.ts';
 import { type TypeNode, u32 } from '../wgsir/index.ts';
 import {
@@ -25,6 +26,7 @@ export function unifyRestrictedSignature(
   /** The types the error message lists, when they differ from `restrict`. */
   listed: readonly TypeNode[] = restrict,
 ) {
+  if (!DEV) return (...args: TypeNode[]) => restricted(args, restrict);
   return (...args: TypeNode[]): Signature => {
     try {
       return restricted(args, restrict);
@@ -40,6 +42,7 @@ export function unifyRestrictedSignature(
  * explains that they have no common type.
  */
 export function unsupportedTypes(args: readonly TypeNode[], allowed: readonly TypeNode[]) {
+  if (!DEV) return new SignatureError('Unsupported data types');
   const culprits = args.filter((arg) => !unify([arg], allowed));
   const message =
     culprits.length === 0 && args.length > 1

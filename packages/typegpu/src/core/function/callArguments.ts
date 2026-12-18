@@ -61,6 +61,7 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
     const min = typeof arity === 'number' ? arity : arity[0];
     const max = typeof arity === 'number' ? arity : arity[1];
     if (args.length < min || args.length > max) {
+      if (!DEV) throw new WgslTypeError(`${name} called with the wrong number of arguments`);
       const expected =
         min === max ? min : max === Infinity ? `at least ${min}` : `${min} to ${max}`;
       throw new WgslTypeError(
@@ -74,7 +75,7 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
 
   // A string has no shader representation. The signature names it as an unknown argument.
   const converted = args.map((arg) =>
-    isBox(arg) && typeof arg.value === 'string' ? unknownOperand : ctx.toNode(arg),
+    DEV && isBox(arg) && typeof arg.value === 'string' ? unknownOperand : ctx.toNode(arg),
   );
   // Families are reached through the generator, so a call with its own signature doesn't carry them
   const signature =
@@ -83,8 +84,10 @@ export function callTyped(ctx: ResolutionCtx, callee: TypedCallee, args: readonl
       : callee.signature;
   let { argTypes, returnType } =
     typeof signature === 'function' ? signature(...operandTypes(ctx, converted)) : signature;
-  const unknown = converted.indexOf(unknownOperand);
-  if (unknown !== -1) ctx.toNode(args[unknown] as Value);
+  if (DEV) {
+    const unknown = converted.indexOf(unknownOperand);
+    if (unknown !== -1) ctx.toNode(args[unknown] as Value);
+  }
 
   for (let i = 0; i < converted.length; ++i) {
     const target = argTypes[i];
@@ -322,6 +325,7 @@ export function defaultInitializer(ctx: ResolutionCtx, node: ir.ExprNode): ir.Ex
 }
 
 export function diagnosticType(type: ir.TypeNode): string {
+  if (!DEV) return typeName(type);
   if (typing.isStruct(type)) return `struct:${type[1] ?? '<unnamed>'}`;
   if (typing.isArray(type) && typeof type[2] === 'number') {
     return `arrayOf(${diagnosticType(type[1])}, ${type[2]})`;
