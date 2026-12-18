@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect } from 'vitest';
 import { d, ResolutionError, setGlobalErrorSourcePreference, tgpu } from 'typegpu';
+import { it } from 'typegpu-testing-utility';
 
 const fn0 = () => {
   'use gpu';
@@ -36,9 +37,6 @@ describe('[filepath-and-location] source mapped errors', () => {
   beforeEach(() => {
     setGlobalErrorSourcePreference('filepath-and-location');
   });
-  afterEach(() => {
-    setGlobalErrorSourcePreference('none');
-  });
 
   it('includes the source in the message', () => {
     const err = expectError(() => tgpu.resolve([fn1])) as ResolutionError;
@@ -46,7 +44,7 @@ describe('[filepath-and-location] source mapped errors', () => {
     expect(stripRoot(err.message)).toMatchInlineSnapshot(`
       "Resolution of the following tree failed:
       - <root>
-      - fn:fn1 (at <root-path>/typegpu/tests/sourceMaps.test.ts:13:3):
+      - fn:fn1 (at <root-path>/typegpu/tests/sourceMaps.test.ts:14:3):
       'b = a' is invalid, because references cannot be assigned.
       -----
       Try 'b = vec3f(a)' to copy the value instead.
@@ -62,7 +60,7 @@ describe('[filepath-and-location] source mapped errors', () => {
     );
     expect(err.source?.location).toMatchInlineSnapshot(`
       [
-        13,
+        14,
         3,
       ]
     `);
@@ -124,9 +122,6 @@ describe('other modes', () => {
     beforeEach(() => {
       setGlobalErrorSourcePreference('filename-and-location');
     });
-    afterEach(() => {
-      setGlobalErrorSourcePreference('none');
-    });
 
     it('includes the source in the message', () => {
       const err = expectError(() => tgpu.resolve([fn1])) as ResolutionError;
@@ -134,7 +129,7 @@ describe('other modes', () => {
       expect(stripRoot(err.message)).toMatchInlineSnapshot(`
         "Resolution of the following tree failed:
         - <root>
-        - fn:fn1 (at sourceMaps.test.ts:13:3):
+        - fn:fn1 (at sourceMaps.test.ts:14:3):
         'b = a' is invalid, because references cannot be assigned.
         -----
         Try 'b = vec3f(a)' to copy the value instead.
@@ -146,9 +141,6 @@ describe('other modes', () => {
   describe('[filename]', () => {
     beforeEach(() => {
       setGlobalErrorSourcePreference('filename');
-    });
-    afterEach(() => {
-      setGlobalErrorSourcePreference('none');
     });
 
     it('includes the source in the message', () => {

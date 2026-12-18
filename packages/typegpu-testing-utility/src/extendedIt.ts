@@ -264,12 +264,12 @@ export const it = base
     return navigatorMock;
   })
   .extend('_global', { auto: true }, ({ navigator }, { onCleanup }) => {
-    setGlobalErrorSourcePreference('none');
+    const previousErrorSourcePreference = setGlobalErrorSourcePreference('none');
     vi.stubGlobal('navigator', navigator);
 
     onCleanup(() => {
       vi.unstubAllGlobals();
-      setGlobalErrorSourcePreference('filepath-and-location');
+      setGlobalErrorSourcePreference(previousErrorSourcePreference);
     });
   })
   .extend('disableWebGPU', ({ navigator }, { onCleanup }) => {
