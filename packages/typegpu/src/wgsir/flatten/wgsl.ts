@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import * as ir from '../index.ts';
 import { sourceOf } from '../source.ts';
 import { tokenize } from '../tokenize.ts';
@@ -7,7 +8,11 @@ import {
   builtins,
   sanitizePrimer,
   templateEnumerants,
-  validateIdentifier,
+  matrixNames,
+  vectorNames,
+  textureNames,
+  storageTextureNames,
+  atomicUpdates,
 } from '../../nameUtils.ts';
 import { describe, flattenWith, type PrintContext, type Printer, type Target } from './shared.ts';
 import type { FlattenState } from './state.ts';
@@ -18,79 +23,22 @@ export { typesEqual };
 // Names
 // ---------------------------------------------------------------------------------------------
 
-/** Whether `id` is an ASCII identifier that WGSL allows, checked without regexes (the common case) */
-function isPlainIdentifier(id: string): boolean {
-  const length = id.length;
-  if (length === 0) {
-    return false;
-  }
-  for (let i = 0; i < length; i++) {
-    const c = id.charCodeAt(i);
-    const isLetter = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95;
-    if (!isLetter && (i === 0 || c < 48 || c > 57)) {
-      return false;
-    }
-  }
-  // '_' and anything starting with '__' are reserved
-  return !(id.charCodeAt(0) === 95 && (length === 1 || id.charCodeAt(1) === 95));
-}
-
-const bases = new Map<string, string>();
-
 export const wgslNaming = {
   isReserved(name: string): boolean {
     return bannedTokens.has(name) || builtins.has(name) || templateEnumerants.has(name);
   },
-  base(hint: string | undefined): string {
-    if (hint === undefined) {
-      return 'item';
-    }
-    if (isPlainIdentifier(hint)) {
-      return hint;
-    }
-    let base = bases.get(hint);
-    if (base === undefined) {
-      base = validateIdentifier(hint).success ? hint : sanitizePrimer(hint);
-      bases.set(hint, base);
-    }
-    return base;
-  },
+  base: sanitizePrimer,
 };
 
 // ---------------------------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------------------------
 
-/** Indexed by `kind - texture1dKind`: sampled, then depth textures, then `textureExternal` */
-const textureNames = [
-  'texture_1d',
-  'texture_2d',
-  'texture_2d_array',
-  'texture_3d',
-  'texture_cube',
-  'texture_cube_array',
-  'texture_multisampled_2d',
-  'texture_depth_2d',
-  'texture_depth_2d_array',
-  'texture_depth_cube',
-  'texture_depth_cube_array',
-  'texture_depth_multisampled_2d',
-  'texture_external',
-];
-
-const storageTextureNames = [
-  'texture_storage_1d',
-  'texture_storage_2d',
-  'texture_storage_2d_array',
-  'texture_storage_3d',
-];
-
-const matrixSizes = ['2x2', '2x3', '2x4', '3x2', '3x3', '3x4', '4x2', '4x3', '4x4'];
-
 /** Indexed by `kind - TAG_TYPE`, from `abstractInt` to `bool` */
 const scalarNames = ['AbstractInt', 'AbstractFloat', 'f32', 'i32', 'u32', 'f16', 'bool'];
 
-function fail(message: string, at: ir.IRNode | undefined, ctx: PrintContext): never {
+function fail(message: string | false, at: ir.IRNode | undefined, ctx: PrintContext): never {
+  if (!DEV) throw new Error(message || 'Invalid WGSL node');
   const source = (at && sourceOf(at)) ?? sourceOf(ctx.decl);
   const where = source ? ` (${source.label})` : '';
   throw new Error(`${message}, in ${describe(ctx.decl)}${where}`);
@@ -116,6 +64,12 @@ function isSpellable(type: ir.TypeNode): boolean {
   return true;
 }
 
+function compositeName(kind: number): string {
+  return (
+    kind <= ir.vec4Kind ? vectorNames[kind - ir.vec2Kind] : matrixNames[kind - ir.mat2x2Kind]
+  ) as string;
+}
+
 /** The suffix of vector and matrix shorthands (`vec3f`, `mat2x2h`), or the template list */
 function shorthand(component: ir.TypeNode): string {
   switch (component) {
@@ -138,7 +92,7 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
   if (typeof t === 'number') {
     if (t <= ir.bool) {
       if (t === ir.abstractInt || t === ir.abstractFloat) {
-        fail(`${scalarNames[t - ir.TAG_TYPE]} can't be spelled out in WGSL`, at, ctx);
+        fail(DEV && `${scalarNames[t - ir.TAG_TYPE]} can't be spelled out in WGSL`, at, ctx);
       }
       return scalarNames[t - ir.TAG_TYPE] as string;
     }
@@ -147,17 +101,15 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
     }
     if (t === ir.sampler) return 'sampler';
     if (t === ir.samplerComparison) return 'sampler_comparison';
-    return fail(`The type ${t} can't be spelled out in WGSL`, at, ctx);
+    return fail(DEV && `The type ${t} can't be spelled out in WGSL`, at, ctx);
   }
   const kind = t[0];
   if (kind >= ir.vec2Kind && kind <= ir.mat4x4Kind) {
     const component = t[1] as ir.TypeNode;
     if (component === ir.abstractInt || component === ir.abstractFloat) {
-      fail('An abstract vector or matrix type can only be inferred', at, ctx);
+      fail(DEV && 'An abstract vector or matrix type can only be inferred', at, ctx);
     }
-    return kind <= ir.vec4Kind
-      ? `vec${kind - ir.vec2Kind + 2}${shorthand(component)}`
-      : `mat${matrixSizes[kind - ir.mat2x2Kind]}${shorthand(component)}`;
+    return compositeName(kind) + shorthand(component);
   }
   switch (kind) {
     case ir.structKind:
@@ -182,9 +134,11 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
       return t[1];
     case ir.intrinsicTypeKind: {
       const inner = t[1];
-      const name = typeof inner === 'object' && inner[0] === ir.structKind ? inner[1] : undefined;
+      const name =
+        DEV && typeof inner === 'object' && inner[0] === ir.structKind ? inner[1] : undefined;
       return fail(
-        `The type '${name ?? 'intrinsic'}' can't be spelled out in WGSL, it can only be inferred (e.g. 'let r = frexp(x);')`,
+        DEV &&
+          `The type '${name ?? 'intrinsic'}' can't be spelled out in WGSL, it can only be inferred (e.g. 'let r = frexp(x);')`,
         at,
         ctx,
       );
@@ -198,7 +152,7 @@ function type(t: ir.TypeNode, ctx: PrintContext, at?: ir.IRNode): string {
   if (kind >= ir.textureStorage1dKind && kind <= ir.textureStorage3dKind) {
     return `${storageTextureNames[kind - ir.textureStorage1dKind]}<${t[1]}, ${t[2]}>`;
   }
-  return fail(`Unknown type node ${kind}`, at, ctx);
+  return fail(DEV && `Unknown type node ${kind}`, at, ctx);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -230,7 +184,7 @@ function literal(node: ir.LiteralNode, ctx: PrintContext): string {
   }
   if (typeof value === 'bigint') {
     if (value < I64_MIN || value > I64_MAX) {
-      fail(`${value} doesn't fit an AbstractInt`, node, ctx);
+      fail(DEV && `${value} doesn't fit an AbstractInt`, node, ctx);
     }
     // The minimum can't be written as a literal, its negation is out of range
     return value === I64_MIN ? '(-9223372036854775807 - 1)' : `${value}`;
@@ -246,14 +200,15 @@ function literal(node: ir.LiteralNode, ctx: PrintContext): string {
   }
   if (!Number.isFinite(value)) {
     fail(
-      `Value '${value}' can't be represented in WGSL due to its Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). It might be the result of a comptime-evaluated operation`,
+      DEV &&
+        `Value '${value}' can't be represented in WGSL due to its Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). It might be the result of a comptime-evaluated operation`,
       node,
       ctx,
     );
   }
   const max = t === ir.f16 ? F16_MAX : t === ir.f32 ? F32_MAX : Number.MAX_VALUE;
   if (Math.abs(value) > max) {
-    fail(`${value} is out of range for ${t === ir.f16 ? 'f16' : 'f32'}`, node, ctx);
+    fail(DEV && `${value} is out of range for ${t === ir.f16 ? 'f16' : 'f32'}`, node, ctx);
   }
   const text = Object.is(value, -0)
     ? `-${float(0, t === ir.abstractFloat)}`
@@ -410,12 +365,12 @@ function list(args: readonly (ir.ExprNode | number)[], ctx: PrintContext): strin
   const last = args.length - 1;
   for (let i = 0; i <= last; i++) {
     const arg = args[i] as ir.ExprNode | number;
+    if (i) result += ', ';
     if (typeof arg === 'number') {
-      result += i === 0 ? `${arg}` : `, ${arg}`;
+      result += arg;
       continue;
     }
     const text = expr(arg, ctx);
-    result += i === 0 ? '' : ', ';
     result += i < last && exposesLessThan(arg) ? `(${text})` : text;
   }
   return result;
@@ -427,20 +382,25 @@ function construct(node: ir.ConstructNode, ctx: PrintContext): string {
     return `${type(t, ctx, node)}(${list(args, ctx)})`;
   }
   if (args.length === 0) {
-    fail('The zero value of an abstract or intrinsic type has no spelling in WGSL', node, ctx);
+    fail(
+      DEV && 'The zero value of an abstract or intrinsic type has no spelling in WGSL',
+      node,
+      ctx,
+    );
   }
   // `vec2(1, 2)`, `array(a, b)`: the parameters are inferred from the arguments
   const kind = ir.kindOf(t);
   let callee: string;
-  if (kind >= ir.vec2Kind && kind <= ir.vec4Kind) {
-    callee = `vec${kind - ir.vec2Kind + 2}`;
-  } else if (kind >= ir.mat2x2Kind && kind <= ir.mat4x4Kind) {
-    callee = `mat${matrixSizes[kind - ir.mat2x2Kind]}`;
+  if (
+    (kind >= ir.vec2Kind && kind <= ir.vec4Kind) ||
+    (kind >= ir.mat2x2Kind && kind <= ir.mat4x4Kind)
+  ) {
+    callee = compositeName(kind);
   } else if (kind === ir.arrayKind) {
     callee = 'array';
   } else {
     return fail(
-      'Only vectors, matrices and arrays can be constructed with inferred parameters',
+      DEV && 'Only vectors, matrices and arrays can be constructed with inferred parameters',
       node,
       ctx,
     );
@@ -478,7 +438,7 @@ function raw(
     } else if (ir.isDecl(part)) {
       result += ctx.name(part);
     } else {
-      fail(`A raw hole of kind ${ir.kindOf(part)} can't be printed`, node, ctx);
+      fail(DEV && `A raw hole of kind ${ir.kindOf(part)} can't be printed`, node, ctx);
     }
   }
   return result;
@@ -661,27 +621,12 @@ function typedName(decl: ir.ValueDecl, init: ir.ExprNode | undefined, ctx: Print
     return `${name}: ${type(declared, ctx, decl)}`;
   }
   const value = expr(init, ctx);
-  const kind = decl[0];
-  const inferred =
-    kind === ir.constKind || kind === ir.globalConstKind ? init[1] : concretize(init[1]);
-  return typesEqual(declared, inferred) ||
-    (!isSpellable(declared) && kind !== ir.constKind && kind !== ir.globalConstKind)
+  const isConst = decl[0] === ir.constKind || decl[0] === ir.globalConstKind;
+  const inferred = isConst ? init[1] : concretize(init[1]);
+  return typesEqual(declared, inferred) || (!isConst && !isSpellable(declared))
     ? `${name} = ${value}`
     : `${name}: ${type(declared, ctx, decl)} = ${value}`;
 }
-
-/** Builtins that return a value but aren't `@must_use`, so they can be called as a statement */
-const callableBuiltins = new Set([
-  'atomicAdd',
-  'atomicSub',
-  'atomicMax',
-  'atomicMin',
-  'atomicAnd',
-  'atomicOr',
-  'atomicXor',
-  'atomicExchange',
-  'atomicCompareExchangeWeak',
-]);
 
 /** Whether an expression statement is printed bare. One that has no value can't be assigned. */
 function isCallStatement(e: ir.ExprNode): boolean {
@@ -690,7 +635,7 @@ function isCallStatement(e: ir.ExprNode): boolean {
   }
   const kind = e[0];
   if (kind === ir.builtinCallKind) {
-    return callableBuiltins.has(e[2]);
+    return atomicUpdates.includes(e[2]);
   }
   if (kind !== ir.callKind) {
     return false;
@@ -722,20 +667,25 @@ function simple(node: ir.StmtNode, ctx: PrintContext): string {
     }
   }
   return fail(
-    `A statement of kind ${ir.kindOf(node)} can't be part of a for loop header`,
+    DEV && `A statement of kind ${ir.kindOf(node)} can't be part of a for loop header`,
     node,
     ctx,
   );
 }
 
-function block(node: ir.BlockNode, depth: number, ctx: PrintContext): string {
+function block(body: ir.BlockNode | ir.LoopNode, depth: number, ctx: PrintContext): string {
+  const loop = body[0] === ir.loopKind;
+  const node = loop ? body[1] : body;
   const prefix = node[2] ? attributes(node[2], ctx) : '';
-  if (node[1].length === 0) {
+  if (!loop && node[1].length === 0) {
     return prefix + '{}';
   }
   let result = prefix + '{\n';
   for (const statement of node[1]) {
     result += stmt(statement, depth + 1, ctx);
+  }
+  if (loop && body[2]) {
+    result += `${indent(depth + 1)}continuing ${block(body[2], depth + 1, ctx)}\n`;
   }
   return `${result}${indent(depth)}}`;
 }
@@ -764,7 +714,7 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
       case ir.discardStmt:
         return `${pre}discard;\n`;
     }
-    return fail(`Unknown statement ${node}`, undefined, ctx);
+    return fail(DEV && `Unknown statement ${node}`, undefined, ctx);
   }
   switch (node[0]) {
     case ir.blockKind:
@@ -784,17 +734,8 @@ function stmt(node: ir.StmtNode, depth: number, ctx: PrintContext): string {
       }
       return `${result}${pre}}\n`;
     }
-    case ir.loopKind: {
-      const [, body, continuing] = node;
-      let result = `${pre}loop ${body[2] ? attributes(body[2], ctx) : ''}{\n`;
-      for (const statement of body[1]) {
-        result += stmt(statement, depth + 1, ctx);
-      }
-      if (continuing !== undefined) {
-        result += `${indent(depth + 1)}continuing ${block(continuing, depth + 1, ctx)}\n`;
-      }
-      return `${result}${pre}}\n`;
-    }
+    case ir.loopKind:
+      return `${pre}loop ${block(node, depth, ctx)}\n`;
     case ir.forKind: {
       const [, init, condition, update, body] = node;
       const header = `${init ? simple(init, ctx) : ''}; ${condition ? expr(condition, ctx) : ''}; ${update ? simple(update, ctx) : ''}`;
@@ -871,7 +812,7 @@ function declaration(node: ir.RootNode, ctx: PrintContext): string {
     case ir.rawDeclKind:
       return raw(node[4], node[3], node, ctx);
   }
-  return fail(`A node of kind ${ir.kindOf(node)} isn't a declaration`, node, ctx);
+  return fail(DEV && `A node of kind ${ir.kindOf(node)} isn't a declaration`, node, ctx);
 }
 
 function directive(node: ir.DirectiveNode): string {

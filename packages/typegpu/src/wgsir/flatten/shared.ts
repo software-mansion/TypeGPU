@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import * as ir from '../index.ts';
 import { eachChild } from './children.ts';
 import { sourceOf } from '../source.ts';
@@ -170,7 +171,11 @@ function rawIdentifiers(
   }
   let afterDot = false;
   for (const token of tokenize(text, () => {
-    throw new Error(`Raw code in ${describe(decl)} ends inside a block comment`);
+    throw new Error(
+      DEV
+        ? `Raw code in ${describe(decl)} ends inside a block comment`
+        : 'Raw code ends inside a block comment',
+    );
   })) {
     if (token.kind === 'ident' && !afterDot) {
       out.push(token.text);
@@ -307,7 +312,7 @@ function discover(module: ir.Module, state: FlattenState) {
     for (let i = edges.length - 1; i >= 0; i--) {
       const edge = edges[i] as ir.RootNode;
       if (active.has(edge)) {
-        throw new Error(`${describe(top)} depends on itself`);
+        throw new Error(DEV ? `${describe(top)} depends on itself` : 'Cyclic declaration');
       }
       if (!scanned.has(edge)) {
         stack.push(edge);
@@ -391,7 +396,9 @@ type Namespace = Pick<FlattenState, 'names' | 'taken' | 'counters'>;
 export function checkEnable(disabled: ReadonlySet<string> | undefined, extension: string): void {
   if (disabled?.has(extension)) {
     throw new Error(
-      `This shader requires '${extension}', but std.extensionEnabled('${extension}') returned false. Add '${extension}' to enableExtensions or guard every use of the feature.`,
+      DEV
+        ? `This shader requires '${extension}', but std.extensionEnabled('${extension}') returned false. Add '${extension}' to enableExtensions or guard every use of the feature.`
+        : `extensionEnabled('${extension}') is false. Check enableExtensions.`,
     );
   }
 }
@@ -450,17 +457,21 @@ export function flattenWith(
     name(decl) {
       if (isLocal(decl)) {
         if (!locals) {
-          throw new Error(`${describe(decl)} is used outside of a function`);
+          throw new Error(
+            DEV ? `${describe(decl)} is used outside of a function` : 'Invalid local',
+          );
         }
         return locals.names.get(decl) ?? allocate(locals, decl, decl[2]);
       }
       if (decl[0] === ir.structKind) inferredTypes?.delete(decl);
       const name = state.names.get(decl);
       if (name === undefined) {
-        throw new Error(`Internal error: ${describe(decl)} was printed but not discovered`);
+        throw new Error(
+          DEV ? `Internal error: ${describe(decl)} was printed but not discovered` : 'Missing name',
+        );
       }
       if (name === '') {
-        throw new Error(`${describe(decl)} has no name to be referenced by`);
+        throw new Error(DEV ? `${describe(decl)} has no name to be referenced by` : 'Missing name');
       }
       return name;
     },
@@ -468,7 +479,9 @@ export function flattenWith(
       const index = attribute[1] ?? module.bindings?.get(attribute);
       if (index === undefined) {
         throw new Error(
-          `The module has no index for @${attribute[0] === ir.groupKind ? 'group' : 'binding'} of ${describe(current)}`,
+          DEV
+            ? `The module has no index for @${attribute[0] === ir.groupKind ? 'group' : 'binding'} of ${describe(current)}`
+            : 'Missing binding',
         );
       }
       return index;
@@ -537,7 +550,9 @@ export function flattenWith(
           state.directives.has(printer.directive([ir.diagnosticKind, severity, directive[2]]))
         ) {
           throw new Error(
-            `The diagnostic rule '${directive[2]}' was already set to '${severity}', can't set it to '${directive[1]}'`,
+            DEV
+              ? `The diagnostic rule '${directive[2]}' was already set to '${severity}', can't set it to '${directive[1]}'`
+              : `Diagnostic '${directive[2]}' already set to '${severity}'`,
           );
         }
       }
