@@ -8,8 +8,12 @@ import type { BaseData } from '../../data/wgslTypes.ts';
 import type { ResolutionCtx, ShaderStage } from '../../types.ts';
 import type { SeparatedEntryArgs } from '../../core/function/fnTypes.ts';
 import { rawScopeProbe, targetLanguageSlot } from '../../core/resolve/effects.ts';
-import { resolveRaw, type ExternalMap } from '../../core/resolve/externals.ts';
-import { checkAlias, rawFragment, rawSource } from '../../core/resolve/rawSource.ts';
+import {
+  mergeFunctionExternals,
+  resolveRaw,
+  type ExternalMap,
+} from '../../core/resolve/externals.ts';
+import { rawFragment, rawSource } from '../../core/resolve/rawSource.ts';
 import { bannedTokens, validateIdentifier } from '../../nameUtils.ts';
 import { typeName } from './typeName.ts';
 import { isBox } from './value.ts';
@@ -128,8 +132,8 @@ export function rawFunction(
 ): ir.RawDecl {
   const { name, argTypes, returnType, externalMap } = options;
   const raw = resolveRaw(ctx, rawSource(source, externalMap, options));
-  const { signature, dependencies } = raw;
-  const parts: Part[] = [...dependencies, 'fn ', ir.rawSelf, '('];
+  const { signature } = raw;
+  const parts: Part[] = [...(signature?.dependencies ?? []), 'fn ', ir.rawSelf, '('];
   if (signature) {
     if (signature.args.length !== argTypes.length) {
       throw new Error(
@@ -168,11 +172,7 @@ export function rawEntry(
       );
     positional.add(schemaKey);
   }
-  checkAlias(externalMap, 'in', positional);
-  const externals = Object.defineProperties(
-    { in: positional },
-    Object.getOwnPropertyDescriptors(externalMap),
-  );
+  const externals = mergeFunctionExternals({ userProvided: externalMap, in: { in: positional } });
   const fragment = rawFragment(source, externals);
   const raw = resolveRaw(ctx, fragment, ({ path, text, ends }, out) => {
     const field = path[1];

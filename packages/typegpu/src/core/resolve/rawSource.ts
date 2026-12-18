@@ -5,6 +5,11 @@ import {
   enableKind,
   requiresKind,
   diagnosticKind,
+  isRoot,
+  useKind,
+  type Node,
+  type RawParts,
+  type UseNode,
   type DiagnosticSeverity,
   type DirectiveNode,
   type Language,
@@ -55,6 +60,10 @@ export function checkAlias(map: ExternalMap, key: string, value: unknown) {
   }
 }
 
+function startsPath(token: Token, previous: Token | undefined) {
+  return token.kind === 'ident' && previous?.text !== '.' && previous?.text !== '@';
+}
+
 function unclosedComment(): never {
   throw new SyntaxError('Raw code ends inside a block comment');
 }
@@ -80,12 +89,7 @@ function functionTokens(code: string, externals: ExternalMap) {
         continue;
       }
       if (!inComment && token.text === '{') inHeader = false;
-      if (
-        inHeader &&
-        token.kind === 'ident' &&
-        tokens.at(-1)?.text !== '.' &&
-        tokens.at(-1)?.text !== '@'
-      ) {
+      if (inHeader && startsPath(token, tokens.at(-1))) {
         const value = externalValue(scope ?? externals, token.text) as Inline | undefined;
         const snippet = value?.[rawSnippet]?.();
         if (snippet && value) {
@@ -147,7 +151,10 @@ function aliases(
 /** Only move complete, leading WGSL directives. Templates can also contain arbitrary text. */
 function directiveEnd(tokens: Token[], i: number, out: DirectiveNode[]): number {
   const kind = tokens[i++]?.text;
-  const name = () => validateIdentifier(tokens[i++]?.text ?? '').success;
+  function name() {
+    const text = tokens[i++]?.text;
+    return text && validateIdentifier(text).success ? text : undefined;
+  }
   const nodes: DirectiveNode[] = [];
   function take(s: string) {
     if (tokens[i]?.text !== s) return false;
@@ -157,19 +164,22 @@ function directiveEnd(tokens: Token[], i: number, out: DirectiveNode[]): number 
   if (kind === 'diagnostic') {
     if (!take('(')) return 0;
     const severity = tokens[i++]?.text as DiagnosticSeverity;
-    if (!['error', 'warning', 'info', 'off'].includes(severity) || !take(',') || !name()) return 0;
-    let rule = tokens[i - 1]?.text as string;
+    if (!['error', 'warning', 'info', 'off'].includes(severity) || !take(',')) return 0;
+    let rule = name();
+    if (!rule) return 0;
     if (take('.')) {
-      if (!name()) return 0;
-      rule += '.' + tokens[i - 1]?.text;
+      const suffix = name();
+      if (!suffix) return 0;
+      rule += '.' + suffix;
     }
     nodes.push([diagnosticKind, severity, rule]);
     take(',');
     if (!take(')')) return 0;
   } else if (kind === 'enable' || kind === 'requires') {
     do {
-      if (!name()) return 0;
-      nodes.push([kind === 'enable' ? enableKind : requiresKind, tokens[i - 1]?.text as string]);
+      const feature = name();
+      if (!feature) return 0;
+      nodes.push([kind === 'enable' ? enableKind : requiresKind, feature]);
     } while (take(',') && tokens[i]?.text !== ';');
   } else return 0;
   if (!take(';')) return 0;
@@ -206,11 +216,11 @@ function readSignature(
   reference: (list: RawToken[], index: number, compact: boolean) => RawReference | undefined,
 ) {
   const signature = readHeader(tokens, i);
-  const dependencies: Token[] = [];
+  const declarations: Token[] = [];
   signature.args = signature.args.filter(({ identifier, type }) => {
     const value = externalValue((identifier as RawToken).scope ?? externals, identifier.text);
     if (type.length || !(value instanceof RawDeclaration)) return true;
-    dependencies.push(identifier);
+    declarations.push(identifier);
     return false;
   });
 
@@ -222,8 +232,7 @@ function readSignature(
     const parts: Parts = [];
     for (let j = 0; j < list.length; j++) {
       const t = list[j] as RawToken;
-      const prev = list[j - 1]?.text;
-      const ref = t.kind === 'ident' && prev !== '.' && prev !== '@' && reference(list, j, true);
+      const ref = startsPath(t, list[j - 1]) && reference(list, j, true);
       parts.push(ref || t.text);
       if (ref) j += 2 * (ref.path.length - 1);
     }
@@ -233,12 +242,40 @@ function readSignature(
   function field(arg: { attributes: Token[][]; type: Token[] }) {
     return { attributes: arg.attributes.map(compact), type: compact(arg.type) };
   }
-  return {
-    end: signature.end,
-    prefix: compact(tokens.slice(i, signature.begin).concat(dependencies)),
-    args: signature.args.map((a) => ({ identifier: a.identifier.text, ...field(a) })),
-    ret: signature.ret && field(signature.ret),
-  };
+  const prefix = compact(tokens.slice(i, signature.begin).concat(declarations));
+  const args = signature.args.map((a) => ({ identifier: a.identifier.text, ...field(a) }));
+  const ret = signature.ret && field(signature.ret);
+
+  // Only ordinary functions bind a written signature. Delay lookup until the
+  // caller can resolve header and body references under the same probe.
+  function bind(partsOf: (parts: Parts) => RawParts) {
+    const dependencies: UseNode[] = [];
+    function headerParts(parts: Parts, discard = false) {
+      const result: (string | Node)[] = [];
+      for (const part of partsOf(parts)) {
+        if (typeof part === 'object' && part[0] === useKind) dependencies.push(part);
+        // Split nested type closers after inserting snippets. Shift expressions
+        // are not part of the shell's type grammar.
+        else if (part === '>>' && !discard) result.push('>', '>');
+        else if (!discard) result.push(part);
+        else if (typeof part === 'object' && isRoot(part)) dependencies.push([useKind, part]);
+      }
+      return result;
+    }
+
+    function bindField(arg: ReturnType<typeof field>) {
+      for (const attr of arg.attributes) headerParts(attr, true);
+      return headerParts(arg.type);
+    }
+
+    headerParts(prefix, true);
+    return {
+      dependencies,
+      args: args.map((arg) => ({ identifier: arg.identifier, type: bindField(arg) })),
+      ret: ret && bindField(ret),
+    };
+  }
+  return { end: signature.end, prefix, args, ret, bind };
 }
 
 export function rawFragment(
@@ -332,7 +369,7 @@ export function rawFragment(
   for (; i < tokens.length; i++) {
     const token = tokens[i] as RawToken;
     const word = token.text;
-    const prev = tokens[i - 1]?.text;
+    const prev = tokens[i - 1];
     const next = tokens[i + 1]?.text;
     if (language === 'glsl' && !scopes.length) {
       // GLSL puts the type before a declarator. Exclude parameters and array sizes.
@@ -341,7 +378,7 @@ export function rawFragment(
       if (
         !parens &&
         token.kind === 'ident' &&
-        tokens[i - 1]?.kind === 'ident' &&
+        prev?.kind === 'ident' &&
         /^[(;=,[{]$/.test(next ?? '')
       ) {
         declared.add(word);
@@ -364,10 +401,10 @@ export function rawFragment(
       shadowed = undefined;
       scopes.at(-1)?.add(local);
       local = undefined;
-    } else if (prev === '@' && enumAttributes.includes(word) && next === '(') {
+    } else if (prev?.text === '@' && enumAttributes.includes(word) && next === '(') {
       // The arguments of these attributes are enumerants, not expressions.
       while (i < tokens.length && tokens[i]?.text !== ')') i++;
-    } else if (token.kind === 'ident' && prev !== '.' && prev !== '@') {
+    } else if (startsPath(token, prev)) {
       if (word === 'for') {
         scopes.push(new Set());
         forLoop = true;

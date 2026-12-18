@@ -141,7 +141,11 @@ export function fn<Args extends BaseData[] | [], Return extends BaseData = Void>
   };
 
   const call = (arg: Implementation | TemplateStringsArray, ...values: unknown[]) =>
-    createFn(shell as unknown as TgpuFnShellHeader<never[], never>, stripTemplate(arg, ...values));
+    createFn(
+      shell as unknown as TgpuFnShellHeader<never[], never>,
+      stripTemplate(arg, ...values),
+      (impl) => createFnCore(impl, 'normal', rawFunction),
+    );
 
   return Object.assign(call, shell) as unknown as TgpuFnShell<Args, Return>;
 }
@@ -175,9 +179,22 @@ function bindingsOf(transform: (cfg: Configurable) => Configurable): SlotValuePa
   return transform(new ConfigurableImpl([])).bindings;
 }
 
-function createFn<ImplSchema extends AnyFn>(
+/** Guarded pipelines wrap a JS callback. They never need the WGSL signature reader. */
+export function INTERNAL_createCallback<Args extends BaseData[]>(
+  argTypes: Args,
+  callback: (...args: InferArgs<Args>) => void,
+) {
+  return createFn<(...args: Args) => Void, typeof callback>(
+    { [$internal]: true, argTypes, returnType: Void },
+    callback,
+    (impl) => createFnCore(impl, 'normal'),
+  );
+}
+
+function createFn<ImplSchema extends AnyFn, Impl extends Implementation<ImplSchema>>(
   shell: TgpuFnShellHeader<Parameters<ImplSchema>, Extract<ReturnType<ImplSchema>, BaseData>>,
-  _implementation: Implementation<ImplSchema>,
+  _implementation: Impl,
+  makeCore: (impl: Impl) => FnCore,
 ): TgpuFn<ImplSchema> {
   if (isTgpuFn(_implementation)) {
     const innerShell = _implementation.shell;
@@ -200,7 +217,7 @@ function createFn<ImplSchema extends AnyFn>(
 
   let pairs: SlotValuePair[] = [];
   // Unwrapping generic functions
-  let implementation: Implementation<ImplSchema>;
+  let implementation: Impl;
   if (isGenericFn(_implementation)) {
     pairs = _implementation[$providing]?.pairs ?? [];
     implementation = _implementation[$internal].inner as typeof implementation;
@@ -208,7 +225,7 @@ function createFn<ImplSchema extends AnyFn>(
     implementation = _implementation;
   }
 
-  const core = createFnCore(implementation as Implementation, 'normal', rawFunction);
+  const core = makeCore(implementation);
 
   const fnBase = {
     shell,

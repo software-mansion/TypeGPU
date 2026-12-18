@@ -26,7 +26,7 @@ import {
   type TgpuUniform,
 } from '../buffer/bufferBinding.ts';
 import { computeFn } from '../function/tgpuComputeFn.ts';
-import { fn } from '../function/tgpuFn.ts';
+import { INTERNAL_createCallback } from '../function/tgpuFn.ts';
 import {
   INTERNAL_createComputePipeline,
   type TgpuComputePipeline,
@@ -288,7 +288,10 @@ class WithBindingImpl implements WithBinding {
     }
 
     const workgroupSize = workgroupSizeConfigs[callback.length] as v3u;
-    const wrappedCallback = fn([u32, u32, u32])(callback as (...args: number[]) => void);
+    const wrappedCallback = INTERNAL_createCallback(
+      [u32, u32, u32],
+      callback as (...args: number[]) => void,
+    );
     if (getName(wrappedCallback) === undefined) {
       wrappedCallback.$name('wrappedCallback');
     }
