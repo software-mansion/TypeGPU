@@ -10,7 +10,7 @@ import { powOperator } from '../../std/numeric.ts';
 import { eq, ge, gt, le, lt, ne } from '../../std/boolean.ts';
 import { $gpuCallable } from '../../shared/symbols.ts';
 import { getName, isNamable, setName } from '../../shared/meta.ts';
-import { stringifyNode, stringifyObjectProperty } from '../../shared/tseynit.ts';
+import { stringifyNode, stringifyObjectProperty } from '../../shared/diagnosticSource.ts';
 import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
 import type { GPUCallable, ResolutionCtx } from '../../types.ts';

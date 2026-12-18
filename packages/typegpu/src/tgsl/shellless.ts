@@ -5,7 +5,7 @@ import * as typing from '../wgsir/typing.ts';
 import { RefOperator } from './gen/ref.ts';
 import { createShelllessImpl, type ShelllessImpl } from '../core/function/shelllessImpl.ts';
 import { getFunctionMetadata, getName } from '../shared/meta.ts';
-import { stringifyNode } from '../shared/tseynit.ts';
+import { stringifyNode } from '../shared/diagnosticSource.ts';
 import { safeStringify } from '../shared/stringify.ts';
 import type { ResolutionCtx } from '../types.ts';
 import { IMPLICIT_PTR } from './gen/facts.ts';

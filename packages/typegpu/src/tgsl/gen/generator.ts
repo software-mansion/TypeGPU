@@ -3,7 +3,7 @@ import type * as tinyest from 'tinyest';
 import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
-import { stringifyNode } from '../../shared/tseynit.ts';
+import { stringifyNode } from '../../shared/diagnosticSource.ts';
 import { WgslTypeError } from '../../errors.ts';
 import { DEV } from '../../shared/env.ts';
 import type { ResolutionCtx } from '../../types.ts';

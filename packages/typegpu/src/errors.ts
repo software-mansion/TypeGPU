@@ -6,7 +6,7 @@ import { getName, hasTinyestMetadata } from './shared/meta.ts';
 import { DEV } from './shared/env.ts';
 import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
 import type * as tinyest from 'tinyest';
-import { stringifyNode } from './shared/tseynit.ts';
+import { stringifyNode } from './shared/diagnosticSource.ts';
 
 const prefix = 'Invariant failed';
 

@@ -14,7 +14,7 @@ import {
   $gpuCallableStrictSignature,
   isMarkedInternal,
 } from '../../shared/symbols.ts';
-import { stringifyNode } from '../../shared/tseynit.ts';
+import { stringifyNode } from '../../shared/diagnosticSource.ts';
 import { isGPUCallable, type ResolutionCtx, runtimeOnly } from '../../types.ts';
 import { BoundOperator } from '../accessProp.ts';
 import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
