@@ -1,4 +1,4 @@
-import { resolveData, structNamesOf, templateNames } from './core/resolve/resolveData.ts';
+import { resolveData, templateNames } from './core/resolve/resolveData.ts';
 import { forEachChild } from './wgsir/meta.ts';
 import { minify } from './minify.ts';
 import { createResolveState, type Target } from './wgsir/flatten/shared.ts';
@@ -561,12 +561,11 @@ export function generate(
   for (const root of effects.get(explicitRootProbe)) roots.add(root);
   const directives: ir.DirectiveNode[] = extensions.map((ext) => [ir.enableKind, ext]);
   for (const directive of effects.get(directiveProbe)) directives.push(directive);
-  const structNames = structNamesOf(effects);
   const rawNames = new Map<ir.RawParts, ReadonlySet<string>>();
   let directiveComments: Map<ir.DirectiveNode, string> | undefined;
   for (const scope of effects.get(rawScopeProbe)) {
     const { node, directives: own, directiveComments: comments } = scope;
-    const fixed = templateNames(scope, structNames);
+    const fixed = templateNames(scope);
     if (comments && own?.[0]) (directiveComments ??= new Map()).set(own[0], comments);
     if (fixed) rawNames.set(node[0] === ir.rawDeclKind ? node[4] : node[3], fixed);
   }
@@ -578,7 +577,6 @@ export function generate(
     directives,
     directiveComments,
     roots: [...roots],
-    structNames,
     rawNames,
     externalHints,
   };
@@ -602,9 +600,6 @@ export function generateModule(
   const { bindings, ...resources } = moduleResources(effects, options.root, reachable);
   const module: ir.Module = {
     ...generated,
-    // Roots take their names before their dependencies (an entry point keeps the plain name of a
-    // helper it calls), as in the old generator and in a linker
-    namePriority: generated.roots,
     bindings,
     disabledExtensions:
       (options.languageKey ?? 'wgsl') === 'wgsl' ? effects.get(disabledExtensionProbe) : undefined,

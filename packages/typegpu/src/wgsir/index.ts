@@ -963,14 +963,10 @@ export type Node =
 export interface Module {
   /** Features that generation observed as disabled in this output. */
   readonly disabledExtensions?: ReadonlySet<string> | undefined;
-  /** Requested declarations with first choice of their name, even before dependencies. */
-  readonly namePriority?: readonly RootNode[] | undefined;
   /** Fixed identifiers collected when raw parts were tokenized, if available. */
   readonly rawNames?: ReadonlyMap<RawParts, ReadonlySet<string>> | undefined;
   /** Names of provided specializations and anonymous externals in this module. */
   readonly externalHints?: ReadonlyMap<RootNode, string> | undefined;
-  /** Late name hints for structs named after their type nodes were cached. */
-  readonly structNames?: ReadonlyMap<StructTypeNode, string> | undefined;
   /** Leading comments from raw WGSL that travel with a hoisted directive. */
   readonly directiveComments?: ReadonlyMap<DirectiveNode, string> | undefined;
   /** Each directive at most once, in no particular order. */

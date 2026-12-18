@@ -103,7 +103,7 @@ describe('tgpu.unroll', () => {
         {
           const boo = 1;
           {
-            let foo = boo;
+            const foo = boo;
             fooResult += f32(foo);
           }
           const bar = 1;
@@ -111,7 +111,7 @@ describe('tgpu.unroll', () => {
         {
           const boo_1 = 2;
           {
-            let foo_1 = boo_1;
+            const foo_1 = boo_1;
             fooResult += f32(foo_1);
           }
           const bar_1 = 2;
@@ -489,7 +489,7 @@ describe('tgpu.unroll', () => {
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() -> f32 {
-        var arr = array<i32, 3>(1i, 2i, 3i);
+        let arr = array<i32, 3>(1i, 2i, 3i);
         var res = 0f;
         let foo = arr[0u];
         res += f32(foo);
@@ -633,7 +633,7 @@ describe('tgpu.unroll', () => {
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() {
-        var arr = array<i32, 3>(1i, 2i, 3i);
+        let arr = array<i32, 3>(1i, 2i, 3i);
         var r = 0f;
         let foo = arr[0u];
         r += f32(foo);
@@ -731,7 +731,7 @@ describe('tgpu.unroll', () => {
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() {
-        var arr = array<i32, 3>(1i, 2i, 3i);
+        let arr = array<i32, 3>(1i, 2i, 3i);
         {
           for (var i = 0; i < 2i; i++) {
             if (i == 1i) {

@@ -371,9 +371,10 @@ it('distinguishes an inferred call result from a type spelled or requested by th
   const read = b.ret(b.member(ir.f32, b.call(s, callee), 'a'));
   const root = b.fn(ir.f32, 'fetchResult', [], [read]);
   const explicit = b.fn(ir.f32, 'explicit', [], [[ir.useKind, s], read]);
-  const result = flatten({ ...b.module([root, explicit]), namePriority: [root] });
+  const result = flatten(b.module([root, explicit]));
   const a = result.declarations.find((d) => d.node === root);
-  expect(a?.name).toBe('fetchResult');
+  // The callee is named first, the root takes the next free spelling
+  expect(a?.name).toBe('fetchResult_1');
   expect(a?.deps).toEqual([s, callee]);
   expect(a?.inferredTypes?.has(s)).toBe(true);
   expect(result.declarations.find((d) => d.node === callee)?.inferredTypes?.size).toBe(0);

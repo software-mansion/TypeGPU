@@ -1,6 +1,5 @@
 import { returnedExpression } from '../utils/parseResolved.ts';
 import { originOf } from '../../src/tgsl/gen/facts.ts';
-import { structNamesOf } from '../../src/core/resolve/resolveData.ts';
 import { createFlattenState } from '../../src/wgsir/flatten/shared.ts';
 import { wgslTarget } from '../../src/wgsir/flatten/wgsl.ts';
 import { expect } from 'vitest';
@@ -77,24 +76,6 @@ it('assigns the first unpinned group to the catch-all and keeps layout binding g
   expect(result.code).toContain('@group(1) @binding(0) var<uniform> fixed');
   expect(result.code).toContain('@group(0) @binding(1) var<uniform> value');
   expect(result.usedBindGroupLayouts).toEqual([layout, result.catchall?.[1].layout]);
-});
-
-it('refreshes nested struct hints on a memo hit without mutating earlier modules', () => {
-  const Child = d.struct({ value: d.u32 }).$name('Old');
-  const Outer = d.struct({ items: d.arrayOf(Child, 2) });
-  const memo = new GenerationMemo();
-  const first = new ResolutionCtxImpl(memo);
-  const next = new ResolutionCtxImpl(memo);
-  const read = tgpu.lazy(() => first.resolveType(Outer));
-  const root = first.unwrap(read) as ir.StructTypeNode;
-  const before = structNamesOf(first.rootEffects);
-  Child.$name('New');
-  expect(next.unwrap(read)).toBe(root);
-  const after = structNamesOf(next.rootEffects);
-  const print = (structNames: ir.Module['structNames']) =>
-    wgslTarget.flatten({ roots: [root], directives: [], structNames }, createFlattenState()).code;
-  expect(print(after)).toContain('struct New');
-  expect(print(before)).toContain('struct Old');
 });
 
 it('gives every vertex attribute its shader format node', () => {
@@ -183,7 +164,7 @@ it('renumbers both kinds of bindings reached through a cached function', ({ root
   expect(after.code).toContain('@group(0) @binding(1) var<uniform> fixedA');
 });
 
-it('refreshes parameter names and registers immediates reached through cached code', () => {
+it('keeps cached parameter names and registers immediates reached through cached code', () => {
   const memo = new GenerationMemo();
   const Params = d.struct({ x: d.u32 }).$name('Before');
   const a = tgpu['~unstable'].immediateVar(d.u32);
@@ -194,7 +175,7 @@ it('refreshes parameter names and registers immediates reached through cached co
   const after = assemble(memo, read);
   expect(after.roots[0]).toBe(before.roots[0]);
   expect(before.code).toContain('struct Before');
-  expect(after.code).toContain('struct After');
+  expect(after.code).toContain('struct Before');
   expect(after.usedImmediate).toBe(a);
   expect(() => assemble(memo, read, b)).toThrow(/At most one immediate/);
 });

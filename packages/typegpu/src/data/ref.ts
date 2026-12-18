@@ -1,7 +1,6 @@
 import { setName } from '../shared/meta.ts';
 import { $gpuCallable, $internal } from '../shared/symbols.ts';
 import type { DualFn } from '../types.ts';
-import { $writesArgument } from '../tgsl/gen/hooks.ts';
 import { refCall } from '../tgsl/gen/ref.ts';
 
 // ----------
@@ -43,8 +42,6 @@ export const _ref = (() => {
   impl.toString = () => 'ref';
   impl[$internal] = true;
   impl[$gpuCallable] = refCall;
-  // `d.ref(x)` keeps `x` in memory: its local is written to
-  (impl as RefFn & { [$writesArgument]: true })[$writesArgument] = true;
 
   return impl;
 })();

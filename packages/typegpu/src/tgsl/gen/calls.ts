@@ -1,5 +1,4 @@
 import type * as tinyest from 'tinyest';
-import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { convertNode, knownValue } from '../../core/function/callArguments.ts';
@@ -18,7 +17,7 @@ import { stringifyNode } from '../../shared/tseynit.ts';
 import { isGPUCallable, type ResolutionCtx, runtimeOnly } from '../../types.ts';
 import { BoundOperator } from '../accessProp.ts';
 import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
-import { $notInShader, $writesArgument } from './hooks.ts';
+import { $notInShader } from './hooks.ts';
 import type { Generator } from './generator.ts';
 import { DEV } from '../../shared/env.ts';
 import { box, isBox, noteSource, type Value, withCallSources } from './value.ts';
@@ -31,30 +30,6 @@ import { isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
 // Work package `gen-expr`: calls of every kind of callee. Std functions, operators, schemas
 // (constructors) and TypeGPU functions are `GPUCallable`, and the typed ones go through the
 // choke point in `core/function/callArguments.ts`.
-
-/** The name an expression like `a`, `a.b` or `a[i]` is rooted in, as written */
-export function rootIdentifier(node: tinyest.Expression): string | undefined {
-  let object = node;
-  while (
-    Array.isArray(object) &&
-    (object[0] === NODE.memberAccess || object[0] === NODE.indexAccess)
-  ) {
-    object = object[1] as tinyest.Expression;
-  }
-  if (typeof object === 'string') {
-    return object;
-  }
-  return Array.isArray(object) && object[0] === NODE.identifier ? (object[1] as string) : undefined;
-}
-
-/** `d.ref(x)` and `tgpu.unroll(x)` need `x` to stay in memory, so its local is written to */
-function markMutated(g: Generator, node: tinyest.Expression | undefined): void {
-  const id = node === undefined ? undefined : rootIdentifier(node);
-  const bound = id === undefined ? undefined : g.ctx.fn?.lookup(id);
-  if (bound !== undefined && !isBox(bound) && ir.isValueDecl(bound)) {
-    g.ctx.fn?.markMutated(bound);
-  }
-}
 
 /**
  * The arguments of a call. A callee whose signature doesn't depend on the arguments tells them
@@ -162,9 +137,6 @@ export function call(g: Generator, node: tinyest.Call, calleeValue = g.expressio
     throw new WgslTypeError(`'${stringifyNode(node[1])}' is not a function and cannot be called`);
   }
   const callee = mathToStd.get(calleeValue.value as AnyFn) ?? calleeValue.value;
-  if ((callee as { [$writesArgument]?: true } | null | undefined)?.[$writesArgument]) {
-    markMutated(g, node[2][0]);
-  }
   if (callee instanceof BoundOperator) {
     const receiver: [Value] = [callee.lhs];
     const args = g.after(receiver, () => callArguments(g, callee, node));

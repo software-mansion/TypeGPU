@@ -87,10 +87,7 @@ export interface RawScope {
 export const rawScopeProbe = new Probe<RawScope>();
 export const externalHintProbe = new Probe<readonly [ir.RootNode, string]>();
 
-/**
- * A schema whose node generation read. Struct name hints are read when a node is first computed,
- * so the module assembly reads these nodes again before it flattens.
- */
+/** A schema whose node generation read, for public reflection of the types it produced. */
 export const schemaReadProbe = new Probe<BaseData>();
 
 export const targetLanguageSlot = slot<string>('wgsl');

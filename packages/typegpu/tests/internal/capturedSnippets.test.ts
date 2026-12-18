@@ -32,7 +32,7 @@ describe('CAPTURE', () => {
     expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
       "fn fn_1(x: u32) {
         const a = 3;
-        let b = a + 1i;
+        const b = a + 1i;
         let c = x;
         const d = 1;
       }"

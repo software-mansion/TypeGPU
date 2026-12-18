@@ -53,8 +53,6 @@ wgsir.nodeOf(Particles); // also computes, and caches, the node of the struct
 Particles.elementType.$name('Particle'); // too late, the hint stays `undefined`
 ```
 
-At module assembly, generation reads the current names of structs reachable through `schemaReadProbe`. It records changes in `Module.structNames`, keyed by the original struct node. The shared flattener uses these hints for root order and naming. Renaming a schema leaves already assembled modules and memoized nodes untouched.
-
 The members are read once from the props object passed to `d.struct`, so mutating that object afterwards doesn't update the node. Auto-naming happens right where a struct is defined, so in practice only structs named manually after their node was read are affected.
 
 ### External names
@@ -171,7 +169,6 @@ export interface Module {
   readonly disabledExtensions?: ReadonlySet<string>;
   readonly directives: readonly DirectiveNode[]; // enable, requires, diagnostic
   readonly roots: readonly RootNode[];
-  readonly structNames?: ReadonlyMap<StructTypeNode, string>;
   readonly bindings?: ReadonlyMap<GroupAttributeNode | BindingAttributeNode, number>;
 }
 ```
@@ -232,7 +229,6 @@ Every declaration a flattening emits comes back as `{ node, name, code, deps, en
 
 - `deps` is every declaration the node reaches without passing through another declaration: references, calls, struct types in any type position, attributes (`@size(N)`, `@workgroup_size(n)`), array counts, override initializers, raw holes and `use`. It lists them in the order the node holds them (tuple order, the order of `forEachChild`: source order, except that a function's attributes come after its body), each once, never the declaration itself. Then come declarations that earlier flattenings into the same state generated a name for and that raw text spells. Nothing else. Declarations emitted by earlier flattenings are included, so a linker record links to the earlier record.
 - `inferredTypes` marks struct edges in `deps` that the printer never names and no `use` requests. A linker can omit these edges from a public record when another dependency already brings the type into scope (for example the result type of a call).
-- A host can supply `module.namePriority` to give its requested declarations first choice of their names. Reservation of fixed identifiers still comes first, and printing stays dependency-first.
 - `use` is the only way to make a dependency that nothing spells (a raw prelude that declares `n`, read through an external `n`). The generator emits `use` for those. An identifier that raw text spells is only matched to a declaration when an earlier flattening generated that name; a generator never relies on that for declarations of the same flattening.
 - Raw text is scanned conservatively, so a raw local that happens to be spelled like an earlier generated name adds that declaration to `deps`. That only costs emitting it.
 - The linker takes the closure of a record over `deps` to know what a root needs, and orders the closure dependencies first, `deps` order breaking ties. `enables` per record is what that record's code needs, so a closure's enables are the union over it.

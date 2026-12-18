@@ -97,17 +97,17 @@ describe('perlin noise example', () => {
         return randOnUnitSphere();
       }
 
-      fn mainCompute_1(x: u32, y: u32, z: u32) {
+      fn mainCompute(x: u32, y: u32, z: u32) {
         let size_1 = &size;
         let idx = x + y * (*size_1).x + z * (*size_1).x * (*size_1).y;
         memory[idx] = computeJunctionGradient(vec3i(i32(x), i32(y), i32(z)));
       }
 
-      @compute @workgroup_size(8, 8, 4) fn mainCompute(@builtin(global_invocation_id) id: vec3u) {
+      @compute @workgroup_size(8, 8, 4) fn mainCompute_1(@builtin(global_invocation_id) id: vec3u) {
         if (any(id >= sizeUniform)) {
           return;
         }
-        mainCompute_1(id.x, id.y, id.z);
+        mainCompute(id.x, id.y, id.z);
       }
 
       struct fullScreenTriangle_Output {

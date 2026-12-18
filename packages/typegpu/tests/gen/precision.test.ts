@@ -192,9 +192,9 @@ it('selects floating-point division for two named integers', () => {
   expect(tgpu.resolve([ratio])).toContain('return f32(a) / b;');
 });
 
-it('keeps a runtime shift concrete without suffixing its left operand or its peer', () => {
+it('keeps a runtime shift concrete and suffixes its peer', () => {
   const circles = tgpu.fn([d.u32], d.i32)((level) => 3 * (1 << (level - 1)));
-  expect(tgpu.resolve([circles])).toContain('return 3 * (1 << (level - 1u));');
+  expect(tgpu.resolve([circles])).toContain('return 3i * (1 << (level - 1u));');
 });
 
 it('preserves the selected precision when lowering removes the exponent', () => {

@@ -22,18 +22,11 @@ export function flattenLowered(
 ): FlattenResult {
   if (!origins.size) return flattenWith(printer, module, state);
   const layer = state.begin();
-  const copies = new Map<ir.RootNode, ir.RootNode>();
   for (const [copy, original] of origins) {
-    copies.set(original, copy);
     const name = state.names.get(original);
     if (name !== undefined) layer.names.set(copy, name);
   }
-  const priority = module.namePriority?.map((node) => copies.get(node) ?? node);
-  const result = flattenWith(
-    printer,
-    priority ? { ...module, namePriority: priority } : module,
-    layer,
-  );
+  const result = flattenWith(printer, module, layer);
   for (const { node, name } of result.declarations) {
     const original = origins.get(node);
     if (original) layer.names.set(original, name ?? '');

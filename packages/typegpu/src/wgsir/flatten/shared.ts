@@ -343,7 +343,7 @@ function isBarrier(root: ir.RootNode, module: ir.Module): boolean {
 }
 
 function hintOf(decl: ir.RootNode, module: ir.Module): string | undefined {
-  const hint = decl[0] === ir.structKind ? (module.structNames?.get(decl) ?? decl[1]) : decl[2];
+  const hint = decl[0] === ir.structKind ? decl[1] : decl[2];
   // A named provider supplies the hint of this specialization only.
   return module.externalHints?.get(decl) ?? hint;
 }
@@ -434,10 +434,7 @@ export function flattenWith(
     return name;
   }
 
-  const namingOrder = module.namePriority
-    ? new Set([...module.namePriority.filter((node) => scanned.has(node)), ...order])
-    : order;
-  for (const decl of namingOrder) {
+  for (const decl of order) {
     if (!needsName(decl, scanned.get(decl) as Scanned)) {
       state.names.set(decl, '');
       continue;

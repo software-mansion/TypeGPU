@@ -434,7 +434,7 @@ class LinkerImpl implements TgpuLinker {
         literals.add(name);
       }
     }
-    const module = { ...generated, namePriority: generated.roots, bindings: moduleBindings(table) };
+    const module = { ...generated, bindings: moduleBindings(table) };
     onModule?.(module, target.languageKey);
     const flat = target.flatten(module, state);
     // A non-WGSL target owns its directive syntax and may require a language preamble.

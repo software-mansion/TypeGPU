@@ -505,12 +505,12 @@ describe('recursion', () => {
         return 1i;
       }
 
-      fn outer_1() -> i32 {
+      fn outer() -> i32 {
         return leaf() + 1i;
       }
 
-      fn outer() -> i32 {
-        return outer_1() + 1i;
+      fn outer_1() -> i32 {
+        return outer() + 1i;
       }"
     `);
   });

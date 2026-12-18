@@ -17,20 +17,20 @@ it('maps and unindexes in a shader', () => {
       return value * 2f;
     }
 
-    fn vertexAt_1(i: u32) -> f32 {
+    fn vertexAt(i: u32) -> f32 {
       return f32(i);
     }
 
-    fn vertexAt_2(i: u32) -> f32 {
-      return item(vertexAt_1(i));
+    fn vertexAt_1(i: u32) -> f32 {
+      return item(vertexAt(i));
     }
 
     fn indexAt(i: u32) -> u32 {
       return i % 4u;
     }
 
-    fn vertexAt(i: u32) -> f32 {
-      return vertexAt_2(indexAt(i));
+    fn vertexAt_2(i: u32) -> f32 {
+      return vertexAt_1(indexAt(i));
     }"
   `);
 });
@@ -143,12 +143,12 @@ it('exposes writable vertices and allows mapped reads in another shader', ({ roo
 
     @group(0) @binding(1) var<storage, read> output_1: array<f32, 4>;
 
-    fn vertexAt_1(i: u32) -> f32 {
+    fn vertexAt(i: u32) -> f32 {
       return output_1[i];
     }
 
-    fn vertexAt(i: u32) -> f32 {
-      return item(vertexAt_1(i));
+    fn vertexAt_1(i: u32) -> f32 {
+      return item(vertexAt(i));
     }"
   `);
 });
