@@ -5,6 +5,6 @@
     "noEmit": true,
     "emitDeclarationOnly": false
   },
-  "include": ["src/**/*", "tests/**/*", "build.mjs", "inlineDev.ts"],
+  "include": ["src/**/*", "tests/**/*", "build.mjs", "inlineDev.ts", "devOnlyMessages.ts"],
   "exclude": ["node_modules", "dist"]
 }
