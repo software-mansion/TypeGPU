@@ -21,9 +21,3 @@ export const $forOfCall = Symbol(`typegpu:${version}:$forOfCall`);
  * call is rejected with it.
  */
 export const $notInShader = Symbol(`typegpu:${version}:$notInShader`);
-
-/**
- * A function whose call needs the local its first argument reads to stay in memory (`d.ref(x)`,
- * `tgpu.unroll(x)`): the local is marked as written.
- */
-export const $writesArgument = Symbol(`typegpu:${version}:$writesArgument`);

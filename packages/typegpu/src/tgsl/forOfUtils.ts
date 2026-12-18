@@ -9,7 +9,7 @@ import { convertNode } from '../core/function/callArguments.ts';
 import { type FnScope, IMPLICIT_PTR, isValueOrigin, originOf } from './gen/facts.ts';
 import type { Generator } from './gen/generator.ts';
 import { copyExpr, fnScope, identifierOf, pushInlined } from './gen/statements.ts';
-import { call, rootIdentifier } from './gen/calls.ts';
+import { call } from './gen/calls.ts';
 import { ownNode } from './gen/copy.ts';
 import { deref } from './accessProp.ts';
 import { isBox, type Value } from './gen/value.ts';
@@ -100,10 +100,6 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
 -----
 You can wrap iterable with \`tgpu.unroll(...)\`. If iterable is known at comptime, the loop will be unrolled.
 -----`);
-    }
-    if (rootIdentifier(iterableNode) !== undefined && !typing.isPtr(iterable[1])) {
-      // Like v1: an iterable named in the loop header becomes a `var`, even if only read
-      scope.markWritten(iterable);
     }
     elementLoop(g, scope, name, stableIterable(g, iterable), body, out);
   } finally {

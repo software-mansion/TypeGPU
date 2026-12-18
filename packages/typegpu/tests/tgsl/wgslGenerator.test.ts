@@ -185,7 +185,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([main1])).toMatchInlineSnapshot(`
       "fn main1() {
-        var arr = array<i32, 3>(1i, 2i, 3i);
+        let arr = array<i32, 3>(1i, 2i, 3i);
         for (var i = 0u; i < 3u; i += 1u) {
           let foo = arr[i];
           continue;
@@ -213,7 +213,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
-        var arr = array<f32, 3>(1f, 2f, 3f);
+        let arr = array<f32, 3>(1f, 2f, 3f);
         var res = 0f;
         for (var i = 0u; i < 3u; i += 1u) {
           let foo = arr[i];
@@ -237,7 +237,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
-        var arr = array<f32, 3>(1f, 2f, 3f);
+        let arr = array<f32, 3>(1f, 2f, 3f);
         var res = 0f;
         for (var i = 0u; i < 3u; i += 1u) {
           let foo = arr[i];
@@ -264,7 +264,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
-        var arr = array<f32, 3>(1f, 2f, 3f);
+        let arr = array<f32, 3>(1f, 2f, 3f);
         var res = 0f;
         for (var i = 0u; i < 3u; i += 1u) {
           let foo = arr[i];
@@ -418,12 +418,12 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
-        var v1 = vec4u(44, 88, 132, 176);
+        let v1 = vec4u(44, 88, 132, 176);
         for (var i = 0u; i < 4u; i += 1u) {
           let foo = v1[i];
           continue;
         }
-        var v2 = vec2f(1, 2);
+        let v2 = vec2f(1, 2);
         for (var i_1 = 0u; i_1 < 2u; i_1 += 1u) {
           let foo_1 = v2[i_1];
           continue;
@@ -486,9 +486,9 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
-        var v1 = vec4f(1, 2, 3, 4);
-        var v2 = vec3u(5, 6, 7);
-        var v3 = vec2<bool>(true, false);
+        let v1 = vec4f(1, 2, 3, 4);
+        let v2 = vec3u(5, 6, 7);
+        let v3 = vec2<bool>(true, false);
         var res1 = 0f;
         var res2 = 0u;
         var res3 = false;
@@ -527,7 +527,7 @@ describe('WgslGenerator', () => {
       }
 
       fn main() {
-        var testStruct = TestStruct(array<f32, 4>(1f, 8f, 8f, 2f));
+        let testStruct = TestStruct(array<f32, 4>(1f, 8f, 8f, 2f));
         for (var i = 0u; i < 4u; i += 1u) {
           let foo = testStruct.arr[i];
           continue;
@@ -606,7 +606,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
       "fn main() {
-        var arr = array<i32, 3>(1i, 2i, 3i);
+        let arr = array<i32, 3>(1i, 2i, 3i);
         for (var i = 0u; i < 3u; i += 1u) {
           let item = arr[i];
           continue;
@@ -626,7 +626,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([f1])).toMatchInlineSnapshot(`
       "fn f1() {
-        var arr = array<i32, 3>(1i, 2i, 3i);
+        let arr = array<i32, 3>(1i, 2i, 3i);
         for (var i = 0u; i < 3u; i += 1u) {
           let foo = arr[i];
           {
@@ -648,7 +648,7 @@ describe('WgslGenerator', () => {
     expect(tgpu.resolve([f2])).toMatchInlineSnapshot(`
       "fn f2() {
         const i = 7;
-        var arr = array<i32, 3>(1i, 2i, 3i);
+        let arr = array<i32, 3>(1i, 2i, 3i);
         for (var i_1 = 0u; i_1 < 3u; i_1 += 1u) {
           let foo = arr[i_1];
           continue;
@@ -674,7 +674,7 @@ describe('WgslGenerator', () => {
       "@group(0) @binding(0) var<uniform> i: u32;
 
       fn f() {
-        var arr = array<u32, 4>(1u, 2u, 3u, i);
+        let arr = array<u32, 4>(1u, 2u, 3u, i);
         for (var i_1 = 0u; i_1 < 4u; i_1 += 1u) {
           let foo = arr[i_1];
           continue;
@@ -699,7 +699,7 @@ describe('WgslGenerator', () => {
       "@group(0) @binding(0) var<uniform> i: u32;
 
       fn f() {
-        var arr = array<i32, 3>(1i, 2i, 3i);
+        let arr = array<i32, 3>(1i, 2i, 3i);
         for (var i_1 = 0u; i_1 < 3u; i_1 += 1u) {
           let foo = arr[i_1];
           {
@@ -729,7 +729,7 @@ describe('WgslGenerator', () => {
       "@group(0) @binding(0) var<uniform> i: u32;
 
       fn f() {
-        var arr = array<i32, 3>(1i, 2i, 3i);
+        let arr = array<i32, 3>(1i, 2i, 3i);
         for (var i_1 = 0u; i_1 < 3u; i_1 += 1u) {
           let foo = arr[i_1];
           {
@@ -752,7 +752,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() {
-        var arr = array<i32, 3>(1i, 2i, 3i);
+        let arr = array<i32, 3>(1i, 2i, 3i);
         var res = 0;
         for (var i = 0u; i < 3u; i += 1u) {
           let i_1 = arr[i];
@@ -778,7 +778,7 @@ describe('WgslGenerator', () => {
       "@group(0) @binding(0) var<uniform> i: u32;
 
       fn f() {
-        var arr = array<u32, 4>(1u, 2u, 3u, i);
+        let arr = array<u32, 4>(1u, 2u, 3u, i);
         var res = 0;
         for (var i_1 = 0u; i_1 < 4u; i_1 += 1u) {
           let i_2 = arr[i_1];
@@ -1670,7 +1670,7 @@ describe('WgslGenerator', () => {
 
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() -> i32 {
-        var list = array<i32, 1>(1i);
+        let list = array<i32, 1>(1i);
         let x = list[0u];
         {
           const y = 100;
@@ -1714,7 +1714,7 @@ describe('WgslGenerator', () => {
     expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
       "fn f() {
         var result = 0i;
-        var list = array<i32, 1>(1i);
+        let list = array<i32, 1>(1i);
         let elem = list[0u];
         result += elem;
       }"
