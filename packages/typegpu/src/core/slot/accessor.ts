@@ -234,7 +234,7 @@ abstract class AccessorBase<
   }
 }
 
-export class TgpuAccessorImpl<T extends BaseData>
+class TgpuAccessorImpl<T extends BaseData>
   extends AccessorBase<T, TgpuAccessor.In<T>>
   implements TgpuAccessor<T>
 {
@@ -269,7 +269,7 @@ export class TgpuAccessorImpl<T extends BaseData>
   }
 }
 
-export class TgpuMutableAccessorImpl<T extends BaseData>
+class TgpuMutableAccessorImpl<T extends BaseData>
   extends AccessorBase<T, TgpuMutableAccessor.In<T>>
   implements TgpuMutableAccessor<T>
 {

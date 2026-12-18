@@ -1,7 +1,7 @@
 import { undecorate } from './dataTypes.ts';
 import type { UnknownData } from './dataTypes.ts';
 import { DEV } from '../shared/env.ts';
-import { type BaseData, isNumericSchema } from './wgslTypes.ts';
+import type { BaseData } from './wgslTypes.ts';
 
 export type Origin =
   // --- ADDRESS SPACE ORIGINS
@@ -34,73 +34,6 @@ export type Origin =
   // the value won't be mutated in JS
   | 'constant';
 
-/**
- * What happens to a snippet's origin when it's deep copied in JS, and left as is in WGSL?
- * e.g. `vec3f(vec3f(0, 1, 2))`
- */
-export function fallthroughCopyOrigin(origin: Origin): Origin {
-  if (
-    origin === 'runtime' || // runtime values stay runtime
-    origin === 'constant' // constant values stay constant
-  ) {
-    // The origin is kept as-is
-    return origin;
-  }
-  // All other origins become runtime
-  return 'runtime';
-}
-
-/**
- * Whether a snippet refers to a value already stored in memory.
- *
- * @example
- * ```ts
- * function foo(a: number) {
- *   'use gpu';
- *   const color = d.vec3f(1, 2, 3);
- *   return color * a;
- * }
- *
- * // Stored in memory:
- * // -  color
- * // -  a
- * //
- * // Ephemeral values:
- * // - d.vec3f(1, 2, 3)
- * // - color * a
- * ```
- */
-export function isStoredInMemory(snippet: Snippet) {
-  return !(snippet.origin === 'runtime' || snippet.origin === 'constant');
-}
-
-export const originToPtrParams = {
-  uniform: { space: 'uniform', access: 'read' },
-  immediate: { space: 'immediate', access: 'read' },
-  readonly: { space: 'storage', access: 'read' },
-  mutable: { space: 'storage', access: 'read-write' },
-  workgroup: { space: 'workgroup', access: 'read-write' },
-  private: { space: 'private', access: 'read-write' },
-  function: { space: 'function', access: 'read-write' },
-  // Local declarations are also in the `function` address space
-  'local-def': { space: 'function', access: 'read-write' },
-} as const;
-export type OriginToPtrParams = typeof originToPtrParams;
-
-/**
- * Whether values of this origin can have their address taken.
- */
-export function isAddressableOrigin(origin: Origin): origin is keyof OriginToPtrParams {
-  return origin in originToPtrParams;
-}
-
-/**
- * Whether values of this origin can be mutated.
- */
-export function isMutableOrigin(origin: Origin): boolean {
-  return isAddressableOrigin(origin) && originToPtrParams[origin].access === 'read-write';
-}
-
 export interface Snippet {
   readonly value: unknown;
   /**
@@ -127,8 +60,6 @@ export interface ResolvedSnippet extends Snippet {
   readonly dataType: BaseData;
 }
 
-export type MapValueToSnippet<T> = { readonly [K in keyof T]: Snippet };
-
 class SnippetImpl implements Snippet {
   readonly value: unknown;
   readonly dataType: BaseData | UnknownData;
@@ -148,12 +79,8 @@ class SnippetImpl implements Snippet {
   }
 }
 
-export function isSnippet(value: unknown): value is Snippet {
+function isSnippet(value: unknown): value is Snippet {
   return value instanceof SnippetImpl;
-}
-
-export function isSnippetNumeric(snippet: Snippet) {
-  return isNumericSchema(snippet.dataType);
 }
 
 export function snip(
@@ -210,10 +137,4 @@ export function withSideEffects(
 export function withSideEffects(possibleSideEffects: boolean, snippet: Snippet): Snippet;
 export function withSideEffects(possibleSideEffects: boolean, snippet: Snippet): Snippet {
   return new SnippetImpl(snippet.value, snippet.dataType, snippet.origin, possibleSideEffects);
-}
-
-export function noSideEffects(snippet: ResolvedSnippet): ResolvedSnippet;
-export function noSideEffects(snippet: Snippet): Snippet;
-export function noSideEffects(snippet: Snippet): Snippet {
-  return withSideEffects(/* possibleSideEffects */ false, snippet);
 }

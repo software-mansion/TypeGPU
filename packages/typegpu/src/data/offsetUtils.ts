@@ -104,7 +104,7 @@ function makeProxy(
   return node;
 }
 
-export function createOffsetProxy<T extends BaseData>(schema: T, baseOffset = 0): unknown {
+function createOffsetProxy<T extends BaseData>(schema: T, baseOffset = 0): unknown {
   return makeProxy(schema, baseOffset, sizeOf(undecorate(schema)));
 }
 

@@ -1752,18 +1752,6 @@ export function isDecorated(value: unknown): value is Decorated {
   return (value as Decorated)?.type === 'decorated' && isMarkedInternal(value);
 }
 
-export function isAbstractFloat(value: unknown): value is AbstractFloat {
-  return (value as AbstractFloat)?.type === 'abstractFloat' && isMarkedInternal(value);
-}
-
-export function isAbstractInt(value: unknown): value is AbstractInt {
-  return (value as AbstractInt)?.type === 'abstractInt' && isMarkedInternal(value);
-}
-
-export function isAbstract(value: unknown): value is AbstractFloat | AbstractInt {
-  return isAbstractFloat(value) || isAbstractInt(value);
-}
-
 export function isVoid(value: unknown): value is Void {
   return (value as Void)?.type === 'void' && isMarkedInternal(value);
 }
@@ -1786,26 +1774,6 @@ export function isNumericSchema(
       type === 'u32') &&
     isMarkedInternal(schema)
   );
-}
-
-export function isHalfPrecisionSchema(schema: unknown): schema is F16 | Vec2h | Vec3h | Vec4h {
-  const type = (schema as BaseData)?.type;
-
-  return (
-    (type === 'f16' || type === 'vec2h' || type === 'vec3h' || type === 'vec4h') &&
-    isMarkedInternal(schema)
-  );
-}
-
-const ephemeralTypes = ['abstractInt', 'abstractFloat', 'f32', 'f16', 'i32', 'u32', 'bool'];
-
-/**
- * Returns true for schemas that are not naturally referential in JS (primitives).
- * @param schema
- * @returns
- */
-export function isNaturallyEphemeral(schema: unknown): boolean {
-  return !isMarkedInternal(schema) || ephemeralTypes.includes((schema as BaseData)?.type);
 }
 
 export function WORKAROUND_getSchema<T extends AnyVecInstance | AnyMatInstance>(

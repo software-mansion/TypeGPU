@@ -97,15 +97,6 @@ type TextureViewInternals = {
 
 // Public API
 
-export type {
-  TextureBlobWriteOptions,
-  TextureChannel,
-  TextureCopyOptions,
-  TextureRawWriteOptions,
-  TextureWriteFit,
-  TextureWriteOptions,
-} from './textureWrite.ts';
-
 type TgpuTextureViewDescriptor = {
   /**
    * Which {@link GPUTextureAspect | aspect(s)} of the texture are accessible to the texture view.
@@ -833,7 +824,7 @@ class TgpuFixedTextureViewImpl<T extends WgslTexture | WgslStorageTexture>
   }
 }
 
-export class TgpuTextureRenderViewImpl implements TgpuTextureRenderView {
+class TgpuTextureRenderViewImpl implements TgpuTextureRenderView {
   readonly [$internal]: TextureViewInternals;
   readonly [$soul]: TgpuTextureViewSoul<'render'>;
   readonly resourceType = 'texture-view' as const;

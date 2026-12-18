@@ -12,7 +12,7 @@ export interface ConnectAttributesToShaderResult {
   bufferDefinitions: GPUVertexBufferLayout[];
 }
 
-export function isAttribute(value: unknown): value is TgpuVertexAttrib & INTERNAL_TgpuVertexAttrib {
+function isAttribute(value: unknown): value is TgpuVertexAttrib & INTERNAL_TgpuVertexAttrib {
   return typeof (value as TgpuVertexAttrib & INTERNAL_TgpuVertexAttrib)?.format === 'string';
 }
 

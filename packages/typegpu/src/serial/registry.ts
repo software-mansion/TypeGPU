@@ -6,7 +6,7 @@ import { soulRestorers, type TgpuResourceSoul, type TransferableResourceType } f
 import { deserializeDataSchema, serializeDataSchema, type SerializedDataSchema } from './schema.ts';
 import type { RestoreContext } from './types.ts';
 
-export type { TgpuResourceSoul, TransferableResourceType };
+export type { TransferableResourceType };
 
 /** What travels between runtimes: a plain copy of a TypeGPU resource's soul */
 export type TgpuResourceSnapshot = TgpuResourceSoul;

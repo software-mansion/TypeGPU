@@ -290,7 +290,7 @@ export { isBindGroup, isBindGroupLayout } from './core/bindGroup/typeGuards.ts';
 /**
  * @category Errors
  */
-export class MissingBindingError extends Error {
+class MissingBindingError extends Error {
   constructor(groupLabel: string | undefined, key: string) {
     super(`Bind group '${groupLabel ?? '<unnamed>'}' is missing a required binding '${key}'`);
 

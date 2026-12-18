@@ -83,14 +83,6 @@ const originToPtrParams: Record<string, { space: AddressSpace; access: Access } 
   'local-def': { space: 'function', access: 'read-write' },
 };
 
-export function createPtrFromOrigin(origin: string, innerDataType: StorableData): Ptr | undefined {
-  const ptrParams = originToPtrParams[origin];
-  if (ptrParams) {
-    return INTERNAL_createPtr(ptrParams.space, innerDataType, ptrParams.access);
-  }
-  return undefined;
-}
-
 /**
  * The type of `&value` for a value of type `inner` whose origin is `origin` (see `originOf` in
  * `tgsl/gen/facts.ts`), or `undefined` when values of that origin have no address.
@@ -113,8 +105,4 @@ export function pointerTypeFromOrigin(
 
 export function implicitFrom(ptr: Ptr): Ptr {
   return INTERNAL_createPtr(ptr.addressSpace, ptr.inner, ptr.access, /* implicit */ true);
-}
-
-export function explicitFrom(ptr: Ptr): Ptr {
-  return INTERNAL_createPtr(ptr.addressSpace, ptr.inner, ptr.access, /* implicit */ false);
 }

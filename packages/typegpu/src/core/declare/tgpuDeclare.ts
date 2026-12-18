@@ -40,7 +40,7 @@ export function declare(declaration: string): TgpuDeclare {
 // Implementation
 // --------------
 
-export class TgpuDeclareImpl extends RawDeclaration implements TgpuDeclare {
+class TgpuDeclareImpl extends RawDeclaration implements TgpuDeclare {
   #externals: ExternalMap | undefined;
   #declaration: string;
 

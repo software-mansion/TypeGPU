@@ -61,7 +61,7 @@ import {
 // Public API
 // ----------
 
-export const builtinNames = [
+const builtinNames = [
   'vertex_index',
   'instance_index',
   'clip_distances',
@@ -359,21 +359,6 @@ export function isBuiltin(
     (isDecorated(value) || isLooseDecorated(value)) &&
     value.attribs.find(isBuiltinAttrib) !== undefined
   );
-}
-
-export function getAttributesString<T extends BaseData>(field: T): string {
-  if (!isDecorated(field) && !isLooseDecorated(field)) {
-    return '';
-  }
-
-  return (field.attribs as AnyAttribute[])
-    .map((attrib) => {
-      if (attrib.params.length === 0) {
-        return `${attrib.type} `;
-      }
-      return `${attrib.type}(${attrib.params.join(', ')}) `;
-    })
-    .join('');
 }
 
 // --------------

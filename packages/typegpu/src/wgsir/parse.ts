@@ -1,8 +1,6 @@
 import * as ir from './index.ts';
 import { Parser, type Scope } from './parse/parser.ts';
 
-export type { Scope } from './parse/parser.ts';
-
 /** Parse a translation unit. Every source declaration becomes a root, in source order. */
 export function parseWgsl(source: string, scope?: Scope): ir.Module {
   return new Parser(source, scope).module();

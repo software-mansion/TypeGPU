@@ -119,7 +119,7 @@ const workgroupSizeConfigs = [
   vec3u(8, 8, 4),
 ] as const;
 
-export class TgpuGuardedComputePipelineImpl<
+class TgpuGuardedComputePipelineImpl<
   TArgs extends number[],
 > implements TgpuGuardedComputePipeline<TArgs> {
   readonly resourceType = 'guarded-compute-pipeline';

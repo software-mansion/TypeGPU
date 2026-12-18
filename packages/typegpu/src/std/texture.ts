@@ -658,7 +658,7 @@ type TextureGatherCpuFn = {
   (...args: GatherDepthCubeArrayArgs): v4f;
 };
 
-export const textureGatherCpu: TextureGatherCpuFn = (..._args: TextureGatherCpuArgs): v4f => {
+const textureGatherCpu: TextureGatherCpuFn = (..._args: TextureGatherCpuArgs): v4f => {
   throw new Error(
     'Texture gather relies on GPU resources and cannot be executed outside of a draw call',
   );
