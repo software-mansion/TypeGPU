@@ -8,13 +8,7 @@ import { varyingLocationsSlot } from '../resolve/effects.ts';
 import type { BaseData, Decorated, Interpolate, Location } from '../../data/wgslTypes.ts';
 import type { Prettify } from '../../shared/utilityTypes.ts';
 import type { _AutoVertexIn, AnyAutoCustoms, AutoVertexOut } from './autoIO.ts';
-import type {
-  BaseIOData,
-  Implementation,
-  InferIO,
-  IORecord,
-  SeparatedEntryArgs,
-} from './fnTypes.ts';
+import type { BaseIOData, InferIO, IORecord } from './fnTypes.ts';
 import {
   assertIntegerVaryingsInterpolated,
   createIoSchema,

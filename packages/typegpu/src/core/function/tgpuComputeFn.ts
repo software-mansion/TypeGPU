@@ -3,7 +3,7 @@ import type { TgpuNamable } from '../../shared/meta.ts';
 import type { $internal } from '../../shared/symbols.ts';
 import type { AnyComputeBuiltin } from '../../builtin.ts';
 import { Void } from '../../data/wgslTypes.ts';
-import type { Implementation, InferIO, IORecord, SeparatedEntryArgs } from './fnTypes.ts';
+import type { InferIO, IORecord } from './fnTypes.ts';
 import { separateBuiltins } from './ioSchema.ts';
 
 // ----------

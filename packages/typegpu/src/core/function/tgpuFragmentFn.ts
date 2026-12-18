@@ -22,7 +22,7 @@ import type {
 } from '../../data/wgslTypes.ts';
 import type { Prettify } from '../../shared/utilityTypes.ts';
 import type { AnyAutoCustoms, AutoFragmentIn, AutoFragmentOut } from './autoIO.ts';
-import type { BaseIOData, Implementation, InferIO, IOLayout, IORecord } from './fnTypes.ts';
+import type { BaseIOData, InferIO, IOLayout, IORecord } from './fnTypes.ts';
 import {
   assertIntegerVaryingsInterpolated,
   createIoSchema,

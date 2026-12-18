@@ -165,7 +165,11 @@ function checkSingleReturnType(returnTypes: readonly ir.TypeNode[]) {
   }
 }
 
-function checkEntryIo(stage: ShaderStage, params: readonly ir.ParamDecl[], returnType: ir.TypeNode) {
+function checkEntryIo(
+  stage: ShaderStage,
+  params: readonly ir.ParamDecl[],
+  returnType: ir.TypeNode,
+) {
   const builtins = new Set<string>();
   for (const param of params) {
     for (const attr of param[3]) {

@@ -129,10 +129,7 @@ export function createFnCore(
       }
       if (typeof implementation === 'string') {
         // Shells give both: a string implementation has one, and so does its return type
-        invariant(
-          returnType && read,
-          'Explicit return type is required for string implementation',
-        );
+        invariant(returnType && read, 'Explicit return type is required for string implementation');
         return read(ctx, implementation, {
           name: getName(this),
           functionType,
