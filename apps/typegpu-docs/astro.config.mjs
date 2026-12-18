@@ -337,7 +337,7 @@ export default defineConfig({
       crossOriginIsolationHeaders(),
       wasm(),
       tailwindVite(),
-      typegpu({ include: [/\.m?[jt]sx?/] }),
+      typegpu({ include: [/\.m?[jt]sx?/], unstable_sourceMaps: DEV }),
       imagetools(),
       {
         ...comptime({ timeout: 60_000 }),

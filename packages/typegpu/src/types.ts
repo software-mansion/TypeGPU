@@ -1,4 +1,4 @@
-import type { Block, FuncParameter } from 'tinyest';
+import type { Block, FuncParameter, SourceMap } from 'tinyest';
 import type { IndexFlag, TgpuBuffer, UniformFlag, VertexFlag } from './core/buffer/buffer.ts';
 import type { TgpuConst } from './core/constant/tgpuConstant.ts';
 import type { TgpuDeclare } from './core/declare/tgpuDeclare.ts';
@@ -242,6 +242,11 @@ export class CodegenState {
 
 export type ExecState = NormalState | CodegenState;
 
+type MapKey = SourceMap extends Map<infer K, unknown> ? K : never;
+type MapValue = SourceMap extends Map<unknown, infer V> ? V : never;
+export type ErrorSource = { file: string; location: MapValue };
+export type CombinedSourceMap = Map<MapKey, ErrorSource>;
+
 /**
  * Passed into each resolvable item. All items in a tree share a resolution ctx,
  * but there can be layers added and removed from the item stack when going down
@@ -260,6 +265,7 @@ export interface ResolutionCtx {
    * The namespace this resolution memoizes items and takes identifiers in.
    */
   readonly namespace: Namespace;
+  readonly sourceMap: CombinedSourceMap;
 
   /**
    * Used by `typedExpression` to signal downstream
@@ -404,6 +410,7 @@ export interface ResolutionCtx {
   defineVariable(id: string, snippet: Snippet): void;
   setBlockExternals(externals: Record<string, Snippet>): void;
   clearBlockExternals(): void;
+  addSourceMap(map: SourceMap, file: string): void;
 
   /**
    * Types that are used in `return` statements are
