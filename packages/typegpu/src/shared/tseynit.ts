@@ -2,6 +2,7 @@ import * as tinyest from 'tinyest';
 
 const { NodeTypeCatalog: NODE } = tinyest;
 
+/* @__NO_SIDE_EFFECTS__ */
 export function stringifyNode(node: tinyest.AnyNode): string {
   if (isExpression(node)) {
     return stringifyExpression(node);
@@ -109,6 +110,7 @@ function stringifyObjectPropertyKey(key: string): string {
   return JS_IDENTIFIER.test(key) ? key : JSON.stringify(key);
 }
 
+/* @__NO_SIDE_EFFECTS__ */
 export function stringifyObjectProperty([key, value, computed]: tinyest.ObjectProperty): string {
   const keyStr = computed ? `[${stringifyExpression(key)}]` : stringifyObjectPropertyKey(key);
   const valueStr = stringifyExpression(value);

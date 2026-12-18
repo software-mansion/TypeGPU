@@ -27,12 +27,14 @@ export function describeExpr(value: ir.ExprNode): string {
   }
 }
 
+/* @__NO_SIDE_EFFECTS__ */
 export function describeType(type: ir.TypeNode): string {
   const zero = describeExpr([ir.constructKind, type, []]);
   return zero.endsWith('()') ? zero.slice(0, -2) : zero;
 }
 
 /** Use WGSL spelling except where a diagnostic names something WGSL cannot spell. */
+/* @__NO_SIDE_EFFECTS__ */
 export function typeName(t: ir.TypeNode): string {
   if (t === ir.abstractInt) return 'abstractInt';
   if (t === ir.abstractFloat) return 'abstractFloat';

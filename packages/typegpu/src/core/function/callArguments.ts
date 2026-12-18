@@ -285,6 +285,7 @@ export function defaultInitializer(ctx: ResolutionCtx, node: ir.ExprNode): ir.Ex
   return literal ? convertNode(ctx, literal, ir.i32) : node;
 }
 
+/* @__NO_SIDE_EFFECTS__ */
 export function diagnosticType(type: ir.TypeNode): string {
   if (!DEV) return typeName(type);
   if (typing.isStruct(type)) return `struct:${type[1] ?? '<unnamed>'}`;
