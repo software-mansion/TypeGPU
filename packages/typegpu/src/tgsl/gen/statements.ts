@@ -6,6 +6,7 @@ import { forEachChild, mapChildren } from '../../wgsir/meta.ts';
 import { vecOf } from '../../wgsir/typeNodes.ts';
 import { WgslForbiddenStatementError, WgslTypeError } from '../../errors.ts';
 import { stringifyNode } from '../../shared/tseynit.ts';
+import { DEV } from '../../shared/env.ts';
 import { getOwnSnippet } from '../../types.ts';
 import { convert } from './calls.ts';
 import { isCopy } from './copy.ts';
@@ -890,16 +891,20 @@ export function switchStatement(g: Generator, node: tinyest.Switch, out: ir.Stmt
         `Cannot convert '${stringifyNode(cases[i]?.[0] as tinyest.Expression)}' of type '${typeName(argumentType(g.ctx, test))}' to any of the target types: [${typeName(switchType)}]`,
       );
     }
-    if (!isConstExpr(converted)) {
+    // WGSL rejects a selector that isn't a const-expression and duplicate selectors too, these
+    // only say it in the terms of the source
+    if (DEV && !isConstExpr(converted)) {
       throw new Error(`All of switch tests must be constant.
 Test '${stringifyNode(cases[i]?.[0] as tinyest.Expression)}' is not constant, making the following switch statement invalid.
 This error may be caused by an implicit conversion.
 ${stringifyNode(node)}`);
     }
-    const value = typing.constantInt(converted);
-    if (value !== undefined) {
-      if (seen.has(value)) throw new WgslTypeError(`Duplicate switch selector ${value}.`);
-      seen.add(value);
+    if (DEV) {
+      const value = typing.constantInt(converted);
+      if (value !== undefined) {
+        if (seen.has(value)) throw new WgslTypeError(`Duplicate switch selector ${value}.`);
+        seen.add(value);
+      }
     }
     return converted;
   });
