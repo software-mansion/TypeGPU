@@ -82,7 +82,7 @@ Every gate is `if (DEV)` around code or a module-level function reached only fro
 app bundle: none of the gated messages is in it. How confirmed: I ran the test that covers each case in production
 mode, wrote out the WGSL it generates (the validator hook off, as in an app), and ran Naga 30.0.1 on it. Those files
 are in `<W>/prod-dump/`, the hand-written cases in `<W>/naga/`
-(`<W>` = `/private/tmp/claude-502/-Users-iwo--t3-worktrees-wigsill-f045c12c-e0efcda697110978/bfb64938-508c-4322-ab69-6dc101bd2ba2/scratchpad`).
+(`<W>` = `<task scratch>`).
 
 | what (where) | production behaviour | how confirmed |
 | --- | --- | --- |
