@@ -6,10 +6,10 @@ import { WgslTypeError } from '../errors.ts';
 import { $gpuCallable } from '../shared/symbols.ts';
 import { arrayLength } from '../std/array.ts';
 import { convertNode } from '../core/function/callArguments.ts';
-import { ALIAS, type FnScope, IMPLICIT_PTR, isValueOrigin, originOf } from './gen/facts.ts';
+import { type FnScope, IMPLICIT_PTR, isValueOrigin, originOf } from './gen/facts.ts';
 import type { Generator } from './gen/generator.ts';
 import { copyExpr, fnScope, identifierOf, pushInlined } from './gen/statements.ts';
-import { call } from './gen/calls.ts';
+import { call, rootIdentifier } from './gen/calls.ts';
 import { ownNode } from './gen/copy.ts';
 import { deref } from './accessProp.ts';
 import { isBox, type Value } from './gen/value.ts';
@@ -101,7 +101,7 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
 You can wrap iterable with \`tgpu.unroll(...)\`. If iterable is known at comptime, the loop will be unrolled.
 -----`);
     }
-    if (isNamedPlace(iterableNode) && !typing.isPtr(iterable[1])) {
+    if (rootIdentifier(iterableNode) !== undefined && !typing.isPtr(iterable[1])) {
       // Like v1: an iterable named in the loop header becomes a `var`, even if only read
       scope.markWritten(iterable);
     }
@@ -109,17 +109,6 @@ You can wrap iterable with \`tgpu.unroll(...)\`. If iterable is known at comptim
   } finally {
     scope.popBlock();
   }
-}
-
-/** An identifier, or members and indices of one, as written in the source. */
-function isNamedPlace(node: tinyest.Expression): boolean {
-  while (
-    typeof node === 'object' &&
-    (node[0] === NODE.memberAccess || node[0] === NODE.indexAccess)
-  ) {
-    node = node[1];
-  }
-  return typeof node === 'string' || (typeof node === 'object' && node[0] === NODE.identifier);
 }
 
 /** The node of an iterable. A copy whose elements the loop variable aliases is a local of its own. */
@@ -196,7 +185,7 @@ function elementLoop(
     scope.markWritten(element);
     const ptr = typing.addressOf(element);
     decl = [ir.letKind, ptr, name, [ir.unaryKind, ptr, '&', element]];
-    scope.setFlags(decl, IMPLICIT_PTR | ALIAS);
+    scope.setFlags(decl, IMPLICIT_PTR);
   }
   scope.setOrigin(decl, origin);
 

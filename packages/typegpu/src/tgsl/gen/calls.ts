@@ -18,7 +18,6 @@ import { stringifyNode } from '../../shared/tseynit.ts';
 import { isGPUCallable, type ResolutionCtx, runtimeOnly } from '../../types.ts';
 import { BoundOperator } from '../accessProp.ts';
 import { mathToStd, supportedLogOps } from '../jsPolyfills.ts';
-import { MUTATED } from './facts.ts';
 import { $notInShader, $writesArgument } from './hooks.ts';
 import type { Generator } from './generator.ts';
 import { DEV } from '../../shared/env.ts';
@@ -33,8 +32,8 @@ import { isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
 // (constructors) and TypeGPU functions are `GPUCallable`, and the typed ones go through the
 // choke point in `core/function/callArguments.ts`.
 
-/** The local an expression like `a`, `a.b` or `a[i]` is rooted in */
-function rootIdentifier(node: tinyest.Expression): string | undefined {
+/** The name an expression like `a`, `a.b` or `a[i]` is rooted in, as written */
+export function rootIdentifier(node: tinyest.Expression): string | undefined {
   let object = node;
   while (
     Array.isArray(object) &&
@@ -53,7 +52,7 @@ function markMutated(g: Generator, node: tinyest.Expression | undefined): void {
   const id = node === undefined ? undefined : rootIdentifier(node);
   const bound = id === undefined ? undefined : g.ctx.fn?.lookup(id);
   if (bound !== undefined && !isBox(bound) && ir.isValueDecl(bound)) {
-    g.ctx.fn?.setFlags(bound, MUTATED);
+    g.ctx.fn?.markMutated(bound);
   }
 }
 

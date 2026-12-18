@@ -12,14 +12,6 @@ import type { Value } from './value.ts';
 
 /** A pointer parameter used as its pointee: `p.x` for `p: ptr<function, S>`. Typing gets it as an argument. */
 export const IMPLICIT_PTR = 1;
-/** A local that aliases a reference instead of holding a copy: `const p = particles[i]` of a struct. */
-export const ALIAS = 2;
-/** A local that holds a copy it owns, even though its initializer was a reference (`std.copy`, a constructor). */
-export const OWNS_COPY = 4;
-/** A parameter whose argument is passed by reference (a pointer the callee may write through). */
-export const BORROWED = 8;
-/** A local written after its declaration. A `let` that gets this fact is patched into a `var`. */
-export const MUTATED = 16;
 
 /** The function being generated: its bindings, their facts, and what `return` statements found. */
 export class FnScope {
@@ -89,24 +81,29 @@ export class FnScope {
   }
 
   setFlags(decl: ir.ValueDecl, flags: number): void {
-    const all = (this.#flags.get(decl) ?? 0) | flags;
-    this.#flags.set(decl, all);
+    this.#flags.set(decl, (this.#flags.get(decl) ?? 0) | flags);
+  }
+
+  /**
+   * Records that `decl` is written after its declaration. A `let` holding a value of its own (a
+   * JavaScript `let`, or a `const` of a struct, array or vector) becomes a `var`. A pointer
+   * aliases what it points to and stays a `let`. The local belongs to the function still being
+   * generated and nothing else holds it yet, the one exception to "nodes are never patched"
+   * (decision 7).
+   */
+  markMutated(decl: ir.ValueDecl): void {
     if (
-      flags & MUTATED &&
       decl[0] === ir.letKind &&
-      !(all & ALIAS) &&
+      (decl[1] as ir.IRNode as readonly number[])[0] !== ir.ptrKind &&
       this.#origins.get(decl) === 'local-def'
     ) {
-      // A `let` holding a value of its own (a JavaScript `let`, or a `const` of a struct, array
-      // or vector) becomes a `var`. The local belongs to the function still being generated and
-      // nothing else holds it yet, the one exception to "nodes are never patched" (decision 7).
       (decl as unknown as unknown[])[0] = ir.varKind;
     }
   }
 
   /**
    * Records that the memory `target` reads is written or has its address taken: the local it
-   * belongs to gets `MUTATED`. Writing through a pointer leaves the pointer alone.
+   * belongs to is mutated. Writing through a pointer leaves the pointer alone.
    */
   markWritten(target: ir.ExprNode): void {
     let root = target;
@@ -114,7 +111,7 @@ export class FnScope {
       root = root[2];
     }
     if (ir.isLocalDecl(root)) {
-      this.setFlags(root, MUTATED);
+      this.markMutated(root);
     }
   }
 

@@ -18,15 +18,7 @@ import {
   defaultInitializer,
   knownValue,
 } from '../../core/function/callArguments.ts';
-import {
-  ALIAS,
-  type FnScope,
-  IMPLICIT_PTR,
-  MUTATED,
-  OWNS_COPY,
-  isValueOrigin,
-  originOf,
-} from './facts.ts';
+import { type FnScope, IMPLICIT_PTR, isValueOrigin, originOf } from './facts.ts';
 import { returnValue } from './functions.ts';
 import { typeName } from './typeName.ts';
 import type { Generator } from './generator.ts';
@@ -240,7 +232,6 @@ function initializerNode(
 function refLocal(scope: FnScope, id: string, ref: RefOperator): ir.VarDecl {
   const decl: ir.VarDecl = [ir.varKind, ref.ptrType[2], id, ref.value];
   scope.setOrigin(decl, 'local-def');
-  scope.setFlags(decl, MUTATED);
   scope.define(id, [ir.unaryKind, ref.ptrType, '&', decl]);
   return decl;
 }
@@ -283,31 +274,25 @@ function constLocal(
       `'const ${id} = ${rhs}' is invalid, cannot store ${rhs} in a variable if it references another value. Copy the value passed into d.ref() instead, or inline ${rhs}.`,
     );
   }
-  let origin = originOf(scope, node);
+  // A copy is owned by the local, even though its node reads the original
+  const owned = isCopy(init);
+  const origin = owned ? 'runtime' : originOf(scope, node);
   let flags = 0;
-  if (isCopy(init)) {
-    origin = 'runtime';
-    flags = OWNS_COPY;
-  }
 
   let decl: ir.LocalDecl;
   let declOrigin: Origin = 'local-def';
   if (typing.isPtr(type)) {
     // An alias keeps the parameter or local pointer’s access convention.
     decl = [ir.letKind, type, id, node];
-    flags |= (scope.flags(node) & IMPLICIT_PTR) | ALIAS;
+    flags = scope.flags(node) & IMPLICIT_PTR;
     declOrigin = origin;
   } else if (origin === 'argument') {
     // Arguments are immutable. A scalar copied out of one is a plain local, anything else keeps
     // the restrictions of the argument.
     decl = [ir.letKind, type, id, node];
     declOrigin = typing.isScalar(type) ? 'local-def' : 'argument';
-    scope.setFlags(decl, flags);
-    scope.setOrigin(decl, declOrigin);
-    scope.define(id, decl);
-    return decl;
   } else if (
-    !(flags & OWNS_COPY) &&
+    !owned &&
     ((node[0] === ir.rawExprKind && origin === 'constant') ||
       isConstReference(node) ||
       (typing.isScalar(type) && isConstExpr(node))) &&
@@ -326,7 +311,7 @@ function constLocal(
     const ptr = typing.addressOf(node);
     scope.markWritten(node);
     decl = [ir.letKind, ptr, id, [ir.unaryKind, ptr, '&', node]];
-    flags |= IMPLICIT_PTR | ALIAS;
+    flags = IMPLICIT_PTR;
     declOrigin = origin;
   }
   scope.setFlags(decl, flags);
@@ -369,10 +354,7 @@ function letLocal(
 -----`,
     );
   }
-  let flags = 0;
-  if (isCopy(init)) {
-    flags = OWNS_COPY;
-  } else if (!typing.isScalar(type) && !isValueOrigin(originOf(scope, node))) {
+  if (!isCopy(init) && !typing.isScalar(type) && !isValueOrigin(originOf(scope, node))) {
     const rhs = stringifyNode(initNode);
     throw new WgslTypeError(
       `'let ${id} = ${rhs}' is invalid, because references cannot be assigned to 'let' variable declarations.
@@ -388,7 +370,6 @@ function letLocal(
     id,
     defaultInitializer(g.ctx, node),
   ];
-  scope.setFlags(decl, flags);
   scope.setOrigin(decl, 'local-def');
   scope.define(id, decl);
   return decl;
