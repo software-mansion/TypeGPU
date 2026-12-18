@@ -104,5 +104,3 @@ export function INTERNAL_createRef<T>(value: T): ref<T> {
 
   return target as ref<T>;
 }
-
-export { RefOperator } from '../tgsl/gen/ref.ts';

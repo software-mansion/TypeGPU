@@ -97,15 +97,6 @@ type TextureViewInternals = {
 
 // Public API
 
-export type {
-  TextureBlobWriteOptions,
-  TextureChannel,
-  TextureCopyOptions,
-  TextureRawWriteOptions,
-  TextureWriteFit,
-  TextureWriteOptions,
-} from './textureWrite.ts';
-
 type TgpuTextureViewDescriptor = {
   /**
    * Which {@link GPUTextureAspect | aspect(s)} of the texture are accessible to the texture view.

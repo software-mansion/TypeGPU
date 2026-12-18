@@ -12,8 +12,6 @@ import {
 import { describe, flattenWith, type PrintContext, type Printer, type Target } from './shared.ts';
 import type { FlattenState } from './state.ts';
 
-export { typesEqual };
-
 // ---------------------------------------------------------------------------------------------
 // Names
 // ---------------------------------------------------------------------------------------------
