@@ -258,7 +258,9 @@ export class Generator {
     const out = this.#out;
     if (!out) {
       throw new WgslTypeError(
-        'Arguments with side effects in an order WGSL evaluates differently can only be used in a statement, not in a loop condition, update, address expression or a conditional branch of an expression. Assign them to variables first.',
+        DEV
+          ? 'Arguments with side effects in an order WGSL evaluates differently can only be used in a statement, not in a loop condition, update, address expression or a conditional branch of an expression. Assign them to variables first.'
+          : 'Arguments with side effects in an order WGSL evaluates differently can only be used in a statement.',
       );
     }
     const decl: ir.LetDecl = [ir.letKind, typing.concretize(init[1]), nameHint, init];

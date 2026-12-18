@@ -135,7 +135,7 @@ function argumentTypeOf(
   if (node[1] === ir.voidType) {
     if (ctx.gen.mayHaveSideEffects(node)) {
       throw new Error(
-        `Cannot pass '${describe() ?? 'a call'}' as a parameter, it would be omitted, and it might contain side effects.`,
+        `Cannot pass '${describe() ?? 'a call'}' as a parameter${DEV ? ', it would be omitted, and it might contain side effects.' : '.'}`,
       );
     }
     return omitted(fn, params, index);
@@ -148,7 +148,7 @@ function argumentTypeOf(
 function omitted(fn: AnyFn, params: readonly tinyest.FuncParameter[], index: number): ir.TypeNode {
   if (params[index]?.type !== FuncParameterType.identifier) {
     throw new Error(
-      `Passed undefined as the #${index} argument to ${getName(fn) ?? '<unnamed>'}(...), but only identifier parameters can be omitted.`,
+      `Passed undefined as the #${index} argument to ${getName(fn) ?? '<unnamed>'}(...)${DEV ? ', but only identifier parameters can be omitted.' : '.'}`,
     );
   }
   // Omitted, the parameter's default value (or `undefined`) is used instead

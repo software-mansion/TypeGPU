@@ -170,7 +170,7 @@ export class WgslTypeError extends Error {}
 export class WgslForbiddenStatementError extends Error {
   constructor(node: tinyest.AnyNode) {
     super(
-      `Expression statements like '${stringifyNode(node)};' are forbidden in WGSL. Remove the statement, or use the result in code (for example, assign it to a variable).`,
+      `Expression statements like '${stringifyNode(node)};' are forbidden in WGSL.${DEV ? ' Remove the statement, or use the result in code (for example, assign it to a variable).' : ''}`,
     );
   }
 }
@@ -178,7 +178,7 @@ export class WgslForbiddenStatementError extends Error {
 export class FiniteMathAssumptionError extends Error {
   constructor(value: number, type: BaseData) {
     super(
-      `Cannot convert value '${value}' to type ${type.type} because of the Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption)`,
+      `Cannot convert value '${value}' to type ${type.type} because of the Finite Math Assumption${DEV ? ' (see: https://www.w3.org/TR/WGSL/#finite-math-assumption)' : '.'}`,
     );
   }
 }

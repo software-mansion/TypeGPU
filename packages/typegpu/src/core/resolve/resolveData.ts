@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import type { ResolutionCtx } from '../../types.ts';
 import * as ir from '../../wgsir/index.ts';
@@ -20,7 +21,7 @@ export function resolveData(ctx: ResolutionCtx, schema: BaseData): ir.TypeNode {
     !ctx.readSlot(extensionsSlot).includes('f16')
   ) {
     throw new Error(
-      `d.buffer(${type[1]}) needs the 'f16' extension, without it buffer sizes have to be a multiple of 4.`,
+      `d.buffer(${type[1]}) needs the 'f16' extension${DEV ? ', without it buffer sizes have to be a multiple of 4.' : '.'}`,
     );
   }
   ctx.report(schemaReadProbe, schema);

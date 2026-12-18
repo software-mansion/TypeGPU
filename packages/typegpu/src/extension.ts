@@ -1,3 +1,4 @@
+import { DEV } from './shared/env.ts';
 import { getName } from './shared/meta.ts';
 
 // #region Shared usage extensions
@@ -14,7 +15,7 @@ export class NotStorageError extends Error {
     super(
       `Resource '${
         getName(value) ?? '<unnamed>'
-      }' cannot be bound as 'storage'. Use .$usage('storage') to allow it.`,
+      }' cannot be bound as 'storage'.${DEV ? " Use .$usage('storage') to allow it." : ''}`,
     );
 
     // Set the prototype explicitly.

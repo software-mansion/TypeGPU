@@ -1,3 +1,4 @@
+import { DEV } from './env.ts';
 import { stripSourceMap, type Block, type FuncParameter, type SourceMappedNode } from 'tinyest';
 import { safeStringify } from './stringify.ts';
 
@@ -62,5 +63,9 @@ export function normalizeMetadata(meta: RawMetadata): Metadata {
     return { ...meta, ast, externals: () => externals };
   }
 
-  throw new Error(`Unrecognized TypeGPU metadata format: ${safeStringify(meta)}`);
+  throw new Error(
+    DEV
+      ? `Unrecognized TypeGPU metadata format: ${safeStringify(meta)}`
+      : 'Unrecognized TypeGPU metadata format.',
+  );
 }

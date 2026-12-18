@@ -125,7 +125,9 @@ async function readTimestamps(
       await callback(start, end);
     } catch (err) {
       console.error(
-        'An error was thrown from a performance callback (withPerformanceCallback). Errors thrown here cannot be caught by the caller, so handle them within the callback itself.',
+        DEV
+          ? 'An error was thrown from a performance callback (withPerformanceCallback). Errors thrown here cannot be caught by the caller, so handle them within the callback itself.'
+          : 'An error was thrown from a performance callback (withPerformanceCallback).',
         err,
       );
     }

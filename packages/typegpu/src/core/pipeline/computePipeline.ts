@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import type { AnyComputeBuiltin } from '../../builtin.ts';
 import type { TgpuQuerySet } from '../querySet/querySet.ts';
 import * as ir from '../../wgsir/index.ts';
@@ -361,7 +362,9 @@ class TgpuComputePipelineImpl implements TgpuComputePipeline {
     if (!querySet) {
       logger.warn(
         'webgpu-feature-missing',
-        'Performance callback cannot be used because the timestamp-query feature is not enabled on the root.',
+        DEV
+          ? 'Performance callback cannot be used because the timestamp-query feature is not enabled on the root.'
+          : 'Performance callback cannot be used.',
       );
       return this;
     }

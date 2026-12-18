@@ -31,9 +31,13 @@ export function warnIfOverflow(layouts: TgpuBindGroupLayout[], limits: GPUSuppor
   if (uniform.count > limits.maxUniformBuffersPerShaderStage) {
     logger.warn(
       'webgpu-limits-exceeded',
-      `Number of uniform buffers visible to the ${uniform.stage} stage (${uniform.count}) exceeds maxUniformBuffersPerShaderStage (${limits.maxUniformBuffersPerShaderStage}). Consider:
+      `Number of uniform buffers visible to the ${uniform.stage} stage (${uniform.count}) exceeds maxUniformBuffersPerShaderStage (${limits.maxUniformBuffersPerShaderStage}).${
+        DEV
+          ? ` Consider:
 1. Grouping some of the uniforms into one using 'd.struct',
-2. Increasing the limit when requesting a device or creating a root.`,
+2. Increasing the limit when requesting a device or creating a root.`
+          : ''
+      }`,
     );
   }
 

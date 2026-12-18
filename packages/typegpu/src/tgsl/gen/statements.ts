@@ -54,8 +54,9 @@ const mutableOrigins: ReadonlySet<Origin> = new Set<Origin>([
   'local-def',
 ]);
 
-const immutableValueReason =
-  'the left side is immutable during shader execution. Try using tgpu.privateVar or buffers';
+const immutableValueReason = DEV
+  ? 'the left side is immutable during shader execution. Try using tgpu.privateVar or buffers'
+  : 'the left side is immutable during shader execution';
 const nonReferenceReason = 'the left side is not a reference to an existing value';
 const immutabilityReasons: Partial<Record<Origin, string>> = {
   constant: 'the left side is a constant',
@@ -164,7 +165,7 @@ function isConstReference(node: ir.ExprNode): boolean {
 }
 
 function suggestion(declaration: string, rhs: string, value: Value): string {
-  if (!DEV || !isBox(value)) {
+  if (!isBox(value)) {
     return '';
   }
   const v = value.value;
@@ -180,7 +181,7 @@ function suggestion(declaration: string, rhs: string, value: Value): string {
 function unknownTypeError(declaration: string, initNode: tinyest.Expression, value: Value) {
   const rhs = stringifyNode(initNode);
   return new WgslTypeError(
-    `'${declaration} = ${rhs}' is invalid, cannot determine WGSL type of '${rhs}'${suggestion(declaration, rhs, value)}`,
+    `'${declaration} = ${rhs}' is invalid, cannot determine WGSL type${DEV ? ` of '${rhs}'${suggestion(declaration, rhs, value)}` : '.'}`,
   );
 }
 
@@ -257,7 +258,7 @@ function constLocal(
   if (node[0] === ir.unaryKind && node[2] === '&') {
     const rhs = stringifyNode(initNode);
     throw new WgslTypeError(
-      `'const ${id} = ${rhs}' is invalid, cannot store ${rhs} in a variable if it references another value. Copy the value passed into d.ref() instead, or inline ${rhs}.`,
+      `'const ${id} = ${rhs}' is invalid, cannot store ${rhs} in a variable if it references another value.${DEV ? ` Copy the value passed into d.ref() instead, or inline ${rhs}.` : ''}`,
     );
   }
   // A copy is owned by the local, even though its node reads the original
@@ -319,10 +320,14 @@ function letLocal(
   if (isBox(init) && init.value instanceof RefOperator) {
     const rhs = stringifyNode(initNode);
     throw new WgslTypeError(
-      `'let ${id} = ${rhs}' is invalid, cannot initialize 'let' variables with d.ref()
+      `'let ${id} = ${rhs}' is invalid, cannot initialize 'let' variables with d.ref()${
+        DEV
+          ? `
 -----
 - Try 'const ${id} = ${rhs}'.
------`,
+-----`
+          : ''
+      }`,
     );
   }
   let node = initializerNode(g, `let ${id}`, initNode, init);
@@ -332,20 +337,28 @@ function letLocal(
   if (isHandleType(type)) {
     const rhs = stringifyNode(initNode);
     throw new WgslTypeError(
-      `'let ${id} = ${rhs}' is invalid, because textures and samplers cannot be assigned to 'let' variable declarations.
+      `'let ${id} = ${rhs}' is invalid, because textures and samplers cannot be assigned to 'let' variable declarations.${
+        DEV
+          ? `
 -----
 - Try 'const ${id} = ${rhs}' instead.
------`,
+-----`
+          : ''
+      }`,
     );
   }
   if (sharesMemory(g.ctx, node, isCopy(init))) {
     const rhs = stringifyNode(initNode);
     throw new WgslTypeError(
-      `'let ${id} = ${rhs}' is invalid, because references cannot be assigned to 'let' variable declarations.
+      `'let ${id} = ${rhs}' is invalid, because references cannot be assigned to 'let' variable declarations.${
+        DEV
+          ? `
 -----
 - Try 'let ${id} = ${typeName(type)}(${rhs})' if you need to reassign '${id}' later
 - Try 'const ${id} = ${rhs}' if you won't reassign '${id}' later.
------`,
+-----`
+          : ''
+      }`,
     );
   }
   const decl: ir.LetDecl = [
@@ -416,7 +429,7 @@ export function assignment(
     const read = () => g.expression(node[3]);
     const referenceError = () =>
       new WgslTypeError(
-        `'${stringifyNode(node)}' is invalid, because references cannot be assigned.\n-----\nTry '${stringifyNode(node[1])} = ${typeName(type)}(${stringifyNode(node[3])})' to copy the value instead.\n-----`,
+        `'${stringifyNode(node)}' is invalid, because references cannot be assigned.${DEV ? `\n-----\nTry '${stringifyNode(node[1])} = ${typeName(type)}(${stringifyNode(node[3])})' to copy the value instead.\n-----` : ''}`,
       );
     // JavaScript evaluates the target before the right side: its address is kept by `after`
     const target: Value[] = [lhs];
@@ -865,9 +878,13 @@ ${stringifyNode(node)}`);
     const last = body.at(-1);
     const needsExit = matchedCaseWasNotLast || i < bodies.length - 1;
     if (needsExit && consequents[i]?.length && (last === undefined || !endsControlFlow(last))) {
-      throw new Error(`Switch statement cannot have non-trivial fallthrough.
+      throw new Error(
+        DEV
+          ? `Switch statement cannot have non-trivial fallthrough.
 The following switch statement is invalid:
-${stringifyNode(node)}`);
+${stringifyNode(node)}`
+          : 'Switch statement cannot have non-trivial fallthrough.',
+      );
     }
 
     const selector = selectors[i];

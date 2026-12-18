@@ -271,6 +271,8 @@ export function tryFindRoot(items: unknown[]): ExperimentalTgpuRoot | undefined 
   }
 
   if (buckets.size > 1) {
+    if (!DEV)
+      throw new Error('Found resources originating from different roots in a single resolve.');
     const bucketsString = [...buckets.values()]
       .map(
         (bucket, i) =>

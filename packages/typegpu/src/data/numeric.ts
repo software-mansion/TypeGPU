@@ -1,3 +1,4 @@
+import { DEV } from '../shared/env.ts';
 import { roundToF16 } from './halfBits.ts';
 export { fromHalfBits, toHalfBits } from './halfBits.ts';
 import * as wgsir from '../wgsir/index.ts';
@@ -32,7 +33,9 @@ const boolCast = /* @__PURE__ */ callableSchema({
     }
 
     throw new Error(
-      `Invalid argument type for 'd.bool'. Got '${typeof v}', expected number or boolean`,
+      DEV
+        ? `Invalid argument type for 'd.bool'. Got '${typeof v}', expected number or boolean`
+        : "Invalid argument type for 'd.bool'.",
     );
   },
 });

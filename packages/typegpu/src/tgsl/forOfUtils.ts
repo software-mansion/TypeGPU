@@ -1,3 +1,4 @@
+import { DEV } from '../shared/env.ts';
 import type * as tinyest from 'tinyest';
 import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../wgsir/index.ts';
@@ -58,7 +59,9 @@ const addressableOrigins: ReadonlySet<Origin> = new Set<Origin>([
 
 export const sideEffectsError = () =>
   new Error(
-    '`for ... of ...` loops do not support iterables with possible side effects. Store the iterable in a variable first.',
+    DEV
+      ? '`for ... of ...` loops do not support iterables with possible side effects. Store the iterable in a variable first.'
+      : '`for ... of ...` loops do not support iterables with possible side effects.',
   );
 export const iterableKindError = () =>
   new WgslTypeError('`for ... of ...` loops only support array or vector iterables');
@@ -99,10 +102,14 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
       throw sideEffectsError();
     }
     if (isValueOrigin(originOf(scope, iterable))) {
-      throw new Error(`\`for ... of ...\` loops only support std.range or iterables stored in variables.
+      throw new Error(
+        DEV
+          ? `\`for ... of ...\` loops only support std.range or iterables stored in variables.
 -----
 You can wrap iterable with \`tgpu.unroll(...)\`. If iterable is known at comptime, the loop will be unrolled.
------`);
+-----`
+          : `\`for ... of ...\` loops only support std.range or iterables stored in variables.`,
+      );
     }
     elementLoop(g, scope, name, stableIterable(g, iterable), body, out);
   } finally {

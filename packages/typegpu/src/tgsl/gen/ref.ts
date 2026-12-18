@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { ResolutionError, WgslTypeError } from '../../errors.ts';
@@ -36,7 +37,7 @@ export const refCall: GPUCallable[typeof $gpuCallable] = (ctx, [arg]) => {
   const value = arg && representable(ctx, arg);
   if (value === undefined || value[1] === ir.voidType) {
     throw new WgslTypeError(
-      `d.ref(${arg ? ctx.gen.describe(arg) : ''}) is illegal, cannot determine the WGSL type of '${arg ? ctx.gen.describe(arg) : 'undefined'}'.`,
+      `d.ref(${arg ? ctx.gen.describe(arg) : ''}) is illegal, cannot determine the WGSL type${DEV ? ` of '${arg ? ctx.gen.describe(arg) : 'undefined'}'.` : '.'}`,
     );
   }
 
@@ -46,7 +47,7 @@ export const refCall: GPUCallable[typeof $gpuCallable] = (ctx, [arg]) => {
   const origin = copied ? 'runtime' : originOf(ctx.fn, value);
   if (origin === 'argument') {
     throw new WgslTypeError(
-      `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference of an argument. Copy the value first, and take a reference of the copy.`,
+      `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference of an argument.${DEV ? ' Copy the value first, and take a reference of the copy.' : ''}`,
     );
   }
 
@@ -63,20 +64,28 @@ export const refCall: GPUCallable[typeof $gpuCallable] = (ctx, [arg]) => {
   const constant = copied ? undefined : constantRoot(value);
   if (constant === 'global' || (constant === 'local' && !typing.isScalar(type))) {
     throw new WgslTypeError(
-      `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a constant.
+      `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a constant.${
+        DEV
+          ? `
 -----
 - Try 'd.ref(${ctx.gen.describe(value[1])}(${ctx.gen.describe(value)}));' instead to create a new referencable value.
------`,
+-----`
+          : ''
+      }`,
     );
   }
 
   const ptrType = pointerTypeFromOrigin(origin, type);
   if (typing.isScalar(type) && (constant === 'local' || (ptrType && isReference(value)))) {
     throw new WgslTypeError(
-      `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a scalar value.
+      `d.ref(${ctx.gen.describe(value)}) is illegal, cannot take a reference to a scalar value.${
+        DEV
+          ? `
 -----
 - Try 'd.ref(${ctx.gen.describe(type)}(${ctx.gen.describe(value)}));' instead to create a new referencable scalar.
------`,
+-----`
+          : ''
+      }`,
     );
   }
 
@@ -154,10 +163,14 @@ export class RefOperator {
     // The `d.ref(...)` is the innermost item of the trace, not the function it was passed to
     throw new ResolutionError(
       new WgslTypeError(
-        `d.ref(${valueStr}) has to be stored in a variable before use, since '${valueStr}' is not an existing value that can be referenced.
+        `d.ref(${valueStr}) has to be stored in a variable before use${
+          DEV
+            ? `, since '${valueStr}' is not an existing value that can be referenced.
 -----
 - Try 'const ref = d.ref(${valueStr});', and use 'ref' instead.
------`,
+-----`
+            : '.'
+        }`,
       ),
       [`d.ref(${valueStr})`],
     );

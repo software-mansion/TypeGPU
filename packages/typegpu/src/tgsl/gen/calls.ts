@@ -206,7 +206,7 @@ export function callValue(
   }
 
   throw new Error(
-    `Function '${getName(callee) ?? (node ? stringifyNode(node[1]) : String(callee))}' is not marked with the 'use gpu' directive and cannot be used in a shader`,
+    `Function '${getName(callee) ?? (node ? stringifyNode(node[1]) : String(callee))}' is not marked with the 'use gpu' directive${DEV ? ' and cannot be used in a shader' : '.'}`,
   );
 }
 
@@ -218,7 +218,9 @@ export function convert(
   source: tinyest.Expression,
 ): ir.ExprNode {
   if (isBox(value) && value.value === null) {
-    throw new WgslTypeError(`'null' is not resolvable. 'null' is only allowed in comptime checks.`);
+    throw new WgslTypeError(
+      `'null' is not resolvable.${DEV ? " 'null' is only allowed in comptime checks." : ''}`,
+    );
   }
   return convertNode(g.ctx, g.ctx.toNode(value), type, true, false, source);
 }

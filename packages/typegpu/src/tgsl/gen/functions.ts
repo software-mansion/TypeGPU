@@ -167,7 +167,7 @@ function omittedParameter(
   ) {
     const str = stringifyNode(param.default);
     throw new WgslTypeError(
-      `Default value '${str}' of parameter '${name}' is invalid, cannot determine WGSL type of '${str}'\n-----\n- Try using or defining a schema that matches your desired value the most, and wrap the value with it: '${name} = Schema(${str})'\n-----`,
+      `Default value '${str}' of parameter '${name}' is invalid${DEV ? `, cannot determine WGSL type of '${str}'\n-----\n- Try using or defining a schema that matches your desired value the most, and wrap the value with it: '${name} = Schema(${str})'\n-----` : '.'}`,
     );
   }
   const decl: ir.LocalDecl =
@@ -243,7 +243,7 @@ export function returnValue(
   // `const identity = (x) => x;` then `identity(arg).x = 1`.
   if (origin === 'argument' && !scope.isEntry && !typing.isScalar(type)) {
     throw new WgslTypeError(
-      `'return ${stringifyNode(valueNode)};' is invalid, cannot return references to arguments. Copy the argument before returning it.`,
+      `'return ${stringifyNode(valueNode)};' is invalid, cannot return references to arguments.${DEV ? ' Copy the argument before returning it.' : ''}`,
     );
   }
   // A shell copies the returned value. Without one, returning memory the function doesn't own
@@ -257,7 +257,7 @@ export function returnValue(
   ) {
     const str = stringifyNode(valueNode);
     throw new WgslTypeError(
-      `'return ${str};' is invalid, cannot return references.\n-----\nTry 'return ${typeName(type)}(${str});' instead.\n-----`,
+      `'return ${str};' is invalid, cannot return references.${DEV ? `\n-----\nTry 'return ${typeName(type)}(${str});' instead.\n-----` : ''}`,
     );
   }
   scope.returnTypes.push(type);
@@ -283,7 +283,9 @@ export function inferReturnType(ctx: ResolutionCtx, scope: FnScope): ir.TypeNode
   const best = types.length === 1 ? undefined : typing.bestConversion(types);
   if (types.length > 1 && (!best || best.hasImplicitConversions || types.includes(ir.voidType))) {
     throw new Error(
-      `Expected function to have a single return type, got [${types.map(typeName).join(', ')}]. Cast explicitly to the desired type.`,
+      DEV
+        ? `Expected function to have a single return type, got [${types.map(typeName).join(', ')}]. Cast explicitly to the desired type.`
+        : 'Expected function to have a single return type.',
     );
   }
   const returnType = typing.concretize(best ? best.targetType : (types[0] as ir.TypeNode));

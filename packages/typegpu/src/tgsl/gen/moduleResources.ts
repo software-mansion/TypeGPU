@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import * as ir from '../../wgsir/index.ts';
 import { forEachChild } from '../../wgsir/meta.ts';
 import type { TgpuBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
@@ -93,7 +94,7 @@ function moduleImmediate(effects: ProbeSets, reachable?: ReachableResources) {
   );
   if (first && second) {
     throw new Error(
-      `Cannot use both immediate variables '${getName(first) ?? '<unnamed>'}' and '${getName(second) ?? '<unnamed>'}' in a single shader. At most one immediate variable is allowed per resolution.`,
+      `Cannot use both immediate variables '${getName(first) ?? '<unnamed>'}' and '${getName(second) ?? '<unnamed>'}' in a single shader.${DEV ? ' At most one immediate variable is allowed per resolution.' : ''}`,
     );
   }
   return first;

@@ -1,3 +1,4 @@
+import { DEV } from '../shared/env.ts';
 /**
  * WGSL layout for buffer views and IR consumers. CPU layout stays on schemas,
  * since loose schemas can have a different packed layout.
@@ -88,7 +89,9 @@ function layout(t: TypeNode, size: boolean): number {
       }
     }
   }
-  throw new Error(`No memory layout for type node ${JSON.stringify(t)}`);
+  throw new Error(
+    DEV ? `No memory layout for type node ${JSON.stringify(t)}` : 'No memory layout for type node.',
+  );
 }
 
 /**

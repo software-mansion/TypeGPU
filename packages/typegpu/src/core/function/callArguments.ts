@@ -389,7 +389,7 @@ function castStruct(
 ): ir.ConstructNode {
   if (ctx.gen.mayHaveSideEffects(node)) {
     throw new WgslTypeError(
-      `Cannot resolve struct cast from '${src[1]}' to '${to[1]}'. Store the value to a variable first, then cast it.`,
+      `Cannot resolve struct cast from '${src[1]}' to '${to[1]}'.${DEV ? ' Store the value to a variable first, then cast it.' : ''}`,
     );
   }
   const members = to[2].map(([key, target]) => {

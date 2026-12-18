@@ -25,7 +25,7 @@ export type INTERNAL_GlobalExt = typeof globalThis & {
 const globalExt = globalThis as INTERNAL_GlobalExt;
 if (globalExt.__TYPEGPU_VERSION__ !== undefined) {
   console.warn(
-    `Found duplicate TypeGPU version. First was ${globalExt.__TYPEGPU_VERSION__}, this one is ${version}. This may cause unexpected behavior.`,
+    `Found duplicate TypeGPU version. First was ${globalExt.__TYPEGPU_VERSION__}, this one is ${version}.${DEV ? ' This may cause unexpected behavior.' : ''}`,
   );
 }
 globalExt.__TYPEGPU_VERSION__ = version;

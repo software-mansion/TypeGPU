@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { isLooseData } from '../../data/dataTypes.ts';
 import { checkAlias, type rawSource, type Parts, type RawReference } from './rawSource.ts';
 import * as ir from '../../wgsir/index.ts';
@@ -69,7 +70,7 @@ export function resolveRaw(
       if (typeof value !== 'object' || value === null || i === path.length - 1) {
         logger.warn(
           'external-omitted',
-          `During resolution, the external '${path.slice(0, i + 1).join('.')}' has been omitted. Only TGPU resources, 'use gpu' functions, primitives, and plain JS objects can be used as externals.`,
+          `During resolution, the external '${path.slice(0, i + 1).join('.')}' has been omitted.${DEV ? " Only TGPU resources, 'use gpu' functions, primitives, and plain JS objects can be used as externals." : ''}`,
         );
         used.add(path[0] as string);
         out.push(text);
