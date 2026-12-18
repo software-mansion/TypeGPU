@@ -210,7 +210,9 @@ const wholeInput = {
   toString: () => 'entry-input-router',
   [$resolve](): never {
     throw new WgslTypeError(
-      'The entry function input cannot be used as a single WGSL value. Access its fields or destructure the input parameter instead.',
+      DEV
+        ? 'The entry function input cannot be used as a single WGSL value. Access its fields or destructure the input parameter instead.'
+        : 'The entry function input cannot be used as a single WGSL value.',
     );
   },
 };

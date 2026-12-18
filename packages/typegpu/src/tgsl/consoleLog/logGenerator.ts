@@ -121,7 +121,7 @@ export class LogGeneratorImpl implements LogGenerator {
     const bytes = schemas.reduce((sum, schema) => sum + wordCount(schema) * 4, 0);
     if (bytes > this.#options.logSizeLimit) {
       throw new Error(
-        `Logged data needs to fit in ${this.#options.logSizeLimit} bytes (one of the logs requires ${bytes} bytes). Consider increasing the limit by passing appropriate options to tgpu.init().`,
+        `Logged data needs to fit in ${this.#options.logSizeLimit} bytes (one of the logs requires ${bytes} bytes).${DEV ? ' Consider increasing the limit by passing appropriate options to tgpu.init().' : ''}`,
       );
     }
 

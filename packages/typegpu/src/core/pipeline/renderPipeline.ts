@@ -621,7 +621,9 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
     if (!querySet) {
       logger.warn(
         'webgpu-feature-missing',
-        'Performance callback cannot be used because the timestamp-query feature is not enabled on the root.',
+        DEV
+          ? 'Performance callback cannot be used because the timestamp-query feature is not enabled on the root.'
+          : 'Performance callback cannot be used.',
       );
       return this;
     }

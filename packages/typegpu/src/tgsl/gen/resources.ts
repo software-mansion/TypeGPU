@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { constructKnown } from './construct.ts';
 import { WgslTypeError } from '../../errors.ts';
 import * as ir from '../../wgsir/index.ts';
@@ -59,12 +60,12 @@ export function variableType(
   if (typeof type === 'object' && type[0] === ir.bufferKind && space !== 'storage') {
     if (space !== 'uniform' && space !== 'workgroup') {
       throw new WgslTypeError(
-        `d.${schema} cannot be used in the '${space}' address space, only in storage, uniform and workgroup variables.`,
+        `d.${schema} cannot be used in the '${space}' address space${DEV ? ', only in storage, uniform and workgroup variables.' : '.'}`,
       );
     }
     if (type[1] === 0) {
       throw new WgslTypeError(
-        `d.${schema} needs a size in the '${space}' address space, only storage allows runtime-sized buffers. Give it a size, e.g. d.buffer(256).`,
+        `d.${schema} needs a size in the '${space}' address space${DEV ? ', only storage allows runtime-sized buffers. Give it a size, e.g. d.buffer(256).' : '.'}`,
       );
     }
   }

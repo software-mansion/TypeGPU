@@ -1,3 +1,4 @@
+import { DEV } from '../shared/env.ts';
 import { bitShift, prefix } from '../tgsl/stdLowering.ts';
 import { binaryOperator, dualImpl } from '../core/function/dualImpl.ts';
 import { vec2u, vec3u, vec4u } from '../data/vector.ts';
@@ -204,7 +205,7 @@ function shift(name: string, op: '<<' | '>>', operations: typeof VectorOps.bitSh
           return operations[lhs.kind](lhs, rhs);
       }
       throw new Error(
-        `'${name}' called with invalid arguments, expected: left-hand side to be an integer vector, right-hand side to be a number or unsigned integer vector of the same arity as the left-hand side.`,
+        `'${name}' called with invalid arguments${DEV ? ', expected: left-hand side to be an integer vector, right-hand side to be a number or unsigned integer vector of the same arity as the left-hand side.' : '.'}`,
       );
     },
     codegenImpl: bitShift(op),

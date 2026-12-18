@@ -249,7 +249,7 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
       for (const side of [lhs, rhs]) {
         if (!isBox(side) && g.mayHaveSideEffects(side)) {
           throw new Error(
-            `Cannot compare '${describeValue(lhs)}' and '${describeValue(rhs)}', because it would omit '${describeValue(side)}' side-effects`,
+            `Cannot compare '${describeValue(lhs)}' and '${describeValue(rhs)}'${DEV ? `, because it would omit '${describeValue(side)}' side-effects` : '.'}`,
           );
         }
       }
@@ -285,7 +285,7 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
     const operandTypes = [lhs, rhs].map((side) => argumentType(ctx, ctx.toNode(side)));
     if (!operandTypes.every((t) => (equality ? typing.isScalar(t) : typing.isNumericScalar(t)))) {
       throw new WgslTypeError(
-        `Comparison '${stringifyNode(node)}' requires numeric${equality ? ' or boolean' : ''} operands. Got '${describeOperandType(ctx, lhs)}' and '${describeOperandType(ctx, rhs)}'.${componentWiseHint(lhs, rhs, comparison)}`,
+        `Comparison '${stringifyNode(node)}' requires numeric${equality ? ' or boolean' : ''} operands.${DEV ? ` Got '${describeOperandType(ctx, lhs)}' and '${describeOperandType(ctx, rhs)}'.${componentWiseHint(lhs, rhs, comparison)}` : ''}`,
       );
     }
   }
@@ -301,7 +301,7 @@ export function binary(g: Generator, node: tinyest.BinaryExpression): Value {
     }
     if (op === '>>>' && typing.componentOf(argumentType(ctx, ctx.toNode(lhs))) !== ir.u32) {
       throw new WgslTypeError(
-        `Expression: ${stringifyNode(node)}\nLeft-hand side of '>>>' must be an unsigned integer or vector of unsigned integers.\nUse >> instead.`,
+        `Expression: ${stringifyNode(node)}\nLeft-hand side of '>>>' must be an unsigned integer or vector of unsigned integers.${DEV ? '\nUse >> instead.' : ''}`,
       );
     }
     if (DEV && op === '>>' && typing.componentOf(argumentType(ctx, ctx.toNode(lhs))) === ir.u32) {
@@ -379,7 +379,7 @@ export function logical(g: Generator, node: tinyest.LogicalExpression): Value {
   } catch (err) {
     if (err instanceof typing.SignatureError) {
       throw new WgslTypeError(
-        `Logical expression '${stringifyNode(node)}' requires boolean operands. Got '${describeOperandType(ctx, lhs)}' and '${describeOperandType(ctx, ctx.toNode(rhs))}'.`,
+        `Logical expression '${stringifyNode(node)}' requires boolean operands.${DEV ? ` Got '${describeOperandType(ctx, lhs)}' and '${describeOperandType(ctx, ctx.toNode(rhs))}'.` : ''}`,
       );
     }
     throw err;
@@ -444,9 +444,11 @@ export function unary(g: Generator, node: tinyest.UnaryExpression): Value {
           typing.isVector(argumentType(ctx, arg)) &&
           typing.componentOf(argumentType(ctx, arg)) === ir.bool;
         throw new WgslTypeError(
-          `Unary operator ! requires boolean operand. Got '${describeValue(arg)}' of type ${describeOperandType(ctx, arg)}.${
-            isVecBool ? " For component-wise negation, use 'std.not'." : ''
-          }`,
+          DEV
+            ? `Unary operator ! requires boolean operand. Got '${describeValue(arg)}' of type ${describeOperandType(ctx, arg)}.${
+                isVecBool ? " For component-wise negation, use 'std.not'." : ''
+              }`
+            : 'Unary operator ! requires boolean operand.',
         );
       }
       return callTyped(ctx, unaryCallees['!'], [arg]);
@@ -460,7 +462,7 @@ export function unary(g: Generator, node: tinyest.UnaryExpression): Value {
   } catch (err) {
     if (err instanceof typing.SignatureError) {
       throw new WgslTypeError(
-        `Unsupported signature. Unary operator ${op} cannot be applied to argument of kind '${describeOperandType(ctx, arg)}'.`,
+        `Unsupported signature. Unary operator ${op} cannot be applied${DEV ? ` to argument of kind '${describeOperandType(ctx, arg)}'.` : '.'}`,
       );
     }
     throw err;
@@ -520,7 +522,7 @@ export function index(g: Generator, node: tinyest.IndexAccess): Value {
   const accessed = accessIndex(g.ctx, target, property);
   if (accessed === undefined) {
     throw new Error(
-      `Index access '${stringifyNode(node)}' is invalid. If the value is an array, to address this, consider one of the following approaches: (1) declare the array using 'tgpu.const', (2) store the array in a buffer, or (3) define the array within the GPU function scope.`,
+      `Index access '${stringifyNode(node)}' is invalid.${DEV ? " If the value is an array, to address this, consider one of the following approaches: (1) declare the array using 'tgpu.const', (2) store the array in a buffer, or (3) define the array within the GPU function scope." : ''}`,
     );
   }
   return accessed;
@@ -592,7 +594,7 @@ function arrayOfValues(
   const common = typing.bestConversion(operandTypes(ctx, nodes));
   if (!common) {
     throw new WgslTypeError(
-      `Values '${stringifyNode(node)}' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema`,
+      `Values '${stringifyNode(node)}' cannot be automatically converted to a common type.${DEV ? ' Consider wrapping the array in an appropriate schema' : ''}`,
     );
   }
   const elementType = typing.concretize(common.targetType);
@@ -668,7 +670,7 @@ export function objectLiteral(
   const struct = expected !== undefined ? typing.structOf(expected) : undefined;
   if (!struct) {
     throw new WgslTypeError(
-      `No target type could be inferred for object '${stringifyNode(node)}', please wrap the object in the corresponding schema.`,
+      `No target type could be inferred for object '${stringifyNode(node)}'${DEV ? ', please wrap the object in the corresponding schema.' : '.'}`,
     );
   }
 
@@ -679,7 +681,9 @@ export function objectLiteral(
     const duplicate = seen.get(key);
     if (duplicate) {
       throw new WgslTypeError(
-        `Duplicate object property key found: '${stringifyObjectProperty(duplicate)}' and '${stringifyObjectProperty(property)}'.`,
+        DEV
+          ? `Duplicate object property key found: '${stringifyObjectProperty(duplicate)}' and '${stringifyObjectProperty(property)}'.`
+          : 'Duplicate object property key found.',
       );
     }
     seen.set(key, property);
@@ -751,7 +755,7 @@ export function conditional(g: Generator, node: tinyest.ConditionalExpression): 
   const alternative = g.withoutHoisting(() => g.expression(node[3]));
   const invalid = () =>
     new Error(
-      `Ternary operator '${stringifyNode(node)}' is invalid. For more complex branching, please use 'std.select' or if/else statements.`,
+      `Ternary operator '${stringifyNode(node)}' is invalid.${DEV ? " For more complex branching, please use 'std.select' or if/else statements." : ''}`,
     );
   // An explicit copy (`d.vec2f(p)` of a local) is a value even though it lowers to `p`
   const conCopied = isCopy(consequent);

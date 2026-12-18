@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import type * as tinyest from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import { WgslTypeError } from '../../errors.ts';
@@ -8,7 +9,7 @@ import { typeName } from './typeName.ts';
 export function checkNumber(value: number, type: ir.TypeNode): void {
   if (!Number.isFinite(value)) {
     throw new WgslTypeError(
-      `Value '${value}' (${typeName(type)}) cannot be resolved due to WGSL's Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). This value might be a result of a comptime-evaluated operation.`,
+      `Value '${value}' (${typeName(type)}) cannot be resolved due to WGSL's Finite Math Assumption${DEV ? ' (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). This value might be a result of a comptime-evaluated operation.' : '.'}`,
     );
   }
   if (

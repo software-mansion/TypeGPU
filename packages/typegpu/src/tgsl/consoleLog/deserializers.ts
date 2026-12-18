@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { undecorate } from '../../data/dataTypes.ts';
 import { f32, fromHalfBits } from '../../data/numeric.ts';
 import {
@@ -113,7 +114,7 @@ export function logDataFromGPU(resources: LogResources) {
         'log-limit-exceeded',
         `Log count limit per dispatch (${options.logCountLimit}) exceeded by ${
           totalCalls - options.logCountLimit
-        } calls. Consider increasing the limit by passing appropriate options to tgpu.init().`,
+        } calls.${DEV ? ' Consider increasing the limit by passing appropriate options to tgpu.init().' : ''}`,
       );
     }
   });

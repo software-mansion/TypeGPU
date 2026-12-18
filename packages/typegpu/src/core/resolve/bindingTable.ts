@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { getName } from '../../shared/meta.ts';
 import type { TgpuBindGroup, TgpuBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
@@ -48,7 +49,7 @@ function describeGroup(key: GroupKey): string {
 
 function pinnedConflict(a: GroupKey, b: GroupKey, idx: number): never {
   throw new Error(
-    `Bind group layouts '${describeGroup(a)}' and '${describeGroup(b)}' are both used by the shader, and both have the group index ${idx} (set with '.$idx()').`,
+    `Bind group layouts '${describeGroup(a)}' and '${describeGroup(b)}' are both used by the shader, and both have the group index ${idx}${DEV ? " (set with '.$idx()')." : '.'}`,
   );
 }
 

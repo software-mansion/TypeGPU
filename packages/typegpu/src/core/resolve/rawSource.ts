@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import { isPtr, isWgslArray, isWgslStruct } from '../../data/wgslTypes.ts';
 import { builtins, validateIdentifier } from '../../nameUtils.ts';
 import { getName } from '../../shared/meta.ts';
@@ -55,7 +56,7 @@ function externalValue(map: ExternalMap, key: string): unknown {
 export function checkAlias(map: ExternalMap, key: string, value: unknown) {
   if (Object.hasOwn(map, key) && map[key] !== value) {
     throw new Error(
-      `Key '${key}' appears in externals despite already being used for argument/return type. Please rename this external.`,
+      `Key '${key}' appears in externals despite already being used for argument/return type.${DEV ? ' Please rename this external.' : ''}`,
     );
   }
 }

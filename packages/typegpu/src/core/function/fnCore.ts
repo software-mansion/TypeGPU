@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import type * as ir from '../../wgsir/index.ts';
 import { generateFunction } from '../../tgsl/gen/functions.ts';
 import type { rawFunction } from '../../tgsl/gen/raw.ts';
@@ -104,7 +105,9 @@ export function createFnCore(
     setExternals(key: keyof FnExternals, newExternal: ExternalMap): void {
       if (key === 'userProvided' && 'userProvided' in externals) {
         throw new Error(
-          "Cannot call '$uses' multiple times. If you wish to override dependencies, use slots or accessors instead.",
+          DEV
+            ? "Cannot call '$uses' multiple times. If you wish to override dependencies, use slots or accessors instead."
+            : "Cannot call '$uses' multiple times.",
         );
       }
       externals[key] = newExternal;
@@ -149,7 +152,9 @@ export function createFnCore(
       const ast = pluginData?.ast;
       if (!ast) {
         throw new Error(
-          "Missing metadata for tgpu.fn function body (either missing 'use gpu' directive, or misconfigured `unplugin-typegpu`)",
+          DEV
+            ? "Missing metadata for tgpu.fn function body (either missing 'use gpu' directive, or misconfigured `unplugin-typegpu`)"
+            : 'Missing metadata for tgpu.fn function body.',
         );
       }
 

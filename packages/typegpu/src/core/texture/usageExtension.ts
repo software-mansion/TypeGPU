@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import type { StorageFlag } from '../../extension.ts';
 import { getName } from '../../shared/meta.ts';
 import type { StorageTextureFormats } from './textureFormats.ts';
@@ -40,7 +41,7 @@ export class NotSampledError extends Error {
     super(
       `Resource '${
         getName(value) ?? '<unnamed>'
-      }' cannot be bound as 'sampled'. Use .$usage('sampled') to allow it.`,
+      }' cannot be bound as 'sampled'.${DEV ? " Use .$usage('sampled') to allow it." : ''}`,
     );
 
     // Set the prototype explicitly.

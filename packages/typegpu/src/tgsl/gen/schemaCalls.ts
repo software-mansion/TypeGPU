@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
 import { WgslTypeError } from '../../errors.ts';
 import * as ir from '../../wgsir/index.ts';
@@ -28,7 +29,7 @@ export function callSchema(
         const [arg] = types;
         if (isScalar(type) && types.length === 1 && arg !== undefined && !isScalar(arg)) {
           throw new WgslTypeError(
-            `Unsupported data types: ${typeName(arg)}. Supported types are: bool, u32, i32, f32, f16.`,
+            `Unsupported data types: ${typeName(arg)}.${DEV ? ' Supported types are: bool, u32, i32, f32, f16.' : ''}`,
           );
         }
         return schemaSignature(type, types);
@@ -47,10 +48,12 @@ export function callComptime(ctx: ResolutionCtx, func: AnyFn, args: readonly Val
   const known = args.map((arg) => knownValue(arg));
   if (!known.every((k) => k !== undefined)) {
     throw new WgslTypeError(
-      `Called comptime function with runtime-known values: ${args
-        .filter((_, idx) => known[idx] === undefined)
-        .map((arg) => `'${describeValue(arg)}'`)
-        .join(', ')}`,
+      DEV
+        ? `Called comptime function with runtime-known values: ${args
+            .filter((_, idx) => known[idx] === undefined)
+            .map((arg) => `'${describeValue(arg)}'`)
+            .join(', ')}`
+        : 'Called comptime function with runtime-known values.',
     );
   }
 

@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import * as ir from '../../wgsir/index.ts';
 import { defaultAccess, typesEqual } from '../../wgsir/typing.ts';
 import { composite, simple, textures } from '../../wgsir/typeNames.ts';
@@ -79,6 +80,7 @@ function checkType(label: string, parts: ir.RawParts, expected: ir.TypeNode) {
   if (!parts.length) return;
   const actual = headerType(parts);
   if (actual !== undefined && typesEqual(expected, actual)) return;
+  if (!DEV) throw new Error(`Type mismatch between TGPU shell and WGSL code string: ${label}.`);
   const spelling = parts
     .map((p) =>
       typeof p === 'string'

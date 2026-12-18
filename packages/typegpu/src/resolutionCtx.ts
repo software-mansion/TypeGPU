@@ -316,7 +316,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           )
         ) {
           throw new Error(
-            `Recursive function ${safeStringify(key)} detected. Recursion is not allowed on the GPU.`,
+            `Recursive function ${safeStringify(key)} detected.${DEV ? ' Recursion is not allowed on the GPU.' : ''}`,
           );
         }
       }
