@@ -24,11 +24,8 @@ import {
   type m2x2f,
   type m3x3f,
   type m4x4f,
-  type mat2x2,
   type Mat2x2f,
-  type mat3x3,
   type Mat3x3f,
-  type mat4x4,
   type Mat4x4f,
   type NumberArrayView,
   type v2f,
@@ -65,8 +62,6 @@ export abstract class MatBase<TColumn> implements MatValue<TColumn>, SelfResolva
   abstract [Symbol.iterator](): Iterator<number>;
   [n: number]: number;
 
-  // Here and not in the subclasses: bundlers keep any class that extends another and has a
-  // computed member, so each matrix class would stay in bundles that never use matrices
   [$resolve](ctx: ResolutionCtx): wgsir.ConstructNode {
     return [
       wgsir.constructKind,
@@ -80,7 +75,7 @@ interface MatSchemaOptions<TType extends string, ColumnType> {
   type: TType;
   rows: 2 | 3 | 4;
   columns: 2 | 3 | 4;
-  MatImpl: new (...args: number[]) => MatValue<ColumnType>;
+  column: (x: number, y: number, z: number, w: number) => ColumnType;
 }
 
 type MatConstructor<ValueType extends MatValue<ColumnType>, ColumnType extends vBase> = (
@@ -94,6 +89,61 @@ function createMatSchema<
 >(
   options: MatSchemaOptions<TType, ColumnType>,
 ): { type: TType; [$repr]: ValueType } & MatConstructor<ValueType, ColumnType> {
+  const { rows, columns } = options;
+  const stride = rows === 3 ? 4 : rows;
+  const indices: number[] = [];
+
+  class Matrix extends MatBase<ColumnType> {
+    readonly [$internal] = true;
+    readonly columns: ColumnType[] = [];
+    readonly length = columns * stride;
+    readonly kind = options.type;
+
+    constructor(...elements: number[]) {
+      super();
+      for (let i = 0; i < columns; i++) {
+        const base = i * rows;
+        this.columns.push(
+          options.column(
+            elements[base] as number,
+            elements[base + 1] as number,
+            elements[base + 2] as number,
+            elements[base + 3] as number,
+          ),
+        );
+      }
+    }
+
+    get elementIndices() {
+      return indices;
+    }
+
+    *[Symbol.iterator]() {
+      for (let i = 0; i < this.length; i++) yield this[i] as number;
+    }
+
+    toString() {
+      return `${this.kind}(${indices.map((i) => this[i]).join(', ')})`;
+    }
+  }
+
+  // CPU indexing includes the padding of three-row columns. WGSL construction skips it.
+  for (let c = 0; c < columns; c++) {
+    for (let row = 0; row < stride; row++) {
+      const i = c * stride + row;
+      if (row < rows) indices.push(i);
+      Object.defineProperty(Matrix.prototype, i, {
+        configurable: true,
+        get(this: Matrix) {
+          return row < rows ? (this.columns[c] as ColumnType)[row] : 0;
+        },
+        set(this: Matrix, value: number) {
+          if (row < rows) (this.columns[c] as ColumnType)[row] = value;
+        },
+      });
+    }
+  }
+
   const construct = callableSchema({
     name: options.type,
     schema: () => schema,
@@ -116,439 +166,37 @@ function createMatSchema<
         }
       }
 
-      if (elements.length !== 0 && elements.length !== options.columns * options.rows) {
+      if (elements.length !== 0 && elements.length !== columns * rows) {
         throw new Error(`'${options.type}' constructor called with invalid number of arguments.`);
       }
 
-      for (let i = elements.length; i < options.columns * options.rows; ++i) {
+      for (let i = elements.length; i < columns * rows; ++i) {
         elements.push(0);
       }
 
-      return new options.MatImpl(...elements) as ValueType;
+      return new Matrix(...elements) as unknown as ValueType;
     },
   });
 
   const schema = Object.assign(construct, {
     [$internal]: {},
-    '~wgsir': matOf(options.columns, options.rows, f32Node),
+    '~wgsir': matOf(columns, rows, f32Node),
     type: options.type,
     primitive: f32,
-    identity: identityFunctions[options.columns],
-    translation: options.columns === 4 ? translation4 : undefined,
-    scaling: options.columns === 4 ? scaling4 : undefined,
-    rotationX: options.columns === 4 ? rotationX4 : undefined,
-    rotationY: options.columns === 4 ? rotationY4 : undefined,
-    rotationZ: options.columns === 4 ? rotationZ4 : undefined,
+    identity: identityFunctions[columns],
+    translation: columns === 4 ? translation4 : undefined,
+    scaling: columns === 4 ? scaling4 : undefined,
+    rotationX: columns === 4 ? rotationX4 : undefined,
+    rotationY: columns === 4 ? rotationY4 : undefined,
+    rotationZ: columns === 4 ? rotationZ4 : undefined,
   }) as unknown as BaseData & {
     type: TType;
     [$repr]: ValueType;
   } & MatConstructor<ValueType, ColumnType>;
 
-  // TODO: Remove workaround
-  // it's a workaround for circular dependencies caused by us using schemas in the shader generator
-  options.MatImpl.prototype.schema = schema;
+  Object.assign(Matrix.prototype, { schema });
 
   return schema;
-}
-
-const VALID_MAT2x2_ELEMENTS = [0, 1, 2, 3];
-
-abstract class mat2x2Impl<TColumn extends v2f> extends MatBase<TColumn> implements mat2x2<TColumn> {
-  public readonly [$internal] = true;
-  public readonly columns: readonly [TColumn, TColumn];
-  public readonly length = 4;
-  public abstract readonly kind: string;
-  [n: number]: number;
-
-  constructor(...elements: number[]) {
-    super();
-    this.columns = [
-      this.makeColumn(elements[0] as number, elements[1] as number),
-      this.makeColumn(elements[2] as number, elements[3] as number),
-    ];
-  }
-
-  abstract makeColumn(e0: number, e1: number): TColumn;
-
-  get 0() {
-    return this.columns[0].x;
-  }
-
-  get 1() {
-    return this.columns[0].y;
-  }
-
-  get 2() {
-    return this.columns[1].x;
-  }
-
-  get 3() {
-    return this.columns[1].y;
-  }
-
-  set 0(value: number) {
-    this.columns[0].x = value;
-  }
-
-  set 1(value: number) {
-    this.columns[0].y = value;
-  }
-
-  set 2(value: number) {
-    this.columns[1].x = value;
-  }
-
-  set 3(value: number) {
-    this.columns[1].y = value;
-  }
-
-  *[Symbol.iterator]() {
-    yield this[0];
-    yield this[1];
-    yield this[2];
-    yield this[3];
-  }
-
-  get elementIndices() {
-    return VALID_MAT2x2_ELEMENTS;
-  }
-
-  toString() {
-    return `${this.kind}(${VALID_MAT2x2_ELEMENTS.map((i) => this[i]).join(', ')})`;
-  }
-}
-
-class mat2x2fImpl extends mat2x2Impl<v2f> {
-  public readonly kind = 'mat2x2f';
-
-  makeColumn(e0: number, e1: number): v2f {
-    return vec2f(e0, e1);
-  }
-}
-
-const VALID_MAT3x3_ELEMENTS = [0, 1, 2, 4, 5, 6, 8, 9, 10];
-
-abstract class mat3x3Impl<TColumn extends v3f> extends MatBase<TColumn> implements mat3x3<TColumn> {
-  public readonly [$internal] = true;
-  public readonly columns: readonly [TColumn, TColumn, TColumn];
-  public readonly length = 12;
-  public abstract readonly kind: string;
-  [n: number]: number;
-
-  constructor(...elements: number[]) {
-    super();
-    this.columns = [
-      this.makeColumn(elements[0] as number, elements[1] as number, elements[2] as number),
-      this.makeColumn(elements[3] as number, elements[4] as number, elements[5] as number),
-      this.makeColumn(elements[6] as number, elements[7] as number, elements[8] as number),
-    ];
-  }
-
-  abstract makeColumn(x: number, y: number, z: number): TColumn;
-
-  get 0() {
-    return this.columns[0].x;
-  }
-
-  get 1() {
-    return this.columns[0].y;
-  }
-
-  get 2() {
-    return this.columns[0].z;
-  }
-
-  get 3() {
-    return 0;
-  }
-
-  get 4() {
-    return this.columns[1].x;
-  }
-
-  get 5() {
-    return this.columns[1].y;
-  }
-
-  get 6() {
-    return this.columns[1].z;
-  }
-
-  get 7() {
-    return 0;
-  }
-
-  get 8() {
-    return this.columns[2].x;
-  }
-
-  get 9() {
-    return this.columns[2].y;
-  }
-
-  get 10() {
-    return this.columns[2].z;
-  }
-
-  get 11() {
-    return 0;
-  }
-
-  set 0(value: number) {
-    this.columns[0].x = value;
-  }
-
-  set 1(value: number) {
-    this.columns[0].y = value;
-  }
-
-  set 2(value: number) {
-    this.columns[0].z = value;
-  }
-
-  set 3(_: number) {}
-
-  set 4(value: number) {
-    this.columns[1].x = value;
-  }
-
-  set 5(value: number) {
-    this.columns[1].y = value;
-  }
-
-  set 6(value: number) {
-    this.columns[1].z = value;
-  }
-
-  set 7(_: number) {}
-
-  set 8(value: number) {
-    this.columns[2].x = value;
-  }
-
-  set 9(value: number) {
-    this.columns[2].y = value;
-  }
-
-  set 10(value: number) {
-    this.columns[2].z = value;
-  }
-
-  set 11(_: number) {}
-
-  *[Symbol.iterator]() {
-    for (let i = 0; i < 12; i++) {
-      yield this[i] as number;
-    }
-  }
-
-  get elementIndices() {
-    return VALID_MAT3x3_ELEMENTS;
-  }
-
-  toString() {
-    return `${this.kind}(${VALID_MAT3x3_ELEMENTS.map((i) => this[i]).join(', ')})`;
-  }
-}
-
-class mat3x3fImpl extends mat3x3Impl<v3f> {
-  public readonly kind = 'mat3x3f';
-  makeColumn(x: number, y: number, z: number): v3f {
-    return vec3f(x, y, z);
-  }
-}
-
-const VALID_MAT4x4_ELEMENTS = Array.from({ length: 16 }, (_, i) => i);
-
-abstract class mat4x4Impl<TColumn extends v4f> extends MatBase<TColumn> implements mat4x4<TColumn> {
-  public readonly [$internal] = true;
-  public readonly columns: readonly [TColumn, TColumn, TColumn, TColumn];
-  public abstract readonly kind: string;
-
-  constructor(...elements: number[]) {
-    super();
-    this.columns = [
-      this.makeColumn(
-        elements[0] as number,
-        elements[1] as number,
-        elements[2] as number,
-        elements[3] as number,
-      ),
-      this.makeColumn(
-        elements[4] as number,
-        elements[5] as number,
-        elements[6] as number,
-        elements[7] as number,
-      ),
-      this.makeColumn(
-        elements[8] as number,
-        elements[9] as number,
-        elements[10] as number,
-        elements[11] as number,
-      ),
-      this.makeColumn(
-        elements[12] as number,
-        elements[13] as number,
-        elements[14] as number,
-        elements[15] as number,
-      ),
-    ];
-  }
-
-  abstract makeColumn(x: number, y: number, z: number, w: number): TColumn;
-
-  public readonly length = 16;
-  [n: number]: number;
-
-  get 0() {
-    return this.columns[0].x;
-  }
-
-  get 1() {
-    return this.columns[0].y;
-  }
-
-  get 2() {
-    return this.columns[0].z;
-  }
-
-  get 3() {
-    return this.columns[0].w;
-  }
-
-  get 4() {
-    return this.columns[1].x;
-  }
-
-  get 5() {
-    return this.columns[1].y;
-  }
-
-  get 6() {
-    return this.columns[1].z;
-  }
-
-  get 7() {
-    return this.columns[1].w;
-  }
-
-  get 8() {
-    return this.columns[2].x;
-  }
-
-  get 9() {
-    return this.columns[2].y;
-  }
-
-  get 10() {
-    return this.columns[2].z;
-  }
-
-  get 11() {
-    return this.columns[2].w;
-  }
-
-  get 12() {
-    return this.columns[3].x;
-  }
-
-  get 13() {
-    return this.columns[3].y;
-  }
-
-  get 14() {
-    return this.columns[3].z;
-  }
-
-  get 15() {
-    return this.columns[3].w;
-  }
-
-  set 0(value: number) {
-    this.columns[0].x = value;
-  }
-
-  set 1(value: number) {
-    this.columns[0].y = value;
-  }
-
-  set 2(value: number) {
-    this.columns[0].z = value;
-  }
-
-  set 3(value: number) {
-    this.columns[0].w = value;
-  }
-
-  set 4(value: number) {
-    this.columns[1].x = value;
-  }
-
-  set 5(value: number) {
-    this.columns[1].y = value;
-  }
-
-  set 6(value: number) {
-    this.columns[1].z = value;
-  }
-
-  set 7(value: number) {
-    this.columns[1].w = value;
-  }
-
-  set 8(value: number) {
-    this.columns[2].x = value;
-  }
-
-  set 9(value: number) {
-    this.columns[2].y = value;
-  }
-
-  set 10(value: number) {
-    this.columns[2].z = value;
-  }
-
-  set 11(value: number) {
-    this.columns[2].w = value;
-  }
-
-  set 12(value: number) {
-    this.columns[3].x = value;
-  }
-
-  set 13(value: number) {
-    this.columns[3].y = value;
-  }
-
-  set 14(value: number) {
-    this.columns[3].z = value;
-  }
-
-  set 15(value: number) {
-    this.columns[3].w = value;
-  }
-
-  *[Symbol.iterator]() {
-    for (let i = 0; i < 16; i++) {
-      yield this[i] as number;
-    }
-  }
-
-  get elementIndices() {
-    return VALID_MAT4x4_ELEMENTS;
-  }
-
-  toString() {
-    return `${this.kind}(${VALID_MAT4x4_ELEMENTS.map((i) => this[i]).join(', ')})`;
-  }
-}
-
-class mat4x4fImpl extends mat4x4Impl<v4f> {
-  public readonly kind = 'mat4x4f';
-
-  makeColumn(x: number, y: number, z: number, w: number): v4f {
-    return vec4f(x, y, z, w);
-  }
 }
 
 // ----------
@@ -717,7 +365,7 @@ export const mat2x2f = /* @__PURE__ */ createMatSchema<'mat2x2f', m2x2f, v2f>({
   type: 'mat2x2f',
   rows: 2,
   columns: 2,
-  MatImpl: mat2x2fImpl,
+  column: (x, y) => vec2f(x, y),
 }) as Mat2x2f;
 
 /**
@@ -747,7 +395,7 @@ export const mat3x3f = /* @__PURE__ */ createMatSchema<'mat3x3f', m3x3f, v3f>({
   type: 'mat3x3f',
   rows: 3,
   columns: 3,
-  MatImpl: mat3x3fImpl,
+  column: (x, y, z) => vec3f(x, y, z),
 }) as Mat3x3f;
 
 /**
@@ -779,7 +427,7 @@ export const mat4x4f = /* @__PURE__ */ createMatSchema<'mat4x4f', m4x4f, v4f>({
   type: 'mat4x4f',
   rows: 4,
   columns: 4,
-  MatImpl: mat4x4fImpl,
+  column: vec4f,
 }) as Mat4x4f;
 
 export function matToArray(mat: m2x2f | m3x3f | m4x4f): number[] {
