@@ -1,3 +1,4 @@
+import { DEV } from '../../shared/env.ts';
 import * as ir from '../index.ts';
 import { eachChild } from './children.ts';
 import { sourceOf } from '../source.ts';
@@ -115,19 +116,6 @@ export function createResolveState(names?: 'strict' | 'random'): FlattenState {
 // Discovery
 // ---------------------------------------------------------------------------------------------
 
-/** Kinds that are module-scope declarations when they're reached through a reference */
-function isGlobalDecl(node: ir.IRNode): node is ir.RootNode {
-  if (typeof node !== 'object') {
-    return false;
-  }
-  const kind = node[0];
-  return (
-    (kind >= ir.overrideKind && kind <= ir.globalConstKind) ||
-    (kind >= ir.fnKind && kind <= ir.aliasKind) ||
-    kind === ir.structKind
-  );
-}
-
 /** What discovery learned about a declaration */
 interface Scanned {
   /** Global declarations it references directly, in first-reference order */
@@ -183,7 +171,11 @@ function rawIdentifiers(
   }
   let afterDot = false;
   for (const token of tokenize(text, () => {
-    throw new Error(`Raw code in ${describe(decl)} ends inside a block comment`);
+    throw new Error(
+      DEV
+        ? `Raw code in ${describe(decl)} ends inside a block comment`
+        : 'Raw code ends inside a block comment',
+    );
   })) {
     if (token.kind === 'ident' && !afterDot) {
       out.push(token.text);
@@ -192,65 +184,39 @@ function rawIdentifiers(
   }
 }
 
-class Discovery {
-  /** New declarations, dependencies first */
-  readonly order: ir.RootNode[] = [];
-  readonly scanned = new Map<ir.RootNode, Scanned>();
-  /** Value declarations of the declaration being scanned, so that each is scanned once */
-  readonly #locals = new Set<object>();
-  readonly #stack: ir.IRNode[] = [];
-  readonly #state: FlattenState;
-
-  readonly #module: ir.Module;
-  constructor(state: FlattenState, module: ir.Module) {
-    this.#module = module;
-    this.#state = state;
-  }
-
-  #f16 = false;
-  #selfNamed = false;
-
-  // Leaf numbers are checked here, so that the walk doesn't push and pop them
-  #push = (child: ir.Node) => {
-    if (typeof child !== 'number') {
-      this.#stack.push(child);
-    } else if (child === ir.f16) {
-      this.#f16 = true;
-    } else if (child === ir.rawSelf) {
-      this.#selfNamed = true;
-    }
+function discover(module: ir.Module, state: FlattenState) {
+  const order: ir.RootNode[] = [];
+  const scanned = new Map<ir.RootNode, Scanned>();
+  // Reuse the same buffers for each declaration. Locals are declared once but referenced
+  // many times. A local shared between two functions must be visited once in each.
+  const locals = new Set<object>();
+  const pending: ir.IRNode[] = [];
+  const children: ir.IRNode[] = [];
+  let f16 = false;
+  let selfNamed = false;
+  const push = (child: ir.Node) => {
+    if (typeof child !== 'number') children.push(child);
+    else if (child === ir.f16) f16 = true;
+    else if (child === ir.rawSelf) selfNamed = true;
   };
 
-  /** Pushes the children of `node` so that they are popped in tuple order */
-  #pushChildren(node: ir.IRNode) {
-    const stack = this.#stack;
-    const start = stack.length;
-    eachChild(node, this.#push);
-    for (let lo = start, hi = stack.length - 1; lo < hi; lo++, hi--) {
-      const tmp = stack[lo] as ir.IRNode;
-      stack[lo] = stack[hi] as ir.IRNode;
-      stack[hi] = tmp;
-    }
-  }
-
-  scan(decl: ir.RootNode): Scanned {
+  function scan(decl: ir.RootNode): Scanned {
     const result: Scanned = { edges: [], fixed: [], enables: [], selfNamed: false };
     const { edges, fixed, enables } = result;
     let explicitTypes: Set<ir.StructTypeNode> | undefined;
-    const stack = this.#stack;
-    const base = stack.length;
-    const locals = this.#locals;
     locals.clear();
-    this.#f16 = false;
-    this.#selfNamed = false;
+    f16 = false;
+    selfNamed = false;
     if (decl[0] === ir.rawDeclKind) {
-      rawIdentifiers(decl[4], decl, fixed, this.#module);
+      rawIdentifiers(decl[4], decl, fixed, module);
     }
-    this.#pushChildren(decl);
-    while (stack.length > base) {
-      const node = stack.pop() as Exclude<ir.IRNode, number>;
+    eachChild(decl, push);
+    while (pending.length || children.length) {
+      // Reverse onto the stack so we pop in tuple order.
+      while (children.length) pending.push(children.pop() as ir.IRNode);
+      const node = pending.pop() as Exclude<ir.IRNode, number>;
       const kind = node[0];
-      if (isGlobalDecl(node)) {
+      if (ir.isModuleDecl(node)) {
         addOnce(edges, node);
         if (node[0] === ir.structKind && !explicitTypes?.has(node)) {
           (result.inferredTypes ??= new Set()).add(node);
@@ -287,14 +253,8 @@ class Discovery {
           addOnce(fixed, node[2] as string);
           break;
         case ir.rawExprKind:
-        case ir.rawStmtKind:
-        case ir.rawDeclKind: {
-          rawIdentifiers(
-            node[kind === ir.rawStmtKind ? 2 : kind === ir.rawExprKind ? 3 : 4] as ir.RawParts,
-            decl,
-            fixed,
-            this.#module,
-          );
+        case ir.rawStmtKind: {
+          rawIdentifiers(node[kind === ir.rawStmtKind ? 2 : 3] as ir.RawParts, decl, fixed, module);
           break;
         }
         case ir.builtinKind: {
@@ -314,62 +274,52 @@ class Discovery {
           addOnce(enables, 'dual_source_blending');
           break;
       }
-      this.#pushChildren(node);
+      eachChild(node, push);
     }
-    if (this.#f16) {
+    if (f16) {
       enables.unshift('f16');
     }
-    result.selfNamed = this.#selfNamed;
+    result.selfNamed = selfNamed;
     return result;
   }
 
-  /** Depth-first from `seeds`, every declaration after the ones it references. */
-  run(seeds: readonly ir.RootNode[]) {
-    const state = this.#state;
-    const scanned = this.scanned;
-    // Declarations on the active path, so that a cycle is reported instead of looping
-    const active = new Set<object>();
-    const stack: (ir.RootNode | typeof EXIT)[] = [];
-    for (let i = seeds.length - 1; i >= 0; i--) {
-      stack.push(seeds[i] as ir.RootNode);
+  // Depth first, every declaration after the ones it references.
+  const active = new Set<ir.RootNode>();
+  const stack: (ir.RootNode | typeof EXIT)[] = orderRoots(module).toReversed();
+  while (stack.length > 0) {
+    const top = stack.pop() as ir.RootNode | typeof EXIT;
+    if (top === EXIT) {
+      const decl = stack.pop() as ir.RootNode;
+      active.delete(decl);
+      order.push(decl);
+      continue;
     }
-    while (stack.length > 0) {
-      const top = stack.pop() as ir.RootNode | typeof EXIT;
-      if (top === EXIT) {
-        const decl = stack.pop() as ir.RootNode;
-        active.delete(decl);
-        this.order.push(decl);
-        continue;
+    if (scanned.has(top) || state.names.has(top)) continue;
+    const result = scan(top);
+    // Reserve all literal spellings before naming even the first global.
+    for (const name of result.fixed) state.fixed.set(name, true);
+    scanned.set(top, result);
+    active.add(top);
+    stack.push(top, EXIT);
+    // Visit shared helpers and resources before stage-specific IO. Removing one entry
+    // from a link then leaves its siblings in standalone order. Keep deps in tuple order.
+    const edges =
+      top[0] === ir.fnKind && top[5].some(ir.isStageAttribute)
+        ? result.edges.toSorted(
+            (a, b) => Number(a[0] === ir.structKind) - Number(b[0] === ir.structKind),
+          )
+        : result.edges;
+    for (let i = edges.length - 1; i >= 0; i--) {
+      const edge = edges[i] as ir.RootNode;
+      if (active.has(edge)) {
+        throw new Error(DEV ? `${describe(top)} depends on itself` : 'Cyclic declaration');
       }
-      if (scanned.has(top) || state.names.get(top) !== undefined) {
-        if (active.has(top)) {
-          throw new Error(`${describe(top)} depends on itself`);
-        }
-        continue;
-      }
-      const result = this.scan(top);
-      scanned.set(top, result);
-      active.add(top);
-      stack.push(top, EXIT);
-      // Visit shared helpers and resources before stage-specific IO. Removing one entry
-      // from a link then leaves its siblings in standalone order. Keep deps in tuple order.
-      const edges =
-        top[0] === ir.fnKind && top[5].some(ir.isStageAttribute)
-          ? result.edges.toSorted(
-              (a, b) => Number(a[0] === ir.structKind) - Number(b[0] === ir.structKind),
-            )
-          : result.edges;
-      for (let i = edges.length - 1; i >= 0; i--) {
-        const edge = edges[i] as ir.RootNode;
-        if (active.has(edge)) {
-          throw new Error(`${describe(top)} depends on itself`);
-        }
-        if (!scanned.has(edge)) {
-          stack.push(edge);
-        }
+      if (!scanned.has(edge)) {
+        stack.push(edge);
       }
     }
   }
+  return { order, scanned };
 }
 
 const EXIT = Symbol('exit');
@@ -437,41 +387,18 @@ function needsName(decl: ir.RootNode, scanned: Scanned): boolean {
   return kind === ir.rawDeclKind ? scanned.selfNamed : kind !== ir.constAssertKind;
 }
 
-function isLocal(node: ir.IRNode): boolean {
+function isLocal(node: ir.IRNode): node is ir.LocalDecl | ir.ParamDecl {
   return typeof node === 'object' && (node[0] === ir.paramKind || ir.isLocalDecl(node));
 }
 
-/** Names the locals of one function, see `PrintContext.name` */
-class Locals {
-  readonly names = new Map<object, string>();
-  readonly #used = new Set<string>();
-  readonly #next = new Map<string, number>();
-  readonly #avoid: Set<string>;
-  readonly #rules: NamingRules;
-
-  constructor(rules: NamingRules, avoid: Set<string>) {
-    this.#rules = rules;
-    this.#avoid = avoid;
-  }
-
-  name(decl: ir.ValueDecl): string {
-    const base = this.#rules.base(decl[2]);
-    let i = this.#next.get(base) ?? 0;
-    let name = i === 0 ? base : `${base}_${i}`;
-    while (this.#used.has(name) || this.#avoid.has(name) || this.#rules.isReserved(name)) {
-      name = `${base}_${++i}`;
-    }
-    this.#next.set(base, i + 1);
-    this.#used.add(name);
-    this.names.set(decl, name);
-    return name;
-  }
-}
+type Namespace = Pick<FlattenState, 'names' | 'taken' | 'counters'>;
 
 export function checkEnable(disabled: ReadonlySet<string> | undefined, extension: string): void {
   if (disabled?.has(extension)) {
     throw new Error(
-      `This shader requires '${extension}', but std.extensionEnabled('${extension}') returned false. Add '${extension}' to enableExtensions or guard every use of the feature.`,
+      DEV
+        ? `This shader requires '${extension}', but std.extensionEnabled('${extension}') returned false. Add '${extension}' to enableExtensions or guard every use of the feature.`
+        : `extensionEnabled('${extension}') is false. Check enableExtensions.`,
     );
   }
 }
@@ -488,17 +415,23 @@ export function flattenWith(
   const state = outer.begin();
   const rules = printer.rules;
 
-  const discovery = new Discovery(state, module);
-  discovery.run(orderRoots(module));
-  const { order, scanned } = discovery;
+  const { order, scanned } = discover(module, state);
 
-  // Fixed identifiers are reserved before any name is generated. One that an earlier flattening
-  // into the same state generated is taken to mean that declaration (e.g. a template spelling a
-  // name the linker returned).
-  for (const decl of order) {
-    for (const name of (scanned.get(decl) as Scanned).fixed) {
-      state.fixed.set(name, true);
+  /** Globals avoid module-wide fixed names. Locals avoid only the names their function uses. */
+  function allocate(scope: Namespace, decl: object, hint: string | undefined): string {
+    const base = rules.base(hint);
+    const globals = scope === state ? state : undefined;
+    let i = globals?.getData(randomNames)
+      ? 1 + Math.floor(Math.random() * 1e9)
+      : (scope.counters.get(base) ?? 0);
+    let name = i === 0 ? base : `${base}_${i}`;
+    while (rules.isReserved(name) || globals?.fixed.has(name) || scope.taken.has(name)) {
+      name = `${base}_${++i}`;
     }
+    scope.counters.set(base, i + 1);
+    scope.taken.set(name, decl);
+    scope.names.set(decl, name);
+    return name;
   }
 
   const namingOrder = module.namePriority
@@ -509,22 +442,12 @@ export function flattenWith(
       state.names.set(decl, '');
       continue;
     }
-    const base = rules.base(hintOf(decl, module));
-    let i = state.getData(randomNames)
-      ? 1 + Math.floor(Math.random() * 1e9)
-      : (state.counters.get(base) ?? 0);
-    let name = i === 0 ? base : `${base}_${i}`;
-    while (rules.isReserved(name) || state.fixed.has(name) || state.taken.has(name)) {
-      name = `${base}_${++i}`;
-    }
-    state.counters.set(base, i + 1);
-    state.taken.set(name, decl);
-    state.names.set(decl, name);
+    allocate(state, decl, hintOf(decl, module));
   }
 
   // Printing
   let current: ir.RootNode = order[0] as ir.RootNode;
-  let locals: Locals | undefined;
+  let locals: Namespace | undefined;
   let inferredTypes: Set<ir.StructTypeNode> | undefined;
   const ctx: PrintContext = {
     module,
@@ -534,17 +457,21 @@ export function flattenWith(
     name(decl) {
       if (isLocal(decl)) {
         if (!locals) {
-          throw new Error(`${describe(decl)} is used outside of a function`);
+          throw new Error(
+            DEV ? `${describe(decl)} is used outside of a function` : 'Invalid local',
+          );
         }
-        return locals.names.get(decl) ?? locals.name(decl as ir.ValueDecl);
+        return locals.names.get(decl) ?? allocate(locals, decl, decl[2]);
       }
       if (decl[0] === ir.structKind) inferredTypes?.delete(decl);
       const name = state.names.get(decl);
       if (name === undefined) {
-        throw new Error(`Internal error: ${describe(decl)} was printed but not discovered`);
+        throw new Error(
+          DEV ? `Internal error: ${describe(decl)} was printed but not discovered` : 'Missing name',
+        );
       }
       if (name === '') {
-        throw new Error(`${describe(decl)} has no name to be referenced by`);
+        throw new Error(DEV ? `${describe(decl)} has no name to be referenced by` : 'Missing name');
       }
       return name;
     },
@@ -552,7 +479,9 @@ export function flattenWith(
       const index = attribute[1] ?? module.bindings?.get(attribute);
       if (index === undefined) {
         throw new Error(
-          `The module has no index for @${attribute[0] === ir.groupKind ? 'group' : 'binding'} of ${describe(current)}`,
+          DEV
+            ? `The module has no index for @${attribute[0] === ir.groupKind ? 'group' : 'binding'} of ${describe(current)}`
+            : 'Missing binding',
         );
       }
       return index;
@@ -566,12 +495,13 @@ export function flattenWith(
     current = decl;
     inferredTypes = info.inferredTypes;
     if (decl[0] === ir.fnKind || decl[0] === ir.rawDeclKind) {
-      const avoid = new Set(info.fixed);
+      const taken = new Map<string, object>();
+      for (const name of info.fixed) taken.set(name, decl);
       for (const edge of info.edges) {
         const name = state.names.get(edge);
-        if (name) avoid.add(name);
+        if (name) taken.set(name, edge);
       }
-      locals = new Locals(rules, avoid);
+      locals = { names: new Map(), taken, counters: new Map() };
     } else {
       locals = undefined;
     }
@@ -620,7 +550,9 @@ export function flattenWith(
           state.directives.has(printer.directive([ir.diagnosticKind, severity, directive[2]]))
         ) {
           throw new Error(
-            `The diagnostic rule '${directive[2]}' was already set to '${severity}', can't set it to '${directive[1]}'`,
+            DEV
+              ? `The diagnostic rule '${directive[2]}' was already set to '${severity}', can't set it to '${directive[1]}'`
+              : `Diagnostic '${directive[2]}' already set to '${severity}'`,
           );
         }
       }
