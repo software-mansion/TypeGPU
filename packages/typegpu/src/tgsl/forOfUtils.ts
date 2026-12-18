@@ -56,9 +56,12 @@ const addressableOrigins: ReadonlySet<Origin> = new Set<Origin>([
   'local-def',
 ]);
 
-export const sideEffectsError =
-  '`for ... of ...` loops do not support iterables with possible side effects. Store the iterable in a variable first.';
-export const iterableKindError = '`for ... of ...` loops only support array or vector iterables';
+export const sideEffectsError = () =>
+  new Error(
+    '`for ... of ...` loops do not support iterables with possible side effects. Store the iterable in a variable first.',
+  );
+export const iterableKindError = () =>
+  new WgslTypeError('`for ... of ...` loops only support array or vector iterables');
 export function literal(type: ir.TypeNode, value: number): ir.LiteralNode {
   return [ir.literalKind, type, value];
 }
@@ -93,7 +96,7 @@ export function forOfStatement(g: Generator, node: tinyest.ForOf, out: ir.StmtNo
     }
     iterable = iterated(g, iterable);
     if (g.mayHaveSideEffects(iterable)) {
-      throw new Error(sideEffectsError);
+      throw sideEffectsError();
     }
     if (isValueOrigin(originOf(scope, iterable))) {
       throw new Error(`\`for ... of ...\` loops only support std.range or iterables stored in variables.
@@ -142,7 +145,7 @@ function lengthOf(g: Generator, iterable: ir.ExprNode, type: ir.TypeNode): ir.Ex
   if (typing.isVector(type)) {
     return literal(ir.u32, typing.componentCount(type));
   }
-  throw new WgslTypeError(iterableKindError);
+  throw iterableKindError();
 }
 
 /**
