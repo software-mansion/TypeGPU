@@ -1232,7 +1232,7 @@ export interface WgslArray<out TElement extends BaseData = BaseData>
 export interface WgslStruct<
   // We restrict the type to being Record<string, BaseData>, which is the widest type
   // we can use internally to work with generic structs.
-  // @ts-expect-error: Override variance, as we want structs to behave like objects
+  /** @ts-expect-error: Override variance, as we want structs to behave like objects */
   out TProps extends Record<string, BaseData> = Record<string, BaseData>,
 >
   extends BaseData, TgpuNamable, GPUCallable<[props?: Prettify<InferRecord<TProps>>]> {

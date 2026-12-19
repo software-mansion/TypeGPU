@@ -66,7 +66,7 @@ export interface Disarray<out TElement extends wgsl.BaseData = wgsl.BaseData>
  * via `d.align` function.
  */
 export interface Unstruct<
-  // @ts-expect-error: Override variance, as we want unstructs to behave like objects
+  /** @ts-expect-error: Override variance, as we want unstructs to behave like objects */
   out TProps extends Record<string, wgsl.BaseData> = Record<string, wgsl.BaseData>,
 >
   extends wgsl.BaseData, TgpuNamable {
