@@ -806,12 +806,14 @@ describe('createCompileInstructions', () => {
       // Only generate source here, even on engines without float16 support.
       const original = Object.getOwnPropertyDescriptor(DataView.prototype, 'setFloat16');
       if (original) return;
-      Object.defineProperty(DataView.prototype, 'setFloat16', {
-        configurable: true,
-        value: vi.fn(),
-      });
+      class NativeFloat16View extends DataView {
+        setFloat16() {
+          throw new Error('Only source generation is expected');
+        }
+      }
+      vi.stubGlobal('DataView', NativeFloat16View);
       return () => {
-        delete (DataView.prototype as { setFloat16?: unknown }).setFloat16;
+        vi.unstubAllGlobals();
       };
     });
 
