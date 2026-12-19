@@ -144,6 +144,15 @@ export async function bundleWithTsdown(entryUrl: URL, outDir: URL): Promise<URL>
       minify: true,
       platform: 'neutral',
       env: { NODE_ENV },
+      // tsdown merges this shallowly, so we keep its `resolve` options (e.g. `alias`)
+      inputOptions: (options) => ({
+        resolve: {
+          ...options.resolve,
+          // Like Vite and webpack do in production builds. This replaces the defaults,
+          // which are just `import` for the neutral platform.
+          conditionNames: [NODE_ENV, 'import'],
+        },
+      }),
       clean: false,
       entry: {
         [`${entryFileName}.tsdown`]: entryUrl.pathname,
