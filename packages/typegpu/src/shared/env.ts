@@ -1,18 +1,13 @@
-/// <reference types="node" />
-
 /**
- * This can be used to branch functionality between "dev" and "prod" modes, so that our
- * library can omit doing unnecessary work once it's out in the wild.
- *
- * Import it through `#env`, never directly. The `imports` field in package.json resolves
+ * Import these through `#env`, never directly. The `imports` field in package.json resolves
  * `#env` to `env.dev.ts` or `env.prod.ts` when the bundler sets the `development` or
  * `production` condition (Vite, webpack, Rspack, Parcel, Rollup's node-resolve, ...).
- * This file is the fallback for everything else (Metro, esbuild, Node.js, ...).
+ * This file is the fallback for everything else (Metro, esbuild, Node.js, ...), and picks
+ * between the two based on `process.env.NODE_ENV`.
  *
- * `true` when running in development or in tests, since tests should exercise the same
- * checks and warnings that developers see.
- *
- * Even though the value of this constant uses Node.js specific APIs, pretty much every
- * bundler replaces `process.env.NODE_ENV` with either `development` or `production`
+ * It only re-exports, so that `DEV` stays in a module of its own. esbuild only inlines
+ * a constant from another module if that module holds nothing but constants, and without
+ * inlining, it keeps every `if (DEV)` branch in production bundles.
  */
-export const DEV = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
+export { DEV } from './nodeEnv.ts';
+export { stringifyNode, stringifyObjectProperty } from './nodeEnvStringify.ts';

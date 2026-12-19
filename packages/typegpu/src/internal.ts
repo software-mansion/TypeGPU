@@ -8,7 +8,7 @@ export { concretize } from './tgsl/generationHelpers.ts';
 export { getName, setName } from './shared/meta.ts';
 export { WgslGenerator } from './tgsl/wgslGenerator.ts';
 export { snip, withValue, withDataType, withSideEffects } from './data/snippet.ts';
-export { stringifyNode, stringifyObjectProperty } from './shared/stringifyCode.ts';
+export { stringifyNode, stringifyObjectProperty } from '#env';
 export { dualImpl } from './core/function/dualImpl.ts';
 export { getLogResources } from './core/pipeline/pipelineUtils.ts';
 export { calculateOffsets } from './data/dataIO.ts';
