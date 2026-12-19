@@ -1,3 +1,4 @@
+import * as wgsir from '../wgsir/index.ts';
 import { WgslTypeError } from '../errors.ts';
 import { validateProp } from '../nameUtils.ts';
 import { getName, setName } from '../shared/meta.ts';
@@ -10,6 +11,7 @@ import { isRuntimeSized } from './sizeOf.ts';
 import { fallthroughCopyOrigin, snip } from './snippet.ts';
 import type { AnyWgslData, BaseData, WgslStruct } from './wgslTypes.ts';
 import { isWgslStruct } from './wgslTypes.ts';
+import { structNodeOf, defineLazyWgsirNode } from './wgsirNode.ts';
 
 // ----------
 // Public API
@@ -45,11 +47,23 @@ export function struct<TProps extends Record<string, AnyWgslData>>(
   return INTERNAL_createStruct(props, false);
 }
 
+/**
+ * Creates a schema for one of WGSL's predeclared result structs (e.g. of `frexp`), which can't
+ * be spelled out in WGSL. In the IR, it's a struct wrapped in an intrinsic type node, with
+ * `intrinsicName` (its name in the WGSL spec, e.g. `'__frexp_result_f32'`) as the name hint.
+ */
 /*#__NO_SIDE_EFFECTS__*/
 export function abstruct<TProps extends Record<string, AnyWgslData>>(
+  intrinsicName: string,
   props: TProps,
 ): WgslStruct<TProps> {
-  return INTERNAL_createStruct(props, true);
+  const schema = INTERNAL_createStruct(props, true);
+  // Shadows the lazy struct node getter on the prototype, and caches the node just like it
+  defineLazyWgsirNode(schema, (abstruct): wgsir.IntrinsicTypeNode | undefined => {
+    const structNode = structNodeOf(intrinsicName, abstruct.propTypes);
+    return structNode === undefined ? undefined : [wgsir.intrinsicTypeKind, structNode];
+  });
+  return schema;
 }
 
 // --------------
@@ -143,3 +157,9 @@ const WgslStructImpl = {
 
 // Schemas are still functions, so they should keep `call`, `apply`, `bind`, etc.
 Object.setPrototypeOf(WgslStructImpl, Function.prototype);
+
+defineLazyWgsirNode(WgslStructImpl as unknown as WgslStruct, (struct) =>
+  // Abstructs define their own intrinsic type node getter, so this is just a safeguard against
+  // treating them as regular structs.
+  struct[$internal].isAbstruct ? undefined : structNodeOf(getName(struct), struct.propTypes),
+);

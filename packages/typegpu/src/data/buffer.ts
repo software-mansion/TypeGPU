@@ -10,6 +10,7 @@ import {
   $validVertexSchema,
   isMarkedInternal,
 } from '../shared/symbols.ts';
+import * as wgsir from '../wgsir/index.ts';
 import type { BaseData } from './wgslTypes.ts';
 
 // ----------
@@ -77,6 +78,7 @@ export function isWgslBuffer(schema: unknown): schema is WgslBuffer {
 
 class WgslBufferImpl<TSize extends number> implements WgslBuffer<TSize> {
   readonly [$internal] = {};
+  readonly '~wgsir': wgsir.BufferTypeNode;
   readonly type = 'buffer';
   readonly byteSize: TSize;
 
@@ -93,6 +95,7 @@ class WgslBufferImpl<TSize extends number> implements WgslBuffer<TSize> {
 
   constructor(byteSize: TSize) {
     this.byteSize = byteSize;
+    this['~wgsir'] = [wgsir.bufferKind, byteSize];
   }
 
   toString(): string {
