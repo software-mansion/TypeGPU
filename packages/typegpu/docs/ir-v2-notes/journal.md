@@ -1006,3 +1006,50 @@ The user asked for the report page to be updated, with what can be done before a
 The step touches 18 modules on `main` and helps Rolldown there too, which it does not on the branch. So the 405 B of the previous section are against `main` as it is. With the step on both sides the app is a tie, 66,283 here and 66,251 on `main`. The resolve entry stays 486 B under. With both steps on both sides `main` is 3.4 kB brotli smaller for the app and 2.0 kB for the resolve entry.
 
 I should have run every build step on both sides the day I added it. The page now has the matrix at equal treatment, and a section on what `main` can take without an IR: the two build steps (measured), the runtime and data layer changes and the import graph work (measured on the branch only), the first four steps of the plan with the measuring tools this round added, and the decisions about generated text that the port otherwise has to imitate.
+
+## Errors and the user's source
+
+The user read "what the IR drops: source mapping of snippets" on the report page and asked whether errors can no longer map back to the user's code in development. The phrase was mine and it was loose. It named a cost in a profile and read like a lost feature.
+
+What the phrase stood for: the string generator writes an entry into a weak table for every snippet, pointing at the expression that produced it (`setSourceNode` in `tgsl/stringifySnippet.ts`). An error raised later reads it back to quote the code. That write was 8.7% of a profiled resolve (2.9 of 33.6 ms, `reports/size-speed.md`). The IR walk throws while it holds the syntax node, so it has no such table. Errors on the branch quote the code as before in development (`shared/diagnosticSource.ts`), and a production build shortens the quote to an identifier, a number or `...`.
+
+Line and column are another matter, and here I found something I had not known. At the base of the branch, `main` `70edd1efe`, the position map of tinyest is decoded and thrown away (`const [body, _] = stripSourceMap(ast.body)`), and the branch does the same once per function. Neither side had positions. One day before the question, `main` got them: `1c90d773b` "Include sourcemap in errors". So the honest answer was: the code is quoted, positions are missing, and `main` has just gained them.
+
+I ported that commit to see whether the IR is in the way. It is one commit on `ir-v2-small-sourcemap` (`cf3cd1c87`), not merged.
+
+- `main` marks three error sites with `failResolution(reason, node, suggestions)`, and copies each function's position map into the context on every function resolve.
+- In the port, `Generator.expression` and `Generator.statement` catch an error on the way out, look their node up in the function's position map and note the first hit in a table keyed by the error. `ResolutionError` reads that table when it wraps the cause. No error site changed. An error that leaves a called function without a position gets the position of the call.
+- The position map stays on the normalized metadata. Nothing is copied on a resolve.
+
+Results:
+
+| Check | Result |
+| --- | --- |
+| `main`'s `sourceMaps.test.ts`, nine tests, unchanged | pass |
+| Four errors `main` does not locate (missing directive, comparison inside a statement, argument conversion, error in a called function) | located, four new tests |
+| Repository suite, positions recorded for the whole typegpu package | 5,421 passed, 1 expected failure, 2 skipped, 1 todo (417 files) |
+| `test:types`, `test:style`, `test:circular-deps` | 0, 0, 0 |
+| Resolve time, positions off, paired against the branch head (procedural, Node) | −2.9%, +3.2%, −3.1% in three runs, inside the noise |
+| Resolve bundle, Rolldown, minified / brotli | 141,155 / 42,847 → 142,217 / 43,212 (+1,062 / +365) |
+| App, Rolldown | 235,698 / 66,283 → 236,760 / 66,727 (+1,062 / +444) |
+| The same feature on `main` (`15738c733` → `1c90d773b`), resolve | 176,247 / 43,363 → 176,938 / 43,633 (+691 / +270) |
+| The same feature on `main`, app | 277,227 / 66,511 → 277,917 / 66,840 (+690 / +329) |
+| Plugin positions on, on the branch | 7 to 16% more resolve time, 16.6 → 20.4 MB allocated per procedural resolve |
+
+Not run on the port: the suite in production mode, the suite against the built package, the seeded corpus. The size harness ran its bundles and compared their WGSL.
+
+The machine was noisy during the timing. One of three runs had a p90 twice its median, and the order of variants moved the medians by more than the difference I was looking for. I report the three paired medians and claim no difference, which is all they support. The cost of recording positions was not measured on `main`.
+
+### Hurdles
+
+- I started with a merge of all of `main`. It conflicts in 15 files. Six are in `@typegpu/gl`, whose string generator changed by about 320 lines in thirteen commits. That is a port of its own, so I aborted the merge and took the one commit.
+- With positions on, the plugin writes an identifier as `[9, name]`. A test of mine that edits raw metadata by hand broke on the new shape.
+- Every error now carries a position, and a position holds the absolute path of the checkout. 58 snapshots failed. On `main` only three errors show one, and its test utility turns positions off inside its own `it`. Tests that use Vitest's `it` needed a setup file.
+- The first setup file imported `typegpu` at the top. That loaded the library before a test's `vi.mock` and broke the mock. The import is now inside `beforeEach`.
+- Formatting the new test file moved lines, and the positions in two snapshots with them.
+
+### For the maintainer to decide
+
+- Whether to take the port into `ir-v2-small`.
+- Whether a production build keeps positions. They exist only when the plugin records them. Gating the lookup on `DEV` would take part of the 1,062 B out of production bundles. I did not measure how much.
+- `main` now has 15 commits that the branch lacks. The `@typegpu/gl` ones need the GLSL target updated by hand.

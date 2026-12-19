@@ -413,6 +413,7 @@
           <li><a href="#speed">Speed</a></li>
           <li><a href="#typing">Typing on nodes</a></li>
           <li><a href="#robustness">Robust and compact IR consumers</a></li>
+          <li><a href="#errors">Errors and the user's source</a></li>
           <li><a href="#results">Output and reviews</a></li>
           <li><a href="#gaps">Known gaps</a></li>
           <li><a href="#map">Where things are</a></li>
@@ -500,9 +501,12 @@
         <p>What the IR gives:</p>
         <ul>
           <li>
-            <strong>Speed.</strong> A resolve takes 36 to 50% less time. Most of it comes from what
-            the IR drops: source mapping of snippets, name lookups in the context, assembling
-            strings. Typing on nodes is 17% of the gain. <a href="#speed">Evidence</a>.
+            <strong>Speed.</strong> A resolve takes 36 to 50% less time. Most of it comes from
+            bookkeeping that the string generator does for every expression and the walk has no use
+            for: a table from each snippet to the expression that produced it, name lookups in the
+            context, assembling strings. Typing on nodes is 17% of the gain.
+            <a href="#speed">Evidence</a>. Errors still quote the user's code and give its position.
+            <a href="#errors">Evidence</a>.
           </li>
           <li>
             <strong>Generation that a program pays for by feature.</strong> On <code>main</code> the
@@ -882,6 +886,21 @@
                 </td>
               </tr>
               <tr>
+                <td>Which errors carry a position</td>
+                <td>
+                  <code>main</code> gives a file, line and column to three errors, each of which
+                  passes its node by hand. In the IR port every generation error gets one, from the
+                  walk, for 371 B minified more than the feature costs on <code>main</code> (<a
+                    href="#errors"
+                    >Errors</a
+                  >).
+                </td>
+                <td>
+                  Take the walk's version. Decide whether a production build keeps it. A position
+                  exists only when the plugin records it.
+                </td>
+              </tr>
+              <tr>
                 <td><code>unstable_shaderGenerator</code></td>
                 <td>
                   Replaced by <code>unstable_target</code>, which takes a <code>Target</code>: a
@@ -1227,6 +1246,12 @@
               walk through hook symbols. Entry shells pass in the generator of their IO. Function
               shells supply their WGSL reader. A schema or a std function never imports the
               generator. It calls a method on the generator it is handed.
+            </li>
+            <li>
+              <strong>The walk locates errors.</strong> It holds the syntax node of every expression
+              and statement it generates. Its two dispatch methods catch an error on the way out and
+              attach the position of the innermost node that has one. No error site passes a node,
+              and nothing is recorded while generation succeeds. <a href="#errors">Evidence</a>.
             </li>
             <li>
               <strong>The library's own code does not call its public shells.</strong> The root's
@@ -2436,9 +2461,11 @@
             10%, printing 9 to 11%, naming 1 to 2%.
           </li>
           <li>
-            <strong>Most of the speed comes from what both runs dropped</strong>: source mapping of
-            snippets, name lookups in the context, assembling strings. Typing on nodes is 17% of the
-            gain.
+            <strong>Most of the speed comes from bookkeeping that both runs dropped</strong>: the
+            table from each snippet to the expression that produced it (8.7% of a profiled resolve),
+            name lookups in the context, assembling strings. Typing on nodes is 17% of the gain. The
+            table exists so that an error can quote the code. The walk holds that code when an error
+            passes (<a href="#errors">Errors and the user's source</a>).
           </li>
         </ul>
 
@@ -2542,8 +2569,8 @@
         <p>
           Two studies before the port disagreed: one estimated 0 to 3% of a resolve from the
           representation alone, the other about 10%. The finished generator says 8%. Most of the
-          speed of both IR runs comes from what they dropped: source mapping of snippets, name
-          lookups in the context, assembling strings.
+          speed of both IR runs comes from bookkeeping they dropped: the table from each snippet to
+          its source expression, name lookups in the context, assembling strings.
         </p>
         <p>
           One idea of the plan was wrong. "Make conversion a lookup" did not help: a table, interned
@@ -2747,6 +2774,160 @@
           </table>
         </div>
 
+        <h2 id="errors">Errors and the user's source</h2>
+        <p>
+          Backs <a href="#plan">step 8</a>. The IR generator keeps no table from generated code back
+          to the code the user wrote. An error still quotes that code, and it can still say where
+          the code is. The second part was built to answer this question, as a port of
+          <code>main</code>'s commit 1c90d773b. It is one commit on the branch
+          <code>ir-v2-small-sourcemap</code> and is not merged into the reference implementation.
+        </p>
+
+        <h3>What an error shows</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th></th>
+                <th><code>main</code> at 1c90d773b</th>
+                <th>Reference implementation</th>
+                <th>With the port</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>The failing code as written</td>
+                <td>Yes</td>
+                <td>
+                  Yes in development. A production build prints an identifier, a number or
+                  <code>...</code>
+                </td>
+                <td>Same as the reference implementation</td>
+              </tr>
+              <tr>
+                <td>The chain of functions being resolved</td>
+                <td>Yes</td>
+                <td>Yes</td>
+                <td>Yes</td>
+              </tr>
+              <tr>
+                <td>File, line and column</td>
+                <td>Three errors</td>
+                <td class="bad">None</td>
+                <td class="good">Every generation error</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          A position needs the plugin option <code>unstable_sourceMaps</code>, on
+          <code>main</code> and in the port. <code>main</code> at 70edd1efe, which the rest of this
+          page compares against, has no positions either: it decodes the position map and discards
+          it.
+        </p>
+        <p>
+          An error that <code>main</code> does not locate, from the port's tests. The statement is
+          <code>const c = 2 + (a &lt; b ? 1 : 0);</code> and the position is the one of
+          <code>a &lt; b</code>.
+        </p>
+        <pre><code>Resolution of the following tree failed:
+- &lt;root&gt;
+- fn*:fn
+- fn*:fn() (at sourceMaps.test.ts:211:22):
+Comparison 'a &lt; b' requires numeric operands. Got 'vec3f' and 'vec3f'. For component-wise comparison, use 'std.lt'.</code></pre>
+
+        <h3>How each side finds the code</h3>
+        <ul>
+          <li>
+            <strong>The string generator</strong> writes an entry into a weak table for every
+            snippet, pointing at the expression that produced it (<code>setSourceNode</code>). An
+            error raised later reads it back. That write is 8.7% of a profiled resolve, paid by
+            every expression of every shader that has no error. For positions, each function resolve
+            also copies the function's position map into the context.
+          </li>
+          <li>
+            <strong>The IR walk</strong> has the syntax node in hand when an error passes through
+            it. <code>Generator.expression</code> and <code>Generator.statement</code> catch the
+            error, look the node up in the function's position map, and note the first hit in a
+            table keyed by the error. An error that leaves a called function without a position gets
+            the position of the call.
+          </li>
+          <li>
+            <strong>The position map stays on the function's metadata.</strong> It is decoded once
+            per function, together with the body. Nothing is copied on a resolve.
+          </li>
+          <li>
+            <strong
+              >In development the reference implementation also notes which expression an argument
+              or operand came from</strong
+            >
+            (<code>noteSource</code>), so that a message can spell an operand as written. A
+            production build leaves that out.
+          </li>
+        </ul>
+
+        <h3>Measured</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Check</th>
+                <th>Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>main</code>'s nine source-map tests, unchanged</td>
+                <td class="good">Pass</td>
+              </tr>
+              <tr>
+                <td>
+                  Four errors that <code>main</code> does not locate: a call of a function without
+                  the directive, a comparison inside a larger statement, a failed argument
+                  conversion, an error inside a called function
+                </td>
+                <td class="good">Located</td>
+              </tr>
+              <tr>
+                <td>The repository's suite, with positions recorded for every typegpu test</td>
+                <td>5,421 passed, 1 expected failure</td>
+              </tr>
+              <tr>
+                <td>Resolve time with positions off, three paired runs</td>
+                <td>−2.9%, +3.2%, −3.1%. Inside the noise</td>
+              </tr>
+              <tr>
+                <td>A resolve bundle, Rolldown, minified / brotli</td>
+                <td><code>main</code> +691 / +270 B<br />Port +1,062 / +365 B</td>
+              </tr>
+              <tr>
+                <td>A typical app, Rolldown, minified / brotli</td>
+                <td><code>main</code> +690 / +329 B<br />Port +1,062 / +444 B</td>
+              </tr>
+              <tr>
+                <td>Recording positions in the plugin, on the branch</td>
+                <td>
+                  7 to 16% more resolve time and 23% more allocation, in a workload that builds its
+                  functions on every resolve. Not measured on <code>main</code>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          With the port, a resolve bundle is 142,217 B minified and 43,212 B brotli, against 176,938
+          and 43,633 on <code>main</code> at 1c90d773b. A typical app is 236,760 and 66,727, against
+          277,917 and 66,840. <code>main</code> is taken as it is, without the build step of
+          <a href="#before-measured">Before the IR</a>.
+        </p>
+        <p>
+          Two things came up in the tests. With positions on, the plugin writes an identifier as a
+          node of its own, so a test that edits metadata by hand sees another shape. Positions hold
+          the path of the checkout, so tests turn them off by default: on <code>main</code> only
+          three errors show one, in the port every error does. Not run on the port: the suite in
+          production mode and the suite against the built package.
+        </p>
+
         <h2 id="results">Output and reviews</h2>
         <p>Backs <a href="#plan">steps 1 and 11</a> and the rule on reviews.</p>
 
@@ -2877,8 +3058,12 @@
             equivalence checker and the tests.
           </li>
           <li>
-            <strong><code>main</code> has 13 newer commits that are not merged,</strong> nearly all
-            in <code>@typegpu/gl</code>. They will conflict with the GLSL target.
+            <strong><code>main</code> has 15 newer commits that are not merged.</strong> Thirteen
+            are in <code>@typegpu/gl</code> and changed its string generator by about 320 lines,
+            which the GLSL target has to take by hand. One records texture copies into a command
+            encoder. One adds positions to errors. That one is ported on the branch
+            <code>ir-v2-small-sourcemap</code> and waits for a decision. A trial merge conflicts in
+            15 files, 6 of them in <code>@typegpu/gl</code>.
           </li>
           <li>
             <strong>The buffer IO rewrite has not been read by a person.</strong>
