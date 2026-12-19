@@ -1,16 +1,18 @@
 import { invariant } from '../errors.ts';
 import { roundUp } from '../mathUtils.ts';
 import type { Undecorate } from '../data/dataTypes.ts';
-import { alignmentOf } from '../data/alignmentOf.ts';
 import { undecorate } from '../data/dataTypes.ts';
+import { canGenerateCode } from '../data/compiledIO.ts';
 import { offsetsForProps } from '../data/offsets.ts';
 import { sizeOf } from '../data/sizeOf.ts';
 import { strideOf } from '../data/schemaMemoryLayout.ts';
 import type { BaseData, TypedArrayFor, WgslArray, WgslStruct } from '../data/wgslTypes.ts';
-import { isAtomic, isMat, isMat2x2f, isMat3x3f, isWgslArray } from '../data/wgslTypes.ts';
+import { isAtomic, isMat, isMat3x3f, isVec, isWgslArray } from '../data/wgslTypes.ts';
 import type { BufferWriteOptions, TgpuBuffer } from '../core/buffer/buffer.ts';
+import { DEV } from '../shared/env.ts';
 import { getName } from '../shared/meta.ts';
 import type { Prettify } from '../shared/utilityTypes.ts';
+import { logger } from '../tgpuLogger.ts';
 
 type PackedScalarFor<T> =
   Undecorate<T> extends WgslArray<infer TElement> ? PackedScalarFor<TElement> : Undecorate<T>;
@@ -25,136 +27,199 @@ type SoAInputFor<T extends Record<string, BaseData>> = [keyof T] extends [keyof 
   ? Prettify<SoAFieldsFor<T>>
   : never;
 
-function packedSchemaOf(schema: BaseData): BaseData {
-  const unpackedSchema = undecorate(schema);
-  return isAtomic(unpackedSchema) ? unpackedSchema.inner : unpackedSchema;
+type ScalarSize = 2 | 4;
+type ScalarView = Uint16Array | Uint32Array;
+type Targets = Partial<Record<ScalarSize, ScalarView>>;
+type Index = [base: string, offset: number];
+type CompiledScatter = (targets: Targets, columns: ScalarView[], count: number) => void;
+
+interface SoAField {
+  key: string;
+  scalarSize: ScalarSize;
+  offsets: number[];
 }
 
-function packedMatrixDimOf(schema: BaseData): 2 | 3 | 4 | undefined {
-  return isMat3x3f(schema) ? 3 : isMat2x2f(schema) ? 2 : isMat(schema) ? 4 : undefined;
+interface SoAPlan {
+  fields: SoAField[];
+  sizes: ScalarSize[];
+  compiled?: CompiledScatter | null;
 }
 
-function packedSizeOf(schema: BaseData): number {
-  const packedSchema = packedSchemaOf(schema);
-  const matrixDim = packedMatrixDimOf(packedSchema);
-  if (matrixDim) {
-    return matrixDim * matrixDim * 4;
+interface Run {
+  start: number;
+  length: number;
+}
+
+const MIN_BULK_SCALARS = 64;
+const MIN_LOOP_SCALARS = 64;
+const MAX_STATEMENTS = 256;
+
+const plans = new WeakMap<WgslStruct, SoAPlan>();
+
+function bareSchemaOf(schema: BaseData): BaseData {
+  const bare = undecorate(schema);
+  return isAtomic(bare) ? bare.inner : bare;
+}
+
+function scalarSizeOf(schema: BaseData): number {
+  const bare = bareSchemaOf(schema);
+  if (isWgslArray(bare)) {
+    return scalarSizeOf(bare.elementType);
   }
-  if (isWgslArray(packedSchema)) {
-    return packedSchema.elementCount * packedSizeOf(packedSchema.elementType);
-  }
-  return sizeOf(packedSchema);
+  return isMat(bare) ? 4 : sizeOf(isVec(bare) ? bare.primitive : bare);
 }
 
-function computeSoAByteLength(
-  arraySchema: WgslArray,
-  soaData: Record<string, ArrayBufferView>,
-): number | undefined {
-  const structSchema = arraySchema.elementType as WgslStruct;
-  let inferredCount: number | undefined;
-
-  for (const key in structSchema.propTypes) {
-    const srcArray = soaData[key];
-    const fieldSchema = structSchema.propTypes[key];
-    if (srcArray === undefined || fieldSchema === undefined) {
-      continue;
+function scalarOffsetsOf(schema: BaseData, scalarSize: number): number[] {
+  const bare = bareSchemaOf(schema);
+  if (isMat3x3f(bare)) {
+    return [0, 1, 2, 4, 5, 6, 8, 9, 10];
+  }
+  if (isWgslArray(bare)) {
+    const stride = strideOf(bare) / scalarSize;
+    const element = scalarOffsetsOf(bare.elementType, scalarSize);
+    const offsets: number[] = [];
+    for (let i = 0; i < bare.elementCount; i++) {
+      for (const offset of element) {
+        offsets.push(i * stride + offset);
+      }
     }
-    const packedFieldSize = packedSizeOf(fieldSchema);
-    if (packedFieldSize === 0) {
-      continue;
-    }
-    const fieldElementCount = Math.floor(srcArray.byteLength / packedFieldSize);
-    inferredCount =
-      inferredCount === undefined ? fieldElementCount : Math.min(inferredCount, fieldElementCount);
+    return offsets;
   }
-  if (inferredCount === undefined) {
-    return undefined;
-  }
-  const elementStride = strideOf(arraySchema);
-  return inferredCount * elementStride;
+  return Array.from({ length: sizeOf(bare) / scalarSize }, (_, i) => i);
 }
 
-function writePackedValue(
-  target: Uint8Array,
-  schema: BaseData,
-  srcBytes: Uint8Array,
-  dstOffset: number,
-  srcOffset: number,
-): void {
-  const unpackedSchema = undecorate(schema);
-  const packedSchema = isAtomic(unpackedSchema) ? unpackedSchema.inner : unpackedSchema;
-  const matrixDim = packedMatrixDimOf(packedSchema);
-  if (matrixDim) {
-    const packedColumnSize = matrixDim * 4;
-    const gpuColumnStride = roundUp(packedColumnSize, alignmentOf(schema));
-    for (let col = 0; col < matrixDim; col++) {
-      target.set(
-        srcBytes.subarray(
-          srcOffset + col * packedColumnSize,
-          srcOffset + col * packedColumnSize + packedColumnSize,
-        ),
-        dstOffset + col * gpuColumnStride,
+function planOf(struct: WgslStruct): SoAPlan {
+  let plan = plans.get(struct);
+  if (!plan) {
+    const fields = Object.entries(offsetsForProps(struct)).map(([key, { offset }]): SoAField => {
+      const schema = struct.propTypes[key] as BaseData;
+      const scalarSize = scalarSizeOf(schema);
+      invariant(
+        scalarSize === 2 || scalarSize === 4,
+        `writeSoA cannot write field '${key}', it is not made of 16-bit or 32-bit scalars`,
       );
-    }
-    return;
+      const start = offset / scalarSize;
+      return {
+        key,
+        scalarSize,
+        offsets: scalarOffsetsOf(schema, scalarSize).map((o) => start + o),
+      };
+    });
+    const sizes = ([2, 4] as const).filter((size) => fields.some((f) => f.scalarSize === size));
+    plan = { fields, sizes };
+    plans.set(struct, plan);
   }
-  if (isWgslArray(unpackedSchema)) {
-    const packedElementSize = packedSizeOf(unpackedSchema.elementType);
-    const gpuElementStride = strideOf(unpackedSchema);
-
-    for (let i = 0; i < unpackedSchema.elementCount; i++) {
-      writePackedValue(
-        target,
-        unpackedSchema.elementType,
-        srcBytes,
-        dstOffset + i * gpuElementStride,
-        srcOffset + i * packedElementSize,
-      );
-    }
-    return;
-  }
-  target.set(srcBytes.subarray(srcOffset, srcOffset + sizeOf(packedSchema)), dstOffset);
+  return plan;
 }
 
-function scatterSoA(
-  target: Uint8Array,
-  arraySchema: WgslArray,
-  soaData: Record<string, ArrayBufferView>,
-  startOffset: number,
-  endOffset: number,
-): void {
-  const structSchema = arraySchema.elementType as WgslStruct;
-  const elementStride = strideOf(arraySchema);
-  invariant(
-    startOffset % elementStride === 0,
-    `startOffset (${startOffset}) must be aligned to the element stride (${elementStride})`,
+function runsOf(offsets: number[]): Run[] {
+  const runs: Run[] = [];
+  for (const offset of offsets) {
+    const last = runs.at(-1);
+    if (last && last.start + last.length === offset) {
+      last.length++;
+    } else {
+      runs.push({ start: offset, length: 1 });
+    }
+  }
+  return runs;
+}
+
+function regularStepOf(runs: Run[]): number | undefined {
+  const [first, second] = runs as [Run, Run];
+  const step = second.start - first.start;
+  const regular = runs.every(
+    (run, r) => run.length === first.length && run.start === first.start + r * step,
   );
-  const startElement = Math.floor(startOffset / elementStride);
-  const endElement = Math.min(arraySchema.elementCount, Math.ceil(endOffset / elementStride));
-  const elementCount = Math.max(0, endElement - startElement);
-  const offsets = offsetsForProps(structSchema);
+  return regular ? step : undefined;
+}
 
-  for (const key in structSchema.propTypes) {
-    const fieldSchema = structSchema.propTypes[key];
-    if (fieldSchema === undefined) {
-      continue;
+function at([base, offset]: Index, k = 0): string {
+  const n = offset + k;
+  return n === 0 ? base : `${base} + ${n}`;
+}
+
+function rowStart(scalarsPerRow: number): string {
+  return scalarsPerRow === 1 ? 'i' : `i * ${scalarsPerRow}`;
+}
+
+function copyCode(dst: string, to: Index, src: string, from: Index, length: number): string[] {
+  return length >= MIN_BULK_SCALARS
+    ? [`${dst}.set(${src}.subarray(${at(from)}, ${at(from, length)}), ${at(to)});`]
+    : Array.from({ length }, (_, k) => `${dst}[${at(to, k)}] = ${src}[${at(from, k)}];`);
+}
+
+function fieldCode({ scalarSize, offsets }: SoAField, f: number, stride: number): string[] {
+  const dst = `d${scalarSize}`;
+  const src = `c${f}`;
+  const row = rowStart(stride / scalarSize);
+  const from: Index = [rowStart(offsets.length), 0];
+  const runs = runsOf(offsets);
+  const { start, length } = runs[0] as Run;
+  if (runs.length === 1) {
+    return copyCode(dst, [row, start], src, from, length);
+  }
+  const step = offsets.length >= MIN_LOOP_SCALARS ? regularStepOf(runs) : undefined;
+  if (step === undefined) {
+    return offsets.map((offset, k) => `${dst}[${at([row, offset])}] = ${src}[${at(from, k)}];`);
+  }
+  return [
+    `for (let r = 0, x = ${at([row, start])}, y = ${at(from)}; r < ${runs.length}; r++, x += ${step}, y += ${length}) {`,
+    ...copyCode(dst, ['x', 0], src, ['y', 0], length),
+    '}',
+  ];
+}
+
+function compileScatter({ fields, sizes }: SoAPlan, stride: number): CompiledScatter | null {
+  const copies = fields.flatMap((field, f) => fieldCode(field, f, stride));
+  if (copies.length > MAX_STATEMENTS) {
+    return null;
+  }
+  const body = `const { ${sizes.map((size) => `${size}: d${size}`).join(', ')} } = targets;
+const [${fields.map((_, f) => `c${f}`).join(', ')}] = columns;
+for (let i = 0; i < count; i++) {
+${copies.join('\n')}
+}`;
+  try {
+    // oxlint-disable-next-line typescript-eslint/no-implied-eval
+    return new Function('targets', 'columns', 'count', body) as CompiledScatter;
+  } catch (error) {
+    if (DEV) {
+      logger.warn('fallback', `Failed to compile writeSoA scatter: ${String(error)}`);
     }
-    const srcArray = soaData[key];
-    invariant(srcArray !== undefined, `Missing SoA data for field '${key}'`);
-    const fieldOffset = offsets[key]?.offset;
-    invariant(fieldOffset !== undefined, `Field ${key} not found in struct schema`);
-    const packedFieldSize = packedSizeOf(fieldSchema);
-    const srcBytes = new Uint8Array(srcArray.buffer, srcArray.byteOffset, srcArray.byteLength);
-    for (let i = 0; i < elementCount; i++) {
-      writePackedValue(
-        target,
-        fieldSchema,
-        srcBytes,
-        (startElement + i) * elementStride + fieldOffset,
-        i * packedFieldSize,
-      );
+    return null;
+  }
+}
+
+function scatterField(
+  dst: ScalarView,
+  src: ScalarView,
+  offsets: number[],
+  stride: number,
+  from: number,
+  to: number,
+): void {
+  const end = Math.min(src.length, to * offsets.length);
+  let s = from * offsets.length;
+  for (let base = from * stride; s < end; base += stride) {
+    for (let k = 0; k < offsets.length && s < end; k++) {
+      dst[base + (offsets[k] as number)] = src[s++] as number;
     }
   }
+}
+
+function viewOf(buffer: ArrayBufferLike, offset: number, length: number, scalarSize: number) {
+  const View = scalarSize === 2 ? Uint16Array : Uint32Array;
+  return new View(buffer as ArrayBuffer, offset, length);
+}
+
+function columnOf(column: ArrayBufferView, scalarSize: number): ScalarView {
+  const length = Math.floor(column.byteLength / scalarSize);
+  if (column.byteOffset % scalarSize === 0) {
+    return viewOf(column.buffer, column.byteOffset, length, scalarSize);
+  }
+  const bytes = new Uint8Array(column.buffer, column.byteOffset, length * scalarSize);
+  return viewOf(bytes.slice().buffer, 0, length, scalarSize);
 }
 
 // Mirrors the check in `buffer.write()`. That check only runs after the data has been
@@ -177,29 +242,74 @@ export function writeSoA<TProps extends Record<string, BaseData>>(
   data: SoAInputFor<TProps>,
   options?: BufferWriteOptions,
 ): void {
-  const arrayBuffer = buffer.arrayBuffer;
-  const startOffset = options?.startOffset ?? 0;
-  const bufferSize = sizeOf(buffer.dataType);
-  const naturalSize = computeSoAByteLength(
-    buffer.dataType,
-    data as Record<string, ArrayBufferView>,
+  const { arrayBuffer, dataType } = buffer;
+  const stride = strideOf(dataType);
+  const plan = planOf(dataType.elementType);
+  const { fields, sizes } = plan;
+
+  const columns = fields.map(({ key, scalarSize }) => {
+    const column = (data as Record<string, ArrayBufferView | undefined>)[key];
+    invariant(column !== undefined, `Missing SoA data for field '${key}'`);
+    return columnOf(column, scalarSize);
+  });
+  const wholeElements = Math.min(
+    ...fields.map(({ offsets }, f) =>
+      Math.floor((columns[f] as ScalarView).length / offsets.length),
+    ),
   );
+
+  const startOffset = options?.startOffset ?? 0;
   const endOffset =
-    options?.endOffset ??
-    (naturalSize === undefined ? bufferSize : Math.min(startOffset + naturalSize, bufferSize));
+    options?.endOffset ?? Math.min(startOffset + wholeElements * stride, sizeOf(dataType));
+  invariant(
+    startOffset % stride === 0,
+    `startOffset (${startOffset}) must be aligned to the element stride (${stride})`,
+  );
 
   // Writes to mapped memory have no alignment rules
   if (buffer.buffer.mapState !== 'mapped') {
     assertAlignedWrite(buffer, startOffset, endOffset);
   }
 
-  scatterSoA(
-    new Uint8Array(arrayBuffer),
-    buffer.dataType,
-    data as Record<string, ArrayBufferView>,
-    startOffset,
-    endOffset,
-  );
+  const writeSize = Math.max(0, Math.min(endOffset, sizeOf(dataType)) - startOffset);
+  const writeEnd = startOffset + writeSize;
+  const coveredEnd = startOffset + roundUp(writeSize, sizes.at(-1) ?? 1);
+  if (coveredEnd > arrayBuffer.byteLength) {
+    throw new Error(
+      `Cannot write to bytes ${startOffset}-${writeEnd} of buffer ` +
+        `'${getName(buffer) ?? '<unnamed>'}', which has ${arrayBuffer.byteLength} bytes`,
+    );
+  }
+  const targets: Targets = {};
+  for (const size of sizes) {
+    targets[size] = viewOf(arrayBuffer, startOffset, Math.ceil(writeSize / size), size);
+  }
+  // A range that ends inside a scalar keeps the bytes after its end
+  const tail =
+    coveredEnd > writeEnd
+      ? new Uint8Array(arrayBuffer, writeEnd, coveredEnd - writeEnd).slice()
+      : undefined;
+
+  let done = 0;
+  const wholeRows = Math.min(wholeElements, Math.floor(writeSize / stride));
+  if (wholeRows > 0 && canGenerateCode()) {
+    if (plan.compiled === undefined) {
+      plan.compiled = compileScatter(plan, stride);
+    }
+    if (plan.compiled) {
+      plan.compiled(targets, columns, wholeRows);
+      done = wholeRows;
+    }
+  }
+  const rowCount = Math.ceil(writeSize / stride);
+  fields.forEach(({ scalarSize, offsets }, f) => {
+    const dst = targets[scalarSize] as ScalarView;
+    scatterField(dst, columns[f] as ScalarView, offsets, stride / scalarSize, done, rowCount);
+  });
+  if (tail) {
+    new Uint8Array(arrayBuffer).set(tail, writeEnd);
+  }
+
   buffer.write(arrayBuffer, { startOffset, endOffset });
 }
 
