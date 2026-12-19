@@ -6,7 +6,7 @@
     <title>Implementing WGSIR</title>
     <meta
       name="claude:search"
-      content="TypeGPU WGSIR second run: linker first, namespaces removed, IR from the grammar, typing on nodes, kind table and copy-on-write passes, acceptance corpus, size and speed, step-by-step plan, and the first run as legacy."
+      content="Report on migrating TypeGPU shader generation to WGSIR, an intermediate representation. It has the current bundle sizes against main, what can be done on main before the migration, the step-by-step plan of the second run, results, hurdles and open decisions, and the first run as legacy. A long technical document with tables and a section list."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -398,7 +398,12 @@
   <body>
     <div class="page">
       <nav class="toc" aria-label="Sections">
-        <div class="toc-title">Second run</div>
+        <div class="toc-title">Since the second run</div>
+        <ol>
+          <li><a href="#now">On main, and below it</a></li>
+          <li><a href="#before-ir">Before migrating to the IR</a></li>
+        </ol>
+        <div class="toc-title toc-legacy">Second run</div>
         <ol>
           <li><a href="#verdict">Verdict</a></li>
           <li><a href="#plan">Implementation plan</a></li>
@@ -433,16 +438,1216 @@
             A second run of the IR migration of TypeGPU's shader generation, in the order the first
             report recommended: the linker first with namespaces removed, then the IR. This page has
             the step-by-step plan a third run would follow, what the new order improved, and what it
-            cost. The report of the first run is kept below as Legacy.
+            cost. The report of the first run is kept below as Legacy. The first two sections are
+            newer: where the branch stands against the current <code>main</code>, and what
+            <code>main</code> can take before any migration.
           </p>
           <div class="meta">
             Second run: branch <code>ir-v2</code> at a2dc821ee, on top of
             <code>feat/ir-scaffold</code> · compared with the last string generator on that branch
-            (f68ea99c7) and with the first run (<code>ir-linker</code>, 23b827333) · 2026-12-17
+            (f68ea99c7) and with the first run (<code>ir-linker</code>, 23b827333) · 2026-12-17<br />
+            Since then: branch <code>ir-v2-small</code> at 0d3ad34b4, compared with
+            <code>main</code> at 70edd1efe · 2026-12-18
           </div>
         </header>
 
+        <h2 id="now">Since the second run: on <code>main</code>, and below it</h2>
+        <p>
+          Four things happened after the verdict further down was written. Both branches moved onto
+          the current <code>main</code>, where <code>tgpu.simulate</code> is gone. A branch
+          <code>ir-v2-small</code> set out to make the bundle smaller than <code>main</code>'s by
+          improving how generation works. Two studies priced every behaviour the IR generator has
+          and <code>main</code> lacks. Three rounds of tasks then removed what they could. This
+          section has the result, as of 2026-12-18 on <code>ir-v2-small</code> at 0d3ad34b4.
+        </p>
+        <div class="tiles six">
+          <div class="tile">
+            <div class="k">Typical app, brotli</div>
+            <div class="v good">66,283</div>
+            <div class="d">
+              405 B under <code>main</code>'s 66,688. Rolldown, production flag set
+            </div>
+          </div>
+          <div class="tile">
+            <div class="k">Typical app, minified</div>
+            <div class="v good">−15%</div>
+            <div class="d">235,698 against 277,201</div>
+          </div>
+          <div class="tile">
+            <div class="k">Resolve entry, brotli</div>
+            <div class="v good">42,847</div>
+            <div class="d">
+              486 B under <code>main</code>'s 43,333. It was 60,213 after the second run
+            </div>
+          </div>
+          <div class="tile">
+            <div class="k">Data entry, brotli</div>
+            <div class="v good">−51%</div>
+            <div class="d">6,598 against 13,375</div>
+          </div>
+          <div class="tile">
+            <div class="k">Whole library, brotli</div>
+            <div class="v warn">+14%</div>
+            <div class="d">88,168 against 77,502. Esbuild bundles follow this number</div>
+          </div>
+          <div class="tile">
+            <div class="k">Tree-shake suite</div>
+            <div class="v">315 of 358</div>
+            <div class="d">
+              cases smaller than on <code>main</code> with the production flag set. 25 are larger
+            </div>
+          </div>
+        </div>
+        <div class="note">
+          <strong>Read the 405 B with care.</strong> <code>main</code> was measured as it is. One of
+          the steps that took the branch there is a build step that works on <code>main</code> too,
+          and with it <code>main</code>'s app is 66,251, which is 32 B under the branch. About 8 of
+          the last 10.8 kB saved are in the runtime and the data layer and could be ported. The
+          comparison at equal treatment is in <a href="#now-matrix">the matrix</a>, and the list of
+          what <code>main</code> can take without an IR is in
+          <a href="#before-ir">the next section</a>.
+        </div>
+
+        <h3 id="now-main">On <code>main</code> again</h3>
+        <p>
+          <code>main</code> had moved 58 commits. <code>feat/ir-scaffold</code> was rebased the
+          ordinary way, with three small conflicts. <code>ir-v2</code> could not be: it has 772
+          commits and 345 of them are merges of task branches. A trial merge gave 47 conflicted
+          files. Five files that <code>main</code> changed no longer exist on the branch (the string
+          generator, its interface, conversion, the entry input router and the GLSL generator), so
+          those changes were written again for the IR generator. <code>ir-v2-history</code> keeps
+          the old history with the merge and the ports. <code>ir-v2</code> is the rebased scaffold
+          plus one commit with the same tree.
+        </p>
+        <p>
+          What the generator had to learn from <code>main</code>: template literals in
+          <code>console.log</code>, argument errors that name the culprit types,
+          <code>atomicStoreMin</code> and <code>atomicStoreMax</code> on
+          <code>atomic&lt;vec2u&gt;</code>, an error when the whole entry input is used as a value,
+          no struct name inference in raw WGSL headers, <code>main</code> reserved for the GLSL
+          entry function, vertex input locations checked against the device limit. The argument
+          messages cost most, 272 B brotli with esbuild.
+        </p>
+        <p class="why">
+          Two hurdles worth keeping. <code>main</code>'s text merged cleanly into two files that are
+          no longer on the code path, and the merge commit alone failed to load 360 test files. A
+          clean textual merge of a file whose callers were rewritten is the dangerous kind. And a
+          new test project on <code>main</code> came without the IR validator: "every module is
+          validated" held only for the projects that existed when the rule was set up.
+        </p>
+
+        <h3 id="now-simulate">What the removal of <code>tgpu.simulate</code> changed</h3>
+        <p>
+          The expectation was that simulate had forced workarounds on the generator. It had not. No
+          branch in the walk, the function shells or the resolve code knew about simulation. What it
+          cost was elsewhere.
+        </p>
+        <ul>
+          <li>
+            <strong>A mode that carries state.</strong> Execution modes were objects only because a
+            simulation needed somewhere to keep its buffers and variables. The mode is now the
+            string <code>'normal'</code> or <code>'codegen'</code>, and a <code>$</code> access asks
+            one question: am I generating.
+          </li>
+          <li>
+            <strong>A second store in every resource.</strong> Buffer usages and variables kept a
+            CPU-side value per simulation. A resource now has a behaviour during generation and one
+            in plain JavaScript, and the second mostly throws.
+          </li>
+          <li>
+            <strong>Tests.</strong> Four test files used simulate as the reference that the
+            generated JavaScript had to agree with. They compare with the direct call now, and with
+            pinned values where a function uses private variables.
+          </li>
+          <li>
+            <strong>It was not a reliable reference.</strong> It wrote into a private variable's
+            initial value, so one simulation leaked into the next in the same file. One recorded
+            value was wrong because of that. With the double evaluation of a compound target's
+            index, that is two defects of the oracle found by the thing it was checking.
+          </li>
+          <li>
+            <strong>Bytes.</strong> 192 B brotli off the Rolldown resolve entry from
+            <code>main</code>'s removal and 97 B more from the modes becoming strings. 377 and 157
+            with esbuild.
+          </li>
+        </ul>
+        <p>
+          What remains, because a GPU function can still be called as plain JavaScript: the
+          <code>'normal'</code> mode, the plain-JavaScript getter of 15 resources, and the CPU
+          implementations of std functions. None of those existed only for simulate. Constant
+          folding and direct calls reach all of them. <code>compileToJs</code> in
+          <code>typegpu/cpu</code> is the nearest replacement. It runs one invocation of the
+          generated JavaScript and cannot check the generator, because it runs the generated code.
+        </p>
+
+        <h3 id="now-history">From 60 kB to under <code>main</code></h3>
+        <p>
+          Minified / brotli, Rolldown, production flag set. The resolve entry resolves one function
+          with no resource. The typical app has a root, a render and a compute pipeline, a uniform,
+          a mutable array, a texture with a sampler and three entry functions.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Stage</th>
+                <th>What it did</th>
+                <th class="num">Resolve entry</th>
+                <th class="num">Typical app</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>main</code> 70edd1efe</td>
+                <td></td>
+                <td class="num">176,221 / 43,333</td>
+                <td class="num">277,201 / 66,688</td>
+              </tr>
+              <tr>
+                <td><code>ir-v2</code> on <code>main</code></td>
+                <td>The second run, moved onto the current <code>main</code>.</td>
+                <td class="num warn">214,692 / 60,213</td>
+                <td class="num">not measured</td>
+              </tr>
+              <tr>
+                <td>Small round, five tasks</td>
+                <td>
+                  Function shells supply their own WGSL reader. Callable schemas check shapes
+                  without the constructor rules. A feature carries its own generation
+                  (<code>tgpu.unroll</code>, <code>std.range</code>, <code>d.ref</code>,
+                  <code>tgpu.const</code>). The import graph: type guards without classes, one
+                  export per vector operation, pure annotations. Output byte-identical.
+                </td>
+                <td class="num warn">163,620 / 48,540</td>
+                <td class="num warn">306,010 / 81,938</td>
+              </tr>
+              <tr>
+                <td>Lean round, six tasks</td>
+                <td>
+                  One thing where there were two. Checks that only reject, and wording, in
+                  development only. The guarded compute pipeline stopped calling
+                  <code>tgpu.fn</code>, which had kept the WGSL signature reader in every app.
+                  Output byte-identical.
+                </td>
+                <td class="num warn">46,261 brotli</td>
+                <td class="num warn">286,273 / 77,072</td>
+              </tr>
+              <tr>
+                <td>Four behaviours dropped</td>
+                <td>
+                  Late struct names, the root's name priority, <code>main</code>'s spelling of local
+                  constants and casts, conservative <code>var</code> promotion.
+                </td>
+                <td class="num"></td>
+                <td class="num warn">284,814 / 76,561</td>
+              </tr>
+              <tr>
+                <td>Residue</td>
+                <td>
+                  Pipeline layout offsets, log decoding with one cursor, the guarded compute
+                  callback, vertex format tables, source excerpts in development only, the immediate
+                  variable class.
+                </td>
+                <td class="num"></td>
+                <td class="num warn">267,248 / 72,482</td>
+              </tr>
+              <tr>
+                <td>Heavier</td>
+                <td>
+                  Automatic struct returns built as an object literal, one child walk for the node
+                  table.
+                </td>
+                <td class="num"></td>
+                <td class="num warn">265,897 / 72,274</td>
+              </tr>
+              <tr>
+                <td>Residue, second round</td>
+                <td>
+                  Trace formatting inside the error constructor, overload tables as pure
+                  initializers, switch clauses built directly.
+                </td>
+                <td class="num"></td>
+                <td class="num warn">264,174 / 71,871</td>
+              </tr>
+              <tr>
+                <td>Runtime</td>
+                <td>
+                  Buffer reads and writes on one shared <code>DataView</code> at absolute offsets,
+                  one layout walk for loose and aligned schemas, matrices derived from their
+                  dimensions, shared texture schema construction. 62 runtime throw sites keep a
+                  short production message.
+                </td>
+                <td class="num"></td>
+                <td class="num warn">240,262 / 67,701</td>
+              </tr>
+              <tr>
+                <td>Residue, third round</td>
+                <td>
+                  67 generator message sites keep a short identifying text in production.
+                  Suggestions, links and type dumps are in development.
+                </td>
+                <td class="num good">141,155 / 42,847</td>
+                <td class="num good">235,698 / 66,283</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The resolve entry was the wrong yardstick for the small round. Most of what it saved there
+          was resource code that the bundle stopped importing, and an app imports it again. The app
+          was added to the bench after that round and has been the measure since.
+        </p>
+
+        <h3 id="now-cost">What each behaviour costs</h3>
+        <p>
+          After the small round the app was 15 kB brotli over <code>main</code>. It was not dead
+          code: the suite executes 92% of the statements of the generation modules. It was not two
+          type systems, and it was not messages. Two studies then removed one behaviour at a time
+          that the branch has and <code>main</code> lacks, bundled the app, and counted the tests
+          that fail. 53 rows, one patch each.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Typical app, Rolldown</th>
+                <th class="num">Minified</th>
+                <th class="num">Brotli</th>
+                <th class="num">Code tokens</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>main</code></td>
+                <td class="num">277,201</td>
+                <td class="num">66,688</td>
+                <td class="num">110,200</td>
+              </tr>
+              <tr>
+                <td><code>ir-v2-small</code> after the small round</td>
+                <td class="num">306,010</td>
+                <td class="num">81,938</td>
+                <td class="num">133,426</td>
+              </tr>
+              <tr>
+                <td>Without the 25 behaviours of the walk and the type rules</td>
+                <td class="num">290,292</td>
+                <td class="num">77,527</td>
+                <td class="num"></td>
+              </tr>
+              <tr>
+                <td>Without the 28 of the reader, flattening, printer, context and entry IO</td>
+                <td class="num">290,769</td>
+                <td class="num">77,095</td>
+                <td class="num"></td>
+              </tr>
+              <tr>
+                <td>Without all 53</td>
+                <td class="num">274,579</td>
+                <td class="num">72,455</td>
+                <td class="num">117,735</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The behaviours cost 31.4 kB minified and 9.5 kB brotli, and the two halves add up almost
+          exactly. Without them the IR pipeline is 2.6 kB minified smaller than
+          <code>main</code>'s generator and 5.8 kB brotli larger. The most expensive rows, in brotli
+          bytes of the app: operand order 431, structural raw signatures 392, minimal parentheses
+          308, switch selectors and exits 301, operator and update checks 291, raw identifier
+          reservation 288, header snippet expansion 287, reachable resources 286.
+        </p>
+        <p>
+          Fewer bytes and more brotli needed an explanation. Splitting each minified bundle into
+          tokens gives it:
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Minified app bundle</th>
+                <th class="num"><code>main</code></th>
+                <th class="num">Branch without the 53 behaviours</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Property names, bytes</td>
+                <td class="num">48,852</td>
+                <td class="num">39,196</td>
+              </tr>
+              <tr>
+                <td>String literals, bytes</td>
+                <td class="num">63,771</td>
+                <td class="num">57,633</td>
+              </tr>
+              <tr>
+                <td>Mangled identifiers, count</td>
+                <td class="num">23,305</td>
+                <td class="num">26,127</td>
+              </tr>
+              <tr>
+                <td>Punctuation, count</td>
+                <td class="num">62,381</td>
+                <td class="num">66,892</td>
+              </tr>
+              <tr>
+                <td>Numbers, count</td>
+                <td class="num">2,740</td>
+                <td class="num">3,865</td>
+              </tr>
+              <tr>
+                <td>All tokens</td>
+                <td class="num">110,200</td>
+                <td class="num">117,735</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          <code>main</code>'s bundle is longer because its strings and property names are longer.
+          Those repeat and compress to little. The branch has 7% more tokens of logic at equal
+          behaviour and had 21% more with its behaviours. Brotli follows logic, so the token count
+          is the honest measure of "actual code". By module at equal behaviour, the walk is even
+          with <code>main</code>'s (65.6 against 64.2 kB unminified). Flattening and the printer
+          arrived with 16.1 kB, the type rules with 11.1 kB, the kind table, node constructors,
+          layout, tokenizer, entry IO and type nodes with 10.4 kB. The context gave back 13.1 kB.
+          The back half of the pipeline costs more than what it replaced. The front half is paid
+          for.
+        </p>
+
+        <h3 id="now-matrix">The matrix now</h3>
+        <p>Against <code>main</code> as it is. Green is smaller in brotli, amber is larger.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Bundle, minified / brotli</th>
+                <th class="num"><code>main</code> as it is</th>
+                <th class="num">Branch</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Typical app, Rolldown</td>
+                <td class="num">277,201 / 66,688</td>
+                <td class="num good">235,698 / 66,283</td>
+              </tr>
+              <tr>
+                <td>Typical app, esbuild</td>
+                <td class="num">316,184 / 75,459</td>
+                <td class="num warn">276,552 / 79,016</td>
+              </tr>
+              <tr>
+                <td>Resolve entry, Rolldown</td>
+                <td class="num">176,221 / 43,333</td>
+                <td class="num good">141,155 / 42,847</td>
+              </tr>
+              <tr>
+                <td>Resolve entry, esbuild</td>
+                <td class="num">308,117 / 73,957</td>
+                <td class="num warn">274,214 / 78,457</td>
+              </tr>
+              <tr>
+                <td>Data entry, Rolldown</td>
+                <td class="num">52,607 / 13,375</td>
+                <td class="num good">23,180 / 6,598</td>
+              </tr>
+              <tr>
+                <td>Data entry, esbuild</td>
+                <td class="num">60,350 / 15,647</td>
+                <td class="num good">29,198 / 8,383</td>
+              </tr>
+              <tr>
+                <td>All exports, Rolldown</td>
+                <td class="num">335,887 / 77,502</td>
+                <td class="num warn">320,206 / 88,168</td>
+              </tr>
+              <tr>
+                <td>All exports, esbuild</td>
+                <td class="num">340,487 / 80,472</td>
+                <td class="num warn">329,643 / 93,183</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          At equal treatment, brotli only. "The <code>DEV</code> step" spells out
+          <code>DEV</code> where built modules read it, and the branch has it built in. "Both steps"
+          adds the pass that empties error messages in production. Each branch column is coloured
+          against the <code>main</code> column to its left.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Brotli</th>
+                <th class="num"><code>main</code>, <code>DEV</code> step</th>
+                <th class="num">Branch</th>
+                <th class="num"><code>main</code>, both steps</th>
+                <th class="num">Branch, both steps</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Typical app, Rolldown</td>
+                <td class="num">66,251</td>
+                <td class="num warn">66,283</td>
+                <td class="num">58,327</td>
+                <td class="num warn">61,691</td>
+              </tr>
+              <tr>
+                <td>Typical app, esbuild</td>
+                <td class="num">74,673</td>
+                <td class="num warn">79,016</td>
+                <td class="num">66,090</td>
+                <td class="num warn">73,078</td>
+              </tr>
+              <tr>
+                <td>Resolve entry, Rolldown</td>
+                <td class="num">43,333</td>
+                <td class="num good">42,847</td>
+                <td class="num">37,459</td>
+                <td class="num warn">39,460</td>
+              </tr>
+              <tr>
+                <td>Resolve entry, esbuild</td>
+                <td class="num">73,300</td>
+                <td class="num warn">78,457</td>
+                <td class="num">64,829</td>
+                <td class="num warn">72,535</td>
+              </tr>
+              <tr>
+                <td>Data entry, Rolldown</td>
+                <td class="num">13,100</td>
+                <td class="num good">6,598</td>
+                <td class="num">11,982</td>
+                <td class="num good">6,253</td>
+              </tr>
+              <tr>
+                <td>Data entry, esbuild</td>
+                <td class="num">15,256</td>
+                <td class="num good">8,383</td>
+                <td class="num">14,042</td>
+                <td class="num good">8,039</td>
+              </tr>
+              <tr>
+                <td>All exports, Rolldown</td>
+                <td class="num">77,188</td>
+                <td class="num warn">88,168</td>
+                <td class="num">67,662</td>
+                <td class="num warn">80,500</td>
+              </tr>
+              <tr>
+                <td>All exports, esbuild</td>
+                <td class="num">79,777</td>
+                <td class="num warn">93,183</td>
+                <td class="num">70,427</td>
+                <td class="num warn">85,576</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <ul>
+          <li>
+            <strong>Against <code>main</code> as it is:</strong> every minified cell is smaller. In
+            brotli the app, the resolve entry and the data entry are smaller on Rolldown. Esbuild
+            and the whole library are larger.
+          </li>
+          <li>
+            <strong>With the <code>DEV</code> step on both sides:</strong> the app is a tie (66,283
+            against 66,251) and the resolve entry stays 486 B under.
+          </li>
+          <li>
+            <strong>With both steps on both sides:</strong> <code>main</code> is 3.4 kB brotli
+            smaller for the app and 2.0 kB for the resolve entry. <code>main</code> carries more
+            message text, so it gains more from the pass.
+          </li>
+          <li>
+            <strong>Esbuild</strong> cannot drop unused properties of the <code>tgpu</code> object.
+            Anything that touches <code>tgpu</code> carries nearly the whole library (274 of 330 kB
+            for the resolve entry), so its numbers are the whole library's.
+          </li>
+        </ul>
+
+        <h3 id="now-treeshake">The repository's tree-shake suite</h3>
+        <p>
+          <code>apps/treeshake-test</code> bundles 358 one-import cases with tsdown and webpack and
+          reports minified bytes. It does not set <code>process.env.NODE_ENV</code> for tsdown, so
+          that column counts development-only code, and such a bundle would throw in a browser. A
+          third run uses Rolldown on the same cases with the flag set.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Run</th>
+                <th class="num">Smaller</th>
+                <th class="num">Equal</th>
+                <th class="num">Larger</th>
+                <th class="num">Sum of all cases</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>tsdown as the suite configures it, minified</td>
+                <td class="num">307</td>
+                <td class="num">18</td>
+                <td class="num">33</td>
+                <td class="num">−44.2%</td>
+              </tr>
+              <tr>
+                <td>webpack as the suite configures it, minified</td>
+                <td class="num">312</td>
+                <td class="num">18</td>
+                <td class="num">28</td>
+                <td class="num">−50.4%</td>
+              </tr>
+              <tr>
+                <td>Rolldown with the production flag, minified</td>
+                <td class="num">315</td>
+                <td class="num">18</td>
+                <td class="num">25</td>
+                <td class="num">−54.1%</td>
+              </tr>
+              <tr>
+                <td>Rolldown with the production flag, brotli</td>
+                <td class="num">312</td>
+                <td class="num">18</td>
+                <td class="num">28</td>
+                <td class="num">−50.3%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Case, production flag</th>
+                <th class="num"><code>main</code></th>
+                <th class="num">Branch</th>
+                <th class="num">Brotli, <code>main</code></th>
+                <th class="num">Brotli, branch</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>tgpu.resolve</code></td>
+                <td class="num">171,592</td>
+                <td class="num good">123,418</td>
+                <td class="num">42,129</td>
+                <td class="num good">37,873</td>
+              </tr>
+              <tr>
+                <td><code>tgpu.init</code></td>
+                <td class="num">268,199</td>
+                <td class="num good">228,023</td>
+                <td class="num">64,310</td>
+                <td class="num good">64,287</td>
+              </tr>
+              <tr>
+                <td>Everything under <code>d</code></td>
+                <td class="num">76,164</td>
+                <td class="num good">57,942</td>
+                <td class="num">19,207</td>
+                <td class="num good">16,180</td>
+              </tr>
+              <tr>
+                <td>Everything under <code>std</code></td>
+                <td class="num">117,861</td>
+                <td class="num good">95,228</td>
+                <td class="num">25,845</td>
+                <td class="num warn">27,055</td>
+              </tr>
+              <tr>
+                <td>Everything under <code>tgpu</code></td>
+                <td class="num">281,235</td>
+                <td class="num good">258,945</td>
+                <td class="num">67,255</td>
+                <td class="num warn">72,325</td>
+              </tr>
+              <tr>
+                <td>All imports</td>
+                <td class="num">334,528</td>
+                <td class="num good">307,914</td>
+                <td class="num">77,059</td>
+                <td class="num warn">84,501</td>
+              </tr>
+              <tr>
+                <td><code>d.struct</code></td>
+                <td class="num">24,679</td>
+                <td class="num good">5,966</td>
+                <td class="num">7,787</td>
+                <td class="num good">2,283</td>
+              </tr>
+              <tr>
+                <td><code>std.add</code></td>
+                <td class="num">39,109</td>
+                <td class="num good">12,915</td>
+                <td class="num">10,153</td>
+                <td class="num good">3,418</td>
+              </tr>
+              <tr>
+                <td><code>tgpu.fn</code> alone</td>
+                <td class="num">48,526</td>
+                <td class="num warn">62,761</td>
+                <td class="num">13,514</td>
+                <td class="num warn">19,632</td>
+              </tr>
+              <tr>
+                <td><code>tgpu.vertexFn</code> alone</td>
+                <td class="num">47,904</td>
+                <td class="num warn">71,999</td>
+                <td class="num">13,723</td>
+                <td class="num warn">22,618</td>
+              </tr>
+              <tr>
+                <td><code>tgpu.unroll</code> alone</td>
+                <td class="num">2,482</td>
+                <td class="num warn">42,931</td>
+                <td class="num">907</td>
+                <td class="num warn">13,313</td>
+              </tr>
+              <tr>
+                <td><code>std.typeOf</code> alone</td>
+                <td class="num">23,083</td>
+                <td class="num warn">29,648</td>
+                <td class="num">7,029</td>
+                <td class="num warn">8,653</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The larger cases are a shell or a type imported with nothing else. On
+          <code>main</code> the generator is one module that <code>tgpu.resolve</code> brings, so a
+          shell alone is small and every resolve carries all of it. On the branch a feature imports
+          the part of the generator that handles it, so a program carries only the generators of the
+          features it uses. A shell that nothing resolves cannot produce a shader. With a resolve
+          beside it, every one is smaller:
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Imports, Rolldown, production flag, minified</th>
+                <th class="num"><code>main</code></th>
+                <th class="num">Branch</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>tgpu.resolve</code></td>
+                <td class="num">171,583</td>
+                <td class="num good">123,414</td>
+              </tr>
+              <tr>
+                <td><code>tgpu.fn</code>, <code>tgpu.resolve</code></td>
+                <td class="num">171,585</td>
+                <td class="num good">134,128</td>
+              </tr>
+              <tr>
+                <td>
+                  <code>tgpu.vertexFn</code>, <code>tgpu.fragmentFn</code>,
+                  <code>tgpu.resolve</code>
+                </td>
+                <td class="num">173,602</td>
+                <td class="num good">136,362</td>
+              </tr>
+              <tr>
+                <td><code>tgpu.fn</code>, <code>tgpu.unroll</code>, <code>tgpu.resolve</code></td>
+                <td class="num">171,588</td>
+                <td class="num good">136,172</td>
+              </tr>
+              <tr>
+                <td><code>tgpu.fn</code>, <code>std.typeOf</code>, <code>tgpu.resolve</code></td>
+                <td class="num">172,034</td>
+                <td class="num good">143,648</td>
+              </tr>
+              <tr>
+                <td><code>tgpu.init</code></td>
+                <td class="num">268,190</td>
+                <td class="num good">228,019</td>
+              </tr>
+              <tr>
+                <td><code>tgpu.init</code>, <code>common.fullScreenTriangle</code></td>
+                <td class="num">269,669</td>
+                <td class="num good">228,809</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="why">
+          A data type alone can be 13 to 904 B larger, because a schema carries the node it prints
+          as. In the suite's tsdown column the <code>DEV</code> step shows as a cost: all imports
+          are 356,883 against <code>main</code>'s 340,039 with the step and 342,065 without it.
+          Setting the flag in the suite would make that column show what users get.
+        </p>
+
+        <h3 id="now-made">What the last 10.8 kB were made of</h3>
+        <ul>
+          <li>
+            <strong>About 8.2 kB from the runtime and the data layer:</strong> buffer IO, pipeline
+            layout, log decoding, vertex formats. None of it is the generator.
+          </li>
+          <li>
+            <strong>About 1.4 kB from shorter production messages in the generator,</strong> on top
+            of 62 runtime sites inside the number above.
+          </li>
+          <li>
+            <strong>About 1.1 kB from the generator itself:</strong> the four dropped behaviours and
+            two rounds of smaller structural changes. A task that looked for the next large item in
+            the walk found none.
+          </li>
+        </ul>
+
+        <h3 id="now-ir">What this says about the IR</h3>
+        <ul>
+          <li>
+            <strong>A program pays for what it uses.</strong> <code>tgpu.resolve</code> alone is 123
+            kB against 172 kB, and grows by 10.7 kB with <code>tgpu.fn</code>, 2.2 kB with the entry
+            shells and 2.0 kB with <code>tgpu.unroll</code>. On <code>main</code> all of it comes
+            with the first resolve. This is the reason for the minified numbers, the data entry and
+            the suite.
+          </li>
+          <li>
+            <strong>It is not less code in total.</strong> In the unminified whole-library bundle
+            the type rules, the walk, the printer and the WGSL reader are about 120 kB larger than
+            <code>main</code>'s generator. <code>std</code>, <code>data</code>, logging and the
+            shared code are about 70 kB smaller. Minified the library is 5% smaller, compressed it
+            is 14% larger.
+          </li>
+          <li>
+            <strong>Size is not the IR's argument.</strong> Resolve time was 36 to 50% under
+            <code>main</code> on two workloads at the end of the small round. A second and a third
+            target are passes plus a printer. Those were the reasons before this section and they
+            still are.
+          </li>
+        </ul>
+
+        <h3 id="now-users">What changes for users</h3>
+        <ul>
+          <li>
+            An entry function that shares its name with a helper or a binding gets the suffix
+            (<code>main_1</code>). Code that passes <code>entryPoint</code> by hand is affected.
+          </li>
+          <li>
+            A struct renamed with <code>$name</code> after its first resolve keeps the earlier name.
+          </li>
+          <li>
+            Generated code has more <code>const</code> and <code>let</code> and more explicit
+            <code>3i</code> and <code>f32(...)</code>.
+          </li>
+          <li>
+            Production messages are short at 129 sites. The full text is in development and tests.
+            <code>DEV</code> is false when <code>NODE_ENV</code> is not set, as on
+            <code>main</code>, so a plain Node script gets the short ones.
+          </li>
+          <li>
+            Buffer IO is a rewrite. Its task ran about 32,000 differential cases against the old
+            code. Interpreted <code>uint8x4</code> writes are about 8% slower, the rest faster. It
+            deserves a human read.
+          </li>
+          <li>
+            <code>({ length })</code> on an array parameter and <code>({ $ })</code> on a pointer
+            parameter used to throw and are accepted.
+          </li>
+        </ul>
+
+        <h3 id="now-decide">To decide</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>What it is</th>
+                <th>Numbers</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>The message pass</td>
+                <td>
+                  A build step on <code>ir-v2-small-prodmsg</code> that empties every error message
+                  in production builds of the package. The error is still thrown, with its class and
+                  stack.
+                </td>
+                <td>App 66,283 to 61,691 brotli here. 66,251 to 58,327 on <code>main</code>.</td>
+              </tr>
+              <tr>
+                <td>Hand-shortened production messages</td>
+                <td>
+                  62 sites in the runtime and 67 in the generator keep a short text in production
+                  and the full text in development. Each can go back.
+                </td>
+                <td>
+                  The 67 are 1.4 kB brotli. Without them the app is about 1 kB over
+                  <code>main</code>.
+                </td>
+              </tr>
+              <tr>
+                <td>The <code>DEV</code> build step</td>
+                <td>
+                  <code>inlineDev</code> writes the <code>DEV</code> expression at each of its 225
+                  uses in the built package, so that esbuild folds it.
+                </td>
+                <td>
+                  Esbuild app −8,342 / −2,496. In the suite's tsdown column, which sets no flag, all
+                  imports grow by 14.8 kB.
+                </td>
+              </tr>
+              <tr>
+                <td>Entry names</td>
+                <td>
+                  An entry function that shares its name with a helper or a binding gets the suffix
+                  now.
+                </td>
+                <td>Giving entries their name first costs little if it covers entries only.</td>
+              </tr>
+              <tr>
+                <td>The WGSL reader in apps without WGSL text</td>
+                <td>
+                  <code>tgpu.fn</code> accepts a string, so every app with a function carries the
+                  reader.
+                </td>
+                <td>
+                  About 6.2 kB minified, 2.2 kB brotli. Needs an API that separates the two kinds of
+                  function.
+                </td>
+              </tr>
+              <tr>
+                <td>Features an app cannot leave out</td>
+                <td>Console logging, texture upload and mipmaps, timing queries, automatic IO.</td>
+                <td>Each needs an opt-in.</td>
+              </tr>
+              <tr>
+                <td>Where a shell imports its generator</td>
+                <td>
+                  A shell alone is larger than on <code>main</code>, a shell with a resolve is 28 to
+                  48 kB smaller.
+                </td>
+                <td>
+                  Moving the imports behind the context makes the alone cases small and every
+                  resolve larger.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="why">
+          Checks on 0d3ad34b4: the suite passes (5,408 tests, one expected failure), types, style
+          and import cycles are clean, and the seeded corpus of 283 files is byte-identical to the
+          capture taken after the four behaviours were dropped. With
+          <code>NODE_ENV=production</code> 471 tests fail, all of them assertions on an error, a
+          warning or its wording, matched by name against the lists of the tasks that moved them.
+          Nothing ran in a browser or on a GPU. <code>main</code> has 13 newer commits that are not
+          merged.
+        </p>
+
+        <h2 id="before-ir">What can be done before migrating to the IR</h2>
+        <p>
+          Much of what made the branch smaller does not touch an IR node. It can go to
+          <code>main</code> as ordinary pull requests, and the migration then starts from a smaller
+          and better measured <code>main</code>. The groups below are ordered by how well the gain
+          is known.
+        </p>
+
+        <h3 id="before-measured">Measured on <code>main</code>: two build steps</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th><code>main</code> 70edd1efe, minified / brotli</th>
+                <th class="num">App, Rolldown</th>
+                <th class="num">App, esbuild</th>
+                <th class="num">All exports, Rolldown</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>As it is</td>
+                <td class="num">277,201 / 66,688</td>
+                <td class="num">316,184 / 75,459</td>
+                <td class="num">335,887 / 77,502</td>
+              </tr>
+              <tr>
+                <td><code>DEV</code> spelled out</td>
+                <td class="num good">275,534 / 66,251</td>
+                <td class="num good">313,909 / 74,673</td>
+                <td class="num good">334,220 / 77,188</td>
+              </tr>
+              <tr>
+                <td>Messages emptied in production</td>
+                <td class="num good">247,872 / 58,958</td>
+                <td class="num good">283,285 / 67,122</td>
+                <td class="num good">297,800 / 68,144</td>
+              </tr>
+              <tr>
+                <td>Both</td>
+                <td class="num good">246,027 / 58,327</td>
+                <td class="num good">280,505 / 66,090</td>
+                <td class="num good">295,957 / 67,662</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="why">
+          The resolve entry goes from 176,221 / 43,333 to 154,363 / 37,459 with both steps on
+          Rolldown.
+        </p>
+        <ul>
+          <li>
+            <strong>Spell out <code>DEV</code>.</strong>
+            <code>packages/typegpu/inlineDev.ts</code> on <code>ir-v2-small</code>, with three
+            tests, wired into <code>build.mjs</code>. It removes a module's import of
+            <code>DEV</code> and writes the expression at each read. Bundlers that do not fold a
+            constant across modules then drop development code. On <code>main</code> it touches 18
+            modules and helps Rolldown too. Its cost shows only in a bundle that sets no
+            <code>NODE_ENV</code>, where the expression stays at every site.
+          </li>
+          <li>
+            <strong>Empty error messages in production.</strong>
+            <code>packages/typegpu/devOnlyMessages.ts</code> on <code>ir-v2-small-prodmsg</code>,
+            with six tests. It guards the message of every thrown error, every error subclass, every
+            <code>invariant</code> and a module's own message helpers. The error is still thrown,
+            with its class and stack. The guard is <code>NODE_ENV !== "production"</code>, so a
+            script that sets nothing keeps its messages. On <code>main</code> it is worth 7.7 kB
+            brotli of a typical app. Whether production errors may lose their text is a product
+            decision.
+          </li>
+          <li>
+            <strong>A gentler variant.</strong> Shorten by hand: keep a short identifying text in
+            production and the suggestions, links and type dumps in development. The branch did this
+            at 129 sites. Not measured on <code>main</code>.
+          </li>
+        </ul>
+
+        <h3 id="before-ported">Measured on the branch, in modules <code>main</code> has too</h3>
+        <p>
+          These changes are in the runtime, the data layer and the import graph. They were measured
+          where they were written. Minified / brotli unless the cell says otherwise.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Change</th>
+                <th>Modules</th>
+                <th class="num">Saved on the branch's app</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  Buffer reads and writes on one shared <code>DataView</code> at absolute offsets.
+                  One layout walk for loose and aligned schemas. Matrices derived from their
+                  dimensions. Shared texture schema construction. Short production messages at 62
+                  throw sites.
+                </td>
+                <td>
+                  <code>data/dataIO</code>, <code>compiledIO</code>, <code>matrix</code>,
+                  <code>schemaMemoryLayout</code>, <code>texture</code>, <code>core/buffer</code>
+                </td>
+                <td class="num">−23,912 / −4,170</td>
+              </tr>
+              <tr>
+                <td>
+                  Pipeline layout offsets, log decoding with one cursor, vertex format tables, the
+                  immediate variable class, source excerpts of failing code in development only.
+                </td>
+                <td>
+                  <code>core/pipeline</code>, <code>tgsl/consoleLog</code>,
+                  <code>data/vertexFormatData</code>, <code>shared/tseynit</code>
+                </td>
+                <td class="num">−17,566 / −4,079</td>
+              </tr>
+              <tr>
+                <td>
+                  Trace formatting inside the error constructor. Overload tables as pure
+                  initializers.
+                </td>
+                <td><code>errors.ts</code>, <code>std</code></td>
+                <td class="num">part of −1,723 / −403</td>
+              </tr>
+              <tr>
+                <td>
+                  The import graph: type guards without classes, one export per vector operation,
+                  matrix math by operand schema, the log generator made by the root, pure
+                  annotations.
+                </td>
+                <td><code>data</code>, <code>std</code>, <code>core/root</code></td>
+                <td class="num">−6,814 brotli on the resolve entry</td>
+              </tr>
+              <tr>
+                <td>Execution modes as two strings, after <code>tgpu.simulate</code> went.</td>
+                <td><code>execMode.ts</code>, resources</td>
+                <td class="num">−97 brotli on the resolve entry</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The same modules on both sides show what is there to take:</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Module in the whole-library bundle, unminified bytes</th>
+                <th class="num"><code>main</code></th>
+                <th class="num">Branch</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>data/dataIO</code></td>
+                <td class="num">20,247</td>
+                <td class="num">6,722</td>
+              </tr>
+              <tr>
+                <td><code>data/matrix</code></td>
+                <td class="num">13,071</td>
+                <td class="num">8,627</td>
+              </tr>
+              <tr>
+                <td><code>core/texture/texture</code></td>
+                <td class="num">15,161</td>
+                <td class="num">11,826</td>
+              </tr>
+              <tr>
+                <td><code>tgsl/consoleLog/serializers</code></td>
+                <td class="num">10,358</td>
+                <td class="num">5,047</td>
+              </tr>
+              <tr>
+                <td><code>data/compiledIO</code></td>
+                <td class="num">8,817</td>
+                <td class="num">4,564</td>
+              </tr>
+              <tr>
+                <td><code>shared/tseynit</code></td>
+                <td class="num">7,004</td>
+                <td class="num">0</td>
+              </tr>
+              <tr>
+                <td><code>errors</code></td>
+                <td class="num">6,137</td>
+                <td class="num">2,911</td>
+              </tr>
+              <tr>
+                <td><code>core/pipeline/webgpuLimitations</code></td>
+                <td class="num">4,254</td>
+                <td class="num">1,341</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="why">
+          Not measured on <code>main</code>. The branch's data layer has drifted (schemas carry the
+          node they print as), so each change has to be ported by hand, and the sum will overlap
+          with the message step, because part of what these tasks saved is message text. The buffer
+          IO rewrite is the largest and the riskiest: its task ran about 32,000 differential cases
+          against the old code, and interpreted <code>uint8x4</code> writes got about 8% slower.
+        </p>
+
+        <h3 id="before-plan">The first four steps of the plan</h3>
+        <p>
+          <a href="#plan">Steps 1 to 4</a> need no IR and were built on the string generator in the
+          second run: the acceptance tools, the linker in place of namespaces, the standard library
+          described as data, and one front end for user WGSL. The work since then adds to step 1.
+        </p>
+        <ul>
+          <li>
+            <strong>Measure a typical app, not only a resolve of one function.</strong> A whole
+            round was steered by the resolve entry, which imports no resource. It showed 6.8 kB
+            saved in code that an app imports again.
+          </li>
+          <li>
+            <strong>Record minified bytes, brotli and the token count.</strong> Two bundles with the
+            same brotli can differ by thousands of tokens of logic if one has longer strings.
+          </li>
+          <li>
+            <strong>Run the suite with <code>NODE_ENV=production</code> as a gate.</strong> Keep the
+            list of tests that assert an error or its wording as the baseline. A new failure has to
+            be a test that expects wording that moved, never a test that compares generated code.
+          </li>
+          <li>
+            <strong>Set the production flag in the tree-shake suite's tsdown column,</strong> and
+            add cases that import a shell together with <code>tgpu.resolve</code>. With an IR, a
+            shell alone grows by design and the pair shrinks.
+          </li>
+          <li>
+            <strong>Time builds in both orders.</strong> The paired timing tool favoured whichever
+            build was listed first by about 6%.
+          </li>
+          <li>
+            <strong>Capture a seeded corpus.</strong> 283 files of generated output with fixed seeds
+            made "byte-identical" a one-line check for every task that followed.
+          </li>
+        </ul>
+
+        <h3 id="before-text">Decisions about generated text</h3>
+        <p>
+          The port spent code and time on reproducing <code>main</code>'s exact text. With the
+          equivalence checker of step 1 in place, <code>main</code> can change its text first, and
+          the port has nothing to imitate.
+        </p>
+        <ul>
+          <li>
+            <strong>Four spellings.</strong> Struct names assigned late, the root's priority for
+            names, <code>main</code>'s spelling of local constants and casts, conservative
+            <code>var</code> promotion. They cost about 560 B brotli on the branch and were dropped
+            in the end. Deciding them on <code>main</code> saves writing them twice.
+          </li>
+          <li>
+            <strong>Entry names.</strong> Whether an entry function keeps its name when a helper or
+            a binding has the same one.
+          </li>
+          <li>
+            <strong>Automatic bind group numbers.</strong> Listed under
+            <a href="#open">Open items</a>. It needs a changelog line either way.
+          </li>
+          <li>
+            <strong>The 53 priced behaviours.</strong> Evaluation order, abstract numbers and
+            literal range checks, places and references, scope tracking in raw WGSL, minimal
+            parentheses, reserved identifiers from raw text. Each was asked for by a review and
+            <code>main</code> has none of them. They were 9.5 kB brotli of an app when priced.
+            Decide which are wanted before the port, with the price list in
+            <code>reports/cost-front.md</code> and <code>cost-back.md</code>, because each one that
+            is not wanted is code the port does not write.
+          </li>
+        </ul>
+
+        <h3 id="before-api">API questions that do not depend on the IR</h3>
+        <ul>
+          <li>
+            <strong>Esbuild and the <code>tgpu</code> object.</strong> On <code>main</code> a
+            resolve entry bundled with esbuild is 308 of the library's 340 kB, because unused
+            properties of the object stay. The second run put the cause at 22.7 kB brotli.
+          </li>
+          <li>
+            <strong>Features an app cannot leave out.</strong> Console logging, texture upload and
+            mipmaps, timing queries and automatic IO are in the branch's typical app although it
+            uses none of them. The same runtime modules are on <code>main</code>. Each needs an
+            opt-in to leave the bundle.
+          </li>
+        </ul>
+
+        <h3 id="before-after">What is left for the IR</h3>
+        <p>
+          With the two build steps <code>main</code>'s typical app is 58,327 brotli, and the runtime
+          ports would lower it further by an amount nobody has measured. The branch with the same
+          steps is 61,691. So the migration should be judged on what only the IR gives: generation
+          that a program pays for by feature, typing on nodes, resolve time, and other targets as
+          passes plus a printer. On bytes alone, <code>main</code> can get most of the way first.
+        </p>
+
         <h2 id="verdict">Verdict</h2>
+        <div class="note">
+          This is the verdict of the second run, as of 2026-12-17, against the string generator on
+          the branch. Its statements about bundle size are superseded by
+          <a href="#now">the section on the current state</a>.
+        </div>
         <div class="tiles six">
           <div class="tile">
             <div class="k">Baseline shaders unexplained</div>
@@ -2138,19 +3343,22 @@
             <strong>The JavaScript target has no textures, atomics or derivatives.</strong>
           </li>
           <li>
-            <strong>Two size fixes are described and not made.</strong> esbuild keeps root and
-            pipeline code in a resolve-only bundle because of <code>export * as default</code> (22.7
-            kB brotli). Error texts are not shortened in production builds.
+            <strong>One size fix is described and not made.</strong> esbuild keeps root and pipeline
+            code in a resolve-only bundle because of <code>export * as default</code> (22.7 kB
+            brotli). The other one exists since: error texts are short in production at 129 sites on
+            <code>ir-v2-small</code>, and a build pass on <code>ir-v2-small-prodmsg</code> empties
+            all of them.
           </li>
           <li>
             <strong>The GLSL lowering walks the module several times.</strong> Fusing three walks
             would save about 1.6 ms of a 5.3 ms flatten for 300 functions.
           </li>
           <li>
-            <strong>Three small defects found by the last fix task are not fixed.</strong>
-            <code>tgpu.simulate</code> evaluates the index of a compound assignment's target twice.
-            The GLSL lowerings of float <code>%=</code> and of <code>textureLoad</code> print an
-            operand twice, so an operand with a side effect would run twice.
+            <strong>Two small defects found by the last fix task are not fixed.</strong>
+            <code>tgpu.simulate</code> evaluated the index of a compound assignment's target twice,
+            and is gone on <code>main</code>. The GLSL lowerings of float <code>%=</code> and of
+            <code>textureLoad</code> print an operand twice, so an operand with a side effect would
+            run twice.
           </li>
           <li>
             <strong
@@ -2261,6 +3469,27 @@
           <li>
             <code>docs/ir-v2-notes/reports/</code>: the report of every task, as delivered. Each
             port and fix report has a section on where the brief or the design was wrong.
+          </li>
+        </ul>
+        <p>Since the second run:</p>
+        <ul>
+          <li>
+            <code>ir-v2</code> is the rebased scaffold plus one commit, on <code>main</code> at
+            70edd1efe. <code>ir-v2-history</code> has the same tree with the full history.
+          </li>
+          <li>
+            <code>ir-v2-small</code> has everything in the first section of this page.
+            <code>ir-v2-small-prodmsg</code> adds the message pass, two commits.
+          </li>
+          <li>
+            <code>inlineDev.ts</code> and <code>devOnlyMessages.ts</code> in
+            <code>packages/typegpu</code> are the two build steps.
+          </li>
+          <li>
+            <code>docs/ir-v2-notes/reports/</code>: <code>rebase-main.md</code>,
+            <code>small-*.md</code>, <code>cost-front.md</code> and <code>cost-back.md</code> with
+            one patch per row in <code>cost-patches/</code>, <code>lean-*.md</code>,
+            <code>below-*.md</code>, and <code>below-treeshake.md</code> for the suite.
           </li>
         </ul>
         <p>

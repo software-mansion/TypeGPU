@@ -991,3 +991,18 @@ The heavier task looked for the next large item in the walk and found none. Its 
 5. **The WGSL reader in apps that never pass WGSL text.** About 6.2 kB minified and 2.2 kB brotli, and it needs an API that separates the two kinds of function.
 6. **Features an app cannot opt out of**: console logging, texture upload and mipmaps, timing queries, automatic IO. Each needs an opt-in to leave the bundle.
 7. **Still open from before**: `({ length })` and `({ $ })` destructuring is accepted, `TEST` is gone from `shared/env.ts`, `main` has 13 newer commits that are not merged, and one pushed commit message contains a local scratch path.
+
+## The same build steps on `main`
+
+The user asked for the report page to be updated, with what can be done before a migration to the IR. Writing that list, I measured the one thing I had assumed: what `inlineDev` does to `main`. I had only measured the message pass there.
+
+| `main` `70edd1efe`, minified / brotli | App, Rolldown | App, esbuild | Resolve, Rolldown | All exports, Rolldown |
+| --- | ---: | ---: | ---: | ---: |
+| As it is | 277,201 / 66,688 | 316,184 / 75,459 | 176,221 / 43,333 | 335,887 / 77,502 |
+| `inlineDev` | 275,534 / 66,251 | 313,909 / 74,673 | 176,221 / 43,333 | 334,220 / 77,188 |
+| Message pass | 247,872 / 58,958 | 283,285 / 67,122 | 154,541 / 37,490 | 297,800 / 68,144 |
+| Both | 246,027 / 58,327 | 280,505 / 66,090 | 154,363 / 37,459 | 295,957 / 67,662 |
+
+The step touches 18 modules on `main` and helps Rolldown there too, which it does not on the branch. So the 405 B of the previous section are against `main` as it is. With the step on both sides the app is a tie, 66,283 here and 66,251 on `main`. The resolve entry stays 486 B under. With both steps on both sides `main` is 3.4 kB brotli smaller for the app and 2.0 kB for the resolve entry.
+
+I should have run every build step on both sides the day I added it. The page now has the matrix at equal treatment, and a section on what `main` can take without an IR: the two build steps (measured), the runtime and data layer changes and the import graph work (measured on the branch only), the first four steps of the plan with the measuring tools this round added, and the decisions about generated text that the port otherwise has to imitate.
