@@ -401,9 +401,7 @@ describe('useConfigureContext', () => {
       expect(alphaModesAtNotify).toEqual(['opaque', 'premultiplied']);
     });
 
-    it('reconfigures with the new root, then notifies, when the root changes', async ({
-      root,
-    }) => {
+    it('reconfigures with the new root, then notifies, when the root changes', async ({ root }) => {
       const otherRoot = await tgpu.init();
       const onResize = vi.fn();
       const { rerender } = render(
