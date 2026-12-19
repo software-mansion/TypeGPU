@@ -361,6 +361,8 @@ texture.write(imageBitmap, { fit: 'stretch' });
 texture.generateMipmaps(); // Generate all mip levels automatically
 ```
 
+`generateMipmaps(baseMipLevel, mipLevels, encoder)` takes an optional [command encoder](/TypeGPU/apis/pipelines/#command-encoders-and-passes) as the last argument, and records the downsampling passes into it instead of submitting them on its own.
+
 :::note
 The `generateMipmaps()` method requires both `'sampled'` and `'render'` usage flags, as TypeGPU runs a downsampling pipeline behind the scenes to generate the mip levels.
 :::
@@ -381,6 +383,8 @@ targetTexture.copyFrom(sourceTexture, {
   size: [32, 32],
 });
 ```
+
+`.copyFrom(...)` also accepts an optional command encoder as the last argument, after the copy options if there are any, and records the copy into it instead of submitting it on its own.
 
 To wipe a texture clean, use `texture.clear()`, which fills every mip level with zeros, or pass a mip level to clear only that level. You can also pass an rgba color to fill the texture with instead (this requires the `'render'` usage flag):
 

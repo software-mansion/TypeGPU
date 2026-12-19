@@ -740,7 +740,7 @@ Guarded compute pipelines (`createGuardedComputePipeline`) cannot record into pa
 
 Whenever something is not covered by the typed API, the underlying WebGPU resources remain accessible:
 
-- `root.unwrap(encoder)` and `root.unwrap(pass)` return the raw `GPUCommandEncoder`, `GPURenderPassEncoder` or `GPUComputePassEncoder`, which can be used e.g. for texture copies. Commands recorded this way are invisible to TypeGPU, so after unwrapping a pass, every draw applies its full state again.
+- `root.unwrap(encoder)` and `root.unwrap(pass)` return the raw `GPUCommandEncoder`, `GPURenderPassEncoder` or `GPUComputePassEncoder`, which can be used e.g. for buffer-to-texture copies. Commands recorded this way are invisible to TypeGPU, so after unwrapping a pass, every draw applies its full state again.
 - `encoder.finish()` returns the raw `GPUCommandBuffer` without submitting it, allowing manual batching via `device.queue.submit([...])`. TypeGPU never sees such a submission, so shader logs and performance callbacks are not processed for it.
 
 Raw `GPUCommandEncoder`s and pass encoders can also be passed to `pipeline.with(...)` directly, or wrapped with `root.createCommandEncoder(gpuEncoder)`, `root.createRenderPass(gpuPass)`, or `root.createComputePass(gpuPass)`.

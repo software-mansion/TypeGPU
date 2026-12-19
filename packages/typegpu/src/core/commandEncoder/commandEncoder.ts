@@ -45,7 +45,7 @@ export interface CommandEncoderInternals {
  * encoder.submit();
  * ```
  *
- * For anything not covered by the typed surface (e.g. texture copies), grab
+ * For anything not covered by the typed surface (e.g. buffer-to-texture copies), grab
  * the raw encoder via `root.unwrap(encoder)`.
  */
 export interface TgpuCommandEncoder extends TgpuNamable {
