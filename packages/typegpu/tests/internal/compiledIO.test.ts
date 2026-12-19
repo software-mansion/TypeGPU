@@ -1308,7 +1308,7 @@ describe('createCompileInstructions', () => {
 
 describe('compiled writer without DataView.setFloat16 (Hermes, Node 22)', () => {
   const proto = DataView.prototype as { setFloat16?: unknown };
-  const nativeSetFloat16 = proto.setFloat16;
+  const nativeSetFloat16 = Object.getOwnPropertyDescriptor(proto, 'setFloat16');
 
   beforeEach(() => {
     delete proto.setFloat16;
@@ -1316,7 +1316,7 @@ describe('compiled writer without DataView.setFloat16 (Hermes, Node 22)', () => 
 
   afterEach(() => {
     if (nativeSetFloat16 !== undefined) {
-      proto.setFloat16 = nativeSetFloat16;
+      Object.defineProperty(proto, 'setFloat16', nativeSetFloat16);
     }
   });
 
