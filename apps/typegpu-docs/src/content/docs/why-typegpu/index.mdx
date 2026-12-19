@@ -79,6 +79,7 @@ cases in mind (Visualization, AI inference, etc.).
 <summary>🙋 Which browsers/platforms support TypeGPU?</summary>
 
 TypeGPU can be used on any browser that supports WebGPU. The current coverage can be [checked here](https://caniuse.com/webgpu).
+For render pipelines, there is also an [experimental WebGL 2 fallback](/TypeGPU/ecosystem/typegpu-gl/).
 Additionally, thanks to [react-native-webgpu](https://github.com/wcandillon/react-native-webgpu), TypeGPU also works in React Native!
 
 </details>
@@ -89,5 +90,75 @@ Additionally, thanks to [react-native-webgpu](https://github.com/wcandillon/reac
 
 Yes! Thanks to [react-native-webgpu](https://github.com/wcandillon/react-native-webgpu), TypeGPU also works in React Native.
 [Read more about how to use it in your mobile app.](/TypeGPU/integration/react-native/)
+
+</details>
+
+<details>
+<summary>🙋 Is there a WebGL fallback?</summary>
+
+Partially. The [@typegpu/gl](/TypeGPU/ecosystem/typegpu-gl/) package provides an experimental WebGL 2 backend.
+Replace `tgpu.init()` with `initWithGLFallback()` and TypeGPU will try WebGPU first, falling back to WebGL 2 if WebGPU is unavailable.
+
+The WebGL 2 backend covers a subset of the API: vertex and fragment render pipelines, constants, helper functions, uniforms and a focused subset of 2D textures.
+Compute shaders, storage buffers, bind groups and other WebGPU-only features are not supported, so apps that rely on them still need WebGPU.
+`@typegpu/gl` can also generate GLSL from TypeGPU functions, if you want to use them in an existing WebGL renderer.
+
+</details>
+
+<details>
+<summary>🙋 Do I need unplugin-typegpu?</summary>
+
+Only if you write shaders in JavaScript/TypeScript. [unplugin-typegpu](/TypeGPU/tooling/unplugin-typegpu/) is a build plugin that
+finds functions marked with `'use gpu'` and turns them into a compact AST, which TypeGPU translates into WGSL at runtime.
+Without it, TypeGPU throws a "missing metadata" error when it tries to generate a shader from a `'use gpu'` function.
+
+If you implement your functions in WGSL instead, you can skip it. Buffers, data schemas, bind groups, pipelines and
+[WGSL-implemented functions](/TypeGPU/apis/functions/#implementing-functions-in-wgsl) all work without the plugin.
+You will lose automatic naming of resources though, so use `.$name('...')` to keep the generated code and error messages readable.
+
+The plugin supports Vite, Babel (including React Native/Metro), webpack, Rollup, esbuild and more, as well as Node.js, Deno and Bun.
+
+</details>
+
+<details>
+<summary>🙋 Do I need tsover?</summary>
+
+No, [tsover](https://tsover.swmansion.com/docs) is optional. It is a fork of TypeScript that adds operator overloading
+to the type checker, letting you write `a * 2 + b` on vectors and matrices inside `'use gpu'` functions, with the result type inferred.
+
+Without tsover, TypeScript reports a type error on such expressions. You can still use operators on plain numbers,
+and do vector and matrix math with functions from `std` (`std.add(a, b)`, `std.mul(a, 2)`, ...) or methods on the values (`a.mul(2).add(b)`).
+
+tsover only affects type checking. The operators themselves are handled by [unplugin-typegpu](/TypeGPU/tooling/unplugin-typegpu/),
+so if you write plain JavaScript, operator overloading inside `'use gpu'` functions works without tsover.
+
+</details>
+
+<details>
+<summary>🙋 Is TypeGPU stable? The version starts with 0.</summary>
+
+TypeGPU is used in production, for example by [Shaders](https://shaders.com/), whose rendering engine is built on it.
+The version starting with 0 means the API is still evolving before 1.0, so new minor releases (like 0.11 → 0.12) can contain breaking changes.
+
+To make upgrades predictable:
+- APIs are usually deprecated before being removed, so you get a warning in your editor ahead of time.
+- Each minor release with breaking changes comes with a migration guide, such as [Migrating to 0.12](/TypeGPU/migrations/0-12/).
+- Experimental APIs live behind the `['~unstable']` namespace or an `unstable_` prefix, and are more likely to change.
+
+A version range like `^0.12.0` only picks up patch releases of 0.12, so you can choose when to upgrade to the next minor version.
+
+</details>
+
+<details>
+<summary>🙋 Can I adopt TypeGPU gradually in an existing project?</summary>
+
+Yes. TypeGPU is designed to be adopted one piece at a time, so your app keeps working at every step.
+
+- **WebGPU apps**: create a root from your existing device with `tgpu.initFromDevice({ device })`, then start with a single buffer
+  or bind group layout. Use `root.unwrap(...)` to get the raw WebGPU object back wherever the rest of your code expects one.
+  See the [WebGPU Interoperability guide](/TypeGPU/integration/webgpu-interoperability/#incremental-adoption-recipes) for step-by-step recipes.
+- **Existing WGSL shaders**: you can keep them, and use `tgpu.resolve` to inject typed resources into them. WGSL and JavaScript/TypeScript
+  functions can call each other, so you can rewrite shaders one function at a time.
+- **Three.js apps**: [@typegpu/three](/TypeGPU/ecosystem/typegpu-three/) lets you write individual TSL nodes as TypeGPU functions.
 
 </details>
