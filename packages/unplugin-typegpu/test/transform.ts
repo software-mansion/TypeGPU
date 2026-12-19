@@ -3,7 +3,7 @@ import virtual from '@rollup/plugin-virtual';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type Plugin, rollup } from 'rollup';
-import { type Configuration, webpack } from 'webpack';
+import { type Configuration, type Stats, webpack } from 'webpack';
 import babelPlugin from '../src/babel.ts';
 import type { Options } from '../src/core/common.ts';
 import rollupPlugin from '../src/rollup.ts';
@@ -71,7 +71,7 @@ export async function webpackTransform(
     const input = join(dir, 'input.js');
     await writeFile(input, code);
 
-    await new Promise<void>((resolve, reject) => {
+    const stats = await new Promise<Stats>((resolve, reject) => {
       webpack(
         {
           entry: input,
@@ -85,17 +85,20 @@ export async function webpackTransform(
           ],
         },
         (err, stats) => {
-          if (err || stats?.hasErrors()) {
+          if (err || stats === undefined || stats.hasErrors()) {
             console.error(stats?.toString());
             reject(err || new Error('Webpack bundling failed'));
           } else {
-            resolve();
+            resolve(stats);
           }
         },
       );
     });
 
-    return await readFile(join(dir, 'dist', 'output.js'), 'utf-8');
+    return {
+      code: await readFile(join(dir, 'dist', 'output.js'), 'utf-8'),
+      warnings: stats.compilation.warnings.map((warning) => warning.message),
+    };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
