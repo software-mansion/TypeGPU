@@ -40,6 +40,23 @@ export default defineConfig({
       },
     },
     {
+      files: ['packages/typegpu/src/**'],
+      rules: {
+        'eslint/no-restricted-imports': [
+          'error',
+          {
+            patterns: [
+              {
+                group: ['**/env.ts', '**/env.dev.ts', '**/env.prod.ts'],
+                message:
+                  "Import from '#env' instead, so that bundlers can pick the build for the `development`/`production` condition.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
       files: ['**/packages/eslint-plugin/**/*.ts'],
       rules: {
         ...(eslintPlugin.configs.recommended.rules as Record<string, 'error' | 'warn' | 'off'>),

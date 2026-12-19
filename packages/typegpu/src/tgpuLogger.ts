@@ -1,4 +1,4 @@
-import { DEV } from './shared/env.ts';
+import { DEV } from '#env';
 
 const warningTypes = [
   'deprecated',
