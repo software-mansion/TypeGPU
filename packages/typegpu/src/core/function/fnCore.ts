@@ -180,6 +180,10 @@ export function createFnCore(
         params: ast.params,
         returnType,
         body: ast.body,
+        source:
+          pluginData.sourceMap?.size && pluginData.filename !== undefined
+            ? { map: pluginData.sourceMap, file: pluginData.filename }
+            : undefined,
         externalMap: mergeFunctionExternals(externals),
         entryInput,
       });

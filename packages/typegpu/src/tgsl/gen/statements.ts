@@ -354,7 +354,7 @@ function letLocal(
         DEV
           ? `
 -----
-- Try 'let ${id} = ${typeName(type)}(${rhs})' if you need to reassign '${id}' later
+- Try 'let ${id} = ${typeName(type)}(${rhs})' if you need to reassign '${id}' later.
 - Try 'const ${id} = ${rhs}' if you won't reassign '${id}' later.
 -----`
           : ''

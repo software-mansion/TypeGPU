@@ -20,9 +20,13 @@ let evalAllowedInEnv: boolean | undefined;
  * - `'auto'` (default) - checks lazily if eval is allowed in the environment, and uses it if so.
  * - `'disabled'` - never uses eval, falls back to the default writer. Useful in environments
  *   with a strict Content Security Policy, where even probing for eval reports a violation.
+ *
+ * @returns The previous preference, useful for restoring it later.
  */
-export function setGlobalJITPreference(preference: JITPreference): void {
+export function setGlobalJITPreference(preference: JITPreference): JITPreference {
+  const previous = jitPreference;
   jitPreference = preference;
+  return previous;
 }
 
 function isEvalAllowed(): boolean {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { tgpu, d, std } from 'typegpu';
+import { stripSourceMap, type Block } from 'tinyest';
 
 describe('max', () => {
   it('acts as identity when called with one argument', () => {
@@ -119,8 +120,13 @@ describe('max', () => {
     const meta = (globalThis as { __TYPEGPU_META__?: WeakMap<object, unknown> }).__TYPEGPU_META__;
     // oxlint-disable-next-line typescript/no-explicit-any -- the plugin's raw metadata
     const raw = meta?.get(template) as any;
-    const call = raw.ast.body[1][0][1];
-    expect(call).toStrictEqual([6, 'std.max', ['a', 'a', 'a']]);
+    // The tests' plugin records positions in the body, which the check below has no use for
+    const body = stripSourceMap(raw.ast.body)[0] as Block;
+    // oxlint-disable-next-line typescript/no-explicit-any -- a return statement of a call
+    const call = (body[1][0] as any)[1];
+    // Identifiers are nodes of their own when positions are recorded
+    const id = (name: string) => [9, name];
+    expect(call).toStrictEqual([6, id('std.max'), [id('a'), id('a'), id('a')]]);
 
     const wide = (a: number) => a;
     meta?.set(wide, {

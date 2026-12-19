@@ -16,7 +16,7 @@ const dist = resolve(import.meta.dirname, 'dist');
 
 export default defineConfig({
   plugins: [
-    typegpu({ forceTgpuAlias: 'tgpu', earlyPruning: false }),
+    typegpu({ forceTgpuAlias: 'tgpu', earlyPruning: false, unstable_sourceMaps: true }),
     // Tests and their helpers import private modules too. Share symbols and metadata
     // with the built package by resolving those imports to the same tsc output.
     testBuilt && {
@@ -35,7 +35,7 @@ export default defineConfig({
     alias: typegpuBuiltAliases(),
   },
   test: {
-    setupFiles: [validateModuleSetup],
+    setupFiles: [validateModuleSetup, 'tests/setupErrorSource.ts'],
     exclude: testBuilt
       ? [...configDefaults.exclude, 'tests/internal/**/*.{test,spec}.?(c|m)[jt]s?(x)']
       : configDefaults.exclude,

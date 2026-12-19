@@ -1,4 +1,4 @@
-import type { Block, FuncParameter } from 'tinyest';
+import type { Block, FuncParameter, SourceMap } from 'tinyest';
 import type { IndexFlag, TgpuBuffer, UniformFlag, VertexFlag } from './core/buffer/buffer.ts';
 import type { TgpuConst } from './core/constant/tgpuConstant.ts';
 import type { TgpuDeclare } from './core/declare/tgpuDeclare.ts';
@@ -103,6 +103,8 @@ export interface ResolveFunctionOptions {
   returnType: BaseData | undefined;
   body: Block;
   params: FuncParameter[];
+  /** Positions of the body's nodes in `file`, when the plugin recorded them */
+  source?: FnSource | undefined;
   externalMap: Record<string, unknown>;
   /**
    * For entry functions: positional args and optional data struct.
@@ -201,6 +203,10 @@ export type ResolvedNode =
   | wgsir.FnDecl
   | wgsir.RawDecl
   | wgsir.AliasDecl;
+
+type MapValue = SourceMap extends Map<unknown, infer V> ? V : never;
+export type ErrorSource = { file: string; location: MapValue };
+export type FnSource = { map: SourceMap; file: string };
 
 /**
  * Passed into each resolvable item. All items in a tree share a resolution ctx, but there can be

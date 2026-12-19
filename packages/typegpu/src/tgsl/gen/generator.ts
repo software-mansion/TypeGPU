@@ -4,7 +4,7 @@ import { NodeTypeCatalog as NODE } from 'tinyest';
 import * as ir from '../../wgsir/index.ts';
 import * as typing from '../../wgsir/typing.ts';
 import { stringifyNode } from '../../shared/diagnosticSource.ts';
-import { WgslTypeError } from '../../errors.ts';
+import { hasErrorSource, locateError, ResolutionError, WgslTypeError } from '../../errors.ts';
 import { DEV } from '../../shared/env.ts';
 import type { ResolutionCtx } from '../../types.ts';
 import type { Value } from './value.ts';
@@ -79,13 +79,36 @@ export class Generator {
   }
 
   expression(node: tinyest.Expression): Value {
-    // Check a fold or capture in its enclosing function, before a parent
-    // expression can consume the literal and erase a non-finite value.
-    const value = this.#expression(node);
-    if (!isBox(value) && value[0] === ir.literalKind && typeof value[2] === 'number') {
-      checkNumber(value[2], value[1]);
+    try {
+      // Check a fold or capture in its enclosing function, before a parent
+      // expression can consume the literal and erase a non-finite value.
+      const value = this.#expression(node);
+      if (!isBox(value) && value[0] === ir.literalKind && typeof value[2] === 'number') {
+        checkNumber(value[2], value[1]);
+      }
+      return value;
+    } catch (err) {
+      throw this.#locate(err, node);
     }
-    return value;
+  }
+
+  /**
+   * Records where `node` is in the user's file on an error raised while generating it. The walk
+   * holds the node, so nothing is tracked while generation succeeds. The innermost node that has
+   * a position wins: an error that left a called function without one gets the call's position.
+   */
+  #locate(err: unknown, node: tinyest.AnyNode): unknown {
+    const source = this.ctx.fn?.source;
+    if (source === undefined || typeof node !== 'object') return err;
+    const resolution = err instanceof ResolutionError;
+    if (resolution ? err.source !== undefined : hasErrorSource(err)) return err;
+    const at = source.map.get(node);
+    if (at === undefined) return err;
+    // The plugin counts columns from zero, editors from one
+    const where = { file: source.file, location: [at[0], at[1] + 1] as [number, number] };
+    if (resolution) return new ResolutionError(err.cause, err.trace, where);
+    locateError(err, where);
+    return err;
   }
 
   #expression(node: tinyest.Expression): Value {
@@ -294,6 +317,14 @@ export class Generator {
   }
 
   #statement(node: tinyest.Statement, out: ir.StmtNode[]): void {
+    try {
+      this.#statementImpl(node, out);
+    } catch (err) {
+      throw this.#locate(err, node);
+    }
+  }
+
+  #statementImpl(node: tinyest.Statement, out: ir.StmtNode[]): void {
     if (typeof node === 'string' || typeof node === 'boolean') {
       stmt.expressionStatement(this, node, out);
       return;

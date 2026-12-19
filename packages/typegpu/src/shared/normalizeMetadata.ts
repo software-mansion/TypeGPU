@@ -1,5 +1,11 @@
 import { DEV } from './env.ts';
-import { stripSourceMap, type Block, type FuncParameter, type SourceMappedNode } from 'tinyest';
+import {
+  stripSourceMap,
+  type Block,
+  type FuncParameter,
+  type SourceMap,
+  type SourceMappedNode,
+} from 'tinyest';
 import { safeStringify } from './stringify.ts';
 
 export interface RawMetadataV1 {
@@ -31,6 +37,8 @@ export interface Metadata {
   ast: { params: FuncParameter[]; body: Block };
   externals: () => Record<string, unknown>;
   filename?: string;
+  /** Positions of the body's nodes in `filename`. Empty unless the plugin recorded them. */
+  sourceMap?: SourceMap;
 }
 
 /**
@@ -58,9 +66,11 @@ export function normalizeMetadata(meta: RawMetadata): Metadata {
 
   if (meta.v === 2) {
     const externals = normalizeExternalsV2(meta.externals);
-    // All specializations read the same normalized body. Keep only the decoded tree.
-    const ast = { ...meta.ast, body: stripSourceMap(meta.ast.body)[0] as Block };
-    return { ...meta, ast, externals: () => externals };
+    // All specializations read the same normalized body, decoded once. The positions are
+    // keyed by its nodes, so an error can be located without any work during generation.
+    const [body, sourceMap] = stripSourceMap(meta.ast.body);
+    const ast = { ...meta.ast, body: body as Block };
+    return { ...meta, ast, externals: () => externals, sourceMap };
   }
 
   throw new Error(

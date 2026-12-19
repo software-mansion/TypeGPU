@@ -39,6 +39,7 @@ export function generateFunction(ctx: ResolutionCtx, options: ResolveFunctionOpt
   const declaredReturnType =
     options.returnType === undefined ? undefined : ctx.resolveType(options.returnType);
   const scope = new FnScope(declaredReturnType, options.externalMap);
+  scope.source = options.source;
 
   return ctx.withFnScope(scope, () => {
     const params: ir.ParamDecl[] = [];

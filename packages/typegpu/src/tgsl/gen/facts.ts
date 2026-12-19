@@ -3,6 +3,7 @@ import type { Origin } from '../../data/snippet.ts';
 import type * as tinyest from 'tinyest';
 import type { Generator } from './generator.ts';
 import type { Value } from './value.ts';
+import type { FnSource } from '../../types.ts';
 
 /**
  * Facts that a node can't carry (decision 3). They live on the binding of a declaration in the
@@ -43,6 +44,8 @@ export class FnScope {
 
   /** Whether the function is an entry point, whose parameters are its own to return */
   readonly isEntry: boolean;
+  /** Positions of the function's nodes in the user's file, when the plugin recorded them */
+  source: FnSource | undefined;
 
   constructor(
     returnType: ir.TypeNode | undefined,

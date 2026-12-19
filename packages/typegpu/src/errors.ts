@@ -3,10 +3,11 @@ import type { TgpuSlot } from './core/slot/slotTypes.ts';
 import type { TgpuVertexLayout } from './core/vertexLayout/vertexLayout.ts';
 import type { BaseData } from './data/wgslTypes.ts';
 import { getName, hasTinyestMetadata } from './shared/meta.ts';
-import { DEV } from './shared/env.ts';
+import { DEV, ERROR_SOURCE_PREFERENCE } from './shared/env.ts';
 import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
 import type * as tinyest from 'tinyest';
 import { stringifyNode } from './shared/diagnosticSource.ts';
+import type { ErrorSource } from './types.ts';
 
 const prefix = 'Invariant failed';
 
@@ -39,7 +40,50 @@ export function invariant(
   throw new Error(value);
 }
 
-function formatTrace(stage: 'Resolution' | 'Execution', trace: unknown[], cause: unknown): string {
+function sourceToMessage(source: ErrorSource | undefined): string {
+  if (!source) {
+    return '';
+  }
+
+  const filename = source.file.split(/[/\\]/).at(-1) as string;
+  const location = `${source.location[0]}:${source.location[1]}`;
+
+  switch (ERROR_SOURCE_PREFERENCE) {
+    case 'none':
+      return '';
+    case 'filename':
+      return `at ${filename}`;
+    case 'filepath':
+      return `at ${source.file}`;
+    case 'filename-and-location':
+      return `at ${filename}:${location}`;
+    case 'filepath-and-location':
+      return `at ${source.file}:${location}`;
+  }
+}
+
+/**
+ * Where in the user's code an error was raised. A side table, so any error can be located
+ * without changing how it is thrown. The first location recorded for an error is the innermost.
+ */
+const errorSources = new WeakMap<object, ErrorSource>();
+
+export function locateError(error: unknown, source: ErrorSource): void {
+  if (typeof error === 'object' && error !== null && !errorSources.has(error)) {
+    errorSources.set(error, source);
+  }
+}
+
+export function hasErrorSource(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && errorSources.has(error);
+}
+
+function formatTrace(
+  stage: 'Resolution' | 'Execution',
+  trace: unknown[],
+  cause: unknown,
+  source?: ErrorSource,
+): string {
   let entries = trace.map(
     (ancestor) =>
       `- ${stage === 'Resolution' && hasTinyestMetadata(ancestor) ? `fn*:${getName(ancestor)}` : ancestor}`,
@@ -48,7 +92,8 @@ function formatTrace(stage: 'Resolution' | 'Execution', trace: unknown[], cause:
   if (entries.length > 20) {
     entries = [...entries.slice(0, 11), '...', ...entries.slice(-10)];
   }
-  return `${stage} of the following tree failed:\n${entries.join('\n')}: ${cause && typeof cause === 'object' && 'message' in cause ? cause.message : cause}`;
+  const at = sourceToMessage(source);
+  return `${stage} of the following tree failed:\n${entries.join('\n')}${at ? ` (${at}):\n` : ': '}${cause && typeof cause === 'object' && 'message' in cause ? cause.message : cause}`;
 }
 
 /**
@@ -61,17 +106,25 @@ function formatTrace(stage: 'Resolution' | 'Execution', trace: unknown[], cause:
 export class ResolutionError extends Error {
   readonly cause: unknown;
   readonly trace: unknown[];
+  readonly source: ErrorSource | undefined;
 
-  constructor(cause: unknown, trace: unknown[]) {
-    super(formatTrace('Resolution', trace, cause));
+  constructor(
+    cause: unknown,
+    trace: unknown[],
+    source: ErrorSource | undefined = typeof cause === 'object' && cause !== null
+      ? errorSources.get(cause)
+      : undefined,
+  ) {
+    super(formatTrace('Resolution', trace, cause, source));
     this.cause = cause;
     this.trace = trace;
+    this.source = source;
   }
 
   appendToTrace(ancestor: unknown): ResolutionError {
     const newTrace = [ancestor, ...this.trace];
 
-    return new ResolutionError(this.cause, newTrace);
+    return new ResolutionError(this.cause, newTrace, this.source);
   }
 }
 
