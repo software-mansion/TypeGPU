@@ -29,6 +29,7 @@ type PackageManager = (typeof PACKAGE_MANAGERS)[number]['value'];
 
 type CommonOptions = {
   nonInteractive: boolean;
+  skipSkills?: boolean;
   packageManager?: Agent;
   addons: string[];
 };
