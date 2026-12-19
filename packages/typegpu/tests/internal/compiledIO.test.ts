@@ -806,7 +806,7 @@ describe('createCompileInstructions', () => {
       // Only generate source here, even on engines without float16 support.
       const original = Object.getOwnPropertyDescriptor(DataView.prototype, 'setFloat16');
       if (original) return;
-      class NativeFloat16View extends DataView {
+      class NativeFloat16View {
         setFloat16() {
           throw new Error('Only source generation is expected');
         }
