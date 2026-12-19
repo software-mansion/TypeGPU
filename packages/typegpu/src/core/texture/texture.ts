@@ -169,6 +169,22 @@ export type PropsForSchema<T extends WgslTexture | WgslStorageTexture> = T exten
       } & OptionalDimension<T['dimension']>
     : never;
 
+function aspectFormat(
+  format: GPUTextureFormat,
+  aspect: GPUTextureAspect | undefined,
+): GPUTextureFormat {
+  if (aspect === 'stencil-only' && format.includes('stencil8')) {
+    return 'stencil8';
+  }
+  if (aspect === 'depth-only' && format === 'depth24plus-stencil8') {
+    return 'depth24plus';
+  }
+  if (aspect === 'depth-only' && format === 'depth32float-stencil8') {
+    return 'depth32float';
+  }
+  return format;
+}
+
 function getDescriptorForProps<T extends TextureProps>(props: T): WgslTextureProps {
   return {
     dimension: (props.dimension ?? '2d') as Default<T['dimension'], '2d'>,
@@ -778,25 +794,26 @@ class TgpuFixedTextureViewImpl<T extends WgslTexture | WgslStorageTexture>
   constructor(soul: TgpuTextureViewSoul<T>) {
     this[$soul] = { ...soul };
     const { texture, schema, descriptor } = soul;
+    const format =
+      descriptor?.format ??
+      (isWgslStorageTexture(schema)
+        ? schema.format
+        : aspectFormat(texture.props.format, descriptor?.aspect));
 
     this[$internal] = {
       unwrap: () => {
         const soul = this[$soul];
         if (!soul.raw) {
-          const schema = soul.schema;
-          const format = isWgslStorageTexture(schema) ? schema.format : soul.texture.props.format;
-
           soul.raw = soul.texture[$internal].materialize().createView({
             ...soul.descriptor,
             label: getName(this) ?? '<unnamed>',
-            format: soul.descriptor?.format ?? format,
-            dimension: schema.dimension,
+            format,
+            dimension: soul.schema.dimension,
           });
         }
         return soul.raw;
       },
-      format:
-        descriptor?.format ?? (isWgslStorageTexture(schema) ? schema.format : texture.props.format),
+      format,
       aspect: descriptor?.aspect,
     };
   }
@@ -973,7 +990,7 @@ export class TgpuTextureRenderViewImpl implements TgpuTextureRenderView {
         }
         return soul.raw;
       },
-      format: descriptor?.format ?? texture.props.format,
+      format: descriptor?.format ?? aspectFormat(texture.props.format, descriptor?.aspect),
       aspect: descriptor?.aspect,
     };
   }
