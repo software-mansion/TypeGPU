@@ -4,10 +4,23 @@
 
 import { describe, expect } from 'vitest';
 import { it } from 'typegpu-testing-utility';
+import { d } from 'typegpu';
+import { getSharedValue } from '../../src/examples/common/getSharedValue.ts';
 import { runExampleTest, setupCommonMocks } from './utils/baseTest.ts';
 
 describe('gradient tiles example', () => {
   setupCommonMocks();
+
+  it('keeps the other axis when the two sliders change in turn', ({ root }) => {
+    const uniform = root.createUniform(d.vec2f);
+    const span = getSharedValue(uniform, d.vec2f(10));
+    const uploaded = new Float32Array(uniform.buffer.arrayBuffer, 0, 2);
+
+    expect([...uploaded]).toEqual([10, 10]);
+    span.value = d.vec2f(4, span.value.y);
+    span.value = d.vec2f(span.value.x, 7);
+    expect([...uploaded]).toEqual([4, 7]);
+  });
 
   it('should produce valid code', async ({ device }) => {
     const shaderCodes = await runExampleTest(
