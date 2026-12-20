@@ -289,6 +289,10 @@ const sidebar = stripFalsy([
     label: 'Migrations',
     items: stripFalsy([
       {
+        label: 'Migrating to 0.13',
+        slug: 'migrations/0-13',
+      },
+      {
         label: 'Migrating to 0.12',
         slug: 'migrations/0-12',
       },

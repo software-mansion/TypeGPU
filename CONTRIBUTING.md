@@ -18,11 +18,15 @@ adhere to the following workflow:
 2. Create a new feature branch from the `main` branch.
 3. **(tip)** Run the `pnpm dev` to start a local dev-server for the
    docs/examples/benchmarking app
-4. Stage your changes and commit them. We recommend following the
+4. If your PR introduces a breaking change, add a section to the next minor
+   version's draft [migration guide](apps/typegpu-docs/src/content/docs/migrations/)
+   in the same PR. Explain who needs to update their code and how. Include a
+   short before-and-after diff where useful.
+5. Stage your changes and commit them. We recommend following the
    [Conventional Commit Specification](https://www.conventionalcommits.org/en/v1.0.0/)
    for commit messages.
-5. Make sure all the tests pass when running `pnpm test`.
-6. Submit the PR for review.
+6. Make sure all the tests pass when running `pnpm test`.
+7. Submit the PR for review.
 
 After your pull request is submitted, we will review it at as soon as possible.
 We may suggest changes or request additional improvements, so please enable
@@ -32,6 +36,14 @@ on your PR.
 ## Release Checklist
 
 1. Create new branch, update version string in package.json, run `pnpm install`
+   - When bumping `typegpu` to a new `0.x` minor version, review that version's
+     migration guide, remove `draft: true` and add it at the top of the
+     Migrations sidebar in [astro.config.mjs](apps/typegpu-docs/astro.config.mjs).
+   - In the same minor version bump, create a draft for the **next** minor
+     version in [migrations](apps/typegpu-docs/src/content/docs/migrations/).
+     For example, when releasing `0.13.0`, create `0-14.mdx` with the title
+     `Migrating to 0.14` and `draft: true` in the frontmatter. Leave it out of
+     the sidebar so PRs can add migration notes before the release.
 2. Take the Continuous Release build and test the changes on StackBlitz
    (optional)
 3. Merge to main
