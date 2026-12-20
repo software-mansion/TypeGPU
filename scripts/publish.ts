@@ -56,7 +56,7 @@ async function main() {
     const env = {
       ...process.env,
       SKIP_TESTS: 'true',
-      ...(tag === 'latest' ? {} : { npm_config_tag: tag }),
+      ...(tag === 'latest' ? {} : { pnpm_config_tag: tag }),
     };
 
     // prepublishOnly is the only publish-time transform used by public packages.
