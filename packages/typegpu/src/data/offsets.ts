@@ -48,7 +48,8 @@ export function offsetsForProps<T extends WgslStruct | Unstruct>(
   }
 
   if (lastEntry) {
-    lastEntry.padding = sizeOf(struct) - measurer.size;
+    const padding = sizeOf(struct) - measurer.size;
+    lastEntry.padding = Number.isNaN(padding) ? undefined : padding;
   }
 
   cachedOffsets.set(struct, offsets);

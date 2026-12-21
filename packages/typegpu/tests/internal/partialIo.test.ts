@@ -111,6 +111,18 @@ describe('offsetsForProps', () => {
       x: { offset: 0, size: 4, padding: 0 },
     });
   });
+
+  it('should set padding to undefined for trailing runtime-sized property', () => {
+    const struct = d.struct({
+      a: d.u32,
+      b: d.align(16, d.arrayOf(d.u32, 0)),
+    });
+
+    expect(offsetsForProps(struct)).toStrictEqual({
+      a: { offset: 0, size: 4, padding: 12 },
+      b: { offset: 16, size: Number.NaN, padding: undefined },
+    });
+  });
 });
 
 describe('getPatchInstructions', () => {
@@ -322,5 +334,37 @@ describe('getPatchInstructions', () => {
       length: 4,
       expectedData: new Float32Array([5]),
     });
+  });
+
+  it('should throw when patching a runtime-sized schema without a targetBuffer', () => {
+    expect(() => getPatchInstructions(d.arrayOf(d.u32, 0), [1, 2, 3])).toThrow(
+      'Cannot patch a runtime-sized schema without a targetBuffer.',
+    );
+  });
+
+  it('should return empty instructions for an empty TypedArray patch', () => {
+    const instructions = getPatchInstructions(
+      d.arrayOf(d.u32, 0),
+      new Uint32Array(0),
+      new ArrayBuffer(16),
+    );
+    expect(instructions).toStrictEqual([]);
+  });
+
+  it('should return empty instructions for a trailing runtime-sized array with no remaining capacity', () => {
+    const struct = d.struct({
+      header: d.u32,
+      items: d.align(16, d.arrayOf(d.u32, 0)),
+    });
+
+    expect(
+      getPatchInstructions(struct, { items: new Uint32Array([1, 2]) }, new ArrayBuffer(4)),
+    ).toStrictEqual([]);
+
+    expect(
+      getPatchInstructions(struct, { items: new Uint32Array([1, 2]) }, new ArrayBuffer(16)),
+    ).toStrictEqual([]);
+
+    expect(getPatchInstructions(struct, { items: [1, 2] }, new ArrayBuffer(16))).toStrictEqual([]);
   });
 });
