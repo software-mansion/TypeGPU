@@ -697,6 +697,12 @@ export class WgslGenerator implements ShaderGenerator {
       const knownLhs = asComptime(lhsExpr);
       const castToBool = wgsl.isBool(this.ctx.expectedType);
 
+      if (op === '??' && !knownLhs) {
+        throw new WgslTypeError(
+          `'${stringifyNode(expression)}' always evaluates to '${stringifyNode(lhs)}', because a runtime value is never null or undefined. Use '${stringifyNode(lhs)}' directly.`,
+        );
+      }
+
       if (!logicalOpReachesRhs(op, knownLhs)) {
         // The whole expression evaluates to the lhs
         if (!knownLhs) {

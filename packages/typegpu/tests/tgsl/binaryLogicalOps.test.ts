@@ -796,7 +796,7 @@ describe('binaryLogicalOps', () => {
       `);
     });
 
-    it('keeps a runtime lhs, which is never nullish', () => {
+    it('throws for a runtime lhs, which is never nullish', () => {
       const fn = tgpu.fn(
         [d.bool],
         d.bool,
@@ -804,10 +804,10 @@ describe('binaryLogicalOps', () => {
         return a ?? true;
       });
 
-      expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
-        "fn fn_1(a: bool) -> bool {
-          return a;
-        }"
+      expect(() => tgpu.resolve([fn])).toThrowErrorMatchingInlineSnapshot(`
+        [Error: Resolution of the following tree failed:
+        - <root>
+        - fn:fn: 'a ?? true' always evaluates to 'a', because a runtime value is never null or undefined. Use 'a' directly.]
       `);
     });
   });
