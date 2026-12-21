@@ -697,17 +697,11 @@ export class WgslGenerator implements ShaderGenerator {
       const knownLhs = asComptime(lhsExpr);
       const castToBool = wgsl.isBool(this.ctx.expectedType);
 
-      if (op === '??' && !knownLhs) {
-        throw new WgslTypeError(
-          `'${stringifyNode(expression)}' always evaluates to '${stringifyNode(lhs)}', because a runtime value is never null or undefined. Use '${stringifyNode(lhs)}' directly.`,
-        );
-      }
+      const reachesRhs = logicalOpReachesRhs(expression, knownLhs);
 
-      if (!logicalOpReachesRhs(op, knownLhs)) {
+      // Only a comptime-known lhs can skip the rhs
+      if (knownLhs && !reachesRhs) {
         // The whole expression evaluates to the lhs
-        if (!knownLhs) {
-          return lhsExpr;
-        }
         return castToBool
           ? snip(Boolean(knownLhs.value), bool, 'constant', false)
           : coerceToSnippet(knownLhs.value);
@@ -2419,18 +2413,27 @@ function throwIfImmutable(origin: Origin, expr: tinyest.AnyNode, knownAtComptime
 
 /**
  * Whether `lhs <op> rhs` can evaluate `rhs`. When it can't, the whole expression evaluates to `lhs`.
+ * Throws if `op` can't be used with a runtime `lhs`, so a runtime `lhs` always reaches `rhs`.
  *
  * @param knownLhs The comptime-known `lhs`, or `undefined` if it's only known at runtime.
  */
-function logicalOpReachesRhs(op: tinyest.LogicalOperator, knownLhs: Snippet | undefined): boolean {
+function logicalOpReachesRhs(
+  expression: tinyest.LogicalExpression,
+  knownLhs: Snippet | undefined,
+): boolean {
+  const [_, lhs, op] = expression;
   switch (op) {
     case '&&':
       return !knownLhs || !!knownLhs.value;
     case '||':
       return !knownLhs || !knownLhs.value;
     case '??':
-      // A runtime value is never null or undefined
-      return !!knownLhs && (knownLhs.value === null || knownLhs.value === undefined);
+      if (!knownLhs) {
+        throw new WgslTypeError(
+          `'${stringifyNode(expression)}' always evaluates to '${stringifyNode(lhs)}', because a runtime value is never null or undefined. Use '${stringifyNode(lhs)}' directly.`,
+        );
+      }
+      return knownLhs.value === null || knownLhs.value === undefined;
     default:
       return assertExhaustive(op);
   }

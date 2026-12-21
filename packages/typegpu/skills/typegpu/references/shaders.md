@@ -59,7 +59,8 @@ const getGradient = tgpu.fn([d.f32], d.vec3f)`(t) {
 | Object/array spreading (`{...obj}`) | Build the result manually |
 | Inline functions / arrow fns, object methods | Define outside and capture; GPU methods on objects are properties (`fn: (x) => { 'use gpu'; ... }`) |
 | `==`, `!=` | `===`, `!==` |
-| `??`, `??=`, `&&=`, `\|\|=`, `**=`, `in`, `instanceof`, `typeof x === '...'` | `if`/`std.select`; `x = x ** n`; `.kind` or `std.typeOf` for type checks |
+| `??=`, `&&=`, `\|\|=`, `**=`, `in`, `instanceof`, `typeof x === '...'` | `if`/`std.select`; `x = x ** n`; `.kind` or `std.typeOf` for type checks |
+| `??` on a runtime value | Use the value directly: it's never `null` or `undefined` at runtime. `??` works when the left side is known at comptime |
 | `<`, `>`, `!` on vectors | `std.lt`, `std.gt`, ..., `std.not` (componentwise, references/std.md) |
 | Web APIs, `Math.round`, `Math.random`, `Array.from` | `std` functions; `Math` constants and the `Math` functions listed in references/std.md work |
 | `async`/`await`, generators, `try`/`catch`, `throw` | Not supported |
