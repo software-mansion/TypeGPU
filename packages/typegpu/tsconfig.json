@@ -6,7 +6,7 @@
     "emitDeclarationOnly": false,
     "checkJs": true,
     "resolveJsonModule": true,
-    "types": ["@webgpu/types", "@vitest/browser/matchers", "node", "bun"]
+    "types": ["@webgpu/types", "node", "bun"]
   },
   "include": ["src/**/*", "tests/**/*", "*.mjs", "*.ts", "*.mts"],
   "exclude": ["node_modules", "dist"]

@@ -6,7 +6,7 @@
     "noEmit": true,
     "emitDeclarationOnly": false,
     "lib": ["ES2024", "DOM", "esnext.disposable"],
-    "types": ["@webgpu/types", "@vitest/browser/matchers", "bun"]
+    "types": ["@webgpu/types", "bun"]
   },
   "include": ["src/**/*", "tests/**/*", "*.ts", "*.mts"],
   "exclude": ["node_modules", "dist"]

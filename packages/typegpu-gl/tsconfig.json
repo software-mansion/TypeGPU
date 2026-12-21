@@ -4,7 +4,7 @@
     "declaration": false,
     "noEmit": true,
     "emitDeclarationOnly": false,
-    "types": ["@webgpu/types", "@vitest/browser/matchers", "node"]
+    "types": ["@webgpu/types", "node"]
   },
   "include": ["src/**/*", "tests/**/*", "*.ts", "*.mts"],
   "exclude": ["node_modules", "dist"]
