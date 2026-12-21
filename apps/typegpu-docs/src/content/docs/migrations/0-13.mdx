@@ -1,0 +1,182 @@
+---
+title: Migrating to 0.13
+description: Changes required when upgrading to TypeGPU 0.13.
+---
+
+## Replace `buffer.writePartial` with `buffer.patch`
+
+We deprecated `buffer.writePartial` in favor of `buffer.patch` back in 0.11. With 0.13, we've removed it altogether.
+
+If your update doesn't involve any arrays, simply rename the method and you're good to go.
+Arrays are a little different. To update the third element, for example, use its index (`2`) as the key.
+
+```diff lang=ts
+const buffer = root.createBuffer(d.arrayOf(d.vec3f, 5)).$usage('storage');
+
+-buffer.writePartial([{ idx: 2, value: d.vec3f(1, 2, 3) }]);
++buffer.patch({ 2: d.vec3f(1, 2, 3) });
+```
+
+The same goes for arrays nested inside structs. If you're using `d.InferPartial` to type the update, switch to `d.InferPatch` as well.
+
+```diff lang=ts
+import { d } from 'typegpu';
+
+const Boids = d.struct({
+  count: d.u32,
+  positions: d.arrayOf(d.vec2f, 100),
+});
+const buffer = root.createBuffer(Boids).$usage('storage');
+
+-const update: d.InferPartial<typeof Boids> = { positions: [{ idx: 0, value: d.vec2f(1, 2) }] };
+-buffer.writePartial(update);
++const update: d.InferPatch<typeof Boids> = { positions: { 0: d.vec2f(1, 2) } };
++buffer.patch(update);
+```
+
+This applies to both buffers and buffer bindings (the ones you get from `createUniform`, `createReadonly`, `createMutable` or `buffer.as`).
+
+## Omit parameter and return types in WGSL functions
+
+If you're implementing a `tgpu.fn` in WGSL, you can leave the types out of the function header. You've already told TypeGPU what they are in the shell.
+
+We used to look at the header to figure out which struct each name referred to. This only worked in the simplest of cases, so we've removed that bit of inference.
+If you refer to a struct by name in the body, pass it to `.$uses()`.
+
+```diff lang=ts
+const Point = d.struct({ xy: d.vec2f });
+const Vertex = d.struct({ xyz: d.vec3f });
+
+-const lift = tgpu.fn([Point], Vertex)`(p: Point) -> Vertex {
++const lift = tgpu.fn([Point], Vertex)`(p) {
+  return Vertex(vec3f(p.xy, 0));
+-}`;
++}`.$uses({ Vertex });
+```
+
+Notice that we only pass `Vertex` to `.$uses()`. We need it to construct the return value. The name `Point` doesn't appear anywhere in the WGSL anymore.
+
+:::caution
+Don't rely on `.$name()` here. Even if you call `Vertex.$name('Vertex')`, TypeGPU might have to rename it if another struct already goes by that name.
+:::
+
+## A single `std.bitcast`
+
+We've removed the three bitcast helpers we deprecated in 0.12. You can replace all three with `std.bitcast(from, to)`.
+For example, `std.bitcast(d.f32, d.u32)` gives you a function that reinterprets the bits of an `f32` as a `u32`.
+
+```diff lang=ts
+-const bits = std.bitcastF32toU32(value);
+-const signed = std.bitcastU32toI32(bits);
+-const restored = std.bitcastU32toF32(bits);
++const bits = std.bitcast(d.f32, d.u32)(value);
++const signed = std.bitcast(d.u32, d.i32)(bits);
++const restored = std.bitcast(d.u32, d.f32)(bits);
+
+-const coords = std.bitcastU32toF32(packedCoords);
++const coords = std.bitcast(d.vec2u, d.vec2f)(packedCoords);
+```
+
+If you were passing vectors to any of the old helpers, make sure to pass the vector schemas to `std.bitcast`, as in the last line above.
+
+## Dropping the `['~unstable']` prefix
+
+Quite a few of our APIs have been stable for a while now, but you could still access them through `['~unstable']`.
+We've removed the old aliases in 0.13. For the following methods, just drop the prefix.
+
+- On `tgpu`, call `fn`, `vertexFn`, `fragmentFn`, `computeFn`, `vertexLayout`, `const`, `comptime`, `privateVar`, `workgroupVar`, `slot`, `accessor` and `mutableAccessor` directly.
+- On `root`, call `createTexture`, `createSampler`, `createComparisonSampler`, `createGuardedComputePipeline`, `with` and `pipe` directly.
+
+The one exception is `tgpu['~unstable'].derived`, which we renamed to `tgpu.lazy`.
+
+```diff lang=ts
+-const scale = tgpu['~unstable'].slot(1);
+-const doubleScale = tgpu['~unstable'].derived(() => scale.$ * 2);
++const scale = tgpu.slot(1);
++const doubleScale = tgpu.lazy(() => scale.$ * 2);
+```
+
+## Renamed types and `isBufferShorthand`
+
+If you're still importing `isBufferShorthand`, switch to `isBufferBinding`. We renamed it when we unified buffer bindings in 0.12.
+
+We've also removed a few deprecated type aliases. You can import all of their replacements from `'typegpu'`.
+
+| Removed | Replacement |
+| --- | --- |
+| `TgpuBufferUniform` | `TgpuUniform` |
+| `TgpuBufferReadonly` | `TgpuReadonly` |
+| `TgpuBufferMutable` | `TgpuMutable` |
+| `Uniform` | `UniformFlag` |
+| `Storage` | `StorageFlag` |
+| `Vertex` | `VertexFlag` |
+| `AutoVertexIn` | `TgpuVertexFn.AutoIn` |
+| `AutoVertexOut` | `TgpuVertexFn.AutoOut` |
+| `AutoFragmentIn` | `TgpuFragmentFn.AutoIn` |
+| `AutoFragmentOut` | `TgpuFragmentFn.AutoOut` |
+| `TgpuRenderPipelineDescriptor` | `TgpuRenderPipeline.Descriptor` |
+| `d.AnyWgslStruct` | `d.WgslStruct` |
+
+## Packing `d.unorm10_10_10_2` vertex data
+
+We had the component order backwards. We now pack `x` into the lowest 10 bits and `w` into the highest 2 bits, as WebGPU expects. We also clamp each component to `[0, 1]` before packing it.
+
+If you've been correcting the bit order yourself, you can remove that code. If you saved the bytes TypeGPU generated, you'll need to regenerate them from the original values.
+
+## Writing a `VideoFrame` to a texture
+
+A 320×240 video frame can have a `codedHeight` of 258 due to padding. We used to take that padding into account, so writing the frame to a 320×240 texture would throw.
+
+`texture.write(frame)` now uses `frame.displayWidth` and `frame.displayHeight`. If you're creating a texture to fit the frame, use those dimensions as well. If you want to resize the frame, pass in `{ fit: 'stretch' }`.
+
+## Replace `tgpu['~unstable'].simulate` in tests
+
+We've removed `tgpu['~unstable'].simulate`. If the `'use gpu'` function you're testing can run on the CPU, you can just call it. You can also branch on `std.isBeingTranspiled()` if you need a separate CPU implementation.
+
+If your function accesses GPU variables or buffer bindings through `.$`, run a draw or dispatch and read the results back. This way you also get to test things `simulate` never handled, like multiple threads running your code.
+
+## If you're upgrading from an earlier 0.12 release
+
+These changes made it into 0.12.x. If you're already on 0.12.12, you can skip the rest of this guide.
+
+### Use the stable encoder methods
+
+We stabilized command encoders and render bundle encoders in 0.12.10. You can drop the `['~unstable']` prefix here as well. These two aliases are deprecated, but they still work in 0.13.
+
+```diff lang=ts
+-const encoder = root['~unstable'].createCommandEncoder();
+-const bundle = root['~unstable'].createRenderBundleEncoder(descriptor);
++const encoder = root.createCommandEncoder();
++const bundle = root.createRenderBundleEncoder(descriptor);
+```
+
+### Pass state takes precedence over pipeline state
+
+Let's say we have two bind groups, `groupA` and `groupB`, created from the same layout.
+We set `groupA` on the pass, draw once, then call `pipeline.with(groupB)` for the second draw. Which bind group do we end up using?
+
+Since 0.12.6, it's `groupA` for **both draws**. To use `groupB` for the second draw, set it on the pass as well.
+
+```diff lang=ts
+pass.setBindGroup(groupA);
+pipeline.with(pass).draw(3);
+-pipeline.with(groupB).with(pass).draw(3);
++pass.setBindGroup(groupB);
++pipeline.with(pass).draw(3);
+```
+
+In general, anything you set with `pass.set*` takes precedence over `pipeline.with*`, regardless of the order you call them in.
+It stays on the pass until you overwrite it, even if you switch pipelines. Anything you set on the pipeline only applies to draws or dispatches using that pipeline.
+
+### Stricter checks in `'use gpu'` functions
+
+We used to let a few expressions through that would end up generating invalid WGSL. TypeGPU now catches them when resolving your shader.
+
+- Remove standalone expressions that don't do anything, e.g. `x;`.
+- Assignments in WGSL are statements. If you're chaining them, split `a = b = 1;` into `b = 1;` and `a = b;`.
+- To negate an unsigned value, convert it to a signed integer or a float first, e.g. `-d.i32(index)`.
+
+### Out-of-bounds array patches
+
+If you tried to patch one element past the end of an array inside a struct, you could end up overwriting the next field.
+Both `patch` and `patchArrayBuffer` now throw if a key in a sparse array patch is invalid or out of bounds. If you're computing the indices yourself, make sure they're integers in the range `0` to `length - 1`.
