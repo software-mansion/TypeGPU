@@ -26,7 +26,7 @@ You can also choose a template and optional TypeGPU add-ons explicitly:
 npx typegpu@latest my-app --yes --template vite-react --addons @typegpu/sdf,@typegpu/noise
 ```
 
-Available templates: `vite-bare`, `vite-complex`, `vite-react`, `expo-bare`.
+Available templates: `vite-bare`, `vite-complex`, `vite-react`, `nextjs-bare`, `waku-bare`, `expo-bare`.
 
 ## Enhancing
 Run inside the root of an existing project:
@@ -59,7 +59,7 @@ To include optional add-ons while enhancing:
 npx typegpu@latest --enhance --yes --addons @typegpu/sdf,@typegpu/noise
 ```
 
-The TypeGPU agent skill is included automatically when using `--yes`.
+The TypeGPU agent skill is included automatically when using `--yes`, both for new projects and with `--enhance`. Pass `--skip-skills` to leave it out, for example in CI.
 
 If the CLI cannot detect a package manager, pass `--package-manager npm`, `pnpm`, `pnpm@6`, `yarn`, `yarn@berry`, or `bun`.
 

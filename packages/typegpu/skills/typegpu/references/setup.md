@@ -20,6 +20,7 @@ npx typegpu@latest --enhance --yes --addons @typegpu/noise
 - Both flows write a TypeGPU block into `AGENTS.md` (and `CLAUDE.md`, as `@AGENTS.md` or a copy of the block) pointing agents at `node_modules/typegpu/skills/typegpu/SKILL.md`, and install this skill with `skills add software-mansion/TypeGPU#v<version> -s typegpu` through the package manager. Interactive runs ask first.
 - `--enhance` supports Vite projects: it adds `@webgpu/types` to `tsconfig.app.json` or `tsconfig.json`, the plugin to the Vite config (creating `vite.config.ts` if missing), and `typegpu` plus add-ons. It does not set up `tsover` or the lint plugin; add them by hand (below).
 - Pass `--package-manager npm|pnpm|pnpm@6|yarn|yarn@berry|bun` when detection fails.
+- Pass `--skip-skills` to leave out the skill install, for example in CI. It does not affect the `AGENTS.md` block.
 
 To port existing WGSL files, `npx tgpu-gen path/to/shader.wgsl` generates matching TypeGPU definitions (<https://docs.swmansion.com/TypeGPU/tooling/tgpu-gen.md>).
 
