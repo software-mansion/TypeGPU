@@ -1,5 +1,11 @@
-import { describe, expect } from 'vitest';
-import { buildWriter, getCompiledWriter } from '../../src/data/compiledIO.ts';
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
+import {
+  buildWriter,
+  getCompiledWriter,
+  setGlobalJITPreference,
+} from '../../src/data/compiledIO.ts';
+import { writeToArrayBuffer } from '../../src/data/dataIO.ts';
+import { toHalfBits } from '../../src/data/numeric.ts';
 import { d } from 'typegpu';
 import { sizeOf } from 'typegpu/data';
 import { it } from 'typegpu-testing-utility';
@@ -795,32 +801,49 @@ describe('createCompileInstructions', () => {
     expect([...new Float32Array(arr)]).toStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
-  it('should compile a writer for a vec3h with 2-byte component offsets', () => {
-    const writer = buildWriter(d.vec3h, 'offset', 'value');
-
-    expect(writer).toMatchInlineSnapshot(`
-      "output.setFloat16((offset + 0), value[0], littleEndian);
-      output.setFloat16((offset + 2), value[1], littleEndian);
-      output.setFloat16((offset + 4), value[2], littleEndian);
-      "
-    `);
-  });
-
-  it('should compile a writer for an array of vec3h with 2-byte component offsets', () => {
-    const writer = buildWriter(d.arrayOf(d.vec3h, 2), 'offset', 'value');
-
-    expect(writer).toMatchInlineSnapshot(`
-      "if (ArrayBuffer.isView(value)) {
-        new Uint8Array(output.buffer).set(new Uint8Array(value.buffer, value.byteOffset, Math.min(value.byteLength, 16)), output.byteOffset + (offset));
-      } else {
-      for (let i = 0; i < 2; i++) {
-      output.setFloat16(((offset + i * 8) + 0), value[i][0], littleEndian);
-      output.setFloat16(((offset + i * 8) + 2), value[i][1], littleEndian);
-      output.setFloat16(((offset + i * 8) + 4), value[i][2], littleEndian);
+  describe('native float16 writer', () => {
+    beforeEach(() => {
+      // Only generate source here, even on engines without float16 support.
+      const original = Object.getOwnPropertyDescriptor(DataView.prototype, 'setFloat16');
+      if (original) return;
+      class NativeFloat16View {
+        setFloat16() {
+          throw new Error('Only source generation is expected');
+        }
       }
-      }
-      "
-    `);
+      vi.stubGlobal('DataView', NativeFloat16View);
+      return () => {
+        vi.unstubAllGlobals();
+      };
+    });
+
+    it('should compile a writer for a vec3h with 2-byte component offsets', () => {
+      const writer = buildWriter(d.vec3h, 'offset', 'value');
+
+      expect(writer).toMatchInlineSnapshot(`
+        "output.setFloat16((offset + 0), value[0], littleEndian);
+        output.setFloat16((offset + 2), value[1], littleEndian);
+        output.setFloat16((offset + 4), value[2], littleEndian);
+        "
+      `);
+    });
+
+    it('should compile a writer for an array of vec3h with 2-byte component offsets', () => {
+      const writer = buildWriter(d.arrayOf(d.vec3h, 2), 'offset', 'value');
+
+      expect(writer).toMatchInlineSnapshot(`
+        "if (ArrayBuffer.isView(value)) {
+          new Uint8Array(output.buffer).set(new Uint8Array(value.buffer, value.byteOffset, Math.min(value.byteLength, 16)), output.byteOffset + (offset));
+        } else {
+        for (let i = 0; i < 2; i++) {
+        output.setFloat16(((offset + i * 8) + 0), value[i][0], littleEndian);
+        output.setFloat16(((offset + i * 8) + 2), value[i][1], littleEndian);
+        output.setFloat16(((offset + i * 8) + 4), value[i][2], littleEndian);
+        }
+        }
+        "
+      `);
+    });
   });
 
   it('should compile for a disarray of unstructs', () => {
@@ -1282,5 +1305,52 @@ describe('createCompileInstructions', () => {
     const paddedOffset = scalarsOffset + 16;
     expect([...new Float32Array(arr, paddedOffset, 3)]).toStrictEqual([10, 20, 30]);
     expect([...new Float32Array(arr, paddedOffset + 16, 3)]).toStrictEqual([40, 50, 60]);
+  });
+});
+
+describe('compiled writer without DataView.setFloat16 (Hermes, Node 22)', () => {
+  const proto = DataView.prototype as { setFloat16?: unknown };
+  const nativeSetFloat16 = Object.getOwnPropertyDescriptor(proto, 'setFloat16');
+
+  beforeEach(() => {
+    delete proto.setFloat16;
+  });
+
+  afterEach(() => {
+    if (nativeSetFloat16 !== undefined) {
+      Object.defineProperty(proto, 'setFloat16', nativeSetFloat16);
+    }
+  });
+
+  it('writes half bits with setUint16 instead', () => {
+    const writer = buildWriter(d.vec2h, 'offset', 'value');
+
+    expect(writer).toMatchInlineSnapshot(`
+      "output.setUint16((offset + 0), toHalfBits(value[0]), littleEndian);
+      output.setUint16((offset + 2), toHalfBits(value[1]), littleEndian);
+      "
+    `);
+  });
+
+  it('writes the same bytes as the fallback writer, without falling back', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const schema = d.struct({ a: d.f16, b: d.vec3h, c: d.arrayOf(d.f16, 3) });
+    const value = { a: 0.5, b: d.vec3h(1, -2, 65504), c: [0.001, 1.5, -0] };
+
+    const compiled = new ArrayBuffer(sizeOf(schema));
+    writeToArrayBuffer(compiled, schema, value);
+
+    const fallback = new ArrayBuffer(sizeOf(schema));
+    setGlobalJITPreference('disabled');
+    try {
+      writeToArrayBuffer(fallback, schema, value);
+    } finally {
+      setGlobalJITPreference('auto');
+    }
+
+    expect([...new Uint16Array(compiled)]).toStrictEqual([...new Uint16Array(fallback)]);
+    expect(new Uint16Array(compiled)[0]).toBe(toHalfBits(0.5));
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
