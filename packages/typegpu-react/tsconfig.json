@@ -4,8 +4,10 @@
     "jsx": "react-jsx",
     "declaration": false,
     "noEmit": true,
-    "emitDeclarationOnly": false
+    "emitDeclarationOnly": false,
+    "lib": ["ES2024", "DOM", "esnext.disposable"],
+    "types": ["@webgpu/types", "@vitest/browser/matchers", "bun"]
   },
-  "include": ["src/**/*", "tests/**/*", "build.mjs"],
+  "include": ["src/**/*", "tests/**/*", "*.ts", "*.mts"],
   "exclude": ["node_modules", "dist"]
 }

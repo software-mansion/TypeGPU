@@ -4,7 +4,8 @@
     "jsx": "react-jsx",
     "rootDir": "./src",
     "rewriteRelativeImportExtensions": true,
-    "emitDeclarationOnly": false
+    "emitDeclarationOnly": false,
+    "types": ["@webgpu/types"]
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist"]
