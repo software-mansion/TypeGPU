@@ -1538,6 +1538,7 @@ describe('hoists default exported marked function statement', () => {
           ast: {"params":[{"type":"i","name":"a"},{"type":"i","name":"b"}],"body":[0,[[10,[1,"a","+","b"]]]]},
           externals: {}
         }) && $.f)({}));
+
       console.log(add);
 
       export { add as default };
