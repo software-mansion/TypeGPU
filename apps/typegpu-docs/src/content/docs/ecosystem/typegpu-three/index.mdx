@@ -246,7 +246,9 @@ Below are a select few cases comparing TSL and TypeGPU:
 ### Node definition
 
 TSL:
-```ts
+```ts twoslash
+import { Fn } from 'three/tsl';
+// ---cut---
 const simulate = Fn(() => {
   //
   // ... TSL code ...
@@ -297,7 +299,7 @@ If(instanceIndex.greaterThanEqual(uint(vertexCount)), () => {
 TypeGPU:
 ```ts twoslash
 import * as t3 from '@typegpu/three';
-declare const vertexCount: number;
+const vertexCount = 3;
 const some = () => {
 // ---cut-before---
 if (t3.instanceIndex.$ >= vertexCount) {

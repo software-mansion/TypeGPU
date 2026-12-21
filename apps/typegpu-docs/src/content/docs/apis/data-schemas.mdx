@@ -446,7 +446,9 @@ const layout = tgpu.bindGroupLayout({
 `d.textureExternal()` describes WGSL's `texture_external` type.
 External textures are supplied by `GPUDevice.importExternalTexture` and used through an `externalTexture` bind group layout entry:
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 const videoLayout = tgpu.bindGroupLayout({
   frame: { externalTexture: d.textureExternal() },
 });

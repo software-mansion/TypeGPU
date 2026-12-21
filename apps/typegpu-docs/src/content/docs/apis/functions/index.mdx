@@ -88,13 +88,15 @@ You can already notice a few things about TypeGPU functions:
 
 :::caution[Using numeric literals]
 Be mindful when using numeric literals. Numbers with nothing after the decimal point (those that pass the `Number.isInteger` test) are inferred as integers, the rest as floats.
-```js
+```ts twoslash
 const foo = 1.1; // generates: const foo = 1.1f;
 const bar = 1.0; // generates: const bar = 1i;
 const baz = 123; // generates: const baz = 123i;
 ```
 To ensure that a literal will be coerced to a specific type, you can wrap them in a schema:
-```js
+```ts twoslash
+import { d } from 'typegpu';
+// ---cut---
 const foo = d.u32(1.1); // generates: const foo = 1u;
 const bar = d.f32(1.0); // generates: const bar = 1f;
 const baz = d.f16(123); // generates: const baz = 123h;
@@ -120,7 +122,9 @@ If all your shader code is predetermined, or you want to precompute a set of var
 
 Let's take a closer look at `neighborhood` versus the WGSL it generates.
 
-```ts
+```ts twoslash
+import { d } from 'typegpu';
+// ---cut---
 // TS
 const neighborhood = (a: number, r: number) => {
   'use gpu';
@@ -490,7 +494,9 @@ Instead of annotating a `TgpuFn` with attributes, entry functions are defined us
 
 To describe the input and output of an entry point function, we use `IORecord`s, JavaScript objects that map argument names to their types.
 
-```ts
+```ts twoslash
+import { d } from 'typegpu';
+// ---cut---
 const vertexInput = {
   idx: d.builtin.vertexIndex,
   position: d.vec4f,
@@ -524,7 +530,9 @@ WGSL requires integer inter-stage values (`i32`, `u32`, `vec*i`, `vec*u`) to use
 When an entry function is defined with a shell, its vertex outputs and fragment inputs have to specify it explicitly,
 otherwise resolution fails with an error.
 
-```ts
+```ts twoslash
+import { d } from 'typegpu';
+// ---cut---
 const vertexOutput = {
   position: d.builtin.position,
   instanceIndex: d.interpolate('flat', d.u32),

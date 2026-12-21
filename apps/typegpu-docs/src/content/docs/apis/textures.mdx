@@ -42,7 +42,7 @@ const sampledView = texture.createView();
 
 Textures can be created using the `root.createTexture` method. It accepts a descriptor similar to vanilla `GPUTextureDescriptor`. If specified, the properties will be reflected in the created texture type - this will later help with static checks when creating views or binding the texture in a layout.
 
-```ts
+```ts twoslash
 type TextureProps = {
   size: readonly number[];
   format: GPUTextureFormat;
@@ -182,7 +182,12 @@ Besides `ImageBitmap`, `GPUCopyExternalImageSource` also includes canvas, video,
 
 If the image dimensions don't match the texture size, a plain `.write()` call throws. The `fit` option picks what happens instead: `'stretch'` resamples the source to fill the target region, while `'clip'` copies texels 1:1 and cuts off whatever doesn't overlap.
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+const imageBitmap = await createImageBitmap(new ImageData(1, 1));
+const tileBitmap = await createImageBitmap(new ImageData(1, 1));
+// ---cut---
 const texture = root.createTexture({
   size: [512, 512],
   format: 'rgba8unorm',
@@ -496,7 +501,9 @@ const sampleShadow = tgpu.fn([d.vec2f, d.f32], d.f32)((uv, depth) => {
 
 For manual binding, pair `d.comparisonSampler()` with a comparison layout entry:
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 const layout = tgpu.bindGroupLayout({
   shadowMap: { texture: d.textureDepth2d() },
   shadowSampler: { sampler: 'comparison' },

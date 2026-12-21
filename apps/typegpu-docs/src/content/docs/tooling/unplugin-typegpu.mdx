@@ -12,7 +12,7 @@ The package includes the following functionalities:
   The plugin allows transpiling a subset of JavaScript to WebGPU Shading Language (WGSL).
   The parsing of JavaScript happens ahead of time, emitting a highly compact AST format, called [tinyest](https://www.npmjs.com/package/tinyest).
 
-  ```ts
+  ```ts twoslash
   import { tgpu, d } from 'typegpu';
 
   // Found by the plugin and decorated with 'tinyest' metadata
@@ -130,7 +130,7 @@ for more about runtime hooks.
 
 Register the Bun plugin in a preload module so it runs before your application is loaded:
 
-```ts title="preload.ts"
+```ts twoslash title="preload.ts"
 import { plugin } from 'bun';
 import typegpu from 'unplugin-typegpu/bun';
 
@@ -153,7 +153,9 @@ preload = ["./preload.ts"]
 
 For bundling, pass the plugin directly to `Bun.build`:
 
-```ts title="build.ts"
+```ts twoslash title="build.ts"
+/// <reference types="bun" />
+// ---cut---
 import typegpu from 'unplugin-typegpu/bun';
 
 await Bun.build({

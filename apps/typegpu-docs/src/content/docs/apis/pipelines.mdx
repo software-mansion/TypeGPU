@@ -27,21 +27,11 @@ const root = await tgpu.init();
 
 const presentationFormat = 'rgba8unorm';
 
-const mainVertex = tgpu.vertexFn({
-  in: { vertexIndex: d.builtin.vertexIndex },
-  out: { pos: d.builtin.position },
-})((input) => {
-  const pos = [d.vec2f(-1, -1), d.vec2f(3, -1), d.vec2f(-1, 3)];
+const mainVertex = tgpu.vertexFn({ out: { pos: d.builtin.position } })``;
 
-  return {
-    pos: d.vec4f(pos[input.vertexIndex], 0, 1),
-  };
-});
+const mainFragment = tgpu.fragmentFn({ out: d.vec4f })``;
 
-const mainFragment = tgpu.fragmentFn({ out: d.vec4f })(() => d.vec4f(1, 0, 0, 1));
-
-const mainCompute = tgpu.computeFn({ workgroupSize: [1] })(() => {});
-
+const mainCompute = tgpu.computeFn({ workgroupSize: [1] })``;
 // ---cut---
 const renderPipeline = root.createRenderPipeline({
   vertex: mainVertex,
@@ -81,15 +71,9 @@ const presentationFormat = 'rgba8unorm';
 const mainVertex = tgpu.vertexFn({
   in: { vertexIndex: d.builtin.vertexIndex, pos: d.vec2f },
   out: { pos: d.builtin.position },
-})((input) => {
-  const pos = [d.vec2f(-1, -1), d.vec2f(3, -1), d.vec2f(-1, 3)];
+})``;
 
-  return {
-    pos: d.vec4f(pos[input.vertexIndex], 0, 1),
-  };
-});
-
-const mainFragment = tgpu.fragmentFn({ out: d.vec4f })(() => d.vec4f(1, 0, 0, 1));
+const mainFragment = tgpu.fragmentFn({ out: d.vec4f })``;
 // ---cut---
 const vertexLayout = tgpu.vertexLayout(d.arrayOf(d.vec2f));
 
@@ -156,8 +140,7 @@ import { tgpu, d } from 'typegpu';
 
 const root = await tgpu.init();
 
-const mainCompute = tgpu.computeFn({ workgroupSize: [1] })(() => {});
-
+const mainCompute = tgpu.computeFn({ workgroupSize: [1] })``;
 // ---cut---
 const computePipeline = root.createComputePipeline({
   compute: mainCompute,
@@ -257,7 +240,7 @@ Use `initSync`/`initAsync` only in larger applications, or in cases where your s
 ```ts twoslash
 import tgpu from 'typegpu';
 const root = await tgpu.init();
-const mainCompute = tgpu.computeFn({ workgroupSize: [1] })(() => {});
+const mainCompute = tgpu.computeFn({ workgroupSize: [1] })``;
 const pipeline = root.createComputePipeline({
   compute: mainCompute,
 });
@@ -287,7 +270,7 @@ pipeline.dispatchWorkgroups(1);
 ```ts twoslash
 import tgpu from 'typegpu';
 const root = await tgpu.init();
-const mainCompute = tgpu.computeFn({ workgroupSize: [1] })(() => {});
+const mainCompute = tgpu.computeFn({ workgroupSize: [1] })``;
 const pipeline = root.createComputePipeline({
   compute: mainCompute,
 });
@@ -360,7 +343,17 @@ renderPipeline
 
 Before executing pipelines, it is necessary to bind all of the utilized resources, like bind groups, vertex buffers and slots. It is done using the `with` method. It accepts either [a bind group](/TypeGPU/apis/bind-groups) (render and compute pipelines) or [a vertex layout and a vertex buffer](/TypeGPU/apis/vertex-layouts) (render pipelines only).
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+const renderPipeline = root.createRenderPipeline({
+  vertex: () => ({ $position: d.vec4f() }),
+  fragment: () => d.vec4f(),
+});
+const computePipeline = root.createComputePipeline({
+  compute: tgpu.computeFn({ workgroupSize: [1] })``,
+});
+// ---cut---
 // vertex layout
 const vertexLayout = tgpu.vertexLayout(
   d.disarrayOf(d.float16),
@@ -572,11 +565,11 @@ const root = await tgpu.init();
 const canvas = {} as HTMLCanvasElement;
 const context = canvas.getContext('webgpu') as GPUCanvasContext;
 const computePipeline = root.createComputePipeline({
-  compute: tgpu.computeFn({ workgroupSize: [1] })(() => {}),
+  compute: tgpu.computeFn({ workgroupSize: [1] })``,
 });
 const renderPipeline = root.createRenderPipeline({
-  vertex: tgpu.vertexFn({ out: { pos: d.builtin.position } })(() => ({ pos: d.vec4f() })),
-  fragment: tgpu.fragmentFn({ out: d.vec4f })(() => d.vec4f()),
+  vertex: tgpu.vertexFn({ out: { pos: d.builtin.position } })``,
+  fragment: tgpu.fragmentFn({ out: d.vec4f })``,
   targets: { format: 'rg8unorm' },
 });
 // ---cut---
@@ -723,7 +716,7 @@ Compute passes work the same way:
 import { tgpu } from 'typegpu';
 const root = await tgpu.init();
 const computePipeline = root.createComputePipeline({
-  compute: tgpu.computeFn({ workgroupSize: [1] })(() => {}),
+  compute: tgpu.computeFn({ workgroupSize: [1] })``,
 });
 // ---cut---
 const encoder = root.createCommandEncoder();
@@ -787,7 +780,9 @@ const rawPipeline = root.unwrap(pipeline);
 Immediates are small pieces of data set directly on a pass, on a per-draw (or per-dispatch) basis, without the overhead of a buffer. They are WebGPU's take on push constants.
 An immediate variable is defined with `tgpu['~unstable'].immediateVar` and used in shaders through its `.$` property, like other TypeGPU resources.
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 const tint = tgpu['~unstable'].immediateVar(d.vec4f, d.vec4f(1)); // schema + optional default
 
 const mainFragment = tgpu.fragmentFn({ out: d.vec4f })(() => tint.$);
@@ -805,7 +800,16 @@ value. The bytes are copied verbatim with no serialization (the caller guarantee
 schema's memory layout), making a thousand different transforms across a thousand draws nearly as
 cheap as the raw WebGPU calls.
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+const context = root.configureContext({ canvas: document.querySelector('canvas')! });
+const tint = tgpu['~unstable'].immediateVar(d.vec4f, d.vec4f());
+const pipeline = root.createRenderPipeline({
+  vertex: () => ({ $position: d.vec4f() }),
+  fragment: () => d.vec4f(),
+});
+// ---cut---
 // on the pipeline
 pipeline
   .with(tint, d.vec4f(1, 0, 0, 1))
@@ -835,8 +839,8 @@ Support can be checked via `root.enabledWgslLanguageFeatures`, and since immedia
 ```ts twoslash
 import { tgpu, d, isImmediateVar } from 'typegpu';
 const root = await tgpu.init();
-const mainVertex = tgpu.vertexFn({ out: { pos: d.builtin.position } })(() => ({ pos: d.vec4f() }));
-const mainFragment = tgpu.fragmentFn({ out: d.vec4f })(() => d.vec4f());
+const mainVertex = tgpu.vertexFn({ out: { pos: d.builtin.position } })``;
+const mainFragment = tgpu.fragmentFn({ out: d.vec4f })``;
 const viewProjMatrix = d.mat4x4f();
 const encoder = root.createCommandEncoder();
 const pass = encoder.beginRenderPass({ colorAttachments: [] });

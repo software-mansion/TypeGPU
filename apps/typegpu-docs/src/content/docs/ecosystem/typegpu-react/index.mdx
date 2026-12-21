@@ -84,13 +84,17 @@ const renderPipeline = useMemo(
 
 We need to update our imports to get access to both `d` and `common` from typegpu:
 
-```ts
+```ts twoslash
 import { d, common } from 'typegpu';
 ```
 
 Then we call the `useConfigureContext` hook, which will give us a `ref` to pass into a `<canvas>` element, as well as access to the WebGPU context via `ctxRef`.
 
-```ts
+```tsx twoslash
+import React, { useMemo } from 'react';
+import { useConfigureContext } from '@typegpu/react';
+// ---cut---
+function MyEffect() {
   // ...
   const { ref, ctxRef } = useConfigureContext();
   
@@ -100,7 +104,15 @@ Then we call the `useConfigureContext` hook, which will give us a `ref` to pass 
 
 We'll draw to the canvas each frame using `useFrame`:
 
-```ts
+```ts twoslash
+import { d } from 'typegpu';
+import { useConfigureContext, useFrame, useRoot } from '@typegpu/react';
+const renderPipeline = useRoot().createRenderPipeline({
+  vertex: () => ({ $position: d.vec4f() }),
+  fragment: () => d.vec4f(),
+});
+const { ctxRef } = useConfigureContext();
+// ---cut---
 useFrame(() => {
   if (!ctxRef.current) return;
 
@@ -271,7 +283,11 @@ Configures a WebGPU context on the canvas that `ref` is passed to. Accepts all o
 Resizing a canvas clears its contents, so if you're not drawing every frame with [`useFrame`](#useframe),
 the `onResize` callback is a good place to redraw.
 
-```tsx
+```tsx twoslash
+import React, { useMemo } from 'react';
+import { d, common } from 'typegpu';
+import { useConfigureContext, useRoot } from '@typegpu/react';
+// ---cut---
 function MyEffect() {
   const root = useRoot();
 
@@ -301,7 +317,10 @@ function MyEffect() {
 
 ### useFrame
 
-```ts
+```ts twoslash
+import React, { useMemo } from 'react';
+import { useFrame } from '@typegpu/react';
+// ---cut---
 useFrame((frameCtx) => {
   /* ... */
 });

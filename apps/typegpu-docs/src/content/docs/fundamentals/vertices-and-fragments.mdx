@@ -69,7 +69,7 @@ Let us go through the code step by step.
 
 1. **Initialize the `root`**, just like we did in a previous guide.
 
-   ```ts
+   ```ts twoslash
    import { tgpu, d } from 'typegpu';
 
    const root = await tgpu.init();
@@ -78,10 +78,17 @@ Let us go through the code step by step.
 2. **Create the render pipeline** with [`root.createRenderPipeline`](/TypeGPU/apis/pipelines/#creating-pipelines), setting its topology to `'point-list'`.
 This will make the pipeline draw a point for each position returned from the vertex function.
 
-   ```ts
+   ```ts twoslash
+   import { tgpu, d } from 'typegpu';
+   const root = await tgpu.init();
+   // ---cut---
    const pipeline = root.createRenderPipeline({
      primitive: { topology: 'point-list' },
      // ...
+   // ---cut-start---
+     vertex: () => ({ $position: d.vec4f() }),
+     fragment: () => d.vec4f(),
+   // ---cut-end---
    });
    ```
 

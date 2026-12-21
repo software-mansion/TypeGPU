@@ -85,7 +85,15 @@ The vertex data is stored in TypeGPU constants to keep the example short. Vertex
 
 Next, configure a canvas and draw the three vertices:
 
-```ts
+```ts twoslash
+import { d } from 'typegpu';
+import { initWithGLFallback } from '@typegpu/gl';
+const root = await initWithGLFallback();
+const pipeline = root.createRenderPipeline({
+  vertex: () => ({ $position: d.vec4f() }),
+  fragment: () => d.vec4f(),
+});
+// ---cut---
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const context = root.configureContext({
   canvas,
@@ -140,7 +148,14 @@ requestAnimationFrame(draw);
 
 The fallback supports single-layer, single-sample 2D textures. A texture can be filled from the CPU, used as a render attachment, and sampled by another render pipeline:
 
-```ts
+```ts twoslash
+import { tgpu, d, std } from 'typegpu';
+import { initWithGLFallback } from '@typegpu/gl';
+const root = await initWithGLFallback();
+const context = root.configureContext({ canvas: document.querySelector('canvas')! });
+const fullscreenVertex = tgpu.vertexFn({ out: { position: d.builtin.position, uv: d.vec2f } })``;
+const firstFragment = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })``;
+// ---cut---
 const source = root
   .createTexture({ size: [2, 2], format: 'rgba8unorm' })
   .$usage('sampled');
@@ -351,7 +366,11 @@ const glsl = tgpu.resolve([getColor], glOptions());
 
 For a vertex and fragment pair, use `dualGlOptions()`. Both stages share naming state, which keeps uniforms and inter-stage values consistent.
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const vertexFn = tgpu.vertexFn({ out: { position: d.builtin.position, uv: d.vec2f } })``;
+const fragmentFn = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })``;
+// ---cut---
 import { dualGlOptions } from '@typegpu/gl';
 
 const options = dualGlOptions();
@@ -369,7 +388,9 @@ Shaders resolved this way render like any other GLSL. Unlike with the fallback r
 
 ### initWithGLFallback
 
-```ts
+```ts twoslash
+import { initWithGLFallback } from '@typegpu/gl';
+// ---cut---
 const root = await initWithGLFallback();
 ```
 
@@ -379,7 +400,9 @@ Use this function when WebGPU is preferred and the effect only relies on the [su
 
 ### initWithGL
 
-```ts
+```ts twoslash
+import { initWithGL } from '@typegpu/gl';
+// ---cut---
 const root = initWithGL();
 ```
 
@@ -387,7 +410,9 @@ Creates a WebGL 2 root without attempting WebGPU. This is useful for testing the
 
 You can provide an existing WebGL 2 context:
 
-```ts
+```ts twoslash
+import { initWithGL } from '@typegpu/gl';
+// ---cut---
 const offscreen = new OffscreenCanvas(1, 1);
 const gl = offscreen.getContext('webgl2');
 
@@ -420,7 +445,10 @@ The root also sets the context's provoking vertex to the first vertex of each pr
 
 ### isGLRoot
 
-```ts
+```ts twoslash
+import { initWithGLFallback, isGLRoot } from '@typegpu/gl';
+const root = await initWithGLFallback();
+// ---cut---
 if (isGLRoot(root)) {
   // Use a fallback-compatible resource strategy.
 } else {
@@ -440,7 +468,12 @@ Returns resolution options that make TypeGPU generate GLSL for a single shader o
 
 ### dualGlOptions
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+import { dualGlOptions } from '@typegpu/gl';
+const vertexFn = tgpu.vertexFn({ out: { position: d.builtin.position, uv: d.vec2f } })``;
+const fragmentFn = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })``;
+// ---cut---
 const options = dualGlOptions();
 
 const vertexGlsl = tgpu.resolve([vertexFn], options.vertex);
