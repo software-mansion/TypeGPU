@@ -11,9 +11,10 @@ export const vitePlugin = typegpu.vite;
 export const rollupPlugin = typegpu.rollup;
 export const rolldownPlugin = typegpu.rolldown;
 export const webpackPlugin = typegpu.webpack;
-export const rspackPlugin = typegpu.rspack;
+// Inference leaks bare type names from unplugin's optional Rspack and Farm dependencies.
+export const rspackPlugin: typeof typegpu.rspack = typegpu.rspack;
 export const esbuildPlugin = typegpu.esbuild;
-export const farmPlugin = typegpu.farm;
+export const farmPlugin: typeof typegpu.farm = typegpu.farm;
 export const unloaderPlugin = typegpu.unloader;
 
 export { default as babelPlugin } from './babel.ts';
