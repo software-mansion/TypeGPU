@@ -26,18 +26,21 @@ import {
   type SampledFlag,
 } from './core/texture/usageExtension.ts';
 import {
+  texture2d,
   type WgslExternalTexture,
   type WgslStorageTexture,
   type WgslTexture,
+  type WgslTexture2d,
 } from './data/texture.ts';
 import type { TgpuRoot } from './core/root/rootTypes.ts';
 import type { RestoreContext } from './serial/types.ts';
-import type { BaseData } from './data/wgslTypes.ts';
+import type { BaseData, F32 } from './data/wgslTypes.ts';
 import { invariant, NotUniformError } from './errors.ts';
 import { NotStorageError, type StorageFlag } from './extension.ts';
 import type { TgpuNamable } from './shared/meta.ts';
 import { getName, setName } from './shared/meta.ts';
 import type { InferGPU, MemIdentity } from './shared/repr.ts';
+import type { WgslBuffer } from './data/buffer.ts';
 import { safeStringify } from './shared/stringify.ts';
 import type { TgpuDeviceOwningSoul, TgpuSoul } from './shared/soul.ts';
 import { $gpuValueOf, $internal, $soul } from './shared/symbols.ts';
@@ -73,7 +76,7 @@ export type TgpuLayoutEntryBase = {
    * By default, each resource is visible to all shader stage types, but
    * depending on the underlying implementation, this may have performance implications.
    *
-   * @default ['compute','fragment'] for mutable resources
+   * @default ['compute','fragment'] for mutable storage buffers and writable storage textures
    * @default ['compute','vertex','fragment'] for everything else
    */
   visibility?: ShaderStage[];
@@ -182,6 +185,12 @@ export interface TgpuBindGroupLayout<
   unwrap(unwrapper: Unwrapper): GPUBindGroupLayout;
 }
 
+/**
+ * The schema of buffers an entry takes. Entries of `d.buffer` take buffers of any schema,
+ * since shaders view their bytes as any type.
+ */
+type BoundSchema<T extends BaseData> = T extends WgslBuffer ? BaseData : MemIdentity<T>;
+
 export type LayoutEntryToInput<T extends TgpuLayoutEntry | null> =
   // Widest type
   TgpuLayoutEntry | null extends T
@@ -198,15 +207,15 @@ export type LayoutEntryToInput<T extends TgpuLayoutEntry | null> =
     : // Strict type-checking
       T extends TgpuLayoutUniform
       ?
-          | (TgpuBuffer<MemIdentity<UnwrapRuntimeConstructor<T['uniform']>>> & UniformFlag)
-          | TgpuUniform<MemIdentity<UnwrapRuntimeConstructor<T['uniform']>>>
+          | (TgpuBuffer<BoundSchema<UnwrapRuntimeConstructor<T['uniform']>>> & UniformFlag)
+          | TgpuUniform<BoundSchema<UnwrapRuntimeConstructor<T['uniform']>>>
           | GPUBuffer
       : T extends TgpuLayoutStorage
         ?
-            | (TgpuBuffer<MemIdentity<UnwrapRuntimeConstructor<T['storage']>>> & StorageFlag)
+            | (TgpuBuffer<BoundSchema<UnwrapRuntimeConstructor<T['storage']>>> & StorageFlag)
             | (T extends { access: 'mutable' }
-                ? TgpuMutable<MemIdentity<UnwrapRuntimeConstructor<T['storage']>>>
-                : TgpuReadonly<MemIdentity<UnwrapRuntimeConstructor<T['storage']>>>)
+                ? TgpuMutable<BoundSchema<UnwrapRuntimeConstructor<T['storage']>>>
+                : TgpuReadonly<BoundSchema<UnwrapRuntimeConstructor<T['storage']>>>)
             | GPUBuffer
         : T extends TgpuLayoutSampler
           ? TgpuSampler | GPUSampler
@@ -225,7 +234,16 @@ export type LayoutEntryToInput<T extends TgpuLayoutEntry | null> =
                     | (StorageFlag & TgpuTexture<Prettify<PropsForSchema<T['storageTexture']>>>)
                     | TgpuTextureView<WgslStorageTexture>
                 : T extends TgpuLayoutExternalTexture
-                  ? GPUExternalTexture
+                  ?
+                      | GPUExternalTexture
+                      | GPUTextureView
+                      | GPUTexture
+                      | (SampledFlag &
+                          TgpuTexture<{
+                            size: readonly number[];
+                            format: 'rgba8unorm' | 'bgra8unorm' | 'rgba16float';
+                          }>)
+                      | TgpuTextureView<WgslTexture2d<F32>>
                   : never;
 
 export type InferLayoutEntry<T extends TgpuLayoutEntry | null> = T extends TgpuLayoutUniform
@@ -303,6 +321,16 @@ export class MissingBindingError extends Error {
 
 const DEFAULT_MUTABLE_VISIBILITY: ShaderStage[] = ['compute', 'fragment'];
 const DEFAULT_READONLY_VISIBILITY: ShaderStage[] = ['compute', 'vertex', 'fragment'];
+
+export function visibilityOf(entry: TgpuLayoutEntry): ShaderStage[] {
+  if (entry.visibility) {
+    return entry.visibility;
+  }
+  const writable =
+    ('storage' in entry && entry.access === 'mutable') ||
+    ('storageTexture' in entry && entry.storageTexture.access !== 'read-only');
+  return writable ? DEFAULT_MUTABLE_VISIBILITY : DEFAULT_READONLY_VISIBILITY;
+}
 
 class TgpuBindGroupLayoutImpl<
   Entries extends Record<string, TgpuLayoutEntry | null>,
@@ -413,38 +441,26 @@ class TgpuBindGroupLayoutImpl<
             return null;
           }
 
-          let visibility = entry.visibility;
-
+          const visibility = visibilityOf(entry);
           const binding: GPUBindGroupLayoutEntry = {
             binding: idx,
             visibility: 0,
           };
 
           if ('uniform' in entry) {
-            visibility = visibility ?? DEFAULT_READONLY_VISIBILITY;
-
             binding.buffer = {
               type: 'uniform' as const,
             };
           } else if ('storage' in entry) {
-            visibility =
-              visibility ??
-              (entry.access === 'mutable'
-                ? DEFAULT_MUTABLE_VISIBILITY
-                : DEFAULT_READONLY_VISIBILITY);
-
             binding.buffer = {
               type:
                 entry.access === 'mutable' ? ('storage' as const) : ('read-only-storage' as const),
             };
           } else if ('sampler' in entry) {
-            visibility = visibility ?? DEFAULT_READONLY_VISIBILITY;
-
             binding.sampler = {
               type: entry.sampler,
             };
           } else if ('texture' in entry) {
-            visibility = visibility ?? DEFAULT_READONLY_VISIBILITY;
             const { multisampled, dimension, bindingSampleType } = entry.texture;
             binding.texture = {
               sampleType: entry.sampleType ?? bindingSampleType[0],
@@ -452,7 +468,6 @@ class TgpuBindGroupLayoutImpl<
               multisampled,
             } satisfies Required<GPUTextureBindingLayout>;
           } else if ('storageTexture' in entry) {
-            visibility = visibility ?? DEFAULT_MUTABLE_VISIBILITY;
             const { dimension, access, format } = entry.storageTexture;
             binding.storageTexture = {
               access,
@@ -460,17 +475,16 @@ class TgpuBindGroupLayoutImpl<
               viewDimension: dimension,
             } satisfies Required<GPUStorageTextureBindingLayout>;
           } else if ('externalTexture' in entry) {
-            visibility = visibility ?? DEFAULT_READONLY_VISIBILITY;
             binding.externalTexture = {};
           }
 
-          if (visibility?.includes('compute')) {
+          if (visibility.includes('compute')) {
             binding.visibility |= GPUShaderStage.COMPUTE;
           }
-          if (visibility?.includes('vertex')) {
+          if (visibility.includes('vertex')) {
             binding.visibility |= GPUShaderStage.VERTEX;
           }
-          if (visibility?.includes('fragment')) {
+          if (visibility.includes('fragment')) {
             binding.visibility |= GPUShaderStage.FRAGMENT;
           }
 
@@ -665,9 +679,24 @@ export class TgpuBindGroupImpl<
           }
 
           if ('externalTexture' in entry) {
+            let resource: GPUExternalTexture | GPUTextureView | GPUTexture;
+            if (isTexture(value)) {
+              if (!isUsableAsSampled(value)) {
+                throw new NotSampledError(value);
+              }
+
+              resource = unwrapper.unwrap(
+                (value as TgpuTexture & SampledFlag).createView(texture2d(), { mipLevelCount: 1 }),
+              );
+            } else if (isTextureView(value)) {
+              resource = unwrapper.unwrap(value);
+            } else {
+              resource = value as GPUExternalTexture | GPUTextureView | GPUTexture;
+            }
+
             return {
               binding: idx,
-              resource: value as GPUExternalTexture,
+              resource,
             };
           }
 

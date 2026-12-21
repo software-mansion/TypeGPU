@@ -41,19 +41,19 @@ describe('[BABEL] auto naming', () => {
       import { tgpu } from 'typegpu';
       import * as d from 'typegpu/data';
 
-      let nothing, accessor = tgpu['~unstable'].accessor(d.u32);
-      const hello = tgpu.comptime(() => 1 + 2);
+      let nothing, immediate = tgpu['~unstable'].immediateVar(d.u32);
+      const otherImmediate = tgpu['~unstable'].immediateVar(d.f32);
 
-      console.log(accessor, shell, fn, cst);
+      console.log(immediate, otherImmediate);
     `;
 
     expect(babelTransform(code, { autoNamingEnabled: true })).toMatchInlineSnapshot(`
       "import { tgpu } from 'typegpu';
       import * as d from 'typegpu/data';
       let nothing,
-        accessor = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(tgpu['~unstable'].accessor(d.u32), "accessor");
-      const hello = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(tgpu.comptime(() => 1 + 2), "hello");
-      console.log(accessor, shell, fn, cst);"
+        immediate = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(tgpu['~unstable'].immediateVar(d.u32), "immediate");
+      const otherImmediate = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(tgpu['~unstable'].immediateVar(d.f32), "otherImmediate");
+      console.log(immediate, otherImmediate);"
     `);
   });
 
@@ -98,6 +98,29 @@ describe('[BABEL] auto naming', () => {
       const root = await tgpu.init();
       const myBuffer = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(root.createBuffer(d.u32, 2), "myBuffer");
       console.log(myBuffer);"
+    `);
+  });
+
+  it('works with command encoders, passes and bundle', () => {
+    const code = `\
+      import { tgpu } from 'typegpu';
+
+      const root = await tgpu.init();
+      const myEncoder = root.createCommandEncoder();
+      const myRenderPass = myEncoder.beginRenderPass({});
+      const myComputePass = myEncoder.beginComputePass();
+      const myBundleEncoder = root.createRenderBundleEncoder({ colorFormats: ['rgba8unorm'] });
+    `;
+
+    expect(babelTransform(code, { autoNamingEnabled: true })).toMatchInlineSnapshot(`
+      "import { tgpu } from 'typegpu';
+      const root = await tgpu.init();
+      const myEncoder = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(root.createCommandEncoder(), "myEncoder");
+      const myRenderPass = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(myEncoder.beginRenderPass({}), "myRenderPass");
+      const myComputePass = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(myEncoder.beginComputePass(), "myComputePass");
+      const myBundleEncoder = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(root.createRenderBundleEncoder({
+        colorFormats: ['rgba8unorm']
+      }), "myBundleEncoder");"
     `);
   });
 
@@ -552,6 +575,36 @@ describe('[BABEL] auto naming', () => {
       console.log(myGuardedPipeline, anotherGuardedPipeline);"
     `);
   });
+
+  it('keeps pure annotations on named expressions', () => {
+    const code = `\
+      import { tgpu } from 'typegpu';
+
+      const atSlot = /* @__PURE__ */ tgpu.slot(1);
+      const hashSlot = /*#__PURE__*/ tgpu.slot(2);
+      const parenSlot = /* @__PURE__ */ (tgpu.slot(3));
+      const fn = /* @__PURE__ */ tgpu.fn([])(() => {});
+
+      console.log(atSlot, hashSlot, parenSlot, fn);
+    `;
+
+    expect(babelTransform(code, { autoNamingEnabled: true })).toMatchInlineSnapshot(`
+      "import { tgpu } from 'typegpu';
+      const atSlot = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(1), "atSlot");
+      const hashSlot = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(2), "hashSlot");
+      const parenSlot = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(3), "parenSlot");
+      const fn = /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.fn([])(/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = () => {}, {
+        v: 2,
+        name: undefined,
+        ast: {
+          params: [],
+          body: [0, []]
+        },
+        externals: {}
+      }) && $.f)({})), "fn");
+      console.log(atSlot, hashSlot, parenSlot, fn);"
+    `);
+  });
 });
 
 describe('[ROLLUP] auto naming', () => {
@@ -633,6 +686,29 @@ describe('[ROLLUP] auto naming', () => {
             const myBuffer = (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(root.createBuffer(d.u32, 2), "myBuffer"));
 
             console.log(myBuffer);
+      "
+    `);
+  });
+
+  it('works with command encoders and passes', async () => {
+    const code = `\
+      import { tgpu } from 'typegpu';
+
+      const root = await tgpu.init();
+      const myEncoder = root.createCommandEncoder();
+      const myRenderPass = myEncoder.beginRenderPass({});
+      const myComputePass = myEncoder.beginComputePass();
+      const myBundleEncoder = root.createRenderBundleEncoder({ colorFormats: ['rgba8unorm'] });
+    `;
+
+    expect(await rollupTransform(code, { autoNamingEnabled: true })).toMatchInlineSnapshot(`
+      "import { tgpu } from 'typegpu';
+
+      const root = await tgpu.init();
+            const myEncoder = (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(root.createCommandEncoder(), "myEncoder"));
+            (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(myEncoder.beginRenderPass({}), "myRenderPass"));
+            (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(myEncoder.beginComputePass(), "myComputePass"));
+            (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(root.createRenderBundleEncoder({ colorFormats: ['rgba8unorm'] }), "myBundleEncoder"));
       "
     `);
   });
@@ -1104,6 +1180,56 @@ describe('[ROLLUP] auto naming', () => {
               .dispatchThreads(), "anotherGuardedPipeline"));
 
             console.log(myGuardedPipeline, anotherGuardedPipeline);
+      "
+    `);
+  });
+
+  it('keeps pure annotations on named expressions', async () => {
+    const code = `\
+      import { tgpu } from 'typegpu';
+
+      const atSlot = /* @__PURE__ */ tgpu.slot(1);
+      const hashSlot = /*#__PURE__*/ tgpu.slot(2);
+      const parenSlot = /* @__PURE__ */ (tgpu.slot(3));
+      const fn = /* @__PURE__ */ tgpu.fn([])(() => {});
+
+      console.log(atSlot, hashSlot, parenSlot, fn);
+    `;
+
+    expect(await rollupTransform(code, { autoNamingEnabled: true })).toMatchInlineSnapshot(`
+      "import { tgpu } from 'typegpu';
+
+      const atSlot = (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(1), "atSlot"));
+            const hashSlot = (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(2), "hashSlot"));
+            const parenSlot = ((/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.slot(3), "parenSlot")));
+            const fn = (/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(/*#__PURE__*/tgpu.fn([])((/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (() => {}), {
+          v: 2,
+          name: undefined,
+          ast: {"params":[],"body":[0,[]]},
+          externals: {}
+        }) && $.f)({}))), "fn"));
+
+            console.log(atSlot, hashSlot, parenSlot, fn);
+      "
+    `);
+  });
+
+  it('drops unused pure-annotated definitions', async () => {
+    const code = `\
+      import { tgpu } from 'typegpu';
+
+      const atSlot = /* @__PURE__ */ tgpu.slot(1);
+      const hashSlot = /*#__PURE__*/ tgpu.slot(2);
+      const parenSlot = /* @__PURE__ */ (tgpu.slot(3));
+      const fn = /* @__PURE__ */ tgpu.fn([])(() => {});
+
+      console.log('kept');
+    `;
+
+    expect(await rollupTransform(code, { autoNamingEnabled: true })).toMatchInlineSnapshot(`
+      "import 'typegpu';
+
+      console.log('kept');
       "
     `);
   });

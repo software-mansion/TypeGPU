@@ -3,6 +3,7 @@ import { describe, expect, expectTypeOf, vi } from 'vitest';
 import { d, common } from 'typegpu';
 import { sizeOf } from 'typegpu/data';
 import type {
+  TgpuBuffer,
   ValidateBufferSchema,
   ValidUsagesFor,
   TgpuUniformBuffer,
@@ -29,6 +30,79 @@ function toUint8Array(...arrays: Array<ArrayBufferView>): Uint8Array {
 }
 
 describe('TgpuBuffer', () => {
+  it('widens storage buffers with a generic array schema', ({ root }) => {
+    function bar(buffer: TgpuStorageBuffer<d.WgslArray>) {
+      return buffer;
+    }
+
+    function foo<T extends d.WgslArray>(buffer: TgpuStorageBuffer<T>) {
+      return bar(buffer);
+    }
+
+    const buffer = root.createBuffer(d.arrayOf(d.vec4f, 2)).$usage('storage');
+    expect(foo(buffer)).toBe(buffer);
+  });
+
+  it('widens a concrete storage buffer to an unspecified array schema', ({ root }) => {
+    function widen(buffer: TgpuStorageBuffer<d.WgslArray>) {
+      return buffer;
+    }
+
+    const buffer = root.createBuffer(d.arrayOf(d.vec4f, 2)).$usage('storage');
+    expect(widen(buffer)).toBe(buffer);
+  });
+
+  it('widens buffers of array and disarray unions', ({ root }) => {
+    type Wide = d.WgslArray | d.Disarray;
+    type Narrow = d.WgslArray<d.Vec4f> | d.Disarray<d.Vec4f>;
+
+    expectTypeOf<TgpuBuffer<Narrow>>().toExtend<TgpuBuffer<Wide>>();
+    expectTypeOf<TgpuBuffer<Wide>>().not.toExtend<TgpuBuffer<Narrow>>();
+    expectTypeOf<TgpuVertexBuffer<Narrow>>().toExtend<TgpuVertexBuffer<Wide>>();
+
+    const widen = (buffer: TgpuBuffer<Narrow>): TgpuBuffer<Wide> => buffer;
+    const widenVertex = (buffer: TgpuVertexBuffer<Narrow>): TgpuVertexBuffer<Wide> => buffer;
+    const array = root.createBuffer(d.arrayOf(d.vec4f, 2)).$usage('vertex');
+    const disarray = root.createBuffer(d.disarrayOf(d.vec4f, 2)).$usage('vertex');
+
+    expect(widen(array)).toBe(array);
+    expect(widen(disarray)).toBe(disarray);
+    expect(widenVertex(array)).toBe(array);
+    expect(widenVertex(disarray)).toBe(disarray);
+  });
+
+  it('accepts any array buffer when widened to TgpuBuffer<WgslArray>', ({ root }) => {
+    expectTypeOf<TgpuBuffer<d.WgslArray<d.F32>>>().toExtend<TgpuBuffer<d.WgslArray>>();
+    expectTypeOf<TgpuBuffer<d.WgslArray<d.Vec3f>>>().toExtend<TgpuBuffer<d.WgslArray>>();
+    expectTypeOf<TgpuBuffer<d.WgslArray<d.WgslStruct<{ value: d.F32 }>>>>().toExtend<
+      TgpuBuffer<d.WgslArray>
+    >();
+    expectTypeOf<TgpuBuffer<d.WgslArray<d.WgslArray<d.F32>>>>().toExtend<TgpuBuffer<d.WgslArray>>();
+    expectTypeOf<TgpuBuffer<d.WgslArray>>().not.toExtend<TgpuBuffer<d.WgslArray<d.F32>>>();
+
+    const widen = <T extends d.BaseData>(
+      buffer: TgpuBuffer<d.WgslArray<T>>,
+    ): TgpuBuffer<d.WgslArray> => buffer;
+
+    const buffer = root.createBuffer(d.arrayOf(d.f32, 2));
+    expectTypeOf(buffer).toExtend<TgpuBuffer<d.WgslArray>>();
+    const storageBuffer: TgpuStorageBuffer<d.WgslArray> = buffer.$usage('storage');
+    expect(storageBuffer).toBe(buffer);
+    expect(widen(buffer)).toBe(buffer);
+
+    const arrayBuffers: TgpuBuffer<d.WgslArray>[] = [
+      root.createBuffer(d.arrayOf(d.f16, 2)).$usage('storage'),
+      root.createBuffer(d.arrayOf(d.i32, 2)).$usage('storage'),
+      root.createBuffer(d.arrayOf(d.u32, 2)).$usage('storage'),
+      root.createBuffer(d.arrayOf(d.u16, 2)).$usage('index'),
+      root.createBuffer(d.arrayOf(d.vec3f, 2)).$usage('vertex'),
+      root.createBuffer(d.arrayOf(d.mat4x4f, 2)).$usage('uniform'),
+      root.createBuffer(d.arrayOf(d.struct({ value: d.f32 }), 2)).$usage('storage'),
+      root.createBuffer(d.arrayOf(d.arrayOf(d.f32, 2), 2)).$usage('storage'),
+    ];
+    expect(arrayBuffers).toHaveLength(8);
+  });
+
   it('should be namable', ({ root }) => {
     const buffer = root.createBuffer(d.u32).$name('myBuffer');
 
@@ -473,30 +547,30 @@ describe('TgpuBuffer', () => {
     expect(() => root.unwrap(buffer)).toThrow();
   });
 
-  it('should allow for partial writes', ({ root, device }) => {
+  it('should patch individual struct fields and merge adjacent ones', ({ root, device }) => {
     const buffer = root.createBuffer(d.struct({ a: d.u32, b: d.u32 }));
     const rawBuffer = root.unwrap(buffer);
     expect(rawBuffer).toBeDefined();
 
-    buffer.writePartial({ a: 3 });
+    buffer.patch({ a: 3 });
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 0, toUint8Array(new Uint32Array([3]))],
     ]);
     device.mock.queue.writeBuffer.mockClear();
 
-    buffer.writePartial({ b: 4 });
+    buffer.patch({ b: 4 });
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 4, toUint8Array(new Uint32Array([4]))],
     ]);
     device.mock.queue.writeBuffer.mockClear();
 
-    buffer.writePartial({ a: 5, b: 6 }); // should merge the writes
+    buffer.patch({ a: 5, b: 6 }); // should merge the writes
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 0, toUint8Array(new Uint32Array([5, 6]))],
     ]);
   });
 
-  it('should allow for partial writes with complex data', ({ root, device }) => {
+  it('should patch nested structs and sparse array elements', ({ root, device }) => {
     const buffer = root.createBuffer(
       d.struct({
         a: d.u32,
@@ -507,43 +581,35 @@ describe('TgpuBuffer', () => {
     const rawBuffer = root.unwrap(buffer);
     expect(rawBuffer).toBeDefined();
 
-    buffer.writePartial({ a: 3 });
+    buffer.patch({ a: 3 });
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 0, toUint8Array(new Uint32Array([3]))],
     ]);
     device.mock.queue.writeBuffer.mockClear();
 
-    buffer.writePartial({ b: { c: d.vec2f(1, 2) } });
+    buffer.patch({ b: { c: d.vec2f(1, 2) } });
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 8, toUint8Array(new Float32Array([1, 2]))],
     ]);
     device.mock.queue.writeBuffer.mockClear();
 
-    buffer.writePartial({
-      d: [
-        { idx: 0, value: 1 },
-        { idx: 2, value: 3 },
-      ],
-    });
+    buffer.patch({ d: { 0: 1, 2: 3 } });
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 16, toUint8Array(new Uint32Array([1]))],
       [rawBuffer, 24, toUint8Array(new Uint32Array([3]))],
     ]);
     device.mock.queue.writeBuffer.mockClear();
 
-    buffer.writePartial({
+    buffer.patch({
       b: { c: d.vec2f(3, 4) },
-      d: [
-        { idx: 0, value: 2 },
-        { idx: 1, value: 3 },
-      ],
+      d: { 0: 2, 1: 3 },
     }); // should merge the writes
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 8, toUint8Array(new Float32Array([3, 4]), new Uint32Array([2, 3]))],
     ]);
   });
 
-  it('should allow for partial writes with loose data', ({ root, device }) => {
+  it('should patch loose data and reject unaligned ranges', ({ root, device }) => {
     const buffer = root.createBuffer(
       d.unstruct({
         a: d.disarrayOf(d.unorm16x2, 4),
@@ -552,7 +618,7 @@ describe('TgpuBuffer', () => {
       }),
     );
 
-    buffer.writePartial({ a: [{ idx: 2, value: d.vec2f(0.5, 0.5) }] });
+    buffer.patch({ a: { 2: d.vec2f(0.5, 0.5) } });
 
     const rawBuffer = root.unwrap(buffer);
     expect(rawBuffer).toBeDefined();
@@ -562,15 +628,15 @@ describe('TgpuBuffer', () => {
     ]);
 
     // `b` is 2 bytes long and `c` starts at byte 18, which WebGPU cannot write to on their own
-    expect(() => buffer.writePartial({ b: d.vec2f(-0.5, 0.5) })).toThrowErrorMatchingInlineSnapshot(
+    expect(() => buffer.patch({ b: d.vec2f(-0.5, 0.5) })).toThrowErrorMatchingInlineSnapshot(
       `[Error: Cannot write to bytes 16-18 of buffer 'buffer'. WebGPU requires writes to start and end at a multiple of 4 bytes. Align the range to 4 bytes, write the whole buffer, or use 4-byte elements (e.g. d.u32 instead of d.u16).]`,
     );
-    expect(() => buffer.writePartial({ c: { d: 3 } })).toThrowErrorMatchingInlineSnapshot(
+    expect(() => buffer.patch({ c: { d: 3 } })).toThrowErrorMatchingInlineSnapshot(
       `[Error: Cannot write to bytes 18-22 of buffer 'buffer'. WebGPU requires writes to start and end at a multiple of 4 bytes. Align the range to 4 bytes, write the whole buffer, or use 4-byte elements (e.g. d.u32 instead of d.u16).]`,
     );
 
     // Patching `b` and `c` together covers bytes 16-22, which reaches the end of the schema
-    buffer.writePartial({ b: d.vec2f(-0.5, 0.5), c: { d: 3 } });
+    buffer.patch({ b: d.vec2f(-0.5, 0.5), c: { d: 3 } });
 
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 8, new Uint8Array([0, 128, 0, 128])],
@@ -958,7 +1024,7 @@ describe('TgpuBuffer', () => {
 
     expectTypeOf(buffer.write)
       .parameter(0)
-      .toEqualTypeOf<number[] | readonly number[] | Uint16Array | ArrayBuffer>();
+      .toEqualTypeOf<number[] | readonly number[] | Uint16Array | ArrayBuffer | ArrayBufferView>();
   });
 
   it('should write an arrayOf(u16) buffer from a Uint16Array', ({ root, device }) => {
@@ -979,11 +1045,11 @@ describe('TgpuBuffer', () => {
 
     expectTypeOf(u32Buffer.write)
       .parameter(0)
-      .toEqualTypeOf<number[] | readonly number[] | Uint32Array | ArrayBuffer>();
+      .toEqualTypeOf<number[] | readonly number[] | Uint32Array | ArrayBuffer | ArrayBufferView>();
 
     expectTypeOf(i32Buffer.write)
       .parameter(0)
-      .toEqualTypeOf<number[] | readonly number[] | Int32Array | ArrayBuffer>();
+      .toEqualTypeOf<number[] | readonly number[] | Int32Array | ArrayBuffer | ArrayBufferView>();
   });
 
   it('should fast-path typed views when writing to arrays of atomics', ({ root, device }) => {
@@ -1047,11 +1113,15 @@ describe('TgpuBuffer (InferInput)', () => {
 
     expectTypeOf(vec3fBuf.write)
       .parameter(0)
-      .toEqualTypeOf<d.v3f | readonly [number, number, number] | Float32Array | ArrayBuffer>();
+      .toEqualTypeOf<
+        d.v3f | readonly [number, number, number] | Float32Array | ArrayBuffer | ArrayBufferView
+      >();
 
     expectTypeOf(vec2iBuf.write)
       .parameter(0)
-      .toEqualTypeOf<d.v2i | readonly [number, number] | Int32Array | ArrayBuffer>();
+      .toEqualTypeOf<
+        d.v2i | readonly [number, number] | Int32Array | ArrayBuffer | ArrayBufferView
+      >();
 
     expectTypeOf(mat3x3fBuf.write)
       .parameter(0)
@@ -1060,6 +1130,7 @@ describe('TgpuBuffer (InferInput)', () => {
         | readonly [number, number, number, number, number, number, number, number, number]
         | Float32Array
         | ArrayBuffer
+        | ArrayBufferView
       >();
 
     expectTypeOf(mat4x4fBuf.write).parameter(0).toEqualTypeOf<
@@ -1068,6 +1139,7 @@ describe('TgpuBuffer (InferInput)', () => {
       | readonly [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number]
       | Float32Array
       | ArrayBuffer
+      | ArrayBufferView
     >();
 
     expectTypeOf(arrBuf.write)
@@ -1076,12 +1148,13 @@ describe('TgpuBuffer (InferInput)', () => {
         | readonly (d.v3f | readonly [number, number, number] | Float32Array)[]
         | Float32Array
         | ArrayBuffer
+        | ArrayBufferView
         | d.v3f[]
       >();
 
     expectTypeOf(scalarArrBuf.write)
       .parameter(0)
-      .toEqualTypeOf<number[] | readonly number[] | Float32Array | ArrayBuffer>();
+      .toEqualTypeOf<number[] | readonly number[] | Float32Array | ArrayBuffer | ArrayBufferView>();
   });
 
   it('should write a vec3f from a plain tuple', ({ root, device }) => {
@@ -1184,6 +1257,29 @@ describe('TgpuBuffer (InferInput)', () => {
     ).completions({
       '': ['id', 'prop'],
     });
+  });
+});
+
+describe('TgpuBuffer (.patch() with out of bounds indices)', () => {
+  it('throws without uploading anything', ({ root, device }) => {
+    const Schema = d.struct({ a: d.arrayOf(d.u32, 2), b: d.u32 });
+    const buffer = root.createBuffer(Schema, { a: [1, 2], b: 3 });
+
+    expect(() => buffer.patch({ a: { 2: 99 } })).toThrow(
+      'Index 2 is out of bounds for an array of 2 elements.',
+    );
+    expect(device.mock.queue.writeBuffer).not.toHaveBeenCalled();
+  });
+
+  it('leaves the host buffer untouched when a later index is out of bounds', ({ root, device }) => {
+    const buffer = root.createBuffer(d.arrayOf(d.u32, 4), [0, 0, 0, 0]);
+    void buffer.buffer;
+
+    expect(() => buffer.patch({ 0: 5, 9: 1 })).toThrow(
+      'Index 9 is out of bounds for an array of 4 elements.',
+    );
+    expect(device.mock.queue.writeBuffer).not.toHaveBeenCalled();
+    expect([...new Uint32Array(buffer.arrayBuffer)]).toStrictEqual([0, 0, 0, 0]);
   });
 });
 
@@ -1370,19 +1466,6 @@ describe('TgpuBuffer (.patch() with flexible inputs)', () => {
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
       [rawBuffer, 16, toUint8Array(new Float32Array([10, 20, 30]))],
       [rawBuffer, 48, toUint8Array(new Float32Array([40, 50, 60]))],
-    ]);
-  });
-
-  it('should not false-positive on struct elements with idx/value fields', ({ root, device }) => {
-    const WeirdSchema = d.struct({ idx: d.u32, value: d.f32 });
-    const buffer = root.createBuffer(d.arrayOf(WeirdSchema, 4));
-
-    // Sparse: update index 1 only
-    buffer.patch({ 1: { idx: 42, value: 3.14 } });
-
-    const rawBuffer = root.unwrap(buffer);
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [rawBuffer, 8, toUint8Array(new Uint32Array([42]), new Float32Array([3.14]))],
     ]);
   });
 });

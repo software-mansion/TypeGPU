@@ -35,6 +35,7 @@ import {
   unwrapAttachmentView,
   unwrapTimestampWrites,
 } from './attachments.ts';
+import { setName, type TgpuNamable } from '../../shared/meta.ts';
 
 // ----------
 // Public API
@@ -52,6 +53,7 @@ import {
  * operations for raw stencil or depth-stencil views.
  */
 export interface TgpuRenderPassDescriptor {
+  /** @deprecated Use {@link $name} or rely on plugin auto-naming instead. */
   label?: string | undefined;
   colorAttachments?: ColorAttachment | readonly (ColorAttachment | null)[] | undefined;
   depthStencilAttachment?: DepthStencilAttachment | undefined;
@@ -172,7 +174,7 @@ export interface TgpuRenderCommands {
  * Call `finish()` to obtain a {@link GPURenderBundle}, replayable in a render
  * pass via {@link TgpuRenderPass.executeBundles}.
  */
-export interface TgpuRenderBundleEncoder extends TgpuRenderCommands {
+export interface TgpuRenderBundleEncoder extends TgpuRenderCommands, TgpuNamable {
   readonly [$internal]: RenderPassInternals<GPURenderBundleEncoder>;
   readonly resourceType: 'render-bundle-encoder';
 
@@ -186,7 +188,7 @@ export interface TgpuRenderBundleEncoder extends TgpuRenderCommands {
  *
  * Call `end()` when done recording.
  */
-export interface TgpuRenderPass extends TgpuRenderCommands {
+export interface TgpuRenderPass extends TgpuRenderCommands, TgpuNamable {
   readonly [$internal]: RenderPassInternals<GPURenderPassEncoder>;
   readonly resourceType: 'render-pass';
 
@@ -350,14 +352,23 @@ export function INTERNAL_createRenderBundleEncoder(
   );
 }
 
+export function INTERNAL_adoptRenderPass(
+  root: ExperimentalTgpuRoot,
+  rawPass: GPURenderPassEncoder,
+): TgpuRenderPass {
+  const adopted = new TgpuRenderPassImpl(root, rawPass, undefined);
+  adopted[$internal].state.rawAccessed = true;
+  return adopted;
+}
+
 export function INTERNAL_adoptRenderCommands(
   root: ExperimentalTgpuRoot,
   rawPass: GPURenderPassEncoder | GPURenderBundleEncoder,
 ): TgpuRenderCommands {
-  const adopted =
-    typeof (rawPass as GPURenderPassEncoder).executeBundles === 'function'
-      ? new TgpuRenderPassImpl(root, rawPass as GPURenderPassEncoder, undefined)
-      : new TgpuRenderCommandsImpl(root, rawPass as GPURenderBundleEncoder, undefined);
+  if (typeof (rawPass as GPURenderPassEncoder).executeBundles === 'function') {
+    return INTERNAL_adoptRenderPass(root, rawPass as GPURenderPassEncoder);
+  }
+  const adopted = new TgpuRenderCommandsImpl(root, rawPass as GPURenderBundleEncoder, undefined);
   adopted[$internal].state.rawAccessed = true;
   return adopted;
 }
@@ -486,6 +497,12 @@ class TgpuRenderCommandsImpl<
     );
 
     this.#emit(true, (rawPass) => rawPass.drawIndexedIndirect(rawBuffer, offset));
+  }
+
+  $name(label: string): this {
+    setName(this, label);
+    this[$internal].rawPass.label = label;
+    return this;
   }
 }
 

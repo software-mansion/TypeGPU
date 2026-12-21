@@ -1,7 +1,7 @@
 import { type AnyData, isData, undecorate } from '../../data/dataTypes.ts';
 import { schemaCallWrapper } from '../../data/schemaCallWrapper.ts';
 import { isSnippet, type Origin, snip, type Snippet } from '../../data/snippet.ts';
-import { deepEqual } from '../../data/deepEqual.ts';
+import { schemasEqualStructurally } from '../../data/schemasEqual.ts';
 import { arrayOf } from '../../data/array.ts';
 import { UnknownData } from '../../data/dataTypes.ts';
 import { type AnyWgslData, type BaseData, isAbstract, isWgslArray } from '../../data/wgslTypes.ts';
@@ -37,6 +37,7 @@ export function accessor<T extends (count: number) => AnyData>(
   schema: T,
   defaultValue?: TgpuAccessor.In<NoInfer<T>>,
 ): TgpuAccessor<UnwrapRuntimeConstructor<T>>;
+/*#__NO_SIDE_EFFECTS__*/
 export function accessor<T extends AnyData | ((count: number) => AnyData)>(
   schemaOrConstructor: T,
   defaultValue?: TgpuAccessor.In<NoInfer<T>>,
@@ -54,6 +55,7 @@ export function mutableAccessor<T extends (count: number) => AnyData>(
   schema: T,
   defaultValue?: TgpuMutableAccessor.In<NoInfer<T>>,
 ): TgpuMutableAccessor<UnwrapRuntimeConstructor<T>>;
+/*#__NO_SIDE_EFFECTS__*/
 export function mutableAccessor<T extends AnyData | ((count: number) => AnyData)>(
   schemaOrConstructor: T,
   defaultValue?: TgpuMutableAccessor.In<NoInfer<T>>,
@@ -103,9 +105,12 @@ function matchesSchema(accessorSchema: BaseData, providedType: BaseData | Unknow
   const expected = undecorate(accessorSchema);
   const provided = undecorate(providedType);
   if (isWgslArray(expected) && expected.elementCount === 0 && isWgslArray(provided)) {
-    return deepEqual(expected.elementType as AnyData, provided.elementType as AnyData);
+    return schemasEqualStructurally(
+      expected.elementType as AnyData,
+      provided.elementType as AnyData,
+    );
   }
-  return deepEqual(expected as AnyData, provided as AnyData);
+  return schemasEqualStructurally(expected as AnyData, provided as AnyData);
 }
 
 /**
@@ -164,7 +169,7 @@ function createUnvalidatedAccessorSnippet(accessor: AccessorBase<BaseData, unkno
   }
 
   if (isGPUCallable(value)) {
-    const result = value[$gpuCallable].call(ctx, []);
+    const result = value[$gpuCallable](ctx, []);
     if (result.dataType !== UnknownData && !isAbstract(result.dataType)) {
       return result;
     }

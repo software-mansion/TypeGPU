@@ -1,16 +1,22 @@
 import type { NodePath, TraverseOptions } from '@babel/traverse';
 import defu from 'defu';
-import type { Externals, TranspilationResult } from 'tinyest-for-wgsl';
+import type { Externals } from 'tinyest-for-wgsl';
 import * as t from '@babel/types';
+import type { EncodedSourceMap } from '@jridgewell/trace-mapping';
+import { METADATA_FORMAT_VERSION } from './core/version.ts';
 import {
-  METADATA_FORMAT_VERSION,
   type PluginState,
+  type PluginTranspilationResult,
   checkOpts,
   defaultOptions,
+  fallbackSourceTracker,
   functionVisitor,
   getBlockScope,
   initPluginState,
+  pureComments,
+  originalMappingFor,
 } from './core/common.ts';
+import type { FunctionAst, FunctionExternals } from './core/embeddedMetadata.ts';
 import { createFilterForId } from './core/filter.ts';
 
 function i(identifier: string): t.Identifier {
@@ -42,13 +48,16 @@ function assignMetadata(
   this: PluginState,
   path: NodePath<t.FunctionDeclaration | t.ArrowFunctionExpression | t.FunctionExpression>,
   name: string | undefined,
-  ast: TranspilationResult,
+  ast: PluginTranspilationResult,
 ): void {
+  const filename = this.opts.unstable_sourceMaps && this.sourceTracker?.filename(path.node);
+
   const metadata = t.objectExpression([
     t.objectProperty(i('v'), t.numericLiteral(METADATA_FORMAT_VERSION)),
     t.objectProperty(i('name'), t.valueToNode(name)),
     t.objectProperty(i('ast'), t.valueToNode({ params: ast.params, body: ast.body })),
     t.objectProperty(i('externals'), externalsToNode(ast.externalNames)),
+    ...(filename ? [t.objectProperty(i('filename'), t.stringLiteral(filename))] : []),
   ]);
 
   let expression: t.Expression;
@@ -126,7 +135,29 @@ function assignMetadata(
   path.skip();
 }
 
+function replaceWithObfuscated(
+  this: PluginState,
+  astPath: NodePath<t.ObjectExpression>,
+  obfuscatedAst: FunctionAst,
+  embeddedExternals: FunctionExternals,
+  externalKeyToObfuscatedMap: Map<string, string>,
+): void {
+  astPath.replaceWith(t.valueToNode(obfuscatedAst));
+
+  for (const [key, propertyPath] of embeddedExternals) {
+    propertyPath
+      .get('key')
+      .replaceWith(t.stringLiteral(externalKeyToObfuscatedMap.get(key) as string));
+  }
+}
+
 function wrapInAutoName(path: NodePath<t.Expression>, name: string): void {
+  const node = path.node;
+  const pure = pureComments(node);
+  if (pure.length > 0) {
+    node.leadingComments =
+      node.leadingComments?.filter((comment) => !pure.includes(comment)) ?? null;
+  }
   // /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(<node>, '<name>')
   const callExpr = t.callExpression(
     t.logicalExpression(
@@ -136,10 +167,13 @@ function wrapInAutoName(path: NodePath<t.Expression>, name: string): void {
       // (a => a)
       t.arrowFunctionExpression([i('a')], i('a')),
     ),
-    [path.node, t.stringLiteral(name)],
+    [node, t.stringLiteral(name)],
   );
   t.addComment(callExpr, 'leading', '#__PURE__');
   path.replaceWith(callExpr);
+  if (pure.length > 0) {
+    t.addComment(node, 'leading', '#__PURE__');
+  }
 }
 
 function replaceWithAssignmentOverload(
@@ -161,14 +195,25 @@ function replaceWithBinaryOverload(path: NodePath<t.BinaryExpression>, runtimeFn
   );
 }
 
+interface BabelFile {
+  inputMap: { toObject(): EncodedSourceMap } | null;
+}
+
 export default function TypeGPUPlugin() {
   return {
     name: 'typegpu',
-    pre(this: PluginState) {
+    pre(this: PluginState, file: BabelFile) {
       this.opts = checkOpts(defu(this.opts, defaultOptions));
+      if (this.opts.unstable_sourceMaps) {
+        const inputMap = file.inputMap?.toObject();
+        this.sourceTracker = inputMap
+          ? originalMappingFor(inputMap)
+          : fallbackSourceTracker(this.filename);
+      }
       initPluginState(this, {
         warn: (message) => console.warn(message),
         assignMetadata,
+        replaceWithObfuscated,
         wrapInAutoName,
         replaceWithAssignmentOverload,
         replaceWithBinaryOverload,

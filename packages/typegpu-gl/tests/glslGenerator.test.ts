@@ -1,6 +1,6 @@
 import { describe, expect, vi } from 'vitest';
 import { tgpu, d, std } from 'typegpu';
-import { dualGlOptions, glOptions } from '@typegpu/gl';
+import { dualGlOptions, glOptions, initWithGL } from '@typegpu/gl';
 import { translateWgslTypeToGlsl } from '../src/glslGenerator.ts';
 import { it } from './utils/extendedTest.ts';
 
@@ -80,6 +80,30 @@ describe('GlslGenerator - variable declarations', () => {
     expect(result.code).toContain('vec4 ');
     // Should not use the WGSL keyword `var`
     expect(result.code).not.toContain('var ');
+  });
+
+  it('supports default parameter values', () => {
+    function shift(v: d.v2f, amount: number = 2, by: d.v2f = v) {
+      'use gpu';
+      return v + by * amount;
+    }
+
+    function foo() {
+      'use gpu';
+      return shift(d.vec2f(1, 2));
+    }
+
+    expect(tgpu.resolve([foo], glOptions())).toMatchInlineSnapshot(`
+      "vec2 shift(vec2 v) {
+        int amount = 2;
+        vec2 by = v;
+        return (v + (by * float(amount)));
+      }
+
+      vec2 foo() {
+        return shift(vec2(1, 2));
+      }"
+    `);
   });
 
   it('translates f32 variable declaration to float', () => {
@@ -756,7 +780,7 @@ describe('GlslGenerator - function definitions', () => {
         return (a + b);
       }
 
-      float main() {
+      float main_1() {
         return add(1.5, 1.2);
       }"
     `);
@@ -805,7 +829,7 @@ describe('GlslGenerator - function definitions', () => {
         return Boid(vec3(0), vec3(0, 1, 0));
       }
 
-      void main() {
+      void main_1() {
         Boid boid = createBoid();
       }"
     `);
@@ -918,6 +942,43 @@ describe('GlslGenerator - function definitions', () => {
   });
 });
 
+describe('GlslGenerator - structs', () => {
+  it('declares a struct once when it is also used as an array element', () => {
+    const Light = d.struct({ color: d.vec3f, intensity: d.f32 });
+    const sun = tgpu.privateVar(Light);
+    const lights = tgpu.privateVar(d.arrayOf(Light, 2));
+
+    const brightness = (light: d.Infer<typeof Light>) => {
+      'use gpu';
+      return light.color * light.intensity;
+    };
+
+    const main = () => {
+      'use gpu';
+      return brightness(sun.$) + brightness(lights.$[1]!);
+    };
+
+    expect(tgpu.resolve([main], glOptions())).toMatchInlineSnapshot(`
+      "struct Light {
+        vec3 color;
+        float intensity;
+      };
+
+      vec3 brightness(Light light) {
+        return (light.color * light.intensity);
+      }
+
+      Light sun;
+
+      Light lights[2];
+
+      vec3 main_1() {
+        return (brightness(sun) + brightness(lights[1]));
+      }"
+    `);
+  });
+});
+
 describe('GlslGenerator - entry point generation with JS functions', () => {
   it('resolves a vertex function using GLSL generator', () => {
     const vertFn = tgpu.vertexFn({
@@ -977,9 +1038,101 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
         {
           gl_Position = position;
           vary_uv = uv;
+          gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
           return;
         }
       }"
+    `);
+  });
+
+  it('converts returned values to the declared output types', () => {
+    const vertFn = tgpu.vertexFn({
+      out: { position: d.builtin.position, t: d.f32, id: d.interpolate('flat', d.u32) },
+    })(() => {
+      'use gpu';
+      return { position: d.vec4f(), t: 0, id: 1 };
+    });
+
+    const options = dualGlOptions();
+    const result = tgpu.resolve([vertFn], options.vertex);
+
+    expect(result).toMatchInlineSnapshot(`
+      "out float vary_t;
+
+      flat out uint vary_id;
+
+      void main() {
+        {
+          gl_Position = vec4(0);
+          vary_t = 0.0;
+          vary_id = 1u;
+          gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
+          return;
+        }
+      }"
+    `);
+  });
+
+  it('concretizes values returned from an auto-struct entry function', ({ gl }) => {
+    const root = initWithGL({ gl });
+    root.createRenderPipeline({
+      vertex: () => {
+        'use gpu';
+        return { $position: d.vec4f(0, 0, 0, 1), t: 0, s: 0.5, id: d.u32(1) };
+      },
+      fragment: ({ t, s, id }) => {
+        'use gpu';
+        return d.vec4f(d.f32(t), s, d.f32(id), 1);
+      },
+    });
+
+    const sources = vi.mocked(gl.shaderSource).mock.calls.map((call) => call[1]);
+    expect(sources).toMatchInlineSnapshot(`
+      [
+        "#version 300 es
+      precision highp float;
+      precision highp int;
+
+      flat out int vary_t;
+
+      out float vary_s;
+
+      flat out uint vary_id;
+
+      void main() {
+        {
+          gl_Position = vec4(0, 0, 0, 1);
+          vary_t = 0;
+          vary_s = 0.5;
+          vary_id = 1u;
+          gl_Position.y = -gl_Position.y;
+          gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
+          return;
+        }
+      }",
+        "#version 300 es
+      precision highp float;
+      precision highp int;
+
+      layout(location=0) out vec4 _fragColor;
+
+      struct FragmentIn {
+        int t;
+        float s;
+        uint id;
+      };
+
+      flat in int vary_t;
+
+      in float vary_s;
+
+      flat in uint vary_id;
+
+      void main() {
+        FragmentIn _arg_0 = FragmentIn(vary_t, vary_s, vary_id);
+        _fragColor = vec4(float(_arg_0.t), _arg_0.s, float(_arg_0.id), 1.0);
+      }",
+      ]
     `);
   });
 
@@ -1080,6 +1233,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
         {
           gl_Position = vec4(0, 0, 0, 1);
           vary_uv = vec2(1, 2);
+          gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
           return;
         }
       }"
@@ -1330,15 +1484,16 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
         return state;
       }
 
-      out uint vary_second;
+      flat out uint vary_second;
 
-      out uint vary_first;
+      flat out uint vary_first;
 
       void main() {
         {
           gl_Position = vec4(0);
           vary_second = secondImpure();
           vary_first = firstImpure();
+          gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
           return;
         }
       }"

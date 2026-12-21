@@ -38,7 +38,8 @@ import type { IORecord } from '../function/fnTypes.ts';
 import type { TgpuFragmentFn, VertexOutToVarying } from '../function/tgpuFragmentFn.ts';
 import type { TgpuVertexFn } from '../function/tgpuVertexFn.ts';
 import type { TgpuCommandEncoder } from '../commandEncoder/commandEncoder.ts';
-import type { TgpuRenderBundleEncoder } from '../commandEncoder/renderPass.ts';
+import type { TgpuComputePass } from '../commandEncoder/computePass.ts';
+import type { TgpuRenderBundleEncoder, TgpuRenderPass } from '../commandEncoder/renderPass.ts';
 import type { TgpuComputePipeline } from '../pipeline/computePipeline.ts';
 import type { FragmentOutToTargets, TgpuRenderPipeline } from '../pipeline/renderPipeline.ts';
 import type { TgpuFixedComparisonSampler, TgpuFixedSampler } from '../sampler/sampler.ts';
@@ -64,7 +65,7 @@ export interface TgpuRootSoul extends TgpuSoul<'root'> {
 export interface TgpuGuardedComputePipelineSoul extends TgpuSoul<'guarded-compute-pipeline'> {
   readonly device: GPUDevice;
   readonly pipeline: TgpuComputePipeline;
-  readonly sizeUniform: TgpuUniform<Vec3u>;
+  readonly size: { uniform: TgpuUniform<Vec3u>; lastValue: v3u };
   readonly workgroupSize: v3u;
 }
 
@@ -132,30 +133,6 @@ export interface TgpuGuardedComputePipeline<TArgs extends number[] = number[]> e
 export interface Withable<TSelf> {
   with<T>(slot: TgpuSlot<T>, value: Eventual<T>): TSelf;
   with<T extends BaseData>(accessor: TgpuAccessor<T>, value: TgpuAccessor.In<NoInfer<T>>): TSelf;
-  with<T extends BaseData>(
-    accessor: TgpuMutableAccessor<T>,
-    value: TgpuMutableAccessor.In<NoInfer<T>>,
-  ): TSelf;
-}
-
-export interface Withable_Deprecated<TSelf> {
-  /**
-   * @deprecated This feature is stable, remove the `['~unstable']`
-   * @param slot
-   * @param value
-   */
-  with<T>(slot: TgpuSlot<T>, value: Eventual<T>): TSelf;
-  /**
-   * @deprecated This feature is stable, remove the `['~unstable']`
-   * @param slot
-   * @param value
-   */
-  with<T extends BaseData>(accessor: TgpuAccessor<T>, value: TgpuAccessor.In<NoInfer<T>>): TSelf;
-  /**
-   * @deprecated This feature is stable, remove the `['~unstable']`
-   * @param slot
-   * @param value
-   */
   with<T extends BaseData>(
     accessor: TgpuMutableAccessor<T>,
     value: TgpuMutableAccessor.In<NoInfer<T>>,
@@ -656,9 +633,115 @@ export interface TgpuRoot extends Unwrapper, WithBinding {
     CreateTextureResult<TSize, TFormat, TMipLevelCount, TSampleCount, TViewFormats, TDimension>
   >;
 
+  /**
+   * Wraps an existing WebGPU texture, so it can be used through TypeGPU's APIs.
+   *
+   * @remarks
+   * Typed wrapper around a GPUTexture. The props describe `gpuTexture` and are not checked
+   * against it. Usage flags have to be set when creating `gpuTexture`, so `.$usage(...)`
+   * only marks the typed texture as usable in that way.
+   *
+   * @param props The size, format and other properties of `gpuTexture`.
+   * @param gpuTexture A vanilla WebGPU texture.
+   */
+  createTexture<
+    TWidth extends number,
+    THeight extends number,
+    TDepth extends number,
+    TSize extends
+      | readonly [TWidth]
+      | readonly [TWidth, THeight]
+      | readonly [TWidth, THeight, TDepth],
+    TFormat extends GPUTextureFormat,
+    TMipLevelCount extends number,
+    TSampleCount extends number,
+    TViewFormats extends GPUTextureFormat[],
+    TDimension extends GPUTextureDimension,
+  >(
+    props: CreateTextureOptions<
+      TSize,
+      TFormat,
+      TMipLevelCount,
+      TSampleCount,
+      TViewFormats,
+      TDimension
+    >,
+    gpuTexture: GPUTexture,
+  ): TgpuTexture<
+    CreateTextureResult<TSize, TFormat, TMipLevelCount, TSampleCount, TViewFormats, TDimension>
+  >;
+
   createSampler(props: WgslSamplerProps): TgpuFixedSampler;
 
   createComparisonSampler(props: WgslComparisonSamplerProps): TgpuFixedComparisonSampler;
+
+  /**
+   * Wraps an existing {@link GPUCommandEncoder}, so TypeGPU passes and pipelines record into it.
+   *
+   * @remarks
+   * Typed wrapper around a GPUCommandEncoder, for recording into an encoder that other code
+   * creates and submits. Shader `console.log` output and performance callbacks are read after
+   * a submission TypeGPU makes, so they are skipped, with a warning in development.
+   *
+   * @param gpuEncoder A vanilla WebGPU command encoder.
+   */
+  createCommandEncoder(gpuEncoder: GPUCommandEncoder): TgpuCommandEncoder;
+
+  /**
+   * Creates a {@link TgpuCommandEncoder} for batching multiple render/compute
+   * passes (and draws within them) into a single submission.
+   *
+   * @example
+   * ```ts
+   * const encoder = root.createCommandEncoder();
+   * const pass = encoder.beginRenderPass({
+   *   colorAttachments: [{ view: msaaTexture, resolveTarget: context }],
+   * });
+   * scenePipeline.with(pass).draw(vertexCount);
+   * skyPipeline.with(pass).draw(3);
+   * pass.end();
+   * encoder.submit();
+   * ```
+   */
+  createCommandEncoder(descriptor?: GPUCommandEncoderDescriptor): TgpuCommandEncoder;
+
+  /**
+   * Wraps an existing {@link GPURenderPassEncoder} as a {@link TgpuRenderPass}.
+   * Shader `console.log` output is skipped since TypeGPU does not own submission.
+   *
+   * @param gpuPass A vanilla WebGPU render pass encoder.
+   */
+  createRenderPass(gpuPass: GPURenderPassEncoder): TgpuRenderPass;
+
+  /**
+   * Wraps an existing {@link GPUComputePassEncoder} as a {@link TgpuComputePass}.
+   * Shader `console.log` output is skipped since TypeGPU does not own submission.
+   *
+   * @param gpuPass A vanilla WebGPU compute pass encoder.
+   */
+  createComputePass(gpuPass: GPUComputePassEncoder): TgpuComputePass;
+
+  /**
+   * Creates a {@link TgpuRenderBundleEncoder} for recording draw commands into
+   * a {@link GPURenderBundle}. Call `finish()` on the encoder to obtain the
+   * bundle, replayable in a render pass via `pass.executeBundles`.
+   *
+   * The caller is responsible for ensuring that the `descriptor` (e.g.
+   * `colorFormats`, `depthStencilFormat`) is compatible with the render pass
+   * in which the bundle will be executed.
+   *
+   * @param descriptor - Describes the formats the bundle must be compatible with.
+   *
+   * @example
+   * ```ts
+   * const bundleEncoder = root.createRenderBundleEncoder({
+   *   colorFormats: ['rgba8unorm'],
+   * });
+   * scenePipeline.with(bundleEncoder).draw(vertexCount);
+   * const bundle = bundleEncoder.finish();
+   * ```
+   */
+  createRenderBundleEncoder(descriptor: GPURenderBundleEncoderDescriptor): TgpuRenderBundleEncoder;
 
   /**
    * Creates a query set for collecting timestamps or occlusion queries.
@@ -739,102 +822,20 @@ export interface TgpuRoot extends Unwrapper, WithBinding {
   '~unstable': Pick<
     ExperimentalTgpuRoot,
     | 'createCommandEncoder'
-    | 'createComparisonSampler'
-    | 'createGuardedComputePipeline'
     | 'createRenderBundleEncoder'
-    | 'createSampler'
-    | 'createTexture'
     | 'nameRegistrySetting'
     | 'shaderGeneratorClass'
-    | 'pipe'
-    | 'with'
   >;
 }
 
-export interface ExperimentalTgpuRoot
-  extends Omit<TgpuRoot, 'with'>, Withable_Deprecated<WithBinding> {
+export interface ExperimentalTgpuRoot extends TgpuRoot {
   readonly nameRegistrySetting: 'strict' | 'random';
   readonly minify: boolean;
   readonly shaderGeneratorClass?: ShaderGeneratorClass | undefined;
 
-  /** @deprecated Use `root.createTexture` instead. */
-  createTexture<
-    TWidth extends number,
-    THeight extends number,
-    TDepth extends number,
-    TSize extends
-      | readonly [TWidth]
-      | readonly [TWidth, THeight]
-      | readonly [TWidth, THeight, TDepth],
-    TFormat extends GPUTextureFormat,
-    TMipLevelCount extends number,
-    TSampleCount extends number,
-    TViewFormats extends GPUTextureFormat[],
-    TDimension extends GPUTextureDimension,
-  >(
-    props: CreateTextureOptions<
-      TSize,
-      TFormat,
-      TMipLevelCount,
-      TSampleCount,
-      TViewFormats,
-      TDimension
-    >,
-  ): TgpuTexture<
-    CreateTextureResult<TSize, TFormat, TMipLevelCount, TSampleCount, TViewFormats, TDimension>
-  >;
-
-  /**
-   * Creates a {@link TgpuCommandEncoder} for batching multiple render/compute
-   * passes (and draws within them) into a single submission.
-   *
-   * @example
-   * ```ts
-   * const encoder = root['~unstable'].createCommandEncoder();
-   * const pass = encoder.beginRenderPass({
-   *   colorAttachments: [{ view: msaaTexture, resolveTarget: context }],
-   * });
-   * scenePipeline.with(pass).draw(vertexCount);
-   * skyPipeline.with(pass).draw(3);
-   * pass.end();
-   * encoder.submit();
-   * ```
-   */
+  /** @deprecated This feature is now stable, use {@link TgpuRoot.createCommandEncoder | root.createCommandEncoder}. */
   createCommandEncoder(descriptor?: GPUCommandEncoderDescriptor): TgpuCommandEncoder;
 
-  /**
-   * Creates a {@link TgpuRenderBundleEncoder} for recording draw commands into
-   * a {@link GPURenderBundle}. Call `finish()` on the encoder to obtain the
-   * bundle, replayable in a render pass via `pass.executeBundles`.
-   *
-   * The caller is responsible for ensuring that the `descriptor` (e.g.
-   * `colorFormats`, `depthStencilFormat`) is compatible with the render pass
-   * in which the bundle will be executed.
-   *
-   * @param descriptor - Describes the formats the bundle must be compatible with.
-   *
-   * @example
-   * ```ts
-   * const bundleEncoder = root['~unstable'].createRenderBundleEncoder({
-   *   colorFormats: ['rgba8unorm'],
-   * });
-   * scenePipeline.with(bundleEncoder).draw(vertexCount);
-   * const bundle = bundleEncoder.finish();
-   * ```
-   */
+  /** @deprecated This feature is now stable, use {@link TgpuRoot.createRenderBundleEncoder | root.createRenderBundleEncoder}. */
   createRenderBundleEncoder(descriptor: GPURenderBundleEncoderDescriptor): TgpuRenderBundleEncoder;
-
-  /** @deprecated Use `root.createSampler` instead. */
-  createSampler(props: WgslSamplerProps): TgpuFixedSampler;
-
-  /** @deprecated Use `root.createComparisonSampler` instead. */
-  createComparisonSampler(props: WgslComparisonSamplerProps): TgpuFixedComparisonSampler;
-
-  /** @deprecated This feature is now stable, use `root.createGuardedComputePipeline`. */
-  createGuardedComputePipeline<TArgs extends number[]>(
-    callback: (...args: TArgs) => void,
-  ): TgpuGuardedComputePipeline<TArgs>;
-
-  /** @deprecated This feature is now stable, use `root.pipe`. */
-  pipe(transform: (cfg: Configurable) => Configurable): WithBinding;
 }

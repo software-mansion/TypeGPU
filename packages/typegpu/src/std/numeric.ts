@@ -3,7 +3,7 @@ import { stitch } from '../core/resolve/stitch.ts';
 import { mat2x2f, mat3x3f, mat4x4f } from '../data/matrix.ts';
 import { clampScalar, smoothstepScalar } from '../data/numberOps.ts';
 import { abstractFloat, abstractInt, f16, f32, i32, u32 } from '../data/numeric.ts';
-import type { Snippet } from '../data/snippet.ts';
+import { type Snippet, snip, withValue } from '../data/snippet.ts';
 import { abstruct } from '../data/struct.ts';
 import {
   vec2f,
@@ -40,6 +40,7 @@ import {
   type AnySignedVecInstance,
   type BaseData,
   isHalfPrecisionSchema,
+  isVecInstance,
   type v2f,
   type v2h,
   type v2i,
@@ -56,8 +57,8 @@ import {
 import { SignatureNotSupportedError } from '../errors.ts';
 import type { Infer } from '../shared/repr.ts';
 import { assertExhaustive } from '../shared/utilityTypes.ts';
-import { unify } from '../tgsl/conversion.ts';
-import type { ResolutionCtx } from '../types.ts';
+import { signatureError, unify } from '../tgsl/conversion.ts';
+import { asComptime, type ResolutionCtx } from '../types.ts';
 import { mul, sub } from './operators.ts';
 
 type NumVec = AnyNumericVecInstance;
@@ -79,18 +80,19 @@ const variadicUnifySignature = (...args: BaseData[]) => {
   };
 };
 
-export const unifyRestrictedSignature =
-  (restrict: BaseData[]) =>
-  (...args: BaseData[]) => {
+/*#__NO_SIDE_EFFECTS__*/
+export function unifyRestrictedSignature(restrict: BaseData[]) {
+  return (...args: BaseData[]) => {
     const uargs = unify(args, restrict);
     if (!uargs) {
-      throw new SignatureNotSupportedError(args, restrict);
+      throw signatureError(args, restrict);
     }
     return {
       argTypes: uargs,
       returnType: uargs[0] as BaseData,
     };
   };
+}
 
 function variadicReduce<T>(fn: (a: T, b: T) => T) {
   return (fst: T, ...rest: T[]): T => {
@@ -103,7 +105,10 @@ function variadicReduce<T>(fn: (a: T, b: T) => T) {
 }
 
 function variadicStitch(wrapper: string) {
-  return (_ctx: ResolutionCtx, [fst, ...rest]: [fst: Snippet, ...rest: Snippet[]]): string => {
+  return (
+    _ctx: ResolutionCtx,
+    [fst, ...rest]: readonly [fst: Snippet, ...rest: Snippet[]],
+  ): string => {
     let acc = stitch`${fst}`;
     for (const r of rest) {
       acc = stitch`${wrapper}(${acc}, ${r})`;
@@ -118,6 +123,7 @@ const anyFloat = [...anyFloatPrimitive, ...anyFloatVec];
 const anyConcreteIntegerPrimitive = [i32, u32];
 const anyConcreteIntegerVec = [vec2i, vec3i, vec4i, vec2u, vec3u, vec4u];
 const anyConcreteInteger = [...anyConcreteIntegerPrimitive, ...anyConcreteIntegerVec];
+const anyNumericVec = [...anyFloatVec, ...anyConcreteIntegerVec];
 
 // std
 
@@ -410,7 +416,7 @@ export const distance = dualImpl({
   signature: (...args) => {
     const uargs = unify(args, anyFloat);
     if (!uargs) {
-      throw new SignatureNotSupportedError(args, anyFloat);
+      throw signatureError(args, anyFloat);
     }
     return {
       argTypes: uargs,
@@ -424,10 +430,16 @@ export const distance = dualImpl({
 
 export const dot = dualImpl({
   name: 'dot',
-  signature: (...args) => ({
-    argTypes: args,
-    returnType: (args[0] as VecData).primitive,
-  }),
+  signature: (...args) => {
+    const uargs = unify(args, anyNumericVec);
+    if (!uargs) {
+      throw new SignatureNotSupportedError(args, anyNumericVec);
+    }
+    return {
+      argTypes: uargs,
+      returnType: (uargs[0] as VecData).primitive,
+    };
+  },
   normalImpl: <T extends NumVec>(lhs: T, rhs: T): number => {
     assertKind([lhs, rhs], numericKind, true);
     assertEqualKinds(lhs, rhs);
@@ -530,7 +542,7 @@ function cpuFirstLeadingBit<T extends AnyIntegerVecInstance | number>(_value: T)
 
 export const firstLeadingBit = dualImpl<typeof cpuFirstLeadingBit>({
   name: 'firstLeadingBit',
-  signature: unaryIdentitySignature,
+  signature: unifyRestrictedSignature(anyConcreteInteger),
   normalImpl:
     'CPU implementation for firstLeadingBit not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
   codegenImpl: (_ctx, [value]) => stitch`firstLeadingBit(${value})`,
@@ -828,8 +840,8 @@ export const min = dualImpl({
 });
 
 function cpuMix(e1: number, e2: number, e3: number): number;
-function cpuMix<T extends AnyFloatVecInstance>(e1: T, e2: T, e3: number): T;
-function cpuMix<T extends AnyFloatVecInstance>(e1: T, e2: T, e3: T): T;
+function cpuMix<T extends AnyFloatVecInstance | number>(e1: T, e2: T, e3: number): T;
+function cpuMix<T extends AnyFloatVecInstance | number>(e1: T, e2: T, e3: T): T;
 function cpuMix<T extends AnyFloatVecInstance | number>(e1: T, e2: T, e3: T): T {
   assertKind([e1, e2, e3], floatKind);
   if (typeof e3 === 'number') {
@@ -852,7 +864,7 @@ export const mix = dualImpl({
     }
     const uargs = unify([e1, e2, e3], anyFloat);
     if (!uargs) {
-      throw new SignatureNotSupportedError([e1, e2, e3], anyFloat);
+      throw signatureError([e1, e2, e3], anyFloat);
     }
     return { argTypes: uargs, returnType: uargs[0] };
   },
@@ -931,6 +943,53 @@ export const pow = dualImpl({
   codegenImpl: (_ctx, [lhs, rhs]) => stitch`pow(${lhs}, ${rhs})`,
   sideEffects: false,
 });
+
+export const powOperator = dualImpl({
+  name: 'pow',
+  signature: unifyRestrictedSignature(anyFloat),
+  normalImpl: powCpu,
+  codegenImpl: (ctx, [lhs, rhs], returnType) => {
+    const call = (name: string, ...args: Snippet[]) =>
+      snip(
+        ctx.gen.emitCall(name, [], args),
+        returnType,
+        'runtime',
+        args.some((a) => a.possibleSideEffects),
+      );
+
+    const exponent = (asComptime(rhs)?.value ?? NaN) as number | AnyFloatVecInstance;
+    const k =
+      isVecInstance(exponent) && exponent.every((e) => e === exponent[0]) ? exponent[0] : exponent;
+    if (typeof k !== 'number' || !Number.isInteger(k)) {
+      return ctx.gen.emitCall('pow', [], [lhs, rhs]);
+    }
+    if (lhs.possibleSideEffects) {
+      // The forms below repeat or drop the base, so only these evaluate it exactly once
+      return ctx.gen.emitCall('pow', [], [k % 2 === 0 ? call('abs', lhs) : lhs, rhs]);
+    }
+    if (k === 0) {
+      return ctx.resolveSnippet(
+        withValue(
+          generalizeFn(() => 1, [exponent]),
+          rhs,
+        ),
+      ).value;
+    }
+    if (k === 1) {
+      return ctx.resolveSnippet(lhs).value;
+    }
+    if (k === 2) {
+      return ctx.gen.emitBinaryOp(lhs, '*', lhs);
+    }
+    const magnitude = call('pow', call('abs', lhs), rhs);
+    if (k % 2 === 0) {
+      return magnitude.value;
+    }
+    return ctx.gen.emitBinaryOp(call('sign', lhs), '*', magnitude);
+  },
+  sideEffects: false,
+});
+
 function cpuQuantizeToF16(value: number): number;
 function cpuQuantizeToF16<T extends AnyFloat32VecInstance>(value: T): T;
 function cpuQuantizeToF16<T extends AnyFloat32VecInstance | number>(_value: T): T {
@@ -978,7 +1037,7 @@ export const reflect = dualImpl({
   signature: (...args) => {
     const uargs = unify(args, anyFloatVec);
     if (!uargs) {
-      throw new SignatureNotSupportedError(args, anyFloatVec);
+      throw signatureError(args, anyFloatVec);
     }
     return {
       argTypes: uargs,
@@ -1300,7 +1359,7 @@ export const intdiv = dualImpl({
   signature: (lhs, rhs) => {
     const unified = unify([lhs, rhs], [i32, u32]);
     if (!unified) {
-      throw new SignatureNotSupportedError([lhs, rhs], [i32, u32, abstractInt]);
+      throw signatureError([lhs, rhs], [i32, u32, abstractInt]);
     }
     return { argTypes: unified, returnType: unified[0] };
   },

@@ -30,23 +30,15 @@ export type OmitProps<T extends Record<string, unknown>, Prop> = Pick<
   }[keyof T]
 >;
 
-/**
- * Removes properties from record type that equal `Prop`
- */
-export type OmitPropsExact<T extends Record<string, unknown>, Prop> = Pick<
-  T,
+export type NullableToOptional<T> = Prettify<
   {
-    [Key in keyof T]: [T[Key], Prop] extends [Prop, T[Key]] ? never : Key;
-  }[keyof T]
+    // Props where the value extends `null` -> make them optional and remove null from the type
+    [K in keyof T as T[K] extends null ? K : never]?: T[K];
+  } & {
+    // All other props remain unchanged
+    [K in keyof T as T[K] extends null ? never : K]: T[K];
+  }
 >;
-
-export type NullableToOptional<T> = {
-  // Props where the value extends `null` -> make them optional and remove null from the type
-  [K in keyof T as T[K] extends null ? K : never]?: T[K];
-} & {
-  // All other props remain unchanged
-  [K in keyof T as T[K] extends null ? never : K]: T[K];
-};
 
 /**
  * The opposite of Readonly<T>

@@ -1,7 +1,13 @@
 import { comptime, type TgpuComptime } from '../core/function/comptime.ts';
-import { $internal } from '../shared/symbols.ts';
+import { WgslTypeError } from '../errors.ts';
+import { $gpuCallable, $gpuCallableStrictSignature, $internal } from '../shared/symbols.ts';
+import { tryConvertSnippet } from '../tgsl/conversion.ts';
+import { ArrayExpression } from '../tgsl/generationHelpers.ts';
+import { isWgslBuffer } from './buffer.ts';
+import { undecorate } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
-import { sizeOf } from './sizeOf.ts';
+import { isRuntimeSized } from './sizeOf.ts';
+import { fallthroughCopyOrigin, snip } from './snippet.ts';
 import type { AnyWgslData, Decorated, Location, WgslArray } from './wgslTypes.ts';
 import { isDecorated, isLocationAttrib } from './wgslTypes.ts';
 
@@ -58,6 +64,10 @@ export const arrayOf: TgpuComptime<WgslArrayConstructor> = comptime(((
   elementType: AnyWgslData,
   elementCount?: number,
 ) => {
+  const inner = undecorate(elementType);
+  if (isWgslBuffer(inner)) {
+    throw new Error(`Cannot create an array of d.${inner}, buffers can only be whole variables.`);
+  }
   if (isDecorated(elementType) && !elementType.attribs.every(isLocationAttrib)) {
     throw new Error(
       'Arrays cannot hold decorated types other than @location. Wrap it in a struct instead, e.g. d.arrayOf(d.struct({ value: d.align(16, d.u32) }), n).',
@@ -93,7 +103,7 @@ function cpu_arrayOf<TElement extends AnyWgslData>(
   };
   Object.setPrototypeOf(arraySchema, WgslArrayImpl);
 
-  if (Number.isNaN(sizeOf(elementType))) {
+  if (isRuntimeSized(elementType)) {
     throw new Error('Cannot nest runtime sized arrays.');
   }
   arraySchema.elementType = elementType;
@@ -107,10 +117,49 @@ function cpu_arrayOf<TElement extends AnyWgslData>(
 }
 
 const WgslArrayImpl = {
-  [$internal]: true,
+  [$internal]: {},
   type: 'array',
 
   toString(this: WgslArray): string {
     return `arrayOf(${String(this.elementType)}, ${this.elementCount})`;
   },
-};
+
+  get [$gpuCallableStrictSignature]() {
+    return { argTypes: [this as WgslArray], returnType: this as WgslArray };
+  },
+
+  [$gpuCallable](ctx, args) {
+    // Array schema call.
+    if (args.length > 1) {
+      throw new WgslTypeError('Array schemas should always be called with at most 1 argument');
+    }
+
+    // No arguments `array<...>()`, resolve array type and return.
+    if (!args[0]) {
+      // The schema becomes the data type.
+      return ctx.gen.typeInstantiation(this as WgslArray, []);
+    }
+
+    const arg = tryConvertSnippet(ctx, args[0], this as WgslArray);
+
+    // `d.arrayOf(...)([...])`.
+    // We don't resolve the ArrayExpression object itself to
+    // avoid reference checks (we're copying so it's fine)
+    if (arg.value instanceof ArrayExpression) {
+      return ctx.gen.typeInstantiation(this as WgslArray, arg.value.elements);
+    }
+
+    // `d.arrayOf(...)(otherArr)`.
+    // We just let the argument resolve everything.
+    return snip(
+      ctx.resolveSnippet(arg).value,
+      this as WgslArray,
+      // A new array, so not a reference.
+      /* origin */ fallthroughCopyOrigin(arg.origin),
+      arg.possibleSideEffects,
+    );
+  },
+} satisfies Partial<WgslArray>;
+
+// Schemas are still functions, so they should keep `call`, `apply`, `bind`, etc.
+Object.setPrototypeOf(WgslArrayImpl, Function.prototype);

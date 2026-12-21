@@ -1,6 +1,6 @@
 import { getCompiledWriter } from '../../data/compiledIO.ts';
 import type { AnyData } from '../../data/dataTypes.ts';
-import { convertPartialToPatch, getPatchInstructions } from '../../data/partialIO.ts';
+import { getPatchInstructions } from '../../data/partialIO.ts';
 import { sizeOf } from '../../data/sizeOf.ts';
 import { roundUp } from '../../mathUtils.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
@@ -12,7 +12,6 @@ import type {
   Infer,
   InferInput,
   InferPatch,
-  InferPartial,
   IsValidIndexSchema,
   IsValidStorageSchema,
   IsValidUniformSchema,
@@ -36,6 +35,7 @@ import {
   type TgpuUniform,
 } from './bufferBinding.ts';
 import { warnIfNotUniformAligned } from '../pipeline/webgpuLimitations.ts';
+import { isBufferRegion, type TgpuBufferRegion } from './bufferRegionTypes.ts';
 
 // ----------
 // Public API
@@ -44,11 +44,6 @@ import { warnIfNotUniformAligned } from '../pipeline/webgpuLimitations.ts';
 export interface UniformFlag {
   usableAsUniform: true;
 }
-
-/**
- * @deprecated Use UniformFlag instead.
- */
-export type Uniform = UniformFlag;
 
 export interface VertexFlag {
   usableAsVertex: true;
@@ -61,11 +56,6 @@ export interface IndexFlag {
 export interface IndirectFlag {
   usableAsIndirect: true;
 }
-
-/**
- * @deprecated Use VertexFlag instead.
- */
-export type Vertex = VertexFlag;
 
 export type TgpuStorageBuffer<T extends BaseData> = TgpuBuffer<T> & StorageFlag;
 export type TgpuUniformBuffer<T extends BaseData> = TgpuBuffer<T> & UniformFlag;
@@ -132,10 +122,24 @@ export type BufferInitialData<TData extends BaseData> =
   | InferInput<TData>
   | BufferInitCallback<TData>;
 
+export interface BufferRegionIO {
+  patch(offset: number, schema: BaseData, data: unknown): void;
+  clear(offset: number, size: number, encoder?: TgpuCommandEncoder): void;
+  copy(
+    offset: number,
+    size: number,
+    source: GPUBuffer,
+    sourceOffset: number,
+    encoder?: TgpuCommandEncoder,
+  ): void;
+  read(offset: number, schema: BaseData): Promise<unknown>;
+}
+
 export interface TgpuBuffer<TData extends BaseData> extends TgpuNamable {
   readonly [$internal]: {
     readonly root: ExperimentalTgpuRoot;
     readonly materialize: () => GPUBuffer;
+    readonly region: BufferRegionIO;
   };
   readonly [$soul]: TgpuBufferSoul<TData>;
   readonly resourceType: 'buffer';
@@ -166,12 +170,13 @@ export interface TgpuBuffer<TData extends BaseData> extends TgpuNamable {
 
   compileWriter(): void;
   write(data: InferInput<TData>, options?: BufferWriteOptions): void;
-  write(data: ArrayBuffer, options?: BufferWriteOptions): void;
-  /** @deprecated Use {@link patch} instead. */
-  writePartial(data: InferPartial<TData>): void;
+  write(data: ArrayBuffer | ArrayBufferView, options?: BufferWriteOptions): void;
   patch(data: InferPatch<TData>): void;
   clear(encoder?: TgpuCommandEncoder): void;
-  copyFrom(srcBuffer: TgpuBuffer<MemIdentity<TData>>, encoder?: TgpuCommandEncoder): void;
+  copyFrom(
+    srcBuffer: TgpuBuffer<MemIdentity<TData>> | TgpuBufferRegion<MemIdentity<TData>>,
+    encoder?: TgpuCommandEncoder,
+  ): void;
   read(): Promise<Infer<TData>>;
   destroy(): void;
   toString(): string;
@@ -211,10 +216,7 @@ export function INTERNAL_applyBufferUsages(
 // Implementation
 // --------------
 class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
-  readonly [$internal]: {
-    readonly root: ExperimentalTgpuRoot;
-    readonly materialize: () => GPUBuffer;
-  };
+  readonly [$internal]: TgpuBuffer<TData>[typeof $internal];
   readonly [$soul]: TgpuBufferSoul<TData>;
   readonly resourceType = 'buffer';
 
@@ -291,6 +293,13 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
         }
 
         return soul.raw;
+      },
+      region: {
+        patch: (offset, schema, data) => this.#patch(offset, schema, data),
+        clear: (offset, size, encoder) => this.#clear(encoder, offset, size),
+        copy: (offset, size, source, sourceOffset, encoder) =>
+          this.#copy(offset, size, source, sourceOffset, encoder),
+        read: (offset, schema) => this.#read(offset, schema),
       },
     };
   }
@@ -406,8 +415,11 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
   }
 
   write(data: InferInput<TData>, options?: BufferWriteOptions): void;
-  write(data: ArrayBuffer, options?: BufferWriteOptions): void;
-  write(data: InferInput<TData> | ArrayBuffer, options?: BufferWriteOptions): void {
+  write(data: ArrayBuffer | ArrayBufferView, options?: BufferWriteOptions): void;
+  write(
+    data: InferInput<TData> | ArrayBuffer | ArrayBufferView,
+    options?: BufferWriteOptions,
+  ): void {
     const gpuBuffer = this.buffer;
 
     if (gpuBuffer.mapState === 'mapped') {
@@ -461,24 +473,24 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
     return size;
   }
 
-  /** @deprecated Use {@link patch} instead. */
-  public writePartial(data: InferPartial<TData>): void {
-    this.patch(convertPartialToPatch(this.dataType, data) as InferPatch<TData>);
+  public patch(data: InferPatch<TData>): void {
+    this.#patch(0, this.dataType, data);
   }
 
-  public patch(data: InferPatch<TData>): void {
+  #patch(offset: number, schema: BaseData, data: unknown): void {
     const gpuBuffer = this.buffer;
 
     if (gpuBuffer.mapState === 'mapped') {
-      patchArrayBuffer(this.#getMappedRange(), this.dataType, data);
+      patchArrayBuffer(this.#getMappedRange(), schema, data, offset);
     } else {
       // Every range is validated before the patch touches #hostBuffer, so a failing patch
       // is neither uploaded halfway nor left behind in `arrayBuffer`
       const instructions = getPatchInstructions(
-        this.dataType,
+        schema,
         data,
         this.#hostBuffer,
         (start, end) => this.#alignedWriteSize(start, end),
+        offset,
       );
       for (const { data, gpuOffset, uploadSize } of instructions) {
         if (uploadSize === data.byteLength) {
@@ -494,67 +506,94 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
   }
 
   public clear(encoder?: TgpuCommandEncoder): void {
-    const gpuBuffer = this.buffer;
-
-    if (encoder) {
-      encoder[$internal].rawEncoder.clearBuffer(gpuBuffer);
-      return;
-    }
-
-    if (gpuBuffer.mapState === 'mapped') {
-      new Uint8Array(this.#getMappedRange()).fill(0);
-      return;
-    }
-
-    const rawEncoder = this[$soul].device.createCommandEncoder();
-    rawEncoder.clearBuffer(gpuBuffer);
-    this[$soul].device.queue.submit([rawEncoder.finish()]);
+    this.#clear(encoder);
   }
 
-  copyFrom(srcBuffer: TgpuBuffer<MemIdentity<TData>>, encoder?: TgpuCommandEncoder): void {
-    if (this.buffer.mapState === 'mapped') {
+  #clear(encoder: TgpuCommandEncoder | undefined, offset = 0, size?: number): void {
+    const gpuBuffer = this.buffer;
+
+    if (!encoder && gpuBuffer.mapState === 'mapped') {
+      new Uint8Array(this.#getMappedRange(), offset, size).fill(0);
+      return;
+    }
+
+    const range = size === undefined ? [] : [offset, this.#alignedWriteSize(offset, offset + size)];
+    const rawEncoder = encoder?.[$internal].rawEncoder ?? this[$soul].device.createCommandEncoder();
+    rawEncoder.clearBuffer(gpuBuffer, ...range);
+    if (!encoder) {
+      this[$soul].device.queue.submit([rawEncoder.finish()]);
+    }
+  }
+
+  copyFrom(
+    srcBuffer: TgpuBuffer<MemIdentity<TData>> | TgpuBufferRegion<MemIdentity<TData>>,
+    encoder?: TgpuCommandEncoder,
+  ): void {
+    const size = sizeOf(this.dataType);
+    const [source, sourceOffset] = isBufferRegion(srcBuffer)
+      ? srcBuffer[$internal].copySource(this, size)
+      : [srcBuffer.buffer, 0];
+    this.#copy(0, size, source, sourceOffset, encoder);
+  }
+
+  #copy(
+    offset: number,
+    size: number,
+    sourceBuffer: GPUBuffer,
+    sourceOffset: number,
+    encoder: TgpuCommandEncoder | undefined,
+  ): void {
+    const gpuBuffer = this.buffer;
+    if (gpuBuffer.mapState === 'mapped') {
       throw new Error('Cannot copy to a mapped buffer.');
     }
-
-    const size = physicalSizeOf(this.dataType);
-
-    if (encoder) {
-      encoder[$internal].rawEncoder.copyBufferToBuffer(srcBuffer.buffer, 0, this.buffer, 0, size);
-      return;
+    if (sourceBuffer === gpuBuffer) {
+      throw new Error(
+        `Cannot copy within buffer '${getName(this) ?? '<unnamed>'}'. WebGPU does not allow a buffer to be both the source and the destination of a copy; copy through a second buffer or a compute shader instead.`,
+      );
     }
 
-    const rawEncoder = this[$soul].device.createCommandEncoder();
-    rawEncoder.copyBufferToBuffer(srcBuffer.buffer, 0, this.buffer, 0, size);
-    this[$soul].device.queue.submit([rawEncoder.finish()]);
+    const copySize = this.#alignedWriteSize(offset, offset + size);
+    const rawEncoder = encoder?.[$internal].rawEncoder ?? this[$soul].device.createCommandEncoder();
+    rawEncoder.copyBufferToBuffer(sourceBuffer, sourceOffset, gpuBuffer, offset, copySize);
+    if (!encoder) {
+      this[$soul].device.queue.submit([rawEncoder.finish()]);
+    }
   }
 
-  async read(): Promise<Infer<TData>> {
+  read(): Promise<Infer<TData>> {
+    return this.#read(0, this.dataType) as Promise<Infer<TData>>;
+  }
+
+  async #read(offset: number, schema: BaseData): Promise<unknown> {
     const gpuBuffer = this.buffer;
 
     if (gpuBuffer.mapState === 'mapped') {
-      return readFromArrayBuffer(this.#getMappedRange(), this.dataType);
+      return readFromArrayBuffer(this.#getMappedRange(), schema, offset);
     }
 
     if (gpuBuffer.usage & GPUBufferUsage.MAP_READ) {
       await gpuBuffer.mapAsync(GPUMapMode.READ);
-      const res = readFromArrayBuffer(this.#getMappedRange(), this.dataType);
+      const res = readFromArrayBuffer(this.#getMappedRange(), schema, offset);
       this.#unmapBuffer();
       return res;
     }
 
-    const size = physicalSizeOf(this.dataType);
+    const start = offset - (offset % 4);
+    const size =
+      Math.min(roundUp(offset + sizeOf(schema), 4), physicalSizeOf(this.dataType)) - start;
     const stagingBuffer = this[$soul].device.createBuffer({
       size,
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
 
     const commandEncoder = this[$soul].device.createCommandEncoder();
-    commandEncoder.copyBufferToBuffer(gpuBuffer, 0, stagingBuffer, 0, size);
+    commandEncoder.copyBufferToBuffer(gpuBuffer, start, stagingBuffer, 0, size);
 
     this[$soul].device.queue.submit([commandEncoder.finish()]);
     await stagingBuffer.mapAsync(GPUMapMode.READ, 0, size);
 
-    const res = readFromArrayBuffer(stagingBuffer.getMappedRange(), this.dataType);
+    const res = readFromArrayBuffer(stagingBuffer.getMappedRange(), schema, offset - start);
 
     stagingBuffer.unmap();
     stagingBuffer.destroy();

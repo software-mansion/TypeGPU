@@ -119,6 +119,8 @@ export {
   atomicMin,
   atomicOr,
   atomicStore,
+  atomicStoreMax,
+  atomicStoreMin,
   atomicSub,
   atomicXor,
   // synchronization
@@ -141,6 +143,8 @@ export {
 } from './derivative.ts';
 
 export { arrayLength } from './array.ts';
+
+export { bufferArrayView, bufferLength, bufferView } from './bufferView.ts';
 
 // oxfmt-ignore
 export {
@@ -210,8 +214,12 @@ export {
 
 export { extensionEnabled } from './extensions.ts';
 
-export { bitcastU32toF32, bitcastU32toI32, bitcastF32toU32, bitcast } from './bitcast.ts';
+export { bitcast } from './bitcast.ts';
 
 export { range } from './range.ts';
 
 export { isBeingTranspiled, getTargetShaderLanguage, getShaderStage } from './environment.ts';
+
+export { typeOf } from './typeOf.ts';
+
+export { isKnownAtComptime } from './comptime.ts';

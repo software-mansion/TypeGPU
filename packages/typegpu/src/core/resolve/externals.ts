@@ -1,5 +1,4 @@
 import { isLooseData } from '../../data/dataTypes.ts';
-import { isWgslStruct } from '../../data/wgslTypes.ts';
 import { getName, hasTinyestMetadata, isNamable, setName } from '../../shared/meta.ts';
 import { logger } from '../../tgpuLogger.ts';
 import { isWgsl, type ResolutionCtx } from '../../types.ts';
@@ -20,9 +19,13 @@ function isResolvable(value: unknown) {
  */
 export function mergeFunctionExternals(fnExternals: FnExternals): ExternalMap {
   const base = fnExternals.pluginProvided ?? fnExternals.userProvided ?? {};
+  if (fnExternals.in === undefined && fnExternals.out === undefined) {
+    // Nothing to merge in, and consumers never mutate the map
+    return base;
+  }
   // avoid calling any of the getters
   const result: ExternalMap = Object.defineProperties({}, Object.getOwnPropertyDescriptors(base));
-  for (const flatExternal of [fnExternals.args, fnExternals.out].filter((e) => e !== undefined)) {
+  for (const flatExternal of [fnExternals.in, fnExternals.out].filter((e) => e !== undefined)) {
     for (const [key, value] of Object.entries(flatExternal)) {
       if (key in result && result[key] !== value) {
         throw new Error(
@@ -33,38 +36,6 @@ export function mergeFunctionExternals(fnExternals: FnExternals): ExternalMap {
     }
   }
   return result;
-}
-
-export function addArgTypesToExternals(
-  implementation: string,
-  argTypes: unknown[],
-  core: { setExternals: (key: 'args', externals: ExternalMap) => void },
-) {
-  const argTypeNames = [...implementation.matchAll(/:\s*(?<arg>.*?)\s*[,)]/g)].map(
-    (found) => found?.[1],
-  );
-
-  const args = Object.fromEntries(
-    argTypes.flatMap((argType, i) => {
-      const argTypeName = argTypeNames?.[i];
-      return isWgslStruct(argType) && argTypeName !== undefined ? [[argTypeName, argType]] : [];
-    }),
-  );
-
-  core.setExternals('args', args);
-}
-
-export function addReturnTypeToExternals(
-  implementation: string,
-  returnType: unknown,
-  core: { setExternals: (key: 'out', externals: ExternalMap) => void },
-) {
-  const matched = implementation.match(/->\s(?<output>[\w\d_]+)\s{/);
-  const outputName = matched ? matched[1]?.trim() : undefined;
-
-  if (isWgslStruct(returnType) && outputName && !/\s/g.test(outputName)) {
-    core.setExternals('out', { [outputName]: returnType });
-  }
 }
 
 export const anyIdent = /([$_\p{XID_Start}][$\p{XID_Continue}]*)/u; // WGSL ident, modified to include $

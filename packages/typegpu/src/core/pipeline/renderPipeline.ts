@@ -185,15 +185,10 @@ export interface TgpuRenderPipeline<in Targets = never>
     vertexLayout: TgpuVertexLayout<TData>,
     buffer: (TgpuBuffer<TData> & VertexFlag) | GPUBuffer,
   ): this;
-  /**
-   * @deprecated This overload is outdated.
-   * Call `pipeline.with(bindGroup)` instead.
-   */
   with<Entries extends Record<string, TgpuLayoutEntry | null>>(
     bindGroupLayout: TgpuBindGroupLayout<Entries>,
-    bindGroup: TgpuBindGroup<Entries>,
+    bindGroup: TgpuBindGroup<Entries> | GPUBindGroup,
   ): this;
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
   with(bindGroup: TgpuBindGroup): this;
   /**
    * Provides a value for the given immediate variable, applied on draw like
@@ -451,6 +446,7 @@ type Memo = {
 
 class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
   public readonly [$internal]: RenderPipelineInternals;
+  #unbound: this | undefined;
   public readonly [$soul]: TgpuRenderPipelineSoul;
   public readonly resourceType = 'render-pipeline';
   [$getNameForward]: RenderPipelineCore;
@@ -520,8 +516,7 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
     vertexLayout: TgpuVertexLayout<TData>,
     buffer: TgpuBuffer<TData> & VertexFlag,
   ): this;
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: TgpuBindGroup): this;
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
+  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: TgpuBindGroup | GPUBindGroup): this;
   with(bindGroup: TgpuBindGroup): this;
   with<TData extends WgslArray | Disarray>(
     vertexLayout: TgpuVertexLayout<TData>,
@@ -552,7 +547,9 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
     const internals = this[$internal];
 
     if (isTgpuRenderCommands(first)) {
-      return this.#withPriors({ pass: first, encoder: undefined });
+      const bound = this.#withPriors({ pass: first, encoder: undefined });
+      bound.#unbound = this.#unbound ?? this;
+      return bound;
     }
 
     if (isTgpuCommandEncoder(first)) {
@@ -631,8 +628,8 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
 
   withTimestampWrites(options: {
     querySet: TgpuQuerySet<'timestamp'> | GPUQuerySet;
-    beginningOfPassWriteIndex?: number;
-    endOfPassWriteIndex?: number;
+    beginningOfPassWriteIndex?: number | undefined;
+    endOfPassWriteIndex?: number | undefined;
   }): this {
     const internals = this[$internal];
 
@@ -737,7 +734,7 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
     const { core, priors, root } = this[$internal];
 
     if (priors.pass) {
-      emitRenderDraw(root, priors.pass[$internal], this, usesIndexBuffer, emit);
+      emitRenderDraw(root, priors.pass[$internal], this.#unbound ?? this, usesIndexBuffer, emit);
       return;
     }
 

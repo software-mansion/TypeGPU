@@ -1,3 +1,4 @@
+import { comptime } from '../core/function/comptime.ts';
 import { safeStringify } from '../shared/stringify.ts';
 import {
   type AnyData,
@@ -7,7 +8,7 @@ import {
   isUnstruct,
 } from './dataTypes.ts';
 import { packedFormats } from './vertexFormatData.ts';
-import { type BaseData, isDecorated, isWgslArray, isWgslStruct } from './wgslTypes.ts';
+import { type BaseData, isAtomic, isDecorated, isWgslArray, isWgslStruct } from './wgslTypes.ts';
 
 const knownAlignmentMap: Record<string, number> = {
   f32: 4,
@@ -34,7 +35,7 @@ const knownAlignmentMap: Record<string, number> = {
   mat2x2f: 8,
   mat3x3f: 16,
   mat4x4f: 16,
-  atomic: 4,
+  buffer: 1,
 };
 
 function computeAlignment(data: object): number {
@@ -54,14 +55,12 @@ function computeAlignment(data: object): number {
     return alignmentOf(data.elementType);
   }
 
-  if (isUnstruct(data)) {
-    // A loose struct is aligned to its first property.
-    const firstProp = Object.values(data.propTypes)[0];
-    return firstProp ? (getCustomAlignment(firstProp) ?? 1) : 1;
+  if (isAtomic(data)) {
+    return alignmentOf(data.inner);
   }
 
-  if (isDisarray(data)) {
-    return getCustomAlignment(data.elementType) ?? 1;
+  if (isUnstruct(data) || isDisarray(data)) {
+    return customAlignmentOf(data);
   }
 
   if (isDecorated(data) || isLooseDecorated(data)) {
@@ -76,8 +75,7 @@ function computeAlignment(data: object): number {
 }
 
 function computeCustomAlignment(data: BaseData): number {
-  if (isUnstruct(data)) {
-    // A loose struct is aligned to its first property.
+  if (isUnstruct(data) || isWgslStruct(data)) {
     const firstProp = Object.values(data.propTypes)[0];
     return firstProp ? customAlignmentOf(firstProp) : 1;
   }
@@ -124,6 +122,4 @@ export function customAlignmentOf(data: BaseData): number {
 /**
  * Returns the alignment (in bytes) of data represented by the `schema`.
  */
-export function PUBLIC_alignmentOf(schema: AnyData): number {
-  return alignmentOf(schema);
-}
+export const PUBLIC_alignmentOf = comptime((schema: AnyData): number => alignmentOf(schema));

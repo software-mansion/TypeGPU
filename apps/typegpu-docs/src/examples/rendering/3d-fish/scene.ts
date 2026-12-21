@@ -131,7 +131,7 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
     ),
     projection: m.mat4.perspective(
       Math.PI / 4,
-      canvas.clientWidth / canvas.clientHeight,
+      canvas.width / canvas.height,
       0.1,
       1000,
       d.mat4x4f(),
@@ -177,17 +177,18 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
     },
   });
 
-  let depthTexture = root.device.createTexture({
-    size: [canvas.width, canvas.height, 1],
-    format: 'depth24plus',
-    usage: GPUTextureUsage.RENDER_ATTACHMENT,
-  });
+  let depthTexture = root
+    .createTexture({
+      size: [canvas.width, canvas.height, 1],
+      format: 'depth24plus',
+    })
+    .$usage('render');
 
   const simulatePipeline = root.createGuardedComputePipeline(simulate);
 
   // bind groups
 
-  const sampler = root.device.createSampler({
+  const sampler = root.createSampler({
     addressModeU: 'repeat',
     addressModeV: 'repeat',
     magFilter: 'linear',
@@ -222,29 +223,16 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
     }),
   );
 
-  // frame
-
   let odd = false;
-  let lastTimestamp: DOMHighResTimeStamp = 0;
-  let animationFrameId: number;
 
-  function frame(timestamp: DOMHighResTimeStamp) {
-    odd = !odd;
-
-    currentTimeBuffer.write(timestamp);
-    timePassedBuffer.write((timestamp - lastTimestamp) * speedMultiplier);
-    lastTimestamp = timestamp;
-    cameraBuffer.write(camera);
-
-    simulatePipeline.with(computeBindGroups[odd ? 1 : 0]).dispatchThreads(p.fishAmount);
-
+  function render() {
     renderPipeline
       .withColorAttachment({
         view: context,
         clearValue: [p.backgroundColor.x, p.backgroundColor.y, p.backgroundColor.z, 1],
       })
       .withDepthStencilAttachment({
-        view: depthTexture.createView(),
+        view: depthTexture,
         depthClearValue: 1,
         depthLoadOp: 'clear',
         depthStoreOp: 'store',
@@ -261,7 +249,7 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
         loadOp: 'load',
       })
       .withDepthStencilAttachment({
-        view: depthTexture.createView(),
+        view: depthTexture,
         depthClearValue: 1,
         depthLoadOp: 'load',
         depthStoreOp: 'store',
@@ -270,6 +258,24 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
       .with(renderInstanceLayout, fishDataBuffers[odd ? 1 : 0])
       .with(renderFishBindGroups[odd ? 1 : 0])
       .draw(fishModel.polygonCount, p.fishAmount);
+  }
+
+  // frame
+
+  let lastTimestamp: DOMHighResTimeStamp = 0;
+  let animationFrameId: number;
+
+  function frame(timestamp: DOMHighResTimeStamp) {
+    odd = !odd;
+
+    currentTimeBuffer.write(timestamp);
+    timePassedBuffer.write((timestamp - lastTimestamp) * speedMultiplier);
+    lastTimestamp = timestamp;
+    cameraBuffer.write(camera);
+
+    simulatePipeline.with(computeBindGroups[odd ? 1 : 0]).dispatchThreads(p.fishAmount);
+
+    render();
 
     animationFrameId = requestAnimationFrame(frame);
   }
@@ -418,35 +424,36 @@ export async function setupScene(root: TgpuRoot, context: GPUCanvasContext) {
   };
   window.addEventListener('touchmove', touchMoveEventListener);
 
-  // observer and cleanup
-
-  const resizeObserver = new ResizeObserver(() => {
-    camera.projection = m.mat4.perspective(
-      Math.PI / 4,
-      canvas.clientWidth / canvas.clientHeight,
-      0.1,
-      1000,
-      d.mat4x4f(),
-    );
-
-    depthTexture.destroy();
-    depthTexture = root.device.createTexture({
-      size: [canvas.width, canvas.height, 1],
-      format: 'depth24plus',
-      usage: GPUTextureUsage.RENDER_ATTACHMENT,
-    });
-  });
-  resizeObserver.observe(canvas);
+  // resizing and cleanup
 
   return {
     randomizeFishPositions,
+    onResize() {
+      camera.projection = m.mat4.perspective(
+        Math.PI / 4,
+        canvas.width / canvas.height,
+        0.1,
+        1000,
+        d.mat4x4f(),
+      );
+      cameraBuffer.patch({ projection: camera.projection });
+
+      depthTexture.destroy();
+      depthTexture = root
+        .createTexture({
+          size: [canvas.width, canvas.height, 1],
+          format: 'depth24plus',
+        })
+        .$usage('render');
+
+      render();
+    },
     onCleanup() {
       disposed = true;
       cancelAnimationFrame(animationFrameId);
       window.removeEventListener('mouseup', mouseUpEventListener);
       window.removeEventListener('mousemove', mouseMoveEventListener);
       window.removeEventListener('touchmove', touchMoveEventListener);
-      resizeObserver.disconnect();
     },
   };
 }

@@ -82,7 +82,7 @@ fn main() -> vec2f {
 ```
 
 You can already notice a few things about TypeGPU functions:
-- Using operators like `+`, `-`, `*`, `/`, etc. is perfectly valid on numbers (and on vectors/matrices thanks to [`tsover`](https://software-mansion-labs.github.io/tsover/)).
+- Using operators like `+`, `-`, `*`, `/`, etc. is perfectly valid on numbers (and on vectors/matrices thanks to [`tsover`](https://tsover.swmansion.com)).
 - TS types are properly inferred, feel free to hover over the variables to see their types.
 - The generated code closely matches your source code.
 
@@ -99,6 +99,12 @@ const foo = d.u32(1.1); // generates: const foo = 1u;
 const bar = d.f32(1.0); // generates: const bar = 1f;
 const baz = d.f16(123); // generates: const baz = 123h;
 ```
+:::
+
+:::note
+Using [`tsover`](https://tsover.swmansion.com) for operator overloading is completely optional.
+It does not bring any new functionality, only convenience and readability.
+Use `std.add`, `std.mul`, etc. if you prefer to work without it.
 :::
 
 ### Code transformation
@@ -265,7 +271,7 @@ const pipeline = root.createGuardedComputePipeline(() => {
 
 pipeline.dispatchThreads();
 
-// 🚫🚫🚫 This is NOT allowed 🚫🚫🚫
+// ‼️ This does NOT affect the pipeline, since it was already compiled
 settings.speed = 1.5;
 
 // the shader doesn't get recompiled with the new value
@@ -277,6 +283,36 @@ There are explicit mechanisms that allow you to achieve this:
 - [Use buffers to efficiently share data between the CPU and GPU](/TypeGPU/apis/buffers)
 - [Use variables to share state between functions](/TypeGPU/apis/variables)
 
+:::caution
+All external values are assumed to be constant during resolution.
+This includes values mutated by [comptime](/TypeGPU/apis/utils/#tgpucomptime) functions.
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+// ---cut---
+let state = 0;
+const getState = () => { 'use gpu'; return state; };
+const incrementState = tgpu.comptime(() => { state++; });
+
+const main = () => {
+  'use gpu';
+  // Resolution goes from top to bottom
+  const a = getState(); // Generates a `getState` that returns 0
+  incrementState();     // `state` is now 1
+  const b = getState(); // ‼️ Reuses the `getState` function that returns 0
+};
+
+console.log(tgpu.resolve([main]));
+// fn getState() -> i32 {
+//   return 0;
+// }
+// fn main() {
+//   let a = getState();
+//   let b = getState();
+// }
+```
+:::
+
 ### Supported JavaScript functionality
 
 You can generally assume that all JavaScript syntax is supported, and in the occasion that it is not, we'll throw a
@@ -287,7 +323,7 @@ Our aim with TypeGPU functions is not to allow arbitrary JavaScript to be suppor
 :::
 
 * **Operators** --
-We support using regular operators on vectors and matrices with full type inference thanks to [tsover](https://software-mansion-labs.github.io/tsover/).
+We support using regular operators on vectors and matrices with full type inference thanks to [tsover](https://tsover.swmansion.com).
 Without it, you can still use operators for numbers,
 but for vectors and matrices you have to use supplementary functions from `typegpu/std` (*add, mul, eq, lt, ge...*), or use a fluent interface (*abc.mul(xyz), ...*)
 
@@ -471,12 +507,12 @@ The available builtins depend on the shader stage and whether the value is an in
 | --- | --- | --- |
 | Compute | Input | `localInvocationId: vec3u`, `localInvocationIndex: u32`, `globalInvocationId: vec3u`, `globalInvocationIndex: u32`, `workgroupId: vec3u`, `workgroupIndex: u32`, `numWorkgroups: vec3u`, `subgroupInvocationId: u32`, `subgroupSize: u32`, `subgroupId: u32`, `numSubgroups: u32` |
 | Vertex | Input | `vertexIndex: u32`, `instanceIndex: u32` |
-| Vertex | Output | `clipDistances: array<u32, 8>`, `position: vec4f` |
+| Vertex | Output | `clipDistances: array<f32, 8>`, `position: vec4f` |
 | Fragment | Input | `position: vec4f`, `frontFacing: bool`, `primitiveIndex: u32`, `sampleIndex: u32`, `sampleMask: u32`, `subgroupInvocationId: u32`, `subgroupSize: u32` |
 | Fragment | Output | `fragDepth: f32`, `sampleMask: u32` |
 
 :::note
-Subgroup builtins require the [`subgroups` feature](/TypeGPU/advanced/enabling-features), and `clipDistances` requires the [`clip-distances` feature](/TypeGPU/advanced/enabling-features).
+Subgroup builtins require the [`subgroups` feature](/TypeGPU/apis/roots#requesting-features-and-limits), and `clipDistances` requires the [`clip-distances` feature](/TypeGPU/apis/roots#requesting-features-and-limits).
 :::
 
 Another thing to note is that there is no need to specify locations of the arguments,

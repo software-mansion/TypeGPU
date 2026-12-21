@@ -2,19 +2,27 @@ import * as t from '@babel/types';
 import type { NodePath, TraverseOptions } from '@babel/traverse';
 import type { FilterPattern } from 'unplugin';
 import MagicString from 'magic-string';
-import { transpileBabelFn, type TranspilationResult } from 'tinyest-for-wgsl';
+import type { NodePositionProvider, TranspilationResult } from 'tinyest-for-wgsl';
+import { transpileBabelFn } from 'tinyest-for-wgsl';
+import { embedSourceMap, stripSourceMap, type Block, type SourceMappedNode } from 'tinyest';
+import { originalPositionFor, TraceMap, type EncodedSourceMap } from '@jridgewell/trace-mapping';
+import type { SourceMap } from 'rollup';
+import type {
+  EmbeddedTypegpuMetadata,
+  FunctionAst,
+  FunctionExternals,
+} from './embeddedMetadata.ts';
 import { getEmbeddedTypegpuMetadata } from './embeddedMetadata.ts';
-import { obfuscate } from './obfuscate.ts';
-
-/**
- * Each breaking change to the metadata format requires a bump to this number.
- * It's used at runtime by `typegpu` to determine how to interpret a function's metadata.
- */
-export const METADATA_FORMAT_VERSION = 2;
+import { obfuscate, obfuscateAst } from './obfuscate.ts';
+import { METADATA_FORMAT_VERSION } from './version.ts';
 
 export interface Options {
-  /** @default [/\.m?[jt]sx?$/] */
-  include?: FilterPattern;
+  /**
+   * The Node.js and Deno hooks (`unplugin-typegpu/node`) default to `/\.[cm]?[jt]sx?$/` instead.
+   *
+   * @default /\.m?[jt]sx?(?:\?.*)?$/
+   */
+  include?: FilterPattern | undefined;
 
   /** @default undefined */
   exclude?: FilterPattern | undefined;
@@ -26,20 +34,28 @@ export interface Options {
   forceTgpuAlias?: string | undefined;
 
   /** @default true */
-  autoNamingEnabled?: boolean;
+  autoNamingEnabled?: boolean | undefined;
 
   /**
    * Obfuscate the generated AST.
    * This results in obfuscation of the generated WGSL, and in smaller bundle sizes.
+   * Requires `autoNamingEnabled: false`.
    *
    * @default false
    */
-  unstable_obfuscate?: boolean;
+  unstable_obfuscate?: boolean | undefined;
+
+  /**
+   * Keep the source map info so that resolve errors link to an appropriate source.
+   *
+   * @default false
+   */
+  unstable_sourceMaps?: boolean | undefined;
 
   /**
    * Skipping files that don't contain "typegpu", "tgpu" or "use gpu".
-   * In case this early pruning hinders transformation, you
-   * can disable it.
+   * When `unstable_obfuscate` is enabled, files containing `__TYPEGPU_META__` are also processed.
+   * In case this early pruning hinders transformation, you can disable it.
    *
    * @default true
    */
@@ -52,6 +68,11 @@ export function checkOpts<T extends Options>(opts: T): T {
       `Options 'unstable_obfuscate' and 'autoNamingEnabled' cannot be enabled at the same time.`,
     );
   }
+  if (opts.unstable_obfuscate && opts.unstable_sourceMaps) {
+    throw new Error(
+      `Options 'unstable_obfuscate' and 'unstable_sourceMaps' cannot be enabled at the same time.`,
+    );
+  }
   return opts;
 }
 
@@ -59,6 +80,10 @@ export type MetadatableFunction =
   | t.FunctionDeclaration
   | t.FunctionExpression
   | t.ArrowFunctionExpression;
+
+export type PluginTranspilationResult = Omit<TranspilationResult, 'body'> & {
+  body: Block | SourceMappedNode;
+};
 
 export interface TransformMethods {
   warn(message: string): void;
@@ -96,7 +121,20 @@ export interface TransformMethods {
     this: PluginState,
     path: NodePath<MetadatableFunction>,
     name: string | undefined,
-    ast: TranspilationResult,
+    ast: PluginTranspilationResult,
+  ): void;
+
+  /**
+   * Replaces the embedded AST and the keys of the externals object of an
+   * already transformed function with their obfuscated versions.
+   * Externals' values (getters) are left untouched.
+   */
+  replaceWithObfuscated(
+    this: PluginState,
+    astPath: NodePath<t.ObjectExpression>,
+    obfuscatedAst: FunctionAst,
+    embeddedExternals: FunctionExternals,
+    externalKeyToObfuscatedMap: Map<string, string>,
   ): void;
 
   wrapInAutoName(this: PluginState, path: NodePath<t.Expression>, name: string): void;
@@ -126,7 +164,20 @@ export interface PluginState extends TransformMethods {
   opts: Required<Options>;
 
   inUseGpuScope: boolean;
+
+  sourceTracker?: SourceTracker | undefined;
+
+  /** Used to warn about unsupported metadata versions at most once per file. */
+  warnedAboutMetadataVersion: boolean;
+
+  /** Used to warn about skipping source-mapped functions at most once per file. */
+  warnedAboutSourceMaps: boolean;
 }
+
+export type SourceTracker = {
+  position: NodePositionProvider<t.Node>;
+  filename(this: void, node: t.Node): string | undefined;
+};
 
 export interface NodeLocation {
   start?: number | null;
@@ -144,17 +195,26 @@ export function initPluginState(state: PluginState, methods: TransformMethods): 
   state.tgpuAliases = new Set<string>(state.opts.forceTgpuAlias ? [state.opts.forceTgpuAlias] : []);
   state.autoNamingEnabled = state.opts.autoNamingEnabled ?? true;
   state.inUseGpuScope = false;
+  state.warnedAboutMetadataVersion = false;
+  state.warnedAboutSourceMaps = false;
   Object.assign(state, methods);
 }
 
 /** Regular expressions used for early pruning (to avoid unnecessary parsing, which is expensive) */
-export const earlyPruneRegex = [/["']use gpu["']/, /t(ype)?gpu/];
+export const getEarlyPruneRegex = (obfuscate: boolean) => {
+  const baseRegex = [/["']use gpu["']/, /t(ype)?gpu/];
+  if (obfuscate) {
+    baseRegex.push(/__TYPEGPU_META__/);
+  }
+  return baseRegex;
+};
 
 export const defaultOptions = {
   include: /\.m?[jt]sx?(?:\?.*)?$/,
   autoNamingEnabled: true,
   earlyPruning: true,
   unstable_obfuscate: false,
+  unstable_sourceMaps: false,
 } satisfies Partial<Options>;
 
 /**
@@ -343,9 +403,14 @@ const resourceConstructors: string[] = [
   'createTexture',
   'createSampler',
   'createComparisonSampler',
+  'createCommandEncoder',
+  'createRenderBundleEncoder',
   // d
   'struct',
   'unstruct',
+  // encoder
+  'beginRenderPass',
+  'beginComputePass',
   // other
   'createView',
 ];
@@ -456,6 +521,19 @@ const operators = {
   '%=': '__tsover_mod',
 };
 
+export const pureComments = (node: t.Node): t.Comment[] =>
+  node.leadingComments?.filter((comment) => /^\s*[#@]__PURE__\s*$/.test(comment.value)) ?? [];
+
+export const fallbackSourceTracker = (fallbackFilename: string | undefined): SourceTracker => ({
+  position: (node) => {
+    if (!node.loc) {
+      return undefined;
+    }
+    return [node.loc.start.line, node.loc.start.column];
+  },
+  filename: () => fallbackFilename,
+});
+
 function containsUseGpuDirective(
   node: t.FunctionDeclaration | t.FunctionExpression | t.ArrowFunctionExpression,
 ): boolean {
@@ -466,15 +544,65 @@ function containsUseGpuDirective(
 
 const fnNodeToTranspiledMap = new WeakMap<
   t.FunctionDeclaration | t.FunctionExpression | t.ArrowFunctionExpression,
-  TranspilationResult
+  PluginTranspilationResult
 >();
 
-function functionOnExit(
-  path: NodePath<t.FunctionDeclaration | t.FunctionExpression | t.ArrowFunctionExpression>,
+function isSourceMapped(ast: FunctionAst): boolean {
+  const [, sourceMap] = stripSourceMap(ast.body);
+  return sourceMap.size > 0;
+}
+
+function warnOnce(
   state: PluginState,
-) {
+  flag: 'warnedAboutMetadataVersion' | 'warnedAboutSourceMaps',
+  message: string,
+): void {
+  if (!state[flag]) {
+    state[flag] = true;
+    state.warn(message);
+  }
+}
+
+function reobfuscateEmbedded(state: PluginState, metadata: EmbeddedTypegpuMetadata) {
+  if (metadata.v !== METADATA_FORMAT_VERSION || metadata.function === undefined) {
+    warnOnce(
+      state,
+      'warnedAboutMetadataVersion',
+      `Cannot obfuscate already transformed functions in ${state.filename ?? '<unknown>'}: unsupported metadata version ${metadata.v} (expected ${METADATA_FORMAT_VERSION}).`,
+    );
+    return;
+  }
+
+  const { ast, astPath, externals } = metadata.function;
+
+  if (isSourceMapped(ast)) {
+    warnOnce(
+      state,
+      'warnedAboutSourceMaps',
+      `Skipped obfuscation of already transformed functions in ${state.filename ?? '<unknown>'}: functions built with source maps are not supported yet.`,
+    );
+    return;
+  }
+
+  const obfuscated = obfuscateAst(ast, externals.keys());
+  state.replaceWithObfuscated(astPath, obfuscated.ast, externals, obfuscated.externalKeyMap);
+}
+
+function functionOnExit(path: NodePath<MetadatableFunction>, state: PluginState) {
   const node = path.node;
-  if (!containsUseGpuDirective(node) || getEmbeddedTypegpuMetadata(path) !== undefined) {
+  const hasDirective = containsUseGpuDirective(node);
+  const obfuscate = state.opts.unstable_obfuscate;
+
+  if (!hasDirective && !obfuscate) {
+    return;
+  }
+
+  const metadata = getEmbeddedTypegpuMetadata(path);
+  if (metadata !== undefined && obfuscate) {
+    reobfuscateEmbedded(state, metadata);
+  }
+
+  if (!hasDirective || metadata !== undefined) {
     return;
   }
 
@@ -490,11 +618,18 @@ function functionOnExit(
 }
 
 function transpile(
+  ctx: PluginState,
   rootNode: Parameters<typeof transpileBabelFn>[0],
-  obf: boolean,
-): TranspilationResult {
+): PluginTranspilationResult {
+  if (ctx.opts.unstable_sourceMaps) {
+    const result = transpileBabelFn(rootNode, {
+      verboseNodes: true,
+      sourceMap: ctx.sourceTracker?.position,
+    });
+    return { ...result, body: embedSourceMap(result.body, result.sourceMap) };
+  }
   const result = transpileBabelFn(rootNode);
-  if (obf) {
+  if (ctx.opts.unstable_obfuscate) {
     return obfuscate(result);
   }
   return result;
@@ -558,7 +693,7 @@ export const functionVisitor: TraverseOptions<PluginState> = {
   ArrowFunctionExpression: {
     enter(path, state) {
       if (containsUseGpuDirective(path.node) && getEmbeddedTypegpuMetadata(path) === undefined) {
-        fnNodeToTranspiledMap.set(path.node, transpile(path.node, this.opts.unstable_obfuscate));
+        fnNodeToTranspiledMap.set(path.node, transpile(this, path.node));
         if (state.inUseGpuScope) {
           throw new Error(`Nesting 'use gpu' functions is not allowed`);
         }
@@ -571,7 +706,7 @@ export const functionVisitor: TraverseOptions<PluginState> = {
   FunctionExpression: {
     enter(path, state) {
       if (containsUseGpuDirective(path.node) && getEmbeddedTypegpuMetadata(path) === undefined) {
-        fnNodeToTranspiledMap.set(path.node, transpile(path.node, this.opts.unstable_obfuscate));
+        fnNodeToTranspiledMap.set(path.node, transpile(this, path.node));
         if (state.inUseGpuScope) {
           throw new Error(`Nesting 'use gpu' functions is not allowed`);
         }
@@ -584,7 +719,7 @@ export const functionVisitor: TraverseOptions<PluginState> = {
   FunctionDeclaration: {
     enter(path, state) {
       if (containsUseGpuDirective(path.node) && getEmbeddedTypegpuMetadata(path) === undefined) {
-        fnNodeToTranspiledMap.set(path.node, transpile(path.node, this.opts.unstable_obfuscate));
+        fnNodeToTranspiledMap.set(path.node, transpile(this, path.node));
         if (state.inUseGpuScope) {
           throw new Error(`Nesting 'use gpu' functions is not allowed`);
         }
@@ -613,10 +748,50 @@ export const functionVisitor: TraverseOptions<PluginState> = {
               t.ArrowFunctionExpression | t.FunctionDeclaration | t.FunctionExpression
             >,
             getFunctionName(path.get('arguments.0')),
-            transpile(implementation, this.opts.unstable_obfuscate),
+            transpile(this, implementation),
           );
         }
       }
     },
   },
 };
+
+export function originalMappingFor(combinedMap: SourceMap | EncodedSourceMap): SourceTracker {
+  const tracker = new TraceMap({
+    ...combinedMap,
+    version: 3,
+    file: combinedMap.file ?? null,
+    sourcesContent: combinedMap.sourcesContent ?? [],
+  });
+
+  const sourceFor = (node: t.Node) => {
+    if (!node.loc) {
+      return undefined;
+    }
+    const {
+      line,
+      column,
+      source: filename,
+    } = originalPositionFor(tracker, {
+      line: node.loc.start.line,
+      column: node.loc.start.column,
+    });
+    if (line === null || column === null || filename === null) {
+      return undefined;
+    }
+    return { line, column, filename };
+  };
+
+  return {
+    position: (node) => {
+      const source = sourceFor(node);
+      if (source) {
+        return [source.line, source.column];
+      }
+    },
+    filename: (node) => {
+      const source = sourceFor(node);
+      return source?.filename;
+    },
+  };
+}

@@ -158,7 +158,7 @@ This shorthand is useful when the buffer only needs that one role. If you need t
 | `mutable` | Yes | None beyond the schema layout | Multiple of 4 bytes; must fit within the storage buffer binding limit (commonly 128 MiB) |
 
 :::note
-The size limits listed here are guaranteed minimums. Most devices support higher limits when [explicitly requested](/TypeGPU/advanced/enabling-features/).
+The size limits listed here are guaranteed minimums. Most devices support higher limits when [explicitly requested](/TypeGPU/apis/roots#requesting-features-and-limits).
 :::
 
 As a rule of thumb, if data can be a `uniform`, it probably should be. If it needs storage-buffer size but does not need to be modified by shader code, keep it `readonly`.

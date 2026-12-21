@@ -1,19 +1,13 @@
-import { roundUp } from '../mathUtils.ts';
-import { alignmentOf } from './alignmentOf.ts';
 import { type OffsetInfo as PropOffsetInfo, offsetsForProps } from './offsets.ts';
 import { sizeOf } from './sizeOf.ts';
+import { strideOf } from './schemaMemoryLayout.ts';
 import { isContiguous } from './isContiguous.ts';
 import { getLongestContiguousPrefix } from './getLongestContiguousPrefix.ts';
-import type {
-  AnyWgslData,
-  BaseData,
-  MatData,
-  VecData,
-  WgslArray,
-  WgslStruct,
-} from './wgslTypes.ts';
+import type { BaseData, MatData, VecData, WgslArray, WgslStruct } from './wgslTypes.ts';
 import { isMat, isVec, isWgslArray, isWgslStruct } from './wgslTypes.ts';
+import type { Disarray, Unstruct } from './dataTypes.ts';
 import { isDisarray, isUnstruct, undecorate } from './dataTypes.ts';
+import { isPackedData, type PackedData } from './vertexFormatData.ts';
 import type { Infer } from '../shared/repr.ts';
 import { vec2f, vec3f, vec4f } from './vector.ts';
 
@@ -33,9 +27,17 @@ const OFFSET_MARKER = Symbol('indirectOffset');
  */
 const CONTIGUOUS_MARKER = Symbol('indirectContiguous');
 
+/** The undecorated schema of the node */
+const SCHEMA_MARKER = Symbol('indirectSchema');
+
+/** For an array element, how many elements of the array start at it, the element included */
+const ELEMENTS_MARKER = Symbol('indirectElements');
+
 interface OffsetProxy {
   [OFFSET_MARKER]: number;
   [CONTIGUOUS_MARKER]: number;
+  [SCHEMA_MARKER]: BaseData;
+  [ELEMENTS_MARKER]: number | undefined;
 }
 
 function minContiguous(a: number, b: number): number {
@@ -51,54 +53,59 @@ function isOffsetProxy(value: unknown): value is OffsetProxy {
   );
 }
 
-function scalarNode(offset: number, contiguous: number): OffsetProxy {
-  return { [OFFSET_MARKER]: offset, [CONTIGUOUS_MARKER]: contiguous };
+function scalarNode(
+  offset: number,
+  contiguous: number,
+  schema: BaseData,
+  elements?: number,
+): OffsetProxy {
+  return {
+    [OFFSET_MARKER]: offset,
+    [CONTIGUOUS_MARKER]: contiguous,
+    [SCHEMA_MARKER]: schema,
+    [ELEMENTS_MARKER]: elements,
+  };
 }
 
-function getMarker(target: OffsetProxy, prop: PropertyKey): number | undefined {
-  if (prop === OFFSET_MARKER) {
-    return target[OFFSET_MARKER];
-  }
-  if (prop === CONTIGUOUS_MARKER) {
-    return target[CONTIGUOUS_MARKER];
-  }
-  return undefined;
+function getMarker(target: OffsetProxy, prop: PropertyKey): number | BaseData | undefined {
+  return typeof prop === 'symbol' ? target[prop as keyof OffsetProxy] : undefined;
 }
 
-function throwIfLoose(schema: BaseData): void {
-  if (isUnstruct(schema) || isDisarray(schema)) {
-    throw new Error(
-      `memoryLayoutOf: loose schemas are not supported (encountered '${schema.type}').`,
-    );
-  }
-}
-
-function makeProxy(schema: AnyWgslData, baseOffset: number, contiguous: number): unknown {
+function makeProxy(
+  schema: BaseData,
+  baseOffset: number,
+  contiguous: number,
+  elements?: number,
+): unknown {
   const unwrapped = undecorate(schema);
 
-  throwIfLoose(unwrapped);
+  const node = scalarNode(baseOffset, contiguous, unwrapped, elements);
 
   if (isVec(unwrapped)) {
-    return makeVecProxy(unwrapped, scalarNode(baseOffset, contiguous));
+    return makeVecProxy(unwrapped, node);
   }
 
   if (isMat(unwrapped)) {
-    return makeMatProxy(unwrapped, scalarNode(baseOffset, contiguous));
+    return makeMatProxy(unwrapped, node);
   }
 
-  if (isWgslStruct(unwrapped)) {
-    return makeStructProxy(unwrapped, scalarNode(baseOffset, contiguous));
+  if (isWgslStruct(unwrapped) || isUnstruct(unwrapped)) {
+    return makeStructProxy(unwrapped, node);
   }
 
-  if (isWgslArray(unwrapped)) {
-    return makeArrayProxy(unwrapped, scalarNode(baseOffset, contiguous));
+  if (isWgslArray(unwrapped) || isDisarray(unwrapped)) {
+    return makeArrayProxy(unwrapped, node);
   }
 
-  return scalarNode(baseOffset, contiguous);
+  if (isPackedData(unwrapped)) {
+    return makePackedProxy(unwrapped, node);
+  }
+
+  return node;
 }
 
 export function createOffsetProxy<T extends BaseData>(schema: T, baseOffset = 0): unknown {
-  return makeProxy(schema as AnyWgslData, baseOffset, sizeOf(undecorate(schema)));
+  return makeProxy(schema, baseOffset, sizeOf(undecorate(schema)));
 }
 
 const vecPropToIndex = {
@@ -144,7 +151,26 @@ function makeVecProxy(vec: VecData, parent: OffsetProxy): unknown {
       const byteOffset = index * componentSize;
       const contiguous = Math.max(0, t[CONTIGUOUS_MARKER] - byteOffset);
 
-      return scalarNode(baseOffset + byteOffset, contiguous);
+      return scalarNode(baseOffset + byteOffset, contiguous, vec.primitive);
+    },
+  });
+}
+
+function makePackedProxy(packed: PackedData, parent: OffsetProxy): unknown {
+  return new Proxy(parent, {
+    get(t, prop) {
+      const marker = getMarker(t, prop);
+      if (marker !== undefined) {
+        return marker;
+      }
+
+      if (typeof prop === 'string' && vecPropToIndex[prop] !== undefined) {
+        throw new Error(
+          `memoryLayoutOf: accessing components of packed vertex format '${packed.type}' is not supported.`,
+        );
+      }
+
+      return undefined;
     },
   });
 }
@@ -160,7 +186,12 @@ function makeMatProxy(mat: MatData, parent: OffsetProxy): unknown {
   const remainingFromParent = parent[CONTIGUOUS_MARKER];
   const ownProxy = !hasPadding
     ? parent
-    : scalarNode(parent[OFFSET_MARKER], minContiguous(remainingFromParent, columnSize));
+    : scalarNode(
+        parent[OFFSET_MARKER],
+        minContiguous(remainingFromParent, columnSize),
+        parent[SCHEMA_MARKER],
+        parent[ELEMENTS_MARKER],
+      );
 
   const columns = new Proxy(ownProxy, {
     get(t, prop) {
@@ -187,7 +218,7 @@ function makeMatProxy(mat: MatData, parent: OffsetProxy): unknown {
 
       return makeVecProxy(
         columnSchema,
-        scalarNode(parent[OFFSET_MARKER] + columnOffset, contiguous),
+        scalarNode(parent[OFFSET_MARKER] + columnOffset, contiguous, columnSchema),
       );
     },
   });
@@ -225,15 +256,19 @@ function makeMatProxy(mat: MatData, parent: OffsetProxy): unknown {
       const columnEnd = Math.floor(byteOffset / columnStride) * columnStride + columnSize;
       const localRemaining = columnEnd - byteOffset;
 
-      return scalarNode(t[OFFSET_MARKER] + byteOffset, hasPadding ? localRemaining : remaining);
+      return scalarNode(
+        t[OFFSET_MARKER] + byteOffset,
+        hasPadding ? localRemaining : remaining,
+        columnSchema.primitive,
+      );
     },
   });
 }
 
-function makeArrayProxy(array: WgslArray, parent: OffsetProxy): unknown {
-  const elementType = array.elementType as AnyWgslData;
-  const elementSize = sizeOf(elementType);
-  const stride = roundUp(elementSize, alignmentOf(elementType));
+function makeArrayProxy(array: WgslArray | Disarray, parent: OffsetProxy): unknown {
+  const elementType = array.elementType;
+  const elementSize = sizeOf(undecorate(elementType));
+  const stride = strideOf(array);
   const hasPadding = stride > elementSize;
   const elementLCP = getLongestContiguousPrefix(elementType);
 
@@ -243,6 +278,8 @@ function makeArrayProxy(array: WgslArray, parent: OffsetProxy): unknown {
     : scalarNode(
         parent[OFFSET_MARKER],
         minContiguous(remainingFromParent, getLongestContiguousPrefix(array)),
+        array,
+        parent[ELEMENTS_MARKER],
       );
 
   return new Proxy(ownProxy, {
@@ -277,7 +314,12 @@ function makeArrayProxy(array: WgslArray, parent: OffsetProxy): unknown {
         childContiguous = remaining;
       }
 
-      return makeProxy(elementType, t[OFFSET_MARKER] + elementOffset, childContiguous);
+      return makeProxy(
+        elementType,
+        t[OFFSET_MARKER] + elementOffset,
+        childContiguous,
+        array.elementCount - index,
+      );
     },
   });
 }
@@ -288,9 +330,9 @@ type StructFieldMeta = {
   runReachesEnd: boolean;
 };
 
-function makeStructProxy(struct: WgslStruct, parent: OffsetProxy): unknown {
+function makeStructProxy(struct: WgslStruct | Unstruct, parent: OffsetProxy): unknown {
   const offsets = offsetsForProps(struct);
-  const propTypes = struct.propTypes as Record<string, AnyWgslData>;
+  const propTypes = struct.propTypes;
   const props = Object.entries(propTypes);
   const structSize = sizeOf(struct);
 
@@ -300,6 +342,8 @@ function makeStructProxy(struct: WgslStruct, parent: OffsetProxy): unknown {
     : scalarNode(
         parent[OFFSET_MARKER],
         minContiguous(remainingFromParent, getLongestContiguousPrefix(struct)),
+        struct,
+        parent[ELEMENTS_MARKER],
       );
 
   const meta = new Map<string, StructFieldMeta>();
@@ -307,7 +351,7 @@ function makeStructProxy(struct: WgslStruct, parent: OffsetProxy): unknown {
   let nextPropLocalRemainingData = 0;
   let nextPropRunReachesEnd = false;
   for (let i = props.length - 1; i >= 0; i--) {
-    const [name, type] = props[i] as [string, AnyWgslData];
+    const [name, type] = props[i] as [string, BaseData];
     const info = offsets[name] as PropOffsetInfo;
     const dataSize = sizeOf(undecorate(type));
 
@@ -319,7 +363,7 @@ function makeStructProxy(struct: WgslStruct, parent: OffsetProxy): unknown {
       if (i === props.length - 1) {
         runReachesEnd = true;
       } else {
-        const [, nextType] = props[i + 1] as [string, AnyWgslData];
+        const [, nextType] = props[i + 1] as [string, BaseData];
         if (isContiguous(nextType)) {
           dataAfter = sizeOf(nextType) + nextPropLocalRemainingData;
           runReachesEnd = nextPropRunReachesEnd;
@@ -388,33 +432,42 @@ export interface PrimitiveOffsetInfo {
  * ```
  *
  * @param schema - The data schema to analyze.
- * @param accessor - Optional function that accesses a specific element within the schema. If omitted, uses the root offset (0).
+ * @param selector - Optional function that selects a specific element within the schema. If omitted, uses the root offset (0).
  * @returns An object containing the offset and contiguous byte information.
  */
 export function memoryLayoutOf<T extends BaseData>(
   schema: T,
-  accessor?: (proxy: Infer<T>) => unknown,
+  selector?: (proxy: Infer<T>) => unknown,
 ): PrimitiveOffsetInfo {
-  throwIfLoose(undecorate(schema));
-
-  if (!accessor) {
+  if (!selector) {
     return {
       offset: 0,
       contiguous: getLongestContiguousPrefix(schema),
     };
   }
 
+  const { offset, contiguous } = navigateSchema(schema, selector);
+  return { offset, contiguous };
+}
+
+/** {@link memoryLayoutOf}, plus the reached element's schema and array run */
+export function navigateSchema<T extends BaseData>(
+  schema: T,
+  selector: (proxy: Infer<T>) => unknown,
+): PrimitiveOffsetInfo & { schema: BaseData; elements: number | undefined } {
   const proxy = createOffsetProxy(schema);
-  const result = accessor(proxy as Infer<T>);
+  const result = selector(proxy as Infer<T>);
 
   if (isOffsetProxy(result)) {
     return {
       offset: result[OFFSET_MARKER],
       contiguous: result[CONTIGUOUS_MARKER],
+      schema: result[SCHEMA_MARKER],
+      elements: result[ELEMENTS_MARKER],
     };
   }
 
   throw new Error(
-    'memoryLayoutOf: accessor did not return a schema element. Make sure the accessor navigates to a field or element of the schema (e.g. `(s) => s.position.x`).',
+    'The selector did not return a schema element. Make sure it navigates to a field or element of the schema (e.g. `(s) => s.position.x`).',
   );
 }
