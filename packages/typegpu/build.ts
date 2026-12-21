@@ -23,7 +23,7 @@ consola.start('Building with tsc...');
 await $`tsc --p tsconfig.build.json`;
 
 consola.start('Inlining package version...');
-const { version } = await Bun.file('package.json').json();
+const { version }: { version: string } = await Bun.file('package.json').json();
 // Targets imports of the form: import { version } from 'typegpu/package.json';
 const versionImport = /import\s*\{\s*version\s*\}\s*from\s*['"]typegpu\/package\.json['"];?\n?/g;
 // Targets any JSON imports, used to verify if all JSON imports have been replaced.

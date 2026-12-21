@@ -1,4 +1,4 @@
-/// <reference types="node" />
+declare const process: { env: { NODE_ENV?: string | undefined } };
 
 /**
  * This can be used to branch functionality between "dev" and "prod" modes, so that our

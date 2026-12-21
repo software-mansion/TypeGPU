@@ -88,8 +88,8 @@
     "types": "./dist/index.d.ts"
   },
   "scripts": {
-    "build": "bun build.mjs",
-    "test:types": "tsc --p ./tsconfig.json --noEmit",
+    "build": "bun build.ts",
+    "test:types": "tsc --p ./tsconfig.build.json --noEmit && tsc --p ./tsconfig.json --noEmit",
     "prepublishOnly": "tgpu-dev-cli prepack"
   },
   "dependencies": {
