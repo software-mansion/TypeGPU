@@ -455,7 +455,7 @@ Sources and destinations must be different buffers, including when a combinator 
 
 ## Lines
 
-Use `lines.polyline` to connect a list of 2D points. Give it two points for a single segment, or add more points to draw a path.
+`lines.polyline` describes a path without allocating GPU resources. Give it two points for a single segment, or add more points to draw a path.
 `width` is the full width of the stroke, measured in the same units as the positions.
 
 ```ts twoslash
@@ -466,21 +466,29 @@ const root = await tgpu.init();
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const context = root.configureContext({ canvas });
 
-const path = lines.polyline(root, {
+const source = lines.polyline({
   points: [[-0.7, -0.2], [0, 0.6], [0.7, -0.2]],
   width: 0.04,
 });
 
-const pipeline = root.createRenderPipeline({
-  vertex: path.vertex,
-  fragment: () => {
-    'use gpu';
-    return d.vec4f(0.2, 0.5, 1, 1);
-  },
-});
+const path = lines.bakeIndices(root, source);
+const pipeline = root
+  .createRenderPipeline({
+    vertex: path.vertex,
+    fragment: () => {
+      'use gpu';
+      return d.vec4f(0.2, 0.5, 1, 1);
+    },
+  })
+  .pipe(path.inject());
 
-path.draw(pipeline.withColorAttachment({ view: context }));
+pipeline
+  .withColorAttachment({ view: context })
+  .drawIndexed(path.indexCount, path.instanceCount);
 ```
+
+`lines.bakeIndices` uploads the points and an index buffer for **one segment**. The vertex shader expands each segment into triangles as you draw.
+`path.inject()` binds the index buffer. Pass both counts to `drawIndexed` so it draws one instance per segment. Here `path.instanceCount` is 2.
 
 The default vertex shader takes clip-space positions and assumes a square viewport.
 For a rectangular canvas, you can [draw in pixels](#drawing-in-pixels) to keep the width consistent in every direction.
@@ -488,9 +496,56 @@ For a rectangular canvas, you can [draw in pixels](#drawing-in-pixels) to keep t
 Set `closed: true` to connect the last point back to the first. Supply at least three points and leave out the repeated endpoint.
 A closed path has a join at every point and no caps.
 
-Create the path and pipeline once, then call `path.draw` each frame. The path uploads the array once, so editing it later won't move the points.
+Bake once, create the pipeline once, then call `drawIndexed` each frame. Editing a JavaScript array after baking won't move the points.
 For points that change, [pass a buffer](#varying-the-width) or [generate them in a shader](#procedural-paths).
-Call `path.destroy()` when you're done to release the uploaded points and the index buffer.
+Call `path.destroy()` when you're done to release the buffers allocated during baking.
+
+### Baking a line into a mesh
+
+If you draw the same stroke many times, you can expand its vertices once with `lines.bake`. It returns an [indexed mesh](#basic-usage) with the `lines.Vertex` schema.
+Here's how to draw the same `source` as above, this time using `across` to darken the edges.
+
+```ts twoslash
+import { lines } from '@typegpu/geometry';
+import { d, std, tgpu } from 'typegpu';
+const root = await tgpu.init();
+const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+const context = root.configureContext({ canvas });
+const source = lines.polyline({
+  points: [[-0.7, -0.2], [0, 0.6], [0.7, -0.2]],
+  width: 0.04,
+});
+// ---cut---
+const mesh = lines.bake(root, source);
+const pipeline = root
+  .createRenderPipeline({
+    attribs: mesh.layout.attrib,
+    vertex: ({ position, w, across }) => {
+      'use gpu';
+      return { $position: d.vec4f(position * w, 0, w), across };
+    },
+    fragment: ({ across }) => {
+      'use gpu';
+      return std.mix(d.vec4f(0.6, 0.9, 1, 1), d.vec4f(0.1, 0.2, 0.8, 1), across);
+    },
+  })
+  .pipe(mesh.inject());
+
+pipeline.withColorAttachment({ view: context }).drawIndexed(mesh.indexCount);
+```
+
+The mesh stores `position` in the input coordinate system, the interpolation weight `w`, the distance `across` from centerline (0) to edge (1), and the indices `pathIndex` and `segmentIndex`.
+Its index buffer covers every segment, so you only pass one count to `drawIndexed`.
+
+| | `lines.bakeIndices` | `lines.bake` |
+| --- | --- | --- |
+| When vertices are computed | On each draw | During baking and on `mesh.updateVertices()` |
+| Buffers bound by `inject()` | One segment's indices | Vertices and indices for the whole stroke |
+| When to use it | Animated paths and large batches | Repeated draws of the same shape |
+
+Use `await lines.bakeAsync(root, source)` to compile the compute pipelines asynchronously.
+Both full baking functions accept the same [buffer and offset options](#existing-buffers) as `meshes.bake`.
+Call `mesh.destroy()` when you're done. You can bake the same source more than once and destroy each result independently.
 
 ### Joins and caps
 
@@ -509,10 +564,8 @@ Here the first arrowhead keeps its default shape and the second is shorter.
 
 ```ts twoslash
 import { lines } from '@typegpu/geometry';
-import { tgpu } from 'typegpu';
-const root = await tgpu.init();
 // ---cut---
-const path = lines.polyline(root, {
+const source = lines.polyline({
   points: [[-0.7, -0.2], [0, 0.6], [0.7, -0.2]],
   width: 0.04,
   join: lines.miterJoin({ limit: 3 }),
@@ -551,19 +604,19 @@ const points = root.createReadonly(d.arrayOf(LineControlPoint, 3), [
   { position: d.vec2f(0, 0.6), radius: 0.08 },
   { position: d.vec2f(0.7, -0.2), radius: 0.02 },
 ]);
-const path = lines.polyline(root, { points });
+const path = lines.bakeIndices(root, lines.polyline({ points }));
 
 // Widen the middle on the next draw.
 points.patch({ 1: { radius: 0.12 } });
 ```
 
-You can update the buffer between draws without recreating the path or pipeline.
+With `bakeIndices`, the next draw reads the patched points. With a fully baked mesh, call `mesh.updateVertices()` after the patch to recompute the vertices.
 The buffer belongs to you. Calling `path.destroy()` leaves it intact.
 
 ### Procedural paths
 
 Use `pointAt` when you can compute a point from its index or want to read from your own data layout.
-For example, you can draw eight waves in one call to `waves.draw`. Each wave has 64 points and gets wider from left to right.
+For example, you can draw eight waves in a single `drawIndexed(waves.indexCount, waves.instanceCount)` call. Each wave has 64 points and gets wider from left to right.
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
@@ -572,7 +625,7 @@ const root = await tgpu.init();
 import { LineControlPoint, lines } from '@typegpu/geometry';
 import { d, std } from 'typegpu';
 
-const waves = lines.polyline(root, {
+const source = lines.polyline({
   pathCount: 8,
   pointCount: 64,
   pointAt: (pathIndex, pointIndex) => {
@@ -585,6 +638,7 @@ const waves = lines.polyline(root, {
     });
   },
 });
+const waves = lines.bakeIndices(root, source);
 ```
 
 Both indices start at zero. Here `pathIndex` runs from 0 to 7 and `pointIndex` from 0 to 63.
@@ -593,7 +647,7 @@ If computing a point is expensive, consider computing the points once into a buf
 
 ### Drawing in pixels
 
-Call `path.vertexAt` inside your own vertex shader to control projection and shading.
+With `lines.bakeIndices`, call `path.vertexAt` inside your own vertex shader to control projection and shading.
 This example draws a 12-pixel stroke with the origin at the top left of the canvas.
 It expands the stroke in pixels before converting to clip space, so round caps stay circular even on a wide canvas.
 
@@ -605,25 +659,30 @@ const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const context = root.configureContext({ canvas });
 // ---cut---
 const size = root.createUniform(d.vec2f, d.vec2f(canvas.width, canvas.height));
-const path = lines.polyline(root, {
+const source = lines.polyline({
   points: [[24, 80], [120, 24], [220, 100]],
   width: 12,
 });
 
-const pipeline = root.createRenderPipeline({
-  vertex: ({ $vertexIndex, $instanceIndex }) => {
-    'use gpu';
-    const p = path.vertexAt($vertexIndex, $instanceIndex);
-    const ndc = p.vertexPosition / size.$ * d.vec2f(2, -2) + d.vec2f(-1, 1);
-    return { $position: d.vec4f(ndc * p.w, 0, p.w), across: p.across };
-  },
-  fragment: ({ across }) => {
-    'use gpu';
-    return std.mix(d.vec4f(0.6, 0.9, 1, 1), d.vec4f(0.1, 0.2, 0.8, 1), across);
-  },
-});
+const path = lines.bakeIndices(root, source);
+const pipeline = root
+  .createRenderPipeline({
+    vertex: ({ $vertexIndex, $instanceIndex }) => {
+      'use gpu';
+      const p = path.vertexAt($vertexIndex, $instanceIndex);
+      const ndc = p.vertexPosition / size.$ * d.vec2f(2, -2) + d.vec2f(-1, 1);
+      return { $position: d.vec4f(ndc * p.w, 0, p.w), across: p.across };
+    },
+    fragment: ({ across }) => {
+      'use gpu';
+      return std.mix(d.vec4f(0.6, 0.9, 1, 1), d.vec4f(0.1, 0.2, 0.8, 1), across);
+    },
+  })
+  .pipe(path.inject());
 
-path.draw(pipeline.withColorAttachment({ view: context }));
+pipeline
+  .withColorAttachment({ view: context })
+  .drawIndexed(path.indexCount, path.instanceCount);
 ```
 
 Update `size` with `size.write(d.vec2f(canvas.width, canvas.height))` when the canvas drawing buffer changes size.
@@ -640,9 +699,6 @@ The shader builds each half of a cap from the segment corner (`step === 0`) to t
 This cap extends two radii along the outward direction `fw`.
 
 ```ts twoslash
-import { tgpu } from 'typegpu';
-const root = await tgpu.init();
-// ---cut---
 import { type JoinInput, lines } from '@typegpu/geometry';
 import { d, std } from 'typegpu';
 
@@ -652,7 +708,7 @@ function pointedCap(join: JoinInput, step: number, steps: number) {
   return std.mix(join.v, tip, d.f32(step) / d.f32(steps));
 }
 
-const path = lines.polyline(root, {
+const source = lines.polyline({
   points: [[-0.7, 0], [0.7, 0]],
   width: 0.1,
   endCap: pointedCap,
@@ -662,13 +718,12 @@ const path = lines.polyline(root, {
 `join.C` is the control point and `join.v` is the segment corner on the current side. The value of `steps` is the path's `subdivisions`.
 A custom join uses the same signature. The two halves should meet at the same position on the final step.
 
-### Draw modes and manual draws
+### Draw modes and low-level helpers
 
 The default `mode: 'fill'` draws the whole stroke. Use `mode: 'left'` to draw just the left half, for example along the boundary of a shape.
-For `mode: 'wireframe'`, set `primitive: path.primitive` in `root.createRenderPipeline` so the pipeline draws the triangle edges as lines.
+For `mode: 'wireframe'`, set `primitive: { topology: path.topology }` in `root.createRenderPipeline` so the pipeline draws the triangle edges as lines.
 
-`path.draw` binds the index buffer and draws one instance per segment. If you're managing the draw yourself, the equivalent is
-`pipeline.withIndexBuffer(path.indexBuffer).drawIndexed(path.indexCount, path.instanceCount)` on a pipeline with attachments.
+`inject()` only binds buffers. For example, you can bind the index buffer from `lines.bakeIndices` yourself with `pipeline.withIndexBuffer(path.indices)`.
 
 For direct control over neighboring points, the package also exports `lineVariableWidth` for a single segment and `polylineVariableWidth(A, B, C, D, vertexIndex, maxJoinCount)` for the segment from `B` to `C`.
 Repeat `B` as `A` or `C` as `D` at an open end. Use the same `maxJoinCount` for the shader and the index helper (`lineSegmentIndices`, `lineSegmentLeftIndices` or `lineSegmentWireframeIndices`).

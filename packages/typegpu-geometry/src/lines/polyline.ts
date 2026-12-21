@@ -1,12 +1,4 @@
-import {
-  type Configurable,
-  d,
-  std,
-  tgpu,
-  type TgpuReadonly,
-  type TgpuRenderPipeline,
-  type TgpuRoot,
-} from 'typegpu';
+import { type Configurable, d, std, type TgpuReadonly, type TgpuRoot } from 'typegpu';
 import {
   lineSegmentIndices,
   lineSegmentLeftIndices,
@@ -57,7 +49,7 @@ export type PolylineOptions = Source & {
   mode?: 'fill' | 'left' | 'wireframe';
 };
 
-const Vertex = d.struct({
+const ExpandedVertex = d.struct({
   vertexPosition: d.vec2f,
   w: d.f32,
   clipPosition: d.vec4f,
@@ -83,14 +75,21 @@ function configure(options: PolylineOptions) {
   };
 }
 
-export type Polyline = ReturnType<typeof polyline>;
+export interface Polyline {
+  readonly options: Readonly<PolylineOptions>;
+  readonly topology: 'triangle-list' | 'line-list';
+  readonly pointCount: number;
+  readonly segmentsPerPath: number;
+  /** Total number of segments across all paths. */
+  readonly instanceCount: number;
+  readonly subdivisions: number;
+  readonly verticesPerSegment: number;
+  /** Local indices reused for each segment. */
+  readonly segmentIndices: readonly number[];
+}
 
-/**
- * Creates an indexed, instanced stroke. Use `vertex` for positions already in clip space
- * with square units, or call `vertexAt` in a custom vertex shader. Pass `primitive` to
- * the pipeline for wireframes. The path owns its index buffer and any uploaded positions.
- */
-export function polyline(root: TgpuRoot, options: PolylineOptions) {
+/** Describes a stroke without allocating GPU resources. Bake it with `bakeIndices` or `bake`. */
+export function polyline(options: PolylineOptions): Polyline {
   const { closed = false, mode = 'fill', subdivisions = 6 } = options;
   const pointCount =
     'pointAt' in options
@@ -109,17 +108,42 @@ export function polyline(root: TgpuRoot, options: PolylineOptions) {
     throw new Error('Expected a positive integer path count and at most 2^32 - 1 segments');
   }
   // Six core vertices and four more per subdivision must fit in the u16 index buffer.
-  if (!Number.isInteger(subdivisions) || subdivisions < 2 || 6 + 4 * subdivisions > 65536) {
+  const verticesPerSegment = 6 + 4 * subdivisions;
+  if (!Number.isInteger(subdivisions) || subdivisions < 2 || verticesPerSegment > 65536) {
     throw new Error('Expected an integer between 2 and 16382 subdivisions');
   }
 
+  if (options.width !== undefined && (!Number.isFinite(options.width) || options.width <= 0)) {
+    throw new Error('Expected a finite positive width');
+  }
+
+  const segmentIndices = {
+    fill: lineSegmentIndices,
+    left: lineSegmentLeftIndices,
+    wireframe: lineSegmentWireframeIndices,
+  }[mode](subdivisions);
+  return {
+    options: { ...options },
+    topology: mode === 'wireframe' ? 'line-list' : 'triangle-list',
+    pointCount,
+    segmentsPerPath: segments,
+    instanceCount,
+    subdivisions,
+    verticesPerSegment,
+    segmentIndices,
+  };
+}
+
+export function prepareVertices(root: TgpuRoot, source: Polyline) {
+  const { options, pointCount, segmentsPerPath: segments, subdivisions } = source;
+  const { closed = false } = options;
   let uploaded: PointBuffer | undefined;
   let pointAt: PointAt;
   if ('pointAt' in options) {
     pointAt = options.pointAt;
   } else if (options.width !== undefined) {
-    if (!Number.isFinite(options.width) || options.width <= 0) {
-      throw new Error('Expected a finite positive width');
+    if (options.points.length !== pointCount) {
+      throw new Error('Point count changed. Create a new polyline before baking.');
     }
     const radius = options.width / 2;
     uploaded = root.createReadonly(
@@ -130,17 +154,6 @@ export function polyline(root: TgpuRoot, options: PolylineOptions) {
   } else {
     pointAt = readPoints(options.points);
   }
-
-  const indices = {
-    fill: lineSegmentIndices,
-    left: lineSegmentLeftIndices,
-    wireframe: lineSegmentWireframeIndices,
-  }[mode](subdivisions);
-  const indexCount = indices.length;
-  const indexBuffer = root.createBuffer(d.arrayOf(d.u16, indexCount), indices).$usage('index');
-  const primitive: GPUPrimitiveState = {
-    topology: mode === 'wireframe' ? 'line-list' : 'triangle-list',
-  };
 
   // Bind the style to the expansion functions so a custom vertex shader can mix paths.
   const style = configure(options);
@@ -164,7 +177,7 @@ export function polyline(root: TgpuRoot, options: PolylineOptions) {
     const pathIndex = std.intdiv(instanceIndex, segments);
     const segmentIndex = instanceIndex % segments;
     const p = segmentAt(vertexIndex, pathIndex, segmentIndex);
-    return Vertex({
+    return ExpandedVertex({
       vertexPosition: p.vertexPosition,
       w: p.w,
       clipPosition: d.vec4f(p.vertexPosition * p.w, 0, p.w),
@@ -174,31 +187,5 @@ export function polyline(root: TgpuRoot, options: PolylineOptions) {
     });
   };
 
-  const vertex = tgpu.vertexFn({
-    in: { vertexIndex: d.builtin.vertexIndex, instanceIndex: d.builtin.instanceIndex },
-    out: { position: d.builtin.position },
-  })(({ vertexIndex, instanceIndex }) => {
-    'use gpu';
-    return { position: vertexAt(vertexIndex, instanceIndex).clipPosition };
-  });
-
-  return {
-    /** Default vertex shader for a square viewport. */
-    vertex,
-    /** GPU function returning the expanded position, interpolation and path data. */
-    vertexAt,
-    primitive,
-    indexBuffer,
-    indexCount,
-    instanceCount,
-    /** Bind the segment indices and draw all paths on the configured pipeline. */
-    draw(pipeline: TgpuRenderPipeline) {
-      pipeline.withIndexBuffer(indexBuffer).drawIndexed(indexCount, instanceCount);
-    },
-    /** Releases the index buffer and any positions uploaded by this path. */
-    destroy() {
-      indexBuffer.destroy();
-      uploaded?.buffer.destroy();
-    },
-  };
+  return { vertexAt, destroy: () => uploaded?.buffer.destroy() };
 }

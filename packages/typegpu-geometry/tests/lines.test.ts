@@ -27,15 +27,18 @@ it('cuts a bevel join straight between the sides of the two segments', () => {
 });
 
 it('configures the limit on the miter join', ({ root }) => {
-  const path = lines.polyline(root, {
-    points: [
-      [0, 0],
-      [1, 0],
-      [1, 1],
-    ],
-    width: 0.1,
-    join: lines.miterJoin({ limit: 3 }),
-  });
+  const path = lines.bakeIndices(
+    root,
+    lines.polyline({
+      points: [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+      ],
+      width: 0.1,
+      join: lines.miterJoin({ limit: 3 }),
+    }),
+  );
   const code = tgpu.resolve([path.vertex]);
   expect(code).toContain('miterLimit(miterPointBisectorWhenClockwise(join.start, join.end), 3f)');
 });

@@ -19,13 +19,13 @@ export default function LinePreview() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     let disposed = false;
-    let path: lines.Polyline | undefined;
+    let release: (() => void) | undefined;
 
     getPreviewRoot()
-      .then((root) => {
+      .then(async (root) => {
         if (disposed) return;
         const view = root.configureContext({ canvas });
-        const stroke = lines.polyline(root, {
+        const source = lines.polyline({
           points: [
             [-1.7, -0.45],
             [-0.65, 0.5],
@@ -39,22 +39,31 @@ export default function LinePreview() {
           endCap: lines[endCap](),
           mode,
         });
-        path = stroke;
-        const pipeline = root.createRenderPipeline({
-          primitive: stroke.primitive,
-          vertex: ({ $vertexIndex, $instanceIndex }) => {
-            'use gpu';
-            const p = stroke.vertexAt($vertexIndex, $instanceIndex);
-            // The canvas is twice as wide as it is tall.
-            const xy = p.vertexPosition * d.vec2f(0.5, 1);
-            return { $position: d.vec4f(xy * p.w, 0, p.w), t: xy.x * 0.5 + 0.5 };
-          },
-          fragment: ({ t }) => {
-            'use gpu';
-            return std.mix(d.vec4f(0.36, 0.9, 1, 1), d.vec4f(0.88, 0.5, 1, 1), t);
-          },
-        });
-        stroke.draw(pipeline.withColorAttachment({ view, clearValue: [0.09, 0.08, 0.15, 1] }));
+        const stroke = await lines.bakeAsync(root, source);
+        if (disposed) {
+          stroke.destroy();
+          return;
+        }
+        release = () => stroke.destroy();
+        const pipeline = root
+          .createRenderPipeline({
+            primitive: { topology: stroke.topology },
+            attribs: stroke.layout.attrib,
+            vertex: ({ position, w }) => {
+              'use gpu';
+              // The canvas is twice as wide as it is tall.
+              const xy = position * d.vec2f(0.5, 1);
+              return { $position: d.vec4f(xy * w, 0, w), t: xy.x * 0.5 + 0.5 };
+            },
+            fragment: ({ t }) => {
+              'use gpu';
+              return std.mix(d.vec4f(0.36, 0.9, 1, 1), d.vec4f(0.88, 0.5, 1, 1), t);
+            },
+          })
+          .pipe(stroke.inject());
+        pipeline
+          .withColorAttachment({ view, clearValue: [0.09, 0.08, 0.15, 1] })
+          .drawIndexed(stroke.indexCount);
         setState({ status: 'ready' });
       })
       .catch((error: unknown) => {
@@ -67,7 +76,7 @@ export default function LinePreview() {
       });
     return () => {
       disposed = true;
-      path?.destroy();
+      release?.();
     };
   }, [join, startCap, endCap, mode]);
 

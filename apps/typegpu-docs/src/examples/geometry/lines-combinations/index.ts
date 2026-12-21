@@ -130,37 +130,44 @@ function createPipelines() {
     startCap,
     endCap,
   };
-  const stroke = lines.polyline(root, { ...options, mode: oneSided ? 'left' : 'fill' });
-  const edges = lines.polyline(root, { ...options, mode: 'wireframe' });
+  const stroke = lines.bakeIndices(
+    root,
+    lines.polyline({ ...options, mode: oneSided ? 'left' : 'fill' }),
+  );
+  const edges = lines.bakeIndices(root, lines.polyline({ ...options, mode: 'wireframe' }));
 
   const state = {
     targets: { format: presentationFormat, blend: alphaBlend },
     multisample: { count: multisample ? 4 : 1 },
   };
-  const fill = root.createRenderPipeline({
-    ...state,
-    vertex: tgpu.vertexFn({
-      in: { vertexIndex: builtin.vertexIndex, instanceIndex: builtin.instanceIndex },
-      out: { position: builtin.position, ...varyings },
-    })(({ vertexIndex, instanceIndex }) => {
-      'use gpu';
-      const p = stroke.vertexAt(vertexIndex, instanceIndex);
-      return {
-        position: p.clipPosition,
-        xy: p.vertexPosition,
-        across: p.across,
-        instanceIndex,
-        vertexIndex,
-      };
-    }),
-    fragment: mainFragment,
-  });
-  const outline = root.createRenderPipeline({
-    ...state,
-    vertex: edges.vertex,
-    primitive: edges.primitive,
-    fragment: outlineFragment,
-  });
+  const fill = root
+    .createRenderPipeline({
+      ...state,
+      vertex: tgpu.vertexFn({
+        in: { vertexIndex: builtin.vertexIndex, instanceIndex: builtin.instanceIndex },
+        out: { position: builtin.position, ...varyings },
+      })(({ vertexIndex, instanceIndex }) => {
+        'use gpu';
+        const p = stroke.vertexAt(vertexIndex, instanceIndex);
+        return {
+          position: p.clipPosition,
+          xy: p.vertexPosition,
+          across: p.across,
+          instanceIndex,
+          vertexIndex,
+        };
+      }),
+      fragment: mainFragment,
+    })
+    .pipe(stroke.inject());
+  const outline = root
+    .createRenderPipeline({
+      ...state,
+      vertex: edges.vertex,
+      primitive: { topology: edges.topology },
+      fragment: outlineFragment,
+    })
+    .pipe(edges.inject());
   const centerline = root.createRenderPipeline({
     ...state,
     vertex: ({ $vertexIndex, $instanceIndex }) => {
@@ -193,16 +200,17 @@ function createPipelines() {
         encoder.beginRenderPass({ colorAttachments: background }).end();
         encoder.submit();
       } else {
-        stroke.draw(
-          fill.withColorAttachment(background).withPerformanceCallback((start, end) => {
+        fill
+          .withColorAttachment(background)
+          .withPerformanceCallback((start, end) => {
             if (frameId % 20 === 0) {
               console.log(`${(Number(end - start) * 1e-6).toFixed(2)} ms`);
             }
-          }),
-        );
+          })
+          .drawIndexed(stroke.indexCount, stroke.instanceCount);
       }
       if (wireframe) {
-        edges.draw(outline.withColorAttachment(attachment));
+        outline.withColorAttachment(attachment).drawIndexed(edges.indexCount, edges.instanceCount);
       }
       if (showRadii) {
         circles

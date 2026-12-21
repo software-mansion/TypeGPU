@@ -8,27 +8,33 @@ A set of geometry helper functions for use in WebGPU/TypeGPU apps.
 
 ## Lines
 
-`lines.polyline` draws a path of two or more points. It handles the segment indices, joins
-and end caps. Create the path and pipeline once, then call `path.draw` each frame.
+`lines.polyline` describes a path of two or more points. Use `lines.bakeIndices` to
+upload a single segment's indices and expand the stroke in the vertex shader.
+Bake once, bind the indices with `inject()` and draw one instance per segment.
 
 ```ts
 import { lines } from '@typegpu/geometry';
 import { d } from 'typegpu';
 
-const path = lines.polyline(root, {
+const source = lines.polyline({
   points: [[-0.7, -0.2], [0, 0.6], [0.7, -0.2]],
   width: 0.04,
   endCap: lines.arrowCap({ length: 5 }),
 });
-const pipeline = root.createRenderPipeline({
-  vertex: path.vertex,
-  fragment: () => {
-    'use gpu';
-    return d.vec4f(0.2, 0.5, 1, 1);
-  },
-});
+const path = lines.bakeIndices(root, source);
+const pipeline = root
+  .createRenderPipeline({
+    vertex: path.vertex,
+    fragment: () => {
+      'use gpu';
+      return d.vec4f(0.2, 0.5, 1, 1);
+    },
+  })
+  .pipe(path.inject());
 
-path.draw(pipeline.withColorAttachment({ view: context }));
+pipeline
+  .withColorAttachment({ view: context })
+  .drawIndexed(path.indexCount, path.instanceCount);
 ```
 
 The default vertex shader takes clip-space positions and assumes a square viewport.
@@ -41,6 +47,34 @@ For variable widths, pass a readonly array binding of `LineControlPoint` values 
 when finished. It releases the index buffer and any positions uploaded from a JS array.
 Buffers you supply remain yours.
 
+### Baking a mesh
+
+For a stroke you draw repeatedly, `lines.bake` computes all the vertices and indices
+up front. The result is a regular indexed mesh with the `lines.Vertex` schema.
+
+```ts
+const mesh = lines.bake(root, source);
+const pipeline = root
+  .createRenderPipeline({
+    attribs: mesh.layout.attrib,
+    vertex: ({ position, w }) => {
+      'use gpu';
+      return { $position: d.vec4f(position * w, 0, w) };
+    },
+    fragment: () => {
+      'use gpu';
+      return d.vec4f(0.2, 0.5, 1, 1);
+    },
+  })
+  .pipe(mesh.inject());
+
+pipeline.withColorAttachment({ view: context }).drawIndexed(mesh.indexCount);
+```
+
+Use `lines.bakeAsync` for asynchronous pipeline compilation. Call `mesh.updateVertices()`
+after changing a point buffer or uniform, then `mesh.destroy()` when finished.
+With `bakeIndices`, the next draw picks up those changes automatically.
+
 ### Caps
 
 Choose `startCap` and `endCap` independently. Both default to `lines.roundCap()`.
@@ -52,7 +86,7 @@ Each arrowhead takes its own options. For example, shorten just the second arrow
 and keep the default width and slant at both ends.
 
 ```ts
-const path = lines.polyline(root, {
+const source = lines.polyline({
   points: [[-0.7, 0], [0.7, 0]],
   width: 0.04,
   startCap: lines.arrowCap(),
@@ -71,7 +105,7 @@ cut, `lines.miterJoin()` for a pointed corner, or supply a custom GPU function.
 Miters shorten at sharp turns. The default limit is twice the local radius.
 
 ```ts
-const path = lines.polyline(root, {
+const source = lines.polyline({
   points: [[-0.7, -0.2], [0, 0.6], [0.7, -0.2]],
   width: 0.04,
   join: lines.miterJoin({ limit: 3 }),
@@ -87,7 +121,7 @@ Each path has 64 points, so the function receives path indices 0–7 and point i
 import { LineControlPoint, lines } from '@typegpu/geometry';
 import { d, std } from 'typegpu';
 
-const waves = lines.polyline(root, {
+const source = lines.polyline({
   pathCount: 8,
   pointCount: 64,
   join: lines.bevelJoin(),
@@ -98,6 +132,7 @@ const waves = lines.polyline(root, {
     return LineControlPoint({ position: d.vec2f(t * 1.8 - 0.9, y), radius: 0.005 + t * 0.02 });
   },
 });
+const waves = lines.bakeIndices(root, source);
 ```
 
 The shader may evaluate four points per vertex. For expensive curves, consider computing
@@ -109,9 +144,9 @@ the edge). Pass `across` to the fragment shader for an interpolated distance acr
 
 `subdivisions` sets the number of triangles per half-join or half-cap.
 Set `mode: 'left'` to draw one side or `mode: 'wireframe'` to draw the triangle edges.
-For wireframes, also set `primitive: path.primitive` on the pipeline.
+For wireframes, also set `primitive: { topology: path.topology }` on the pipeline.
 
-For manual draws, bind `path.indexBuffer` and call `drawIndexed(path.indexCount, path.instanceCount)`.
+To bind the segment indices manually, use `pipeline.withIndexBuffer(path.indices)`.
 The lower-level [line primitives](./docs/LinesExplanation.md) remain available.
 
 ## TypeGPU is created by Software Mansion

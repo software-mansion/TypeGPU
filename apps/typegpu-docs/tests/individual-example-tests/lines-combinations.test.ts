@@ -269,7 +269,7 @@ describe('lines combinations example', () => {
         return polylineVariableWidth(a, b, c, next, v, 6u);
       }
 
-      struct Vertex {
+      struct ExpandedVertex {
         vertexPosition: vec2f,
         w: f32,
         clipPosition: vec4f,
@@ -278,11 +278,11 @@ describe('lines combinations example', () => {
         across: f32,
       }
 
-      fn vertexAt(vertexIndex: u32, instanceIndex: u32) -> Vertex {
+      fn vertexAt(vertexIndex: u32, instanceIndex: u32) -> ExpandedVertex {
         let pathIndex = (instanceIndex / 3u);
         let segmentIndex = (instanceIndex % 3u);
         let p = segmentAt(vertexIndex, pathIndex, segmentIndex);
-        return Vertex(p.vertexPosition, p.w, vec4f((p.vertexPosition * p.w), 0f, p.w), pathIndex, segmentIndex, select(0f, 1f, (vertexIndex > 1u)));
+        return ExpandedVertex(p.vertexPosition, p.w, vec4f((p.vertexPosition * p.w), 0f, p.w), pathIndex, segmentIndex, select(0f, 1f, (vertexIndex > 1u)));
       }
 
       struct vertex_Output {

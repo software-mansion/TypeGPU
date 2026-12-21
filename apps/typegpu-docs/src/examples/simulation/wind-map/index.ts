@@ -105,7 +105,7 @@ const advectCompute = tgpu.computeFn({
   bindGroupLayoutWritable.$.particles[particleIndex] = ParticleTrail(particle);
 });
 
-const trails = lines.polyline(root, {
+const source = lines.polyline({
   pathCount: PARTICLE_COUNT,
   pointCount: TRAIL_LENGTH,
   startCap: lines.arrowCap(),
@@ -121,6 +121,8 @@ const trails = lines.polyline(root, {
     });
   },
 });
+
+const trails = lines.bakeIndices(root, source);
 
 const mainVertex = tgpu.vertexFn({
   in: {
@@ -168,21 +170,24 @@ const alphaBlend: GPUBlendState = {
 };
 
 const advect = root.createComputePipeline({ compute: advectCompute });
-const fill = root.createRenderPipeline({
-  vertex: mainVertex,
-  fragment: mainFragment,
-  targets: { format: presentationFormat, blend: alphaBlend },
-});
+const fill = root
+  .createRenderPipeline({
+    vertex: mainVertex,
+    fragment: mainFragment,
+    targets: { format: presentationFormat, blend: alphaBlend },
+  })
+  .pipe(trails.inject());
 
 const draw = () => {
   uniformsBuffer.patch({ frameCount });
   advect.with(bindGroupWritable).dispatchWorkgroups(Math.ceil(PARTICLE_COUNT / WORKGROUP_SIZE));
-  trails.draw(
-    fill.with(bindGroup).withColorAttachment({
+  fill
+    .with(bindGroup)
+    .withColorAttachment({
       view: context,
       clearValue: [1, 1, 1, 1],
-    }),
-  );
+    })
+    .drawIndexed(trails.indexCount, trails.instanceCount);
 };
 
 let frameId = -1;
