@@ -5,7 +5,7 @@ import type { BaseData } from '../../data/wgslTypes.ts';
 import type { TgpuBindGroup, TgpuBindGroupLayout } from '../../tgpuBindGroupLayout.ts';
 import type { TgpuVertexLayout } from '../vertexLayout/vertexLayout.ts';
 import { isGPUBuffer } from '../../types.ts';
-import { DEV } from '../../shared/env.ts';
+import { DEV } from '#env';
 import { logger } from '../../tgpuLogger.ts';
 import type { Timeable, TimestampWritesPriors } from './timeable.ts';
 import { $internal } from '../../shared/symbols.ts';

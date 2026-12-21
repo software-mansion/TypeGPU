@@ -1,5 +1,5 @@
 import { version } from 'typegpu/package.json';
-import { DEV } from './env.ts';
+import { DEV } from '#env';
 import type { TgpuSoul } from './soul.ts';
 import { $getNameForward, $soul, isMarkedInternal } from './symbols.ts';
 import { normalizeMetadata, type Metadata, type RawMetadata } from './normalizeMetadata.ts';
