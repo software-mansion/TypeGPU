@@ -4,11 +4,10 @@ import type { TgpuVertexLayout } from './core/vertexLayout/vertexLayout.ts';
 import { UnknownData } from './data/dataTypes.ts';
 import type { BaseData } from './data/wgslTypes.ts';
 import { getName, hasTinyestMetadata } from './shared/meta.ts';
-import { DEV } from '#env';
+import { DEV, stringifyNode } from '#env';
 import { ERROR_SOURCE_PREFERENCE } from './shared/errorSourcePreference.ts';
 import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
 import type * as tinyest from 'tinyest';
-import { stringifyNode } from './shared/tseynit.ts';
 import type { ErrorSource } from './types.ts';
 
 const prefix = 'Invariant failed';

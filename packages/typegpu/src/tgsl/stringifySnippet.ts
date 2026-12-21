@@ -1,6 +1,6 @@
 import type * as tinyest from 'tinyest';
 import type { Snippet } from '../data/snippet.ts';
-import { stringifyNode } from '../shared/tseynit.ts';
+import { stringifyNode } from '#env';
 
 /**
  * The JS expression that first produced a given snippet.

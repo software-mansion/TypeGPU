@@ -47,13 +47,26 @@ export default defineConfig({
           {
             patterns: [
               {
-                group: ['**/env.ts', '**/env.dev.ts', '**/env.prod.ts'],
+                group: [
+                  '**/env.ts',
+                  '**/env.dev.ts',
+                  '**/env.prod.ts',
+                  '**/nodeEnv.ts',
+                  '**/nodeEnvStringify.ts',
+                ],
                 message:
                   "Import from '#env' instead, so that bundlers can pick the build for the `development`/`production` condition.",
               },
             ],
           },
         ],
+      },
+    },
+    {
+      // The `#env` fallback, which re-exports the modules above
+      files: ['packages/typegpu/src/shared/env.ts'],
+      rules: {
+        'eslint/no-restricted-imports': 'off',
       },
     },
     {
