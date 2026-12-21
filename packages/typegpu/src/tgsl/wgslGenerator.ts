@@ -697,20 +697,12 @@ export class WgslGenerator implements ShaderGenerator {
       const knownLhs = asComptime(lhsExpr);
       if (knownLhs) {
         const castToBool = wgsl.isBool(this.ctx.expectedType);
-        const evalRhs =
-          op === '&&'
-            ? knownLhs.value
-            : op === '||'
-              ? !knownLhs.value
-              : knownLhs.value === null || knownLhs.value === undefined;
 
-        if (!evalRhs) {
-          if (!castToBool) {
-            return coerceToSnippet(knownLhs.value);
-          }
-          // `??` keeps a non-nullish lhs as it is, falsy or not, so its truthiness decides
-          const result = op === '??' ? Boolean(knownLhs.value) : op === '||';
-          return snip(result, bool, 'constant', false);
+        if (!logicalOpReachesRhs(op, knownLhs.value)) {
+          // The whole expression evaluates to the lhs
+          return castToBool
+            ? snip(Boolean(knownLhs.value), bool, 'constant', false)
+            : coerceToSnippet(knownLhs.value);
         }
 
         const rhsExpr = this._expression(rhs);
@@ -2420,6 +2412,23 @@ function throwIfImmutable(origin: Origin, expr: tinyest.AnyNode, knownAtComptime
     : (immutabilityReasons[origin] ?? 'the left side is not a reference to an existing value');
 
   throw new WgslTypeError(`'${stringifyNode(expr)}' is invalid, because ${reason}.`);
+}
+
+/**
+ * Whether `lhs <op> rhs` evaluates `rhs`, given the value of `lhs`.
+ * When it doesn't, the whole expression evaluates to `lhs`.
+ */
+function logicalOpReachesRhs(op: tinyest.LogicalOperator, lhs: unknown): boolean {
+  switch (op) {
+    case '&&':
+      return !!lhs;
+    case '||':
+      return !lhs;
+    case '??':
+      return lhs === null || lhs === undefined;
+    default:
+      return assertExhaustive(op);
+  }
 }
 
 function assertExhaustive(value: never): never {
