@@ -1,31 +1,8 @@
-import {
-  caps,
-  endCapSlot,
-  joins,
-  joinSlot,
-  lineSegmentIndices,
-  lineSegmentLeftIndices,
-  polylineVariableWidth,
-  lineSegmentWireframeIndices,
-  startCapSlot,
-  arrowCapParamsSlot,
-} from '@typegpu/geometry';
+import { lines } from '@typegpu/geometry';
 import { tgpu, common, type ColorAttachment } from 'typegpu';
-import {
-  arrayOf,
-  builtin,
-  f32,
-  interpolate,
-  struct,
-  u16,
-  u32,
-  vec2f,
-  vec3f,
-  vec4f,
-} from 'typegpu/data';
-import { clamp, cos, fwidth, min, mix, select, sin, smoothstep } from 'typegpu/std';
-import { TEST_SEGMENT_COUNT } from './constants.ts';
-import { testCases } from './testCases.ts';
+import { builtin, f32, interpolate, struct, u32, vec2f, vec3f, vec4f } from 'typegpu/data';
+import { clamp, cos, fwidth, intdiv, min, mix, select, sin, smoothstep } from 'typegpu/std';
+import { type TestCase, testCases } from './testCases.ts';
 import { defineControls } from '../../common/defineControls.ts';
 
 const root = await tgpu.init({
@@ -53,92 +30,25 @@ const Uniforms = struct({
   fillType: u32,
 });
 
-const uniformsBuffer = root
-  .createBuffer(Uniforms, {
-    time: 0,
-    fillType: 1,
-  })
-  .$usage('uniform');
+const uniforms = root.createUniform(Uniforms, { time: 0, fillType: 1 });
 
-const bindGroupLayout = tgpu.bindGroupLayout({
-  uniforms: {
-    uniform: Uniforms,
-  },
-});
-
-const uniformsBindGroup = root.createBindGroup(bindGroupLayout, {
-  uniforms: uniformsBuffer,
-});
-
-const MAX_JOIN_COUNT = 6;
-const indices = lineSegmentIndices(MAX_JOIN_COUNT);
-const indicesLeft = lineSegmentLeftIndices(MAX_JOIN_COUNT);
-const wireframeIndices = lineSegmentWireframeIndices(MAX_JOIN_COUNT);
-
-const indexBuffer = root.createBuffer(arrayOf(u16, indices.length), indices).$usage('index');
-
-const indexBufferLeft = root
-  .createBuffer(arrayOf(u16, indicesLeft.length), indicesLeft)
-  .$usage('index');
-
-const outlineIndexBuffer = root
-  .createBuffer(arrayOf(u16, wireframeIndices.length), wireframeIndices)
-  .$usage('index');
-
-const testCaseSlot = tgpu.slot(testCases.arms);
-
-const mainVertex = tgpu.vertexFn({
-  in: {
-    instanceIndex: builtin.instanceIndex,
-    vertexIndex: builtin.vertexIndex,
-  },
-  out: {
-    outPos: builtin.position,
-    position: vec2f,
-    uv: vec2f,
-    instanceIndex: interpolate('flat', u32),
-    vertexIndex: interpolate('flat', u32),
-    situationIndex: interpolate('flat', u32),
-  },
-})(({ vertexIndex, instanceIndex }, Out) => {
-  'use gpu';
-  const t = bindGroupLayout.$.uniforms.time;
-  const A = testCaseSlot.$(instanceIndex, t);
-  const B = testCaseSlot.$(instanceIndex + 1, t);
-  const C = testCaseSlot.$(instanceIndex + 2, t);
-  const D = testCaseSlot.$(instanceIndex + 3, t);
-
-  // disconnect lines if radius is < 0
-  if (A.radius < 0 || B.radius < 0 || C.radius < 0 || D.radius < 0) {
-    return Out();
-  }
-
-  const result = polylineVariableWidth(A, B, C, D, vertexIndex, MAX_JOIN_COUNT);
-
-  return {
-    outPos: vec4f(result.vertexPosition * result.w, 0, result.w),
-    position: result.vertexPosition,
-    uv: vec2f(0, select(f32(0), f32(1), vertexIndex > 1)),
-    instanceIndex,
-    vertexIndex,
-    situationIndex: 0,
-  };
-});
+const varyings = {
+  instanceIndex: interpolate('flat', u32),
+  vertexIndex: interpolate('flat', u32),
+  xy: vec2f,
+  across: f32,
+};
 
 const mainFragment = tgpu.fragmentFn({
   in: {
-    instanceIndex: interpolate('flat', u32),
-    vertexIndex: interpolate('flat', u32),
-    situationIndex: interpolate('flat', u32),
+    ...varyings,
     frontFacing: builtin.frontFacing,
     screenPosition: builtin.position,
-    position: vec2f,
-    uv: vec2f,
   },
   out: vec4f,
-})(({ instanceIndex, vertexIndex, situationIndex, frontFacing, screenPosition, position, uv }) => {
+})(({ instanceIndex, vertexIndex, frontFacing, screenPosition, xy, across }) => {
   'use gpu';
-  const fillType = bindGroupLayout.$.uniforms.fillType;
+  const fillType = uniforms.$.fillType;
   let color = vec3f();
   const colors = [
     vec3f(1, 0, 0), // 0
@@ -153,10 +63,10 @@ const mainFragment = tgpu.fragmentFn({
   ];
   if (fillType === 1) {
     // typegpu gradient
-    color = mix(vec3f(0.77, 0.39, 1), vec3f(0.11, 0.44, 0.94), position.x * 0.5 + 0.5);
+    color = mix(vec3f(0.77, 0.39, 1), vec3f(0.11, 0.44, 0.94), xy.x * 0.5 + 0.5);
   }
   if (fillType === 2) {
-    let t = cos(uv.y * 10);
+    let t = cos(across * 10);
     t = clamp(t / fwidth(t), 0, 1);
     color = mix(vec3f(0.77, 0.39, 1), vec3f(0.11, 0.44, 0.94), t);
   }
@@ -166,10 +76,7 @@ const mainFragment = tgpu.fragmentFn({
   if (fillType === 4) {
     color = vec3f(colors[instanceIndex % colors.length]);
   }
-  if (fillType === 5) {
-    color = vec3f(colors[situationIndex % colors.length]);
-  }
-  color = color * (0.8 + 0.2 * smoothstep(1, 0.5, uv.y));
+  color = color * (0.8 + 0.2 * smoothstep(1, 0.5, across));
   if (frontFacing) {
     return vec4f(color, 0.5);
   }
@@ -177,27 +84,6 @@ const mainFragment = tgpu.fragmentFn({
     color,
     select(f32(0), f32(1), (u32(screenPosition.x) >>> 3) % 2 !== (u32(screenPosition.y) >>> 3) % 2),
   );
-});
-
-const centerlineVertex = tgpu.vertexFn({
-  in: {
-    vertexIndex: builtin.vertexIndex,
-  },
-  out: {
-    outPos: builtin.position,
-  },
-})(({ vertexIndex }) => {
-  'use gpu';
-  const t = bindGroupLayout.$.uniforms.time;
-  const vertex = testCaseSlot.$(vertexIndex, t);
-  if (vertex.radius < 0) {
-    return {
-      outPos: vec4f(),
-    };
-  }
-  return {
-    outPos: vec4f(vertex.position, 0, 1),
-  };
 });
 
 const outlineFragment = tgpu.fragmentFn({
@@ -224,96 +110,121 @@ const CIRCLE_MIN_STEP = (2 * Math.PI) / CIRCLE_SEGMENT_COUNT;
 const CIRCLE_MAX_STEP = Math.PI / 8;
 const CIRCLE_DASH_LEN = 0.0025 * Math.PI;
 
-const circlesVertex = tgpu.vertexFn({
-  in: {
-    instanceIndex: builtin.instanceIndex,
-    vertexIndex: builtin.vertexIndex,
-  },
-  out: {
-    outPos: builtin.position,
-  },
-})(({ instanceIndex, vertexIndex }) => {
-  'use gpu';
-  const t = bindGroupLayout.$.uniforms.time;
-  const vertex = testCaseSlot.$(instanceIndex, t);
-  if (vertex.radius < 0) {
-    return {
-      outPos: vec4f(),
-    };
-  }
-  const step = clamp(CIRCLE_DASH_LEN / vertex.radius, CIRCLE_MIN_STEP, CIRCLE_MAX_STEP);
-  const angle = min(2 * Math.PI, step * f32(vertexIndex));
-  const unit = vec2f(cos(angle), sin(angle));
-  return {
-    outPos: vec4f(vertex.position + unit * vertex.radius, 0, 1),
-  };
-});
-
-let testCase = testCases.arms;
-let join = joins.round;
-let startCap = caps.round;
-let endCap = caps.round;
+let testCase: TestCase = testCases.arms;
+let join = lines.roundJoin();
+let startCap = lines.roundCap();
+let endCap = lines.roundCap();
 
 function createPipelines() {
+  const { pointCount, pathCount = 1, closed = false, pointAt: sample } = testCase;
+  const pointAt = (path: number, i: number) => {
+    'use gpu';
+    return sample(i, uniforms.$.time, path);
+  };
+  const options = {
+    pointCount,
+    pathCount,
+    closed,
+    pointAt,
+    join,
+    startCap,
+    endCap,
+  };
+  const stroke = lines.bakeIndices(
+    root,
+    lines.polyline({ ...options, mode: oneSided ? 'left' : 'fill' }),
+  );
+  const edges = lines.bakeIndices(root, lines.polyline({ ...options, mode: 'wireframe' }));
+
+  const state = {
+    targets: { format: presentationFormat, blend: alphaBlend },
+    multisample: { count: multisample ? 4 : 1 },
+  };
   const fill = root
-    .with(joinSlot, join)
-    .with(startCapSlot, startCap)
-    .with(endCapSlot, endCap)
-    .with(testCaseSlot, testCase)
-    .with(arrowCapParamsSlot, { length: 7.5, width: 1.75, slant: -0.8 })
     .createRenderPipeline({
-      vertex: mainVertex,
+      ...state,
+      vertex: tgpu.vertexFn({
+        in: { vertexIndex: builtin.vertexIndex, instanceIndex: builtin.instanceIndex },
+        out: { position: builtin.position, ...varyings },
+      })(({ vertexIndex, instanceIndex }) => {
+        'use gpu';
+        const p = stroke.vertexAt(vertexIndex, instanceIndex);
+        return {
+          position: p.clipPosition,
+          xy: p.vertexPosition,
+          across: p.across,
+          instanceIndex,
+          vertexIndex,
+        };
+      }),
       fragment: mainFragment,
-      targets: { format: presentationFormat, blend: alphaBlend },
-      // primitive: {
-      //   cullMode: 'back',
-      // },
-      multisample: { count: multisample ? 4 : 1 },
     })
-    .withIndexBuffer(oneSided ? indexBufferLeft : indexBuffer);
-
+    .pipe(stroke.inject());
   const outline = root
-    .with(joinSlot, join)
-    .with(startCapSlot, startCap)
-    .with(endCapSlot, endCap)
-    .with(testCaseSlot, testCase)
-    .with(arrowCapParamsSlot, { length: 7.5, width: 1.75, slant: -0.8 })
     .createRenderPipeline({
-      vertex: mainVertex,
+      ...state,
+      vertex: edges.vertex,
+      primitive: { topology: edges.topology },
       fragment: outlineFragment,
-      targets: { format: presentationFormat, blend: alphaBlend },
-      primitive: {
-        topology: 'line-list',
-      },
-      multisample: { count: multisample ? 4 : 1 },
     })
-    .withIndexBuffer(outlineIndexBuffer);
-
-  const centerline = root.with(testCaseSlot, testCase).createRenderPipeline({
-    vertex: centerlineVertex,
-    fragment: outlineFragment,
-    targets: { format: presentationFormat, blend: alphaBlend },
-    primitive: {
-      topology: 'line-strip',
+    .pipe(edges.inject());
+  const centerline = root.createRenderPipeline({
+    ...state,
+    vertex: ({ $vertexIndex, $instanceIndex }) => {
+      'use gpu';
+      const point = pointAt($instanceIndex, $vertexIndex % pointCount);
+      return { $position: vec4f(point.position, 0, 1) };
     },
-    multisample: { count: multisample ? 4 : 1 },
+    fragment: outlineFragment,
+    primitive: { topology: 'line-strip' },
   });
-
-  const circles = root.with(testCaseSlot, testCase).createRenderPipeline({
-    vertex: circlesVertex,
-    fragment: outlineFragment,
-    targets: { format: presentationFormat, blend: alphaBlend },
-    primitive: {
-      topology: 'line-list',
+  const circles = root.createRenderPipeline({
+    ...state,
+    vertex: ({ $vertexIndex, $instanceIndex }) => {
+      'use gpu';
+      const point = pointAt(intdiv($instanceIndex, pointCount), $instanceIndex % pointCount);
+      const step = clamp(CIRCLE_DASH_LEN / point.radius, CIRCLE_MIN_STEP, CIRCLE_MAX_STEP);
+      const angle = min(2 * Math.PI, step * f32($vertexIndex));
+      const unit = vec2f(cos(angle), sin(angle));
+      return { $position: vec4f(point.position + unit * point.radius, 0, 1) };
     },
-    multisample: { count: multisample ? 4 : 1 },
+    fragment: outlineFragment,
+    primitive: { topology: 'line-list' },
   });
 
   return {
-    fill,
-    outline,
-    centerline,
-    circles,
+    draw(attachment: ColorAttachment) {
+      const background = { ...attachment, loadOp: 'clear' } as const;
+      if (fillType === 0) {
+        const encoder = root.createCommandEncoder();
+        encoder.beginRenderPass({ colorAttachments: background }).end();
+        encoder.submit();
+      } else {
+        fill
+          .withColorAttachment(background)
+          .withPerformanceCallback((start, end) => {
+            if (frameId % 20 === 0) {
+              console.log(`${(Number(end - start) * 1e-6).toFixed(2)} ms`);
+            }
+          })
+          .drawIndexed(stroke.indexCount, stroke.instanceCount);
+      }
+      if (wireframe) {
+        outline.withColorAttachment(attachment).drawIndexed(edges.indexCount, edges.instanceCount);
+      }
+      if (showRadii) {
+        circles
+          .withColorAttachment(attachment)
+          .draw(CIRCLE_SEGMENT_COUNT + 1, pathCount * pointCount);
+        centerline
+          .withColorAttachment(attachment)
+          .draw(closed ? pointCount + 1 : pointCount, pathCount);
+      }
+    },
+    destroy() {
+      stroke.destroy();
+      edges.destroy();
+    },
   };
 }
 
@@ -327,46 +238,19 @@ let reverse = false;
 
 let pipelines = createPipelines();
 
+function rebuild() {
+  pipelines.destroy();
+  pipelines = createPipelines();
+}
+
 const draw = (timeMs: number) => {
-  uniformsBuffer.patch({
-    time: timeMs * 1e-3,
-  });
-  const colorAttachment: ColorAttachment = {
+  uniforms.patch({ time: timeMs * 1e-3 });
+  pipelines.draw({
     view: multisample ? msaaTexture : context,
     resolveTarget: multisample ? context : undefined,
     clearValue: [1, 1, 1, 1],
     loadOp: 'load',
-  };
-  pipelines.fill
-    .with(uniformsBindGroup)
-    .withColorAttachment({ ...colorAttachment, loadOp: 'clear' })
-    .withPerformanceCallback((start, end) => {
-      if (frameId % 20 === 0) {
-        console.log(`${(Number(end - start) * 1e-6).toFixed(2)} ms`);
-      }
-    })
-    .drawIndexed(
-      oneSided ? indicesLeft.length : indices.length,
-      fillType === 0 ? 0 : TEST_SEGMENT_COUNT,
-    );
-
-  if (wireframe) {
-    pipelines.outline
-      .with(uniformsBindGroup)
-      .withColorAttachment(colorAttachment)
-      .drawIndexed(wireframeIndices.length, TEST_SEGMENT_COUNT);
-  }
-  if (showRadii) {
-    pipelines.circles
-      .with(uniformsBindGroup)
-      .withColorAttachment(colorAttachment)
-      .draw(CIRCLE_SEGMENT_COUNT + 1, TEST_SEGMENT_COUNT);
-
-    pipelines.centerline
-      .with(uniformsBindGroup)
-      .withColorAttachment(colorAttachment)
-      .draw(TEST_SEGMENT_COUNT);
-  }
+  });
 };
 
 let time = 0;
@@ -396,13 +280,27 @@ const autoResizer = common.attachAutoResizer({
   },
 });
 
+const joinOptions = {
+  bevel: lines.bevelJoin(),
+  miter: lines.miterJoin(),
+  round: lines.roundJoin(),
+};
+
+const capOptions = {
+  arrow: lines.arrowCap({ width: 1.75, slant: -0.8 }),
+  butt: lines.buttCap(),
+  round: lines.roundCap(),
+  square: lines.squareCap(),
+  triangle: lines.triangleCap(),
+  wedge: lines.wedgeCap(),
+};
+
 const fillOptions = {
   none: 0,
   solid: 1,
   distanceToSegment: 2,
   triangle: 3,
   instance: 4,
-  // situation: 5,
 };
 
 // #region Example controls & Cleanup
@@ -412,39 +310,39 @@ export const controls = defineControls({
     initial: multisample,
     onToggleChange: (value: boolean) => {
       multisample = value;
-      pipelines = createPipelines();
+      rebuild();
     },
   },
   'Test Case': {
-    initial: Object.keys(testCases)[0],
+    initial: 'arms',
     options: Object.keys(testCases),
     onSelectChange: async (selected) => {
       testCase = testCases[selected as keyof typeof testCases];
-      pipelines = createPipelines();
+      rebuild();
     },
   },
   'Start Cap': {
     initial: 'round',
-    options: Object.keys(caps),
+    options: Object.keys(capOptions),
     onSelectChange: async (selected) => {
-      startCap = caps[selected as keyof typeof caps];
-      pipelines = createPipelines();
+      startCap = capOptions[selected as keyof typeof capOptions];
+      rebuild();
     },
   },
   'End Cap': {
     initial: 'round',
-    options: Object.keys(caps),
+    options: Object.keys(capOptions),
     onSelectChange: async (selected) => {
-      endCap = caps[selected as keyof typeof caps];
-      pipelines = createPipelines();
+      endCap = capOptions[selected as keyof typeof capOptions];
+      rebuild();
     },
   },
   Join: {
     initial: 'round',
-    options: Object.keys(joins),
+    options: Object.keys(joinOptions),
     onSelectChange: async (selected) => {
-      join = joins[selected as keyof typeof joins];
-      pipelines = createPipelines();
+      join = joinOptions[selected as keyof typeof joinOptions];
+      rebuild();
     },
   },
   Fill: {
@@ -452,7 +350,7 @@ export const controls = defineControls({
     options: Object.keys(fillOptions),
     onSelectChange: async (selected) => {
       fillType = fillOptions[selected as keyof typeof fillOptions];
-      uniformsBuffer.patch({ fillType });
+      uniforms.patch({ fillType });
     },
   },
   Wireframe: {
@@ -465,7 +363,7 @@ export const controls = defineControls({
     initial: oneSided,
     onToggleChange: (value: boolean) => {
       oneSided = value;
-      pipelines = createPipelines();
+      rebuild();
     },
   },
   'Radius and centerline': {
@@ -493,6 +391,7 @@ export const controls = defineControls({
 
 export function onCleanup() {
   autoResizer.detach();
+  pipelines.destroy();
   root.destroy();
   cancelAnimationFrame(frameId);
 }

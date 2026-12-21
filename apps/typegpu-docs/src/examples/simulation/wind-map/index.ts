@@ -1,14 +1,7 @@
-import {
-  caps,
-  endCapSlot,
-  LineControlPoint,
-  lineSegmentIndices,
-  polylineVariableWidth,
-  startCapSlot,
-} from '@typegpu/geometry';
+import { LineControlPoint, lines } from '@typegpu/geometry';
 import { tgpu, common } from 'typegpu';
-import { arrayOf, builtin, f32, i32, struct, u16, u32, vec2f, vec4f } from 'typegpu/data';
-import { clamp, mix, normalize, select } from 'typegpu/std';
+import { arrayOf, builtin, f32, struct, u32, vec2f, vec4f } from 'typegpu/data';
+import { clamp, mix, normalize } from 'typegpu/std';
 import { defineControls } from '../../common/defineControls.ts';
 
 const root = await tgpu.init({
@@ -84,14 +77,6 @@ const bindGroupWritable = root.createBindGroup(bindGroupLayoutWritable, {
   particles: particleTrailsBuffer,
 });
 
-const MAX_JOIN_COUNT = 3;
-const indices = lineSegmentIndices(MAX_JOIN_COUNT);
-const indexBuffer = root.createBuffer(arrayOf(u16, indices.length), indices).$usage('index');
-
-// const vectorField = tgpu.fn([vec2f], vec2f)((pos) => {
-//   return normalize(perlin2d.sampleWithGradient(pos).yz);
-// });
-
 const vectorField = tgpu.fn(
   [vec2f],
   vec2f,
@@ -120,13 +105,24 @@ const advectCompute = tgpu.computeFn({
   bindGroupLayoutWritable.$.particles[particleIndex] = ParticleTrail(particle);
 });
 
-const lineWidth = tgpu.fn(
-  [f32],
-  f32,
-)((x) => {
-  'use gpu';
-  return 0.004 * (1 - x);
+const source = lines.polyline({
+  pathCount: PARTICLE_COUNT,
+  pointCount: TRAIL_LENGTH,
+  startCap: lines.arrowCap(),
+  endCap: lines.buttCap(),
+  subdivisions: 3,
+  pointAt: (particle, i) => {
+    'use gpu';
+    const head = bindGroupLayout.$.uniforms.frameCount % TRAIL_LENGTH;
+    const index = (head + TRAIL_LENGTH - i) % TRAIL_LENGTH;
+    return LineControlPoint({
+      position: bindGroupLayout.$.particles[particle].positions[index],
+      radius: 0.004 * (1 - f32(i) / TRAIL_LENGTH),
+    });
+  },
 });
+
+const trails = lines.bakeIndices(root, source);
 
 const mainVertex = tgpu.vertexFn({
   in: {
@@ -140,49 +136,11 @@ const mainVertex = tgpu.vertexFn({
   },
 })(({ vertexIndex, instanceIndex }) => {
   'use gpu';
-  const frameCount = bindGroupLayout.$.uniforms.frameCount;
-  const particleIndex = u32(instanceIndex / TRAIL_LENGTH);
-  const trailIndexOriginal = instanceIndex % TRAIL_LENGTH;
-  const currentPosIndex = frameCount % TRAIL_LENGTH;
-  const trailIndex = i32(TRAIL_LENGTH + currentPosIndex - trailIndexOriginal) % TRAIL_LENGTH;
-
-  // disconnect lines
-  if (trailIndexOriginal === TRAIL_LENGTH - 1) {
-    return {
-      outPos: vec4f(),
-      position: vec2f(),
-      trailPosition: 0,
-    };
-  }
-
-  const particle = bindGroupLayout.$.particles[particleIndex];
-  const iA = select((trailIndex + 1) % TRAIL_LENGTH, trailIndex, trailIndexOriginal === 0);
-  const iB = trailIndex;
-  const iC = (TRAIL_LENGTH + trailIndex - 1) % TRAIL_LENGTH;
-  const iD = (TRAIL_LENGTH + trailIndex - 2) % TRAIL_LENGTH;
-  const A = LineControlPoint({
-    position: particle.positions[iA],
-    radius: lineWidth(f32(trailIndexOriginal) / (TRAIL_LENGTH - 1)),
-  });
-  const B = LineControlPoint({
-    position: particle.positions[iB],
-    radius: lineWidth(f32(trailIndexOriginal + 1) / (TRAIL_LENGTH - 1)),
-  });
-  const C = LineControlPoint({
-    position: particle.positions[iC],
-    radius: lineWidth(f32(trailIndexOriginal + 2) / (TRAIL_LENGTH - 1)),
-  });
-  const D = LineControlPoint({
-    position: particle.positions[iD],
-    radius: lineWidth(f32(trailIndexOriginal + 3) / (TRAIL_LENGTH - 1)),
-  });
-
-  const result = polylineVariableWidth(A, B, C, D, vertexIndex, MAX_JOIN_COUNT);
-
+  const p = trails.vertexAt(vertexIndex, instanceIndex);
   return {
-    outPos: vec4f(result.vertexPosition, 0, 1),
-    position: result.vertexPosition,
-    trailPosition: f32(trailIndexOriginal) / (TRAIL_LENGTH - 1),
+    outPos: vec4f(p.vertexPosition, 0, 1),
+    position: p.vertexPosition,
+    trailPosition: f32(p.segmentIndex) / (TRAIL_LENGTH - 1),
   };
 });
 
@@ -211,41 +169,25 @@ const alphaBlend: GPUBlendState = {
   alpha: { operation: 'add', srcFactor: 'one', dstFactor: 'one' },
 };
 
-function createPipelines() {
-  const advect = root.createComputePipeline({ compute: advectCompute });
-
-  const fill = root
-    .with(startCapSlot, caps.arrow)
-    .with(endCapSlot, caps.butt)
-    .createRenderPipeline({
-      vertex: mainVertex,
-      fragment: mainFragment,
-      targets: { format: presentationFormat, blend: alphaBlend },
-    })
-    .withIndexBuffer(indexBuffer);
-
-  return {
-    fill,
-    advect,
-  };
-}
-
-const pipelines = createPipelines();
+const advect = root.createComputePipeline({ compute: advectCompute });
+const fill = root
+  .createRenderPipeline({
+    vertex: mainVertex,
+    fragment: mainFragment,
+    targets: { format: presentationFormat, blend: alphaBlend },
+  })
+  .pipe(trails.inject());
 
 const draw = () => {
   uniformsBuffer.patch({ frameCount });
-
-  pipelines.advect
-    .with(bindGroupWritable)
-    .dispatchWorkgroups(Math.ceil(PARTICLE_COUNT / WORKGROUP_SIZE));
-
-  pipelines.fill
+  advect.with(bindGroupWritable).dispatchWorkgroups(Math.ceil(PARTICLE_COUNT / WORKGROUP_SIZE));
+  fill
     .with(bindGroup)
     .withColorAttachment({
       view: context,
       clearValue: [1, 1, 1, 1],
     })
-    .drawIndexed(indices.length, PARTICLE_COUNT * TRAIL_LENGTH);
+    .drawIndexed(trails.indexCount, trails.instanceCount);
 };
 
 let frameId = -1;
@@ -292,6 +234,7 @@ export const controls = defineControls({
 
 export function onCleanup() {
   autoResizer.detach();
+  trails.destroy();
   root.destroy();
   cancelAnimationFrame(frameId);
 }

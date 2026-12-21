@@ -1,14 +1,7 @@
 import { expect } from 'vitest';
 import { d, std, tgpu } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
-import {
-  JoinInput,
-  joins,
-  joinSlot,
-  LineControlPoint,
-  miterJoinLimitSlot,
-  polylineVariableWidth,
-} from '@typegpu/geometry';
+import { JoinInput, LineControlPoint, lines } from '@typegpu/geometry';
 
 const turn = JoinInput({
   C: LineControlPoint({ position: d.vec2f(1, 2), radius: 0.5 }),
@@ -21,7 +14,8 @@ const turn = JoinInput({
 });
 
 it('cuts a bevel join straight between the sides of the two segments', () => {
-  const points = [0, 1, 2, 3, 4].map((i) => joins.bevel(turn, i, 4));
+  const bevel = lines.bevelJoin();
+  const points = [0, 1, 2, 3, 4].map((i) => bevel(turn, i, 4));
   const start = d.vec2f(1.5, 2);
   const end = d.vec2f(1, 2.5);
 
@@ -32,16 +26,30 @@ it('cuts a bevel join straight between the sides of the two segments', () => {
   }
 });
 
-it('configures joins through exported slots', () => {
-  const vertex = tgpu.fn(
-    [LineControlPoint, d.u32],
-    d.vec2f,
-  )((point, i) => {
-    'use gpu';
-    return polylineVariableWidth(point, point, point, point, i, 4).vertexPosition;
-  });
+it('configures the limit on the miter join', ({ root }) => {
+  const path = lines.bakeIndices(
+    root,
+    lines.polyline({
+      points: [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+      ],
+      width: 0.1,
+      join: lines.miterJoin({ limit: 3 }),
+    }),
+  );
+  const code = tgpu.resolve([path.vertex]);
+  expect(code).toContain('miterLimit(miterPointBisectorWhenClockwise(join.start, join.end), 3f)');
+});
 
-  const code = tgpu.resolve([vertex.with(joinSlot, joins.miter).with(miterJoinLimitSlot, 3)]);
-
-  expect(code).toContain('miterLimit(miterPointBisectorWhenClockwise(join.start, join.end), 3i)');
+it('reuses the default miter shader for an explicit limit of two', () => {
+  const code = tgpu.resolve([
+    lines.miterJoin(),
+    lines.miterJoin({ limit: 2 }),
+    lines.miterJoin({ limit: 3.5 }),
+  ]);
+  expect(code.match(/fn miter(?:_\d+)?\(/g)).toHaveLength(2);
+  expect(code).toContain('miterLimit(miterPointBisectorWhenClockwise(join.start, join.end), 2f)');
+  expect(code).toContain('miterLimit(miterPointBisectorWhenClockwise(join.start, join.end), 3.5f)');
 });
