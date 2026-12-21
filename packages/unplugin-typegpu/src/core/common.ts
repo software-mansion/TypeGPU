@@ -146,8 +146,8 @@ export interface TransformMethods {
 
 /** Per-file state stored as bits in {@link PluginState.fileContextFlags}. */
 const FileContextFlag = {
-  WARNED_UNSUPPORTED_METADATA_VERSION: 1 << 0,
-  WARNED_SOURCE_MAPPED_FUNCTION: 1 << 1,
+  WARNED_UNSUPPORTED_METADATA_VERSION: 1, // 1 << 0,
+  WARNED_SOURCE_MAPPED_FUNCTION: 2, // 1 << 1,
 } as const;
 
 type FileContextFlag = (typeof FileContextFlag)[keyof typeof FileContextFlag];
