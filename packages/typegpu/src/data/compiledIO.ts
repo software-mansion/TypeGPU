@@ -318,19 +318,27 @@ export function buildWriter(
   return go(node, offsetExpr, valueExpr, depth);
 }
 
-export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undefined {
+export function canGenerateCode(): boolean {
   if (jitPreference === 'disabled') {
-    return undefined;
+    return false;
   }
 
   if (!isEvalAllowed()) {
     if (DEV && !didWarnAboutEvalFallback) {
       logger.warn(
         'fallback',
-        'This environment does not allow eval - using default writer as fallback',
+        'This environment does not allow eval - using slower writers as fallback',
       );
       didWarnAboutEvalFallback = true;
     }
+    return false;
+  }
+
+  return true;
+}
+
+export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undefined {
+  if (!canGenerateCode()) {
     return undefined;
   }
 

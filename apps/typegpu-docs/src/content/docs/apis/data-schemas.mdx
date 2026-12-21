@@ -685,7 +685,7 @@ const mat = readFromArrayBuffer(buffer, d.mat4x4f);
 ## Strict Content Security Policy
 
 To speed up writes, TypeGPU generates specialized writer functions at runtime using `new Function`.
-This is used by `writeToArrayBuffer`, `patchArrayBuffer`, as well as `buffer.write` and `buffer.patch`.
+This is used by `writeToArrayBuffer`, `patchArrayBuffer`, `buffer.write`, `buffer.patch` and `common.writeSoA`.
 Before the first write, TypeGPU checks whether the environment allows this, and falls back
 to a slower, generic writer if it doesn't.
 
