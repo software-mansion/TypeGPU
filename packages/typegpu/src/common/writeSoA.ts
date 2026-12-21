@@ -7,7 +7,7 @@ import { offsetsForProps } from '../data/offsets.ts';
 import { sizeOf } from '../data/sizeOf.ts';
 import { strideOf } from '../data/schemaMemoryLayout.ts';
 import type { BaseData, TypedArrayFor, WgslArray, WgslStruct } from '../data/wgslTypes.ts';
-import { isAtomic, isMat, isMat3x3f, isVec, isWgslArray } from '../data/wgslTypes.ts';
+import { isAtomic, isMat, isVec, isWgslArray, isWgslStruct } from '../data/wgslTypes.ts';
 import type { BufferWriteOptions, TgpuBuffer } from '../core/buffer/buffer.ts';
 import { DEV } from '../shared/env.ts';
 import { getName } from '../shared/meta.ts';
@@ -66,12 +66,15 @@ function scalarSizeOf(schema: BaseData): number {
   if (isWgslArray(bare)) {
     return scalarSizeOf(bare.elementType);
   }
-  return isMat(bare) ? 4 : sizeOf(isVec(bare) ? bare.primitive : bare);
+  if (isWgslStruct(bare)) {
+    return 0;
+  }
+  return sizeOf(isMat(bare) || isVec(bare) ? bare.primitive : bare);
 }
 
 function scalarOffsetsOf(schema: BaseData, scalarSize: number): number[] {
   const bare = bareSchemaOf(schema);
-  if (isMat3x3f(bare)) {
+  if (isMat(bare) && bare.type.startsWith('mat3x3')) {
     return [0, 1, 2, 4, 5, 6, 8, 9, 10];
   }
   if (isWgslArray(bare)) {
@@ -213,9 +216,10 @@ function viewOf(buffer: ArrayBufferLike, offset: number, length: number, scalarS
   return new View(buffer as ArrayBuffer, offset, length);
 }
 
-function columnOf(column: ArrayBufferView, scalarSize: number): ScalarView {
+function columnOf(column: ArrayBufferView, scalarSize: number, target: ArrayBuffer): ScalarView {
   const length = Math.floor(column.byteLength / scalarSize);
-  if (column.byteOffset % scalarSize === 0) {
+  // A column inside the target buffer would be overwritten while we read it
+  if (column.buffer !== target && column.byteOffset % scalarSize === 0) {
     return viewOf(column.buffer, column.byteOffset, length, scalarSize);
   }
   const bytes = new Uint8Array(column.buffer, column.byteOffset, length * scalarSize);
@@ -250,7 +254,7 @@ export function writeSoA<TProps extends Record<string, BaseData>>(
   const columns = fields.map(({ key, scalarSize }) => {
     const column = (data as Record<string, ArrayBufferView | undefined>)[key];
     invariant(column !== undefined, `Missing SoA data for field '${key}'`);
-    return columnOf(column, scalarSize);
+    return columnOf(column, scalarSize, arrayBuffer);
   });
   const wholeElements = Math.min(
     ...fields.map(({ offsets }, f) =>

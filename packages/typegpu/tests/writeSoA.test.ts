@@ -137,14 +137,16 @@ describe('writeSoA code generation', () => {
     expect(new Uint32Array(buffer.arrayBuffer)[120]).toBe(7);
   });
 
-  it('rejects a struct field before writing anything', ({ root }) => {
-    const Nested = d.struct({ a: d.f32, s: d.struct({ x: d.f32, y: d.f32 }) });
-    const buffer = root.createBuffer(d.arrayOf(Nested, 2));
-    const columns = { a: new Float32Array([1, 2]), s: new Float32Array([3, 4, 5, 6]) };
-    expect(() => common.writeSoA(buffer, columns as never)).toThrowErrorMatchingInlineSnapshot(
-      `[Error: Invariant failed: writeSoA cannot write field 's', it is not made of 16-bit or 32-bit scalars]`,
-    );
-    expect([...new Float32Array(buffer.arrayBuffer)]).toStrictEqual([0, 0, 0, 0, 0, 0]);
+  it('rejects struct fields before writing anything', ({ root }) => {
+    for (const s of [d.struct({ x: d.f32, y: d.f32 }), d.struct({ x: d.f16, y: d.f16 })]) {
+      const buffer = root.createBuffer(d.arrayOf(d.struct({ a: d.f32, s }), 2));
+      const columns = { a: new Float32Array([1, 2]), s: new Float32Array([3, 4, 5, 6]) };
+      const before = new Uint8Array(buffer.arrayBuffer).slice();
+      expect(() => common.writeSoA(buffer, columns as never)).toThrow(
+        "writeSoA cannot write field 's', it is not made of 16-bit or 32-bit scalars",
+      );
+      expect(new Uint8Array(buffer.arrayBuffer)).toStrictEqual(before);
+    }
   });
 
   it('never compiles when eval is not allowed', async () => {

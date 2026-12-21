@@ -2,17 +2,6 @@ import { describe, expect, vi } from 'vitest';
 import { common, d, type TgpuBuffer } from 'typegpu';
 import { it, type MockDevice } from 'typegpu-testing-utility';
 
-type Scalar = 'f32' | 'u32' | 'i32' | 'f16';
-type Field =
-  | Scalar
-  | { vec: 2 | 3 | 4; of: Scalar }
-  | { mat: 2 | 3 | 4 }
-  | { array: Field; count: number }
-  | { atomic: 'u32' | 'i32' }
-  | { align: number; of: Field }
-  | { size: number; of: Field };
-
-const vecSuffix = { f32: 'f', u32: 'u', i32: 'i', f16: 'h' } as const;
 const columnType = {
   f32: Float32Array,
   u32: Uint32Array,
@@ -20,77 +9,61 @@ const columnType = {
   f16: Float16Array,
 } as const;
 
-// oxlint-disable-next-line typescript/no-explicit-any
-const D = d as any;
+type Scalar = keyof typeof columnType;
+type Props = Record<string, d.AnyWgslData>;
 
-// oxlint-disable-next-line typescript/no-explicit-any
-function schemaOf(field: Field): any {
-  if (typeof field === 'string') return D[field];
-  if ('vec' in field) return D[`vec${field.vec}${vecSuffix[field.of]}`];
-  if ('mat' in field) return D[`mat${field.mat}x${field.mat}f`];
-  if ('array' in field) return d.arrayOf(schemaOf(field.array), field.count);
-  if ('atomic' in field) return d.atomic(D[field.atomic]);
-  if ('align' in field) return d.align(field.align, schemaOf(field.of));
-  return d.size(field.size, schemaOf(field.of));
-}
-
-function scalarOf(field: Field): Scalar {
-  if (typeof field === 'string') return field;
-  if ('vec' in field) return field.of;
-  if ('mat' in field) return 'f32';
-  if ('atomic' in field) return field.atomic;
-  return scalarOf('array' in field ? field.array : field.of);
-}
-
-function valueOf(field: Field, next: () => number): [unknown, number[]] {
-  if (typeof field === 'string') {
-    const v = field === 'f16' ? next() / 2 : next();
-    return [v, [v]];
+function bareOf(schema: d.AnyWgslData): d.AnyWgslData {
+  if (d.isDecorated(schema) || d.isAtomic(schema)) {
+    return bareOf(schema.inner as d.AnyWgslData);
   }
-  if ('vec' in field) {
-    const flat = Array.from({ length: field.vec }, () =>
-      field.of === 'f16' ? next() / 2 : next(),
+  return schema;
+}
+
+function scalarOf(schema: d.AnyWgslData): Scalar {
+  const bare = bareOf(schema);
+  if (d.isWgslArray(bare)) {
+    return scalarOf(bare.elementType as d.AnyWgslData);
+  }
+  return ('primitive' in bare ? bare.primitive.type : bare.type) as Scalar;
+}
+
+function valueOf(schema: d.AnyWgslData, next: () => number): [unknown, number[]] {
+  const bare = bareOf(schema);
+  if (d.isWgslArray(bare)) {
+    const items = Array.from({ length: bare.elementCount }, () =>
+      valueOf(bare.elementType as d.AnyWgslData, next),
     );
-    return [D[`vec${field.vec}${vecSuffix[field.of]}`](...flat), flat];
-  }
-  if ('mat' in field) {
-    const flat = Array.from({ length: field.mat * field.mat }, next);
-    return [D[`mat${field.mat}x${field.mat}f`](...flat), flat];
-  }
-  if ('array' in field) {
-    const items = Array.from({ length: field.count }, () => valueOf(field.array, next));
     return [items.map(([row]) => row), items.flatMap(([, flat]) => flat)];
   }
-  if ('atomic' in field) return valueOf(field.atomic, next);
-  return valueOf(field.of, next);
+  const half = scalarOf(bare) === 'f16';
+  const n = Number(bare.type.at(3) ?? 1);
+  const flat = Array.from({ length: bare.type.startsWith('mat') ? n * n : n }, () =>
+    half ? next() / 2 : next(),
+  );
+  const make = bare as unknown as (...values: number[]) => unknown;
+  return ['primitive' in bare ? make(...flat) : flat[0], flat];
 }
 
-function dataFor(fields: Record<string, Field>, n: number) {
+function dataFor(props: Props, n: number) {
   let counter = 1;
   const next = () => counter++ % 1000;
-  const flat: Record<string, number[]> = Object.fromEntries(
-    Object.keys(fields).map((k) => [k, []]),
-  );
+  const flat: Record<string, number[]> = Object.fromEntries(Object.keys(props).map((k) => [k, []]));
   const rows = Array.from({ length: n }, () =>
     Object.fromEntries(
-      Object.entries(fields).map(([key, field]) => {
-        const [row, values] = valueOf(field, next);
+      Object.entries(props).map(([key, schema]) => {
+        const [row, values] = valueOf(schema, next);
         flat[key]?.push(...values);
         return [key, row];
       }),
     ),
   );
   const columns = Object.fromEntries(
-    Object.entries(fields).map(([key, field]) => [
+    Object.entries(props).map(([key, schema]) => [
       key,
-      columnType[scalarOf(field)].from(flat[key] ?? []),
+      columnType[scalarOf(schema)].from(flat[key] ?? []),
     ]),
   );
-  const schema = d.arrayOf(
-    d.struct(Object.fromEntries(Object.entries(fields).map(([k, f]) => [k, schemaOf(f)]))),
-    n,
-  );
-  return { schema, rows, columns };
+  return { schema: d.arrayOf(d.struct(props), n), rows, columns };
 }
 
 function uploaded(device: MockDevice, buffer: TgpuBuffer<d.AnyWgslData>) {
@@ -106,43 +79,30 @@ function uploaded(device: MockDevice, buffer: TgpuBuffer<d.AnyWgslData>) {
 
 export function writeSoACases(mode: string) {
   describe(`writeSoA against buffer.write (${mode})`, () => {
-    const layouts: Record<string, Record<string, Field>> = {
+    const layouts: Record<string, Props> = {
       'scalars, vectors, atomics and decorated fields': {
-        id: { atomic: 'u32' },
-        position: { size: 32, of: { vec: 3, of: 'f32' } },
-        cell: { vec: 2, of: 'i32' },
-        w: { align: 16, of: 'f32' },
+        id: d.atomic(d.u32),
+        position: d.size(32, d.vec3f),
+        cell: d.vec2i,
+        w: d.align(16, d.f32),
       },
-      'all matrices': { m2: { mat: 2 }, m3: { mat: 3 }, m4: { mat: 4 }, id: 'u32' },
+      'all matrices': { m2: d.mat2x2f, m3: d.mat3x3f, m4: d.mat4x4f, id: d.u32 },
       'matrices with a custom alignment': {
-        m: { align: 32, of: { mat: 3 } },
-        z: 'f32',
-        k: { align: 16, of: { mat: 2 } },
+        m: d.align(32, d.mat3x3f),
+        z: d.f32,
+        k: d.align(16, d.mat2x2f),
       },
-      'half floats': {
-        h: { vec: 3, of: 'f16' },
-        x: 'f16',
-        y: { vec: 2, of: 'f16' },
-        v: { vec: 4, of: 'f16' },
-      },
-      'half floats with a stride of 6': { a: { array: 'f16', count: 2 }, b: 'f16' },
-      'a 4-byte field at an offset of 2 mod 4': {
-        x: 'f16',
-        a: { array: 'f16', count: 2 },
-        y: 'f16',
-      },
-      'many runs per element': { points: { array: { vec: 3, of: 'f32' }, count: 12 }, w: 'f32' },
+      'half floats': { h: d.vec3h, x: d.f16, y: d.vec2h, v: d.vec4h },
+      'half floats with a stride of 6': { a: d.arrayOf(d.f16, 2), b: d.f16 },
+      'a 4-byte field at an offset of 2 mod 4': { x: d.f16, a: d.arrayOf(d.f16, 2), y: d.f16 },
+      'many runs per element': { points: d.arrayOf(d.vec3f, 12), w: d.f32 },
       'nested arrays': {
-        grid: { array: { array: 'f32', count: 3 }, count: 2 },
-        hs: { array: { vec: 2, of: 'f16' }, count: 3 },
-        id: 'u32',
+        grid: d.arrayOf(d.arrayOf(d.f32, 3), 2),
+        hs: d.arrayOf(d.vec2h, 3),
+        id: d.u32,
       },
-      'long runs': {
-        a: { array: 'f32', count: 100 },
-        p: { array: { vec: 3, of: 'f32' }, count: 30 },
-        id: 'u32',
-      },
-      'arrays of matrices': { ms: { array: { mat: 3 }, count: 3 }, s: 'f16' },
+      'long runs': { a: d.arrayOf(d.f32, 100), p: d.arrayOf(d.vec3f, 30), id: d.u32 },
+      'arrays of matrices': { ms: d.arrayOf(d.mat3x3f, 3), s: d.f16 },
     };
 
     for (const [name, fields] of Object.entries(layouts)) {
@@ -162,10 +122,7 @@ export function writeSoACases(mode: string) {
     }
 
     it('writes a range in the middle and leaves the rest as it was', ({ root, device }) => {
-      const { schema, rows, columns } = dataFor(
-        layouts['many runs per element'] as Record<string, Field>,
-        6,
-      );
+      const { schema, rows, columns } = dataFor(layouts['many runs per element'] as Props, 6);
       const stride = d.sizeOf(schema) / 6;
       const asStructs = root.createBuffer(schema);
       root.unwrap(asStructs);
@@ -187,10 +144,7 @@ export function writeSoACases(mode: string) {
     });
 
     it('writes from a startOffset with a column that ends mid-element', ({ root, device }) => {
-      const { schema, rows, columns } = dataFor(
-        layouts['many runs per element'] as Record<string, Field>,
-        40,
-      );
+      const { schema, rows, columns } = dataFor(layouts['many runs per element'] as Props, 40);
       const stride = d.sizeOf(schema) / 40;
       const asStructs = root.createBuffer(schema);
       root.unwrap(asStructs);
@@ -215,10 +169,7 @@ export function writeSoACases(mode: string) {
     });
 
     it('stops at an endOffset inside an element, like buffer.write', ({ root, device }) => {
-      const { schema, rows, columns } = dataFor(
-        { a: 'u32', b: { vec: 3, of: 'f32' }, c: 'u32' },
-        3,
-      );
+      const { schema, rows, columns } = dataFor({ a: d.u32, b: d.vec3f, c: d.u32 }, 3);
       const stride = d.sizeOf(schema) / 3;
       for (const endOffset of [4, stride + 4, stride + 20, 2 * stride + 32]) {
         const asStructs = root.createBuffer(schema);
@@ -253,6 +204,23 @@ export function writeSoACases(mode: string) {
         root.unwrap(buffer);
         common.writeSoA(buffer, data);
         expect(uploaded(device, buffer)).toStrictEqual(expected);
+      }
+    });
+
+    it('reads a column that lives in the buffer it writes to', ({ root }) => {
+      for (const n of [2, 40]) {
+        const buffer = root.createBuffer(d.arrayOf(d.struct({ v: d.vec3f }), n));
+        const v = new Float32Array(buffer.arrayBuffer, 0, n * 3);
+        v.set(Array.from({ length: n * 3 }, (_, i) => i + 1));
+        common.writeSoA(buffer, { v });
+        const host = new Float32Array(buffer.arrayBuffer);
+        for (let i = 0; i < n; i++) {
+          expect([...host.subarray(4 * i, 4 * i + 3)]).toStrictEqual([
+            3 * i + 1,
+            3 * i + 2,
+            3 * i + 3,
+          ]);
+        }
       }
     });
 
