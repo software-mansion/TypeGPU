@@ -15,7 +15,7 @@ describe('sdf viewer example', () => {
       {
         category: 'rendering',
         name: 'sdf-viewer',
-        expectedCalls: 2,
+        expectedCalls: 1,
         setupMocks: () => {
           mockResizeObserver();
         },
@@ -578,30 +578,6 @@ describe('sdf viewer example', () => {
         let color = (march.color * ((diffuse * 0.8f) + 0.2f));
         let fog = pow((march.dist / 87.66904755831214f), 2f);
         return vec4f(mix(color, vec3f(0.699999988079071, 0.800000011920929, 0.8999999761581421), fog), 1f);
-      }
-
-      struct fullScreenTriangle_Output {
-        @builtin(position) pos: vec4f,
-        @location(0) uv: vec2f,
-      }
-
-      @vertex fn fullScreenTriangle(@builtin(vertex_index) vertexIndex: u32) -> fullScreenTriangle_Output {
-        const pos = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
-        const uv = array<vec2f, 3>(vec2f(0, 1), vec2f(2, 1), vec2f(0, -1));
-
-        return fullScreenTriangle_Output(vec4f(pos[vertexIndex], 0, 1), uv[vertexIndex]);
-      }
-
-      @group(1) @binding(0) var sceneTexture: texture_2d<f32>;
-
-      @group(0) @binding(0) var sampler_1: sampler;
-
-      struct FragmentIn {
-        @location(0) uv: vec2f,
-      }
-
-      @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
-        return textureSample(sceneTexture, sampler_1, _arg_0.uv);
       }"
     `);
   });

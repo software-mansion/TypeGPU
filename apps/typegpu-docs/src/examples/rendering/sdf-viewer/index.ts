@@ -19,7 +19,7 @@ const BACK_ROW_Z = 4;
 // Every shape fits within this distance of its slot center, even while rotating
 const SLOT_RADIUS = 1.5;
 const ROTATION_SPEED = 0.5;
-// The scene is ray marched at this fraction of the canvas resolution, then upscaled
+// The canvas renders at this fraction of its on-screen resolution, and the browser upscales it
 const RESOLUTION_SCALE = 0.5;
 // Matches the projection used by `setupFirstPersonCamera`
 const CAMERA_FOV = Math.PI / 4;
@@ -346,47 +346,12 @@ const { cleanupCamera, updatePosition } = setupFirstPersonCamera(
 const pipeline = root.createRenderPipeline({
   vertex: common.fullScreenTriangle,
   fragment: fragmentMain,
-  targets: { format: 'rgba8unorm' },
 });
 
-const blitLayout = tgpu.bindGroupLayout({
-  sceneTexture: { texture: d.texture2d() },
-});
-const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-
-/**
- * Draws the low-resolution scene texture onto the canvas.
- */
-const blitPipeline = root.createRenderPipeline({
-  vertex: common.fullScreenTriangle,
-  fragment: ({ uv }) => {
-    'use gpu';
-    return std.textureSample(blitLayout.$.sceneTexture, sampler.$, uv);
-  },
-});
-
-function createSceneTarget() {
-  const texture = root
-    .createTexture({
-      size: [
-        Math.max(1, Math.floor(canvas.width * RESOLUTION_SCALE)),
-        Math.max(1, Math.floor(canvas.height * RESOLUTION_SCALE)),
-      ],
-      format: 'rgba8unorm',
-    })
-    .$usage('sampled', 'render');
-  const view = texture.createView();
-
-  return {
-    texture,
-    view,
-    bindGroup: root.createBindGroup(blitLayout, { sceneTexture: view }),
-    canvasWidth: canvas.width,
-    canvasHeight: canvas.height,
-  };
+function render() {
+  pipeline.withColorAttachment({ view: context }).draw(3);
 }
 
-let sceneTarget = createSceneTarget();
 let isRunning = true;
 
 function draw(timestamp: number) {
@@ -394,26 +359,31 @@ function draw(timestamp: number) {
     return;
   }
 
-  if (canvas.width !== sceneTarget.canvasWidth || canvas.height !== sceneTarget.canvasHeight) {
-    sceneTarget.texture.destroy();
-    sceneTarget = createSceneTarget();
-  }
-
   updatePosition();
   timeUniform.write(timestamp / 1000);
-
-  pipeline.withColorAttachment({ view: sceneTarget.view }).draw(3);
-  blitPipeline.with(sceneTarget.bindGroup).withColorAttachment({ view: context }).draw(3);
+  render();
 
   requestAnimationFrame(draw);
 }
 
 requestAnimationFrame(draw);
 
+const autoResizer = common.attachAutoResizer({
+  root,
+  canvas,
+  onResize() {
+    canvas.width = Math.max(1, Math.floor(canvas.width * RESOLUTION_SCALE));
+    canvas.height = Math.max(1, Math.floor(canvas.height * RESOLUTION_SCALE));
+    // resizing clears the canvas
+    render();
+  },
+});
+
 // #region Example controls and cleanup
 
 export function onCleanup() {
   isRunning = false;
+  autoResizer.detach();
   cleanupCamera();
   root.destroy();
 }
