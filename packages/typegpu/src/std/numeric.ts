@@ -94,8 +94,12 @@ export function unifyRestrictedSignature(restrict: BaseData[]) {
   };
 }
 
-function variadicReduce<T>(fn: (a: T, b: T) => T) {
-  return (fst: T, ...rest: T[]): T => {
+function variadicReduce<T>(name: string, fn: (a: T, b: T) => T) {
+  return (...args: T[]): T => {
+    if (args.length === 0) {
+      throw new Error(`'${name}' requires at least one argument, but none were provided.`);
+    }
+    const [fst, ...rest] = args as [T, ...T[]];
     let acc = fst;
     for (const r of rest) {
       acc = fn(acc, r);
@@ -818,7 +822,7 @@ type VariadicOverload = {
 export const max = dualImpl({
   name: 'max',
   signature: variadicUnifySignature,
-  normalImpl: variadicReduce(cpuMax) as VariadicOverload,
+  normalImpl: variadicReduce('max', cpuMax) as VariadicOverload,
   codegenImpl: variadicStitch('max'),
   sideEffects: false,
 });
@@ -834,7 +838,7 @@ function cpuMin<T extends NumVec | number>(a: T, b: T): T {
 export const min = dualImpl({
   name: 'min',
   signature: variadicUnifySignature,
-  normalImpl: variadicReduce(cpuMin) as VariadicOverload,
+  normalImpl: variadicReduce('min', cpuMin) as VariadicOverload,
   codegenImpl: variadicStitch('min'),
   sideEffects: false,
 });
