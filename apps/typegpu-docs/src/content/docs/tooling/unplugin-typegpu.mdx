@@ -216,6 +216,142 @@ It is only useful in a handful of custom scenarios, when the name cannot be retr
 The _unstable_obfuscate_ option shortens identifiers in the generated WGSL, see [Minifying & Obfuscating Shaders](/TypeGPU/advanced/minifying-shaders) for details.
 It requires `autoNamingEnabled: false`.
 
+## Using in the browser
+
+You can run the plugin in the browser, for example to build a playground or a live shader editor
+that transforms user-written TypeGPU code at runtime. Only some entry points support this:
+
+| Entry point | Runs in the browser | Use with |
+| --- | --- | --- |
+| `unplugin-typegpu/babel` | Yes (recommended) | [`@babel/standalone`](https://babeljs.io/docs/babel-standalone) |
+| `unplugin-typegpu/rolldown-browser` | Yes | [`@rolldown/browser`](https://www.npmjs.com/package/@rolldown/browser), [`@rollup/browser`](https://www.npmjs.com/package/@rollup/browser) |
+| `/esbuild`, `/vite`, `/rollup`, `/webpack` and other unplugin-based entries | No | They depend on Node.js APIs (e.g. `node:module`) |
+
+### Babel
+
+Transforming one file at a time with `@babel/standalone` is the simplest setup.
+
+```ts
+import * as Babel from '@babel/standalone';
+import typegpu from 'unplugin-typegpu/babel';
+
+const source = `
+import { tgpu, d } from 'typegpu';
+
+export const double = tgpu.fn([d.f32], d.f32)((x) => {
+  'use gpu';
+  return x * 2;
+});
+`;
+
+const { code } = Babel.transform(source, {
+  filename: 'shader.ts',
+  presets: ['typescript'], // Only needed for TypeScript input
+  plugins: [typegpu], // Or [typegpu, { /* options */ }]
+});
+```
+
+The plugin works with both Babel 7 and Babel 8.
+
+#### Polyfilling `process`
+
+The plugin's dependencies reference `process`, which doesn't exist in the browser:
+
+- `@babel/types` reads `process.env.BABEL_TYPES_8_BREAKING`. Production builds usually replace this,
+  but development servers often don't (e.g. Vite's pre-bundled dependencies), which throws `process is not defined`.
+- Glob strings in `include`/`exclude` (e.g. `'**/*.ts'`) are resolved against `process.cwd()`.
+  Regular expressions, including the default `include`, don't need it.
+
+Polyfill both with a classic script that runs before your modules:
+
+```html title="index.html"
+<script>
+  globalThis.process ??= { env: {} };
+  process.cwd ??= () => '/';
+</script>
+<script type="module" src="/src/main.ts"></script>
+```
+
+If you only need the first fix, define the variable in your bundler config instead:
+
+```js title="vite.config.js"
+export default defineConfig({
+  define: { 'process.env.BABEL_TYPES_8_BREAKING': 'false' },
+});
+```
+
+### Rolldown
+
+Use `unplugin-typegpu/rolldown-browser` to bundle several modules in the browser.
+It's a plain Rollup-compatible plugin, so it also works with `@rollup/browser`. Rollup can't parse
+TypeScript though, so strip the types first (e.g. with `@babel/standalone`).
+
+```ts
+import { rolldown } from '@rolldown/browser';
+import typegpu from 'unplugin-typegpu/rolldown-browser';
+
+const bundle = await rolldown({
+  input: '/shader.ts',
+  cwd: '/',
+  external: ['typegpu'],
+  plugins: [
+    // A minimal in-memory file system
+    {
+      name: 'virtual-fs',
+      resolveId: (id) => (id === '/shader.ts' ? id : null),
+      load: (id) => (id === '/shader.ts' ? source : null),
+    },
+    typegpu(),
+  ],
+});
+
+const { output } = await bundle.generate({ format: 'esm' });
+const code = output[0].code;
+```
+
+`@rolldown/browser` runs on WebAssembly threads and needs `SharedArrayBuffer`, so the page has to be
+[cross-origin isolated](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated):
+
+```js title="vite.config.js"
+const headers = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'credentialless', // Or 'require-corp'
+};
+
+export default defineConfig({
+  server: { headers },
+  preview: { headers },
+});
+```
+
+Configure the same headers on your production host.
+The `process` polyfill from the Babel section also applies here.
+
+### Running the transformed code
+
+Load the output as a module, for example through a blob URL:
+
+```ts
+const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+const shaderModule = await import(/* @vite-ignore */ url);
+URL.revokeObjectURL(url);
+```
+
+The bare `typegpu` import inside the transformed code needs an [import map](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script/type/importmap):
+
+```html
+<script type="importmap">
+  { "imports": { "typegpu": "https://esm.sh/typegpu@0.12" } }
+</script>
+```
+
+:::caution
+The transformed code and the code that uses its exports (e.g. calls `tgpu.resolve` or creates pipelines)
+have to share the same instance of `typegpu`. Resources from a different instance can't be resolved,
+and fail with `Value ... is not resolvable`. Either load `typegpu` from the same URL on both sides,
+or do the work inside the transformed code itself.
+:::
+
 ## Further reading
 
 For more information about bundler plugins, please refer to the [unplugin](https://unplugin.unjs.io/guide/) and [babel](https://babeljs.io/docs/plugins) documentations.
