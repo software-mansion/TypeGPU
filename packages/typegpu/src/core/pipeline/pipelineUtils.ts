@@ -1,4 +1,5 @@
 import type { IndirectFlag, TgpuBuffer } from '../buffer/buffer.ts';
+import { isBufferRegion, type TgpuBufferRegion } from '../buffer/bufferRegionTypes.ts';
 import { memoryLayoutOf, type PrimitiveOffsetInfo } from '../../data/offsetUtils.ts';
 import { sizeOf } from '../../data/sizeOf.ts';
 import type { BaseData } from '../../data/wgslTypes.ts';
@@ -62,11 +63,13 @@ const IndirectOperationToRequiredData = {
   drawIndexedIndirect: '3 x u32, i32, u32',
 } as const satisfies Record<IndirectOperation, string>;
 
+/** `baseOffset` is where a region starts in its buffer, which the offset has to stay aligned past */
 function validateIndirectBufferSize(
   bufferSize: number,
   offset: number,
   requiredBytes: number,
   operation: IndirectOperation,
+  baseOffset: number,
 ): void {
   if (offset + requiredBytes > bufferSize) {
     throw new Error(
@@ -74,23 +77,46 @@ function validateIndirectBufferSize(
     );
   }
 
-  if (offset % 4 !== 0) {
-    throw new Error(`Indirect buffer offset must be a multiple of 4. Got: ${offset}`);
+  if ((baseOffset + offset) % 4 !== 0) {
+    throw new Error(`Indirect buffer offset must be a multiple of 4. Got: ${baseOffset + offset}`);
   }
 }
 
-export function resolveIndirectOffset(
-  indirectBuffer: (TgpuBuffer<BaseData> & IndirectFlag) | GPUBuffer,
+/** A buffer, a region of one, or a raw GPUBuffer, holding indirect draw or dispatch arguments */
+export type IndirectBuffer<TData extends BaseData = BaseData> =
+  | (TgpuBuffer<TData> & IndirectFlag)
+  | (TgpuBufferRegion<TData> & IndirectFlag)
+  | GPUBuffer;
+
+export function resolveIndirect(
+  indirectBuffer: IndirectBuffer,
   start: PrimitiveOffsetInfo | number | undefined,
   requiredSize: number,
   operation: IndirectOperation,
-): number {
+): { buffer: GPUBuffer; offset: number } {
   if (isGPUBuffer(indirectBuffer)) {
     const offset = typeof start === 'number' ? start : (start?.offset ?? 0);
-    validateIndirectBufferSize(indirectBuffer.size, offset, requiredSize, operation);
-    return offset;
+    validateIndirectBufferSize(indirectBuffer.size, offset, requiredSize, operation, 0);
+    return { buffer: indirectBuffer, offset };
   }
+  const [buffer, baseOffset] = isBufferRegion(indirectBuffer)
+    ? [indirectBuffer.buffer.buffer, indirectBuffer.offset]
+    : [indirectBuffer.buffer, 0];
+  return {
+    buffer,
+    offset:
+      baseOffset +
+      resolveIndirectOffset(indirectBuffer, start, requiredSize, operation, baseOffset),
+  };
+}
 
+function resolveIndirectOffset(
+  indirectBuffer: Exclude<IndirectBuffer, GPUBuffer>,
+  start: PrimitiveOffsetInfo | number | undefined,
+  requiredSize: number,
+  operation: IndirectOperation,
+  baseOffset: number,
+): number {
   const offsetInfo = start
     ? typeof start === 'number'
       ? { offset: start, contiguous: requiredSize }
@@ -99,7 +125,13 @@ export function resolveIndirectOffset(
 
   const { offset, contiguous } = offsetInfo;
 
-  validateIndirectBufferSize(sizeOf(indirectBuffer.dataType), offset, requiredSize, operation);
+  validateIndirectBufferSize(
+    sizeOf(indirectBuffer.dataType),
+    offset,
+    requiredSize,
+    operation,
+    baseOffset,
+  );
 
   if (DEV && contiguous < requiredSize) {
     logger.warn(
