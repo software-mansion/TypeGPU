@@ -16,11 +16,15 @@ export interface MeshViewer {
 
 let sharedRoot: Promise<TgpuRoot> | undefined;
 
+export function getPreviewRoot() {
+  return (sharedRoot ??= tgpu.init());
+}
+
 export async function createMeshViewer(
   canvas: HTMLCanvasElement,
   onState: (state: PreviewState) => void = () => {},
 ): Promise<MeshViewer> {
-  const root = await (sharedRoot ??= tgpu.init());
+  const root = await getPreviewRoot();
   const uniforms = root.createUniform(Scene);
   const renderer = createRenderer(root, canvas, uniforms);
   const ctx = { root, uniforms };

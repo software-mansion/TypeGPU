@@ -1,13 +1,16 @@
 ---
 title: "@typegpu/geometry"
-description: Procedural meshes described as functions, composed on the CPU and resolved into shaders, and lines of varying width with joins and caps.
+description: Build procedural meshes and draw polylines with variable widths, custom joins and arrowheads in TypeGPU.
 ---
 
+import LinePreview from '../../../components/geometry/LinePreview.tsx';
 import MeshPreview from '../../../components/geometry/MeshPreview.tsx';
 
 `@typegpu/geometry` builds meshes and [lines](#lines) in shaders.
-Its `meshes` namespace provides 3D primitives, parametric surfaces and functions for transforming and combining them.
-A geometry describes its vertices through a schema, a count and a `vertexAt` function. Indexed geometries also provide `indexCount` and `indexAt`.
+Use `lines.polyline` to draw paths from an array, a GPU buffer or a function.
+The `meshes` namespace provides 3D primitives, parametric surfaces and functions for transforming and combining them.
+
+A mesh describes its vertices through a schema, a count and a `vertexAt` function. Indexed meshes also provide `indexCount` and `indexAt`.
 You can evaluate these functions in a vertex shader or bake their output into buffers using compute.
 
 :::caution
@@ -452,86 +455,223 @@ Sources and destinations must be different buffers, including when a combinator 
 
 ## Lines
 
-Lines are drawn as triangles placed in the vertex shader, with a width that can change at every point.
-A `LineControlPoint` holds a 2D `position` and a `radius`, half the width at that point. Use positions in a space with square units, such as pixels or clip space corrected for the aspect ratio.
-
-`polylineVariableWidth(A, B, C, D, vertexIndex, maxJoinCount)` places one vertex of the segment from `B` to `C`, with the join at each end shaped by its neighbours `A` and `D`.
-Draw every segment as an instance with the index buffer from `lineSegmentIndices(maxJoinCount)`, and pass the same `maxJoinCount` to the vertex shader. Higher counts make rounder joins and caps.
-Where a polyline ends, repeat its end point as the neighbour, and the segment gets a cap instead of a join.
+Use `lines.polyline` to connect a list of 2D points. Give it two points for a single segment, or add more points to draw a path.
+`width` is the full width of the stroke, measured in the same units as the positions.
 
 ```ts twoslash
-import { d, std, tgpu } from 'typegpu';
-import { LineControlPoint, lineSegmentIndices, polylineVariableWidth } from '@typegpu/geometry';
+import { lines } from '@typegpu/geometry';
+import { d, tgpu } from 'typegpu';
 
 const root = await tgpu.init();
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
-const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
-// ---cut---
-const POINTS = 64;
-const MAX_JOIN_COUNT = 6;
-const points = root.createReadonly(d.arrayOf(LineControlPoint, POINTS));
-const indices = lineSegmentIndices(MAX_JOIN_COUNT);
-const indexBuffer = root.createBuffer(d.arrayOf(d.u16, indices.length), indices).$usage('index');
+const context = root.configureContext({ canvas });
 
-const vertex = tgpu.vertexFn({
-  in: { vertexIndex: d.builtin.vertexIndex, segment: d.builtin.instanceIndex },
-  out: { position: d.builtin.position },
-})(({ vertexIndex, segment }) => {
-  'use gpu';
-  const A = points.$[std.max(segment, 1) - 1];
-  const D = points.$[std.min(segment + 2, POINTS - 1)];
-  const line = polylineVariableWidth(
-    A,
-    points.$[segment],
-    points.$[segment + 1],
-    D,
-    vertexIndex,
-    MAX_JOIN_COUNT,
-  );
-  return { position: d.vec4f(line.vertexPosition * line.w, 0, line.w) };
+const path = lines.polyline(root, {
+  points: [[-0.7, -0.2], [0, 0.6], [0.7, -0.2]],
+  width: 0.04,
 });
 
-const pipeline = root
-  .createRenderPipeline({
-    vertex,
-    fragment: () => {
-      'use gpu';
-      return d.vec4f(1, 1, 1, 1);
-    },
-  })
-  .withIndexBuffer(indexBuffer);
+const pipeline = root.createRenderPipeline({
+  vertex: path.vertex,
+  fragment: () => {
+    'use gpu';
+    return d.vec4f(0.2, 0.5, 1, 1);
+  },
+});
 
-pipeline.withColorAttachment({ view: context }).drawIndexed(indices.length, POINTS - 1);
+path.draw(pipeline.withColorAttachment({ view: context }));
 ```
 
-`lineVariableWidth(A, B, vertexIndex, maxJoinCount)` draws a single segment with caps at both ends.
-`lineSegmentWireframeIndices` lists the triangle edges for debugging, and `lineSegmentLeftIndices` covers only the left half of the line, for outlines drawn beside a shape.
+The default vertex shader takes clip-space positions and assumes a square viewport.
+For a rectangular canvas, you can [draw in pixels](#drawing-in-pixels) to keep the width consistent in every direction.
+
+Set `closed: true` to connect the last point back to the first. Supply at least three points and leave out the repeated endpoint.
+A closed path has a join at every point and no caps.
+
+Create the path and pipeline once, then call `path.draw` each frame. The path uploads the array once, so editing it later won't move the points.
+For points that change, [pass a buffer](#varying-the-width) or [generate them in a shader](#procedural-paths).
+Call `path.destroy()` when you're done to release the uploaded points and the index buffer.
 
 ### Joins and caps
 
-Joins and caps are slots filled when creating the pipeline. All three default to round.
+A **join** connects two segments. A **cap** finishes an open end. All three options default to round.
+Try changing the join below, then switch to wireframe to see how the triangles meet at a corner.
+
+<LinePreview client:visible />
+
+| Option | Built-in functions |
+| --- | --- |
+| `join` | `lines.roundJoin()`, `lines.bevelJoin()`, `lines.miterJoin()` |
+| `startCap`, `endCap` | `lines.roundCap()`, `lines.buttCap()`, `lines.squareCap()`, `lines.triangleCap()`, `lines.wedgeCap()`, `lines.arrowCap()` |
+
+Each function returns a GPU function you can reuse across paths. Pass options directly to the function to customize one end independently of the other.
+Here the first arrowhead keeps its default shape and the second is shorter.
+
+```ts twoslash
+import { lines } from '@typegpu/geometry';
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
+const path = lines.polyline(root, {
+  points: [[-0.7, -0.2], [0, 0.6], [0.7, -0.2]],
+  width: 0.04,
+  join: lines.miterJoin({ limit: 3 }),
+  startCap: lines.arrowCap(),
+  endCap: lines.arrowCap({ length: 4 }),
+});
+```
+
+A bevel cuts straight across the corner. A miter extends the edges until they meet.
+To avoid long spikes at sharp turns, `miterJoin` shortens the tip when it would extend beyond `limit` times the local radius (half the width). The default limit is 2.
+
+An arrow's tip sits at the endpoint. The rest of the arrowhead extends back along the segment, so leave enough room on the first or last segment for it to fit.
+
+| `arrowCap` option | Default | Meaning |
+| --- | --- | --- |
+| `length` | 7.5 | Distance from tip to shaft in local radii |
+| `width` | 1.5 | Extra width on each side of the shaft in local radii |
+| `slant` | 0.8 | How far the outer corners sweep back per unit of extra width |
+
+`subdivisions` controls the number of triangles in each half of a join or cap. It defaults to 6. Increase it if wide, round strokes look faceted.
+
+### Varying the width
+
+For a path that tapers, pass a readonly buffer of `LineControlPoint` values as `points`.
+Give each point a position and a positive `radius`, and omit `width`. Here the middle of the stroke is four times as wide as its ends.
 
 ```ts twoslash
 import { tgpu } from 'typegpu';
-import { arrowCapParamsSlot, caps, endCapSlot, joins, joinSlot, miterJoinLimitSlot, startCapSlot } from '@typegpu/geometry';
-
 const root = await tgpu.init();
 // ---cut---
-const configured = root
-  .with(joinSlot, joins.miter)
-  .with(miterJoinLimitSlot, 3)
-  .with(startCapSlot, caps.butt)
-  .with(endCapSlot, caps.arrow)
-  .with(arrowCapParamsSlot, { length: 5, width: 1.5, slant: 0.8 });
+import { LineControlPoint, lines } from '@typegpu/geometry';
+import { d } from 'typegpu';
+
+const points = root.createReadonly(d.arrayOf(LineControlPoint, 3), [
+  { position: d.vec2f(-0.7, -0.2), radius: 0.02 },
+  { position: d.vec2f(0, 0.6), radius: 0.08 },
+  { position: d.vec2f(0.7, -0.2), radius: 0.02 },
+]);
+const path = lines.polyline(root, { points });
+
+// Widen the middle on the next draw.
+points.patch({ 1: { radius: 0.12 } });
 ```
 
-| Slot | Choices |
-| --- | --- |
-| `joinSlot` | `joins.round`, `joins.miter`, `joins.bevel` |
-| `startCapSlot`, `endCapSlot` | `caps.round`, `caps.butt`, `caps.square`, `caps.arrow`, `caps.triangle`, `caps.wedge` |
+You can update the buffer between draws without recreating the path or pipeline.
+The buffer belongs to you. Calling `path.destroy()` leaves it intact.
 
-A miter longer than `miterJoinLimitSlot` times the radius, 2 by default, bends back towards a bevel. `arrowCapParamsSlot` sets the arrow's length, width and slant, relative to the radius.
-A custom join or cap is a `'use gpu'` function with the same signature, `(join: JoinInput, joinVertexIndex: number, maxJoinCount: number) => d.v2f`. For index 0 it returns the segment's own corner, `join.v`. Indices 1 to `maxJoinCount` fan out from that corner around the control point `join.C`.
+### Procedural paths
+
+Use `pointAt` when you can compute a point from its index or want to read from your own data layout.
+For example, you can draw eight waves in one call to `waves.draw`. Each wave has 64 points and gets wider from left to right.
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
+import { LineControlPoint, lines } from '@typegpu/geometry';
+import { d, std } from 'typegpu';
+
+const waves = lines.polyline(root, {
+  pathCount: 8,
+  pointCount: 64,
+  pointAt: (pathIndex, pointIndex) => {
+    'use gpu';
+    const t = d.f32(pointIndex) / 63;
+    const y = d.f32(pathIndex) * 0.22 - 0.77 + 0.08 * std.sin(t * 12);
+    return LineControlPoint({
+      position: d.vec2f(t * 1.8 - 0.9, y),
+      radius: 0.005 + t * 0.02,
+    });
+  },
+});
+```
+
+Both indices start at zero. Here `pathIndex` runs from 0 to 7 and `pointIndex` from 0 to 63.
+Omit `pathCount` for a single path. Each vertex can need up to four calls to `pointAt` to shape the joins on either side of a segment.
+If computing a point is expensive, consider computing the points once into a buffer.
+
+### Drawing in pixels
+
+Call `path.vertexAt` inside your own vertex shader to control projection and shading.
+This example draws a 12-pixel stroke with the origin at the top left of the canvas.
+It expands the stroke in pixels before converting to clip space, so round caps stay circular even on a wide canvas.
+
+```ts twoslash
+import { lines } from '@typegpu/geometry';
+import { d, std, tgpu } from 'typegpu';
+const root = await tgpu.init();
+const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+const context = root.configureContext({ canvas });
+// ---cut---
+const size = root.createUniform(d.vec2f, d.vec2f(canvas.width, canvas.height));
+const path = lines.polyline(root, {
+  points: [[24, 80], [120, 24], [220, 100]],
+  width: 12,
+});
+
+const pipeline = root.createRenderPipeline({
+  vertex: ({ $vertexIndex, $instanceIndex }) => {
+    'use gpu';
+    const p = path.vertexAt($vertexIndex, $instanceIndex);
+    const ndc = p.vertexPosition / size.$ * d.vec2f(2, -2) + d.vec2f(-1, 1);
+    return { $position: d.vec4f(ndc * p.w, 0, p.w), across: p.across };
+  },
+  fragment: ({ across }) => {
+    'use gpu';
+    return std.mix(d.vec4f(0.6, 0.9, 1, 1), d.vec4f(0.1, 0.2, 0.8, 1), across);
+  },
+});
+
+path.draw(pipeline.withColorAttachment({ view: context }));
+```
+
+Update `size` with `size.write(d.vec2f(canvas.width, canvas.height))` when the canvas drawing buffer changes size.
+
+- `vertexPosition` is the expanded position in the same units as the input points. Keep the weight `w` as shown above for correct interpolation along a tapered stroke.
+- `clipPosition` is what `path.vertex` would output. Use it directly if you only want to change the shading.
+- `across` interpolates from 0 on the centerline to 1 at either edge. The fragment shader above uses it to darken both edges.
+- `pathIndex` and `segmentIndex` identify the path and the segment within it. You can use them to look up a color or fade a trail along its length.
+
+### Custom caps and joins
+
+For a shape of your own, pass a GPU function directly as `startCap`, `endCap` or `join`.
+The shader builds each half of a cap from the segment corner (`step === 0`) to the tip (`step === steps`).
+This cap extends two radii along the outward direction `fw`.
+
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
+import { type JoinInput, lines } from '@typegpu/geometry';
+import { d, std } from 'typegpu';
+
+function pointedCap(join: JoinInput, step: number, steps: number) {
+  'use gpu';
+  const tip = join.C.position + join.fw * (2 * join.C.radius);
+  return std.mix(join.v, tip, d.f32(step) / d.f32(steps));
+}
+
+const path = lines.polyline(root, {
+  points: [[-0.7, 0], [0.7, 0]],
+  width: 0.1,
+  endCap: pointedCap,
+});
+```
+
+`join.C` is the control point and `join.v` is the segment corner on the current side. The value of `steps` is the path's `subdivisions`.
+A custom join uses the same signature. The two halves should meet at the same position on the final step.
+
+### Draw modes and manual draws
+
+The default `mode: 'fill'` draws the whole stroke. Use `mode: 'left'` to draw just the left half, for example along the boundary of a shape.
+For `mode: 'wireframe'`, set `primitive: path.primitive` in `root.createRenderPipeline` so the pipeline draws the triangle edges as lines.
+
+`path.draw` binds the index buffer and draws one instance per segment. If you're managing the draw yourself, the equivalent is
+`pipeline.withIndexBuffer(path.indexBuffer).drawIndexed(path.indexCount, path.instanceCount)` on a pipeline with attachments.
+
+For direct control over neighboring points, the package also exports `lineVariableWidth` for a single segment and `polylineVariableWidth(A, B, C, D, vertexIndex, maxJoinCount)` for the segment from `B` to `C`.
+Repeat `B` as `A` or `C` as `D` at an open end. Use the same `maxJoinCount` for the shader and the index helper (`lineSegmentIndices`, `lineSegmentLeftIndices` or `lineSegmentWireframeIndices`).
 
 ## Examples
 
