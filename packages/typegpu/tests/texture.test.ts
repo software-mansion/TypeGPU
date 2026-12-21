@@ -487,6 +487,30 @@ Overload 3 of 4, '(schema: "(Error) Texture not usable as storage, call $usage('
       });
     });
 
+    it.for([
+      ['depth24plus-stencil8', 'depth-only', 'depth24plus'],
+      ['depth32float-stencil8', 'depth-only', 'depth32float'],
+      ['depth24plus-stencil8', 'stencil-only', 'stencil8'],
+      ['depth32float-stencil8', 'stencil-only', 'stencil8'],
+      ['depth24plus-stencil8', 'all', 'depth24plus-stencil8'],
+    ] as const)(
+      'creates a view of %s with aspect %s in the %s format',
+      ([format, aspect, viewFormat], { root }) => {
+        const texture = root.createTexture({ size: [16, 16], format }).$usage('sampled');
+        const schema = aspect === 'stencil-only' ? d.texture2d(d.u32) : d.texture2d(d.f32);
+        const view = texture.createView(schema, { aspect });
+
+        const rawTexture = root.unwrap(texture);
+        root.unwrap(view);
+        expect(rawTexture.createView).toHaveBeenCalledWith({
+          aspect,
+          label: 'view',
+          format: viewFormat,
+          dimension: '2d',
+        });
+      },
+    );
+
     describe('Texture methods', () => {
       it('calls queue.writeTexture when clear is called', ({ root, device }) => {
         const texture = root.createTexture({
@@ -1110,6 +1134,36 @@ Overload 3 of 4, '(schema: "(Error) Texture not usable as storage, call $usage('
         );
       });
 
+      it('uses the display size of a VideoFrame instead of its coded size', ({ root, device }) => {
+        const texture = root
+          .createTexture({
+            size: [320, 240],
+            format: 'rgba8unorm',
+          })
+          .$usage('render');
+
+        const mockFrame = {
+          codedWidth: 336,
+          codedHeight: 258,
+          displayWidth: 320,
+          displayHeight: 240,
+        } as VideoFrame;
+
+        texture.write(mockFrame);
+
+        expect(device.mock.queue.copyExternalImageToTexture).toHaveBeenCalledWith(
+          { source: mockFrame, origin: { x: 0, y: 0 }, flipY: false },
+          {
+            texture: expect.anything(),
+            mipLevel: 0,
+            origin: { x: 0, y: 0, z: 0 },
+            premultipliedAlpha: false,
+            colorSpace: 'srgb',
+          },
+          [320, 240],
+        );
+      });
+
       it('throws when image source writes are missing render usage', ({ root }) => {
         const texture = root.createTexture({
           size: [32, 32],
@@ -1587,6 +1641,60 @@ Overload 3 of 4, '(schema: "(Error) Texture not usable as storage, call $usage('
 
         expect(commandEncoder?.finish).toHaveBeenCalledTimes(1);
         expect(device.mock.queue.submit).toHaveBeenCalledTimes(1);
+      });
+
+      it('records mipmaps and copies into a given command encoder', ({
+        root,
+        device,
+        commandEncoder,
+        renderPassEncoder,
+      }) => {
+        const texture = root
+          .createTexture({ size: [16, 16, 2], format: 'rgba8unorm', mipLevelCount: 3 })
+          .$usage('render', 'sampled');
+        const copy = root.createTexture({ size: [16, 16, 2], format: 'rgba8unorm' });
+        const region = root.createTexture({ size: [8, 8], format: 'rgba8unorm' });
+
+        const encoder = root.createCommandEncoder();
+        texture.generateMipmaps(0, undefined, encoder);
+        copy.copyFrom(texture, encoder);
+        region.copyFrom(texture, { sourceMipLevel: 1, size: [8, 8, 1] }, encoder);
+
+        expect(device.mock.createCommandEncoder).toHaveBeenCalledTimes(1);
+        expect(device.mock.queue.submit).not.toHaveBeenCalled();
+
+        encoder.submit();
+
+        expect(gpuCallTimeline({ device, commandEncoder, renderPassEncoder }))
+          .toMatchInlineSnapshot(`
+            [
+              "createCommandEncoder",
+              "createTexture(16x16)",
+              "createRenderPipeline",
+              "createBindGroup",
+              "beginRenderPass(clear)",
+              "draw",
+              "createBindGroup",
+              "beginRenderPass(clear)",
+              "draw",
+              "createBindGroup",
+              "beginRenderPass(clear)",
+              "draw",
+              "createBindGroup",
+              "beginRenderPass(clear)",
+              "draw",
+              "createTexture(16x16)",
+              "copyTextureToTexture(z=0)",
+              "createTexture(8x8)",
+              "copyTextureToTexture(z=0)",
+              "submit",
+            ]
+          `);
+        expect(commandEncoder.mock.copyTextureToTexture.mock.calls[1]).toStrictEqual([
+          { texture: root.unwrap(texture), mipLevel: 1, origin: { x: 0, y: 0, z: 0 } },
+          { texture: root.unwrap(region), mipLevel: 0, origin: { x: 0, y: 0, z: 0 } },
+          [8, 8, 1],
+        ]);
       });
 
       it('copies a region between differently sized textures', ({ root, device }) => {

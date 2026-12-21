@@ -10,7 +10,7 @@ This feature is under heavy development and is yet to reach stability.
 To measure shader execution time, you can use **timestamp queries**, which instruct compute or render passes to write timestamps at the start and end of execution. By reading back these timestamps, you can calculate the pipeline’s execution duration in nanoseconds.
 
 :::tip
-To use performance callbacks and timestamp queries, you must enable the `timestamp-query` feature on your GPU device. See [Enabling Features](/TypeGPU/advanced/enabling-features) for details.
+To use performance callbacks and timestamp queries, you must enable the `timestamp-query` feature on your GPU device. See [Requesting features](/TypeGPU/apis/roots#requesting-features-and-limits) for details.
 :::
 
 TypeGPU offers two ways to employ timestamp queries:
@@ -26,7 +26,11 @@ To time every pass in a frame, TypeGPU Kit's [profiler](https://docs.swmansion.c
 
 Rather than managing query sets yourself, you can measure shader dispatch times easily by chaining `.withPerformanceCallback()` onto a compute or render pipeline:
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+const computeShader = tgpu.computeFn({ workgroupSize: [1] })``;
+// ---cut---
 const pipeline = root
   .createComputePipeline({ compute: computeShader })
   .withPerformanceCallback((start, end) => {
@@ -58,7 +62,11 @@ For finer control, create and manage your own `TgpuQuerySet`. You can attach it 
 
 ### Creating and attaching to a pipeline
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+const computeShader = tgpu.computeFn({ workgroupSize: [1] })``;
+// ---cut---
 // Create a query set with two timestamp slots
 const querySet = root.createQuerySet('timestamp', 2);
 
@@ -77,7 +85,11 @@ Omit `beginningOfPassWriteIndex` or `endOfPassWriteIndex` to skip writing at the
 
 You can also attach timestamp queries directly to a raw WebGPU command encoder by specifying `timestampWrites` in the pass descriptor:
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+const device = root.device;
+// ---cut---
 const querySet = root.createQuerySet('timestamp', 2);
 const encoder = device.createCommandEncoder();
 
@@ -99,7 +111,11 @@ await device.queue.onSubmittedWorkDone();
 
 To read timestamp results, you must first resolve the query set, then read the data:
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+const querySet = root.createQuerySet('timestamp', 2);
+// ---cut---
 querySet.resolve();
 const timestamps: bigint[] = await querySet.read();
 // timestamps[0] is start, timestamps[1] is end
@@ -117,7 +133,11 @@ To prevent such issues, TgpuQuerySet enforces a safety check: an error will be t
 
 When profiling inside a render loop, structure your logic like this:
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+const querySet = root.createQuerySet('timestamp', 2);
+// ---cut---
 async function renderLoop() {
   // …your rendering logic…
 
@@ -135,11 +155,28 @@ async function renderLoop() {
 
 The `querySet.available` property returns `true` once the last resolve has completed.
 
+### Resolving into your own encoder
+
+`querySet.resolve(encoder)` records the resolve into a [command encoder](/TypeGPU/apis/pipelines/#command-encoders-and-passes) instead of submitting it on its own, so it lands in the same command buffer as the passes it measures. Submit the encoder before calling `read()`:
+
+```ts
+const encoder = root.createCommandEncoder();
+// ...passes that write timestamps...
+querySet.resolve(encoder);
+encoder.submit();
+
+const timestamps: bigint[] = await querySet.read();
+```
+
 ## Combining `TgpuQuerySet` with performance callbacks
 
 You can use a custom query set and still attach a performance callback. TypeGPU will write to the indices you specify, then resolve and read the full set for the callback:
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+const computeShader = tgpu.computeFn({ workgroupSize: [1] })``;
+// ---cut---
 const querySet = root.createQuerySet('timestamp', 36);
 
 const pipeline = root

@@ -131,25 +131,6 @@ describe('root.createMutable', () => {
     `);
   });
 
-  describe('simulate mode', () => {
-    it('allows accessing .$ in simulate mode', ({ root }) => {
-      const buffer = root.createBuffer(d.u32, 0).$usage('storage');
-      const mutable = buffer.as('mutable');
-
-      const incrementThreeTimes = tgpu.fn([])(() => {
-        mutable.$++;
-        mutable.$++;
-        mutable.$++;
-      });
-
-      const result = tgpu['~unstable'].simulate(() => {
-        incrementThreeTimes();
-        return mutable.$;
-      });
-      expect(result.value).toBe(3);
-    });
-  });
-
   it('allows creating bufferUsages only for buffers allowing them', ({ root }) => {
     root.createBuffer(d.u32, 2).$usage('storage').as('mutable');
     root.createBuffer(d.u32, 2).$usage('storage', 'uniform').as('mutable');
@@ -388,7 +369,7 @@ describe('root.createReadonly', () => {
 
     expect(() => foo()).toThrowErrorMatchingInlineSnapshot(`
       [Error: Execution of the following tree failed:
-      - fn:foo: Cannot access buffer:fooBuffer. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation]
+      - fn:foo: Cannot access buffer:fooBuffer. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call]
     `);
   });
 
@@ -421,20 +402,6 @@ describe('root.createReadonly', () => {
       - fn*:myFn
       - fn*:myFn(): 'myReadonly.$.x = 1' is invalid, because readonly buffers cannot be mutated.]
     `);
-  });
-
-  describe('simulate mode', () => {
-    it('allows accessing .$ in simulate mode', ({ root }) => {
-      const buffer = root.createBuffer(d.f32, 123).$usage('storage');
-      const readonly = buffer.as('readonly');
-
-      const foo = tgpu.fn([])(() => {
-        return readonly.$; // accessing GPU resource
-      });
-
-      const result = tgpu['~unstable'].simulate(foo);
-      expect(result.value).toBe(123);
-    });
   });
 
   it('allows creating bufferUsages only for buffers allowing them', ({ root }) => {

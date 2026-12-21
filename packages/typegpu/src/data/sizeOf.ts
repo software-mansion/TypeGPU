@@ -1,5 +1,6 @@
 import { comptime } from '../core/function/comptime.ts';
-import { isUnstruct, undecorate, type AnyData } from './dataTypes.ts';
+import { isWgslBuffer } from './buffer.ts';
+import { undecorate, type AnyData } from './dataTypes.ts';
 import { isWgslArray, isWgslStruct, type BaseData } from './wgslTypes.ts';
 import { getLayoutInfo } from './schemaMemoryLayout.ts';
 
@@ -15,7 +16,10 @@ export function isRuntimeSized(schema: BaseData): boolean {
   if (isWgslArray(inner)) {
     return inner.elementCount === 0;
   }
-  if (isWgslStruct(inner) || isUnstruct(inner)) {
+  if (isWgslBuffer(inner)) {
+    return inner.byteSize === 0;
+  }
+  if (isWgslStruct(inner)) {
     const last = Object.values(inner.propTypes).at(-1);
     return last !== undefined && isRuntimeSized(last);
   }

@@ -171,6 +171,17 @@ Such an expression is determined by shader execution, so it is never known at co
 Remove the check, and if the side effect itself is needed, run it as a separate statement.
 :::
 
+## Matrix utilities
+
+`std` provides helpers for building transformation matrices.
+
+| Function | Returns |
+| --- | --- |
+| `std.identity*()` | `mat2x2f`, `mat3x3f` or `mat4x4f` identity matrix |
+| `std.translation4(v)` | `mat4x4f` that translates by `v` |
+| `std.scaling4(v)` | `mat4x4f` that scales by `v` |
+| `std.rotation*4(angle)` | `mat4x4f` that rotates around the `X`, `Y` or `Z` axis by `angle` |
+
 ## Resolution environment
 
 TypeGPU exposes standard-library probes for code that needs to adapt to its execution environment:
@@ -204,7 +215,6 @@ The first two can be harder to understand. Their behavior in each environment is
 | Direct `'use gpu'` callee being transpiled | `true` | name of the shader language, e.g. `'wgsl'` |
 | Inside `tgpu.comptime` | `false` | during resolution, name of the shader language, e.g. `'wgsl'`; otherwise `undefined` |
 | Inside `tgpu.lazy` | `false` | name of the shader language, e.g. `'wgsl'` |
-| Inside `tgpu['~unstable'].simulate` | `false` | `undefined` |
 
 These probes are intended for environment-specific implementation choices.
 They do not report whether a function might eventually run on a GPU.
@@ -239,7 +249,9 @@ const anotherHelper = () => {
 
 Declarations can reference TypeGPU resources through one dependency map:
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 const Settings = d.struct({ scale: d.f32 });
 
 const declaration = tgpu['~unstable']
@@ -250,12 +262,33 @@ const declaration = tgpu['~unstable']
 Call `.$uses(...)` at most once on a declaration.
 Use slots or accessors when dependencies need to vary instead of trying to replace that map.
 
+## Type guards
+
+If you are working with values of unknown or imprecise types, TypeGPU provides type guards for most resource types.
+For example, `isTexture`, `isTgpuFragmentFn` and `isUsableAsStorage`.
+
+```ts twoslash
+import { d, isUsableAsUniform } from 'typegpu';
+import type { TgpuBuffer, TgpuUniform } from 'typegpu';
+// ---cut---
+function asUniform<T extends d.BaseData>(buffer: TgpuBuffer<T>): TgpuUniform<T> {
+  if (!isUsableAsUniform(buffer)) {
+    throw new Error("Expected the buffer to have 'uniform' usage.");
+  }
+  return buffer.as('uniform');
+}
+```
+
 ## Shared resolution namespaces
 
 Each call to `tgpu.resolve` normally creates a fresh naming and memoization scope.
 `tgpu['~unstable'].namespace()` creates a scope that can be reused across resolutions:
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+const firstEntryPoint = tgpu.fn([])``;
+const secondEntryPoint = tgpu.fn([])``;
+// ---cut---
 const names = tgpu['~unstable'].namespace({ names: 'strict' });
 
 const firstChunk = tgpu.resolve([firstEntryPoint], { names });
@@ -457,7 +490,6 @@ There are some limitations (some of which we intend to alleviate in the future):
 Otherwise, for example when using `tgpu.resolve` on a WGSL template, logs are ignored.
 - `console.log` only works in fragment and compute shaders.
 This is due to a [WebGPU limitation](https://www.w3.org/TR/WGSL/#address-space) that does not allow modifying buffers during the vertex shader stage.
-- `console.log` currently does not support template literals (but you can use [string substitutions](https://developer.mozilla.org/en-US/docs/Web/API/console#using_string_substitutions), or just pass multiple arguments instead).
 
 ## *for...of...* loops
 
@@ -530,7 +562,14 @@ fn processNeighbors(cell: vec2i) {
 
 If you'd like to unroll over a range of numbers, use `tgpu.unroll(std.range(n))`.
 
-```ts
+```ts twoslash
+import { tgpu, d, std } from 'typegpu';
+const noise3d = tgpu.fn([d.vec3f], d.u32)``;
+const CLOUD_FREQUENCY = 1.4;
+const CLOUD_AMPLITUDE = 1;
+const FBM_LACUNARITY = 2;
+const FBM_PERSISTENCE = 0.5;
+// ---cut---
 // (...)
 const FBM_OCTAVES = 3; // user-provided value
 
@@ -574,7 +613,9 @@ fn fbm(pos: vec3f) -> f32 {
 
 :::tip
 You can unroll loops conditionally, for example:
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 // A value determined based on the user's environment
 const shouldUnroll = true;
 
@@ -596,7 +637,10 @@ To decide whether to unroll based on whether the iteration count is statically k
 ### Types of iterables (more technical section)
 
 **Array expression of primitive elements:**
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+let result = 0;
+// ---cut---
 for (const foo of tgpu.unroll([1, 2, 3])) {
   result += foo;
 }
@@ -617,11 +661,14 @@ result += 3u;
 :::
 
 **Array expression of complex elements:**
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const Boid = d.struct({ pos: d.vec2i, vel: d.vec2f });
+// ---cut---
 const b1 = Boid({ pos: d.vec2i(1), vel: d.vec2f(1) });
 const b2 = Boid({ pos: d.vec2i(2), vel: d.vec2f(2) });
 
-let res = d.vec3f();
+let res = d.vec2f();
 for (const foo of tgpu.unroll([b1, b2])) {
   const boo = foo;
   res = res.add(foo.vel);
@@ -655,7 +702,9 @@ In the example above, if `Boid` creation were inlined, we would throw an error. 
 :::
 
 **Vector**
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 const v = d.vec3f(1, 2, 3);
 let res = d.f32(0);
 for (const foo of tgpu.unroll(d.vec3f(v))) {
@@ -675,7 +724,9 @@ res = res + v[2u];
 ```
 
 **Array expression of struct field names**
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 const values = { a: 1, b: 2, c: 3 };
 const keys = Object.keys(values) as (keyof typeof values)[];
 
@@ -711,7 +762,9 @@ As you can see, `tgpu.unroll` will handle external arrays as long as they are kn
 **Iterable stored in a variable**
 
 In this case, we fall back to array access:
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 const arr = [1, 2, 3];
 let res = d.f32(0);
 for (const foo of tgpu.unroll(arr)) {
@@ -735,7 +788,10 @@ res += f32(arr[2u]);
 **Buffer, `const`, `accessor`, `comptime`, `lazy`, etc.**
 
 As long as we know the length at compile time, we will unroll the loop.
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
 const buffer = root.createUniform(d.arrayOf(d.u32, 3));
 const acc = tgpu.accessor(d.arrayOf(d.u32, 3), buffer);
 

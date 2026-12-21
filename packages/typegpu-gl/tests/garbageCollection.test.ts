@@ -3,7 +3,8 @@ import * as vm from 'node:vm';
 import { describe, expect, vi } from 'vitest';
 import { d, std } from 'typegpu';
 import { initWithGL } from '../src/index.ts';
-import { TgpuRootWebGL, type TgpuWebGLRenderPipeline } from '../src/tgpuRootWebGL.ts';
+import { TgpuRootWebGL } from '../src/tgpuRootWebGL.ts';
+import type { TgpuWebGLRenderPipeline } from '../src/webglRenderPipeline.ts';
 import { it } from './utils/extendedTest.ts';
 
 v8.setFlagsFromString('--expose-gc');
@@ -57,7 +58,7 @@ describe('TgpuRootWebGL - garbage collection', () => {
 
     expect(await collect(resources.refs)).toBe(2);
     resources.pipeline?.draw(3);
-    expect(gl.uniform1f).toHaveBeenCalledExactlyOnceWith(expect.anything(), 2);
+    expect(gl.uniform1fv).toHaveBeenCalledExactlyOnceWith(expect.anything(), new Float32Array([2]));
 
     resources.pipeline = undefined;
     expect(await collect(resources.refs)).toBe(0);
@@ -102,8 +103,8 @@ describe('TgpuRootWebGL - garbage collection', () => {
     expect(gl.getUniformLocation).toHaveBeenCalledTimes(1);
     expect(await collect(refs)).toBe(0);
     pipeline.draw(3);
-    expect(gl.uniform1f).not.toHaveBeenCalled();
-    expect(gl.drawArrays).toHaveBeenCalledTimes(1);
+    expect(gl.uniform1fv).not.toHaveBeenCalled();
+    expect(gl.drawArraysInstanced).toHaveBeenCalledTimes(1);
     root.destroy();
   });
 
@@ -155,7 +156,10 @@ describe('TgpuRootWebGL - garbage collection', () => {
       .createTexture({ size: [1, 1], format: 'rgba8unorm' })
       .$usage('sampled')
       .createView();
-    function createPipeline() {
+    function createPipeline(): {
+      refs: WeakRef<object>[];
+      pipeline: Pick<TgpuWebGLRenderPipeline, 'draw'> | undefined;
+    } {
       const sampler = root.createSampler({ magFilter: 'linear' });
       return {
         refs: [new WeakRef(sampler)],
@@ -169,7 +173,7 @@ describe('TgpuRootWebGL - garbage collection', () => {
             return std.textureSample(view.$, sampler.$, d.vec2f(0.5));
           },
         }),
-      } as { refs: WeakRef<object>[]; pipeline: TgpuWebGLRenderPipeline | undefined };
+      };
     }
     const resources = createPipeline();
     const [rawSampler] = vi.mocked(gl.createSampler).mock.results.map((r) => r.value);

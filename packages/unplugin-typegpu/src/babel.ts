@@ -13,8 +13,10 @@ import {
   functionVisitor,
   getBlockScope,
   initPluginState,
+  pureComments,
   originalMappingFor,
 } from './core/common.ts';
+import type { FunctionAst, FunctionExternals } from './core/embeddedMetadata.ts';
 import { createFilterForId } from './core/filter.ts';
 
 function i(identifier: string): t.Identifier {
@@ -133,7 +135,29 @@ function assignMetadata(
   path.skip();
 }
 
+function replaceWithObfuscated(
+  this: PluginState,
+  astPath: NodePath<t.ObjectExpression>,
+  obfuscatedAst: FunctionAst,
+  embeddedExternals: FunctionExternals,
+  externalKeyToObfuscatedMap: Map<string, string>,
+): void {
+  astPath.replaceWith(t.valueToNode(obfuscatedAst));
+
+  for (const [key, propertyPath] of embeddedExternals) {
+    propertyPath
+      .get('key')
+      .replaceWith(t.stringLiteral(externalKeyToObfuscatedMap.get(key) as string));
+  }
+}
+
 function wrapInAutoName(path: NodePath<t.Expression>, name: string): void {
+  const node = path.node;
+  const pure = pureComments(node);
+  if (pure.length > 0) {
+    node.leadingComments =
+      node.leadingComments?.filter((comment) => !pure.includes(comment)) ?? null;
+  }
   // /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(<node>, '<name>')
   const callExpr = t.callExpression(
     t.logicalExpression(
@@ -143,10 +167,13 @@ function wrapInAutoName(path: NodePath<t.Expression>, name: string): void {
       // (a => a)
       t.arrowFunctionExpression([i('a')], i('a')),
     ),
-    [path.node, t.stringLiteral(name)],
+    [node, t.stringLiteral(name)],
   );
   t.addComment(callExpr, 'leading', '#__PURE__');
   path.replaceWith(callExpr);
+  if (pure.length > 0) {
+    t.addComment(node, 'leading', '#__PURE__');
+  }
 }
 
 function replaceWithAssignmentOverload(
@@ -186,6 +213,7 @@ export default function TypeGPUPlugin() {
       initPluginState(this, {
         warn: (message) => console.warn(message),
         assignMetadata,
+        replaceWithObfuscated,
         wrapInAutoName,
         replaceWithAssignmentOverload,
         replaceWithBinaryOverload,

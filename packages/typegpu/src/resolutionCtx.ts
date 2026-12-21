@@ -62,11 +62,12 @@ import type {
   StackLayer,
   ShaderStage,
   Wgsl,
+  CombinedSourceMap,
 } from './types.ts';
 import { CodegenState, isSelfResolvable, NormalState, type FunctionArgument } from './types.ts';
 import type { WgslEnableExtension } from './wgslExtensions.ts';
 import { getName, hasTinyestMetadata, isNamable, setName } from './shared/meta.ts';
-import { FuncParameterType } from 'tinyest';
+import { FuncParameterType, type SourceMap } from 'tinyest';
 import { accessProp } from './tgsl/accessProp.ts';
 import { createIoSchema } from './core/function/ioSchema.ts';
 import { isShelllessImpl } from './core/function/shelllessImpl.ts';
@@ -230,7 +231,7 @@ class ItemStateStackImpl implements ItemStateStack {
       const layer = this._stack[i];
 
       if (layer?.type === 'functionScope') {
-        const access = layer.argAccess[id];
+        const access = Object.hasOwn(layer.argAccess, id) ? layer.argAccess[id] : undefined;
         if (access) {
           return access();
         }
@@ -398,12 +399,13 @@ export class IndentController {
 function createArgument(
   name: string,
   type: BaseData,
-  origin: Origin = 'argument',
+  { origin = 'argument', ioSchemaKey }: { origin?: Origin; ioSchemaKey?: string } = {},
 ): FunctionArgument {
   let used = false;
 
   return {
     name,
+    ioSchemaKey,
     access: () => {
       used = true;
       return snip(name, type, origin, /* possibleSideEffects */ false);
@@ -429,6 +431,7 @@ function createArgumentPropAccess(
 }
 
 export class ResolutionCtxImpl implements ResolutionCtx {
+  readonly namespace: Namespace;
   readonly #namespaceInternal: NamespaceInternal;
 
   private readonly _indentController = new IndentController();
@@ -472,6 +475,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   public readonly enableExtensions: WgslEnableExtension[] | undefined;
   public expectedType: BaseData | undefined;
+  public readonly sourceMap: CombinedSourceMap = new Map();
 
   #usedImmediate: TgpuImmediateVar | undefined;
 
@@ -483,6 +487,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   constructor(opts: ResolutionCtxImplOptions) {
     this.enableExtensions = opts.enableExtensions;
     this.#logGenerator = opts.root ? new LogGeneratorImpl(opts.root) : new LogGeneratorNullImpl();
+    this.namespace = opts.namespace;
     this.#namespaceInternal = opts.namespace[$internal];
     this.gen = opts.shaderGenerator ?? new WgslGenerator();
     this.gen.initGenerator(this);
@@ -628,6 +633,15 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     this._itemStateStack.clearBlockExternals();
   }
 
+  addSourceMap(map: SourceMap, file: string) {
+    map.forEach((value, key) => {
+      const [line, column] = value;
+      // Plugin uses zero-indexed columns,
+      // while editors usually interpret columns as one-indexed.
+      this.sourceMap.set(key, { file, location: [line, column + 1] });
+    });
+  }
+
   generateLog(op: SupportedLogOp, args: readonly Snippet[]): Snippet {
     return this.#logGenerator.generateLog(this, op, args);
   }
@@ -679,7 +693,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           for (const { name, alias } of firstParam.props) {
             const argInfo = positionalArgs.find((a) => a.schemaKey === name);
             if (argInfo) {
-              const arg = createArgument(this.makeUniqueIdentifier(alias, 'block'), argInfo.type);
+              const arg = createArgument(this.makeUniqueIdentifier(alias, 'block'), argInfo.type, {
+                ioSchemaKey: argInfo.schemaKey,
+              });
               args.push(arg);
               scope.argAccess[alias] = arg.access;
             } else if (structArg) {
@@ -691,17 +707,17 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           const proxyEntries: Array<{ schemaKey: string; arg: FunctionArgumentAccess }> = [];
           for (const a of positionalArgs) {
             const argName = this.makeUniqueIdentifier(a.schemaKey, 'block');
-            const arg = createArgument(argName, a.type);
+            const arg = createArgument(argName, a.type, { ioSchemaKey: a.schemaKey });
             args.push(arg);
             proxyEntries.push({ schemaKey: a.schemaKey, arg: arg.access });
           }
           const router = new EntryInputRouter(structArg?.access, proxyEntries);
-          scope.argAccess[firstParam.name] = () => snip('N/A', router, 'argument');
+          scope.argAccess[firstParam.name] = () => snip(router, router, 'argument', false);
         } else {
           // No first param: push positional args with schema key names.
           for (const a of positionalArgs) {
             const argName = this.makeUniqueIdentifier(`_arg_${a.schemaKey}`, 'block');
-            const arg = createArgument(argName, a.type);
+            const arg = createArgument(argName, a.type, { ioSchemaKey: a.schemaKey });
             args.push(arg);
             scope.argAccess[argName] = arg.access;
           }
@@ -733,7 +749,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
               const arg = createArgument(
                 this.makeUniqueIdentifier(astParam.name, 'block'),
                 argType,
-                origin,
+                { origin },
               );
               args.push(arg);
               scope.argAccess[astParam.name] = arg.access;
@@ -743,7 +759,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
               const objArg = createArgument(
                 this.makeUniqueIdentifier(`_arg_${i}`, 'block'),
                 argType,
-                origin,
+                { origin },
               );
               args.push(objArg);
               for (const { name, alias } of astParam.props) {
@@ -1024,7 +1040,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       }
 
       // If we got here, no item with the given slot-to-value combo exists in cache yet
-      // Getting out of codegen or simulation mode so we can execute JS normally.
+      // Getting out of codegen mode so we can execute JS normally.
       this.pushMode(new NormalState());
 
       let result: T;

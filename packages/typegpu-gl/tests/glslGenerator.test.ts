@@ -780,7 +780,7 @@ describe('GlslGenerator - function definitions', () => {
         return (a + b);
       }
 
-      float main() {
+      float main_1() {
         return add(1.5, 1.2);
       }"
     `);
@@ -829,7 +829,7 @@ describe('GlslGenerator - function definitions', () => {
         return Boid(vec3(0), vec3(0, 1, 0));
       }
 
-      void main() {
+      void main_1() {
         Boid boid = createBoid();
       }"
     `);
@@ -942,6 +942,43 @@ describe('GlslGenerator - function definitions', () => {
   });
 });
 
+describe('GlslGenerator - structs', () => {
+  it('declares a struct once when it is also used as an array element', () => {
+    const Light = d.struct({ color: d.vec3f, intensity: d.f32 });
+    const sun = tgpu.privateVar(Light);
+    const lights = tgpu.privateVar(d.arrayOf(Light, 2));
+
+    const brightness = (light: d.Infer<typeof Light>) => {
+      'use gpu';
+      return light.color * light.intensity;
+    };
+
+    const main = () => {
+      'use gpu';
+      return brightness(sun.$) + brightness(lights.$[1]!);
+    };
+
+    expect(tgpu.resolve([main], glOptions())).toMatchInlineSnapshot(`
+      "struct Light {
+        vec3 color;
+        float intensity;
+      };
+
+      vec3 brightness(Light light) {
+        return (light.color * light.intensity);
+      }
+
+      Light sun;
+
+      Light lights[2];
+
+      vec3 main_1() {
+        return (brightness(sun) + brightness(lights[1]));
+      }"
+    `);
+  });
+});
+
 describe('GlslGenerator - entry point generation with JS functions', () => {
   it('resolves a vertex function using GLSL generator', () => {
     const vertFn = tgpu.vertexFn({
@@ -1001,6 +1038,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
         {
           gl_Position = position;
           vary_uv = uv;
+          gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
           return;
         }
       }"
@@ -1028,6 +1066,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
           gl_Position = vec4(0);
           vary_t = 0.0;
           vary_id = 1u;
+          gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
           return;
         }
       }"
@@ -1066,16 +1105,14 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
           vary_t = 0;
           vary_s = 0.5;
           vary_id = 1u;
+          gl_Position.y = -gl_Position.y;
+          gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
           return;
         }
-      }
-
-      ",
+      }",
         "#version 300 es
       precision highp float;
       precision highp int;
-
-
 
       layout(location=0) out vec4 _fragColor;
 
@@ -1196,6 +1233,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
         {
           gl_Position = vec4(0, 0, 0, 1);
           vary_uv = vec2(1, 2);
+          gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
           return;
         }
       }"
@@ -1455,6 +1493,7 @@ describe('GlslGenerator - entry point generation with JS functions', () => {
           gl_Position = vec4(0);
           vary_second = secondImpure();
           vary_first = firstImpure();
+          gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
           return;
         }
       }"

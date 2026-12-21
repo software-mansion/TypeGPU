@@ -3,7 +3,6 @@ import type {
   InferGPU,
   InferInput,
   InferPatch,
-  InferPartial,
   IsValidStorageSchema,
   IsValidUniformSchema,
   IsValidVertexSchema,
@@ -16,7 +15,6 @@ import {
   $invalidSchemaReason,
   $memIdent,
   $repr,
-  $reprPartial,
   $reprPatch,
   $validStorageSchema,
   $validUniformSchema,
@@ -388,7 +386,6 @@ class BaseDecoratedImpl<TInner extends BaseData, TAttribs extends unknown[]> {
   // Type-tokens, not available at runtime
   declare readonly [$repr]: Infer<TInner>;
   declare readonly [$gpuRepr]: InferGPU<TInner>;
-  declare readonly [$reprPartial]: InferPartial<TInner>;
   declare readonly [$reprPatch]: InferPatch<TInner>;
   // ---
 

@@ -9,7 +9,7 @@ import { offsetsForProps } from '../data/offsets.ts';
 import { strideOf } from '../data/schemaMemoryLayout.ts';
 import { createPtrFromOrigin } from '../data/ptr.ts';
 import { type _ref as ref, derefSnippet } from '../data/ref.ts';
-import { sizeOf } from '../data/sizeOf.ts';
+import { isRuntimeSized, sizeOf } from '../data/sizeOf.ts';
 import { snip, type Snippet } from '../data/snippet.ts';
 import {
   type BaseData,
@@ -159,8 +159,7 @@ function unwrapViewSchema(name: ViewFnName, arg: Snippet): BaseData {
     throw new Error(`std.${name} expects a schema as its first argument.`);
   }
 
-  const runtimeSized = Number.isNaN(sizeOf(schema));
-  if (name === 'bufferArrayView' && !runtimeSized) {
+  if (name === 'bufferArrayView' && !isRuntimeSized(schema)) {
     throw new Error(
       `std.bufferArrayView needs a runtime-sized schema, such as d.arrayOf(d.u32). Use std.bufferView for '${schema}'.`,
     );

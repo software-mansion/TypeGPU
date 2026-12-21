@@ -50,6 +50,7 @@ export interface TgpuVar<
  * @param dataType The schema of the held data's type
  * @param initialValue If not provided, the variable will be initialized to the dataType's "zero-value".
  */
+/*#__NO_SIDE_EFFECTS__*/
 export function privateVar<TDataType extends AnyData>(
   dataType: TDataType,
   initialValue?: InferGPU<TDataType>,
@@ -68,6 +69,7 @@ export function workgroupVar(dataType: WgslBuffer<0>): TgpuVar<'workgroup', Wgsl
 export function workgroupVar<TDataType extends AnyData>(
   dataType: TDataType,
 ): TgpuVar<'workgroup', TDataType>;
+/*#__NO_SIDE_EFFECTS__*/
 export function workgroupVar(dataType: AnyData): TgpuVar<'workgroup', AnyData> {
   return new TgpuVarImpl('workgroup', dataType);
 }
@@ -128,31 +130,19 @@ class TgpuVarImpl<TScope extends VariableScope, TDataType extends BaseData> impl
             );
           },
         },
-        simulateMode: {
-          get(state) {
-            if (!state.vars[this[$soul].scope].has(this)) {
-              // Not initialized yet
-              state.vars[this[$soul].scope].set(this, this[$soul].initialValue);
-            }
-            return state.vars[this[$soul].scope].get(this);
-          },
-          set(state, value) {
-            state.vars[this[$soul].scope].set(this, value);
-          },
-        },
         normalMode: {
           get() {
             throw new IllegalVarAccessError(
               isInsideTgpuFn()
-                ? `Cannot access variable '${getName(this) ?? '<unnamed>'}'. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation`
-                : 'TypeGPU variables are inaccessible during normal JS execution. If you wanted to simulate GPU behavior, try `tgpu.simulate()`',
+                ? `Cannot access variable '${getName(this) ?? '<unnamed>'}'. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call`
+                : 'TypeGPU variables are inaccessible during normal JS execution',
             );
           },
           set(_value) {
             throw new IllegalVarAccessError(
               isInsideTgpuFn()
-                ? `Cannot access variable ${getName(this) ?? '<unnamed>'}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch, draw call or simulation`
-                : 'TypeGPU variables are inaccessible during normal JS execution. If you wanted to simulate GPU behavior, try `tgpu.simulate()`',
+                ? `Cannot access variable ${getName(this) ?? '<unnamed>'}. TypeGPU functions that depends on GPU resources need to be part of a compute dispatch or draw call`
+                : 'TypeGPU variables are inaccessible during normal JS execution',
             );
           },
         },
