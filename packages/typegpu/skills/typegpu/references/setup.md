@@ -84,7 +84,7 @@ deno run --allow-env --import ./preload.mjs main.ts
 
 Only modules loaded after `install()` are transformed. When calling it in the entry module instead, load the app with `await import('./main.ts')`. Node needs a separate JSX loader for `.jsx`/`.tsx`.
 
-Bun: `await plugin(typegpu())` with `import typegpu from 'unplugin-typegpu/bun'` in a `--preload` module, or `plugins: [typegpu()]` in `Bun.build`. The Bun plugin takes a single RegExp `include` and no `exclude`.
+Bun: `await plugin(typegpu())` with `import typegpu from 'unplugin-typegpu/bun'` in a `--preload` module, or `plugins: [typegpu()]` in `Bun.build`. The Bun plugin takes a single RegExp `include`; `exclude` accepts any pattern and wins over `include`.
 
 Other entry points: `unplugin-typegpu/esbuild`, `/rollup`, `/rolldown`, `/rspack`, `/webpack`, `/farm`. Vite, Rollup and Babel are the ones maintained and tested by the TypeGPU team.
 
