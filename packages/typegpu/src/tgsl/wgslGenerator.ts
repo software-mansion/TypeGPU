@@ -695,17 +695,21 @@ export class WgslGenerator implements ShaderGenerator {
 
       // Short Circuit Evaluation
       const knownLhs = asComptime(lhsExpr);
-      if (knownLhs) {
-        const castToBool = wgsl.isBool(this.ctx.expectedType);
+      const castToBool = wgsl.isBool(this.ctx.expectedType);
 
-        if (!logicalOpReachesRhs(op, knownLhs.value)) {
-          // The whole expression evaluates to the lhs
-          return castToBool
-            ? snip(Boolean(knownLhs.value), bool, 'constant', false)
-            : coerceToSnippet(knownLhs.value);
+      if (!logicalOpReachesRhs(op, knownLhs)) {
+        // The whole expression evaluates to the lhs
+        if (!knownLhs) {
+          return lhsExpr;
         }
+        return castToBool
+          ? snip(Boolean(knownLhs.value), bool, 'constant', false)
+          : coerceToSnippet(knownLhs.value);
+      }
 
-        const rhsExpr = this._expression(rhs);
+      const rhsExpr = this._expression(rhs);
+
+      if (knownLhs) {
         const knownRhs = asComptime(rhsExpr);
 
         if (knownRhs) {
@@ -722,13 +726,6 @@ export class WgslGenerator implements ShaderGenerator {
         // we can skip lhs
         return castToBool ? tryConvertSnippet(this.ctx, rhsExpr, bool, false) : rhsExpr;
       }
-
-      // A runtime value is never null or undefined, so `??` never reaches its rhs
-      if (op === '??') {
-        return lhsExpr;
-      }
-
-      const rhsExpr = this._expression(rhs);
 
       // they are not known at comptime
       if (lhsExpr.dataType === UnknownData) {
@@ -2415,17 +2412,19 @@ function throwIfImmutable(origin: Origin, expr: tinyest.AnyNode, knownAtComptime
 }
 
 /**
- * Whether `lhs <op> rhs` evaluates `rhs`, given the value of `lhs`.
- * When it doesn't, the whole expression evaluates to `lhs`.
+ * Whether `lhs <op> rhs` can evaluate `rhs`. When it can't, the whole expression evaluates to `lhs`.
+ *
+ * @param knownLhs The comptime-known `lhs`, or `undefined` if it's only known at runtime.
  */
-function logicalOpReachesRhs(op: tinyest.LogicalOperator, lhs: unknown): boolean {
+function logicalOpReachesRhs(op: tinyest.LogicalOperator, knownLhs: Snippet | undefined): boolean {
   switch (op) {
     case '&&':
-      return !!lhs;
+      return !knownLhs || !!knownLhs.value;
     case '||':
-      return !lhs;
+      return !knownLhs || !knownLhs.value;
     case '??':
-      return lhs === null || lhs === undefined;
+      // A runtime value is never null or undefined
+      return !!knownLhs && (knownLhs.value === null || knownLhs.value === undefined);
     default:
       return assertExhaustive(op);
   }
