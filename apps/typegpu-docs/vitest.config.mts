@@ -23,6 +23,11 @@ export default defineConfig({
     },
   },
   test: {
+    server: {
+      deps: {
+        external: [/tsover-monaco-editor/],
+      },
+    },
     projects: [
       {
         test: {
