@@ -1,11 +1,11 @@
 import { tgpu } from 'typegpu';
 import type { v2f } from 'typegpu/data';
-import { vec2f } from 'typegpu/data';
+import { f32, u32, vec2f } from 'typegpu/data';
 import { dot, normalize, select } from 'typegpu/std';
 import { bisectCcw, cross2d, miterPointNoCheck, rot90ccw } from '../../utils.ts';
-import type { JoinInput } from '../types.ts';
+import { JoinInput } from '../types.ts';
 
-export const miterJoinLimitSlot = tgpu.slot(2);
+const limitSlot = tgpu.slot(2);
 
 /**
  * Finds the miter point of tangents to two points on a circle.
@@ -46,15 +46,25 @@ function miterLimit(miter: v2f, limitRatio: number) {
   return vec2f(miter);
 }
 
-export function miter(join: JoinInput, joinVertexIndex: number, _maxJoinCount: number) {
+const miter = tgpu.fn(
+  [JoinInput, u32, u32],
+  vec2f,
+)((join, joinVertexIndex, _maxJoinCount) => {
   'use gpu';
   if (joinVertexIndex === 0) {
     return vec2f(join.v);
   }
-  const miter = miterLimit(
-    miterPointBisectorWhenClockwise(join.start, join.end),
-    miterJoinLimitSlot.$,
-  );
-  const dir = select(miterPoint(join.d, miter), miter, joinVertexIndex > 1);
+  const tip = miterLimit(miterPointBisectorWhenClockwise(join.start, join.end), f32(limitSlot.$));
+  const dir = select(miterPoint(join.d, tip), tip, joinVertexIndex > 1);
   return join.C.position + dir * join.C.radius;
+});
+
+export interface MiterJoinOptions {
+  /** Maximum miter length in units of the local radius. Defaults to 2. */
+  limit?: number;
+}
+
+/** Creates a pointed join that shortens at sharp turns. */
+export function miterJoin({ limit }: MiterJoinOptions = {}) {
+  return limit === undefined ? miter : miter.with(limitSlot, limit);
 }

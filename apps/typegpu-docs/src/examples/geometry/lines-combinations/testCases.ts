@@ -2,18 +2,19 @@ import { LineControlPoint } from '@typegpu/geometry';
 import { perlin2d, randf } from '@typegpu/noise';
 import { tgpu } from 'typegpu';
 import { arrayOf, f32, i32, mat2x2f, u32, vec2f } from 'typegpu/data';
-import { abs, clamp, cos, floor, max, pow, select, sin } from 'typegpu/std';
+import { abs, clamp, cos, max, pow, select, sin } from 'typegpu/std';
 import { TEST_SEGMENT_COUNT } from './constants.ts';
 
-const testCaseShell = tgpu.fn([u32, f32], LineControlPoint);
+const BAR_COUNT = 400;
+const testCaseShell = tgpu.fn([u32, f32, u32], LineControlPoint);
 
-const segmentSide = tgpu.const(arrayOf(f32, 4), [-1, -1, 1, 1]);
+const segmentSide = tgpu.const(arrayOf(f32, 2), [-1, 1]);
 
 const segmentAlternate = testCaseShell((vertexIndex, time) => {
   'use gpu';
   const side = segmentSide.$[vertexIndex];
   const r = sin(time + select(0, Math.PI / 2, side === -1));
-  const radius = 0.4 * r * r;
+  const radius = max(0.4 * r * r, 1e-6);
   return LineControlPoint({
     position: vec2f(0.5 * side * cos(time), 0.5 * side * sin(time)),
     radius,
@@ -41,7 +42,7 @@ const segmentContainsAnotherEnd = testCaseShell((vertexIndex, time) => {
 
 const caseVShapeSmall = testCaseShell((vertexIndex, t) => {
   'use gpu';
-  const side = clamp(f32(vertexIndex) - 2, -1, 1);
+  const side = f32(vertexIndex) - 1;
   const isMiddle = side === 0;
   return LineControlPoint({
     position: vec2f(0.5 * side, select(0.5 * cos(t), 0, isMiddle)),
@@ -51,7 +52,7 @@ const caseVShapeSmall = testCaseShell((vertexIndex, t) => {
 
 const caseVShapeBig = testCaseShell((vertexIndex, time) => {
   'use gpu';
-  const side = clamp(f32(vertexIndex) - 2, -1, 1);
+  const side = f32(vertexIndex) - 1;
   const isMiddle = side === 0;
   return LineControlPoint({
     position: vec2f(0.5 * side, select(0.5 * cos(time), 0, isMiddle)),
@@ -61,7 +62,7 @@ const caseVShapeBig = testCaseShell((vertexIndex, time) => {
 
 const halfCircle = testCaseShell((vertexIndex, time) => {
   'use gpu';
-  const angle = (Math.PI * clamp(f32(vertexIndex) - 1, 0, 50)) / 50;
+  const angle = (Math.PI * f32(vertexIndex)) / 50;
   const radius = 0.5 * cos(time);
   return LineControlPoint({
     position: vec2f(radius * cos(angle), radius * sin(angle)),
@@ -71,14 +72,14 @@ const halfCircle = testCaseShell((vertexIndex, time) => {
 
 const halfCircleThin = testCaseShell((vertexIndex, time) => {
   'use gpu';
-  const result = halfCircle(vertexIndex, time);
+  const result = halfCircle(vertexIndex, time, 0);
   result.radius = 0.01;
   return result;
 });
 
 const bending = testCaseShell((vertexIndex, time) => {
   'use gpu';
-  const i = clamp(f32(vertexIndex) - 1, 0, 48) / 48;
+  const i = f32(vertexIndex) / 48;
   const x = 2 * i - 1;
   const s = sin(time);
   const n = 10 * s * s * s * s + 0.25;
@@ -91,7 +92,7 @@ const bending = testCaseShell((vertexIndex, time) => {
 
 const animateWidth = testCaseShell((vertexIndex, time) => {
   'use gpu';
-  const i = (f32(vertexIndex) % TEST_SEGMENT_COUNT) / TEST_SEGMENT_COUNT;
+  const i = f32(vertexIndex) / TEST_SEGMENT_COUNT;
   const x = cos(4 * 2 * Math.PI * i + Math.PI / 2);
   const y = cos(5 * 2 * Math.PI * i);
   return LineControlPoint({
@@ -100,11 +101,10 @@ const animateWidth = testCaseShell((vertexIndex, time) => {
   });
 });
 
-const perlinTraces = testCaseShell((vertexIndex, time) => {
+const perlinTraces = testCaseShell((vertexIndex, time, path) => {
   'use gpu';
-  const perLine = u32(200);
-  const n = floor(f32(vertexIndex) / f32(perLine));
-  const x = (2 * f32(clamp(vertexIndex % perLine, 2, perLine - 2))) / f32(perLine) - 1;
+  const n = f32(path);
+  const x = (2 * f32(vertexIndex + 2)) / 200 - 1;
   const value =
     0.5 * perlin2d.sample(vec2f(2 * x + 2 * time, time + 0.1 * n)) +
     0.25 * perlin2d.sample(vec2f(4 * x, time + 100 + 0.1 * n)) +
@@ -114,19 +114,16 @@ const perlinTraces = testCaseShell((vertexIndex, time) => {
   const radiusFactor = 0.025 * (n + 1);
   return LineControlPoint({
     position: vec2f(0.8 * x, y),
-    radius: select(radiusFactor * radiusFactor, -1, vertexIndex % perLine === 0),
+    radius: radiusFactor * radiusFactor,
   });
 });
 
-const bars = testCaseShell((vertexIndex, time) => {
+const bars = testCaseShell((vertexIndex, time, path) => {
   'use gpu';
-  const VERTS_PER_LINE = u32(5);
-  const lineIndex = f32(u32(vertexIndex / VERTS_PER_LINE));
-  const y = f32(clamp(vertexIndex % VERTS_PER_LINE, 1, 2) - 1);
-  const x = 20 * ((2 * f32(VERTS_PER_LINE) * lineIndex) / TEST_SEGMENT_COUNT - 1);
+  const x = 20 * ((2 * f32(path)) / BAR_COUNT - 1);
   return LineControlPoint({
-    position: vec2f(0.8 * x, 0.8 * y * sin(x + time)),
-    radius: select(clamp(0.08 * abs(sin(x + time)), 0, 0.01), -1, vertexIndex % 5 === 4),
+    position: vec2f(0.8 * x, 0.8 * f32(vertexIndex) * sin(x + time)),
+    radius: clamp(0.08 * abs(sin(x + time)), 1e-6, 0.01),
   });
 });
 
@@ -141,28 +138,27 @@ const arms = testCaseShell((vertexIndex, time) => {
     vec2f(0.25, 0),
     vec2f(-r * s + 0.25, r * c),
   ];
-  const i = clamp(i32(vertexIndex) - 1, 0, 3);
   return LineControlPoint({
-    position: points[i],
+    position: points[vertexIndex],
     radius: 0.2,
   });
 });
 
 const armsSmall = testCaseShell((vertexIndex, time) => {
   'use gpu';
-  const result = arms(vertexIndex, time);
+  const result = arms(vertexIndex, time, 0);
   return LineControlPoint({
     position: result.position,
-    radius: select(0.1, 0.2, vertexIndex === 2 || vertexIndex === 3),
+    radius: select(0.1, 0.2, vertexIndex === 1 || vertexIndex === 2),
   });
 });
 
 const armsBig = testCaseShell((vertexIndex, time) => {
   'use gpu';
-  const result = arms(vertexIndex, time);
+  const result = arms(vertexIndex, time, 0);
   return LineControlPoint({
     position: result.position,
-    radius: select(0.2, 0.1, vertexIndex === 2 || vertexIndex === 3),
+    radius: select(0.2, 0.1, vertexIndex === 1 || vertexIndex === 2),
   });
 });
 
@@ -177,20 +173,17 @@ const armsRotating = testCaseShell((vertexIndex, time) => {
     vec2f(0.25, 0),
     vec2f(-r * s + 0.25, -r * c),
   ];
-  const i = clamp(i32(vertexIndex) - 1, 0, 3);
   return LineControlPoint({
-    position: points[i],
+    position: points[vertexIndex],
     radius: 0.2,
   });
 });
 
-const flyingSquares = testCaseShell((vertexIndex, time) => {
+const flyingSquares = testCaseShell((vertexIndex, time, squareIndex) => {
   'use gpu';
-  const squareIndex = u32(vertexIndex / 8);
   randf.seed(f32(squareIndex + 5));
   const squarePoints = [vec2f(-1, -1), vec2f(1, -1), vec2f(1, 1), vec2f(-1, 1)];
-  const pointIndex = vertexIndex % 8;
-  const point = squarePoints[pointIndex % 4];
+  const point = squarePoints[vertexIndex];
   const rotationSpeed = 2 * randf.sample() - 1;
   const s = sin(time * rotationSpeed);
   const c = cos(time * rotationSpeed);
@@ -201,13 +194,13 @@ const flyingSquares = testCaseShell((vertexIndex, time) => {
   const transformedPoint = vec2f(x, y) + rotate * (point * r);
   return LineControlPoint({
     position: transformedPoint,
-    radius: select(0.1 * r + 0.05 * randf.sample(), -1, pointIndex === 7 || squareIndex > 50),
+    radius: 0.1 * r + 0.05 * randf.sample(),
   });
 });
 
 const spring = testCaseShell((vertexIndex, time) => {
   'use gpu';
-  const i = clamp(i32(vertexIndex - 1), 0, 20);
+  const i = i32(vertexIndex);
   return LineControlPoint({
     position: vec2f(
       f32(max(0, i - 1)) * (0.1 + 0.09 * sin(time)) - 0.9,
@@ -217,22 +210,29 @@ const spring = testCaseShell((vertexIndex, time) => {
   });
 });
 
+export interface TestCase {
+  pointAt: typeof arms;
+  pointCount: number;
+  pathCount?: number;
+  closed?: boolean;
+}
+
 export const testCases = {
-  animateWidth,
-  arms,
-  armsBig,
-  armsRotating,
-  armsSmall,
-  bars,
-  bending,
-  caseVShapeBig,
-  caseVShapeSmall,
-  flyingSquares,
-  halfCircle,
-  halfCircleThin,
-  perlinTraces,
-  segmentAlternate,
-  segmentContainsAnotherEnd,
-  segmentStretch,
-  spring,
-};
+  animateWidth: { pointAt: animateWidth, pointCount: TEST_SEGMENT_COUNT, closed: true },
+  arms: { pointAt: arms, pointCount: 4 },
+  armsBig: { pointAt: armsBig, pointCount: 4 },
+  armsRotating: { pointAt: armsRotating, pointCount: 4 },
+  armsSmall: { pointAt: armsSmall, pointCount: 4 },
+  bars: { pointAt: bars, pointCount: 2, pathCount: BAR_COUNT },
+  bending: { pointAt: bending, pointCount: 49 },
+  caseVShapeBig: { pointAt: caseVShapeBig, pointCount: 3 },
+  caseVShapeSmall: { pointAt: caseVShapeSmall, pointCount: 3 },
+  flyingSquares: { pointAt: flyingSquares, pointCount: 4, pathCount: 51, closed: true },
+  halfCircle: { pointAt: halfCircle, pointCount: 51 },
+  halfCircleThin: { pointAt: halfCircleThin, pointCount: 51 },
+  perlinTraces: { pointAt: perlinTraces, pointCount: 197, pathCount: 10 },
+  segmentAlternate: { pointAt: segmentAlternate, pointCount: 2 },
+  segmentContainsAnotherEnd: { pointAt: segmentContainsAnotherEnd, pointCount: 2 },
+  segmentStretch: { pointAt: segmentStretch, pointCount: 2 },
+  spring: { pointAt: spring, pointCount: 21 },
+} satisfies Record<string, TestCase>;
