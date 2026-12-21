@@ -104,6 +104,12 @@ ${exampleSource.htmlFile.content}
       '@loaders.gl/core': typegpuDocsPackageJson.dependencies['@loaders.gl/core'],
       '@loaders.gl/obj': typegpuDocsPackageJson.dependencies['@loaders.gl/obj'],
       '@loaders.gl/gltf': typegpuDocsPackageJson.dependencies['@loaders.gl/gltf'],
+      ...(example.key === 'rendering--pufferfish'
+        ? {
+            '@mediapipe/tasks-vision':
+              typegpuDocsPackageJson.dependencies['@mediapipe/tasks-vision'],
+          }
+        : {}),
       'typed-binary': typegpuDocsPackageJson.dependencies['typed-binary'],
       three: pnpmWorkspaceYaml.catalogs.example.three,
       '@typegpu/noise': typegpuNoisePackageJson.version,
