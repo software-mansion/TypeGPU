@@ -115,7 +115,9 @@ export function createRadixSorter<
 
   const histBg = root.createBindGroup(histLayout, { hist: histBuffer });
   const countPipeline = root
-    .createComputePipeline({ compute: makeCountKernel(schemas, size, numTiles, subgroups) })
+    .createComputePipeline({
+      compute: makeCountKernel(schemas, { elementCount: size, numTiles, subgroups }),
+    })
     .with(histBg);
   const scatterPipeline = root
     .createComputePipeline({ compute: makeScatterKernel(schemas, size, numTiles) })

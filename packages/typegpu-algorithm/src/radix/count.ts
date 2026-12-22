@@ -10,11 +10,15 @@ import {
   wgHist,
 } from './schemas.ts';
 
+interface CountOptions {
+  elementCount: number;
+  numTiles: number;
+  subgroups?: boolean;
+}
+
 export function makeCountKernel(
   schemas: RadixSchemas,
-  elementCount: number,
-  numTiles: number,
-  subgroups: boolean,
+  { elementCount, numTiles, subgroups = true }: CountOptions,
 ) {
   const { ioLayout, digitFn } = schemas;
   const needsBoundsCheck = elementCount % TILE_SIZE !== 0;

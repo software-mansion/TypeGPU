@@ -35,12 +35,12 @@ describe('prefix scan', () => {
   });
 
   it('uses subgroups for sums unless opted out', () => {
-    const resolveScan = (subgroups: boolean) =>
-      tgpu.resolve([makeScanKernel(makeScanSchemas(d.u32), std.add, 0, subgroups)], {
+    const resolveScan = (subgroups?: boolean) =>
+      tgpu.resolve([makeScanKernel(makeScanSchemas(d.u32), { ...add, subgroups })], {
         enableExtensions: ['subgroups'],
       });
 
-    expect(resolveScan(true)).toContain('subgroupAdd');
+    expect(resolveScan()).toContain('subgroupAdd');
     expect(resolveScan(false)).not.toMatch(/subgroup[A-Z_]/);
   });
 

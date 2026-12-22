@@ -8,7 +8,7 @@ import {
   type ScanSchemas,
   WORKGROUP_SIZE,
 } from './schemas.ts';
-import type { BinaryOp } from './types.ts';
+import type { BinaryOp, ScanOptions } from './types.ts';
 
 function makeLoad({ elementType, scanLayout }: ScanSchemas, identity: number) {
   return function load(idx: number): number {
@@ -24,8 +24,7 @@ function makeLoad({ elementType, scanLayout }: ScanSchemas, identity: number) {
 /** Writes the aggregate of every block to `sums` */
 export function makeReduceKernel(
   schemas: ScanSchemas,
-  op: BinaryOp['operation'],
-  identity: number,
+  { operation: op, identityElement: identity }: BinaryOp,
 ) {
   const { elementType, scanLayout, threadSums, groupSums } = schemas;
   const load = makeLoad(schemas, identity);
@@ -90,9 +89,7 @@ function claimThreadIdx(lane: number): number {
 /** Exclusive scan of every block, seeded with the block's entry in `sums` */
 export function makeScanKernel(
   schemas: ScanSchemas,
-  op: BinaryOp['operation'],
-  identity: number,
-  subgroups: boolean,
+  { operation: op, identityElement: identity, subgroups = true }: ScanOptions,
 ) {
   const { elementType, scanLayout, tile, threadSums, groupSums } = schemas;
   const load = makeLoad(schemas, identity);

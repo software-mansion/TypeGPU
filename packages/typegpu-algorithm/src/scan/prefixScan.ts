@@ -83,10 +83,10 @@ function pipelinesFor(
     return {
       schemas,
       reduce: root.createComputePipeline({
-        compute: makeReduceKernel(schemas, operation, identityElement),
+        compute: makeReduceKernel(schemas, options),
       }),
       scan: root.createComputePipeline({
-        compute: makeScanKernel(schemas, operation, identityElement, subgroups),
+        compute: makeScanKernel(schemas, options),
       }),
     };
   });
