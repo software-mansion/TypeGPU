@@ -28,9 +28,13 @@ interface CallableSchemaOptions<T extends AnyFn> {
 }
 
 export function callableSchema<T extends AnyFn>(options: CallableSchemaOptions<T>): DualFn<T> {
-  const impl = ((...args: Parameters<T>) => {
-    return options.normalImpl(...args);
-  }) as DualFn<T>;
+  const normalImpl = options.normalImpl;
+  // Hermes is much slower with rest/spread, and casts take one argument
+  const impl = (
+    normalImpl.length === 1
+      ? (arg: never) => normalImpl(arg)
+      : (...args: Parameters<T>) => normalImpl(...args)
+  ) as DualFn<T>;
 
   setName(impl, options.name);
   impl.toString = () => options.name;
