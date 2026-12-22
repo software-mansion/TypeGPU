@@ -26,7 +26,7 @@ interface TgpuFnNodeData extends THREE.NodeData {
 }
 
 abstract class StageData {
-  declare readonly type: 'analyze' | 'generate';
+  declare readonly type: 'analyze' | 'generate' | 'infer-type';
   readonly stage: 'vertex' | 'fragment' | 'compute' | null;
   readonly namespace: Namespace;
 
@@ -54,6 +54,14 @@ class GenerateStageData extends StageData {
 
 class AnalyzeStageData extends StageData {
   readonly type = 'analyze';
+}
+
+/**
+ * Used when Three.js asks for the type of a node, see {@link TgpuFnNode.getNodeType}.
+ * TSL values are replaced with placeholders, since only the function's signature is used.
+ */
+class InferTypeStageData extends StageData {
+  readonly type = 'infer-type';
 }
 
 class BuilderData {
@@ -189,6 +197,10 @@ function isWebGL(builder: THREE.NodeBuilder): boolean {
 
 class TgpuFnNode<T> extends THREE.Node {
   #impl: () => T;
+  /**
+   * Functions resolved only to infer the type of the node, see {@link TgpuFnNode.getNodeType}
+   */
+  readonly #inferredFunctions = new WeakMap<THREE.NodeBuilder, NodeFunction>();
 
   constructor(impl: () => T) {
     super('typegpu-fn-node');
@@ -204,11 +216,76 @@ class TgpuFnNode<T> extends THREE.Node {
   }
 
   getNodeType(builder: THREE.NodeBuilder) {
-    return this.#getNodeFunction(builder).type;
+    // Three.js asks for the type of a node whenever it needs it, e.g. `NodeBuilder.flowNode()` does it
+    // before setting up the flow that the node generates code into, and `GLSLNodeBuilder.buildCode()`
+    // does it after resetting the build and shader stage to null. Resolving the function for real
+    // builds the TSL nodes it depends on, which emits their code into the builder's current flow,
+    // so that's only done in `generate()`. Here, we infer the type without building any TSL node.
+    return this.#inferNodeFunction(builder).type;
+  }
+
+  #resolveImpl(ctx: TgpuFnNodeContext) {
+    const webgl = isWebGL(ctx.builder);
+    const names = ctx.stageData.namespace;
+
+    return withGeneratingFnNodeCtx(ctx, () => {
+      const { code, declarations } = tgpu.resolveWithContext([this.#impl], {
+        names,
+        ...(webgl ? glOptions() : {}),
+      });
+
+      // Resolving this.#impl as second time in the same
+      // namespace resolved to only its identifier
+      const functionId = tgpu.resolve({
+        names,
+        template: 'impl',
+        externals: { impl: this.#impl },
+        ...(webgl ? glOptions() : {}),
+      });
+
+      return {
+        code,
+        declarations,
+        functionId,
+      };
+    });
+  }
+
+  #parseFunction(builder: THREE.NodeBuilder, fnDeclaration: string): NodeFunction {
+    return builder.parser.parseFunction(
+      // TODO: Upstream a fix to Three.js that accepts functions with no return type
+      isWebGL(builder) ? fnDeclaration : forceExplicitVoidReturn(fnDeclaration),
+    );
+  }
+
+  #inferNodeFunction(builder: THREE.NodeBuilder): NodeFunction {
+    let nodeFunction = this.#inferredFunctions.get(builder);
+    if (nodeFunction) {
+      return nodeFunction;
+    }
+
+    const resolved = this.#resolveImpl({
+      builder,
+      stageData: new InferTypeStageData(builder.shaderStage),
+      dependencies: [],
+    });
+
+    const fnDeclaration = resolved.declarations.find(
+      (decl) => decl.name === resolved.functionId,
+    )?.code;
+
+    if (!fnDeclaration) {
+      throw new Error(
+        `[@typegpu/three] Internal error, function declaration wasn't found in the generated shader code.`,
+      );
+    }
+
+    nodeFunction = this.#parseFunction(builder, fnDeclaration);
+    this.#inferredFunctions.set(builder, nodeFunction);
+    return nodeFunction;
   }
 
   #getNodeFunction(builder: THREE.NodeBuilder) {
-    const webgl = isWebGL(builder);
     const nodeData = builder.getDataFromNode(this) as TgpuFnNodeData;
     let builderData = builderDataMap.get(builder);
 
@@ -226,27 +303,7 @@ class TgpuFnNode<T> extends THREE.Node {
         dependencies: [],
       };
 
-      const resolved = withGeneratingFnNodeCtx(ctx, () => {
-        const { code, declarations } = tgpu.resolveWithContext([this.#impl], {
-          names: stageData.namespace,
-          ...(webgl ? glOptions() : {}),
-        });
-
-        // Resolving this.#impl as second time in the same
-        // namespace resolved to only its identifier
-        const functionId = tgpu.resolve({
-          names: stageData.namespace,
-          template: 'impl',
-          externals: { impl: this.#impl },
-          ...(webgl ? glOptions() : {}),
-        });
-
-        return {
-          code,
-          declarations,
-          functionId,
-        };
-      });
+      const resolved = this.#resolveImpl(ctx);
 
       stageData.existingDeclarations.push(...resolved.declarations);
 
@@ -263,10 +320,7 @@ class TgpuFnNode<T> extends THREE.Node {
 
       nodeData.custom = {
         functionId: resolved.functionId,
-        nodeFunction: builder.parser.parseFunction(
-          // TODO: Upstream a fix to Three.js that accepts functions with no return type
-          webgl ? fnDeclaration : forceExplicitVoidReturn(fnDeclaration),
-        ),
+        nodeFunction: this.#parseFunction(builder, fnDeclaration),
         // Including code that was resolved before the function as another node
         // that this node depends on
         priorCode: TSL.code(resolved.code),
@@ -318,6 +372,18 @@ class TgpuFnNode<T> extends THREE.Node {
     output: string | null | undefined,
   ): string | null | undefined {
     const webgl = isWebGL(builder);
+
+    // Workaround for Three.js r181: the WGSL builder declares varyings that aren't interpolated as
+    // variables of the vertex stage, but it assumes the stage's list of variables already exists,
+    // which is only created when some node asks for a variable. TSL output usually gets cached into
+    // one, but our function's result is used directly, so a vertex stage whose only variable is
+    // such a varying (e.g. `vertexNode` reading `positionLocal`) would crash. Creating the list
+    // upfront is harmless when it already exists.
+    const vars = (builder as unknown as { vars: Record<string, unknown[] | undefined> }).vars;
+    if (builder.shaderStage) {
+      vars[builder.shaderStage] ??= [];
+    }
+
     this.#getNodeFunction(builder); // making sure the node function exists
 
     const nodeData = builder.getDataFromNode(this) as TgpuFnNodeData;
@@ -423,6 +489,33 @@ export class TSLAccessor<T extends d.AnyWgslData, TNode extends THREE.Node> {
   }
 
   /**
+   * The origin used when inferring the type of a function. Unlike {@link TSLAccessor.#classify}, it
+   * doesn't depend on the builder's shader stage, which might not be set at that point.
+   */
+  static #inferenceOrigin(accessor: TSLAccessor<d.AnyWgslData, THREE.Node>): RawCodeSnippetOrigin {
+    if (accessor.#resourceOutput) {
+      return 'handle';
+    }
+
+    const node = accessor.node as typeof accessor.node & {
+      isStorageBufferNode?: boolean;
+      isWorkgroupInfoNode?: boolean;
+      isWorkgroupInfoElementNode?: boolean;
+    };
+
+    if (node.isStorageBufferNode) {
+      // Storage is only writable in some stages, but we don't want to reject writes here
+      return 'mutable';
+    }
+
+    if (node.isWorkgroupInfoNode || node.isWorkgroupInfoElementNode) {
+      return 'workgroup';
+    }
+
+    return 'private';
+  }
+
+  /**
    * Returns the private variable used to pass a TSL value into a TypeGPU function.
    */
   static getBridgeVar<T extends d.AnyWgslData, TNode extends THREE.Node>(
@@ -497,6 +590,17 @@ export class TSLAccessor<T extends d.AnyWgslData, TNode extends THREE.Node> {
       throw new Error(
         `Cannot access fromTSL() nodes on the CPU. Do it through a 'use gpu' function that ends up being wrapped in toTSL().`,
       );
+    }
+
+    if (ctx.stageData.type === 'infer-type') {
+      // dummy return, only the signature of the function is used. The node must not be built here
+      // (see TgpuFnNode.getNodeType), and the shader stage might not be known, so we pick the
+      // most permissive origin for the kind of value.
+      return tgpu['~unstable'].rawCodeSnippet(
+        '',
+        this.#dataType,
+        TSLAccessor.#inferenceOrigin(this),
+      ).$;
     }
 
     if (ctx.stageData.type === 'analyze') {

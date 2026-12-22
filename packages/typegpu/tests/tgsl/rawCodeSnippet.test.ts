@@ -19,6 +19,14 @@ describe('rawCodeSnippet', () => {
     `);
   });
 
+  it('should reject expressions that are not strings', () => {
+    expect(() =>
+      tgpu['~unstable'].rawCodeSnippet(null as unknown as string, d.vec4f, 'private'),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[Error: rawCodeSnippet expects the expression to be a string, got: null]`,
+    );
+  });
+
   it('should properly inline', () => {
     const rawSnippet = tgpu['~unstable'].rawCodeSnippet('3f', d.f32);
 
