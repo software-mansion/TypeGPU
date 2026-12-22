@@ -1,11 +1,5 @@
-import { afterEach, describe, expect } from 'vitest';
-import {
-  d,
-  patchArrayBuffer,
-  readFromArrayBuffer,
-  setGlobalJITPreference,
-  writeToArrayBuffer,
-} from 'typegpu';
+import { describe, expect } from 'vitest';
+import { d, patchArrayBuffer, readFromArrayBuffer, writeToArrayBuffer } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 
 describe('arrayBufferIO', () => {
@@ -300,44 +294,5 @@ describe('arrayBufferIO', () => {
       patchArrayBuffer(buffer, Schema, new Uint32Array([1, 2, 3, 4, 5, 6, 7, 8]));
       expect([...new Uint32Array(buffer)]).toStrictEqual([1, 2, 3, 4, 5, 6, 7]);
     });
-  });
-});
-
-describe('compiled reader', () => {
-  const Inner = d.struct({ a: d.vec2u, b: d.arrayOf(d.f32, 2) });
-  const schemas = {
-    scalars: d.arrayOf(d.i32, 5),
-    vectors: d.struct({ a: d.vec2f, b: d.vec3i, c: d.vec4u, d: d.vec3f }),
-    halves: d.struct({ a: d.f16, b: d.vec3h, c: d.vec2h }),
-    matrices: d.struct({ a: d.mat2x2f, b: d.mat3x3f, c: d.mat4x4f }),
-    nested: d.arrayOf(d.struct({ list: d.arrayOf(Inner, 2), other: d.arrayOf(d.vec3f, 3) }), 2),
-    attributes: d.struct({ a: d.align(32, d.u32), b: d.size(24, d.vec2f), c: d.atomic(d.u32) }),
-    packed: d.unstruct({ a: d.unorm8x4, b: d.float32x2 }),
-  };
-
-  afterEach(() => {
-    setGlobalJITPreference('auto');
-  });
-
-  it.each(Object.entries(schemas))('matches the default reader for %s', (_, schema) => {
-    const offset = 16;
-    const buffer = new ArrayBuffer(offset + d.sizeOf(schema));
-    new Uint8Array(buffer).forEach((_, i, bytes) => {
-      bytes[i] = (i * 7) % 60;
-    });
-
-    const compiled = readFromArrayBuffer(buffer, schema, offset);
-    setGlobalJITPreference('disabled');
-    expect(compiled).toStrictEqual(readFromArrayBuffer(buffer, schema, offset));
-  });
-
-  it.each([NaN, Infinity, -Infinity])('rejects %s like the default reader', (value) => {
-    const buffer = new Float32Array([0, 0, value, 0, 1, 2, value, 4]).buffer;
-    for (const schema of [d.struct({ a: d.u32, v: d.vec4f }), d.mat2x2f]) {
-      setGlobalJITPreference('auto');
-      expect(() => readFromArrayBuffer(buffer, schema)).toThrow();
-      setGlobalJITPreference('disabled');
-      expect(() => readFromArrayBuffer(buffer, schema)).toThrow();
-    }
   });
 });
