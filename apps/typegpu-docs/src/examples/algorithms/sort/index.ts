@@ -20,7 +20,7 @@ const maxBufferSize = await navigator.gpu.requestAdapter().then((adapter) => {
 
 const root = await tgpu.init({
   device: {
-    optionalFeatures: ['timestamp-query'],
+    optionalFeatures: ['timestamp-query', 'subgroups'],
     requiredLimits: {
       maxStorageBufferBindingSize: maxBufferSize,
       maxBufferSize: maxBufferSize,

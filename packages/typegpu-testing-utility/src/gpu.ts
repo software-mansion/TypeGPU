@@ -16,6 +16,16 @@ export interface GpuContext {
   adapterSummary: string;
 }
 
+let subgroupDevicePromise: Promise<GPUDevice | undefined> | undefined;
+
+async function initSubgroupDevice(): Promise<GPUDevice | undefined> {
+  // An adapter can create only one device, so the shared one cannot be reused
+  const adapter = await (globalThis as unknown as { __gpu: GPU }).__gpu.requestAdapter();
+  return adapter?.features.has('subgroups')
+    ? await adapter.requestDevice({ requiredFeatures: ['subgroups'] })
+    : undefined;
+}
+
 let gpuPromise: Promise<GpuContext> | undefined;
 
 async function initGpu(): Promise<GpuContext> {
@@ -57,6 +67,16 @@ export const gpuIt = base
   .extend('gpu', async () => await (gpuPromise ??= initGpu()))
   .extend('root', async ({ gpu }, { onCleanup }) => {
     const root = tgpu.initFromDevice({ device: gpu.device });
+    onCleanup(() => root.destroy());
+    return root;
+  })
+  /** A root with the `subgroups` feature, which `root` lacks. Skips the test when unsupported */
+  .extend('subgroupRoot', async ({ skip }, { onCleanup }) => {
+    const device = await (subgroupDevicePromise ??= initSubgroupDevice());
+    if (!device) {
+      return skip('the adapter does not support subgroups');
+    }
+    const root = tgpu.initFromDevice({ device });
     onCleanup(() => root.destroy());
     return root;
   });

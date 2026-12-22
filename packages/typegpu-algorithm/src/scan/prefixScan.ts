@@ -1,5 +1,6 @@
 import {
   d,
+  std,
   type StorageFlag,
   type TgpuBuffer,
   type TgpuComputePipeline,
@@ -10,6 +11,7 @@ import { type DispatchStep, stepRunner } from '../runPass.ts';
 import type { RunOptions } from '../types.ts';
 import { makeApplySumsKernel, makeScanKernel } from './kernels.ts';
 import { BLOCK_SIZE, makeScanSchemas, type ScanElementType, type ScanSchemas } from './schemas.ts';
+import { makeSubgroupSumKernel, maxSubgroupsIn } from './subgroupKernel.ts';
 import type { BinaryOp } from './types.ts';
 
 export type ScanBuffer<TElement extends ScanElementType = ScanElementType> = TgpuBuffer<
@@ -81,10 +83,14 @@ function pipelinesFor(
 
   return getOrCreate(byVariant, `${elementType.type}_${identityElement}_${reduceOnly}`, () => {
     const schemas = makeScanSchemas(elementType);
+    const isSum = operation === std.add && identityElement === 0;
+    const maxSubgroups = isSum ? maxSubgroupsIn(root) : undefined;
     return {
       schemas,
       scan: root.createComputePipeline({
-        compute: makeScanKernel(schemas, operation, identityElement, reduceOnly),
+        compute: maxSubgroups
+          ? makeSubgroupSumKernel(schemas, reduceOnly, maxSubgroups)
+          : makeScanKernel(schemas, operation, identityElement, reduceOnly),
       }),
       applySums: root.createComputePipeline({
         compute: makeApplySumsKernel(schemas, operation),

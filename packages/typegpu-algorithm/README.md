@@ -137,6 +137,13 @@ prefixScan(root, buffer, { operation: std.add, identityElement: 0 }); // in plac
 const total = reduce(root, buffer, { operation: std.max, identityElement: -1e30 }); // caller owns
 ```
 
+Sums (`std.add` with identity 0) use subgroups when the root has the `subgroups`
+feature, which also speeds up radix sort. Request it when available:
+
+```ts
+const root = await tgpu.init({ device: { optionalFeatures: ['subgroups'] } });
+```
+
 ## Composing with your own passes
 
 Every `run()`, on sorters and scan plans alike, accepts an `encoder` or `pass`

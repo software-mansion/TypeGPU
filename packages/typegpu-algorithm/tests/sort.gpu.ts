@@ -79,6 +79,41 @@ describe('reduce on a real device', () => {
   });
 });
 
+describe('subgroup sums on a real device', () => {
+  for (const size of SCAN_SIZES) {
+    gpuIt(`scan and reduce, ${size} elements`, async ({ subgroupRoot: root }) => {
+      const next = lcg(size);
+      const input = Array.from({ length: size }, () => (next() % 2001) - 1000);
+      const buffer = root.createBuffer(d.arrayOf(d.i32, size), input).$usage('storage');
+      const sum = { operation: std.add, identityElement: 0 };
+
+      const total = reduce(root, buffer, sum);
+      expect(await total.read()).toStrictEqual([input.reduce((a, b) => a + b, 0)]);
+
+      prefixScan(root, buffer, sum);
+      expect(await buffer.read()).toStrictEqual(exclusiveScan(input, (a, b) => a + b, 0));
+    });
+  }
+
+  gpuIt('radix sort stays stable', async ({ subgroupRoot: root }) => {
+    const size = 100_000;
+    const next = lcg(17);
+    const input = Array.from({ length: size }, () => next() % 5000);
+    const keys = root.createBuffer(d.arrayOf(d.u32, size), input).$usage('storage');
+    const indices = root
+      .createBuffer(
+        d.arrayOf(d.u32, size),
+        input.map((_, i) => i),
+      )
+      .$usage('storage');
+
+    createRadixSorter(root, keys, { values: indices }).run();
+
+    const order = input.map((key, index) => ({ key, index })).toSorted((a, b) => a.key - b.key);
+    expect(await indices.read()).toStrictEqual(order.map((e) => e.index));
+  });
+});
+
 describe('radix sorter on a real device', () => {
   for (const [name, { schema, make }] of Object.entries(keyTypes) as [
     KeyName,
