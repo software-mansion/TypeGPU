@@ -796,18 +796,46 @@ describe('binaryLogicalOps', () => {
       `);
     });
 
-    it('throws for a runtime lhs, which is never nullish', () => {
+    it('throws for a runtime lhs that is not an argument, which is never nullish', () => {
       const fn = tgpu.fn(
         [d.bool],
         d.bool,
       )((a) => {
-        return a ?? true;
+        const b = !a;
+        return b ?? true;
       });
 
       expect(() => tgpu.resolve([fn])).toThrowErrorMatchingInlineSnapshot(`
         [Error: Resolution of the following tree failed:
         - <root>
-        - fn:fn: 'a ?? true' always evaluates to 'a', because a runtime value is never null or undefined. Use 'a' directly.]
+        - fn:fn: 'b ?? true' always evaluates to 'b', because a runtime value is never null or undefined. Use 'b' directly.]
+      `);
+    });
+
+    it('allows using ?? with optional arguments', () => {
+      const fn = (a?: number) => {
+        'use gpu';
+        const value = a ?? 1;
+      };
+      const main = () => {
+        'use gpu';
+        fn();
+        fn(10);
+      };
+
+      expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+        "fn fn_1() {
+          const value = 1;
+        }
+
+        fn fn_2(a: i32) {
+          let value = a;
+        }
+
+        fn main() {
+          fn_1();
+          fn_2(10i);
+        }"
       `);
     });
   });

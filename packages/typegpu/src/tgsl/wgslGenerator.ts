@@ -697,11 +697,11 @@ export class WgslGenerator implements ShaderGenerator {
       const knownLhs = asComptime(lhsExpr);
       const castToBool = wgsl.isBool(this.ctx.expectedType);
 
-      const reachesRhs = logicalOpReachesRhs(expression, knownLhs);
-
-      // Only a comptime-known lhs can skip the rhs
-      if (knownLhs && !reachesRhs) {
+      if (!logicalOpReachesRhs(expression, lhsExpr, knownLhs)) {
         // The whole expression evaluates to the lhs
+        if (!knownLhs) {
+          return castToBool ? tryConvertSnippet(this.ctx, lhsExpr, bool, false) : lhsExpr;
+        }
         return castToBool
           ? snip(Boolean(knownLhs.value), bool, 'constant', false)
           : coerceToSnippet(knownLhs.value);
@@ -2413,12 +2413,13 @@ function throwIfImmutable(origin: Origin, expr: tinyest.AnyNode, knownAtComptime
 
 /**
  * Whether `lhs <op> rhs` can evaluate `rhs`. When it can't, the whole expression evaluates to `lhs`.
- * Throws if `op` can't be used with a runtime `lhs`, so a runtime `lhs` always reaches `rhs`.
+ * Throws if `op` is pointless for this `lhs`.
  *
  * @param knownLhs The comptime-known `lhs`, or `undefined` if it's only known at runtime.
  */
 function logicalOpReachesRhs(
   expression: tinyest.LogicalExpression,
+  lhsExpr: Snippet,
   knownLhs: Snippet | undefined,
 ): boolean {
   const [_, lhs, op] = expression;
@@ -2428,12 +2429,17 @@ function logicalOpReachesRhs(
     case '||':
       return !knownLhs || !knownLhs.value;
     case '??':
-      if (!knownLhs) {
+      if (knownLhs) {
+        return knownLhs.value === null || knownLhs.value === undefined;
+      }
+      // An optional argument is undefined when omitted, but then it's known at comptime.
+      // Any other runtime value is never null or undefined, so `??` is likely a mistake.
+      if (lhsExpr.origin !== 'argument') {
         throw new WgslTypeError(
           `'${stringifyNode(expression)}' always evaluates to '${stringifyNode(lhs)}', because a runtime value is never null or undefined. Use '${stringifyNode(lhs)}' directly.`,
         );
       }
-      return knownLhs.value === null || knownLhs.value === undefined;
+      return false;
     default:
       return assertExhaustive(op);
   }
