@@ -10,6 +10,10 @@ export function hasSubgroups(root: TgpuRoot): boolean {
 const SLOT_SHIFT = 16;
 const LANES_MASK = (1 << SLOT_SHIFT) - 1;
 
+/** Consecutive elements a lane sums on its own before the subgroup combines them */
+const CHUNK_SIZE = 4;
+const CHUNKS_PER_THREAD = ELEMENTS_PER_THREAD / CHUNK_SIZE;
+
 /** Number of subgroups that claimed a slot in the upper half, their total lanes in the lower */
 const claimed = tgpu.workgroupVar(d.atomic(d.u32));
 
@@ -77,18 +81,27 @@ export function makeSubgroupScanKernel(schemas: ScanSchemas): TgpuComputeFn {
     const claimedBefore = claim(lanes);
     const slot = claimedBefore >>> SLOT_SHIFT;
     const firstIdx =
-      workgroupId * BLOCK_SIZE + (claimedBefore & LANES_MASK) * ELEMENTS_PER_THREAD + lane;
+      workgroupId * BLOCK_SIZE +
+      (claimedBefore & LANES_MASK) * ELEMENTS_PER_THREAD +
+      lane * CHUNK_SIZE;
 
     const partialSums = d.arrayOf(elementType, ELEMENTS_PER_THREAD)();
     let sum = elementType(0);
-    for (const k of tgpu.unroll(std.range(ELEMENTS_PER_THREAD))) {
-      const idx = firstIdx + k * lanes;
-      let value = elementType(0);
-      if (idx < length) {
-        value = scanLayout.$.input[idx] as number;
+    for (const c of tgpu.unroll(std.range(CHUNKS_PER_THREAD))) {
+      let chunkSum = elementType(0);
+      for (const i of tgpu.unroll(std.range(CHUNK_SIZE))) {
+        const idx = firstIdx + c * lanes * CHUNK_SIZE + i;
+        partialSums[c * CHUNK_SIZE + i] = chunkSum;
+        if (idx < length) {
+          chunkSum += scanLayout.$.input[idx] as number;
+        }
       }
-      partialSums[k] = sum + std.subgroupExclusiveAdd(value);
-      sum += std.subgroupAdd(value);
+
+      const chunkOffset = sum + std.subgroupExclusiveAdd(chunkSum);
+      for (const i of tgpu.unroll(std.range(CHUNK_SIZE))) {
+        partialSums[c * CHUNK_SIZE + i] = (partialSums[c * CHUNK_SIZE + i] as number) + chunkOffset;
+      }
+      sum += std.subgroupAdd(chunkSum);
     }
     if (lane === 0) {
       workgroupMemory.$[slot] = sum;
@@ -104,10 +117,12 @@ export function makeSubgroupScanKernel(schemas: ScanSchemas): TgpuComputeFn {
       before += scanLayout.$.sums[workgroupId] as number;
     }
 
-    for (const k of tgpu.unroll(std.range(ELEMENTS_PER_THREAD))) {
-      const idx = firstIdx + k * lanes;
-      if (idx < length) {
-        scanLayout.$.input[idx] = before + (partialSums[k] as number);
+    for (const c of tgpu.unroll(std.range(CHUNKS_PER_THREAD))) {
+      for (const i of tgpu.unroll(std.range(CHUNK_SIZE))) {
+        const idx = firstIdx + c * lanes * CHUNK_SIZE + i;
+        if (idx < length) {
+          scanLayout.$.input[idx] = before + (partialSums[c * CHUNK_SIZE + i] as number);
+        }
       }
     }
   });

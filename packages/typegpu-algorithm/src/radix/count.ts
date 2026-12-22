@@ -31,8 +31,15 @@ export function makeCountKernel(schemas: RadixSchemas, elementCount: number, num
         const loadIdx = needsBoundsCheck ? std.min(globalIdx, lastIndex) : globalIdx;
         const digit = digitFn(ioLayout.$.src[loadIdx] as number, shift);
 
-        if (needsBoundsCheck ? globalIdx < elementCount : true) {
-          std.atomicAdd(wgHist.$[digit] as d.atomicU32, 1);
+        let count = std.select(d.u32(0), 1, needsBoundsCheck ? globalIdx < elementCount : true);
+        if (std.extensionEnabled('subgroups')) {
+          // Equal digits, common in high key bytes, become one atomic instead of a contended one per lane
+          const allEqual = std.subgroupAll(digit === std.subgroupBroadcastFirst(digit));
+          const merged = std.select(d.u32(0), std.subgroupAdd(count), std.subgroupElect());
+          count = std.select(count, merged, allEqual);
+        }
+        if (count > 0) {
+          std.atomicAdd(wgHist.$[digit] as d.atomicU32, count);
         }
       }
       std.workgroupBarrier();
