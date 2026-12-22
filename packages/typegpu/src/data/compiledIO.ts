@@ -342,7 +342,8 @@ export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undef
   try {
     const fullBody = buildWriter(schema, 'offset', 'value', 0, false);
     const partialBody = buildWriter(schema, 'offset', 'value', 0, true);
-    const body = `if (offset > 0 || endOffset < output.byteLength) {\n${partialBody}} else {\n${fullBody}}\n`;
+    // Bounded by the schema, not the output, since the output can hold only the written range
+    const body = `if (offset > 0 || endOffset < ${sizeOf(schema)}) {\n${partialBody}} else {\n${fullBody}}\n`;
 
     // oxlint-disable-next-line typescript-eslint/no-implied-eval
     const fn = new Function(
