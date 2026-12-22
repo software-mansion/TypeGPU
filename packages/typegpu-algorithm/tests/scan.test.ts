@@ -21,11 +21,11 @@ describe('prefix scan', () => {
   });
 
   it('types the workgroup memory and layouts after the element type', () => {
-    const { workgroupMemory, tile, scanLayout } = makeScanSchemas(d.i32);
-    expect(tgpu.resolve([workgroupMemory, tile, scanLayout])).toMatchInlineSnapshot(`
-      "var<workgroup> workgroupMemory: array<i32, 256>;
+    const { threadSums, groupSums, scanLayout } = makeScanSchemas(d.i32);
+    expect(tgpu.resolve([threadSums, groupSums, scanLayout])).toMatchInlineSnapshot(`
+      "var<workgroup> threadSums: array<i32, 256>;
 
-      var<workgroup> tile: array<i32, 2112>;
+      var<workgroup> groupSums: array<i32, 16>;
 
       @group(0) @binding(0) var<storage, read_write> input: array<i32>;
 

@@ -30,46 +30,9 @@ function claim(lanes: number): number {
   return std.subgroupBroadcastFirst(previous);
 }
 
-/** Sum-only counterpart of `makeReduceKernel` */
-export function makeSubgroupReduceKernel(schemas: ScanSchemas): TgpuComputeFn {
-  const { elementType, scanLayout, workgroupMemory } = schemas;
-
-  return tgpu.computeFn({
-    workgroupSize: [WORKGROUP_SIZE],
-    in: { ...dispatchIn, lane: d.builtin.subgroupInvocationId },
-  })(({ lid, wid, numWorkgroups, lane }) => {
-    const lanes = std.subgroupAdd(d.u32(1));
-    const workgroupId = flatWorkgroupIndex(wid, numWorkgroups);
-    const length = scanLayout.$.input.length;
-
-    let sum = elementType(0);
-    for (const k of tgpu.unroll(std.range(ELEMENTS_PER_THREAD))) {
-      const idx = workgroupId * BLOCK_SIZE + k * WORKGROUP_SIZE + lid.x;
-      if (idx < length) {
-        sum += scanLayout.$.input[idx] as number;
-      }
-    }
-    sum = std.subgroupAdd(sum);
-    if (std.subgroupElect()) {
-      workgroupMemory.$[std.atomicAdd(claimed.$, 1)] = sum;
-    }
-    std.workgroupBarrier();
-
-    const count = std.atomicLoad(claimed.$);
-    let total = elementType(0);
-    for (let s = lane; s < count; s += lanes) {
-      total += workgroupMemory.$[s] as number;
-    }
-    total = std.subgroupAdd(total);
-    if (lid.x === 0 && workgroupId < scanLayout.$.sums.length) {
-      scanLayout.$.sums[workgroupId] = total;
-    }
-  });
-}
-
 /** Sum-only counterpart of `makeScanKernel`. Each subgroup scans one contiguous run of the block */
 export function makeSubgroupScanKernel(schemas: ScanSchemas): TgpuComputeFn {
-  const { elementType, scanLayout, workgroupMemory } = schemas;
+  const { elementType, scanLayout, threadSums: subgroupSums } = schemas;
 
   return tgpu.computeFn({
     workgroupSize: [WORKGROUP_SIZE],
@@ -104,13 +67,13 @@ export function makeSubgroupScanKernel(schemas: ScanSchemas): TgpuComputeFn {
       sum += std.subgroupAdd(chunkSum);
     }
     if (lane === 0) {
-      workgroupMemory.$[slot] = sum;
+      subgroupSums.$[slot] = sum;
     }
     std.workgroupBarrier();
 
     let before = elementType(0);
     for (let s = lane; s < slot; s += lanes) {
-      before += workgroupMemory.$[s] as number;
+      before += subgroupSums.$[s] as number;
     }
     before = std.subgroupAdd(before);
     if (workgroupId < scanLayout.$.sums.length) {

@@ -63,6 +63,28 @@ describe('prefixScan on a real device', () => {
   });
 });
 
+describe('order-sensitive operations on a real device', () => {
+  // Associative but not commutative: the last non-zero value wins
+  const lastNonZero = (a: number, b: number) => {
+    'use gpu';
+    return std.select(b, a, b === 0);
+  };
+
+  gpuIt('scan and reduce combine elements in order', async ({ root }) => {
+    const size = 5000;
+    const next = lcg(29);
+    const input = Array.from({ length: size }, (_, i) => ((next() >>> 16) % 40 === 0 ? i + 1 : 0));
+    const buffer = root.createBuffer(d.arrayOf(d.u32, size), input).$usage('storage');
+    const binaryOp = { operation: lastNonZero, identityElement: 0 };
+
+    const result = reduce(root, buffer, binaryOp);
+    expect(await result.read()).toStrictEqual([input.findLast((v) => v !== 0)]);
+
+    prefixScan(root, buffer, binaryOp);
+    expect(await buffer.read()).toStrictEqual(exclusiveScan(input, (a, b) => b || a, 0));
+  });
+});
+
 describe('reduce on a real device', () => {
   gpuIt('u32 sum over several blocks', async ({ root }) => {
     const size = 70_000;

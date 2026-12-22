@@ -9,13 +9,9 @@ import {
 import { decomposeWorkgroups } from '../dispatch.ts';
 import { type DispatchStep, stepRunner } from '../runPass.ts';
 import type { RunOptions } from '../types.ts';
-import { makeScanKernel } from './kernels.ts';
+import { makeReduceKernel, makeScanKernel } from './kernels.ts';
 import { BLOCK_SIZE, makeScanSchemas, type ScanElementType, type ScanSchemas } from './schemas.ts';
-import {
-  hasSubgroups,
-  makeSubgroupReduceKernel,
-  makeSubgroupScanKernel,
-} from './subgroupKernel.ts';
+import { hasSubgroups, makeSubgroupScanKernel } from './subgroupKernel.ts';
 import type { BinaryOp } from './types.ts';
 
 export type ScanBuffer<TElement extends ScanElementType = ScanElementType> = TgpuBuffer<
@@ -87,15 +83,14 @@ function pipelinesFor(
   return getOrCreate(byVariant, `${elementType.type}_${identityElement}`, () => {
     const schemas = makeScanSchemas(elementType);
     const subgroups = operation === std.add && identityElement === 0 && hasSubgroups(root);
-    const reduce = subgroups
-      ? makeSubgroupReduceKernel(schemas)
-      : makeScanKernel(schemas, operation, identityElement, true);
     const scan = subgroups
       ? makeSubgroupScanKernel(schemas)
-      : makeScanKernel(schemas, operation, identityElement, false);
+      : makeScanKernel(schemas, operation, identityElement);
     return {
       schemas,
-      reduce: root.createComputePipeline({ compute: reduce }),
+      reduce: root.createComputePipeline({
+        compute: makeReduceKernel(schemas, operation, identityElement),
+      }),
       scan: root.createComputePipeline({ compute: scan }),
     };
   });

@@ -137,8 +137,8 @@ prefixScan(root, buffer, { operation: std.add, identityElement: 0 }); // in plac
 const total = reduce(root, buffer, { operation: std.max, identityElement: -1e30 }); // caller owns
 ```
 
-Sums (`std.add` with identity 0) use subgroups when the root has the `subgroups`
-feature, which also speeds up radix sort. Request it when available:
+Prefix sums (`std.add` with identity 0) and radix sort use subgroups when the root has
+the `subgroups` feature. Request it when available:
 
 ```ts
 const root = await tgpu.init({ device: { optionalFeatures: ['subgroups'] } });
