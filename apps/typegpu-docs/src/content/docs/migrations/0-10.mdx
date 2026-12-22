@@ -7,7 +7,7 @@ TypeGPU 0.10 stabilizes pipelines, entry functions and accessors, and introduces
 
 Update `typegpu`, `unplugin-typegpu` and all `@typegpu/*` packages to `^0.10.0` together. If you're upgrading across more than one version, read [Upgrading TypeGPU](/TypeGPU/migrations/) first.
 
-## Pin `tinyest` while on 0.10
+## Pin `tinyest`
 
 A new installation of `unplugin-typegpu` 0.10 gets a version of `tinyest` that it is not compatible with, and fails with the following error:
 
@@ -25,7 +25,7 @@ Pin `tinyest` to `0.3.1` in `package.json`. The field is `overrides` for npm and
 }
 ```
 
-Remove the pin when moving on to 0.11.
+Versions of `unplugin-typegpu` from 0.11.0 to 0.11.4 have the same problem. Remove the pin once you're on `unplugin-typegpu` 0.11.5 or newer.
 
 ## Rename `derived` to `lazy`
 
@@ -126,7 +126,9 @@ Textures and samplers are **not** a part of this change. `root['~unstable'].crea
 
 ## Replace `.value` with `.$`, and `layout.bound` with `layout.$`
 
-`.value` and `layout.bound` are deprecated, and removed in 0.12. Replace `.value` with `.$` on buffer usages, constants, variables, slots, accessors and bind group layouts.
+`.value` and `layout.bound` are deprecated, and removed in 0.12. Replace `.value` with `.$` on buffer usages, constants, variables, slots, accessors, lazy values and bind group layouts.
+
+Do the same for texture views, samplers and raw code snippets. Their `.value` is not marked as deprecated in 0.10, but is also removed in 0.12.
 
 ```diff lang=ts
 const main = tgpu.fn([], d.f32)(() => {
