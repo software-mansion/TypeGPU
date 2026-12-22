@@ -1,6 +1,5 @@
 import {
   d,
-  std,
   type StorageFlag,
   type TgpuBuffer,
   type TgpuComputePipeline,
@@ -11,7 +10,6 @@ import { type DispatchStep, stepRunner } from '../runPass.ts';
 import type { RunOptions } from '../types.ts';
 import { makeReduceKernel, makeScanKernel } from './kernels.ts';
 import { BLOCK_SIZE, makeScanSchemas, type ScanElementType, type ScanSchemas } from './schemas.ts';
-import { hasSubgroups, makeSubgroupScanKernel } from './subgroupKernel.ts';
 import type { BinaryOp } from './types.ts';
 
 export type ScanBuffer<TElement extends ScanElementType = ScanElementType> = TgpuBuffer<
@@ -82,16 +80,14 @@ function pipelinesFor(
 
   return getOrCreate(byVariant, `${elementType.type}_${identityElement}`, () => {
     const schemas = makeScanSchemas(elementType);
-    const subgroups = operation === std.add && identityElement === 0 && hasSubgroups(root);
-    const scan = subgroups
-      ? makeSubgroupScanKernel(schemas)
-      : makeScanKernel(schemas, operation, identityElement);
     return {
       schemas,
       reduce: root.createComputePipeline({
         compute: makeReduceKernel(schemas, operation, identityElement),
       }),
-      scan: root.createComputePipeline({ compute: scan }),
+      scan: root.createComputePipeline({
+        compute: makeScanKernel(schemas, operation, identityElement),
+      }),
     };
   });
 }
@@ -119,33 +115,36 @@ function prepare(root: TgpuRoot, buffer: ScanBuffer, options: PrefixScanOptions)
     });
   }
 
-  // Each level holds the block sums of the one before
+  // Every level holds the block sums of the previous one
   const levels = [buffer];
   let top = buffer;
-  const isDone = () =>
-    reduceOnly ? top !== buffer && top.dataType.elementCount === 1 : blockCount(top) === 1;
-  while (!isDone()) {
+  function reduceTop() {
     const sums = root.createBuffer(d.arrayOf(elementType, blockCount(top))).$usage('storage');
-    addStep(reduce, top, sums);
     scratch.push(sums);
+    addStep(reduce, top, sums);
     levels.push(sums);
     top = sums;
   }
 
-  if (!reduceOnly) {
-    let carry: ScanBuffer = root
+  while (blockCount(top) > 1) {
+    reduceTop();
+  }
+
+  if (reduceOnly) {
+    reduceTop();
+  } else {
+    let sums: ScanBuffer = root
       .createBuffer(d.arrayOf(elementType, 1), [options.identityElement])
       .$usage('storage');
-    scratch.push(carry);
+    scratch.push(sums);
     for (const level of levels.toReversed()) {
-      addStep(scan, level, carry);
-      carry = level;
+      addStep(scan, level, sums);
+      sums = level;
     }
   }
-  const resultBuffer = reduceOnly ? top : buffer;
 
   const plan: PrefixScanPlan = {
-    resultBuffer,
+    resultBuffer: reduceOnly ? top : buffer,
     ...stepRunner(root.device, steps),
 
     destroy(): void {

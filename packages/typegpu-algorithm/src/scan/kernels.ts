@@ -21,6 +21,7 @@ function makeLoad({ elementType, scanLayout }: ScanSchemas, identity: number) {
   };
 }
 
+/** Writes the aggregate of every block to `sums` */
 export function makeReduceKernel(
   schemas: ScanSchemas,
   op: BinaryOp['operation'],
@@ -31,82 +32,133 @@ export function makeReduceKernel(
 
   return tgpu.computeFn({ workgroupSize: [WORKGROUP_SIZE], in: dispatchIn })(
     ({ lid, wid, numWorkgroups }) => {
-      const workgroupId = flatWorkgroupIndex(wid, numWorkgroups);
-      const localIdx = lid.x;
-      const tileBase = workgroupId * BLOCK_SIZE;
-
-      let sum = elementType(identity);
-      for (const i of tgpu.unroll(std.range(ELEMENTS_PER_THREAD))) {
-        sum = op(sum, load(tileBase + localIdx * ELEMENTS_PER_THREAD + i));
+      const blockIdx = flatWorkgroupIndex(wid, numWorkgroups);
+      if (blockIdx >= scanLayout.$.sums.length) {
+        return;
       }
-      threadSums.$[localIdx] = sum;
+
+      const threadIdx = lid.x;
+      const firstIdx = blockIdx * BLOCK_SIZE + threadIdx * ELEMENTS_PER_THREAD;
+      let threadSum = elementType(identity);
+      for (const i of tgpu.unroll(std.range(ELEMENTS_PER_THREAD))) {
+        threadSum = op(threadSum, load(firstIdx + i));
+      }
+      threadSums.$[threadIdx] = threadSum;
       std.workgroupBarrier();
 
-      if (localIdx < GROUP_COUNT) {
+      if (threadIdx < GROUP_COUNT) {
         let groupSum = elementType(identity);
         for (const i of tgpu.unroll(std.range(GROUP_SIZE))) {
-          groupSum = op(groupSum, threadSums.$[localIdx * GROUP_SIZE + i] as number);
+          groupSum = op(groupSum, threadSums.$[threadIdx * GROUP_SIZE + i] as number);
         }
-        groupSums.$[localIdx] = groupSum;
+        groupSums.$[threadIdx] = groupSum;
       }
       std.workgroupBarrier();
 
-      if (localIdx === 0 && workgroupId < scanLayout.$.sums.length) {
-        let total = elementType(identity);
-        for (const g of tgpu.unroll(std.range(GROUP_COUNT))) {
-          total = op(total, groupSums.$[g] as number);
+      if (threadIdx === 0) {
+        let blockSum = elementType(identity);
+        for (const i of tgpu.unroll(std.range(GROUP_COUNT))) {
+          blockSum = op(blockSum, groupSums.$[i] as number);
         }
-        scanLayout.$.sums[workgroupId] = total;
+        scanLayout.$.sums[blockIdx] = blockSum;
       }
     },
   );
 }
 
-/** Exclusive scan of every block, starting from the block's entry in `sums` */
+const claimedThreads = tgpu.workgroupVar(d.atomic(d.u32));
+
+/**
+ * Numbers the threads so that every subgroup covers a contiguous range. WGSL ties subgroup
+ * lanes neither to local invocation ids nor to full subgroups, so the ranges are claimed
+ */
+function claimThreadIdx(lane: number): number {
+  'use gpu';
+  const laneCount = std.subgroupAdd(d.u32(1));
+  let firstThread = d.u32(0);
+  if (std.subgroupElect()) {
+    firstThread = std.atomicAdd(claimedThreads.$, laneCount);
+  }
+  return std.subgroupBroadcastFirst(firstThread) + lane;
+}
+
+/** Exclusive scan of every block, seeded with the block's entry in `sums` */
 export function makeScanKernel(schemas: ScanSchemas, op: BinaryOp['operation'], identity: number) {
   const { elementType, scanLayout, threadSums, groupSums } = schemas;
   const load = makeLoad(schemas, identity);
+  const isSum = op === std.add && identity === 0;
 
-  return tgpu.computeFn({ workgroupSize: [WORKGROUP_SIZE], in: dispatchIn })(
-    ({ lid, wid, numWorkgroups }) => {
-      const workgroupId = flatWorkgroupIndex(wid, numWorkgroups);
-      const localIdx = lid.x;
-      const tileBase = workgroupId * BLOCK_SIZE;
+  /** Aggregate of the threads before this one, folded in groups of threads */
+  function foldBefore(threadIdx: number, threadSum: number): number {
+    'use gpu';
+    threadSums.$[threadIdx] = threadSum;
+    std.workgroupBarrier();
 
-      const partialSums = d.arrayOf(elementType, ELEMENTS_PER_THREAD)();
-      let sum = elementType(identity);
-      for (const i of tgpu.unroll(std.range(ELEMENTS_PER_THREAD))) {
-        partialSums[i] = sum;
-        sum = op(sum, load(tileBase + localIdx * ELEMENTS_PER_THREAD + i));
-      }
-      threadSums.$[localIdx] = sum;
-      std.workgroupBarrier();
+    const group = std.intdiv(threadIdx, GROUP_SIZE);
+    let inGroup = elementType(identity);
+    for (let i = group * GROUP_SIZE; i < threadIdx; i++) {
+      inGroup = op(inGroup, threadSums.$[i] as number);
+    }
+    if (threadIdx % GROUP_SIZE === GROUP_SIZE - 1) {
+      groupSums.$[group] = op(inGroup, threadSum);
+    }
+    std.workgroupBarrier();
 
-      const group = d.u32(localIdx / GROUP_SIZE);
-      let beforeInGroup = elementType(identity);
-      for (let i = group * GROUP_SIZE; i < localIdx; i++) {
-        beforeInGroup = op(beforeInGroup, threadSums.$[i] as number);
-      }
-      if (localIdx % GROUP_SIZE === GROUP_SIZE - 1) {
-        groupSums.$[group] = op(beforeInGroup, sum);
-      }
-      std.workgroupBarrier();
+    let before = elementType(identity);
+    for (let i = d.u32(0); i < group; i++) {
+      before = op(before, groupSums.$[i] as number);
+    }
+    return op(before, inGroup);
+  }
 
-      let before = elementType(identity);
-      if (workgroupId < scanLayout.$.sums.length) {
-        before = scanLayout.$.sums[workgroupId] as number;
-      }
-      for (let g = d.u32(0); g < group; g++) {
-        before = op(before, groupSums.$[g] as number);
-      }
-      before = op(before, beforeInGroup);
+  /** Subgroup counterpart of `foldBefore` for sums */
+  function sumBefore(threadIdx: number, threadSum: number, lane: number): number {
+    'use gpu';
+    const inSubgroup = std.subgroupExclusiveAdd(threadSum);
+    const subgroupSum = std.subgroupAdd(threadSum);
+    const laneCount = std.subgroupAdd(d.u32(1));
+    // Only the first thread of a subgroup holds a sum, the other entries stay zero
+    if (lane === 0) {
+      threadSums.$[threadIdx] = subgroupSum;
+    }
+    std.workgroupBarrier();
 
-      for (const i of tgpu.unroll(std.range(ELEMENTS_PER_THREAD))) {
-        const idx = tileBase + localIdx * ELEMENTS_PER_THREAD + i;
-        if (idx < scanLayout.$.input.length) {
-          scanLayout.$.input[idx] = op(before, partialSums[i] as number);
-        }
+    const firstThread = threadIdx - lane;
+    let before = elementType(0);
+    for (let i = lane; i < firstThread; i += laneCount) {
+      before += threadSums.$[i] as number;
+    }
+    return std.subgroupAdd(before) + inSubgroup;
+  }
+
+  return tgpu.computeFn({
+    workgroupSize: [WORKGROUP_SIZE],
+    in: { ...dispatchIn, lane: d.builtin.subgroupInvocationId },
+  })(({ lid, wid, numWorkgroups, lane }) => {
+    const blockIdx = flatWorkgroupIndex(wid, numWorkgroups);
+    if (blockIdx >= scanLayout.$.sums.length) {
+      return;
+    }
+
+    const threadIdx = isSum && std.extensionEnabled('subgroups') ? claimThreadIdx(lane) : lid.x;
+    const firstIdx = blockIdx * BLOCK_SIZE + threadIdx * ELEMENTS_PER_THREAD;
+    const partialSums = d.arrayOf(elementType, ELEMENTS_PER_THREAD)();
+    let threadSum = elementType(identity);
+    for (const i of tgpu.unroll(std.range(ELEMENTS_PER_THREAD))) {
+      partialSums[i] = threadSum;
+      threadSum = op(threadSum, load(firstIdx + i));
+    }
+
+    const beforeThread =
+      isSum && std.extensionEnabled('subgroups')
+        ? sumBefore(threadIdx, threadSum, lane)
+        : foldBefore(threadIdx, threadSum);
+    const before = op(scanLayout.$.sums[blockIdx] as number, beforeThread);
+
+    for (const i of tgpu.unroll(std.range(ELEMENTS_PER_THREAD))) {
+      if (firstIdx + i < scanLayout.$.input.length) {
+        scanLayout.$.input[firstIdx + i] = op(before, partialSums[i] as number);
       }
-    },
-  );
+    }
+  });
 }

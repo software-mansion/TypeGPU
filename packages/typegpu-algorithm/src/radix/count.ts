@@ -33,7 +33,7 @@ export function makeCountKernel(schemas: RadixSchemas, elementCount: number, num
 
         let count = std.select(d.u32(0), 1, needsBoundsCheck ? globalIdx < elementCount : true);
         if (std.extensionEnabled('subgroups')) {
-          // Equal digits, common in high key bytes, become one atomic instead of a contended one per lane
+          // Digits of high key bytes are often all equal, one atomic then replaces contended ones
           const allEqual = std.subgroupAll(digit === std.subgroupBroadcastFirst(digit));
           const merged = std.select(d.u32(0), std.subgroupAdd(count), std.subgroupElect());
           count = std.select(count, merged, allEqual);

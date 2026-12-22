@@ -16,21 +16,14 @@ export interface GpuContext {
   adapterSummary: string;
 }
 
-let subgroupDevicePromise: Promise<GPUDevice | undefined> | undefined;
-
-async function initSubgroupDevice(): Promise<GPUDevice | undefined> {
-  // An adapter can create only one device, so the shared one cannot be reused
-  const adapter = await (globalThis as unknown as { __gpu: GPU }).__gpu.requestAdapter();
-  return adapter?.features.has('subgroups')
-    ? await adapter.requestDevice({ requiredFeatures: ['subgroups'] })
-    : undefined;
+function requestAdapter(): Promise<GPUAdapter | null> {
+  return (globalThis as unknown as { __gpu: GPU }).__gpu.requestAdapter();
 }
 
 let gpuPromise: Promise<GpuContext> | undefined;
 
 async function initGpu(): Promise<GpuContext> {
-  const gpu = (globalThis as unknown as { __gpu: GPU }).__gpu;
-  const adapter = await gpu.requestAdapter();
+  const adapter = await requestAdapter();
   if (!adapter) {
     throw new Error('navigator.gpu.requestAdapter() returned null: no WebGPU backend available');
   }
@@ -57,6 +50,16 @@ async function initGpu(): Promise<GpuContext> {
 
   console.info(`[gpu] adapter: ${adapterSummary}; shader-f16: ${hasF16}`);
   return { adapter, device, hasF16, adapterSummary };
+}
+
+let subgroupDevicePromise: Promise<GPUDevice | undefined> | undefined;
+
+async function initSubgroupDevice(): Promise<GPUDevice | undefined> {
+  // An adapter can create only one device, so the shared one cannot be reused
+  const adapter = await requestAdapter();
+  return adapter?.features.has('subgroups')
+    ? await adapter.requestDevice({ requiredFeatures: ['subgroups'] })
+    : undefined;
 }
 
 /**
