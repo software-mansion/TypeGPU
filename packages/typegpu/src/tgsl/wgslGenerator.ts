@@ -695,25 +695,21 @@ export class WgslGenerator implements ShaderGenerator {
 
       // Short Circuit Evaluation
       const knownLhs = asComptime(lhsExpr);
-      if (knownLhs) {
-        const castToBool = wgsl.isBool(this.ctx.expectedType);
-        const evalRhs =
-          op === '&&'
-            ? knownLhs.value
-            : op === '||'
-              ? !knownLhs.value
-              : knownLhs.value === null || knownLhs.value === undefined;
+      const castToBool = wgsl.isBool(this.ctx.expectedType);
 
-        if (!evalRhs) {
-          if (!castToBool) {
-            return coerceToSnippet(knownLhs.value);
-          }
-          // `??` keeps a non-nullish lhs as it is, falsy or not, so its truthiness decides
-          const result = op === '??' ? Boolean(knownLhs.value) : op === '||';
-          return snip(result, bool, 'constant', false);
+      if (!logicalOpReachesRhs(expression, lhsExpr, knownLhs)) {
+        // The whole expression evaluates to the lhs
+        if (!knownLhs) {
+          return castToBool ? tryConvertSnippet(this.ctx, lhsExpr, bool, false) : lhsExpr;
         }
+        return castToBool
+          ? snip(Boolean(knownLhs.value), bool, 'constant', false)
+          : coerceToSnippet(knownLhs.value);
+      }
 
-        const rhsExpr = this._expression(rhs);
+      const rhsExpr = this._expression(rhs);
+
+      if (knownLhs) {
         const knownRhs = asComptime(rhsExpr);
 
         if (knownRhs) {
@@ -730,13 +726,6 @@ export class WgslGenerator implements ShaderGenerator {
         // we can skip lhs
         return castToBool ? tryConvertSnippet(this.ctx, rhsExpr, bool, false) : rhsExpr;
       }
-
-      // A runtime value is never null or undefined, so `??` never reaches its rhs
-      if (op === '??') {
-        return lhsExpr;
-      }
-
-      const rhsExpr = this._expression(rhs);
 
       // they are not known at comptime
       if (lhsExpr.dataType === UnknownData) {
@@ -2420,6 +2409,40 @@ function throwIfImmutable(origin: Origin, expr: tinyest.AnyNode, knownAtComptime
     : (immutabilityReasons[origin] ?? 'the left side is not a reference to an existing value');
 
   throw new WgslTypeError(`'${stringifyNode(expr)}' is invalid, because ${reason}.`);
+}
+
+/**
+ * Whether `lhs <op> rhs` can evaluate `rhs`. When it can't, the whole expression evaluates to `lhs`.
+ * Throws if `op` is pointless for this `lhs`.
+ *
+ * @param knownLhs The comptime-known `lhs`, or `undefined` if it's only known at runtime.
+ */
+function logicalOpReachesRhs(
+  expression: tinyest.LogicalExpression,
+  lhsExpr: Snippet,
+  knownLhs: Snippet | undefined,
+): boolean {
+  const [_, lhs, op] = expression;
+  switch (op) {
+    case '&&':
+      return !knownLhs || !!knownLhs.value;
+    case '||':
+      return !knownLhs || !knownLhs.value;
+    case '??':
+      if (knownLhs) {
+        return knownLhs.value === null || knownLhs.value === undefined;
+      }
+      // An optional argument is undefined when omitted, but then it's known at comptime.
+      // Any other runtime value is never null or undefined, so `??` is likely a mistake.
+      if (lhsExpr.origin !== 'argument') {
+        throw new WgslTypeError(
+          `'${stringifyNode(expression)}' always evaluates to '${stringifyNode(lhs)}', because a runtime value is never null or undefined. Use '${stringifyNode(lhs)}' directly.`,
+        );
+      }
+      return false;
+    default:
+      return assertExhaustive(op);
+  }
 }
 
 function assertExhaustive(value: never): never {
