@@ -285,12 +285,24 @@ const sidebar = stripFalsy([
     label: 'Migrations',
     items: stripFalsy([
       {
+        label: 'Upgrading TypeGPU',
+        slug: 'migrations',
+      },
+      {
         label: 'Migrating to 0.12',
         slug: 'migrations/0-12',
       },
       {
         label: 'Migrating to 0.11',
         slug: 'migrations/0-11',
+      },
+      {
+        label: 'Migrating to 0.10',
+        slug: 'migrations/0-10',
+      },
+      {
+        label: 'Migrating to 0.9',
+        slug: 'migrations/0-9',
       },
     ]),
   },
@@ -300,6 +312,7 @@ const agentPreamble = `TypeGPU ${version} is a TypeScript toolkit for WebGPU. It
 
 - In a project with TypeGPU installed, read node_modules/typegpu/skills/typegpu/SKILL.md first. It matches the installed version, and the .d.ts files in node_modules/typegpu are the exact API.
 - The pages below are Markdown. The HTML version of each is at the same URL without .md.
+- To upgrade TypeGPU, read https://docs.swmansion.com/TypeGPU/migrations.md before changing the version. Go one minor version at a time and apply the guide of each one. Passing types are not enough: some changes only affect the generated shader.
 
 In 'use gpu' functions:
 
