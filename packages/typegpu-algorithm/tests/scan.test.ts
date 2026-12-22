@@ -2,6 +2,7 @@ import { tgpu, d, std } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 import { describe, expect, vi } from 'vitest';
 import { createPrefixScan, prefixScan, reduce } from '../src/index.ts';
+import { makeScanKernel } from '../src/scan/kernels.ts';
 import { makeScanSchemas } from '../src/scan/schemas.ts';
 
 const add = { operation: std.add, identityElement: 0 };
@@ -31,6 +32,16 @@ describe('prefix scan', () => {
 
       @group(0) @binding(1) var<storage, read_write> sums: array<i32>;"
     `);
+  });
+
+  it('uses subgroups for sums unless opted out', () => {
+    const resolveScan = (subgroups: boolean) =>
+      tgpu.resolve([makeScanKernel(makeScanSchemas(d.u32), std.add, 0, subgroups)], {
+        enableExtensions: ['subgroups'],
+      });
+
+    expect(resolveScan(true)).toContain('subgroupAdd');
+    expect(resolveScan(false)).not.toMatch(/subgroup[A-Z_]/);
   });
 
   it('shares pipelines between plans with the same operation', ({ root, device }) => {

@@ -10,7 +10,12 @@ import {
   wgHist,
 } from './schemas.ts';
 
-export function makeCountKernel(schemas: RadixSchemas, elementCount: number, numTiles: number) {
+export function makeCountKernel(
+  schemas: RadixSchemas,
+  elementCount: number,
+  numTiles: number,
+  subgroups: boolean,
+) {
   const { ioLayout, digitFn } = schemas;
   const needsBoundsCheck = elementCount % TILE_SIZE !== 0;
   const lastIndex = elementCount - 1;
@@ -32,7 +37,7 @@ export function makeCountKernel(schemas: RadixSchemas, elementCount: number, num
         const digit = digitFn(ioLayout.$.src[loadIdx] as number, shift);
 
         let count = std.select(d.u32(0), 1, needsBoundsCheck ? globalIdx < elementCount : true);
-        if (std.extensionEnabled('subgroups')) {
+        if (subgroups && std.extensionEnabled('subgroups')) {
           // Digits of high key bytes are often all equal, one atomic then replaces contended ones
           const allEqual = std.subgroupAll(digit === std.subgroupBroadcastFirst(digit));
           const merged = std.select(d.u32(0), std.subgroupAdd(count), std.subgroupElect());

@@ -126,9 +126,9 @@ total.run();
 total.resultBuffer; // single-element buffer owned by the plan
 ```
 
-Pipelines are shared between plans with the same operation, identity element
-and element type. For one-off work the free functions create a plan, run it and
-release the scratch buffers:
+Pipelines are shared between plans with the same operation, identity element,
+element type and `subgroups` setting. For one-off work the free functions create
+a plan, run it and release the scratch buffers:
 
 ```ts
 import { prefixScan, reduce } from '@typegpu/algorithm';
@@ -143,6 +143,8 @@ the `subgroups` feature. Request it when available:
 ```ts
 const root = await tgpu.init({ device: { optionalFeatures: ['subgroups'] } });
 ```
+
+Pass `subgroups: false` to a prefix scan or a radix sorter to opt out.
 
 The order in which `f32` values are added depends on the device, so rounding can differ
 between devices and between the two paths.

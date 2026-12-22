@@ -65,6 +65,7 @@ export function createRadixSorter<
   const outValues = options?.out ? options.out.values : valueBuffer;
   const keyType = keyBuffer.dataType.elementType;
   const size = keyBuffer.dataType.elementCount;
+  const subgroups = options?.subgroups ?? true;
   const { keyBits, sortKey } = normalizeKey(keyType, options ?? {});
 
   if (size === 0) {
@@ -106,11 +107,15 @@ export function createRadixSorter<
     owned.push(tempValues);
   }
 
-  const scanPlan = createPrefixScan(root, histBuffer, { operation: std.add, identityElement: 0 });
+  const scanPlan = createPrefixScan(root, histBuffer, {
+    operation: std.add,
+    identityElement: 0,
+    subgroups,
+  });
 
   const histBg = root.createBindGroup(histLayout, { hist: histBuffer });
   const countPipeline = root
-    .createComputePipeline({ compute: makeCountKernel(schemas, size, numTiles) })
+    .createComputePipeline({ compute: makeCountKernel(schemas, size, numTiles, subgroups) })
     .with(histBg);
   const scatterPipeline = root
     .createComputePipeline({ compute: makeScatterKernel(schemas, size, numTiles) })

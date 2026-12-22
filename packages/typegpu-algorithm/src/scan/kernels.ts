@@ -83,10 +83,15 @@ function claimThreadIdx(lane: number): number {
 }
 
 /** Exclusive scan of every block, seeded with the block's entry in `sums` */
-export function makeScanKernel(schemas: ScanSchemas, op: BinaryOp['operation'], identity: number) {
+export function makeScanKernel(
+  schemas: ScanSchemas,
+  op: BinaryOp['operation'],
+  identity: number,
+  subgroups: boolean,
+) {
   const { elementType, scanLayout, threadSums, groupSums } = schemas;
   const load = makeLoad(schemas, identity);
-  const isSum = op === std.add && identity === 0;
+  const isSubgroupSum = subgroups && op === std.add && identity === 0;
 
   /** Aggregate of the threads before this one, folded in groups of threads */
   function foldBefore(threadIdx: number, threadSum: number): number {
@@ -140,7 +145,8 @@ export function makeScanKernel(schemas: ScanSchemas, op: BinaryOp['operation'], 
       return;
     }
 
-    const threadIdx = isSum && std.extensionEnabled('subgroups') ? claimThreadIdx(lane) : lid.x;
+    const threadIdx =
+      isSubgroupSum && std.extensionEnabled('subgroups') ? claimThreadIdx(lane) : lid.x;
     const firstIdx = blockIdx * BLOCK_SIZE + threadIdx * ELEMENTS_PER_THREAD;
     const partialSums = d.arrayOf(elementType, ELEMENTS_PER_THREAD)();
     let threadSum = elementType(identity);
@@ -150,7 +156,7 @@ export function makeScanKernel(schemas: ScanSchemas, op: BinaryOp['operation'], 
     }
 
     const beforeThread =
-      isSum && std.extensionEnabled('subgroups')
+      isSubgroupSum && std.extensionEnabled('subgroups')
         ? sumBefore(threadIdx, threadSum, lane)
         : foldBefore(threadIdx, threadSum);
     const before = op(scanLayout.$.sums[blockIdx] as number, beforeThread);

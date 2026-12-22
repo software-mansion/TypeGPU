@@ -10,14 +10,14 @@ import { type DispatchStep, stepRunner } from '../runPass.ts';
 import type { RunOptions } from '../types.ts';
 import { makeReduceKernel, makeScanKernel } from './kernels.ts';
 import { BLOCK_SIZE, makeScanSchemas, type ScanElementType, type ScanSchemas } from './schemas.ts';
-import type { BinaryOp } from './types.ts';
+import type { BinaryOp, ScanOptions } from './types.ts';
 
 export type ScanBuffer<TElement extends ScanElementType = ScanElementType> = TgpuBuffer<
   d.WgslArray<TElement>
 > &
   StorageFlag;
 
-export interface PrefixScanOptions extends BinaryOp {
+export interface PrefixScanOptions extends ScanOptions {
   /** Computes only the aggregate of the buffer instead of the full scan. Defaults to false */
   reduceOnly?: boolean;
 }
@@ -74,11 +74,11 @@ function pipelinesFor(
   elementType: ScanElementType,
   options: PrefixScanOptions,
 ): ScanPipelines {
-  const { operation, identityElement } = options;
+  const { operation, identityElement, subgroups = true } = options;
   const byOperation = getOrCreate(pipelineCache, root, () => new WeakMap());
   const byVariant = getOrCreate(byOperation, operation, () => new Map());
 
-  return getOrCreate(byVariant, `${elementType.type}_${identityElement}`, () => {
+  return getOrCreate(byVariant, `${elementType.type}_${identityElement}_${subgroups}`, () => {
     const schemas = makeScanSchemas(elementType);
     return {
       schemas,
@@ -86,7 +86,7 @@ function pipelinesFor(
         compute: makeReduceKernel(schemas, operation, identityElement),
       }),
       scan: root.createComputePipeline({
-        compute: makeScanKernel(schemas, operation, identityElement),
+        compute: makeScanKernel(schemas, operation, identityElement, subgroups),
       }),
     };
   });
@@ -160,7 +160,7 @@ function prepare(root: TgpuRoot, buffer: ScanBuffer, options: PrefixScanOptions)
 /**
  * Creates a reusable plan for an exclusive prefix scan (or, with `reduceOnly`, a reduction)
  * of `buffer` in place with the given associative operation. Pipelines are shared between
- * plans created for the same `root`, `operation`, `identityElement` and element type.
+ * plans created for the same `root`, element type, `operation`, `identityElement` and `subgroups`.
  */
 export function createPrefixScan<TElement extends ScanElementType>(
   root: TgpuRoot,
@@ -174,9 +174,9 @@ export function createPrefixScan<TElement extends ScanElementType>(
 export function prefixScan<TElement extends ScanElementType>(
   root: TgpuRoot,
   buffer: ScanBuffer<TElement>,
-  binaryOp: BinaryOp,
+  options: ScanOptions,
 ): ScanBuffer<TElement> {
-  const plan = createPrefixScan(root, buffer, binaryOp);
+  const plan = createPrefixScan(root, buffer, options);
   plan.run();
   plan.destroy();
   return buffer;
