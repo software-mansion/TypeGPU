@@ -19,7 +19,7 @@ import {
   type TgpuSlot,
 } from './core/slot/slotTypes.ts';
 import { shaderStageSlot } from './core/slot/internalSlots.ts';
-import { isData, UnknownData } from './data/dataTypes.ts';
+import { isData, undecorate, UnknownData } from './data/dataTypes.ts';
 import { bool } from './data/numeric.ts';
 import {
   type Origin,
@@ -45,7 +45,7 @@ import {
 } from './tgpuBindGroupLayout.ts';
 import { LogGeneratorImpl, LogGeneratorNullImpl } from './tgsl/consoleLog/logGenerator.ts';
 import type { LogGenerator, LogResources, SupportedLogOp } from './tgsl/consoleLog/types.ts';
-import { getBestConversion } from './tgsl/conversion.ts';
+import { getBestConversion, tryConvertSnippet } from './tgsl/conversion.ts';
 import { coerceToSnippet, concretize, numericLiteralToSnippet } from './tgsl/generationHelpers.ts';
 import type { OmittedParam, ShaderGenerator } from './tgsl/shaderGenerator.ts';
 import { WgslGenerator } from './tgsl/wgslGenerator.ts';
@@ -172,6 +172,7 @@ class ItemStateStackImpl implements ItemStateStack {
       externalMap,
       externalSnippets: new Map(),
       reportedReturnTypes: new Set(),
+      abstractReturns: new Map(),
       placeholderForVariable: new Map(),
       modifiedVariables: new Set(),
     };
@@ -803,7 +804,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
       let returnType: BaseData | undefined;
 
-      const code = this.gen.functionDefinition({
+      let code = this.gen.functionDefinition({
         functionType: options.functionType,
         name: options.name,
         workgroupSize: options.workgroupSize,
@@ -859,6 +860,22 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
       if (!returnType) {
         throw new Error(`Failed to determine return type`);
+      }
+
+      if (scope.abstractReturns.size > 0) {
+        const targetType = undecorate(returnType);
+        code = code.replace(/#RETURN_\d+#/g, (placeholder) => {
+          const snippet = scope.abstractReturns.get(placeholder);
+          if (!snippet) {
+            return '#ERR';
+          }
+          const converted = tryConvertSnippet(this, snippet, targetType);
+          // Literals that already default to the return type can be emitted as they were written
+          const redundant =
+            concretize(snippet.dataType as BaseData) === targetType &&
+            converted.value === snippet.value;
+          return this.resolveSnippet(redundant ? snippet : converted).value;
+        });
       }
 
       return {

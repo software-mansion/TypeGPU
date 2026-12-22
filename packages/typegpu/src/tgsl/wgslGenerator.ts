@@ -1589,6 +1589,17 @@ Try 'return ${typeStr}(${str});' instead.
       invariant(returnSnippet.dataType !== UnknownData, 'Return type should be known');
 
       this.ctx.reportReturnType(returnSnippet.dataType);
+
+      if (concretize(returnSnippet.dataType) !== returnSnippet.dataType) {
+        // Other return statements can influence which type this value has to be
+        // converted to, so we emit it after the return type is determined.
+        const scope = this.ctx.topFunctionScope;
+        invariant(scope, 'Expected function scope to be present');
+        const placeholder = `#RETURN_${scope.abstractReturns.size}#`;
+        scope.abstractReturns.set(placeholder, returnSnippet);
+        return `${this.ctx.pre}return ${placeholder};`;
+      }
+
       return stitch`${this.ctx.pre}return ${returnSnippet};`;
     }
 
